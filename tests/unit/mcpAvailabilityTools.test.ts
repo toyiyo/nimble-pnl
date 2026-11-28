@@ -7,6 +7,8 @@ import {
   exceptionWindowLocalToUtc,
   exceptionUtcToLocal,
   uiShows,
+  shiftConflicts,
+  recurringTargetDates,
 } from '../../supabase/functions/_shared/mcpAvailabilityTools';
 import { localTimeToUtcTime } from '../../src/lib/availabilityTimeUtils';
 
@@ -299,5 +301,110 @@ describe('uiShows', () => {
     const w = exceptionLocalToUtc('2027-03-20', '20:00', TZ);
     if (!w.ok) throw new Error('unexpected gap');
     expect(uiShows('2027-03-20', w.utc, TZ)).toBe('20:00');
+  });
+});
+
+describe('shiftConflicts', () => {
+  // 2026-12-04 is a Friday. Chicago is UTC-6 in December.
+  const shift = (id: string, start: string, end: string) => ({
+    id,
+    start_time: start,
+    end_time: end,
+    position: 'Server',
+    status: 'published',
+  });
+
+  it('returns no conflict for a shift inside the window', () => {
+    const shifts = [shift('a', '2026-12-04T16:00:00Z', '2026-12-05T00:00:00Z')];
+    expect(shiftConflicts(shifts, { available: true, start: '10:00', end: '18:00' }, TZ)).toEqual([]);
+  });
+
+  it('flags a shift that ends after the window', () => {
+    const shifts = [shift('b', '2026-12-04T23:00:00Z', '2026-12-05T05:00:00Z')];
+    expect(shiftConflicts(shifts, { available: true, start: '10:00', end: '18:00' }, TZ)).toEqual([
+      {
+        shift_id: 'b',
+        date: '2026-12-04',
+        start: '17:00',
+        end: '23:00',
+        position: 'Server',
+        status: 'published',
+        reason: 'ends after 18:00',
+      },
+    ]);
+  });
+
+  it('flags a shift that starts before the window', () => {
+    const shifts = [shift('c', '2026-12-04T14:00:00Z', '2026-12-04T20:00:00Z')];
+    const out = shiftConflicts(shifts, { available: true, start: '10:00', end: '18:00' }, TZ);
+    expect(out.map((c) => [c.shift_id, c.start, c.reason])).toEqual([['c', '08:00', 'starts before 10:00']]);
+  });
+
+  it('accepts a shift inside an overnight window that ends on the next day', () => {
+    // Local 2026-12-04 20:00 to 2026-12-05 01:30.
+    const shifts = [shift('d', '2026-12-05T02:00:00Z', '2026-12-05T07:30:00Z')];
+    expect(shiftConflicts(shifts, { available: true, start: '18:00', end: '02:00' }, TZ)).toEqual([]);
+  });
+
+  it('flags a shift that runs past the end of an overnight window', () => {
+    // Local 2026-12-04 22:00 to 2026-12-05 03:00.
+    const shifts = [shift('e', '2026-12-05T04:00:00Z', '2026-12-05T09:00:00Z')];
+    const out = shiftConflicts(shifts, { available: true, start: '18:00', end: '02:00' }, TZ);
+    expect(out.map((c) => [c.shift_id, c.reason])).toEqual([['e', 'ends after 02:00']]);
+  });
+
+  it('treats a 00:00 end as midnight at the end of the day', () => {
+    // Local 2026-12-04 16:00 to 2026-12-05 00:00.
+    const ok = [shift('f', '2026-12-04T22:00:00Z', '2026-12-05T06:00:00Z')];
+    expect(shiftConflicts(ok, { available: true, start: '10:00', end: '00:00' }, TZ)).toEqual([]);
+    // Local 2026-12-04 18:00 to 2026-12-05 00:30.
+    const late = [shift('g', '2026-12-05T00:00:00Z', '2026-12-05T06:30:00Z')];
+    const out = shiftConflicts(late, { available: true, start: '10:00', end: '00:00' }, TZ);
+    expect(out.map((c) => [c.shift_id, c.reason])).toEqual([['g', 'ends after 00:00']]);
+  });
+
+  it('flags every shift on a closed day', () => {
+    const shifts = [
+      shift('h', '2026-12-04T16:00:00Z', '2026-12-04T20:00:00Z'),
+      shift('i', '2026-12-04T22:00:00Z', '2026-12-05T02:00:00Z'),
+    ];
+    const out = shiftConflicts(shifts, { available: false }, TZ);
+    expect(out.map((c) => [c.shift_id, c.reason])).toEqual([
+      ['h', 'unavailable on this day'],
+      ['i', 'unavailable on this day'],
+    ]);
+  });
+
+  it('uses the local start date of the shift', () => {
+    // Local 2026-12-04 21:00, which is 2026-12-05 in UTC.
+    const shifts = [shift('j', '2026-12-05T03:00:00Z', '2026-12-05T05:00:00Z')];
+    const out = shiftConflicts(shifts, { available: false }, TZ);
+    expect(out[0].date).toBe('2026-12-04');
+  });
+});
+
+describe('recurringTargetDates', () => {
+  it('returns the 4 dates on that weekday in the next 28 days', () => {
+    // 2026-11-28 is a Saturday. Friday is 5.
+    expect(recurringTargetDates('2026-11-28', 5, [])).toEqual({
+      dates: ['2026-12-04', '2026-12-11', '2026-12-18', '2026-12-25'],
+      skipped_dates: [],
+    });
+  });
+
+  it('includes today when today is on that weekday', () => {
+    expect(recurringTargetDates('2026-11-28', 6, []).dates).toEqual([
+      '2026-11-28',
+      '2026-12-05',
+      '2026-12-12',
+      '2026-12-19',
+    ]);
+  });
+
+  it('moves an exception date into skipped_dates', () => {
+    expect(recurringTargetDates('2026-11-28', 5, ['2026-12-11', '2026-12-12'])).toEqual({
+      dates: ['2026-12-04', '2026-12-18', '2026-12-25'],
+      skipped_dates: [{ date: '2026-12-11', reason: 'exception on this date has priority' }],
+    });
   });
 });

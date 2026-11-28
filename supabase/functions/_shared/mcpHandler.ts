@@ -102,7 +102,9 @@ const INSTRUCTIONS =
   'get_hourly_sales for sales by time of day. Call get_scheduling_context ' +
   'before you propose or change a schedule. Time off and availability ' +
   'conflicts show on the schedule grid. Overlap and short-rest flags are ' +
-  'editor rules: the grid does not show them.';
+  'editor rules: the grid does not show them. For a shift change, send the ' +
+  'preview_token of the preview in the confirm, and on STALE_PREVIEW show a ' +
+  'new preview.';
 
 export interface Membership {
   restaurant_id: string;

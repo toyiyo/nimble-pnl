@@ -6,6 +6,7 @@ import {
   createdShiftId,
   diffConflicts,
   hourLimitConflict,
+  laborDelta,
   makePreviewToken,
   notifyStatusFrom,
   notifyStatusWithoutCall,
@@ -21,6 +22,7 @@ import {
   type ShiftConflict,
   type PreviewTokenInput,
 } from '../../supabase/functions/_shared/mcpScheduleWritePreview.ts';
+import type { LaborEmployee } from '../../supabase/functions/_shared/labor/types.ts';
 import { findShiftWarnings } from '../../supabase/functions/_shared/shiftWarnings.ts';
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -436,5 +438,62 @@ describe('diffConflicts', () => {
       { type: 'availability', employee_id: EMP, other_id: null, shift_id: 'a', detail: 'y' },
     ];
     expect(diffConflicts(before, after).map((c) => c.new)).toEqual([false, true]);
+  });
+});
+
+describe('laborDelta', () => {
+  const tz = 'America/Chicago';
+  const employee = {
+    id: 'emp-1',
+    restaurant_id: 'rest-1',
+    name: 'Ana',
+    position: 'Cook',
+    status: 'active',
+    is_active: true,
+    compensation_type: 'hourly',
+    hourly_rate: 1800,
+  } as LaborEmployee;
+  const before = {
+    employee_id: 'emp-1',
+    start_time: '2026-12-01T15:00:00.000Z',
+    end_time: '2026-12-01T19:00:00.000Z',
+    break_duration: 0,
+  };
+  const after = { ...before, end_time: '2026-12-01T21:00:00.000Z' };
+
+  it('adds $36 to the day when a retime adds 2 hours at $18/h', () => {
+    const result = laborDelta({
+      shiftsBefore: [before],
+      shiftsAfter: [after],
+      employees: [employee],
+      days: ['2026-12-01'],
+      tz,
+      projectedSalesByDay: new Map([['2026-12-01', 1000]]),
+      targetPct: 25,
+    });
+    expect(result).toHaveLength(1);
+    expect(result[0].date).toBe('2026-12-01');
+    expect(result[0].before.cost).toBeCloseTo(72, 2);
+    expect(result[0].after.cost).toBeCloseTo(108, 2);
+    expect(result[0].after.cost - result[0].before.cost).toBeCloseTo(36, 2);
+    expect(result[0].before.percent).toBeCloseTo(7.2, 5);
+    expect(result[0].after.percent).toBeCloseTo(10.8, 5);
+    expect(result[0].target_pct).toBe(25);
+  });
+
+  it('gives percent null for a day with no projected sales', () => {
+    const result = laborDelta({
+      shiftsBefore: [before],
+      shiftsAfter: [after],
+      employees: [employee],
+      days: ['2026-12-01', '2026-12-02'],
+      tz,
+      projectedSalesByDay: new Map(),
+      targetPct: 25,
+    });
+    expect(result.map((d) => d.date)).toEqual(['2026-12-01', '2026-12-02']);
+    expect(result[0].before.percent).toBeNull();
+    expect(result[0].after.percent).toBeNull();
+    expect(result[1].after.cost).toBe(0);
   });
 });

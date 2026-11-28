@@ -22,6 +22,10 @@
  * tool does not call the function.
  */
 
+import { computeDailyLaborPercent } from './labor/dailyLaborPercent.ts';
+import { dayTokens } from './labor/dateOnly.ts';
+import { scheduledLaborCosts } from './labor/scheduledLaborCost.ts';
+import type { LaborEmployee, LaborShift } from './labor/types.ts';
 import { formatInstant, parseWallClock, toBusinessDay, weekStartDateStr } from './labor/restaurantClock.ts';
 import { computeHourBudget } from './schedule-prompt-builder.ts';
 import { MIN_REST_HOURS, type ShiftWarning, type WarnShift } from './shiftWarnings.ts';
@@ -395,5 +399,60 @@ export function warningsToConflicts(warnings: ShiftWarning[], shifts: WarnShift[
       w.type === 'overlap'
         ? `overlaps shift ${w.other_shift_id}`
         : `${w.rest_hours}h rest before this shift (minimum ${MIN_REST_HOURS}h)`,
+  }));
+}
+
+export interface LaborDeltaInput {
+  shiftsBefore: LaborShift[];
+  shiftsAfter: LaborShift[];
+  employees: LaborEmployee[];
+  /** Restaurant days, `YYYY-MM-DD`, in order. */
+  days: string[];
+  tz: string;
+  /** Projected sales in dollars, keyed by `YYYY-MM-DD`. */
+  projectedSalesByDay: ReadonlyMap<string, number>;
+  targetPct: number;
+}
+
+export interface LaborDeltaSide {
+  cost: number;
+  /** `null` when the day has no projected sales. */
+  percent: number | null;
+}
+
+export interface LaborDeltaDay {
+  date: string;
+  before: LaborDeltaSide;
+  after: LaborDeltaSide;
+  target_pct: number;
+}
+
+/**
+ * The labor cost and percent of each day, before and after a change (D7).
+ * It runs the pure engine of the Scheduling page on each shift set.
+ */
+export function laborDelta(input: LaborDeltaInput): LaborDeltaDay[] {
+  const { days, tz, projectedSalesByDay, targetPct, employees } = input;
+  if (days.length === 0) return [];
+  const sorted = [...days].sort();
+  const { dayStart, dayEnd } = dayTokens(sorted[0], sorted[sorted.length - 1]);
+  const percentFor = (shifts: LaborShift[]) =>
+    computeDailyLaborPercent({
+      weekDays: days,
+      dailyCosts: scheduledLaborCosts(shifts, employees, dayStart, dayEnd, tz).dailyCosts,
+      projectedSalesByDay,
+      targetLaborPct: targetPct,
+    });
+  const before = percentFor(input.shiftsBefore);
+  const after = percentFor(input.shiftsAfter);
+  const side = (map: Map<string, { laborCost: number; percent: number | null }>, day: string) => {
+    const entry = map.get(day);
+    return { cost: entry?.laborCost ?? 0, percent: entry?.percent ?? null };
+  };
+  return days.map((date) => ({
+    date,
+    before: side(before, date),
+    after: side(after, date),
+    target_pct: targetPct,
   }));
 }

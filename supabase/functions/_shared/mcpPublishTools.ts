@@ -57,7 +57,6 @@ const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const PENDING_HORIZON_DAYS = 56;
 const MAX_ROWS = 300;
 const DEFAULT_NOTIFY_WAIT_MS = 15_000;
-const MIN_NOTIFY_WAIT_MS = 1_000;
 
 const isRealDate = (s: unknown): s is string =>
   typeof s === "string" && YMD.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
@@ -85,7 +84,9 @@ export function localDateTime(iso: string | null | undefined, tz: string): strin
   return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
 }
 
-function weekOf(weekStart: unknown): { start: string; end: string } | { error: string } {
+type WeekRange = { start: string; end: string };
+
+function weekOf(weekStart: unknown): WeekRange | { error: string } {
   if (!isRealDate(weekStart)) return { error: "week_start must be a real date in YYYY-MM-DD form." };
   return { start: weekStart, end: addDaysToDateStr(weekStart, 6) };
 }
@@ -100,7 +101,7 @@ interface PendingRow {
   shift_id: string | null;
   shift_before: Record<string, unknown> | null;
   shift_after: Record<string, unknown> | null;
-  state: "pending" | "failed" | "retrying" | "in_doubt" | "sending";
+  state: "pending" | "failed" | "gave_up" | "retrying" | "in_doubt" | "sending";
 }
 
 const asChange = (r: PendingRow): DeliveryChange => ({
@@ -130,10 +131,22 @@ interface Recipient {
 /**
  * What a publish would send, per employee: the pending pairs that a claim
  * takes (pending, failed, retrying), plus the drafts that the publish flips
- * for active employees. Pairs in flight (sending) are not in it; in-doubt
+ * for active employees. Pairs that a notifier sends now (sending) are not in it; in-doubt
  * pairs are listed apart.
  */
-async function previewWeek(deps: PublishToolDeps, restaurantId: string, week: { start: string; end: string }, notify: boolean) {
+interface WeekPlan {
+  shiftsToPublish: number;
+  openShiftsToPublish: number;
+  recipients: Recipient[];
+  unconfirmed: { employee_id: string; employee_name: string | null; change_log_id: string }[];
+}
+
+async function previewWeek(
+  deps: PublishToolDeps,
+  restaurantId: string,
+  week: WeekRange,
+  notify: boolean,
+): Promise<WeekPlan | { error: string }> {
   const bounds = restaurantDayBounds(week.start, week.end, deps.tz);
   const [draftsRes, pending] = await Promise.all([
     deps.supabase
@@ -161,6 +174,7 @@ async function previewWeek(deps: PublishToolDeps, restaurantId: string, week: { 
   if (notify) {
     for (const r of pending.rows) {
       names.set(r.employee_id, r.employee_name);
+      if (r.state === "gave_up") continue;
       if (r.state === "in_doubt") {
         unconfirmed.push({ employee_id: r.employee_id, employee_name: r.employee_name, change_log_id: r.change_log_id });
         continue;
@@ -248,11 +262,11 @@ export async function runPublishWeek(
 async function previewResult(
   deps: PublishToolDeps,
   restaurantId: string,
-  week: { start: string; end: string },
+  week: WeekRange,
   notify: boolean,
 ): Promise<ToolResult> {
   const plan = await previewWeek(deps, restaurantId, week, notify);
-  if ("error" in plan) return { ok: false, error: { code: "PREVIEW_FAILED", message: plan.error ?? "Preview failed" } };
+  if ("error" in plan) return { ok: false, error: { code: "PREVIEW_FAILED", message: plan.error } };
 
   let message: string;
   if (plan.shiftsToPublish === 0 && plan.recipients.length === 0) {
@@ -280,38 +294,34 @@ async function previewResult(
   };
 }
 
-async function countDrafts(deps: PublishToolDeps, restaurantId: string, week: { start: string; end: string }) {
-  const bounds = restaurantDayBounds(week.start, week.end, deps.tz);
-  const res = await deps.supabase
-    .from("shifts")
-    .select("id", { count: "exact", head: true })
-    .eq("restaurant_id", restaurantId)
-    .eq("is_published", false)
-    .gte("start_time", bounds.start.toISOString())
-    .lte("start_time", bounds.end.toISOString());
-  if (res.error) return { error: `Failed to count shifts: ${res.error.message}` };
-  return { count: typeof res.count === "number" ? res.count : (res.data ?? []).length };
-}
-
-/** The wait for the notify answer, shrunk so the tool answers in time. */
+/** The wait for the notify answer, shrunk so the tool answers in time. 0 = no wait. */
 function notifyWait(deps: PublishToolDeps): number {
   const max = deps.notifyWaitMs ?? DEFAULT_NOTIFY_WAIT_MS;
   if (deps.answerBy === undefined) return max;
   const left = deps.answerBy - (deps.clock ?? Date.now)();
-  return Math.max(MIN_NOTIFY_WAIT_MS, Math.min(max, left));
+  return Math.max(0, Math.min(max, left));
+}
+
+/** The shifts that this publish flipped: publish_schedule writes the count. */
+async function publishedCount(deps: PublishToolDeps, publicationId: string): Promise<number | null> {
+  const { data, error } = await deps.supabase
+    .from("schedule_publications")
+    .select("shift_count")
+    .eq("id", publicationId)
+    .limit(1);
+  if (error) return null;
+  const row = (data ?? [])[0] as { shift_count?: number } | undefined;
+  return typeof row?.shift_count === "number" ? row.shift_count : null;
 }
 
 async function confirmPublish(
   deps: PublishToolDeps,
   restaurantId: string,
-  week: { start: string; end: string },
+  week: WeekRange,
   notify: boolean,
 ): Promise<ToolResult> {
-  // A count, not the full preview: the confirm must answer inside the MCP
-  // forward timeout.
-  const drafts = await countDrafts(deps, restaurantId, week);
-  if ("error" in drafts) return { ok: false, error: { code: "PUBLISH_FAILED", message: drafts.error ?? "Count failed" } };
-
+  // The confirm must answer inside the MCP forward timeout, so it builds no
+  // recipient list. The notify answer names the real recipients.
   const { data: publicationId, error: publishError } = await deps.supabase.rpc("publish_schedule", {
     p_restaurant_id: restaurantId,
     p_week_start: week.start,
@@ -326,7 +336,7 @@ async function confirmPublish(
     week,
     tz: deps.tz,
     publication_id: publicationId as string,
-    shifts_published: drafts.count,
+    shifts_published: await publishedCount(deps, publicationId as string),
   };
 
   if (!notify) {
@@ -340,7 +350,9 @@ async function confirmPublish(
   const call: Promise<NotifyAnswer> = deps
     .invokeNotify({ publicationId: publicationId as string, restaurantId, weekStart: week.start, weekEnd: week.end })
     .catch((e: unknown) => ({ status: 0, body: { error: e instanceof Error ? e.message : String(e) } }));
-  const answer = await withTimeout(call, notifyWait(deps));
+  const waitMs = notifyWait(deps);
+  const answer: { done: true; value: NotifyAnswer } | { done: false } =
+    waitMs > 0 ? await withTimeout(call, waitMs) : { done: false };
 
   if (!answer.done) {
     deps.waitUntil?.(call);
@@ -391,7 +403,7 @@ async function confirmPublish(
     message = `The schedule is published. ${sent} employee(s) notified.`;
   } else {
     notifications = sent > 0 ? "partial" : "failed";
-    message = `The schedule is published. ${sent} notified, ${notReached} failed. The failed ones stay in get_pending_notifications; publish_week again retries them.`;
+    message = `The schedule is published. ${sent} notified, ${notReached} not reached. They stay in get_pending_notifications; publish_week again retries them, up to 5 times.`;
   }
 
   return {
@@ -523,7 +535,7 @@ export async function runGetPendingNotifications(
       ...(pending.rows.length > MAX_ROWS ? { data_limits: [`Only the first ${MAX_ROWS} of ${pending.rows.length} are listed.`] } : {}),
       message: pending.rows.length === 0
         ? `No pending notifications for ${from} to ${to}.`
-        : "pending: never sent. failed: the last send failed. retrying: a send did not confirm; the next publish retries it. in_doubt: a send may have arrived, and nothing retries it. sending: in flight now. publish_week with notify sends pending, failed, and retrying ones.",
+        : "pending: never sent. failed: the last send failed. gave_up: 5 sends failed; nothing retries it. retrying: a send did not confirm; the next publish retries it. in_doubt: a send can have arrived, and nothing retries it. sending: a notifier sends it now. publish_week with notify sends pending, failed, and retrying ones.",
     },
   };
 }

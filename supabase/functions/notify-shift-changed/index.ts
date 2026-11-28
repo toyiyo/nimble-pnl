@@ -104,8 +104,8 @@ serve(async (req) => {
     });
 
     if (claims.length === 0) {
-      // Nothing free to claim: already sent, held by a run in flight, or an
-      // open shift with nobody to tell.
+      // Nothing free to claim: already sent, held by a claimed row of another
+      // run, or an open shift with nobody to tell.
       return new Response(JSON.stringify({ sent: 0, failed: 0, alreadyNotified: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
         status: 200,
@@ -135,10 +135,10 @@ serve(async (req) => {
       }),
     );
 
-    const { sent, failed, skipped, deferred, httpStatus } = summarizeOutcomes(outcomes);
+    const { sent, skipped, notReached, httpStatus } = summarizeOutcomes(outcomes);
 
-    // The ledger is the latch. notified_at records the first send that
-    // reached an employee.
+    // The ledger row stops a second send. notified_at records the first send
+    // that reached an employee.
     if (sent > 0) {
       const { error: stampError } = await serviceClient
         .from("schedule_change_logs")
@@ -151,7 +151,7 @@ serve(async (req) => {
     }
 
     // Step 9. 502 when an employee was not reached: the UI shows the shortfall.
-    return new Response(JSON.stringify({ sent, failed: failed + deferred, skipped }), {
+    return new Response(JSON.stringify({ sent, failed: notReached, skipped }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
       status: httpStatus,
     });

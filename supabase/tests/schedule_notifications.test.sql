@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(75);
+SELECT plan(85);
 
 SET LOCAL role TO postgres;
 
@@ -86,6 +86,12 @@ SELECT ok(NOT has_function_privilege('authenticated',
 SELECT ok(has_function_privilege('service_role',
   'public.claim_schedule_notifications(uuid, date, date, text, uuid, uuid)', 'EXECUTE'),
   'service_role can execute claim_schedule_notifications');
+SELECT ok(NOT has_function_privilege('authenticated',
+  'public.schedule_change_recipients(uuid, date, date, uuid[])', 'EXECUTE'),
+  'authenticated cannot execute schedule_change_recipients');
+SELECT ok(NOT has_function_privilege('anon',
+  'public.schedule_change_recipients(uuid, date, date, uuid[])', 'EXECUTE'),
+  'anon cannot execute schedule_change_recipients');
 SELECT ok(NOT has_function_privilege('anon',
   'public.get_schedule_pending_notifications(uuid, date, date)', 'EXECUTE'),
   'anon cannot execute get_schedule_pending_notifications');
@@ -447,6 +453,74 @@ SELECT ok(NOT EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000
   WHERE shift_id = '5c300000-0000-0000-0000-000000000003'),
   'after unpublish and a draft delete, the old pair is void');
 
+
+-- ============================================================
+-- 12. Re-review fixes: sticky uncertain, gave_up, non-member actor
+-- ============================================================
+SET LOCAL role TO postgres;
+CREATE TEMP TABLE sticky AS
+SELECT id FROM schedule_notifications WHERE restaurant_id = '5c100000-0000-0000-0000-000000000001' LIMIT 1;
+GRANT SELECT ON sticky TO service_role, authenticated;
+
+-- A deferral keeps the uncertain flag.
+UPDATE schedule_notifications SET status = 'claimed', uncertain = true WHERE id = (SELECT id FROM sticky);
+SET LOCAL role TO service_role;
+SELECT ok(mark_schedule_notification((SELECT id FROM sticky), 'deferred', ARRAY[]::text[], 'send budget exhausted'),
+  'the uncertain row is deferred');
+SELECT ok((SELECT uncertain FROM schedule_notifications WHERE id = (SELECT id FROM sticky)),
+  'a deferral keeps uncertain = true');
+SET LOCAL role TO postgres;
+UPDATE schedule_notifications SET status = 'claimed' WHERE id = (SELECT id FROM sticky);
+SET LOCAL role TO service_role;
+SELECT ok(mark_schedule_notification((SELECT id FROM sticky), 'failed', ARRAY[]::text[], 'provider 400', false),
+  'a clean failure is marked');
+SELECT ok((SELECT uncertain FROM schedule_notifications WHERE id = (SELECT id FROM sticky)),
+  'a clean failure after an uncertain send keeps uncertain = true');
+
+-- The reclaim of a stale claim sets uncertain.
+SET LOCAL role TO postgres;
+CREATE TEMP TABLE stale AS
+SELECT n.id FROM schedule_notifications n
+WHERE n.restaurant_id = '5c100000-0000-0000-0000-000000000001' AND n.id <> (SELECT id FROM sticky)
+  AND EXISTS (SELECT 1 FROM schedule_notification_changes c
+              JOIN schedule_change_recipients('5c100000-0000-0000-0000-000000000001', NULL, NULL, NULL) r
+                ON r.change_log_id = c.change_log_id AND r.employee_id = c.employee_id
+              WHERE c.notification_id = n.id)
+LIMIT 1;
+GRANT SELECT ON stale TO service_role, authenticated;
+UPDATE schedule_notifications SET status = 'claimed', uncertain = false,
+       claimed_at = now() - interval '15 minutes', created_at = now() - interval '15 minutes'
+WHERE id = (SELECT id FROM stale);
+SET LOCAL role TO service_role;
+SELECT ok(EXISTS (SELECT 1 FROM claim_schedule_notifications(
+  '5c100000-0000-0000-0000-000000000001', NULL, NULL, 'publish', NULL, NULL) WHERE notification_id = (SELECT id FROM stale)),
+  'a stale claim inside the window is taken back');
+SELECT ok((SELECT uncertain FROM schedule_notifications WHERE id = (SELECT id FROM stale)),
+  'the take-back of a stale claim marks the row uncertain');
+
+-- gave_up after 5 clean failures.
+SET LOCAL role TO postgres;
+UPDATE schedule_notifications SET status = 'failed', uncertain = false, attempts = 5
+WHERE id = (SELECT id FROM stale);
+SET LOCAL role TO authenticated;
+SELECT is((SELECT state FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL)
+           WHERE notification_id = (SELECT id FROM stale) LIMIT 1), 'gave_up',
+  'a row that failed 5 times shows as gave_up');
+
+-- An actor who is not a member gets no name.
+SET LOCAL role TO postgres;
+INSERT INTO profiles (user_id, full_name)
+VALUES ('5c000000-0000-0000-0000-000000000003', 'Oscar Outsider')
+ON CONFLICT (user_id) DO UPDATE SET full_name = EXCLUDED.full_name;
+INSERT INTO schedule_change_logs (restaurant_id, shift_id, employee_id, change_type, changed_by, after_data)
+SELECT '5c100000-0000-0000-0000-000000000001', gen_random_uuid(), '5c200000-0000-0000-0000-00000000000c', 'updated',
+       '5c000000-0000-0000-0000-000000000003',
+       jsonb_build_object('start_time', ((ws + 3)::timestamp + interval '10 hours') AT TIME ZONE 'America/Chicago')
+FROM cfg;
+SET LOCAL role TO authenticated;
+SELECT ok(EXISTS (SELECT 1 FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg))
+  WHERE changed_by = '5c000000-0000-0000-0000-000000000003' AND changed_by_name IS NULL AND employee_name IS NULL),
+  'a non-member actor and a foreign employee get no name');
 
 SELECT * FROM finish();
 ROLLBACK;

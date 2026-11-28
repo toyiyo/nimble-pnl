@@ -64,7 +64,7 @@ const formatTime = (iso: string, timeZone: string): string =>
   new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone });
 
 /** "Mon, Jan 7, 10:00 AM – 6:00 PM". */
-export function formatShiftWindow(data: Snapshot, timeZone: string): string {
+function formatShiftWindow(data: Snapshot, timeZone: string): string {
   const start = str(data.start_time);
   const end = str(data.end_time);
   if (!start) return 'a shift';
@@ -105,9 +105,11 @@ export function buildChangeLines(
     list.sort((a, b) => a.changed_at.localeCompare(b.changed_at) || a.id.localeCompare(b.id));
     const first = list[0];
     const last = list[list.length - 1];
-    const before = first.change_type === 'published' ? null : ownedBy(first.before_data, employeeId);
+    const beforeRaw = first.change_type === 'published' ? null : ownedBy(first.before_data, employeeId);
     const afterRaw = last.change_type === 'deleted' ? null : ownedBy(last.after_data, employeeId);
-    // A cancelled shift reads as removed.
+    // A cancelled shift is not on the employee's schedule: a move to
+    // cancelled reads as removed, and a move back reads as a new shift.
+    const before = beforeRaw && !isCancelled(beforeRaw) ? beforeRaw : null;
     const after = afterRaw && !isCancelled(afterRaw) ? afterRaw : null;
 
     if (before && after) {
@@ -145,16 +147,23 @@ export function summarizeLines(lines: ChangeLine[]): { title: string; body: stri
  * The result of one channel send.
  *   sent      - the provider accepted it;
  *   failed    - the provider rejected it, so nothing arrived;
- *   uncertain - no answer (a timeout); it may have arrived.
+ *   uncertain - no clear answer (a timeout or a 5xx); the provider can
+ *               deliver it.
  */
 export type ChannelResult = 'sent' | 'failed' | 'uncertain';
 
-/** A channel sender. Null when the channel is off for this restaurant. */
+/**
+ * A channel sender. Null when the channel is off for this restaurant.
+ * `remainingMs` is what is left of the run budget, for the retry chain.
+ */
 export type ChannelSender =
-  | ((employee: DeliveryEmployee, lines: ChangeLine[], notificationId: string) => Promise<ChannelResult>)
+  | ((employee: DeliveryEmployee, lines: ChangeLine[], notificationId: string, remainingMs: number) => Promise<ChannelResult>)
   | null;
 
-/** The ledger status that a run writes. `deferred` = not tried; see the SQL. */
+/**
+ * The ledger status that a run writes. `deferred` = not tried;
+ * mark_schedule_notification stores it as `failed` and gives the attempt back.
+ */
 export type MarkStatus = 'sent' | 'skipped' | 'failed' | 'deferred';
 
 export interface DeliverDeps {
@@ -186,17 +195,18 @@ const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(reso
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** Try one channel. A throw counts as uncertain: the request may have left. */
+/** Try one channel. A throw counts as uncertain: the request can have left. */
 async function attempt(
   sender: ChannelSender,
   employee: DeliveryEmployee,
   lines: ChangeLine[],
   notificationId: string,
+  remainingMs: number,
   errors: string[],
 ): Promise<ChannelResult> {
   if (!sender) return 'failed';
   try {
-    return await sender(employee, lines, notificationId);
+    return await sender(employee, lines, notificationId, remainingMs);
   } catch (e) {
     errors.push(errorText(e));
     return 'uncertain';
@@ -219,7 +229,8 @@ export async function deliverClaimed(
   const intervalMs = deps.intervalMs ?? RESEND_DEFAULT_INTERVAL_MS;
   const budgetMs = deps.budgetMs ?? DEFAULT_BUDGET_MS;
   const startedAt = now();
-  const outOfBudget = () => now() - startedAt > budgetMs;
+  const remaining = () => Math.max(0, budgetMs - (now() - startedAt));
+  const outOfBudget = () => remaining() === 0;
 
   let changes: DeliveryChange[];
   let employees: DeliveryEmployee[];
@@ -280,6 +291,10 @@ export async function deliverClaimed(
     const errors: string[] = [];
     const channels: string[] = [];
     let uncertain = false;
+    const record = (channel: string, result: ChannelResult) => {
+      if (result === 'sent') channels.push(channel);
+      if (result === 'uncertain') uncertain = true;
+    };
 
     if (deps.sendEmail && employee.email) {
       // The gap is measured from the start of the last email.
@@ -288,15 +303,11 @@ export async function deliverClaimed(
         if (wait > 0) await sleep(wait);
       }
       lastEmailAt = now();
-      const result = await attempt(deps.sendEmail, employee, lines, claim.notification_id, errors);
-      if (result === 'sent') channels.push('email');
-      if (result === 'uncertain') uncertain = true;
+      record('email', await attempt(deps.sendEmail, employee, lines, claim.notification_id, remaining(), errors));
     }
     // A slow push must not take the budget of the next rows.
     if (deps.sendPush && employee.user_id && !outOfBudget()) {
-      const result = await attempt(deps.sendPush, employee, lines, claim.notification_id, errors);
-      if (result === 'sent') channels.push('push');
-      if (result === 'uncertain') uncertain = true;
+      record('push', await attempt(deps.sendPush, employee, lines, claim.notification_id, remaining(), errors));
     }
 
     if (channels.length > 0) {
@@ -314,7 +325,9 @@ export interface OutcomeSummary {
   skipped: number;
   failed: number;
   deferred: number;
-  /** 502 when any row failed or was deferred: the UI shows the shortfall. */
+  /** failed + deferred: the employees that this run did not reach. */
+  notReached: number;
+  /** 502 when an employee was not reached: the UI shows the shortfall. */
   httpStatus: 200 | 502;
 }
 
@@ -322,7 +335,8 @@ export function summarizeOutcomes(outcomes: DeliveryOutcome[]): OutcomeSummary {
   const count = (s: MarkStatus) => outcomes.filter((o) => o.status === s).length;
   const failed = count('failed');
   const deferred = count('deferred');
-  return { sent: count('sent'), skipped: count('skipped'), failed, deferred, httpStatus: failed + deferred > 0 ? 502 : 200 };
+  const notReached = failed + deferred;
+  return { sent: count('sent'), skipped: count('skipped'), failed, deferred, notReached, httpStatus: notReached > 0 ? 502 : 200 };
 }
 
 /** One recipient in the notify-schedule-published answer. */
@@ -355,7 +369,7 @@ export function buildNotifyResponse(outcomes: DeliveryOutcome[], pushSent: numbe
   return {
     success: s.httpStatus === 200,
     sent: s.sent,
-    failed: s.failed + s.deferred,
+    failed: s.notReached,
     skipped: s.skipped,
     deferred: s.deferred,
     pushSent,
@@ -372,7 +386,7 @@ export function buildNotifyResponse(outcomes: DeliveryOutcome[], pushSent: numbe
   };
 }
 
-export const NOTHING_TO_SEND: NotifyScheduleResponse = Object.freeze({
+export const NOTHING_TO_SEND: Readonly<NotifyScheduleResponse> = Object.freeze({
   success: true,
   sent: 0,
   failed: 0,
@@ -382,7 +396,7 @@ export const NOTHING_TO_SEND: NotifyScheduleResponse = Object.freeze({
   totalEmployees: 0,
   nothingToSend: true,
   recipients: [],
-}) as NotifyScheduleResponse;
+});
 
 export interface RpcClient {
   rpc: (
@@ -431,13 +445,14 @@ export async function markNotification(
     p_uncertain: uncertain,
   });
   if (rpcError) {
-    // The send already happened. The row stays 'claimed': the pending tool
-    // shows it as retrying, then in_doubt, and a retry inside the window
-    // uses the same idempotency key.
+    // The send is done. The row stays 'claimed': the pending tool shows it
+    // as retrying, then in_doubt, and a retry inside the window uses the same
+    // idempotency key.
     console.error(`mark_schedule_notification failed for ${id}: ${rpcError.message}`);
   } else if (data === false) {
-    // Another run took the row back after the lease (the lease is longer than
-    // the edge wall clock, so this is rare). That run writes the final state.
+    // The row is not 'claimed' now: another run marked it first, after a
+    // take-back at the end of the lease. This run's result is lost. The lease
+    // is longer than the edge wall clock, so this is rare.
     console.error(`mark_schedule_notification: row ${id} is no longer claimed by this run`);
   }
 }

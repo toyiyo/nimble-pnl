@@ -74,7 +74,8 @@ function deps(fake: ReturnType<typeof fakeSupabase>, over: Partial<PublishToolDe
   };
 }
 
-const baseTables = () => ({
+const baseTables = (): Record<string, Result> => ({
+  schedule_publications: { data: [{ shift_count: 2 }], error: null },
   shifts: { data: [draftShift('d1', BEN, '2030-01-08T15:00:00Z', '2030-01-08T23:00:00Z'), draftShift('d2', null, '2030-01-09T15:00:00Z', '2030-01-09T23:00:00Z')], error: null },
   employees: { data: [{ id: ANA, name: 'Ana', status: 'active' }, { id: BEN, name: 'Ben', status: 'active' }], error: null },
 });
@@ -129,7 +130,26 @@ describe('runPublishWeek', () => {
     expect(shiftsCall.filters).toContainEqual(['eq', 'restaurant_id', R]);
   });
 
-  it('lists in-doubt pairs apart, and leaves out pairs that are in flight', async () => {
+  it('leaves out gave_up pairs, which no claim takes again', async () => {
+    const fake = fakeSupabase(baseTables(), {
+      get_schedule_pending_notifications: { data: [pendingRow({ state: 'gave_up' })], error: null },
+    });
+    const out = await runPublishWeek({ week_start: '2030-01-07', preview: true }, R, deps(fake));
+    expect(out.data.recipients.map((r: { employee_id: string }) => r.employee_id)).toEqual([BEN]);
+  });
+
+  it('returns "sending" with no wait when the answer deadline has passed', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-1', error: null } });
+    const invokeNotify = vi.fn(async () => ({ status: 200, body: { sent: 1, failed: 0, recipients: [] } }));
+    const out = await runPublishWeek(
+      { week_start: '2030-01-07', confirmed: true },
+      R,
+      deps(fake, { invokeNotify, answerBy: 0, clock: () => 10 }),
+    );
+    expect(out.data.notifications).toBe('sending');
+  });
+
+  it('lists in-doubt pairs apart, and leaves out pairs that a notifier sends now', async () => {
     const fake = fakeSupabase(baseTables(), {
       get_schedule_pending_notifications: {
         data: [pendingRow({ state: 'in_doubt' }), pendingRow({ change_log_id: 'c2', employee_id: BEN, employee_name: 'Ben', state: 'sending' })],
@@ -196,6 +216,7 @@ describe('runPublishWeek', () => {
     expect(out.data).toMatchObject({
       confirmed: true,
       publication_id: 'pub-1',
+      shifts_published: 2,
       notifications: 'done',
       recipients: [{ employee_id: BEN, employee_name: 'Ben', status: 'sent', channels: ['email'], changes: ['New shift: x'] }],
     });
@@ -291,7 +312,7 @@ describe('runPublishWeek', () => {
     }));
     const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
     expect(out.data.notifications).toBe('partial');
-    expect(out.data.message).toContain('1 notified, 1 failed');
+    expect(out.data.message).toContain('1 notified, 1 not reached');
   });
 
   it('reports a notify error after a committed publish, without a throw', async () => {

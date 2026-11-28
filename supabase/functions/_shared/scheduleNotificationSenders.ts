@@ -14,7 +14,8 @@ import { sendEmailResult, sendPaced } from './emailQueue.ts';
 import { APP_URL, NOTIFICATION_FROM } from './notificationHelpers.ts';
 import { sendWebPushToUser } from './webPushHelper.ts';
 import { scheduleThreadHeaders, shiftBusinessDay } from './scheduleEmailThread.ts';
-import { addDaysToDateStr } from './labor/restaurantClock.ts';
+import { weekStartDateStr } from './labor/restaurantClock.ts';
+import { chunk } from './labor/loaderQuery.ts';
 import { buildScheduleChangeEmail } from './scheduleChangeEmail.ts';
 import {
   markNotification,
@@ -27,7 +28,7 @@ import {
 
 const SCHEDULE_URL = `${APP_URL}/employee/schedule`;
 
-/** PostgREST sends `.in()` in the URL; 100 UUIDs stay far below URL limits. */
+/** PostgREST sends `.in()` in the URL. 100 UUIDs are less than the URL limit. */
 const ID_CHUNK = 100;
 
 export interface SenderContext {
@@ -41,17 +42,6 @@ export interface SenderContext {
   onPushSent?: (count: number) => void;
 }
 
-function chunks<T>(items: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-}
-
-/** Monday of the week that holds a YYYY-MM-DD day. */
-function mondayOf(day: string): string {
-  const dow = new Date(`${day}T00:00:00Z`).getUTCDay(); // 0 = Sunday
-  return addDaysToDateStr(day, -((dow + 6) % 7));
-}
 
 /**
  * Thread the email with the other schedule emails of the week. The header
@@ -60,47 +50,40 @@ function mondayOf(day: string): string {
  */
 function threadHeaders(ctx: SenderContext, startIso: string): Record<string, string> | undefined {
   const day = shiftBusinessDay(startIso, ctx.timeZone);
-  return day ? scheduleThreadHeaders(ctx.restaurantId, mondayOf(day)) : undefined;
+  return day ? scheduleThreadHeaders(ctx.restaurantId, weekStartDateStr(day)) : undefined;
 }
 
 export function makeDeliverDeps(ctx: SenderContext): DeliverDeps {
   const rpcClient = ctx.serviceClient as unknown as RpcClient;
   const apiKey = ctx.resendApiKey;
 
-  return {
-    timeZone: ctx.timeZone,
-    loadChanges: async (ids) => {
-      const rows: DeliveryChange[] = [];
-      for (const part of chunks(ids, ID_CHUNK)) {
+  /** Read rows of this restaurant by id, in parallel chunks. */
+  const selectByIds = async <T>(table: string, columns: string, ids: string[]): Promise<T[]> => {
+    const parts = await Promise.all(
+      chunk(ids, ID_CHUNK).map(async (part) => {
         const { data, error } = await ctx.serviceClient
-          .from('schedule_change_logs')
-          .select('id, shift_id, change_type, changed_at, before_data, after_data')
+          .from(table)
+          .select(columns)
           .eq('restaurant_id', ctx.restaurantId)
           .in('id', part);
-        if (error) throw new Error(`Failed to fetch change logs: ${error.message}`);
-        rows.push(...((data ?? []) as DeliveryChange[]));
-      }
-      return rows;
-    },
+        if (error) throw new Error(`Failed to fetch ${table}: ${error.message}`);
+        return (data ?? []) as T[];
+      }),
+    );
+    return parts.flat();
+  };
+
+  return {
+    timeZone: ctx.timeZone,
+    loadChanges: (ids) =>
+      selectByIds<DeliveryChange>('schedule_change_logs', 'id, shift_id, change_type, changed_at, before_data, after_data', ids),
     // A service-role read keeps the column grants: migration 20260806110000
     // revoked SELECT on employees.email from `authenticated`. Each caller
     // checks the user's access before it gets here.
-    loadEmployees: async (ids) => {
-      const rows: DeliveryEmployee[] = [];
-      for (const part of chunks(ids, ID_CHUNK)) {
-        const { data, error } = await ctx.serviceClient
-          .from('employees')
-          .select('id, name, email, user_id')
-          .eq('restaurant_id', ctx.restaurantId)
-          .in('id', part);
-        if (error) throw new Error(`Failed to fetch employees: ${error.message}`);
-        rows.push(...((data ?? []) as DeliveryEmployee[]));
-      }
-      return rows;
-    },
+    loadEmployees: (ids) => selectByIds<DeliveryEmployee>('employees', 'id, name, email, user_id', ids),
     sendEmail:
       ctx.channels.email && apiKey
-        ? async (employee, lines, notificationId) => {
+        ? async (employee, lines, notificationId, remainingMs) => {
             if (!employee.email) return 'failed';
             const email = buildScheduleChangeEmail({
               employeeName: employee.name ?? 'there',
@@ -116,13 +99,14 @@ export function makeDeliverDeps(ctx: SenderContext): DeliverDeps {
                 sendEmailResult(apiKey, NOTIFICATION_FROM, employee.email ?? '', email.subject, email.html, headers, {
                   idempotencyKey: notificationId,
                 }),
-              { intervalMs: 0, label: `schedule-notification ${notificationId}` },
+              // The retry chain stays inside what is left of the run budget.
+              { intervalMs: 0, budgetMs: remainingMs, label: `schedule-notification ${notificationId}` },
             );
             if (result.ok) return 'sent';
             console.error(`schedule notification: email failed for employee ${employee.id} [${result.status}]`, result.error);
-            // Status 0 means no answer from Resend (a timeout or a network
-            // error): the email may have arrived.
-            return result.status === 0 ? 'uncertain' : 'failed';
+            // Status 0 (no answer: a timeout or a network error) or a 5xx
+            // (a gateway error after Resend accepted it): the email can arrive.
+            return result.status === 0 || result.status >= 500 ? 'uncertain' : 'failed';
           }
         : null,
     sendPush: ctx.channels.push

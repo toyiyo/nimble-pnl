@@ -125,13 +125,15 @@ $$;
 
 -- The state of a pair that has a ledger row that is not sent or skipped.
 --   sending:  claimed less than 10 minutes ago (a notifier holds it);
---   retrying: claimed 10-60 minutes ago with no live owner; the next claim
---             sends it again under the same key;
+--   retrying: claimed 10-60 minutes ago with no live owner, or an uncertain
+--             failure inside the key window; the next claim sends it again
+--             under the same key;
 --   failed:   the provider rejected it; the next claim sends it again;
---   in_doubt: the send may have arrived, and the key window (60 minutes)
+--   gave_up:  the provider rejected it 5 times; no claim takes it again;
+--   in_doubt: a send of it can have arrived, and the key window (60 minutes)
 --             is over. Nothing sends it again automatically.
 CREATE OR REPLACE FUNCTION public.schedule_notification_state(
-  p_status TEXT, p_uncertain BOOLEAN, p_claimed_at TIMESTAMPTZ, p_created_at TIMESTAMPTZ
+  p_status TEXT, p_uncertain BOOLEAN, p_claimed_at TIMESTAMPTZ, p_created_at TIMESTAMPTZ, p_attempts INTEGER
 )
 RETURNS TEXT
 LANGUAGE sql
@@ -140,11 +142,12 @@ SET search_path = public, pg_temp
 AS $$
   SELECT CASE
     WHEN p_status IS NULL THEN 'pending'
-    WHEN p_status = 'failed' AND p_uncertain AND p_created_at < now() - interval '60 minutes' THEN 'in_doubt'
-    WHEN p_status = 'failed' THEN 'failed'
-    WHEN p_created_at < now() - interval '60 minutes' THEN 'in_doubt'
-    WHEN p_claimed_at < now() - interval '10 minutes' THEN 'retrying'
-    ELSE 'sending'
+    WHEN p_status = 'claimed' AND p_claimed_at >= now() - interval '10 minutes' THEN 'sending'
+    WHEN p_uncertain AND p_created_at < now() - interval '60 minutes' THEN 'in_doubt'
+    WHEN p_status = 'claimed' AND p_created_at < now() - interval '60 minutes' THEN 'in_doubt'
+    WHEN p_uncertain OR p_status = 'claimed' THEN 'retrying'
+    WHEN p_attempts >= 5 THEN 'gave_up'
+    ELSE 'failed'
   END;
 $$;
 
@@ -189,7 +192,7 @@ BEGIN
          l.shift_id,
          public.schedule_shift_summary(l.before_data),
          public.schedule_shift_summary(l.after_data),
-         public.schedule_notification_state(n.status, n.uncertain, n.claimed_at, n.created_at),
+         public.schedule_notification_state(n.status, n.uncertain, n.claimed_at, n.created_at, n.attempts),
          n.id
   FROM public.schedule_change_recipients(p_restaurant_id, p_from, p_to) r
   JOIN public.schedule_change_logs l ON l.id = r.change_log_id
@@ -260,7 +263,7 @@ BEGIN
 
   RETURN QUERY
   WITH recips AS (
-    -- One call for the whole week (by id), not one call per row.
+    -- One recipient call for the whole week, by id.
     SELECT r.change_log_id, r.employee_id
     FROM public.schedule_change_recipients(p_restaurant_id, NULL, NULL, v_ids) r
   ),
@@ -293,7 +296,7 @@ BEGIN
            ) ORDER BY ce.name) AS list
     FROM public.schedule_notification_changes c
     JOIN public.schedule_notifications n ON n.id = c.notification_id
-    LEFT JOIN public.employees ce ON ce.id = c.employee_id
+    LEFT JOIN public.employees ce ON ce.id = c.employee_id AND ce.restaurant_id = p_restaurant_id
     WHERE c.change_log_id = ANY(v_ids)
     GROUP BY c.change_log_id
   )
@@ -313,7 +316,7 @@ BEGIN
          COALESCE(nt.list, '[]'::jsonb),
          COALESCE(o.pending, '[]'::jsonb)
   FROM public.schedule_change_logs l
-  LEFT JOIN public.employees e ON e.id = l.employee_id
+  LEFT JOIN public.employees e ON e.id = l.employee_id AND e.restaurant_id = p_restaurant_id
   LEFT JOIN public.user_restaurants m ON m.user_id = l.changed_by AND m.restaurant_id = p_restaurant_id
   LEFT JOIN LATERAL (
     SELECT pr.full_name FROM public.profiles pr WHERE pr.user_id = l.changed_by LIMIT 1

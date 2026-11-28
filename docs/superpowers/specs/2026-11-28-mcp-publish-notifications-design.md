@@ -190,7 +190,7 @@ per-shift `unpublished` row never becomes pending after a republish.
 
 | Function | Security | Purpose |
 |---|---|---|
-| `get_schedule_pending_notifications(restaurant, from_date?, to_date?)` | definer, explicit check | Pending pairs. State `pending`, `sending`, `retrying`, `failed`, or `in_doubt`. |
+| `get_schedule_pending_notifications(restaurant, from_date?, to_date?)` | definer, explicit check | Pending pairs. State `pending`, `sending`, `retrying`, `failed`, `gave_up`, or `in_doubt`. |
 | `get_schedule_week_change_log(restaurant, from_date, to_date)` | definer, explicit check | Change rows of the range, the actor's profile name (only for a member of the restaurant; no email), the notifications, and the employees still pending. |
 | `claim_schedule_notifications(restaurant, from_date, to_date, source, publication_id, change_log_id?)` | definer, service role | Checks that the publication belongs to the restaurant. Locks with `pg_advisory_xact_lock(hashtext('schedule_notifications'), hashtext(restaurant_id::text))`. Takes back eligible rows. Makes new rows for free pairs. Returns rows and their changes. |
 | `mark_schedule_notification(id, status, channels, error, uncertain)` | definer, service role | Writes `sent`, `skipped`, `failed`, or `deferred` (stored as `failed`; the attempt is given back). |
@@ -382,6 +382,16 @@ first invariant.
   that week), so a retry sends the same body under the same key.
 - TLA+: a `SendTimeout` step (delivered, recorded as an uncertain failure)
   is in the model. All invariants still hold.
+- Phase 7d re-review:
+  - `uncertain` stays true for the life of a row. A take-back of a stale
+    claim sets it, and a later deferral or clean failure keeps it.
+  - A Resend 5xx counts as uncertain, the same as no answer.
+  - A row that failed 5 times shows as `gave_up`. A claimed row that a
+    notifier holds shows as `sending` first.
+  - The confirm reads `shift_count` from the publication after the RPC,
+    not a count taken before it.
+  - The answer deadline counts from the request start.
+  - The change log joins employees of this restaurant only.
 
 ## Decisions (approved by the user, 2026-11-28)
 

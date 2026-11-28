@@ -12832,6 +12832,7 @@ export type Database = {
       }
       schedule_notification_state: {
         Args: {
+          p_attempts: number
           p_claimed_at: string
           p_created_at: string
           p_status: string

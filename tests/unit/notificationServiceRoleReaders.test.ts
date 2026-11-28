@@ -59,7 +59,8 @@ describe('the schedule notification senders read employees as service_role', () 
   const source = readSource('supabase/functions/_shared/scheduleNotificationSenders.ts');
 
   it('reads employees (with email) through ctx.serviceClient', () => {
-    expect(source).toMatch(/await ctx\.serviceClient\s*\.from\('employees'\)\s*\.select\('id, name, email, user_id'\)/);
+    expect(source).toMatch(/await ctx\.serviceClient\s*\.from\(table\)/);
+    expect(source).toContain("selectByIds<DeliveryEmployee>('employees', 'id, name, email, user_id', ids)");
   });
 });
 

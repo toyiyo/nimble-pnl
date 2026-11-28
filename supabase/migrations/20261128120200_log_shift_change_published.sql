@@ -12,9 +12,10 @@
 --   20260721140000_open_shift_claim_authz_guard.sql:316-322, :442-449).
 -- * The `updated` branch logs only when a field that the employee sees
 --   changes: start_time, end_time, employee_id, position, break_duration,
---   notes, or a move to or from status 'cancelled'. Before, every UPDATE of a published shift wrote a row, so a
---   no-op Sling upsert (20260223100100_sling_sync_rpc.sql:65-73) or a clock-in
---   status change made a false "your shift changed" notification.
+--   notes, or a move to or from status 'cancelled'. A no-op UPDATE (a Sling
+--   upsert, 20260223100100_sling_sync_rpc.sql:65-73, or a clock-in status
+--   change) must not log a row, or it sends a false "your shift changed"
+--   notification.
 -- * SET search_path on this SECURITY DEFINER function.
 -- * cascade_batch_id and notified_at stay NULL here, so the cascade undo
 --   predicate (20260804130000_template_hours_cascade.sql:347-356) still sees

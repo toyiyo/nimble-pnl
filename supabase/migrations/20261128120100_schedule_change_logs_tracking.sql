@@ -93,34 +93,27 @@ CREATE TRIGGER schedule_change_log_fill_dates
   FOR EACH ROW
   EXECUTE FUNCTION public.schedule_change_log_fill_dates();
 
--- Backfill dates for the last 90 days only. One join to restaurants, and the
--- zone is checked against pg_timezone_names, so no per-row function call or
--- subtransaction runs. tracked stays false on these rows.
+-- Backfill dates for the last 90 days only. The zone is resolved once per
+-- restaurant with the same rule as the trigger (schedule_restaurant_tz), not
+-- once per row. tracked stays false on these rows.
 UPDATE public.schedule_change_logs l
 SET shift_date_before = CASE WHEN NULLIF(l.before_data->>'start_time', '') IS NOT NULL
       THEN ((l.before_data->>'start_time')::timestamptz AT TIME ZONE z.tz)::date END,
     shift_date_after = CASE WHEN NULLIF(l.after_data->>'start_time', '') IS NOT NULL
       THEN ((l.after_data->>'start_time')::timestamptz AT TIME ZONE z.tz)::date END
 FROM (
-  SELECT r.id,
-         CASE WHEN EXISTS (SELECT 1 FROM pg_timezone_names t WHERE t.name = r.timezone)
-              THEN r.timezone ELSE 'UTC' END AS tz
+  SELECT r.id, public.schedule_restaurant_tz(r.id) AS tz
   FROM public.restaurants r
 ) z
 WHERE z.id = l.restaurant_id
   AND l.changed_at >= now() - interval '90 days'
   AND (l.before_data ? 'start_time' OR l.after_data ? 'start_time');
 
--- The change log reads by date. Pending and the claim read tracked rows only.
+-- The change log, pending, and the claim read by date. Old rows without
+-- dates stay out of these indexes; `tracked` is a filter on the heap row.
 CREATE INDEX IF NOT EXISTS idx_schedule_change_logs_restaurant_date_after
   ON public.schedule_change_logs (restaurant_id, shift_date_after)
   WHERE shift_date_after IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_schedule_change_logs_restaurant_date_before
   ON public.schedule_change_logs (restaurant_id, shift_date_before)
   WHERE shift_date_before IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_schedule_change_logs_tracked_after
-  ON public.schedule_change_logs (restaurant_id, shift_date_after)
-  WHERE tracked;
-CREATE INDEX IF NOT EXISTS idx_schedule_change_logs_tracked_before
-  ON public.schedule_change_logs (restaurant_id, shift_date_before)
-  WHERE tracked;

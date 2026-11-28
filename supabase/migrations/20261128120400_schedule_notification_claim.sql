@@ -16,6 +16,10 @@
 --     less than 60 minutes old, inside the provider idempotency window.
 -- An older uncertain or claimed row is never sent again by this function.
 -- get_schedule_pending_notifications shows it as in_doubt.
+--
+-- `uncertain` stays true for the life of a row, once a send of it can have
+-- arrived: a timeout, or a take-back of a stale claim (the old run can have
+-- sent it). A later clean failure or a deferral does not clear it.
 
 CREATE OR REPLACE FUNCTION public.claim_schedule_notifications(
   p_restaurant_id UUID,
@@ -57,7 +61,7 @@ BEGIN
     SET status = 'claimed',
         claimed_at = now(),
         attempts = n.attempts + 1,
-        uncertain = false,
+        uncertain = n.uncertain OR n.status = 'claimed',
         last_error = NULL
     WHERE n.restaurant_id = p_restaurant_id
       AND (
@@ -147,7 +151,7 @@ BEGIN
 
   UPDATE public.schedule_notifications
   SET status = CASE WHEN p_status = 'deferred' THEN 'failed' ELSE p_status END,
-      uncertain = (p_status = 'failed' AND COALESCE(p_uncertain, false)),
+      uncertain = uncertain OR (p_status = 'failed' AND COALESCE(p_uncertain, false)),
       attempts = CASE WHEN p_status = 'deferred' THEN GREATEST(attempts - 1, 0) ELSE attempts END,
       channels = COALESCE(p_channels, '{}'),
       last_error = LEFT(p_error, 500),

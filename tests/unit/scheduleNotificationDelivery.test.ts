@@ -298,6 +298,28 @@ describe('deliverClaimed', () => {
     expect(deps.mark).toHaveBeenCalledWith('n1', 'sent', ['email'], null, false);
   });
 
+  it('passes the rest of the run budget to the sender', async () => {
+    let t = 0;
+    const sendEmail = vi.fn(async () => 'sent' as const);
+    const deps = makeDeps({ now: () => t, budgetMs: 1000, sendEmail, sendPush: null });
+    t = 0;
+    await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
+    expect(vi.mocked(sendEmail).mock.calls[0][3]).toBe(1000);
+  });
+
+  it('reads a shift that comes back from cancelled as a new shift', () => {
+    const lines = buildChangeLines(
+      [change({
+        change_type: 'updated',
+        before_data: shift(ANA, '2030-01-07T16:00:00Z', '2030-01-08T00:00:00Z', { status: 'cancelled' }),
+        after_data: shift(ANA, '2030-01-07T16:00:00Z', '2030-01-08T00:00:00Z', { status: 'scheduled' }),
+      })],
+      ANA,
+      TZ,
+    );
+    expect(lines[0].kind).toBe('added');
+  });
+
   it('marks a timed-out email as an uncertain failure', async () => {
     const deps = makeDeps({ sendEmail: vi.fn(async () => 'uncertain' as const), sendPush: null });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
@@ -339,7 +361,7 @@ describe('summarizeOutcomes and buildNotifyResponse', () => {
   });
 
   it('counts each status and answers 200 when nobody was missed', () => {
-    expect(summarizeOutcomes([outcome('sent'), outcome('skipped')])).toEqual({ sent: 1, skipped: 1, failed: 0, deferred: 0, httpStatus: 200 });
+    expect(summarizeOutcomes([outcome('sent'), outcome('skipped')])).toEqual({ sent: 1, skipped: 1, failed: 0, deferred: 0, notReached: 0, httpStatus: 200 });
   });
 
   it('answers 502 when a row failed or was deferred', () => {

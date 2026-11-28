@@ -3782,13 +3782,14 @@ function toolErrorResponse(status: number, error: Record<string, unknown>): Resp
  * its own owner/manager check: the same path as the UI publish.
  */
 // The MCP forward stops at 25 s (FORWARD_TIMEOUT_MS in mcp/index.ts). The
-// tool answers within 18 s of dispatch, so the auth checks before it fit too.
+// publish tools answer within 18 s of the request start, so the MCP hop and
+// a cold start also fit.
 const PUBLISH_TOOL_ANSWER_MS = 18_000;
-// The notify call keeps on after the tool answers (waitUntil); this bounds it.
+// The notify call continues after the tool answers (waitUntil); this bounds it.
 const NOTIFY_FETCH_TIMEOUT_MS = 120_000;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function publishToolDeps(supabase: any, authHeader: string, tz: string): PublishToolDeps { // supabase-js client, untyped in this file
+function publishToolDeps(supabase: any, authHeader: string, tz: string, requestStartedAt: number): PublishToolDeps { // supabase-js client, untyped in this file
   const url = `${(Deno.env.get('SUPABASE_URL') ?? '').replace(/\/+$/, '')}/functions/v1/notify-schedule-published`;
   const edgeRuntime = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
   return {
@@ -3816,11 +3817,12 @@ function publishToolDeps(supabase: any, authHeader: string, tz: string): Publish
       return { status: res.status, body: parsed };
     },
     waitUntil: edgeRuntime ? (p) => edgeRuntime.waitUntil(p) : undefined,
-    answerBy: Date.now() + PUBLISH_TOOL_ANSWER_MS,
+    answerBy: requestStartedAt + PUBLISH_TOOL_ANSWER_MS,
   };
 }
 
 serve(async (req) => {
+  const requestStartedAt = Date.now();
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -4029,13 +4031,13 @@ serve(async (req) => {
         result = await executeCreateCategorizationRule(args, restaurant_id, supabase);
         break;
       case 'publish_week':
-        result = await runPublishWeek(args, restaurant_id, publishToolDeps(supabase, authHeader, restaurantTimeZone));
+        result = await runPublishWeek(args, restaurant_id, publishToolDeps(supabase, authHeader, restaurantTimeZone, requestStartedAt));
         break;
       case 'get_week_change_log':
-        result = await runGetWeekChangeLog(args, restaurant_id, publishToolDeps(supabase, authHeader, restaurantTimeZone));
+        result = await runGetWeekChangeLog(args, restaurant_id, publishToolDeps(supabase, authHeader, restaurantTimeZone, requestStartedAt));
         break;
       case 'get_pending_notifications':
-        result = await runGetPendingNotifications(args, restaurant_id, publishToolDeps(supabase, authHeader, restaurantTimeZone));
+        result = await runGetPendingNotifications(args, restaurant_id, publishToolDeps(supabase, authHeader, restaurantTimeZone, requestStartedAt));
         break;
       default:
         throw new Error(`Unknown tool: ${tool_name}`);

@@ -116,6 +116,12 @@ describe('normalizeTemplateInput', () => {
     expect(fields({ ...base, staff_needed: 1.5 })).toEqual(['staff_needed']);
   });
 
+  it('rejects a staff count or a break above the Postgres integer limit', () => {
+    expect(ok({ ...base, staff_needed: 2147483647 }).capacity).toBe(2147483647);
+    expect(fields({ ...base, staff_needed: 2147483648 })).toEqual(['staff_needed']);
+    expect(fields({ ...base, break_minutes: 2147483648 })).toEqual(['break_minutes']);
+  });
+
   it('rejects unknown fields so a wrong name is not dropped', () => {
     expect(fields({ ...base, capacity: 3 })).toEqual(['capacity']);
   });

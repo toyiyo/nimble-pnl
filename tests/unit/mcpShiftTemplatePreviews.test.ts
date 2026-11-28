@@ -196,6 +196,39 @@ describe('buildUpdatePreview', () => {
     });
   });
 
+  it('does not claim extra open spots when the same update hides the template', () => {
+    const preview = buildUpdatePreview(
+      [{ current: current(), merged: merged({ capacity: 4, is_active: false }), openSpots: 7 }],
+      TZ,
+    );
+    expect(preview.templates[0].open_spots).toEqual({
+      upcoming_open_spots_28_days: 7,
+      change_per_slot_day: null,
+      text:
+        'The template is hidden after the update, so it gives no open spots. ' +
+        'Its 7 open spots in the next 28 days go away. ' +
+        'The new staff_needed applies when the template is active again.',
+    });
+  });
+
+  it('gives a compact form with fewer samples and one shared notes list', () => {
+    const samples = Array.from({ length: 5 }, (_, i) => ({
+      start_time: `2026-12-0${i + 1}T16:00:00Z`,
+      end_time: `2026-12-0${i + 1}T20:00:00Z`,
+      employee_name: 'Ana',
+      is_published: false,
+    }));
+    const preview = buildUpdatePreview(
+      [{ current: current(), merged: merged({ days: [1, 2] }), linkedShifts: { count: 5, samples } }],
+      TZ,
+      { maxSamples: 3, sharedNotes: true },
+    );
+    expect(preview.templates[0].linked_shifts?.samples).toHaveLength(3);
+    expect(preview.templates[0].linked_shifts?.notes).toBeUndefined();
+    expect(preview.linked_shift_notes?.length).toBeGreaterThan(0);
+    expect(preview.shift_samples_cut_to).toBe(3);
+  });
+
   it('shows a restore of a hidden template', () => {
     const preview = buildUpdatePreview(
       [{ current: current({ is_active: false }), merged: merged({ is_active: true }) }],

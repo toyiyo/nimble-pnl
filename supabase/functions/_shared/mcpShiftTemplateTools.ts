@@ -14,6 +14,10 @@ export const MAX_TEXT_LENGTH = 100;
 
 const DAY_NAMES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+// The same pattern as mcp_shift_template_lock_rows in SQL.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// The upper limit of a Postgres integer column.
+const MAX_DB_INTEGER = 2147483647;
 // A TIME column can come back as "HH:MM:SS". The current row accepts it.
 const DB_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d(\.\d+)?)?$/;
 
@@ -145,8 +149,8 @@ function parseInteger(
   errors: FieldError[],
 ): number {
   if (value === undefined) return fallback;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < min) {
-    errors.push({ field, message: `${field} must be an integer >= ${min}` });
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > MAX_DB_INTEGER) {
+    errors.push({ field, message: `${field} must be an integer from ${min} to ${MAX_DB_INTEGER}` });
     return fallback;
   }
   return value;
@@ -494,8 +498,10 @@ export interface UpdatePreviewRow {
   template_id: string;
   name: string;
   changes: Record<string, FieldChange>;
-  linked_shifts?: { count: number; samples: LocalShiftSample[]; notes: string[] };
-  open_spots?: { upcoming_open_spots_28_days: number; change_per_slot_day: number; text: string };
+  /** `notes` is absent when the preview holds one shared `linked_shift_notes` list. */
+  linked_shifts?: { count: number; samples: LocalShiftSample[]; notes?: string[] };
+  /** `change_per_slot_day` is null when the template is hidden after the update. */
+  open_spots?: { upcoming_open_spots_28_days: number; change_per_slot_day: number | null; text: string };
 }
 
 export interface UpdatePreviewInput {
@@ -508,6 +514,16 @@ export interface UpdatePreviewInput {
 export interface UpdatePreview {
   tz: string;
   templates: UpdatePreviewRow[];
+  /** Set in a compact preview: the linked-shift notes once, not once per row. */
+  linked_shift_notes?: string[];
+  /** Set in a compact preview: each row shows at most this many shift samples. */
+  shift_samples_cut_to?: number;
+}
+
+/** Options for a compact update preview. The tool uses them when the full preview is too large. */
+export interface UpdatePreviewOptions {
+  maxSamples?: number;
+  sharedNotes?: boolean;
 }
 
 export type DeleteMode = 'hide' | 'delete';
@@ -633,7 +649,11 @@ function diffRow(current: TemplateRow, merged: MergedTemplate): Record<string, F
   return changes;
 }
 
-export function buildUpdatePreview(items: UpdatePreviewInput[], tz: string): UpdatePreview {
+export function buildUpdatePreview(
+  items: UpdatePreviewInput[],
+  tz: string,
+  { maxSamples = MAX_SHIFT_SAMPLES, sharedNotes = false }: UpdatePreviewOptions = {},
+): UpdatePreview {
   const templates = items.map(({ current, merged, linkedShifts, openSpots }) => {
     const changes = diffRow(current, merged);
     const row: UpdatePreviewRow = { template_id: current.id, name: merged.name, changes };
@@ -641,25 +661,44 @@ export function buildUpdatePreview(items: UpdatePreviewInput[], tz: string): Upd
     if (hoursChanged && linkedShifts) {
       row.linked_shifts = {
         count: linkedShifts.count,
-        samples: linkedShifts.samples.slice(0, MAX_SHIFT_SAMPLES).map((s) => toLocalSample(s, tz)),
-        notes: LINKED_SHIFT_NOTES,
+        samples: linkedShifts.samples.slice(0, Math.min(maxSamples, MAX_SHIFT_SAMPLES)).map((s) => toLocalSample(s, tz)),
+        ...(sharedNotes ? {} : { notes: LINKED_SHIFT_NOTES }),
       };
     }
-    if ('staff_needed' in changes) {
-      const open = openSpots ?? 0;
-      const delta = merged.capacity - current.capacity;
-      const sign = delta > 0 ? '+' : '';
-      row.open_spots = {
-        upcoming_open_spots_28_days: open,
-        change_per_slot_day: delta,
-        text:
-          `The template has ${plural(open, 'open spot')} in the next 28 days. ` +
-          `Each slot day changes by ${sign}${delta} spots.`,
-      };
-    }
+    if ('staff_needed' in changes) row.open_spots = openSpotsChange(current, merged, openSpots ?? 0);
     return row;
   });
-  return { tz, templates };
+  const preview: UpdatePreview = { tz, templates };
+  if (sharedNotes && templates.some((t) => t.linked_shifts)) preview.linked_shift_notes = LINKED_SHIFT_NOTES;
+  if (maxSamples < MAX_SHIFT_SAMPLES) preview.shift_samples_cut_to = maxSamples;
+  return preview;
+}
+
+/** The open-spot effect of a staff_needed change. A hidden template has no open spots. */
+function openSpotsChange(
+  current: TemplateRow,
+  merged: MergedTemplate,
+  open: number,
+): NonNullable<UpdatePreviewRow['open_spots']> {
+  if (!merged.is_active) {
+    const lost = current.is_active ? `Its ${plural(open, 'open spot')} in the next 28 days go away. ` : '';
+    return {
+      upcoming_open_spots_28_days: open,
+      change_per_slot_day: null,
+      text:
+        `The template is hidden after the update, so it gives no open spots. ${lost}` +
+        'The new staff_needed applies when the template is active again.',
+    };
+  }
+  const delta = merged.capacity - current.capacity;
+  const sign = delta > 0 ? '+' : '';
+  return {
+    upcoming_open_spots_28_days: open,
+    change_per_slot_day: delta,
+    text:
+      `The template has ${plural(open, 'open spot')} in the next 28 days. ` +
+      `Each slot day changes by ${sign}${delta} spots.`,
+  };
 }
 
 function hideImpact(): string[] {
@@ -728,6 +767,10 @@ type ToolFailure = Extract<ToolResult, { ok: false }>;
 const TEMPLATE_COLUMNS =
   'id, name, position, area, days, start_time, end_time, break_duration, capacity, is_active, updated_at';
 const LIST_CAP = 500;
+// The MCP handler cuts a tool result at 40,000 characters (MAX_TOOL_TEXT_CHARS
+// in mcpHandler.ts). A cut preview loses its preview_token, so a preview must
+// fit below this budget. The margin covers the result wrapper.
+export const PREVIEW_TEXT_BUDGET = 36_000;
 const OPEN_SPOT_DAYS = 28;
 const SAMPLE_QUERY_CAP = 500;
 const WRITE_RPC_BY_TOOL: Record<ShiftTemplateWriteToolName, string> = {
@@ -882,7 +925,8 @@ interface WriteContext {
 /** Preview: make the token. Confirm: check the token, then call the write RPC. */
 interface PreviewConfirmSteps {
   normalizedArgs: unknown;
-  preview: () => Promise<{ data: object; rows: PreviewFingerprint[] }>;
+  /** `compact` holds smaller forms of `data`, largest first, for a preview over the text budget. */
+  preview: () => Promise<{ data: object; rows: PreviewFingerprint[]; compact?: object[] }>;
   rpcParams: (payload: PreviewTokenPayload) => Record<string, unknown>;
   /** The template ids the token rows must hold, in order. Create has none. */
   tokenIds?: string[];
@@ -902,7 +946,14 @@ async function previewOrConfirm(
     const preview_token = encodePreviewToken({
       v: 1, tool: ctx.name, user_id: userId, exp: nowSec + PREVIEW_TOKEN_TTL_SECONDS, args_sha256: argsHash, rows: built.rows,
     });
-    return { ok: true, data: { preview: true, ...built.data, preview_token } };
+    for (const data of [built.data, ...(built.compact ?? [])]) {
+      const result = { preview: true, ...data, preview_token };
+      if (JSON.stringify(result).length <= PREVIEW_TEXT_BUDGET) return { ok: true, data: result };
+    }
+    return fail(
+      'PREVIEW_TOO_LARGE',
+      'The preview is too large for one tool result. No row changed. Split the batch into smaller calls.',
+    );
   }
   if (ctx.args.confirmed !== true) {
     return fail('INVALID_ARGUMENTS', 'Set preview: true first. Then send confirmed: true with the preview_token.');
@@ -994,7 +1045,10 @@ function readIds(value: unknown, field: string): { ids: string[] } | { error: st
   const countError = checkRowCount(value, field);
   if (countError) return { error: countError };
   const ids = value as unknown[];
-  if (!ids.every((id) => typeof id === 'string' && id !== '')) return { error: `${field} must hold template ids` };
+  const bad = ids.findIndex((id) => typeof id !== 'string' || !UUID_RE.test(id));
+  if (bad !== -1) return { error: `row ${bad}: template_id must be a template id (a uuid) from list_shift_templates` };
+  const repeated = ids.findIndex((id, index) => ids.indexOf(id) !== index);
+  if (repeated !== -1) return { error: `row ${repeated}: template ${ids[repeated]} is repeated; send each template once` };
   return { ids: ids as string[] };
 }
 
@@ -1012,7 +1066,7 @@ async function runUpdate(ctx: WriteContext): Promise<ToolResult> {
   if (countError) return fail('INVALID_ARGUMENTS', countError);
   const patches = ctx.args.updates as Record<string, unknown>[];
   const read = readIds(patches.map((p) => (isPlainObject(p) ? p.template_id : undefined)), 'updates');
-  if ('error' in read) return fail('INVALID_ARGUMENTS', 'Each row in updates needs a template_id.');
+  if ('error' in read) return fail('INVALID_ARGUMENTS', `Each row in updates needs its own template_id: ${read.error}`);
   const ids = read.ids;
   const current = await loadTemplates(ctx.supabase, ctx.restaurantId, ids);
   const missing = notFound(ids, current);
@@ -1041,16 +1095,27 @@ async function runUpdate(ctx: WriteContext): Promise<ToolResult> {
         hoursTouched ? loadShiftSamples(ctx.supabase, ctx.restaurantId, ids, ctx.now) : Promise.resolve(new Map()),
         staffTouched ? loadOpenSpots(ctx.supabase, ctx.restaurantId, ctx.tz, ctx.now) : Promise.resolve(new Map()),
       ]);
-      const data = buildUpdatePreview(
-        merged.map((m) => ({
-          current: byId.get(m.id)!,
-          merged: m,
-          linkedShifts: { count: impact.get(m.id)?.future_linked_shifts ?? 0, samples: samples.get(m.id) ?? [] },
-          openSpots: spots.get(m.id) ?? 0,
-        })),
-        ctx.tz,
-      );
-      return { data, rows: ids.map((id) => ({ id, updated_at: impact.get(id)?.updated_at_text ?? '' })) };
+      // The diff uses the first read. The token uses the impact read. Read the
+      // rows again: a changed updated_at means an edit between the reads.
+      const again = await loadTemplates(ctx.supabase, ctx.restaurantId, ids);
+      const stampNow = new Map(again.map((r) => [r.id, r.updated_at]));
+      if (ids.some((id) => stampNow.get(id) !== byId.get(id)!.updated_at)) {
+        throw new ToolResultSignal(fail('STALE_PREVIEW', SQLSTATE_HINTS.STALE_PREVIEW));
+      }
+      const items = merged.map((m) => ({
+        current: byId.get(m.id)!,
+        merged: m,
+        linkedShifts: { count: impact.get(m.id)?.future_linked_shifts ?? 0, samples: samples.get(m.id) ?? [] },
+        openSpots: spots.get(m.id) ?? 0,
+      }));
+      return {
+        data: buildUpdatePreview(items, ctx.tz),
+        compact: [
+          buildUpdatePreview(items, ctx.tz, { maxSamples: 3, sharedNotes: true }),
+          buildUpdatePreview(items, ctx.tz, { maxSamples: 0, sharedNotes: true }),
+        ],
+        rows: ids.map((id) => ({ id, updated_at: impact.get(id)?.updated_at_text ?? '' })),
+      };
     },
     rpcParams: (payload) => {
       const stamps = new Map(payload.rows.map((r) => [r.id, r.updated_at]));

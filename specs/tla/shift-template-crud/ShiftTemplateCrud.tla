@@ -62,9 +62,12 @@ LinkedShifts == {s \in Shifts : shiftTpl[s] = "t1"}
 LiveClaims == {c \in Claims : claimSt[c] # "none"}
 
 \* The true state that a confirm of op acts on. Update touches only the
-\* template row. Hard delete also changes every linked shift and claim.
+\* template row, so its projection holds no shifts and no claims. A claim
+\* change then does not make an update stale. Hard delete also changes every
+\* linked shift and claim.
+NoClaims == [c \in Claims |-> "none"]
 Truth(op) == IF op = "update"
-             THEN [exists |-> t1Exists, ver |-> t1Ver, shifts |-> {}, claims |-> claimSt]
+             THEN [exists |-> t1Exists, ver |-> t1Ver, shifts |-> {}, claims |-> NoClaims]
              ELSE [exists |-> t1Exists, ver |-> t1Ver, shifts |-> LinkedShifts, claims |-> claimSt]
 
 \* What the RPC compares. The count-only variant loses the row identity.

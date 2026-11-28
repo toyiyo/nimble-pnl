@@ -457,6 +457,12 @@ BEGIN
       AND t.id = (v_row ->> 'id')::uuid
     RETURNING * INTO v_new;
 
+    -- RLS can filter the row without an error, for example after a permission
+    -- change during the loop. Then stop: the exception rolls back every row.
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'row %: template not found in restaurant', v_idx USING ERRCODE = 'P0002';
+    END IF;
+
     v_out := v_out || public.mcp_shift_template_to_json(v_new);
     v_idx := v_idx + 1;
   END LOOP;
@@ -483,6 +489,7 @@ DECLARE
   v_ids uuid[];
   v_out jsonb;
   v_stale boolean;
+  v_affected integer;
 BEGIN
   PERFORM public.mcp_shift_template_check_batch(p_restaurant_id, p_rows);
   IF p_mode IS NULL OR p_mode NOT IN ('hide', 'delete') THEN
@@ -526,6 +533,14 @@ BEGIN
     DELETE FROM public.shift_templates
     WHERE restaurant_id = p_restaurant_id
       AND id = ANY (v_ids);
+  END IF;
+
+  -- RLS can filter rows without an error. A short count means that some rows
+  -- did not change. The exception rolls back the whole call.
+  GET DIAGNOSTICS v_affected = ROW_COUNT;
+  IF v_affected IS DISTINCT FROM cardinality(v_ids) THEN
+    RAISE EXCEPTION 'NOT_FOUND: the write changed % of % templates', v_affected, cardinality(v_ids)
+      USING ERRCODE = 'P0002';
   END IF;
 
   RETURN jsonb_build_object('mode', p_mode, 'count', cardinality(v_ids), 'rows', v_out);

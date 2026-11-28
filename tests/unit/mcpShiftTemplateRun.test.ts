@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   runShiftTemplateTool,
   mapShiftTemplateRpcError,
+  PREVIEW_TEXT_BUDGET,
 } from '../../supabase/functions/_shared/mcpShiftTemplateTools.ts';
+import { MAX_TOOL_TEXT_CHARS } from '../../supabase/functions/_shared/mcpHandler.ts';
 
 const RID = '11111111-1111-1111-1111-111111111111';
 const USER = '99999999-9999-9999-9999-999999999999';
@@ -16,13 +18,15 @@ type RpcResult = { data?: unknown; error?: { code?: string; message: string } | 
 
 interface MockOptions {
   caps?: Record<string, boolean>;
-  tables?: Record<string, unknown[]>;
+  /** A function gives new rows for each query, in call order. */
+  tables?: Record<string, unknown[] | ((call: number) => unknown[])>;
   rpc?: Record<string, RpcResult>;
 }
 
 function templateRow(id: string, over: Record<string, unknown> = {}) {
   return {
     id,
+    restaurant_id: RID,
     name: `Template ${id.slice(0, 4)}`,
     position: 'Server',
     area: 'Front',
@@ -58,13 +62,29 @@ function mockClient(opts: MockOptions = {}) {
   const caps = { 'view:scheduling': true, 'edit:scheduling': true, ...opts.caps };
   const rpcCalls: { name: string; params: Record<string, unknown> }[] = [];
   const fromCalls: string[] = [];
+  const tableCalls: Record<string, number> = {};
+  // The mock applies eq and in on a column that the row holds. Other filters pass every row.
   const builder = (table: string) => {
     const b: Record<string, unknown> = {};
-    for (const m of ['select', 'eq', 'neq', 'in', 'gt', 'gte', 'lt', 'lte', 'order', 'limit']) {
+    const filters: ((row: Record<string, unknown>) => boolean)[] = [];
+    for (const m of ['select', 'neq', 'gt', 'gte', 'lt', 'lte', 'order', 'limit']) {
       b[m] = () => b;
     }
-    b.then = (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
-      Promise.resolve({ data: opts.tables?.[table] ?? [], error: null }).then(resolve, reject);
+    b.eq = (col: string, value: unknown) => {
+      filters.push((row) => !(col in row) || row[col] === value);
+      return b;
+    };
+    b.in = (col: string, values: unknown[]) => {
+      filters.push((row) => !(col in row) || values.includes(row[col]));
+      return b;
+    };
+    b.then = (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) => {
+      const call = tableCalls[table] ?? 0;
+      tableCalls[table] = call + 1;
+      const source = opts.tables?.[table] ?? [];
+      const rows = (typeof source === 'function' ? source(call) : source) as Record<string, unknown>[];
+      return Promise.resolve({ data: rows.filter((r) => filters.every((f) => f(r))), error: null }).then(resolve, reject);
+    };
     return b;
   };
   const client = {
@@ -266,11 +286,79 @@ describe('runShiftTemplateTool: update', () => {
   });
 
   it('gives NOT_FOUND for a template of another restaurant', async () => {
-    const m = mockClient({ tables: { shift_templates: [templateRow(T1)] } });
+    const OTHER = '55555555-5555-5555-5555-555555555555';
+    const m = mockClient({
+      tables: { shift_templates: [templateRow(T1), templateRow(T2, { restaurant_id: OTHER })] },
+    });
     const res = await runShiftTemplateTool(
       'update_shift_template', { updates: [{ template_id: T2, name: 'X' }], preview: true }, RID, m.client, TZ, NOW,
     );
     expect(res.error.code).toBe('NOT_FOUND');
+  });
+
+  it('gives NOT_FOUND for a well-formed id that no template has', async () => {
+    const m = mockClient({ tables: { shift_templates: [templateRow(T1)] } });
+    const res = await runShiftTemplateTool(
+      'update_shift_template', { updates: [{ template_id: T3, name: 'X' }], preview: true }, RID, m.client, TZ, NOW,
+    );
+    expect(res.error.code).toBe('NOT_FOUND');
+  });
+
+  it('gives INVALID_ARGUMENTS for a malformed id, before any read', async () => {
+    const m = mockClient({ tables: { shift_templates: [templateRow(T1)] } });
+    const res = await runShiftTemplateTool(
+      'update_shift_template', { updates: [{ template_id: 'not-a-uuid', name: 'X' }], preview: true }, RID, m.client, TZ, NOW,
+    );
+    expect(res.error.code).toBe('INVALID_ARGUMENTS');
+    expect(m.fromCalls).toEqual([]);
+  });
+
+  it('gives INVALID_ARGUMENTS for a repeated template_id, before any read', async () => {
+    const m = mockClient({ tables: { shift_templates: [templateRow(T1)] } });
+    const args = { updates: [{ template_id: T1, name: 'A' }, { template_id: T1, staff_needed: 3 }], preview: true };
+    const res = await runShiftTemplateTool('update_shift_template', args, RID, m.client, TZ, NOW);
+    expect(res.error.code).toBe('INVALID_ARGUMENTS');
+    expect(res.error.message).toContain('repeated');
+    expect(m.fromCalls).toEqual([]);
+  });
+
+  it('gives STALE_PREVIEW when the row changes between the template read and the impact read', async () => {
+    const m = mockClient({
+      tables: {
+        shift_templates: (call) =>
+          call === 0 ? [templateRow(T1)] : [templateRow(T1, { name: 'Brunch', updated_at: '2026-11-02T10:00:00+00:00' })],
+      },
+      rpc: { mcp_shift_template_impact: { data: [impactRow(T1)] } },
+    });
+    const res = await runShiftTemplateTool(
+      'update_shift_template', { updates: [{ template_id: T1, name: 'Dinner' }], preview: true }, RID, m.client, TZ, NOW,
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('STALE_PREVIEW');
+  });
+
+  it('cuts a large preview so that it fits the text budget with its token', async () => {
+    const ids = Array.from({ length: 50 }, (_, i) => `${String(i).padStart(8, '0')}-2222-2222-2222-222222222222`);
+    const samples = Array.from({ length: 10 }, (_, i) => ({
+      start_time: `2026-12-${String(i + 1).padStart(2, '0')}T16:00:00Z`,
+      end_time: `2026-12-${String(i + 1).padStart(2, '0')}T20:00:00Z`,
+      is_published: true,
+      employee: { name: 'Alexandra Montgomery-Smith' },
+    }));
+    const m = mockClient({
+      tables: {
+        shift_templates: ids.map((id, i) => templateRow(id, { start_time: `${String(i % 24).padStart(2, '0')}:00:00`, end_time: '23:59:00', area: `Area ${i}` })),
+        shifts: ids.flatMap((id) => samples.map((s) => ({ shift_template_id: id, ...s }))),
+      },
+      rpc: { mcp_shift_template_impact: { data: ids.map((id) => impactRow(id, { future_linked_shifts: 10 })) } },
+    });
+    const args = { updates: ids.map((id) => ({ template_id: id, end_time: '23:30' })), preview: true };
+    const res = await runShiftTemplateTool('update_shift_template', args, RID, m.client, TZ, NOW);
+    expect(res.ok).toBe(true);
+    expect(JSON.stringify(res.data).length).toBeLessThanOrEqual(PREVIEW_TEXT_BUDGET);
+    expect(res.data.preview_token).toEqual(expect.any(String));
+    expect(res.data.shift_samples_cut_to).toBeDefined();
+    expect(PREVIEW_TEXT_BUDGET).toBeLessThan(MAX_TOOL_TEXT_CHARS);
   });
 });
 

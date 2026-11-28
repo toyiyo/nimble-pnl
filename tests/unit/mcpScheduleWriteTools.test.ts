@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 
 import {
   buildPreview,
+  confirmShiftWrite,
   loadShiftForWrite,
   previewTokenInputFor,
   ShiftWriteError,
@@ -17,13 +18,34 @@ interface FakeState {
   rpcCalls: { name: string; args: Row }[];
   rpcData: Record<string, unknown>;
   selects: { table: string; columns: string; eqs: [string, unknown][] }[];
+  mutations: { table: string; kind: 'update' | 'delete'; values: Row | null; eqs: [string, unknown][] }[];
+  invokes: { name: string; body: unknown }[];
+  invokeResult: () => Promise<{ data: unknown; error: unknown }>;
+  /** The updated_at that the fake BEFORE UPDATE trigger writes. */
+  nextUpdatedAt: string;
 }
 
-const state: FakeState = { rows: {}, caps: {}, rpcCalls: [], rpcData: {}, selects: [] };
+const state: FakeState = {
+  rows: {},
+  caps: {},
+  rpcCalls: [],
+  rpcData: {},
+  selects: [],
+  mutations: [],
+  invokes: [],
+  invokeResult: async () => ({ data: null, error: null }),
+  nextUpdatedAt: '',
+};
 
 /** A fake Supabase client. It applies eq, neq, in, gte, lte, and limit to in-memory rows. */
 function makeSupabase() {
   return {
+    functions: {
+      invoke: async (name: string, opts: { body: unknown }) => {
+        state.invokes.push({ name, body: opts.body });
+        return state.invokeResult();
+      },
+    },
     rpc: async (name: string, args: Row) => {
       state.rpcCalls.push({ name, args });
       if (name === 'user_has_capability') {
@@ -36,11 +58,22 @@ function makeSupabase() {
       const call = { table, columns: '', eqs: [] as [string, unknown][] };
       state.selects.push(call);
       let max = Infinity;
-      const result = () => ({
-        data: (state.rows[table] ?? []).filter((r) => filters.every((f) => f(r))).slice(0, max),
-        error: null,
-      });
+      let mutation: FakeState['mutations'][number] | null = null;
+      const result = () => {
+        const all = state.rows[table] ?? [];
+        const hit = all.filter((r) => filters.every((f) => f(r))).slice(0, max);
+        if (!mutation) return { data: hit, error: null };
+        state.mutations.push({ ...mutation, eqs: call.eqs });
+        if (mutation.kind === 'delete') {
+          state.rows[table] = all.filter((r) => !hit.includes(r));
+          return { data: hit.map((r) => ({ ...r })), error: null };
+        }
+        for (const r of hit) Object.assign(r, mutation.values, { updated_at: state.nextUpdatedAt });
+        return { data: hit.map((r) => ({ ...r })), error: null };
+      };
       const chain: Record<string, unknown> = {
+        update: (v: Row) => ((mutation = { table, kind: 'update', values: v, eqs: [] }), chain),
+        delete: () => ((mutation = { table, kind: 'delete', values: null, eqs: [] }), chain),
         select: (c: string) => ((call.columns = c), chain),
         eq: (c: string, v: unknown) => (call.eqs.push([c, v]), filters.push((r) => r[c] === v), chain),
         neq: (c: string, v: unknown) => (filters.push((r) => r[c] !== v), chain),
@@ -118,6 +151,10 @@ beforeEach(() => {
   state.rpcCalls = [];
   state.rpcData = {};
   state.selects = [];
+  state.mutations = [];
+  state.invokes = [];
+  state.invokeResult = async () => ({ data: { sent: 1, failed: 0 }, error: null });
+  state.nextUpdatedAt = '2026-11-28T15:00:01.111111+00:00';
 });
 
 async function codeOf(p: Promise<unknown>): Promise<string> {
@@ -275,5 +312,167 @@ describe('buildPreview delete_shift', () => {
     expect(out.notifications.will_notify).toEqual([{ id: 'e-ana', name: 'Ana', role: 'removed' }]);
     const input = previewTokenInputFor(RID, 'delete_shift', args, '2026-11-27T10:00:00.654321+00:00');
     expect(await checkPreviewToken(out.preview_token, input)).toBe('ok');
+  });
+});
+
+describe('confirmShiftWrite', () => {
+  const T0 = '2026-11-27T10:00:00.654321+00:00';
+  const T1 = '2026-11-28T15:00:01.111111+00:00';
+  const updateArgs = { shift_id: 's-1', employee_id: 'e-ben', notify: true };
+
+  async function confirmWith(tool: 'update_shift' | 'delete_shift', args: Row) {
+    const p = await buildPreview(makeSupabase(), CTX, tool, args);
+    state.selects = [];
+    return { ...args, confirmed: true, preview_token: p.preview_token };
+  }
+
+  function logRow(id: string, over: Row): Row {
+    return { id, restaurant_id: RID, shift_id: 's-1', change_type: 'updated', changed_at: T1, before_data: {}, ...over };
+  }
+
+  const shiftMutations = () => state.mutations.filter((m) => m.table === 'shifts');
+
+  it('gives PREVIEW_REQUIRED for confirmed true with no token', async () => {
+    const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'update_shift', { ...updateArgs, confirmed: true }));
+    expect(code).toBe('PREVIEW_REQUIRED');
+    expect(shiftMutations()).toHaveLength(0);
+  });
+
+  it('gives PREVIEW_MISMATCH for args that differ from the token, with no update', async () => {
+    const args = await confirmWith('update_shift', updateArgs);
+    const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'update_shift', { ...args, employee_id: 'e-ana' }));
+    expect(code).toBe('PREVIEW_MISMATCH');
+    expect(shiftMutations()).toHaveLength(0);
+    expect(state.invokes).toHaveLength(0);
+  });
+
+  it('gives PREVIEW_MISMATCH for a bad token', async () => {
+    const code = await codeOf(
+      confirmShiftWrite(makeSupabase(), CTX, 'update_shift', { ...updateArgs, confirmed: true, preview_token: 'x.y' }),
+    );
+    expect(code).toBe('PREVIEW_MISMATCH');
+    expect(shiftMutations()).toHaveLength(0);
+  });
+
+  it('runs a CAS update on id, restaurant_id, and the raw token updated_at', async () => {
+    const args = await confirmWith('update_shift', updateArgs);
+    await confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args);
+    const [m] = shiftMutations();
+    expect(m.kind).toBe('update');
+    expect(m.values).toEqual({ employee_id: 'e-ben' });
+    expect(m.eqs).toEqual(expect.arrayContaining([['id', 's-1'], ['restaurant_id', RID], ['updated_at', T0]]));
+  });
+
+  it('gives STALE_PREVIEW for zero CAS rows and a newer updated_at, with no invoke', async () => {
+    const args = await confirmWith('update_shift', updateArgs);
+    state.rows.shifts[0].updated_at = '2026-11-28T14:00:00.000001+00:00';
+    const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args));
+    expect(code).toBe('STALE_PREVIEW');
+    expect(state.invokes).toHaveLength(0);
+  });
+
+  it('gives SHIFT_NOT_FOUND for zero rows and no row', async () => {
+    const args = await confirmWith('delete_shift', { shift_id: 's-1', notify: true });
+    state.rows.shifts = state.rows.shifts.filter((r) => r.id !== 's-1');
+    const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'delete_shift', args));
+    expect(code).toBe('SHIFT_NOT_FOUND');
+    expect(state.invokes).toHaveLength(0);
+  });
+
+  it('gives INVALID_ARGUMENTS when the employee is no longer active', async () => {
+    const args = await confirmWith('update_shift', updateArgs);
+    state.rows.employees_secure[1].is_active = false;
+    const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args));
+    expect(['EMPLOYEE_NOT_FOUND', 'INVALID_ARGUMENTS']).toContain(code);
+    expect(shiftMutations()).toHaveLength(0);
+  });
+
+  it('calls invoke 1 time with the change log row found by changed_at for a published update', async () => {
+    const args = await confirmWith('update_shift', updateArgs);
+    state.rows.schedule_change_logs = [
+      logRow('log-old', { changed_at: '2026-11-28T14:59:00+00:00' }),
+      logRow('log-mine', {}),
+      logRow('log-other-shift', { shift_id: 's-2' }),
+    ];
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args);
+    expect(state.invokes).toEqual([{ name: 'notify-shift-changed', body: { changeLogId: 'log-mine' } }]);
+    const look = state.selects.find((s) => s.table === 'schedule_change_logs')!;
+    expect(look.eqs).toEqual(
+      expect.arrayContaining([['restaurant_id', RID], ['shift_id', 's-1'], ['change_type', 'updated'], ['changed_at', T1]]),
+    );
+    expect(result.changed).toBe(true);
+    expect(result.notification.status).toBe('sent');
+    expect(result.notification.notified.map((n) => n.name).sort()).toEqual(['Ana', 'Ben']);
+  });
+
+  it('calls invoke 0 times for a draft update', async () => {
+    state.rows.shifts[0].is_published = false;
+    const args = await confirmWith('update_shift', updateArgs);
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args);
+    expect(state.invokes).toHaveLength(0);
+    expect(result.changed).toBe(true);
+    expect(result.notification).toEqual({ status: 'none_needed', notified: [] });
+  });
+
+  it('calls invoke 0 times for notify false', async () => {
+    const args = await confirmWith('update_shift', { ...updateArgs, notify: false });
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args);
+    expect(state.invokes).toHaveLength(0);
+    expect(result.notification).toEqual({ status: 'not_requested', notified: [] });
+  });
+
+  it('sends the detach columns for a recurring shift', async () => {
+    state.rows.shifts[0].recurrence_parent_id = 's-parent';
+    state.rows.shifts[0].is_recurring = true;
+    const args = await confirmWith('update_shift', { shift_id: 's-1', position: 'Host', notify: false });
+    await confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args);
+    expect(shiftMutations()[0].values).toEqual({
+      position: 'Host',
+      recurrence_parent_id: null,
+      is_recurring: false,
+      recurrence_pattern: null,
+    });
+  });
+
+  it('gives notification status failed for an invoke error, and the shift still changed', async () => {
+    const args = await confirmWith('update_shift', updateArgs);
+    state.rows.schedule_change_logs = [logRow('log-mine', {})];
+    state.invokeResult = async () => ({
+      data: null,
+      error: { name: 'FunctionsHttpError', message: 'x', context: new Response('{"error":"boom"}', { status: 502 }) },
+    });
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args);
+    expect(state.invokes).toHaveLength(1);
+    expect(result.changed).toBe(true);
+    expect(result.notification.status).toBe('failed');
+    expect(result.notification.notified.map((n) => n.name).sort()).toEqual(['Ana', 'Ben']);
+  });
+
+  it('gives notification status failed for a thrown invoke', async () => {
+    const args = await confirmWith('update_shift', updateArgs);
+    state.rows.schedule_change_logs = [logRow('log-mine', {})];
+    state.invokeResult = async () => {
+      throw new Error('network');
+    };
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args);
+    expect(result.changed).toBe(true);
+    expect(result.notification.status).toBe('failed');
+  });
+
+  it('deletes with the CAS and the select of id, employee_id, is_published, then notifies by before_data', async () => {
+    const args = await confirmWith('delete_shift', { shift_id: 's-1', notify: true });
+    state.rows.schedule_change_logs = [
+      logRow('log-older', { change_type: 'deleted', before_data: { updated_at: '2026-11-26T10:00:00+00:00' } }),
+      logRow('log-mine', { change_type: 'deleted', before_data: { updated_at: '2026-11-27T10:00:00.654321Z' } }),
+    ];
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'delete_shift', args);
+    const [m] = shiftMutations();
+    expect(m.kind).toBe('delete');
+    expect(m.eqs).toEqual(expect.arrayContaining([['id', 's-1'], ['restaurant_id', RID], ['updated_at', T0]]));
+    const del = state.selects.find((s) => s.table === 'shifts' && s.columns === 'id, employee_id, is_published');
+    expect(del).toBeDefined();
+    expect(state.invokes).toEqual([{ name: 'notify-shift-changed', body: { changeLogId: 'log-mine' } }]);
+    expect(result.changed).toBe(true);
+    expect(result.notification.notified.map((n) => n.name)).toEqual(['Ana']);
   });
 });

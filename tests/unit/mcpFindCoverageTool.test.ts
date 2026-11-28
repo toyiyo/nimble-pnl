@@ -187,6 +187,18 @@ describe('runFindCoverage results', () => {
     expect(res.data.data_limits).toBeUndefined();
   });
 
+  it('compares the hour cap on the raw slot length, not the rounded one', async () => {
+    // 34 h 50 min this week. The slot 12:00-17:10 is 5 h 10 min (5.1667 h). Total: exactly 40 h.
+    const shifts = [SHIFT('s1', 'a', '2026-11-30T06:00:00Z', '2026-12-01T16:50:00Z')];
+    const { res } = await run({ ...BASE, start: '12:00', end: '17:10' }, { employees: [EMP('a')], shifts });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const c = res.data.candidates[0];
+    expect(res.data.slot.hours).toBe(5.17);
+    expect(c.hours_left_after_slot).toBe(0);
+    expect(c.flags.map((f) => f.code)).not.toContain('over_hour_cap');
+  });
+
   it('cuts candidates to the limit and keeps the total', async () => {
     const employees = ['a', 'b', 'c'].map((id) => EMP(id));
     const { res } = await run({ ...BASE, limit: 2 }, { employees });

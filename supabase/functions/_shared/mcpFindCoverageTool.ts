@@ -230,7 +230,8 @@ export async function runFindCoverage(
   const startMs = Date.parse(startIso);
   const endMs = Date.parse(endIso);
   if (!(endMs > startMs)) return invalid("The slot has no length in the restaurant time zone.");
-  const slotHours = round2((endMs - startMs) / MS_PER_HOUR);
+  // Raw hours go to the rules. Only the value in the output is rounded.
+  const slotHours = (endMs - startMs) / MS_PER_HOUR;
 
   const weekStart = weekStartDateStr(date);
   const weekEnd = weekEndDateStr(date);
@@ -291,7 +292,7 @@ export async function runFindCoverage(
       start: formatInstant(startIso, tz, "HH:mm"),
       end: formatInstant(endIso, tz, "HH:mm"),
       end_date: localDate(endIso, tz),
-      hours: slotHours,
+      hours: round2(slotHours),
       week_start: weekStart,
       week_end: weekEnd,
     },

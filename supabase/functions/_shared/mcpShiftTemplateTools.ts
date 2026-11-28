@@ -3,6 +3,7 @@
 // SQL is authoritative. This module gives the preview and the row errors.
 
 import { fromBase64Url, toBase64Url } from './hmacToken.ts';
+import { addDaysToDateStr } from './labor/restaurantClock.ts';
 import { ymdInTimeZone } from './restaurantDate.ts';
 
 export const MAX_TEMPLATE_ROWS = 50;
@@ -771,11 +772,6 @@ function must<T>(res: { data: T | null; error: { message: string } | null }, wha
   return (res.data ?? []) as T;
 }
 
-function addDays(ymd: string, days: number): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
-
 function isOvernight(row: { start_time: string; end_time: string }): boolean {
   return hhmm(row.end_time) < hhmm(row.start_time);
 }
@@ -818,7 +814,7 @@ async function loadOpenSpots(supabase: Client, restaurantId: string, tz: string,
   const res = await supabase.rpc('get_open_shifts', {
     p_restaurant_id: restaurantId,
     p_week_start: start,
-    p_week_end: addDays(start, OPEN_SPOT_DAYS - 1),
+    p_week_end: addDaysToDateStr(start, OPEN_SPOT_DAYS - 1),
   });
   const rows = must<{ template_id: string; open_spots: number }[]>(res, 'open spots');
   const out = new Map<string, number>();
@@ -886,7 +882,7 @@ interface WriteContext {
 async function previewOrConfirm(
   ctx: WriteContext,
   normalizedArgs: unknown,
-  preview: () => Promise<{ data: Record<string, unknown>; rows: PreviewFingerprint[] }>,
+  preview: () => Promise<{ data: object; rows: PreviewFingerprint[] }>,
   rpcParams: (payload: PreviewTokenPayload) => Record<string, unknown>,
 ): Promise<ToolResult> {
   const userId = await currentUserId(ctx.supabase);
@@ -913,6 +909,13 @@ async function previewOrConfirm(
 
 function rowErrors(errors: RowError[]): ToolResult {
   return fail('INVALID_ARGUMENTS', 'One or more rows are not valid. No row changed.', { errors });
+}
+
+/** A preview step stops with a full tool result through this signal. */
+class ToolResultSignal extends Error {
+  constructor(readonly result: ToolResult) {
+    super('tool result');
+  }
 }
 
 async function runList(args: Record<string, unknown>, restaurantId: string, supabase: Client, tz: string): Promise<ToolResult> {
@@ -966,18 +969,11 @@ async function runCreate(ctx: WriteContext): Promise<ToolResult> {
     async () => {
       const existing = await loadActiveSlots(ctx.supabase, ctx.restaurantId);
       const slotErrors = checkSlotsInOrder(rows.map((r) => ({ key: slotKey(r), active: true })), existing);
-      if (slotErrors.length) throw new RowErrorSignal(slotErrors);
+      if (slotErrors.length) throw new ToolResultSignal(rowErrors(slotErrors));
       return { data: buildCreatePreview(rows, ctx.tz), rows: [] };
     },
     () => ({ p_restaurant_id: ctx.restaurantId, p_rows: rows.map(toRpcRow) }),
   );
-}
-
-/** A preview step stops with row errors through this signal. */
-class RowErrorSignal extends Error {
-  constructor(readonly errors: RowError[]) {
-    super('row errors');
-  }
 }
 
 function readIds(value: unknown, field: string): { ids: string[] } | { error: string } {
@@ -1024,7 +1020,7 @@ async function runUpdate(ctx: WriteContext): Promise<ToolResult> {
     async () => {
       const existing = await loadActiveSlots(ctx.supabase, ctx.restaurantId);
       const slotErrors = checkSlotsInOrder(merged.map((m) => ({ id: m.id, key: slotKey(m), active: m.is_active })), existing);
-      if (slotErrors.length) throw new RowErrorSignal(slotErrors);
+      if (slotErrors.length) throw new ToolResultSignal(rowErrors(slotErrors));
       const hoursTouched = patches.some((p) => p.days !== undefined || p.start_time !== undefined || p.end_time !== undefined);
       const staffTouched = patches.some((p) => p.staff_needed !== undefined);
       const [impact, samples, spots] = await Promise.all([
@@ -1041,7 +1037,7 @@ async function runUpdate(ctx: WriteContext): Promise<ToolResult> {
         })),
         ctx.tz,
       );
-      return { data: { ...data }, rows: ids.map((id) => ({ id, updated_at: impact.get(id)?.updated_at_text ?? '' })) };
+      return { data, rows: ids.map((id) => ({ id, updated_at: impact.get(id)?.updated_at_text ?? '' })) };
     },
     (payload) => {
       const stamps = new Map(payload.rows.map((r) => [r.id, r.updated_at]));
@@ -1082,17 +1078,10 @@ async function runDelete(ctx: WriteContext): Promise<ToolResult> {
           ? { id: i.template_id, updated_at: i.updated_at_text, shifts_hash: i.shifts_hash, claims_hash: i.claims_hash }
           : { id: i.template_id, updated_at: i.updated_at_text },
       );
-      return { data: { ...buildDeletePreview(mode, items, ctx.tz) }, rows };
+      return { data: buildDeletePreview(mode, items, ctx.tz), rows };
     },
     (payload) => ({ p_restaurant_id: ctx.restaurantId, p_mode: mode, p_rows: payload.rows }),
   );
-}
-
-/** A preview step stops with a full tool result through this signal. */
-class ToolResultSignal extends Error {
-  constructor(readonly result: ToolResult) {
-    super('tool result');
-  }
 }
 
 /**
@@ -1126,7 +1115,6 @@ export async function runShiftTemplateTool(
     if (name === 'update_shift_template') return await runUpdate(ctx);
     return await runDelete(ctx);
   } catch (err) {
-    if (err instanceof RowErrorSignal) return rowErrors(err.errors);
     if (err instanceof ToolResultSignal) return err.result;
     console.error('runShiftTemplateTool failed', { name, restaurantId, err });
     return fail('INTERNAL_ERROR', err instanceof Error ? err.message : 'The tool failed.');

@@ -160,7 +160,9 @@ test.describe('Publish notification ledger', () => {
     expect(['sent', 'failed']).toContain(state.notifications[0].status);
     expect(state.links).toHaveLength(1);
 
-    // The change log dialog shows the new published row.
+    // The change log dialog shows the new published row. The week status
+    // reads fresh data on load, so reload to see the published toolbar.
+    await page.reload();
     await page.getByRole('button', { name: 'Changes' }).click();
     await expect(page.getByRole('dialog').getByText('published', { exact: true })).toBeVisible();
   });

@@ -13,6 +13,7 @@ import {
 import { EMPLOYEE_LABOR_SOURCE } from "./employeeLaborColumns.ts";
 import { localDate } from "./schedulingContext.ts";
 import {
+  MissingConflictRowError,
   RANK_ORDER,
   rankCoverage,
   round2,
@@ -21,6 +22,7 @@ import {
   type CoverageEmployee,
   type CoverageShift,
   type Excluded,
+  type RankKey,
   type SlotConflictRow,
 } from "./findCoverage.ts";
 
@@ -28,7 +30,8 @@ import {
 const MAX_ROWS = 1000;
 const EMPLOYEE_CAP = 500;
 const SHIFT_PAGE = 1000;
-export const SHIFT_PAGE_MAX = 10;
+/** The shift load stops here and fails closed. */
+export const MAX_SHIFT_ROWS = 10_000;
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 100;
 const MS_PER_HOUR = 3_600_000;
@@ -40,7 +43,9 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const SHIFT_COLUMNS = "id, employee_id, start_time, end_time, status, break_duration";
 const EMPLOYEE_COLUMNS = "id, name, position, area, date_of_birth, is_minor";
 
-const LIMIT_NOTES: Record<string, string> = {
+type LimitSource = "employees";
+
+const LIMIT_NOTES: Record<LimitSource, string> = {
   employees: "The employee list hit its row limit. Some employees can be missing.",
 };
 
@@ -57,7 +62,7 @@ export interface FindCoverageData {
     week_start: string;
     week_end: string;
   };
-  rank_order: readonly string[];
+  rank_order: readonly RankKey[];
   candidates: Candidate[];
   candidates_total: number;
   excluded: Excluded[];
@@ -65,7 +70,7 @@ export interface FindCoverageData {
   messages_omitted?: true;
   candidates_cut?: true;
   excluded_cut?: true;
-  data_limits?: { sources: string[]; notes: string[] };
+  data_limits?: { sources: LimitSource[]; notes: string[] };
 }
 
 export type FindCoverageResult =
@@ -133,7 +138,11 @@ function must<T>(res: { data: T | null; error: { message: string } | null }, lab
   return (res.data ?? []) as T;
 }
 
-/** Page through the live shifts that start in the window. PostgREST cuts one response at max_rows. */
+/**
+ * Page through the live shifts that start in the window. Each page starts after the rows
+ * already read, and the loop stops only on an empty page. So a max_rows below SHIFT_PAGE
+ * cannot skip rows. More than MAX_SHIFT_ROWS rows gives truncated: true.
+ */
 async function fetchShifts(
   // deno-lint-ignore no-explicit-any
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -143,17 +152,19 @@ async function fetchShifts(
   endIso: string,
 ): Promise<{ rows: CoverageShift[]; truncated: boolean }> {
   const rows: CoverageShift[] = [];
-  for (let page = 0; page < SHIFT_PAGE_MAX; page++) {
+  for (;;) {
+    // Ask for one row past the cap, so exactly MAX_SHIFT_ROWS rows is not a false limit.
+    const want = Math.min(SHIFT_PAGE, MAX_SHIFT_ROWS + 1 - rows.length);
     const res = await supabase.from("shifts").select(SHIFT_COLUMNS)
       .eq("restaurant_id", restaurantId).neq("status", "cancelled")
       .gte("start_time", startIso).lte("start_time", endIso)
       .order("start_time", { ascending: true }).order("id", { ascending: true })
-      .range(page * SHIFT_PAGE, (page + 1) * SHIFT_PAGE - 1);
+      .range(rows.length, rows.length + want - 1);
     const batch = must<CoverageShift[]>(res, "shifts");
+    if (batch.length === 0) return { rows, truncated: false };
     rows.push(...batch);
-    if (batch.length < SHIFT_PAGE) return { rows, truncated: false };
+    if (rows.length > MAX_SHIFT_ROWS) return { rows: rows.slice(0, MAX_SHIFT_ROWS), truncated: true };
   }
-  return { rows, truncated: true };
 }
 
 function size(data: unknown): number {
@@ -185,7 +196,11 @@ function fitToLimit(data: FindCoverageData): FindCoverageData {
     messages_omitted: true,
   };
   if (size(slim) < TEXT_LIMIT) return slim;
-  const cutExcluded = (n: number): FindCoverageData => ({ ...slim, excluded: slim.excluded.slice(0, n), excluded_cut: true });
+  const cutExcluded = (n: number): FindCoverageData => ({
+    ...slim,
+    excluded: slim.excluded.slice(0, n),
+    ...(n < slim.excluded.length ? { excluded_cut: true as const } : {}),
+  });
   const keepExcluded = largestFit(slim.excluded.length, (n) => size(cutExcluded(n)) < TEXT_LIMIT);
   const withExcluded = cutExcluded(keepExcluded);
   if (size(withExcluded) < TEXT_LIMIT) return withExcluded;
@@ -220,7 +235,8 @@ export async function runFindCoverage(
   const weekStart = weekStartDateStr(date);
   const weekEnd = weekEndDateStr(date);
   // One shift load covers the week, the streak range, and the overlap and rest checks.
-  // The overlap and rest checks need at most 2 days around the slot, which is inside this range.
+  // A shift up to 24 h long plus MIN_REST_HOURS of rest starts at most 2 days before the slot,
+  // so the overlap and rest checks are inside this range.
   const streakFrom = addDaysToDateStr(date, -STREAK_RANGE_DAYS);
   const streakTo = addDaysToDateStr(date, STREAK_RANGE_DAYS);
   const earliest = weekStart < streakFrom ? weekStart : streakFrom;
@@ -240,7 +256,7 @@ export async function runFindCoverage(
 
   // Fail closed: a cut list here hides a HARD conflict.
   if (shifts.truncated) {
-    return dataLimit(`More than ${SHIFT_PAGE * SHIFT_PAGE_MAX} shifts are near the slot. The overlap check cannot be complete.`);
+    return dataLimit(`More than ${MAX_SHIFT_ROWS} shifts start from ${earliest} to ${latest}. The overlap check cannot be complete.`);
   }
   if (conflictRows.length >= MAX_ROWS) {
     return dataLimit(`The conflict check returned ${MAX_ROWS} rows or more. It can be incomplete.`);
@@ -259,13 +275,14 @@ export async function runFindCoverage(
       filters: { position: parsed.position, area: parsed.area },
     });
   } catch (err) {
-    // An employee with no conflict row: the employee list changed between the two reads.
-    console.error("find_coverage: conflict check incomplete", err);
+    if (!(err instanceof MissingConflictRowError)) throw err;
+    // The employee list changed between the two parallel reads.
+    console.error("find_coverage: conflict check incomplete", err.message);
     return dataLimit("The conflict check has no row for some employees. Try again.");
   }
   const { candidates, excluded } = ranked;
 
-  const limited = allEmployees.length > EMPLOYEE_CAP ? ["employees"] : [];
+  const limited: LimitSource[] = allEmployees.length > EMPLOYEE_CAP ? ["employees"] : [];
 
   const data = fitToLimit({
     tz,

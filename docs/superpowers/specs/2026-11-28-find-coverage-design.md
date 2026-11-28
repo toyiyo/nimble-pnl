@@ -439,3 +439,21 @@ review did not run.
 | Time-zone fallback differs between SQL and edge | logic minor | Deferred: pre-existing (section 7). Follow-up. |
 | RLS cost not measured | performance minor | Measured: 82.4 ms as an `authenticated` manager, 500 employees, 601 conflicts. |
 
+
+### 9.1 Re-review (Phase 7d)
+
+The five reviewers read `507c831..13768ad`. Security and ocr found nothing.
+
+| Finding | Reviewer, severity | Action |
+|---|---|---|
+| The `catch` around `rankCoverage` maps every error to `DATA_LIMIT` | maintainability major, logic minor | Fixed: `MissingConflictRowError`; other errors propagate; test. |
+| A `max_rows` below 1,000 makes the shift paging skip rows (fail open) | logic minor | Fixed: each page starts after the rows read, and the loop stops only on an empty page; test with `max_rows` 400. |
+| Exactly 10,000 shifts give a false `DATA_LIMIT` | logic minor, performance note | Fixed: ask for one row past `MAX_SHIFT_ROWS`; test. |
+| `excluded_cut` shows when no excluded row exists | logic minor | Fixed. |
+| `round2(NaN)` gives 0 | logic minor | Fixed: only `-0` becomes 0. |
+| `restHours` does not use `restHoursBetween` | maintainability minor | Fixed. |
+| After-slot rest value not checked; day-before overlap test cannot fail | maintainability minor | Fixed: full message; the test moves to the loader with a shift 33 h before the slot. |
+| No test for the constants and the rank order in the description | maintainability minor | Fixed: constants test. The rank-order test already checks the order of the 5 keys. |
+| Wide types for `LimitSource` and `RANK_ORDER`; `DATA_LIMIT` text; window comment; `paidHours` `employee_id` | maintainability minor | Fixed. |
+| `weekHours` is exported for tests only | maintainability minor | Kept: it is a small tested wrapper of the rule that `rankCoverage` uses. |
+| OFFSET paging; messages built and then deleted; `JSON.stringify` in the binary search | performance minor | Deferred: measured cost below 40 ms for 500 employees and 9,500 shifts. |

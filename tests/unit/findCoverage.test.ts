@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   consecutiveDays,
+  MissingConflictRowError,
   rankCoverage,
+  round2,
   slotWarnings,
   weekDays,
   weekHours,
@@ -210,7 +212,8 @@ describe('rankCoverage exclusion reasons', () => {
     expect(codes(r.excluded[0].reasons)).toEqual(['overlap', 'time_off_approved', 'availability']);
   });
 
-  it('throws when an employee has no conflict row (fail closed)', () => {
+  it('throws MissingConflictRowError when an employee has no conflict row (fail closed)', () => {
+    expect(() => rankCoverage(input([emp('a')], { conflicts: [] }))).toThrow(MissingConflictRowError);
     expect(() => rankCoverage(input([emp('a')], { conflicts: [] }))).toThrow('No conflict check for employee a');
   });
 
@@ -233,7 +236,9 @@ describe('rankCoverage soft flags', () => {
   it('flags short rest after the slot', () => {
     const other = shift('a', '2026-12-02T04:00:00Z', '2026-12-02T10:00:00Z');
     const r = rankCoverage(input([emp('a')], { shifts: [other] }));
-    expect(codes(r.candidates[0].flags)).toEqual(['short_rest']);
+    expect(r.candidates[0].flags).toEqual([
+      { code: 'short_rest', message: '6 h of rest between the slot and the shift 2026-12-02 04:00-10:00' },
+    ]);
   });
 
   it('flags pending time off and shows it', () => {
@@ -312,11 +317,13 @@ describe('rankCoverage review fixes', () => {
     expect(c.consecutive_days).toBe(6);
     expect(codes(c.flags)).not.toContain('over_consecutive_days');
   });
+});
 
-  it('uses the overlap rule on a shift that started the day before', () => {
-    const other = shift('a', '2026-11-30T20:00:00Z', '2026-12-01T17:00:00Z');
-    const r = rankCoverage(input([emp('a')], { shifts: [other] }));
-    expect(codes(r.excluded[0].reasons)).toEqual(['overlap']);
+describe('round2', () => {
+  it('gives 0 for a tiny negative value and keeps NaN', () => {
+    expect(Object.is(round2(-0.001), 0)).toBe(true);
+    expect(round2(Number.NaN)).toBeNaN();
+    expect(round2(1.005)).toBe(1);
   });
 });
 

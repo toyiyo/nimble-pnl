@@ -9,7 +9,7 @@ import { addDaysToDateStr, formatInstant } from "./labor/restaurantClock.ts";
 import { calculateShiftHours } from "./labor/shiftHours.ts";
 import { computeHourBudget } from "./schedule-prompt-builder.ts";
 import { longestConsecutiveRun, MAX_CONSECUTIVE_DAYS } from "./schedule-validator.ts";
-import { findShiftWarnings, type WarnShift } from "./shiftWarnings.ts";
+import { findShiftWarnings, restHoursBetween, type WarnShift } from "./shiftWarnings.ts";
 import { localDate } from "./schedulingContext.ts";
 
 /** A shift row that the tool loads. */
@@ -37,25 +37,25 @@ export interface SlotWarning {
 }
 
 const SLOT_ID = "__slot__";
-const MS_PER_HOUR = 3_600_000;
 /** The streak count looks this many days to each side of the slot day. */
 export const STREAK_RANGE_DAYS = 6;
 
-/** Round to 0.01. A tiny negative value gives 0, not -0. */
+/** Round to 0.01. A tiny negative value gives 0, not -0. NaN stays NaN, so bad data stays visible. */
 export function round2(n: number): number {
-  return Math.round(n * 100) / 100 || 0;
+  const r = Math.round(n * 100) / 100;
+  return Object.is(r, -0) ? 0 : r;
 }
 
 function liveShiftsOf(employeeId: string, shifts: CoverageShift[]): CoverageShift[] {
   return shifts.filter((s) => s.employee_id === employeeId && s.status !== "cancelled");
 }
 
-/** Round down, so a rest below the limit never shows as the limit. */
+/** The rest from restHoursBetween, rounded down, so a rest below the limit never shows as the limit. */
 function restHours(slot: Slot, other: CoverageShift): number {
-  const gapMs = Date.parse(other.end_time) <= Date.parse(slot.startIso)
-    ? Date.parse(slot.startIso) - Date.parse(other.end_time)
-    : Date.parse(other.start_time) - Date.parse(slot.endIso);
-  return Math.floor((gapMs / MS_PER_HOUR) * 10) / 10;
+  const rest = Date.parse(other.end_time) <= Date.parse(slot.startIso)
+    ? restHoursBetween(Date.parse(other.end_time), Date.parse(slot.startIso))
+    : restHoursBetween(Date.parse(slot.endIso), Date.parse(other.start_time));
+  return Math.floor(rest * 10) / 10;
 }
 
 /**
@@ -104,6 +104,7 @@ function liveWeekShiftsOf(
 }
 
 function paidHours(s: CoverageShift): number {
+  // calculateShiftHours reads only the times and the break. LaborShift also needs employee_id.
   return calculateShiftHours({
     employee_id: s.employee_id ?? "",
     start_time: s.start_time,
@@ -263,7 +264,17 @@ const RANK_KEYS = [
   ["name", byName],
 ] as const;
 
-export const RANK_ORDER: readonly string[] = RANK_KEYS.map(([key]) => key);
+export type RankKey = (typeof RANK_KEYS)[number][0];
+
+export const RANK_ORDER: readonly RankKey[] = RANK_KEYS.map(([key]) => key);
+
+/** rankCoverage throws this when an employee has no get_slot_conflicts row. */
+export class MissingConflictRowError extends Error {
+  constructor(employeeId: string) {
+    super(`No conflict check for employee ${employeeId}`);
+    this.name = "MissingConflictRowError";
+  }
+}
 
 export function compareCandidates(a: Candidate, b: Candidate): number {
   for (const [, compare] of RANK_KEYS) {
@@ -295,7 +306,7 @@ export function rankCoverage(input: RankInput): { candidates: Candidate[]; exclu
 
   for (const e of input.employees) {
     const row = rows.get(e.id);
-    if (!row) throw new Error(`No conflict check for employee ${e.id}`);
+    if (!row) throw new MissingConflictRowError(e.id);
     const shifts = shiftsByEmployee.get(e.id) ?? [];
     // The overlap reasons go in first, then the SQL reasons in their order.
     const reasons: CoverageNote<ExclusionCode>[] = [];

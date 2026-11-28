@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { runFindCoverage, SHIFT_PAGE_MAX, TEXT_LIMIT } from '../../supabase/functions/_shared/mcpFindCoverageTool';
+import { MAX_SHIFT_ROWS, runFindCoverage, TEXT_LIMIT } from '../../supabase/functions/_shared/mcpFindCoverageTool';
+import * as findCoverage from '../../supabase/functions/_shared/findCoverage';
+import { MAX_CONSECUTIVE_DAYS } from '../../supabase/functions/_shared/schedule-validator';
+import { MIN_REST_HOURS } from '../../supabase/functions/_shared/shiftWarnings';
 import { buildMcpTools } from '../../supabase/functions/_shared/mcpHandler';
 import {
   getTools,
@@ -21,21 +24,19 @@ type Result = { data: unknown; error: { message: string } | null };
 
 interface Fake {
   employees?: unknown[];
-  /** Shift rows for each page, or the rows of page 0. */
-  shifts?: unknown[] | ((page: number) => unknown[]);
+  /** All shift rows in the window. The mock serves them by range, like PostgREST. */
+  shifts?: unknown[];
+  /** The PostgREST max_rows. Default 1000. */
+  maxRows?: number;
   rpc?: Result;
   employeesError?: string;
   shiftsError?: string;
 }
 
-function pageOf(call: Call): number {
-  return call.range ? call.range[0] / (call.range[1] - call.range[0] + 1) : 0;
-}
-
-function shiftRows(fake: Fake, page: number): unknown[] {
-  if (typeof fake.shifts === 'function') return fake.shifts(page);
-  if (page === 0) return fake.shifts ?? [];
-  return [];
+function shiftRows(fake: Fake, call: Call): unknown[] {
+  const [from, to] = call.range ?? [0, Number.MAX_SAFE_INTEGER];
+  const count = Math.min(to - from + 1, fake.maxRows ?? 1000);
+  return (fake.shifts ?? []).slice(from, from + count);
 }
 
 function makeSupabase(fake: Fake) {
@@ -54,7 +55,7 @@ function makeSupabase(fake: Fake) {
       const result = (): Result => {
         if (table === 'shifts') {
           if (fake.shiftsError) return { data: null, error: { message: fake.shiftsError } };
-          return { data: shiftRows(fake, pageOf(call)), error: null };
+          return { data: shiftRows(fake, call), error: null };
         }
         if (fake.employeesError) return { data: null, error: { message: fake.employeesError } };
         return { data: fake.employees ?? [], error: null };
@@ -199,12 +200,25 @@ describe('runFindCoverage results', () => {
     expect(res.ok && res.data.excluded[0].reasons).toEqual([{ code: 'overlap', message: 'Works 2026-12-01 15:00-19:00' }]);
   });
 
+  const many = (n: number, employee = 'a') => Array.from({ length: n }, (_, i) =>
+    SHIFT(`w${i}`, employee, '2026-11-30T15:00:00Z', '2026-11-30T15:06:00Z'));
+
   it('pages the shifts and counts all pages', async () => {
-    const page = (n: number) => Array.from({ length: n }, (_, i) =>
-      SHIFT(`w${n}-${i}`, 'a', '2026-11-30T15:00:00Z', '2026-11-30T15:06:00Z'));
-    const { res, calls } = await run(BASE, { employees: [EMP('a')], shifts: (p) => [page(1000), page(10)][p] ?? [] });
-    expect(calls.filter((c) => c.table === 'shifts').length).toBe(2);
+    const { res, calls } = await run(BASE, { employees: [EMP('a')], shifts: many(1010) });
+    expect(calls.filter((c) => c.table === 'shifts').map((c) => c.range)).toEqual([[0, 999], [1000, 1999], [1010, 2009]]);
     expect(res.ok && res.data.candidates[0].week_hours).toBe(101);
+  });
+
+  it('reads every row when max_rows is below the page size', async () => {
+    const { res } = await run(BASE, { employees: [EMP('a')], shifts: many(1010), maxRows: 400 });
+    expect(res.ok && res.data.candidates[0].week_hours).toBe(101);
+  });
+
+  it('finds an overlap with a long shift that starts more than 32 h before the slot', async () => {
+    // The slot is 2026-12-01 16:00-22:00 Chicago (22:00Z to 04:00Z). This shift starts 33 h before.
+    const long = SHIFT('s1', 'a', '2026-11-30T13:00:00Z', '2026-12-01T23:00:00Z');
+    const { res } = await run(BASE, { employees: [EMP('a')], shifts: [long] });
+    expect(res.ok && res.data.excluded.map((e) => e.reasons[0].code)).toEqual(['overlap']);
   });
 
   it('names employees in data_limits only when there are more than 500', async () => {
@@ -221,11 +235,23 @@ describe('runFindCoverage results', () => {
 });
 
 describe('runFindCoverage fail closed', () => {
-  it('returns DATA_LIMIT when the shift pages hit their cap', async () => {
-    const full = Array.from({ length: 1000 }, (_, i) => SHIFT(`w${i}`, 'z', '2026-11-30T15:00:00Z', '2026-11-30T16:00:00Z'));
-    const { res, calls } = await run(BASE, { employees: [EMP('a')], shifts: () => full });
-    expect(calls.filter((c) => c.table === 'shifts').length).toBe(SHIFT_PAGE_MAX);
-    expect(res).toMatchObject({ ok: false, error: { code: 'DATA_LIMIT' } });
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => SHIFT(`w${i}`, 'z', '2026-11-30T15:00:00Z', '2026-11-30T16:00:00Z'));
+
+  it('returns DATA_LIMIT when the shifts pass the cap', async () => {
+    const { res } = await run(BASE, { employees: [EMP('a')], shifts: rows(MAX_SHIFT_ROWS + 1) });
+    expect(res).toEqual({ ok: false, error: { code: 'DATA_LIMIT', message:
+      'More than 10000 shifts start from 2026-11-25 to 2026-12-07. The overlap check cannot be complete.' } });
+  });
+
+  it('accepts exactly MAX_SHIFT_ROWS shifts', async () => {
+    const { res } = await run(BASE, { employees: [EMP('a')], shifts: rows(MAX_SHIFT_ROWS) });
+    expect(res.ok).toBe(true);
+  });
+
+  it('rethrows an error that is not a missing conflict row', async () => {
+    const spy = vi.spyOn(findCoverage, 'rankCoverage').mockImplementation(() => { throw new TypeError('bug'); });
+    await expect(run(BASE, { employees: [EMP('a')] })).rejects.toThrow('bug');
+    spy.mockRestore();
   });
 
   it('returns DATA_LIMIT when the conflict check reaches 1000 rows', async () => {
@@ -288,6 +314,7 @@ describe('runFindCoverage size: candidates', () => {
     expect(res.data.candidates.length).toBeGreaterThan(0);
     expect(res.data.candidates.length).toBeLessThan(100);
     expect(res.data.candidates[0].employee_id).toBe('e000');
+    expect(res.data.excluded_cut).toBeUndefined();
   });
 });
 
@@ -306,6 +333,11 @@ describe('find_coverage registration', () => {
   it('requires date, start and end', () => {
     expect(missingRequiredArgs('find_coverage', {})).toEqual(['date', 'start', 'end']);
     expect(missingRequiredArgs('find_coverage', BASE)).toEqual([]);
+  });
+
+  it('builds the rule numbers in the description from the shared constants', () => {
+    expect(tool!.description).toContain(`less than ${MIN_REST_HOURS} h`);
+    expect(tool!.description).toContain(`more than ${MAX_CONSECUTIVE_DAYS} days in a row`);
   });
 
   it('documents the rank order, the exclusions and the local times', () => {

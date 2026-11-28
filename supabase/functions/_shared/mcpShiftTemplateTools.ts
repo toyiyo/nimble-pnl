@@ -423,3 +423,275 @@ export function decodePreviewToken(
   }
   return { ok: true, payload };
 }
+
+// ---------------------------------------------------------------------------
+// Preview builders. These functions are pure. The tool loads the data and
+// passes it in. Output field names match the tool fields, not the columns.
+
+const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MAX_SHIFT_SAMPLES = 10;
+
+/** One row of `mcp_shift_template_impact`. */
+export interface TemplateImpact {
+  template_id: string;
+  updated_at_text: string;
+  shifts_hash: string;
+  claims_hash: string;
+  linked_shifts: number;
+  future_linked_shifts: number;
+  published_linked_shifts: number;
+  claims_pending: number;
+  claims_approved: number;
+  claims_rejected: number;
+  claims_cancelled: number;
+}
+
+/** A linked future shift. The times are `timestamptz` values. */
+export interface LinkedShiftSample {
+  start_time: string;
+  end_time: string;
+  employee_name: string | null;
+  is_published: boolean;
+}
+
+export interface TemplateView {
+  name: string;
+  position: string;
+  area: string | null;
+  days: string[];
+  start_time: string;
+  end_time: string;
+  break_minutes: number;
+  staff_needed: number;
+  overnight: boolean;
+}
+
+export interface CreatePreview {
+  tz: string;
+  templates: TemplateView[];
+  summary: string;
+}
+
+export interface FieldChange {
+  before: unknown;
+  after: unknown;
+}
+
+export interface LocalShiftSample {
+  date: string;
+  start: string;
+  end: string;
+  employee_name: string | null;
+  published: boolean;
+}
+
+export interface UpdatePreviewRow {
+  template_id: string;
+  name: string;
+  changes: Record<string, FieldChange>;
+  linked_shifts?: { count: number; samples: LocalShiftSample[]; notes: string[] };
+  open_spots?: { upcoming_open_spots_28_days: number; change_per_slot_day: number; text: string };
+}
+
+export interface UpdatePreviewInput {
+  current: TemplateRow;
+  merged: MergedTemplate;
+  linkedShifts?: { count: number; samples: LinkedShiftSample[] };
+  openSpots?: number;
+}
+
+export interface UpdatePreview {
+  tz: string;
+  templates: UpdatePreviewRow[];
+}
+
+export type DeleteMode = 'hide' | 'delete';
+
+export interface DeletePreviewInput {
+  template: TemplateRow;
+  impact: TemplateImpact;
+  pendingClaimNames?: string[];
+  openSpots?: number;
+}
+
+export interface DeletePreviewRow {
+  template_id: string;
+  name: string;
+  claims: { pending: number; approved: number; rejected: number; cancelled: number };
+  linked_shifts: { total: number; future: number; published: number };
+  upcoming_open_spots_28_days: number;
+  pending_claim_names: string[];
+  impact: string[];
+}
+
+export interface DeletePreview {
+  tz: string;
+  mode: DeleteMode;
+  templates: DeletePreviewRow[];
+}
+
+const LINKED_SHIFT_NOTES = [
+  'These shifts keep their current hours.',
+  'The planner shows them as drifted from the template.',
+  'No one-step way exists to move them after this change. The planner cascade moves only shifts that match the old hours.',
+  'To move them with the template, use the planner edit dialog instead of this tool.',
+];
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
+
+function hhmm(time: string): string {
+  return time.slice(0, 5);
+}
+
+function dayLabels(days: number[]): string[] {
+  return [...days].sort((a, b) => a - b).map((d) => DAY_LABELS[d]);
+}
+
+function toView(row: NormalizedTemplate): TemplateView {
+  return {
+    name: row.name,
+    position: row.position,
+    area: row.area,
+    days: dayLabels(row.days),
+    start_time: hhmm(row.start_time),
+    end_time: hhmm(row.end_time),
+    break_minutes: row.break_duration,
+    staff_needed: row.capacity,
+    overnight: row.overnight,
+  };
+}
+
+function localParts(iso: string, tz: string): { date: string; time: string } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(iso));
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` };
+}
+
+function toLocalSample(sample: LinkedShiftSample, tz: string): LocalShiftSample {
+  const start = localParts(sample.start_time, tz);
+  return {
+    date: start.date,
+    start: start.time,
+    end: localParts(sample.end_time, tz).time,
+    employee_name: sample.employee_name,
+    published: sample.is_published,
+  };
+}
+
+export function buildCreatePreview(rows: NormalizedTemplate[], tz: string): CreatePreview {
+  const spots = rows.reduce((sum, row) => sum + row.capacity * row.days.length, 0);
+  return {
+    tz,
+    templates: rows.map(toView),
+    summary: `${plural(rows.length, 'slot')}, ${plural(spots, 'staff spot')} per week`,
+  };
+}
+
+function diffRow(current: TemplateRow, merged: MergedTemplate): Record<string, FieldChange> {
+  const pairs: [string, unknown, unknown][] = [
+    ['name', current.name, merged.name],
+    ['position', current.position, merged.position],
+    ['area', current.area, merged.area],
+    ['days', dayLabels(current.days), dayLabels(merged.days)],
+    ['start_time', hhmm(current.start_time), hhmm(merged.start_time)],
+    ['end_time', hhmm(current.end_time), hhmm(merged.end_time)],
+    ['break_minutes', current.break_duration, merged.break_duration],
+    ['staff_needed', current.capacity, merged.capacity],
+    ['is_active', current.is_active, merged.is_active],
+  ];
+  const changes: Record<string, FieldChange> = {};
+  for (const [field, before, after] of pairs) {
+    if (JSON.stringify(before) !== JSON.stringify(after)) changes[field] = { before, after };
+  }
+  return changes;
+}
+
+export function buildUpdatePreview(items: UpdatePreviewInput[], tz: string): UpdatePreview {
+  const templates = items.map(({ current, merged, linkedShifts, openSpots }) => {
+    const changes = diffRow(current, merged);
+    const row: UpdatePreviewRow = { template_id: current.id, name: merged.name, changes };
+    const hoursChanged = 'days' in changes || 'start_time' in changes || 'end_time' in changes;
+    if (hoursChanged && linkedShifts) {
+      row.linked_shifts = {
+        count: linkedShifts.count,
+        samples: linkedShifts.samples.slice(0, MAX_SHIFT_SAMPLES).map((s) => toLocalSample(s, tz)),
+        notes: LINKED_SHIFT_NOTES,
+      };
+    }
+    if ('staff_needed' in changes) {
+      const open = openSpots ?? 0;
+      const delta = merged.capacity - current.capacity;
+      const sign = delta > 0 ? '+' : '';
+      row.open_spots = {
+        upcoming_open_spots_28_days: open,
+        change_per_slot_day: delta,
+        text:
+          `The template has ${plural(open, 'open spot')} in the next 28 days. ` +
+          `Each slot day changes by ${sign}${delta} spots.`,
+      };
+    }
+    return row;
+  });
+  return { tz, templates };
+}
+
+function hideImpact(): string[] {
+  return [
+    'The template leaves the planner grid, the open spots, and the AI scheduler.',
+    'Linked shifts stay and keep their link.',
+    'Pending claims stay, but no manager can approve them while the template is hidden.',
+    'To restore the template, call update_shift_template with is_active: true.',
+  ];
+}
+
+function deleteImpact(row: DeletePreviewRow): string[] {
+  const c = row.claims;
+  const totalClaims = c.pending + c.approved + c.rejected + c.cancelled;
+  const names = row.pending_claim_names.length ? ` Pending claims: ${row.pending_claim_names.join(', ')}.` : '';
+  const s = row.linked_shifts;
+  return [
+    `All ${plural(totalClaims, 'claim')} on the template are deleted (${c.pending} pending, ` +
+      `${c.approved} approved, ${c.rejected} rejected, ${c.cancelled} cancelled).${names} ` +
+      'This cannot be undone.',
+    `${plural(s.total, 'linked shift')} stay, and their link is cleared ` +
+      `(${s.future} future, ${s.published} published). Each published shift gets one change-log row.`,
+    `${plural(row.upcoming_open_spots_28_days, 'upcoming open spot')} in the next 28 days go away.`,
+    'An earlier hour cascade can still be undone for its shifts. The undo cannot restore the template.',
+  ];
+}
+
+export function buildDeletePreview(mode: DeleteMode, items: DeletePreviewInput[], tz: string): DeletePreview {
+  const templates = items.map(({ template, impact, pendingClaimNames, openSpots }) => {
+    const row: DeletePreviewRow = {
+      template_id: template.id,
+      name: template.name,
+      claims: {
+        pending: impact.claims_pending,
+        approved: impact.claims_approved,
+        rejected: impact.claims_rejected,
+        cancelled: impact.claims_cancelled,
+      },
+      linked_shifts: {
+        total: impact.linked_shifts,
+        future: impact.future_linked_shifts,
+        published: impact.published_linked_shifts,
+      },
+      upcoming_open_spots_28_days: openSpots ?? 0,
+      pending_claim_names: pendingClaimNames ?? [],
+      impact: [],
+    };
+    row.impact = mode === 'hide' ? hideImpact() : deleteImpact(row);
+    return row;
+  });
+  return { tz, mode, templates };
+}

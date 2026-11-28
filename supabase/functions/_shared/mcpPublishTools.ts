@@ -144,6 +144,8 @@ const DRAFT_LIMIT = 1000;
 interface WeekPlan {
   /** True when the week has more drafts than the preview reads. */
   truncated: boolean;
+  /** The number of drafts in the week, from the exact count. */
+  totalDrafts: number;
   shiftsToPublish: number;
   openShiftsToPublish: number;
   recipients: Recipient[];
@@ -160,13 +162,15 @@ async function previewWeek(
   const [draftsRes, pending] = await Promise.all([
     deps.supabase
       .from("shifts")
-      .select("id, employee_id, start_time, end_time, position")
+      // The API returns at most max_rows (1000) rows, so a longer limit cannot
+      // show truncation. The exact count gives the true number of drafts.
+      .select("id, employee_id, start_time, end_time, position", { count: "exact" })
       .eq("restaurant_id", restaurantId)
       .eq("is_published", false)
       .gte("start_time", bounds.start.toISOString())
       .lte("start_time", bounds.end.toISOString())
       .order("start_time", { ascending: true })
-      .limit(DRAFT_LIMIT + 1),
+      .limit(DRAFT_LIMIT),
     loadPending(deps, restaurantId, week.start, week.end),
   ]);
   if (draftsRes.error) return { error: `Failed to fetch shifts: ${draftsRes.error.message}` };
@@ -175,8 +179,9 @@ async function previewWeek(
   const allDrafts = (draftsRes.data ?? []) as {
     id: string; employee_id: string | null; start_time: string; end_time: string; position: string | null;
   }[];
-  const truncated = allDrafts.length > DRAFT_LIMIT;
-  const drafts = truncated ? allDrafts.slice(0, DRAFT_LIMIT) : allDrafts;
+  const drafts = allDrafts.slice(0, DRAFT_LIMIT);
+  const totalDrafts = Math.max(draftsRes.count ?? allDrafts.length, allDrafts.length);
+  const truncated = totalDrafts > drafts.length;
 
   const changesByEmployee = new Map<string, DeliveryChange[]>();
   const names = new Map<string, string | null>();
@@ -237,6 +242,7 @@ async function previewWeek(
 
   return {
     truncated,
+    totalDrafts,
     shiftsToPublish: drafts.length,
     openShiftsToPublish: drafts.filter((d) => !d.employee_id).length,
     recipients,
@@ -303,7 +309,7 @@ async function previewResult(
       recipients: plan.recipients,
       unconfirmed: plan.unconfirmed,
       ...(plan.truncated
-        ? { data_limits: [`The week has more than ${DRAFT_LIMIT} draft shifts. shifts_to_publish and recipients cover the first ${DRAFT_LIMIT} only.`] }
+        ? { total_draft_shifts: plan.totalDrafts, data_limits: [`The week has ${plan.totalDrafts} draft shifts, more than ${DRAFT_LIMIT}. shifts_to_publish and recipients cover the first ${DRAFT_LIMIT} only.`] }
         : {}),
       message: plan.truncated ? `${message} The preview is incomplete: see data_limits.` : message,
     },

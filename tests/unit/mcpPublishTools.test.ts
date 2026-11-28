@@ -13,7 +13,7 @@ const ANA = 'emp-ana';
 const BEN = 'emp-ben';
 const NOW = new Date('2030-01-03T18:00:00Z'); // Thu Jan 3, 2030, noon in Chicago
 
-type Result = { data: unknown; error: { message: string } | null };
+type Result = { data: unknown; error: { message: string } | null; count?: number | null };
 
 /** A PostgREST-like builder: every filter returns the builder; await gives the table result. */
 function fakeSupabase(tables: Record<string, Result>, rpcs: Record<string, Result | ((args: unknown) => Result)>) {
@@ -115,16 +115,34 @@ describe('runPublishWeek', () => {
     },
   );
 
-  it('marks the preview incomplete when the week has more than 1000 drafts', async () => {
-    const many = Array.from({ length: 1001 }, (_, i) =>
+  it('marks the preview incomplete when the exact count is above the 1000-row API cap', async () => {
+    // PostgREST max_rows = 1000 (supabase/config.toml): the reply holds 1000 rows
+    // even when the week has more. Only the exact count shows the extra drafts.
+    const capped = Array.from({ length: 1000 }, (_, i) =>
       draftShift(`d${i}`, BEN, '2030-01-08T15:00:00Z', '2030-01-08T23:00:00Z'));
-    const fake = fakeSupabase({ ...baseTables(), shifts: { data: many, error: null } }, {
+    const fake = fakeSupabase({ ...baseTables(), shifts: { data: capped, error: null, count: 1001 } }, {
       get_schedule_pending_notifications: { data: [], error: null },
     });
     const out = await runPublishWeek({ week_start: '2030-01-07', preview: true }, R, deps(fake));
     expect(out.data.shifts_to_publish).toBe(1000);
-    expect(out.data.data_limits[0]).toContain('more than 1000 draft shifts');
+    expect(out.data.total_draft_shifts).toBe(1001);
+    expect(out.data.data_limits[0]).toContain('1001 draft shifts, more than 1000');
     expect(out.data.message).toContain('The preview is incomplete');
+    const shiftCall = fake.calls.find((c) => c.table === 'shifts');
+    expect(shiftCall?.filters).toContainEqual(['select', 'id, employee_id, start_time, end_time, position', { count: 'exact' }]);
+    expect(shiftCall?.filters).toContainEqual(['limit', 1000]);
+  });
+
+  it('keeps a complete preview when exactly 1000 drafts exist', async () => {
+    const exact = Array.from({ length: 1000 }, (_, i) =>
+      draftShift(`d${i}`, BEN, '2030-01-08T15:00:00Z', '2030-01-08T23:00:00Z'));
+    const fake = fakeSupabase({ ...baseTables(), shifts: { data: exact, error: null, count: 1000 } }, {
+      get_schedule_pending_notifications: { data: [], error: null },
+    });
+    const out = await runPublishWeek({ week_start: '2030-01-07', preview: true }, R, deps(fake));
+    expect(out.data.shifts_to_publish).toBe(1000);
+    expect(out.data.data_limits).toBeUndefined();
+    expect(out.data.message).not.toContain('incomplete');
   });
 
   it('does not say "nobody to notify" when in-doubt changes remain', async () => {
@@ -270,7 +288,7 @@ describe('runPublishWeek', () => {
   });
 
   it('shrinks the notify wait to answer before answerBy', async () => {
-    let t = 1_000_000;
+    const t = 1_000_000;
     const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-1', error: null } });
     const invokeNotify = vi.fn(() => new Promise<never>(() => {}));
     const started = Date.now();

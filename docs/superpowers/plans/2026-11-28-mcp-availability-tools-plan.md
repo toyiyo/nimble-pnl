@@ -6,12 +6,10 @@ Branch: `claude/gallant-lovelace-745b9z`
 Each task is TDD: write the failing test, make it pass, commit with explicit
 paths. Run the tasks in order.
 
-## Task 0: Unblock the test tools
+## Task 0: Unblock the test tools (done)
 
-- Get `npm install` to work (the `cdn.sheetjs.com` host is blocked). Ask the
-  user to allow the host, or install with `--omit=optional` if `xlsx` is not
-  needed by Vitest.
-- Check: `npx vitest --version`.
+`npm install` passes. The `nimble-pnl` environment allows `cdn.sheetjs.com`.
+Do not commit a `package-lock.json` change from `npm install`.
 
 ## Task 1: Pure time helpers
 

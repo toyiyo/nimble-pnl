@@ -56,6 +56,12 @@ WHERE restaurant_id = '<id>'
   AND status <> 'cancelled';
 ```
 
+Result on production (2026-11-28, run by the user without the
+`restaurant_id` filter, so it covers all restaurants):
+`{"no_template": 344, "total": 344}`. No live December shift has a
+`shift_template_id`. So the old `buildCoverage` counted 0 for every slot, and
+the cause is confirmed.
+
 ## Design
 
 ### 1. Coverage match

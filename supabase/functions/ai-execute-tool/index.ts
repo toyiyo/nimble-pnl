@@ -12,7 +12,7 @@ import {
   daysBetweenYmd,
   restaurantDayBounds,
 } from '../_shared/restaurantDate.ts';
-import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs, fitOverviewToLimit } from '../_shared/scheduleOverview.ts';
+import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs, fitOverviewToLimit, OVERVIEW_TEXT_LIMIT } from '../_shared/scheduleOverview.ts';
 import { MAX_TOOL_TEXT_CHARS } from '../_shared/mcpHandler.ts';
 import { runGetSchedulingContext } from '../_shared/schedulingContextTool.ts';
 import { canUseAvailabilityTool, isAvailabilityTool, runAvailabilityTool } from '../_shared/mcpAvailabilityTools.ts';
@@ -2264,9 +2264,6 @@ async function executeGetTimePunches(
     ],
   };
 }
-
-// The overview data stays below the connector text cap. The margin holds the evidence.
-const OVERVIEW_TEXT_LIMIT = MAX_TOOL_TEXT_CHARS - 2000;
 
 /**
  * Execute get_schedule_overview tool

@@ -79,11 +79,17 @@ Steps:
    - `truncated: true`
    - `shifts_shown`: the count of rows shown.
    - `shifts_omitted`: the count of rows not shown.
-   - `next_start_date`: the date of the first row not shown. With whole
-     days, this day has no rows in the result. After step 4, it is the
-     first day, which is partly shown.
+   - `next_start_date`: the first day with no rows in the result. It is
+     absent when no later day has rows.
+   - `partial_day`: set only after step 4. It names the first day, which is
+     partly shown. `next_start_date` is then the next day. A caller that
+     follows the hint does not get the same partial day again.
    - `truncation_hint`: "Some shifts are not shown. Call again with period
-     'custom', start_date = next_start_date and the same end_date."
+     'custom', start_date = next_start_date and the same end_date." After
+     step 4 the hint also says that `partial_day` shows only its first
+     shifts.
+6. If the result with 0 rows is still over the limit, return only the
+   period, the counts and the truncation fields.
 
 The hint names `period: 'custom'`. `scheduleOverviewDays` reads `start_date`
 only for `custom` (`supabase/functions/_shared/scheduleOverview.ts:75-86`).
@@ -93,9 +99,11 @@ JSON is below the limit. The JSON size grows with the count of rows kept.
 The digits of `shifts_shown` and `shifts_omitted` change by 1 character or
 less, and a row adds about 200 characters. So the binary search is correct.
 
-If the result with 0 rows is still over the limit, the function returns it
-with 0 rows. The other fields are small and have a fixed shape, so this
-case does not occur with the real limit.
+Step 6 makes the limit a hard guarantee. The other fields are small and
+have a fixed shape, so step 6 does not occur with the real limit.
+
+`OVERVIEW_TEXT_LIMIT` moves into `scheduleOverview.ts`, so the test and the
+edge function use one value.
 
 `total_shifts`, `conflicted_shift_count` and `projected_labor_costs` stay
 for the full period. `projected_labor_costs` is small and has a fixed shape
@@ -125,6 +133,12 @@ about 380 KB. This is a few milliseconds, small against the CPU limit.
 - Prefix sums of row lengths (reviewer suggestion) are faster but must
   copy the `JSON.stringify` overhead rules. The binary search uses the real
   size, so it cannot be wrong. The cost is small (see Cost).
+- When days are cut, the days shown also lose their conflict messages,
+  because step 3 starts from the compact data. The conflict types stay.
+  This keeps more rows in the result.
+- No row cursor for a partial day. One day with more than about 100 shifts
+  does not occur in a restaurant. The result names `partial_day`, so the
+  reader knows that rows of that day are not shown.
 - `total_shifts` is wrong above 1000 rows because the query has no paging.
   This bug is in the code now and is out of scope. It is a separate task.
 

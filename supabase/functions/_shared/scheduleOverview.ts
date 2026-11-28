@@ -11,7 +11,8 @@
 
 import { addDays, calculateDateRange, localTimeFields, restaurantWallClock, ymdInTimeZone, toLocalYMD, PeriodType } from './restaurantDate.ts';
 import { positionFields, type PositionFields } from './shiftRowFields.ts';
-import { compactConflictsToFit } from './shiftConflictFlags.ts';
+import { compactConflictsToFit, type ConflictsCompacted } from './shiftConflictFlags.ts';
+import { MAX_TOOL_TEXT_CHARS } from './mcpHandler.ts';
 
 export interface ScheduleShiftInput {
   id: string;
@@ -71,15 +72,20 @@ export interface OverviewTruncation {
   truncated: true;
   shifts_shown: number;
   shifts_omitted: number;
-  /** The first day with rows not shown. It is partly shown only when the first day alone is over the limit. */
-  next_start_date: string;
+  /** The first day with no rows in the result. Absent when no later day has rows. */
+  next_start_date?: string;
+  /** Set only when the first day alone is over the limit: the day that is partly shown. */
+  partial_day?: string;
   truncation_hint: string;
 }
 
-const TRUNCATION_HINT =
+const DAYS_HINT =
   "Some shifts are not shown. Call again with period 'custom', start_date = next_start_date and the same end_date.";
+const PARTIAL_DAY_HINT =
+  'partial_day has too many shifts to show. Only its first shifts are shown. ' +
+  "For later days, call again with period 'custom', start_date = next_start_date and the same end_date.";
 
-/** The largest n in [0, max] where fits(n) is true. fits must be true for 0 and must not turn true again after false. */
+/** The largest n in [0, max] where fits(n) is true. fits(0) is not tested. fits must not turn true again after false. */
 function largestFit(max: number, fits: (n: number) => boolean): number {
   let lo = 0;
   let hi = max;
@@ -90,6 +96,12 @@ function largestFit(max: number, fits: (n: number) => boolean): number {
   }
   return lo;
 }
+
+/**
+ * The size limit for the get_schedule_overview data. The margin below the
+ * connector text cap holds the evidence list.
+ */
+export const OVERVIEW_TEXT_LIMIT = MAX_TOOL_TEXT_CHARS - 2000;
 
 /**
  * Keep the get_schedule_overview data below `limit` characters of JSON, so
@@ -106,45 +118,57 @@ function largestFit(max: number, fits: (n: number) => boolean): number {
 export function fitOverviewToLimit<T extends { shifts_by_date: Record<string, unknown[]> }>(
   data: T,
   limit: number,
-): T & { conflict_messages_omitted?: true } & Partial<OverviewTruncation> {
+): ConflictsCompacted<T> & Partial<OverviewTruncation> {
   const compact = compactConflictsToFit(data, limit);
-  if (JSON.stringify(compact).length < limit) return compact;
+  // The same object comes back only when the data fits.
+  if (compact === data || JSON.stringify(compact).length < limit) return compact;
 
-  const days = Object.keys(compact.shifts_by_date).sort();
+  const byDate = compact.shifts_by_date;
+  const days = Object.keys(byDate).sort();
   // No rows to cut: the size comes from the other fields.
   if (days.length === 0) return compact;
-  const total = days.reduce((n, day) => n + compact.shifts_by_date[day].length, 0);
+  const total = days.reduce((n, day) => n + byDate[day].length, 0);
 
-  const build = (dayCount: number, firstDayRows?: number) => {
-    const shiftsByDate: Record<string, unknown[]> = {};
-    let shown = 0;
-    if (firstDayRows !== undefined) {
-      if (firstDayRows > 0) shiftsByDate[days[0]] = compact.shifts_by_date[days[0]].slice(0, firstDayRows);
-      shown = firstDayRows;
-    } else {
-      for (const day of days.slice(0, dayCount)) {
-        shiftsByDate[day] = compact.shifts_by_date[day];
-        shown += shiftsByDate[day].length;
-      }
-    }
+  const withRows = (shiftsByDate: Record<string, unknown[]>, nextStartDate: string | undefined, partialDay?: string) => {
+    const shown = Object.values(shiftsByDate).reduce((n, list) => n + list.length, 0);
     const truncation: OverviewTruncation = {
       truncated: true,
       shifts_shown: shown,
       shifts_omitted: total - shown,
-      next_start_date: firstDayRows !== undefined ? days[0] : days[dayCount],
-      truncation_hint: TRUNCATION_HINT,
+      ...(nextStartDate ? { next_start_date: nextStartDate } : {}),
+      ...(partialDay ? { partial_day: partialDay } : {}),
+      truncation_hint: partialDay ? PARTIAL_DAY_HINT : DAYS_HINT,
     };
     return { ...compact, shifts_by_date: shiftsByDate, ...truncation };
   };
   const fits = (value: unknown) => JSON.stringify(value).length < limit;
 
-  // The JSON grows with each day kept, so a binary search finds the cut.
-  const dayCount = largestFit(days.length - 1, (n) => n === 0 || fits(build(n)));
-  if (dayCount > 0) return build(dayCount);
+  // Step 3: keep the first n whole days. The full data does not fit, so n < days.length.
+  const firstDays = (n: number) => withRows(Object.fromEntries(days.slice(0, n).map((d) => [d, byDate[d]])), days[n]);
+  const dayCount = largestFit(days.length - 1, (n) => fits(firstDays(n)));
+  if (dayCount > 0) return firstDays(dayCount);
 
-  const firstDay = compact.shifts_by_date[days[0]];
-  const rows = largestFit(firstDay.length - 1, (n) => n === 0 || fits(build(0, n)));
-  return build(0, rows);
+  // Step 4: keep the first n rows of the first day. next_start_date moves to the next day, so a
+  // caller that follows the hint does not get the same partial day again.
+  const firstDay = days[0];
+  const firstRows = (n: number) =>
+    withRows(n > 0 ? { [firstDay]: byDate[firstDay].slice(0, n) } : {}, days[1], firstDay);
+  const partial = firstRows(largestFit(byDate[firstDay].length - 1, (n) => fits(firstRows(n))));
+  if (fits(partial)) return partial;
+
+  // The other fields alone are over the limit. Keep only the period and the counts.
+  return {
+    period: (compact as { period?: unknown }).period,
+    start_date: (compact as { start_date?: unknown }).start_date,
+    end_date: (compact as { end_date?: unknown }).end_date,
+    total_shifts: total,
+    shifts_by_date: {},
+    truncated: true,
+    shifts_shown: 0,
+    shifts_omitted: total,
+    next_start_date: days[0],
+    truncation_hint: "The result is too large. Call again with period 'custom' and a shorter period.",
+  } as unknown as ConflictsCompacted<T> & OverviewTruncation;
 }
 
 /**

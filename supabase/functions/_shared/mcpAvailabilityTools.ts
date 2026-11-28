@@ -846,6 +846,27 @@ function confirmFlags(args: Record<string, unknown>):
   return { mode: "preview" };
 }
 
+type WriteRequest = {
+  flags: { mode: "preview" } | { mode: "confirm"; token: string };
+  employeeId: string;
+};
+
+/** Check the confirm flags and employee_id of a write call. */
+function parseWriteRequest(args: Record<string, unknown>): WriteRequest | ToolResult {
+  const flags = confirmFlags(args);
+  if ("ok" in flags) return flags;
+  const employeeId = args.employee_id;
+  if (typeof employeeId !== "string" || employeeId === "") {
+    return err("INVALID_ARGUMENTS", "employee_id is required.");
+  }
+  return { flags, employeeId };
+}
+
+/** The shifts_capped field of a preview, or no field when the shift read is complete. */
+function shiftsCappedField(capped: boolean): { shifts_capped?: string } {
+  return capped ? { shifts_capped: `Only the first ${SHIFT_CAP} shifts were checked.` } : {};
+}
+
 function mapWriteError(error: { code?: string; message: string }): ToolResult | null {
   switch (error.code) {
     case "PT409":
@@ -911,13 +932,10 @@ export async function runUpdateAvailability(
 ): Promise<ToolResult> {
   const parsed = parseWriteInput(args ?? {}, "recurring");
   if (!parsed.ok) return err(parsed.code, parsed.message);
-  const flags = confirmFlags(args ?? {});
-  if ("ok" in flags) return flags;
+  const request = parseWriteRequest(args ?? {});
+  if ("ok" in request) return request;
+  const { flags, employeeId } = request;
   const input = parsed.value;
-  const employeeId = args.employee_id;
-  if (typeof employeeId !== "string" || employeeId === "") {
-    return err("INVALID_ARGUMENTS", "employee_id is required.");
-  }
 
   if (flags.mode === "confirm") {
     const employee = await loadEmployee(client, restaurantId, employeeId);
@@ -973,6 +991,7 @@ export async function runUpdateAvailability(
   if (nextDayRes.error) dbFail("availability", nextDayRes.error);
   if (exceptionsRes.error) dbFail("availability exceptions", exceptionsRes.error);
 
+  const beforeRows = (beforeRes.data ?? []) as RecurringRow[];
   const exceptionDates = ((exceptionsRes.data ?? []) as { date: string }[]).map((r) => r.date);
   const target = recurringTargetDates(today, input.day_of_week, exceptionDates);
   const dates = new Set(target.dates);
@@ -986,7 +1005,7 @@ export async function runUpdateAvailability(
     shifts: shiftRes.shifts,
     tz,
     input,
-    beforeRows: (beforeRes.data ?? []) as RecurringRow[],
+    beforeRows,
     nextDayRows: (nextDayRes.data ?? []) as NextDayRow[],
     nextDay,
     today,
@@ -1017,14 +1036,14 @@ export async function runUpdateAvailability(
       change: {
         employee: employee.name,
         day: DAY_NAMES[input.day_of_week],
-        before: ((beforeRes.data ?? []) as RecurringRow[]).map((r) => readRecurringRow(r, employee.name)),
+        before: beforeRows.map((r) => readRecurringRow(r, employee.name)),
         after: { available: input.available, start: input.available ? input.start : null, end: input.available ? input.end : null, note: input.note },
       },
       tz,
       stored_after: { start_time_local: withSeconds(input.start), end_time_local: withSeconds(input.end) },
       conflicting_shifts: conflicts,
       skipped_dates: skippedDates,
-      ...(shiftRes.capped ? { shifts_capped: `Only the first ${SHIFT_CAP} shifts were checked.` } : {}),
+      ...shiftsCappedField(shiftRes.capped),
       preview_token: tokenRes.token,
       message: CONFIRM_MESSAGE,
     },
@@ -1101,13 +1120,10 @@ export async function runAddAvailabilityException(
 ): Promise<ToolResult> {
   const parsed = parseWriteInput(args ?? {}, "exception");
   if (!parsed.ok) return err(parsed.code, parsed.message);
-  const flags = confirmFlags(args ?? {});
-  if ("ok" in flags) return flags;
+  const request = parseWriteRequest(args ?? {});
+  if ("ok" in request) return request;
+  const { flags, employeeId } = request;
   const input = parsed.value;
-  const employeeId = args.employee_id;
-  if (typeof employeeId !== "string" || employeeId === "") {
-    return err("INVALID_ARGUMENTS", "employee_id is required.");
-  }
 
   let startUtc: string | null = null;
   let endUtc: string | null = null;
@@ -1196,7 +1212,7 @@ export async function runAddAvailabilityException(
       stored_after: { start_time: startUtc, end_time: endUtc },
       conflicting_shifts: conflicts,
       ...(notes.length ? { notes } : {}),
-      ...(shiftRes.capped ? { shifts_capped: `Only the first ${SHIFT_CAP} shifts were checked.` } : {}),
+      ...shiftsCappedField(shiftRes.capped),
       preview_token: tokenRes.token,
       message: CONFIRM_MESSAGE,
     },

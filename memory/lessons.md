@@ -3787,3 +3787,39 @@
 - **Mistake:** The first fix for `deactivate_employee` / `reactivate_employee` added the tenant check but kept `RETURNS public.employees` with `RETURNING *`. The column grants of `20260806110000_employee_column_gating.sql` hide 8 pay and PII columns from `authenticated`. A definer function runs as the owner, so the grants do not apply to it. A caller with `manage:employees` and no `view:pay_rates` got the hourly rate and the email in the RPC response. The security reviewer found it.
 - **Correction:** Keep the return type. Apply the `employees_secure` mask to the row before `RETURN`: null the pay columns without `view:pay_rates`, null the PII columns without `view:employee_pii`, and skip the mask for the caller's own row. pgTAP checks the returned row for no flags, the pay flag only, both flags, and the own row.
 - **Rule:** When a SECURITY DEFINER function returns a row of a table with column-level REVOKEs or a masking view, the return value is a read path. Mask the row as the view does, or return only the columns that the caller can see. Test the returned value, not only the stored row.
+
+## Category: Development Workflow (availability local time, PR #887)
+
+### [2026-11-28] A column contract change must update every E2E seed (PR #887)
+- **Mistake:** PR 1 made the legacy UTC columns of `employee_availability` nullable and added a trigger that needs the local pair. The plan listed the specs that the frontend change touches. `tests/e2e/team-availability.spec.ts` was not in the list. It seeded only `start_time` and `end_time`, so the database refused the row with "employee_availability needs a complete pair of start and end times". CI found it, not the plan.
+- **Correction:** Seed `start_time_local` and `end_time_local`. Assert the grid label `Available 2p–10p` (commit b08fe520).
+- **Rule:** When a migration changes which columns a write needs, grep `tests/e2e` and `tests/helpers` for every old column name. Update each seed in the same PR, also the specs that the plan does not name.
+
+### [2026-11-28] The pr-comment-response check stays stale after the reply (PR #887)
+- **Mistake:** The workflow stopped at the CI gate because `pr-comment-response` failed with 1 unanswered finding. `node dev-tools/pr-triage.js list --pr 887` showed "No unanswered findings". The check ran before the reply and did not run again.
+- **Correction:** `gh workflow run pr-comment-response.yml -f pr=887` ran the check again, and it passed.
+- **Rule:** When `pr-comment-response` is red, run `pr-triage.js list` first. If it shows no unanswered findings, dispatch the check with `-f pr=N`. Do not wait for the 30-minute cron.
+
+### [2026-11-28] A workflow resume replays a cached needs_human stop (PR #887)
+- **Mistake:** After the human step was done, a resume with `resumeFromRunId` returned the same `needs_human` result from the cache. The stop agent call did not change, so the cache matched it.
+- **Correction:** A fresh run skipped the finished tasks from progress.md and git log, and continued.
+- **Rule:** After you do a human step, start a fresh run. Use a resume only when an agent call changes, for example new `resolutionNotes`.
+
+### [2026-11-28] Do the manual browser check with Playwright on localhost (PR #887)
+- **Mistake:** Criterion 10 needed a browser check across two DST periods. The preview deployment uses prod, so a write there is not permitted.
+- **Correction:** A scripted Playwright run on localhost with `generateTestUser()` made an America/Chicago restaurant and a Monday 10:00–22:00 window. It checked the grid in the weeks of 2026-07-13 and 2026-12-07, the dialog values, and the RPC conflict result. The run passed.
+- **Rule:** When a manual check needs writes or a login, script it with Playwright on localhost and a generated test user. Do not write on the preview deployment.
+
+### [2026-11-28] Supabase CLI 3.4.0 refuses the inbucket config (PR #887)
+- **Mistake:** `npm run db:reset` failed on Supabase CLI 3.4.0 because `supabase/config.toml` has an `inbucket` section.
+- **Correction:** `supabase db reset` ran without the npm script.
+- **Rule:** On CLI 3.4.0, use `supabase db reset` directly until a separate PR fixes the config.
+
+### [2026-11-28] A client mirror of an RPC must copy the carry-over rule (PR #887)
+- **Mistake:** The first client conflict check dropped the overnight carry-over from the day before when the target day had an exception. `check_availability_conflict` keeps the carry-over. Two review rounds found it (commits b8b78a49, 73676c44). Then the TLA+ check of the plan (F2–F4) changed the rule for each part of a split shift.
+- **Correction:** Exception days keep the hidden recurring rows in `recurringSlots`, and `spillSlots` reads them, as the RPC does. Each seasonal dialog test asserts exact local values.
+- **Rule:** When TypeScript mirrors a SQL rule, write one test for each branch of the SQL function: same day, carry-over, exception day, and exception day with carry-over. Compare the two code paths line by line before review.
+
+### [2026-11-28] Delete a prop in the same commit that stops its use (PR #887)
+- **Mistake:** The move to local columns made the `timezone` prop of `AvailabilityConflictDialog` and `EmployeeMiniWeek` unused. The props, a `tz` dependency, and the tests that asserted them stayed. Review found them, and a third commit (c8141b87) fixed the sidebar tests.
+- **Rule:** When a change stops the use of a prop, grep its name in `src` and `tests`. Delete the prop, its dependency entries and its assertions in the same commit.

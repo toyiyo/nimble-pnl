@@ -365,6 +365,51 @@ describe('useDeleteShift — explicit restaurant_id filter', () => {
     expect(deleteEqRestaurant).toHaveBeenCalledWith('restaurant_id', 'rest-123');
   });
 
+  it('returns the exact change-log key from the deleted row updated_at', async () => {
+    // The DELETE log row stores the old row in `before_data`. Its
+    // `updated_at` equals the value DELETE ... RETURNING gives here.
+    const deleteSelect = vi.fn().mockResolvedValue({
+      data: [{ id: 'shift-1', updated_at: '2026-11-28T10:00:00.111111+00:00' }],
+      error: null,
+    });
+    const deleteEqRestaurant = vi.fn().mockReturnValue({ select: deleteSelect });
+    const deleteEqId = vi.fn().mockReturnValue({ eq: deleteEqRestaurant });
+    mockSupabase.from.mockReturnValue({ delete: vi.fn().mockReturnValue({ eq: deleteEqId }) });
+
+    const { result } = renderHook(() => useDeleteShift(), { wrapper: createWrapper() });
+
+    let data: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      data = await result.current.mutateAsync({
+        id: 'shift-1',
+        restaurantId: 'rest-123',
+        skipLegacyNotify: true,
+      });
+    });
+
+    expect(deleteSelect).toHaveBeenCalledWith('id, updated_at');
+    expect(data?.changeLogKey).toEqual({
+      changeType: 'deleted',
+      priorUpdatedAt: '2026-11-28T10:00:00.111111+00:00',
+    });
+  });
+
+  it('returns no change-log key when the delete removed no row', async () => {
+    const deleteSelect = vi.fn().mockResolvedValue({ data: [], error: null });
+    const deleteEqRestaurant = vi.fn().mockReturnValue({ select: deleteSelect });
+    const deleteEqId = vi.fn().mockReturnValue({ eq: deleteEqRestaurant });
+    mockSupabase.from.mockReturnValue({ delete: vi.fn().mockReturnValue({ eq: deleteEqId }) });
+
+    const { result } = renderHook(() => useDeleteShift(), { wrapper: createWrapper() });
+
+    let data: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      data = await result.current.mutateAsync({ id: 'shift-1', restaurantId: 'rest-123' });
+    });
+
+    expect(data?.changeLogKey).toBeUndefined();
+  });
+
   it('allowPublished absent deletes as before (unchanged)', async () => {
     const { deleteEqRestaurant } = setupDeleteChain({ error: null });
 

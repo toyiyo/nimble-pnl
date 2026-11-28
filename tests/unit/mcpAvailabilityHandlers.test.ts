@@ -304,6 +304,84 @@ describe('runUpdateAvailability conflict rules', () => {
     );
     expect(res.data.conflicting_shifts).toEqual([]);
   });
+
+  const friOvernight = {
+    id: 'a1', restaurant_id: R, employee_id: E, day_of_week: 5, is_available: true,
+    start_time_local: '20:00:00', end_time_local: '03:00:00', notes: null,
+  };
+
+  it('lists a new Saturday conflict when the Friday overnight window gets shorter', async () => {
+    const { client } = fakeClient({
+      employees, availability_exceptions: [], shifts: [early],
+      employee_availability: [friOvernight, {
+        id: 'a2', restaurant_id: R, employee_id: E, day_of_week: 6, is_available: true,
+        start_time_local: '10:00:00', end_time_local: '18:00:00', notes: null,
+      }],
+    }, { availability_write_token: () => ({ data: 't', error: null }) });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '20:00', end: '00:00', preview: true }, R, client, TZ, NOW,
+    );
+    expect(res.data.conflicting_shifts).toEqual([{
+      shift_id: 's9', date: '2027-03-06', start: '01:00', end: '02:30',
+      position: 'Server', status: 'published', reason: 'starts before 10:00',
+    }]);
+  });
+
+  it('lists no Saturday conflict when Saturday has no rows (the RPC rule)', async () => {
+    const { client } = fakeClient({
+      employees, availability_exceptions: [], shifts: [early],
+      employee_availability: [friOvernight],
+    }, { availability_write_token: () => ({ data: 't', error: null }) });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '20:00', end: '00:00', preview: true }, R, client, TZ, NOW,
+    );
+    expect(res.data.conflicting_shifts).toEqual([]);
+  });
+
+  it('accepts a Saturday early shift on an unavailable Saturday when Friday is overnight', async () => {
+    const { client } = fakeClient({
+      employees, availability_exceptions: [], shifts: [early],
+      employee_availability: [friOvernight],
+    }, { availability_write_token: () => ({ data: 't', error: null }) });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'saturday', unavailable: true, preview: true }, R, client, TZ, NOW,
+    );
+    expect(res.data.conflicting_shifts).toEqual([]);
+  });
+
+  it('keeps the Saturday early shift when Friday stays overnight and Saturday is unavailable', async () => {
+    const { client } = fakeClient({
+      employees, availability_exceptions: [], shifts: [early],
+      employee_availability: [
+        { ...friOvernight, start_time_local: '18:00:00', end_time_local: '23:00:00' },
+        { id: 'a2', restaurant_id: R, employee_id: E, day_of_week: 6, is_available: false,
+          start_time_local: null, end_time_local: null, notes: null },
+      ],
+    }, { availability_write_token: () => ({ data: 't', error: null }) });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '20:00', end: '03:00', preview: true }, R, client, TZ, NOW,
+    );
+    expect(res.data.conflicting_shifts).toEqual([]);
+  });
+
+  it('puts a Saturday exception date into skipped_dates for a Friday overnight change', async () => {
+    const { client } = fakeClient({
+      employees, shifts: [early],
+      employee_availability: [friOvernight, {
+        id: 'a2', restaurant_id: R, employee_id: E, day_of_week: 6, is_available: true,
+        start_time_local: '10:00:00', end_time_local: '18:00:00', notes: null,
+      }],
+      availability_exceptions: [{
+        id: 'x2', restaurant_id: R, employee_id: E, date: '2027-03-06', is_available: false,
+        start_time: null, end_time: null, reason: null,
+      }],
+    }, { availability_write_token: () => ({ data: 't', error: null }) });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '20:00', end: '00:00', preview: true }, R, client, TZ, NOW,
+    );
+    expect(res.data.skipped_dates).toContainEqual({ date: '2027-03-06', reason: 'exception on this date has priority' });
+    expect(res.data.conflicting_shifts).toEqual([]);
+  });
 });
 
 describe('runAddAvailabilityException', () => {

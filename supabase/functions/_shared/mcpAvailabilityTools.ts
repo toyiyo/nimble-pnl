@@ -340,6 +340,26 @@ export type ShiftConflict = {
   reason: string;
 };
 
+/** The reason a shift is outside a local window, or null when it is inside. */
+function windowReason(localStart: string, localEnd: string, date: string, start: string, end: string): string | null {
+  const endDate = end <= start ? addDays(date, 1) : date;
+  if (localStart < `${date} ${start}`) return `starts before ${start}`;
+  if (localEnd > `${endDate} ${end}`) return `ends after ${end}`;
+  return null;
+}
+
+function conflictRow(shift: ConflictShift, localStart: string, localEnd: string, reason: string): ShiftConflict {
+  return {
+    shift_id: shift.id,
+    date: localStart.slice(0, 10),
+    start: localStart.slice(11),
+    end: localEnd.slice(11),
+    position: shift.position,
+    status: shift.status,
+    reason,
+  };
+}
+
 /**
  * Find the shifts that are not inside a local availability window.
  * A shift belongs to its local start date. The check uses the rule of the
@@ -349,7 +369,8 @@ export type ShiftConflict = {
  * `carryEnds` holds the local end clocks of the overnight windows of the
  * previous weekday (step 3c of the conflict RPC). Such a window covers the
  * early hours of the shift date, so a shift that ends before one of these
- * clocks is not a conflict.
+ * clocks is not a conflict. This applies also on an unavailable day, because
+ * the RPC accepts that shift.
  */
 export function shiftConflicts(
   shifts: ConflictShift[],
@@ -362,28 +383,55 @@ export function shiftConflicts(
     const localStart = formatIn(new Date(shift.start_time), tz, true);
     const localEnd = formatIn(new Date(shift.end_time), tz, true);
     const date = localStart.slice(0, 10);
+    let reason = window.available
+      ? windowReason(localStart, localEnd, date, window.start, window.end)
+      : "unavailable on this day";
+    if (reason && carryEnds.some((e) => localEnd <= `${date} ${e}`)) reason = null;
+    if (reason) out.push(conflictRow(shift, localStart, localEnd, reason));
+  }
+  return out;
+}
+
+/** A recurring row with local clocks. A null clock is a data problem. */
+export type DayRow = { available: boolean; start: string | null; end: string | null };
+
+/**
+ * The conflicts on the day after a recurring change to weekday W.
+ * Only shifts on `dates` that start before one of `checkEnds` (the old and
+ * the new overnight ends of W) are checked. Each one is evaluated like steps
+ * 3b and 3c of the conflict RPC: first the rows of its own weekday, then the
+ * new overnight ends of W (`carryEnds`). A day with no rows has no conflict.
+ */
+export function nextDayConflicts(
+  shifts: ConflictShift[],
+  dayRows: DayRow[],
+  carryEnds: string[],
+  checkEnds: string[],
+  dates: Set<string>,
+  tz: string,
+): ShiftConflict[] {
+  const out: ShiftConflict[] = [];
+  if (checkEnds.length === 0) return out;
+  const windows = dayRows.filter((r) => r.available);
+  const hasUnavailable = dayRows.some((r) => !r.available);
+  for (const shift of shifts) {
+    const localStart = formatIn(new Date(shift.start_time), tz, true);
+    const localEnd = formatIn(new Date(shift.end_time), tz, true);
+    const date = localStart.slice(0, 10);
+    if (!dates.has(date)) continue;
+    if (!checkEnds.some((e) => localStart < `${date} ${e}`)) continue;
+    // Step 3b: the rows of the shift weekday.
+    const reasons = windows.map((w) =>
+      w.start && w.end ? windowReason(localStart, localEnd, date, w.start, w.end) : "outside the availability window"
+    );
+    if (reasons.some((r) => r === null)) continue;
+    // Step 3c: the new overnight windows of the previous weekday.
+    if (carryEnds.some((e) => localEnd <= `${date} ${e}`)) continue;
     let reason: string | null = null;
-    if (!window.available) {
-      reason = "unavailable on this day";
-    } else {
-      const winStart = `${date} ${window.start}`;
-      const endDate = window.end <= window.start ? addDays(date, 1) : date;
-      const winEnd = `${endDate} ${window.end}`;
-      if (localStart < winStart) reason = `starts before ${window.start}`;
-      else if (localEnd > winEnd) reason = `ends after ${window.end}`;
-      if (reason && carryEnds.some((e) => localEnd <= `${date} ${e}`)) reason = null;
-    }
-    if (reason) {
-      out.push({
-        shift_id: shift.id,
-        date,
-        start: localStart.slice(11),
-        end: localEnd.slice(11),
-        position: shift.position,
-        status: shift.status,
-        reason,
-      });
-    }
+    if (reasons.length > 0) reason = reasons[0];
+    else if (carryEnds.length > 0) reason = `ends after ${carryEnds.reduce((a, b) => (a > b ? a : b))}`;
+    else if (hasUnavailable) reason = "unavailable on this day";
+    if (reason) out.push(conflictRow(shift, localStart, localEnd, reason));
   }
   return out;
 }
@@ -862,7 +910,7 @@ export async function runUpdateAvailability(
 
   const today = localDate(now, tz);
   const lastDate = addDays(today, 27);
-  const [beforeRes, prevDayRes, exceptionsRes, shiftRes] = await Promise.all([
+  const [beforeRes, prevDayRes, nextDayRes, exceptionsRes, shiftRes] = await Promise.all([
     client.from("employee_availability")
       .select(RECURRING_COLUMNS)
       .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
@@ -871,6 +919,10 @@ export async function runUpdateAvailability(
       .select("start_time_local, end_time_local")
       .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
       .eq("day_of_week", (input.day_of_week + 6) % 7).eq("is_available", true),
+    client.from("employee_availability")
+      .select("is_available, start_time_local, end_time_local")
+      .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
+      .eq("day_of_week", (input.day_of_week + 1) % 7),
     client.from("availability_exceptions").select("date")
       .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
       .gte("date", today).lte("date", lastDate),
@@ -878,19 +930,36 @@ export async function runUpdateAvailability(
   ]);
   if (beforeRes.error) dbFail("availability", beforeRes.error);
   if (prevDayRes.error) dbFail("availability", prevDayRes.error);
+  if (nextDayRes.error) dbFail("availability", nextDayRes.error);
   if (exceptionsRes.error) dbFail("availability exceptions", exceptionsRes.error);
 
-  const target = recurringTargetDates(
-    today,
-    input.day_of_week,
-    ((exceptionsRes.data ?? []) as { date: string }[]).map((r) => r.date),
-  );
+  const exceptionDates = ((exceptionsRes.data ?? []) as { date: string }[]).map((r) => r.date);
+  const target = recurringTargetDates(today, input.day_of_week, exceptionDates);
   const dates = new Set(target.dates);
   const window: ConflictWindow = input.available
     ? { available: true, start: input.start, end: input.end }
     : { available: false };
   const conflicts = shiftConflicts(shiftRes.shifts, window, tz, overnightCarryEnds(prevDayRes.data ?? []))
     .filter((c) => dates.has(c.date));
+
+  // The overnight window of W covers the early hours of W+1 (RPC step 3c).
+  // Check the W+1 shifts that start before the old or the new overnight end.
+  const newCarryEnds = input.available
+    ? overnightCarryEnds([{ start_time_local: input.start, end_time_local: input.end }])
+    : [];
+  const oldCarryEnds = overnightCarryEnds(
+    ((beforeRes.data ?? []) as RecurringRow[]).filter((r) => r.is_available),
+  );
+  const checkEnds = [...new Set([...oldCarryEnds, ...newCarryEnds])];
+  const skippedDates = [...target.skipped_dates];
+  if (checkEnds.length > 0) {
+    const next = recurringTargetDates(today, (input.day_of_week + 1) % 7, exceptionDates);
+    skippedDates.push(...next.skipped_dates);
+    skippedDates.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    const dayRows = ((nextDayRes.data ?? []) as { is_available: boolean; start_time_local: string | null; end_time_local: string | null }[])
+      .map((r) => ({ available: r.is_available, start: hhmm(r.start_time_local), end: hhmm(r.end_time_local) }));
+    conflicts.push(...nextDayConflicts(shiftRes.shifts, dayRows, newCarryEnds, checkEnds, new Set(next.dates), tz));
+  }
 
   const tokenRes = await writeToken(client, {
     p_restaurant_id: restaurantId,
@@ -919,7 +988,7 @@ export async function runUpdateAvailability(
       tz,
       stored_after: { start_time_local: withSeconds(input.start), end_time_local: withSeconds(input.end) },
       conflicting_shifts: conflicts,
-      skipped_dates: target.skipped_dates,
+      skipped_dates: skippedDates,
       ...(shiftRes.capped ? { shifts_capped: `Only the first ${SHIFT_CAP} shifts were checked.` } : {}),
       preview_token: tokenRes.token,
       message: CONFIRM_MESSAGE,

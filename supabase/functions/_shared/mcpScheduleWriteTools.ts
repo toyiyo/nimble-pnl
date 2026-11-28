@@ -40,6 +40,15 @@ import {
   type ShiftConflict,
 } from './mcpScheduleWritePreview.ts';
 import { findShiftWarnings } from './shiftWarnings.ts';
+import { isScheduleWriteTool } from './mcpScheduleWriteToolDefs.ts';
+
+export {
+  SCHEDULE_WRITE_TOOL_DEFINITIONS,
+  SCHEDULE_WRITE_TOOL_NAMES,
+  isMcpOnlyTool,
+  isScheduleWriteTool,
+  type ScheduleWriteToolName,
+} from './mcpScheduleWriteToolDefs.ts';
 import { hasPayRatesCapability, hasPosSalesCapability } from './tools-registry.ts';
 
 // deno-lint-ignore no-explicit-any
@@ -1045,4 +1054,38 @@ export async function confirmShiftWrite(
     status,
     recipients.map((r) => ({ id: r.employeeId, name: names.get(r.employeeId)?.name ?? null, role: r.role })),
   );
+}
+
+export type ScheduleToolResult =
+  | { ok: true; data: ShiftWritePreview | ShiftWriteResult | SimulationResult }
+  | { ok: false; error: { code: ShiftWriteErrorCode; message: string; shift?: ShiftForWrite } };
+
+/**
+ * The dispatch of the 4 schedule tools. `confirmed: true` writes. Any other
+ * call of a write tool gives the preview, which writes nothing. A
+ * `ShiftWriteError` becomes `{ ok: false, error }`. Other errors go to the caller.
+ */
+export async function runScheduleWriteTool(
+  supabase: Client,
+  ctx: PreviewContext,
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<ScheduleToolResult> {
+  try {
+    if (toolName === 'simulate_schedule_change') {
+      return { ok: true, data: await simulateScheduleChange(supabase, ctx, args) };
+    }
+    if (!isScheduleWriteTool(toolName)) fail('INVALID_ARGUMENTS', `${toolName} is not a schedule tool.`);
+    const tool = toolName as ShiftWriteTool;
+    const data = args.confirmed === true && args.preview !== true
+      ? await confirmShiftWrite(supabase, ctx, tool, args)
+      : await buildPreview(supabase, ctx, tool, args);
+    return { ok: true, data };
+  } catch (err) {
+    if (!(err instanceof ShiftWriteError)) throw err;
+    return {
+      ok: false,
+      error: { code: err.code, message: err.message, ...(err.shift ? { shift: err.shift } : {}) },
+    };
+  }
 }

@@ -1,10 +1,10 @@
-import { PUBLISH_TOOL_DEFINITIONS, PUBLISH_TOOL_NAMES } from './publishToolDefinitions.ts';
 // Tools Registry - Defines available tools for the AI agent
 
 import { PAY_HIDDEN_TOOL_HINT } from './payHidden.ts';
 import { AVAILABILITY_TOOL_DEFINITIONS, AVAILABILITY_WRITE_TOOLS } from './mcpAvailabilityTools.ts';
 import { MAX_CONSECUTIVE_DAYS } from './schedule-validator.ts';
 import { MIN_REST_HOURS } from './shiftWarnings.ts';
+import { PUBLISH_TOOL_DEFINITIONS, PUBLISH_TOOL_NAMES, PUBLISH_WRITE_TOOL_NAMES } from './publishToolDefinitions.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -1010,7 +1010,7 @@ export const WRITE_TOOLS: readonly string[] = [
   // of AVAILABILITY_WRITE_TOOLS here can run before that module is ready.
   'update_availability',
   'add_availability_exception',
-  'publish_week',
+  ...PUBLISH_WRITE_TOOL_NAMES,
 ];
 
 /**

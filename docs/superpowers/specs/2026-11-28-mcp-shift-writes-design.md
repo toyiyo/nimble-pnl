@@ -285,7 +285,19 @@ row back for the result.
 
 The confirm also refuses a create when a not-cancelled shift with the same
 restaurant, employee, start, and end exists. That check catches a copy from
-another path (`DUPLICATE_SHIFT`). The token for a create hashes the args only.
+another path (`DUPLICATE_SHIFT`).
+
+The token for a create hashes the args and a random nonce. The preview makes
+a new 16-byte nonce and puts it in the token head (`{v:1,u:null,n}`). The
+confirm reads the nonce from the token and hashes it with the args. So a
+replay of the same token keeps its id, and each new preview gives a new id.
+
+Why the nonce (Phase 7 review, 2026-11-28): with an id from the args only, a
+re-create after a cancel or a hard delete gets the old id. After a cancel,
+the INSERT fails with `23505`, so the re-create is blocked. After a hard
+delete, the new shift reuses the old id, and old `schedule_change_logs` rows
+attach to it. An update or a delete token has no nonce. A create token
+without a nonce, or an update token with one, gives `PREVIEW_MISMATCH`.
 
 ### D9. Scope limits for this PR
 

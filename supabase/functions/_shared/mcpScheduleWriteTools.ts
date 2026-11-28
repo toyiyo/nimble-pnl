@@ -23,6 +23,7 @@ import {
   checkPreviewToken,
   createdShiftId,
   makePreviewToken,
+  newPreviewNonce,
   notifyStatusFrom,
   notifyStatusWithoutCall,
   previewRecipients,
@@ -153,10 +154,11 @@ export function previewTokenInputFor(
   tool: ScheduleWriteToolName,
   args: Record<string, unknown>,
   updatedAt: string | null,
+  nonce: string | null = null,
 ): PreviewTokenInput {
   if (tool === 'create_shift') {
-    // D8: the token of a create hashes the args only.
-    return { restaurantId, tool, shiftId: null, updatedAt: null, args: changeArgsOf(args), notify: args.notify === true };
+    // D8: the token of a create hashes the args and the nonce of the preview.
+    return { restaurantId, tool, shiftId: null, updatedAt: null, args: changeArgsOf(args), notify: args.notify === true, nonce };
   }
   return {
     restaurantId,
@@ -585,7 +587,9 @@ async function buildCreatePreview(
 ): Promise<ShiftWritePreview> {
   const { restaurantId, tz } = ctx;
   const { after, employees } = await checkCreate(supabase, ctx, args);
-  const previewToken = await makePreviewToken(previewTokenInputFor(restaurantId, 'create_shift', args, null));
+  const previewToken = await makePreviewToken(
+    previewTokenInputFor(restaurantId, 'create_shift', args, null, newPreviewNonce()),
+  );
   const shiftId = createdShiftId(previewToken);
   const [window, rpcFor, labor] = await Promise.all([
     loadWindowShifts(supabase, restaurantId, [after.employee_id], [after.start_time, after.end_time]),
@@ -941,9 +945,14 @@ async function tokenUpdatedAt(
   if (typeof token !== 'string' || token === '') {
     return fail('PREVIEW_REQUIRED', 'Call the tool with preview: true first, then confirm with its preview_token.');
   }
-  const u = readPreviewToken(token)?.updatedAt;
-  const shapeOk = tool === 'create_shift' ? u === null : typeof u === 'string';
-  const ok = shapeOk && (await checkPreviewToken(token, previewTokenInputFor(restaurantId, tool, args, u ?? null))) === 'ok';
+  const parts = readPreviewToken(token);
+  const u = parts?.updatedAt;
+  // A create token has a nonce and no updated_at. An update or a delete token has the reverse.
+  const shapeOk = tool === 'create_shift'
+    ? u === null && parts?.nonce !== null
+    : typeof u === 'string' && parts?.nonce === null;
+  const input = previewTokenInputFor(restaurantId, tool, args, u ?? null, parts?.nonce ?? null);
+  const ok = shapeOk && (await checkPreviewToken(token, input)) === 'ok';
   if (!ok) return fail('PREVIEW_MISMATCH', 'The args are not the args of the preview. Run the preview again.');
   return u ?? null;
 }
@@ -1046,7 +1055,7 @@ async function confirmCreate(supabase: Client, ctx: PreviewContext, args: Record
     })
     .select(SHIFT_WRITE_COLUMNS);
   if (res.error?.code === '23505') {
-    // A replay of the same confirm: the id from the token exists.
+    // A replay of the same token: its id exists. A new preview has a new nonce, so a new id.
     return duplicate(await loadShiftForWrite(supabase, restaurantId, id));
   }
   must(res, 'shift insert');

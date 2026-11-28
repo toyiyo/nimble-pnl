@@ -42,10 +42,17 @@ export interface PreviewTokenInput {
   updatedAt: string | null;
   args: Record<string, unknown>;
   notify: boolean;
+  /**
+   * A random value of a create preview (D8). Each preview gives a new
+   * shift id. A replay of the same token keeps its id. Null for an update
+   * or a delete.
+   */
+  nonce?: string | null;
 }
 
 export interface PreviewTokenParts {
   updatedAt: string | null;
+  nonce: string | null;
   hash: string;
 }
 
@@ -54,6 +61,13 @@ export type PreviewTokenCheck = 'ok' | 'mismatch' | 'malformed';
 const TOKEN_VERSION = 1;
 const HASH_RE = /^[0-9a-f]{64}$/;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+const NONCE_RE = /^[0-9a-f]{32}$/;
+
+/** A new random nonce for a create preview: 16 bytes as hex. */
+export function newPreviewNonce(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 /** JSON with object keys sorted at every level and no whitespace. */
 export function canonicalJson(value: unknown): string {
@@ -104,12 +118,15 @@ function hashInput(input: PreviewTokenInput): string {
     updated_at: input.updatedAt,
     args: input.args,
     notify: input.notify,
+    nonce: input.nonce ?? undefined,
   });
 }
 
 /** Make the preview token for one write. */
 export async function makePreviewToken(input: PreviewTokenInput): Promise<string> {
-  const head = base64UrlEncode(JSON.stringify({ v: TOKEN_VERSION, u: input.updatedAt }));
+  const head = base64UrlEncode(JSON.stringify(
+    input.nonce ? { v: TOKEN_VERSION, u: input.updatedAt, n: input.nonce } : { v: TOKEN_VERSION, u: input.updatedAt },
+  ));
   return `${head}.${await sha256Hex(hashInput(input))}`;
 }
 
@@ -129,10 +146,11 @@ export function readPreviewToken(token: string): PreviewTokenParts | null {
     return null;
   }
   if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return null;
-  const { v, u } = payload as { v?: unknown; u?: unknown };
+  const { v, u, n } = payload as { v?: unknown; u?: unknown; n?: unknown };
   if (v !== TOKEN_VERSION) return null;
   if (u !== null && typeof u !== 'string') return null;
-  return { updatedAt: u, hash };
+  if (n !== undefined && (typeof n !== 'string' || !NONCE_RE.test(n))) return null;
+  return { updatedAt: u, nonce: n ?? null, hash };
 }
 
 /** Check that the confirm input hashes to the token. */
@@ -143,6 +161,7 @@ export async function checkPreviewToken(
   const parts = readPreviewToken(token);
   if (!parts) return 'malformed';
   if (parts.updatedAt !== input.updatedAt) return 'mismatch';
+  if (parts.nonce !== (input.nonce ?? null)) return 'mismatch';
   return (await sha256Hex(hashInput(input))) === parts.hash ? 'ok' : 'mismatch';
 }
 

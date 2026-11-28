@@ -614,6 +614,37 @@ describe('create_shift', () => {
     expect(inserts()).toHaveLength(1);
   });
 
+  it('gives a new id for each preview of the same args (D8)', async () => {
+    const a = await buildPreview(makeSupabase(), CTX, 'create_shift', createArgs);
+    const b = await buildPreview(makeSupabase(), CTX, 'create_shift', createArgs);
+    expect(a.shift_id).not.toBe(b.shift_id);
+  });
+
+  it('inserts a new shift with a new id after the first one is cancelled', async () => {
+    const first = await confirmCreate();
+    await confirmShiftWrite(makeSupabase(), CTX, 'create_shift', first.args);
+    const firstId = createdShiftId(first.preview.preview_token);
+    const row = state.rows.shifts.find((r) => r.id === firstId);
+    expect(row).toBeDefined();
+    row!.status = 'cancelled';
+    const second = await confirmCreate();
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'create_shift', second.args);
+    expect(result.changed).toBe(true);
+    expect(result.shift_id).not.toBe(firstId);
+    expect(inserts()).toHaveLength(2);
+    expect(inserts()[1].values?.id).toBe(result.shift_id);
+  });
+
+  it('gives PREVIEW_MISMATCH for an update token sent to create_shift', async () => {
+    state.rows.shifts.push(shift('s-1', {}));
+    const upd = await buildPreview(makeSupabase(), CTX, 'update_shift', { shift_id: 's-1', position: 'Host', notify: false });
+    const code = await codeOf(
+      confirmShiftWrite(makeSupabase(), CTX, 'create_shift', { ...createArgs, confirmed: true, preview_token: upd.preview_token }),
+    );
+    expect(code).toBe('PREVIEW_MISMATCH');
+    expect(inserts()).toHaveLength(0);
+  });
+
   it('gives PREVIEW_MISMATCH for changed args, with no insert', async () => {
     const { args } = await confirmCreate();
     const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'create_shift', { ...args, position: 'Server' }));

@@ -4,6 +4,7 @@ import {
   canonicalJson,
   checkPreviewToken,
   createdShiftId,
+  newPreviewNonce,
   diffConflicts,
   hourLimitConflict,
   laborDelta,
@@ -107,17 +108,40 @@ describe('preview token', () => {
     }
   });
 
-  it('carries a null updated_at for a create', async () => {
-    const create: PreviewTokenInput = { ...base, tool: 'create_shift', shiftId: null, updatedAt: null };
+  it('carries a null updated_at and the nonce for a create', async () => {
+    const nonce = newPreviewNonce();
+    const create: PreviewTokenInput = { ...base, tool: 'create_shift', shiftId: null, updatedAt: null, nonce };
     const token = await makePreviewToken(create);
     expect(readPreviewToken(token)?.updatedAt).toBeNull();
+    expect(readPreviewToken(token)?.nonce).toBe(nonce);
     expect(await checkPreviewToken(token, create)).toBe('ok');
+  });
+
+  it('gives mismatch when the nonce differs from the token', async () => {
+    const create: PreviewTokenInput = { ...base, tool: 'create_shift', shiftId: null, updatedAt: null, nonce: newPreviewNonce() };
+    const token = await makePreviewToken(create);
+    expect(await checkPreviewToken(token, { ...create, nonce: newPreviewNonce() })).toBe('mismatch');
+    expect(await checkPreviewToken(token, { ...create, nonce: null })).toBe('mismatch');
+  });
+
+  it('gives a null nonce for a token without one, and rejects a bad nonce', async () => {
+    expect(readPreviewToken(await makePreviewToken(base))?.nonce).toBeNull();
+    const badHead = Buffer.from(JSON.stringify({ v: 1, u: null, n: 'xyz' })).toString('base64url');
+    expect(readPreviewToken(`${badHead}.${'a'.repeat(64)}`)).toBeNull();
+  });
+});
+
+describe('newPreviewNonce', () => {
+  it('gives 32 hex characters and a new value each time', () => {
+    const a = newPreviewNonce();
+    expect(a).toMatch(/^[0-9a-f]{32}$/);
+    expect(newPreviewNonce()).not.toBe(a);
   });
 });
 
 describe('createdShiftId', () => {
   it('gives a v4 UUID that is the same for the same token', async () => {
-    const create: PreviewTokenInput = { ...base, tool: 'create_shift', shiftId: null, updatedAt: null };
+    const create: PreviewTokenInput = { ...base, tool: 'create_shift', shiftId: null, updatedAt: null, nonce: newPreviewNonce() };
     const token = await makePreviewToken(create);
     const id = createdShiftId(token);
     expect(id).toMatch(UUID_V4);
@@ -128,6 +152,13 @@ describe('createdShiftId', () => {
   it('gives a different id for different args', async () => {
     const a = await makePreviewToken({ ...base, tool: 'create_shift', shiftId: null, updatedAt: null });
     const b = await makePreviewToken({ ...base, tool: 'create_shift', shiftId: null, updatedAt: null, notify: false });
+    expect(createdShiftId(a)).not.toBe(createdShiftId(b));
+  });
+
+  it('gives a different id for the same args with a new nonce', async () => {
+    const create: PreviewTokenInput = { ...base, tool: 'create_shift', shiftId: null, updatedAt: null };
+    const a = await makePreviewToken({ ...create, nonce: newPreviewNonce() });
+    const b = await makePreviewToken({ ...create, nonce: newPreviewNonce() });
     expect(createdShiftId(a)).not.toBe(createdShiftId(b));
   });
 

@@ -37,6 +37,8 @@ Test: `tests/unit/mcpScheduleWritePreview.test.ts`.
 - `checkPreviewToken(token, input)` returns `ok`, `mismatch`, or `malformed`.
 - `createdShiftId(token)`: first 16 bytes of the hash, version 4 and variant
   bits set, as a UUID string (D8).
+- A create token carries a random nonce (`newPreviewNonce`) in its head and
+  its hash (D8, changed after the Phase 7 review).
 - Tests: round trip; one changed arg gives `mismatch`; `notify` change gives
   `mismatch`; a bad base64 gives `malformed`; `createdShiftId` matches the
   v4 regex and is the same for the same token.

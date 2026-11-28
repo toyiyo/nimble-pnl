@@ -65,6 +65,14 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** Paid hours of one shift: the length minus the break, never below zero. */
+export function paidShiftHours(
+  s: { start_time: string; end_time: string; break_duration?: number | null },
+): number {
+  const ms = new Date(s.end_time).getTime() - new Date(s.start_time).getTime();
+  return Math.max(0, ms / 3_600_000 - (s.break_duration ?? 0) / 60);
+}
+
 export function buildRoster(
   employees: EmployeeRow[],
   shifts: ShiftRow[],
@@ -75,8 +83,7 @@ export function buildRoster(
   const counts = new Map<string, number>();
   for (const s of shifts) {
     if (s.status === "cancelled") continue;
-    const ms = new Date(s.end_time).getTime() - new Date(s.start_time).getTime();
-    const h = Math.max(0, ms / 3_600_000 - (s.break_duration ?? 0) / 60);
+    const h = paidShiftHours(s);
     hours.set(s.employee_id, (hours.get(s.employee_id) ?? 0) + h);
     counts.set(s.employee_id, (counts.get(s.employee_id) ?? 0) + 1);
   }

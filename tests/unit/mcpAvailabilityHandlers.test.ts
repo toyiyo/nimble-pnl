@@ -32,6 +32,7 @@ function fakeClient(tables: Record<string, Row[]>, rpcs: Record<string, RpcHandl
     const b = {
       select: () => b,
       eq: (c: string, v: unknown) => (filters.push((r) => r[c] === v), b),
+      neq: (c: string, v: unknown) => (filters.push((r) => r[c] !== v), b),
       gte: (c: string, v: string) => (filters.push((r) => String(r[c]) >= v), b),
       gt: (c: string, v: string) => (filters.push((r) => String(r[c]) > v), b),
       lte: (c: string, v: string) => (filters.push((r) => String(r[c]) <= v), b),
@@ -95,6 +96,19 @@ describe('runGetAvailability', () => {
       ui_shows: { start: '19:00', end: '22:00' },
       display_mismatch: true,
     });
+  });
+
+  it('keeps a large read under the text budget and sets truncated', async () => {
+    const row = (i: number) => ({
+      id: `a${i}`, restaurant_id: R, employee_id: E, day_of_week: i % 7, is_available: false,
+      start_time_local: '00:00:00', end_time_local: '23:59:00', notes: null,
+    });
+    const { client } = fakeClient({ employees, availability_exceptions: [],
+      employee_availability: Array.from({ length: 300 }, (_, i) => row(i)) });
+    const res = await runGetAvailability({}, R, client, TZ, NOW);
+    expect(JSON.stringify(res.data).length).toBeLessThan(38_000);
+    expect(res.data.truncated).toBe(true);
+    expect(res.data.omitted_rows.recurring).toBeGreaterThan(0);
   });
 
   it('flags a recurring row with null local columns as a data problem', async () => {
@@ -260,6 +274,38 @@ describe('runUpdateAvailability', () => {
   });
 });
 
+describe('runUpdateAvailability conflict rules', () => {
+  // Saturday 2027-03-06 01:00 to 02:30 local (CST = UTC-6).
+  const early = { id: 's9', restaurant_id: R, employee_id: E, start_time: '2027-03-06T07:00:00Z',
+    end_time: '2027-03-06T08:30:00Z', position: 'Server', status: 'published' };
+
+  it('does not list a cancelled shift', async () => {
+    const { client } = fakeClient({
+      employees, employee_availability: [], availability_exceptions: [],
+      shifts: [{ id: 'c1', restaurant_id: R, employee_id: E, start_time: '2027-03-05T23:00:00Z',
+        end_time: '2027-03-06T05:00:00Z', position: 'Server', status: 'cancelled' }],
+    }, { availability_write_token: () => ({ data: 't', error: null }) });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '10:00', end: '18:00', preview: true }, R, client, TZ, NOW,
+    );
+    expect(res.data.conflicting_shifts).toEqual([]);
+  });
+
+  it('accepts an early shift that the overnight window of the previous day covers', async () => {
+    const { client } = fakeClient({
+      employees, availability_exceptions: [], shifts: [early],
+      employee_availability: [{
+        id: 'a1', restaurant_id: R, employee_id: E, day_of_week: 5, is_available: true,
+        start_time_local: '20:00:00', end_time_local: '03:00:00', notes: null,
+      }],
+    }, { availability_write_token: () => ({ data: 't', error: null }) });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'saturday', start: '10:00', end: '18:00', preview: true }, R, client, TZ, NOW,
+    );
+    expect(res.data.conflicting_shifts).toEqual([]);
+  });
+});
+
 describe('runAddAvailabilityException', () => {
   const tables = () => ({ employees, availability_exceptions: [], shifts: [] });
 
@@ -269,7 +315,7 @@ describe('runAddAvailabilityException', () => {
     });
     const res = await runAddAvailabilityException(
       { employee_id: E, date: '2027-03-14', start: '20:00', end: '00:00', preview: true },
-      R, client, TZ, NOW,
+      R, client, TZ,
     );
     expect(res.ok).toBe(true);
     expect(res.data).toMatchObject({
@@ -294,7 +340,7 @@ describe('runAddAvailabilityException', () => {
     });
     const res = await runAddAvailabilityException(
       { employee_id: E, date: '2027-03-14', start: '20:00', end: '00:00', confirmed: true, preview_token: 'tok-x' },
-      R, client, TZ, NOW,
+      R, client, TZ,
     );
     expect(res.ok).toBe(true);
     expect(res.data.row).toMatchObject({ date: '2027-03-14', start: '20:00', end: '00:00' });
@@ -309,7 +355,7 @@ describe('runAddAvailabilityException', () => {
       availability_write_token: () => ({ data: 't', error: null }),
     });
     await runAddAvailabilityException(
-      { employee_id: E, date: '2027-03-14', unavailable: true, preview: true }, R, client, TZ, NOW,
+      { employee_id: E, date: '2027-03-14', unavailable: true, preview: true }, R, client, TZ,
     );
     expect(calls.find((c) => c.fn === 'availability_write_token')?.args).toMatchObject({
       p_is_available: false, p_start: null, p_end: null, p_start_utc: null, p_end_utc: null,
@@ -319,7 +365,7 @@ describe('runAddAvailabilityException', () => {
   it('rejects a time in the spring gap before any database call', async () => {
     const { client, calls } = fakeClient(tables());
     const res = await runAddAvailabilityException(
-      { employee_id: E, date: '2027-03-14', start: '02:30', end: '06:00', preview: true }, R, client, TZ, NOW,
+      { employee_id: E, date: '2027-03-14', start: '02:30', end: '06:00', preview: true }, R, client, TZ,
     );
     expect(res.error.code).toBe('INVALID_ARGUMENTS');
     expect(calls).toHaveLength(0);
@@ -331,7 +377,7 @@ describe('runAddAvailabilityException', () => {
     });
     const res = await runAddAvailabilityException(
       { employee_id: E, date: '2027-03-14', unavailable: true, confirmed: true, preview_token: 'old' },
-      R, client, TZ, NOW,
+      R, client, TZ,
     );
     expect(res.error.code).toBe('STALE_PREVIEW');
   });

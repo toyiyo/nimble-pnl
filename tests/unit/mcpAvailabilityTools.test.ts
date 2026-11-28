@@ -9,6 +9,9 @@ import {
   uiShows,
   shiftConflicts,
   recurringTargetDates,
+  overnightCarryEnds,
+  fitReadToLimit,
+  READ_TEXT_LIMIT,
 } from '../../supabase/functions/_shared/mcpAvailabilityTools';
 import { localTimeToUtcTime } from '../../src/lib/availabilityTimeUtils';
 
@@ -375,6 +378,17 @@ describe('shiftConflicts', () => {
     ]);
   });
 
+  it('accepts an early shift inside the overnight window of the previous day', () => {
+    // Local 2026-12-05 01:00 to 02:30. Friday 20:00-03:00 covers it (RPC step 3c).
+    const shifts = [shift('k', '2026-12-05T07:00:00Z', '2026-12-05T08:30:00Z')];
+    const window = { available: true as const, start: '10:00', end: '18:00' };
+    expect(shiftConflicts(shifts, window, TZ).map((c) => c.reason)).toEqual(['starts before 10:00']);
+    expect(shiftConflicts(shifts, window, TZ, ['03:00'])).toEqual([]);
+    // A shift that runs past the carry-over end is still a conflict.
+    const late = [shift('l', '2026-12-05T07:00:00Z', '2026-12-05T10:00:00Z')];
+    expect(shiftConflicts(late, window, TZ, ['03:00']).map((c) => c.shift_id)).toEqual(['l']);
+  });
+
   it('uses the local start date of the shift', () => {
     // Local 2026-12-04 21:00, which is 2026-12-05 in UTC.
     const shifts = [shift('j', '2026-12-05T03:00:00Z', '2026-12-05T05:00:00Z')];
@@ -406,5 +420,51 @@ describe('recurringTargetDates', () => {
       dates: ['2026-12-04', '2026-12-18', '2026-12-25'],
       skipped_dates: [{ date: '2026-12-11', reason: 'exception on this date has priority' }],
     });
+  });
+});
+
+describe('parseWriteInput null fields', () => {
+  it('treats null start and end as not sent for unavailable: true', () => {
+    const r = parseWriteInput({ day: 'friday', unavailable: true, start: null, end: null }, 'recurring');
+    expect(r.ok).toBe(true);
+  });
+});
+
+describe('overnightCarryEnds', () => {
+  it('keeps only overnight windows that end after midnight', () => {
+    expect(overnightCarryEnds([
+      { start_time_local: '20:00:00', end_time_local: '03:00:00' },
+      { start_time_local: '16:00:00', end_time_local: '00:00:00' },
+      { start_time_local: '10:00:00', end_time_local: '18:00:00' },
+      { start_time_local: null, end_time_local: null },
+    ])).toEqual(['03:00']);
+  });
+});
+
+describe('fitReadToLimit', () => {
+  it('returns the data unchanged under the limit', () => {
+    const data = { recurring: [1, 2], exceptions: [3], truncated: false };
+    expect(fitReadToLimit(data, 10_000)).toBe(data);
+  });
+
+  it('cuts the lists, keeps valid JSON, and sets truncated', () => {
+    const row = { note: 'x'.repeat(100) };
+    const data = {
+      recurring: Array.from({ length: 50 }, () => row),
+      exceptions: Array.from({ length: 50 }, () => row),
+      truncated: false,
+    };
+    const out = fitReadToLimit(data, 3000);
+    expect(JSON.stringify(out).length).toBeLessThan(3000);
+    expect(out.truncated).toBe(true);
+    expect(out.omitted_rows?.exceptions).toBe(50);
+    expect(out.recurring.length).toBeGreaterThan(0);
+  });
+});
+
+describe('READ_TEXT_LIMIT', () => {
+  it('stays 2000 under MAX_TOOL_TEXT_CHARS', async () => {
+    const { MAX_TOOL_TEXT_CHARS } = await import('../../supabase/functions/_shared/mcpHandler');
+    expect(READ_TEXT_LIMIT).toBe(MAX_TOOL_TEXT_CHARS - 2000);
   });
 });

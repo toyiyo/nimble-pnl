@@ -4,6 +4,7 @@ import { PAY_HIDDEN_TOOL_HINT } from './payHidden.ts';
 import { AVAILABILITY_TOOL_DEFINITIONS, AVAILABILITY_WRITE_TOOLS } from './mcpAvailabilityTools.ts';
 import { MAX_CONSECUTIVE_DAYS } from './schedule-validator.ts';
 import { MIN_REST_HOURS } from './shiftWarnings.ts';
+import { SHIFT_TEMPLATE_TOOL_DEFINITIONS, SHIFT_TEMPLATE_WRITE_TOOLS } from './shiftTemplateToolDefs.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -972,6 +973,12 @@ export function getTools(
     });
   }
 
+  // Shift template tools. staff and kiosk never hold edit:scheduling, so the
+  // tools only add noise for them. The module checks the capability.
+  if (userRole !== 'staff' && userRole !== 'kiosk') {
+    tools.push(...SHIFT_TEMPLATE_TOOL_DEFINITIONS);
+  }
+
   // get_kpis exposes P&L-equivalent data (revenue, COGS, labor, prime cost,
   // margins). collaborator_operations_manager is explicitly excluded from
   // financial_intelligence/the P&L dashboard, so don't offer this tool to
@@ -1008,6 +1015,7 @@ export const WRITE_TOOLS: readonly string[] = [
   // of AVAILABILITY_WRITE_TOOLS here can run before that module is ready.
   'update_availability',
   'add_availability_exception',
+  ...SHIFT_TEMPLATE_WRITE_TOOLS,
 ];
 
 /**

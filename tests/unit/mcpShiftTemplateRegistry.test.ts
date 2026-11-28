@@ -100,9 +100,9 @@ describe('ai-execute-tool routes the shift template tools', () => {
     'utf8',
   );
 
-  it('imports runShiftTemplateTool and SHIFT_TEMPLATE_TOOLS', () => {
+  it('imports runShiftTemplateTool and isShiftTemplateTool', () => {
     expect(source).toMatch(/import\s*\{[^}]*runShiftTemplateTool[^}]*\}\s*from\s*['"]\.\.\/_shared\/mcpShiftTemplateTools\.ts['"]/);
-    expect(source).toMatch(/import\s*\{[^}]*SHIFT_TEMPLATE_TOOLS[^}]*\}\s*from\s*['"]\.\.\/_shared\/shiftTemplateToolDefs\.ts['"]/);
+    expect(source).toMatch(/import\s*\{[^}]*isShiftTemplateTool[^}]*\}\s*from\s*['"]\.\.\/_shared\/shiftTemplateToolDefs\.ts['"]/);
   });
 
   it('has a case for each tool that calls runShiftTemplateTool', () => {

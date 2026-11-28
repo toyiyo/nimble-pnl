@@ -12,6 +12,9 @@ export const WRITE_TOOL_NAMES: readonly string[] = Object.freeze([
   'create_categorization_rule',
   'update_availability',
   'add_availability_exception',
+  'create_shift_template',
+  'update_shift_template',
+  'delete_shift_template',
 ]);
 
 const WRITE_TOOL_SET: ReadonlySet<string> = new Set(WRITE_TOOL_NAMES);

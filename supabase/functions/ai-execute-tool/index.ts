@@ -17,6 +17,8 @@ import { MAX_TOOL_TEXT_CHARS } from '../_shared/mcpHandler.ts';
 import { runGetSchedulingContext } from '../_shared/schedulingContextTool.ts';
 import { canUseAvailabilityTool, isAvailabilityTool, runAvailabilityTool } from '../_shared/mcpAvailabilityTools.ts';
 import { runFindCoverage } from '../_shared/mcpFindCoverageTool.ts';
+import { runShiftTemplateTool } from '../_shared/mcpShiftTemplateTools.ts';
+import { isShiftTemplateTool } from '../_shared/shiftTemplateToolDefs.ts';
 import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
   buildConflictIndex, attachConflicts, compactConflictsToFit, loadNeighborShifts, loadShiftConflicts, withNeighbors,
@@ -3851,6 +3853,9 @@ serve(async (req) => {
           required_capability: 'view:scheduling or view:payroll',
         });
       }
+    } else if (isShiftTemplateTool(tool_name)) {
+      // runShiftTemplateTool checks view:scheduling or edit:scheduling itself,
+      // before any read. It returns TOOL_PERMISSION_DENIED on a denial.
     } else if (!canUseTool(tool_name, userRestaurant.role)) {
       const requiredRole = requiredRoleFor(tool_name);
       return toolErrorResponse(403, {
@@ -3982,6 +3987,12 @@ serve(async (req) => {
         break;
       case 'create_categorization_rule':
         result = await executeCreateCategorizationRule(args, restaurant_id, supabase);
+        break;
+      case 'list_shift_templates':
+      case 'create_shift_template':
+      case 'update_shift_template':
+      case 'delete_shift_template':
+        result = await runShiftTemplateTool(tool_name, args, restaurant_id, supabase, restaurantTimeZone);
         break;
       default:
         throw new Error(`Unknown tool: ${tool_name}`);

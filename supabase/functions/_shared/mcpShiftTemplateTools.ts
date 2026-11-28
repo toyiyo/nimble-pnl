@@ -3,6 +3,7 @@
 // SQL is authoritative. This module gives the preview and the row errors.
 
 import { fromBase64Url, toBase64Url } from './hmacToken.ts';
+import { ymdInTimeZone } from './restaurantDate.ts';
 
 export const MAX_TEMPLATE_ROWS = 50;
 export const MAX_TEXT_LENGTH = 100;
@@ -694,4 +695,440 @@ export function buildDeletePreview(mode: DeleteMode, items: DeletePreviewInput[]
     return row;
   });
   return { tz, mode, templates };
+}
+
+// ---------------------------------------------------------------------------
+// Loaders and the tool entry. The capability check runs before any read.
+// RPC errors map by `error.code` (the SQLSTATE), never by HTTP status.
+
+// deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Client = any;
+// deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ToolResult = { ok: true; data: any } | { ok: false; error: Record<string, any> };
+
+const TEMPLATE_COLUMNS =
+  'id, name, position, area, days, start_time, end_time, break_duration, capacity, is_active, updated_at';
+const LIST_CAP = 500;
+const OPEN_SPOT_DAYS = 28;
+const SAMPLE_QUERY_CAP = 500;
+const WRITE_TOOLS: Record<string, string> = {
+  create_shift_template: 'mcp_create_shift_templates',
+  update_shift_template: 'mcp_update_shift_templates',
+  delete_shift_template: 'mcp_delete_shift_templates',
+};
+
+function fail(code: string, message: string, extra: Record<string, unknown> = {}): ToolResult {
+  return { ok: false, error: { code, message, ...extra } };
+}
+
+const SQLSTATE_CODES: Record<string, string> = {
+  PT409: 'STALE_PREVIEW',
+  '23505': 'SLOT_TAKEN',
+  P0002: 'NOT_FOUND',
+  '22023': 'INVALID_ARGUMENTS',
+  '42501': 'TOOL_PERMISSION_DENIED',
+  '40P01': 'CONFLICT_RETRY',
+  '55P03': 'CONFLICT_RETRY',
+};
+
+const SQLSTATE_HINTS: Record<string, string> = {
+  STALE_PREVIEW: 'The data changed after the preview. Call the tool with preview: true again.',
+  CONFLICT_RETRY: 'Another write held a lock. No row changed. Call the tool with preview: true again.',
+};
+
+/** Map a PostgREST error to a tool error by its SQLSTATE. */
+export function mapShiftTemplateRpcError(error: { code?: string; message?: string }): {
+  ok: false;
+  // deno-lint-ignore no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  error: Record<string, any>;
+} {
+  const code = SQLSTATE_CODES[error.code ?? ''] ?? 'INTERNAL_ERROR';
+  const message = SQLSTATE_HINTS[code] ?? error.message ?? 'The database call failed.';
+  const extra = code === 'TOOL_PERMISSION_DENIED' ? { required_capability: 'edit:scheduling' } : {};
+  return { ok: false, error: { code, message, sqlstate: error.code ?? null, ...extra } };
+}
+
+async function hasCapability(supabase: Client, restaurantId: string, capability: string): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.rpc('user_has_capability', {
+      p_restaurant_id: restaurantId,
+      p_capability: capability,
+    });
+    if (error) console.error('runShiftTemplateTool: capability RPC failed', { restaurantId, capability, error });
+    return data === true;
+  } catch (err) {
+    console.error('runShiftTemplateTool: capability RPC threw', { restaurantId, capability, err });
+    return false;
+  }
+}
+
+/** Throw a load error, so the entry turns it into one tool error. */
+function must<T>(res: { data: T | null; error: { message: string } | null }, what: string): T {
+  if (res.error) throw new Error(`Failed to load ${what}: ${res.error.message}`);
+  return (res.data ?? []) as T;
+}
+
+function addDays(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+function isOvernight(row: { start_time: string; end_time: string }): boolean {
+  return hhmm(row.end_time) < hhmm(row.start_time);
+}
+
+function rowToNormalized(row: TemplateRow): NormalizedTemplate {
+  return { ...row, start_time: hhmm(row.start_time), end_time: hhmm(row.end_time), overnight: isOvernight(row) };
+}
+
+function toRpcRow(row: NormalizedTemplate): Record<string, unknown> {
+  const { overnight: _overnight, ...rest } = row;
+  return rest;
+}
+
+async function loadTemplates(supabase: Client, restaurantId: string, ids: string[]): Promise<TemplateRow[]> {
+  const res = await supabase.from('shift_templates').select(TEMPLATE_COLUMNS).eq('restaurant_id', restaurantId).in('id', ids);
+  return must<TemplateRow[]>(res, 'shift templates');
+}
+
+async function loadActiveSlots(supabase: Client, restaurantId: string): Promise<{ id: string; key: string }[]> {
+  const res = await supabase
+    .from('shift_templates')
+    .select('id, position, area, days, start_time, end_time')
+    .eq('restaurant_id', restaurantId)
+    .eq('is_active', true);
+  const rows = must<TemplateRow[]>(res, 'active shift templates');
+  return rows.map((r) => ({ id: r.id, key: slotKey({ ...r, days: [...r.days].sort((a, b) => a - b) }) }));
+}
+
+/** One impact RPC call for the whole batch. */
+async function loadImpact(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, TemplateImpact>> {
+  if (!ids.length) return new Map();
+  const res = await supabase.rpc('mcp_shift_template_impact', { p_restaurant_id: restaurantId, p_template_ids: ids });
+  const rows = must<TemplateImpact[]>(res, 'template impact');
+  return new Map(rows.map((r) => [r.template_id, r]));
+}
+
+/** Open spots for the next 28 days, from today in `tz`, per template. */
+async function loadOpenSpots(supabase: Client, restaurantId: string, tz: string, now: Date): Promise<Map<string, number>> {
+  const start = ymdInTimeZone(now, tz);
+  const res = await supabase.rpc('get_open_shifts', {
+    p_restaurant_id: restaurantId,
+    p_week_start: start,
+    p_week_end: addDays(start, OPEN_SPOT_DAYS - 1),
+  });
+  const rows = must<{ template_id: string; open_spots: number }[]>(res, 'open spots');
+  const out = new Map<string, number>();
+  for (const r of rows) out.set(r.template_id, (out.get(r.template_id) ?? 0) + Number(r.open_spots ?? 0));
+  return out;
+}
+
+async function loadShiftSamples(
+  supabase: Client,
+  restaurantId: string,
+  ids: string[],
+  now: Date,
+): Promise<Map<string, LinkedShiftSample[]>> {
+  const res = await supabase
+    .from('shifts')
+    .select('shift_template_id, start_time, end_time, is_published, employee:employees(name)')
+    .eq('restaurant_id', restaurantId)
+    .in('shift_template_id', ids)
+    .gt('start_time', now.toISOString())
+    .order('start_time')
+    .limit(SAMPLE_QUERY_CAP);
+  const rows = must<
+    { shift_template_id: string; start_time: string; end_time: string; is_published: boolean; employee: { name: string } | null }[]
+  >(res, 'linked shifts');
+  const out = new Map<string, LinkedShiftSample[]>();
+  for (const r of rows) {
+    const list = out.get(r.shift_template_id) ?? [];
+    list.push({ start_time: r.start_time, end_time: r.end_time, employee_name: r.employee?.name ?? null, is_published: r.is_published });
+    out.set(r.shift_template_id, list);
+  }
+  return out;
+}
+
+async function loadPendingClaimNames(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, string[]>> {
+  const res = await supabase
+    .from('open_shift_claims')
+    .select('shift_template_id, employee:employees!claimed_by_employee_id(name)')
+    .eq('restaurant_id', restaurantId)
+    .in('shift_template_id', ids)
+    .eq('status', 'pending_approval');
+  const rows = must<{ shift_template_id: string; employee: { name: string } | null }[]>(res, 'pending claims');
+  const out = new Map<string, string[]>();
+  for (const r of rows) {
+    if (!r.employee?.name) continue;
+    out.set(r.shift_template_id, [...(out.get(r.shift_template_id) ?? []), r.employee.name]);
+  }
+  return out;
+}
+
+async function currentUserId(supabase: Client): Promise<string | null> {
+  const { data } = await supabase.auth.getUser();
+  return data?.user?.id ?? null;
+}
+
+interface WriteContext {
+  name: string;
+  args: Record<string, unknown>;
+  restaurantId: string;
+  supabase: Client;
+  tz: string;
+  now: Date;
+}
+
+/** Preview: make the token. Confirm: check the token, then call the write RPC. */
+async function previewOrConfirm(
+  ctx: WriteContext,
+  normalizedArgs: unknown,
+  preview: () => Promise<{ data: Record<string, unknown>; rows: PreviewFingerprint[] }>,
+  rpcParams: (payload: PreviewTokenPayload) => Record<string, unknown>,
+): Promise<ToolResult> {
+  const userId = await currentUserId(ctx.supabase);
+  if (!userId) return fail('TOOL_PERMISSION_DENIED', 'No signed-in user.', { required_capability: 'edit:scheduling' });
+  const argsHash = await canonicalArgsHash(normalizedArgs);
+  const nowSec = Math.floor(ctx.now.getTime() / 1000);
+
+  if (ctx.args.preview === true) {
+    const built = await preview();
+    const preview_token = encodePreviewToken({
+      v: 1, tool: ctx.name, user_id: userId, exp: nowSec + PREVIEW_TOKEN_TTL_SECONDS, args_sha256: argsHash, rows: built.rows,
+    });
+    return { ok: true, data: { preview: true, ...built.data, preview_token } };
+  }
+  if (ctx.args.confirmed !== true) {
+    return fail('INVALID_ARGUMENTS', 'Set preview: true first. Then send confirmed: true with the preview_token.');
+  }
+  const decoded = decodePreviewToken(ctx.args.preview_token, { tool: ctx.name, userId, argsHash, now: nowSec });
+  if (!decoded.ok) return fail(decoded.code, decoded.message);
+  const { data, error } = await ctx.supabase.rpc(WRITE_TOOLS[ctx.name], rpcParams(decoded.payload));
+  if (error) return mapShiftTemplateRpcError(error);
+  return { ok: true, data: { tz: ctx.tz, ...data } };
+}
+
+function rowErrors(errors: RowError[]): ToolResult {
+  return fail('INVALID_ARGUMENTS', 'One or more rows are not valid. No row changed.', { errors });
+}
+
+async function runList(args: Record<string, unknown>, restaurantId: string, supabase: Client, tz: string): Promise<ToolResult> {
+  const status = args.status ?? 'active';
+  if (status !== 'active' && status !== 'inactive' && status !== 'all') {
+    return fail('INVALID_ARGUMENTS', 'status must be active, inactive, or all.');
+  }
+  let query = supabase.from('shift_templates').select(TEMPLATE_COLUMNS).eq('restaurant_id', restaurantId);
+  if (status !== 'all') query = query.eq('is_active', status === 'active');
+  if (typeof args.area === 'string' && args.area.trim()) query = query.eq('area', args.area.trim());
+  if (typeof args.position === 'string' && args.position.trim()) query = query.eq('position', args.position.trim());
+  const res = await query
+    .order('area', { ascending: true, nullsFirst: false })
+    .order('start_time', { ascending: true })
+    .order('position', { ascending: true })
+    .limit(LIST_CAP + 1);
+  const all = must<TemplateRow[]>(res, 'shift templates');
+  const rows = all.slice(0, LIST_CAP);
+  const impact = await loadImpact(supabase, restaurantId, rows.map((r) => r.id));
+  return {
+    ok: true,
+    data: {
+      tz,
+      truncated: all.length > LIST_CAP,
+      templates: rows.map((r) => ({
+        template_id: r.id,
+        ...toView(rowToNormalized(r)),
+        is_active: r.is_active,
+        updated_at: r.updated_at,
+        linked_future_shifts: impact.get(r.id)?.future_linked_shifts ?? 0,
+      })),
+    },
+  };
+}
+
+async function runCreate(ctx: WriteContext): Promise<ToolResult> {
+  const countError = checkRowCount(ctx.args.templates, 'templates');
+  if (countError) return fail('INVALID_ARGUMENTS', countError);
+  const errors: RowError[] = [];
+  const rows: NormalizedTemplate[] = [];
+  (ctx.args.templates as unknown[]).forEach((raw, index) => {
+    const res = normalizeTemplateInput(raw);
+    if (res.ok) rows.push(res.row);
+    else errors.push(...res.errors.map((e) => ({ ...e, index })));
+  });
+  if (errors.length) return rowErrors(errors);
+
+  return previewOrConfirm(
+    ctx,
+    { restaurant_id: ctx.restaurantId, templates: rows },
+    async () => {
+      const existing = await loadActiveSlots(ctx.supabase, ctx.restaurantId);
+      const slotErrors = checkSlotsInOrder(rows.map((r) => ({ key: slotKey(r), active: true })), existing);
+      if (slotErrors.length) throw new RowErrorSignal(slotErrors);
+      return { data: buildCreatePreview(rows, ctx.tz), rows: [] };
+    },
+    () => ({ p_restaurant_id: ctx.restaurantId, p_rows: rows.map(toRpcRow) }),
+  );
+}
+
+/** A preview step stops with row errors through this signal. */
+class RowErrorSignal extends Error {
+  constructor(readonly errors: RowError[]) {
+    super('row errors');
+  }
+}
+
+function readIds(value: unknown, field: string): { ids: string[] } | { error: string } {
+  const countError = checkRowCount(value, field);
+  if (countError) return { error: countError };
+  const ids = value as unknown[];
+  if (!ids.every((id) => typeof id === 'string' && id !== '')) return { error: `${field} must hold template ids` };
+  return { ids: ids as string[] };
+}
+
+function notFound(ids: string[], found: TemplateRow[]): ToolResult | null {
+  const known = new Set(found.map((r) => r.id));
+  const errors = ids
+    .map((id, index) => ({ id, index }))
+    .filter(({ id }) => !known.has(id))
+    .map(({ id, index }) => ({ index, field: 'template_id', message: `row ${index}: template ${id} is not in this restaurant` }));
+  return errors.length ? fail('NOT_FOUND', 'One or more templates are not in this restaurant. No row changed.', { errors }) : null;
+}
+
+async function runUpdate(ctx: WriteContext): Promise<ToolResult> {
+  const countError = checkRowCount(ctx.args.updates, 'updates');
+  if (countError) return fail('INVALID_ARGUMENTS', countError);
+  const patches = ctx.args.updates as Record<string, unknown>[];
+  const read = readIds(patches.map((p) => (isPlainObject(p) ? p.template_id : undefined)), 'updates');
+  if ('error' in read) return fail('INVALID_ARGUMENTS', 'Each row in updates needs a template_id.');
+  const ids = read.ids;
+  const current = await loadTemplates(ctx.supabase, ctx.restaurantId, ids);
+  const missing = notFound(ids, current);
+  if (missing) return missing;
+  const byId = new Map(current.map((r) => [r.id, r]));
+
+  const errors: RowError[] = [];
+  const merged: (MergedTemplate & { id: string })[] = [];
+  patches.forEach((patch, index) => {
+    const res = mergeTemplatePatch(byId.get(ids[index])!, patch);
+    if (res.ok) merged.push({ ...res.row, id: ids[index] });
+    else errors.push(...res.errors.map((e) => ({ ...e, index })));
+  });
+  if (errors.length) return rowErrors(errors);
+
+  return previewOrConfirm(
+    ctx,
+    { restaurant_id: ctx.restaurantId, updates: merged },
+    async () => {
+      const existing = await loadActiveSlots(ctx.supabase, ctx.restaurantId);
+      const slotErrors = checkSlotsInOrder(merged.map((m) => ({ id: m.id, key: slotKey(m), active: m.is_active })), existing);
+      if (slotErrors.length) throw new RowErrorSignal(slotErrors);
+      const hoursTouched = patches.some((p) => p.days !== undefined || p.start_time !== undefined || p.end_time !== undefined);
+      const staffTouched = patches.some((p) => p.staff_needed !== undefined);
+      const [impact, samples, spots] = await Promise.all([
+        loadImpact(ctx.supabase, ctx.restaurantId, ids),
+        hoursTouched ? loadShiftSamples(ctx.supabase, ctx.restaurantId, ids, ctx.now) : Promise.resolve(new Map()),
+        staffTouched ? loadOpenSpots(ctx.supabase, ctx.restaurantId, ctx.tz, ctx.now) : Promise.resolve(new Map()),
+      ]);
+      const data = buildUpdatePreview(
+        merged.map((m) => ({
+          current: byId.get(m.id)!,
+          merged: m,
+          linkedShifts: { count: impact.get(m.id)?.future_linked_shifts ?? 0, samples: samples.get(m.id) ?? [] },
+          openSpots: spots.get(m.id) ?? 0,
+        })),
+        ctx.tz,
+      );
+      return { data: { ...data }, rows: ids.map((id) => ({ id, updated_at: impact.get(id)?.updated_at_text ?? '' })) };
+    },
+    (payload) => {
+      const stamps = new Map(payload.rows.map((r) => [r.id, r.updated_at]));
+      return {
+        p_restaurant_id: ctx.restaurantId,
+        p_rows: merged.map((m) => ({ id: m.id, updated_at: stamps.get(m.id) ?? null, ...toRpcRow(m) })),
+      };
+    },
+  );
+}
+
+async function runDelete(ctx: WriteContext): Promise<ToolResult> {
+  const mode = ctx.args.mode;
+  if (mode !== 'hide' && mode !== 'delete') return fail('INVALID_ARGUMENTS', 'mode is required: hide or delete.');
+  const read = readIds(ctx.args.template_ids, 'template_ids');
+  if ('error' in read) return fail('INVALID_ARGUMENTS', read.error);
+  const ids = read.ids;
+
+  return previewOrConfirm(
+    ctx,
+    { restaurant_id: ctx.restaurantId, mode, template_ids: ids },
+    async () => {
+      const templates = await loadTemplates(ctx.supabase, ctx.restaurantId, ids);
+      const missing = notFound(ids, templates);
+      if (missing) throw new ToolResultSignal(missing);
+      const byId = new Map(templates.map((r) => [r.id, r]));
+      const [impact, names, spots] = await Promise.all([
+        loadImpact(ctx.supabase, ctx.restaurantId, ids),
+        mode === 'delete' ? loadPendingClaimNames(ctx.supabase, ctx.restaurantId, ids) : Promise.resolve(new Map()),
+        loadOpenSpots(ctx.supabase, ctx.restaurantId, ctx.tz, ctx.now),
+      ]);
+      const items = ids.flatMap((id) => {
+        const row = impact.get(id);
+        return row ? [{ template: byId.get(id)!, impact: row, pendingClaimNames: names.get(id) ?? [], openSpots: spots.get(id) ?? 0 }] : [];
+      });
+      const rows = items.map(({ impact: i }) =>
+        mode === 'delete'
+          ? { id: i.template_id, updated_at: i.updated_at_text, shifts_hash: i.shifts_hash, claims_hash: i.claims_hash }
+          : { id: i.template_id, updated_at: i.updated_at_text },
+      );
+      return { data: { ...buildDeletePreview(mode, items, ctx.tz) }, rows };
+    },
+    (payload) => ({ p_restaurant_id: ctx.restaurantId, p_mode: mode, p_rows: payload.rows }),
+  );
+}
+
+/** A preview step stops with a full tool result through this signal. */
+class ToolResultSignal extends Error {
+  constructor(readonly result: ToolResult) {
+    super('tool result');
+  }
+}
+
+/**
+ * The entry for the 4 shift template tools. The dispatcher calls it after the
+ * restaurant access check. It checks the capability before any read.
+ */
+export async function runShiftTemplateTool(
+  name: string,
+  args: Record<string, unknown> | null | undefined,
+  restaurantId: string,
+  supabase: Client,
+  tz: string,
+  now: Date = new Date(),
+  // deno-lint-ignore no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Promise<any> {
+  const isList = name === 'list_shift_templates';
+  if (!isList && !(name in WRITE_TOOLS)) return fail('INVALID_ARGUMENTS', `Unknown shift template tool: ${name}`);
+  const capability = isList ? 'view:scheduling' : 'edit:scheduling';
+  if (!(await hasCapability(supabase, restaurantId, capability))) {
+    return fail('TOOL_PERMISSION_DENIED', `You don't have permission to use ${name}.`, {
+      tool: name,
+      required_capability: capability,
+    });
+  }
+  const safeArgs = isPlainObject(args) ? args : {};
+  try {
+    if (isList) return await runList(safeArgs, restaurantId, supabase, tz);
+    const ctx: WriteContext = { name, args: safeArgs, restaurantId, supabase, tz, now };
+    if (name === 'create_shift_template') return await runCreate(ctx);
+    if (name === 'update_shift_template') return await runUpdate(ctx);
+    return await runDelete(ctx);
+  } catch (err) {
+    if (err instanceof RowErrorSignal) return rowErrors(err.errors);
+    if (err instanceof ToolResultSignal) return err.result;
+    console.error('runShiftTemplateTool failed', { name, restaurantId, err });
+    return fail('INTERNAL_ERROR', err instanceof Error ? err.message : 'The tool failed.');
+  }
 }

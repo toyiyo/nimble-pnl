@@ -240,7 +240,7 @@ describe('mapShiftTemplateRpcError', () => {
 describe('runShiftTemplateTool: update', () => {
   it('calls the impact RPC once per batch, and confirm sends the fingerprint', async () => {
     const m = mockClient({
-      tables: { shift_templates: [templateRow(T1), templateRow(T2)] },
+      tables: { shift_templates: [templateRow(T1), templateRow(T2, { area: 'Bar' })] },
       rpc: {
         mcp_shift_template_impact: { data: [impactRow(T1), impactRow(T2)] },
         mcp_update_shift_templates: { data: { count: 2, rows: [] } },
@@ -277,7 +277,7 @@ describe('runShiftTemplateTool: update', () => {
 describe('runShiftTemplateTool: delete', () => {
   it('calls the impact RPC once per batch, and confirm sends the hashes for hard delete', async () => {
     const m = mockClient({
-      tables: { shift_templates: [templateRow(T1), templateRow(T2), templateRow(T3)] },
+      tables: { shift_templates: [templateRow(T1), templateRow(T2, { area: 'Bar' }), templateRow(T3, { area: 'Patio' })] },
       rpc: {
         mcp_shift_template_impact: { data: [impactRow(T1), impactRow(T2), impactRow(T3)] },
         mcp_delete_shift_templates: { data: { mode: 'delete', count: 3, rows: [] } },

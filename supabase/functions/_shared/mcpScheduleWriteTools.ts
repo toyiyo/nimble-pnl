@@ -256,49 +256,70 @@ interface Slot {
   end_time: string;
 }
 
-/** The time-off and availability conflicts of each slot. Duplicate slots run once (D6). */
-async function rpcConflicts(supabase: Client, restaurantId: string, shiftId: string, slots: Slot[]) {
+/** The most conflict RPCs that run at one time (D6). */
+const RPC_LIMIT = 6;
+
+/** Runs the tasks with at most `limit` of them at one time. The answers keep the task order. */
+async function runPool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]> {
+  const out: T[] = new Array(tasks.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const i = next++;
+      out[i] = await tasks[i]();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+  return out;
+}
+
+/**
+ * The time-off and availability conflicts of each slot. Duplicate slots run once,
+ * and at most `RPC_LIMIT` RPCs run at one time (D6).
+ */
+async function rpcConflicts(supabase: Client, restaurantId: string, slots: Slot[]) {
   const keyOf = (s: Slot) => JSON.stringify([s.employee_id, s.start_time, s.end_time]);
-  const unique = new Map(slots.map((s) => [keyOf(s), s]));
-  const answers = new Map<string, ShiftConflict[]>();
-  await Promise.all(
-    [...unique.entries()].map(async ([key, s]) => {
-      const [timeOff, avail] = await Promise.all([
-        supabase.rpc('check_timeoff_conflict', {
-          p_employee_id: s.employee_id,
-          p_start_time: s.start_time,
-          p_end_time: s.end_time,
-        }),
-        supabase.rpc('check_availability_conflict', {
-          p_employee_id: s.employee_id,
-          p_restaurant_id: restaurantId,
-          p_start_time: s.start_time,
-          p_end_time: s.end_time,
-        }),
-      ]);
-      const out: ShiftConflict[] = [];
-      for (const r of (must<Record<string, unknown>[] | null>(timeOff, 'time off conflicts') ?? [])) {
-        out.push({
-          type: 'time_off',
-          employee_id: s.employee_id,
-          other_id: (r.time_off_id as string | undefined) ?? null,
-          shift_id: shiftId,
-          detail: `${r.status} time off from ${r.start_date} to ${r.end_date}`,
-        });
-      }
-      for (const r of (must<Record<string, unknown>[] | null>(avail, 'availability conflicts') ?? [])) {
-        out.push({
-          type: 'availability',
-          employee_id: s.employee_id,
-          other_id: null,
-          shift_id: shiftId,
-          detail: String(r.message ?? 'outside availability'),
-        });
-      }
-      answers.set(key, out);
-    }),
-  );
-  return (s: Slot) => answers.get(keyOf(s)) ?? [];
+  const unique = [...new Map(slots.map((s) => [keyOf(s), s])).values()];
+  const tasks = unique.flatMap((s) => [
+    () =>
+      supabase.rpc('check_timeoff_conflict', {
+        p_employee_id: s.employee_id,
+        p_start_time: s.start_time,
+        p_end_time: s.end_time,
+      }),
+    () =>
+      supabase.rpc('check_availability_conflict', {
+        p_employee_id: s.employee_id,
+        p_restaurant_id: restaurantId,
+        p_start_time: s.start_time,
+        p_end_time: s.end_time,
+      }),
+  ]);
+  type RpcAnswer = { data: Record<string, unknown>[] | null; error: { message: string } | null };
+  const results = await runPool<RpcAnswer>(tasks, RPC_LIMIT);
+  const answers = new Map<string, Omit<ShiftConflict, 'shift_id'>[]>();
+  unique.forEach((s, i) => {
+    const out: Omit<ShiftConflict, 'shift_id'>[] = [];
+    for (const r of (must(results[2 * i], 'time off conflicts') ?? [])) {
+      out.push({
+        type: 'time_off',
+        employee_id: s.employee_id,
+        other_id: (r.time_off_id as string | undefined) ?? null,
+        detail: `${r.status} time off from ${r.start_date} to ${r.end_date}`,
+      });
+    }
+    for (const r of (must(results[2 * i + 1], 'availability conflicts') ?? [])) {
+      out.push({
+        type: 'availability',
+        employee_id: s.employee_id,
+        other_id: null,
+        detail: String(r.message ?? 'outside availability'),
+      });
+    }
+    answers.set(keyOf(s), out);
+  });
+  return (s: Slot, shiftId: string): ShiftConflict[] =>
+    (answers.get(keyOf(s)) ?? []).map((c) => ({ ...c, shift_id: shiftId }));
 }
 
 /** Overlap, short rest, and weekly hours of the target shift in one shift set. */
@@ -325,14 +346,16 @@ function shiftSetConflicts(
   return out;
 }
 
-async function loadOpenTrades(supabase: Client, restaurantId: string, shiftId: string) {
+/** The open or pending trades of the shifts, in one read. */
+async function loadOpenTrades(supabase: Client, restaurantId: string, shiftIds: string[]) {
+  if (shiftIds.length === 0) return [];
   const res = await supabase
     .from('shift_trades')
-    .select('id, status')
+    .select('id, status, offered_shift_id')
     .eq('restaurant_id', restaurantId)
-    .eq('offered_shift_id', shiftId)
+    .in('offered_shift_id', shiftIds)
     .in('status', ['open', 'pending_approval']);
-  return must<{ id: string; status: string }[] | null>(res, 'shift trades') ?? [];
+  return must<{ id: string; status: string; offered_shift_id: string }[] | null>(res, 'shift trades') ?? [];
 }
 
 async function hasSeriesChildren(supabase: Client, restaurantId: string, shiftId: string): Promise<boolean> {
@@ -350,14 +373,15 @@ export interface Hidden {
   reason: string;
 }
 
+/** One changed shift for the labor: its state before and after all the changes. */
+interface LaborChange {
+  id: string;
+  before: ShiftSide | null;
+  after: ShiftSide | null;
+}
+
 /** The labor change of each touched day (D7), behind `view:pay_rates` and `view:pos_sales`. */
-async function loadLabor(
-  supabase: Client,
-  ctx: PreviewContext,
-  shiftId: string,
-  before: ShiftSide | null,
-  after: ShiftSide | null,
-): Promise<LaborDeltaDay[] | Hidden> {
+async function loadLabor(supabase: Client, ctx: PreviewContext, changed: LaborChange[]): Promise<LaborDeltaDay[] | Hidden> {
   const { restaurantId, tz, now } = ctx;
   const [payRates, posSales] = await Promise.all([
     hasPayRatesCapability(restaurantId, supabase),
@@ -373,7 +397,8 @@ async function loadLabor(
   const settings = must<{ lookback_weeks: number; target_labor_pct: number } | null>(settingsRes, 'staffing settings');
   if (!settings) return { hidden: true, reason: 'no staffing settings' };
 
-  const days = [...new Set([before, after].filter((s): s is ShiftSide => s !== null).map((s) => toBusinessDay(s.start_time, tz)))].sort();
+  const sides = changed.flatMap((c) => [c.before, c.after]).filter((s): s is ShiftSide => s !== null);
+  const days = [...new Set(sides.map((s) => toBusinessDay(s.start_time, tz)))].sort();
   const { start, end } = businessDayRangeToInstants(days[0], days[days.length - 1], tz);
   const today = toBusinessDay(now, tz);
   const [shiftsRes, employees, sales] = await Promise.all([
@@ -396,7 +421,8 @@ async function loadLabor(
   const dayShifts = must<(LaborShift & { id: string })[] | null>(shiftsRes, 'day shifts') ?? [];
   const salesData = must<{ days?: { date: string; day_total: unknown }[] } | null>(sales, 'sales pattern');
   const rows = (salesData?.days ?? []).map((d) => ({ sale_date: d.date, total_price: Number(d.day_total) || 0 }));
-  const others = dayShifts.filter((s) => s.id !== shiftId);
+  const changedIds = new Set(changed.map((c) => c.id));
+  const others = dayShifts.filter((s) => !changedIds.has(s.id));
   const asLabor = (s: ShiftSide): LaborShift => ({
     employee_id: s.employee_id,
     start_time: s.start_time,
@@ -404,8 +430,8 @@ async function loadLabor(
     break_duration: s.break_duration ?? 0,
   });
   return laborDelta({
-    shiftsBefore: before ? [...others, asLabor(before)] : others,
-    shiftsAfter: after ? [...others, asLabor(after)] : others,
+    shiftsBefore: [...others, ...changed.flatMap((c) => (c.before ? [asLabor(c.before)] : []))],
+    shiftsAfter: [...others, ...changed.flatMap((c) => (c.after ? [asLabor(c.after)] : []))],
     employees: employees.rows,
     days,
     tz,
@@ -474,14 +500,14 @@ async function buildCreatePreview(
   const shiftId = createdShiftId(previewToken);
   const [window, rpcFor, labor] = await Promise.all([
     loadWindowShifts(supabase, restaurantId, [after.employee_id], [after.start_time, after.end_time]),
-    rpcConflicts(supabase, restaurantId, shiftId, [after]),
-    loadLabor(supabase, ctx, shiftId, null, after),
+    rpcConflicts(supabase, restaurantId, [after]),
+    loadLabor(supabase, ctx, [{ id: shiftId, before: null, after }]),
   ]);
   const weekStart = weekStartDateStr(toBusinessDay(after.start_time, tz));
   const set = [...window, { id: shiftId, status: 'scheduled', ...after }];
   const conflicts = [
     ...shiftSetConflicts(set, shiftId, employees, [{ employeeId: after.employee_id, weekStart }], tz),
-    ...rpcFor(after),
+    ...rpcFor(after, shiftId),
   ];
   return {
     action: 'create_shift',
@@ -495,6 +521,19 @@ async function buildCreatePreview(
     notifications: { will_notify: [], note: DRAFT_NOTE },
     conflicts: diffConflicts([], conflicts),
     labor,
+  };
+}
+
+/** The `open_trade` conflict of a trade. It is after-only, so it shows `new: true` (D6). */
+function tradeConflict(t: { id: string; status: string }, holderId: string, shiftId: string, isDelete: boolean): ShiftConflict {
+  return {
+    type: 'open_trade',
+    employee_id: holderId,
+    other_id: t.id,
+    shift_id: shiftId,
+    detail: isDelete
+      ? `the delete also deletes the ${t.status} trade ${t.id}`
+      : `the ${t.status} trade ${t.id} stays with the current holder`,
   };
 }
 
@@ -528,9 +567,9 @@ export async function buildPreview(
   const sides = [before, ...(after ? [after] : [])];
   const [window, trades, rpcFor, labor] = await Promise.all([
     loadWindowShifts(supabase, restaurantId, employeeIds, sides.flatMap((s) => [s.start_time, s.end_time])),
-    loadOpenTrades(supabase, restaurantId, shiftId),
-    rpcConflicts(supabase, restaurantId, shiftId, sides),
-    loadLabor(supabase, ctx, shiftId, before, after),
+    loadOpenTrades(supabase, restaurantId, [shiftId]),
+    rpcConflicts(supabase, restaurantId, sides),
+    loadLabor(supabase, ctx, [{ id: shiftId, before, after }]),
   ]);
 
   const row = (s: ShiftSide) => ({ id: shiftId, status: shift.status, ...s });
@@ -545,20 +584,11 @@ export async function buildPreview(
       }),
     ).values(),
   ];
-  const conflictsBefore = [...shiftSetConflicts(setBefore, shiftId, employees, weeks, tz), ...rpcFor(before)];
+  const conflictsBefore = [...shiftSetConflicts(setBefore, shiftId, employees, weeks, tz), ...rpcFor(before, shiftId)];
   const conflictsAfter = [
     ...shiftSetConflicts(setAfter, shiftId, employees, weeks, tz),
-    ...(after ? rpcFor(after) : []),
-    ...trades.map((t): ShiftConflict => ({
-      type: 'open_trade',
-      employee_id: before.employee_id,
-      other_id: t.id,
-      shift_id: shiftId,
-      detail:
-        tool === 'delete_shift'
-          ? `the delete also deletes the ${t.status} trade ${t.id}`
-          : `the ${t.status} trade ${t.id} stays with the current holder`,
-    })),
+    ...(after ? rpcFor(after, shiftId) : []),
+    ...trades.map((t) => tradeConflict(t, before.employee_id, shiftId, tool === 'delete_shift')),
   ];
 
   const nameOf = (id: string) => employees.get(id)?.name ?? null;
@@ -593,6 +623,188 @@ export async function buildPreview(
     conflicts: diffConflicts(conflictsBefore, conflictsAfter),
     labor,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Simulate (design D6, D9)
+// ---------------------------------------------------------------------------
+
+/** The most changes that one `simulate_schedule_change` call takes (D9). */
+export const MAX_SIMULATED_CHANGES = 20;
+
+const TOOL_OF: Record<string, ShiftWriteTool> = {
+  create: 'create_shift',
+  update: 'update_shift',
+  delete: 'delete_shift',
+};
+
+export interface SimulatedChange {
+  index: number;
+  action: ShiftWriteTool;
+  /** A `simulated-<n>` id for a create. */
+  shift_id: string;
+  published: boolean;
+  before: PreviewSide | null;
+  after: PreviewSide | null;
+  conflicts: MarkedConflict[];
+}
+
+export interface SimulationResult {
+  simulated: true;
+  tz: string;
+  changes: SimulatedChange[];
+  labor: LaborDeltaDay[] | Hidden;
+}
+
+interface SimStep {
+  action: ShiftWriteTool;
+  id: string;
+  published: boolean;
+  status: string;
+  before: ShiftSide | null;
+  after: ShiftSide | null;
+  /** True when the step sets the employee, so the employee must be active. */
+  checkEmployee: boolean;
+}
+
+const sideOf = (r: ShiftForWrite): ShiftSide => ({
+  employee_id: r.employee_id,
+  start_time: r.start_time,
+  end_time: r.end_time,
+  break_duration: r.break_duration,
+  position: r.position,
+  notes: r.notes,
+});
+
+/** Checks the change list and applies it in memory, in order. */
+function applyChanges(list: Record<string, unknown>[], originals: Map<string, ShiftForWrite>, tz: string): SimStep[] {
+  const current = new Map<string, ShiftSide | null>([...originals].map(([id, r]) => [id, sideOf(r)]));
+  return list.map((c, i): SimStep => {
+    const action = TOOL_OF[c.action as string];
+    if (action === 'create_shift') {
+      return {
+        action,
+        id: `simulated-${i + 1}`,
+        published: false,
+        status: 'scheduled',
+        before: null,
+        after: resolveCreate(c, tz),
+        checkEmployee: true,
+      };
+    }
+    const id = c.shift_id as string;
+    const before = current.get(id) ?? fail('INVALID_ARGUMENTS', `change ${i + 1}: an earlier change deletes shift ${id}.`);
+    const after = action === 'update_shift' ? resolveAfter(before, c, tz) : null;
+    current.set(id, after);
+    const row = originals.get(id)!;
+    return { action, id, published: row.is_published, status: row.status, before, after, checkEmployee: c.employee_id !== undefined };
+  });
+}
+
+/** Reads the target shifts in one read. A missing or cross-restaurant id gives `SHIFT_NOT_FOUND`. */
+async function loadTargets(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, ShiftForWrite>> {
+  if (ids.length === 0) return new Map();
+  const res = await supabase.from('shifts').select(SHIFT_WRITE_COLUMNS).eq('restaurant_id', restaurantId).in('id', ids);
+  const rows = must<ShiftForWrite[] | null>(res, 'target shifts') ?? [];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  for (const id of ids) if (!byId.has(id)) fail('SHIFT_NOT_FOUND', `No shift ${id} in this restaurant.`);
+  return byId;
+}
+
+/**
+ * `simulate_schedule_change`: the preview of at most 20 changes, applied in
+ * memory in order. It writes nothing. It makes one target read, one window
+ * read, at most `RPC_LIMIT` RPCs at one time, and one sales call (D6).
+ */
+export async function simulateScheduleChange(
+  supabase: Client,
+  ctx: PreviewContext,
+  args: Record<string, unknown>,
+): Promise<SimulationResult> {
+  const { restaurantId, tz } = ctx;
+  const list = args.changes;
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_SIMULATED_CHANGES) {
+    fail('INVALID_ARGUMENTS', `changes must hold 1 to ${MAX_SIMULATED_CHANGES} changes.`);
+  }
+  const changes = list as Record<string, unknown>[];
+  changes.forEach((c, i) => {
+    if (typeof c !== 'object' || c === null || !TOOL_OF[c.action as string]) {
+      fail('INVALID_ARGUMENTS', `change ${i + 1}: action must be create, update, or delete.`);
+    }
+    if (c.action !== 'create' && (typeof c.shift_id !== 'string' || c.shift_id === '')) {
+      fail('INVALID_ARGUMENTS', `change ${i + 1}: shift_id is required.`);
+    }
+  });
+
+  const ids = [...new Set(changes.filter((c) => c.action !== 'create').map((c) => c.shift_id as string))];
+  const originals = await loadTargets(supabase, restaurantId, ids);
+  const steps = applyChanges(changes, originals, tz);
+
+  const allSides = [...[...originals.values()].map(sideOf), ...steps.flatMap((s) => [s.before, s.after])].filter(
+    (s): s is ShiftSide => s !== null,
+  );
+  const employeeIds = [...new Set(allSides.map((s) => s.employee_id))];
+  const employees = await loadEmployees(supabase, restaurantId, employeeIds);
+  for (const step of steps) {
+    if (step.checkEmployee && step.after && employees.get(step.after.employee_id)?.is_active !== true) {
+      fail('EMPLOYEE_NOT_FOUND', `No active employee ${step.after.employee_id} in this restaurant.`);
+    }
+  }
+
+  const finalOf = new Map<string, ShiftSide | null>(steps.map((s) => [s.id, s.after]));
+  const laborChanges: LaborChange[] = [...finalOf].map(([id, after]) => {
+    const row = originals.get(id);
+    return { id, before: row ? sideOf(row) : null, after };
+  });
+  const slots = steps.flatMap((s) => [s.before, s.after]).filter((s): s is ShiftSide => s !== null);
+  const [window, trades, rpcFor, labor] = await Promise.all([
+    loadWindowShifts(supabase, restaurantId, employeeIds, allSides.flatMap((s) => [s.start_time, s.end_time])),
+    loadOpenTrades(supabase, restaurantId, ids),
+    rpcConflicts(supabase, restaurantId, slots),
+    loadLabor(supabase, ctx, laborChanges),
+  ]);
+
+  // The shift set before each step. A step changes one shift of the set.
+  type SetRow = HourShift & { id: string };
+  const set = new Map<string, SetRow>(window.map((r) => [r.id, r]));
+  for (const [id, r] of originals) set.set(id, { id, status: r.status, ...sideOf(r) });
+  const out = steps.map((step, i): SimulatedChange => {
+    const setBefore = [...set.values()];
+    if (step.after) set.set(step.id, { id: step.id, status: step.status, ...step.after });
+    else set.delete(step.id);
+    const setAfter = [...set.values()];
+    const sides = [step.before, step.after].filter((s): s is ShiftSide => s !== null);
+    const weeks = [
+      ...new Map(
+        sides.map((s) => {
+          const weekStart = weekStartDateStr(toBusinessDay(s.start_time, tz));
+          return [`${s.employee_id}|${weekStart}`, { employeeId: s.employee_id, weekStart }];
+        }),
+      ).values(),
+    ];
+    const conflictsBefore = step.before
+      ? [...shiftSetConflicts(setBefore, step.id, employees, weeks, tz), ...rpcFor(step.before, step.id)]
+      : [];
+    const conflictsAfter = [
+      ...shiftSetConflicts(setAfter, step.id, employees, weeks, tz),
+      ...(step.after ? rpcFor(step.after, step.id) : []),
+      ...(step.before
+        ? trades
+            .filter((t) => t.offered_shift_id === step.id)
+            .map((t) => tradeConflict(t, step.before!.employee_id, step.id, step.action === 'delete_shift'))
+        : []),
+    ];
+    return {
+      index: i + 1,
+      action: step.action,
+      shift_id: step.id,
+      published: step.published,
+      before: step.before ? previewSide(step.before, tz, employees) : null,
+      after: step.after ? previewSide(step.after, tz, employees) : null,
+      conflicts: diffConflicts(conflictsBefore, conflictsAfter),
+    };
+  });
+  return { simulated: true, tz, changes: out, labor };
 }
 
 // ---------------------------------------------------------------------------

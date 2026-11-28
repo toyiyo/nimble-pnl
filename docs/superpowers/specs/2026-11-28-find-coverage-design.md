@@ -123,7 +123,7 @@ the same shape as `schedulingContextTool.ts:79`.
     "slot": { "date": "2026-12-01", "start": "16:00", "end": "22:00",
               "end_date": "2026-12-01", "hours": 6,
               "week_start": "2026-11-30", "week_end": "2026-12-06" },
-    "rank_order": ["match", "soft_flags", "fits_hour_cap", "hours_left", "consecutive_days", "name"],
+    "rank_order": ["match", "soft_flags", "hours_left", "consecutive_days", "name"],
     "candidates": [{
       "employee_id": "…", "name": "Ana", "position": "Server", "area": "FOH",
       "position_match": true, "area_match": true,
@@ -166,13 +166,16 @@ Sort `candidates` by these keys, in order:
    only, then no match. If the caller gives no filter, the key is equal for
    all.
 2. **Soft flags.** Fewer flags first.
-3. **Fits the hour cap.** `hours_left_after_slot >= 0` first.
-4. **Hours left.** More `hours_left` first. This puts the employees who can
+3. **Hours left.** More `hours_left` first. This puts the employees who can
    use extra hours at the top.
-5. **Consecutive days.** Fewer days in a row first.
-6. **Name.** A to Z, then `employee_id`, so the order is stable.
+4. **Consecutive days.** Fewer days in a row first.
+5. **Name.** A to Z, then `employee_id`, so the order is stable.
 
 `excluded` is sorted by name, then `employee_id`.
+
+The first draft had a key "fits the hour cap" before "hours left". The build
+deleted it: one slot has one length, so "fits" is the same as
+`hours_left >= slot.hours`, and the "hours left" key already gives that order.
 
 ## 5. Computation
 

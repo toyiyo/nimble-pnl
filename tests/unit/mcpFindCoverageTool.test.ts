@@ -1,5 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { runFindCoverage, NEAR_SHIFT_LIMIT } from '../../supabase/functions/_shared/mcpFindCoverageTool';
+import { buildMcpTools } from '../../supabase/functions/_shared/mcpHandler';
+import {
+  getTools,
+  isCapabilityGatedTool,
+  missingRequiredArgs,
+} from '../../supabase/functions/_shared/tools-registry';
 
 interface Call {
   table: string;
@@ -262,5 +270,44 @@ describe('runFindCoverage size', () => {
     expect(res.data.excluded.length).toBeLessThan(400);
     expect(res.data.excluded_cut).toBe(true);
     expect(res.data.excluded[0].reasons).toEqual([{ code: 'availability' }]);
+  });
+});
+
+describe('find_coverage registration', () => {
+  const tool = getTools('r1', 'owner').find((t) => t.name === 'find_coverage');
+
+  it('is in the registry and gated on view:scheduling or view:payroll', () => {
+    expect(tool).toBeDefined();
+    expect(isCapabilityGatedTool('find_coverage')).toBe(true);
+  });
+
+  it('is hidden when the user has neither capability', () => {
+    expect(getTools('r1', 'owner', { hasSchedulingOrPayroll: false }).some((t) => t.name === 'find_coverage')).toBe(false);
+  });
+
+  it('requires date, start and end', () => {
+    expect(missingRequiredArgs('find_coverage', {})).toEqual(['date', 'start', 'end']);
+    expect(missingRequiredArgs('find_coverage', BASE)).toEqual([]);
+  });
+
+  it('documents the rank order, the exclusions and the local times', () => {
+    const d = tool!.description;
+    expect(d).toMatch(/1\) position and area match.*2\) fewer flags.*3\) more hours left.*4\) fewer days in a row.*5\) name/s);
+    expect(d).toMatch(/excluded/);
+    expect(d).toMatch(/restaurant local time/);
+    expect(Object.keys(tool!.parameters.properties).sort()).toEqual(['area', 'date', 'end', 'limit', 'position', 'start']);
+  });
+
+  it('is offered over MCP as a read-only tool with a title', () => {
+    const mcp = buildMcpTools(['manager']).find((t) => t.name === 'find_coverage');
+    expect(mcp).toBeDefined();
+    expect(mcp!.title).toBe('Find coverage');
+    expect(mcp!.annotations).toMatchObject({ readOnlyHint: true });
+  });
+
+  it('is dispatched by ai-execute-tool', () => {
+    const src = readFileSync(resolve(__dirname, '../../supabase/functions/ai-execute-tool/index.ts'), 'utf8');
+    expect(src).toMatch(/case 'find_coverage':/);
+    expect(src).toMatch(/runFindCoverage\(args, restaurant_id, supabase, restaurantTimeZone\)/);
   });
 });

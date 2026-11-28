@@ -5,6 +5,9 @@ import {
   checkPreviewToken,
   createdShiftId,
   makePreviewToken,
+  notifyStatusFrom,
+  notifyStatusWithoutCall,
+  previewRecipients,
   readPreviewToken,
   resolveInputTime,
   sameInstant,
@@ -207,5 +210,113 @@ describe('showTime', () => {
       utc: '2026-11-29T01:00:00.000Z',
       local: 'Sun Nov 29, 1:00 AM',
     });
+  });
+});
+
+describe('previewRecipients (design D2 recipient table)', () => {
+  it('published update, notify true, same assignee: one updated recipient', () => {
+    expect(
+      previewRecipients({ published: true, notify: true, op: 'update', beforeEmployeeId: 'e-1', afterEmployeeId: 'e-1' }),
+    ).toEqual([{ employeeId: 'e-1', role: 'updated' }]);
+  });
+
+  it('published update, notify true, new assignee: old and new assignee', () => {
+    expect(
+      previewRecipients({ published: true, notify: true, op: 'update', beforeEmployeeId: 'e-1', afterEmployeeId: 'e-2' }),
+    ).toEqual([
+      { employeeId: 'e-1', role: 'removed' },
+      { employeeId: 'e-2', role: 'assigned' },
+    ]);
+  });
+
+  it('published update of an open shift: nobody', () => {
+    expect(
+      previewRecipients({ published: true, notify: true, op: 'update', beforeEmployeeId: null, afterEmployeeId: null }),
+    ).toEqual([]);
+  });
+
+  it('published delete, notify true: the assignee', () => {
+    expect(
+      previewRecipients({ published: true, notify: true, op: 'delete', beforeEmployeeId: 'e-1', afterEmployeeId: null }),
+    ).toEqual([{ employeeId: 'e-1', role: 'removed' }]);
+  });
+
+  it('published, notify false: nobody', () => {
+    expect(
+      previewRecipients({ published: true, notify: false, op: 'update', beforeEmployeeId: 'e-1', afterEmployeeId: 'e-2' }),
+    ).toEqual([]);
+    expect(
+      previewRecipients({ published: true, notify: false, op: 'delete', beforeEmployeeId: 'e-1', afterEmployeeId: null }),
+    ).toEqual([]);
+  });
+
+  it('draft, any notify: nobody', () => {
+    for (const notify of [true, false]) {
+      expect(
+        previewRecipients({ published: false, notify, op: 'update', beforeEmployeeId: 'e-1', afterEmployeeId: 'e-2' }),
+      ).toEqual([]);
+      expect(
+        previewRecipients({ published: false, notify, op: 'delete', beforeEmployeeId: 'e-1', afterEmployeeId: null }),
+      ).toEqual([]);
+    }
+  });
+
+  it('create_shift, any state: nobody', () => {
+    for (const published of [true, false]) {
+      for (const notify of [true, false]) {
+        expect(
+          previewRecipients({ published, notify, op: 'create', beforeEmployeeId: null, afterEmployeeId: 'e-1' }),
+        ).toEqual([]);
+      }
+    }
+  });
+});
+
+describe('notifyStatusFrom (design D2 status table)', () => {
+  it('200 with sent > 0 and failed 0 gives sent', () => {
+    expect(notifyStatusFrom({ httpStatus: 200, body: { sent: 2, failed: 0 } })).toBe('sent');
+  });
+
+  it('200 with sent > 0 and failed > 0 gives partial', () => {
+    expect(notifyStatusFrom({ httpStatus: 200, body: { sent: 1, failed: 1 } })).toBe('partial');
+  });
+
+  it('200 with sent 0 and alreadyNotified gives already_sent', () => {
+    expect(notifyStatusFrom({ httpStatus: 200, body: { sent: 0, alreadyNotified: true } })).toBe('already_sent');
+  });
+
+  it('200 with sent 0 and failed 0 gives none_needed', () => {
+    expect(notifyStatusFrom({ httpStatus: 200, body: { sent: 0, failed: 0 } })).toBe('none_needed');
+  });
+
+  it.each([502, 403, 404, 409, 500])('HTTP %i gives failed', (httpStatus) => {
+    expect(notifyStatusFrom({ httpStatus, body: { error: 'x' } })).toBe('failed');
+  });
+
+  it('a thrown error gives failed', () => {
+    expect(notifyStatusFrom({ thrown: new Error('network') })).toBe('failed');
+  });
+
+  it('200 with sent 0 and failed > 0 gives failed', () => {
+    expect(notifyStatusFrom({ httpStatus: 200, body: { sent: 0, failed: 2 } })).toBe('failed');
+  });
+
+  it('200 with a body that is not an object gives failed', () => {
+    expect(notifyStatusFrom({ httpStatus: 200, body: null })).toBe('failed');
+  });
+});
+
+describe('notifyStatusWithoutCall (design D2, no call row)', () => {
+  it('published with notify false gives not_requested', () => {
+    expect(notifyStatusWithoutCall({ published: true, notify: false })).toBe('not_requested');
+  });
+
+  it('a draft gives none_needed', () => {
+    expect(notifyStatusWithoutCall({ published: false, notify: true })).toBe('none_needed');
+    expect(notifyStatusWithoutCall({ published: false, notify: false })).toBe('none_needed');
+  });
+
+  it('published with notify true and no recipients gives none_needed', () => {
+    expect(notifyStatusWithoutCall({ published: true, notify: true })).toBe('none_needed');
   });
 });

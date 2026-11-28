@@ -1,6 +1,7 @@
 /**
- * MCP shift write tools: the load and the preview of `update_shift`,
- * `delete_shift`, and `create_shift` (design sections 3 and 4, D8).
+ * MCP shift write tools for `update_shift`, `delete_shift`, `create_shift`,
+ * and `simulate_schedule_change`. The file has four parts: the arg checks,
+ * the preview loaders, the simulate, and the confirm.
  *
  * The preview reads the shift, the employees, the shifts of a window around
  * the change, the conflict RPCs, the open trades, and the labor inputs. It
@@ -12,7 +13,7 @@
 
 import { EMPLOYEE_LABOR_SOURCE } from './employeeLaborColumns.ts';
 import { projectDailySales } from './labor/dailyLaborPercent.ts';
-import { fetchLaborEmployees } from './labor/loaderQuery.ts';
+import { fetchAllKeyset, fetchLaborEmployees, fromTable } from './labor/loaderQuery.ts';
 import { addDaysToDateStr, toBusinessDay, weekStartDateStr, businessDayRangeToInstants } from './labor/restaurantClock.ts';
 import type { LaborShift } from './labor/types.ts';
 import {
@@ -39,6 +40,7 @@ import {
   type PreviewTokenInput,
   type ShiftConflict,
 } from './mcpScheduleWritePreview.ts';
+import type { ShiftChangeRecipient, ShiftChangeRole } from './shiftChangedNotification.ts';
 import { findShiftWarnings } from './shiftWarnings.ts';
 import { isScheduleWriteTool, type ScheduleWriteToolName } from './mcpScheduleWriteToolDefs.ts';
 import { hasPayRatesCapability, hasPosSalesCapability } from './tools-registry.ts';
@@ -53,9 +55,7 @@ export {
 
 // deno-lint-ignore no-explicit-any
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Client = any;
-
-export type ShiftWriteTool = ScheduleWriteToolName;
+type Client = any; // The Deno client and the Vitest fake have different types.
 
 export type ShiftWriteErrorCode =
   | 'INVALID_ARGUMENTS'
@@ -99,9 +99,9 @@ export interface ShiftForWrite {
   updated_at: string;
 }
 
-const fail = (code: ShiftWriteErrorCode, message: string): never => {
+function fail(code: ShiftWriteErrorCode, message: string): never {
   throw new ShiftWriteError(code, message);
-};
+}
 
 function must<T>(res: { data: T | null; error: { message: string } | null }, label: string): T {
   if (res.error) throw new Error(`Failed to fetch ${label}: ${res.error.message}`);
@@ -111,13 +111,13 @@ function must<T>(res: { data: T | null; error: { message: string } | null }, lab
 /** Gives `notify`. A value that is not a boolean gives `INVALID_ARGUMENTS`. */
 function requireNotify(args: Record<string, unknown>): boolean {
   if (typeof args.notify !== 'boolean') fail('INVALID_ARGUMENTS', 'notify must be true or false.');
-  return args.notify as boolean;
+  return args.notify;
 }
 
 /** Gives `shift_id` and `notify` of an update or a delete. */
 function requireTarget(args: Record<string, unknown>): { shiftId: string; notify: boolean } {
   if (typeof args.shift_id !== 'string' || args.shift_id === '') fail('INVALID_ARGUMENTS', 'shift_id is required.');
-  return { shiftId: args.shift_id as string, notify: requireNotify(args) };
+  return { shiftId: args.shift_id, notify: requireNotify(args) };
 }
 
 /** One select by `restaurant_id` and `id`. A shift of another restaurant gives `SHIFT_NOT_FOUND`. */
@@ -150,7 +150,7 @@ export function changeArgsOf(args: Record<string, unknown>): Record<string, unkn
 /** The token input for a call. The preview and the confirm use this one function. */
 export function previewTokenInputFor(
   restaurantId: string,
-  tool: ShiftWriteTool,
+  tool: ScheduleWriteToolName,
   args: Record<string, unknown>,
   updatedAt: string | null,
 ): PreviewTokenInput {
@@ -196,10 +196,12 @@ function resolveAfter(shift: ShiftSide, args: Record<string, unknown>, tz: strin
     const v = change[key];
     if (v === undefined) return current;
     if (v !== null && typeof v !== 'string') fail('INVALID_ARGUMENTS', `${key} must be a string.`);
-    return v as string | null;
+    // shifts.position is NOT NULL, so a null or blank position fails before the write.
+    if (key === 'position' && (v === null || v.trim() === '')) fail('INVALID_ARGUMENTS', 'position must not be empty.');
+    return v;
   };
   const brk = change.break;
-  if (brk !== undefined && !(Number.isInteger(brk) && (brk as number) >= 0)) {
+  if (brk !== undefined && !(typeof brk === 'number' && Number.isInteger(brk) && brk >= 0)) {
     fail('INVALID_ARGUMENTS', 'break must be a whole number of minutes, 0 or more.');
   }
   const employee = change.employee_id;
@@ -207,10 +209,10 @@ function resolveAfter(shift: ShiftSide, args: Record<string, unknown>, tz: strin
     fail('INVALID_ARGUMENTS', 'employee_id must be a string.');
   }
   const after: ShiftSide = {
-    employee_id: (employee as string | undefined) ?? shift.employee_id,
+    employee_id: typeof employee === 'string' ? employee : shift.employee_id,
     start_time: time('start', shift.start_time),
     end_time: time('end', shift.end_time),
-    break_duration: (brk as number | undefined) ?? shift.break_duration,
+    break_duration: typeof brk === 'number' ? brk : shift.break_duration,
     position: text('position', shift.position),
     notes: text('notes', shift.notes),
   };
@@ -268,26 +270,59 @@ function weeksOf(sides: ShiftSide[], tz: string): { employeeId: string; weekStar
 
 const DAY_MS = 86_400_000;
 
-/** The shifts of the employees from 8 days before to 8 days after the change: the week plus neighbors. */
-async function loadWindowShifts(
+/** Merges the `[start, end]` ranges that overlap or touch. The output is sorted by start. */
+function mergeRanges(ranges: [number, number][]): [number, number][] {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  const out: [number, number][] = [];
+  for (const [from, to] of sorted) {
+    const last = out[out.length - 1];
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
+/** The shifts that start in each range, with keyset paging, so no read stops at the row cap. */
+async function loadShiftsInRanges<T extends { id: string; start_time: string }>(
+  supabase: Client,
+  restaurantId: string,
+  columns: string,
+  ranges: [number, number][],
+  employeeIds: string[] | null,
+): Promise<T[]> {
+  const pages = await Promise.all(
+    mergeRanges(ranges).map(([from, to]) =>
+      fetchAllKeyset<T, 'start_time'>(() => {
+        const q = fromTable(supabase, 'shifts').select(columns).eq('restaurant_id', restaurantId);
+        return (employeeIds ? q.in('employee_id', employeeIds) : q)
+          .neq('status', 'cancelled')
+          .gte('start_time', new Date(from).toISOString())
+          .lte('start_time', new Date(to).toISOString());
+      }, 'start_time'),
+    ),
+  );
+  // The merged ranges do not overlap, so no row is in two pages.
+  return pages.flatMap((p) => p.rows);
+}
+
+/**
+ * The shifts of the employees from 8 days before to 8 days after each change
+ * time: the week plus neighbors. Changes far apart give separate reads.
+ */
+function loadWindowShifts(
   supabase: Client,
   restaurantId: string,
   employeeIds: string[],
   times: string[],
 ): Promise<(HourShift & { id: string })[]> {
-  const ms = times.map((t) => Date.parse(t));
-  const from = new Date(Math.min(...ms) - 8 * DAY_MS).toISOString();
-  const to = new Date(Math.max(...ms) + 8 * DAY_MS).toISOString();
-  const res = await supabase
-    .from('shifts')
-    .select('id, employee_id, start_time, end_time, break_duration, status')
-    .eq('restaurant_id', restaurantId)
-    .in('employee_id', employeeIds)
-    .neq('status', 'cancelled')
-    .gte('start_time', from)
-    .lte('start_time', to)
-    .order('start_time', { ascending: true });
-  return must<(HourShift & { id: string })[] | null>(res, 'window shifts') ?? [];
+  const ranges = times.map((t): [number, number] => [Date.parse(t) - 8 * DAY_MS, Date.parse(t) + 8 * DAY_MS]);
+  return loadShiftsInRanges<HourShift & { id: string }>(
+    supabase,
+    restaurantId,
+    'id, employee_id, start_time, end_time, break_duration, status',
+    ranges,
+    employeeIds,
+  );
 }
 
 interface Slot {
@@ -439,16 +474,20 @@ async function loadLabor(supabase: Client, ctx: PreviewContext, changed: LaborCh
 
   const sides = changed.flatMap((c) => [c.before, c.after]).filter(isSide);
   const days = [...new Set(sides.map((s) => toBusinessDay(s.start_time, tz)))].sort();
-  const { start, end } = businessDayRangeToInstants(days[0], days[days.length - 1], tz);
+  // One range for each touched day, so the read does not grow with the span between the days.
+  const dayRanges = days.map((d): [number, number] => {
+    const { start, end } = businessDayRangeToInstants(d, d, tz);
+    return [start.getTime(), end.getTime()];
+  });
   const today = toBusinessDay(now, tz);
-  const [shiftsRes, employees, sales] = await Promise.all([
-    supabase
-      .from('shifts')
-      .select('id, employee_id, start_time, end_time, break_duration')
-      .eq('restaurant_id', restaurantId)
-      .neq('status', 'cancelled')
-      .gte('start_time', start.toISOString())
-      .lte('start_time', end.toISOString()),
+  const [dayShifts, employees, sales] = await Promise.all([
+    loadShiftsInRanges<LaborShift & { id: string; start_time: string }>(
+      supabase,
+      restaurantId,
+      'id, employee_id, start_time, end_time, break_duration',
+      dayRanges,
+      null,
+    ),
     fetchLaborEmployees(supabase, restaurantId),
     supabase.rpc('get_hourly_sales_pattern', {
       p_restaurant_id: restaurantId,
@@ -458,7 +497,6 @@ async function loadLabor(supabase: Client, ctx: PreviewContext, changed: LaborCh
       p_view: 'by_date',
     }),
   ]);
-  const dayShifts = must<(LaborShift & { id: string })[] | null>(shiftsRes, 'day shifts') ?? [];
   const salesData = must<{ days?: { date: string; day_total: unknown }[] } | null>(sales, 'sales pattern');
   const rows = (salesData?.days ?? []).map((d) => ({ sale_date: d.date, total_price: Number(d.day_total) || 0 }));
   const changedIds = new Set(changed.map((c) => c.id));
@@ -480,6 +518,18 @@ async function loadLabor(supabase: Client, ctx: PreviewContext, changed: LaborCh
   });
 }
 
+/** An employee that a write notifies. */
+export interface NotifiedEmployee {
+  id: string;
+  name: string | null;
+  role: ShiftChangeRole;
+}
+
+/** The recipients with the employee names. */
+function namedRecipients(recipients: ShiftChangeRecipient[], employees: Map<string, EmployeeInfo>): NotifiedEmployee[] {
+  return recipients.map((r) => ({ id: r.employeeId, name: employees.get(r.employeeId)?.name ?? null, role: r.role }));
+}
+
 export interface PreviewSide {
   employee: { id: string; name: string | null };
   start: { utc: string; local: string };
@@ -490,7 +540,7 @@ export interface PreviewSide {
 }
 
 export interface ShiftWritePreview {
-  action: ShiftWriteTool;
+  action: ScheduleWriteToolName;
   preview: true;
   preview_token: string;
   shift_id: string;
@@ -499,7 +549,7 @@ export interface ShiftWritePreview {
   /** Null for a create. */
   before: PreviewSide | null;
   after: PreviewSide | null;
-  notifications: { will_notify: { id: string; name: string | null; role: string }[]; note: string | null };
+  notifications: { will_notify: NotifiedEmployee[]; note: string | null };
   conflicts: MarkedConflict[];
   labor: LaborDeltaDay[] | Hidden;
 }
@@ -516,6 +566,7 @@ function previewSide(s: ShiftSide, tz: string, employees: Map<string, EmployeeIn
 }
 
 const DRAFT_NOTE = 'This shift is a draft. Nobody gets a notification.';
+const NOTIFY_OFF_NOTE = 'notify is false. Nobody gets a notification.';
 
 /** Checks the args of `create_shift` and the employee. The preview and the confirm use it. */
 async function checkCreate(supabase: Client, ctx: PreviewContext, args: Record<string, unknown>) {
@@ -575,11 +626,39 @@ function tradeConflict(t: { id: string; status: string }, holderId: string, shif
   };
 }
 
+interface StepConflictsInput {
+  setBefore: (HourShift & { id: string })[];
+  setAfter: (HourShift & { id: string })[];
+  before: ShiftSide | null;
+  after: ShiftSide | null;
+  shiftId: string;
+  trades: { id: string; status: string }[];
+  isDelete: boolean;
+  employees: Map<string, EmployeeInfo>;
+  rpcFor: (s: Slot, shiftId: string) => ShiftConflict[];
+  tz: string;
+}
+
+/** The conflicts of one shift change, marked new or not. The preview and the simulate use it. */
+function stepConflicts(input: StepConflictsInput): MarkedConflict[] {
+  const { setBefore, setAfter, before, after, shiftId, trades, isDelete, employees, rpcFor, tz } = input;
+  const weeks = weeksOf([before, after].filter(isSide), tz);
+  const conflictsBefore = before
+    ? [...shiftSetConflicts(setBefore, shiftId, employees, weeks, tz), ...rpcFor(before, shiftId)]
+    : [];
+  const conflictsAfter = [
+    ...shiftSetConflicts(setAfter, shiftId, employees, weeks, tz),
+    ...(after ? rpcFor(after, shiftId) : []),
+    ...(before ? trades.map((t) => tradeConflict(t, before.employee_id, shiftId, isDelete)) : []),
+  ];
+  return diffConflicts(conflictsBefore, conflictsAfter);
+}
+
 /** The preview result of design section 4. */
 export async function buildPreview(
   supabase: Client,
   ctx: PreviewContext,
-  tool: ShiftWriteTool,
+  tool: ScheduleWriteToolName,
   args: Record<string, unknown>,
 ): Promise<ShiftWritePreview> {
   if (tool === 'create_shift') return buildCreatePreview(supabase, ctx, args);
@@ -609,15 +688,19 @@ export async function buildPreview(
   const others = window.filter((s) => s.id !== shiftId);
   const setBefore = [...others, row(before)];
   const setAfter = after ? [...others, row(after)] : others;
-  const weeks = weeksOf(sides, tz);
-  const conflictsBefore = [...shiftSetConflicts(setBefore, shiftId, employees, weeks, tz), ...rpcFor(before, shiftId)];
-  const conflictsAfter = [
-    ...shiftSetConflicts(setAfter, shiftId, employees, weeks, tz),
-    ...(after ? rpcFor(after, shiftId) : []),
-    ...trades.map((t) => tradeConflict(t, before.employee_id, shiftId, tool === 'delete_shift')),
-  ];
+  const conflicts = stepConflicts({
+    setBefore,
+    setAfter,
+    before,
+    after,
+    shiftId,
+    trades,
+    isDelete: tool === 'delete_shift',
+    employees,
+    rpcFor,
+    tz,
+  });
 
-  const nameOf = (id: string) => employees.get(id)?.name ?? null;
   const side = (s: ShiftSide) => previewSide(s, tz, employees);
   const recipients = previewRecipients({
     published: shift.is_published,
@@ -626,11 +709,9 @@ export async function buildPreview(
     beforeEmployeeId: before.employee_id,
     afterEmployeeId: after?.employee_id ?? null,
   });
-  const note = !shift.is_published
-    ? DRAFT_NOTE
-    : notify
-      ? null
-      : 'notify is false. Nobody gets a notification.';
+  let note: string | null = null;
+  if (!shift.is_published) note = DRAFT_NOTE;
+  else if (!notify) note = NOTIFY_OFF_NOTE;
 
   const token = previewTokenInputFor(restaurantId, tool, args, shift.updated_at);
   return {
@@ -643,10 +724,10 @@ export async function buildPreview(
     before: side(before),
     after: after ? side(after) : null,
     notifications: {
-      will_notify: recipients.map((r) => ({ id: r.employeeId, name: nameOf(r.employeeId), role: r.role })),
+      will_notify: namedRecipients(recipients, employees),
       note,
     },
-    conflicts: diffConflicts(conflictsBefore, conflictsAfter),
+    conflicts,
     labor,
   };
 }
@@ -658,15 +739,21 @@ export async function buildPreview(
 /** The most changes that one `simulate_schedule_change` call takes (D9). */
 export const MAX_SIMULATED_CHANGES = 20;
 
-const TOOL_OF: Record<string, ShiftWriteTool> = {
+type SimAction = 'create' | 'update' | 'delete';
+
+const TOOL_OF: Record<SimAction, ScheduleWriteToolName> = {
   create: 'create_shift',
   update: 'update_shift',
   delete: 'delete_shift',
 };
 
+/** An own key of `TOOL_OF`. An inherited name such as `constructor` is not an action. */
+const isSimAction = (value: unknown): value is SimAction =>
+  typeof value === 'string' && Object.hasOwn(TOOL_OF, value);
+
 export interface SimulatedChange {
   index: number;
-  action: ShiftWriteTool;
+  action: ScheduleWriteToolName;
   /** A `simulated-<n>` id for a create. */
   shift_id: string;
   published: boolean;
@@ -683,14 +770,14 @@ export interface SimulationResult {
 }
 
 interface SimStep {
-  action: ShiftWriteTool;
+  action: ScheduleWriteToolName;
   id: string;
   published: boolean;
   status: string;
   before: ShiftSide | null;
   after: ShiftSide | null;
   /** True when the step sets the employee, so the employee must be active. */
-  checkEmployee: boolean;
+  setsEmployee: boolean;
 }
 
 const sideOf = (r: ShiftForWrite): ShiftSide => ({
@@ -706,7 +793,7 @@ const sideOf = (r: ShiftForWrite): ShiftSide => ({
 function applyChanges(list: Record<string, unknown>[], originals: Map<string, ShiftForWrite>, tz: string): SimStep[] {
   const current = new Map<string, ShiftSide | null>([...originals].map(([id, r]) => [id, sideOf(r)]));
   return list.map((c, i): SimStep => {
-    const action = TOOL_OF[c.action as string];
+    const action = TOOL_OF[c.action as SimAction];
     if (action === 'create_shift') {
       return {
         action,
@@ -715,7 +802,7 @@ function applyChanges(list: Record<string, unknown>[], originals: Map<string, Sh
         status: 'scheduled',
         before: null,
         after: resolveCreate(c, tz),
-        checkEmployee: true,
+        setsEmployee: true,
       };
     }
     const id = c.shift_id as string;
@@ -723,7 +810,7 @@ function applyChanges(list: Record<string, unknown>[], originals: Map<string, Sh
     const after = action === 'update_shift' ? resolveAfter(before, c, tz) : null;
     current.set(id, after);
     const row = originals.get(id)!;
-    return { action, id, published: row.is_published, status: row.status, before, after, checkEmployee: c.employee_id !== undefined };
+    return { action, id, published: row.is_published, status: row.status, before, after, setsEmployee: c.employee_id !== undefined };
   });
 }
 
@@ -754,7 +841,7 @@ export async function simulateScheduleChange(
   }
   const changes = list as Record<string, unknown>[];
   changes.forEach((c, i) => {
-    if (typeof c !== 'object' || c === null || !TOOL_OF[c.action as string]) {
+    if (typeof c !== 'object' || c === null || !isSimAction(c.action)) {
       fail('INVALID_ARGUMENTS', `change ${i + 1}: action must be create, update, or delete.`);
     }
     if (c.action !== 'create' && (typeof c.shift_id !== 'string' || c.shift_id === '')) {
@@ -771,7 +858,7 @@ export async function simulateScheduleChange(
   const employeeIds = [...new Set(allSides.map((s) => s.employee_id))];
   const employees = await loadEmployees(supabase, restaurantId, employeeIds);
   for (const step of steps) {
-    if (step.checkEmployee && step.after) requireActive(employees, step.after.employee_id);
+    if (step.setsEmployee && step.after) requireActive(employees, step.after.employee_id);
   }
 
   const finalOf = new Map<string, ShiftSide | null>(steps.map((s) => [s.id, s.after]));
@@ -795,19 +882,18 @@ export async function simulateScheduleChange(
     if (step.after) set.set(step.id, { id: step.id, status: step.status, ...step.after });
     else set.delete(step.id);
     const setAfter = [...set.values()];
-    const weeks = weeksOf([step.before, step.after].filter(isSide), tz);
-    const conflictsBefore = step.before
-      ? [...shiftSetConflicts(setBefore, step.id, employees, weeks, tz), ...rpcFor(step.before, step.id)]
-      : [];
-    const conflictsAfter = [
-      ...shiftSetConflicts(setAfter, step.id, employees, weeks, tz),
-      ...(step.after ? rpcFor(step.after, step.id) : []),
-      ...(step.before
-        ? trades
-            .filter((t) => t.offered_shift_id === step.id)
-            .map((t) => tradeConflict(t, step.before!.employee_id, step.id, step.action === 'delete_shift'))
-        : []),
-    ];
+    const conflicts = stepConflicts({
+      setBefore,
+      setAfter,
+      before: step.before,
+      after: step.after,
+      shiftId: step.id,
+      trades: trades.filter((t) => t.offered_shift_id === step.id),
+      isDelete: step.action === 'delete_shift',
+      employees,
+      rpcFor,
+      tz,
+    });
     return {
       index: i + 1,
       action: step.action,
@@ -815,7 +901,7 @@ export async function simulateScheduleChange(
       published: step.published,
       before: step.before ? previewSide(step.before, tz, employees) : null,
       after: step.after ? previewSide(step.after, tz, employees) : null,
-      conflicts: diffConflicts(conflictsBefore, conflictsAfter),
+      conflicts,
     };
   });
   return { simulated: true, tz, changes: out, labor };
@@ -826,10 +912,10 @@ export async function simulateScheduleChange(
 // ---------------------------------------------------------------------------
 
 export interface ShiftWriteResult {
-  action: ShiftWriteTool;
+  action: ScheduleWriteToolName;
   changed: true;
   shift_id: string;
-  notification: { status: NotifyStatus; notified: { id: string; name: string | null; role: string }[] };
+  notification: { status: NotifyStatus; notified: NotifiedEmployee[] };
 }
 
 /** The columns of the update for each change field. */
@@ -848,7 +934,7 @@ const DETACH = { recurrence_parent_id: null, is_recurring: false, recurrence_pat
 /** D1 step 1. Gives the raw `updated_at` of the token. It is null for a create. */
 async function tokenUpdatedAt(
   restaurantId: string,
-  tool: ShiftWriteTool,
+  tool: ScheduleWriteToolName,
   args: Record<string, unknown>,
 ): Promise<string | null> {
   const token = args.preview_token;
@@ -902,7 +988,7 @@ async function findChangeLogId(
   supabase: Client,
   restaurantId: string,
   shiftId: string,
-  tool: ShiftWriteTool,
+  tool: ScheduleWriteToolName,
   committedAt: string,
 ): Promise<string | null> {
   const base = supabase
@@ -976,7 +1062,7 @@ async function confirmCreate(supabase: Client, ctx: PreviewContext, args: Record
 export async function confirmShiftWrite(
   supabase: Client,
   ctx: PreviewContext,
-  tool: ShiftWriteTool,
+  tool: ScheduleWriteToolName,
   args: Record<string, unknown>,
 ): Promise<ShiftWriteResult> {
   if (tool === 'create_shift') return confirmCreate(supabase, ctx, args);
@@ -1042,17 +1128,17 @@ export async function confirmShiftWrite(
   let names = new Map<string, EmployeeInfo>();
   let status: NotifyStatus = 'failed';
   try {
-    names = await loadEmployees(supabase, restaurantId, recipients.map((r) => r.employeeId));
     const committedAt = tool === 'update_shift' ? (committed as ShiftForWrite).updated_at : u;
-    const changeLogId = await findChangeLogId(supabase, restaurantId, shiftId, tool, committedAt);
+    const [loaded, changeLogId] = await Promise.all([
+      loadEmployees(supabase, restaurantId, recipients.map((r) => r.employeeId)),
+      findChangeLogId(supabase, restaurantId, shiftId, tool, committedAt),
+    ]);
+    names = loaded;
     if (changeLogId) status = notifyStatusFrom(await invokeNotify(supabase, changeLogId));
   } catch {
     status = 'failed';
   }
-  return done(
-    status,
-    recipients.map((r) => ({ id: r.employeeId, name: names.get(r.employeeId)?.name ?? null, role: r.role })),
-  );
+  return done(status, namedRecipients(recipients, names));
 }
 
 export type ScheduleToolResult =
@@ -1075,10 +1161,9 @@ export async function runScheduleWriteTool(
       return { ok: true, data: await simulateScheduleChange(supabase, ctx, args) };
     }
     if (!isScheduleWriteTool(toolName)) fail('INVALID_ARGUMENTS', `${toolName} is not a schedule tool.`);
-    const tool = toolName as ShiftWriteTool;
     const data = args.confirmed === true && args.preview !== true
-      ? await confirmShiftWrite(supabase, ctx, tool, args)
-      : await buildPreview(supabase, ctx, tool, args);
+      ? await confirmShiftWrite(supabase, ctx, toolName, args)
+      : await buildPreview(supabase, ctx, toolName, args);
     return { ok: true, data };
   } catch (err) {
     if (!(err instanceof ShiftWriteError)) throw err;

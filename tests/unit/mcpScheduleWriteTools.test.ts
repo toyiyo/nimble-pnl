@@ -228,6 +228,13 @@ describe('buildPreview errors', () => {
     expect(await codeOf(buildPreview(makeSupabase(), CTX, 'update_shift', args))).toBe('INVALID_ARGUMENTS');
   });
 
+  it('gives INVALID_ARGUMENTS for a null or blank position, because shifts.position is NOT NULL', async () => {
+    for (const position of [null, '', '  ']) {
+      const args = { shift_id: 's-1', position, notify: true };
+      expect(await codeOf(buildPreview(makeSupabase(), CTX, 'update_shift', args))).toBe('INVALID_ARGUMENTS');
+    }
+  });
+
   it('gives EMPLOYEE_NOT_FOUND for an inactive or unknown employee', async () => {
     for (const id of ['e-old', 'e-none']) {
       const args = { shift_id: 's-1', employee_id: id, notify: true };
@@ -652,6 +659,21 @@ describe('simulateScheduleChange', () => {
     expect(await codeOf(simulateScheduleChange(makeSupabase(), CTX, {}))).toBe('INVALID_ARGUMENTS');
     const bad = { changes: [{ action: 'move', shift_id: 's-1' }] };
     expect(await codeOf(simulateScheduleChange(makeSupabase(), CTX, bad))).toBe('INVALID_ARGUMENTS');
+  });
+
+  it('gives INVALID_ARGUMENTS for an inherited object name as the action', async () => {
+    for (const action of ['constructor', 'toString', '__proto__']) {
+      const bad = { changes: [{ action, shift_id: 's-1' }] };
+      expect(await codeOf(simulateScheduleChange(makeSupabase(), CTX, bad))).toBe('INVALID_ARGUMENTS');
+    }
+  });
+
+  it('reads one window for each group of changes, so changes far apart do not read the span between them', async () => {
+    state.rows.shifts.push(shift('s-far', { start_time: '2027-03-01T22:00:00Z', end_time: '2027-03-02T03:00:00Z' }));
+    const args = { changes: [update('s-1', { break: 10 }), update('s-far', { break: 10 })] };
+    const out = await simulateScheduleChange(makeSupabase(), CTX, args);
+    expect(out.changes).toHaveLength(2);
+    expect(windowReads()).toHaveLength(2);
   });
 
   it('gives SHIFT_NOT_FOUND for a cross-restaurant shift_id', async () => {

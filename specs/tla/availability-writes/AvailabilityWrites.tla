@@ -29,13 +29,15 @@ CONSTANTS Dates,          \* e.g. {1, 2, 3}
           MaxMcp,         \* bound on MCP previews
           MaxUi,          \* bound on UI edits
           UseToken,       \* TRUE = confirm checks the preview token (design)
-          RejectGap,      \* TRUE = writer rejects a local time that does not exist (design)
+          RejectGap,      \* TRUE = writer rejects a window that does not read back (design)
           ReaderMode,     \* "canonical" (design) or "ui" (anchor the UTC clock to the exception date)
           Priority        \* "exception" (design) or "latest"
 
 \* Local windows <<start, end>> that a writer can send. <<20, 0>> ends at
 \* midnight on the next date. <<1, 3>> and <<2, 4>> touch the change hour.
-Windows == {<<20, 0>>, <<1, 3>>, <<2, 4>>}
+\* <<23, 1>> starts at 23:00: on the fall date, 00:00 and 23:00 store the
+\* same UTC clock.
+Windows == {<<20, 0>>, <<1, 3>>, <<2, 4>>, <<23, 1>>}
 
 NoRow   == <<-1, -1>>    \* no row (a tuple, so that TLC compares values of one type)
 Unavail == <<-2, -2>>    \* is_available = false
@@ -95,7 +97,7 @@ ExcEncode(d, w) ==
 \* start with the stored end clock.
 CanonicalRead(d, u) ==
   LET c == {a \in {(d - 1) * 24 + u[1], d * 24 + u[1], (d + 1) * 24 + u[1]} : AbsToLocalDate(a) = d}
-      sa == CHOOSE a \in c : TRUE
+      sa == CHOOSE a \in c : \A b \in c : a <= b   \* the earliest match
       ea == sa + ((u[2] - u[1] + 24) % 24)
   IN IF c = {} THEN NoRow ELSE <<AbsToLocalHour(sa), AbsToLocalHour(ea)>>
 
@@ -139,14 +141,15 @@ Put(k, v) ==
 
 Encode(k, h) == IF k[1] = "rec" THEN h ELSE ExcEncode(k[2], h)
 
-\* The window has a local time that does not exist (the spring gap).
-HasGap(d, w) == w # Unavail /\ (Nonexistent(d, w[1]) \/ Nonexistent(EndDate(d, w), w[2]))
+\* The writer check: the window does not read back as the input. This
+\* covers the spring gap and the 23:00 start on the fall date.
+Unreadable(d, w) == w # Unavail /\ CanonicalRead(d, ExcEncode(d, w)) # w
 
 \* mcpAvailabilityTools.ts preview: check the input, read the rows, return
 \* the conflict list and the token. A new preview replaces an old one.
 Preview(k, h) ==
   /\ mcpCount < MaxMcp
-  /\ ~(RejectGap /\ k[1] = "exc" /\ HasGap(k[2], h))
+  /\ ~(RejectGap /\ k[1] = "exc" /\ Unreadable(k[2], h))
   /\ mcp' = [pc |-> "previewed", key |-> k, input |-> h, snap |-> Stored(k)]
   /\ mcpCount' = mcpCount + 1
   /\ UNCHANGED <<rec, exc, lastWriter, uiCount, lastMcp, staleCommit>>
@@ -188,9 +191,7 @@ Next ==
   \/ \E k \in Keys, h \in Inputs : Preview(k, h)
   \/ Confirm
   \/ Abandon
-  \/ \E k \in Keys, h \in Inputs \cup {NoRow} :
-        /\ ~(k[1] = "exc" /\ h \in Windows /\ HasGap(k[2], h))   \* the UI form blocks a gap hour
-        /\ UiWrite(k, h)
+  \/ \E k \in Keys, h \in Inputs \cup {NoRow} : UiWrite(k, h)
   \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -211,4 +212,7 @@ RoundTrip == \A k \in Keys : lastMcp[k] # NoRow => Read(k) = lastMcp[k]
 
 \* An exception has priority over the recurring row on its date.
 ExceptionWins == \A d \in Dates : exc[d] # NoRow => Effective(d) = ReadExc(d)
+\* The writer accepts a window that ends at midnight on every date. Without
+\* the next-date end anchor, the read-back check rejects 20:00-00:00.
+MidnightEndAccepted == mcpCount \in Nat => \A d \in Dates : ~Unreadable(d, <<20, 0>>)   \* state level, so TLC reports a violation
 =============================================================================

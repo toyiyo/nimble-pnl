@@ -160,8 +160,9 @@ Response for each row:
 Rules:
 
 - `start` / `end` of an exception come from the canonical reader: pick the UTC
-  date (D-1, D, D+1) whose instant has the local date D. The end is the first
-  instant after the start with the stored end clock.
+  date (D-1, D, D+1) whose instant has the local date D. If two dates match
+  (the 25-hour fall day), pick the earliest. The end is the first instant after
+  the start with the stored end clock.
 - `ui_shows` is the value of `utcTimeToLocalTime(stored, tz, date)`, the UI
   rule. The tool adds `ui_shows` and `display_mismatch: true` only when the two
   values differ.
@@ -209,22 +210,34 @@ time and for an ambiguous time. Postgres gives `2027-11-07 01:30` → `07:30`
 UTC. `date-fns-tz` gives `06:30` UTC (Phase 2.5 review). The UI uses
 `date-fns-tz`, so the MCP writer must use it too.
 
-- Start: `fromZonedTime(date + start, tz)`, the same as `localTimeToUtcTime`
-  with the exception date (`src/lib/availabilityTimeUtils.ts:45-63`).
+- Start: the UI rule of `localTimeToUtcTime` with the exception date
+  (`src/lib/availabilityTimeUtils.ts:45-63`), in a host-independent port.
+  `fromZonedTime` (date-fns-tz 3.2.0) picks the instant of an ambiguous time
+  from the HOST zone: `2027-11-07 01:30` Chicago gives `06:30:00` on a UTC or
+  Chicago host and `07:30:00` on a `Pacific/Auckland` host (Phase 4 finding).
+  The port always picks the first occurrence (`06:30:00`). That is the value of
+  the production edge function (UTC host) and of a Chicago browser. Both
+  instants read back as `01:30`. (User decision, 2026-11-28.)
 - End: the same rule, but anchored to `date + 1` when `end <= start` (an
   overnight window or a `00:00` end). Without this rule, a 20:00–00:00 window on
   2027-03-14 stores `06:00`, and the reader returns `01:00`.
 - `unavailable: true` stores `start_time = end_time = NULL`
   (`supabase/migrations/20260321100000_fix_availability_overnight_constraint.sql:11-14`).
 - A unit test checks that the TS port and `src/lib/availabilityTimeUtils.ts`
-  return equal values.
+  return equal values. The test skips the ambiguous cells, because the UI value
+  depends on the browser zone there.
 
 Input rules:
 
-- A local time that does not exist on that date is rejected (spring change,
-  `02:00` to `02:59`). The message names the gap. The rule: convert local to
-  UTC and back. If the result is not equal to the input, the time is in the gap.
-  The end time uses its own anchor date for this check.
+- Read-back check (user decision, 2026-11-28): the writer runs the canonical
+  reader on the UTC values that it will store. If the read is not equal to the
+  input, the writer rejects the input and names the time change. This check
+  rejects two cases:
+  - A local time that does not exist (spring change, `02:00` to `02:59`).
+  - A start from `23:00` to `23:59` on a fall-change date. That day has 25
+    hours, so `00:30` (CDT) and `23:30` (CST) both store `05:30:00`. The
+    storage format cannot tell them apart. The reader picks the earliest match,
+    so `23:30` would read back as `00:30`.
 - A local time that occurs two times (fall change, `01:00` to `01:59`) is
   accepted. Both instants have the same local clock, so the read returns the
   input. The preview shows a note.
@@ -382,6 +395,7 @@ Invariants:
 |---|---|
 | `NoStaleCommit` | A confirm writes over a change that the preview did not see. |
 | `RoundTrip` | A read returns a local time that is not equal to the last MCP write. |
+| `MidnightEndAccepted` | The writer rejects a valid 20:00–00:00 window. |
 | `ExceptionWins` | The effective availability of a date with an exception is not the exception. |
 
 Configs:
@@ -393,22 +407,24 @@ Configs:
 | `AvailabilityWrites_NoToken.cfg` | confirm skips the token check | violation | `NoStaleCommit` |
 | `AvailabilityWrites_UiReader.cfg` | read exceptions with the UI anchor, spring | violation | `RoundTrip` |
 | `AvailabilityWrites_UiReaderFall.cfg` | UI anchor, fall | violation | `RoundTrip` |
-| `AvailabilityWrites_NoGapCheck.cfg` | accept 02:00 on the spring date | violation | `RoundTrip` |
+| `AvailabilityWrites_NoGapCheck.cfg` | no read-back check, spring (02:00 gap) | violation | `RoundTrip` |
+| `AvailabilityWrites_NoGapCheckFall.cfg` | no read-back check, fall (23:00 start) | violation | `RoundTrip` |
 | `AvailabilityWrites_LatestWins.cfg` | the latest write wins, not the exception | violation | `ExceptionWins` |
-| `AvailabilityWrites_EndSameDay.cfg` | anchor the end to the start date | violation | `RoundTrip` |
+| `AvailabilityWrites_EndSameDay.cfg` | anchor the end to the start date | violation | `MidnightEndAccepted` |
 
 Output of `.claude/skills/run-tla/tlc.sh all specs/tla/availability-writes`:
 
 ```text
-OK    AvailabilityWrites: pass (expected pass; 824335 distinct states found) log=/tmp/tlc-logs/AvailabilityWrites.log
-OK    AvailabilityWrites_EndSameDay: violation (expected violation; 1439 distinct states found) log=/tmp/tlc-logs/AvailabilityWrites_EndSameDay.log
-OK    AvailabilityWrites_Fall: pass (expected pass; 960217 distinct states found) log=/tmp/tlc-logs/AvailabilityWrites_Fall.log
-OK    AvailabilityWrites_LatestWins: violation (expected violation; 1920 distinct states found) log=/tmp/tlc-logs/AvailabilityWrites_LatestWins.log
-OK    AvailabilityWrites_NoGapCheck: violation (expected violation; 1226 distinct states found) log=/tmp/tlc-logs/AvailabilityWrites_NoGapCheck.log
-OK    AvailabilityWrites_NoToken: violation (expected violation; 2247 distinct states found) log=/tmp/tlc-logs/AvailabilityWrites_NoToken.log
-OK    AvailabilityWrites_UiReader: violation (expected violation; 1707 distinct states found) log=/tmp/tlc-logs/AvailabilityWrites_UiReader.log
-OK    AvailabilityWrites_UiReaderFall: violation (expected violation; 1937 distinct states found) log=/tmp/tlc-logs/AvailabilityWrites_UiReaderFall.log
----- 8/8 configs matched their EXPECT
+OK    AvailabilityWrites: pass (expected pass; 1998890 distinct states found)
+OK    AvailabilityWrites_EndSameDay: violation (expected violation; no state count)
+OK    AvailabilityWrites_Fall: pass (expected pass; 1998890 distinct states found)
+OK    AvailabilityWrites_LatestWins: violation (expected violation; 1792 distinct states found)
+OK    AvailabilityWrites_NoGapCheck: violation (expected violation; 1471 distinct states found)
+OK    AvailabilityWrites_NoGapCheckFall: violation (expected violation; 1976 distinct states found)
+OK    AvailabilityWrites_NoToken: violation (expected violation; 1036 distinct states found)
+OK    AvailabilityWrites_UiReader: violation (expected violation; 2213 distinct states found)
+OK    AvailabilityWrites_UiReaderFall: violation (expected violation; 2101 distinct states found)
+---- 9/9 configs matched their EXPECT
 ```
 
 The `UiReader` trace: the MCP writes an exception of 20:00 on the change date.
@@ -416,7 +432,8 @@ The stored UTC clock is 01:00. The UI anchor reads 19:00. This is the bug of
 section 3.
 
 The model writes full windows `<<start, end>>`: `<<20, 0>>` (ends at midnight
-on the next date), `<<1, 3>>`, and `<<2, 4>>` (both touch the change hour).
+on the next date), `<<1, 3>>` and `<<2, 4>>` (both touch the change hour), and
+`<<23, 1>>` (a 23:00 start, which collides with 00:00 on the fall date).
 
 Limits of the model: one employee, one hour as the time unit. The legacy UTC
 columns are not modeled, because no MCP reader uses them. The confirm is one
@@ -430,10 +447,13 @@ step; section 6 gives the lock argument for that.
     2027-03-14, 2027-03-15, 2027-11-06, 2027-11-07, 2027-11-08, at 00:30,
     01:30, 03:00, 12:00, 20:00, 23:30.
   - gap rejection on 2027-03-14 02:30, also for an end on the next date.
-    Ambiguous 2027-11-07 01:30 stores `06:30:00` and reads back `01:30`.
+  - rejection of a 23:30 start on 2027-11-07. A 00:30 start on that date is
+    accepted and reads back as `00:30`.
+  - ambiguous 2027-11-07 01:30 stores `06:30:00` on every host zone and reads
+    back `01:30`. Run under `TZ=UTC`, `America/Chicago`, and `Pacific/Auckland`.
   - end anchor: 2027-03-14 20:00–00:00 stores `01:00:00`–`05:00:00` and reads
     back `20:00`–`00:00`.
-  - canonical reader round trip for every case above.
+  - canonical reader round trip for every case that the writer accepts.
   - `ui_shows` and `display_mismatch` on 2027-03-14 and 2027-11-07 at 20:00.
   - conflict check: inside, outside, overnight window, midnight end, closed day,
     exception date skipped.

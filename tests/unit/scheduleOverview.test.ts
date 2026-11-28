@@ -382,6 +382,15 @@ describe('fitOverviewToLimit', () => {
     expect(parsed.shifts_shown).toBe(0);
     expect(parsed.shifts_omitted).toBe(300);
     expect(parsed.shifts_by_date).toEqual({});
+    expect(parsed).not.toHaveProperty('partial_day');
+    expect(parsed.next_start_date).toBe('2026-10-01');
+  });
+
+  it('keeps the result below the limit when there are no rows and the other fields are too large', () => {
+    const data = { ...overview({}), pay_hidden: { reason: 'x'.repeat(2000) } };
+    const out = fitOverviewToLimit(data, 1000);
+    expect(JSON.stringify(out).length).toBeLessThan(1000);
+    expect(out).toMatchObject({ truncated: true, shifts_shown: 0, shifts_omitted: 0 });
   });
 
   it('keeps only the period and the counts when the other fields alone are over the limit', () => {
@@ -391,6 +400,8 @@ describe('fitOverviewToLimit', () => {
     expect(text.length).toBeLessThan(1000);
     const parsed = JSON.parse(text);
     expect(parsed).not.toHaveProperty('projected_labor_costs');
-    expect(parsed).toMatchObject({ total_shifts: 300, shifts_shown: 0, shifts_omitted: 300, truncated: true });
+    expect(parsed).toMatchObject({
+      total_shifts: 300, conflicted_shift_count: 0, shifts_shown: 0, shifts_omitted: 300, truncated: true,
+    });
   });
 });

@@ -13,7 +13,6 @@ import {
   restaurantDayBounds,
 } from '../_shared/restaurantDate.ts';
 import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs, fitOverviewToLimit, OVERVIEW_TEXT_LIMIT } from '../_shared/scheduleOverview.ts';
-import { MAX_TOOL_TEXT_CHARS } from '../_shared/mcpHandler.ts';
 import { runGetSchedulingContext } from '../_shared/schedulingContextTool.ts';
 import { canUseAvailabilityTool, isAvailabilityTool, runAvailabilityTool } from '../_shared/mcpAvailabilityTools.ts';
 import { runFindCoverage } from '../_shared/mcpFindCoverageTool.ts';

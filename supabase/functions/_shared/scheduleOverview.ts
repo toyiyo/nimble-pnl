@@ -125,9 +125,8 @@ export function fitOverviewToLimit<T extends { shifts_by_date: Record<string, un
 
   const byDate = compact.shifts_by_date;
   const days = Object.keys(byDate).sort();
-  // No rows to cut: the size comes from the other fields.
-  if (days.length === 0) return compact;
   const total = days.reduce((n, day) => n + byDate[day].length, 0);
+  const fits = (value: unknown) => JSON.stringify(value).length < limit;
 
   const withRows = (shiftsByDate: Record<string, unknown[]>, nextStartDate: string | undefined, partialDay?: string) => {
     const shown = Object.values(shiftsByDate).reduce((n, list) => n + list.length, 0);
@@ -141,7 +140,28 @@ export function fitOverviewToLimit<T extends { shifts_by_date: Record<string, un
     };
     return { ...compact, shifts_by_date: shiftsByDate, ...truncation };
   };
-  const fits = (value: unknown) => JSON.stringify(value).length < limit;
+
+  // The other fields alone are over the limit. Keep the period, the counts and the flags.
+  const countsOnly = (): ConflictsCompacted<T> & Partial<OverviewTruncation> => {
+    const kept: Record<string, unknown> = { shifts_by_date: {} };
+    for (const key of ['period', 'start_date', 'end_date', 'total_shifts', 'conflicted_shift_count', 'pay_hidden']) {
+      if (key in compact) kept[key] = (compact as Record<string, unknown>)[key];
+    }
+    const truncation: OverviewTruncation = {
+      truncated: true,
+      shifts_shown: 0,
+      shifts_omitted: total,
+      ...(days[0] ? { next_start_date: days[0] } : {}),
+      truncation_hint: "The result is too large. Call again with period 'custom' and a shorter period.",
+    };
+    const out: Record<string, unknown> = { ...kept, ...truncation };
+    // pay_hidden is small with real data. Delete it only if the result is still too large.
+    if (!fits(out)) delete out.pay_hidden;
+    // The cast is safe for the callers: they read the result only as JSON text.
+    return out as unknown as ConflictsCompacted<T> & OverviewTruncation;
+  };
+
+  if (days.length === 0) return countsOnly();
 
   // Step 3: keep the first n whole days. The full data does not fit, so n < days.length.
   const firstDays = (n: number) => withRows(Object.fromEntries(days.slice(0, n).map((d) => [d, byDate[d]])), days[n]);
@@ -151,24 +171,13 @@ export function fitOverviewToLimit<T extends { shifts_by_date: Record<string, un
   // Step 4: keep the first n rows of the first day. next_start_date moves to the next day, so a
   // caller that follows the hint does not get the same partial day again.
   const firstDay = days[0];
-  const firstRows = (n: number) =>
-    withRows(n > 0 ? { [firstDay]: byDate[firstDay].slice(0, n) } : {}, days[1], firstDay);
-  const partial = firstRows(largestFit(byDate[firstDay].length - 1, (n) => fits(firstRows(n))));
-  if (fits(partial)) return partial;
+  const firstRows = (n: number) => withRows({ [firstDay]: byDate[firstDay].slice(0, n) }, days[1], firstDay);
+  const rows = largestFit(byDate[firstDay].length - 1, (n) => fits(firstRows(n)));
+  if (rows > 0) return firstRows(rows);
 
-  // The other fields alone are over the limit. Keep only the period and the counts.
-  return {
-    period: (compact as { period?: unknown }).period,
-    start_date: (compact as { start_date?: unknown }).start_date,
-    end_date: (compact as { end_date?: unknown }).end_date,
-    total_shifts: total,
-    shifts_by_date: {},
-    truncated: true,
-    shifts_shown: 0,
-    shifts_omitted: total,
-    next_start_date: days[0],
-    truncation_hint: "The result is too large. Call again with period 'custom' and a shorter period.",
-  } as unknown as ConflictsCompacted<T> & OverviewTruncation;
+  // Not one row fits: show no rows, and point to the first day.
+  const none = withRows({}, firstDay);
+  return fits(none) ? none : countsOnly();
 }
 
 /**

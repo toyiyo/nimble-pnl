@@ -301,6 +301,20 @@ describe('rankCoverage review fixes', () => {
     expect(rankCoverage(input([emp('a')], { shifts: s })).candidates[0].week_hours).toBe(8);
   });
 
+  it('gives no cap flag for an exact 40 h total that float addition puts a hair above 40', () => {
+    // Ten shifts of 3 h 6 min sum to 31.000000000000007 h in floating point. With a 9 h slot the paid total is 40 h.
+    const days = ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04'];
+    const shifts = days.flatMap((d) => [
+      shift('a', `${d}T00:00:00Z`, `${d}T03:06:00Z`),
+      shift('a', `${d}T12:00:00Z`, `${d}T15:06:00Z`),
+    ]);
+    const slot = { date: '2026-12-06', startIso: '2026-12-06T08:00:00.000Z', endIso: '2026-12-06T17:00:00.000Z', hours: 9 };
+    const c = rankCoverage(input([emp('a')], { shifts, slot })).candidates[0];
+    expect(c.week_hours).toBe(31);
+    expect(c.hours_left_after_slot).toBe(0);
+    expect(codes(c.flags)).not.toContain('over_hour_cap');
+  });
+
   it('flags a tiny excess over the cap that rounds to zero', () => {
     // 34 h 0 min 1 s + 6 h slot is 1 s over 40 h.
     const s = [shift('a', '2026-11-30T00:00:00Z', '2026-12-01T10:00:01Z')];

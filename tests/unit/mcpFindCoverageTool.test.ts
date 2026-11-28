@@ -18,6 +18,7 @@ interface Call {
   filters: [string, string, unknown][];
   range?: [number, number];
   limit?: number;
+  or?: string;
 }
 
 type Result = { data: unknown; error: { message: string } | null };
@@ -28,15 +29,25 @@ interface Fake {
   shifts?: unknown[];
   /** The PostgREST max_rows. Default 1000. */
   maxRows?: number;
+  /** Runs after each shift page is served, for example to delete a row between two requests. */
+  afterShiftPage?: (fake: Fake) => void;
   rpc?: Result;
   employeesError?: string;
   shiftsError?: string;
 }
 
+/** Serve one page like PostgREST: rows after the keyset cursor in `or`, at most limit and max_rows rows. */
 function shiftRows(fake: Fake, call: Call): unknown[] {
-  const [from, to] = call.range ?? [0, Number.MAX_SAFE_INTEGER];
-  const count = Math.min(to - from + 1, fake.maxRows ?? 1000);
-  return (fake.shifts ?? []).slice(from, from + count);
+  const all = (fake.shifts ?? []) as { id: string }[];
+  let from = 0;
+  if (call.or) {
+    const lastId = /id\.gt\."([^"]+)"/.exec(call.or)?.[1];
+    from = all.findIndex((r) => r.id === lastId) + 1;
+  }
+  const count = Math.min(call.limit ?? Number.MAX_SAFE_INTEGER, fake.maxRows ?? 1000);
+  const page = all.slice(from, from + count);
+  fake.afterShiftPage?.(fake);
+  return page;
 }
 
 function makeSupabase(fake: Fake) {
@@ -69,6 +80,7 @@ function makeSupabase(fake: Fake) {
         order: () => chain,
         limit: (n: number) => ((call.limit = n), chain),
         range: (a: number, b: number) => ((call.range = [a, b]), chain),
+        or: (f: string) => ((call.or = f), chain),
         then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(result()).then(res, rej),
       };
       return chain;
@@ -217,8 +229,25 @@ describe('runFindCoverage results', () => {
 
   it('pages the shifts and counts all pages', async () => {
     const { res, calls } = await run(BASE, { employees: [EMP('a')], shifts: many(1010) });
-    expect(calls.filter((c) => c.table === 'shifts').map((c) => c.range)).toEqual([[0, 999], [1000, 1999], [1010, 2009]]);
+    const pages = calls.filter((c) => c.table === 'shifts');
+    expect(pages.map((c) => c.limit)).toEqual([1000, 1000, 1000]);
+    expect(pages[0].or).toBeUndefined();
+    expect(pages[1].or).toBe('start_time.gt."2026-11-30T15:00:00Z",and(start_time.eq."2026-11-30T15:00:00Z",id.gt."w999")');
     expect(res.ok && res.data.candidates[0].week_hours).toBe(101);
+  });
+
+  it('skips no shift when a row is deleted between two page reads', async () => {
+    // Row 1000 overlaps the slot for employee b. Row 0 is deleted after the first page.
+    // Offset paging would start page 2 at the old row 1001 and miss the overlap.
+    const shifts: unknown[] = many(1010);
+    shifts[1000] = SHIFT('overlap', 'b', '2026-12-01T21:00:00Z', '2026-12-02T01:00:00Z');
+    let served = 0;
+    const afterShiftPage = (fake: Fake) => {
+      served += 1;
+      if (served === 1) fake.shifts = (fake.shifts ?? []).slice(1);
+    };
+    const { res } = await run(BASE, { employees: [EMP('a'), EMP('b')], shifts, afterShiftPage });
+    expect(res.ok && res.data.excluded.map((e) => [e.employee_id, e.reasons[0].code])).toEqual([['b', 'overlap']]);
   });
 
   it('reads every row when max_rows is below the page size', async () => {

@@ -139,9 +139,10 @@ function must<T>(res: { data: T | null; error: { message: string } | null }, lab
 }
 
 /**
- * Page through the live shifts that start in the window. Each page starts after the rows
- * already read, and the loop stops only on an empty page. So a max_rows below SHIFT_PAGE
- * cannot skip rows. More than MAX_SHIFT_ROWS rows gives truncated: true.
+ * Page through the live shifts that start in the window. Each page continues after the last row
+ * read, by the (start_time, id) sort key. So a row deleted between two requests cannot shift the
+ * later rows past the next page, and a max_rows below SHIFT_PAGE cannot skip rows. The loop stops
+ * only on an empty page. More than MAX_SHIFT_ROWS rows gives truncated: true.
  */
 async function fetchShifts(
   // deno-lint-ignore no-explicit-any
@@ -155,11 +156,19 @@ async function fetchShifts(
   for (;;) {
     // Ask for one row past the cap, so exactly MAX_SHIFT_ROWS rows is not a false limit.
     const want = Math.min(SHIFT_PAGE, MAX_SHIFT_ROWS + 1 - rows.length);
-    const res = await supabase.from("shifts").select(SHIFT_COLUMNS)
+    let query = supabase.from("shifts").select(SHIFT_COLUMNS)
       .eq("restaurant_id", restaurantId).neq("status", "cancelled")
-      .gte("start_time", startIso).lte("start_time", endIso)
+      .gte("start_time", startIso).lte("start_time", endIso);
+    const last = rows[rows.length - 1];
+    if (last) {
+      // Quote the values: a timestamp holds ":" and "+", which the or() syntax can misread.
+      query = query.or(
+        `start_time.gt."${last.start_time}",and(start_time.eq."${last.start_time}",id.gt."${last.id}")`,
+      );
+    }
+    const res = await query
       .order("start_time", { ascending: true }).order("id", { ascending: true })
-      .range(rows.length, rows.length + want - 1);
+      .limit(want);
     const batch = must<CoverageShift[]>(res, "shifts");
     if (batch.length === 0) return { rows, truncated: false };
     rows.push(...batch);

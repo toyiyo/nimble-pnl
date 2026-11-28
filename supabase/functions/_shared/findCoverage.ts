@@ -37,6 +37,7 @@ export interface SlotWarning {
 }
 
 const SLOT_ID = "__slot__";
+const MS_PER_HOUR = 3_600_000;
 /** The streak count looks this many days to each side of the slot day. */
 export const STREAK_RANGE_DAYS = 6;
 
@@ -342,8 +343,9 @@ export function rankCoverage(input: RankInput): { candidates: Candidate[]; exclu
 
     const budget = computeHourBudget(e.date_of_birth, weekStart, e.is_minor === true);
     const week = rawWeekHours(e.id, shifts, weekStart, weekEnd, tz);
-    // Compare the raw hours, as the validator does. Round only the values that the tool shows.
-    if (week + slot.hours > budget.max_weekly_hours) {
+    // Compare whole milliseconds, so a float sum such as 31.000000000000007 h cannot pass an exact cap.
+    // A real excess of one second still flags. Round only the values that the tool shows.
+    if (Math.round((week + slot.hours) * MS_PER_HOUR) > budget.max_weekly_hours * MS_PER_HOUR) {
       flags.push({
         code: "over_hour_cap",
         message: `${round2(week + slot.hours)} h after the slot, cap ${budget.max_weekly_hours} h`,

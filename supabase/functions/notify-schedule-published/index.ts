@@ -97,6 +97,40 @@ serve(async (req) => {
       console.warn(`Invalid timezone "${restaurant.timezone}" for restaurant ${restaurantId}; falling back to ${tz}`);
     }
 
+    // The publication must be this week's: the claim scope comes from
+    // weekStart/weekEnd, and the ledger rows link to publicationId.
+    const { data: publication, error: publicationError } = await serviceClient
+      .from("schedule_publications")
+      .select("week_start_date")
+      .eq("id", publicationId)
+      .eq("restaurant_id", restaurantId)
+      .maybeSingle();
+    if (publicationError || !publication || publication.week_start_date !== weekStart) {
+      return new Response(JSON.stringify({ error: "Publication does not match the requested week" }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        status: 400,
+      });
+    }
+
+    // Changes of the week that still have no sent notification and that this
+    // run did not claim (gave_up, in_doubt, or held by another run). The
+    // caller's own access runs the read (the function checks view:scheduling).
+    // Null means the count failed, so the state is unknown, not zero.
+    const countUnresolved = async (claimedIds: Set<string>): Promise<number | null> => {
+      const { data: open, error: openError } = await supabase.rpc("get_schedule_pending_notifications", {
+        p_restaurant_id: restaurantId,
+        p_from: weekStart,
+        p_to: weekEnd,
+      });
+      if (openError || !Array.isArray(open)) {
+        console.error("notify-schedule-published: pending count failed", openError);
+        return null;
+      }
+      return open.filter((p: { notification_id: string | null }) =>
+        !p.notification_id || !claimedIds.has(p.notification_id)
+      ).length;
+    };
+
     // Claim before the send (TLA+ UniqueClaim). Only employees with a change
     // that has no sent notification get a row, so a republish with no change
     // claims nothing and sends nothing (TLA+ NoEmptyNotification).
@@ -110,18 +144,8 @@ serve(async (req) => {
     });
 
     if (claims.length === 0) {
-      // An empty claim does not prove that everybody is up to date: pairs can
-      // be gave_up, in_doubt, or held by another run. Count them with the
-      // caller's own access (the function checks view:scheduling).
-      const { data: open, error: openError } = await supabase.rpc("get_schedule_pending_notifications", {
-        p_restaurant_id: restaurantId,
-        p_from: weekStart,
-        p_to: weekEnd,
-      });
-      if (openError) {
-        console.error("notify-schedule-published: pending count failed", openError);
-      }
-      const unresolved = Array.isArray(open) ? open.length : 0;
+      // An empty claim does not prove that everybody is up to date.
+      const unresolved = await countUnresolved(new Set());
       return new Response(JSON.stringify(nothingToSend(unresolved)), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
         status: 200,
@@ -162,7 +186,8 @@ serve(async (req) => {
       `publication ${publicationId}: ${summary.sent} sent, ${summary.skipped} skipped, ${summary.failed} failed, ${summary.deferred} deferred, ${pushSentCount} pushes`,
     );
 
-    return new Response(JSON.stringify(buildNotifyResponse(outcomes, pushSentCount)), {
+    const unresolved = await countUnresolved(new Set(claims.map((c) => c.notification_id)));
+    return new Response(JSON.stringify(buildNotifyResponse(outcomes, pushSentCount, unresolved)), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
       status: summary.httpStatus,
     });

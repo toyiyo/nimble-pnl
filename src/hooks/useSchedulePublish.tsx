@@ -45,7 +45,9 @@ interface UnpublishScheduleParams {
  * schedule change itself already committed.
  */
 export type NotificationOutcome =
-  | { status: 'sent'; sent: number }
+  // `unresolved`: other changes of the week that still have no sent
+  // notification (0 when none; null when the check failed).
+  | { status: 'sent'; sent: number; unresolved?: number | null }
   | { status: 'partial'; sent: number; failed: number }
   | { status: 'failed'; failed: number }
   | { status: 'error' }
@@ -54,7 +56,7 @@ export type NotificationOutcome =
   // The function ran and found no change that it can send now, so it sent
   // nothing. `unresolved` counts changes that still have no sent
   // notification (for example, after 5 failed sends).
-  | { status: 'nothingToSend'; unresolved: number };
+  | { status: 'nothingToSend'; unresolved: number | null };
 
 interface InvokeError {
   context?: { json?: () => Promise<unknown> };
@@ -128,12 +130,14 @@ async function invokeAndInterpret(
     const { data, error } = await supabase.functions.invoke(functionName, { body });
 
     if (!error) {
+      // null = the server could not count; absent = an older answer, read as 0.
+      const unresolved: number | null =
+        data?.unresolved === null ? null : typeof data?.unresolved === 'number' ? data.unresolved : 0;
       if (data?.nothingToSend === true) {
-        const unresolved = typeof data.unresolved === 'number' ? data.unresolved : 0;
         return { status: 'nothingToSend', unresolved };
       }
       const sent = typeof data?.sent === 'number' ? data.sent : 0;
-      return { status: 'sent', sent };
+      return { status: 'sent', sent, unresolved };
     }
 
     const payload = (await (error as InvokeError).context?.json?.()) as
@@ -194,6 +198,21 @@ export function notificationToast(
 ): ToastPayload {
   switch (outcome.status) {
     case 'sent':
+      if (outcome.unresolved === null) {
+        return {
+          title: `${title} — check unsent changes`,
+          description: `${successDescription} We could not check for other changes without a notification. Please tell your team about recent changes directly.`,
+          variant: 'destructive',
+        };
+      }
+      if ((outcome.unresolved ?? 0) > 0) {
+        const n = outcome.unresolved ?? 0;
+        return {
+          title: `${title} — some changes not notified`,
+          description: `${successDescription} ${n} other change${n !== 1 ? 's' : ''} still ${n !== 1 ? 'have' : 'has'} no sent notification. Please tell those employees directly.`,
+          variant: 'destructive',
+        };
+      }
       return { title, description: successDescription };
     // The caller chose not to notify (a quiet publish). This is not a
     // failure -- the title stays the plain success title, not the
@@ -203,10 +222,17 @@ export function notificationToast(
       return { title, description: skippedDescription ?? 'No notifications were sent.' };
     // Not a failure: nobody had a change that was not already announced.
     case 'nothingToSend':
+      if (outcome.unresolved === null) {
+        return {
+          title: `${title} — notifications unconfirmed`,
+          description: 'No new notifications were sent, and we could not check for changes without a notification. Please tell your team about recent changes directly.',
+          variant: 'destructive',
+        };
+      }
       if (outcome.unresolved > 0) {
         return {
           title: `${title} — some changes not notified`,
-          description: `No new notifications were sent. ${outcome.unresolved} change${outcome.unresolved !== 1 ? 's' : ''} still ${outcome.unresolved !== 1 ? 'have' : 'has'} no sent notification. Open Changes to see who, and tell them directly.`,
+          description: `No new notifications were sent. ${outcome.unresolved} change${outcome.unresolved !== 1 ? 's' : ''} still ${outcome.unresolved !== 1 ? 'have' : 'has'} no sent notification. Please tell those employees directly.`,
           variant: 'destructive',
         };
       }

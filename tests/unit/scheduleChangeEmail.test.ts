@@ -38,6 +38,9 @@ describe('buildScheduleChangeEmail', () => {
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('<b>x</b>');
     expect(html).toContain('A &amp; B');
+    // Escaped, not dropped.
+    expect(html).toContain('&lt;b&gt;x&lt;/b&gt;');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
   });
 
   it('shows no list for no lines', () => {

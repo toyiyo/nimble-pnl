@@ -115,6 +115,36 @@ describe('publish notification outcomes', () => {
     expect(toasted.variant).toBe('destructive');
     expect(toasted.title).toBe('Schedule Published — some changes not notified');
     expect(toasted.description).toContain('2 changes still have no sent notification');
+    expect(toasted.description).not.toContain('Open Changes');
+  });
+
+  it('warns after a normal send when other changes still have no sent notification', async () => {
+    mockSupabase.functions.invoke.mockResolvedValue({ data: { sent: 3, failed: 0, unresolved: 1 }, error: null });
+    const { weekStart, weekEnd } = makeWeek();
+
+    const { result } = renderHook(() => usePublishSchedule(), { wrapper: createWrapper() });
+    await act(async () => {
+      await result.current.mutateAsync({ restaurantId: 'r1', weekStart, weekEnd });
+    });
+
+    const toasted = lastToast();
+    expect(toasted.variant).toBe('destructive');
+    expect(toasted.description).toContain('1 other change still has no sent notification');
+  });
+
+  it('says the state is unknown when the unsent-change check failed', async () => {
+    mockSupabase.functions.invoke.mockResolvedValue({
+      data: { sent: 0, failed: 0, nothingToSend: true, unresolved: null },
+      error: null,
+    });
+    const { weekStart, weekEnd } = makeWeek();
+
+    const { result } = renderHook(() => usePublishSchedule(), { wrapper: createWrapper() });
+    await act(async () => {
+      await result.current.mutateAsync({ restaurantId: 'r1', weekStart, weekEnd });
+    });
+
+    expect(lastToast().title).toBe('Schedule Published — notifications unconfirmed');
   });
 
   it('names the shortfall when only some recipients were reached', async () => {
@@ -416,7 +446,7 @@ describe('notification timeout', () => {
     mockSupabase.functions.invoke.mockResolvedValue({ data: { sent: 4 }, error: null });
 
     await expect(invokeScheduleNotification('notify-schedule-published', {}, 5000)).resolves.toEqual(
-      { status: 'sent', sent: 4 }
+      { status: 'sent', sent: 4, unresolved: 0 }
     );
   });
 });

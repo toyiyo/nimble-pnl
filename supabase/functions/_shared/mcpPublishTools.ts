@@ -58,8 +58,13 @@ const PENDING_HORIZON_DAYS = 56;
 const MAX_ROWS = 300;
 const DEFAULT_NOTIFY_WAIT_MS = 15_000;
 
-const isRealDate = (s: unknown): s is string =>
-  typeof s === "string" && YMD.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+const isRealDate = (s: unknown): s is string => {
+  if (typeof s !== "string" || !YMD.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  // A month 13 gives an invalid Date, and toISOString would throw.
+  // The round trip rejects a rolled-over day such as 2030-02-30.
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
 
 const invalid = (message: string): ToolResult => ({ ok: false, error: { code: "INVALID_ARGUMENTS", message } });
 
@@ -134,7 +139,11 @@ interface Recipient {
  * for active employees. Pairs that a notifier sends now (sending) are not in it; in-doubt
  * pairs are listed apart.
  */
+const DRAFT_LIMIT = 1000;
+
 interface WeekPlan {
+  /** True when the week has more drafts than the preview reads. */
+  truncated: boolean;
   shiftsToPublish: number;
   openShiftsToPublish: number;
   recipients: Recipient[];
@@ -157,15 +166,17 @@ async function previewWeek(
       .gte("start_time", bounds.start.toISOString())
       .lte("start_time", bounds.end.toISOString())
       .order("start_time", { ascending: true })
-      .limit(1000),
+      .limit(DRAFT_LIMIT + 1),
     loadPending(deps, restaurantId, week.start, week.end),
   ]);
   if (draftsRes.error) return { error: `Failed to fetch shifts: ${draftsRes.error.message}` };
   if (pending.error) return { error: pending.error.message };
 
-  const drafts = (draftsRes.data ?? []) as {
+  const allDrafts = (draftsRes.data ?? []) as {
     id: string; employee_id: string | null; start_time: string; end_time: string; position: string | null;
   }[];
+  const truncated = allDrafts.length > DRAFT_LIMIT;
+  const drafts = truncated ? allDrafts.slice(0, DRAFT_LIMIT) : allDrafts;
 
   const changesByEmployee = new Map<string, DeliveryChange[]>();
   const names = new Map<string, string | null>();
@@ -225,6 +236,7 @@ async function previewWeek(
   recipients.sort((a, b) => (a.employee_name ?? "").localeCompare(b.employee_name ?? ""));
 
   return {
+    truncated,
     shiftsToPublish: drafts.length,
     openShiftsToPublish: drafts.filter((d) => !d.employee_id).length,
     recipients,
@@ -269,8 +281,10 @@ async function previewResult(
   if ("error" in plan) return { ok: false, error: { code: "PREVIEW_FAILED", message: plan.error } };
 
   let message: string;
-  if (plan.shiftsToPublish === 0 && plan.recipients.length === 0) {
+  if (plan.shiftsToPublish === 0 && plan.recipients.length === 0 && plan.unconfirmed.length === 0) {
     message = `Nothing to publish and nobody to notify for ${week.start} to ${week.end}.`;
+  } else if (plan.shiftsToPublish === 0 && plan.recipients.length === 0) {
+    message = `Nothing to publish and no notification to send, but ${plan.unconfirmed.length} change(s) are in doubt: a send can have arrived. Ask those employees directly; nothing sends them again.`;
   } else if (!notify) {
     message = `Will publish ${plan.shiftsToPublish} shift(s). No employee gets a notification (notify: false); their changes stay pending. Please confirm to proceed.`;
   } else {
@@ -288,7 +302,10 @@ async function previewResult(
       open_shifts_to_publish: plan.openShiftsToPublish,
       recipients: plan.recipients,
       unconfirmed: plan.unconfirmed,
-      message,
+      ...(plan.truncated
+        ? { data_limits: [`The week has more than ${DRAFT_LIMIT} draft shifts. shifts_to_publish and recipients cover the first ${DRAFT_LIMIT} only.`] }
+        : {}),
+      message: plan.truncated ? `${message} The preview is incomplete: see data_limits.` : message,
     },
     evidence: [{ table: "shifts", summary: `${plan.shiftsToPublish} draft shift(s) in ${week.start}..${week.end}` }],
   };
@@ -390,12 +407,22 @@ async function confirmPublish(
     changes: r.changes ?? [],
     ...(r.error && r.status !== "sent" ? { error: r.error } : {}),
   }));
-  const sent = recipients.filter((r) => r.status === "sent").length;
-  const notReached = recipients.filter((r) => r.status === "failed" || r.status === "deferred").length;
+  // Employee counts come from the notify answer: one employee can have two
+  // rows in a run (a row taken back, plus a new row).
+  const distinct = (pred: (r: { status: string }) => boolean) =>
+    new Set(recipients.filter(pred).map((r) => r.employee_id)).size;
+  const sent = typeof body.sent === "number" ? body.sent : distinct((r) => r.status === "sent");
+  const notReached = typeof body.failed === "number"
+    ? body.failed
+    : distinct((r) => r.status === "failed" || r.status === "deferred");
 
   let notifications: string;
   let message: string;
-  if (body.nothingToSend && (body.unresolved ?? 0) > 0) {
+  const unresolved = body.unresolved;
+  if (body.nothingToSend && unresolved === null) {
+    notifications = "unknown";
+    message = "The schedule is published. No new notification was sent, and the check for unsent changes failed. Call get_pending_notifications.";
+  } else if (body.nothingToSend && (unresolved ?? 0) > 0) {
     notifications = "unresolved";
     message = `The schedule is published. No new notification was sent, but ${body.unresolved} change(s) still have no sent notification. Call get_pending_notifications to see who needs a direct message.`;
   } else if (body.nothingToSend) {
@@ -408,10 +435,15 @@ async function confirmPublish(
     notifications = sent > 0 ? "partial" : "failed";
     message = `The schedule is published. ${sent} notified, ${notReached} not reached. They stay in get_pending_notifications; publish_week again retries them, up to 5 times.`;
   }
+  if (!body.nothingToSend && unresolved === null) {
+    message += " The check for other unsent changes failed: call get_pending_notifications.";
+  } else if (!body.nothingToSend && (unresolved ?? 0) > 0) {
+    message += ` ${unresolved} other change(s) of the week still have no sent notification: call get_pending_notifications.`;
+  }
 
   return {
     ok: true,
-    data: { ...base, notifications, recipients, message },
+    data: { ...base, notifications, recipients, unresolved: unresolved ?? 0, message },
     evidence: [{ table: "schedule_notifications", summary: `${sent} sent, ${notReached} not reached` }],
   };
 }

@@ -130,7 +130,9 @@ PublishNoChange ==
     /\ UNCHANGED Untouched
 
 \* A new draft shift in the week (UI ShiftDialog or MCP shift write). Not
-\* visible, so not logged until the next publish flips it.
+\* visible, so not logged until the next publish flips it
+\* (20261128120200_log_shift_change_published.sql: the INSERT branch logs
+\* only is_published = true).
 AddDraft(e) ==
     /\ published
     /\ e \notin drafts
@@ -164,7 +166,8 @@ ClientLog(c) ==
 NotifierFixed == <<published, drafts, chg, logCount, unlogged>>
 
 \* claim_schedule_notifications(): one statement under the advisory lock.
-\* Makes one new row for employee e with every free change of e.
+\* Makes one new row for employee e with every free change of e
+\* (supabase/migrations/20261128120400_schedule_notification_claim.sql:134, step 2).
 \* RecordAfter = FALSE marks the row 'sent' already at claim time.
 ClaimNew(w, e) ==
     /\ pc[w] = "idle"
@@ -182,7 +185,8 @@ ClaimNew(w, e) ==
 
 \* The same function also takes back a 'failed' row, or a 'claimed' row
 \* whose owner crashed (lease older than the edge function wall-clock
-\* limit). The row keeps its id, so it keeps its idempotency key.
+\* limit). The row keeps its id, so it keeps its idempotency key
+\* (supabase/migrations/20261128120400_schedule_notification_claim.sql:101, step 1).
 Reclaim(w, i) ==
     /\ pc[w] = "idle"
     /\ runs < MaxRuns
@@ -196,7 +200,8 @@ Reclaim(w, i) ==
     /\ UNCHANGED NotifierFixed
     /\ UNCHANGED <<received, keysSeen, emptySends, crashes>>
 
-\* sendEmailResult / sendWebPushToUser. The provider accepts.
+\* sendEmailResult / sendWebPushToUser. The provider accepts
+\* (supabase/functions/_shared/scheduleNotificationSenders.ts:96, :116).
 SendOk(w) ==
     /\ pc[w] = "claimed"
     /\ LET r == rows[cur[w]]
@@ -215,7 +220,8 @@ SendOk(w) ==
 
 \* The provider accepts, but the answer does not arrive (a timeout). The
 \* worker records an uncertain failure. claim_schedule_notifications takes it
-\* back only inside the idempotency window, so the resend reuses the key.
+\* back only inside the idempotency window, so the resend reuses the key
+\* (scheduleNotificationSenders.ts:96: status 0 or 5xx gives 'uncertain').
 SendTimeout(w) ==
     /\ pc[w] = "claimed"
     /\ LET r == rows[cur[w]]
@@ -232,14 +238,16 @@ SendTimeout(w) ==
     /\ UNCHANGED NotifierFixed
     /\ UNCHANGED <<rows, cur, runs, crashes>>
 
-\* The provider rejects the send. Nothing reaches the employee.
+\* The provider rejects the send. Nothing reaches the employee
+\* (scheduleNotificationSenders.ts:96: a 4xx gives 'failed').
 SendFail(w) ==
     /\ pc[w] = "claimed"
     /\ pc' = [pc EXCEPT ![w] = "sendfail"]
     /\ UNCHANGED NotifierFixed
     /\ UNCHANGED <<rows, cur, received, keysSeen, emptySends, runs, crashes>>
 
-\* mark_schedule_notification(id, 'sent').
+\* mark_schedule_notification(id, 'sent') (supabase/migrations/20261128120400_schedule_notification_claim.sql:178), called after the
+\* send (supabase/functions/_shared/scheduleNotificationDelivery.ts:320).
 RecordSent(w) ==
     /\ pc[w] = "sent"
     /\ rows' = [rows EXCEPT ![cur[w]].status = "sent"]
@@ -248,7 +256,8 @@ RecordSent(w) ==
     /\ UNCHANGED NotifierFixed
     /\ UNCHANGED <<received, keysSeen, emptySends, runs, crashes>>
 
-\* mark_schedule_notification(id, 'failed'). The pairs stay pending.
+\* mark_schedule_notification(id, 'failed') (supabase/migrations/20261128120400_schedule_notification_claim.sql:178;
+\* scheduleNotificationDelivery.ts:322). The pairs stay pending.
 RecordFailed(w) ==
     /\ pc[w] = "sendfail"
     /\ rows' = [rows EXCEPT ![cur[w]].status =
@@ -259,7 +268,8 @@ RecordFailed(w) ==
     /\ UNCHANGED <<received, keysSeen, emptySends, runs, crashes>>
 
 \* The edge function dies after the claim or after the send, before the
-\* record step. The row stays 'claimed' until a Reclaim.
+\* record step (between scheduleNotificationDelivery.ts:320 and the send).
+\* The row stays 'claimed' until a Reclaim.
 Crash(w) ==
     /\ pc[w] \in {"claimed", "sent"}
     /\ crashes < MaxCrashes

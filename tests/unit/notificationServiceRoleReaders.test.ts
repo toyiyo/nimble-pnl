@@ -51,7 +51,9 @@ describe('notify-schedule-published reads the roster as service_role', () => {
   it('does NOT read the roster with the JWT-scoped client', () => {
     // The regression: this exact read ran as `authenticated`, named `email`, and
     // raised 42501.
-    expect(source).not.toMatch(/await supabase\s*\.from\("employees"\)/);
+    // Any query on employees through the JWT-scoped client, with or without
+    // an await in front of it.
+    expect(source).not.toMatch(/\bsupabase\s*\.from\(\s*["']employees["']\s*\)/);
   });
 });
 

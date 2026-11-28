@@ -38,7 +38,7 @@ DECLARE
   v_row RECORD;
   v_id UUID;
   v_links INTEGER;
-  v_ids UUID[] := CASE WHEN p_change_log_id IS NULL THEN NULL ELSE ARRAY[p_change_log_id] END;
+  v_ids UUID[];
 BEGIN
   IF p_source NOT IN ('publish', 'shift_change') THEN
     RAISE EXCEPTION 'Invalid source %', p_source USING ERRCODE = 'invalid_parameter_value';
@@ -54,6 +54,49 @@ BEGIN
 
   -- One claimer per restaurant at a time.
   PERFORM pg_advisory_xact_lock(hashtext('schedule_notifications'), hashtext(p_restaurant_id::text));
+
+  -- A shift-change claim also takes the sibling rows that the same
+  -- transaction wrote for the same shift (one now() per transaction). The
+  -- template cascade writes its own tagged row next to the trigger row; both
+  -- describe one change, so they go into one message, not two.
+  IF p_change_log_id IS NOT NULL THEN
+    SELECT array_agg(sib.id) INTO v_ids
+    FROM public.schedule_change_logs base
+    JOIN public.schedule_change_logs sib
+      ON sib.restaurant_id = base.restaurant_id
+     AND sib.shift_id = base.shift_id
+     AND sib.changed_at = base.changed_at
+     AND sib.tracked
+    WHERE base.id = p_change_log_id
+      AND base.restaurant_id = p_restaurant_id;
+    v_ids := COALESCE(v_ids, ARRAY[p_change_log_id]);
+  END IF;
+
+  -- 0. A row that the provider rejected (nothing arrived) and that now holds
+  --    a void pair is deleted, so step 2 rebuilds it from the pairs that are
+  --    still eligible, under a new id and key. A row that can have arrived
+  --    (uncertain, or claimed) keeps its frozen set: its retry must send the
+  --    same body under the same key.
+  DELETE FROM public.schedule_notifications n
+  WHERE n.restaurant_id = p_restaurant_id
+    AND n.status = 'failed'
+    AND NOT n.uncertain
+    AND n.attempts < 5
+    AND EXISTS (
+      SELECT 1 FROM public.schedule_notification_changes c
+      WHERE c.notification_id = n.id
+        AND NOT EXISTS (
+          SELECT 1 FROM public.schedule_change_recipients(p_restaurant_id, NULL, NULL, ARRAY[c.change_log_id]) r
+          WHERE r.employee_id = c.employee_id
+        )
+    )
+    AND EXISTS (
+      SELECT 1
+      FROM public.schedule_notification_changes c
+      JOIN public.schedule_change_recipients(p_restaurant_id, p_from, p_to, v_ids) s
+        ON s.change_log_id = c.change_log_id AND s.employee_id = c.employee_id
+      WHERE c.notification_id = n.id
+    );
 
   -- 1. Take back eligible rows that hold a pair in scope. Same id, same set.
   FOR v_row IN

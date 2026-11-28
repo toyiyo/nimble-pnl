@@ -6998,34 +6998,6 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
-            foreignKeyName: "schedule_notification_changes_employee_id_fkey"
-            columns: ["employee_id"]
-            isOneToOne: false
-            referencedRelation: "active_employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "schedule_notification_changes_employee_id_fkey"
-            columns: ["employee_id"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "schedule_notification_changes_employee_id_fkey"
-            columns: ["employee_id"]
-            isOneToOne: false
-            referencedRelation: "employees_secure"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "schedule_notification_changes_employee_id_fkey"
-            columns: ["employee_id"]
-            isOneToOne: false
-            referencedRelation: "inactive_employees"
-            referencedColumns: ["id"]
-          },
-          {
             foreignKeyName: "schedule_notification_changes_notification_id_fkey"
             columns: ["notification_id"]
             isOneToOne: false

@@ -256,18 +256,21 @@ describe('deliverClaimed', () => {
   });
 
   it('marks a thrown send as an uncertain failure, and goes on with the next row', async () => {
+    // Ben gets an email address here, so the second row can succeed.
+    const reachable: DeliveryEmployee[] = [employees[0], { ...employees[1], email: 'ben@example.com' }];
+    const sendEmail = vi.fn(async (employee: DeliveryEmployee) => {
+      if (employee.id === ANA) throw new Error('boom');
+      return 'sent' as const;
+    });
     const deps = makeDeps({
-      sendEmail: vi.fn(async () => {
-        throw new Error('boom');
-      }),
-      sendPush: vi.fn(async () => {
-        throw new Error('boom');
-      }),
+      loadEmployees: vi.fn(async () => reachable),
+      sendEmail,
+      sendPush: null,
     });
     const out = await deliverClaimed([claim('n1', ANA, ['c-ana']), claim('n2', BEN, ['c-ben'])], deps);
-    expect(out.map((o) => o.status)).toEqual(['failed', 'failed']);
+    expect(out.map((o) => o.status)).toEqual(['failed', 'sent']);
     expect(deps.mark).toHaveBeenCalledWith('n1', 'failed', [], 'boom', true);
-    expect(deps.mark).toHaveBeenCalledTimes(2);
+    expect(deps.mark).toHaveBeenCalledWith('n2', 'sent', ['email'], null, false);
   });
 
   it('marks a row with no visible change as skipped, with no send', async () => {
@@ -300,11 +303,20 @@ describe('deliverClaimed', () => {
 
   it('passes the rest of the run budget to the sender', async () => {
     let t = 0;
-    const sendEmail = vi.fn(async () => 'sent' as const);
-    const deps = makeDeps({ now: () => t, budgetMs: 1000, sendEmail, sendPush: null });
-    t = 0;
+    const sendEmail = vi.fn(async (..._args: unknown[]) => 'sent' as const);
+    const deps = makeDeps({
+      now: () => t,
+      budgetMs: 1000,
+      sendEmail,
+      sendPush: null,
+      // The run captured its start at t = 0; the load takes 250 ms.
+      loadChanges: vi.fn(async (ids: string[]) => {
+        t += 250;
+        return changes.filter((c) => ids.includes(c.id));
+      }),
+    });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
-    expect(vi.mocked(sendEmail).mock.calls[0][3]).toBe(1000);
+    expect(sendEmail.mock.calls[0][3]).toBe(750);
   });
 
   it('reads a shift that comes back from cancelled as a new shift', () => {
@@ -334,6 +346,21 @@ describe('deliverClaimed', () => {
     expect(deps.mark).toHaveBeenCalledWith('n2', 'deferred', [], 'load failed: 414', false);
   });
 
+  it('never sleeps past the run budget, and defers the row when it runs out', async () => {
+    let t = 0;
+    const deps = makeDeps({
+      intervalMs: 500,
+      budgetMs: 300,
+      now: () => t,
+      sendEmail: vi.fn(async () => { t += 200; return 'sent' as const; }),
+      sleep: vi.fn(async (ms: number) => { t += ms; }),
+    });
+    const out = await deliverClaimed([claim('n1', ANA, ['c-ana']), claim('n3', ANA, ['c-ana'])], deps);
+    // 100 ms of budget left after the first email: sleep 100, not 300.
+    expect(deps.sleep).toHaveBeenCalledWith(100);
+    expect(out.map((o) => o.status)).toEqual(['sent', 'deferred']);
+  });
+
   it('paces email sends from the start of the last email', async () => {
     let t = 0;
     const deps = makeDeps({ intervalMs: 500, now: () => t, sendEmail: vi.fn(async () => { t += 200; return 'sent' as const; }) });
@@ -356,12 +383,25 @@ describe('deliverClaimed', () => {
 });
 
 describe('summarizeOutcomes and buildNotifyResponse', () => {
-  const outcome = (status: 'sent' | 'skipped' | 'failed' | 'deferred') => ({
-    notificationId: `n-${status}`, employeeId: 'e', employeeName: 'E', status, channels: [], lines: [], error: null,
+  const outcome = (status: 'sent' | 'skipped' | 'failed' | 'deferred', employeeId = `e-${status}`) => ({
+    notificationId: `n-${status}-${employeeId}`, employeeId, employeeName: 'E', status, channels: [], lines: [], error: null,
   });
 
   it('counts each status and answers 200 when nobody was missed', () => {
-    expect(summarizeOutcomes([outcome('sent'), outcome('skipped')])).toEqual({ sent: 1, skipped: 1, failed: 0, deferred: 0, notReached: 0, httpStatus: 200 });
+    expect(summarizeOutcomes([outcome('sent'), outcome('skipped')])).toEqual({
+      sent: 1, skipped: 1, failed: 0, deferred: 0, notReached: 0, totalEmployees: 2, httpStatus: 200,
+    });
+  });
+
+  it('counts distinct employees, not notification rows', () => {
+    // One employee: a row taken back and a new row, both sent.
+    const s = summarizeOutcomes([outcome('sent', 'ana'), { ...outcome('sent', 'ana'), notificationId: 'n-2' }]);
+    expect(s).toMatchObject({ sent: 1, totalEmployees: 1, notReached: 0 });
+  });
+
+  it('counts an employee with one sent and one failed row as sent and not reached', () => {
+    const s = summarizeOutcomes([outcome('sent', 'ana'), outcome('failed', 'ana')]);
+    expect(s).toMatchObject({ sent: 1, notReached: 1, totalEmployees: 1, httpStatus: 502 });
   });
 
   it('answers 502 when a row failed or was deferred', () => {

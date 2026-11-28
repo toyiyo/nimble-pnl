@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(87);
+SELECT plan(90);
 
 SET LOCAL role TO postgres;
 
@@ -550,6 +550,60 @@ SELECT is((SELECT array_agg(employee_id::text || ':' || change_type ORDER BY emp
            WHERE shift_id = '5c300000-0000-0000-0000-000000000009'),
           ARRAY['5c200000-0000-0000-0000-00000000000a:updated', '5c200000-0000-0000-0000-00000000000b:updated'],
   'after a reassignment, Ana has only the removal pending, not the old published row');
+
+-- ============================================================
+-- 14. CodeRabbit: rebuild a rejected row that holds a void pair
+-- ============================================================
+SET LOCAL role TO postgres;
+CREATE TEMP TABLE r14 AS
+SELECT
+  (SELECT id FROM schedule_change_logs WHERE shift_id = '5c300000-0000-0000-0000-000000000009'
+     AND change_type = 'updated' ORDER BY changed_at DESC LIMIT 1) AS removal_id,
+  (SELECT id FROM schedule_change_logs WHERE shift_id = '5c300000-0000-0000-0000-000000000009'
+     AND change_type = 'published' LIMIT 1) AS void_id,
+  gen_random_uuid() AS n_id;
+GRANT SELECT ON r14 TO service_role, authenticated;
+INSERT INTO schedule_notifications (id, restaurant_id, employee_id, source, status, attempts, uncertain)
+SELECT n_id, '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a', 'publish', 'failed', 1, false
+FROM r14;
+INSERT INTO schedule_notification_changes (notification_id, change_log_id, employee_id, restaurant_id)
+SELECT n_id, removal_id, '5c200000-0000-0000-0000-00000000000a'::uuid, '5c100000-0000-0000-0000-000000000001'::uuid FROM r14
+UNION ALL
+SELECT n_id, void_id, '5c200000-0000-0000-0000-00000000000a'::uuid, '5c100000-0000-0000-0000-000000000001'::uuid FROM r14;
+
+SET LOCAL role TO service_role;
+CREATE TEMP TABLE claim14 AS
+SELECT * FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL, 'publish', NULL, NULL);
+SELECT ok(NOT EXISTS (SELECT 1 FROM schedule_notifications WHERE id = (SELECT n_id FROM r14)),
+  'a rejected row with a void pair is deleted');
+SELECT ok(EXISTS (SELECT 1 FROM claim14
+  WHERE employee_id = '5c200000-0000-0000-0000-00000000000a'
+    AND (SELECT removal_id FROM r14) = ANY(change_log_ids)
+    AND NOT (SELECT void_id FROM r14) = ANY(change_log_ids)
+    AND NOT reclaimed),
+  'the rebuilt row holds only the eligible pair, under a new id');
+
+-- ============================================================
+-- 15. CodeRabbit: a shift-change claim takes its same-transaction sibling
+-- ============================================================
+SET LOCAL role TO authenticated;
+UPDATE shifts SET end_time = end_time + interval '30 minutes'
+WHERE id = '5c300000-0000-0000-0000-000000000009';
+SET LOCAL role TO postgres;
+CREATE TEMP TABLE r15 AS
+SELECT id AS trigger_id FROM schedule_change_logs
+WHERE shift_id = '5c300000-0000-0000-0000-000000000009' AND change_type = 'updated'
+ORDER BY changed_at DESC, created_at DESC LIMIT 1;
+GRANT SELECT ON r15 TO service_role;
+-- The cascade-style sibling: same shift, same changed_at, its own row.
+INSERT INTO schedule_change_logs (restaurant_id, shift_id, employee_id, change_type, changed_by, changed_at, before_data, after_data, reason)
+SELECT restaurant_id, shift_id, employee_id, 'updated', changed_by, changed_at, before_data, after_data, 'Template hours cascade'
+FROM schedule_change_logs WHERE id = (SELECT trigger_id FROM r15);
+SET LOCAL role TO service_role;
+SELECT is((SELECT array_length(change_log_ids, 1) FROM claim_schedule_notifications(
+             '5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT trigger_id FROM r15))
+           WHERE employee_id = '5c200000-0000-0000-0000-00000000000b'), 2,
+  'the claim puts the trigger row and its sibling into one message');
 
 SELECT * FROM finish();
 ROLLBACK;

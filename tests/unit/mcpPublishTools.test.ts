@@ -103,6 +103,39 @@ describe('runPublishWeek', () => {
     expect(out.error.code).toBe('INVALID_ARGUMENTS');
   });
 
+  it.each(['2030-13-01', '2030-00-10', '2030-02-30', '', '2030-1-7'])(
+    'returns INVALID_ARGUMENTS for week_start %j, without a throw',
+    async (bad) => {
+      const fake = fakeSupabase(baseTables(), {});
+      const out = await runPublishWeek({ week_start: bad, preview: true }, R, deps(fake));
+      expect(out.ok).toBe(false);
+      expect(out.error.code).toBe('INVALID_ARGUMENTS');
+      const log = await runGetWeekChangeLog({ week_start: bad }, R, deps(fake));
+      expect(log.error.code).toBe('INVALID_ARGUMENTS');
+    },
+  );
+
+  it('marks the preview incomplete when the week has more than 1000 drafts', async () => {
+    const many = Array.from({ length: 1001 }, (_, i) =>
+      draftShift(`d${i}`, BEN, '2030-01-08T15:00:00Z', '2030-01-08T23:00:00Z'));
+    const fake = fakeSupabase({ ...baseTables(), shifts: { data: many, error: null } }, {
+      get_schedule_pending_notifications: { data: [], error: null },
+    });
+    const out = await runPublishWeek({ week_start: '2030-01-07', preview: true }, R, deps(fake));
+    expect(out.data.shifts_to_publish).toBe(1000);
+    expect(out.data.data_limits[0]).toContain('more than 1000 draft shifts');
+    expect(out.data.message).toContain('The preview is incomplete');
+  });
+
+  it('does not say "nobody to notify" when in-doubt changes remain', async () => {
+    const fake = fakeSupabase({ shifts: { data: [], error: null }, employees: { data: [], error: null } }, {
+      get_schedule_pending_notifications: { data: [pendingRow({ state: 'in_doubt' })], error: null },
+    });
+    const out = await runPublishWeek({ week_start: '2030-01-07', preview: true }, R, deps(fake));
+    expect(out.data.message).not.toContain('nobody to notify');
+    expect(out.data.message).toContain('1 change(s) are in doubt');
+  });
+
   it('previews each employee who gets a message and the shifts in it', async () => {
     const fake = fakeSupabase(baseTables(), {
       get_schedule_pending_notifications: { data: [pendingRow({})], error: null },
@@ -287,6 +320,28 @@ describe('runPublishWeek', () => {
     const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
     expect(out.data.notifications).toBe('unresolved');
     expect(out.data.message).toContain('3 change(s) still have no sent notification');
+  });
+
+  it('names other unsent changes after a send that reached everybody it claimed', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-4', error: null } });
+    const invokeNotify = vi.fn(async () => ({
+      status: 200,
+      body: { sent: 1, failed: 0, unresolved: 2, recipients: [{ employeeId: BEN, employeeName: 'Ben', status: 'sent' as const, channels: ['email'], changes: ['x'] }] },
+    }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.notifications).toBe('done');
+    expect(out.data.unresolved).toBe(2);
+    expect(out.data.message).toContain('2 other change(s) of the week still have no sent notification');
+  });
+
+  it('says the state is unknown when the unsent-change count failed', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-5', error: null } });
+    const invokeNotify = vi.fn(async () => ({
+      status: 200,
+      body: { sent: 0, failed: 0, nothingToSend: true as const, unresolved: null, recipients: [] },
+    }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.notifications).toBe('unknown');
   });
 
   it('returns "sending" when the notify call is slower than the wait, and keeps it alive', async () => {

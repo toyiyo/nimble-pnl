@@ -300,7 +300,13 @@ export async function deliverClaimed(
       // The gap is measured from the start of the last email.
       if (lastEmailAt !== null) {
         const wait = intervalMs - (now() - lastEmailAt);
-        if (wait > 0) await sleep(wait);
+        // Never sleep past the run budget. A row that the budget no longer
+        // covers is deferred, so the next claim takes it at once.
+        if (wait > 0) await sleep(Math.min(wait, remaining()));
+        if (outOfBudget()) {
+          await finish('deferred', [], BUDGET_EXHAUSTED_ERROR);
+          continue;
+        }
       }
       lastEmailAt = now();
       record('email', await attempt(deps.sendEmail, employee, lines, claim.notification_id, remaining(), errors));
@@ -320,23 +326,60 @@ export async function deliverClaimed(
   return outcomes;
 }
 
+/**
+ * Counts by distinct employee. One employee can have two rows in a run (a
+ * row taken back, plus a new row for a newer change).
+ *   sent       - employees with one sent row or more;
+ *   notReached - employees with one failed or deferred row or more (an
+ *                employee can be in both: some changes reached them);
+ *   skipped    - employees whose every row was skipped.
+ * failed and deferred count rows, for the logs.
+ */
 export interface OutcomeSummary {
   sent: number;
   skipped: number;
   failed: number;
   deferred: number;
-  /** failed + deferred: the employees that this run did not reach. */
   notReached: number;
+  totalEmployees: number;
   /** 502 when an employee was not reached: the UI shows the shortfall. */
   httpStatus: 200 | 502;
 }
 
 export function summarizeOutcomes(outcomes: DeliveryOutcome[]): OutcomeSummary {
-  const count = (s: MarkStatus) => outcomes.filter((o) => o.status === s).length;
-  const failed = count('failed');
-  const deferred = count('deferred');
-  const notReached = failed + deferred;
-  return { sent: count('sent'), skipped: count('skipped'), failed, deferred, notReached, httpStatus: notReached > 0 ? 502 : 200 };
+  const employeesWith = (pred: (o: DeliveryOutcome) => boolean) =>
+    new Set(outcomes.filter(pred).map((o) => o.employeeId));
+  const sentSet = employeesWith((o) => o.status === 'sent');
+  const missSet = employeesWith((o) => o.status === 'failed' || o.status === 'deferred');
+  const all = employeesWith(() => true);
+  const skipped = [...all].filter((e) => !sentSet.has(e) && !missSet.has(e)).length;
+  const rows = (s: MarkStatus) => outcomes.filter((o) => o.status === s).length;
+  return {
+    sent: sentSet.size,
+    skipped,
+    failed: rows('failed'),
+    deferred: rows('deferred'),
+    notReached: missSet.size,
+    totalEmployees: all.size,
+    httpStatus: missSet.size > 0 ? 502 : 200,
+  };
+}
+
+/** A ledger link with the status of its notification row. */
+export interface LedgerLink {
+  employee_id: string;
+  schedule_notifications: { status: string } | { status: string }[] | null;
+}
+
+/** Employees with a ledger row that is not sent or skipped. */
+export function countUnsentEmployees(links: LedgerLink[]): number {
+  const statusOf = (l: LedgerLink) => {
+    const n = Array.isArray(l.schedule_notifications) ? l.schedule_notifications[0] : l.schedule_notifications;
+    return n?.status ?? null;
+  };
+  return new Set(
+    links.filter((l) => statusOf(l) !== 'sent' && statusOf(l) !== 'skipped').map((l) => l.employee_id),
+  ).size;
 }
 
 /** One recipient in the notify-schedule-published answer. */
@@ -354,7 +397,7 @@ export interface NotifyRecipient {
 export interface NotifyScheduleResponse {
   success: boolean;
   sent: number;
-  /** failed + deferred, so the UI toast counts every employee not reached. */
+  /** Employees not reached (failed or deferred), for the UI toast. */
   failed: number;
   skipped: number;
   deferred: number;
@@ -362,14 +405,19 @@ export interface NotifyScheduleResponse {
   totalEmployees: number;
   nothingToSend?: true;
   /**
-   * With nothingToSend: pairs that still have no sent notification but that
-   * no claim takes now (gave_up, in_doubt, or a run sends them now).
+   * Changes outside this run that still have no sent notification and that
+   * no claim takes now (gave_up, in_doubt, or another run sends them).
+   * Null when the count failed: the state is unknown.
    */
-  unresolved?: number;
+  unresolved?: number | null;
   recipients: NotifyRecipient[];
 }
 
-export function buildNotifyResponse(outcomes: DeliveryOutcome[], pushSent: number): NotifyScheduleResponse {
+export function buildNotifyResponse(
+  outcomes: DeliveryOutcome[],
+  pushSent: number,
+  unresolved: number | null = 0,
+): NotifyScheduleResponse {
   const s = summarizeOutcomes(outcomes);
   return {
     success: s.httpStatus === 200,
@@ -378,7 +426,8 @@ export function buildNotifyResponse(outcomes: DeliveryOutcome[], pushSent: numbe
     skipped: s.skipped,
     deferred: s.deferred,
     pushSent,
-    totalEmployees: outcomes.length,
+    totalEmployees: s.totalEmployees,
+    unresolved,
     recipients: outcomes.map((o) => ({
       notificationId: o.notificationId,
       employeeId: o.employeeId,
@@ -392,7 +441,7 @@ export function buildNotifyResponse(outcomes: DeliveryOutcome[], pushSent: numbe
 }
 
 /** The answer when the claim found nothing free. */
-export function nothingToSend(unresolved: number): NotifyScheduleResponse {
+export function nothingToSend(unresolved: number | null): NotifyScheduleResponse {
   return {
     success: true,
     sent: 0,

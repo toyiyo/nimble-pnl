@@ -19,8 +19,10 @@ import { safeTz } from "../_shared/timezone.ts";
 import { checkShiftChangeValidity, type ShiftChangeLogRow } from "../_shared/shiftChangedNotification.ts";
 import {
   claimNotifications,
+  countUnsentEmployees,
   deliverClaimed,
   summarizeOutcomes,
+  type LedgerLink,
   type RpcClient,
 } from "../_shared/scheduleNotificationDelivery.ts";
 import { makeDeliverDeps } from "../_shared/scheduleNotificationSenders.ts";
@@ -88,6 +90,17 @@ serve(async (req) => {
       return errorResponse(`Change log is not a valid notify target: ${validity.reason}`, 409);
     }
 
+    // Read the restaurant before the claim: a failure here must not leave a
+    // claimed row that no run sends.
+    const { data: restaurant, error: restError } = await serviceClient
+      .from("restaurants")
+      .select("name, timezone")
+      .eq("id", row.restaurant_id)
+      .maybeSingle();
+    if (restError) {
+      throw new Error(`Failed to fetch restaurant: ${restError.message}`);
+    }
+
     // Step 5: claim (change, employee) pairs. This is the only latch: the
     // UNIQUE (change_log_id, employee_id) link means a double-click, a client
     // retry, or a publish notifier that already took the pair cannot send it
@@ -104,21 +117,28 @@ serve(async (req) => {
     });
 
     if (claims.length === 0) {
-      // Nothing free to claim: already sent, held by a claimed row of another
-      // run, or an open shift with nobody to tell.
+      // Nothing free to claim. That is "already notified" only when every
+      // ledger row of this change is sent or skipped. A row that another run
+      // holds, or that failed 5 times, still needs the employee told.
+      const { data: links, error: linkError } = await serviceClient
+        .from("schedule_notification_changes")
+        .select("employee_id, schedule_notifications!inner(status)")
+        .eq("change_log_id", changeLogId)
+        .eq("restaurant_id", row.restaurant_id);
+      if (linkError) {
+        throw new Error(`Failed to read the notification ledger: ${linkError.message}`);
+      }
+      const unresolved = countUnsentEmployees((links ?? []) as LedgerLink[]);
+      if (unresolved > 0) {
+        return new Response(JSON.stringify({ sent: 0, failed: unresolved, unresolved }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+          status: 502,
+        });
+      }
       return new Response(JSON.stringify({ sent: 0, failed: 0, alreadyNotified: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
         status: 200,
       });
-    }
-
-    const { data: restaurant, error: restError } = await serviceClient
-      .from("restaurants")
-      .select("name, timezone")
-      .eq("id", row.restaurant_id)
-      .maybeSingle();
-    if (restError) {
-      throw new Error(`Failed to fetch restaurant: ${restError.message}`);
     }
 
     // Steps 6-8: derive the message from the claimed rows alone, then send.

@@ -25,9 +25,17 @@ Facts about the current code:
   (`supabase/functions/_shared/mcpHandler.ts:276-279`). The JSON is then
   not valid.
 
-A row is about 200 characters. The open branch `claude/great-pasteur-39dxrh`
-adds about 90 characters to each row. A month with 200 or more shifts then
-goes over the limit.
+Row size, measured with `node -e` on a sample row in the shape of
+`ScheduleShiftRow` (`supabase/functions/_shared/scheduleOverview.ts:24-32`):
+
+- A row without conflicts is about 210 characters. A row with one conflict
+  is 251 characters.
+- The task request says that the open branch `claude/great-pasteur-39dxrh`
+  adds `start_time_local`, `end_time_local`, `tz` and `position_mismatch`.
+  The branch is not in this checkout. A sample of these 4 fields measures
+  129 characters.
+- So a row can be about 340 to 380 characters. 38 000 / 340 is about 110
+  rows. A busy month goes over the limit.
 
 ## Goal
 
@@ -63,22 +71,31 @@ Steps:
 1. If `JSON.stringify(data).length < limit`, return `data` without change.
 2. Call `compactConflictsToFit(data, limit)`. This deletes the conflict
    messages. If the result fits, return it.
-3. Put all rows in one list, in date order (sorted date keys, then the
-   order in each day).
-4. Do a binary search for the largest count `k` of rows that fits. The JSON
-   size grows with `k`, so the search is correct.
-5. Return the data with the first `k` rows, grouped by date again, and
-   these fields:
+3. Sort the date keys. Cut at a day boundary: do a binary search for the
+   largest count of whole days that fits.
+4. If not even the first day fits, keep part of the first day. Do a binary
+   search for the largest count of its rows that fits.
+5. Return the data with these fields:
    - `truncated: true`
-   - `shifts_shown: k`
-   - `shifts_omitted: n - k`
-   - `shown_through_date`: the date of the last row shown, or `null` if
-     `k` is 0.
-   - `truncation_hint`: "Some shifts are not shown. Ask again with
-     start_date after shown_through_date, or ask for a shorter period."
+   - `shifts_shown`: the count of rows shown.
+   - `shifts_omitted`: the count of rows not shown.
+   - `next_start_date`: the date of the first row not shown. With whole
+     days, this day has no rows in the result. After step 4, it is the
+     first day, which is partly shown.
+   - `truncation_hint`: "Some shifts are not shown. Call again with period
+     'custom', start_date = next_start_date and the same end_date."
 
-The size test in step 4 includes the new fields, so the final JSON is below
-the limit.
+The hint names `period: 'custom'`. `scheduleOverviewDays` reads `start_date`
+only for `custom` (`supabase/functions/_shared/scheduleOverview.ts:75-86`).
+
+The size test in each search step includes the new fields, so the final
+JSON is below the limit. The JSON size grows with the count of rows kept.
+The digits of `shifts_shown` and `shifts_omitted` change by 1 character or
+less, and a row adds about 200 characters. So the binary search is correct.
+
+If the result with 0 rows is still over the limit, the function returns it
+with 0 rows. The other fields are small and have a fixed shape, so this
+case does not occur with the real limit.
 
 `total_shifts`, `conflicted_shift_count` and `projected_labor_costs` stay
 for the full period. `projected_labor_costs` is small and has a fixed shape
@@ -87,24 +104,40 @@ for the full period. `projected_labor_costs` is small and has a fixed shape
 `executeGetScheduleOverview` calls `fitOverviewToLimit` in place of
 `compactConflictsToFit`.
 
+Callers: the MCP handler (`supabase/functions/_shared/mcpHandler.ts:366`)
+and the in-app AI chat. Both give the JSON to a model as text. Neither
+reads `shifts_by_date` with code, so the new fields need no caller change.
+
 The tool description in
 `supabase/functions/_shared/tools-registry.ts:283` gets one sentence: a long
 period can return `truncated: true`.
 
 ## Cost
 
-Each size test is one `JSON.stringify` of at most about 40 KB. A binary
-search over 300 rows needs about 9 tests. This is small against the edge
-function CPU limit.
+The shift query has no `.limit`
+(`supabase/functions/ai-execute-tool/index.ts:2296-2302`), so up to 1000 rows
+(the PostgREST default) can arrive. The day search has at most about 31
+days, so about 5 size tests. One test is one `JSON.stringify` of at most
+about 380 KB. This is a few milliseconds, small against the CPU limit.
+
+## Decided trade-offs
+
+- Prefix sums of row lengths (reviewer suggestion) are faster but must
+  copy the `JSON.stringify` overhead rules. The binary search uses the real
+  size, so it cannot be wrong. The cost is small (see Cost).
+- `total_shifts` is wrong above 1000 rows because the query has no paging.
+  This bug is in the code now and is out of scope. It is a separate task.
 
 ## Tests
 
 `tests/unit/scheduleOverview.test.ts`:
 
-- 300 shifts with rows of about 290 characters. The result is valid JSON
-  below the limit, `truncated` is true, and
-  `shifts_shown + shifts_omitted === 300`. The rows shown are the first rows
-  in date order.
+- 300 shifts over 30 days with rows of about 340 characters. The result is
+  valid JSON below the limit, `truncated` is true, and
+  `shifts_shown + shifts_omitted === 300`. The days shown are the first
+  days in date order, and each day shown is complete. `next_start_date` is
+  the first day not shown.
+- One day with too many rows: the result keeps part of that day.
 - Data that fits comes back without change (same object).
 - Data that fits after the conflict messages are deleted has no `truncated`
   field.

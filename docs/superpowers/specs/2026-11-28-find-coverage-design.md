@@ -28,7 +28,7 @@ The tool must not copy a conflict rule. These are the rules that exist now:
 | Weekly hour cap value | `computeHourBudget`, `supabase/functions/_shared/schedule-prompt-builder.ts:184`. 40 h, or 18 h for an employee under 16 (`:170-178`, `:199-202`). | Roster (`schedulingContext.ts:68`, note "stored, not enforced" at `:61`). AI validator. |
 | Weekly hour cap check | `schedule-validator.ts:488-506`: drop when the week total plus the shift is more than `max_weekly_hours` (`HOURS_EXCEED_WEEKLY_CAP`, `MINOR_HOURS_EXCEEDED`). | AI schedule generator only. The shift editor does not block it. |
 | Consecutive-day cap | `longestConsecutiveRun`, `supabase/functions/_shared/schedule-validator.ts:146`. Rule: more than 5 days in a row → `CONSECUTIVE_DAYS_EXCEEDED` (`:510-521`). | AI schedule generator only. |
-| Paid shift hours | `buildRoster`: `max(0, end - start - break/60)`, `schedulingContext.ts:78-79`. | Roster `scheduled_hours`. |
+| Paid shift hours | `calculateShiftHours`, `supabase/functions/_shared/labor/shiftHours.ts:14`. It clamps a null or negative break to 0. | Labor-cost engine (`labor/laborCalculations.ts:26`). |
 
 `schedule-validator.ts` also has a day-aware overlap test, `shiftsConflict`
 (`:470-484`). It works on `(day, HH:MM)` rows from the AI generator. The tool
@@ -250,45 +250,56 @@ raises, a 26 h window raises, `anon` has no EXECUTE.
    `date + 1` when `end < start`.
 2. Load in parallel:
    - active employees from `employees_secure`
-     (`id, name, position, area, date_of_birth, is_minor, status`), cap 500;
-   - **near shifts** (`id, employee_id, start_time, end_time, status`):
-     `start_time` from `slot_start - (MIN_REST_HOURS + 24) h` to
-     `slot_end + 24 h`, `status <> 'cancelled'`, limit 1000. They feed the
-     overlap and short-rest rules. If the result has 1000 rows, the tool
-     returns an error. It does not guess with a cut list (fail closed).
-   - **wide shifts** (same columns plus `break_duration`): local days from
+     (`id, name, position, area, date_of_birth, is_minor`). The query asks
+     for 501 rows. If 501 come back, the tool keeps 500 and `data_limits`
+     names `employees`.
+   - **shifts** (`id, employee_id, start_time, end_time, status,
+     break_duration`), `status <> 'cancelled'`: local days from
      `min(week_start, date - 6)` to `max(week_end, date + 6)`, paged like
-     `fetchShifts` (`schedulingContextTool.ts:116`). They feed week hours and
-     the streak. If the pages hit their cap, `data_limits` names `shifts` and
-     says that `week_hours` and `consecutive_days` can be low.
+     `fetchShifts` (`schedulingContextTool.ts:116`). One load feeds the
+     overlap and short-rest rules, the week hours and the streak. The overlap
+     and rest checks need at most 2 days around the slot, and that range is
+     inside this load. If the pages hit their cap (10 x 1,000 rows), the tool
+     returns `DATA_LIMIT` (fail closed), because the overlap check cannot be
+     complete.
    - `get_slot_conflicts(restaurant, slot_start, slot_end)`. If the RPC
      returns an error, the tool returns an error. If it returns 1000 rows,
      the tool returns an error (fail closed).
 3. Call the pure function `rankCoverage` (5.3).
 4. Keep the text below `MAX_TOOL_TEXT_CHARS` (`mcpHandler.ts:40`): delete the
-   flag and reason messages first, then cut `excluded` rows. The totals stay.
+   flag and reason messages first (`messages_omitted`), then cut `excluded`
+   rows (`excluded_cut`), then the lowest-ranked candidates
+   (`candidates_cut`). The totals stay.
+5. A database error goes to the server log. The caller gets only
+   `Failed to fetch <source>.`
 
 ### 5.3 Pure module `supabase/functions/_shared/findCoverage.ts`
 
 No I/O, so Vitest can import it (lesson 2026-05-07, "Pure handler in
 `_shared/`").
 
-- `slotWarnings(employeeId, slot, nearShifts)`: build a `WarnShift` with id
-  `__slot__`. Run `findShiftWarnings` on the employee's near shifts plus the
+- `slotWarnings(employeeId, slot, shifts)`: build a `WarnShift` with id
+  `__slot__`. Run `findShiftWarnings` on the employee's shifts plus the
   slot. Keep each warning where `shift_id` or `other_shift_id` is
   `__slot__`. `findShiftWarnings` puts the short-rest flag on the later shift
   (`shiftWarnings.ts:65-68`), so read both sides. Delete duplicates by the
   other shift's id.
-- Week hours: sum `paidShiftHours(s)` for live shifts whose local start day is
-  in the restaurant week. `paidShiftHours` is a new export of
-  `schedulingContext.ts`. `buildRoster` calls it too, so the formula has one
-  copy.
-- Consecutive-day flag: `longestConsecutiveRun(week days + date) > 5`, with
-  `longestConsecutiveRun` imported from `schedule-validator.ts`.
+- Week hours: sum `calculateShiftHours(s)` for live shifts whose local start
+  day is in the restaurant week. The hour-cap flag compares the raw sum, as
+  the validator does. Only the values in the output are rounded.
+- Consecutive-day flag: `longestConsecutiveRun(week days + date) >
+  MAX_CONSECUTIVE_DAYS`. Both come from `schedule-validator.ts`; the
+  validator uses the same constant.
+- The rest hours in a `short_rest` message are rounded down to 0.1 h, so a
+  rest below 8 h never shows as 8 h.
+- One `time_off_pending` flag for each employee, even when more than one
+  pending request overlaps the slot.
 - `consecutive_days` (the value in the output and the rank key): the length
   of the run of local `YYYY-MM-DD` days that contains `date`, in the
   `date - 6` to `date + 6` range. Step days with `addDaysToDateStr`
-  (UTC-anchored), not local `Date` math.
+  (UTC-anchored), not local `Date` math. This value crosses the week edge.
+  The flag counts the restaurant week only (validator rule). The tool
+  description says so.
 - `rankCoverage(input)`: apply the rules from section 3, build the rows,
   sort by section 4.3.
 
@@ -299,8 +310,8 @@ No I/O, so Vitest can import it (lesson 2026-05-07, "Pure handler in
 - `ai-execute-tool/index.ts`: add one import and one `case`. The task brief
   says "change `tools-registry.ts` only", but the dispatcher `switch`
   (`index.ts:3879`) has no other way to reach a tool. The change is 3 lines.
-- `schedulingContext.ts`: export `paidShiftHours` and call it in
-  `buildRoster`. About 5 lines. No behavior change.
+- `schedule-validator.ts`: export `MAX_CONSECUTIVE_DAYS` and use it in the
+  validator. No behavior change.
 - `mcpHandler.ts`: no change. The title comes from the name.
 
 ## 6. Tests
@@ -322,15 +333,16 @@ No I/O, so Vitest can import it (lesson 2026-05-07, "Pure handler in
 `tests/unit/mcpFindCoverageTool.test.ts` (loader, with a mock client): each
 bad arg (`date`, `24:00`, `25:00`, `end == start`, `limit`), overnight slot
 instants, a fall-back DST night (9 h), a spring-forward start, RPC error,
-RPC at 1000 rows, near shifts at 1000 rows, wide shifts at the page cap
-(`data_limits`), text-size trim.
+RPC at 1000 rows, shift pages at their cap (`DATA_LIMIT`), exactly 500 and
+501 employees, generic error text, text-size trim of excluded rows and of
+candidates.
 
 `tests/unit/tools-registry.test.ts`: `find_coverage` is in
 `CAPABILITY_GATED_TOOLS`, `missingRequiredArgs` returns `date`, `start`,
 `end`, and the description names the rank order.
 
-`tests/unit/getSchedulingContext.test.ts` stays green after the
-`paidShiftHours` export.
+`tests/unit/schedule-validator*.test.ts` stay green after the
+`MAX_CONSECUTIVE_DAYS` export.
 
 pgTAP: section 5.1.
 
@@ -342,9 +354,8 @@ edge function, which the Playwright suite does not drive.
 - **Parallel sessions.** The availability session can change
   `check_availability_conflict`. `get_slot_conflicts` reads only
   `has_conflict`, `conflict_type` and `message`, so a new column does not
-  break it. A new signature does break it; the pgTAP test catches that. The
-  read-tool session can change `schedulingContext.ts`; the `paidShiftHours`
-  change is small.
+  break it. A new signature does break it; the pgTAP test catches that. This branch
+  does not change `schedulingContext.ts`.
 - **Load.** For each employee, `check_timeoff_conflict` reads `employees`,
   `restaurants` and `time_off_requests`
   (`20260723180000_timeoff_conflict_local_tz.sql:50-53`, `:95-99`).
@@ -381,7 +392,7 @@ edge function, which the Playwright suite does not drive.
 | RPC result can be cut at 1000 rows | major | Fixed: one row per employee; 1000 rows is an error. |
 | Recurring availability query can be cut | major | Fixed: `has_recurring_availability` column. |
 | Shift window too wide, overlap zone can be cut | major | Fixed: near and wide loads; near load fails closed; streak range ±6 days. |
-| `weekHours` copies the hours formula | major | Fixed: `paidShiftHours` export. |
+| `weekHours` copies the hours formula | major | Fixed: `calculateShiftHours` (see section 9). |
 | No casts in `UNION ALL` | minor | Fixed in 5.1. |
 | `parseWallClock` accepts `25:99` | minor | Fixed: strict `HH:MM` regex; tests. |
 | DST cases not defined | minor | Fixed: section 4.2 text; tests. |
@@ -390,3 +401,41 @@ edge function, which the Playwright suite does not drive.
 | "Live shift" not defined | minor | Fixed: decision 4. |
 | Streak day math | minor | Fixed: `addDaysToDateStr`, `longestConsecutiveRun`. |
 | `CAPS.availability = 2000` above `max_rows` in `schedulingContextTool.ts:44` | pre-existing | Not in scope. Follow-up task. |
+
+## 9. Code review fold (Phase 7a and 7b)
+
+Five reviewers read the branch at 507c831: security, performance,
+maintainability, sound logic, and ocr rules. Codex was not installed, so its
+review did not run.
+
+| Finding | Reviewer, severity | Action |
+|---|---|---|
+| The near query fails at 1,000 rows (about 340 employees) | performance major | Fixed: one shift load; the overlap rule reads it; fail closed only at 10 pages. |
+| `fitToLimit` cannot cut candidates | performance major, logic major | Fixed: `candidates_cut`; test with 100 long names. |
+| `paidShiftHours` copies `calculateShiftHours` | maintainability major | Fixed: use `calculateShiftHours`; the `schedulingContext.ts` change is reverted. |
+| `MAX_CONSECUTIVE_DAYS = 5` copies the validator value | maintainability major | Fixed: export from `schedule-validator.ts`; the registry text uses it and `MIN_REST_HOURS`. |
+| `consecutive_days` and the flag disagree | maintainability major, logic minor | Fixed: documented in the code and the tool description; test pins the week-edge case. |
+| `as` casts in `fitToLimit` | maintainability major | Fixed: `message` is optional; casts deleted. |
+| Helpers copied from `schedulingContextTool.ts` (`isRealDate`, `must`, paging) | maintainability major | Deferred: a shared module changes `schedulingContextTool.ts`, which a parallel session changes now. Follow-up. |
+| Raw database error text goes to the caller | security minor | Fixed: log on the server, generic message to the caller. |
+| Hour cap compared after rounding | maintainability minor | Fixed: raw compare. |
+| `round2` gives `-0` | found by a new test | Fixed. |
+| Rest of 7.96 h shows as 8 h | logic minor | Fixed: round down. |
+| Two pending requests give two flags | logic minor | Fixed: one flag. |
+| False `employees` limit at exactly 500 | logic minor | Fixed: ask for 501. |
+| Shifts longer than 24 h outside the near window | logic minor | Fixed by the one shift load (starts 6 days before). |
+| Slot hours include breaks | logic minor | Documented in the tool description. |
+| Rank order in 3 places | maintainability minor | Fixed: `RANK_ORDER` and the comparator come from one list. |
+| Names `HardCode`, `SoftCode`, `Note` | maintainability minor | Fixed: `ExclusionCode`, `FlagCode`, `CoverageNote`. |
+| `[a, b].sort()` as min and max | maintainability minor | Fixed. |
+| One note for all limited sources | maintainability minor | Fixed: one note for each source. |
+| `status` selected but not used | maintainability minor | Fixed. |
+| Two fail-closed checks for a missing row | maintainability minor | Fixed: the loader maps the `rankCoverage` throw to `DATA_LIMIT`. |
+| `any` without a reason; nested ternaries | ocr minor | Fixed. |
+| Magic number `38_000` in a test | maintainability minor | Fixed: import `TEXT_LIMIT`. |
+| Source-regex dispatch test | maintainability minor | Kept: `getSchedulingContext.test.ts:196` uses the same check; the dispatcher has no unit seam. |
+| `rest_hours ?? 0`, `status ?? "pending"` fallbacks | maintainability minor | `rest_hours` is now computed in this module. The status fallback stays: SQL returns only `approved` or `pending`. |
+| OFFSET paging, no `(restaurant_id, start_time)` index | performance minor | Deferred: same paging as `fetchShifts`; an index is a separate migration. |
+| Time-zone fallback differs between SQL and edge | logic minor | Deferred: pre-existing (section 7). Follow-up. |
+| RLS cost not measured | performance minor | Measured: 82.4 ms as an `authenticated` manager, 500 employees, 601 conflicts. |
+

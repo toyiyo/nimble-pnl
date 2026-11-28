@@ -1,5 +1,5 @@
 // Loader for the find_coverage connector tool. It checks the args, loads the rows,
-// then calls the pure rankCoverage. The edge entry file only dispatches here.
+// then calls the pure rankCoverage.
 // Design: docs/superpowers/specs/2026-11-28-find-coverage-design.md section 5.2.
 import { MAX_TOOL_TEXT_CHARS } from "./mcpHandler.ts";
 import { restaurantDayBounds } from "./restaurantDate.ts";
@@ -11,11 +11,11 @@ import {
   weekStartDateStr,
 } from "./labor/restaurantClock.ts";
 import { EMPLOYEE_LABOR_SOURCE } from "./employeeLaborColumns.ts";
-import { MIN_REST_HOURS } from "./shiftWarnings.ts";
 import { localDate } from "./schedulingContext.ts";
 import {
   RANK_ORDER,
   rankCoverage,
+  round2,
   STREAK_RANGE_DAYS,
   type Candidate,
   type CoverageEmployee,
@@ -26,27 +26,25 @@ import {
 
 /** PostgREST stops one response at max_rows (supabase/config.toml). */
 const MAX_ROWS = 1000;
-/** The near shifts feed the HARD overlap rule. A cut list must not pass as complete. */
-export const NEAR_SHIFT_LIMIT = MAX_ROWS;
 const EMPLOYEE_CAP = 500;
 const SHIFT_PAGE = 1000;
-const SHIFT_PAGE_MAX = 10;
+export const SHIFT_PAGE_MAX = 10;
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 100;
 const MS_PER_HOUR = 3_600_000;
-/** A shift that starts this long before the slot can still overlap it or end too close to it. */
-const NEAR_BEFORE_HOURS = MIN_REST_HOURS + 24;
-const NEAR_AFTER_HOURS = 24;
-const TEXT_LIMIT = MAX_TOOL_TEXT_CHARS - 2000;
+export const TEXT_LIMIT = MAX_TOOL_TEXT_CHARS - 2000;
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-const SHIFT_COLUMNS = "id, employee_id, start_time, end_time, status";
-const WIDE_SHIFT_COLUMNS = "id, employee_id, start_time, end_time, status, break_duration";
-const EMPLOYEE_COLUMNS = "id, name, position, area, date_of_birth, is_minor, status";
+const SHIFT_COLUMNS = "id, employee_id, start_time, end_time, status, break_duration";
+const EMPLOYEE_COLUMNS = "id, name, position, area, date_of_birth, is_minor";
 
-type ArgsError = { ok: false; error: { code: "INVALID_ARGUMENTS" | "DATA_LIMIT"; message: string } };
+const LIMIT_NOTES: Record<string, string> = {
+  employees: "The employee list hit its row limit. Some employees can be missing.",
+};
+
+type ToolError = { ok: false; error: { code: "INVALID_ARGUMENTS" | "DATA_LIMIT"; message: string } };
 
 export interface FindCoverageData {
   tz: string;
@@ -65,19 +63,20 @@ export interface FindCoverageData {
   excluded: Excluded[];
   excluded_total: number;
   messages_omitted?: true;
+  candidates_cut?: true;
   excluded_cut?: true;
-  data_limits?: { sources: string[]; note: string };
+  data_limits?: { sources: string[]; notes: string[] };
 }
 
 export type FindCoverageResult =
   | { ok: true; data: FindCoverageData; evidence: { table: string; summary: string }[] }
-  | ArgsError;
+  | ToolError;
 
-function invalid(message: string): ArgsError {
+function invalid(message: string): ToolError {
   return { ok: false, error: { code: "INVALID_ARGUMENTS", message } };
 }
 
-function dataLimit(message: string): ArgsError {
+function dataLimit(message: string): ToolError {
   return { ok: false, error: { code: "DATA_LIMIT", message } };
 }
 
@@ -100,7 +99,7 @@ interface ParsedArgs {
   area?: string;
 }
 
-function parseArgs(raw: unknown): ParsedArgs | ArgsError {
+function parseArgs(raw: unknown): ParsedArgs | ToolError {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return invalid("Arguments must be an object with date, start and end.");
   }
@@ -125,23 +124,27 @@ function parseArgs(raw: unknown): ParsedArgs | ArgsError {
   };
 }
 
+/** Log the database error on the server. The caller gets only the source name. */
 function must<T>(res: { data: T | null; error: { message: string } | null }, label: string): T {
-  if (res.error) throw new Error(`Failed to fetch ${label}: ${res.error.message}`);
+  if (res.error) {
+    console.error(`find_coverage: failed to fetch ${label}`, res.error);
+    throw new Error(`Failed to fetch ${label}.`);
+  }
   return (res.data ?? []) as T;
 }
 
-/** Page through the shifts that start in the window. PostgREST cuts one response at max_rows. */
-async function fetchWideShifts(
+/** Page through the live shifts that start in the window. PostgREST cuts one response at max_rows. */
+async function fetchShifts(
   // deno-lint-ignore no-explicit-any
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any,
+  supabase: any, // supabase-js client; its generic type differs between the Deno and Vitest builds
   restaurantId: string,
   startIso: string,
   endIso: string,
 ): Promise<{ rows: CoverageShift[]; truncated: boolean }> {
   const rows: CoverageShift[] = [];
   for (let page = 0; page < SHIFT_PAGE_MAX; page++) {
-    const res = await supabase.from("shifts").select(WIDE_SHIFT_COLUMNS)
+    const res = await supabase.from("shifts").select(SHIFT_COLUMNS)
       .eq("restaurant_id", restaurantId).neq("status", "cancelled")
       .gte("start_time", startIso).lte("start_time", endIso)
       .order("start_time", { ascending: true }).order("id", { ascending: true })
@@ -153,36 +156,45 @@ async function fetchWideShifts(
   return { rows, truncated: true };
 }
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
 function size(data: unknown): number {
   return JSON.stringify(data).length;
 }
 
+/** The largest n (0 to max) for which fits(n) is true. fits must be true for 0 and monotone. */
+function largestFit(max: number, fits: (n: number) => boolean): number {
+  let lo = 0;
+  let hi = max;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(mid)) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
 /**
  * Keep the text below the limit. Delete the flag and reason messages first. Then cut the
- * excluded rows. The codes and the totals stay.
+ * excluded rows, then the lowest-ranked candidates. The codes and the totals stay.
  */
 function fitToLimit(data: FindCoverageData): FindCoverageData {
   if (size(data) < TEXT_LIMIT) return data;
   const slim: FindCoverageData = {
     ...data,
-    candidates: data.candidates.map((c) => ({ ...c, flags: c.flags.map(({ code }) => ({ code })) })) as Candidate[],
-    excluded: data.excluded.map((e) => ({ ...e, reasons: e.reasons.map(({ code }) => ({ code })) })) as Excluded[],
+    candidates: data.candidates.map((c) => ({ ...c, flags: c.flags.map(({ code }) => ({ code })) })),
+    excluded: data.excluded.map((e) => ({ ...e, reasons: e.reasons.map(({ code }) => ({ code })) })),
     messages_omitted: true,
   };
   if (size(slim) < TEXT_LIMIT) return slim;
-  // Binary search for the most excluded rows that fit.
-  let lo = 0;
-  let hi = slim.excluded.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (size({ ...slim, excluded: slim.excluded.slice(0, mid), excluded_cut: true }) < TEXT_LIMIT) lo = mid;
-    else hi = mid - 1;
-  }
-  return { ...slim, excluded: slim.excluded.slice(0, lo), excluded_cut: true };
+  const cutExcluded = (n: number): FindCoverageData => ({ ...slim, excluded: slim.excluded.slice(0, n), excluded_cut: true });
+  const keepExcluded = largestFit(slim.excluded.length, (n) => size(cutExcluded(n)) < TEXT_LIMIT);
+  const withExcluded = cutExcluded(keepExcluded);
+  if (size(withExcluded) < TEXT_LIMIT) return withExcluded;
+  const cutCandidates = (n: number): FindCoverageData => ({
+    ...withExcluded,
+    candidates: withExcluded.candidates.slice(0, n),
+    candidates_cut: true,
+  });
+  return cutCandidates(largestFit(withExcluded.candidates.length, (n) => size(cutCandidates(n)) < TEXT_LIMIT));
 }
 
 export async function runFindCoverage(
@@ -190,7 +202,7 @@ export async function runFindCoverage(
   restaurantId: string,
   // deno-lint-ignore no-explicit-any
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any,
+  supabase: any, // supabase-js client; its generic type differs between the Deno and Vitest builds
   tz: string,
 ): Promise<FindCoverageResult> {
   const parsed = parseArgs(args);
@@ -207,54 +219,53 @@ export async function runFindCoverage(
 
   const weekStart = weekStartDateStr(date);
   const weekEnd = weekEndDateStr(date);
-  const wideFrom = [weekStart, addDaysToDateStr(date, -STREAK_RANGE_DAYS)].sort()[0];
-  const wideTo = [weekEnd, addDaysToDateStr(date, STREAK_RANGE_DAYS)].sort()[1];
-  const wideBounds = restaurantDayBounds(wideFrom, wideTo, tz);
+  // One shift load covers the week, the streak range, and the overlap and rest checks.
+  // The overlap and rest checks need at most 2 days around the slot, which is inside this range.
+  const streakFrom = addDaysToDateStr(date, -STREAK_RANGE_DAYS);
+  const streakTo = addDaysToDateStr(date, STREAK_RANGE_DAYS);
+  const earliest = weekStart < streakFrom ? weekStart : streakFrom;
+  const latest = weekEnd > streakTo ? weekEnd : streakTo;
+  const bounds = restaurantDayBounds(earliest, latest, tz);
 
-  const [employeesRes, nearRes, wide, conflictsRes] = await Promise.all([
+  const [employeesRes, shifts, conflictsRes] = await Promise.all([
     supabase.from(EMPLOYEE_LABOR_SOURCE).select(EMPLOYEE_COLUMNS)
-      .eq("restaurant_id", restaurantId).eq("is_active", true).order("id").limit(EMPLOYEE_CAP),
-    supabase.from("shifts").select(SHIFT_COLUMNS)
-      .eq("restaurant_id", restaurantId).neq("status", "cancelled")
-      .gte("start_time", new Date(startMs - NEAR_BEFORE_HOURS * MS_PER_HOUR).toISOString())
-      .lte("start_time", new Date(endMs + NEAR_AFTER_HOURS * MS_PER_HOUR).toISOString())
-      .order("start_time", { ascending: true }).limit(NEAR_SHIFT_LIMIT),
-    fetchWideShifts(supabase, restaurantId, wideBounds.start.toISOString(), wideBounds.end.toISOString()),
+      .eq("restaurant_id", restaurantId).eq("is_active", true).order("id").limit(EMPLOYEE_CAP + 1),
+    fetchShifts(supabase, restaurantId, bounds.start.toISOString(), bounds.end.toISOString()),
     supabase.rpc("get_slot_conflicts", { p_restaurant_id: restaurantId, p_start: startIso, p_end: endIso }),
   ]);
 
-  const employees = must<CoverageEmployee[]>(employeesRes, "employees");
-  const nearShifts = must<CoverageShift[]>(nearRes, "shifts");
+  const allEmployees = must<CoverageEmployee[]>(employeesRes, "employees");
+  const employees = allEmployees.slice(0, EMPLOYEE_CAP);
   const conflictRows = must<SlotConflictRow[]>(conflictsRes, "slot conflicts");
 
   // Fail closed: a cut list here hides a HARD conflict.
-  if (nearShifts.length >= NEAR_SHIFT_LIMIT) {
-    return dataLimit(`More than ${NEAR_SHIFT_LIMIT - 1} shifts start near the slot. The overlap check cannot be complete.`);
+  if (shifts.truncated) {
+    return dataLimit(`More than ${SHIFT_PAGE * SHIFT_PAGE_MAX} shifts are near the slot. The overlap check cannot be complete.`);
   }
   if (conflictRows.length >= MAX_ROWS) {
     return dataLimit(`The conflict check returned ${MAX_ROWS} rows or more. It can be incomplete.`);
   }
-  const checked = new Set(conflictRows.map((r) => r.employee_id));
-  const unchecked = employees.filter((e) => !checked.has(e.id)).length;
-  if (unchecked > 0) {
-    return dataLimit(`The conflict check has no row for ${unchecked} employee(s). Try again.`);
+
+  let ranked: ReturnType<typeof rankCoverage>;
+  try {
+    ranked = rankCoverage({
+      slot: { date, startIso, endIso, hours: slotHours },
+      tz,
+      weekStart,
+      weekEnd,
+      employees,
+      conflicts: conflictRows,
+      shifts: shifts.rows,
+      filters: { position: parsed.position, area: parsed.area },
+    });
+  } catch (err) {
+    // An employee with no conflict row: the employee list changed between the two reads.
+    console.error("find_coverage: conflict check incomplete", err);
+    return dataLimit("The conflict check has no row for some employees. Try again.");
   }
+  const { candidates, excluded } = ranked;
 
-  const { candidates, excluded } = rankCoverage({
-    slot: { date, startIso, endIso, hours: slotHours },
-    tz,
-    weekStart,
-    weekEnd,
-    employees,
-    conflicts: conflictRows,
-    nearShifts,
-    wideShifts: wide.rows,
-    filters: { position: parsed.position, area: parsed.area },
-  });
-
-  const limited: string[] = [];
-  if (employees.length >= EMPLOYEE_CAP) limited.push("employees");
-  if (wide.truncated) limited.push("shifts");
+  const limited = allEmployees.length > EMPLOYEE_CAP ? ["employees"] : [];
 
   const data = fitToLimit({
     tz,
@@ -273,14 +284,7 @@ export async function runFindCoverage(
     excluded,
     excluded_total: excluded.length,
     ...(limited.length > 0
-      ? {
-        data_limits: {
-          sources: limited,
-          note: limited.includes("shifts")
-            ? "These sources hit their row limit. week_hours and consecutive_days can be too low."
-            : "These sources hit their row limit. The employee list can be incomplete.",
-        },
-      }
+      ? { data_limits: { sources: limited, notes: limited.map((s) => LIMIT_NOTES[s]) } }
       : {}),
   });
 
@@ -289,7 +293,7 @@ export async function runFindCoverage(
     data,
     evidence: [
       { table: "employees", summary: `${employees.length} active employees checked` },
-      { table: "shifts", summary: `${nearShifts.length} shifts near the slot, ${wide.rows.length} in the week and streak range` },
+      { table: "shifts", summary: `${shifts.rows.length} shifts from ${earliest} to ${latest}` },
       { table: "get_slot_conflicts", summary: `${conflictRows.length} employees checked for time off and availability` },
     ],
   };

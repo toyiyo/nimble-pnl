@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { runFindCoverage, NEAR_SHIFT_LIMIT } from '../../supabase/functions/_shared/mcpFindCoverageTool';
+import { runFindCoverage, SHIFT_PAGE_MAX, TEXT_LIMIT } from '../../supabase/functions/_shared/mcpFindCoverageTool';
 import { buildMcpTools } from '../../supabase/functions/_shared/mcpHandler';
 import {
   getTools,
@@ -21,15 +21,21 @@ type Result = { data: unknown; error: { message: string } | null };
 
 interface Fake {
   employees?: unknown[];
-  near?: unknown[];
-  wide?: unknown[] | ((page: number) => unknown[]);
+  /** Shift rows for each page, or the rows of page 0. */
+  shifts?: unknown[] | ((page: number) => unknown[]);
   rpc?: Result;
   employeesError?: string;
-  nearError?: string;
+  shiftsError?: string;
 }
 
-function isNear(call: Call) {
-  return call.table === 'shifts' && call.range === undefined;
+function pageOf(call: Call): number {
+  return call.range ? call.range[0] / (call.range[1] - call.range[0] + 1) : 0;
+}
+
+function shiftRows(fake: Fake, page: number): unknown[] {
+  if (typeof fake.shifts === 'function') return fake.shifts(page);
+  if (page === 0) return fake.shifts ?? [];
+  return [];
 }
 
 function makeSupabase(fake: Fake) {
@@ -46,17 +52,12 @@ function makeSupabase(fake: Fake) {
       const call: Call = { table, select: '', filters: [] };
       calls.push(call);
       const result = (): Result => {
-        if (table !== 'shifts') {
-          if (fake.employeesError) return { data: null, error: { message: fake.employeesError } };
-          return { data: fake.employees ?? [], error: null };
+        if (table === 'shifts') {
+          if (fake.shiftsError) return { data: null, error: { message: fake.shiftsError } };
+          return { data: shiftRows(fake, pageOf(call)), error: null };
         }
-        if (isNear(call)) {
-          if (fake.nearError) return { data: null, error: { message: fake.nearError } };
-          return { data: fake.near ?? [], error: null };
-        }
-        const page = call.range ? call.range[0] / (call.range[1] - call.range[0] + 1) : 0;
-        const wide = typeof fake.wide === 'function' ? fake.wide(page) : page === 0 ? fake.wide ?? [] : [];
-        return { data: wide, error: null };
+        if (fake.employeesError) return { data: null, error: { message: fake.employeesError } };
+        return { data: fake.employees ?? [], error: null };
       };
       const chain: Record<string, unknown> = {
         select: (s: string) => ((call.select = s), chain),
@@ -78,7 +79,9 @@ function makeSupabase(fake: Fake) {
 const RID = 'r1';
 const TZ = 'America/Chicago';
 const BASE = { date: '2026-12-01', start: '16:00', end: '22:00' };
-const EMP = (id: string, name = id) => ({ id, name, position: 'Server', area: 'FOH', date_of_birth: null, is_minor: false, status: 'active' });
+const EMP = (id: string, name = id) => ({ id, name, position: 'Server', area: 'FOH', date_of_birth: null, is_minor: false });
+const SHIFT = (id: string, employee_id: string, start: string, end: string) =>
+  ({ id, employee_id, start_time: start, end_time: end, status: 'scheduled', break_duration: 0 });
 
 async function run(args: Record<string, unknown>, fake: Fake = {}, tz = TZ) {
   const m = makeSupabase(fake);
@@ -142,25 +145,22 @@ describe('runFindCoverage slot instants', () => {
     expect(res.ok && res.data.slot).toMatchObject({ start: '03:30', end: '08:00' });
   });
 
-  it('loads near shifts around the slot and wide shifts for the week and the streak', async () => {
+  it('loads one shift range for the week, the streak and the overlap checks', async () => {
     const { calls } = await run(BASE, { employees: [EMP('a')] });
-    const near = calls.find(isNear)!;
-    expect(near.filters).toEqual(expect.arrayContaining([
+    const shifts = calls.filter((c) => c.table === 'shifts');
+    expect(shifts).toHaveLength(1);
+    // Local days 2026-11-25 to 2026-12-07 in Chicago.
+    expect(shifts[0].filters).toEqual(expect.arrayContaining([
       ['eq', 'restaurant_id', RID],
       ['neq', 'status', 'cancelled'],
-      ['gte', 'start_time', '2026-11-30T14:00:00.000Z'],
-      ['lte', 'start_time', '2026-12-03T04:00:00.000Z'],
-    ]));
-    expect(near.limit).toBe(NEAR_SHIFT_LIMIT);
-    const wide = calls.find((c) => c.table === 'shifts' && c.range)!;
-    // Local days 2026-11-25 to 2026-12-07 in Chicago.
-    expect(wide.filters).toEqual(expect.arrayContaining([
       ['gte', 'start_time', '2026-11-25T06:00:00.000Z'],
       ['lte', 'start_time', '2026-12-08T05:59:59.999Z'],
     ]));
     const emp = calls.find((c) => c.table !== 'shifts')!;
     expect(emp.table).toBe('employees_secure');
+    expect(emp.select).toBe('id, name, position, area, date_of_birth, is_minor');
     expect(emp.filters).toEqual(expect.arrayContaining([['eq', 'restaurant_id', RID], ['eq', 'is_active', true]]));
+    expect(emp.limit).toBe(501);
   });
 });
 
@@ -193,41 +193,38 @@ describe('runFindCoverage results', () => {
     expect(res.ok && res.data.candidates_total).toBe(3);
   });
 
-  it('uses the overlap rule on the near shifts', async () => {
-    const near = [{ id: 's1', employee_id: 'a', start_time: '2026-12-01T21:00:00Z', end_time: '2026-12-02T01:00:00Z', status: 'scheduled' }];
-    const { res } = await run(BASE, { employees: [EMP('a')], near });
+  it('uses the overlap rule on the loaded shifts', async () => {
+    const shifts = [SHIFT('s1', 'a', '2026-12-01T21:00:00Z', '2026-12-02T01:00:00Z')];
+    const { res } = await run(BASE, { employees: [EMP('a')], shifts });
     expect(res.ok && res.data.excluded[0].reasons).toEqual([{ code: 'overlap', message: 'Works 2026-12-01 15:00-19:00' }]);
   });
 
-  it('pages the wide shifts and counts all pages', async () => {
-    const page = (n: number) => Array.from({ length: n }, (_, i) => ({
-      id: `w${n}-${i}`, employee_id: 'a', start_time: '2026-11-30T15:00:00Z', end_time: '2026-11-30T15:06:00Z', status: 'scheduled', break_duration: 0,
-    }));
-    const { res, calls } = await run(BASE, { employees: [EMP('a')], wide: (p) => (p === 0 ? page(1000) : p === 1 ? page(10) : []) });
-    expect(calls.filter((c) => c.table === 'shifts' && c.range).length).toBe(2);
+  it('pages the shifts and counts all pages', async () => {
+    const page = (n: number) => Array.from({ length: n }, (_, i) =>
+      SHIFT(`w${n}-${i}`, 'a', '2026-11-30T15:00:00Z', '2026-11-30T15:06:00Z'));
+    const { res, calls } = await run(BASE, { employees: [EMP('a')], shifts: (p) => [page(1000), page(10)][p] ?? [] });
+    expect(calls.filter((c) => c.table === 'shifts').length).toBe(2);
     expect(res.ok && res.data.candidates[0].week_hours).toBe(101);
   });
 
-  it('names the shifts in data_limits when the wide pages hit their cap', async () => {
-    const full = Array.from({ length: 1000 }, (_, i) => ({ id: `w${i}`, employee_id: 'z', start_time: '2026-11-30T15:00:00Z', end_time: '2026-11-30T16:00:00Z', status: 'scheduled' }));
-    const { res } = await run(BASE, { employees: [EMP('a')], wide: () => full });
-    expect(res.ok && res.data.data_limits).toEqual({
-      sources: ['shifts'],
-      note: 'These sources hit their row limit. week_hours and consecutive_days can be too low.',
+  it('names employees in data_limits only when there are more than 500', async () => {
+    const make = (n: number) => Array.from({ length: n }, (_, i) => EMP(`e${String(i).padStart(3, '0')}`));
+    const exact = await run(BASE, { employees: make(500) });
+    expect(exact.res.ok && exact.res.data.data_limits).toBeUndefined();
+    const over = await run(BASE, { employees: make(501) });
+    expect(over.res.ok && over.res.data.data_limits).toEqual({
+      sources: ['employees'],
+      notes: ['The employee list hit its row limit. Some employees can be missing.'],
     });
-  });
-
-  it('names employees in data_limits at the employee cap', async () => {
-    const employees = Array.from({ length: 500 }, (_, i) => EMP(`e${String(i).padStart(3, '0')}`));
-    const { res } = await run(BASE, { employees });
-    expect(res.ok && res.data.data_limits?.sources).toEqual(['employees']);
+    expect(over.res.ok && over.res.data.candidates_total).toBe(500);
   });
 });
 
 describe('runFindCoverage fail closed', () => {
-  it('returns DATA_LIMIT when the near shifts reach the limit', async () => {
-    const near = Array.from({ length: NEAR_SHIFT_LIMIT }, (_, i) => ({ id: `n${i}`, employee_id: 'z', start_time: '2026-12-01T10:00:00Z', end_time: '2026-12-01T11:00:00Z', status: 'scheduled' }));
-    const { res } = await run(BASE, { employees: [EMP('a')], near });
+  it('returns DATA_LIMIT when the shift pages hit their cap', async () => {
+    const full = Array.from({ length: 1000 }, (_, i) => SHIFT(`w${i}`, 'z', '2026-11-30T15:00:00Z', '2026-11-30T16:00:00Z'));
+    const { res, calls } = await run(BASE, { employees: [EMP('a')], shifts: () => full });
+    expect(calls.filter((c) => c.table === 'shifts').length).toBe(SHIFT_PAGE_MAX);
     expect(res).toMatchObject({ ok: false, error: { code: 'DATA_LIMIT' } });
   });
 
@@ -239,17 +236,22 @@ describe('runFindCoverage fail closed', () => {
 
   it('returns DATA_LIMIT when an employee has no conflict row', async () => {
     const { res } = await run(BASE, { employees: [EMP('a')], rpc: { data: [], error: null } });
-    expect(res).toMatchObject({ ok: false, error: { code: 'DATA_LIMIT' } });
+    expect(res).toEqual({ ok: false, error: { code: 'DATA_LIMIT', message: 'The conflict check has no row for some employees. Try again.' } });
   });
 
-  it('throws on an RPC error', async () => {
-    await expect(run(BASE, { employees: [EMP('a')], rpc: { data: null, error: { message: 'boom' } } }))
-      .rejects.toThrow('Failed to fetch slot conflicts: boom');
+  it('throws a generic message on an RPC error and logs the details', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(run(BASE, { employees: [EMP('a')], rpc: { data: null, error: { message: 'permission denied for column x' } } }))
+      .rejects.toThrow(/^Failed to fetch slot conflicts\.$/);
+    expect(log).toHaveBeenCalledWith('find_coverage: failed to fetch slot conflicts', { message: 'permission denied for column x' });
+    log.mockRestore();
   });
 
-  it('throws on a query error', async () => {
-    await expect(run(BASE, { employeesError: 'nope' })).rejects.toThrow('Failed to fetch employees: nope');
-    await expect(run(BASE, { employees: [EMP('a')], nearError: 'bad' })).rejects.toThrow('Failed to fetch shifts: bad');
+  it('throws a generic message on a query error', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(run(BASE, { employeesError: 'nope' })).rejects.toThrow(/^Failed to fetch employees\.$/);
+    await expect(run(BASE, { employees: [EMP('a')], shiftsError: 'bad' })).rejects.toThrow(/^Failed to fetch shifts\.$/);
+    log.mockRestore();
   });
 });
 
@@ -264,7 +266,7 @@ describe('runFindCoverage size', () => {
     const { res } = await run(BASE, { employees, rpc: { data, error: null } });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(JSON.stringify(res.data).length).toBeLessThan(38_000);
+    expect(JSON.stringify(res.data).length).toBeLessThan(TEXT_LIMIT);
     expect(res.data.messages_omitted).toBe(true);
     expect(res.data.excluded_total).toBe(400);
     expect(res.data.excluded.length).toBeLessThan(400);
@@ -273,12 +275,28 @@ describe('runFindCoverage size', () => {
   });
 });
 
+describe('runFindCoverage size: candidates', () => {
+  it('cuts the lowest-ranked candidates when the candidates alone are too long', async () => {
+    const name = 'N'.repeat(400);
+    const employees = Array.from({ length: 100 }, (_, i) => EMP(`e${String(i).padStart(3, '0')}`, `${name}${i}`));
+    const { res } = await run({ ...BASE, limit: 100 }, { employees });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(JSON.stringify(res.data).length).toBeLessThan(TEXT_LIMIT);
+    expect(res.data.candidates_cut).toBe(true);
+    expect(res.data.candidates_total).toBe(100);
+    expect(res.data.candidates.length).toBeGreaterThan(0);
+    expect(res.data.candidates.length).toBeLessThan(100);
+    expect(res.data.candidates[0].employee_id).toBe('e000');
+  });
+});
+
 describe('find_coverage registration', () => {
   const tool = getTools('r1', 'owner').find((t) => t.name === 'find_coverage');
 
   it('is in the registry and gated on view:scheduling or view:payroll', () => {
     expect(tool).toBeDefined();
-    expect(isCapabilityGatedTool('find_coverage')).toBe(true);
+    expect(isCapabilityGatedTool('find_coverage')).toBe(true); // the gate is what hides the tool below
   });
 
   it('is hidden when the user has neither capability', () => {

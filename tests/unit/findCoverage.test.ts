@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import { paidShiftHours } from '../../supabase/functions/_shared/schedulingContext';
 import {
   consecutiveDays,
   rankCoverage,
@@ -24,20 +23,6 @@ function shift(employee_id: string, start: string, end: string, extra: Partial<C
 function slot(start: string, end: string, date = start.slice(0, 10)): Slot {
   return { date, startIso: start, endIso: end };
 }
-
-describe('paidShiftHours', () => {
-  it('subtracts the break in minutes', () => {
-    expect(paidShiftHours({ start_time: '2026-12-01T09:00:00Z', end_time: '2026-12-01T17:00:00Z', break_duration: 30 })).toBe(7.5);
-  });
-
-  it('treats a missing break as zero', () => {
-    expect(paidShiftHours({ start_time: '2026-12-01T09:00:00Z', end_time: '2026-12-01T13:00:00Z' })).toBe(4);
-  });
-
-  it('never returns a negative value', () => {
-    expect(paidShiftHours({ start_time: '2026-12-01T09:00:00Z', end_time: '2026-12-01T09:30:00Z', break_duration: 60 })).toBe(0);
-  });
-});
 
 describe('slotWarnings', () => {
   const s = slot('2026-12-01T16:00:00Z', '2026-12-01T22:00:00Z');
@@ -176,8 +161,7 @@ function input(employees: CoverageEmployee[], extra: Partial<RankInput> = {}): R
     weekEnd: '2026-12-06',
     employees,
     conflicts: employees.map((e) => row(e.id)),
-    nearShifts: [],
-    wideShifts: [],
+    shifts: [],
     filters: {},
     ...extra,
   };
@@ -189,7 +173,7 @@ const codes = (list: { code: string }[]) => list.map((r) => r.code);
 describe('rankCoverage exclusion reasons', () => {
   it('excludes an employee with an overlapping shift', () => {
     const other = shift('a', '2026-12-01T15:00:00Z', '2026-12-01T19:00:00Z');
-    const r = rankCoverage(input([emp('a'), emp('b')], { nearShifts: [other], wideShifts: [other] }));
+    const r = rankCoverage(input([emp('a'), emp('b')], { shifts: [other] }));
     expect(ids(r.candidates)).toEqual(['b']);
     expect(r.excluded).toEqual([
       { employee_id: 'a', name: 'A', reasons: [{ code: 'overlap', message: 'Works 2026-12-01 15:00-19:00' }] },
@@ -222,7 +206,7 @@ describe('rankCoverage exclusion reasons', () => {
       { type: 'time_off', source: null, status: 'approved', start_date: '2026-12-01', end_date: '2026-12-01', message: 'x' },
       { type: 'availability', source: 'recurring', status: null, start_date: null, end_date: null, message: 'y' },
     ])];
-    const r = rankCoverage(input([emp('a')], { conflicts, nearShifts: [other] }));
+    const r = rankCoverage(input([emp('a')], { conflicts, shifts: [other] }));
     expect(codes(r.excluded[0].reasons)).toEqual(['overlap', 'time_off_approved', 'availability']);
   });
 
@@ -240,7 +224,7 @@ describe('rankCoverage exclusion reasons', () => {
 describe('rankCoverage soft flags', () => {
   it('flags short rest before the slot and keeps the employee', () => {
     const other = shift('a', '2026-12-01T03:00:00Z', '2026-12-01T09:30:00Z');
-    const r = rankCoverage(input([emp('a')], { nearShifts: [other] }));
+    const r = rankCoverage(input([emp('a')], { shifts: [other] }));
     expect(r.candidates[0].flags).toEqual([
       { code: 'short_rest', message: '6.5 h of rest between the slot and the shift 2026-12-01 03:00-09:30' },
     ]);
@@ -248,7 +232,7 @@ describe('rankCoverage soft flags', () => {
 
   it('flags short rest after the slot', () => {
     const other = shift('a', '2026-12-02T04:00:00Z', '2026-12-02T10:00:00Z');
-    const r = rankCoverage(input([emp('a')], { nearShifts: [other] }));
+    const r = rankCoverage(input([emp('a')], { shifts: [other] }));
     expect(codes(r.candidates[0].flags)).toEqual(['short_rest']);
   });
 
@@ -261,7 +245,7 @@ describe('rankCoverage soft flags', () => {
 
   it('flags hours over the weekly cap', () => {
     const shifts = ['2026-11-30', '2026-12-02', '2026-12-03', '2026-12-04'].map((d) => shift('a', `${d}T08:00:00Z`, `${d}T17:00:00Z`));
-    const r = rankCoverage(input([emp('a')], { wideShifts: shifts }));
+    const r = rankCoverage(input([emp('a')], { shifts }));
     const c = r.candidates[0];
     expect(c.week_hours).toBe(36);
     expect(c.hours_left).toBe(4);
@@ -276,20 +260,63 @@ describe('rankCoverage soft flags', () => {
 
   it('flags more than 5 days in a row in the week', () => {
     const shifts = ['2026-11-30', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05'].map((d) => shift('a', `${d}T08:00:00Z`, `${d}T10:00:00Z`));
-    const r = rankCoverage(input([emp('a')], { wideShifts: shifts }));
+    const r = rankCoverage(input([emp('a')], { shifts }));
     expect(r.candidates[0].consecutive_days).toBe(6);
     expect(codes(r.candidates[0].flags)).toEqual(['over_consecutive_days']);
   });
 
   it('gives no streak flag at exactly 5 days', () => {
     const shifts = ['2026-11-30', '2026-12-02', '2026-12-03', '2026-12-04'].map((d) => shift('a', `${d}T08:00:00Z`, `${d}T10:00:00Z`));
-    const r = rankCoverage(input([emp('a')], { wideShifts: shifts }));
+    const r = rankCoverage(input([emp('a')], { shifts }));
     expect(r.candidates[0].flags).toEqual([]);
   });
 
   it('shows no_availability_set when the employee has no recurring rows', () => {
     const r = rankCoverage(input([emp('a')], { conflicts: [row('a', [], false)] }));
     expect(r.candidates[0].availability).toBe('no_availability_set');
+  });
+});
+
+describe('rankCoverage review fixes', () => {
+  it('rounds the rest down, so a rest below 8 h never shows as 8 h', () => {
+    // Ends 7 h 58 min before the slot start.
+    const other = shift('a', '2026-12-01T00:00:00Z', '2026-12-01T08:02:00Z');
+    const r = rankCoverage(input([emp('a')], { shifts: [other] }));
+    expect(r.candidates[0].flags[0].message).toBe('7.9 h of rest between the slot and the shift 2026-12-01 00:00-08:02');
+  });
+
+  it('gives one pending time-off flag for two pending requests', () => {
+    const p = (d: string) => ({ type: 'time_off' as const, source: null, status: 'pending', start_date: d, end_date: d, message: `p ${d}` });
+    const r = rankCoverage(input([emp('a')], { conflicts: [row('a', [p('2026-12-01'), p('2026-12-01')])] }));
+    expect(codes(r.candidates[0].flags)).toEqual(['time_off_pending']);
+  });
+
+  it('clamps a negative break, as the labor engine does', () => {
+    const s = [shift('a', '2026-11-30T08:00:00Z', '2026-11-30T16:00:00Z', { break_duration: -30 })];
+    expect(rankCoverage(input([emp('a')], { shifts: s })).candidates[0].week_hours).toBe(8);
+  });
+
+  it('flags a tiny excess over the cap that rounds to zero', () => {
+    // 34 h 0 min 1 s + 6 h slot is 1 s over 40 h.
+    const s = [shift('a', '2026-11-30T00:00:00Z', '2026-12-01T10:00:01Z')];
+    const c = rankCoverage(input([emp('a')], { shifts: s })).candidates[0];
+    expect(c.hours_left_after_slot).toBe(0);
+    expect(codes(c.flags)).toContain('over_hour_cap');
+  });
+
+  it('counts days across the week edge, but flags only the days in the week', () => {
+    // Thu-Sun of the week before, Mon of this week, slot on Tue.
+    const days = ['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30'];
+    const s = days.map((d) => shift('a', `${d}T08:00:00Z`, `${d}T10:00:00Z`));
+    const c = rankCoverage(input([emp('a')], { shifts: s })).candidates[0];
+    expect(c.consecutive_days).toBe(6);
+    expect(codes(c.flags)).not.toContain('over_consecutive_days');
+  });
+
+  it('uses the overlap rule on a shift that started the day before', () => {
+    const other = shift('a', '2026-11-30T20:00:00Z', '2026-12-01T17:00:00Z');
+    const r = rankCoverage(input([emp('a')], { shifts: [other] }));
+    expect(codes(r.excluded[0].reasons)).toEqual(['overlap']);
   });
 });
 
@@ -319,7 +346,7 @@ describe('rankCoverage rank order', () => {
 
   it('3. puts more hours left first', () => {
     const shifts = [shift('a', '2026-11-30T08:00:00Z', '2026-11-30T16:00:00Z')];
-    const r = rankCoverage(input([emp('a', { name: 'Amy' }), emp('b', { name: 'Zed' })], { wideShifts: shifts }));
+    const r = rankCoverage(input([emp('a', { name: 'Amy' }), emp('b', { name: 'Zed' })], { shifts }));
     expect(ids(r.candidates)).toEqual(['b', 'a']);
     expect(r.candidates.map((c) => c.hours_left)).toEqual([40, 32]);
   });
@@ -329,7 +356,7 @@ describe('rankCoverage rank order', () => {
       shift('a', '2026-11-30T08:00:00Z', '2026-11-30T12:00:00Z'),
       shift('b', '2026-12-03T08:00:00Z', '2026-12-03T12:00:00Z'),
     ];
-    const r = rankCoverage(input([emp('a', { name: 'Amy' }), emp('b', { name: 'Zed' })], { wideShifts: shifts }));
+    const r = rankCoverage(input([emp('a', { name: 'Amy' }), emp('b', { name: 'Zed' })], { shifts }));
     expect(ids(r.candidates)).toEqual(['b', 'a']);
     expect(r.candidates.map((c) => c.consecutive_days)).toEqual([1, 2]);
   });
@@ -353,7 +380,7 @@ describe('rankCoverage rank order', () => {
       return row(e.id);
     });
     const wide = [shift('busy', '2026-11-30T08:00:00Z', '2026-11-30T18:00:00Z')];
-    const r = rankCoverage(input(employees, { conflicts, wideShifts: wide, filters: { position: 'Server' } }));
+    const r = rankCoverage(input(employees, { conflicts, shifts: wide, filters: { position: 'Server' } }));
     expect(ids(r.candidates)).toEqual(['free', 'busy', 'flagged', 'cook']);
     expect(ids(r.excluded)).toEqual(['off']);
   });

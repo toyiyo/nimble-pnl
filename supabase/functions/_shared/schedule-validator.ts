@@ -133,6 +133,9 @@ export function shiftHours(s: GeneratedShift): number {
   return (end - start) / 60;
 }
 
+/** A shift that makes more than this many days in a row breaks the cap (CONSECUTIVE_DAYS_EXCEEDED). */
+export const MAX_CONSECUTIVE_DAYS = 5;
+
 /**
  * Longest run of consecutive calendar days in a set of YYYY-MM-DD strings.
  * Returns 0 for an empty set; returns 1 for any single day.
@@ -513,10 +516,10 @@ export function validateGeneratedShifts(
     //     (open+close) count once, not twice.
     const tentativeDays = new Set(st.days);
     tentativeDays.add(shift.day);
-    if (longestConsecutiveRun(tentativeDays) > 5) {
+    if (longestConsecutiveRun(tentativeDays) > MAX_CONSECUTIVE_DAYS) {
       drop(
         "CONSECUTIVE_DAYS_EXCEEDED",
-        `Employee ${shift.employee_id} would exceed 5 consecutive days with ${shift.day}`,
+        `Employee ${shift.employee_id} would exceed ${MAX_CONSECUTIVE_DAYS} consecutive days with ${shift.day}`,
       );
       continue;
     }

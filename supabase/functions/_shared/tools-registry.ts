@@ -1,6 +1,8 @@
 // Tools Registry - Defines available tools for the AI agent
 
 import { PAY_HIDDEN_TOOL_HINT } from './payHidden.ts';
+import { MAX_CONSECUTIVE_DAYS } from './schedule-validator.ts';
+import { MIN_REST_HOURS } from './shiftWarnings.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -335,10 +337,12 @@ export function getTools(
         'Find the employees who can work one shift slot, ranked. Use it for "who can cover this shift" and "who could use extra hours". ' +
         'It uses the same rules as the shift editor and the schedule grid. ' +
         'An employee with an overlapping shift, approved time off, or an availability conflict goes to "excluded" with the reason. ' +
-        'Other employees go to "candidates" with flags: short rest (less than 8 h), pending time off, over the weekly hour cap, or more than 5 days in a row. ' +
+        `Other employees go to "candidates" with flags: short rest (less than ${MIN_REST_HOURS} h), pending time off, over the weekly hour cap, or more than ${MAX_CONSECUTIVE_DAYS} days in a row in the restaurant week. ` +
         'Rank order: 1) position and area match (both, then position only, then area only); 2) fewer flags; 3) more hours left before max_weekly_hours; 4) fewer days in a row; 5) name. ' +
-        'Each candidate shows hours this week, hours left before and after the slot, days in a row, availability and time off. ' +
-        'All dates and times are restaurant local time, and the tz field names the zone.',
+        'Each candidate shows hours this week, hours left before and after the slot, days in a row (this count crosses the week edge), availability and time off. ' +
+        'The slot hours include any break. ' +
+        'All dates and times are restaurant local time, and the tz field names the zone. ' +
+        'If the text is too long, messages_omitted, excluded_cut or candidates_cut is true and the totals stay.',
       parameters: {
         type: 'object',
         properties: {

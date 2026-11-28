@@ -455,6 +455,8 @@ interface LaborChange {
   id: string;
   before: ShiftSide | null;
   after: ShiftSide | null;
+  /** True when the shift is cancelled. A cancelled shift has no labor cost before or after. */
+  cancelled: boolean;
 }
 
 /** The labor change of each touched day (D7), behind `view:pay_rates` and `view:pos_sales`. */
@@ -503,6 +505,7 @@ async function loadLabor(supabase: Client, ctx: PreviewContext, changed: LaborCh
   const rows = (salesData?.days ?? []).map((d) => ({ sale_date: d.date, total_price: Number(d.day_total) || 0 }));
   const changedIds = new Set(changed.map((c) => c.id));
   const others = dayShifts.filter((s) => !changedIds.has(s.id));
+  const live = changed.filter((c) => !c.cancelled);
   const asLabor = (s: ShiftSide): LaborShift => ({
     employee_id: s.employee_id,
     start_time: s.start_time,
@@ -510,8 +513,8 @@ async function loadLabor(supabase: Client, ctx: PreviewContext, changed: LaborCh
     break_duration: s.break_duration ?? 0,
   });
   return laborDelta({
-    shiftsBefore: [...others, ...changed.flatMap((c) => (c.before ? [asLabor(c.before)] : []))],
-    shiftsAfter: [...others, ...changed.flatMap((c) => (c.after ? [asLabor(c.after)] : []))],
+    shiftsBefore: [...others, ...live.flatMap((c) => (c.before ? [asLabor(c.before)] : []))],
+    shiftsAfter: [...others, ...live.flatMap((c) => (c.after ? [asLabor(c.after)] : []))],
     employees: employees.rows,
     days,
     tz,
@@ -594,7 +597,7 @@ async function buildCreatePreview(
   const [window, rpcFor, labor] = await Promise.all([
     loadWindowShifts(supabase, restaurantId, [after.employee_id], [after.start_time, after.end_time]),
     rpcConflicts(supabase, restaurantId, [after]),
-    loadLabor(supabase, ctx, [{ id: shiftId, before: null, after }]),
+    loadLabor(supabase, ctx, [{ id: shiftId, before: null, after, cancelled: false }]),
   ]);
   const weekStart = weekStartDateStr(toBusinessDay(after.start_time, tz));
   const set = [...window, { id: shiftId, status: 'scheduled', ...after }];
@@ -685,7 +688,7 @@ export async function buildPreview(
     loadWindowShifts(supabase, restaurantId, employeeIds, sides.flatMap((s) => [s.start_time, s.end_time])),
     loadOpenTrades(supabase, restaurantId, [shiftId]),
     rpcConflicts(supabase, restaurantId, sides),
-    loadLabor(supabase, ctx, [{ id: shiftId, before, after }]),
+    loadLabor(supabase, ctx, [{ id: shiftId, before, after, cancelled: shift.status === 'cancelled' }]),
   ]);
 
   const row = (s: ShiftSide) => ({ id: shiftId, status: shift.status, ...s });
@@ -868,7 +871,7 @@ export async function simulateScheduleChange(
   const finalOf = new Map<string, ShiftSide | null>(steps.map((s) => [s.id, s.after]));
   const laborChanges: LaborChange[] = [...finalOf].map(([id, after]) => {
     const row = originals.get(id);
-    return { id, before: row ? sideOf(row) : null, after };
+    return { id, before: row ? sideOf(row) : null, after, cancelled: row?.status === 'cancelled' };
   });
   const [window, trades, rpcFor, labor] = await Promise.all([
     loadWindowShifts(supabase, restaurantId, employeeIds, allSides.flatMap((s) => [s.start_time, s.end_time])),

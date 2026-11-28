@@ -317,6 +317,32 @@ describe('buildPreview labor', () => {
     expect(state.rpcCalls.filter((c) => c.name === 'get_hourly_sales_pattern')).toHaveLength(1);
   });
 
+  it('gives no labor change for a delete or an update of a cancelled shift', async () => {
+    state.caps = { 'view:pay_rates': true, 'view:pos_sales': true };
+    state.rows.staffing_settings = [{ restaurant_id: RID, lookback_weeks: 4, target_labor_pct: 25 }];
+    state.rows.employees_secure[0] = employee('e-ana', 'Ana', { compensation_type: 'hourly', hourly_rate: 2000 });
+    state.rows.shifts[0] = shift('s-1', { status: 'cancelled' });
+    const live = await buildPreview(makeSupabase(), CTX, 'delete_shift', { shift_id: 's-1', notify: true });
+    const update = await buildPreview(makeSupabase(), CTX, 'update_shift', { shift_id: 's-1', break: 0, notify: true });
+    const simulated = await simulateScheduleChange(makeSupabase(), CTX, {
+      changes: [{ action: 'delete', shift_id: 's-1' }],
+    });
+    for (const out of [live, update, simulated]) {
+      const days = out.labor as { before: { cost: number }; after: { cost: number } }[];
+      expect(Array.isArray(days)).toBe(true);
+      for (const d of days) expect(d.after.cost).toBe(d.before.cost);
+    }
+  });
+
+  it('gives a labor saving for a delete of a scheduled hourly shift', async () => {
+    state.caps = { 'view:pay_rates': true, 'view:pos_sales': true };
+    state.rows.staffing_settings = [{ restaurant_id: RID, lookback_weeks: 4, target_labor_pct: 25 }];
+    state.rows.employees_secure[0] = employee('e-ana', 'Ana', { compensation_type: 'hourly', hourly_rate: 2000 });
+    const out = await buildPreview(makeSupabase(), CTX, 'delete_shift', { shift_id: 's-1', notify: true });
+    const days = out.labor as { before: { cost: number }; after: { cost: number } }[];
+    expect(days.some((d) => d.after.cost < d.before.cost)).toBe(true);
+  });
+
   it('hides the labor without view:pos_sales', async () => {
     state.caps = { 'view:pay_rates': true, 'view:pos_sales': false };
     const out = await buildPreview(makeSupabase(), CTX, 'update_shift', { shift_id: 's-1', break: 15, notify: true });

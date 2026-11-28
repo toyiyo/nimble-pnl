@@ -1,0 +1,243 @@
+import { describe, it, expect } from 'vitest';
+import {
+  parseDay,
+  parseClock,
+  parseWriteInput,
+  exceptionLocalToUtc,
+  exceptionWindowLocalToUtc,
+  exceptionUtcToLocal,
+  uiShows,
+} from '../../supabase/functions/_shared/mcpAvailabilityTools';
+import { localTimeToUtcTime } from '../../src/lib/availabilityTimeUtils';
+
+const TZ = 'America/Chicago';
+
+describe('parseDay', () => {
+  it('accepts day names in any case', () => {
+    expect(parseDay('sunday')).toBe(0);
+    expect(parseDay('Friday')).toBe(5);
+    expect(parseDay('SATURDAY')).toBe(6);
+  });
+
+  it('accepts the numbers 0 to 6 as a number or a string', () => {
+    expect(parseDay(0)).toBe(0);
+    expect(parseDay(6)).toBe(6);
+    expect(parseDay('3')).toBe(3);
+  });
+
+  it('rejects other values', () => {
+    expect(parseDay(7)).toBeNull();
+    expect(parseDay(-1)).toBeNull();
+    expect(parseDay(2.5)).toBeNull();
+    expect(parseDay('fri')).toBeNull();
+    expect(parseDay('')).toBeNull();
+    expect(parseDay(undefined)).toBeNull();
+  });
+});
+
+describe('parseClock', () => {
+  it('accepts HH:MM from 00:00 to 23:59', () => {
+    expect(parseClock('00:00')).toEqual({ ok: true, value: '00:00' });
+    expect(parseClock('09:05')).toEqual({ ok: true, value: '09:05' });
+    expect(parseClock('23:59')).toEqual({ ok: true, value: '23:59' });
+  });
+
+  it('rejects 24:00 and tells the user to use 00:00', () => {
+    const r = parseClock('24:00');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.message).toContain('use 00:00 for midnight');
+  });
+
+  it('rejects other formats', () => {
+    for (const v of ['9:00', '12:60', '25:00', '12:00:00', 'noon', '', 1200, null]) {
+      expect(parseClock(v).ok).toBe(false);
+    }
+  });
+});
+
+describe('parseWriteInput', () => {
+  it('parses a recurring window', () => {
+    expect(
+      parseWriteInput({ day: 'friday', start: '10:00', end: '18:00', note: 'x' }, 'recurring'),
+    ).toEqual({
+      ok: true,
+      value: { day_of_week: 5, available: true, start: '10:00', end: '18:00', note: 'x' },
+    });
+  });
+
+  it('gives a closed recurring day the placeholder 00:00 to 23:59', () => {
+    expect(parseWriteInput({ day: 1, unavailable: true }, 'recurring')).toEqual({
+      ok: true,
+      value: { day_of_week: 1, available: false, start: '00:00', end: '23:59', note: null },
+    });
+  });
+
+  it('parses an exception window and a closed exception date', () => {
+    expect(
+      parseWriteInput({ date: '2027-03-14', start: '20:00', end: '00:00' }, 'exception'),
+    ).toEqual({
+      ok: true,
+      value: { date: '2027-03-14', available: true, start: '20:00', end: '00:00', note: null },
+    });
+    expect(
+      parseWriteInput({ date: '2027-03-14', unavailable: true }, 'exception'),
+    ).toEqual({
+      ok: true,
+      value: { date: '2027-03-14', available: false, start: null, end: null, note: null },
+    });
+  });
+
+  it('accepts an overnight window (end before start)', () => {
+    const r = parseWriteInput({ day: 'monday', start: '22:00', end: '02:00' }, 'recurring');
+    expect(r.ok).toBe(true);
+  });
+
+  it('rejects equal start and end', () => {
+    const r = parseWriteInput({ day: 'monday', start: '10:00', end: '10:00' }, 'recurring');
+    expect(r).toMatchObject({ ok: false, code: 'INVALID_ARGUMENTS' });
+  });
+
+  it('rejects 24:00', () => {
+    const r = parseWriteInput({ day: 'monday', start: '10:00', end: '24:00' }, 'recurring');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.message).toContain('use 00:00 for midnight');
+  });
+
+  it('rejects a missing time, a bad day, and a bad date', () => {
+    expect(parseWriteInput({ day: 'monday', start: '10:00' }, 'recurring').ok).toBe(false);
+    expect(parseWriteInput({ day: 'funday', start: '10:00', end: '11:00' }, 'recurring').ok).toBe(false);
+    expect(parseWriteInput({ date: '2027-02-30', start: '10:00', end: '11:00' }, 'exception').ok).toBe(false);
+    expect(parseWriteInput({ date: '03/14/2027', start: '10:00', end: '11:00' }, 'exception').ok).toBe(false);
+  });
+
+  it('rejects times together with unavailable: true', () => {
+    const r = parseWriteInput({ day: 'monday', unavailable: true, start: '10:00', end: '11:00' }, 'recurring');
+    expect(r.ok).toBe(false);
+  });
+});
+
+// The UI calls localTimeToUtcTime with the exception date as a local Date.
+function uiLocalToUtc(date: string, hhmm: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return localTimeToUtcTime(hhmm, TZ, new Date(y, m - 1, d));
+}
+
+const DST_DATES = ['2027-03-13', '2027-03-14', '2027-03-15', '2027-11-06', '2027-11-07', '2027-11-08'];
+const DST_TIMES = ['00:30', '01:30', '03:00', '12:00', '20:00', '23:30'];
+
+describe('exceptionLocalToUtc', () => {
+  for (const date of DST_DATES) {
+    for (const time of DST_TIMES) {
+      it(`is equal to localTimeToUtcTime for ${date} ${time}`, () => {
+        const r = exceptionLocalToUtc(date, time, TZ);
+        expect(r).toEqual({ ok: true, utc: uiLocalToUtc(date, time) });
+      });
+
+      it(`round-trips through the canonical reader for ${date} ${time}`, () => {
+        const r = exceptionLocalToUtc(date, time, TZ);
+        if (!r.ok) throw new Error('unexpected gap');
+        const back = exceptionUtcToLocal(date, r.utc, r.utc === '00:00:00' ? '00:00:01' : '00:00:00', TZ);
+        expect(back.ok && back.start).toBe(time);
+      });
+    }
+  }
+
+  it('rejects a time in the spring gap and names the gap', () => {
+    const r = exceptionLocalToUtc('2027-03-14', '02:30', TZ);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.code).toBe('INVALID_ARGUMENTS');
+      expect(r.message).toContain('02:30');
+      expect(r.message).toContain('2027-03-14');
+    }
+  });
+
+  it('accepts the ambiguous fall time 01:30 and stores 06:30:00', () => {
+    expect(exceptionLocalToUtc('2027-11-07', '01:30', TZ)).toEqual({ ok: true, utc: '06:30:00' });
+    const back = exceptionUtcToLocal('2027-11-07', '06:30:00', '08:00:00', TZ);
+    expect(back).toMatchObject({ ok: true, start: '01:30' });
+  });
+});
+
+describe('exceptionWindowLocalToUtc', () => {
+  it('anchors an end at 00:00 to the next date', () => {
+    expect(exceptionWindowLocalToUtc('2027-03-14', '20:00', '00:00', TZ)).toEqual({
+      ok: true,
+      start_utc: '01:00:00',
+      end_utc: '05:00:00',
+    });
+    expect(exceptionUtcToLocal('2027-03-14', '01:00:00', '05:00:00', TZ)).toEqual({
+      ok: true,
+      start: '20:00',
+      end: '00:00',
+    });
+  });
+
+  it('anchors an overnight end to the next date', () => {
+    const w = exceptionWindowLocalToUtc('2027-11-06', '22:00', '03:00', TZ);
+    expect(w).toEqual({ ok: true, start_utc: '03:00:00', end_utc: '09:00:00' });
+    if (w.ok) {
+      expect(exceptionUtcToLocal('2027-11-06', w.start_utc, w.end_utc, TZ)).toEqual({
+        ok: true,
+        start: '22:00',
+        end: '03:00',
+      });
+    }
+  });
+
+  it('rejects an end in the gap of the next date', () => {
+    const r = exceptionWindowLocalToUtc('2027-03-13', '22:00', '02:30', TZ);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.message).toContain('2027-03-14');
+  });
+
+  it('round-trips a same-day window on each DST date', () => {
+    for (const date of DST_DATES) {
+      const w = exceptionWindowLocalToUtc(date, '12:00', '23:30', TZ);
+      if (!w.ok) throw new Error('unexpected error');
+      expect(exceptionUtcToLocal(date, w.start_utc, w.end_utc, TZ)).toEqual({
+        ok: true,
+        start: '12:00',
+        end: '23:30',
+      });
+    }
+  });
+});
+
+describe('exceptionUtcToLocal', () => {
+  it('reads an evening exception on the spring change date correctly', () => {
+    expect(exceptionUtcToLocal('2027-03-14', '01:00:00', '04:00:00', TZ)).toEqual({
+      ok: true,
+      start: '20:00',
+      end: '23:00',
+    });
+  });
+
+  it('reports a data problem for a bad clock value', () => {
+    expect(exceptionUtcToLocal('2027-03-14', 'bad', '04:00:00', TZ).ok).toBe(false);
+  });
+});
+
+describe('uiShows', () => {
+  it('shows the UI value with the exception date as the anchor', () => {
+    expect(uiShows('2027-03-14', '01:00:00', TZ)).toBe('19:00');
+    expect(uiShows('2027-11-07', '02:00:00', TZ)).toBe('21:00');
+    expect(uiShows('2027-03-20', '01:00:00', TZ)).toBe('20:00');
+  });
+
+  it('differs from the canonical reader at 20:00 on both change dates (display_mismatch)', () => {
+    for (const date of ['2027-03-14', '2027-11-07']) {
+      const w = exceptionLocalToUtc(date, '20:00', TZ);
+      if (!w.ok) throw new Error('unexpected gap');
+      const canonical = exceptionUtcToLocal(date, w.utc, '12:00:00', TZ);
+      expect(canonical).toMatchObject({ ok: true, start: '20:00' });
+      expect(uiShows(date, w.utc, TZ)).not.toBe('20:00');
+    }
+  });
+
+  it('agrees with the canonical reader on a normal date', () => {
+    const w = exceptionLocalToUtc('2027-03-20', '20:00', TZ);
+    if (!w.ok) throw new Error('unexpected gap');
+    expect(uiShows('2027-03-20', w.utc, TZ)).toBe('20:00');
+  });
+});

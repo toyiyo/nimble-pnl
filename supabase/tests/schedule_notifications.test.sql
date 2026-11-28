@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(85);
+SELECT plan(86);
 
 SET LOCAL role TO postgres;
 
@@ -69,6 +69,11 @@ SELECT ok(
   EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'schedule_notification_changes'
           AND indexdef ILIKE '%UNIQUE%(change_log_id, employee_id)%'),
   'a UNIQUE index covers (change_log_id, employee_id)');
+SELECT ok(NOT EXISTS (
+  SELECT 1 FROM pg_constraint
+  WHERE conrelid = 'public.schedule_notification_changes'::regclass
+    AND contype = 'f' AND confrelid = 'public.employees'::regclass),
+  'schedule_notification_changes has no FK to employees (else the schedule_change_logs -> employees embed is ambiguous)');
 SELECT ok(NOT has_table_privilege('authenticated', 'public.schedule_notifications', 'INSERT'),
   'authenticated cannot INSERT schedule_notifications');
 SELECT ok(NOT has_table_privilege('authenticated', 'public.schedule_notification_changes', 'INSERT'),

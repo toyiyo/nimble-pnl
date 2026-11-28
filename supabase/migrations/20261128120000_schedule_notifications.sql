@@ -34,7 +34,12 @@ COMMENT ON TABLE public.schedule_notifications IS
 CREATE TABLE IF NOT EXISTS public.schedule_notification_changes (
   notification_id UUID NOT NULL REFERENCES public.schedule_notifications(id) ON DELETE CASCADE,
   change_log_id   UUID NOT NULL REFERENCES public.schedule_change_logs(id) ON DELETE CASCADE,
-  employee_id     UUID NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE,
+  -- No foreign key to employees, on purpose. A table with foreign keys to
+  -- both schedule_change_logs and employees is a PostgREST junction between
+  -- them. The embed `employee:employees(...)` on schedule_change_logs
+  -- (src/hooks/useScheduleChangeLogs.tsx) then has two paths and answers
+  -- HTTP 300. The recipient rule joins employees of the restaurant anyway.
+  employee_id     UUID NOT NULL,
   restaurant_id   UUID NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
   PRIMARY KEY (notification_id, change_log_id, employee_id)
 );

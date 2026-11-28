@@ -115,6 +115,20 @@ describe('buildMcpTools', () => {
     );
   });
 
+  it('marks the 3 shift writes as destructive and simulate_schedule_change as read-only', () => {
+    const tools = buildMcpTools(['manager']);
+    for (const name of ['update_shift', 'delete_shift', 'create_shift']) {
+      const tool = tools.find((t) => t.name === name);
+      expect(tool, name).toBeDefined();
+      expect(tool!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+      expect(tool!.inputSchema.properties).toHaveProperty('restaurant_id');
+    }
+    const simulate = tools.find((t) => t.name === 'simulate_schedule_change');
+    expect(simulate).toBeDefined();
+    expect(simulate!.annotations.readOnlyHint).toBe(true);
+    expect(simulate!.annotations.destructiveHint).toBeUndefined();
+  });
+
   it('offers list_categories to a manager as a read-only tool with a title', () => {
     const tool = buildMcpTools(['manager']).find((t) => t.name === 'list_categories');
     expect(tool).toBeDefined();

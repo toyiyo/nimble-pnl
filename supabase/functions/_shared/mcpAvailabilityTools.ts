@@ -380,16 +380,26 @@ export function shiftConflicts(
 ): ShiftConflict[] {
   const out: ShiftConflict[] = [];
   for (const shift of shifts) {
-    const localStart = formatIn(new Date(shift.start_time), tz, true);
-    const localEnd = formatIn(new Date(shift.end_time), tz, true);
-    const date = localStart.slice(0, 10);
+    const { localStart, localEnd, date } = localShift(shift, tz);
     let reason = window.available
       ? windowReason(localStart, localEnd, date, window.start, window.end)
       : "unavailable on this day";
-    if (reason && carryEnds.some((e) => localEnd <= `${date} ${e}`)) reason = null;
+    if (reason && coveredByCarry(localEnd, date, carryEnds)) reason = null;
     if (reason) out.push(conflictRow(shift, localStart, localEnd, reason));
   }
   return out;
+}
+
+/** The local start, the local end, and the local start date of a shift. */
+function localShift(shift: ConflictShift, tz: string): { localStart: string; localEnd: string; date: string } {
+  const localStart = formatIn(new Date(shift.start_time), tz, true);
+  const localEnd = formatIn(new Date(shift.end_time), tz, true);
+  return { localStart, localEnd, date: localStart.slice(0, 10) };
+}
+
+/** True when an overnight window of the previous weekday covers the shift end (RPC step 3c). */
+function coveredByCarry(localEnd: string, date: string, carryEnds: string[]): boolean {
+  return carryEnds.some((e) => localEnd <= `${date} ${e}`);
 }
 
 /** A recurring row with local clocks. A null clock is a data problem. */
@@ -397,27 +407,24 @@ export type DayRow = { available: boolean; start: string | null; end: string | n
 
 /**
  * The conflicts on the day after a recurring change to weekday W.
- * Only shifts on `dates` that start before one of `checkEnds` (the old and
- * the new overnight ends of W) are checked. Each one is evaluated like steps
- * 3b and 3c of the conflict RPC: first the rows of its own weekday, then the
- * new overnight ends of W (`carryEnds`). A day with no rows has no conflict.
+ * The function checks only the shifts on `dates` that start before one of
+ * `checkEnds` (the old and the new overnight ends of W). It evaluates each
+ * shift like steps 3b and 3c of the conflict RPC. First it uses the rows of
+ * the shift weekday, then the new overnight ends of W (`carryEnds`).
+ * A day with no rows has no conflict.
  */
 export function nextDayConflicts(
   shifts: ConflictShift[],
-  dayRows: DayRow[],
-  carryEnds: string[],
-  checkEnds: string[],
-  dates: Set<string>,
   tz: string,
+  opts: { dayRows: DayRow[]; carryEnds: string[]; checkEnds: string[]; dates: Set<string> },
 ): ShiftConflict[] {
+  const { dayRows, carryEnds, checkEnds, dates } = opts;
   const out: ShiftConflict[] = [];
   if (checkEnds.length === 0) return out;
   const windows = dayRows.filter((r) => r.available);
   const hasUnavailable = dayRows.some((r) => !r.available);
   for (const shift of shifts) {
-    const localStart = formatIn(new Date(shift.start_time), tz, true);
-    const localEnd = formatIn(new Date(shift.end_time), tz, true);
-    const date = localStart.slice(0, 10);
+    const { localStart, localEnd, date } = localShift(shift, tz);
     if (!dates.has(date)) continue;
     if (!checkEnds.some((e) => localStart < `${date} ${e}`)) continue;
     // Step 3b: the rows of the shift weekday.
@@ -426,7 +433,7 @@ export function nextDayConflicts(
     );
     if (reasons.some((r) => r === null)) continue;
     // Step 3c: the new overnight windows of the previous weekday.
-    if (carryEnds.some((e) => localEnd <= `${date} ${e}`)) continue;
+    if (coveredByCarry(localEnd, date, carryEnds)) continue;
     let reason: string | null = null;
     if (reasons.length > 0) reason = reasons[0];
     else if (carryEnds.length > 0) reason = `ends after ${carryEnds.reduce((a, b) => (a > b ? a : b))}`;
@@ -739,7 +746,7 @@ export async function runGetAvailability(
   const exceptionAll = (exceptionsRes.data ?? []) as ExceptionRow[];
   const recurringRows = recurringAll.slice(0, AVAILABILITY_CAP);
   const exceptionRows = exceptionAll.slice(0, AVAILABILITY_CAP);
-  const data = {
+  const payload = {
     tz,
     how_to_read: HOW_TO_READ,
     exceptions_from: today,
@@ -747,31 +754,62 @@ export async function runGetAvailability(
     exceptions: exceptionRows.map((r) => readExceptionRow(r, tz, names.get(r.employee_id) ?? null)),
     truncated: recurringAll.length > AVAILABILITY_CAP || exceptionAll.length > AVAILABILITY_CAP,
   };
-  return { ok: true, data: fitReadToLimit(data, READ_TEXT_LIMIT) };
+  const capOmitted = {
+    recurring: recurringAll.length - recurringRows.length,
+    exceptions: exceptionAll.length - exceptionRows.length,
+  };
+  return { ok: true, data: fitReadToLimit(payload, READ_TEXT_LIMIT, capOmitted) };
 }
+
+/** The count of rows that a read leaves out, per list. */
+export type OmittedRows = { recurring: number; exceptions: number };
 
 /**
  * Keep the read under the MCP text limit, so the JSON stays valid.
  * Cut the exceptions first, then the recurring rows, and set `truncated`.
+ * A binary search keeps the largest row count that fits. The size check
+ * includes `omitted_rows`. `omitted_rows` also counts the rows that the
+ * AVAILABILITY_CAP slice cut (`capOmitted`).
  */
 export function fitReadToLimit<T extends { recurring: unknown[]; exceptions: unknown[]; truncated: boolean }>(
-  data: T,
+  payload: T,
   limit: number,
-): T & { omitted_rows?: { recurring: number; exceptions: number } } {
-  if (JSON.stringify(data).length < limit) return data;
-  const out = { ...data, truncated: true };
-  for (const name of ["exceptions", "recurring"] as const) {
-    while (out[name].length > 0 && JSON.stringify(out).length >= limit) {
-      out[name] = out[name].slice(0, Math.floor(out[name].length / 2));
-    }
-  }
-  return {
-    ...out,
-    omitted_rows: {
-      recurring: data.recurring.length - out.recurring.length,
-      exceptions: data.exceptions.length - out.exceptions.length,
-    },
+  capOmitted: OmittedRows = { recurring: 0, exceptions: 0 },
+): T & { omitted_rows?: OmittedRows } {
+  const hasCapCut = capOmitted.recurring > 0 || capOmitted.exceptions > 0;
+  const build = (recurringCount: number, exceptionCount: number) => {
+    const omitted_rows = {
+      recurring: capOmitted.recurring + payload.recurring.length - recurringCount,
+      exceptions: capOmitted.exceptions + payload.exceptions.length - exceptionCount,
+    };
+    const cut = recurringCount < payload.recurring.length || exceptionCount < payload.exceptions.length;
+    if (!cut && !hasCapCut) return payload;
+    return {
+      ...payload,
+      recurring: payload.recurring.slice(0, recurringCount),
+      exceptions: payload.exceptions.slice(0, exceptionCount),
+      truncated: payload.truncated || cut,
+      omitted_rows,
+    };
   };
+  const fits = (r: number, e: number) => JSON.stringify(build(r, e)).length < limit;
+  /** The largest count in [0, max] for which `ok` is true, or 0. */
+  const largest = (max: number, ok: (n: number) => boolean) => {
+    let lo = 0;
+    let hi = max;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (ok(mid)) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
+  const recurringMax = payload.recurring.length;
+  if (fits(recurringMax, payload.exceptions.length)) return build(recurringMax, payload.exceptions.length);
+  const exceptionCount = largest(payload.exceptions.length, (n) => fits(recurringMax, n));
+  if (fits(recurringMax, exceptionCount)) return build(recurringMax, exceptionCount);
+  const recurringCount = largest(recurringMax, (n) => fits(n, 0));
+  return build(recurringCount, 0);
 }
 
 /** Read the shifts of an employee that start from `fromDate` to `toDate` (local dates, both included). */
@@ -910,6 +948,8 @@ export async function runUpdateAvailability(
 
   const today = localDate(now, tz);
   const lastDate = addDays(today, 27);
+  const prevDay = (input.day_of_week + 6) % 7;
+  const nextDay = (input.day_of_week + 1) % 7;
   const [beforeRes, prevDayRes, nextDayRes, exceptionsRes, shiftRes] = await Promise.all([
     client.from("employee_availability")
       .select(RECURRING_COLUMNS)
@@ -918,11 +958,11 @@ export async function runUpdateAvailability(
     client.from("employee_availability")
       .select("start_time_local, end_time_local")
       .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
-      .eq("day_of_week", (input.day_of_week + 6) % 7).eq("is_available", true),
+      .eq("day_of_week", prevDay).eq("is_available", true),
     client.from("employee_availability")
       .select("is_available, start_time_local, end_time_local")
       .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
-      .eq("day_of_week", (input.day_of_week + 1) % 7),
+      .eq("day_of_week", nextDay),
     client.from("availability_exceptions").select("date")
       .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
       .gte("date", today).lte("date", lastDate),
@@ -942,24 +982,19 @@ export async function runUpdateAvailability(
   const conflicts = shiftConflicts(shiftRes.shifts, window, tz, overnightCarryEnds(prevDayRes.data ?? []))
     .filter((c) => dates.has(c.date));
 
-  // The overnight window of W covers the early hours of W+1 (RPC step 3c).
-  // Check the W+1 shifts that start before the old or the new overnight end.
-  const newCarryEnds = input.available
-    ? overnightCarryEnds([{ start_time_local: input.start, end_time_local: input.end }])
-    : [];
-  const oldCarryEnds = overnightCarryEnds(
-    ((beforeRes.data ?? []) as RecurringRow[]).filter((r) => r.is_available),
-  );
-  const checkEnds = [...new Set([...oldCarryEnds, ...newCarryEnds])];
-  const skippedDates = [...target.skipped_dates];
-  if (checkEnds.length > 0) {
-    const next = recurringTargetDates(today, (input.day_of_week + 1) % 7, exceptionDates);
-    skippedDates.push(...next.skipped_dates);
-    skippedDates.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-    const dayRows = ((nextDayRes.data ?? []) as { is_available: boolean; start_time_local: string | null; end_time_local: string | null }[])
-      .map((r) => ({ available: r.is_available, start: hhmm(r.start_time_local), end: hhmm(r.end_time_local) }));
-    conflicts.push(...nextDayConflicts(shiftRes.shifts, dayRows, newCarryEnds, checkEnds, new Set(next.dates), tz));
-  }
+  const next = previewNextDayConflicts({
+    shifts: shiftRes.shifts,
+    tz,
+    input,
+    beforeRows: (beforeRes.data ?? []) as RecurringRow[],
+    nextDayRows: (nextDayRes.data ?? []) as NextDayRow[],
+    nextDay,
+    today,
+    exceptionDates,
+  });
+  conflicts.push(...next.conflicts);
+  const skippedDates = [...target.skipped_dates, ...next.skipped_dates]
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const tokenRes = await writeToken(client, {
     p_restaurant_id: restaurantId,
@@ -994,6 +1029,43 @@ export async function runUpdateAvailability(
       message: CONFIRM_MESSAGE,
     },
   };
+}
+
+type NextDayRow = Pick<RecurringRow, "is_available" | "start_time_local" | "end_time_local">;
+
+/**
+ * The W+1 part of a recurring preview for weekday W (RPC step 3c).
+ * The overnight window of W covers the early hours of W+1. The helper checks
+ * the W+1 shifts that start before the old or the new overnight end of W.
+ * It returns the W+1 conflicts and the W+1 dates with an exception.
+ */
+function previewNextDayConflicts(args: {
+  shifts: ConflictShift[];
+  tz: string;
+  input: { available: boolean; start: string | null; end: string | null };
+  beforeRows: RecurringRow[];
+  nextDayRows: NextDayRow[];
+  nextDay: number;
+  today: string;
+  exceptionDates: string[];
+}): { conflicts: ShiftConflict[]; skipped_dates: { date: string; reason: string }[] } {
+  const { input } = args;
+  const newCarryEnds = input.available
+    ? overnightCarryEnds([{ start_time_local: input.start, end_time_local: input.end }])
+    : [];
+  const oldCarryEnds = overnightCarryEnds(args.beforeRows.filter((r) => r.is_available));
+  const checkEnds = [...new Set([...oldCarryEnds, ...newCarryEnds])];
+  if (checkEnds.length === 0) return { conflicts: [], skipped_dates: [] };
+  const next = recurringTargetDates(args.today, args.nextDay, args.exceptionDates);
+  const dayRows = args.nextDayRows
+    .map((r) => ({ available: r.is_available, start: hhmm(r.start_time_local), end: hhmm(r.end_time_local) }));
+  const conflicts = nextDayConflicts(args.shifts, args.tz, {
+    dayRows,
+    carryEnds: newCarryEnds,
+    checkEnds,
+    dates: new Set(next.dates),
+  });
+  return { conflicts, skipped_dates: next.skipped_dates };
 }
 
 /**

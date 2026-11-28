@@ -275,13 +275,13 @@ Conflict rules:
   (`20261105120100_availability_conflict_local_time.sql:150-156`).
 - Overnight window of the previous day (user decision, 2026-11-28). Mirror RPC
   step 3c (`20261105120100_availability_conflict_local_time.sql:160-185`):
-  - A shift on weekday W is accepted when an available overnight row of W-1
-    (`end <= start`, `end <> 00:00`) covers it. This applies also when the W
-    row is unavailable, because the RPC accepts that shift.
+  - The RPC accepts a shift on weekday W when an available overnight row of
+    W-1 (`end <= start`, `end <> 00:00`) covers it. This applies also when the
+    W row is unavailable.
   - A recurring change to weekday W also checks the W+1 shifts that start
     before the old or the new overnight end of W. The preview evaluates them
     with the W+1 rows and the new W row, like the RPC. A W+1 date with an
-    exception is skipped into `skipped_dates`.
+    exception goes into `skipped_dates`, and the preview does not check it.
 - `unavailable: true` makes a shift on the day a conflict, except a shift that
   the W-1 overnight window covers (rule above).
 - The preview reads at most 200 shifts. If it hits the cap, it says so.

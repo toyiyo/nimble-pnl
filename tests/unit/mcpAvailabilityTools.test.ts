@@ -460,6 +460,27 @@ describe('fitReadToLimit', () => {
     expect(out.omitted_rows?.exceptions).toBe(50);
     expect(out.recurring.length).toBeGreaterThan(0);
   });
+
+  it('keeps the largest row count that fits, with omitted_rows in the size', () => {
+    const row = { note: 'x'.repeat(100) };
+    const data = {
+      recurring: [] as unknown[],
+      exceptions: Array.from({ length: 100 }, () => row),
+      truncated: false,
+    };
+    const limit = JSON.stringify(data).length - 50;
+    const out = fitReadToLimit(data, limit);
+    expect(JSON.stringify(out).length).toBeLessThan(limit);
+    expect(out.exceptions.length).toBe(99);
+    expect(out.omitted_rows).toEqual({ recurring: 0, exceptions: 1 });
+  });
+
+  it('counts the rows that the cap cut in omitted_rows', () => {
+    const data = { recurring: [1], exceptions: [2], truncated: true };
+    const out = fitReadToLimit(data, 10_000, { recurring: 3, exceptions: 0 });
+    expect(out.recurring).toEqual([1]);
+    expect(out.omitted_rows).toEqual({ recurring: 3, exceptions: 0 });
+  });
 });
 
 describe('READ_TEXT_LIMIT', () => {

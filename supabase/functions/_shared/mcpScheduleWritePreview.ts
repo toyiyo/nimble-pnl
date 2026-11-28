@@ -11,7 +11,13 @@
  *
  * Create id (design D8): the first 16 bytes of the token hash, with the
  * UUID version 4 and variant bits set.
+ *
+ * Time helpers (design D1, D3): `sameInstant` compares two timestamps to the
+ * microsecond. `resolveInputTime` reads a tool input time. `showTime` gives
+ * a UTC string and a restaurant-local string for a preview.
  */
+
+import { formatInstant, parseWallClock } from './labor/restaurantClock.ts';
 
 export interface PreviewTokenInput {
   restaurantId: string;
@@ -137,4 +143,72 @@ export function createdShiftId(token: string): string {
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = bytes.map((byte) => byte.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+// A Postgres or ISO timestamp: date, a space or "T", time, 0 to 6 fraction
+// digits, then "Z" or an offset ("+00", "-06:00", "+0530").
+const INSTANT_RE =
+  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}(?::?\d{2})?)$/i;
+
+// A naive wall clock in the restaurant zone, as `parseWallClock` reads it.
+const WALL_CLOCK_INPUT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
+
+/** Microseconds since the epoch, or null when the value is not a timestamp. */
+export function toMicros(value: unknown): bigint | null {
+  if (typeof value !== 'string') return null;
+  const m = INSTANT_RE.exec(value.trim());
+  if (!m) return null;
+  const [, y, mo, d, h, mi, sec, frac = '', zone] = m;
+  const ms = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(sec));
+  if (Number.isNaN(ms)) return null;
+  // Date.UTC rolls an out-of-range field over. Reject that.
+  const check = new Date(ms);
+  if (
+    check.getUTCFullYear() !== Number(y) ||
+    check.getUTCMonth() !== Number(mo) - 1 ||
+    check.getUTCDate() !== Number(d) ||
+    check.getUTCHours() !== Number(h) ||
+    check.getUTCMinutes() !== Number(mi) ||
+    check.getUTCSeconds() !== Number(sec)
+  ) {
+    return null;
+  }
+  let offsetMinutes = 0;
+  if (zone.toUpperCase() !== 'Z') {
+    const sign = zone.startsWith('-') ? -1 : 1;
+    const digits = zone.slice(1).replace(':', '');
+    offsetMinutes = sign * (Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2) || '0'));
+  }
+  const micros = BigInt(ms - offsetMinutes * 60_000) * 1000n;
+  return micros + BigInt(frac.padEnd(6, '0') || '0');
+}
+
+/** True when both values parse and name the same microsecond. */
+export function sameInstant(a: unknown, b: unknown): boolean {
+  const x = toMicros(a);
+  const y = toMicros(b);
+  return x !== null && y !== null && x === y;
+}
+
+/**
+ * Read a tool input time. An ISO string with "Z" or an offset gives that
+ * instant. A naive `YYYY-MM-DDTHH:mm` is a wall clock in `tz`. Any other
+ * value gives null. The result is an ISO UTC string.
+ */
+export function resolveInputTime(value: unknown, tz: string): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  const micros = toMicros(text);
+  if (micros !== null) return new Date(Number(micros / 1000n)).toISOString();
+  if (!WALL_CLOCK_INPUT_RE.test(text)) return null;
+  // parseWallClock does not check the field ranges. Check them here first.
+  if (toMicros(`${text.length === 16 ? `${text}:00` : text}Z`) === null) return null;
+  return parseWallClock(text, tz);
+}
+
+/** A UTC string and a restaurant-local string for one instant. */
+export function showTime(iso: string, tz: string): { utc: string; local: string } {
+  const micros = toMicros(iso);
+  const at = micros === null ? new Date(iso) : new Date(Number(micros / 1000n));
+  return { utc: at.toISOString(), local: formatInstant(at, tz, 'EEE MMM d, h:mm a') };
 }

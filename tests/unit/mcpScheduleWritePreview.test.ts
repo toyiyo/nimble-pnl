@@ -6,6 +6,10 @@ import {
   createdShiftId,
   makePreviewToken,
   readPreviewToken,
+  resolveInputTime,
+  sameInstant,
+  showTime,
+  toMicros,
   type PreviewTokenInput,
 } from '../../supabase/functions/_shared/mcpScheduleWritePreview.ts';
 
@@ -126,5 +130,82 @@ describe('createdShiftId', () => {
 
   it('throws for a malformed token', () => {
     expect(() => createdShiftId('bad')).toThrow();
+  });
+});
+
+describe('toMicros and sameInstant', () => {
+  it('reads Z, +00:00, a space, and a T as the same instant', () => {
+    expect(sameInstant('2026-11-28T15:00:00Z', '2026-11-28 15:00:00+00:00')).toBe(true);
+    expect(sameInstant('2026-11-28T15:00:00+00', '2026-11-28T15:00:00.000Z')).toBe(true);
+  });
+
+  it('applies negative and half-hour offsets', () => {
+    expect(sameInstant('2026-11-28T09:00:00-06:00', '2026-11-28T15:00:00Z')).toBe(true);
+    expect(sameInstant('2026-11-28T20:30:00+05:30', '2026-11-28T15:00:00Z')).toBe(true);
+  });
+
+  it('keeps 0, 3, 5, and 6 fraction digits to the microsecond', () => {
+    const base = toMicros('2026-11-28T15:00:00Z');
+    expect(base).not.toBeNull();
+    expect(toMicros('2026-11-28T15:00:00.123Z')).toBe((base as bigint) + 123000n);
+    expect(toMicros('2026-11-28 15:00:00.12345+00')).toBe((base as bigint) + 123450n);
+    expect(toMicros('2026-11-28 15:00:00.123456+00:00')).toBe((base as bigint) + 123456n);
+  });
+
+  it('tells two instants 1 microsecond apart', () => {
+    expect(sameInstant('2026-11-28 15:00:00.123456+00', '2026-11-28 15:00:00.123457+00')).toBe(false);
+    expect(sameInstant('2026-11-28 15:00:00.12345+00', '2026-11-28T15:00:00.123450Z')).toBe(true);
+  });
+
+  it('returns null or false for a bad value', () => {
+    expect(toMicros('not a time')).toBeNull();
+    expect(toMicros('2026-11-28T15:00:00')).toBeNull();
+    expect(toMicros('2026-11-28T15:00:00.1234567Z')).toBeNull();
+    expect(sameInstant('bad', 'bad')).toBe(false);
+    expect(sameInstant(null, '2026-11-28T15:00:00Z')).toBe(false);
+  });
+});
+
+describe('resolveInputTime', () => {
+  it('keeps an ISO instant with Z or an offset', () => {
+    expect(resolveInputTime('2026-11-28T15:00:00Z', 'America/Chicago')).toBe('2026-11-28T15:00:00.000Z');
+    expect(resolveInputTime('2026-11-28T09:00:00-06:00', 'America/Chicago')).toBe('2026-11-28T15:00:00.000Z');
+  });
+
+  it('reads a wall clock in the restaurant zone on the DST start day', () => {
+    // 2026-03-08: CST (-06:00) until 2 AM, then CDT (-05:00).
+    expect(resolveInputTime('2026-03-08T01:00', 'America/Chicago')).toBe('2026-03-08T07:00:00.000Z');
+    expect(resolveInputTime('2026-03-08T09:00', 'America/Chicago')).toBe('2026-03-08T14:00:00.000Z');
+  });
+
+  it('reads a wall clock in the restaurant zone on the DST end day', () => {
+    // 2026-11-01: CDT (-05:00) until 2 AM, then CST (-06:00).
+    expect(resolveInputTime('2026-11-01T00:30', 'America/Chicago')).toBe('2026-11-01T05:30:00.000Z');
+    expect(resolveInputTime('2026-11-01T09:00', 'America/Chicago')).toBe('2026-11-01T15:00:00.000Z');
+  });
+
+  it('returns null for any other form', () => {
+    expect(resolveInputTime('2026-11-28', 'America/Chicago')).toBeNull();
+    expect(resolveInputTime('tomorrow at 9', 'America/Chicago')).toBeNull();
+    expect(resolveInputTime('', 'America/Chicago')).toBeNull();
+    expect(resolveInputTime(42, 'America/Chicago')).toBeNull();
+    expect(resolveInputTime('2026-13-40T09:00', 'America/Chicago')).toBeNull();
+  });
+});
+
+describe('showTime', () => {
+  it('shows the Chicago date for a 7:00 PM shift that is past UTC midnight', () => {
+    // 2026-11-28 7:00 PM CST is 2026-11-29 01:00 UTC.
+    expect(showTime('2026-11-29T01:00:00Z', 'America/Chicago')).toEqual({
+      utc: '2026-11-29T01:00:00.000Z',
+      local: 'Sat Nov 28, 7:00 PM',
+    });
+  });
+
+  it('accepts a Postgres timestamp', () => {
+    expect(showTime('2026-11-29 01:00:00+00', 'UTC')).toEqual({
+      utc: '2026-11-29T01:00:00.000Z',
+      local: 'Sun Nov 29, 1:00 AM',
+    });
   });
 });

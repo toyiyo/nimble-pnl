@@ -54,12 +54,12 @@ const FLOW_PROPERTIES = {
   },
   confirmed: {
     type: 'boolean',
-    description: 'If true, applies the change. Send only after the user approves the preview.',
+    description: 'If true, applies the change that the preview showed.',
     default: false,
   },
   preview_token: {
     type: 'string',
-    description: 'The preview_token from the preview. Required with confirmed: true. Send the same arguments as the preview.',
+    description: 'The preview_token from the preview. Required with confirmed: true. The arguments must be the same as in the preview.',
   },
 };
 
@@ -86,7 +86,7 @@ export const SHIFT_TEMPLATE_TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: 'create_shift_template',
     description:
-      'Create 1-50 shift templates in one transaction. Call with preview: true first and show the preview to the user. Call with confirmed: true and the preview_token only after the user approves. Two active templates cannot have the same position, area, days, start_time, and end_time. Needs edit:scheduling.',
+      'Create 1-50 shift templates in one transaction. preview: true returns a preview and a preview_token and changes nothing. confirmed: true with that preview_token applies the change. Two active templates cannot have the same position, area, days, start_time, and end_time. Needs edit:scheduling.',
     parameters: {
       type: 'object',
       properties: {
@@ -109,7 +109,7 @@ export const SHIFT_TEMPLATE_TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: 'update_shift_template',
     description:
-      'Change 1-50 shift templates in one transaction. Each row has template_id and only the fields to change. Set is_active: true to restore a hidden template. Linked shifts keep their current hours; the preview lists them. Call with preview: true first and show the preview to the user. Call with confirmed: true and the preview_token only after the user approves. Needs edit:scheduling.',
+      'Change 1-50 shift templates in one transaction. Each row has template_id and only the fields to change. Set is_active: true to restore a hidden template. Linked shifts keep their current hours; the preview lists them. preview: true returns a preview and a preview_token and changes nothing. confirmed: true with that preview_token applies the change. Needs edit:scheduling.',
     parameters: {
       type: 'object',
       properties: {
@@ -136,7 +136,7 @@ export const SHIFT_TEMPLATE_TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: 'delete_shift_template',
     description:
-      'Hide or delete 1-50 shift templates. mode "hide" keeps the template, its linked shifts, and its claims; update_shift_template with is_active: true restores it. mode "delete" deletes the template and all its claims, and clears the link on its shifts; this cannot be undone. Call with preview: true first and show the preview to the user. Call with confirmed: true and the preview_token only after the user approves. Needs edit:scheduling.',
+      'Hide or delete 1-50 shift templates. mode "hide" keeps the template, its linked shifts, and its claims; update_shift_template with is_active: true restores it. mode "delete" deletes the template and all its claims, and clears the link on its shifts; this cannot be undone. preview: true returns a preview and a preview_token and changes nothing. confirmed: true with that preview_token applies the change. Needs edit:scheduling.',
     parameters: {
       type: 'object',
       properties: {

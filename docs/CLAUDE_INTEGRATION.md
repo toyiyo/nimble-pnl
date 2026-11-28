@@ -47,6 +47,8 @@ Claude ──(1) POST /functions/v1/mcp, no token──────────�
 | `get_inventory_status`, `get_inventory_transactions` | read | |
 | `get_recipe_analytics` | read | |
 | `get_labor_costs`, `get_schedule_overview`, `get_hourly_sales` | read | Need `view:scheduling` or `view:payroll`. `get_hourly_sales` gives sales by time of day, with a staff count recommendation per hour. |
+| `get_availability` | read | Needs `view:scheduling` or `view:payroll`. Gives recurring availability and exceptions from today, in restaurant local time, with the time zone and the raw `stored` value. `display_mismatch: true` marks an exception that the app screen shows at a different time (see the follow-up issue in `docs/superpowers/plans/2026-11-28-mcp-availability-followup-issue.md`). |
+| `update_availability`, `add_availability_exception` | **write** | Need `edit:scheduling`. Marked destructive. A call without `confirmed: true` is a preview: it shows the change, the stored value, and the shifts that conflict in the next 28 days. The confirm call must send the `preview_token` from the preview. A changed row since the preview gives `STALE_PREVIEW`. `add_availability_exception` refuses a window that does not read back on a time change day. |
 | `get_financial_intelligence`, `get_bank_transactions`, `get_financial_statement`, `generate_report` | read | Manager or owner. |
 | `get_payroll_summary`, `get_time_punches`, `get_tip_summary` | read | Manager or owner. |
 | `get_pending_outflows`, `get_operating_costs`, `get_monthly_trends`, `get_expense_health`, `get_break_even_progress` | read | Manager or owner. |

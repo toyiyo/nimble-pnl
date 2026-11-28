@@ -99,6 +99,24 @@ describe('publish notification outcomes', () => {
     });
   });
 
+  it('warns when nothing was sent but some changes still have no sent notification', async () => {
+    mockSupabase.functions.invoke.mockResolvedValue({
+      data: { sent: 0, failed: 0, nothingToSend: true, unresolved: 2 },
+      error: null,
+    });
+    const { weekStart, weekEnd } = makeWeek();
+
+    const { result } = renderHook(() => usePublishSchedule(), { wrapper: createWrapper() });
+    await act(async () => {
+      await result.current.mutateAsync({ restaurantId: 'r1', weekStart, weekEnd });
+    });
+
+    const toasted = lastToast();
+    expect(toasted.variant).toBe('destructive');
+    expect(toasted.title).toBe('Schedule Published — some changes not notified');
+    expect(toasted.description).toContain('2 changes still have no sent notification');
+  });
+
   it('names the shortfall when only some recipients were reached', async () => {
     mockSupabase.functions.invoke.mockResolvedValue(invokeFailure({ sent: 8, failed: 3 }));
     const { weekStart, weekEnd } = makeWeek();

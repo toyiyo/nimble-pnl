@@ -10,10 +10,13 @@
 --     (before_data.is_published). For an edit with the same employee, the
 --     after side is the one pair;
 --   * after side: after_data.employee_id on shift_date_after, for
---     `published` and `updated` rows where after_data.is_published, and only
---     while the shift still exists and is published. A pair for a shift that
---     was later deleted as a draft, or unpublished, is void: the employee
---     cannot see it, and a later publish logs a new `published` row.
+--     `published` and `updated` rows where after_data.is_published, only
+--     for the latest such row of the shift, and only while the shift exists,
+--     is published, and still belongs to that employee. An older pending row
+--     is void once a newer row exists: the newer row carries the current
+--     state. A pair for a shift that was later deleted as a draft,
+--     unpublished, or reassigned is void: a reassignment tells the old
+--     employee "Removed" through its own before side.
 --   * active employees of the restaurant only; tracked rows only.
 -- The template cascade also logs draft shifts, so the visibility tests matter.
 --
@@ -62,8 +65,18 @@ BEGIN
       UNION ALL
       SELECT r.id, (r.after_data->>'employee_id')::uuid, r.shift_date_after, 1
       FROM rows r
-      JOIN public.shifts s ON s.id = r.shift_id AND s.is_published
+      JOIN public.shifts s
+        ON s.id = r.shift_id AND s.is_published
+       AND s.employee_id = (r.after_data->>'employee_id')::uuid
       WHERE r.change_type IN ('published', 'updated')
+        AND NOT EXISTS (
+          SELECT 1 FROM public.schedule_change_logs later
+          WHERE later.shift_id = r.shift_id
+            AND later.restaurant_id = p_restaurant_id
+            AND later.tracked
+            AND later.change_type IN ('published', 'updated')
+            AND later.changed_at > r.changed_at
+        )
         AND NULLIF(r.after_data->>'employee_id', '') IS NOT NULL
         AND COALESCE((r.after_data->>'is_published')::boolean, false)
     ) x
@@ -88,8 +101,18 @@ BEGIN
     UNION ALL
     SELECT l.id, (l.after_data->>'employee_id')::uuid, l.shift_date_after, 1
     FROM public.schedule_change_logs l
-    JOIN public.shifts s ON s.id = l.shift_id AND s.is_published
+    JOIN public.shifts s
+      ON s.id = l.shift_id AND s.is_published
+     AND s.employee_id = (l.after_data->>'employee_id')::uuid
     WHERE l.restaurant_id = p_restaurant_id
+      AND NOT EXISTS (
+        SELECT 1 FROM public.schedule_change_logs later
+        WHERE later.shift_id = l.shift_id
+          AND later.restaurant_id = p_restaurant_id
+          AND later.tracked
+          AND later.change_type IN ('published', 'updated')
+          AND later.changed_at > l.changed_at
+      )
       AND l.tracked
       AND l.shift_date_after BETWEEN v_from AND v_to
       AND l.change_type IN ('published', 'updated')

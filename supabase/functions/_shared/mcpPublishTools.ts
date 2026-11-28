@@ -395,7 +395,10 @@ async function confirmPublish(
 
   let notifications: string;
   let message: string;
-  if (body.nothingToSend) {
+  if (body.nothingToSend && (body.unresolved ?? 0) > 0) {
+    notifications = "unresolved";
+    message = `The schedule is published. No new notification was sent, but ${body.unresolved} change(s) still have no sent notification. Call get_pending_notifications to see who needs a direct message.`;
+  } else if (body.nothingToSend) {
     notifications = "none";
     message = "The schedule is published. Nobody has a change since the last notification, so no notification was sent.";
   } else if (notReached === 0) {

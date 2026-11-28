@@ -361,6 +361,11 @@ export interface NotifyScheduleResponse {
   pushSent: number;
   totalEmployees: number;
   nothingToSend?: true;
+  /**
+   * With nothingToSend: pairs that still have no sent notification but that
+   * no claim takes now (gave_up, in_doubt, or a run sends them now).
+   */
+  unresolved?: number;
   recipients: NotifyRecipient[];
 }
 
@@ -386,17 +391,21 @@ export function buildNotifyResponse(outcomes: DeliveryOutcome[], pushSent: numbe
   };
 }
 
-export const NOTHING_TO_SEND: Readonly<NotifyScheduleResponse> = Object.freeze({
-  success: true,
-  sent: 0,
-  failed: 0,
-  skipped: 0,
-  deferred: 0,
-  pushSent: 0,
-  totalEmployees: 0,
-  nothingToSend: true,
-  recipients: [],
-});
+/** The answer when the claim found nothing free. */
+export function nothingToSend(unresolved: number): NotifyScheduleResponse {
+  return {
+    success: true,
+    sent: 0,
+    failed: 0,
+    skipped: 0,
+    deferred: 0,
+    pushSent: 0,
+    totalEmployees: 0,
+    nothingToSend: true,
+    unresolved,
+    recipients: [],
+  };
+}
 
 export interface RpcClient {
   rpc: (

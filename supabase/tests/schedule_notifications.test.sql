@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(86);
+SELECT plan(87);
 
 SET LOCAL role TO postgres;
 
@@ -526,6 +526,30 @@ SET LOCAL role TO authenticated;
 SELECT ok(EXISTS (SELECT 1 FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg))
   WHERE changed_by = '5c000000-0000-0000-0000-000000000003' AND changed_by_name IS NULL AND employee_name IS NULL),
   'a non-member actor and a foreign employee get no name');
+
+-- ============================================================
+-- 13. Codex P1: a quiet publish, then a reassignment with notify
+-- ============================================================
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position)
+SELECT '5c300000-0000-0000-0000-000000000009', '5c100000-0000-0000-0000-000000000001',
+       '5c200000-0000-0000-0000-00000000000a',
+       ((ws + 4)::timestamp + interval '9 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 4)::timestamp + interval '17 hours') AT TIME ZONE 'America/Chicago', 'Server'
+FROM cfg;
+-- Quiet publish: the published row for Ana stays pending.
+SELECT publish_schedule('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg), NULL);
+-- A later row must have a later changed_at (one transaction has one now()).
+UPDATE schedule_change_logs SET changed_at = changed_at - interval '1 minute'
+WHERE shift_id = '5c300000-0000-0000-0000-000000000009';
+SET LOCAL role TO authenticated;
+UPDATE shifts SET employee_id = '5c200000-0000-0000-0000-00000000000b'
+WHERE id = '5c300000-0000-0000-0000-000000000009';
+SELECT is((SELECT array_agg(employee_id::text || ':' || change_type ORDER BY employee_id)
+           FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL)
+           WHERE shift_id = '5c300000-0000-0000-0000-000000000009'),
+          ARRAY['5c200000-0000-0000-0000-00000000000a:updated', '5c200000-0000-0000-0000-00000000000b:updated'],
+  'after a reassignment, Ana has only the removal pending, not the old published row');
 
 SELECT * FROM finish();
 ROLLBACK;

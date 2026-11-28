@@ -281,6 +281,14 @@ describe('runPublishWeek', () => {
     expect(out.data.recipients).toEqual([]);
   });
 
+  it('reports unresolved changes when nothing was sent but changes remain', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-3', error: null } });
+    const invokeNotify = vi.fn(async () => ({ status: 200, body: { sent: 0, failed: 0, nothingToSend: true as const, unresolved: 3, recipients: [] } }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.notifications).toBe('unresolved');
+    expect(out.data.message).toContain('3 change(s) still have no sent notification');
+  });
+
   it('returns "sending" when the notify call is slower than the wait, and keeps it alive', async () => {
     const fake = fakeSupabase(baseTables(), {
       get_schedule_pending_notifications: { data: [], error: null },

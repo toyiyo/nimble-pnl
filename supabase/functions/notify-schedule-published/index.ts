@@ -5,7 +5,7 @@ import {
   buildNotifyResponse,
   claimNotifications,
   deliverClaimed,
-  NOTHING_TO_SEND,
+  nothingToSend,
   summarizeOutcomes,
   type RpcClient,
 } from "../_shared/scheduleNotificationDelivery.ts";
@@ -110,7 +110,19 @@ serve(async (req) => {
     });
 
     if (claims.length === 0) {
-      return new Response(JSON.stringify(NOTHING_TO_SEND), {
+      // An empty claim does not prove that everybody is up to date: pairs can
+      // be gave_up, in_doubt, or held by another run. Count them with the
+      // caller's own access (the function checks view:scheduling).
+      const { data: open, error: openError } = await supabase.rpc("get_schedule_pending_notifications", {
+        p_restaurant_id: restaurantId,
+        p_from: weekStart,
+        p_to: weekEnd,
+      });
+      if (openError) {
+        console.error("notify-schedule-published: pending count failed", openError);
+      }
+      const unresolved = Array.isArray(open) ? open.length : 0;
+      return new Response(JSON.stringify(nothingToSend(unresolved)), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
         status: 200,
       });

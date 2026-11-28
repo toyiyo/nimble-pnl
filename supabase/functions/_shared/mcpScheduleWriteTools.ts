@@ -104,7 +104,11 @@ function fail(code: ShiftWriteErrorCode, message: string): never {
   throw new ShiftWriteError(code, message);
 }
 
-function must<T>(res: { data: T | null; error: { message: string } | null }, label: string): T {
+/** Postgres `invalid_text_representation`: an arg such as `shift_id` is not a valid UUID. */
+const INVALID_TEXT = '22P02';
+
+function must<T>(res: { data: T | null; error: { message: string; code?: string } | null }, label: string): T {
+  if (res.error?.code === INVALID_TEXT) fail('INVALID_ARGUMENTS', `An id in the args is not valid: ${res.error.message}`);
   if (res.error) throw new Error(`Failed to fetch ${label}: ${res.error.message}`);
   return res.data as T;
 }
@@ -303,6 +307,8 @@ async function loadShiftsInRanges<T extends { id: string; start_time: string }>(
       }, 'start_time'),
     ),
   );
+  // A capped read is not complete. Conflicts and labor from it would be wrong, so stop.
+  if (pages.some((p) => p.capped)) throw new Error('Too many shifts in the preview window. The read is not complete.');
   // The merged ranges do not overlap, so no row is in two pages.
   return pages.flatMap((p) => p.rows);
 }
@@ -600,11 +606,11 @@ async function buildCreatePreview(
     loadLabor(supabase, ctx, [{ id: shiftId, before: null, after, cancelled: false }]),
   ]);
   const weekStart = weekStartDateStr(toBusinessDay(after.start_time, tz));
+  const weeks = [{ employeeId: after.employee_id, weekStart }];
   const set = [...window, { id: shiftId, status: 'scheduled', ...after }];
-  const conflicts = [
-    ...shiftSetConflicts(set, shiftId, employees, [{ employeeId: after.employee_id, weekStart }], tz),
-    ...rpcFor(after, shiftId),
-  ];
+  // The week before the create: a weekly warning that exists already is not new.
+  const conflictsBefore = shiftSetConflicts(window, shiftId, employees, weeks, tz);
+  const conflicts = [...shiftSetConflicts(set, shiftId, employees, weeks, tz), ...rpcFor(after, shiftId)];
   return {
     action: 'create_shift',
     preview: true,
@@ -615,7 +621,7 @@ async function buildCreatePreview(
     before: null,
     after: previewSide(after, tz, employees),
     notifications: { will_notify: [], note: DRAFT_NOTE },
-    conflicts: diffConflicts([], conflicts),
+    conflicts: diffConflicts(conflictsBefore, conflicts),
     labor,
   };
 }
@@ -650,9 +656,11 @@ interface StepConflictsInput {
 function stepConflicts(input: StepConflictsInput): MarkedConflict[] {
   const { setBefore, setAfter, before, after, shiftId, trades, isDelete, employees, rpcFor, tz } = input;
   const weeks = weeksOf([before, after].filter(isSide), tz);
-  const conflictsBefore = before
-    ? [...shiftSetConflicts(setBefore, shiftId, employees, weeks, tz), ...rpcFor(before, shiftId)]
-    : [];
+  // A create has no before side, but its week has hours before it. Compare against them.
+  const conflictsBefore = [
+    ...shiftSetConflicts(setBefore, shiftId, employees, weeks, tz),
+    ...(before ? rpcFor(before, shiftId) : []),
+  ];
   const conflictsAfter = [
     ...shiftSetConflicts(setAfter, shiftId, employees, weeks, tz),
     ...(after ? rpcFor(after, shiftId) : []),
@@ -1086,6 +1094,8 @@ export async function confirmShiftWrite(
   let beforeEmployeeId: string;
   if (tool === 'update_shift') {
     const shift = await loadShiftForWrite(supabase, restaurantId, shiftId);
+    // A newer row than the preview: give STALE_PREVIEW before the checks against it.
+    if (!sameInstant(shift.updated_at, u)) return triageZeroRows(supabase, restaurantId, shiftId, u);
     beforeEmployeeId = shift.employee_id;
     // D1 step 4: check the interval and the employee again.
     const after = resolveAfter(shift, args, tz);
@@ -1141,8 +1151,9 @@ export async function confirmShiftWrite(
   let status: NotifyStatus = 'failed';
   try {
     const committedAt = tool === 'update_shift' ? (committed as ShiftForWrite).updated_at : u;
+    // The names only label the recipients. A failed name read must not stop the notification.
     const [loaded, changeLogId] = await Promise.all([
-      loadEmployees(supabase, restaurantId, recipients.map((r) => r.employeeId)),
+      loadEmployees(supabase, restaurantId, recipients.map((r) => r.employeeId)).catch(() => names),
       findChangeLogId(supabase, restaurantId, shiftId, tool, committedAt),
     ]);
     names = loaded;

@@ -97,7 +97,7 @@ export const SCHEDULE_WRITE_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'create_shift',
     description:
       'Add one draft (unpublished) shift. Nobody gets a notification for a draft. ' +
-      `${WRITE_STEPS} The same employee, start, and end as a shift that exists gives DUPLICATE_SHIFT.`,
+      `${WRITE_STEPS} The same employee, start, and end as a shift that is not cancelled gives DUPLICATE_SHIFT. A cancelled shift does not block a new one.`,
     parameters: {
       type: 'object',
       properties: {

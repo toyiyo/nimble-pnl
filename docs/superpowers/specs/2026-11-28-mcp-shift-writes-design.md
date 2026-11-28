@@ -228,6 +228,10 @@ get the tools in a later PR.
 - Input `start` and `end`: an ISO instant with `Z` or an offset, or a
   restaurant wall clock `YYYY-MM-DDTHH:mm` with no offset. A wall clock goes
   through `parseWallClock` with the restaurant zone (fact 17).
+- An instant with `Z` or an offset can omit the seconds. They are zero.
+  An offset field out of range (for example `+00:75`) is not valid.
+  A time with more than millisecond precision is not valid
+  (PR #892 review, 2026-11-28).
 - Output: each time shows as `{ utc, local, tz }`. `local` comes from
   `formatInstant` with the restaurant zone. Never the server zone.
 - `break` is minutes (`shifts.break_duration`,

@@ -200,6 +200,12 @@ describe('toMicros and sameInstant', () => {
     expect(sameInstant('2026-11-28 15:00:00.12345+00', '2026-11-28T15:00:00.123450Z')).toBe(true);
   });
 
+  it('returns null for an offset field out of range and keeps a valid one', () => {
+    expect(toMicros('2026-12-01T09:00:00+00:75')).toBeNull();
+    expect(toMicros('2026-12-01T09:00:00+24:00')).toBeNull();
+    expect(toMicros('2026-12-01T09:00:00+05:30')).not.toBeNull();
+  });
+
   it('returns null or false for a bad value', () => {
     expect(toMicros('not a time')).toBeNull();
     expect(toMicros('2026-11-28T15:00:00')).toBeNull();
@@ -213,6 +219,17 @@ describe('resolveInputTime', () => {
   it('keeps an ISO instant with Z or an offset', () => {
     expect(resolveInputTime('2026-11-28T15:00:00Z', 'America/Chicago')).toBe('2026-11-28T15:00:00.000Z');
     expect(resolveInputTime('2026-11-28T09:00:00-06:00', 'America/Chicago')).toBe('2026-11-28T15:00:00.000Z');
+  });
+
+  it('accepts an offset or Z with no seconds', () => {
+    expect(resolveInputTime('2026-12-01T09:00-06:00', 'America/Chicago')).toBe('2026-12-01T15:00:00.000Z');
+    expect(resolveInputTime('2026-12-01T15:00Z', 'America/Chicago')).toBe('2026-12-01T15:00:00.000Z');
+    expect(resolveInputTime('2026-12-01T09:00+00:75', 'America/Chicago')).toBeNull();
+  });
+
+  it('refuses a time with more than millisecond precision', () => {
+    expect(resolveInputTime('2026-12-01T15:00:00.000100Z', 'America/Chicago')).toBeNull();
+    expect(resolveInputTime('2026-12-01T15:00:00.123000Z', 'America/Chicago')).toBe('2026-12-01T15:00:00.123Z');
   });
 
   it('reads a wall clock in the restaurant zone on the DST start day', () => {
@@ -387,6 +404,23 @@ describe('weeklyHours', () => {
     expect(weeklyHours(shifts, EMP, '2026-11-23', TZ)).toBe(2);
   });
 
+  it('gives 0 for an empty schedule', () => {
+    expect(weeklyHours([], EMP, '2026-11-23', TZ)).toBe(0);
+  });
+
+  it('subtracts nothing for a null break', () => {
+    const shifts = [hourShift('a', '2026-11-23T15:00:00Z', '2026-11-23T19:00:00Z', { break_duration: null })];
+    expect(weeklyHours(shifts, EMP, '2026-11-23', TZ)).toBe(4);
+  });
+
+  it('counts no hours when the break is equal to or longer than the shift', () => {
+    const shifts = [
+      hourShift('a', '2026-11-23T15:00:00Z', '2026-11-23T16:00:00Z', { break_duration: 60 }),
+      hourShift('b', '2026-11-24T15:00:00Z', '2026-11-24T16:00:00Z', { break_duration: 90 }),
+    ];
+    expect(weeklyHours(shifts, EMP, '2026-11-23', TZ)).toBe(0);
+  });
+
   it('counts a shift by its local start day, not its UTC day', () => {
     // Sunday 2026-11-22 23:00 local is Monday 05:00 UTC: the week before.
     // Sunday 2026-11-29 20:00 local is Monday 02:00 UTC: this week.
@@ -405,6 +439,11 @@ describe('hourLimitConflict', () => {
     expect(c?.type).toBe('max_weekly_hours');
     expect(c?.employee_id).toBe(EMP);
     expect(c?.detail).toContain('40');
+  });
+
+  it('carries the week start', () => {
+    const c = hourLimitConflict({ employeeId: EMP, hours: 42, dob: '1990-01-01', weekStart: '2026-11-23' });
+    expect(c?.week_start).toBe('2026-11-23');
   });
 
   it('gives no conflict for an adult at 40h', () => {
@@ -469,6 +508,24 @@ describe('diffConflicts', () => {
       { type: 'availability', employee_id: EMP, other_id: null, shift_id: 'a', detail: 'y' },
     ];
     expect(diffConflicts(before, after).map((c) => c.new)).toEqual([false, true]);
+  });
+});
+
+describe('diffConflicts identity', () => {
+  it('marks a short rest before a different shift as new, with the same other id', () => {
+    const before: ShiftConflict[] = [{ type: 'short_rest', employee_id: EMP, other_id: 'a', shift_id: 'b', detail: 'x' }];
+    const after: ShiftConflict[] = [
+      { type: 'short_rest', employee_id: EMP, other_id: 'a', shift_id: 'b', detail: 'x' },
+      { type: 'short_rest', employee_id: EMP, other_id: 'a', shift_id: 'c', detail: 'y' },
+    ];
+    expect(diffConflicts(before, after).map((c) => c.new)).toEqual([false, true]);
+  });
+
+  it('marks a weekly warning in a different week as new', () => {
+    const week = (weekStart: string) =>
+      hourLimitConflict({ employeeId: EMP, hours: 42, dob: '1990-01-01', weekStart }) as ShiftConflict;
+    const marked = diffConflicts([week('2026-11-23')], [week('2026-11-23'), week('2026-11-30')]);
+    expect(marked.map((c) => c.new)).toEqual([false, true]);
   });
 });
 

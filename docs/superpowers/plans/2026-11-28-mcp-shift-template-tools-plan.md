@@ -71,3 +71,18 @@ Stage explicit paths only.
 
 Run `.claude/skills/run-tla/tlc.sh all`, `npm run test`, `npm run test:db`,
 `npm run typecheck`, `npm run lint`, `npm run build`.
+
+## Environment notes (this cloud session)
+
+- Local Supabase runs (API `http://127.0.0.1:54321`, DB `127.0.0.1:54322`).
+- Use `npx -y supabase@2.65.5` for every Supabase CLI command. The default
+  `npx supabase` is 3.4.0, and it fails on `supabase/config.toml`.
+- The image registry is blocked. Do not run `supabase stop --no-backup`, and
+  do not delete Docker images. The cached images are the only copy.
+- Apply a new migration with `npx -y supabase@2.65.5 migration up --local`,
+  or with `psql` on port 54322. `db reset` also works, but it is slow.
+- The `gh` CLI has no GitHub access here, except `gh api -X GET search/...`.
+  Use the GitHub MCP tools (`mcp__github__*`, load them with ToolSearch) to
+  open the PR and to read PR comments and checks.
+- `npm install` changes `package-lock.json`. Do not commit that change.
+- Push only to the branch `claude/brave-cannon-ofnnes`.

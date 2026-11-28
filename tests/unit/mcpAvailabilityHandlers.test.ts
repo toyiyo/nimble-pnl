@@ -214,9 +214,19 @@ describe('runUpdateAvailability', () => {
     });
   });
 
-  it.each(['PT409', '40001'])('maps SQLSTATE %s to STALE_PREVIEW', async (code) => {
+  it('does not map a serialization failure (40001) to STALE_PREVIEW', async () => {
     const { client } = fakeClient(tables(), {
-      mcp_set_recurring_availability: () => ({ data: null, error: { code, message: 'STALE_PREVIEW' } }),
+      mcp_set_recurring_availability: () => ({ data: null, error: { code: '40001', message: 'could not serialize access' } }),
+    });
+    await expect(runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '10:00', end: '18:00', confirmed: true, preview_token: 't' },
+      R, client, TZ, NOW,
+    )).rejects.toThrow(/could not serialize access/);
+  });
+
+  it('maps SQLSTATE PT409 to STALE_PREVIEW', async () => {
+    const { client } = fakeClient(tables(), {
+      mcp_set_recurring_availability: () => ({ data: null, error: { code: 'PT409', message: 'STALE_PREVIEW' } }),
     });
     const res = await runUpdateAvailability(
       { employee_id: E, day: 'friday', start: '10:00', end: '18:00', confirmed: true, preview_token: 'old' },
@@ -265,12 +275,43 @@ describe('runUpdateAvailability', () => {
   });
 
   it('returns EMPLOYEE_NOT_FOUND for an employee of another restaurant', async () => {
-    const { client } = fakeClient({ ...tables(), employees: [{ id: E, name: 'Ana', restaurant_id: 'other' }] });
+    const { client } = fakeClient({ ...tables(), employees: [{ id: E, name: 'Ana', restaurant_id: 'other' }] }, {
+      availability_write_token: () => ({ data: 'tok-1', error: null }),
+    });
     const res = await runUpdateAvailability(
       { employee_id: E, day: 'friday', start: '10:00', end: '18:00', preview: true },
       R, client, TZ, NOW,
     );
     expect(res.error.code).toBe('EMPLOYEE_NOT_FOUND');
+  });
+
+  it('maps a 23503 from the token RPC to EMPLOYEE_NOT_FOUND', async () => {
+    const { client } = fakeClient(tables(), {
+      availability_write_token: () => ({ data: null, error: { code: '23503', message: 'employee not in restaurant' } }),
+    });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '10:00', end: '18:00', preview: true },
+      R, client, TZ, NOW,
+    );
+    expect(res.error.code).toBe('EMPLOYEE_NOT_FOUND');
+  });
+
+  it('gets the preview token before it reads any table', async () => {
+    const order: string[] = [];
+    const { client } = fakeClient(tables(), {
+      availability_write_token: () => ({ data: 'tok-1', error: null }),
+    });
+    const logged = {
+      from: (t: string) => (order.push(`from:${t}`), client.from(t)),
+      rpc: (fn: string, a: Record<string, unknown>) => (order.push(`rpc:${fn}`), client.rpc(fn, a)),
+    };
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '10:00', end: '18:00', preview: true },
+      R, logged, TZ, NOW,
+    );
+    expect(res.ok).toBe(true);
+    expect(order[0]).toBe('rpc:availability_write_token');
+    expect(order.filter((o) => o === 'rpc:availability_write_token')).toHaveLength(1);
   });
 });
 
@@ -386,6 +427,23 @@ describe('runUpdateAvailability conflict rules', () => {
 
 describe('runAddAvailabilityException', () => {
   const tables = () => ({ employees, availability_exceptions: [], shifts: [] });
+
+  it('gets the preview token before it reads any table', async () => {
+    const order: string[] = [];
+    const { client } = fakeClient(tables(), {
+      availability_write_token: () => ({ data: 'tok-x', error: null }),
+    });
+    const logged = {
+      from: (t: string) => (order.push(`from:${t}`), client.from(t)),
+      rpc: (fn: string, a: Record<string, unknown>) => (order.push(`rpc:${fn}`), client.rpc(fn, a)),
+    };
+    const res = await runAddAvailabilityException(
+      { employee_id: E, date: '2027-03-12', start: '10:00', end: '18:00', preview: true },
+      R, logged, TZ,
+    );
+    expect(res.ok).toBe(true);
+    expect(order[0]).toBe('rpc:availability_write_token');
+  });
 
   it('puts the UTC clocks with the end anchor in the token and the preview', async () => {
     const { client, calls } = fakeClient(tables(), {

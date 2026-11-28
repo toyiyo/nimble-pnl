@@ -468,13 +468,13 @@ step; section 6 gives the lock argument for that.
   - conflict check: inside, outside, overnight window, midnight end, closed day,
     exception date skipped.
   - role gate: staff and a collaborator get `TOOL_PERMISSION_DENIED`.
-  - stale token: the handler maps SQLSTATE `40001` to `STALE_PREVIEW`.
+  - stale token: the handler maps SQLSTATE `PT409` to `STALE_PREVIEW`.
   - registry: the 2 writes are in `WRITE_TOOLS` and `WRITE_TOOL_NAMES`.
 - pgTAP (`supabase/tests/mcp_availability_writes.test.sql`):
   - recurring write stores the local input and the trigger fills the legacy
     columns.
   - the token changes after a UI update, a UI insert, and a time zone change.
-  - a stale token raises `40001` and changes no row.
+  - a stale token raises `PT409` and changes no row.
   - the exception write stores the UTC values that it gets.
   - an incomplete time pair raises `PT422`.
   - staff, `collaborator_accountant`, and a user of another restaurant get

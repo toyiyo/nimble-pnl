@@ -3829,7 +3829,7 @@ serve(async (req) => {
     // `shifts` through a SUPABASE_SERVICE_ROLE_KEY client (RLS bypassed
     // entirely, not forwarded-JWT), so it's unaffected by this change.
     // The availability tools come first. The read needs view:scheduling or
-    // view:payroll. The 2 writes need edit:scheduling (design section 8).
+    // view:payroll. The 2 writes need edit:scheduling.
     if (isAvailabilityTool(tool_name)) {
       const allowed = await canUseAvailabilityTool(tool_name, restaurant_id, supabase);
       if (!allowed) {

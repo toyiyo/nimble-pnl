@@ -7,6 +7,7 @@ import {
   missingRequiredArgs,
 } from '../../supabase/functions/_shared/tools-registry';
 import { WRITE_TOOL_NAMES } from '../../supabase/functions/_shared/aiWriteTools';
+import { AVAILABILITY_WRITE_TOOLS } from '../../supabase/functions/_shared/mcpAvailabilityTools';
 import { buildMcpTools } from '../../supabase/functions/_shared/mcpHandler';
 
 // ai-execute-tool/index.ts has Deno URL imports, so Vitest cannot import it.
@@ -32,6 +33,11 @@ describe('availability tools in the registry', () => {
     }
     expect(WRITE_TOOLS).not.toContain(READ);
     expect(WRITE_TOOL_NAMES).not.toContain(READ);
+  });
+
+  it('keeps the literal names in WRITE_TOOLS equal to AVAILABILITY_WRITE_TOOLS', () => {
+    expect([...AVAILABILITY_WRITE_TOOLS].sort()).toEqual([...WRITES].sort());
+    expect(WRITE_TOOLS).toEqual(expect.arrayContaining([...AVAILABILITY_WRITE_TOOLS]));
   });
 
   it('hides get_availability when the user has no view:scheduling or view:payroll', () => {

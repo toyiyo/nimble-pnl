@@ -2,6 +2,8 @@
 // These functions are pure. The SQL RPCs check the same rules again.
 // SQL is authoritative. This module gives the preview and the row errors.
 
+import { fromBase64Url, toBase64Url } from './hmacToken.ts';
+
 export const MAX_TEMPLATE_ROWS = 50;
 export const MAX_TEXT_LENGTH = 100;
 
@@ -301,4 +303,123 @@ export function checkRowCount(value: unknown, field: string): string | null {
     return `${field} must have 1 to ${MAX_TEMPLATE_ROWS} rows; got ${value.length}`;
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Preview token. The token is base64url JSON. It is not signed: the SQL stale
+// check is the guard, and a forged fingerprint can only make the RPC fail.
+
+export const PREVIEW_TOKEN_TTL_SECONDS = 15 * 60;
+
+export type PreviewErrorCode = 'PREVIEW_REQUIRED' | 'PREVIEW_MISMATCH' | 'PREVIEW_EXPIRED';
+
+/** The fingerprint of one current row. Hard delete adds the two hashes. */
+export interface PreviewFingerprint {
+  id: string;
+  updated_at: string;
+  shifts_hash?: string;
+  claims_hash?: string;
+}
+
+export interface PreviewTokenPayload {
+  v: 1;
+  tool: string;
+  user_id: string;
+  exp: number;
+  args_sha256: string;
+  rows: PreviewFingerprint[];
+}
+
+export interface PreviewTokenExpectation {
+  tool: string;
+  userId: string;
+  argsHash: string;
+  /** Unix time in seconds. */
+  now: number;
+}
+
+export type PreviewTokenResult =
+  | { ok: true; payload: PreviewTokenPayload }
+  | { ok: false; code: PreviewErrorCode; message: string };
+
+/** JSON with sorted object keys, so equal values give equal text. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (isPlainObject(value)) {
+    const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/** SHA-256 hex of the normalized rows. Call it after trim, day parse, and merge. */
+export async function canonicalArgsHash(normalizedArgs: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(canonicalJson(normalizedArgs));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function encodePreviewToken(payload: PreviewTokenPayload): string {
+  return toBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+}
+
+function isFingerprint(value: unknown): value is PreviewFingerprint {
+  return (
+    isPlainObject(value) &&
+    typeof value.id === 'string' &&
+    typeof value.updated_at === 'string' &&
+    (value.shifts_hash === undefined || typeof value.shifts_hash === 'string') &&
+    (value.claims_hash === undefined || typeof value.claims_hash === 'string')
+  );
+}
+
+function parsePayload(token: string): PreviewTokenPayload | null {
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(fromBase64Url(token)));
+    if (
+      isPlainObject(parsed) &&
+      parsed.v === 1 &&
+      typeof parsed.tool === 'string' &&
+      typeof parsed.user_id === 'string' &&
+      typeof parsed.exp === 'number' &&
+      typeof parsed.args_sha256 === 'string' &&
+      Array.isArray(parsed.rows) &&
+      parsed.rows.every(isFingerprint)
+    ) {
+      return parsed as unknown as PreviewTokenPayload;
+    }
+  } catch {
+    // A bad token falls through to null.
+  }
+  return null;
+}
+
+/** Decode a token and check it against the confirm call. */
+export function decodePreviewToken(
+  token: unknown,
+  expected: PreviewTokenExpectation,
+): PreviewTokenResult {
+  const payload = typeof token === 'string' && token !== '' ? parsePayload(token) : null;
+  if (!payload) {
+    return {
+      ok: false,
+      code: 'PREVIEW_REQUIRED',
+      message: 'Call the tool with preview: true first, then send its preview_token.',
+    };
+  }
+  if (payload.exp < expected.now || payload.user_id !== expected.userId) {
+    return {
+      ok: false,
+      code: 'PREVIEW_EXPIRED',
+      message: 'The preview expired. Call the tool with preview: true again.',
+    };
+  }
+  if (payload.tool !== expected.tool || payload.args_sha256 !== expected.argsHash) {
+    return {
+      ok: false,
+      code: 'PREVIEW_MISMATCH',
+      message: 'The arguments do not match the preview. Call the tool with preview: true again.',
+    };
+  }
+  return { ok: true, payload };
 }

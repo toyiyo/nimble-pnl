@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(90);
+SELECT plan(91);
 
 SET LOCAL role TO postgres;
 
@@ -564,7 +564,7 @@ SELECT
   gen_random_uuid() AS n_id;
 GRANT SELECT ON r14 TO service_role, authenticated;
 INSERT INTO schedule_notifications (id, restaurant_id, employee_id, source, status, attempts, uncertain)
-SELECT n_id, '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a', 'publish', 'failed', 1, false
+SELECT n_id, '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a', 'publish', 'failed', 4, false
 FROM r14;
 INSERT INTO schedule_notification_changes (notification_id, change_log_id, employee_id, restaurant_id)
 SELECT n_id, removal_id, '5c200000-0000-0000-0000-00000000000a'::uuid, '5c100000-0000-0000-0000-000000000001'::uuid FROM r14
@@ -582,6 +582,13 @@ SELECT ok(EXISTS (SELECT 1 FROM claim14
     AND NOT (SELECT void_id FROM r14) = ANY(change_log_ids)
     AND NOT reclaimed),
   'the rebuilt row holds only the eligible pair, under a new id');
+-- The rebuild keeps the retry count: 4 earlier attempts + this claim = 5,
+-- so one more rejection gives gave_up, not 4 fresh tries.
+SELECT is((SELECT n.attempts FROM schedule_notifications n
+           JOIN claim14 c ON c.notification_id = n.id
+           WHERE c.employee_id = '5c200000-0000-0000-0000-00000000000a' AND NOT c.reclaimed),
+          5,
+  'the rebuilt row keeps the attempt count of the deleted row');
 
 -- ============================================================
 -- 15. CodeRabbit: a shift-change claim takes its same-transaction sibling

@@ -56,7 +56,8 @@ serve(async (req) => {
 
     // Parse request body
     const payload: NotificationPayload = await req.json();
-    const { publicationId, restaurantId, weekStart, weekEnd } = payload;
+    // weekEnd is not read: the claim scope ends at the publication's week_end_date.
+    const { publicationId, restaurantId, weekStart } = payload;
 
     // Verify user has permission for this restaurant
     const { data: userRestaurant, error: permError } = await supabase
@@ -97,11 +98,12 @@ serve(async (req) => {
       console.warn(`Invalid timezone "${restaurant.timezone}" for restaurant ${restaurantId}; falling back to ${tz}`);
     }
 
-    // The publication must be this week's: the claim scope comes from
-    // weekStart/weekEnd, and the ledger rows link to publicationId.
+    // The publication must be this week's: the ledger rows link to
+    // publicationId. The claim scope ends at the publication's own
+    // week_end_date, so a longer client weekEnd cannot pull in another week.
     const { data: publication, error: publicationError } = await serviceClient
       .from("schedule_publications")
-      .select("week_start_date")
+      .select("week_start_date, week_end_date")
       .eq("id", publicationId)
       .eq("restaurant_id", restaurantId)
       .maybeSingle();
@@ -111,6 +113,7 @@ serve(async (req) => {
         status: 400,
       });
     }
+    const claimEnd: string = publication.week_end_date;
 
     // Changes of the week that still have no sent notification and that this
     // run did not claim (gave_up, in_doubt, or held by another run). The
@@ -120,7 +123,7 @@ serve(async (req) => {
       const { data: open, error: openError } = await supabase.rpc("get_schedule_pending_notifications", {
         p_restaurant_id: restaurantId,
         p_from: weekStart,
-        p_to: weekEnd,
+        p_to: claimEnd,
       });
       if (openError || !Array.isArray(open)) {
         console.error("notify-schedule-published: pending count failed", openError);
@@ -138,7 +141,7 @@ serve(async (req) => {
     const claims = await claimNotifications(serviceClient as unknown as RpcClient, {
       restaurantId,
       from: weekStart,
-      to: weekEnd,
+      to: claimEnd,
       source: "publish",
       publicationId,
     });

@@ -39,6 +39,7 @@ DECLARE
   v_id UUID;
   v_links INTEGER;
   v_ids UUID[];
+  v_prior JSONB := '{}'::jsonb;
 BEGIN
   IF p_source NOT IN ('publish', 'shift_change') THEN
     RAISE EXCEPTION 'Invalid source %', p_source USING ERRCODE = 'invalid_parameter_value';
@@ -76,7 +77,9 @@ BEGIN
   --    a void pair is deleted, so step 2 rebuilds it from the pairs that are
   --    still eligible, under a new id and key. A row that can have arrived
   --    (uncertain, or claimed) keeps its frozen set: its retry must send the
-  --    same body under the same key.
+  --    same body under the same key. v_prior keeps the attempt count of each
+  --    deleted row, so the rebuilt row keeps the 5-attempt limit.
+  WITH deleted AS (
   DELETE FROM public.schedule_notifications n
   WHERE n.restaurant_id = p_restaurant_id
     AND n.status = 'failed'
@@ -96,7 +99,11 @@ BEGIN
       JOIN public.schedule_change_recipients(p_restaurant_id, p_from, p_to, v_ids) s
         ON s.change_log_id = c.change_log_id AND s.employee_id = c.employee_id
       WHERE c.notification_id = n.id
-    );
+    )
+  RETURNING n.employee_id, n.attempts
+  )
+  SELECT COALESCE(jsonb_object_agg(d.employee_id::text, d.attempts), '{}'::jsonb) INTO v_prior
+  FROM (SELECT deleted.employee_id, max(deleted.attempts) AS attempts FROM deleted GROUP BY deleted.employee_id) d;
 
   -- 1. Take back eligible rows that hold a pair in scope. Same id, same set.
   FOR v_row IN
@@ -141,8 +148,9 @@ BEGIN
     )
     GROUP BY s.employee_id
   LOOP
-    INSERT INTO public.schedule_notifications (restaurant_id, employee_id, source, publication_id)
-    VALUES (p_restaurant_id, v_row.emp, p_source, p_publication_id)
+    INSERT INTO public.schedule_notifications (restaurant_id, employee_id, source, publication_id, attempts)
+    VALUES (p_restaurant_id, v_row.emp, p_source, p_publication_id,
+            COALESCE((v_prior ->> v_row.emp::text)::int, 0) + 1)
     RETURNING id INTO v_id;
 
     INSERT INTO public.schedule_notification_changes (notification_id, change_log_id, employee_id, restaurant_id)

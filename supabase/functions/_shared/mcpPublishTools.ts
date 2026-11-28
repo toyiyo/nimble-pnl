@@ -449,7 +449,7 @@ async function confirmPublish(
 
   return {
     ok: true,
-    data: { ...base, notifications, recipients, unresolved: unresolved ?? 0, message },
+    data: { ...base, notifications, recipients, unresolved: unresolved === undefined ? 0 : unresolved, message },
     evidence: [{ table: "schedule_notifications", summary: `${sent} sent, ${notReached} not reached` }],
   };
 }

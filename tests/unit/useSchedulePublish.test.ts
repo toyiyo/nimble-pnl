@@ -42,7 +42,7 @@ function createWrapper() {
  * carries the per-recipient counts ({ sent, failed }); a 500 carries only an
  * engineering `error` string. The client must read both.
  */
-function invokeFailure(body: { error?: string; sent?: number; failed?: number }) {
+function invokeFailure(body: { error?: string; sent?: number; failed?: number; unresolved?: number | null }) {
   return {
     data: null,
     error: {
@@ -160,6 +160,27 @@ describe('publish notification outcomes', () => {
     expect(toasted.variant).toBe('destructive');
     expect(toasted.title).toContain('some employees not notified');
     expect(toasted.description).toContain('8 notified, 3 could not be reached');
+  });
+
+  it.each([
+    [{ sent: 8, failed: 3, unresolved: 2 }, 'partial', '2 other changes also have no sent notification'],
+    [{ sent: 0, failed: 4, unresolved: 1 }, 'failed', '1 other change also has no sent notification'],
+    [{ sent: 8, failed: 3, unresolved: null }, 'partial', 'We could not check for other changes without a notification'],
+    [{ sent: 0, failed: 4, unresolved: null }, 'failed', 'We could not check for other changes without a notification'],
+  ] as const)('keeps unresolved on the 502 path (%j)', async (body, status, note) => {
+    mockSupabase.functions.invoke.mockResolvedValue(invokeFailure(body));
+    const outcome = await invokeScheduleNotification('notify-schedule-published', {}, 1000);
+    expect(outcome).toEqual(expect.objectContaining({ status, unresolved: body.unresolved }));
+    const toasted = notificationToast(outcome, { title: 'Schedule Published', successDescription: 'Done.' });
+    expect(toasted.description).toContain(note);
+  });
+
+  it('adds no unresolved note on the 502 path when the count is 0 or absent', async () => {
+    mockSupabase.functions.invoke.mockResolvedValue(invokeFailure({ sent: 8, failed: 3 }));
+    const outcome = await invokeScheduleNotification('notify-schedule-published', {}, 1000);
+    expect(outcome).toEqual(expect.objectContaining({ status: 'partial', unresolved: 0 }));
+    const toasted = notificationToast(outcome, { title: 'Schedule Published', successDescription: 'Done.' });
+    expect(toasted.description).toBe('8 notified, 3 could not be reached. Please contact them directly.');
   });
 
   it('says nobody was notified when the whole fan-out failed', async () => {

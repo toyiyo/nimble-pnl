@@ -103,7 +103,7 @@ describe('runPublishWeek', () => {
     expect(out.error.code).toBe('INVALID_ARGUMENTS');
   });
 
-  it.each(['2030-13-01', '2030-00-10', '2030-02-30', '', '2030-1-7'])(
+  it.each(['2030-13-01', '2030-00-10', '2030-02-30', '', '2030-1-7', null, undefined, 0, -1])(
     'returns INVALID_ARGUMENTS for week_start %j, without a throw',
     async (bad) => {
       const fake = fakeSupabase(baseTables(), {});
@@ -360,6 +360,22 @@ describe('runPublishWeek', () => {
     }));
     const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
     expect(out.data.notifications).toBe('unknown');
+    expect(out.data.unresolved).toBeNull(); // not 0: the count is unknown
+  });
+
+  it('keeps unresolved null after a run that sent, when the count failed', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-6', error: null } });
+    const invokeNotify = vi.fn(async () => ({
+      status: 200,
+      body: {
+        sent: 1, failed: 0, unresolved: null,
+        recipients: [{ employeeId: BEN, employeeName: 'Ben', status: 'sent', channels: ['email'], changes: [] }],
+      },
+    }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.notifications).toBe('done');
+    expect(out.data.unresolved).toBeNull();
+    expect(out.data.message).toContain('The check for other unsent changes failed');
   });
 
   it('returns "sending" when the notify call is slower than the wait, and keeps it alive', async () => {
@@ -520,6 +536,28 @@ describe('runGetWeekChangeLog', () => {
 });
 
 describe('runGetPendingNotifications', () => {
+  it.each([null, undefined, ''])('reads the default range when week_start is %j', async (value) => {
+    const fake = fakeSupabase({}, { get_schedule_pending_notifications: { data: [], error: null } });
+    const out = await runGetPendingNotifications({ week_start: value }, R, deps(fake));
+    expect(out.ok).toBe(true);
+    expect(fake.rpc).toHaveBeenCalledWith('get_schedule_pending_notifications', {
+      p_restaurant_id: R,
+      p_from: '2030-01-03',
+      p_to: '2030-02-28',
+    });
+  });
+
+  it.each(['2030-13-01', '2030-00-10', '2030-02-30', '2030-1-7', 0, -1, 20300107])(
+    'returns INVALID_ARGUMENTS for week_start %j, without a throw or a read',
+    async (bad) => {
+      const fake = fakeSupabase({}, { get_schedule_pending_notifications: { data: [], error: null } });
+      const out = await runGetPendingNotifications({ week_start: bad }, R, deps(fake));
+      expect(out.ok).toBe(false);
+      expect(out.error.code).toBe('INVALID_ARGUMENTS');
+      expect(fake.rpc).not.toHaveBeenCalled();
+    },
+  );
+
   it('reads today to today + 56 days when week_start is absent', async () => {
     const fake = fakeSupabase({}, { get_schedule_pending_notifications: { data: [], error: null } });
     const out = await runGetPendingNotifications({}, R, deps(fake));

@@ -48,8 +48,8 @@ export type NotificationOutcome =
   // `unresolved`: other changes of the week that still have no sent
   // notification (0 when none; null when the check failed).
   | { status: 'sent'; sent: number; unresolved?: number | null }
-  | { status: 'partial'; sent: number; failed: number }
-  | { status: 'failed'; failed: number }
+  | { status: 'partial'; sent: number; failed: number; unresolved?: number | null }
+  | { status: 'failed'; failed: number; unresolved?: number | null }
   | { status: 'error' }
   | { status: 'unknown'; message: string }
   | { status: 'skipped' }
@@ -141,7 +141,7 @@ async function invokeAndInterpret(
     }
 
     const payload = (await (error as InvokeError).context?.json?.()) as
-      | { sent?: number; failed?: number }
+      | { sent?: number; failed?: number; unresolved?: number | null }
       | undefined;
 
     // `context.json()` returns undefined only when the body was unreadable
@@ -154,9 +154,12 @@ async function invokeAndInterpret(
 
     if (payload && typeof payload.failed === 'number' && payload.failed > 0) {
       const sent = typeof payload.sent === 'number' ? payload.sent : 0;
+      // Same rule as the 2xx path: null = the server could not count.
+      const unresolved: number | null =
+        payload.unresolved === null ? null : typeof payload.unresolved === 'number' ? payload.unresolved : 0;
       return sent > 0
-        ? { status: 'partial', sent, failed: payload.failed }
-        : { status: 'failed', failed: payload.failed };
+        ? { status: 'partial', sent, failed: payload.failed, unresolved }
+        : { status: 'failed', failed: payload.failed, unresolved };
     }
 
     // The function answered with a body, but not the { sent, failed } shape -- a
@@ -192,6 +195,14 @@ interface ToastPayload {
  * varies — and a manager who knows three people weren't emailed can go tell
  * them, which is the entire point.
  */
+/** The extra sentence for other unsent changes after a failed send. */
+function unresolvedNote(unresolved: number | null | undefined): string {
+  if (unresolved === null) return ' We could not check for other changes without a notification.';
+  const n = unresolved ?? 0;
+  if (n <= 0) return '';
+  return ` ${n} other change${n !== 1 ? 's' : ''} also ${n !== 1 ? 'have' : 'has'} no sent notification.`;
+}
+
 export function notificationToast(
   outcome: NotificationOutcome,
   { title, successDescription, skippedDescription }: NotificationToastCopy,
@@ -243,13 +254,13 @@ export function notificationToast(
     case 'partial':
       return {
         title: `${title} — some employees not notified`,
-        description: `${outcome.sent} notified, ${outcome.failed} could not be reached. Please contact them directly.`,
+        description: `${outcome.sent} notified, ${outcome.failed} could not be reached. Please contact them directly.${unresolvedNote(outcome.unresolved)}`,
         variant: 'destructive',
       };
     case 'failed':
       return {
         title: `${title} — nobody was notified`,
-        description: `All ${outcome.failed} notification${outcome.failed !== 1 ? 's' : ''} failed to send. Please tell your team directly.`,
+        description: `All ${outcome.failed} notification${outcome.failed !== 1 ? 's' : ''} failed to send. Please tell your team directly.${unresolvedNote(outcome.unresolved)}`,
         variant: 'destructive',
       };
     case 'error':

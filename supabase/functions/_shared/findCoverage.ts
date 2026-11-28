@@ -76,6 +76,20 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** The live shifts of one employee whose local start day is in the week. */
+function liveWeekShiftsOf(
+  employeeId: string,
+  shifts: CoverageShift[],
+  weekStart: string,
+  weekEnd: string,
+  tz: string,
+): CoverageShift[] {
+  return liveShiftsOf(employeeId, shifts).filter((s) => {
+    const day = localDate(s.start_time, tz);
+    return day >= weekStart && day <= weekEnd;
+  });
+}
+
 /** Paid hours of the live shifts of one employee whose local start day is in the week. */
 export function weekHours(
   employeeId: string,
@@ -85,10 +99,7 @@ export function weekHours(
   tz: string,
 ): number {
   let total = 0;
-  for (const s of liveShiftsOf(employeeId, shifts)) {
-    const day = localDate(s.start_time, tz);
-    if (day >= weekStart && day <= weekEnd) total += paidShiftHours(s);
-  }
+  for (const s of liveWeekShiftsOf(employeeId, shifts, weekStart, weekEnd, tz)) total += paidShiftHours(s);
   return round2(total);
 }
 
@@ -100,12 +111,8 @@ export function weekDays(
   weekEnd: string,
   tz: string,
 ): Set<string> {
-  const days = new Set<string>();
-  for (const s of liveShiftsOf(employeeId, shifts)) {
-    const day = localDate(s.start_time, tz);
-    if (day >= weekStart && day <= weekEnd) days.add(day);
-  }
-  return days;
+  const weekShifts = liveWeekShiftsOf(employeeId, shifts, weekStart, weekEnd, tz);
+  return new Set(weekShifts.map((s) => localDate(s.start_time, tz)));
 }
 
 /**
@@ -253,6 +260,7 @@ export function rankCoverage(input: RankInput): { candidates: Candidate[]; exclu
   for (const e of input.employees) {
     const row = rows.get(e.id);
     if (!row) throw new Error(`No conflict check for employee ${e.id}`);
+    // The overlap reasons go in first, then the SQL reasons in their order.
     const reasons: Note<HardCode>[] = [];
     const flags: Note<SoftCode>[] = [];
 
@@ -278,9 +286,6 @@ export function rankCoverage(input: RankInput): { candidates: Candidate[]; exclu
         timeOff ??= { status: c.status ?? "pending", start_date: c.start_date, end_date: c.end_date };
       }
     }
-    // Overlap first, then the SQL reasons in their order. Stable for the reader.
-    reasons.sort((a, b) => (a.code === "overlap" ? 0 : 1) - (b.code === "overlap" ? 0 : 1));
-
     if (reasons.length > 0) {
       excluded.push({ employee_id: e.id, name: e.name, reasons });
       continue;

@@ -16,7 +16,7 @@ design does not name. Commit each task with explicit paths only.
    other restaurant skipped, `p_end <= p_start` raises, a 26 h window
    raises, `anon` has no EXECUTE.
 2. Run `npm run test:db`. Expect a failure.
-3. Write `supabase/migrations/20261128120000_get_slot_conflicts.sql`.
+3. Write `supabase/migrations/20261128154700_get_slot_conflicts.sql`.
 4. Run `npm run db:reset` and `npm run test:db`. Expect a pass.
 5. Seed 500 employees on the local database and run
    `EXPLAIN (ANALYZE, BUFFERS)` for an overnight slot. Write the time in

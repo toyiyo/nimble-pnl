@@ -178,7 +178,7 @@ Sort `candidates` by these keys, in order:
 
 ### 5.1 New SQL function `get_slot_conflicts`
 
-New migration `supabase/migrations/20261128120000_get_slot_conflicts.sql`.
+New migration `supabase/migrations/20261128154700_get_slot_conflicts.sql`.
 It returns **one row for each active employee**, so the row count is the
 employee count (500 or fewer), not the conflict count.
 

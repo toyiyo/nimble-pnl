@@ -15,9 +15,18 @@
  * Time helpers (design D1, D3): `sameInstant` compares two timestamps to the
  * microsecond. `resolveInputTime` reads a tool input time. `showTime` gives
  * a UTC string and a restaurant-local string for a preview.
+ *
+ * Notification helpers (design D2): `previewRecipients` gives the employees
+ * that a confirm notifies. `notifyStatusFrom` maps the `notify-shift-changed`
+ * answer to a status. `notifyStatusWithoutCall` gives the status when the
+ * tool does not call the function.
  */
 
 import { formatInstant, parseWallClock } from './labor/restaurantClock.ts';
+import {
+  deriveShiftChangeRecipients,
+  type ShiftChangeRecipient,
+} from './shiftChangedNotification.ts';
 
 export interface PreviewTokenInput {
   restaurantId: string;
@@ -211,4 +220,75 @@ export function showTime(iso: string, tz: string): { utc: string; local: string 
   const micros = toMicros(iso);
   const at = micros === null ? new Date(iso) : new Date(Number(micros / 1000n));
   return { utc: at.toISOString(), local: formatInstant(at, tz, 'EEE MMM d, h:mm a') };
+}
+
+export type ShiftWriteOp = 'create' | 'update' | 'delete';
+
+export interface PreviewRecipientsInput {
+  published: boolean;
+  notify: boolean;
+  op: ShiftWriteOp;
+  beforeEmployeeId: string | null;
+  afterEmployeeId: string | null;
+}
+
+/**
+ * Design D2 recipient table. A create, a draft, or notify false notifies
+ * nobody. For a published update or delete, the rule comes from
+ * `deriveShiftChangeRecipients` on a synthetic change log row. Thus the
+ * preview and the edge function use one rule.
+ */
+export function previewRecipients(input: PreviewRecipientsInput): ShiftChangeRecipient[] {
+  if (input.op === 'create' || !input.published || !input.notify) return [];
+  const before = { employee_id: input.beforeEmployeeId };
+  if (input.op === 'delete') {
+    return deriveShiftChangeRecipients({ change_type: 'deleted', before_data: before, after_data: null });
+  }
+  return deriveShiftChangeRecipients({
+    change_type: 'updated',
+    before_data: before,
+    after_data: { employee_id: input.afterEmployeeId },
+  });
+}
+
+export type NotifyStatus =
+  | 'sent'
+  | 'partial'
+  | 'already_sent'
+  | 'none_needed'
+  | 'failed'
+  | 'not_requested';
+
+export interface NotifyAnswer {
+  httpStatus?: number;
+  body?: unknown;
+  thrown?: unknown;
+}
+
+const countOf = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : 0;
+
+/**
+ * Design D2 status table for a call to `notify-shift-changed`. A thrown
+ * error, a non-200 status, or an unknown 200 body gives `failed`.
+ */
+export function notifyStatusFrom(answer: NotifyAnswer): NotifyStatus {
+  if (answer.thrown !== undefined || answer.httpStatus !== 200) return 'failed';
+  const body = answer.body;
+  if (typeof body !== 'object' || body === null) return 'failed';
+  const record = body as Record<string, unknown>;
+  const sent = countOf(record.sent);
+  const failed = countOf(record.failed);
+  if (sent > 0) return failed > 0 ? 'partial' : 'sent';
+  if (record.alreadyNotified === true) return 'already_sent';
+  return failed > 0 ? 'failed' : 'none_needed';
+}
+
+/**
+ * Design D2 "no call" row. A published shift with notify false gives
+ * `not_requested`. A draft, or a published shift with no recipients, gives
+ * `none_needed`.
+ */
+export function notifyStatusWithoutCall(input: { published: boolean; notify: boolean }): NotifyStatus {
+  return input.published && !input.notify ? 'not_requested' : 'none_needed';
 }

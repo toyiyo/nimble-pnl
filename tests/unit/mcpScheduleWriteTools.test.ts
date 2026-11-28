@@ -8,6 +8,7 @@ import {
   ShiftWriteError,
   SHIFT_WRITE_COLUMNS,
   simulateScheduleChange,
+  runScheduleWriteTool,
 } from '../../supabase/functions/_shared/mcpScheduleWriteTools';
 import { checkPreviewToken, createdShiftId } from '../../supabase/functions/_shared/mcpScheduleWritePreview';
 
@@ -712,5 +713,33 @@ describe('simulateScheduleChange', () => {
     expect(out.changes[0]).toMatchObject({ action: 'delete_shift', shift_id: 's-1', after: null });
     expect(state.mutations).toEqual([]);
     expect(state.rows.shifts.some((r) => r.id === 's-1')).toBe(true);
+  });
+});
+
+describe('runScheduleWriteTool (T10)', () => {
+  const ctx = { restaurantId: 'r1', tz: 'America/Chicago', now: new Date('2026-12-01T12:00:00Z') };
+  const noDb = new Proxy({}, { get: () => { throw new Error('no DB call expected'); } });
+
+  it('maps a ShiftWriteError of the preview to { ok: false, error }', async () => {
+    const out = await runScheduleWriteTool(noDb, ctx, 'update_shift', { notify: true });
+    expect(out).toEqual({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'shift_id is required.' } });
+  });
+
+  it('sends confirmed: true to the confirm, which needs a token', async () => {
+    const out = await runScheduleWriteTool(noDb, ctx, 'delete_shift', { shift_id: 's1', notify: false, confirmed: true });
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.error.code).toBe('PREVIEW_REQUIRED');
+  });
+
+  it('maps a bad simulate call to INVALID_ARGUMENTS', async () => {
+    const out = await runScheduleWriteTool(noDb, ctx, 'simulate_schedule_change', { changes: [] });
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.error.code).toBe('INVALID_ARGUMENTS');
+  });
+
+  it('rejects a tool that is not a schedule tool', async () => {
+    const out = await runScheduleWriteTool(noDb, ctx, 'get_kpis', {});
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.error.code).toBe('INVALID_ARGUMENTS');
   });
 });

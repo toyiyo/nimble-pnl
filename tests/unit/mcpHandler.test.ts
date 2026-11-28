@@ -320,6 +320,16 @@ describe('handleMcpRequest transport', () => {
     expect(instructions).toMatch(/clear yes/);
   });
 
+  it('tells Claude to send the preview_token and to preview again on STALE_PREVIEW', async () => {
+    const res = await handleMcpRequest(
+      rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }),
+      makeDeps(),
+    );
+    const { instructions } = (await res.json()).result;
+    expect(instructions).toMatch(/preview_token/);
+    expect(instructions).toMatch(/STALE_PREVIEW/);
+  });
+
   it('answers initialize with tools capability and the chosen version', async () => {
     const res = await handleMcpRequest(
       rpc({

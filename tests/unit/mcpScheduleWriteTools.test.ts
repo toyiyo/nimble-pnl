@@ -8,7 +8,7 @@ import {
   ShiftWriteError,
   SHIFT_WRITE_COLUMNS,
 } from '../../supabase/functions/_shared/mcpScheduleWriteTools';
-import { checkPreviewToken } from '../../supabase/functions/_shared/mcpScheduleWritePreview';
+import { checkPreviewToken, createdShiftId } from '../../supabase/functions/_shared/mcpScheduleWritePreview';
 
 type Row = Record<string, unknown>;
 
@@ -18,7 +18,9 @@ interface FakeState {
   rpcCalls: { name: string; args: Row }[];
   rpcData: Record<string, unknown>;
   selects: { table: string; columns: string; eqs: [string, unknown][] }[];
-  mutations: { table: string; kind: 'update' | 'delete'; values: Row | null; eqs: [string, unknown][] }[];
+  mutations: { table: string; kind: 'update' | 'delete' | 'insert'; values: Row | null; eqs: [string, unknown][] }[];
+  /** An error that the next insert gives, for example a `23505`. */
+  insertError: { code: string; message: string } | null;
   invokes: { name: string; body: unknown }[];
   invokeResult: () => Promise<{ data: unknown; error: unknown }>;
   /** The updated_at that the fake BEFORE UPDATE trigger writes. */
@@ -33,6 +35,7 @@ const state: FakeState = {
   selects: [],
   mutations: [],
   invokes: [],
+  insertError: null,
   invokeResult: async () => ({ data: null, error: null }),
   nextUpdatedAt: '',
 };
@@ -64,6 +67,12 @@ function makeSupabase() {
         const hit = all.filter((r) => filters.every((f) => f(r))).slice(0, max);
         if (!mutation) return { data: hit, error: null };
         state.mutations.push({ ...mutation, eqs: call.eqs });
+        if (mutation.kind === 'insert') {
+          if (state.insertError) return { data: null, error: state.insertError };
+          const added = { ...mutation.values, updated_at: state.nextUpdatedAt };
+          state.rows[table] = [...all, added];
+          return { data: [{ ...added }], error: null };
+        }
         if (mutation.kind === 'delete') {
           state.rows[table] = all.filter((r) => !hit.includes(r));
           return { data: hit.map((r) => ({ ...r })), error: null };
@@ -74,6 +83,7 @@ function makeSupabase() {
       const chain: Record<string, unknown> = {
         update: (v: Row) => ((mutation = { table, kind: 'update', values: v, eqs: [] }), chain),
         delete: () => ((mutation = { table, kind: 'delete', values: null, eqs: [] }), chain),
+        insert: (v: Row) => ((mutation = { table, kind: 'insert', values: v, eqs: [] }), chain),
         select: (c: string) => ((call.columns = c), chain),
         eq: (c: string, v: unknown) => (call.eqs.push([c, v]), filters.push((r) => r[c] === v), chain),
         neq: (c: string, v: unknown) => (filters.push((r) => r[c] !== v), chain),
@@ -153,6 +163,7 @@ beforeEach(() => {
   state.selects = [];
   state.mutations = [];
   state.invokes = [];
+  state.insertError = null;
   state.invokeResult = async () => ({ data: { sent: 1, failed: 0 }, error: null });
   state.nextUpdatedAt = '2026-11-28T15:00:01.111111+00:00';
 });
@@ -475,5 +486,129 @@ describe('confirmShiftWrite', () => {
     expect(state.invokes).toEqual([{ name: 'notify-shift-changed', body: { changeLogId: 'log-mine' } }]);
     expect(result.changed).toBe(true);
     expect(result.notification.notified.map((n) => n.name)).toEqual(['Ana']);
+  });
+});
+
+describe('create_shift', () => {
+  const createArgs = {
+    employee_id: 'e-ben',
+    start: '2026-12-03T22:00:00Z',
+    end: '2026-12-04T03:00:00Z',
+    position: 'Host',
+    notify: true,
+  };
+  const inserts = () => state.mutations.filter((m) => m.table === 'shifts' && m.kind === 'insert');
+
+  async function confirmCreate(args: Row = createArgs) {
+    const p = await buildPreview(makeSupabase(), CTX, 'create_shift', args);
+    state.selects = [];
+    return { args: { ...args, confirmed: true, preview_token: p.preview_token }, preview: p };
+  }
+
+  it('previews a draft with no before side, the new id, and nobody to notify', async () => {
+    const p = await buildPreview(makeSupabase(), CTX, 'create_shift', createArgs);
+    expect(p.action).toBe('create_shift');
+    expect(p.before).toBeNull();
+    expect(p.after?.employee.name).toBe('Ben');
+    expect(p.after?.position).toBe('Host');
+    expect(p.published).toBe(false);
+    expect(p.shift_id).toBe(createdShiftId(p.preview_token));
+    expect(p.notifications.will_notify).toEqual([]);
+    expect(p.notifications.note).toMatch(/draft/i);
+    expect(p.notifications.note).toMatch(/nobody/i);
+    expect(inserts()).toHaveLength(0);
+  });
+
+  it('gives INVALID_ARGUMENTS without a required field', async () => {
+    for (const key of ['employee_id', 'start', 'end', 'position']) {
+      const args: Row = { ...createArgs };
+      delete args[key];
+      expect(await codeOf(buildPreview(makeSupabase(), CTX, 'create_shift', args))).toBe('INVALID_ARGUMENTS');
+    }
+  });
+
+  it('gives EMPLOYEE_NOT_FOUND for an inactive employee', async () => {
+    const args = { ...createArgs, employee_id: 'e-old' };
+    expect(await codeOf(buildPreview(makeSupabase(), CTX, 'create_shift', args))).toBe('EMPLOYEE_NOT_FOUND');
+  });
+
+  it('inserts with the explicit id from the token and both publish flags false', async () => {
+    const { args, preview } = await confirmCreate();
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'create_shift', args);
+    const [m] = inserts();
+    expect(m.values).toMatchObject({
+      id: createdShiftId(preview.preview_token),
+      restaurant_id: RID,
+      employee_id: 'e-ben',
+      position: 'Host',
+      is_published: false,
+      locked: false,
+      source: 'manual',
+      status: 'scheduled',
+    });
+    expect(Date.parse(String(m.values?.start_time))).toBe(Date.parse('2026-12-03T22:00:00Z'));
+    expect(result).toEqual({
+      action: 'create_shift',
+      changed: true,
+      shift_id: createdShiftId(preview.preview_token),
+      notification: { status: 'none_needed', notified: [] },
+    });
+    expect(state.invokes).toHaveLength(0);
+  });
+
+  it('gives DUPLICATE_SHIFT and the existing row for a 23505 on the insert', async () => {
+    const { args, preview } = await confirmCreate();
+    const id = createdShiftId(preview.preview_token);
+    state.rows.shifts.push(
+      shift(id, { employee_id: 'e-ben', start_time: '2026-12-09T22:00:00+00:00', end_time: '2026-12-10T03:00:00+00:00' }),
+    );
+    state.insertError = { code: '23505', message: 'duplicate key value violates unique constraint "shifts_pkey"' };
+    let err: unknown;
+    try {
+      await confirmShiftWrite(makeSupabase(), CTX, 'create_shift', args);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ShiftWriteError);
+    expect((err as ShiftWriteError).code).toBe('DUPLICATE_SHIFT');
+    expect((err as ShiftWriteError).shift?.id).toBe(id);
+    expect(inserts()).toHaveLength(1);
+  });
+
+  it('gives DUPLICATE_SHIFT with 0 insert calls for a copy that the read check finds', async () => {
+    const { args } = await confirmCreate();
+    state.rows.shifts.push(
+      shift('s-copy', { employee_id: 'e-ben', start_time: '2026-12-03T22:00:00+00:00', end_time: '2026-12-04T03:00:00+00:00' }),
+    );
+    let err: unknown;
+    try {
+      await confirmShiftWrite(makeSupabase(), CTX, 'create_shift', args);
+    } catch (e) {
+      err = e;
+    }
+    expect((err as ShiftWriteError).code).toBe('DUPLICATE_SHIFT');
+    expect((err as ShiftWriteError).shift?.id).toBe('s-copy');
+    expect(inserts()).toHaveLength(0);
+  });
+
+  it('ignores a cancelled copy in the read check', async () => {
+    const { args } = await confirmCreate();
+    state.rows.shifts.push(
+      shift('s-gone', {
+        employee_id: 'e-ben',
+        start_time: '2026-12-03T22:00:00+00:00',
+        end_time: '2026-12-04T03:00:00+00:00',
+        status: 'cancelled',
+      }),
+    );
+    await confirmShiftWrite(makeSupabase(), CTX, 'create_shift', args);
+    expect(inserts()).toHaveLength(1);
+  });
+
+  it('gives PREVIEW_MISMATCH for changed args, with no insert', async () => {
+    const { args } = await confirmCreate();
+    const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'create_shift', { ...args, position: 'Server' }));
+    expect(code).toBe('PREVIEW_MISMATCH');
+    expect(inserts()).toHaveLength(0);
   });
 });

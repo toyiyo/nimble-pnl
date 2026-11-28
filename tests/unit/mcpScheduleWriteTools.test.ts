@@ -578,7 +578,7 @@ describe('create_shift', () => {
   it('gives DUPLICATE_SHIFT with 0 insert calls for a copy that the read check finds', async () => {
     const { args } = await confirmCreate();
     state.rows.shifts.push(
-      shift('s-copy', { employee_id: 'e-ben', start_time: '2026-12-03T22:00:00+00:00', end_time: '2026-12-04T03:00:00+00:00' }),
+      shift('s-copy', { employee_id: 'e-ben', start_time: '2026-12-03T22:00:00.000Z', end_time: '2026-12-04T03:00:00.000Z' }),
     );
     let err: unknown;
     try {
@@ -596,8 +596,8 @@ describe('create_shift', () => {
     state.rows.shifts.push(
       shift('s-gone', {
         employee_id: 'e-ben',
-        start_time: '2026-12-03T22:00:00+00:00',
-        end_time: '2026-12-04T03:00:00+00:00',
+        start_time: '2026-12-03T22:00:00.000Z',
+        end_time: '2026-12-04T03:00:00.000Z',
         status: 'cancelled',
       }),
     );

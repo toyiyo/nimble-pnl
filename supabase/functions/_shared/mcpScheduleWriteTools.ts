@@ -1,6 +1,6 @@
 /**
- * MCP shift write tools: the load and the preview of `update_shift` and
- * `delete_shift` (design sections 3 and 4).
+ * MCP shift write tools: the load and the preview of `update_shift`,
+ * `delete_shift`, and `create_shift` (design sections 3 and 4, D8).
  *
  * The preview reads the shift, the employees, the shifts of a window around
  * the change, the conflict RPCs, the open trades, and the labor inputs. It
@@ -20,6 +20,7 @@ import {
   hourLimitConflict,
   laborDelta,
   checkPreviewToken,
+  createdShiftId,
   makePreviewToken,
   notifyStatusFrom,
   notifyStatusWithoutCall,
@@ -45,19 +46,23 @@ import { hasPayRatesCapability, hasPosSalesCapability } from './tools-registry.t
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Client = any;
 
-export type ShiftWriteTool = 'update_shift' | 'delete_shift';
+export type ShiftWriteTool = 'update_shift' | 'delete_shift' | 'create_shift';
 
 export type ShiftWriteErrorCode =
   | 'INVALID_ARGUMENTS'
   | 'SHIFT_NOT_FOUND'
   | 'EMPLOYEE_NOT_FOUND'
   | 'SERIES_PARENT'
+  | 'DUPLICATE_SHIFT'
   | 'PREVIEW_REQUIRED'
   | 'PREVIEW_MISMATCH'
   | 'STALE_PREVIEW'
   | 'TOOL_PERMISSION_DENIED';
 
 export class ShiftWriteError extends Error {
+  /** For `DUPLICATE_SHIFT`: the shift that exists (design D8). */
+  shift?: ShiftForWrite;
+
   constructor(public readonly code: ShiftWriteErrorCode, message: string) {
     super(message);
     this.name = 'ShiftWriteError';
@@ -126,8 +131,12 @@ export function previewTokenInputFor(
   restaurantId: string,
   tool: ShiftWriteTool,
   args: Record<string, unknown>,
-  updatedAt: string,
+  updatedAt: string | null,
 ): PreviewTokenInput {
+  if (tool === 'create_shift') {
+    // D8: the token of a create hashes the args only.
+    return { restaurantId, tool, shiftId: null, updatedAt: null, args: changeArgsOf(args), notify: args.notify === true };
+  }
   return {
     restaurantId,
     tool,
@@ -154,7 +163,7 @@ interface ShiftSide {
 }
 
 /** Checks the args and gives the shift after the change. */
-function resolveAfter(shift: ShiftForWrite, args: Record<string, unknown>, tz: string): ShiftSide {
+function resolveAfter(shift: ShiftSide, args: Record<string, unknown>, tz: string): ShiftSide {
   const change = changeArgsOf(args);
   if (Object.keys(change).length === 0) fail('INVALID_ARGUMENTS', 'Give at least one field to change.');
   const time = (key: 'start' | 'end', current: string): string => {
@@ -188,6 +197,15 @@ function resolveAfter(shift: ShiftForWrite, args: Record<string, unknown>, tz: s
     fail('INVALID_ARGUMENTS', 'end must be after start.');
   }
   return after;
+}
+
+/** Checks the args of `create_shift` and gives the new shift. */
+function resolveCreate(args: Record<string, unknown>, tz: string): ShiftSide {
+  for (const key of ['employee_id', 'start', 'end', 'position'] as const) {
+    if (args[key] === undefined || args[key] === null || args[key] === '') fail('INVALID_ARGUMENTS', `${key} is required.`);
+  }
+  const blank: ShiftSide = { employee_id: '', start_time: '', end_time: '', break_duration: 0, position: null, notes: null };
+  return resolveAfter(blank, args, tz);
 }
 
 interface EmployeeInfo {
@@ -337,7 +355,7 @@ async function loadLabor(
   supabase: Client,
   ctx: PreviewContext,
   shiftId: string,
-  before: ShiftSide,
+  before: ShiftSide | null,
   after: ShiftSide | null,
 ): Promise<LaborDeltaDay[] | Hidden> {
   const { restaurantId, tz, now } = ctx;
@@ -386,7 +404,7 @@ async function loadLabor(
     break_duration: s.break_duration ?? 0,
   });
   return laborDelta({
-    shiftsBefore: [...others, asLabor(before)],
+    shiftsBefore: before ? [...others, asLabor(before)] : others,
     shiftsAfter: after ? [...others, asLabor(after)] : others,
     employees: employees.rows,
     days,
@@ -412,20 +430,82 @@ export interface ShiftWritePreview {
   shift_id: string;
   published: boolean;
   tz: string;
-  before: PreviewSide;
+  /** Null for a create. */
+  before: PreviewSide | null;
   after: PreviewSide | null;
   notifications: { will_notify: { id: string; name: string | null; role: string }[]; note: string | null };
   conflicts: MarkedConflict[];
   labor: LaborDeltaDay[] | Hidden;
 }
 
-/** The preview result of design section 4 for `update_shift` or `delete_shift`. */
+function previewSide(s: ShiftSide, tz: string, employees: Map<string, EmployeeInfo>): PreviewSide {
+  return {
+    employee: { id: s.employee_id, name: employees.get(s.employee_id)?.name ?? null },
+    start: showTime(s.start_time, tz),
+    end: showTime(s.end_time, tz),
+    break: s.break_duration,
+    position: s.position,
+    notes: s.notes,
+  };
+}
+
+const DRAFT_NOTE = 'This shift is a draft. Nobody gets a notification.';
+
+/** Checks the args of `create_shift` and the employee. The preview and the confirm use it. */
+async function checkCreate(supabase: Client, ctx: PreviewContext, args: Record<string, unknown>) {
+  if (typeof args.notify !== 'boolean') fail('INVALID_ARGUMENTS', 'notify must be true or false.');
+  const after = resolveCreate(args, ctx.tz);
+  const employees = await loadEmployees(supabase, ctx.restaurantId, [after.employee_id]);
+  if (employees.get(after.employee_id)?.is_active !== true) {
+    fail('EMPLOYEE_NOT_FOUND', `No active employee ${after.employee_id} in this restaurant.`);
+  }
+  return { after, employees };
+}
+
+/** The preview of `create_shift`. The shift id is the id that the confirm inserts (D8). */
+async function buildCreatePreview(
+  supabase: Client,
+  ctx: PreviewContext,
+  args: Record<string, unknown>,
+): Promise<ShiftWritePreview> {
+  const { restaurantId, tz } = ctx;
+  const { after, employees } = await checkCreate(supabase, ctx, args);
+  const previewToken = await makePreviewToken(previewTokenInputFor(restaurantId, 'create_shift', args, null));
+  const shiftId = createdShiftId(previewToken);
+  const [window, rpcFor, labor] = await Promise.all([
+    loadWindowShifts(supabase, restaurantId, [after.employee_id], [after.start_time, after.end_time]),
+    rpcConflicts(supabase, restaurantId, shiftId, [after]),
+    loadLabor(supabase, ctx, shiftId, null, after),
+  ]);
+  const weekStart = weekStartDateStr(toBusinessDay(after.start_time, tz));
+  const set = [...window, { id: shiftId, status: 'scheduled', ...after }];
+  const conflicts = [
+    ...shiftSetConflicts(set, shiftId, employees, [{ employeeId: after.employee_id, weekStart }], tz),
+    ...rpcFor(after),
+  ];
+  return {
+    action: 'create_shift',
+    preview: true,
+    preview_token: previewToken,
+    shift_id: shiftId,
+    published: false,
+    tz,
+    before: null,
+    after: previewSide(after, tz, employees),
+    notifications: { will_notify: [], note: DRAFT_NOTE },
+    conflicts: diffConflicts([], conflicts),
+    labor,
+  };
+}
+
+/** The preview result of design section 4. */
 export async function buildPreview(
   supabase: Client,
   ctx: PreviewContext,
   tool: ShiftWriteTool,
   args: Record<string, unknown>,
 ): Promise<ShiftWritePreview> {
+  if (tool === 'create_shift') return buildCreatePreview(supabase, ctx, args);
   const { restaurantId, tz } = ctx;
   if (typeof args.shift_id !== 'string' || args.shift_id === '') fail('INVALID_ARGUMENTS', 'shift_id is required.');
   if (typeof args.notify !== 'boolean') fail('INVALID_ARGUMENTS', 'notify must be true or false.');
@@ -482,14 +562,7 @@ export async function buildPreview(
   ];
 
   const nameOf = (id: string) => employees.get(id)?.name ?? null;
-  const side = (s: ShiftSide): PreviewSide => ({
-    employee: { id: s.employee_id, name: nameOf(s.employee_id) },
-    start: showTime(s.start_time, tz),
-    end: showTime(s.end_time, tz),
-    break: s.break_duration,
-    position: s.position,
-    notes: s.notes,
-  });
+  const side = (s: ShiftSide) => previewSide(s, tz, employees);
   const recipients = previewRecipients({
     published: shift.is_published,
     notify,
@@ -498,7 +571,7 @@ export async function buildPreview(
     afterEmployeeId: after?.employee_id ?? null,
   });
   const note = !shift.is_published
-    ? 'This shift is a draft. Nobody gets a notification.'
+    ? DRAFT_NOTE
     : notify
       ? null
       : 'notify is false. Nobody gets a notification.';
@@ -546,16 +619,21 @@ const COLUMN_OF: Record<(typeof CHANGE_FIELDS)[number], keyof ShiftSide> = {
 /** Design D9 and fact 18: a scope `this` edit of a recurring shift detaches it. */
 const DETACH = { recurrence_parent_id: null, is_recurring: false, recurrence_pattern: null };
 
-/** D1 step 1. Gives the raw `updated_at` of the token. */
-async function tokenUpdatedAt(restaurantId: string, tool: ShiftWriteTool, args: Record<string, unknown>): Promise<string> {
+/** D1 step 1. Gives the raw `updated_at` of the token. It is null for a create. */
+async function tokenUpdatedAt(
+  restaurantId: string,
+  tool: ShiftWriteTool,
+  args: Record<string, unknown>,
+): Promise<string | null> {
   const token = args.preview_token;
   if (typeof token !== 'string' || token === '') {
     return fail('PREVIEW_REQUIRED', 'Call the tool with preview: true first, then confirm with its preview_token.');
   }
   const u = readPreviewToken(token)?.updatedAt;
-  const ok = typeof u === 'string' && (await checkPreviewToken(token, previewTokenInputFor(restaurantId, tool, args, u))) === 'ok';
+  const shapeOk = tool === 'create_shift' ? u === null : typeof u === 'string';
+  const ok = shapeOk && (await checkPreviewToken(token, previewTokenInputFor(restaurantId, tool, args, u ?? null))) === 'ok';
   if (!ok) return fail('PREVIEW_MISMATCH', 'The args are not the args of the preview. Run the preview again.');
-  return u as string;
+  return u ?? null;
 }
 
 /** D1 step 3: the write changed zero rows. Find out why. */
@@ -616,19 +694,72 @@ async function findChangeLogId(
   return rows.find((r) => sameInstant(r.before_data?.updated_at, committedAt))?.id ?? null;
 }
 
-/** The confirm of `update_shift` or `delete_shift`. It writes the shift and notifies by design D2. */
+const duplicate = (row: ShiftForWrite): never => {
+  const err = new ShiftWriteError('DUPLICATE_SHIFT', `The shift ${row.id} exists with this employee, start, and end.`);
+  err.shift = row;
+  throw err;
+};
+
+/** The confirm of `create_shift` (D8). It inserts a draft with the id from the token. Nobody gets a notification. */
+async function confirmCreate(supabase: Client, ctx: PreviewContext, args: Record<string, unknown>): Promise<ShiftWriteResult> {
+  const { restaurantId } = ctx;
+  if (typeof args.notify !== 'boolean') fail('INVALID_ARGUMENTS', 'notify must be true or false.');
+  await tokenUpdatedAt(restaurantId, 'create_shift', args);
+  const { after } = await checkCreate(supabase, ctx, args);
+  const id = createdShiftId(args.preview_token as string);
+
+  // A copy from another path: a not-cancelled shift with the same employee, start, and end.
+  const copyRes = await supabase
+    .from('shifts')
+    .select(SHIFT_WRITE_COLUMNS)
+    .eq('restaurant_id', restaurantId)
+    .eq('employee_id', after.employee_id)
+    .eq('start_time', after.start_time)
+    .eq('end_time', after.end_time)
+    .neq('status', 'cancelled')
+    .limit(1);
+  const copy = (must<ShiftForWrite[] | null>(copyRes, 'duplicate check') ?? [])[0];
+  if (copy) return duplicate(copy);
+
+  const res = await supabase
+    .from('shifts')
+    .insert({
+      id,
+      restaurant_id: restaurantId,
+      ...after,
+      is_published: false,
+      locked: false,
+      source: 'manual',
+      status: 'scheduled',
+    })
+    .select(SHIFT_WRITE_COLUMNS);
+  if (res.error?.code === '23505') {
+    // A replay of the same confirm: the id from the token exists.
+    return duplicate(await loadShiftForWrite(supabase, restaurantId, id));
+  }
+  must(res, 'shift insert');
+  return {
+    action: 'create_shift',
+    changed: true,
+    shift_id: id,
+    notification: { status: notifyStatusWithoutCall({ published: false, notify: args.notify as boolean }), notified: [] },
+  };
+}
+
+/** The confirm of a shift write. It writes the shift and notifies by design D2. */
 export async function confirmShiftWrite(
   supabase: Client,
   ctx: PreviewContext,
   tool: ShiftWriteTool,
   args: Record<string, unknown>,
 ): Promise<ShiftWriteResult> {
+  if (tool === 'create_shift') return confirmCreate(supabase, ctx, args);
   const { restaurantId, tz } = ctx;
   if (typeof args.shift_id !== 'string' || args.shift_id === '') fail('INVALID_ARGUMENTS', 'shift_id is required.');
   if (typeof args.notify !== 'boolean') fail('INVALID_ARGUMENTS', 'notify must be true or false.');
   const shiftId = args.shift_id as string;
   const notify = args.notify as boolean;
-  const u = await tokenUpdatedAt(restaurantId, tool, args);
+  const u = (await tokenUpdatedAt(restaurantId, tool, args)) as string;
 
   let row: { employee_id: string; is_published: boolean } | undefined;
   let beforeEmployeeId: string;

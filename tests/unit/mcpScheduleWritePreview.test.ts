@@ -4,6 +4,8 @@ import {
   canonicalJson,
   checkPreviewToken,
   createdShiftId,
+  diffConflicts,
+  hourLimitConflict,
   makePreviewToken,
   notifyStatusFrom,
   notifyStatusWithoutCall,
@@ -13,8 +15,13 @@ import {
   sameInstant,
   showTime,
   toMicros,
+  warningsToConflicts,
+  weeklyHours,
+  type HourShift,
+  type ShiftConflict,
   type PreviewTokenInput,
 } from '../../supabase/functions/_shared/mcpScheduleWritePreview.ts';
+import { findShiftWarnings } from '../../supabase/functions/_shared/shiftWarnings.ts';
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -318,5 +325,116 @@ describe('notifyStatusWithoutCall (design D2, no call row)', () => {
 
   it('published with notify true and no recipients gives none_needed', () => {
     expect(notifyStatusWithoutCall({ published: true, notify: true })).toBe('none_needed');
+  });
+});
+
+const EMP = 'emp-1';
+const TZ = 'America/Chicago';
+
+function hourShift(id: string, start: string, end: string, extra: Partial<HourShift> = {}): HourShift {
+  return { id, employee_id: EMP, start_time: start, end_time: end, status: 'scheduled', break_duration: 0, ...extra };
+}
+
+describe('weeklyHours', () => {
+  // Week of Monday 2026-11-23 in America/Chicago (UTC-6).
+  it('sums hours minus breaks for the employee in the restaurant week', () => {
+    const shifts = [
+      hourShift('a', '2026-11-23T15:00:00Z', '2026-11-23T23:00:00Z', { break_duration: 30 }),
+      hourShift('b', '2026-11-24T15:00:00Z', '2026-11-24T19:00:00Z'),
+    ];
+    expect(weeklyHours(shifts, EMP, '2026-11-23', TZ)).toBe(11.5);
+  });
+
+  it('skips cancelled shifts and shifts of other employees', () => {
+    const shifts = [
+      hourShift('a', '2026-11-23T15:00:00Z', '2026-11-23T23:00:00Z', { status: 'cancelled' }),
+      hourShift('b', '2026-11-24T15:00:00Z', '2026-11-24T19:00:00Z', { employee_id: 'emp-2' }),
+      hourShift('c', '2026-11-25T15:00:00Z', '2026-11-25T17:00:00Z'),
+    ];
+    expect(weeklyHours(shifts, EMP, '2026-11-23', TZ)).toBe(2);
+  });
+
+  it('counts a shift by its local start day, not its UTC day', () => {
+    // Sunday 2026-11-22 23:00 local is Monday 05:00 UTC: the week before.
+    // Sunday 2026-11-29 20:00 local is Monday 02:00 UTC: this week.
+    const shifts = [
+      hourShift('a', '2026-11-23T05:00:00Z', '2026-11-23T07:00:00Z'),
+      hourShift('b', '2026-11-30T02:00:00Z', '2026-11-30T05:00:00Z'),
+    ];
+    expect(weeklyHours(shifts, EMP, '2026-11-23', TZ)).toBe(3);
+  });
+});
+
+describe('hourLimitConflict', () => {
+  it('gives max_weekly_hours for an adult at 38h plus a 4h shift', () => {
+    const c = hourLimitConflict({ employeeId: EMP, hours: 38 + 4, dob: '1990-01-01', weekStart: '2026-11-23' });
+    expect(c).not.toBeNull();
+    expect(c?.type).toBe('max_weekly_hours');
+    expect(c?.employee_id).toBe(EMP);
+    expect(c?.detail).toContain('40');
+  });
+
+  it('gives no conflict for an adult at 40h', () => {
+    expect(hourLimitConflict({ employeeId: EMP, hours: 40, dob: '1990-01-01', weekStart: '2026-11-23' })).toBeNull();
+  });
+
+  it('uses the minor cap of 18h for an employee under 16', () => {
+    const c = hourLimitConflict({ employeeId: EMP, hours: 20, dob: '2012-01-01', weekStart: '2026-11-23' });
+    expect(c?.type).toBe('max_weekly_hours');
+    expect(c?.detail).toContain('18');
+    expect(hourLimitConflict({ employeeId: EMP, hours: 18, dob: '2012-01-01', weekStart: '2026-11-23' })).toBeNull();
+  });
+
+  it('uses the minor cap when the dob is masked and the view says minor', () => {
+    const c = hourLimitConflict({ employeeId: EMP, hours: 19, dob: null, weekStart: '2026-11-23', viewSaysMinor: true });
+    expect(c?.type).toBe('max_weekly_hours');
+  });
+});
+
+describe('warningsToConflicts', () => {
+  it('maps overlap to overlap and clopen to short_rest', () => {
+    const shifts = [
+      hourShift('a', '2026-11-23T15:00:00Z', '2026-11-23T20:00:00Z'),
+      hourShift('b', '2026-11-23T19:00:00Z', '2026-11-23T23:00:00Z'),
+      hourShift('c', '2026-11-24T04:00:00Z', '2026-11-24T08:00:00Z'),
+    ];
+    const conflicts = warningsToConflicts(findShiftWarnings(shifts), shifts);
+    const types = conflicts.map((c) => `${c.shift_id}:${c.type}:${c.other_id}`).sort();
+    expect(types).toEqual(['a:overlap:b', 'b:overlap:a', 'c:short_rest:b']);
+    expect(conflicts.every((c) => c.employee_id === EMP)).toBe(true);
+  });
+});
+
+describe('diffConflicts', () => {
+  const base = [
+    hourShift('a', '2026-11-23T15:00:00Z', '2026-11-23T20:00:00Z'),
+    hourShift('b', '2026-11-23T19:00:00Z', '2026-11-23T23:00:00Z'),
+  ];
+
+  it('marks a shift that becomes an overlap as new', () => {
+    const before = [base[0], hourShift('b', '2026-11-24T15:00:00Z', '2026-11-24T19:00:00Z')];
+    const b = warningsToConflicts(findShiftWarnings(before), before);
+    const a = warningsToConflicts(findShiftWarnings(base), base);
+    const marked = diffConflicts(b, a);
+    expect(marked.length).toBe(2);
+    expect(marked.every((c) => c.type === 'overlap' && c.new === true)).toBe(true);
+  });
+
+  it('marks an overlap that was there before as not new', () => {
+    const after = [...base, hourShift('c', '2026-11-25T15:00:00Z', '2026-11-25T17:00:00Z')];
+    const b = warningsToConflicts(findShiftWarnings(base), base);
+    const a = warningsToConflicts(findShiftWarnings(after), after);
+    const marked = diffConflicts(b, a);
+    expect(marked.length).toBe(2);
+    expect(marked.every((c) => c.new === false)).toBe(true);
+  });
+
+  it('keys on type, employee and other id', () => {
+    const before: ShiftConflict[] = [{ type: 'time_off', employee_id: EMP, other_id: null, shift_id: 'a', detail: 'x' }];
+    const after: ShiftConflict[] = [
+      { type: 'time_off', employee_id: EMP, other_id: null, shift_id: 'a', detail: 'x' },
+      { type: 'availability', employee_id: EMP, other_id: null, shift_id: 'a', detail: 'y' },
+    ];
+    expect(diffConflicts(before, after).map((c) => c.new)).toEqual([false, true]);
   });
 });

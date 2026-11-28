@@ -22,7 +22,9 @@
  * tool does not call the function.
  */
 
-import { formatInstant, parseWallClock } from './labor/restaurantClock.ts';
+import { formatInstant, parseWallClock, toBusinessDay, weekStartDateStr } from './labor/restaurantClock.ts';
+import { computeHourBudget } from './schedule-prompt-builder.ts';
+import { MIN_REST_HOURS, type ShiftWarning, type WarnShift } from './shiftWarnings.ts';
 import {
   deriveShiftChangeRecipients,
   type ShiftChangeRecipient,
@@ -291,4 +293,107 @@ export function notifyStatusFrom(answer: NotifyAnswer): NotifyStatus {
  */
 export function notifyStatusWithoutCall(input: { published: boolean; notify: boolean }): NotifyStatus {
   return input.published && !input.notify ? 'not_requested' : 'none_needed';
+}
+
+// ---------------------------------------------------------------------------
+// Conflict merge and hour check (D6)
+// ---------------------------------------------------------------------------
+
+export type ConflictType =
+  | 'overlap'
+  | 'short_rest'
+  | 'time_off'
+  | 'availability'
+  | 'max_weekly_hours'
+  | 'open_trade';
+
+export interface ShiftConflict {
+  type: ConflictType;
+  employee_id: string | null;
+  /** The other shift, trade, or request. `null` when there is none. */
+  other_id: string | null;
+  /** The shift that has the conflict. `null` for a week-level conflict. */
+  shift_id: string | null;
+  detail: string;
+}
+
+export interface MarkedConflict extends ShiftConflict {
+  new: boolean;
+}
+
+function conflictKey(c: ShiftConflict): string {
+  return JSON.stringify([c.type, c.employee_id, c.other_id]);
+}
+
+/** Marks each `after` conflict `new: true` when `before` has no conflict with the same key. */
+export function diffConflicts(before: ShiftConflict[], after: ShiftConflict[]): MarkedConflict[] {
+  const old = new Set(before.map(conflictKey));
+  return after.map((c) => ({ ...c, new: !old.has(conflictKey(c)) }));
+}
+
+export interface HourShift extends WarnShift {
+  /** Minutes (`shifts.break_duration`). */
+  break_duration: number | null;
+}
+
+const MS_PER_HOUR = 3_600_000;
+
+/**
+ * The scheduled hours of one employee in the restaurant week that starts on
+ * `weekStart`. Hours are net of breaks. Cancelled shifts do not count. A shift
+ * counts in the week of its local start day.
+ */
+export function weeklyHours(
+  shifts: HourShift[],
+  employeeId: string,
+  weekStart: string,
+  tz: string,
+): number {
+  let total = 0;
+  for (const s of shifts) {
+    if (s.employee_id !== employeeId || s.status === 'cancelled') continue;
+    if (weekStartDateStr(toBusinessDay(s.start_time, tz)) !== weekStart) continue;
+    const ms = Date.parse(s.end_time) - Date.parse(s.start_time);
+    const hours = ms / MS_PER_HOUR - (s.break_duration ?? 0) / 60;
+    if (hours > 0) total += hours;
+  }
+  return Math.round(total * 100) / 100;
+}
+
+export interface HourLimitInput {
+  employeeId: string;
+  /** The scheduled hours in the week after the change. */
+  hours: number;
+  dob: string | null | undefined;
+  weekStart: string;
+  viewSaysMinor?: boolean;
+}
+
+/** A `max_weekly_hours` conflict when `hours` is more than the cap of `computeHourBudget`. */
+export function hourLimitConflict(input: HourLimitInput): ShiftConflict | null {
+  const budget = computeHourBudget(input.dob, input.weekStart, input.viewSaysMinor ?? false);
+  if (input.hours <= budget.max_weekly_hours) return null;
+  const who = budget.is_minor ? 'minor ' : '';
+  return {
+    type: 'max_weekly_hours',
+    employee_id: input.employeeId,
+    other_id: null,
+    shift_id: null,
+    detail: `${input.hours}h scheduled in the week of ${input.weekStart} (${who}maximum ${budget.max_weekly_hours}h)`,
+  };
+}
+
+/** Maps editor warnings to conflicts: `overlap` to `overlap`, `clopen` to `short_rest`. */
+export function warningsToConflicts(warnings: ShiftWarning[], shifts: WarnShift[]): ShiftConflict[] {
+  const employeeOf = new Map(shifts.map((s) => [s.id, s.employee_id]));
+  return warnings.map((w) => ({
+    type: w.type === 'overlap' ? 'overlap' : 'short_rest',
+    employee_id: employeeOf.get(w.shift_id) ?? null,
+    other_id: w.other_shift_id,
+    shift_id: w.shift_id,
+    detail:
+      w.type === 'overlap'
+        ? `overlaps shift ${w.other_shift_id}`
+        : `${w.rest_hours}h rest before this shift (minimum ${MIN_REST_HOURS}h)`,
+  }));
 }

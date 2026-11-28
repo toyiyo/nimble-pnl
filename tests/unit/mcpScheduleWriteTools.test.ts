@@ -7,6 +7,7 @@ import {
   previewTokenInputFor,
   ShiftWriteError,
   SHIFT_WRITE_COLUMNS,
+  simulateScheduleChange,
 } from '../../supabase/functions/_shared/mcpScheduleWriteTools';
 import { checkPreviewToken, createdShiftId } from '../../supabase/functions/_shared/mcpScheduleWritePreview';
 
@@ -610,5 +611,106 @@ describe('create_shift', () => {
     const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'create_shift', { ...args, position: 'Server' }));
     expect(code).toBe('PREVIEW_MISMATCH');
     expect(inserts()).toHaveLength(0);
+  });
+});
+
+describe('simulateScheduleChange', () => {
+  const update = (id: string, over: Row = {}) => ({ action: 'update', shift_id: id, ...over });
+  const create = (day: number) => ({
+    action: 'create',
+    employee_id: 'e-ben',
+    start: `2026-12-${String(day).padStart(2, '0')}T10:00`,
+    end: `2026-12-${String(day).padStart(2, '0')}T14:00`,
+    position: 'Cook',
+  });
+  const windowReads = () =>
+    state.selects.filter((s) => s.table === 'shifts' && s.columns === 'id, employee_id, start_time, end_time, break_duration, status');
+  const targetReads = () => state.selects.filter((s) => s.table === 'shifts' && s.columns === SHIFT_WRITE_COLUMNS);
+
+  /** A client whose RPCs answer after 1 ms. It records the most conflict RPCs in flight at one time. */
+  function slowRpcSupabase() {
+    const base = makeSupabase();
+    const peak = { now: 0, max: 0 };
+    const rpc = async (name: string, args: Row) => {
+      const counted = name.startsWith('check_');
+      if (counted) peak.max = Math.max(peak.max, ++peak.now);
+      await new Promise((r) => setTimeout(r, 1));
+      if (counted) peak.now--;
+      return base.rpc(name, args);
+    };
+    return { client: { ...base, rpc }, peak };
+  }
+
+  it('gives INVALID_ARGUMENTS for 21 changes', async () => {
+    const changes = Array.from({ length: 21 }, (_, i) => create((i % 20) + 1));
+    expect(await codeOf(simulateScheduleChange(makeSupabase(), CTX, { changes }))).toBe('INVALID_ARGUMENTS');
+  });
+
+  it('gives INVALID_ARGUMENTS for no changes or an unknown action', async () => {
+    expect(await codeOf(simulateScheduleChange(makeSupabase(), CTX, { changes: [] }))).toBe('INVALID_ARGUMENTS');
+    expect(await codeOf(simulateScheduleChange(makeSupabase(), CTX, {}))).toBe('INVALID_ARGUMENTS');
+    const bad = { changes: [{ action: 'move', shift_id: 's-1' }] };
+    expect(await codeOf(simulateScheduleChange(makeSupabase(), CTX, bad))).toBe('INVALID_ARGUMENTS');
+  });
+
+  it('gives SHIFT_NOT_FOUND for a cross-restaurant shift_id', async () => {
+    const args = { changes: [update('s-x', { break: 10 })] };
+    expect(await codeOf(simulateScheduleChange(makeSupabase(), CTX, args))).toBe('SHIFT_NOT_FOUND');
+  });
+
+  it('gives EMPLOYEE_NOT_FOUND for an inactive employee', async () => {
+    const args = { changes: [{ ...create(3), employee_id: 'e-old' }] };
+    expect(await codeOf(simulateScheduleChange(makeSupabase(), CTX, args))).toBe('EMPLOYEE_NOT_FOUND');
+  });
+
+  it('applies the changes in order', async () => {
+    const args = { changes: [update('s-1', { break: 10 }), update('s-1', { position: 'Host' })] };
+    const out = await simulateScheduleChange(makeSupabase(), CTX, args);
+    expect(out.changes).toHaveLength(2);
+    expect(out.changes[0].after).toMatchObject({ break: 10, position: 'Server' });
+    expect(out.changes[1].before).toMatchObject({ break: 10, position: 'Server' });
+    expect(out.changes[1].after).toMatchObject({ break: 10, position: 'Host' });
+  });
+
+  it('gives INVALID_ARGUMENTS for a change to a shift that an earlier change deletes', async () => {
+    const args = { changes: [{ action: 'delete', shift_id: 's-1' }, update('s-1', { break: 10 })] };
+    expect(await codeOf(simulateScheduleChange(makeSupabase(), CTX, args))).toBe('INVALID_ARGUMENTS');
+  });
+
+  it('marks a conflict that the changes add as new', async () => {
+    const args = {
+      changes: [{ action: 'create', employee_id: 'e-ana', start: '2026-12-01T17:00', end: '2026-12-01T20:00', position: 'Bar' }],
+    };
+    const out = await simulateScheduleChange(makeSupabase(), CTX, args);
+    expect(out.changes[0].before).toBeNull();
+    expect(out.changes[0].conflicts.some((c) => c.type === 'overlap' && c.new)).toBe(true);
+  });
+
+  it('makes 1 target read, 1 window read, 1 sales call, and at most 6 RPCs at one time for 20 changes', async () => {
+    state.caps = { 'view:pay_rates': true, 'view:pos_sales': true };
+    state.rows.staffing_settings = [{ restaurant_id: RID, lookback_weeks: 4, target_labor_pct: 25 }];
+    for (let i = 2; i <= 11; i++) state.rows.shifts.push(shift(`s-${i}`, { start_time: `2026-12-${String(i).padStart(2, '0')}T22:00:00Z`, end_time: `2026-12-${String(i + 1).padStart(2, '0')}T03:00:00Z` }));
+    const changes = [
+      ...Array.from({ length: 10 }, (_, i) => update(`s-${i + 2}`, { break: 15 })),
+      ...Array.from({ length: 10 }, (_, i) => create(i + 10)),
+    ];
+    const { client, peak } = slowRpcSupabase();
+    const out = await simulateScheduleChange(client, CTX, { changes });
+    expect(out.changes).toHaveLength(20);
+    expect(targetReads().length).toBeLessThanOrEqual(1);
+    expect(windowReads().length).toBeLessThanOrEqual(1);
+    expect(state.rpcCalls.filter((c) => c.name === 'get_hourly_sales_pattern')).toHaveLength(1);
+    expect(state.rpcCalls.filter((c) => c.name === 'check_timeoff_conflict').length).toBeGreaterThan(0);
+    expect(peak.max).toBeLessThanOrEqual(6);
+    expect(Array.isArray(out.labor)).toBe(true);
+    expect(state.mutations).toEqual([]);
+    expect(state.invokes).toEqual([]);
+  });
+
+  it('writes nothing for a delete', async () => {
+    const out = await simulateScheduleChange(makeSupabase(), CTX, { changes: [{ action: 'delete', shift_id: 's-1' }] });
+    expect(out.changes[0]).toMatchObject({ action: 'delete_shift', shift_id: 's-1', after: null });
+    expect(state.mutations).toEqual([]);
+    expect(state.rows.shifts.some((r) => r.id === 's-1')).toBe(true);
   });
 });

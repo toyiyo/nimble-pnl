@@ -4,7 +4,8 @@
  * MCP tools for employee availability: get_availability,
  * update_availability, and add_availability_exception.
  *
- * Pure section: input parse and the time conversion of exceptions.
+ * Pure section: input parse, the time conversion of exceptions, and the
+ * conflict check.
  * Recurring rows store the restaurant wall clock. Exception rows store
  * UTC clock values. The writer uses the rule of the UI converter, but it does
  * not depend on the host zone: an ambiguous time always gets the first
@@ -307,4 +308,91 @@ export function uiShows(date: string, utc: string, tz: string): string | null {
   const c = normalizeUtcClock(utc);
   if (!c) return null;
   return formatIn(new Date(`${date}T${c}Z`), tz, false);
+}
+
+export type ConflictShift = {
+  id: string;
+  start_time: string;
+  end_time: string;
+  position: string | null;
+  status: string | null;
+};
+
+export type ConflictWindow =
+  | { available: false }
+  | { available: true; start: string; end: string };
+
+export type ShiftConflict = {
+  shift_id: string;
+  date: string;
+  start: string;
+  end: string;
+  position: string | null;
+  status: string | null;
+  reason: string;
+};
+
+/**
+ * Find the shifts that are not inside a local availability window.
+ * A shift belongs to its local start date. The check uses the rule of the
+ * conflict RPC: wall clock values, and a window with `end <= start` ends on
+ * the next day (so a 00:00 end is midnight at the end of the day).
+ */
+export function shiftConflicts(
+  shifts: ConflictShift[],
+  window: ConflictWindow,
+  tz: string,
+): ShiftConflict[] {
+  const out: ShiftConflict[] = [];
+  for (const shift of shifts) {
+    const localStart = formatIn(new Date(shift.start_time), tz, true);
+    const localEnd = formatIn(new Date(shift.end_time), tz, true);
+    const date = localStart.slice(0, 10);
+    let reason: string | null = null;
+    if (!window.available) {
+      reason = "unavailable on this day";
+    } else {
+      const winStart = `${date} ${window.start}`;
+      const endDate = window.end <= window.start ? addDays(date, 1) : date;
+      const winEnd = `${endDate} ${window.end}`;
+      if (localStart < winStart) reason = `starts before ${window.start}`;
+      else if (localEnd > winEnd) reason = `ends after ${window.end}`;
+    }
+    if (reason) {
+      out.push({
+        shift_id: shift.id,
+        date,
+        start: localStart.slice(11),
+        end: localEnd.slice(11),
+        position: shift.position,
+        status: shift.status,
+        reason,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * The dates on weekday `dow` from `today` to 27 days later (28 days).
+ * A date with an exception goes into `skipped_dates`.
+ */
+export function recurringTargetDates(
+  today: string,
+  dow: number,
+  exceptionDates: string[],
+): { dates: string[]; skipped_dates: { date: string; reason: string }[] } {
+  const exceptions = new Set(exceptionDates);
+  const dates: string[] = [];
+  const skipped_dates: { date: string; reason: string }[] = [];
+  for (let i = 0; i < 28; i++) {
+    const date = addDays(today, i);
+    if (new Date(`${date}T00:00:00Z`).getUTCDay() !== dow) continue;
+    if (exceptions.has(date)) {
+      skipped_dates.push({ date, reason: "exception on this date has priority" });
+    } else {
+      dates.push(date);
+    }
+  }
+  return { dates, skipped_dates };
 }

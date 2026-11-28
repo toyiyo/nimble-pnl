@@ -228,6 +228,28 @@ describe('buildPreview errors', () => {
     expect(await codeOf(buildPreview(makeSupabase(), CTX, 'update_shift', args))).toBe('INVALID_ARGUMENTS');
   });
 
+  it('accepts break 0 and refuses break -1', async () => {
+    const zero = await buildPreview(makeSupabase(), CTX, 'update_shift', { shift_id: 's-1', break: 0, notify: true });
+    expect(zero.after?.break).toBe(0);
+    const args = { shift_id: 's-1', break: -1, notify: true };
+    expect(await codeOf(buildPreview(makeSupabase(), CTX, 'update_shift', args))).toBe('INVALID_ARGUMENTS');
+    expect(state.mutations).toEqual([]);
+  });
+
+  it('gives INVALID_ARGUMENTS for a shift_id that the database refuses as a UUID', async () => {
+    const client = makeSupabase();
+    const from = client.from;
+    client.from = (table: string) => {
+      const chain = from(table) as Record<string, unknown>;
+      if (table !== 'shifts') return chain;
+      const bad = { data: null, error: { code: '22P02', message: 'invalid input syntax for type uuid: "not-a-uuid"' } };
+      chain.maybeSingle = async () => bad;
+      return chain;
+    };
+    const args = { shift_id: 'not-a-uuid', break: 10, notify: true };
+    expect(await codeOf(buildPreview(client, CTX, 'update_shift', args))).toBe('INVALID_ARGUMENTS');
+  });
+
   it('gives INVALID_ARGUMENTS for a null or blank position, because shifts.position is NOT NULL', async () => {
     for (const position of [null, '', '  ']) {
       const args = { shift_id: 's-1', position, notify: true };
@@ -350,6 +372,33 @@ describe('buildPreview labor', () => {
   });
 });
 
+describe('buildPreview capped read', () => {
+  it('fails the preview when a shift read hits the page cap', async () => {
+    const client = makeSupabase();
+    const from = client.from;
+    let n = 0;
+    client.from = (table: string) => {
+      const chain = from(table) as Record<string, unknown>;
+      if (table !== 'shifts') return chain;
+      chain.or = () => chain;
+      // Every page is full, so the keyset loop runs to its cap.
+      chain.range = (lo: number, hi: number) => ({
+        then: (res: (v: unknown) => unknown) => {
+          const rows = Array.from({ length: hi - lo + 1 }, () => {
+            n += 1;
+            const at = new Date(Date.parse('2026-11-25T00:00:00Z') + n * 1000).toISOString();
+            return shift(`s-cap-${n}`, { start_time: at, end_time: at });
+          });
+          return Promise.resolve({ data: rows, error: null }).then(res);
+        },
+      });
+      return chain;
+    };
+    const args = { shift_id: 's-1', break: 10, notify: true };
+    await expect(buildPreview(client, CTX, 'update_shift', args)).rejects.toThrow('Too many shifts');
+  });
+});
+
 describe('buildPreview delete_shift', () => {
   it('gives no after side and a token for the same args', async () => {
     const args = { shift_id: 's-1', notify: true };
@@ -409,13 +458,23 @@ describe('confirmShiftWrite', () => {
     expect(m.eqs).toEqual(expect.arrayContaining([['id', 's-1'], ['restaurant_id', RID], ['updated_at', T0]]));
   });
 
-  it('gives STALE_PREVIEW for zero CAS rows and a newer updated_at, with no invoke', async () => {
+  it('gives STALE_PREVIEW for a newer updated_at before the write, with no invoke', async () => {
     const args = await confirmWith('update_shift', updateArgs);
     state.rows.shifts[0].updated_at = '2026-11-28T14:00:00.000001+00:00';
     const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args));
     expect(code).toBe('STALE_PREVIEW');
-    expect(shiftMutations()).toHaveLength(1);
+    expect(shiftMutations()).toHaveLength(0);
     expect(state.invokes).toHaveLength(0);
+  });
+
+  it('gives STALE_PREVIEW, not INVALID_ARGUMENTS, when a newer row makes the change args bad', async () => {
+    const args = await confirmWith('update_shift', { shift_id: 's-1', start: '2026-12-01T15:00', notify: true });
+    // Another editor moves the end before the new start.
+    state.rows.shifts[0].end_time = '2026-12-01T20:00:00+00:00';
+    state.rows.shifts[0].updated_at = '2026-11-28T14:00:00.000001+00:00';
+    const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args));
+    expect(code).toBe('STALE_PREVIEW');
+    expect(shiftMutations()).toHaveLength(0);
   });
 
   it('gives SHIFT_NOT_FOUND for zero rows and no row', async () => {
@@ -426,11 +485,11 @@ describe('confirmShiftWrite', () => {
     expect(state.invokes).toHaveLength(0);
   });
 
-  it('gives INVALID_ARGUMENTS when the employee is no longer active', async () => {
+  it('gives EMPLOYEE_NOT_FOUND when the employee is no longer active', async () => {
     const args = await confirmWith('update_shift', updateArgs);
     state.rows.employees_secure[1].is_active = false;
     const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args));
-    expect(['EMPLOYEE_NOT_FOUND', 'INVALID_ARGUMENTS']).toContain(code);
+    expect(code).toBe('EMPLOYEE_NOT_FOUND');
     expect(shiftMutations()).toHaveLength(0);
   });
 
@@ -450,6 +509,25 @@ describe('confirmShiftWrite', () => {
     expect(result.changed).toBe(true);
     expect(result.notification.status).toBe('sent');
     expect(result.notification.notified.map((n) => n.name).sort()).toEqual(['Ana', 'Ben']);
+  });
+
+  it('still calls invoke when the name read fails after the write', async () => {
+    const args = await confirmWith('update_shift', updateArgs);
+    state.rows.schedule_change_logs = [logRow('log-mine', {})];
+    const client = makeSupabase();
+    const from = client.from;
+    client.from = (table: string) => {
+      const chain = from(table) as Record<string, unknown>;
+      const written = state.mutations.some((m) => m.table === 'shifts');
+      if (table === 'employees_secure' && written) {
+        chain.then = (_res: unknown, rej: (e: unknown) => unknown) => Promise.reject(new Error('names down')).catch(rej);
+      }
+      return chain;
+    };
+    const result = await confirmShiftWrite(client, CTX, 'update_shift', args);
+    expect(state.invokes).toEqual([{ name: 'notify-shift-changed', body: { changeLogId: 'log-mine' } }]);
+    expect(result.notification.status).toBe('sent');
+    expect(result.notification.notified.map((n) => n.name)).toEqual([null, null]);
   });
 
   it('calls invoke 0 times for a draft update', async () => {
@@ -539,6 +617,28 @@ describe('create_shift', () => {
     state.selects = [];
     return { args: { ...args, confirmed: true, preview_token: p.preview_token }, preview: p };
   }
+
+  it('marks a weekly warning as new only when the create crosses the cap', async () => {
+    const day = (d: number, hours: number) =>
+      shift(`s-ben-${d}`, {
+        employee_id: 'e-ben',
+        start_time: `2026-11-${d}T06:00:00+00:00`,
+        end_time: new Date(Date.parse(`2026-11-${d}T06:00:00Z`) + hours * 3_600_000).toISOString(),
+        break_duration: 0,
+      });
+    const weekly = async () => {
+      const out = await buildPreview(makeSupabase(), CTX, 'create_shift', createArgs);
+      return out.conflicts.find((c) => c.type === 'max_weekly_hours');
+    };
+    // 3 shifts of 12h: 36h, plus the 5h create gives 41h. The warning is new.
+    state.rows.shifts.push(day(30, 12));
+    state.rows.shifts.push(shift('s-ben-1', { ...day(30, 12), id: 's-ben-1', start_time: '2026-12-01T06:00:00+00:00', end_time: '2026-12-01T18:00:00+00:00' }));
+    state.rows.shifts.push(shift('s-ben-2', { ...day(30, 12), id: 's-ben-2', start_time: '2026-12-02T06:00:00+00:00', end_time: '2026-12-02T18:00:00+00:00' }));
+    expect((await weekly())?.new).toBe(true);
+    // A fourth shift of 6h: 42h before the create. The warning is not new.
+    state.rows.shifts.push(shift('s-ben-3', { ...day(30, 6), id: 's-ben-3', start_time: '2026-12-03T06:00:00+00:00', end_time: '2026-12-03T12:00:00+00:00' }));
+    expect((await weekly())?.new).toBe(false);
+  });
 
   it('previews a draft with no before side, the new id, and nobody to notify', async () => {
     const p = await buildPreview(makeSupabase(), CTX, 'create_shift', createArgs);
@@ -662,7 +762,6 @@ describe('create_shift', () => {
   });
 
   it('gives PREVIEW_MISMATCH for an update token sent to create_shift', async () => {
-    state.rows.shifts.push(shift('s-1', {}));
     const upd = await buildPreview(makeSupabase(), CTX, 'update_shift', { shift_id: 's-1', position: 'Host', notify: false });
     const code = await codeOf(
       confirmShiftWrite(makeSupabase(), CTX, 'create_shift', { ...createArgs, confirmed: true, preview_token: upd.preview_token }),

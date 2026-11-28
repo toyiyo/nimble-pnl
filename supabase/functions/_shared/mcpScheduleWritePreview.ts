@@ -187,6 +187,9 @@ const INSTANT_RE =
 // A naive wall clock in the restaurant zone, as `parseWallClock` reads it.
 const WALL_CLOCK_INPUT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
 
+// An input time with "Z" or an offset and no seconds, for example "2026-12-01T09:00-06:00".
+const NO_SECONDS_INSTANT_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(Z|[+-]\d{2}(?::?\d{2})?)$/i;
+
 /** Microseconds since the epoch, or null when the value is not a timestamp. */
 export function toMicros(value: unknown): bigint | null {
   if (typeof value !== 'string') return null;
@@ -211,7 +214,11 @@ export function toMicros(value: unknown): bigint | null {
   if (zone.toUpperCase() !== 'Z') {
     const sign = zone.startsWith('-') ? -1 : 1;
     const digits = zone.slice(1).replace(':', '');
-    offsetMinutes = sign * (Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2) || '0'));
+    const offsetHours = Number(digits.slice(0, 2));
+    const offsetMins = Number(digits.slice(2) || '0');
+    // An offset field out of range, for example "+00:75", is not a valid timestamp.
+    if (offsetHours > 23 || offsetMins > 59) return null;
+    offsetMinutes = sign * (offsetHours * 60 + offsetMins);
   }
   const micros = BigInt(ms - offsetMinutes * 60_000) * 1000n;
   return micros + BigInt(frac.padEnd(6, '0') || '0');
@@ -232,8 +239,13 @@ export function sameInstant(a: unknown, b: unknown): boolean {
 export function resolveInputTime(value: unknown, tz: string): string | null {
   if (typeof value !== 'string') return null;
   const text = value.trim();
-  const micros = toMicros(text);
-  if (micros !== null) return new Date(Number(micros / 1000n)).toISOString();
+  const noSeconds = NO_SECONDS_INSTANT_RE.exec(text);
+  const micros = toMicros(noSeconds ? `${noSeconds[1]}:00${noSeconds[2]}` : text);
+  if (micros !== null) {
+    // A shift time keeps millisecond precision. Refuse a time that would lose digits.
+    if (micros % 1000n !== 0n) return null;
+    return new Date(Number(micros / 1000n)).toISOString();
+  }
   if (!WALL_CLOCK_INPUT_RE.test(text)) return null;
   // parseWallClock does not check the field ranges. Check them here first.
   if (toMicros(`${text.length === 16 ? `${text}:00` : text}Z`) === null) return null;
@@ -337,6 +349,8 @@ export interface ShiftConflict {
   other_id: string | null;
   /** The shift that has the conflict. `null` for a week-level conflict. */
   shift_id: string | null;
+  /** The restaurant week (`YYYY-MM-DD`) of a `max_weekly_hours` conflict. */
+  week_start?: string;
   detail: string;
 }
 
@@ -345,7 +359,7 @@ export interface MarkedConflict extends ShiftConflict {
 }
 
 function conflictKey(c: ShiftConflict): string {
-  return JSON.stringify([c.type, c.employee_id, c.other_id]);
+  return JSON.stringify([c.type, c.employee_id, c.other_id, c.shift_id, c.week_start ?? null]);
 }
 
 /** Marks each `after` conflict `new: true` when `before` has no conflict with the same key. */
@@ -402,6 +416,7 @@ export function hourLimitConflict(input: HourLimitInput): ShiftConflict | null {
     employee_id: input.employeeId,
     other_id: null,
     shift_id: null,
+    week_start: input.weekStart,
     detail: `${input.hours}h scheduled in the week of ${input.weekStart} (${who}maximum ${budget.max_weekly_hours}h)`,
   };
 }

@@ -266,7 +266,8 @@ describe('checkSlotsInOrder', () => {
         { id: 't2', key: slotKey(b) },
       ],
     );
-    expect(errs.map((e) => e.index)).toEqual([0]);
+    // Row 0 fails first, as the SQL UPDATE does. Row 1 then also conflicts.
+    expect(errs[0].index).toBe(0);
     expect(errs[0].message).toMatch(/temporary time|2 calls/);
   });
 

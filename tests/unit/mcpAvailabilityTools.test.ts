@@ -125,20 +125,34 @@ function uiLocalToUtc(date: string, hhmm: string): string {
 const DST_DATES = ['2027-03-13', '2027-03-14', '2027-03-15', '2027-11-06', '2027-11-07', '2027-11-08'];
 const DST_TIMES = ['00:30', '01:30', '03:00', '12:00', '20:00', '23:30'];
 
+// The UI value of an ambiguous time depends on the browser zone. Skip it.
+const AMBIGUOUS = new Set(['2027-11-07 01:30']);
+// The fall day has 25 hours. A 23:30 start stores the same clock as 00:30.
+// A 00:30 to 00:00 window is 24.5 hours, so its end reads back as 01:00.
+// The writer rejects both (read-back check).
+const NO_READ_BACK = new Set(['2027-11-07 23:30', '2027-11-07 00:30']);
+
 describe('exceptionLocalToUtc', () => {
   for (const date of DST_DATES) {
     for (const time of DST_TIMES) {
-      it(`is equal to localTimeToUtcTime for ${date} ${time}`, () => {
-        const r = exceptionLocalToUtc(date, time, TZ);
-        expect(r).toEqual({ ok: true, utc: uiLocalToUtc(date, time) });
-      });
+      if (!AMBIGUOUS.has(`${date} ${time}`)) {
+        it(`is equal to localTimeToUtcTime for ${date} ${time}`, () => {
+          const r = exceptionLocalToUtc(date, time, TZ);
+          expect(r).toEqual({ ok: true, utc: uiLocalToUtc(date, time) });
+        });
+      }
 
-      it(`round-trips through the canonical reader for ${date} ${time}`, () => {
-        const r = exceptionLocalToUtc(date, time, TZ);
-        if (!r.ok) throw new Error('unexpected gap');
-        const back = exceptionUtcToLocal(date, r.utc, r.utc === '00:00:00' ? '00:00:01' : '00:00:00', TZ);
-        expect(back.ok && back.start).toBe(time);
-      });
+      if (!NO_READ_BACK.has(`${date} ${time}`)) {
+        it(`round-trips a window through the canonical reader for ${date} ${time}`, () => {
+          const w = exceptionWindowLocalToUtc(date, time, '00:00', TZ);
+          if (!w.ok) throw new Error(w.message);
+          expect(exceptionUtcToLocal(date, w.start_utc, w.end_utc, TZ)).toEqual({
+            ok: true,
+            start: time,
+            end: '00:00',
+          });
+        });
+      }
     }
   }
 
@@ -160,6 +174,52 @@ describe('exceptionLocalToUtc', () => {
 });
 
 describe('exceptionWindowLocalToUtc', () => {
+  it('rejects a 23:30 start on the fall change date and names the time change', () => {
+    const r = exceptionWindowLocalToUtc('2027-11-07', '23:30', '23:45', TZ);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.code).toBe('INVALID_ARGUMENTS');
+      expect(r.message).toContain('2027-11-07');
+      expect(r.message).toContain('clocks change');
+    }
+  });
+
+  it('accepts a 00:30 start on the fall change date and reads it back as 00:30', () => {
+    const w = exceptionWindowLocalToUtc('2027-11-07', '00:30', '04:00', TZ);
+    expect(w).toEqual({ ok: true, start_utc: '05:30:00', end_utc: '10:00:00' });
+    if (w.ok) {
+      expect(exceptionUtcToLocal('2027-11-07', w.start_utc, w.end_utc, TZ)).toEqual({
+        ok: true,
+        start: '00:30',
+        end: '04:00',
+      });
+    }
+  });
+
+  it('round-trips every window that it accepts on the change dates', () => {
+    const clocks: string[] = [];
+    for (let h = 0; h < 24; h++) {
+      for (const m of ['00', '30']) clocks.push(`${String(h).padStart(2, '0')}:${m}`);
+    }
+    let accepted = 0;
+    for (const date of DST_DATES) {
+      for (const start of clocks) {
+        for (const end of clocks) {
+          if (start === end) continue;
+          const w = exceptionWindowLocalToUtc(date, start, end, TZ);
+          if (!w.ok) continue;
+          accepted++;
+          expect(exceptionUtcToLocal(date, w.start_utc, w.end_utc, TZ)).toEqual({
+            ok: true,
+            start,
+            end,
+          });
+        }
+      }
+    }
+    expect(accepted).toBeGreaterThan(0);
+  });
+
   it('anchors an end at 00:00 to the next date', () => {
     expect(exceptionWindowLocalToUtc('2027-03-14', '20:00', '00:00', TZ)).toEqual({
       ok: true,

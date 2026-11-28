@@ -6,10 +6,10 @@
  *
  * Pure section: input parse and the time conversion of exceptions.
  * Recurring rows store the restaurant wall clock. Exception rows store
- * UTC clock values. The writer uses date-fns-tz, the same library as the UI,
- * because Postgres picks a different instant for an ambiguous time.
+ * UTC clock values. The writer uses the rule of the UI converter, but it does
+ * not depend on the host zone: an ambiguous time always gets the first
+ * occurrence.
  */
-import { fromZonedTime } from "date-fns-tz";
 
 export type Fail = { ok: false; code: "INVALID_ARGUMENTS"; message: string };
 
@@ -31,19 +31,59 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  * Format an instant in a time zone with Intl. Do not use formatInTimeZone:
  * it gives a wrong hour when the host zone has a gap at that wall time.
  */
+const FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+function formatterFor(tz: string): Intl.DateTimeFormat {
+  let f = FORMATTERS.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    FORMATTERS.set(tz, f);
+  }
+  return f;
+}
+
 function formatIn(instant: Date, tz: string, withDate: boolean): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: tz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(instant);
+  const parts = formatterFor(tz).formatToParts(instant);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
   const clock = `${get("hour")}:${get("minute")}`;
   return withDate ? `${get("year")}-${get("month")}-${get("day")} ${clock}` : clock;
+}
+
+/** Offset of `tz` at `instant` in milliseconds (local wall clock minus UTC). */
+function offsetMs(instant: Date, tz: string): number {
+  const local = formatIn(instant, tz, true);
+  const wall = Date.parse(`${local.slice(0, 10)}T${local.slice(11)}:00Z`);
+  const utcMinute = Math.floor(instant.getTime() / 60000) * 60000;
+  return wall - utcMinute;
+}
+
+/**
+ * The first instant whose wall clock in `tz` is `date hhmm`, or null when
+ * the wall clock does not exist (spring gap). It does not use the host zone.
+ */
+function zonedToInstant(date: string, hhmm: string, tz: string): Date | null {
+  const wall = Date.parse(`${date}T${hhmm}:00Z`);
+  const hour = 3600000;
+  const offsets = new Set([
+    offsetMs(new Date(wall - 12 * hour), tz),
+    offsetMs(new Date(wall + 12 * hour), tz),
+  ]);
+  const target = `${date} ${hhmm}`;
+  let first: Date | null = null;
+  for (const off of offsets) {
+    const candidate = new Date(wall - off);
+    if (formatIn(candidate, tz, true) !== target) continue;
+    if (!first || candidate.getTime() < first.getTime()) first = candidate;
+  }
+  return first;
 }
 
 function utcClock(instant: Date): string {
@@ -170,16 +210,16 @@ export function addDays(date: string, days: number): string {
 /**
  * Convert a restaurant-local time on `date` to a UTC clock `HH:MM:SS`.
  * The same rule as `localTimeToUtcTime` in src/lib/availabilityTimeUtils.ts
- * with the exception date as the reference. A time in the spring gap is
- * rejected: the local clock of the result is not equal to the input.
+ * with the exception date as the reference. An ambiguous time gets the first
+ * occurrence on every host. A time in the spring gap is rejected.
  */
 export function exceptionLocalToUtc(
   date: string,
   hhmm: string,
   tz: string,
 ): { ok: true; utc: string } | Fail {
-  const instant = fromZonedTime(`${date}T${hhmm}:00`, tz);
-  if (formatIn(instant, tz, true) !== `${date} ${hhmm}`) {
+  const instant = zonedToInstant(date, hhmm, tz);
+  if (!instant) {
     return fail(
       `${hhmm} does not exist on ${date} in ${tz}: the clocks move forward at the time change. Pick a different time.`,
     );
@@ -202,6 +242,13 @@ export function exceptionWindowLocalToUtc(
   const endDate = end <= start ? addDays(date, 1) : date;
   const e = exceptionLocalToUtc(endDate, end, tz);
   if (!e.ok) return e;
+  // Read-back check: the stored values must read back as the input.
+  const back = exceptionUtcToLocal(date, s.utc, e.utc, tz);
+  if (!back.ok || back.start !== start || back.end !== end) {
+    return fail(
+      `${start} to ${end} on ${date} cannot be stored in ${tz}: the clocks change on this date, and the window would read back as a different time. Pick a different time.`,
+    );
+  }
   return { ok: true, start_utc: s.utc, end_utc: e.utc };
 }
 
@@ -213,7 +260,8 @@ function normalizeUtcClock(value: string): string | null {
 
 /**
  * Canonical reader of an exception. The start is the instant on UTC date
- * D-1, D, or D+1 whose local date is D. The end is the first instant after
+ * D-1, D, or D+1 whose local date is D. When two dates match (the 25-hour
+ * fall day), it picks the earliest. The end is the first instant after
  * the start with the stored end clock.
  */
 export function exceptionUtcToLocal(

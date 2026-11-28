@@ -15,6 +15,7 @@ import {
 import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs } from '../_shared/scheduleOverview.ts';
 import { MAX_TOOL_TEXT_CHARS } from '../_shared/mcpHandler.ts';
 import { runGetSchedulingContext } from '../_shared/schedulingContextTool.ts';
+import { runFindCoverage } from '../_shared/mcpFindCoverageTool.ts';
 import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
   buildConflictIndex, attachConflicts, compactConflictsToFit, loadNeighborShifts, loadShiftConflicts, withNeighbors,
@@ -3921,6 +3922,9 @@ serve(async (req) => {
         break;
       case 'get_scheduling_context':
         result = await runGetSchedulingContext(args, restaurant_id, supabase, restaurantTimeZone, restaurantNow);
+        break;
+      case 'find_coverage':
+        result = await runFindCoverage(args, restaurant_id, supabase, restaurantTimeZone);
         break;
       case 'get_payroll_summary':
         result = await executeGetPayrollSummary(args, restaurant_id, supabase);

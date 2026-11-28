@@ -10,6 +10,8 @@ export const WRITE_TOOL_NAMES: readonly string[] = Object.freeze([
   'batch_categorize_transactions',
   'batch_categorize_pos_sales',
   'create_categorization_rule',
+  'update_availability',
+  'add_availability_exception',
 ]);
 
 const WRITE_TOOL_SET: ReadonlySet<string> = new Set(WRITE_TOOL_NAMES);

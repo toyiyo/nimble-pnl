@@ -428,6 +428,81 @@ const HOW_TO_READ =
 const READ_TOOLS = ["get_availability"];
 const WRITE_TOOLS = ["update_availability", "add_availability_exception"];
 
+/** The names of the 2 write tools. The registry adds them to its WRITE_TOOLS. */
+export const AVAILABILITY_WRITE_TOOLS: readonly string[] = WRITE_TOOLS;
+
+const WINDOW_PROPERTIES = {
+  start: {
+    type: "string",
+    description: "Start time, HH:MM, 24-hour, restaurant local time.",
+  },
+  end: {
+    type: "string",
+    description:
+      "End time, HH:MM, 24-hour, restaurant local time. Use 00:00 for midnight. An end before the start is an overnight window.",
+  },
+  unavailable: {
+    type: "boolean",
+    description: "Set true when the employee cannot work. Leave out start and end.",
+  },
+  note: { type: "string", description: "Optional note." },
+  preview: {
+    type: "boolean",
+    description: "Set true to get the preview, the shift conflicts, and a preview_token. Nothing changes.",
+  },
+  confirmed: {
+    type: "boolean",
+    description: "Set true only after the user approves the preview. Send the same arguments and the preview_token.",
+  },
+  preview_token: {
+    type: "string",
+    description: "The preview_token from the preview. The confirm fails with STALE_PREVIEW when the data changed.",
+  },
+};
+
+/** The registry definitions of the 3 tools (shape of ToolDefinition). */
+export const AVAILABILITY_TOOL_DEFINITIONS = [
+  {
+    name: "get_availability",
+    description:
+      "Get the weekly availability and the date exceptions of employees, with the restaurant time zone and the stored values. Exceptions start from today.",
+    parameters: {
+      type: "object" as const,
+      properties: {
+        employee_id: { type: "string", description: "Optional. Get the rows of one employee only." },
+      },
+    },
+  },
+  {
+    name: "update_availability",
+    description:
+      "Set the weekly availability of one employee for one day of the week. It replaces the rows of that day. The first step is a preview (preview: true).",
+    parameters: {
+      type: "object" as const,
+      properties: {
+        employee_id: { type: "string", description: "The employee id." },
+        day: { type: "string", description: "sunday .. saturday, or 0 .. 6." },
+        ...WINDOW_PROPERTIES,
+      },
+      required: ["employee_id", "day"],
+    },
+  },
+  {
+    name: "add_availability_exception",
+    description:
+      "Set the availability of one employee on one date. It replaces the exceptions of that date. The first step is a preview (preview: true).",
+    parameters: {
+      type: "object" as const,
+      properties: {
+        employee_id: { type: "string", description: "The employee id." },
+        date: { type: "string", format: "date", description: "The date, YYYY-MM-DD, restaurant calendar." },
+        ...WINDOW_PROPERTIES,
+      },
+      required: ["employee_id", "date"],
+    },
+  },
+];
+
 function err(code: string, message: string): ToolResult {
   return { ok: false, error: { code, message } };
 }

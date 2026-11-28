@@ -5,14 +5,27 @@ import { PublishedShiftChangeDialog } from '@/components/scheduling/PublishedShi
 import { formatNamesLabel } from '@/lib/scheduling/formatNamesLabel';
 import { useToast } from '@/hooks/use-toast';
 import { invokeScheduleNotification, notificationToast } from '@/hooks/useSchedulePublish';
+import type { ChangeLogKey } from '@/lib/scheduling/changeLogKey';
+
+export type { ChangeLogKey } from '@/lib/scheduling/changeLogKey';
 
 /**
- * A guarded write. `deferred: true` means nothing committed yet (e.g. a
- * conflict dialog opened instead) — see `GuardShiftChangeOptions.run`.
+ * What a guarded write resolves with.
+ * - `deferred: true`: nothing committed yet (e.g. a conflict dialog opened
+ *   instead). See `GuardShiftChangeOptions.run`.
+ * - `changeLogKey`: the exact key of the change-log row this write created.
+ *   Give it whenever the write returns the row's `updated_at`. Without it,
+ *   the guard falls back to a time-window lookup, which can pick the row of
+ *   a later write by the same user.
  */
+export interface GuardedRunResult {
+  deferred?: boolean;
+  changeLogKey?: ChangeLogKey;
+}
+
 type GuardedRun = (
   options: { allowPublished: boolean; notify: boolean }
-) => void | Promise<void | { deferred: boolean }>;
+) => void | GuardedRunResult | Promise<void | GuardedRunResult>;
 
 export interface GuardShiftChangeOptions {
   shiftId: string;
@@ -60,6 +73,8 @@ export interface NotifyAfterDeferredCommitArgs {
   secondEmployeeName?: string;
   /** ISO instant captured right before the caller's own deferred write. */
   startedAt: string;
+  /** Exact key of the change-log row the deferred write created. See `GuardedRunResult`. */
+  changeLogKey?: ChangeLogKey;
 }
 
 /**
@@ -149,11 +164,19 @@ export function usePublishedShiftGuard() {
   }, []);
 
   /**
-   * Looks up the change-log row the confirmed `run` just wrote, scoped so a
-   * concurrent edit from another manager can never be picked, then fires the
-   * notify function. Design:
+   * Looks up the change-log row the confirmed `run` just wrote, then fires
+   * the notify function. Design:
    * docs/superpowers/specs/2026-08-15-quiet-publish-live-edit-design.md
-   * ("Client: after the guarded mutation commits...").
+   * ("Client: after the guarded mutation commits...") and
+   * docs/superpowers/specs/2026-11-28-mcp-shift-writes-design.md §8.
+   *
+   * With a `changeLogKey`, the lookup is exact: it matches only the row this
+   * write created. A second write to the same shift by the same user (another
+   * tab, the MCP connector) cannot take this write's notification.
+   *
+   * Without a key (the series RPC paths, which return no `updated_at`), the
+   * lookup falls back to the newest row since `startedAt`. That fallback can
+   * still pick a later write's row.
    *
    * Never throws. Both callers (`handleConfirm` and
    * `notifyAfterDeferredCommit`) run after the shift write already
@@ -162,21 +185,43 @@ export function usePublishedShiftGuard() {
    * unhandled promise rejection.
    */
   const notifyShiftChange = useCallback(
-    async (shiftId: string, startedAt: string, namesLabel: string) => {
+    async (
+      shiftId: string,
+      startedAt: string,
+      namesLabel: string,
+      changeLogKey?: ChangeLogKey
+    ) => {
       try {
         const {
           data: { user },
         } = await supabase.auth.getUser();
         if (!user) return;
 
-        const { data: rows, error } = await supabase
+        const scoped = supabase
           .from('schedule_change_logs')
           .select('id')
           .eq('shift_id', shiftId)
-          .eq('changed_by', user.id)
-          .gte('changed_at', startedAt)
-          .order('changed_at', { ascending: false })
-          .limit(1);
+          .eq('changed_by', user.id);
+
+        let lookup;
+        if (changeLogKey?.changeType === 'updated') {
+          lookup = scoped
+            .eq('change_type', 'updated')
+            .eq('changed_at', changeLogKey.updatedAt)
+            .limit(1);
+        } else if (changeLogKey?.changeType === 'deleted') {
+          lookup = scoped
+            .eq('change_type', 'deleted')
+            .eq('before_data->>updated_at', changeLogKey.priorUpdatedAt)
+            .limit(1);
+        } else {
+          lookup = scoped
+            .gte('changed_at', startedAt)
+            .order('changed_at', { ascending: false })
+            .limit(1);
+        }
+
+        const { data: rows, error } = await lookup;
 
         if (error || !rows || rows.length === 0) {
           // The shift write committed; only the notification cannot go out.
@@ -228,10 +273,11 @@ export function usePublishedShiftGuard() {
         // `notifyAfterDeferredCommit`, once its own write actually lands.
         // `result` can be `void` (most callers) — narrow with a runtime
         // check instead of `?.`, which does not treat `void` as absent.
-        const deferred = typeof result === 'object' && result !== null && result.deferred === true;
+        const runResult = typeof result === 'object' && result !== null ? result : undefined;
+        const deferred = runResult?.deferred === true;
         if (notify && !deferred) {
           const namesLabel = formatNamesLabel(pending.employeeName, pending.secondEmployeeName);
-          await notifyShiftChange(pending.shiftId, startedAt, namesLabel);
+          await notifyShiftChange(pending.shiftId, startedAt, namesLabel, runResult?.changeLogKey);
         }
         setPending(null);
       } catch {
@@ -251,12 +297,19 @@ export function usePublishedShiftGuard() {
    * write actually succeeds, so the notify step still reflects a real
    * commit. `startedAt` must be captured right before that write, not
    * before the original guard confirm, or the change-log lookup can miss
-   * the row (or pick up an unrelated earlier one).
+   * the row (or pick up an unrelated earlier one). Give `changeLogKey` when
+   * the write returned it: the lookup is then exact.
    */
   const notifyAfterDeferredCommit = useCallback(
-    async ({ shiftId, employeeName, secondEmployeeName, startedAt }: NotifyAfterDeferredCommitArgs) => {
+    async ({
+      shiftId,
+      employeeName,
+      secondEmployeeName,
+      startedAt,
+      changeLogKey,
+    }: NotifyAfterDeferredCommitArgs) => {
       const namesLabel = formatNamesLabel(employeeName, secondEmployeeName);
-      await notifyShiftChange(shiftId, startedAt, namesLabel);
+      await notifyShiftChange(shiftId, startedAt, namesLabel, changeLogKey);
     },
     [notifyShiftChange]
   );

@@ -13,6 +13,7 @@ import { useEmployees } from '@/hooks/useEmployees';
 import { useCheckConflicts } from '@/hooks/useConflictDetection';
 import { format, getDay } from 'date-fns';
 import { formatLocalDateInTz, formatLocalHHMMInTz, wallClockToInstant } from '@/lib/shiftInterval';
+import { updatedChangeLogKey, type ChangeLogKey } from '@/lib/scheduling/changeLogKey';
 import { CustomRecurrenceDialog } from '@/components/CustomRecurrenceDialog';
 import { getRecurrencePresetsForDate, getRecurrenceDescription } from '@/utils/recurrenceUtils';
 import { AlertTriangle, Repeat } from 'lucide-react';
@@ -230,20 +231,27 @@ export function ShiftDialog({ open, onOpenChange, shift, restaurantId, timezone 
         // looks up the change-log row right after `run` resolves, and that
         // row only exists once this UPDATE (and its trigger) have committed.
         run: async ({ allowPublished }) => {
+          // Return the exact change-log key so the guard notifies about THIS
+          // write, not a later write by the same user. The series RPC paths
+          // return no key; the guard then uses its time-window fallback.
+          let changeLogKey: ChangeLogKey | undefined;
           // If we have an edit scope (from recurring action dialog), use series update
           if (editScope && editScope !== 'this') {
-            await updateShiftSeries.mutateAsync({
+            const result = await updateShiftSeries.mutateAsync({
               shift,
               scope: editScope,
               updates: shiftData,
               restaurantId,
               allowPublished,
             });
+            changeLogKey = result.changeLogKey;
           } else {
-            await updateShift.mutateAsync({ id: shift.id, ...shiftData, allowPublished });
+            const saved = await updateShift.mutateAsync({ id: shift.id, ...shiftData, allowPublished });
+            changeLogKey = updatedChangeLogKey(saved?.updated_at);
           }
           onOpenChange(false);
           resetForm();
+          return { changeLogKey };
         },
       });
     } else {

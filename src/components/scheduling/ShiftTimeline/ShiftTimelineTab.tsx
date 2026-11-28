@@ -36,6 +36,7 @@ import { TimelineShiftPopover, type TimelineCreateDraft } from './TimelineShiftP
 import { AvailabilityConflictDialog, type ConflictDialogData } from '@/components/scheduling/ShiftPlanner/AvailabilityConflictDialog';
 import { formatDayLabel } from '@/lib/shiftInterval';
 import { minutesToIso } from '@/lib/shiftTimeMath';
+import { updatedChangeLogKey } from '@/lib/scheduling/changeLogKey';
 
 import type { Shift, Employee, StaffingSettings } from '@/types/scheduling';
 import type { CoverageHour } from '@/lib/coverageSummary';
@@ -744,7 +745,7 @@ export function ShiftTimelineTab({
           if (outcome.updated) {
             setDragDraft(null);
             flashHighlight(shiftId);
-            return;
+            return { changeLogKey: updatedChangeLogKey(outcome.updatedAt) };
           }
 
           if (outcome.pendingConflicts?.length || outcome.pendingWarnings?.length) {
@@ -793,13 +794,18 @@ export function ShiftTimelineTab({
     if (!dragConflict) return;
     const { shift, startIso, endIso, allowPublished, notify, employeeName } = dragConflict;
     const startedAt = new Date().toISOString();
-    const ok = await forceUpdateTime({ shift, startIso, endIso, businessDate: selectedDay, allowPublished });
-    if (ok) {
+    const outcome = await forceUpdateTime({ shift, startIso, endIso, businessDate: selectedDay, allowPublished });
+    if (outcome.updated) {
       setDragConflict(null);
       setDragDraft(null);
       flashHighlight(shift.id);
       if (notify) {
-        await notifyAfterDeferredCommit({ shiftId: shift.id, employeeName, startedAt });
+        await notifyAfterDeferredCommit({
+          shiftId: shift.id,
+          employeeName,
+          startedAt,
+          changeLogKey: updatedChangeLogKey(outcome.updatedAt),
+        });
       }
     }
   }, [dragConflict, forceUpdateTime, selectedDay, flashHighlight, notifyAfterDeferredCommit]);

@@ -12,6 +12,12 @@
  * occurrence.
  */
 
+import {
+  type CapabilityCheckClient,
+  hasEditSchedulingCapability,
+  hasSchedulingOrPayrollCapability,
+} from "./tools-registry.ts";
+
 export type Fail = { ok: false; code: "INVALID_ARGUMENTS"; message: string };
 
 const DAY_NAMES = [
@@ -395,4 +401,563 @@ export function recurringTargetDates(
     }
   }
   return { dates, skipped_dates };
+}
+
+// ---------------------------------------------------------------------------
+// Handlers. The client is injected, so the unit tests use a fake client.
+// ---------------------------------------------------------------------------
+
+/** The part of the supabase-js client that the handlers use. */
+// deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AvailabilityClient = { from: (table: string) => any; rpc: (fn: string, args: any) => PromiseLike<any> };
+
+// deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ToolResult = { ok: boolean; data?: any; error?: { code: string; message: string; [k: string]: unknown } };
+
+type DbError = { code?: string; message: string } | null;
+
+const SHIFT_CAP = 200;
+const AVAILABILITY_CAP = 500;
+
+const HOW_TO_READ =
+  "`start`/`end` are the times the employee gave. `stored` is the raw database value. " +
+  "`display_mismatch` means the app screen shows a different time than the data holds.";
+
+const READ_TOOLS = ["get_availability"];
+const WRITE_TOOLS = ["update_availability", "add_availability_exception"];
+
+function err(code: string, message: string): ToolResult {
+  return { ok: false, error: { code, message } };
+}
+
+function hhmm(value: unknown): string | null {
+  return typeof value === "string" && /^\d{2}:\d{2}/.test(value) ? value.slice(0, 5) : null;
+}
+
+function withSeconds(value: string): string {
+  return value.length === 5 ? `${value}:00` : value;
+}
+
+function dbFail(what: string, error: { message: string }): never {
+  throw new Error(`Failed to load ${what}: ${error.message}`);
+}
+
+type RecurringRow = {
+  id?: string;
+  employee_id: string;
+  day_of_week: number;
+  is_available: boolean;
+  start_time_local: string | null;
+  end_time_local: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  notes: string | null;
+};
+
+type ExceptionRow = {
+  id?: string;
+  employee_id: string;
+  date: string;
+  is_available: boolean;
+  start_time: string | null;
+  end_time: string | null;
+  reason: string | null;
+};
+
+/** Map a recurring row to the read shape of section 5.1. */
+export function readRecurringRow(row: RecurringRow, employeeName: string | null) {
+  const start = hhmm(row.start_time_local);
+  const end = hhmm(row.end_time_local);
+  // deno-lint-ignore no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const out: Record<string, any> = {
+    employee_id: row.employee_id,
+    employee_name: employeeName,
+    day: DAY_NAMES[row.day_of_week] ?? null,
+    day_of_week: row.day_of_week,
+    available: row.is_available,
+    start: row.is_available ? start : null,
+    end: row.is_available ? end : null,
+    note: row.notes ?? null,
+    stored: {
+      frame: "local",
+      start_time_local: row.start_time_local,
+      end_time_local: row.end_time_local,
+      start_time_utc_legacy: row.start_time ?? null,
+      end_time_utc_legacy: row.end_time ?? null,
+    },
+  };
+  if (row.is_available && (!start || !end)) {
+    out.data_problem = "The local start or end time is missing.";
+  }
+  return out;
+}
+
+/** Map an exception row to the read shape of section 5.1. */
+export function readExceptionRow(row: ExceptionRow, tz: string, employeeName: string | null) {
+  // deno-lint-ignore no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const out: Record<string, any> = {
+    employee_id: row.employee_id,
+    employee_name: employeeName,
+    date: row.date,
+    available: row.is_available,
+    start: null,
+    end: null,
+    note: row.reason ?? null,
+    stored: { frame: "utc", start_time: row.start_time, end_time: row.end_time },
+  };
+  const hasStart = row.start_time !== null && row.start_time !== undefined;
+  const hasEnd = row.end_time !== null && row.end_time !== undefined;
+  if (hasStart !== hasEnd) {
+    out.data_problem = "The exception has only one of the two times.";
+    return out;
+  }
+  if (!hasStart) {
+    if (row.is_available) out.data_problem = "The exception is available but has no times.";
+    return out;
+  }
+  const read = exceptionUtcToLocal(row.date, row.start_time as string, row.end_time as string, tz);
+  if (!read.ok) {
+    out.data_problem = read.data_problem;
+    return out;
+  }
+  out.start = read.start;
+  out.end = read.end;
+  const ui = {
+    start: uiShows(row.date, row.start_time as string, tz),
+    end: uiShows(row.date, row.end_time as string, tz),
+  };
+  if (ui.start !== read.start || ui.end !== read.end) {
+    out.ui_shows = ui;
+    out.display_mismatch = true;
+  }
+  return out;
+}
+
+async function loadEmployee(
+  client: AvailabilityClient,
+  restaurantId: string,
+  employeeId: unknown,
+): Promise<{ id: string; name: string } | null> {
+  if (typeof employeeId !== "string" || employeeId === "") return null;
+  const res = await client.from("employees").select("id, name")
+    .eq("restaurant_id", restaurantId).eq("id", employeeId).maybeSingle();
+  if (res.error) dbFail("the employee", res.error);
+  return res.data ?? null;
+}
+
+/** get_availability: the stored rows, the local windows, and the time zone. */
+export async function runGetAvailability(
+  args: { employee_id?: unknown },
+  restaurantId: string,
+  client: AvailabilityClient,
+  tz: string,
+  now: Date,
+): Promise<ToolResult> {
+  const today = formatIn(now, tz, true).slice(0, 10);
+  const employeeId = args?.employee_id;
+  if (employeeId !== undefined && employeeId !== null && typeof employeeId !== "string") {
+    return err("INVALID_ARGUMENTS", "employee_id must be a string.");
+  }
+  const scoped = <Q extends { eq: (c: string, v: unknown) => Q }>(q: Q): Q =>
+    typeof employeeId === "string" && employeeId !== "" ? q.eq("employee_id", employeeId) : q;
+
+  const [employeesRes, recurringRes, exceptionsRes] = await Promise.all([
+    client.from("employees").select("id, name").eq("restaurant_id", restaurantId),
+    scoped(client.from("employee_availability")
+      .select("id, employee_id, day_of_week, is_available, start_time_local, end_time_local, start_time, end_time, notes")
+      .eq("restaurant_id", restaurantId))
+      .order("employee_id").order("day_of_week").limit(AVAILABILITY_CAP),
+    scoped(client.from("availability_exceptions")
+      .select("id, employee_id, date, is_available, start_time, end_time, reason")
+      .eq("restaurant_id", restaurantId))
+      .gte("date", today).order("date").limit(AVAILABILITY_CAP),
+  ]);
+  if (employeesRes.error) dbFail("employees", employeesRes.error);
+  if (recurringRes.error) dbFail("availability", recurringRes.error);
+  if (exceptionsRes.error) dbFail("availability exceptions", exceptionsRes.error);
+
+  const names = new Map<string, string>(
+    ((employeesRes.data ?? []) as { id: string; name: string }[]).map((e) => [e.id, e.name]),
+  );
+  const recurringRows = (recurringRes.data ?? []) as RecurringRow[];
+  const exceptionRows = (exceptionsRes.data ?? []) as ExceptionRow[];
+  return {
+    ok: true,
+    data: {
+      tz,
+      how_to_read: HOW_TO_READ,
+      exceptions_from: today,
+      recurring: recurringRows.map((r) => readRecurringRow(r, names.get(r.employee_id) ?? null)),
+      exceptions: exceptionRows.map((r) => readExceptionRow(r, tz, names.get(r.employee_id) ?? null)),
+      truncated: recurringRows.length >= AVAILABILITY_CAP || exceptionRows.length >= AVAILABILITY_CAP,
+    },
+  };
+}
+
+/** Read the shifts of an employee that start from `fromDate` to `toDate` (local dates, both included). */
+async function loadShifts(
+  client: AvailabilityClient,
+  restaurantId: string,
+  employeeId: string,
+  fromDate: string,
+  toDate: string,
+): Promise<{ shifts: ConflictShift[]; capped: boolean }> {
+  // A wide UTC range, then a filter on the local start date.
+  const res = await client.from("shifts")
+    .select("id, start_time, end_time, position, status")
+    .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
+    .gte("start_time", `${addDays(fromDate, -1)}T00:00:00Z`)
+    .lt("start_time", `${addDays(toDate, 2)}T00:00:00Z`)
+    .order("start_time").limit(SHIFT_CAP + 1);
+  if (res.error) dbFail("shifts", res.error);
+  const rows = (res.data ?? []) as ConflictShift[];
+  return { shifts: rows.slice(0, SHIFT_CAP), capped: rows.length > SHIFT_CAP };
+}
+
+function confirmFlags(args: Record<string, unknown>):
+  | { mode: "preview" }
+  | { mode: "confirm"; token: string }
+  | ToolResult {
+  if (args.confirmed === true) {
+    if (typeof args.preview_token !== "string" || args.preview_token === "") {
+      return err("INVALID_ARGUMENTS", "A confirm needs the preview_token of the preview. Run the preview first.");
+    }
+    return { mode: "confirm", token: args.preview_token };
+  }
+  return { mode: "preview" };
+}
+
+function mapWriteError(error: { code?: string; message: string }): ToolResult | null {
+  switch (error.code) {
+    case "PT409":
+    case "40001":
+      return err(
+        "STALE_PREVIEW",
+        "The availability changed after the preview. Run the preview again, show it to the user, and confirm with the new preview_token.",
+      );
+    case "42501":
+      return { ok: false, error: { code: "TOOL_PERMISSION_DENIED", message: "You don't have permission to change availability.", required_capability: "edit:scheduling" } };
+    case "23503":
+      return err("EMPLOYEE_NOT_FOUND", "The employee is not in this restaurant.");
+    case "PT422":
+      return err("INVALID_ARGUMENTS", error.message);
+    default:
+      return null;
+  }
+}
+
+/** Call a write RPC. Retry one time on a deadlock (40P01). */
+async function callWrite(
+  client: AvailabilityClient,
+  fn: string,
+  params: Record<string, unknown>,
+): Promise<{ data: unknown; error: DbError }> {
+  let res = await client.rpc(fn, params);
+  if (res.error?.code === "40P01") res = await client.rpc(fn, params);
+  return res;
+}
+
+async function writeToken(
+  client: AvailabilityClient,
+  params: Record<string, unknown>,
+): Promise<string> {
+  const res = await client.rpc("availability_write_token", params);
+  if (res.error) {
+    const mapped = mapWriteError(res.error);
+    if (mapped) throw Object.assign(new Error(res.error.message), { mapped });
+    dbFail("the preview token", res.error);
+  }
+  return String(res.data);
+}
+
+const CONFIRM_MESSAGE = "Confirm with confirmed: true and the same preview_token.";
+
+/** update_availability: set the recurring window of one weekday. */
+export async function runUpdateAvailability(
+  args: Record<string, unknown>,
+  restaurantId: string,
+  client: AvailabilityClient,
+  tz: string,
+  now: Date,
+): Promise<ToolResult> {
+  const parsed = parseWriteInput(args ?? {}, "recurring");
+  if (!parsed.ok) return err(parsed.code, parsed.message);
+  const flags = confirmFlags(args ?? {});
+  if ("ok" in flags) return flags;
+  const input = parsed.value;
+  const employeeId = args.employee_id;
+  if (typeof employeeId !== "string" || employeeId === "") {
+    return err("INVALID_ARGUMENTS", "employee_id is required.");
+  }
+
+  if (flags.mode === "confirm") {
+    const employee = await loadEmployee(client, restaurantId, employeeId);
+    const res = await callWrite(client, "mcp_set_recurring_availability", {
+      p_restaurant_id: restaurantId,
+      p_employee_id: employeeId,
+      p_day_of_week: input.day_of_week,
+      p_is_available: input.available,
+      p_start_local: input.start,
+      p_end_local: input.end,
+      p_note: input.note,
+      p_token: flags.token,
+    });
+    if (res.error) {
+      const mapped = mapWriteError(res.error);
+      if (mapped) return mapped;
+      throw new Error(`Failed to update availability: ${res.error.message}`);
+    }
+    return {
+      ok: true,
+      data: {
+        action: "update_availability",
+        confirmed: true,
+        tz,
+        row: readRecurringRow(res.data as RecurringRow, employee?.name ?? null),
+      },
+    };
+  }
+
+  const employee = await loadEmployee(client, restaurantId, employeeId);
+  if (!employee) return err("EMPLOYEE_NOT_FOUND", "The employee is not in this restaurant.");
+
+  const today = formatIn(now, tz, true).slice(0, 10);
+  const lastDate = addDays(today, 27);
+  const [beforeRes, exceptionsRes, shiftRes] = await Promise.all([
+    client.from("employee_availability")
+      .select("id, employee_id, day_of_week, is_available, start_time_local, end_time_local, start_time, end_time, notes")
+      .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
+      .eq("day_of_week", input.day_of_week).order("id"),
+    client.from("availability_exceptions").select("date")
+      .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
+      .gte("date", today).lte("date", lastDate),
+    loadShifts(client, restaurantId, employeeId, today, lastDate),
+  ]);
+  if (beforeRes.error) dbFail("availability", beforeRes.error);
+  if (exceptionsRes.error) dbFail("availability exceptions", exceptionsRes.error);
+
+  const target = recurringTargetDates(
+    today,
+    input.day_of_week,
+    ((exceptionsRes.data ?? []) as { date: string }[]).map((r) => r.date),
+  );
+  const dates = new Set(target.dates);
+  const window: ConflictWindow = input.available
+    ? { available: true, start: input.start, end: input.end }
+    : { available: false };
+  const conflicts = shiftConflicts(shiftRes.shifts, window, tz).filter((c) => dates.has(c.date));
+
+  let token: string;
+  try {
+    token = await writeToken(client, {
+      p_restaurant_id: restaurantId,
+      p_employee_id: employeeId,
+      p_kind: "recurring",
+      p_day_of_week: input.day_of_week,
+      p_date: null,
+      p_is_available: input.available,
+      p_start: input.start,
+      p_end: input.end,
+      p_note: input.note,
+    });
+  } catch (e) {
+    const mapped = (e as { mapped?: ToolResult }).mapped;
+    if (mapped) return mapped;
+    throw e;
+  }
+
+  return {
+    ok: true,
+    data: {
+      action: "update_availability",
+      preview: true,
+      change: {
+        employee: employee.name,
+        day: DAY_NAMES[input.day_of_week],
+        before: ((beforeRes.data ?? []) as RecurringRow[]).map((r) => readRecurringRow(r, employee.name)),
+        after: { available: input.available, start: input.available ? input.start : null, end: input.available ? input.end : null, note: input.note },
+      },
+      tz,
+      stored_after: { start_time_local: withSeconds(input.start), end_time_local: withSeconds(input.end) },
+      conflicting_shifts: conflicts,
+      skipped_dates: target.skipped_dates,
+      ...(shiftRes.capped ? { shifts_capped: `Only the first ${SHIFT_CAP} shifts were checked.` } : {}),
+      preview_token: token,
+      message: CONFIRM_MESSAGE,
+    },
+  };
+}
+
+/** True when the local clock `local` on `date` occurs two times (the fall change). */
+function isAmbiguous(date: string, local: string, tz: string): boolean {
+  const first = zonedToInstant(date, local, tz);
+  if (!first) return false;
+  const later = new Date(first.getTime() + 3600000);
+  return formatIn(later, tz, true) === `${date} ${local}`;
+}
+
+/** add_availability_exception: set the window of one date. */
+export async function runAddAvailabilityException(
+  args: Record<string, unknown>,
+  restaurantId: string,
+  client: AvailabilityClient,
+  tz: string,
+  _now: Date,
+): Promise<ToolResult> {
+  const parsed = parseWriteInput(args ?? {}, "exception");
+  if (!parsed.ok) return err(parsed.code, parsed.message);
+  const flags = confirmFlags(args ?? {});
+  if ("ok" in flags) return flags;
+  const input = parsed.value;
+  const employeeId = args.employee_id;
+  if (typeof employeeId !== "string" || employeeId === "") {
+    return err("INVALID_ARGUMENTS", "employee_id is required.");
+  }
+
+  let startUtc: string | null = null;
+  let endUtc: string | null = null;
+  const notes: string[] = [];
+  if (input.available && input.start && input.end) {
+    const conv = exceptionWindowLocalToUtc(input.date, input.start, input.end, tz);
+    if (!conv.ok) return err(conv.code, conv.message);
+    startUtc = conv.start_utc;
+    endUtc = conv.end_utc;
+    const endDate = input.end <= input.start ? addDays(input.date, 1) : input.date;
+    if (isAmbiguous(input.date, input.start, tz) || isAmbiguous(endDate, input.end, tz)) {
+      notes.push("This time occurs two times on this date (the clocks move back). The stored value uses the first occurrence.");
+    }
+  }
+
+  if (flags.mode === "confirm") {
+    const employee = await loadEmployee(client, restaurantId, employeeId);
+    const res = await callWrite(client, "mcp_set_availability_exception", {
+      p_restaurant_id: restaurantId,
+      p_employee_id: employeeId,
+      p_date: input.date,
+      p_is_available: input.available,
+      p_start_local: input.start,
+      p_end_local: input.end,
+      p_start_utc: startUtc,
+      p_end_utc: endUtc,
+      p_note: input.note,
+      p_token: flags.token,
+    });
+    if (res.error) {
+      const mapped = mapWriteError(res.error);
+      if (mapped) return mapped;
+      throw new Error(`Failed to add the availability exception: ${res.error.message}`);
+    }
+    return {
+      ok: true,
+      data: {
+        action: "add_availability_exception",
+        confirmed: true,
+        tz,
+        row: readExceptionRow(res.data as ExceptionRow, tz, employee?.name ?? null),
+      },
+    };
+  }
+
+  const employee = await loadEmployee(client, restaurantId, employeeId);
+  if (!employee) return err("EMPLOYEE_NOT_FOUND", "The employee is not in this restaurant.");
+
+  const [beforeRes, shiftRes] = await Promise.all([
+    client.from("availability_exceptions")
+      .select("id, employee_id, date, is_available, start_time, end_time, reason")
+      .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
+      .eq("date", input.date).order("id"),
+    loadShifts(client, restaurantId, employeeId, input.date, input.date),
+  ]);
+  if (beforeRes.error) dbFail("availability exceptions", beforeRes.error);
+
+  const window: ConflictWindow = input.available && input.start && input.end
+    ? { available: true, start: input.start, end: input.end }
+    : { available: false };
+  const conflicts = shiftConflicts(shiftRes.shifts, window, tz).filter((c) => c.date === input.date);
+
+  let token: string;
+  try {
+    token = await writeToken(client, {
+      p_restaurant_id: restaurantId,
+      p_employee_id: employeeId,
+      p_kind: "exception",
+      p_day_of_week: null,
+      p_date: input.date,
+      p_is_available: input.available,
+      p_start: input.start,
+      p_end: input.end,
+      p_note: input.note,
+      p_start_utc: startUtc,
+      p_end_utc: endUtc,
+    });
+  } catch (e) {
+    const mapped = (e as { mapped?: ToolResult }).mapped;
+    if (mapped) return mapped;
+    throw e;
+  }
+
+  return {
+    ok: true,
+    data: {
+      action: "add_availability_exception",
+      preview: true,
+      change: {
+        employee: employee.name,
+        date: input.date,
+        before: ((beforeRes.data ?? []) as ExceptionRow[]).map((r) => readExceptionRow(r, tz, employee.name)),
+        after: { available: input.available, start: input.start, end: input.end, note: input.note },
+      },
+      tz,
+      stored_after: { start_time: startUtc, end_time: endUtc },
+      conflicting_shifts: conflicts,
+      ...(notes.length ? { notes } : {}),
+      ...(shiftRes.capped ? { shifts_capped: `Only the first ${SHIFT_CAP} shifts were checked.` } : {}),
+      preview_token: token,
+      message: CONFIRM_MESSAGE,
+    },
+  };
+}
+
+/** True for the 3 availability tool names. */
+export function isAvailabilityTool(name: string): boolean {
+  return READ_TOOLS.includes(name) || WRITE_TOOLS.includes(name);
+}
+
+/**
+ * The gate of section 8. get_availability needs view:scheduling or
+ * view:payroll. The 2 writes need edit:scheduling. Other names get false.
+ */
+export async function canUseAvailabilityTool(
+  name: string,
+  restaurantId: string,
+  client: CapabilityCheckClient,
+): Promise<boolean> {
+  if (READ_TOOLS.includes(name)) return hasSchedulingOrPayrollCapability(restaurantId, client);
+  if (WRITE_TOOLS.includes(name)) return hasEditSchedulingCapability(restaurantId, client);
+  return false;
+}
+
+/** Route one of the 3 tool names to its handler. */
+export function runAvailabilityTool(
+  name: string,
+  args: Record<string, unknown>,
+  restaurantId: string,
+  client: AvailabilityClient,
+  tz: string,
+  now: Date,
+): Promise<ToolResult> {
+  switch (name) {
+    case "get_availability":
+      return runGetAvailability(args, restaurantId, client, tz, now);
+    case "update_availability":
+      return runUpdateAvailability(args, restaurantId, client, tz, now);
+    case "add_availability_exception":
+      return runAddAvailabilityException(args, restaurantId, client, tz, now);
+    default:
+      return Promise.resolve(err("UNKNOWN_TOOL", `${name} is not an availability tool.`));
+  }
 }

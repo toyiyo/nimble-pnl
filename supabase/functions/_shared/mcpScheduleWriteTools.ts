@@ -5,6 +5,9 @@
  * The preview reads the shift, the employees, the shifts of a window around
  * the change, the conflict RPCs, the open trades, and the labor inputs. It
  * writes nothing. The pure rules are in `mcpScheduleWritePreview.ts`.
+ *
+ * The confirm (design D1 and D2) checks the token, runs one compare-and-set
+ * write, and then notifies a published shift through `notify-shift-changed`.
  */
 
 import { EMPLOYEE_LABOR_SOURCE } from './employeeLaborColumns.ts';
@@ -16,8 +19,13 @@ import {
   diffConflicts,
   hourLimitConflict,
   laborDelta,
+  checkPreviewToken,
   makePreviewToken,
+  notifyStatusFrom,
+  notifyStatusWithoutCall,
   previewRecipients,
+  readPreviewToken,
+  sameInstant,
   resolveInputTime,
   showTime,
   warningsToConflicts,
@@ -25,6 +33,8 @@ import {
   type HourShift,
   type LaborDeltaDay,
   type MarkedConflict,
+  type NotifyAnswer,
+  type NotifyStatus,
   type PreviewTokenInput,
   type ShiftConflict,
 } from './mcpScheduleWritePreview.ts';
@@ -41,7 +51,11 @@ export type ShiftWriteErrorCode =
   | 'INVALID_ARGUMENTS'
   | 'SHIFT_NOT_FOUND'
   | 'EMPLOYEE_NOT_FOUND'
-  | 'SERIES_PARENT';
+  | 'SERIES_PARENT'
+  | 'PREVIEW_REQUIRED'
+  | 'PREVIEW_MISMATCH'
+  | 'STALE_PREVIEW'
+  | 'TOOL_PERMISSION_DENIED';
 
 export class ShiftWriteError extends Error {
   constructor(public readonly code: ShiftWriteErrorCode, message: string) {
@@ -506,4 +520,186 @@ export async function buildPreview(
     conflicts: diffConflicts(conflictsBefore, conflictsAfter),
     labor,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Confirm (design D1, D2, D9)
+// ---------------------------------------------------------------------------
+
+export interface ShiftWriteResult {
+  action: ShiftWriteTool;
+  changed: true;
+  shift_id: string;
+  notification: { status: NotifyStatus; notified: { id: string; name: string | null; role: string }[] };
+}
+
+/** The columns of the update for each change field. */
+const COLUMN_OF: Record<(typeof CHANGE_FIELDS)[number], keyof ShiftSide> = {
+  employee_id: 'employee_id',
+  start: 'start_time',
+  end: 'end_time',
+  break: 'break_duration',
+  position: 'position',
+  notes: 'notes',
+};
+
+/** Design D9 and fact 18: a scope `this` edit of a recurring shift detaches it. */
+const DETACH = { recurrence_parent_id: null, is_recurring: false, recurrence_pattern: null };
+
+/** D1 step 1. Gives the raw `updated_at` of the token. */
+async function tokenUpdatedAt(restaurantId: string, tool: ShiftWriteTool, args: Record<string, unknown>): Promise<string> {
+  const token = args.preview_token;
+  if (typeof token !== 'string' || token === '') {
+    return fail('PREVIEW_REQUIRED', 'Call the tool with preview: true first, then confirm with its preview_token.');
+  }
+  const u = readPreviewToken(token)?.updatedAt;
+  const ok = typeof u === 'string' && (await checkPreviewToken(token, previewTokenInputFor(restaurantId, tool, args, u))) === 'ok';
+  if (!ok) return fail('PREVIEW_MISMATCH', 'The args are not the args of the preview. Run the preview again.');
+  return u as string;
+}
+
+/** D1 step 3: the write changed zero rows. Find out why. */
+async function triageZeroRows(supabase: Client, restaurantId: string, shiftId: string, u: string): Promise<never> {
+  const res = await supabase
+    .from('shifts')
+    .select('id, updated_at')
+    .eq('restaurant_id', restaurantId)
+    .eq('id', shiftId)
+    .maybeSingle();
+  const row = must<{ updated_at: string } | null>(res, 'shift');
+  if (!row) return fail('SHIFT_NOT_FOUND', `No shift ${shiftId} in this restaurant.`);
+  if (!sameInstant(row.updated_at, u)) {
+    return fail('STALE_PREVIEW', 'The shift changed after the preview. Run the preview again.');
+  }
+  return fail('TOOL_PERMISSION_DENIED', 'You do not have permission to change this shift.');
+}
+
+/** The answer of `functions.invoke`, in the form of `notifyStatusFrom`. */
+async function invokeNotify(supabase: Client, changeLogId: string): Promise<NotifyAnswer> {
+  try {
+    const { data, error } = await supabase.functions.invoke('notify-shift-changed', { body: { changeLogId } });
+    if (!error) return { httpStatus: 200, body: data };
+    const context = (error as { context?: unknown }).context;
+    if (!(context instanceof Response)) return { thrown: error };
+    let body: unknown = null;
+    try {
+      body = await context.json();
+    } catch {
+      body = null;
+    }
+    return { httpStatus: context.status, body };
+  } catch (thrown) {
+    return { thrown };
+  }
+}
+
+/** D2: the exact change log row of this write. Null when there is none. */
+async function findChangeLogId(
+  supabase: Client,
+  restaurantId: string,
+  shiftId: string,
+  tool: ShiftWriteTool,
+  committedAt: string,
+): Promise<string | null> {
+  const base = supabase
+    .from('schedule_change_logs')
+    .select('id, before_data')
+    .eq('restaurant_id', restaurantId)
+    .eq('shift_id', shiftId);
+  if (tool === 'update_shift') {
+    const res = await base.eq('change_type', 'updated').eq('changed_at', committedAt).limit(1);
+    const rows = must<{ id: string }[] | null>(res, 'change log') ?? [];
+    return rows[0]?.id ?? null;
+  }
+  const res = await base.eq('change_type', 'deleted');
+  const rows = must<{ id: string; before_data: { updated_at?: unknown } | null }[] | null>(res, 'change log') ?? [];
+  return rows.find((r) => sameInstant(r.before_data?.updated_at, committedAt))?.id ?? null;
+}
+
+/** The confirm of `update_shift` or `delete_shift`. It writes the shift and notifies by design D2. */
+export async function confirmShiftWrite(
+  supabase: Client,
+  ctx: PreviewContext,
+  tool: ShiftWriteTool,
+  args: Record<string, unknown>,
+): Promise<ShiftWriteResult> {
+  const { restaurantId, tz } = ctx;
+  if (typeof args.shift_id !== 'string' || args.shift_id === '') fail('INVALID_ARGUMENTS', 'shift_id is required.');
+  if (typeof args.notify !== 'boolean') fail('INVALID_ARGUMENTS', 'notify must be true or false.');
+  const shiftId = args.shift_id as string;
+  const notify = args.notify as boolean;
+  const u = await tokenUpdatedAt(restaurantId, tool, args);
+
+  let row: { employee_id: string; is_published: boolean } | undefined;
+  let beforeEmployeeId: string;
+  if (tool === 'update_shift') {
+    const shift = await loadShiftForWrite(supabase, restaurantId, shiftId);
+    beforeEmployeeId = shift.employee_id;
+    // D1 step 4: check the interval and the employee again.
+    const after = resolveAfter(shift, args, tz);
+    if (args.employee_id !== undefined) {
+      const employees = await loadEmployees(supabase, restaurantId, [after.employee_id]);
+      if (employees.get(after.employee_id)?.is_active !== true) {
+        fail('EMPLOYEE_NOT_FOUND', `No active employee ${after.employee_id} in this restaurant.`);
+      }
+    }
+    const values: Record<string, unknown> = {};
+    for (const key of Object.keys(changeArgsOf(args)) as (typeof CHANGE_FIELDS)[number][]) {
+      values[COLUMN_OF[key]] = after[COLUMN_OF[key]];
+    }
+    const recurring = shift.is_recurring || shift.recurrence_parent_id !== null;
+    const res = await supabase
+      .from('shifts')
+      .update(recurring ? { ...values, ...DETACH } : values)
+      .eq('id', shiftId)
+      .eq('restaurant_id', restaurantId)
+      .eq('updated_at', u)
+      .select(SHIFT_WRITE_COLUMNS);
+    row = (must<ShiftForWrite[] | null>(res, 'shift update') ?? [])[0];
+  } else {
+    const res = await supabase
+      .from('shifts')
+      .delete()
+      .eq('id', shiftId)
+      .eq('restaurant_id', restaurantId)
+      .eq('updated_at', u)
+      .select('id, employee_id, is_published');
+    row = (must<{ employee_id: string; is_published: boolean }[] | null>(res, 'shift delete') ?? [])[0];
+    beforeEmployeeId = row?.employee_id ?? '';
+  }
+  if (!row) return triageZeroRows(supabase, restaurantId, shiftId, u);
+
+  const committed = row;
+  const recipients = previewRecipients({
+    published: committed.is_published,
+    notify,
+    op: tool === 'delete_shift' ? 'delete' : 'update',
+    beforeEmployeeId,
+    afterEmployeeId: tool === 'update_shift' ? committed.employee_id : null,
+  });
+  const done = (status: NotifyStatus, notified: ShiftWriteResult['notification']['notified']): ShiftWriteResult => ({
+    action: tool,
+    changed: true,
+    shift_id: shiftId,
+    notification: { status, notified },
+  });
+  if (recipients.length === 0) {
+    return done(notifyStatusWithoutCall({ published: committed.is_published, notify }), []);
+  }
+
+  // The write is done. A failure from here on gives `failed` and never undoes the write.
+  let names = new Map<string, EmployeeInfo>();
+  let status: NotifyStatus = 'failed';
+  try {
+    names = await loadEmployees(supabase, restaurantId, recipients.map((r) => r.employeeId));
+    const committedAt = tool === 'update_shift' ? (committed as ShiftForWrite).updated_at : u;
+    const changeLogId = await findChangeLogId(supabase, restaurantId, shiftId, tool, committedAt);
+    if (changeLogId) status = notifyStatusFrom(await invokeNotify(supabase, changeLogId));
+  } catch {
+    status = 'failed';
+  }
+  return done(
+    status,
+    recipients.map((r) => ({ id: r.employeeId, name: names.get(r.employeeId)?.name ?? null, role: r.role })),
+  );
 }

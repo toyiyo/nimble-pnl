@@ -368,6 +368,7 @@ describe('confirmShiftWrite', () => {
     state.rows.shifts[0].updated_at = '2026-11-28T14:00:00.000001+00:00';
     const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args));
     expect(code).toBe('STALE_PREVIEW');
+    expect(shiftMutations()).toHaveLength(1);
     expect(state.invokes).toHaveLength(0);
   });
 

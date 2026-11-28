@@ -1234,64 +1234,37 @@ export async function hasSchedulingOrPayrollCapability(
  * the view returns NULL pay, so the labor engine computes $0 for every
  * masked employee. The labor tools use this check to omit cost figures
  * instead of reporting a masked $0 as a real total. Fails closed and logs an
- * RPC failure, as hasSchedulingOrPayrollCapability does.
+ * RPC failure through hasCapability.
  */
 export async function hasPayRatesCapability(
   restaurantId: string,
   supabase: CapabilityCheckClient
 ): Promise<boolean> {
-  const result = await callCapabilityRpc(supabase, restaurantId, 'view:pay_rates');
-
-  if (result.error) {
-    console.error('hasPayRatesCapability: view:pay_rates RPC failed', {
-      restaurantId,
-      error: result.error,
-    });
-  }
-
-  return Boolean(result.data);
+  return hasCapability(restaurantId, supabase, 'view:pay_rates');
 }
 
 /**
- * Resolves view:pos_sales for the calling user. Fails closed and logs an RPC failure, as hasPayRatesCapability does.
+ * Resolves view:pos_sales for the calling user. Fails closed and logs an RPC failure through hasCapability.
  */
 export async function hasPosSalesCapability(
   restaurantId: string,
   supabase: CapabilityCheckClient
 ): Promise<boolean> {
-  const result = await callCapabilityRpc(supabase, restaurantId, 'view:pos_sales');
-
-  if (result.error) {
-    console.error('hasPosSalesCapability: view:pos_sales RPC failed', {
-      restaurantId,
-      error: result.error,
-    });
-  }
-
-  return Boolean(result.data);
+  return hasCapability(restaurantId, supabase, 'view:pos_sales');
 }
 
 /**
- * Resolves edit:scheduling for the calling user. Fails closed and logs an RPC failure, as hasPayRatesCapability does.
+ * Resolves edit:scheduling for the calling user. Fails closed and logs an RPC failure through hasCapability.
  */
 export async function hasEditSchedulingCapability(
   restaurantId: string,
   supabase: CapabilityCheckClient
 ): Promise<boolean> {
-  const result = await callCapabilityRpc(supabase, restaurantId, 'edit:scheduling');
-
-  if (result.error) {
-    console.error('hasEditSchedulingCapability: edit:scheduling RPC failed', {
-      restaurantId,
-      error: result.error,
-    });
-  }
-
-  return Boolean(result.data);
+  return hasCapability(restaurantId, supabase, 'edit:scheduling');
 }
 
 /**
- * Resolves one named capability for the calling user. Fails closed and logs an RPC failure, as hasPayRatesCapability does.
+ * Resolves one named capability for the calling user. Fails closed: only `data === true` grants access. Logs an RPC failure.
  */
 export async function hasCapability(
   restaurantId: string,

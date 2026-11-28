@@ -366,6 +366,10 @@ describe('runShiftTemplateTool: delete', () => {
     );
     expect(res.ok).toBe(false);
     expect(res.error.code).toBe('NOT_FOUND');
+    expect(res.error.message).toContain('deleted during the preview');
+    expect(res.error.errors).toEqual([
+      { index: 1, field: 'template_id', message: `row 1: template ${T2} was deleted during the preview` },
+    ]);
   });
 
   it('rejects a missing mode', async () => {

@@ -6,7 +6,7 @@
 import { fromBase64Url, toBase64Url } from './hmacToken.ts';
 import { addDaysToDateStr } from './labor/restaurantClock.ts';
 import { ymdInTimeZone } from './restaurantDate.ts';
-import type { ShiftTemplateToolName } from './shiftTemplateToolDefs.ts';
+import type { ShiftTemplateWriteToolName } from './shiftTemplateToolDefs.ts';
 import { hasCapability } from './tools-registry.ts';
 
 export const MAX_TEMPLATE_ROWS = 50;
@@ -730,7 +730,7 @@ const TEMPLATE_COLUMNS =
 const LIST_CAP = 500;
 const OPEN_SPOT_DAYS = 28;
 const SAMPLE_QUERY_CAP = 500;
-const WRITE_RPC_BY_TOOL: Record<Exclude<ShiftTemplateToolName, 'list_shift_templates'>, string> = {
+const WRITE_RPC_BY_TOOL: Record<ShiftTemplateWriteToolName, string> = {
   create_shift_template: 'mcp_create_shift_templates',
   update_shift_template: 'mcp_update_shift_templates',
   delete_shift_template: 'mcp_delete_shift_templates',
@@ -866,8 +866,12 @@ async function currentUserId(supabase: Client): Promise<string | null> {
   return data?.user?.id ?? null;
 }
 
+function isWriteToolName(name: string): name is ShiftTemplateWriteToolName {
+  return Object.prototype.hasOwnProperty.call(WRITE_RPC_BY_TOOL, name);
+}
+
 interface WriteContext {
-  name: string;
+  name: ShiftTemplateWriteToolName;
   args: Record<string, unknown>;
   restaurantId: string;
   supabase: Client;
@@ -876,12 +880,17 @@ interface WriteContext {
 }
 
 /** Preview: make the token. Confirm: check the token, then call the write RPC. */
+interface PreviewConfirmSteps {
+  normalizedArgs: unknown;
+  preview: () => Promise<{ data: object; rows: PreviewFingerprint[] }>;
+  rpcParams: (payload: PreviewTokenPayload) => Record<string, unknown>;
+  /** The template ids the token rows must hold, in order. Create has none. */
+  tokenIds?: string[];
+}
+
 async function previewOrConfirm(
   ctx: WriteContext,
-  normalizedArgs: unknown,
-  preview: () => Promise<{ data: object; rows: PreviewFingerprint[] }>,
-  rpcParams: (payload: PreviewTokenPayload) => Record<string, unknown>,
-  tokenIds: string[],
+  { normalizedArgs, preview, rpcParams, tokenIds = [] }: PreviewConfirmSteps,
 ): Promise<ToolResult> {
   const userId = await currentUserId(ctx.supabase);
   if (!userId) return fail('TOOL_PERMISSION_DENIED', 'No signed-in user.', { required_capability: 'edit:scheduling' });
@@ -904,7 +913,7 @@ async function previewOrConfirm(
   if (!sameIds(decoded.payload.rows.map((r) => r.id), tokenIds)) {
     return fail('PREVIEW_MISMATCH', 'The preview_token rows do not match the arguments. Call the tool with preview: true again.');
   }
-  const { data, error } = await ctx.supabase.rpc(WRITE_RPC_BY_TOOL[ctx.name as keyof typeof WRITE_RPC_BY_TOOL], rpcParams(decoded.payload));
+  const { data, error } = await ctx.supabase.rpc(WRITE_RPC_BY_TOOL[ctx.name], rpcParams(decoded.payload));
   if (error) return mapShiftTemplateRpcError(error);
   return { ok: true, data: { tz: ctx.tz, ...data } };
 }
@@ -969,18 +978,16 @@ async function runCreate(ctx: WriteContext): Promise<ToolResult> {
   });
   if (errors.length) return rowErrors(errors);
 
-  return previewOrConfirm(
-    ctx,
-    { restaurant_id: ctx.restaurantId, templates: rows },
-    async () => {
+  return previewOrConfirm(ctx, {
+    normalizedArgs: { restaurant_id: ctx.restaurantId, templates: rows },
+    preview: async () => {
       const existing = await loadActiveSlots(ctx.supabase, ctx.restaurantId);
       const slotErrors = checkSlotsInOrder(rows.map((r) => ({ key: slotKey(r), active: true })), existing);
       if (slotErrors.length) throw new ToolResultSignal(rowErrors(slotErrors));
       return { data: buildCreatePreview(rows, ctx.tz), rows: [] };
     },
-    () => ({ p_restaurant_id: ctx.restaurantId, p_rows: rows.map(toRpcRow) }),
-    [],
-  );
+    rpcParams: () => ({ p_restaurant_id: ctx.restaurantId, p_rows: rows.map(toRpcRow) }),
+  });
 }
 
 function readIds(value: unknown, field: string): { ids: string[] } | { error: string } {
@@ -1021,10 +1028,9 @@ async function runUpdate(ctx: WriteContext): Promise<ToolResult> {
   });
   if (errors.length) return rowErrors(errors);
 
-  return previewOrConfirm(
-    ctx,
-    { restaurant_id: ctx.restaurantId, updates: merged },
-    async () => {
+  return previewOrConfirm(ctx, {
+    normalizedArgs: { restaurant_id: ctx.restaurantId, updates: merged },
+    preview: async () => {
       const existing = await loadActiveSlots(ctx.supabase, ctx.restaurantId);
       const slotErrors = checkSlotsInOrder(merged.map((m) => ({ id: m.id, key: slotKey(m), active: m.is_active })), existing);
       if (slotErrors.length) throw new ToolResultSignal(rowErrors(slotErrors));
@@ -1046,15 +1052,15 @@ async function runUpdate(ctx: WriteContext): Promise<ToolResult> {
       );
       return { data, rows: ids.map((id) => ({ id, updated_at: impact.get(id)?.updated_at_text ?? '' })) };
     },
-    (payload) => {
+    rpcParams: (payload) => {
       const stamps = new Map(payload.rows.map((r) => [r.id, r.updated_at]));
       return {
         p_restaurant_id: ctx.restaurantId,
         p_rows: merged.map((m) => ({ id: m.id, updated_at: stamps.get(m.id) ?? null, ...toRpcRow(m) })),
       };
     },
-    ids,
-  );
+    tokenIds: ids,
+  });
 }
 
 async function runDelete(ctx: WriteContext): Promise<ToolResult> {
@@ -1064,10 +1070,9 @@ async function runDelete(ctx: WriteContext): Promise<ToolResult> {
   if ('error' in read) return fail('INVALID_ARGUMENTS', read.error);
   const ids = read.ids;
 
-  return previewOrConfirm(
-    ctx,
-    { restaurant_id: ctx.restaurantId, mode, template_ids: ids },
-    async () => {
+  return previewOrConfirm(ctx, {
+    normalizedArgs: { restaurant_id: ctx.restaurantId, mode, template_ids: ids },
+    preview: async () => {
       const templates = await loadTemplates(ctx.supabase, ctx.restaurantId, ids);
       const missing = notFound(ids, templates);
       if (missing) throw new ToolResultSignal(missing);
@@ -1078,14 +1083,21 @@ async function runDelete(ctx: WriteContext): Promise<ToolResult> {
         loadOpenSpots(ctx.supabase, ctx.restaurantId, ctx.tz, ctx.now),
       ]);
       // Every id needs an impact row. Else the token rows do not match template_ids.
-      const noImpact = notFound(ids, templates.filter((t) => impact.has(t.id)));
-      if (noImpact) throw new ToolResultSignal(noImpact);
-      const items = ids.map((id) => ({
-        template: byId.get(id)!,
-        impact: impact.get(id)!,
-        pendingClaimNames: names.get(id) ?? [],
-        openSpots: spots.get(id) ?? 0,
-      }));
+      // A missing row means a concurrent delete between the two reads.
+      const items: DeletePreviewInput[] = [];
+      for (const [index, id] of ids.entries()) {
+        const template = byId.get(id);
+        const row = impact.get(id);
+        if (!template || !row) {
+          const message = `row ${index}: template ${id} was deleted during the preview`;
+          throw new ToolResultSignal(
+            fail('NOT_FOUND', 'One or more templates were deleted during the preview. No row changed.', {
+              errors: [{ index, field: 'template_id', message }],
+            }),
+          );
+        }
+        items.push({ template, impact: row, pendingClaimNames: names.get(id) ?? [], openSpots: spots.get(id) ?? 0 });
+      }
       const rows = items.map(({ impact: i }) =>
         mode === 'delete'
           ? { id: i.template_id, updated_at: i.updated_at_text, shifts_hash: i.shifts_hash, claims_hash: i.claims_hash }
@@ -1093,9 +1105,9 @@ async function runDelete(ctx: WriteContext): Promise<ToolResult> {
       );
       return { data: buildDeletePreview(mode, items, ctx.tz), rows };
     },
-    (payload) => ({ p_restaurant_id: ctx.restaurantId, p_mode: mode, p_rows: payload.rows }),
-    ids,
-  );
+    rpcParams: (payload) => ({ p_restaurant_id: ctx.restaurantId, p_mode: mode, p_rows: payload.rows }),
+    tokenIds: ids,
+  });
 }
 
 /**
@@ -1111,7 +1123,8 @@ export async function runShiftTemplateTool(
   now: Date = new Date(),
 ): Promise<ToolResult> {
   const isList = name === 'list_shift_templates';
-  if (!isList && !(name in WRITE_RPC_BY_TOOL)) return fail('INVALID_ARGUMENTS', `Unknown shift template tool: ${name}`);
+  const writeName = isWriteToolName(name) ? name : null;
+  if (!isList && !writeName) return fail('INVALID_ARGUMENTS', `Unknown shift template tool: ${name}`);
   const capability = isList ? 'view:scheduling' : 'edit:scheduling';
   if (!(await hasCapability(restaurantId, supabase, capability))) {
     return fail('TOOL_PERMISSION_DENIED', `You don't have permission to use ${name}.`, {
@@ -1121,10 +1134,10 @@ export async function runShiftTemplateTool(
   }
   const safeArgs = isPlainObject(args) ? args : {};
   try {
-    if (isList) return await runList(safeArgs, restaurantId, supabase, tz);
-    const ctx: WriteContext = { name, args: safeArgs, restaurantId, supabase, tz, now };
-    if (name === 'create_shift_template') return await runCreate(ctx);
-    if (name === 'update_shift_template') return await runUpdate(ctx);
+    if (!writeName) return await runList(safeArgs, restaurantId, supabase, tz);
+    const ctx: WriteContext = { name: writeName, args: safeArgs, restaurantId, supabase, tz, now };
+    if (writeName === 'create_shift_template') return await runCreate(ctx);
+    if (writeName === 'update_shift_template') return await runUpdate(ctx);
     return await runDelete(ctx);
   } catch (err) {
     if (err instanceof ToolResultSignal) return err.result;

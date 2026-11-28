@@ -23,7 +23,7 @@
 --   Template (R2): ...0299
 -- ============================================================================
 BEGIN;
-SELECT plan(56);
+SELECT plan(57);
 
 SET LOCAL role TO postgres;
 
@@ -238,6 +238,12 @@ SELECT is(
   (SELECT array_agg(shifts_hash || claims_hash || updated_at_text ORDER BY template_id)
      FROM public.mcp_shift_template_impact('11280000-0000-0000-0000-000000000001', ARRAY['11280000-0000-0000-0000-000000000204'::uuid, '11280000-0000-0000-0000-000000000211'::uuid])),
   'impact gives the same hashes for 2 reads');
+-- mcp_update_shift_templates compares t.updated_at::text inline. The impact stamp must use the same formula.
+SELECT is(
+  (SELECT i.updated_at_text
+     FROM public.mcp_shift_template_impact('11280000-0000-0000-0000-000000000001', ARRAY['11280000-0000-0000-0000-000000000201'::uuid]) i),
+  (SELECT t.updated_at::text FROM public.shift_templates t WHERE t.id = '11280000-0000-0000-0000-000000000201'),
+  'impact updated_at_text equals the updated_at::text formula of the update stale check');
 SELECT is(
   (SELECT count(*)::int FROM public.mcp_shift_template_impact('11280000-0000-0000-0000-000000000001', ARRAY['11280000-0000-0000-0000-000000000299'::uuid])),
   0, 'impact returns no row for a template of another restaurant');

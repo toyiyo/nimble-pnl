@@ -19,9 +19,12 @@ export function isShiftTemplateTool(name: string): name is ShiftTemplateToolName
   return SHIFT_TEMPLATE_TOOL_SET.has(name);
 }
 
+/** A shift template tool that changes data. */
+export type ShiftTemplateWriteToolName = Exclude<ShiftTemplateToolName, 'list_shift_templates'>;
+
 /** The 3 shift template tools that change data. */
-export const SHIFT_TEMPLATE_WRITE_TOOLS: readonly string[] = SHIFT_TEMPLATE_TOOLS.filter(
-  (name) => name !== 'list_shift_templates',
+export const SHIFT_TEMPLATE_WRITE_TOOLS: readonly ShiftTemplateWriteToolName[] = SHIFT_TEMPLATE_TOOLS.filter(
+  (name): name is ShiftTemplateWriteToolName => name !== 'list_shift_templates',
 );
 
 const DAYS_PROPERTY = {

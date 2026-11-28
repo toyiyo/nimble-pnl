@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { groupShiftsByRestaurantDay, scheduleOverviewDays, scheduledCostInputs } from '../../supabase/functions/_shared/scheduleOverview';
+import { fitOverviewToLimit, groupShiftsByRestaurantDay, scheduleOverviewDays, scheduledCostInputs } from '../../supabase/functions/_shared/scheduleOverview';
 import { calculateDateRange, toLocalYMD } from '../../supabase/functions/_shared/restaurantDate';
 import { calculateScheduledLaborCost } from '../../supabase/functions/_shared/laborCalculations';
 
@@ -257,5 +257,112 @@ describe('groupShiftsByRestaurantDay local time and position flags', () => {
       'America/Chicago',
     );
     expect(byDate['2026-12-05'][0]).toMatchObject({ position: 'Server', position_mismatch: false });
+  });
+});
+
+describe('fitOverviewToLimit', () => {
+  // The value of OVERVIEW_TEXT_LIMIT in ai-execute-tool (MAX_TOOL_TEXT_CHARS - 2000).
+  const LIMIT = 38_000;
+
+  // A row in the shape that the open scheduling-read branch adds (about 340 characters).
+  const shiftRow = (day: string, i: number) => ({
+    id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+    employee_name: `Employee ${i}`,
+    position: 'Server',
+    start_time: `${day}T15:00:00+00:00`,
+    end_time: `${day}T23:00:00+00:00`,
+    start_time_local: `${day}T10:00:00`,
+    end_time_local: `${day}T18:00:00`,
+    tz: 'America/Chicago',
+    position_mismatch: false,
+    status: 'scheduled',
+    conflicts: [{ type: 'availability' as const, rule: 'grid' as const, message: 'Employee is not available at this time' }],
+  });
+
+  const overview = (shiftsByDate: Record<string, unknown[]>) => ({
+    period: 'month',
+    start_date: '2026-10-01',
+    end_date: '2026-10-30',
+    total_shifts: Object.values(shiftsByDate).reduce((n, list) => n + list.length, 0),
+    shifts_by_date: shiftsByDate,
+    conflicted_shift_count: 0,
+    projected_labor_costs: null,
+  });
+
+  // 300 shifts over 30 days, 10 shifts each day.
+  const monthOf300 = () => {
+    const byDate: Record<string, unknown[]> = {};
+    let i = 0;
+    for (let d = 1; d <= 30; d++) {
+      const day = `2026-10-${String(d).padStart(2, '0')}`;
+      byDate[day] = Array.from({ length: 10 }, () => shiftRow(day, i++));
+    }
+    return overview(byDate);
+  };
+
+  it('keeps 300 shifts as valid JSON below the limit and tells the reader what it cut', () => {
+    const data = monthOf300();
+    expect(JSON.stringify(data).length).toBeGreaterThan(LIMIT);
+
+    const out = fitOverviewToLimit(data, LIMIT);
+    const text = JSON.stringify(out);
+    expect(text.length).toBeLessThan(LIMIT);
+    const parsed = JSON.parse(text);
+
+    expect(parsed.truncated).toBe(true);
+    expect(parsed.conflict_messages_omitted).toBe(true);
+    expect(parsed.total_shifts).toBe(300);
+    expect(parsed.shifts_shown + parsed.shifts_omitted).toBe(300);
+    expect(parsed.shifts_omitted).toBeGreaterThan(0);
+
+    // The first days in date order, each one complete.
+    const days = Object.keys(parsed.shifts_by_date);
+    expect(days).toEqual(Object.keys(data.shifts_by_date).slice(0, days.length));
+    for (const day of days) expect(parsed.shifts_by_date[day]).toHaveLength(10);
+    expect(parsed.shifts_shown).toBe(days.length * 10);
+    expect(parsed.next_start_date).toBe(Object.keys(data.shifts_by_date)[days.length]);
+    expect(parsed.truncation_hint).toMatch(/custom/);
+  });
+
+  it('uses most of the space (no large gap below the limit)', () => {
+    const out = fitOverviewToLimit(monthOf300(), LIMIT);
+    // One more day (10 rows, about 2 600 characters) does not fit.
+    expect(JSON.stringify(out).length).toBeGreaterThan(LIMIT - 10 * 400);
+  });
+
+  it('returns the same object when the data fits', () => {
+    const data = overview({ '2026-10-01': [shiftRow('2026-10-01', 0)] });
+    expect(fitOverviewToLimit(data, LIMIT)).toBe(data);
+  });
+
+  it('does not cut rows when deleting the conflict messages is enough', () => {
+    const data = overview({ '2026-10-01': [shiftRow('2026-10-01', 0)] });
+    const full = JSON.stringify(data).length;
+    const out = fitOverviewToLimit(data, full - 10);
+    expect(out.conflict_messages_omitted).toBe(true);
+    expect(out).not.toHaveProperty('truncated');
+    expect(out.shifts_by_date['2026-10-01']).toHaveLength(1);
+  });
+
+  it('keeps part of the first day when that day alone is over the limit', () => {
+    const day = '2026-10-01';
+    const data = overview({ [day]: Array.from({ length: 300 }, (_, i) => shiftRow(day, i)) });
+    const out = fitOverviewToLimit(data, LIMIT);
+    expect(JSON.stringify(out).length).toBeLessThan(LIMIT);
+    expect(out.truncated).toBe(true);
+    expect(out.shifts_by_date[day].length).toBe(out.shifts_shown);
+    expect(out.shifts_shown).toBeGreaterThan(0);
+    expect(out.shifts_shown + out.shifts_omitted).toBe(300);
+    expect(out.next_start_date).toBe(day);
+  });
+
+  it('gives valid JSON with no rows when not one row fits', () => {
+    const data = monthOf300();
+    const out = fitOverviewToLimit(data, 600);
+    const parsed = JSON.parse(JSON.stringify(out));
+    expect(parsed.shifts_shown).toBe(0);
+    expect(parsed.shifts_omitted).toBe(300);
+    expect(parsed.shifts_by_date).toEqual({});
+    expect(parsed.next_start_date).toBe('2026-10-01');
   });
 });

@@ -12,14 +12,14 @@ import {
   daysBetweenYmd,
   restaurantDayBounds,
 } from '../_shared/restaurantDate.ts';
-import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs } from '../_shared/scheduleOverview.ts';
+import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs, fitOverviewToLimit } from '../_shared/scheduleOverview.ts';
 import { MAX_TOOL_TEXT_CHARS } from '../_shared/mcpHandler.ts';
 import { runGetSchedulingContext } from '../_shared/schedulingContextTool.ts';
 import { canUseAvailabilityTool, isAvailabilityTool, runAvailabilityTool } from '../_shared/mcpAvailabilityTools.ts';
 import { runFindCoverage } from '../_shared/mcpFindCoverageTool.ts';
 import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
-  buildConflictIndex, attachConflicts, compactConflictsToFit, loadNeighborShifts, loadShiftConflicts, withNeighbors,
+  buildConflictIndex, attachConflicts, loadNeighborShifts, loadShiftConflicts, withNeighbors,
 } from '../_shared/shiftConflictFlags.ts';
 import { buildTimePunchShifts } from '../_shared/timePunchShifts.ts';
 import { resolveRestaurantTimeZone } from '../_shared/timezone.ts';
@@ -2350,7 +2350,7 @@ async function executeGetScheduleOverview(
 
   return {
     ok: true,
-    data: compactConflictsToFit({
+    data: fitOverviewToLimit({
       period,
       start_date: startDateStr,
       end_date: endDateStr,

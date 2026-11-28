@@ -116,6 +116,9 @@ test.describe('AI chat', () => {
     await signUpAndCreateRestaurant(page, user);
     // The sign-up helper sets the tier to Pro after the page loads the trial state.
     // A trial gives Growth, so reload to read the Pro tier before the chat opens.
+    // The helper closes the onboarding drawer only if it opens within 4s. Set the
+    // dismissed flag, or the drawer can open after the reload and cover the chat.
+    await page.evaluate(() => localStorage.setItem('onboarding_drawer_dismissed', 'true'));
     await page.reload();
     await closeOnboardingDrawer(page);
 

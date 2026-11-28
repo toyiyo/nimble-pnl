@@ -34,7 +34,8 @@ import {
 import { minStaffFromCrew, recommendForSlots, recommendStaffForHour, type HourlySlotSales } from '../_shared/hourlyStaffing.ts';
 import { corsHeaders } from "../_shared/cors.ts";
 import { asPagedRows, fetchAllRows } from '../_shared/labor/fetchAllRows.ts';
-import { canUseTool, requiredRoleFor, isCapabilityGatedTool, canUseCapabilityGatedTool, hasPayRatesCapability, missingRequiredArgs, nonBooleanFlagArgs } from "../_shared/tools-registry.ts";
+import { canUseTool, requiredRoleFor, isCapabilityGatedTool, canUseCapabilityGatedTool, hasEditSchedulingCapability, hasPayRatesCapability, missingRequiredArgs, nonBooleanFlagArgs } from "../_shared/tools-registry.ts";
+import { isMcpOnlyTool, runScheduleWriteTool } from "../_shared/mcpScheduleWriteTools.ts";
 import { MODELS } from "../_shared/model-router.ts";
 import { 
   fetchInventoryTransactions,
@@ -3851,6 +3852,16 @@ serve(async (req) => {
           required_capability: 'view:scheduling or view:payroll',
         });
       }
+    } else if (isMcpOnlyTool(tool_name)) {
+      // The 4 shift tools follow edit:scheduling, not the role (design D3).
+      if (!(await hasEditSchedulingCapability(restaurant_id, supabase))) {
+        return toolErrorResponse(403, {
+          code: 'TOOL_PERMISSION_DENIED',
+          message: `You don't have permission to use ${tool_name}.`,
+          tool: tool_name,
+          required_capability: 'edit:scheduling',
+        });
+      }
     } else if (!canUseTool(tool_name, userRestaurant.role)) {
       const requiredRole = requiredRoleFor(tool_name);
       return toolErrorResponse(403, {
@@ -3890,7 +3901,9 @@ serve(async (req) => {
     let result;
 
     // Execute the appropriate tool
-    switch (tool_name) {
+    if (isMcpOnlyTool(tool_name)) {
+      result = await runScheduleWriteTool(supabase, { restaurantId: restaurant_id, tz: restaurantTimeZone, now: new Date() }, tool_name, args ?? {});
+    } else switch (tool_name) {
       case 'navigate':
         result = executeNavigate(args);
         break;

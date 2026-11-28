@@ -246,6 +246,27 @@ describe('buildPreview update_shift', () => {
   });
 });
 
+describe('buildPreview labor', () => {
+  it('gives the labor change of the day when both gates pass', async () => {
+    state.caps = { 'view:pay_rates': true, 'view:pos_sales': true };
+    state.rows.staffing_settings = [{ restaurant_id: RID, lookback_weeks: 4, target_labor_pct: 25 }];
+    const args = { shift_id: 's-1', end: '2026-12-01T23:00', notify: true };
+    const out = await buildPreview(makeSupabase(), CTX, 'update_shift', args);
+    expect(Array.isArray(out.labor)).toBe(true);
+    expect((out.labor as { date: string; target_pct: number }[])[0]).toMatchObject({
+      date: '2026-12-01',
+      target_pct: 25,
+    });
+    expect(state.rpcCalls.filter((c) => c.name === 'get_hourly_sales_pattern')).toHaveLength(1);
+  });
+
+  it('hides the labor without view:pos_sales', async () => {
+    state.caps = { 'view:pay_rates': true, 'view:pos_sales': false };
+    const out = await buildPreview(makeSupabase(), CTX, 'update_shift', { shift_id: 's-1', break: 15, notify: true });
+    expect(out.labor).toEqual({ hidden: true, reason: 'needs view:pos_sales' });
+  });
+});
+
 describe('buildPreview delete_shift', () => {
   it('gives no after side and a token for the same args', async () => {
     const args = { shift_id: 's-1', notify: true };

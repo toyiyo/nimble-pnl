@@ -20,11 +20,9 @@ export function isShiftTemplateTool(name: string): name is ShiftTemplateToolName
 }
 
 /** The 3 shift template tools that change data. */
-export const SHIFT_TEMPLATE_WRITE_TOOLS: readonly string[] = [
-  'create_shift_template',
-  'update_shift_template',
-  'delete_shift_template',
-];
+export const SHIFT_TEMPLATE_WRITE_TOOLS: readonly string[] = SHIFT_TEMPLATE_TOOLS.filter(
+  (name) => name !== 'list_shift_templates',
+);
 
 const DAYS_PROPERTY = {
   type: 'array',

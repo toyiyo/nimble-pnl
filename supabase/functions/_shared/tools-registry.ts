@@ -1291,6 +1291,26 @@ export async function hasEditSchedulingCapability(
 }
 
 /**
+ * Resolves one named capability for the calling user. Fails closed and logs an RPC failure, as hasPayRatesCapability does.
+ */
+export async function hasCapability(
+  restaurantId: string,
+  supabase: CapabilityCheckClient,
+  capability: string
+): Promise<boolean> {
+  const result = await callCapabilityRpc(supabase, restaurantId, capability);
+
+  if (result.error) {
+    console.error(`hasCapability: ${capability} RPC failed`, {
+      restaurantId,
+      error: result.error,
+    });
+  }
+
+  return result.data === true;
+}
+
+/**
  * Type guard for CAPABILITY_GATED_TOOLS membership. Shared by
  * canUseCapabilityGatedTool and by the ai-execute-tool dispatcher, which
  * needs the same check to decide whether to call canUseTool or this file's

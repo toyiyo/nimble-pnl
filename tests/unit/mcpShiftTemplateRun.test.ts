@@ -338,6 +338,36 @@ describe('runShiftTemplateTool: delete', () => {
     expect(res.error.code).toBe('PREVIEW_MISMATCH');
   });
 
+  it('a token with rows for other ids gives PREVIEW_MISMATCH and no write', async () => {
+    const m = mockClient({
+      tables: { shift_templates: [templateRow(T1)] },
+      rpc: { mcp_shift_template_impact: { data: [impactRow(T1)] } },
+    });
+    const args = { template_ids: [T1], mode: 'delete' };
+    const preview = await runShiftTemplateTool('delete_shift_template', { ...args, preview: true }, RID, m.client, TZ, NOW);
+    const payload = JSON.parse(Buffer.from(preview.data.preview_token, 'base64url').toString('utf8'));
+    payload.rows.push({ id: T2, updated_at: 'x', shifts_hash: 'y', claims_hash: 'z' });
+    const forged = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const res = await runShiftTemplateTool(
+      'delete_shift_template', { ...args, confirmed: true, preview_token: forged }, RID, m.client, TZ, NOW,
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('PREVIEW_MISMATCH');
+    expect(m.rpcCalls.some((c) => c.name === 'mcp_delete_shift_templates')).toBe(false);
+  });
+
+  it('gives NOT_FOUND in the preview when the impact RPC has no row for an id', async () => {
+    const m = mockClient({
+      tables: { shift_templates: [templateRow(T1), templateRow(T2, { area: 'Bar' })] },
+      rpc: { mcp_shift_template_impact: { data: [impactRow(T1)] } },
+    });
+    const res = await runShiftTemplateTool(
+      'delete_shift_template', { template_ids: [T1, T2], mode: 'hide', preview: true }, RID, m.client, TZ, NOW,
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('NOT_FOUND');
+  });
+
   it('rejects a missing mode', async () => {
     const m = mockClient();
     const res = await runShiftTemplateTool('delete_shift_template', { template_ids: [T1], preview: true }, RID, m.client, TZ, NOW);

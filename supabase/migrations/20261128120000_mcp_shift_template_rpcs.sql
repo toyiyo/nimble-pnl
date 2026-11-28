@@ -405,7 +405,7 @@ DECLARE
 BEGIN
   PERFORM public.mcp_shift_template_check_batch(p_restaurant_id, p_rows);
 
-  -- Validate every row before the lock, so a bad row fails fast.
+  -- Check every row before the lock. A bad row then fails before any lock wait.
   FOR v_row IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
     PERFORM public.mcp_shift_template_parse_row(v_row, v_idx);
     IF v_row ? 'is_active' AND jsonb_typeof(v_row -> 'is_active') NOT IN ('boolean', 'null') THEN
@@ -417,12 +417,15 @@ BEGIN
   v_ids := public.mcp_shift_template_lock_rows(p_restaurant_id, p_rows);
 
   -- A separate statement: it sees every row that committed while the lock waited.
+  -- Update compares only updated_at, so it reads the column, not the full impact.
+  -- updated_at::text is the same formula as mcp_shift_template_impact.updated_at_text.
   IF EXISTS (
     SELECT 1
     FROM jsonb_array_elements(p_rows) AS b(value)
-    JOIN public.mcp_shift_template_impact(p_restaurant_id, v_ids) i
-      ON i.template_id = (b.value ->> 'id')::uuid
-    WHERE i.updated_at_text IS DISTINCT FROM b.value ->> 'updated_at'
+    JOIN public.shift_templates t
+      ON t.restaurant_id = p_restaurant_id
+     AND t.id = (b.value ->> 'id')::uuid
+    WHERE t.updated_at::text IS DISTINCT FROM b.value ->> 'updated_at'
   ) THEN
     RAISE EXCEPTION 'STALE_PREVIEW' USING ERRCODE = 'PT409';
   END IF;
@@ -479,6 +482,7 @@ AS $$
 DECLARE
   v_ids uuid[];
   v_out jsonb;
+  v_stale boolean;
 BEGIN
   PERFORM public.mcp_shift_template_check_batch(p_restaurant_id, p_rows);
   IF p_mode IS NULL OR p_mode NOT IN ('hide', 'delete') THEN
@@ -488,7 +492,13 @@ BEGIN
   v_ids := public.mcp_shift_template_lock_rows(p_restaurant_id, p_rows);
 
   -- A separate statement: it sees every row that committed while the lock waited.
-  SELECT jsonb_agg(jsonb_build_object(
+  -- One impact read gives the stale flag and the result rows.
+  SELECT bool_or(
+           i.updated_at_text IS DISTINCT FROM b.value ->> 'updated_at'
+           OR (p_mode = 'delete' AND (
+                 i.shifts_hash IS DISTINCT FROM b.value ->> 'shifts_hash'
+              OR i.claims_hash IS DISTINCT FROM b.value ->> 'claims_hash'))),
+         jsonb_agg(jsonb_build_object(
            'id', i.template_id,
            'linked_shifts', i.linked_shifts,
            'future_linked_shifts', i.future_linked_shifts,
@@ -498,21 +508,12 @@ BEGIN
            'claims_rejected', i.claims_rejected,
            'claims_cancelled', i.claims_cancelled
          ) ORDER BY b.ord)
-  INTO v_out
+  INTO v_stale, v_out
   FROM jsonb_array_elements(p_rows) WITH ORDINALITY AS b(value, ord)
   JOIN public.mcp_shift_template_impact(p_restaurant_id, v_ids) i
     ON i.template_id = (b.value ->> 'id')::uuid;
 
-  IF EXISTS (
-    SELECT 1
-    FROM jsonb_array_elements(p_rows) AS b(value)
-    JOIN public.mcp_shift_template_impact(p_restaurant_id, v_ids) i
-      ON i.template_id = (b.value ->> 'id')::uuid
-    WHERE i.updated_at_text IS DISTINCT FROM b.value ->> 'updated_at'
-       OR (p_mode = 'delete' AND (
-             i.shifts_hash IS DISTINCT FROM b.value ->> 'shifts_hash'
-          OR i.claims_hash IS DISTINCT FROM b.value ->> 'claims_hash'))
-  ) THEN
+  IF v_stale IS DISTINCT FROM false THEN
     RAISE EXCEPTION 'STALE_PREVIEW' USING ERRCODE = 'PT409';
   END IF;
 

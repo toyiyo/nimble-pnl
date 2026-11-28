@@ -1,10 +1,13 @@
-// Field rules for the MCP shift template tools.
-// These functions are pure. The SQL RPCs check the same rules again.
-// SQL is authoritative. This module gives the preview and the row errors.
+// The MCP shift template tools: field rules, the preview token, the preview
+// builders, the loaders, and the tool entry. The field rules, the token code,
+// and the preview builders are pure. The loaders and the entry call Supabase.
+// The SQL RPCs check the same rules again. SQL is authoritative.
 
 import { fromBase64Url, toBase64Url } from './hmacToken.ts';
 import { addDaysToDateStr } from './labor/restaurantClock.ts';
 import { ymdInTimeZone } from './restaurantDate.ts';
+import type { ShiftTemplateToolName } from './shiftTemplateToolDefs.ts';
+import { hasCapability } from './tools-registry.ts';
 
 export const MAX_TEMPLATE_ROWS = 50;
 export const MAX_TEXT_LENGTH = 100;
@@ -197,7 +200,7 @@ export function normalizeTemplateInput(raw: unknown): FieldResult<NormalizedTemp
   return errors.length ? { ok: false, errors } : { ok: true, row };
 }
 
-/** Merge an update patch (tool field names) into a current row, then validate the result. */
+/** Merge an update patch (tool field names) into a current row, then check the result. */
 export function mergeTemplatePatch(
   current: TemplateRow,
   patch: Record<string, unknown>,
@@ -430,7 +433,7 @@ export function decodePreviewToken(
 // Preview builders. These functions are pure. The tool loads the data and
 // passes it in. Output field names match the tool fields, not the columns.
 
-const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY_LABELS = DAY_NAMES.map((d) => d[0].toUpperCase() + d.slice(1));
 const MAX_SHIFT_SAMPLES = 10;
 
 /** One row of `mcp_shift_template_impact`. */
@@ -565,16 +568,28 @@ function toView(row: NormalizedTemplate): TemplateView {
   };
 }
 
+// One formatter per time zone. A new Intl.DateTimeFormat costs CPU time.
+const LOCAL_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+function localFormatter(tz: string): Intl.DateTimeFormat {
+  let formatter = LOCAL_FORMATTERS.get(tz);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    LOCAL_FORMATTERS.set(tz, formatter);
+  }
+  return formatter;
+}
+
 function localParts(iso: string, tz: string): { date: string; time: string } {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(iso));
+  const parts = localFormatter(tz).formatToParts(new Date(iso));
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
   return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` };
 }
@@ -704,17 +719,18 @@ export function buildDeletePreview(mode: DeleteMode, items: DeletePreviewInput[]
 
 // deno-lint-ignore no-explicit-any
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Client = any;
+type Client = any; // The Supabase client. The query builder chains have no shared narrow type here.
 // deno-lint-ignore no-explicit-any
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type ToolResult = { ok: true; data: any } | { ok: false; error: Record<string, any> };
+type ToolResult = { ok: true; data: any } | { ok: false; error: Record<string, any> }; // JSON for the model; the shape changes per tool.
+type ToolFailure = Extract<ToolResult, { ok: false }>;
 
 const TEMPLATE_COLUMNS =
   'id, name, position, area, days, start_time, end_time, break_duration, capacity, is_active, updated_at';
 const LIST_CAP = 500;
 const OPEN_SPOT_DAYS = 28;
 const SAMPLE_QUERY_CAP = 500;
-const WRITE_TOOLS: Record<string, string> = {
+const WRITE_RPC_BY_TOOL: Record<Exclude<ShiftTemplateToolName, 'list_shift_templates'>, string> = {
   create_shift_template: 'mcp_create_shift_templates',
   update_shift_template: 'mcp_update_shift_templates',
   delete_shift_template: 'mcp_delete_shift_templates',
@@ -740,30 +756,11 @@ const SQLSTATE_HINTS: Record<string, string> = {
 };
 
 /** Map a PostgREST error to a tool error by its SQLSTATE. */
-export function mapShiftTemplateRpcError(error: { code?: string; message?: string }): {
-  ok: false;
-  // deno-lint-ignore no-explicit-any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  error: Record<string, any>;
-} {
+export function mapShiftTemplateRpcError(error: { code?: string; message?: string }): ToolFailure {
   const code = SQLSTATE_CODES[error.code ?? ''] ?? 'INTERNAL_ERROR';
   const message = SQLSTATE_HINTS[code] ?? error.message ?? 'The database call failed.';
   const extra = code === 'TOOL_PERMISSION_DENIED' ? { required_capability: 'edit:scheduling' } : {};
   return { ok: false, error: { code, message, sqlstate: error.code ?? null, ...extra } };
-}
-
-async function hasCapability(supabase: Client, restaurantId: string, capability: string): Promise<boolean> {
-  try {
-    const { data, error } = await supabase.rpc('user_has_capability', {
-      p_restaurant_id: restaurantId,
-      p_capability: capability,
-    });
-    if (error) console.error('runShiftTemplateTool: capability RPC failed', { restaurantId, capability, error });
-    return data === true;
-  } catch (err) {
-    console.error('runShiftTemplateTool: capability RPC threw', { restaurantId, capability, err });
-    return false;
-  }
 }
 
 /** Throw a load error, so the entry turns it into one tool error. */
@@ -884,6 +881,7 @@ async function previewOrConfirm(
   normalizedArgs: unknown,
   preview: () => Promise<{ data: object; rows: PreviewFingerprint[] }>,
   rpcParams: (payload: PreviewTokenPayload) => Record<string, unknown>,
+  tokenIds: string[],
 ): Promise<ToolResult> {
   const userId = await currentUserId(ctx.supabase);
   if (!userId) return fail('TOOL_PERMISSION_DENIED', 'No signed-in user.', { required_capability: 'edit:scheduling' });
@@ -902,9 +900,17 @@ async function previewOrConfirm(
   }
   const decoded = decodePreviewToken(ctx.args.preview_token, { tool: ctx.name, userId, argsHash, now: nowSec });
   if (!decoded.ok) return fail(decoded.code, decoded.message);
-  const { data, error } = await ctx.supabase.rpc(WRITE_TOOLS[ctx.name], rpcParams(decoded.payload));
+  // The args hash does not cover the token rows. Bind their ids to the arguments.
+  if (!sameIds(decoded.payload.rows.map((r) => r.id), tokenIds)) {
+    return fail('PREVIEW_MISMATCH', 'The preview_token rows do not match the arguments. Call the tool with preview: true again.');
+  }
+  const { data, error } = await ctx.supabase.rpc(WRITE_RPC_BY_TOOL[ctx.name as keyof typeof WRITE_RPC_BY_TOOL], rpcParams(decoded.payload));
   if (error) return mapShiftTemplateRpcError(error);
   return { ok: true, data: { tz: ctx.tz, ...data } };
+}
+
+function sameIds(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
 }
 
 function rowErrors(errors: RowError[]): ToolResult {
@@ -973,6 +979,7 @@ async function runCreate(ctx: WriteContext): Promise<ToolResult> {
       return { data: buildCreatePreview(rows, ctx.tz), rows: [] };
     },
     () => ({ p_restaurant_id: ctx.restaurantId, p_rows: rows.map(toRpcRow) }),
+    [],
   );
 }
 
@@ -1046,6 +1053,7 @@ async function runUpdate(ctx: WriteContext): Promise<ToolResult> {
         p_rows: merged.map((m) => ({ id: m.id, updated_at: stamps.get(m.id) ?? null, ...toRpcRow(m) })),
       };
     },
+    ids,
   );
 }
 
@@ -1069,10 +1077,15 @@ async function runDelete(ctx: WriteContext): Promise<ToolResult> {
         mode === 'delete' ? loadPendingClaimNames(ctx.supabase, ctx.restaurantId, ids) : Promise.resolve(new Map()),
         loadOpenSpots(ctx.supabase, ctx.restaurantId, ctx.tz, ctx.now),
       ]);
-      const items = ids.flatMap((id) => {
-        const row = impact.get(id);
-        return row ? [{ template: byId.get(id)!, impact: row, pendingClaimNames: names.get(id) ?? [], openSpots: spots.get(id) ?? 0 }] : [];
-      });
+      // Every id needs an impact row. Else the token rows do not match template_ids.
+      const noImpact = notFound(ids, templates.filter((t) => impact.has(t.id)));
+      if (noImpact) throw new ToolResultSignal(noImpact);
+      const items = ids.map((id) => ({
+        template: byId.get(id)!,
+        impact: impact.get(id)!,
+        pendingClaimNames: names.get(id) ?? [],
+        openSpots: spots.get(id) ?? 0,
+      }));
       const rows = items.map(({ impact: i }) =>
         mode === 'delete'
           ? { id: i.template_id, updated_at: i.updated_at_text, shifts_hash: i.shifts_hash, claims_hash: i.claims_hash }
@@ -1081,6 +1094,7 @@ async function runDelete(ctx: WriteContext): Promise<ToolResult> {
       return { data: buildDeletePreview(mode, items, ctx.tz), rows };
     },
     (payload) => ({ p_restaurant_id: ctx.restaurantId, p_mode: mode, p_rows: payload.rows }),
+    ids,
   );
 }
 
@@ -1095,13 +1109,11 @@ export async function runShiftTemplateTool(
   supabase: Client,
   tz: string,
   now: Date = new Date(),
-  // deno-lint-ignore no-explicit-any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-): Promise<any> {
+): Promise<ToolResult> {
   const isList = name === 'list_shift_templates';
-  if (!isList && !(name in WRITE_TOOLS)) return fail('INVALID_ARGUMENTS', `Unknown shift template tool: ${name}`);
+  if (!isList && !(name in WRITE_RPC_BY_TOOL)) return fail('INVALID_ARGUMENTS', `Unknown shift template tool: ${name}`);
   const capability = isList ? 'view:scheduling' : 'edit:scheduling';
-  if (!(await hasCapability(supabase, restaurantId, capability))) {
+  if (!(await hasCapability(restaurantId, supabase, capability))) {
     return fail('TOOL_PERMISSION_DENIED', `You don't have permission to use ${name}.`, {
       tool: name,
       required_capability: capability,

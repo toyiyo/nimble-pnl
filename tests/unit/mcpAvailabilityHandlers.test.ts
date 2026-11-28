@@ -1,0 +1,360 @@
+import { describe, it, expect } from 'vitest';
+import {
+  runGetAvailability,
+  runUpdateAvailability,
+  runAddAvailabilityException,
+  canUseAvailabilityTool,
+} from '../../supabase/functions/_shared/mcpAvailabilityTools';
+
+const TZ = 'America/Chicago';
+const R = 'rest-1';
+const E = 'emp-1';
+
+type Row = Record<string, unknown>;
+type RpcResult = { data: unknown; error: { code?: string; message: string } | null };
+type RpcHandler = (args: Record<string, unknown>) => RpcResult;
+
+/**
+ * A fake supabase client. from() applies eq/gte/gt/lte/lt filters and limit
+ * to in-memory rows. rpc() calls the handler for the function name and keeps
+ * a log of the calls.
+ */
+function fakeClient(tables: Record<string, Row[]>, rpcs: Record<string, RpcHandler> = {}) {
+  const calls: { fn: string; args: Record<string, unknown> }[] = [];
+  const from = (table: string) => {
+    const filters: ((r: Row) => boolean)[] = [];
+    let max = Infinity;
+    let single = false;
+    const run = () => {
+      const rows = (tables[table] ?? []).filter((r) => filters.every((f) => f(r))).slice(0, max);
+      return { data: single ? rows[0] ?? null : rows, error: null };
+    };
+    const b = {
+      select: () => b,
+      eq: (c: string, v: unknown) => (filters.push((r) => r[c] === v), b),
+      gte: (c: string, v: string) => (filters.push((r) => String(r[c]) >= v), b),
+      gt: (c: string, v: string) => (filters.push((r) => String(r[c]) > v), b),
+      lte: (c: string, v: string) => (filters.push((r) => String(r[c]) <= v), b),
+      lt: (c: string, v: string) => (filters.push((r) => String(r[c]) < v), b),
+      order: () => b,
+      limit: (n: number) => ((max = n), b),
+      maybeSingle: () => ((single = true), b),
+      then: (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) =>
+        Promise.resolve(run()).then(ok, bad),
+    };
+    return b;
+  };
+  const rpc = (fn: string, args: Record<string, unknown>) => {
+    calls.push({ fn, args });
+    const h = rpcs[fn];
+    return Promise.resolve(h ? h(args) : { data: null, error: { message: `no fake for ${fn}` } });
+  };
+  return { client: { from, rpc }, calls };
+}
+
+const employees = [{ id: E, name: 'Ana', restaurant_id: R }];
+const capabilityRpc = (granted: string[]): RpcHandler => (args) => ({
+  data: granted.includes(String(args.p_capability)),
+  error: null,
+});
+
+// Monday 2027-03-01, 12:00 local (CST).
+const NOW = new Date('2027-03-01T18:00:00Z');
+
+describe('runGetAvailability', () => {
+  it('returns the local window, the stored frame, and the display mismatch', async () => {
+    const { client } = fakeClient({
+      employees,
+      employee_availability: [{
+        id: 'a1', restaurant_id: R, employee_id: E, day_of_week: 5, is_available: true,
+        start_time_local: '10:00:00', end_time_local: '18:00:00',
+        start_time: '16:00:00', end_time: '00:00:00', notes: null,
+      }],
+      availability_exceptions: [{
+        id: 'x1', restaurant_id: R, employee_id: E, date: '2027-03-14', is_available: true,
+        start_time: '01:00:00', end_time: '04:00:00', reason: 'late shift ok',
+      }],
+    });
+    const res = await runGetAvailability({}, R, client, TZ, NOW);
+    expect(res.ok).toBe(true);
+    const data = res.data;
+    expect(data.tz).toBe(TZ);
+    expect(typeof data.how_to_read).toBe('string');
+    expect(data.recurring[0]).toMatchObject({
+      employee_id: E, employee_name: 'Ana', day: 'friday', day_of_week: 5,
+      available: true, start: '10:00', end: '18:00',
+      stored: {
+        frame: 'local', start_time_local: '10:00:00', end_time_local: '18:00:00',
+        start_time_utc_legacy: '16:00:00', end_time_utc_legacy: '00:00:00',
+      },
+    });
+    expect(data.exceptions[0]).toMatchObject({
+      employee_id: E, date: '2027-03-14', available: true, start: '20:00', end: '23:00',
+      note: 'late shift ok',
+      stored: { frame: 'utc', start_time: '01:00:00', end_time: '04:00:00' },
+      ui_shows: { start: '19:00', end: '22:00' },
+      display_mismatch: true,
+    });
+  });
+
+  it('flags a recurring row with null local columns as a data problem', async () => {
+    const { client } = fakeClient({
+      employees,
+      employee_availability: [{
+        id: 'a1', restaurant_id: R, employee_id: E, day_of_week: 1, is_available: true,
+        start_time_local: null, end_time_local: null, start_time: '15:00:00', end_time: '23:00:00', notes: null,
+      }],
+      availability_exceptions: [],
+    });
+    const res = await runGetAvailability({}, R, client, TZ, NOW);
+    expect(res.data.recurring[0].data_problem).toBeTruthy();
+  });
+
+  it('does not add ui_shows when the UI shows the same value', async () => {
+    const { client } = fakeClient({
+      employees,
+      employee_availability: [],
+      availability_exceptions: [{
+        id: 'x1', restaurant_id: R, employee_id: E, date: '2027-03-10', is_available: true,
+        start_time: '16:00:00', end_time: '20:00:00', reason: null,
+      }],
+    });
+    const res = await runGetAvailability({ employee_id: E }, R, client, TZ, NOW);
+    expect(res.data.exceptions[0]).toMatchObject({ start: '10:00', end: '14:00' });
+    expect(res.data.exceptions[0].ui_shows).toBeUndefined();
+    expect(res.data.exceptions[0].display_mismatch).toBeUndefined();
+  });
+});
+
+describe('runUpdateAvailability', () => {
+  const tables = () => ({
+    employees,
+    employee_availability: [],
+    availability_exceptions: [{
+      id: 'x1', restaurant_id: R, employee_id: E, date: '2027-03-12', is_available: false,
+      start_time: null, end_time: null, reason: null,
+    }],
+    shifts: [
+      // Friday 2027-03-05 17:00 to 23:00 local (CST = UTC-6).
+      { id: 's1', restaurant_id: R, employee_id: E, start_time: '2027-03-05T23:00:00Z',
+        end_time: '2027-03-06T05:00:00Z', position: 'Server', status: 'published' },
+      // Friday 2027-03-05 11:00 to 15:00 local: inside the window.
+      { id: 's2', restaurant_id: R, employee_id: E, start_time: '2027-03-05T17:00:00Z',
+        end_time: '2027-03-05T21:00:00Z', position: 'Server', status: 'published' },
+    ],
+  });
+
+  it('returns the preview shape with the token from SQL', async () => {
+    const { client, calls } = fakeClient(tables(), {
+      availability_write_token: () => ({ data: 'tok-1', error: null }),
+    });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '10:00', end: '18:00', preview: true },
+      R, client, TZ, NOW,
+    );
+    expect(res.ok).toBe(true);
+    expect(res.data).toMatchObject({
+      preview: true,
+      tz: TZ,
+      change: { employee: 'Ana', day: 'friday' },
+      stored_after: { start_time_local: '10:00:00', end_time_local: '18:00:00' },
+      preview_token: 'tok-1',
+    });
+    expect(res.data.conflicting_shifts).toEqual([{
+      shift_id: 's1', date: '2027-03-05', start: '17:00', end: '23:00',
+      position: 'Server', status: 'published', reason: 'ends after 18:00',
+    }]);
+    expect(res.data.skipped_dates).toContainEqual({
+      date: '2027-03-12', reason: 'exception on this date has priority',
+    });
+    expect(res.data.message).toMatch(/confirmed: true/);
+    const tokenCall = calls.find((c) => c.fn === 'availability_write_token');
+    expect(tokenCall?.args).toMatchObject({
+      p_restaurant_id: R, p_employee_id: E, p_kind: 'recurring', p_day_of_week: 5,
+      p_date: null, p_is_available: true, p_start: '10:00', p_end: '18:00', p_note: null,
+    });
+    expect(calls.some((c) => c.fn === 'mcp_set_recurring_availability')).toBe(false);
+  });
+
+  it('passes the preview token to the confirm and returns the read row', async () => {
+    const { client, calls } = fakeClient(tables(), {
+      mcp_set_recurring_availability: () => ({
+        data: {
+          id: 'a9', restaurant_id: R, employee_id: E, day_of_week: 5, is_available: true,
+          start_time_local: '10:00:00', end_time_local: '18:00:00',
+          start_time: '16:00:00', end_time: '00:00:00', notes: null,
+        },
+        error: null,
+      }),
+    });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 5, start: '10:00', end: '18:00', confirmed: true, preview_token: 'tok-1' },
+      R, client, TZ, NOW,
+    );
+    expect(res.ok).toBe(true);
+    expect(res.data.row).toMatchObject({ day: 'friday', start: '10:00', end: '18:00', employee_name: 'Ana' });
+    const call = calls.find((c) => c.fn === 'mcp_set_recurring_availability');
+    expect(call?.args).toMatchObject({
+      p_restaurant_id: R, p_employee_id: E, p_day_of_week: 5, p_is_available: true,
+      p_start_local: '10:00', p_end_local: '18:00', p_note: null, p_token: 'tok-1',
+    });
+  });
+
+  it.each(['PT409', '40001'])('maps SQLSTATE %s to STALE_PREVIEW', async (code) => {
+    const { client } = fakeClient(tables(), {
+      mcp_set_recurring_availability: () => ({ data: null, error: { code, message: 'STALE_PREVIEW' } }),
+    });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '10:00', end: '18:00', confirmed: true, preview_token: 'old' },
+      R, client, TZ, NOW,
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('STALE_PREVIEW');
+    expect(res.error.message).toMatch(/preview/i);
+  });
+
+  it('retries the confirm one time on a deadlock', async () => {
+    let n = 0;
+    const { client } = fakeClient(tables(), {
+      mcp_set_recurring_availability: () => (++n === 1
+        ? { data: null, error: { code: '40P01', message: 'deadlock detected' } }
+        : { data: { id: 'a9', employee_id: E, day_of_week: 5, is_available: false,
+          start_time_local: '00:00:00', end_time_local: '23:59:00', notes: null }, error: null }),
+    });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', unavailable: true, confirmed: true, preview_token: 't' },
+      R, client, TZ, NOW,
+    );
+    expect(n).toBe(2);
+    expect(res.ok).toBe(true);
+  });
+
+  it('maps 42501 to TOOL_PERMISSION_DENIED', async () => {
+    const { client } = fakeClient(tables(), {
+      mcp_set_recurring_availability: () => ({ data: null, error: { code: '42501', message: 'forbidden' } }),
+    });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '10:00', end: '18:00', confirmed: true, preview_token: 't' },
+      R, client, TZ, NOW,
+    );
+    expect(res.error.code).toBe('TOOL_PERMISSION_DENIED');
+  });
+
+  it('rejects a confirm without a preview token', async () => {
+    const { client, calls } = fakeClient(tables());
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '10:00', end: '18:00', confirmed: true },
+      R, client, TZ, NOW,
+    );
+    expect(res.error.code).toBe('INVALID_ARGUMENTS');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('returns EMPLOYEE_NOT_FOUND for an employee of another restaurant', async () => {
+    const { client } = fakeClient({ ...tables(), employees: [{ id: E, name: 'Ana', restaurant_id: 'other' }] });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '10:00', end: '18:00', preview: true },
+      R, client, TZ, NOW,
+    );
+    expect(res.error.code).toBe('EMPLOYEE_NOT_FOUND');
+  });
+});
+
+describe('runAddAvailabilityException', () => {
+  const tables = () => ({ employees, availability_exceptions: [], shifts: [] });
+
+  it('puts the UTC clocks with the end anchor in the token and the preview', async () => {
+    const { client, calls } = fakeClient(tables(), {
+      availability_write_token: () => ({ data: 'tok-x', error: null }),
+    });
+    const res = await runAddAvailabilityException(
+      { employee_id: E, date: '2027-03-14', start: '20:00', end: '00:00', preview: true },
+      R, client, TZ, NOW,
+    );
+    expect(res.ok).toBe(true);
+    expect(res.data).toMatchObject({
+      preview: true,
+      stored_after: { start_time: '01:00:00', end_time: '05:00:00' },
+      preview_token: 'tok-x',
+      conflicting_shifts: [],
+    });
+    expect(calls.find((c) => c.fn === 'availability_write_token')?.args).toMatchObject({
+      p_kind: 'exception', p_date: '2027-03-14', p_day_of_week: null, p_is_available: true,
+      p_start: '20:00', p_end: '00:00', p_start_utc: '01:00:00', p_end_utc: '05:00:00',
+    });
+  });
+
+  it('passes the UTC clocks and the token to the confirm', async () => {
+    const { client, calls } = fakeClient(tables(), {
+      mcp_set_availability_exception: () => ({
+        data: { id: 'x2', employee_id: E, date: '2027-03-14', is_available: true,
+          start_time: '01:00:00', end_time: '05:00:00', reason: null },
+        error: null,
+      }),
+    });
+    const res = await runAddAvailabilityException(
+      { employee_id: E, date: '2027-03-14', start: '20:00', end: '00:00', confirmed: true, preview_token: 'tok-x' },
+      R, client, TZ, NOW,
+    );
+    expect(res.ok).toBe(true);
+    expect(res.data.row).toMatchObject({ date: '2027-03-14', start: '20:00', end: '00:00' });
+    expect(calls.find((c) => c.fn === 'mcp_set_availability_exception')?.args).toMatchObject({
+      p_date: '2027-03-14', p_is_available: true, p_start_local: '20:00', p_end_local: '00:00',
+      p_start_utc: '01:00:00', p_end_utc: '05:00:00', p_note: null, p_token: 'tok-x',
+    });
+  });
+
+  it('sends null times for an unavailable exception', async () => {
+    const { client, calls } = fakeClient(tables(), {
+      availability_write_token: () => ({ data: 't', error: null }),
+    });
+    await runAddAvailabilityException(
+      { employee_id: E, date: '2027-03-14', unavailable: true, preview: true }, R, client, TZ, NOW,
+    );
+    expect(calls.find((c) => c.fn === 'availability_write_token')?.args).toMatchObject({
+      p_is_available: false, p_start: null, p_end: null, p_start_utc: null, p_end_utc: null,
+    });
+  });
+
+  it('rejects a time in the spring gap before any database call', async () => {
+    const { client, calls } = fakeClient(tables());
+    const res = await runAddAvailabilityException(
+      { employee_id: E, date: '2027-03-14', start: '02:30', end: '06:00', preview: true }, R, client, TZ, NOW,
+    );
+    expect(res.error.code).toBe('INVALID_ARGUMENTS');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('maps PT409 to STALE_PREVIEW', async () => {
+    const { client } = fakeClient(tables(), {
+      mcp_set_availability_exception: () => ({ data: null, error: { code: 'PT409', message: 'STALE_PREVIEW' } }),
+    });
+    const res = await runAddAvailabilityException(
+      { employee_id: E, date: '2027-03-14', unavailable: true, confirmed: true, preview_token: 'old' },
+      R, client, TZ, NOW,
+    );
+    expect(res.error.code).toBe('STALE_PREVIEW');
+  });
+});
+
+describe('canUseAvailabilityTool', () => {
+  it('lets view:payroll read but not write', async () => {
+    const { client } = fakeClient({}, { user_has_capability: capabilityRpc(['view:payroll']) });
+    expect(await canUseAvailabilityTool('get_availability', R, client)).toBe(true);
+    expect(await canUseAvailabilityTool('update_availability', R, client)).toBe(false);
+    expect(await canUseAvailabilityTool('add_availability_exception', R, client)).toBe(false);
+  });
+
+  it('lets edit:scheduling write', async () => {
+    const { client } = fakeClient({}, { user_has_capability: capabilityRpc(['edit:scheduling']) });
+    expect(await canUseAvailabilityTool('update_availability', R, client)).toBe(true);
+    expect(await canUseAvailabilityTool('add_availability_exception', R, client)).toBe(true);
+  });
+
+  it('denies staff with no capability, and an unknown tool', async () => {
+    const { client } = fakeClient({}, { user_has_capability: capabilityRpc([]) });
+    expect(await canUseAvailabilityTool('get_availability', R, client)).toBe(false);
+    const all = fakeClient({}, { user_has_capability: capabilityRpc(['edit:scheduling', 'view:scheduling']) });
+    expect(await canUseAvailabilityTool('get_kpis', R, all.client)).toBe(false);
+  });
+});

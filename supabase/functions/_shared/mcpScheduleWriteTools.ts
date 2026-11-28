@@ -40,7 +40,8 @@ import {
   type ShiftConflict,
 } from './mcpScheduleWritePreview.ts';
 import { findShiftWarnings } from './shiftWarnings.ts';
-import { isScheduleWriteTool } from './mcpScheduleWriteToolDefs.ts';
+import { isScheduleWriteTool, type ScheduleWriteToolName } from './mcpScheduleWriteToolDefs.ts';
+import { hasPayRatesCapability, hasPosSalesCapability } from './tools-registry.ts';
 
 export {
   SCHEDULE_WRITE_TOOL_DEFINITIONS,
@@ -49,13 +50,12 @@ export {
   isScheduleWriteTool,
   type ScheduleWriteToolName,
 } from './mcpScheduleWriteToolDefs.ts';
-import { hasPayRatesCapability, hasPosSalesCapability } from './tools-registry.ts';
 
 // deno-lint-ignore no-explicit-any
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Client = any;
 
-export type ShiftWriteTool = 'update_shift' | 'delete_shift' | 'create_shift';
+export type ShiftWriteTool = ScheduleWriteToolName;
 
 export type ShiftWriteErrorCode =
   | 'INVALID_ARGUMENTS'
@@ -106,6 +106,18 @@ const fail = (code: ShiftWriteErrorCode, message: string): never => {
 function must<T>(res: { data: T | null; error: { message: string } | null }, label: string): T {
   if (res.error) throw new Error(`Failed to fetch ${label}: ${res.error.message}`);
   return res.data as T;
+}
+
+/** Gives `notify`. A value that is not a boolean gives `INVALID_ARGUMENTS`. */
+function requireNotify(args: Record<string, unknown>): boolean {
+  if (typeof args.notify !== 'boolean') fail('INVALID_ARGUMENTS', 'notify must be true or false.');
+  return args.notify as boolean;
+}
+
+/** Gives `shift_id` and `notify` of an update or a delete. */
+function requireTarget(args: Record<string, unknown>): { shiftId: string; notify: boolean } {
+  if (typeof args.shift_id !== 'string' || args.shift_id === '') fail('INVALID_ARGUMENTS', 'shift_id is required.');
+  return { shiftId: args.shift_id as string, notify: requireNotify(args) };
 }
 
 /** One select by `restaurant_id` and `id`. A shift of another restaurant gives `SHIFT_NOT_FOUND`. */
@@ -233,6 +245,25 @@ async function loadEmployees(supabase: Client, restaurantId: string, ids: string
     .in('id', ids);
   const rows = must<EmployeeInfo[] | null>(res, 'employees') ?? [];
   return new Map(rows.map((r) => [r.id, r]));
+}
+
+/** An employee that is not active in the restaurant gives `EMPLOYEE_NOT_FOUND`. */
+function requireActive(employees: Map<string, EmployeeInfo>, employeeId: string): void {
+  if (employees.get(employeeId)?.is_active !== true) {
+    fail('EMPLOYEE_NOT_FOUND', `No active employee ${employeeId} in this restaurant.`);
+  }
+}
+
+const isSide = (s: ShiftSide | null): s is ShiftSide => s !== null;
+
+/** The distinct (employee, restaurant week) pairs of the sides. */
+function weeksOf(sides: ShiftSide[], tz: string): { employeeId: string; weekStart: string }[] {
+  const byKey = new Map<string, { employeeId: string; weekStart: string }>();
+  for (const s of sides) {
+    const weekStart = weekStartDateStr(toBusinessDay(s.start_time, tz));
+    byKey.set(`${s.employee_id}|${weekStart}`, { employeeId: s.employee_id, weekStart });
+  }
+  return [...byKey.values()];
 }
 
 const DAY_MS = 86_400_000;
@@ -406,7 +437,7 @@ async function loadLabor(supabase: Client, ctx: PreviewContext, changed: LaborCh
   const settings = must<{ lookback_weeks: number; target_labor_pct: number } | null>(settingsRes, 'staffing settings');
   if (!settings) return { hidden: true, reason: 'no staffing settings' };
 
-  const sides = changed.flatMap((c) => [c.before, c.after]).filter((s): s is ShiftSide => s !== null);
+  const sides = changed.flatMap((c) => [c.before, c.after]).filter(isSide);
   const days = [...new Set(sides.map((s) => toBusinessDay(s.start_time, tz)))].sort();
   const { start, end } = businessDayRangeToInstants(days[0], days[days.length - 1], tz);
   const today = toBusinessDay(now, tz);
@@ -488,12 +519,10 @@ const DRAFT_NOTE = 'This shift is a draft. Nobody gets a notification.';
 
 /** Checks the args of `create_shift` and the employee. The preview and the confirm use it. */
 async function checkCreate(supabase: Client, ctx: PreviewContext, args: Record<string, unknown>) {
-  if (typeof args.notify !== 'boolean') fail('INVALID_ARGUMENTS', 'notify must be true or false.');
+  requireNotify(args);
   const after = resolveCreate(args, ctx.tz);
   const employees = await loadEmployees(supabase, ctx.restaurantId, [after.employee_id]);
-  if (employees.get(after.employee_id)?.is_active !== true) {
-    fail('EMPLOYEE_NOT_FOUND', `No active employee ${after.employee_id} in this restaurant.`);
-  }
+  requireActive(employees, after.employee_id);
   return { after, employees };
 }
 
@@ -555,10 +584,7 @@ export async function buildPreview(
 ): Promise<ShiftWritePreview> {
   if (tool === 'create_shift') return buildCreatePreview(supabase, ctx, args);
   const { restaurantId, tz } = ctx;
-  if (typeof args.shift_id !== 'string' || args.shift_id === '') fail('INVALID_ARGUMENTS', 'shift_id is required.');
-  if (typeof args.notify !== 'boolean') fail('INVALID_ARGUMENTS', 'notify must be true or false.');
-  const shiftId = args.shift_id as string;
-  const notify = args.notify as boolean;
+  const { shiftId, notify } = requireTarget(args);
 
   const shift = await loadShiftForWrite(supabase, restaurantId, shiftId);
   const before: ShiftSide = shift;
@@ -569,11 +595,9 @@ export async function buildPreview(
 
   const employeeIds = [...new Set([before.employee_id, ...(after ? [after.employee_id] : [])])];
   const employees = await loadEmployees(supabase, restaurantId, employeeIds);
-  if (after && args.employee_id !== undefined && employees.get(after.employee_id)?.is_active !== true) {
-    fail('EMPLOYEE_NOT_FOUND', `No active employee ${after.employee_id} in this restaurant.`);
-  }
+  if (after && args.employee_id !== undefined) requireActive(employees, after.employee_id);
 
-  const sides = [before, ...(after ? [after] : [])];
+  const sides = [before, after].filter(isSide);
   const [window, trades, rpcFor, labor] = await Promise.all([
     loadWindowShifts(supabase, restaurantId, employeeIds, sides.flatMap((s) => [s.start_time, s.end_time])),
     loadOpenTrades(supabase, restaurantId, [shiftId]),
@@ -585,14 +609,7 @@ export async function buildPreview(
   const others = window.filter((s) => s.id !== shiftId);
   const setBefore = [...others, row(before)];
   const setAfter = after ? [...others, row(after)] : others;
-  const weeks = [
-    ...new Map(
-      sides.map((s) => {
-        const weekStart = weekStartDateStr(toBusinessDay(s.start_time, tz));
-        return [`${s.employee_id}|${weekStart}`, { employeeId: s.employee_id, weekStart }];
-      }),
-    ).values(),
-  ];
+  const weeks = weeksOf(sides, tz);
   const conflictsBefore = [...shiftSetConflicts(setBefore, shiftId, employees, weeks, tz), ...rpcFor(before, shiftId)];
   const conflictsAfter = [
     ...shiftSetConflicts(setAfter, shiftId, employees, weeks, tz),
@@ -749,15 +766,12 @@ export async function simulateScheduleChange(
   const originals = await loadTargets(supabase, restaurantId, ids);
   const steps = applyChanges(changes, originals, tz);
 
-  const allSides = [...[...originals.values()].map(sideOf), ...steps.flatMap((s) => [s.before, s.after])].filter(
-    (s): s is ShiftSide => s !== null,
-  );
+  const slots = steps.flatMap((s) => [s.before, s.after]).filter(isSide);
+  const allSides = [...[...originals.values()].map(sideOf), ...slots];
   const employeeIds = [...new Set(allSides.map((s) => s.employee_id))];
   const employees = await loadEmployees(supabase, restaurantId, employeeIds);
   for (const step of steps) {
-    if (step.checkEmployee && step.after && employees.get(step.after.employee_id)?.is_active !== true) {
-      fail('EMPLOYEE_NOT_FOUND', `No active employee ${step.after.employee_id} in this restaurant.`);
-    }
+    if (step.checkEmployee && step.after) requireActive(employees, step.after.employee_id);
   }
 
   const finalOf = new Map<string, ShiftSide | null>(steps.map((s) => [s.id, s.after]));
@@ -765,7 +779,6 @@ export async function simulateScheduleChange(
     const row = originals.get(id);
     return { id, before: row ? sideOf(row) : null, after };
   });
-  const slots = steps.flatMap((s) => [s.before, s.after]).filter((s): s is ShiftSide => s !== null);
   const [window, trades, rpcFor, labor] = await Promise.all([
     loadWindowShifts(supabase, restaurantId, employeeIds, allSides.flatMap((s) => [s.start_time, s.end_time])),
     loadOpenTrades(supabase, restaurantId, ids),
@@ -782,15 +795,7 @@ export async function simulateScheduleChange(
     if (step.after) set.set(step.id, { id: step.id, status: step.status, ...step.after });
     else set.delete(step.id);
     const setAfter = [...set.values()];
-    const sides = [step.before, step.after].filter((s): s is ShiftSide => s !== null);
-    const weeks = [
-      ...new Map(
-        sides.map((s) => {
-          const weekStart = weekStartDateStr(toBusinessDay(s.start_time, tz));
-          return [`${s.employee_id}|${weekStart}`, { employeeId: s.employee_id, weekStart }];
-        }),
-      ).values(),
-    ];
+    const weeks = weeksOf([step.before, step.after].filter(isSide), tz);
     const conflictsBefore = step.before
       ? [...shiftSetConflicts(setBefore, step.id, employees, weeks, tz), ...rpcFor(step.before, step.id)]
       : [];
@@ -924,7 +929,7 @@ const duplicate = (row: ShiftForWrite): never => {
 /** The confirm of `create_shift` (D8). It inserts a draft with the id from the token. Nobody gets a notification. */
 async function confirmCreate(supabase: Client, ctx: PreviewContext, args: Record<string, unknown>): Promise<ShiftWriteResult> {
   const { restaurantId } = ctx;
-  if (typeof args.notify !== 'boolean') fail('INVALID_ARGUMENTS', 'notify must be true or false.');
+  const notify = requireNotify(args);
   await tokenUpdatedAt(restaurantId, 'create_shift', args);
   const { after } = await checkCreate(supabase, ctx, args);
   const id = createdShiftId(args.preview_token as string);
@@ -963,7 +968,7 @@ async function confirmCreate(supabase: Client, ctx: PreviewContext, args: Record
     action: 'create_shift',
     changed: true,
     shift_id: id,
-    notification: { status: notifyStatusWithoutCall({ published: false, notify: args.notify as boolean }), notified: [] },
+    notification: { status: notifyStatusWithoutCall({ published: false, notify }), notified: [] },
   };
 }
 
@@ -976,10 +981,7 @@ export async function confirmShiftWrite(
 ): Promise<ShiftWriteResult> {
   if (tool === 'create_shift') return confirmCreate(supabase, ctx, args);
   const { restaurantId, tz } = ctx;
-  if (typeof args.shift_id !== 'string' || args.shift_id === '') fail('INVALID_ARGUMENTS', 'shift_id is required.');
-  if (typeof args.notify !== 'boolean') fail('INVALID_ARGUMENTS', 'notify must be true or false.');
-  const shiftId = args.shift_id as string;
-  const notify = args.notify as boolean;
+  const { shiftId, notify } = requireTarget(args);
   const u = (await tokenUpdatedAt(restaurantId, tool, args)) as string;
 
   let row: { employee_id: string; is_published: boolean } | undefined;
@@ -990,10 +992,7 @@ export async function confirmShiftWrite(
     // D1 step 4: check the interval and the employee again.
     const after = resolveAfter(shift, args, tz);
     if (args.employee_id !== undefined) {
-      const employees = await loadEmployees(supabase, restaurantId, [after.employee_id]);
-      if (employees.get(after.employee_id)?.is_active !== true) {
-        fail('EMPLOYEE_NOT_FOUND', `No active employee ${after.employee_id} in this restaurant.`);
-      }
+      requireActive(await loadEmployees(supabase, restaurantId, [after.employee_id]), after.employee_id);
     }
     const values: Record<string, unknown> = {};
     for (const key of Object.keys(changeArgsOf(args)) as (typeof CHANGE_FIELDS)[number][]) {

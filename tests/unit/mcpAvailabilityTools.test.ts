@@ -559,7 +559,7 @@ describe('fitReadToLimit', () => {
     const limit = JSON.stringify(data).length - 50;
     const out = fitReadToLimit(data, limit);
     expect(JSON.stringify(out).length).toBeLessThan(limit);
-    expect(out.exceptions.length).toBe(99);
+    expect(out.exceptions).toHaveLength(99);
     expect(out.omitted_rows).toEqual({ recurring: 0, exceptions: 1 });
   });
 

@@ -26,7 +26,7 @@ import {
 import { buildShiftPayload, buildShiftInsert, type ShiftCreateInput } from '@/hooks/useShiftPlanner';
 
 import type { Shift, ConflictCheck } from '@/types/scheduling';
-import { updatedChangeLogKey, type ChangeLogKey } from '@/lib/scheduling/changeLogKey';
+import { updatedChangeLogKey, type ChangeLogKeyResult } from '@/lib/scheduling/changeLogKey';
 import type { ValidationIssue } from '@/lib/shiftValidator';
 
 /**
@@ -100,7 +100,7 @@ export interface UpdateTimeOutcome {
    * The exact key of the change-log row this UPDATE created. Set when
    * `updated` is true. Pass it to the published-shift guard.
    */
-  changeLogKey?: ChangeLogKey;
+  changeLogKey?: ChangeLogKeyResult;
   pendingConflicts?: ConflictCheck[];
   pendingWarnings?: ValidationIssue[];
 }

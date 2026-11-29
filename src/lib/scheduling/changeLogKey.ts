@@ -29,12 +29,22 @@ export type ChangeLogKey =
   | { changeType: 'updated'; updatedAt: string }
   | { changeType: 'deleted'; priorUpdatedAt: string };
 
-/** Key for an UPDATE. Returns `undefined` when the write gave no `updated_at`. */
-export function updatedChangeLogKey(updatedAt: string | null | undefined): ChangeLogKey | undefined {
-  return updatedAt ? { changeType: 'updated', updatedAt } : undefined;
+/**
+ * What a write gives the guard:
+ * - a `ChangeLogKey`: the write changed one row. Find that log row exactly.
+ * - `null`: the write changed no row (for example, another tab deleted the
+ *   shift first). No log row of this write exists, so do not notify.
+ * - `undefined`: the write path cannot give a key (the series RPCs). Use the
+ *   time-window fallback.
+ */
+export type ChangeLogKeyResult = ChangeLogKey | null | undefined;
+
+/** Key for a single-row UPDATE. Returns `null` when no row came back. */
+export function updatedChangeLogKey(updatedAt: string | null | undefined): ChangeLogKey | null {
+  return updatedAt ? { changeType: 'updated', updatedAt } : null;
 }
 
-/** Key for a DELETE. Returns `undefined` when the write gave no `updated_at`. */
-export function deletedChangeLogKey(priorUpdatedAt: string | null | undefined): ChangeLogKey | undefined {
-  return priorUpdatedAt ? { changeType: 'deleted', priorUpdatedAt } : undefined;
+/** Key for a single-row DELETE. Returns `null` when no row came back. */
+export function deletedChangeLogKey(priorUpdatedAt: string | null | undefined): ChangeLogKey | null {
+  return priorUpdatedAt ? { changeType: 'deleted', priorUpdatedAt } : null;
 }

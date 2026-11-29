@@ -13,7 +13,7 @@ import { useEmployees } from '@/hooks/useEmployees';
 import { useCheckConflicts } from '@/hooks/useConflictDetection';
 import { format, getDay } from 'date-fns';
 import { formatLocalDateInTz, formatLocalHHMMInTz, wallClockToInstant } from '@/lib/shiftInterval';
-import { updatedChangeLogKey, type ChangeLogKey } from '@/lib/scheduling/changeLogKey';
+import { updatedChangeLogKey, type ChangeLogKeyResult } from '@/lib/scheduling/changeLogKey';
 import { CustomRecurrenceDialog } from '@/components/CustomRecurrenceDialog';
 import { getRecurrencePresetsForDate, getRecurrenceDescription } from '@/utils/recurrenceUtils';
 import { AlertTriangle, Repeat } from 'lucide-react';
@@ -234,7 +234,7 @@ export function ShiftDialog({ open, onOpenChange, shift, restaurantId, timezone 
           // Return the exact change-log key. The guard then notifies about
           // this write, not a later write by the same user. The series RPC
           // paths return no key, so the guard uses its time-window fallback.
-          let changeLogKey: ChangeLogKey | undefined;
+          let changeLogKey: ChangeLogKeyResult;
           // If we have an edit scope (from recurring action dialog), use series update
           if (editScope && editScope !== 'this') {
             const seriesOutcome = await updateShiftSeries.mutateAsync({

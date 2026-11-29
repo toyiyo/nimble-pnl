@@ -5,20 +5,21 @@ import { PublishedShiftChangeDialog } from '@/components/scheduling/PublishedShi
 import { formatNamesLabel } from '@/lib/scheduling/formatNamesLabel';
 import { useToast } from '@/hooks/use-toast';
 import { invokeScheduleNotification, notificationToast } from '@/hooks/useSchedulePublish';
-import type { ChangeLogKey } from '@/lib/scheduling/changeLogKey';
+import type { ChangeLogKey, ChangeLogKeyResult } from '@/lib/scheduling/changeLogKey';
 
 /**
  * What a guarded write resolves with.
  * - `deferred: true`: nothing committed yet (e.g. a conflict dialog opened
  *   instead). See `GuardShiftChangeOptions.run`.
- * - `changeLogKey`: the exact key of the change-log row this write created.
- *   Give it whenever the write returns the row's `updated_at`. Without it,
- *   the guard falls back to a time-window lookup, which can pick the row of
- *   a later write by the same user.
+ * - `changeLogKey`: see `ChangeLogKeyResult`. Give a key whenever the write
+ *   returns the row's `updated_at`. Give `null` when the write changed no
+ *   row; the guard then skips the notify step. Without a key, the guard uses
+ *   a time-window lookup, which can pick the row of a later write by the
+ *   same user.
  */
 export interface GuardedRunResult {
   deferred?: boolean;
-  changeLogKey?: ChangeLogKey;
+  changeLogKey?: ChangeLogKeyResult;
 }
 
 type GuardedRun = (
@@ -105,7 +106,7 @@ export interface NotifyAfterDeferredCommitArgs {
   /** ISO instant captured right before the caller's own deferred write. */
   startedAt: string;
   /** Exact key of the change-log row the deferred write created. See `GuardedRunResult`. */
-  changeLogKey?: ChangeLogKey;
+  changeLogKey?: ChangeLogKeyResult;
 }
 
 /**
@@ -220,8 +221,11 @@ export function usePublishedShiftGuard() {
       shiftId: string,
       startedAt: string,
       namesLabel: string,
-      changeLogKey?: ChangeLogKey
+      changeLogKey?: ChangeLogKeyResult
     ) => {
+      // The write changed no row, so it logged no row. A lookup could only
+      // find the row of another write.
+      if (changeLogKey === null) return;
       try {
         const {
           data: { user },

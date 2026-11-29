@@ -8,7 +8,7 @@ import { generateRecurringDates } from '@/utils/recurrenceUtils';
 import { buildShiftDeletedInvoke, DeletableShift } from '@/lib/shiftDeleteNotification';
 import { ShiftInterval, formatLocalDate, formatLocalDateInTz, formatLocalHHMMInTz, localDayOffsetInTz, requireTz } from '@/lib/shiftInterval';
 import { EMPLOYEE_EMBED_COLUMNS } from '@/lib/employeeMaskedFields';
-import { deletedChangeLogKey, updatedChangeLogKey, type ChangeLogKey } from '@/lib/scheduling/changeLogKey';
+import { deletedChangeLogKey, updatedChangeLogKey, type ChangeLogKeyResult } from '@/lib/scheduling/changeLogKey';
 
 import { Shift, RecurrencePattern } from '@/types/scheduling';
 import { Json } from '@/integrations/supabase/types';
@@ -517,10 +517,11 @@ interface SeriesOperationResult {
   lockedCount: number;
   restaurantId: string;
   /**
-   * Exact key of the change-log row for `shift`. Set only for the 'this'
-   * scope, which writes one row directly. The series RPCs return counts only.
+   * Exact key of the change-log row for `shift`, or `null` when no row
+   * changed. Set only for the 'this' scope, which writes one row directly.
+   * The series RPCs return counts only, so the key stays `undefined`.
    */
-  changeLogKey?: ChangeLogKey;
+  changeLogKey?: ChangeLogKeyResult;
 }
 
 /**
@@ -545,7 +546,7 @@ export function useDeleteShiftSeries() {
 
         if (error) throw error;
         return {
-          deletedCount: 1,
+          deletedCount: deletedRows?.length ?? 0,
           lockedCount: 0,
           restaurantId,
           changeLogKey: deletedChangeLogKey(deletedRows?.[0]?.updated_at),

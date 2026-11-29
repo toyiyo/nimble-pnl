@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(111);
+SELECT plan(126);
 
 SET LOCAL role TO postgres;
 
@@ -86,7 +86,7 @@ SELECT ok(NOT has_function_privilege('authenticated',
   'public.claim_schedule_notifications(uuid, date, date, text, uuid, uuid)', 'EXECUTE'),
   'authenticated cannot execute claim_schedule_notifications');
 SELECT ok(NOT has_function_privilege('authenticated',
-  'public.mark_schedule_notification(uuid, text, text[], text, boolean)', 'EXECUTE'),
+  'public.mark_schedule_notification(uuid, text, text[], text, boolean, integer)', 'EXECUTE'),
   'authenticated cannot execute mark_schedule_notification');
 SELECT ok(has_function_privilege('service_role',
   'public.claim_schedule_notifications(uuid, date, date, text, uuid, uuid)', 'EXECUTE'),
@@ -98,10 +98,10 @@ SELECT ok(NOT has_function_privilege('anon',
   'public.schedule_change_recipients(uuid, date, date, uuid[])', 'EXECUTE'),
   'anon cannot execute schedule_change_recipients');
 SELECT ok(NOT has_function_privilege('anon',
-  'public.get_schedule_pending_notifications(uuid, date, date)', 'EXECUTE'),
+  'public.get_schedule_pending_notifications(uuid, date, date, integer)', 'EXECUTE'),
   'anon cannot execute get_schedule_pending_notifications');
 SELECT ok(NOT has_function_privilege('anon',
-  'public.get_schedule_week_change_log(uuid, date, date)', 'EXECUTE'),
+  'public.get_schedule_week_change_log(uuid, date, date, integer)', 'EXECUTE'),
   'anon cannot execute get_schedule_week_change_log');
 
 -- ============================================================
@@ -778,6 +778,96 @@ SELECT is((SELECT array_agg(n.attempts ORDER BY n.attempts) FROM schedule_notifi
            JOIN claim16j c ON c.notification_id = n.id WHERE c.employee_id = '5c200000-0000-0000-0000-00000000000a'),
           ARRAY[1, 5],
   'the rebuilt pair keeps 4 + 1 attempts, and the new change starts at 1');
+
+-- ============================================================
+-- 17. Hardening review 2: RLS positive control, the claim windows at the
+--     10 and 60 minute limits, and the mark fence
+-- ============================================================
+-- RLS: the owner of R1 sees the ledger rows of R1 in both tables; staff and
+-- the owner of R2 see none.
+SET LOCAL role TO postgres;
+SELECT policies_are('public', 'schedule_notifications', ARRAY['Schedule viewers can read notifications'],
+  'schedule_notifications has only the viewer SELECT policy');
+SELECT policies_are('public', 'schedule_notification_changes', ARRAY['Schedule viewers can read notification changes'],
+  'schedule_notification_changes has only the viewer SELECT policy');
+SET LOCAL role TO authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"5c000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+SELECT ok((SELECT count(*) FROM schedule_notifications WHERE restaurant_id = '5c100000-0000-0000-0000-000000000001') > 0,
+  'the owner reads the notification rows of the restaurant');
+SELECT ok((SELECT count(*) FROM schedule_notification_changes WHERE restaurant_id = '5c100000-0000-0000-0000-000000000001') > 0,
+  'the owner reads the notification links of the restaurant');
+SELECT set_config('request.jwt.claims', '{"sub":"5c000000-0000-0000-0000-000000000002","role":"authenticated"}', true);
+SELECT is((SELECT count(*)::int FROM schedule_notification_changes WHERE restaurant_id = '5c100000-0000-0000-0000-000000000001'), 0,
+  'RLS hides notification links from a staff member');
+SELECT set_config('request.jwt.claims', '{"sub":"5c000000-0000-0000-0000-000000000003","role":"authenticated"}', true);
+SELECT is((SELECT count(*)::int FROM schedule_notification_changes WHERE restaurant_id = '5c100000-0000-0000-0000-000000000001'), 0,
+  'RLS hides notification links across tenants');
+SELECT set_config('request.jwt.claims', '{"sub":"5c000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+
+-- One published shift, claimed by its change id (a scope of its own).
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-0000000000e7', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000b',
+       ((ws + 3)::timestamp + interval '20 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 3)::timestamp + interval '23 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+CREATE TEMP TABLE r17 AS
+SELECT id AS cid FROM schedule_change_logs
+WHERE shift_id = '5c300000-0000-0000-0000-0000000000e7' AND change_type = 'published';
+GRANT SELECT ON r17 TO service_role;
+SET LOCAL role TO service_role;
+CREATE TEMP TABLE claim17 AS
+SELECT * FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT cid FROM r17));
+GRANT SELECT ON claim17 TO service_role;
+SELECT is((SELECT attempt FROM claim17), 1, 'a new claim returns attempt 1');
+
+-- The mark fence: a mark with another attempt does not match.
+SELECT ok(NOT mark_schedule_notification((SELECT notification_id FROM claim17), 'sent', ARRAY['email'], NULL, false, 2),
+  'a mark with a stale attempt number changes nothing');
+SELECT ok(mark_schedule_notification((SELECT notification_id FROM claim17), 'failed', ARRAY[]::text[], 'rejected', false, 1),
+  'a mark with the attempt of the claim matches');
+
+-- A live claim (5 and 9 minutes old) is not taken back; 11 minutes is.
+SET LOCAL role TO postgres;
+UPDATE schedule_notifications SET status = 'claimed', claimed_at = now() - interval '5 minutes', created_at = now() - interval '20 minutes'
+WHERE id = (SELECT notification_id FROM claim17);
+SET LOCAL role TO service_role;
+SELECT ok(NOT EXISTS (SELECT 1 FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT cid FROM r17))),
+  'a claim 5 minutes old is not taken back');
+SET LOCAL role TO postgres;
+UPDATE schedule_notifications SET claimed_at = now() - interval '9 minutes' WHERE id = (SELECT notification_id FROM claim17);
+SET LOCAL role TO service_role;
+SELECT ok(NOT EXISTS (SELECT 1 FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT cid FROM r17))),
+  'a claim 9 minutes old is not taken back');
+SET LOCAL role TO postgres;
+UPDATE schedule_notifications SET claimed_at = now() - interval '11 minutes' WHERE id = (SELECT notification_id FROM claim17);
+SET LOCAL role TO service_role;
+SELECT ok(EXISTS (SELECT 1 FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT cid FROM r17))
+                  WHERE notification_id = (SELECT notification_id FROM claim17) AND reclaimed),
+  'a claim 11 minutes old is taken back');
+
+-- An uncertain failure is taken back at 30 and 59 minutes, not at 61.
+SET LOCAL role TO postgres;
+UPDATE schedule_notifications SET status = 'failed', uncertain = true, created_at = now() - interval '30 minutes'
+WHERE id = (SELECT notification_id FROM claim17);
+SET LOCAL role TO service_role;
+SELECT ok(EXISTS (SELECT 1 FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT cid FROM r17))
+                  WHERE notification_id = (SELECT notification_id FROM claim17)),
+  'an uncertain failure 30 minutes old is taken back');
+SET LOCAL role TO postgres;
+UPDATE schedule_notifications SET status = 'failed', created_at = now() - interval '59 minutes'
+WHERE id = (SELECT notification_id FROM claim17);
+SET LOCAL role TO service_role;
+SELECT ok(EXISTS (SELECT 1 FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT cid FROM r17))
+                  WHERE notification_id = (SELECT notification_id FROM claim17)),
+  'an uncertain failure 59 minutes old is taken back');
+SET LOCAL role TO postgres;
+UPDATE schedule_notifications SET status = 'failed', created_at = now() - interval '61 minutes'
+WHERE id = (SELECT notification_id FROM claim17);
+SET LOCAL role TO service_role;
+SELECT ok(NOT EXISTS (SELECT 1 FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT cid FROM r17))
+                      WHERE notification_id = (SELECT notification_id FROM claim17)),
+  'an uncertain failure 61 minutes old is not taken back (in_doubt)');
 
 SELECT * FROM finish();
 ROLLBACK;

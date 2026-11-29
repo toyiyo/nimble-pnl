@@ -11433,6 +11433,7 @@ export type Database = {
           p_to: string
         }
         Returns: {
+          attempt: number
           change_log_ids: string[]
           employee_id: string
           notification_id: string
@@ -12179,7 +12180,12 @@ export type Database = {
         Returns: Json
       }
       get_schedule_pending_notifications: {
-        Args: { p_from?: string; p_restaurant_id: string; p_to?: string }
+        Args: {
+          p_from?: string
+          p_limit?: number
+          p_restaurant_id: string
+          p_to?: string
+        }
         Returns: {
           change_log_id: string
           change_type: string
@@ -12196,7 +12202,12 @@ export type Database = {
         }[]
       }
       get_schedule_week_change_log: {
-        Args: { p_from: string; p_restaurant_id: string; p_to: string }
+        Args: {
+          p_from: string
+          p_limit?: number
+          p_restaurant_id: string
+          p_to: string
+        }
         Returns: {
           change_log_id: string
           change_type: string
@@ -12503,6 +12514,7 @@ export type Database = {
       }
       mark_schedule_notification: {
         Args: {
+          p_attempt?: number
           p_channels?: string[]
           p_error?: string
           p_id: string

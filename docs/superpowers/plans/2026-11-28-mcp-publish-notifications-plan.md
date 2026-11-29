@@ -1,12 +1,39 @@
 # Plan: MCP publish and notification tools
 
 Design: `docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md`
-TLA+: `specs/tla/publish-notifications/` (`tlc.sh all`: 15/15 match)
+TLA+: `specs/tla/publish-notifications/` (`tlc.sh all`: 19/19 match)
 Branch: `claude/quirky-maxwell-t8vm5r`
 Text standard: STE-aligned (`docs/STE100_STYLE.md`)
 
 Each task is one TDD cycle: write the failing test, write the code, run the
 test, commit with explicit paths. Do the tasks in order.
+
+## As built (2026-11-29)
+
+The tasks below are the plan as approved. The files that the code has:
+
+- pgTAP: one file, `supabase/tests/schedule_notifications.test.sql`, covers
+  tasks 1 to 5 (the six per-task files of the plan are not in the repo).
+  `supabase/tests/22_operations_manager_rls.sql` test 13 changes: the client
+  INSERT policy on `schedule_change_logs` is deleted.
+- Migrations: the five planned files, plus
+  `20261128120110_schedule_change_logs_backfill.sql` (the backfill and the
+  date indexes, out of the file that takes the ACCESS EXCLUSIVE lock).
+- Task 6: the claim helpers are in
+  `supabase/functions/_shared/scheduleNotificationDelivery.ts`, with the
+  senders in `scheduleNotificationSenders.ts` and the email in
+  `scheduleChangeEmail.ts`. `scheduleNotificationClaims.ts` does not exist.
+  `schedulePublishedPush.ts` and its test are deleted, and
+  `shiftChangedNotification.ts` keeps only `checkShiftChangeValidity`: the
+  SQL function `schedule_change_recipients` replaces the recipient helpers.
+- MCP: the tool logic is in `mcpPublishTools.ts`, the deps and the dispatch
+  in `mcpPublishDeps.ts`. `ai-execute-tool` gets one `case` group and one
+  import. The tests are `tests/unit/mcpPublishTools.test.ts` and
+  `tests/unit/tools-registry.test.ts` (no `mcpHandler.test.ts`).
+- E2E: a new spec, `tests/e2e/schedule-publish-notifications.spec.ts`.
+- Also changed: `src/hooks/useOnboardingStatus.ts` (a narrower `TableName`,
+  to avoid TS2589 from the new generated types), and the notify answer has
+  `unresolved` and `noChannel` counts (see the design).
 
 ## Task 1: Migration A — tables, grants, RLS
 

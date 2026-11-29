@@ -12,8 +12,10 @@ import {
   emptyClaimAnswer,
   notifyHttpStatus,
   publicationMatchesWeek,
+  claimScope,
   nothingToSend,
   NO_CHANNEL_ERROR,
+  emailResultToChannel,
   type DeliveryChange,
   type DeliveryEmployee,
   type DeliverDeps,
@@ -217,6 +219,7 @@ const claim = (id: string, employeeId: string, ids: string[]): ClaimedNotificati
   employee_id: employeeId,
   change_log_ids: ids,
   reclaimed: false,
+  attempt: 1,
 });
 
 describe('deliverClaimed', () => {
@@ -227,7 +230,7 @@ describe('deliverClaimed', () => {
     expect(deps.sendEmail).toHaveBeenCalledTimes(1);
     expect(vi.mocked(deps.sendEmail).mock.calls[0][2]).toBe('n1'); // idempotency key = row id
     expect(vi.mocked(deps.sendPush).mock.calls[0][2]).toBe('n1'); // push tag = row id
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'sent', ['email', 'push'], null, false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'sent', ['email', 'push'], null, false, 1);
     expect(out[0]).toMatchObject({ notificationId: 'n1', employeeName: 'Ana', status: 'sent', channels: ['email', 'push'] });
   });
 
@@ -237,14 +240,14 @@ describe('deliverClaimed', () => {
 
     expect(deps.sendEmail).not.toHaveBeenCalled();
     expect(deps.sendPush).not.toHaveBeenCalled();
-    expect(deps.mark).toHaveBeenCalledWith('n2', 'skipped', [], NO_CHANNEL_ERROR, false);
+    expect(deps.mark).toHaveBeenCalledWith('n2', 'skipped', [], NO_CHANNEL_ERROR, false, 1);
     expect(out[0].status).toBe('skipped');
   });
 
   it('skips when the restaurant turns off both channels', async () => {
     const deps = makeDeps({ sendEmail: null, sendPush: null });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false, 1);
   });
 
   it('skips when only email is on and the employee has no email address', async () => {
@@ -254,7 +257,7 @@ describe('deliverClaimed', () => {
     });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
     expect(deps.sendEmail).not.toHaveBeenCalled();
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false, 1);
   });
 
   it('skips when only push is on and the employee has no user', async () => {
@@ -264,14 +267,14 @@ describe('deliverClaimed', () => {
     });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
     expect(deps.sendPush).not.toHaveBeenCalled();
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false, 1);
   });
 
   it('skips when push has no device and email is off', async () => {
     const deps = makeDeps({ sendEmail: null, sendPush: vi.fn(async () => 'unavailable' as const) });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
     expect(deps.sendPush).toHaveBeenCalled();
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false, 1);
   });
 
   it('fails, not skips, when email is rejected and push has no device', async () => {
@@ -280,7 +283,7 @@ describe('deliverClaimed', () => {
       sendPush: vi.fn(async () => 'unavailable' as const),
     });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'failed', [], 'no channel reached the employee', false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'failed', [], 'no channel reached the employee', false, 1);
   });
 
   it('defers, not fails, when the budget ends after a rejected email and before push', async () => {
@@ -292,19 +295,19 @@ describe('deliverClaimed', () => {
     });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
     expect(deps.sendPush).not.toHaveBeenCalled();
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'deferred', [], 'send budget exhausted', false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'deferred', [], 'send budget exhausted', false, 1);
   });
 
   it('defers when the email sender reports that the budget ended before the send', async () => {
     const deps = makeDeps({ sendEmail: vi.fn(async () => 'deferred' as const), sendPush: null });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'deferred', [], 'send budget exhausted', false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'deferred', [], 'send budget exhausted', false, 1);
   });
 
   it('marks sent with one channel when the other fails', async () => {
     const deps = makeDeps({ sendEmail: vi.fn(async () => 'failed' as const) });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'sent', ['push'], null, false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'sent', ['push'], null, false, 1);
   });
 
   it('records the mark only after the send (TLA+ RecordAfter)', async () => {
@@ -337,8 +340,8 @@ describe('deliverClaimed', () => {
     });
     const out = await deliverClaimed([claim('n1', ANA, ['c-ana']), claim('n2', BEN, ['c-ben'])], deps);
     expect(out.map((o) => o.status)).toEqual(['failed', 'sent']);
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'failed', [], 'boom', true);
-    expect(deps.mark).toHaveBeenCalledWith('n2', 'sent', ['email'], null, false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'failed', [], 'boom', true, 1);
+    expect(deps.mark).toHaveBeenCalledWith('n2', 'sent', ['email'], null, false, 1);
   });
 
   it('marks a row with no visible change as skipped, with no send', async () => {
@@ -350,7 +353,7 @@ describe('deliverClaimed', () => {
     });
     await deliverClaimed([claim('n1', ANA, ['x1', 'x2'])], deps);
     expect(deps.sendEmail).not.toHaveBeenCalled();
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], 'no visible change', false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], 'no visible change', false, 1);
   });
 
   it('defers the rest when the time budget runs out, without a send', async () => {
@@ -358,7 +361,7 @@ describe('deliverClaimed', () => {
     const deps = makeDeps({ now: () => t, budgetMs: 1000, sendEmail: vi.fn(async () => { t += 2000; return 'sent' as const; }) });
     const out = await deliverClaimed([claim('n1', ANA, ['c-ana']), claim('n3', ANA, ['c-ana'])], deps);
     expect(out.map((o) => o.status)).toEqual(['sent', 'deferred']);
-    expect(deps.mark).toHaveBeenLastCalledWith('n3', 'deferred', [], 'send budget exhausted', false);
+    expect(deps.mark).toHaveBeenLastCalledWith('n3', 'deferred', [], 'send budget exhausted', false, 1);
   });
 
   it('skips the push when the email used up the budget', async () => {
@@ -366,7 +369,7 @@ describe('deliverClaimed', () => {
     const deps = makeDeps({ now: () => t, budgetMs: 1000, sendEmail: vi.fn(async () => { t += 2000; return 'sent' as const; }) });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
     expect(deps.sendPush).not.toHaveBeenCalled();
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'sent', ['email'], null, false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'sent', ['email'], null, false, 1);
   });
 
   it('passes the rest of the run budget to the sender', async () => {
@@ -403,15 +406,15 @@ describe('deliverClaimed', () => {
   it('marks a timed-out email as an uncertain failure', async () => {
     const deps = makeDeps({ sendEmail: vi.fn(async () => 'uncertain' as const), sendPush: null });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'failed', [], 'no answer from the provider', true);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'failed', [], 'no answer from the provider', true, 1);
   });
 
   it('gives every row back when a load fails, then throws', async () => {
     const deps = makeDeps({ loadChanges: vi.fn(async () => { throw new Error('414'); }) });
     await expect(deliverClaimed([claim('n1', ANA, ['c-ana']), claim('n2', BEN, ['c-ben'])], deps)).rejects.toThrow('414');
     expect(deps.sendEmail).not.toHaveBeenCalled();
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'deferred', [], 'load failed: 414', false);
-    expect(deps.mark).toHaveBeenCalledWith('n2', 'deferred', [], 'load failed: 414', false);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'deferred', [], 'load failed: 414', false, 1);
+    expect(deps.mark).toHaveBeenCalledWith('n2', 'deferred', [], 'load failed: 414', false, 1);
   });
 
   it('never sleeps past the run budget, and defers the row when it runs out', async () => {
@@ -539,7 +542,7 @@ describe('claimNotifications', () => {
     const rpc = vi.fn(async () => ({ data: false, error: null }));
     await markNotification({ rpc }, 'n1', 'sent', ['email'], null, false);
     expect(rpc).toHaveBeenCalledWith('mark_schedule_notification', {
-      p_id: 'n1', p_status: 'sent', p_channels: ['email'], p_error: null, p_uncertain: false,
+      p_id: 'n1', p_status: 'sent', p_channels: ['email'], p_error: null, p_uncertain: false, p_attempt: null,
     });
     expect(err).toHaveBeenCalledWith(expect.stringContaining('no longer claimed'));
     err.mockRestore();
@@ -633,5 +636,42 @@ describe('countOpenEmployees', () => {
       { employee_id: 'd', notification_id: null, state: 'pending' },
     ];
     expect(countOpenEmployees(rows, new Set(['n4']))).toBe(2);
+  });
+});
+
+describe('emailResultToChannel', () => {
+  it('maps an accepted send to sent', () => {
+    expect(emailResultToChannel({ ok: true, status: 200 })).toBe('sent');
+  });
+  it('maps a budget stop before the request to deferred', () => {
+    expect(emailResultToChannel({ ok: false, status: 0, error: 'send budget exhausted' })).toBe('deferred');
+  });
+  it('maps no answer, a 5xx and a 409 (the first request of the key is in progress) to uncertain', () => {
+    expect(emailResultToChannel({ ok: false, status: 0, error: 'timeout' })).toBe('uncertain');
+    expect(emailResultToChannel({ ok: false, status: 502 })).toBe('uncertain');
+    expect(emailResultToChannel({ ok: false, status: 409 })).toBe('uncertain');
+  });
+  it('maps another 4xx to failed', () => {
+    expect(emailResultToChannel({ ok: false, status: 422 })).toBe('failed');
+    expect(emailResultToChannel({ ok: false, status: 403 })).toBe('failed');
+  });
+});
+
+describe('deliverClaimed mark fence', () => {
+  it('passes the attempt of the claim to every mark', async () => {
+    const deps = makeDeps();
+    await deliverClaimed([{ notification_id: 'n9', employee_id: ANA, change_log_ids: ['c-ana'], reclaimed: true, attempt: 3 }], deps);
+    expect(deps.mark).toHaveBeenCalledWith('n9', 'sent', ['email', 'push'], null, false, 3);
+  });
+});
+
+describe('claimScope', () => {
+  const pub = { week_start_date: '2030-01-07', week_end_date: '2030-01-13' };
+  it("ends the scope at the publication's week_end_date", () => {
+    expect(claimScope(pub, '2030-01-07')).toEqual({ from: '2030-01-07', to: '2030-01-13' });
+  });
+  it('refuses a publication of another week, and a missing one', () => {
+    expect(claimScope(pub, '2030-01-14')).toBeNull();
+    expect(claimScope(null, '2030-01-07')).toBeNull();
   });
 });

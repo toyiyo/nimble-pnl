@@ -110,8 +110,16 @@ export function localDateTime(iso: string | null | undefined, tz: string): strin
 
 type WeekRange = { start: string; end: string };
 
+/**
+ * The schedule week is Monday to Sunday: the UI uses weekStartsOn 1
+ * (src/pages/Scheduling.tsx), and no restaurant setting changes it. A week
+ * that starts on another day would publish half of two UI weeks.
+ */
 function weekOf(weekStart: unknown): WeekRange | { error: string } {
   if (!isRealDate(weekStart)) return { error: "week_start must be a real date in YYYY-MM-DD form." };
+  if (new Date(`${weekStart}T00:00:00Z`).getUTCDay() !== 1) {
+    return { error: "week_start must be a Monday: the schedule week is Monday to Sunday." };
+  }
   return { start: weekStart, end: addDaysToDateStr(weekStart, 6) };
 }
 
@@ -137,11 +145,13 @@ const asChange = (r: PendingRow): DeliveryChange => ({
   after_data: r.shift_after,
 });
 
-async function loadPending(deps: PublishToolDeps, restaurantId: string, from: string, to: string) {
+/** limit: a row cap for the database (null = every row of the range). */
+async function loadPending(deps: PublishToolDeps, restaurantId: string, from: string, to: string, limit: number | null = null) {
   const { data, error } = await deps.supabase.rpc("get_schedule_pending_notifications", {
     p_restaurant_id: restaurantId,
     p_from: from,
     p_to: to,
+    p_limit: limit,
   });
   return { rows: (data ?? []) as PendingRow[], error: error as { message: string } | null };
 }
@@ -398,7 +408,14 @@ async function confirmPublish(
     waitMs > 0 ? await withTimeout(call, waitMs) : { done: false };
 
   if (!answer.done) {
-    deps.waitUntil?.(call);
+    if (deps.waitUntil) {
+      deps.waitUntil(call);
+    } else {
+      // No EdgeRuntime (local serve, or a runtime change): nothing keeps the
+      // notify call alive after this answer. Claimed rows come back after the
+      // 10-minute lease, but the employees wait. Log it, so it is seen.
+      console.warn("publish_week: EdgeRuntime.waitUntil is missing; the notify call can stop when the tool answers");
+    }
     return {
       ok: true,
       data: {
@@ -465,7 +482,7 @@ async function confirmPublish(
     message = `The schedule is published. ${sent} employee(s) notified.`;
   } else {
     notifications = sent > 0 ? "partial" : "failed";
-    message = `The schedule is published. ${sent} notified, ${notReached} not reached. They stay in get_pending_notifications; publish_week again retries them, up to 5 times.`;
+    message = `The schedule is published. ${sent} notified, ${notReached} not reached. They stay in get_pending_notifications. publish_week again retries a rejected send up to 5 times in all, and a send with no answer only within 60 minutes; after that get_pending_notifications shows it as gave_up or in_doubt, and nothing retries it.`;
   }
   if (!body.nothingToSend && unresolved === null) {
     message += " The check for other unsent changes failed: call get_pending_notifications.";
@@ -510,10 +527,12 @@ export async function runGetWeekChangeLog(
   const week = weekOf(args?.week_start);
   if ("error" in week) return invalid(week.error);
 
+  // One row more than the tool shows, so it can say that the list is cut.
   const { data, error } = await deps.supabase.rpc("get_schedule_week_change_log", {
     p_restaurant_id: restaurantId,
     p_from: week.start,
     p_to: week.end,
+    p_limit: MAX_ROWS + 1,
   });
   if (error) return rpcFailure("CHANGE_LOG_FAILED", error.message);
 
@@ -551,7 +570,7 @@ export async function runGetWeekChangeLog(
       tz,
       count: changes.length,
       changes,
-      ...(all.length > MAX_ROWS ? { data_limits: [`Only the first ${MAX_ROWS} of ${all.length} changes are listed.`] } : {}),
+      ...(all.length > MAX_ROWS ? { data_limits: [`The week has more than ${MAX_ROWS} changes. Only the first ${MAX_ROWS} are listed.`] } : {}),
       note:
         "Times are local to the restaurant (tz). tracked:false rows are from before the notification ledger; legacy_notified_at is the only record for them.",
     },
@@ -575,13 +594,15 @@ export async function runGetPendingNotifications(
     to = week.end;
   }
 
-  const pending = await loadPending(deps, restaurantId, from, to);
+  const pending = await loadPending(deps, restaurantId, from, to, MAX_ROWS + 1);
   if (pending.error) return rpcFailure("PENDING_FAILED", pending.error.message);
+  const truncated = pending.rows.length > MAX_ROWS;
+  const shown = pending.rows.slice(0, MAX_ROWS);
 
   const byState: Record<string, number> = {};
-  for (const r of pending.rows) byState[r.state] = (byState[r.state] ?? 0) + 1;
+  for (const r of shown) byState[r.state] = (byState[r.state] ?? 0) + 1;
 
-  const items = pending.rows.slice(0, MAX_ROWS).map((r) => ({
+  const items = shown.map((r) => ({
     change_log_id: r.change_log_id,
     employee: r.employee_name ?? null,
     shift_date: r.shift_date,
@@ -596,10 +617,10 @@ export async function runGetPendingNotifications(
     data: {
       range: { start: from, end: to },
       tz: deps.tz,
-      count: pending.rows.length,
+      count: shown.length,
       by_state: byState,
       pending: items,
-      ...(pending.rows.length > MAX_ROWS ? { data_limits: [`Only the first ${MAX_ROWS} of ${pending.rows.length} are listed.`] } : {}),
+      ...(truncated ? { data_limits: [`There are more than ${MAX_ROWS} pending pairs. count, by_state and pending cover the first ${MAX_ROWS} only.`] } : {}),
       message: pending.rows.length === 0
         ? `No pending notifications for ${from} to ${to}.`
         : "pending: never sent. failed: the last send failed. gave_up: 5 sends failed; nothing retries it. retrying: a send did not confirm; the next publish retries it. in_doubt: a send can have arrived, and nothing retries it. sending: a notifier sends it now. publish_week with notify sends pending, failed, and retrying ones.",

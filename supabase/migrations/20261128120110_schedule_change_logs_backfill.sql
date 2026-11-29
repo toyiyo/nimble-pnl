@@ -8,6 +8,25 @@
 
 SET lock_timeout = '5s';
 
+-- The same helper as in 20261128120100. It is declared again here (the
+-- statement is idempotent), so this file does not depend on an edited
+-- earlier file: a preview branch that already ran an older 20261128120100
+-- runs only the new files.
+CREATE OR REPLACE FUNCTION public.schedule_try_timestamptz(p_value TEXT)
+RETURNS TIMESTAMPTZ
+LANGUAGE plpgsql
+STABLE
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  RETURN NULLIF(p_value, '')::timestamptz;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.schedule_try_timestamptz(TEXT) FROM PUBLIC, anon, authenticated;
+
 -- Backfill dates for the last 90 days only. The zone is resolved once per
 -- restaurant with the same rule as the trigger (schedule_restaurant_tz), not
 -- once per row. tracked stays false on these rows.

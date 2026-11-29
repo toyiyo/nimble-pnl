@@ -22,6 +22,8 @@ export interface ClaimedNotification {
   employee_id: string;
   change_log_ids: string[];
   reclaimed: boolean;
+  /** The attempt number of this claim: the fence that mark sends back. */
+  attempt?: number | null;
 }
 
 export interface DeliveryChange {
@@ -155,6 +157,24 @@ export function summarizeLines(lines: ChangeLine[]): { title: string; body: stri
  */
 export type ChannelResult = 'sent' | 'failed' | 'uncertain' | 'unavailable' | 'deferred';
 
+/**
+ * Map one email send result to a channel result.
+ *   ok                    -> sent
+ *   budget exhausted      -> deferred (the request did not leave)
+ *   status 0, 409, 5xx    -> uncertain: no answer (0), a gateway error after
+ *                            Resend accepted it (5xx), or a 409 for a key whose
+ *                            first request is still in progress, so the
+ *                            first send can arrive. An uncertain row is
+ *                            retried only within 60 minutes, then in_doubt.
+ *   any other status      -> failed (a clean rejection)
+ */
+export function emailResultToChannel(result: { ok: boolean; status: number; error?: string | null }): ChannelResult {
+  if (result.ok) return 'sent';
+  if (result.error === BUDGET_EXHAUSTED_ERROR) return 'deferred';
+  if (result.status === 0 || result.status === 409 || result.status >= 500) return 'uncertain';
+  return 'failed';
+}
+
 /** The error of a row that no channel can reach. Final, not retried. */
 export const NO_CHANNEL_ERROR = 'no channel';
 
@@ -178,7 +198,15 @@ export interface DeliverDeps {
   loadEmployees: (ids: string[]) => Promise<DeliveryEmployee[]>;
   sendEmail: ChannelSender;
   sendPush: ChannelSender;
-  mark: (id: string, status: MarkStatus, channels: string[], error: string | null, uncertain: boolean) => Promise<void>;
+  /** `attempt` is the fence: the mark only matches the claim of this run. */
+  mark: (
+    id: string,
+    status: MarkStatus,
+    channels: string[],
+    error: string | null,
+    uncertain: boolean,
+    attempt?: number | null,
+  ) => Promise<void>;
   /** Minimum gap between email starts. Default: the Resend limit. */
   intervalMs?: number;
   /** Wall-clock ceiling for the run. Default: the email queue budget. */
@@ -249,7 +277,7 @@ export async function deliverClaimed(
     // them; a row left 'claimed' would wait for the lease, and after the
     // idempotency window it would never be sent.
     for (const c of claims) {
-      await deps.mark(c.notification_id, 'deferred', [], `load failed: ${errorText(e)}`, false);
+      await deps.mark(c.notification_id, 'deferred', [], `load failed: ${errorText(e)}`, false, c.attempt ?? null);
     }
     throw e;
   }
@@ -276,7 +304,7 @@ export async function deliverClaimed(
     };
 
     const finish = async (status: MarkStatus, channels: string[], error: string | null, uncertain = false) => {
-      await deps.mark(claim.notification_id, status, channels, error, uncertain);
+      await deps.mark(claim.notification_id, status, channels, error, uncertain, claim.attempt ?? null);
       outcomes.push({ ...base, status, channels, error });
     };
 
@@ -483,6 +511,20 @@ export function countOpenEmployees(rows: PendingRow[], claimedIds: Set<string>):
   ).size;
 }
 
+/**
+ * The claim scope of a publish notify: the publication's own week. Null when
+ * the publication is missing or is of another week (the handler answers 400).
+ * The end comes from the row, never from the request, so a longer client
+ * weekEnd cannot pull another week's changes into this publication.
+ */
+export function claimScope(
+  publication: { week_start_date: string; week_end_date: string } | null,
+  weekStart: string,
+): { from: string; to: string } | null {
+  if (!publicationMatchesWeek(publication, weekStart)) return null;
+  return { from: publication.week_start_date, to: publication.week_end_date };
+}
+
 /** True when the publication row is the one of the requested week. */
 export function publicationMatchesWeek(
   publication: { week_start_date: string; week_end_date: string } | null,
@@ -610,6 +652,7 @@ export async function markNotification(
   channels: string[],
   error: string | null,
   uncertain: boolean,
+  attempt: number | null = null,
 ): Promise<void> {
   const { data, error: rpcError } = await client.rpc('mark_schedule_notification', {
     p_id: id,
@@ -617,6 +660,7 @@ export async function markNotification(
     p_channels: channels,
     p_error: error,
     p_uncertain: uncertain,
+    p_attempt: attempt,
   });
   if (rpcError) {
     // The send is done. The row stays 'claimed': the pending tool shows it

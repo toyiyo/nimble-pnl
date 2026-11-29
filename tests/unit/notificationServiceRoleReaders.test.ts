@@ -29,16 +29,6 @@ const SHIFT_TRADE = 'supabase/functions/send-shift-trade-notification/index.ts';
 describe('notify-schedule-published reads the roster as service_role', () => {
   const source = readSource(NOTIFY_PUBLISHED);
 
-  it("ends the claim scope at the publication's week_end_date, not the client weekEnd", () => {
-    // A client weekEnd past the publication week would pull another week's
-    // changes into this publication's ledger rows.
-    expect(source).toContain('.select("week_start_date, week_end_date")');
-    expect(source).toContain('const claimEnd: string = publication.week_end_date;');
-    expect(source).toMatch(/p_to:\s*claimEnd/);
-    expect(source).toMatch(/\bto:\s*claimEnd/);
-    expect(source).not.toMatch(/\bto:\s*weekEnd\b/);
-  });
-
   it('constructs a bare service-role client (no Authorization override)', () => {
     // A bare client — SERVICE_ROLE_KEY and no `global.headers.Authorization` —
     // runs as `service_role`, which keeps its column grants. The block ends at

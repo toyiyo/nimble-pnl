@@ -17,7 +17,7 @@ import { MAX_TOOL_TEXT_CHARS } from '../_shared/mcpHandler.ts';
 import { runGetSchedulingContext } from '../_shared/schedulingContextTool.ts';
 import { canUseAvailabilityTool, isAvailabilityTool, runAvailabilityTool } from '../_shared/mcpAvailabilityTools.ts';
 import { runFindCoverage } from '../_shared/mcpFindCoverageTool.ts';
-import { loadScheduleTimeZone, runPublishWeek, runGetWeekChangeLog, runGetPendingNotifications, type NotifyAnswer, type PublishToolDeps } from '../_shared/mcpPublishTools.ts';
+import { runPublishTool } from '../_shared/mcpPublishDeps.ts';
 import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
   buildConflictIndex, attachConflicts, compactConflictsToFit, loadNeighborShifts, loadShiftConflicts, withNeighbors,
@@ -3776,59 +3776,6 @@ function toolErrorResponse(status: number, error: Record<string, unknown>): Resp
   });
 }
 
-// The MCP forward stops at 25 s (FORWARD_TIMEOUT_MS in mcp/index.ts). The
-// publish tools answer within 18 s of the request start, so the MCP hop and
-// a cold start also fit.
-const PUBLISH_TOOL_ANSWER_MS = 18_000;
-// The notify call continues after the tool answers (waitUntil); this bounds it.
-const NOTIFY_FETCH_TIMEOUT_MS = 120_000;
-
-/**
- * Deps for the publish and notification tools (mcpPublishTools.ts). The
- * notify call forwards the caller's JWT, so notify-schedule-published runs
- * its own owner/manager check: the same path as the UI publish. `tz` is the
- * schedule zone (UTC fallback), not the Chicago fallback of the other tools.
- */
-/** One entry per tool name in the publish case of the dispatch below. */
-const PUBLISH_TOOL_RUNNERS = {
-  publish_week: runPublishWeek,
-  get_week_change_log: runGetWeekChangeLog,
-  get_pending_notifications: runGetPendingNotifications,
-} as const;
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function publishToolDeps(supabase: any, authHeader: string, tz: string, requestStartedAt: number): PublishToolDeps { // supabase-js client, untyped in this file
-  const url = `${(Deno.env.get('SUPABASE_URL') ?? '').replace(/\/+$/, '')}/functions/v1/notify-schedule-published`;
-  const edgeRuntime = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
-  return {
-    supabase,
-    tz,
-    now: new Date(),
-    invokeNotify: async (body) => {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          Authorization: authHeader,
-          apikey: Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(NOTIFY_FETCH_TIMEOUT_MS),
-      });
-      const text = await res.text();
-      let parsed: NotifyAnswer['body'] = null;
-      try {
-        parsed = text ? JSON.parse(text) : null;
-      } catch {
-        parsed = { error: 'The notification service returned a body that is not JSON.' };
-      }
-      return { status: res.status, body: parsed };
-    },
-    waitUntil: edgeRuntime ? (p) => edgeRuntime.waitUntil(p) : undefined,
-    answerBy: requestStartedAt + PUBLISH_TOOL_ANSWER_MS,
-  };
-}
-
 serve(async (req) => {
   const requestStartedAt = Date.now();
   if (req.method === 'OPTIONS') {
@@ -4041,8 +3988,7 @@ serve(async (req) => {
       case 'publish_week':
       case 'get_week_change_log':
       case 'get_pending_notifications': {
-        const deps = publishToolDeps(supabase, authHeader, await loadScheduleTimeZone(supabase, restaurant_id), requestStartedAt);
-        result = await PUBLISH_TOOL_RUNNERS[tool_name](args, restaurant_id, deps);
+        result = await runPublishTool(tool_name, args, restaurant_id, supabase, authHeader, requestStartedAt);
         break;
       }
       default:

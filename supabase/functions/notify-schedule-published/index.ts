@@ -8,7 +8,7 @@ import {
   deliverClaimed,
   nothingToSend,
   notifyHttpStatus,
-  publicationMatchesWeek,
+  claimScope,
   summarizeOutcomes,
   type RpcClient,
 } from "../_shared/scheduleNotificationDelivery.ts";
@@ -110,13 +110,13 @@ serve(async (req) => {
       .eq("id", publicationId)
       .eq("restaurant_id", restaurantId)
       .maybeSingle();
-    if (publicationError || !publicationMatchesWeek(publication, weekStart)) {
+    const scope = publicationError ? null : claimScope(publication, weekStart);
+    if (!scope) {
       return new Response(JSON.stringify({ error: "Publication does not match the requested week" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
         status: 400,
       });
     }
-    const claimEnd: string = publication.week_end_date;
 
     // Employees of the week with a change that still has no sent
     // notification and that this run did not claim (gave_up or in_doubt).
@@ -127,8 +127,8 @@ serve(async (req) => {
     const countUnresolved = async (claimedIds: Set<string>): Promise<number | null> => {
       const { data: open, error: openError } = await supabase.rpc("get_schedule_pending_notifications", {
         p_restaurant_id: restaurantId,
-        p_from: weekStart,
-        p_to: claimEnd,
+        p_from: scope.from,
+        p_to: scope.to,
       });
       if (openError || !Array.isArray(open)) {
         console.error("notify-schedule-published: pending count failed", openError);
@@ -143,8 +143,8 @@ serve(async (req) => {
     // Design: docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md
     const claims = await claimNotifications(serviceClient as unknown as RpcClient, {
       restaurantId,
-      from: weekStart,
-      to: claimEnd,
+      from: scope.from,
+      to: scope.to,
       source: "publish",
       publicationId,
     });

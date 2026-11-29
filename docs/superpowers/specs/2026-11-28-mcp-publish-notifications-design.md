@@ -246,7 +246,7 @@ so a staff caller sees every change as pending. All four functions get
   60 minutes cannot deliver a copy. The constants are in one SQL function,
   so a later change is one line.
 - No cron. A later publish, a later shift-change notify, or a retry runs
-  the claim.
+  the claim. This is the only retry: see "Second hardening review".
 
 The plan checks both platform numbers against the live docs before the
 code.
@@ -503,6 +503,38 @@ Rollback (forward only):
 - TLA+: `PendingIffNotSent` checks the ledger query against `received`
   (the ground truth), with `InDoubt` as the one gap. The new cfg
   `PublishNotifications_PendingIff.cfg` breaks it (mark sent at claim time).
+
+Second hardening review (2026-11-29):
+
+- Mark fence: the claim returns `attempt`, and `mark_schedule_notification`
+  takes it as `p_attempt`. A late mark of an older run (after a take-back at
+  the end of the lease) does not match the newer claim.
+- Row caps: `get_schedule_pending_notifications` and
+  `get_schedule_week_change_log` take `p_limit`. The MCP tools ask for 301
+  rows and show 300, so the database does not send rows that the tool
+  drops. The notifier count reads every row (no limit).
+- A Resend 409 is uncertain, not a clean failure: with an Idempotency-Key,
+  it can mean that the first request of the key is still in progress.
+- `week_start` must be a Monday. The UI week is Monday to Sunday
+  (`weekStartsOn: 1`), and no restaurant setting changes it.
+- Retry owner: nothing retries on a schedule. A later publish, a later
+  shift-change notify, or `publish_week` runs the claim. A rejected send has
+  5 attempts in all; a send with no answer is retried only within 60
+  minutes, then it is `in_doubt`. `get_pending_notifications` shows both,
+  and the manager tells those employees directly.
+- The publish tools: `mcpPublishDeps.ts` holds the deps and the dispatch,
+  so `ai-execute-tool` gets one `case` group. When `EdgeRuntime.waitUntil`
+  is missing, the tool logs a warning: nothing keeps the notify call alive
+  after the answer.
+- TLA+: an attempt counter with `MaxAttempts` (gave_up), employees that no
+  channel can reach (`NoChannel`, final `skipped`), the invariant
+  `UnreachableIsFinal`, and the lock and the index as two flags.
+  `PublishNotifications_NoLock.cfg` and `_NoIndex.cfg` pass (either guard
+  alone stops a double send); `_NoUniqueClaim.cfg` (both off) and
+  `_NoChannelFails.cfg` fail as expected.
+- Toast text: an empty claim with nothing open shows "No notifications were
+  sent. Nobody has a change since the last notification." The longer text is
+  the intended one.
 
 ## Decisions (approved by the user, 2026-11-28)
 

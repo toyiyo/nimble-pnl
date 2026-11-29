@@ -228,10 +228,16 @@ AS $$
   END;
 $$;
 
+-- p_limit: at most this many rows (null = all). The MCP tool asks for one
+-- more than it shows, to detect truncation, so the database does not send
+-- rows that the tool drops. The return list changed, so DROP first.
+DROP FUNCTION IF EXISTS public.get_schedule_pending_notifications(UUID, DATE, DATE);
+
 CREATE OR REPLACE FUNCTION public.get_schedule_pending_notifications(
   p_restaurant_id UUID,
   p_from DATE DEFAULT NULL,
-  p_to DATE DEFAULT NULL
+  p_to DATE DEFAULT NULL,
+  p_limit INTEGER DEFAULT NULL
 )
 RETURNS TABLE (
   change_log_id UUID,
@@ -278,20 +284,26 @@ BEGIN
     ON c.change_log_id = r.change_log_id AND c.employee_id = r.employee_id
   LEFT JOIN public.schedule_notifications n ON n.id = c.notification_id
   WHERE n.id IS NULL OR n.status NOT IN ('sent', 'skipped')
-  ORDER BY r.shift_date, e.name, l.changed_at;
+  ORDER BY r.shift_date, e.name, l.changed_at
+  LIMIT p_limit;
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.get_schedule_pending_notifications(UUID, DATE, DATE) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.get_schedule_pending_notifications(UUID, DATE, DATE) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.get_schedule_pending_notifications(UUID, DATE, DATE, INTEGER) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_schedule_pending_notifications(UUID, DATE, DATE, INTEGER) TO authenticated, service_role;
 
 -- changed_by_name is the profile name of the actor, and only when the actor
 -- is a member of this restaurant. No email: employees.email is not readable
 -- by `authenticated` (20260806110000), and a log row can name any user id.
+-- p_limit: at most this many change rows (null = all). DROP first: the
+-- argument list changed.
+DROP FUNCTION IF EXISTS public.get_schedule_week_change_log(UUID, DATE, DATE);
+
 CREATE OR REPLACE FUNCTION public.get_schedule_week_change_log(
   p_restaurant_id UUID,
   p_from DATE,
-  p_to DATE
+  p_to DATE,
+  p_limit INTEGER DEFAULT NULL
 )
 RETURNS TABLE (
   change_log_id UUID,
@@ -424,9 +436,10 @@ BEGIN
   LEFT JOIN notes nt ON nt.canon = l.id
   LEFT JOIN open_recips o ON o.canon = l.id
   WHERE l.id IN (SELECT g.canon FROM grp g)
-  ORDER BY l.changed_at, l.id;
+  ORDER BY l.changed_at, l.id
+  LIMIT p_limit;
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.get_schedule_week_change_log(UUID, DATE, DATE) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.get_schedule_week_change_log(UUID, DATE, DATE) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.get_schedule_week_change_log(UUID, DATE, DATE, INTEGER) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_schedule_week_change_log(UUID, DATE, DATE, INTEGER) TO authenticated, service_role;

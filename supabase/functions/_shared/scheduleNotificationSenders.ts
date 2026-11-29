@@ -10,7 +10,7 @@
  * Design: docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md
  */
 import { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { BUDGET_EXHAUSTED_ERROR, sendEmailResult, sendPaced } from './emailQueue.ts';
+import { sendEmailResult, sendPaced } from './emailQueue.ts';
 import { APP_URL, NOTIFICATION_FROM } from './notificationHelpers.ts';
 import { sendWebPushToUser } from './webPushHelper.ts';
 import { scheduleThreadHeaders, shiftBusinessDay } from './scheduleEmailThread.ts';
@@ -18,6 +18,7 @@ import { weekStartDateStr } from './labor/restaurantClock.ts';
 import { chunk } from './labor/loaderQuery.ts';
 import { buildScheduleChangeEmail } from './scheduleChangeEmail.ts';
 import {
+  emailResultToChannel,
   markNotification,
   summarizeLines,
   type DeliverDeps,
@@ -102,13 +103,11 @@ export function makeDeliverDeps(ctx: SenderContext): DeliverDeps {
               // The retry chain stays inside what is left of the run budget.
               { intervalMs: 0, budgetMs: remainingMs, label: `schedule-notification ${notificationId}` },
             );
-            if (result.ok) return 'sent';
-            // The budget ended before the request left: nothing was sent.
-            if (result.error === BUDGET_EXHAUSTED_ERROR) return 'deferred';
-            console.error(`schedule notification: email failed for employee ${employee.id} [${result.status}]`, result.error);
-            // Status 0 (no answer: a timeout or a network error) or a 5xx
-            // (a gateway error after Resend accepted it): the email can arrive.
-            return result.status === 0 || result.status >= 500 ? 'uncertain' : 'failed';
+            const channel = emailResultToChannel(result);
+            if (channel === 'failed' || channel === 'uncertain') {
+              console.error(`schedule notification: email failed for employee ${employee.id} [${result.status}]`, result.error);
+            }
+            return channel;
           }
         : null,
     sendPush: ctx.channels.push
@@ -128,7 +127,7 @@ export function makeDeliverDeps(ctx: SenderContext): DeliverDeps {
           return result.targets === 0 ? 'unavailable' : 'failed';
         }
       : null,
-    mark: (id, status, channels, error, uncertain) =>
-      markNotification(rpcClient, id, status, channels, error, uncertain),
+    mark: (id, status, channels, error, uncertain, attempt) =>
+      markNotification(rpcClient, id, status, channels, error, uncertain, attempt ?? null),
   };
 }

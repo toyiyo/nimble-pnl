@@ -474,6 +474,41 @@ describe('runPublishWeek', () => {
     expect(out.ok).toBe(false);
     expect(out.error.code).toBe('PUBLISH_FAILED');
   });
+
+  it('maps a publish that the RPC refuses for access to TOOL_PERMISSION_DENIED', async () => {
+    const fake = fakeSupabase(baseTables(), {
+      publish_schedule: { data: null, error: { message: 'Not authorized to publish schedules for this restaurant' } },
+    });
+    const invokeNotify = vi.fn();
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.ok).toBe(false);
+    expect(out.error.code).toBe('TOOL_PERMISSION_DENIED');
+    expect(invokeNotify).not.toHaveBeenCalled();
+  });
+
+  it('says that the publish is done but the notify call was refused (403)', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-403', error: null } });
+    const invokeNotify = vi.fn(async () => ({ status: 403, body: { error: 'Access denied' } }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.ok).toBe(true);
+    expect(out.data.publication_id).toBe('pub-403');
+    expect(out.data.notifications).toBe('error');
+    expect(out.data.message).toContain('answered 403 (Access denied)');
+  });
+});
+
+describe('week_start must be a Monday', () => {
+  it.each(['2030-01-08', '2030-01-13'])('refuses %s, which is not a Monday', async (day) => {
+    const fake = fakeSupabase(baseTables(), {});
+    const pub = await runPublishWeek({ week_start: day, preview: true }, R, deps(fake));
+    expect(pub.error.code).toBe('INVALID_ARGUMENTS');
+    expect(pub.error.message).toContain('Monday');
+    const log = await runGetWeekChangeLog({ week_start: day }, R, deps(fake));
+    expect(log.error.code).toBe('INVALID_ARGUMENTS');
+    const pending = await runGetPendingNotifications({ week_start: day }, R, deps(fake));
+    expect(pending.error.code).toBe('INVALID_ARGUMENTS');
+    expect(fake.rpc).not.toHaveBeenCalled();
+  });
 });
 
 describe('runGetWeekChangeLog', () => {
@@ -527,6 +562,7 @@ describe('runGetWeekChangeLog', () => {
       p_restaurant_id: R,
       p_from: '2030-01-07',
       p_to: '2030-01-13',
+      p_limit: 301,
     });
     expect(out.ok).toBe(true);
     expect(out.data.tz).toBe(TZ);
@@ -585,6 +621,7 @@ describe('runGetPendingNotifications', () => {
       p_restaurant_id: R,
       p_from: '2030-01-03',
       p_to: '2030-02-28',
+      p_limit: 301,
     });
   });
 
@@ -606,6 +643,7 @@ describe('runGetPendingNotifications', () => {
       p_restaurant_id: R,
       p_from: '2030-01-03',
       p_to: '2030-02-28',
+      p_limit: 301,
     });
     expect(out.data.count).toBe(0);
     expect(out.data.message).toContain('No pending notifications');
@@ -623,6 +661,7 @@ describe('runGetPendingNotifications', () => {
       p_restaurant_id: R,
       p_from: '2030-01-07',
       p_to: '2030-01-13',
+      p_limit: 301,
     });
     expect(out.data.tz).toBe(TZ);
     expect(out.data.by_state).toEqual({ pending: 1, failed: 1 });
@@ -646,5 +685,29 @@ describe('scheduleTimeZone', () => {
     expect(scheduleTimeZone(null)).toBe('UTC');
     expect(scheduleTimeZone('')).toBe('UTC');
     expect(scheduleTimeZone('Not/AZone')).toBe('UTC');
+  });
+});
+
+describe('row caps in the database', () => {
+  const changeRow = (i: number) => ({
+    change_log_id: `c${i}`, change_type: 'updated', changed_at: '2030-01-03T17:00:00Z', changed_by: null,
+    changed_by_name: null, shift_id: `s${i}`, employee_id: ANA, employee_name: 'Ana', shift_before: null, shift_after: null,
+    reason: null, tracked: true, notified_at: null, notifications: [], pending_employees: [],
+  });
+
+  it('says that the change log is cut when the database returns the extra row', async () => {
+    const fake = fakeSupabase({}, { get_schedule_week_change_log: { data: Array.from({ length: 301 }, (_, i) => changeRow(i)), error: null } });
+    const out = await runGetWeekChangeLog({ week_start: '2030-01-07' }, R, deps(fake));
+    expect(out.data.changes).toHaveLength(300);
+    expect(out.data.data_limits[0]).toContain('more than 300 changes');
+  });
+
+  it('says that the pending list is cut, and counts only the rows it shows', async () => {
+    const rows = Array.from({ length: 301 }, (_, i) => pendingRow({ change_log_id: `c${i}` }));
+    const fake = fakeSupabase({}, { get_schedule_pending_notifications: { data: rows, error: null } });
+    const out = await runGetPendingNotifications({ week_start: '2030-01-07' }, R, deps(fake));
+    expect(out.data.count).toBe(300);
+    expect(out.data.pending).toHaveLength(300);
+    expect(out.data.data_limits[0]).toContain('more than 300 pending pairs');
   });
 });

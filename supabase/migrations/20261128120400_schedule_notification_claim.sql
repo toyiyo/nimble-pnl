@@ -21,6 +21,10 @@
 -- arrived: a timeout, or a take-back of a stale claim (the old run can have
 -- sent it). A later clean failure or a deferral does not clear it.
 
+-- The return type gained `attempt` (the fence for mark). A changed OUT list
+-- needs a DROP first; the statement is idempotent.
+DROP FUNCTION IF EXISTS public.claim_schedule_notifications(UUID, DATE, DATE, TEXT, UUID, UUID);
+
 CREATE OR REPLACE FUNCTION public.claim_schedule_notifications(
   p_restaurant_id UUID,
   p_from DATE,
@@ -29,7 +33,10 @@ CREATE OR REPLACE FUNCTION public.claim_schedule_notifications(
   p_publication_id UUID DEFAULT NULL,
   p_change_log_id UUID DEFAULT NULL
 )
-RETURNS TABLE (notification_id UUID, employee_id UUID, change_log_ids UUID[], reclaimed BOOLEAN)
+-- attempt: the attempt number of this claim. mark_schedule_notification
+-- takes it back as p_attempt, so a late mark from an older run (after a
+-- take-back at the end of the lease) cannot write over this run's row.
+RETURNS TABLE (notification_id UUID, employee_id UUID, change_log_ids UUID[], reclaimed BOOLEAN, attempt INTEGER)
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
@@ -155,11 +162,12 @@ BEGIN
           ON s.change_log_id = c.change_log_id AND s.employee_id = c.employee_id
         WHERE c.notification_id = n.id
       )
-    RETURNING n.id, n.employee_id
+    RETURNING n.id, n.employee_id, n.attempts
   LOOP
     notification_id := v_row.id;
     employee_id := v_row.employee_id;
     reclaimed := true;
+    attempt := v_row.attempts;
     SELECT array_agg(c.change_log_id ORDER BY c.change_log_id) INTO change_log_ids
     FROM public.schedule_notification_changes c WHERE c.notification_id = v_row.id;
     RETURN NEXT;
@@ -198,6 +206,7 @@ BEGIN
     notification_id := v_id;
     employee_id := v_row.emp;
     reclaimed := false;
+    attempt := v_row.prior + 1;
     SELECT array_agg(c.change_log_id ORDER BY c.change_log_id) INTO change_log_ids
     FROM public.schedule_notification_changes c WHERE c.notification_id = v_id;
     RETURN NEXT;
@@ -215,12 +224,17 @@ GRANT EXECUTE ON FUNCTION public.claim_schedule_notifications(UUID, DATE, DATE, 
 --   failed   - no channel went out (p_uncertain = true for a timeout);
 --   deferred - not tried (the send budget ran out). Stored as 'failed' and
 --              the attempt is given back, so the next claim retries it.
+-- p_attempt: the attempt that the claim returned. With it, the mark only
+-- matches the claim of this run. Null skips the fence (tests, old callers).
+DROP FUNCTION IF EXISTS public.mark_schedule_notification(UUID, TEXT, TEXT[], TEXT, BOOLEAN);
+
 CREATE OR REPLACE FUNCTION public.mark_schedule_notification(
   p_id UUID,
   p_status TEXT,
   p_channels TEXT[] DEFAULT '{}',
   p_error TEXT DEFAULT NULL,
-  p_uncertain BOOLEAN DEFAULT false
+  p_uncertain BOOLEAN DEFAULT false,
+  p_attempt INTEGER DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -239,12 +253,13 @@ BEGIN
       channels = COALESCE(p_channels, '{}'),
       last_error = LEFT(p_error, 500),
       sent_at = CASE WHEN p_status = 'sent' THEN now() ELSE NULL END
-  WHERE id = p_id AND status = 'claimed';
+  WHERE id = p_id AND status = 'claimed'
+    AND (p_attempt IS NULL OR attempts = p_attempt);
 
   RETURN FOUND;
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.mark_schedule_notification(UUID, TEXT, TEXT[], TEXT, BOOLEAN)
+REVOKE EXECUTE ON FUNCTION public.mark_schedule_notification(UUID, TEXT, TEXT[], TEXT, BOOLEAN, INTEGER)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.mark_schedule_notification(UUID, TEXT, TEXT[], TEXT, BOOLEAN) TO service_role;
+GRANT EXECUTE ON FUNCTION public.mark_schedule_notification(UUID, TEXT, TEXT[], TEXT, BOOLEAN, INTEGER) TO service_role;

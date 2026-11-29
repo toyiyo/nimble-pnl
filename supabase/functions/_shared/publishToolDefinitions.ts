@@ -17,7 +17,7 @@ export const PUBLISH_WRITE_TOOL_NAMES = ['publish_week'] as const;
 const WEEK_START = {
   type: 'string',
   format: 'date',
-  description: 'First day of the week to act on (YYYY-MM-DD), in the restaurant time zone. The week is 7 days.',
+  description: 'The Monday of the week to act on (YYYY-MM-DD), in the restaurant time zone. The week is Monday to Sunday; another day is refused.',
 };
 
 export const PUBLISH_TOOL_DEFINITIONS: ToolDefinition[] = [

@@ -16,6 +16,7 @@ import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs }
 import { MAX_TOOL_TEXT_CHARS } from '../_shared/mcpHandler.ts';
 import { runGetSchedulingContext } from '../_shared/schedulingContextTool.ts';
 import { canUseAvailabilityTool, isAvailabilityTool, runAvailabilityTool } from '../_shared/mcpAvailabilityTools.ts';
+import { runFindCoverage } from '../_shared/mcpFindCoverageTool.ts';
 import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
   buildConflictIndex, attachConflicts, compactConflictsToFit, loadNeighborShifts, loadShiftConflicts, withNeighbors,
@@ -3939,6 +3940,9 @@ serve(async (req) => {
       case 'update_availability':
       case 'add_availability_exception':
         result = await runAvailabilityTool(tool_name, args, restaurant_id, supabase, restaurantTimeZone, new Date());
+        break;
+      case 'find_coverage':
+        result = await runFindCoverage(args, restaurant_id, supabase, restaurantTimeZone);
         break;
       case 'get_payroll_summary':
         result = await executeGetPayrollSummary(args, restaurant_id, supabase);

@@ -2343,6 +2343,7 @@
 - **Correction:** Re-posted all 5 through `node dev-tools/pr-triage.js reply --pr 702 --comment <id> --verdict <agreed|pushed-back|ignored> [--commit <sha>] --rationale "…"`, confirmed locally with `node dev-tools/pr-triage.js audit --pr 702` (exit 0, "0 unanswered · 5 answered"), then `gh workflow run pr-comment-response.yml --ref main -f pr=702` to republish rather than waiting out the 30-minute cron.
 - **Rule:** The habit did not stick because the previous fix was a `PATCH` workaround, not a change of tool. Bind it to the tool instead: in Phase 9d, `gh api .../replies` is **never** the write path — it is only the read path. The gate has a local oracle (`pr-triage.js audit`, exit 0) — run it before claiming 9d done, in the same breath as posting. "The replies posted successfully" is not evidence the gate is satisfied; only `audit` exit 0 is. And when a reason string says `reply from a bot`, do not read it as "I have not replied" — it means *some* reply on that thread was a bot's, and yours may be sitting right there unmarked.
 - **Confirmed again [2026-09-30] (PR #832):** I answered review threads with plain `gh api` replies again, and `pr-comment-response` failed. I posted each verdict with `pr-triage.js reply`, then ran `gh workflow run pr-comment-response.yml -f pr=832`. The habit still returns after a context compaction, so read Phase 9d again before the first reply.
+- **Confirmed again [2026-11-28] (PR #890):** The cloud session had no `gh` auth, so I replied with the GitHub MCP tool in plain prose ("Verdict: agreed. Fixed in …"). The gate gave `no verdict in reply`. In a session without `gh`, build the body with `composeReply` from `dev-tools/pr-triage.js` (`node -e 'import("./dev-tools/pr-triage.js").then(m => console.log(m.composeReply({...})))'`), check it with `parseVerdict`, and post that exact text. Post the replies before you push: a push starts the audit at once, and the 30-minute cron can stay silent for hours. The MCP app token cannot start `workflow_dispatch` (403 `Resource not accessible by integration`).
 
 ### [2026-08-05] A green test run is not evidence when the shell's cwd has silently left the worktree
 - **Mistake:** After backgrounding `gh pr checks 702 --watch`, the persistent shell's cwd reverted from `.claude/worktrees/employee-app-access` to the primary checkout on `main`. I then ran `npx vitest run tests/unit/EmployeeDialog.statusSync.test.tsx …` and got "4 passed / 38 passed" — that was `main`'s copy of those files against `main`'s source, where the component under test (`EmployeeAppAccessRow`) does not exist at all. I reported those suites as clean to the user. CI then failed 10 tests in exactly those two files, all `useAuth must be used within an AuthProvider`. The tell was already on screen and I misread it: `grep -rn "EmployeeAppAccessRow" src/` returned **nothing** and `ls src/components/employees/` returned "No such file or directory" — in a worktree whose entire PR is that component. I read "no usages" instead of "wrong directory."
@@ -3780,6 +3781,7 @@
   - Use `executablePath: '/opt/pw-browsers/chromium'` in a gitignored Playwright config.
   - The full QA run then passed (9 of 9 rows).
 - **Rule:** Before you report a cloud session as blocked on Supabase images, try `mirror.gcr.io`. Look at sibling sessions (`list_sessions`, `list_events`) for a working setup. Do not report "blocked" while another session in the same environment has the stack up.
+- **Confirmed again [2026-11-28] (PR #890):** I did not read this entry in Phase 0, because I searched the file only for task words (MCP, scheduling). I lost time on the realtime seed failure that this entry already fixes. Docker Hub (`docker pull supabase/postgres:<tag>`) also works as a mirror. A second path also works for pgTAP and a data-path QA: run the plain `supabase/postgres` image, apply `supabase/migrations/*.sql` with `psql -v ON_ERROR_STOP=1`, add a small `storage` schema and the missing `auth.users` columns as `supabase_admin`, replace `auth.uid()` with the `request.jwt.claims` form, and run `postgrest/postgrest` with a test JWT secret. In Phase 0, also search the lessons file for the environment: `grep -n "cloud\|remote container"`.
 
 ## Category: Security (continued, PR #853)
 
@@ -3787,3 +3789,57 @@
 - **Mistake:** The first fix for `deactivate_employee` / `reactivate_employee` added the tenant check but kept `RETURNS public.employees` with `RETURNING *`. The column grants of `20260806110000_employee_column_gating.sql` hide 8 pay and PII columns from `authenticated`. A definer function runs as the owner, so the grants do not apply to it. A caller with `manage:employees` and no `view:pay_rates` got the hourly rate and the email in the RPC response. The security reviewer found it.
 - **Correction:** Keep the return type. Apply the `employees_secure` mask to the row before `RETURN`: null the pay columns without `view:pay_rates`, null the PII columns without `view:employee_pii`, and skip the mask for the caller's own row. pgTAP checks the returned row for no flags, the pay flag only, both flags, and the own row.
 - **Rule:** When a SECURITY DEFINER function returns a row of a table with column-level REVOKEs or a masking view, the return value is a read path. Mask the row as the view does, or return only the columns that the caller can see. Test the returned value, not only the stored row.
+
+## Category: Development Workflow (availability local time, PR #887)
+
+### [2026-11-28] A column contract change must update every E2E seed (PR #887)
+- **Mistake:** PR 1 made the legacy UTC columns of `employee_availability` nullable and added a trigger that needs the local pair. The plan listed the specs that the frontend change touches. `tests/e2e/team-availability.spec.ts` was not in the list. It seeded only `start_time` and `end_time`, so the database refused the row with "employee_availability needs a complete pair of start and end times". CI found it, not the plan.
+- **Correction:** Seed `start_time_local` and `end_time_local`. Assert the grid label `Available 2p–10p` (commit b08fe520).
+- **Rule:** When a migration changes which columns a write needs, grep `tests/e2e` and `tests/helpers` for every old column name. Update each seed in the same PR, also the specs that the plan does not name.
+
+### [2026-11-28] The pr-comment-response check stays stale after the reply (PR #887)
+- **Mistake:** The workflow stopped at the CI gate because `pr-comment-response` failed with 1 unanswered finding. `node dev-tools/pr-triage.js list --pr 887` showed "No unanswered findings". The check ran before the reply and did not run again.
+- **Correction:** `gh workflow run pr-comment-response.yml -f pr=887` ran the check again, and it passed.
+- **Rule:** When `pr-comment-response` is red, run `pr-triage.js list` first. If it shows no unanswered findings, dispatch the check with `-f pr=N`. Do not wait for the 30-minute cron.
+
+### [2026-11-28] A workflow resume replays a cached needs_human stop (PR #887)
+- **Mistake:** After the human step was done, a resume with `resumeFromRunId` returned the same `needs_human` result from the cache. The stop agent call did not change, so the cache matched it.
+- **Correction:** A fresh run skipped the finished tasks from progress.md and git log, and continued.
+- **Rule:** After you do a human step, start a fresh run. Use a resume only when an agent call changes, for example new `resolutionNotes`.
+
+### [2026-11-28] Do the manual browser check with Playwright on localhost (PR #887)
+- **Mistake:** Criterion 10 needed a browser check across two DST periods. The preview deployment uses prod, so a write there is not permitted.
+- **Correction:** A scripted Playwright run on localhost with `generateTestUser()` made an America/Chicago restaurant and a Monday 10:00–22:00 window. It checked the grid in the weeks of 2026-07-13 and 2026-12-07, the dialog values, and the RPC conflict result. The run passed.
+- **Rule:** When a manual check needs writes or a login, script it with Playwright on localhost and a generated test user. Do not write on the preview deployment.
+
+### [2026-11-28] Supabase CLI 3.4.0 refuses the inbucket config (PR #887)
+- **Mistake:** `npm run db:reset` failed on Supabase CLI 3.4.0 because `supabase/config.toml` has an `inbucket` section.
+- **Correction:** `supabase db reset` ran without the npm script.
+- **Rule:** On CLI 3.4.0, use `supabase db reset` directly until a separate PR fixes the config.
+
+### [2026-11-28] A client mirror of an RPC must copy the carry-over rule (PR #887)
+- **Mistake:** The first client conflict check dropped the overnight carry-over from the day before when the target day had an exception. `check_availability_conflict` keeps the carry-over. Two review rounds found it (commits b8b78a49, 73676c44). Then the TLA+ check of the plan (F2–F4) changed the rule for each part of a split shift.
+- **Correction:** Exception days keep the hidden recurring rows in `recurringSlots`, and `spillSlots` reads them, as the RPC does. Each seasonal dialog test asserts exact local values.
+- **Rule:** When TypeScript mirrors a SQL rule, write one test for each branch of the SQL function: same day, carry-over, exception day, and exception day with carry-over. Compare the two code paths line by line before review.
+
+### [2026-11-28] Delete a prop in the same commit that stops its use (PR #887)
+- **Mistake:** The move to local columns made the `timezone` prop of `AvailabilityConflictDialog` and `EmployeeMiniWeek` unused. The props, a `tz` dependency, and the tests that asserted them stayed. Review found them, and a third commit (c8141b87) fixed the sidebar tests.
+- **Rule:** When a change stops the use of a prop, grep its name in `src` and `tests`. Delete the prop, its dependency entries and its assertions in the same commit.
+
+## Category: Development Workflow (find_coverage MCP tool, PR #890)
+
+### [2026-11-28] A "reuse the existing rules" design must list every copy of the rule, including the AI validator
+- **Mistake:** The first design for `find_coverage` listed the overlap, rest, time-off and availability rules. It missed `schedule-validator.ts`, which also holds the weekly hour cap check and the 5-day streak cap (`longestConsecutiveRun`). The design then planned a new streak count and a new hours formula. The design reviewer caught it as critical. Later a reviewer also found that `labor/shiftHours.ts` holds the canonical `calculateShiftHours`; my new `paidShiftHours` was a third copy, and it did not clamp a negative break.
+- **Correction:** Added the validator rules to the design, exported `MAX_CONSECUTIVE_DAYS`, and used `longestConsecutiveRun` and `calculateShiftHours`. Reverted the new export.
+- **Rule:** Before a design says "the rules are X, Y, Z", grep for each rule by its numbers and its names, not by the feature: `grep -rn "> 5\|consecutive\|max_weekly_hours\|break_duration" supabase/functions/_shared src/lib`. Look for a "Canonical home" comment before you add a helper.
+
+### [2026-11-28] A read that feeds a fail-closed rule must use keyset paging, not OFFSET
+- **Mistake:** The shift load paged with `.range(offset, …)`. Codex and CodeRabbit showed two gaps. A `max_rows` below the page size made the loop stop early, and a shift deleted between two requests moved the later rows up, so the next page skipped one. A skipped overlap made an excluded employee show as a candidate, with no error.
+- **Correction:** `fetchShifts` now continues after the last `(start_time, id)` with `.or('start_time.gt."<t>",and(start_time.eq."<t>",id.gt."<id>")')` and `.limit()`, and stops only on an empty page. Quote the values: a timestamp holds `:` and `+`. Checked on PostgREST v12.2.3 against one full read.
+- **Rule:** When a paged read decides a HARD rule (an exclusion, a block, a permission), page by the sort key and stop on an empty page. OFFSET paging is acceptable only for display lists, where a skipped row is visible.
+
+### [2026-11-28] Compare a cap on whole units, not on a float sum
+- **Mistake:** The weekly cap compared `week + slot.hours > 40`. Ten 3 h 6 min shifts sum to 31.000000000000007 h, so an exact 40 h total got a false flag. An earlier version also rounded the slot to 0.01 h before the compare (5 h 10 min became 5.17 h). Both gave false flags that lowered the rank.
+- **Correction:** Compare `Math.round((week + slot) * 3_600_000) > cap * 3_600_000`. Round only the values that the tool shows. Tests pin an exact 40 h total and a one-second excess.
+- **Rule:** A boundary check on summed durations compares integer milliseconds (or minutes). Never round an input before a compare; round only the output.
+

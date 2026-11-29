@@ -37,7 +37,7 @@ The tasks below are the plan as approved. The files that the code has:
 
 ## Task 1: Migration A — tables, grants, RLS
 
-- File: `supabase/migrations/20261128120000_schedule_notifications.sql`.
+- File: `supabase/migrations/20261128120050_schedule_notifications.sql`.
 - Create `schedule_notifications` and `schedule_notification_changes` with the
   columns, FK delete rules, `UNIQUE (change_log_id, employee_id)`, and the
   `status` CHECK from design section 1.

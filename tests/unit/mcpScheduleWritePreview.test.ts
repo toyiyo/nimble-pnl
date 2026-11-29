@@ -494,7 +494,7 @@ describe('diffConflicts', () => {
     const b = warningsToConflicts(findShiftWarnings(before), before);
     const a = warningsToConflicts(findShiftWarnings(base), base);
     const marked = diffConflicts(b, a);
-    expect(marked.length).toBe(2);
+    expect(marked).toHaveLength(2);
     expect(marked.every((c) => c.type === 'overlap' && c.new === true)).toBe(true);
   });
 
@@ -503,7 +503,7 @@ describe('diffConflicts', () => {
     const b = warningsToConflicts(findShiftWarnings(base), base);
     const a = warningsToConflicts(findShiftWarnings(after), after);
     const marked = diffConflicts(b, a);
-    expect(marked.length).toBe(2);
+    expect(marked).toHaveLength(2);
     expect(marked.every((c) => c.new === false)).toBe(true);
   });
 

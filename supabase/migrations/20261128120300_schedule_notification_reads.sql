@@ -45,6 +45,10 @@
 -- does not prove that a given employee got one. A change of the gap that the
 -- old publish notifier sent is sent again by the next publish: a duplicate
 -- in a window of a few minutes, not a missed notification.
+-- A template cascade writes a trigger row and a tagged row for one change.
+-- The old shift notifier stamped one of them, so a stamp on the other row of
+-- the pair also counts. Separate edits are not pairs (one row is tagged, and
+-- both snapshots and changed_at match), so they stay independent.
 CREATE OR REPLACE FUNCTION public.schedule_change_handled_before_ledger(
   p_change_log_id UUID,
   p_notified_at TIMESTAMPTZ
@@ -55,10 +59,27 @@ STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-  SELECT p_notified_at IS NOT NULL
-     AND NOT EXISTS (
+  SELECT NOT EXISTS (
            SELECT 1 FROM public.schedule_notification_changes c
            WHERE c.change_log_id = p_change_log_id
+         )
+     AND (
+           p_notified_at IS NOT NULL
+           OR EXISTS (
+             SELECT 1
+             FROM public.schedule_change_logs base
+             JOIN public.schedule_change_logs x
+               ON x.shift_id = base.shift_id
+              AND x.id <> base.id
+              AND x.restaurant_id = base.restaurant_id
+              AND x.changed_at = base.changed_at
+              AND x.change_type = base.change_type
+              AND x.before_data IS NOT DISTINCT FROM base.before_data
+              AND x.after_data = base.after_data
+              AND (x.cascade_batch_id IS NULL) <> (base.cascade_batch_id IS NULL)
+             WHERE base.id = p_change_log_id
+               AND x.notified_at IS NOT NULL
+           )
          );
 $$;
 
@@ -137,6 +158,18 @@ BEGIN
                 <> public.schedule_is_cancelled(r.after_data->>'status')
             AND public.schedule_is_cancelled(s.status)
                 = public.schedule_is_cancelled(r.after_data->>'status')
+            -- and no later row moves the shift out of that status again (a
+            -- cancel, an undo, and a second cancel leave only the last one).
+            AND NOT EXISTS (
+              SELECT 1 FROM public.schedule_change_logs flip
+              WHERE flip.shift_id = r.shift_id
+                AND flip.restaurant_id = p_restaurant_id
+                AND flip.tracked
+                AND flip.change_type = 'updated'
+                AND flip.changed_at > r.changed_at
+                AND public.schedule_is_cancelled(flip.before_data->>'status')
+                    <> public.schedule_is_cancelled(flip.after_data->>'status')
+            )
           )
         )
         AND NULLIF(r.after_data->>'employee_id', '') IS NOT NULL
@@ -185,6 +218,18 @@ BEGIN
               <> public.schedule_is_cancelled(l.after_data->>'status')
           AND public.schedule_is_cancelled(s.status)
               = public.schedule_is_cancelled(l.after_data->>'status')
+          -- and no later row moves the shift out of that status again (a
+          -- cancel, an undo, and a second cancel leave only the last one).
+          AND NOT EXISTS (
+            SELECT 1 FROM public.schedule_change_logs flip
+            WHERE flip.shift_id = l.shift_id
+              AND flip.restaurant_id = p_restaurant_id
+              AND flip.tracked
+              AND flip.change_type = 'updated'
+              AND flip.changed_at > l.changed_at
+              AND public.schedule_is_cancelled(flip.before_data->>'status')
+                  <> public.schedule_is_cancelled(flip.after_data->>'status')
+          )
         )
       )
       AND l.tracked

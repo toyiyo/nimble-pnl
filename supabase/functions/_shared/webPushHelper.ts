@@ -102,7 +102,7 @@ export interface WebPushUserResult {
   uncertain: number;
   /** The subscription read failed: the devices are unknown. */
   lookupFailed: boolean;
-  /** The deadline came before the first device send: nothing was tried. */
+  /** The deadline left one device or more untried. */
   deferred: boolean;
 }
 
@@ -179,7 +179,10 @@ export async function sendWebPushToUser(
     targets: subscriptions.length,
     uncertain,
     lookupFailed: false,
-    deferred: tried === 0,
+    // The deadline left a device untried. pushResultToChannel reads sent and
+    // uncertain first, so a device that accepted or can have got the push
+    // wins over this flag.
+    deferred: tried < subscriptions.length,
   };
 }
 

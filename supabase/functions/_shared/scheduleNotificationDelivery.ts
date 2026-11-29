@@ -177,12 +177,12 @@ export function emailResultToChannel(result: { ok: boolean; status: number; erro
 
 /**
  * Map one push send result to a channel result.
- *   a device accepted it       -> sent
- *   the device read failed     -> failed (nothing left; the next claim retries)
- *   the deadline came first    -> deferred (no device send started)
- *   no device                  -> unavailable
- *   a send with no answer      -> uncertain (it can have arrived)
- *   every device rejected it   -> failed
+ *   a device accepted it            -> sent
+ *   the device read failed          -> failed (nothing left; the next claim retries)
+ *   a send with no answer           -> uncertain (it can have arrived)
+ *   the deadline left a device untried -> deferred (the next claim tries all)
+ *   no device                       -> unavailable
+ *   every device tried and rejected -> failed
  */
 export function pushResultToChannel(result: {
   sent: number;
@@ -193,9 +193,9 @@ export function pushResultToChannel(result: {
 }): ChannelResult {
   if (result.sent > 0) return 'sent';
   if (result.lookupFailed) return 'failed';
+  if ((result.uncertain ?? 0) > 0) return 'uncertain';
   if (result.deferred) return 'deferred';
   if (result.targets === 0) return 'unavailable';
-  if ((result.uncertain ?? 0) > 0) return 'uncertain';
   return 'failed';
 }
 
@@ -308,8 +308,14 @@ export async function deliverClaimed(
     // Nothing was sent. Give the rows back at once, so the next claim takes
     // them; a row left 'claimed' would wait for the lease, and after the
     // idempotency window it would never be sent.
+    // A release that fails is logged; the loop goes on with the next row,
+    // and the load error stays the error of the run.
     for (const c of claims) {
-      await deps.mark(c.notification_id, 'deferred', [], `load failed: ${errorText(e)}`, false, c.attempt ?? null);
+      try {
+        await deps.mark(c.notification_id, 'deferred', [], `load failed: ${errorText(e)}`, false, c.attempt ?? null);
+      } catch (markError) {
+        console.error(`schedule notification: release failed for ${c.notification_id}: ${errorText(markError)}`);
+      }
     }
     throw e;
   }
@@ -590,11 +596,19 @@ export function countOpenEmployees(rows: PendingRow[], claimedIds: Set<string>):
 export const PENDING_READ_LIMIT = 1000;
 
 /**
- * countOpenEmployees, or null (unknown) when the read filled a whole page:
- * the rows after the page can hold more open employees.
+ * countOpenEmployees, or null (unknown) when the count cannot be sure:
+ *   - the read filled a whole page: the rows after it can hold more open
+ *     employees;
+ *   - a pair is `sending` under a row that this run did not claim: another
+ *     run holds it, and that run can still fail.
+ * Rows that this run claimed are left out by id.
  */
 export function openEmployeesOrUnknown(rows: PendingRow[], claimedIds: Set<string>): number | null {
   if (rows.length >= PENDING_READ_LIMIT) return null;
+  const otherRunSends = rows.some(
+    (p) => p.state === 'sending' && !(p.notification_id && claimedIds.has(p.notification_id)),
+  );
+  if (otherRunSends) return null;
   return countOpenEmployees(rows, claimedIds);
 }
 

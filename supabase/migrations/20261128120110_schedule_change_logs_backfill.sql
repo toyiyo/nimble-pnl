@@ -38,6 +38,7 @@ FROM (
   FROM public.restaurants r
 ) z
 WHERE z.id = l.restaurant_id
+  AND NOT l.tracked
   AND l.changed_at >= now() - interval '90 days'
   AND (l.before_data ? 'start_time' OR l.after_data ? 'start_time');
 

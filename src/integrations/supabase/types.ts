@@ -12181,10 +12181,10 @@ export type Database = {
       }
       get_schedule_pending_notifications: {
         Args: {
-          p_from?: string
-          p_limit?: number
+          p_from?: string | null
+          p_limit?: number | null
           p_restaurant_id: string
-          p_to?: string
+          p_to?: string | null
         }
         Returns: {
           change_log_id: string
@@ -12204,7 +12204,7 @@ export type Database = {
       get_schedule_week_change_log: {
         Args: {
           p_from: string
-          p_limit?: number
+          p_limit?: number | null
           p_restaurant_id: string
           p_to: string
         }

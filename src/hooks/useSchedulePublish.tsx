@@ -49,8 +49,8 @@ export type NotificationOutcome =
   // no sent notification (0 when none; null when the check failed).
   // `noChannel`: employees of this send with no email address and no app device.
   | { status: 'sent'; sent: number; unresolved?: number | null; noChannel?: number }
-  | { status: 'partial'; sent: number; failed: number; unresolved?: number | null }
-  | { status: 'failed'; failed: number; unresolved?: number | null }
+  | { status: 'partial'; sent: number; failed: number; unresolved?: number | null; noChannel?: number }
+  | { status: 'failed'; failed: number; unresolved?: number | null; noChannel?: number }
   | { status: 'error' }
   | { status: 'unknown'; message: string }
   | { status: 'skipped' }
@@ -212,8 +212,8 @@ async function invokeAndInterpret(
       const sent = typeof payload.sent === 'number' ? payload.sent : 0;
       const unresolved = readUnresolved(payload.unresolved);
       return sent > 0
-        ? { status: 'partial', sent, failed: payload.failed, unresolved }
-        : { status: 'failed', failed: payload.failed, unresolved };
+        ? { status: 'partial', sent, failed: payload.failed, unresolved, noChannel: readCount(payload.noChannel) }
+        : { status: 'failed', failed: payload.failed, unresolved, noChannel: readCount(payload.noChannel) };
     }
 
     // The function answered with a body, but not the { sent, failed } shape -- a
@@ -303,14 +303,14 @@ export function notificationToast(
       if (outcome.unresolved === null) {
         return {
           title: `${title} — notifications unconfirmed`,
-          description: 'No new notifications were sent, and we could not check for changes without a notification. Please tell your team about recent changes directly.',
+          description: `No new notifications were sent, and we could not check for changes without a notification. Please tell your team about recent changes directly.${noChannelNote(outcome.noChannel)}`,
           variant: 'destructive',
         };
       }
       if (outcome.unresolved > 0) {
         return {
           title: `${title} — some changes not notified`,
-          description: `No new notifications were sent. ${employeesHave(outcome.unresolved)} a change with no sent notification. Please tell them directly.`,
+          description: `No new notifications were sent. ${employeesHave(outcome.unresolved)} a change with no sent notification. Please tell them directly.${noChannelNote(outcome.noChannel)}`,
           variant: 'destructive',
         };
       }
@@ -328,13 +328,13 @@ export function notificationToast(
     case 'partial':
       return {
         title: `${title} — some employees not notified`,
-        description: `${outcome.sent} notified, ${outcome.failed} could not be reached. Please contact them directly.${unresolvedNote(outcome.unresolved)}`,
+        description: `${outcome.sent} notified, ${outcome.failed} could not be reached. Please contact them directly.${unresolvedNote(outcome.unresolved)}${noChannelNote(outcome.noChannel)}`,
         variant: 'destructive',
       };
     case 'failed':
       return {
         title: `${title} — nobody was notified`,
-        description: `All ${outcome.failed} notification${outcome.failed !== 1 ? 's' : ''} failed to send. Please tell your team directly.${unresolvedNote(outcome.unresolved)}`,
+        description: `All ${outcome.failed} notification${outcome.failed !== 1 ? 's' : ''} failed to send. Please tell your team directly.${unresolvedNote(outcome.unresolved)}${noChannelNote(outcome.noChannel)}`,
         variant: 'destructive',
       };
     case 'error':

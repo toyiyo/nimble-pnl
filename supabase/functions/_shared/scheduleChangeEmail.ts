@@ -4,9 +4,13 @@
  * The body lists the employee's own changes, one line per shift.
  * Design: docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md
  *
- * The subject and the body depend only on the notification row (its change
- * lines), the employee, and the restaurant. A retry of the row then sends the
- * same body under the same Idempotency-Key, which the provider accepts.
+ * The subject and the body depend on the notification row (its change
+ * lines, fixed at the first claim), the employee name, and the restaurant
+ * name. A retry reads the two names again. When a name changes between an
+ * uncertain send and its retry, the retry sends a different body under the
+ * same Idempotency-Key. Resend sends no second email for a used key; it
+ * answers an error, which emailResultToChannel maps to uncertain (409) or
+ * failed (another 4xx). Design: "Ledger" in the design doc.
  */
 import { escapeHtml, generateHeader } from './emailTemplates.ts';
 import type { ChangeLine } from './scheduleNotificationDelivery.ts';

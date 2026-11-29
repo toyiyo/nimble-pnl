@@ -25,6 +25,7 @@ import {
   type DeliveryEmployee,
   type DeliverDeps,
   type ClaimedNotification,
+  type DeliveryOutcome,
 } from '../../supabase/functions/_shared/scheduleNotificationDelivery';
 
 const TZ = 'America/Chicago';
@@ -496,8 +497,9 @@ describe('summarizeOutcomes and buildNotifyResponse', () => {
     status: 'sent' | 'skipped' | 'failed' | 'deferred',
     employeeId = `e-${status}`,
     error: string | null = null,
-  ) => ({
+  ): DeliveryOutcome => ({
     notificationId: `n-${status}-${employeeId}`, employeeId, employeeName: 'E', status, channels: [], lines: [], error,
+    recorded: true,
   });
 
   it('counts each status and answers 200 when nobody was missed', () => {
@@ -577,13 +579,16 @@ describe('claimNotifications', () => {
   it('logs when the mark finds the row no longer claimed', async () => {
     const { markNotification } = await import('../../supabase/functions/_shared/scheduleNotificationDelivery');
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const rpc = vi.fn(async () => ({ data: false, error: null }));
-    await markNotification({ rpc }, 'n1', 'sent', ['email'], null, false);
-    expect(rpc).toHaveBeenCalledWith('mark_schedule_notification', {
-      p_id: 'n1', p_status: 'sent', p_channels: ['email'], p_error: null, p_uncertain: false, p_attempt: null,
-    });
-    expect(err).toHaveBeenCalledWith(expect.stringContaining('no longer claimed'));
-    err.mockRestore();
+    try {
+      const rpc = vi.fn(async () => ({ data: false, error: null }));
+      await expect(markNotification({ rpc }, 'n1', 'sent', ['email'], null, false)).resolves.toBe(false);
+      expect(rpc).toHaveBeenCalledWith('mark_schedule_notification', {
+        p_id: 'n1', p_status: 'sent', p_channels: ['email'], p_error: null, p_uncertain: false, p_attempt: null,
+      });
+      expect(err).toHaveBeenCalledWith(expect.stringContaining('no longer claimed'));
+    } finally {
+      err.mockRestore();
+    }
   });
 
   it('throws on an RPC error', async () => {
@@ -695,8 +700,42 @@ describe('openEmployeesOrUnknown', () => {
   });
 
   it('gives null for a full page: more open pairs can exist after it', () => {
-    const rows = Array.from({ length: PENDING_READ_LIMIT }, () => ({ employee_id: 'a', notification_id: null, state: 'sending' }));
+    const rows = Array.from({ length: PENDING_READ_LIMIT }, () => ({ employee_id: 'a', notification_id: null, state: 'gave_up' }));
     expect(openEmployeesOrUnknown(rows, new Set())).toBeNull();
+  });
+});
+
+describe('deliverClaimed load failure', () => {
+  it('releases every row even when one release fails, and keeps the load error', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const mark = vi
+        .fn<DeliverDeps['mark']>()
+        .mockRejectedValueOnce(new Error('release down'))
+        .mockResolvedValue(true);
+      const deps = makeDeps({ loadChanges: vi.fn(async () => { throw new Error('load down'); }), mark });
+      await expect(deliverClaimed([claim('n1', ANA, ['c-ana']), claim('n2', BEN, ['c-ben'])], deps)).rejects.toThrow('load down');
+      expect(mark).toHaveBeenCalledTimes(2);
+      expect(err).toHaveBeenCalledWith(expect.stringContaining('release failed for n1'));
+    } finally {
+      err.mockRestore();
+    }
+  });
+});
+
+describe('openEmployeesOrUnknown with another run', () => {
+  it('gives null when another run holds a sending pair', () => {
+    expect(openEmployeesOrUnknown([{ employee_id: 'a', notification_id: 'other', state: 'sending' }], new Set())).toBeNull();
+  });
+
+  it('counts normally when the sending pair is this run\'s own row', () => {
+    expect(openEmployeesOrUnknown(
+      [
+        { employee_id: 'a', notification_id: 'mine', state: 'sending' },
+        { employee_id: 'b', notification_id: null, state: 'gave_up' },
+      ],
+      new Set(['mine']),
+    )).toBe(1);
   });
 });
 
@@ -706,6 +745,8 @@ describe('pushResultToChannel', () => {
     expect(pushResultToChannel({ ...base, sent: 1, uncertain: 1 })).toBe('sent');
     expect(pushResultToChannel({ ...base, targets: 0, lookupFailed: true })).toBe('failed');
     expect(pushResultToChannel({ ...base, deferred: true })).toBe('deferred');
+    // A device can have got it: uncertain wins over an untried device.
+    expect(pushResultToChannel({ ...base, uncertain: 1, deferred: true })).toBe('uncertain');
     expect(pushResultToChannel({ ...base, targets: 0 })).toBe('unavailable');
     expect(pushResultToChannel({ ...base, uncertain: 1 })).toBe('uncertain');
     expect(pushResultToChannel(base)).toBe('failed');

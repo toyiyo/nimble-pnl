@@ -5,6 +5,7 @@ import {
   runGetPendingNotifications,
   localDateTime,
   scheduleTimeZone,
+  changedFieldsEntry,
   type PublishToolDeps,
 } from '../../supabase/functions/_shared/mcpPublishTools';
 
@@ -87,6 +88,30 @@ describe('localDateTime', () => {
   });
   it('returns null for no value', () => {
     expect(localDateTime(null, TZ)).toBeNull();
+  });
+});
+
+describe('changedFieldsEntry', () => {
+  it('lists each field that differs, with local times and the break, notes and status', () => {
+    const before = { start_time: '2030-01-07T16:00:00Z', end_time: '2030-01-08T00:00:00Z', break_duration: 30, notes: 'a', status: 'scheduled' };
+    const after = { ...before, break_duration: 45, notes: 'b', status: 'cancelled' };
+    expect(changedFieldsEntry(before, after, TZ)).toEqual({
+      changed_fields: {
+        break_duration: { from: 30, to: 45 },
+        notes: { from: 'a', to: 'b' },
+        status: { from: 'scheduled', to: 'cancelled' },
+      },
+    });
+    expect(changedFieldsEntry(before, { ...before, start_time: '2030-01-07T17:00:00Z' }, TZ)).toEqual({
+      changed_fields: { start_time: { from: '2030-01-07 10:00', to: '2030-01-07 11:00' } },
+    });
+  });
+
+  it('gives no entry for a publish, a delete, or no difference', () => {
+    const snap = { start_time: '2030-01-07T16:00:00Z' };
+    expect(changedFieldsEntry(null, snap, TZ)).toEqual({});
+    expect(changedFieldsEntry(snap, null, TZ)).toEqual({});
+    expect(changedFieldsEntry(snap, { ...snap }, TZ)).toEqual({});
   });
 });
 
@@ -531,6 +556,21 @@ describe('runPublishWeek', () => {
     expect(out.data.message).toContain('1 employee(s) have no email address and no app device: tell them directly.');
   });
 
+  it('does not say "done" when a notification record did not save', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-1', error: null } });
+    const invokeNotify = vi.fn(async () => ({
+      status: 200,
+      body: { sent: 1, failed: 0, unconfirmed: 1, unresolved: 0, recipients: [
+        { employeeId: BEN, employeeName: 'Ben', status: 'sent', channels: ['email'], changes: ['y'] },
+      ] },
+    }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.notifications).toBe('unconfirmed');
+    expect(out.data.unconfirmed).toBe(1);
+    expect(out.data.message).toContain('1 employee(s) notified');
+    expect(out.data.message).toContain('did not save');
+  });
+
   it('names the published week in every pointer to get_pending_notifications', async () => {
     const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-1', error: null } });
     const invokeNotify = vi.fn(async () => ({ status: 500, body: { error: 'boom' } }));
@@ -681,9 +721,11 @@ describe('runGetWeekChangeLog', () => {
       employee: 'Ana',
       before: 'Mon, Jan 7, 10:00 AM – 6:00 PM (Server)',
       after: 'Mon, Jan 7, 11:00 AM – 6:00 PM (Server)',
+      changed_fields: { start_time: { from: '2030-01-07 10:00', to: '2030-01-07 11:00' } },
       reason: null,
       notifications: [{ employee: 'Ana', status: 'sent', source: 'shift_change', channels: ['email'], sent_at: '2030-01-03 11:00' }],
     });
+    expect(out.data.changes[1].changed_fields).toBeUndefined();
     expect(out.data.changes[1].changed_by).toBe('System');
     expect(out.data.changes[1].notifications).toEqual([]);
     expect(out.data.changes[1].pending_for).toEqual(['Ben']);

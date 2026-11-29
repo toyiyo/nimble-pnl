@@ -506,6 +506,7 @@ async function confirmPublish(
   let notifications: string;
   let message: string;
   const unresolved = body.unresolved;
+  const unconfirmed = typeof body.unconfirmed === "number" ? body.unconfirmed : 0;
   if (body.nothingToSend && unresolved === null) {
     notifications = "unknown";
     message = `The schedule is published. No new notification was sent, and the check for unsent changes failed. Call get_pending_notifications with week_start ${week.start}.`;
@@ -521,6 +522,12 @@ async function confirmPublish(
   } else if (body.nothingToSend) {
     notifications = "none";
     message = "The schedule is published. Nobody has a change since the last notification, so no notification was sent.";
+  } else if (notReached === 0 && unconfirmed > 0) {
+    // The sends went out, but the ledger did not record some of them. Those
+    // rows stay claimed until the 10-minute lease ends; a claim after it can
+    // send them again under the same key and tag.
+    notifications = "unconfirmed";
+    message = `The schedule is published. ${sent} employee(s) notified, but ${unconfirmed} notification record(s) did not save. get_pending_notifications (week_start ${week.start}) shows them as sending, then retrying after 10 minutes. Check that list before you publish again.`;
   } else if (notReached === 0) {
     notifications = "done";
     message = `The schedule is published. ${sent} employee(s) notified.`;
@@ -541,7 +548,14 @@ async function confirmPublish(
 
   return {
     ok: true,
-    data: { ...base, notifications, recipients, unresolved: unresolved === undefined ? 0 : unresolved, message },
+    data: {
+      ...base,
+      notifications,
+      recipients,
+      unresolved: unresolved === undefined ? 0 : unresolved,
+      unconfirmed,
+      message,
+    },
     evidence: [{ table: "schedule_notifications", summary: `${sent} sent, ${notReached} not reached` }],
   };
 }
@@ -566,6 +580,42 @@ interface ChangeLogRow {
     sent_at: string | null;
   }[] | null;
   pending_employees: { employee_id: string; employee_name: string | null }[] | null;
+}
+
+/** The fields of a shift summary that the change log compares. */
+const DIFF_FIELDS = ["start_time", "end_time", "position", "employee_id", "break_duration", "notes", "status"] as const;
+
+const DIFF_NOTE_MAX = 200;
+
+/** A field value for the change log: local times, short notes. */
+function diffValue(field: string, value: unknown, tz: string): unknown {
+  if (value === undefined || value === null || value === "") return null;
+  if (field === "start_time" || field === "end_time") return localDateTime(String(value), tz);
+  if (field === "notes" && typeof value === "string" && value.length > DIFF_NOTE_MAX) {
+    return `${value.slice(0, DIFF_NOTE_MAX)}…`;
+  }
+  return value;
+}
+
+/**
+ * `changed_fields`: each field that differs between the two snapshots, as
+ * { from, to }. The `before` and `after` texts leave out the break, the
+ * notes, and the status, so this keeps them. No entry when nothing differs
+ * or a side is missing (a publish or a delete).
+ */
+export function changedFieldsEntry(
+  before: Record<string, unknown> | null,
+  after: Record<string, unknown> | null,
+  tz: string,
+): { changed_fields?: Record<string, { from: unknown; to: unknown }> } {
+  if (!before || !after) return {};
+  const out: Record<string, { from: unknown; to: unknown }> = {};
+  for (const f of DIFF_FIELDS) {
+    const from = diffValue(f, before[f], tz);
+    const to = diffValue(f, after[f], tz);
+    if (JSON.stringify(from) !== JSON.stringify(to)) out[f] = { from, to };
+  }
+  return Object.keys(out).length > 0 ? { changed_fields: out } : {};
 }
 
 export async function runGetWeekChangeLog(
@@ -598,6 +648,7 @@ export async function runGetWeekChangeLog(
       changed_by: r.changed_by ? (r.changed_by_name || "Unknown user") : "System",
       employee: r.employee_name ?? null,
       before: describeShift(r.shift_before, tz),
+      ...changedFieldsEntry(r.shift_before, r.shift_after, tz),
       after: describeShift(r.shift_after, tz),
       reason: r.reason ?? null,
       notifications: (r.notifications ?? []).map((n) => ({

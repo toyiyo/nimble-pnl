@@ -116,8 +116,17 @@ them. A failed channel next to a sent one gets no retry.
 | `UNIQUE (change_log_id, employee_id)` | One message per change and employee. |
 
 The change set of a row is fixed at the first claim. A later claim never
-adds a pair to an existing row. New pairs go to a new row with a new id. So
-one id always sends the same body, and Resend accepts the retry.
+adds a pair to an existing row. New pairs go to a new row with a new id. The
+other email inputs are not fixed: a retry reads the employee name, the
+restaurant name, and the time zone again. When one of them changes between
+an uncertain send and its retry, the retry sends a different body under the
+same Idempotency-Key. Resend does not send a second email under a used key;
+it answers an error. `emailResultToChannel` reads a 409 as uncertain (the row
+goes to `in_doubt` after 60 minutes) and another 4xx as a clean failure (the
+row reaches `gave_up` after 5 attempts). The first send can have arrived in
+both cases, and `get_pending_notifications` shows the row. Storing the
+request body on the row, so that a retry sends the same bytes, is a deferred
+change (CodeRabbit 4728326931).
 
 **Grants and RLS.** `REVOKE ALL ... FROM PUBLIC, anon, authenticated` on
 both tables, then `GRANT SELECT TO authenticated`. The SELECT policy is
@@ -344,7 +353,7 @@ gets the new `published` rows. Add `'published'` to `ChangeType`
 - Unit (`tests/unit/mcpPublishTools.test.ts`): preview grouping, confirm
   path calls the RPC then the function, `notify: false`, the 15 s wait,
   local-time formatting, error paths.
-- pgTAP (`supabase/tests/schedule_notifications.sql`): the `published`
+- pgTAP (`supabase/tests/schedule_notifications.test.sql`): the `published`
   branch on INSERT and on the flip, the column-compare rule (a no-op update
   writes no row), the date columns from every writer, `tracked = false` on
   old rows, RLS isolation between two restaurants, the capability check,
@@ -456,10 +465,19 @@ Order and the gap:
 
 1. The migrations go first. `20261128120100` sets `lock_timeout = '5s'` and
    holds the ACCESS EXCLUSIVE lock on `schedule_change_logs` for the column
-   changes only. `20261128120110` runs the 90-day backfill (row locks) and
-   builds the date indexes. `20261128120200` swaps the trigger on `shifts`,
-   also with `lock_timeout = '5s'`. A lock timeout fails the job; run it
-   again (every statement is idempotent).
+   changes only. `20261128120110` runs the 90-day backfill (row locks).
+   `20261128120120` and `20261128120130` build the two date indexes
+   `CONCURRENTLY`, one per file, outside a transaction. `20261128120200`
+   swaps the trigger on `shifts`, also with `lock_timeout = '5s'`. A lock
+   timeout fails the job; run it again (every statement is idempotent).
+   A concurrent build that stops (a cancel or an error) can leave an
+   invalid index, and `IF NOT EXISTS` then skips it on the next run. Before
+   a retry of `20261128120120` or `20261128120130`, check the index:
+   `SELECT indexrelid::regclass, indisvalid FROM pg_index WHERE indexrelid IN
+   ('idx_schedule_change_logs_restaurant_date_after'::regclass,
+   'idx_schedule_change_logs_restaurant_date_before'::regclass);`. Drop an
+   invalid one outside a transaction (`DROP INDEX CONCURRENTLY IF EXISTS
+   ...`), then run the migration again. Leave a valid index in place.
 2. Between the migrations and the functions (a few minutes), new rows are
    `tracked`, but the old notifiers send without ledger rows. The old shift
    notifier stamps `notified_at`, and `schedule_change_handled_before_ledger`

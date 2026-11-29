@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(139);
+SELECT plan(141);
 
 SET LOCAL role TO postgres;
 
@@ -1096,6 +1096,58 @@ SELECT is((SELECT count(*)::int
            WHERE shift_id = '5c300000-0000-0000-0000-000000001806' AND change_type = 'updated'
              AND notified_at IS NOT NULL), 1,
   'a stamp on one of two identical rows shows on exactly one entry');
+
+-- (d) Cancel, undo, cancel again. Only the last cancel stays eligible: the
+-- undo moves the shift out of the first cancel's status.
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-000000001808', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a',
+       ((ws + 3)::timestamp + interval '7 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 3)::timestamp + interval '11 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+UPDATE schedule_change_logs SET changed_at = now() - interval '5 minutes' WHERE shift_id = '5c300000-0000-0000-0000-000000001808';
+UPDATE shifts SET status = 'cancelled' WHERE id = '5c300000-0000-0000-0000-000000001808';
+UPDATE schedule_change_logs SET changed_at = now() - interval '4 minutes'
+WHERE shift_id = '5c300000-0000-0000-0000-000000001808' AND changed_at = now();
+UPDATE shifts SET status = 'scheduled' WHERE id = '5c300000-0000-0000-0000-000000001808';
+UPDATE schedule_change_logs SET changed_at = now() - interval '3 minutes'
+WHERE shift_id = '5c300000-0000-0000-0000-000000001808' AND changed_at = now();
+UPDATE shifts SET status = 'cancelled' WHERE id = '5c300000-0000-0000-0000-000000001808';
+CREATE TEMP TABLE r18e AS
+SELECT
+  (SELECT id FROM schedule_change_logs WHERE shift_id = '5c300000-0000-0000-0000-000000001808'
+     AND changed_at = now() - interval '4 minutes') AS first_cancel,
+  (SELECT id FROM schedule_change_logs WHERE shift_id = '5c300000-0000-0000-0000-000000001808'
+     AND changed_at = now() AND after_data->>'status' = 'cancelled') AS last_cancel;
+GRANT SELECT ON r18e TO authenticated;
+SET LOCAL role TO authenticated;
+SELECT ok(NOT EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL)
+                      WHERE change_log_id = (SELECT first_cancel FROM r18e))
+          AND EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL)
+                      WHERE change_log_id = (SELECT last_cancel FROM r18e)),
+  'after cancel, undo, cancel, only the last cancel is pending');
+
+-- (e) The deploy gap with a cascade pair: the old shift notifier stamped the
+-- trigger row. Neither row of the pair is pending.
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-000000001809', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000b',
+       ((ws + 2)::timestamp + interval '7 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 2)::timestamp + interval '11 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+UPDATE schedule_change_logs SET changed_at = now() - interval '5 minutes' WHERE shift_id = '5c300000-0000-0000-0000-000000001809';
+UPDATE shifts SET end_time = end_time + interval '1 hour' WHERE id = '5c300000-0000-0000-0000-000000001809';
+INSERT INTO schedule_change_logs (restaurant_id, shift_id, employee_id, change_type, changed_by, changed_at, before_data, after_data, reason, cascade_batch_id)
+SELECT restaurant_id, shift_id, employee_id, 'updated', changed_by, changed_at, before_data, after_data, 'Template hours cascade', gen_random_uuid()
+FROM schedule_change_logs
+WHERE shift_id = '5c300000-0000-0000-0000-000000001809' AND change_type = 'updated';
+UPDATE schedule_change_logs SET notified_at = now()
+WHERE shift_id = '5c300000-0000-0000-0000-000000001809' AND change_type = 'updated' AND cascade_batch_id IS NULL;
+SET LOCAL role TO authenticated;
+SELECT ok(NOT EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL) p
+                      JOIN schedule_change_logs l ON l.id = p.change_log_id
+                      WHERE l.shift_id = '5c300000-0000-0000-0000-000000001809' AND l.change_type = 'updated'),
+  'a legacy stamp on the trigger row also covers its tagged cascade row');
 
 SELECT * FROM finish();
 ROLLBACK;

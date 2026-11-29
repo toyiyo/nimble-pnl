@@ -285,7 +285,7 @@ export function getTools(
     // Schedule overview - available to all users
     {
       name: 'get_schedule_overview',
-      description: `Get overview of scheduled shifts and projected labor costs. Shows upcoming shifts and estimated labor cost based on scheduled hours. Each shift lists its conflicts: time off and availability (shown on the schedule grid), and overlap and short rest (checked in the shift editor). A long period can return truncated: true with next_start_date; to see the other shifts, call again with period 'custom', start_date = next_start_date and the same end_date. ${PAY_HIDDEN_TOOL_HINT}`,
+      description: `Get overview of scheduled shifts and projected labor costs. Shows upcoming shifts and estimated labor cost based on scheduled hours. Each shift lists its conflicts: time off and availability (shown on the schedule grid), and overlap and short rest (checked in the shift editor). A long period can return truncated: true; follow truncation_hint. To see later days, call again with period 'custom', start_date = next_start_date and the same end_date. next_start_date gives later days only: the shifts of partial_day that are not shown cannot be paged. ${PAY_HIDDEN_TOOL_HINT}`,
       parameters: {
         type: 'object',
         properties: {

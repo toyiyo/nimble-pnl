@@ -622,5 +622,8 @@ describe('tools-registry: get_schedule_overview tells the model how to page a cu
     expect(tool).toBeDefined();
     expect(tool!.description).toContain('truncated: true');
     expect(tool!.description).toContain("period 'custom', start_date = next_start_date and the same end_date");
+    expect(tool!.description).toContain('truncation_hint');
+    // next_start_date does not page the shifts of a partial day that are not shown.
+    expect(tool!.description).toContain('next_start_date gives later days only');
   });
 });

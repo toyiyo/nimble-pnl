@@ -1,6 +1,7 @@
 // Tools Registry - Defines available tools for the AI agent
 
 import { PAY_HIDDEN_TOOL_HINT } from './payHidden.ts';
+import { AVAILABILITY_TOOL_DEFINITIONS, AVAILABILITY_WRITE_TOOLS } from './mcpAvailabilityTools.ts';
 import { MAX_CONSECUTIVE_DAYS } from './schedule-validator.ts';
 import { MIN_REST_HOURS } from './shiftWarnings.ts';
 
@@ -21,12 +22,14 @@ export interface ToolDefinition {
  * @param options.hasSchedulingOrPayroll Result of hasSchedulingOrPayrollCapability.
  *   When it is false, getTools omits the capability-gated tools, because the
  *   dispatcher denies them. When it is undefined, the capability has no effect.
+ * @param options.hasEditScheduling Result of hasEditSchedulingCapability.
+ *   When it is false, getTools omits the availability write tools.
  * @returns Array of tool definitions
  */
 export function getTools(
   restaurantId: string,
   userRole: string = 'viewer',
-  options: { hasSchedulingOrPayroll?: boolean } = {}
+  options: { hasSchedulingOrPayroll?: boolean; hasEditScheduling?: boolean } = {}
 ): ToolDefinition[] {
   const tools: ToolDefinition[] = [
     // Navigation tools - available to all users
@@ -975,9 +978,16 @@ export function getTools(
   // the model for that role — canUseTool() denies it anyway, but omitting it
   // here avoids the AI assistant suggesting a tool call that will just be
   // rejected as TOOL_PERMISSION_DENIED.
-  const visible = options.hasSchedulingOrPayroll === false
-    ? tools.filter((tool) => !isCapabilityGatedTool(tool.name))
-    : tools;
+  // The availability tools have their own gate (canUseAvailabilityTool).
+  tools.push(...AVAILABILITY_TOOL_DEFINITIONS);
+
+  const visible = tools.filter((tool) => {
+    if (options.hasSchedulingOrPayroll === false) {
+      if (isCapabilityGatedTool(tool.name) || tool.name === 'get_availability') return false;
+    }
+    if (options.hasEditScheduling === false && AVAILABILITY_WRITE_TOOLS.includes(tool.name)) return false;
+    return true;
+  });
 
   if (userRole === 'collaborator_operations_manager') {
     return visible.filter((tool) => tool.name !== 'get_kpis');
@@ -994,6 +1004,10 @@ export const WRITE_TOOLS: readonly string[] = [
   'batch_categorize_transactions',
   'batch_categorize_pos_sales',
   'create_categorization_rule',
+  // Literal names: mcpAvailabilityTools.ts imports this file, so a spread
+  // of AVAILABILITY_WRITE_TOOLS here can run before that module is ready.
+  'update_availability',
+  'add_availability_exception',
 ];
 
 /**

@@ -27,11 +27,13 @@ describe('aiWriteTools', () => {
     }
   });
 
-  it('holds the three write tools', () => {
+  it('holds the five write tools', () => {
     expect([...WRITE_TOOL_NAMES].sort()).toEqual([
+      'add_availability_exception',
       'batch_categorize_pos_sales',
       'batch_categorize_transactions',
       'create_categorization_rule',
+      'update_availability',
     ]);
   });
 

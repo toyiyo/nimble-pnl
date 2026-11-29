@@ -15,6 +15,7 @@ import {
 import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs } from '../_shared/scheduleOverview.ts';
 import { MAX_TOOL_TEXT_CHARS } from '../_shared/mcpHandler.ts';
 import { runGetSchedulingContext } from '../_shared/schedulingContextTool.ts';
+import { canUseAvailabilityTool, isAvailabilityTool, runAvailabilityTool } from '../_shared/mcpAvailabilityTools.ts';
 import { runFindCoverage } from '../_shared/mcpFindCoverageTool.ts';
 import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
@@ -3828,7 +3829,19 @@ serve(async (req) => {
     // owner/manager via their own role checks; send-shift-notification reads
     // `shifts` through a SUPABASE_SERVICE_ROLE_KEY client (RLS bypassed
     // entirely, not forwarded-JWT), so it's unaffected by this change.
-    if (isCapabilityGatedTool(tool_name)) {
+    // The availability tools come first. The read needs view:scheduling or
+    // view:payroll. The 2 writes need edit:scheduling.
+    if (isAvailabilityTool(tool_name)) {
+      const allowed = await canUseAvailabilityTool(tool_name, restaurant_id, supabase);
+      if (!allowed) {
+        return toolErrorResponse(403, {
+          code: 'TOOL_PERMISSION_DENIED',
+          message: `You don't have permission to use ${tool_name}.`,
+          tool: tool_name,
+          required_capability: tool_name === 'get_availability' ? 'view:scheduling or view:payroll' : 'edit:scheduling',
+        });
+      }
+    } else if (isCapabilityGatedTool(tool_name)) {
       const allowed = await canUseCapabilityGatedTool(tool_name, restaurant_id, supabase);
       if (!allowed) {
         return toolErrorResponse(403, {
@@ -3922,6 +3935,11 @@ serve(async (req) => {
         break;
       case 'get_scheduling_context':
         result = await runGetSchedulingContext(args, restaurant_id, supabase, restaurantTimeZone, restaurantNow);
+        break;
+      case 'get_availability':
+      case 'update_availability':
+      case 'add_availability_exception':
+        result = await runAvailabilityTool(tool_name, args, restaurant_id, supabase, restaurantTimeZone, new Date());
         break;
       case 'find_coverage':
         result = await runFindCoverage(args, restaurant_id, supabase, restaurantTimeZone);

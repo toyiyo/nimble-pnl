@@ -89,7 +89,7 @@ batch and use the `preview` / `confirmed` pattern.
 | `supabase/functions/_shared/tools-registry.ts` | Register: spread the 4 definitions into `getTools`, add 3 names to `WRITE_TOOLS`. |
 | `supabase/functions/_shared/aiWriteTools.ts` | Add 3 names to `WRITE_TOOL_NAMES`. |
 | `supabase/functions/ai-execute-tool/index.ts` | 2 small hunks: skip `canUseTool` for `SHIFT_TEMPLATE_TOOLS` (the module checks capability), and 1 `case` group that calls `runShiftTemplateTool`. |
-| `supabase/migrations/20261128120000_mcp_shift_template_rpcs.sql` | New. 3 write RPCs, 1 read RPC (`mcp_shift_template_impact`), 2 indexes. |
+| `supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql` | New. 3 write RPCs, 1 read RPC (`mcp_shift_template_impact`), 2 indexes. |
 | `supabase/tests/mcp_shift_template_rpcs.test.sql` | New pgTAP. |
 | `tests/unit/mcpShiftTemplateTools.test.ts` | New Vitest. |
 | `specs/tla/shift-template-crud/*` | New TLA+ spec and 5 configs. |

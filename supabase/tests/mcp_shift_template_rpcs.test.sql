@@ -2,7 +2,7 @@
 -- Test: MCP shift template RPCs
 --
 -- Design: docs/superpowers/specs/2026-11-28-mcp-shift-template-tools-design.md
--- Migration: supabase/migrations/20261128120000_mcp_shift_template_rpcs.sql
+-- Migration: supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql
 --
 -- The calls run as the `authenticated` role with request.jwt.claims, so RLS
 -- and auth.uid() apply. Fixture changes run as postgres.

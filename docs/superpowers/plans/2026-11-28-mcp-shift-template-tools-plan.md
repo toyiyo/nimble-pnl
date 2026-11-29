@@ -19,7 +19,7 @@ Stage explicit paths only.
    gives `PT409` for delete and no error for hide; an unlink plus a new link
    gives `PT409` for delete; a claim status change gives `PT409` for delete;
    hard delete deletes claims in every status.
-2. Write `supabase/migrations/20261128120000_mcp_shift_template_rpcs.sql` with
+2. Write `supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql` with
    `mcp_shift_template_impact`, `mcp_create_shift_templates`,
    `mcp_update_shift_templates`, `mcp_delete_shift_templates`, and the 2
    indexes.

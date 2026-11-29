@@ -12190,14 +12190,14 @@ export type Database = {
           change_log_id: string
           change_type: string
           changed_at: string
-          changed_by: string
+          changed_by: string | null
           employee_id: string
           employee_name: string
-          notification_id: string
-          shift_after: Json
-          shift_before: Json
+          notification_id: string | null
+          shift_after: Json | null
+          shift_before: Json | null
           shift_date: string
-          shift_id: string
+          shift_id: string | null
           state: string
         }[]
       }
@@ -12212,17 +12212,17 @@ export type Database = {
           change_log_id: string
           change_type: string
           changed_at: string
-          changed_by: string
-          changed_by_name: string
-          employee_id: string
-          employee_name: string
+          changed_by: string | null
+          changed_by_name: string | null
+          employee_id: string | null
+          employee_name: string | null
           notifications: Json
-          notified_at: string
+          notified_at: string | null
           pending_employees: Json
-          reason: string
-          shift_after: Json
-          shift_before: Json
-          shift_id: string
+          reason: string | null
+          shift_after: Json | null
+          shift_before: Json | null
+          shift_id: string | null
           tracked: boolean
         }[]
       }

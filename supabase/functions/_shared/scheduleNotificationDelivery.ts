@@ -175,6 +175,30 @@ export function emailResultToChannel(result: { ok: boolean; status: number; erro
   return 'failed';
 }
 
+/**
+ * Map one push send result to a channel result.
+ *   a device accepted it       -> sent
+ *   the device read failed     -> failed (nothing left; the next claim retries)
+ *   the deadline came first    -> deferred (no device send started)
+ *   no device                  -> unavailable
+ *   a send with no answer      -> uncertain (it can have arrived)
+ *   every device rejected it   -> failed
+ */
+export function pushResultToChannel(result: {
+  sent: number;
+  targets: number;
+  uncertain?: number;
+  lookupFailed?: boolean;
+  deferred?: boolean;
+}): ChannelResult {
+  if (result.sent > 0) return 'sent';
+  if (result.lookupFailed) return 'failed';
+  if (result.deferred) return 'deferred';
+  if (result.targets === 0) return 'unavailable';
+  if ((result.uncertain ?? 0) > 0) return 'uncertain';
+  return 'failed';
+}
+
 /** The error of a row that no channel can reach. Final, not retried. */
 export const NO_CHANNEL_ERROR = 'no channel';
 
@@ -198,7 +222,10 @@ export interface DeliverDeps {
   loadEmployees: (ids: string[]) => Promise<DeliveryEmployee[]>;
   sendEmail: ChannelSender;
   sendPush: ChannelSender;
-  /** `attempt` is the fence: the mark only matches the claim of this run. */
+  /**
+   * `attempt` is the fence: the mark only matches the claim of this run.
+   * Resolves false when the ledger did not record the result.
+   */
   mark: (
     id: string,
     status: MarkStatus,
@@ -206,7 +233,7 @@ export interface DeliverDeps {
     error: string | null,
     uncertain: boolean,
     attempt?: number | null,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   /** Minimum gap between email starts. Default: the Resend limit. */
   intervalMs?: number;
   /** Wall-clock ceiling for the run. Default: the email queue budget. */
@@ -223,6 +250,11 @@ export interface DeliveryOutcome {
   channels: string[];
   lines: ChangeLine[];
   error: string | null;
+  /**
+   * False when mark_schedule_notification did not record the result. The
+   * row stays `claimed`, and a claim after the lease takes it back.
+   */
+  recorded: boolean;
 }
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -304,8 +336,16 @@ export async function deliverClaimed(
     };
 
     const finish = async (status: MarkStatus, channels: string[], error: string | null, uncertain = false) => {
-      await deps.mark(claim.notification_id, status, channels, error, uncertain, claim.attempt ?? null);
-      outcomes.push({ ...base, status, channels, error });
+      // A mark that fails does not change the send result: the provider
+      // answer stays in the outcome, and the run goes on with the next row.
+      let recorded: boolean;
+      try {
+        recorded = (await deps.mark(claim.notification_id, status, channels, error, uncertain, claim.attempt ?? null)) !== false;
+      } catch (e) {
+        console.error(`schedule notification: mark failed for ${claim.notification_id}: ${errorText(e)}`);
+        recorded = false;
+      }
+      outcomes.push({ ...base, status, channels, error, recorded });
     };
 
     if (outOfBudget()) {
@@ -393,7 +433,8 @@ export async function deliverClaimed(
  *                employee can be in both: some changes reached them);
  *   skipped    - employees whose every row was skipped;
  *   noChannel  - skipped employees with a row that no channel can reach.
- * failedRows and deferred count rows, for the logs.
+ * failedRows and deferred count rows, for the logs. unconfirmed counts rows
+ * whose result the ledger did not record.
  */
 export interface OutcomeSummary {
   sent: number;
@@ -401,6 +442,7 @@ export interface OutcomeSummary {
   noChannel: number;
   failedRows: number;
   deferred: number;
+  unconfirmed: number;
   notReached: number;
   totalEmployees: number;
   /** 502 when an employee was not reached: the UI shows the shortfall. */
@@ -424,6 +466,7 @@ export function summarizeOutcomes(outcomes: DeliveryOutcome[]): OutcomeSummary {
     noChannel: noChannelSet.size,
     failedRows: rows('failed'),
     deferred: rows('deferred'),
+    unconfirmed: outcomes.filter((o) => o.recorded === false).length,
     notReached: missSet.size,
     totalEmployees: all.size,
     httpStatus: missSet.size > 0 ? 502 : 200,
@@ -444,39 +487,68 @@ interface LedgerRowState {
 /** A claim younger than this belongs to a live run (the reclaim window). */
 const LIVE_CLAIM_MS = 10 * 60 * 1000;
 
+const rowOf = (l: LedgerLink): LedgerRowState | null =>
+  Array.isArray(l.schedule_notifications) ? l.schedule_notifications[0] ?? null : l.schedule_notifications;
+
+const isLiveClaim = (n: LedgerRowState | null, nowMs: number): boolean =>
+  !!n && n.status === 'claimed' && !!n.claimed_at && nowMs - Date.parse(n.claimed_at) < LIVE_CLAIM_MS;
+
 /**
  * Employees whose notification for this change is not done. Done means
  * `sent` or `skipped`. A live claim (another run sends it now) is not
- * counted: that run reports its own result.
+ * counted here: inProgressEmployees counts it.
  */
 export function countUnsentEmployees(links: LedgerLink[], nowMs: number = Date.now()): number {
-  const rowOf = (l: LedgerLink) =>
-    Array.isArray(l.schedule_notifications) ? l.schedule_notifications[0] ?? null : l.schedule_notifications;
   const open = (l: LedgerLink) => {
     const n = rowOf(l);
     if (!n) return true;
     if (n.status === 'sent' || n.status === 'skipped') return false;
-    if (n.status === 'claimed' && n.claimed_at && nowMs - Date.parse(n.claimed_at) < LIVE_CLAIM_MS) return false;
-    return true;
+    return !isLiveClaim(n, nowMs);
   };
   return new Set(links.filter(open).map((l) => l.employee_id)).size;
 }
 
+/** Employees whose notification for this change another run sends now. */
+export function inProgressEmployees(links: LedgerLink[], nowMs: number = Date.now()): number {
+  return new Set(links.filter((l) => isLiveClaim(rowOf(l), nowMs)).map((l) => l.employee_id)).size;
+}
+
+/**
+ * After a send: the employees of the change that this run did not reach and
+ * did not try (gave_up, in_doubt, or a live claim of another run). The
+ * employees of this run are in its own sent and failed counts.
+ */
+export function unsentOtherEmployees(
+  links: LedgerLink[],
+  runEmployeeIds: Set<string>,
+  nowMs: number = Date.now(),
+): number {
+  const others = links.filter((l) => !runEmployeeIds.has(l.employee_id));
+  return countUnsentEmployees(others, nowMs) + inProgressEmployees(others, nowMs);
+}
+
 /**
  * The answer of notify-shift-changed when its claim found nothing free.
- * 200 alreadyNotified when every employee of the change is done. Else a
- * nothingToSend answer with the open count, as 409, so an old client (built
- * before the ledger) shows its "tell your team" error and not a success.
+ *   - 200 alreadyNotified when every employee of the change is done;
+ *   - 409 nothingToSend with the open count when a row is open;
+ *   - 409 inProgress when another run sends a row now: that run can still
+ *     fail, so this caller must not read a success.
+ * A 409 makes an old client (built before the ledger) show its "tell your
+ * team" error and not a success.
  */
 export function emptyClaimAnswer(
   links: LedgerLink[],
   nowMs: number = Date.now(),
 ): { status: 200 | 409; body: Record<string, unknown> } {
   const unresolved = countUnsentEmployees(links, nowMs);
-  if (unresolved === 0) {
-    return { status: 200, body: { sent: 0, failed: 0, alreadyNotified: true } };
+  if (unresolved > 0) {
+    return { status: 409, body: nothingToSend(unresolved) as unknown as Record<string, unknown> };
   }
-  return { status: 409, body: nothingToSend(unresolved) as unknown as Record<string, unknown> };
+  const inProgress = inProgressEmployees(links, nowMs);
+  if (inProgress > 0) {
+    return { status: 409, body: { sent: 0, failed: 0, inProgress } };
+  }
+  return { status: 200, body: { sent: 0, failed: 0, alreadyNotified: true } };
 }
 
 /**
@@ -509,6 +581,21 @@ export function countOpenEmployees(rows: PendingRow[], claimedIds: Set<string>):
       .filter((p) => !p.notification_id || !claimedIds.has(p.notification_id))
       .map((p) => p.employee_id),
   ).size;
+}
+
+/**
+ * The most pending rows that one API read returns (the API max_rows). A read
+ * asks for this many rows, and a full page means that more can exist.
+ */
+export const PENDING_READ_LIMIT = 1000;
+
+/**
+ * countOpenEmployees, or null (unknown) when the read filled a whole page:
+ * the rows after the page can hold more open employees.
+ */
+export function openEmployeesOrUnknown(rows: PendingRow[], claimedIds: Set<string>): number | null {
+  if (rows.length >= PENDING_READ_LIMIT) return null;
+  return countOpenEmployees(rows, claimedIds);
 }
 
 /**
@@ -554,6 +641,12 @@ export interface NotifyScheduleResponse {
   /** Skipped employees that no channel can reach (no email, no device). */
   noChannel: number;
   deferred: number;
+  /**
+   * Rows whose result the ledger did not record. The send result stands; the
+   * row stays `claimed`, and a claim after the lease takes it back (the
+   * email under the same Idempotency-Key, the push under the same tag).
+   */
+  unconfirmed: number;
   pushSent: number;
   totalEmployees: number;
   /** Nothing went out and nothing failed: the claim was empty, or every row was skipped. */
@@ -580,6 +673,7 @@ export function buildNotifyResponse(
     skipped: s.skipped,
     noChannel: s.noChannel,
     deferred: s.deferred,
+    unconfirmed: s.unconfirmed,
     pushSent,
     totalEmployees: s.totalEmployees,
     // Every row skipped: nothing went out, and the UI must not say "notified".
@@ -606,6 +700,7 @@ export function nothingToSend(unresolved: number | null): NotifyScheduleResponse
     skipped: 0,
     noChannel: 0,
     deferred: 0,
+    unconfirmed: 0,
     pushSent: 0,
     totalEmployees: 0,
     nothingToSend: true,
@@ -653,7 +748,7 @@ export async function markNotification(
   error: string | null,
   uncertain: boolean,
   attempt: number | null = null,
-): Promise<void> {
+): Promise<boolean> {
   const { data, error: rpcError } = await client.rpc('mark_schedule_notification', {
     p_id: id,
     p_status: status,
@@ -667,10 +762,14 @@ export async function markNotification(
     // as retrying, then in_doubt, and a retry inside the window uses the same
     // idempotency key.
     console.error(`mark_schedule_notification failed for ${id}: ${rpcError.message}`);
-  } else if (data === false) {
+    return false;
+  }
+  if (data === false) {
     // The row is not 'claimed' now: another run marked it first, after a
     // take-back at the end of the lease. This run's result is lost. The lease
     // is longer than the edge wall clock, so this is rare.
     console.error(`mark_schedule_notification: row ${id} is no longer claimed by this run`);
+    return false;
   }
+  return true;
 }

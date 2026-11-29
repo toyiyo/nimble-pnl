@@ -20,6 +20,7 @@ import { buildScheduleChangeEmail } from './scheduleChangeEmail.ts';
 import {
   emailResultToChannel,
   markNotification,
+  pushResultToChannel,
   summarizeLines,
   type DeliverDeps,
   type DeliveryChange,
@@ -111,20 +112,25 @@ export function makeDeliverDeps(ctx: SenderContext): DeliverDeps {
           }
         : null,
     sendPush: ctx.channels.push
-      ? async (employee, lines, notificationId) => {
+      ? async (employee, lines, notificationId, remainingMs) => {
           if (!employee.user_id) return 'unavailable';
           const summary = summarizeLines(lines);
-          const result = await sendWebPushToUser(ctx.serviceClient, employee.user_id, ctx.restaurantId, {
-            title: summary.title,
-            body: summary.body,
-            url: '/employee/schedule',
-            // The row id: a resend of the same row replaces the first push.
-            tag: `schedule-notification-${notificationId}`,
-          });
+          const result = await sendWebPushToUser(
+            ctx.serviceClient,
+            employee.user_id,
+            ctx.restaurantId,
+            {
+              title: summary.title,
+              body: summary.body,
+              url: '/employee/schedule',
+              // The row id: a resend of the same row replaces the first push.
+              tag: `schedule-notification-${notificationId}`,
+            },
+            // No device send starts after the run budget.
+            { deadlineMs: Date.now() + remainingMs },
+          );
           ctx.onPushSent?.(result.sent);
-          if (result.sent > 0) return 'sent';
-          // No device (or push not configured): the channel was not tried.
-          return result.targets === 0 ? 'unavailable' : 'failed';
+          return pushResultToChannel(result);
         }
       : null,
     mark: (id, status, channels, error, uncertain, attempt) =>

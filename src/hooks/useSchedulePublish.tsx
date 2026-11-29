@@ -47,7 +47,8 @@ interface UnpublishScheduleParams {
 export type NotificationOutcome =
   // `unresolved`: other employees of the week with a change that still has
   // no sent notification (0 when none; null when the check failed).
-  | { status: 'sent'; sent: number; unresolved?: number | null }
+  // `noChannel`: employees of this send with no email address and no app device.
+  | { status: 'sent'; sent: number; unresolved?: number | null; noChannel?: number }
   | { status: 'partial'; sent: number; failed: number; unresolved?: number | null }
   | { status: 'failed'; failed: number; unresolved?: number | null }
   | { status: 'error' }
@@ -68,6 +69,20 @@ export function readUnresolved(value: unknown): number | null {
   if (typeof value === 'number') return value;
   return 0;
 }
+
+/** A count field of an answer; absent or not a number reads as 0. */
+function readCount(value: unknown): number {
+  return typeof value === 'number' ? value : 0;
+}
+
+/**
+ * Another request sends this notification now. That run can still fail, so
+ * the outcome is unknown, not a success.
+ */
+const IN_PROGRESS_OUTCOME: NotificationOutcome = {
+  status: 'unknown',
+  message: 'Another request is sending this notification now.',
+};
 
 /** "1 other employee has" / "3 other employees have". */
 function otherEmployees(n: number): string {
@@ -152,15 +167,23 @@ async function invokeAndInterpret(
 
     if (!error) {
       const unresolved = readUnresolved(data?.unresolved);
+      if (readCount(data?.inProgress) > 0) return IN_PROGRESS_OUTCOME;
       if (data?.nothingToSend === true) {
-        return { status: 'nothingToSend', unresolved, noChannel: typeof data?.noChannel === 'number' ? data.noChannel : 0 };
+        return { status: 'nothingToSend', unresolved, noChannel: readCount(data?.noChannel) };
       }
-      const sent = typeof data?.sent === 'number' ? data.sent : 0;
-      return { status: 'sent', sent, unresolved };
+      const sent = readCount(data?.sent);
+      return { status: 'sent', sent, unresolved, noChannel: readCount(data?.noChannel) };
     }
 
     const payload = (await (error as InvokeError).context?.json?.()) as
-      | { sent?: number; failed?: number; unresolved?: number | null; nothingToSend?: boolean; noChannel?: number }
+      | {
+          sent?: number;
+          failed?: number;
+          unresolved?: number | null;
+          nothingToSend?: boolean;
+          noChannel?: number;
+          inProgress?: number;
+        }
       | undefined;
 
     // `context.json()` returns undefined only when the body was unreadable
@@ -174,11 +197,14 @@ async function invokeAndInterpret(
     // A 409 nothingToSend: nothing went out, and some changes are open (or
     // the count failed). The server answers 409, not 200, so a tab from
     // before this answer shows its "tell your team" error, not a success.
+    // A 409 inProgress: another request holds the send.
+    if (payload && readCount(payload.inProgress) > 0) return IN_PROGRESS_OUTCOME;
+
     if (payload && payload.nothingToSend === true) {
       return {
         status: 'nothingToSend',
         unresolved: readUnresolved(payload.unresolved),
-        noChannel: typeof payload.noChannel === 'number' ? payload.noChannel : 0,
+        noChannel: readCount(payload.noChannel),
       };
     }
 
@@ -217,6 +243,13 @@ interface ToastPayload {
   variant?: 'destructive';
 }
 
+/** The extra sentence for employees of a send that no channel can reach. */
+function noChannelNote(noChannel: number | undefined): string {
+  const n = noChannel ?? 0;
+  if (n <= 0) return '';
+  return ` ${employeesHave(n)} no email address and no app device. Please tell them directly.`;
+}
+
 /** The extra sentence for other unsent changes after a failed send. */
 function unresolvedNote(unresolved: number | null | undefined): string {
   if (unresolved === null) return ' We could not check for other changes without a notification.';
@@ -240,14 +273,21 @@ export function notificationToast(
       if (outcome.unresolved === null) {
         return {
           title: `${title} — check unsent changes`,
-          description: `${successDescription} We could not check for other changes without a notification. Please tell your team about recent changes directly.`,
+          description: `${successDescription} We could not check for other changes without a notification. Please tell your team about recent changes directly.${noChannelNote(outcome.noChannel)}`,
           variant: 'destructive',
         };
       }
       if ((outcome.unresolved ?? 0) > 0) {
         return {
           title: `${title} — some changes not notified`,
-          description: `${successDescription} ${otherEmployees(outcome.unresolved ?? 0)} a change with no sent notification. Please tell them directly.`,
+          description: `${successDescription} ${otherEmployees(outcome.unresolved ?? 0)} a change with no sent notification. Please tell them directly.${noChannelNote(outcome.noChannel)}`,
+          variant: 'destructive',
+        };
+      }
+      if ((outcome.noChannel ?? 0) > 0) {
+        return {
+          title: `${title} — some employees not notified`,
+          description: `${successDescription}${noChannelNote(outcome.noChannel)}`,
           variant: 'destructive',
         };
       }

@@ -392,7 +392,12 @@ first invariant.
   `in_doubt`. Inside 60 minutes, the next claim sends it again with the same
   key, and Resend drops the copy. After 60 minutes, nothing sends it again.
 - **Push has no provider key.** Web push uses `tag = <row id>`. The browser
-  replaces a notification with the same tag, so the employee sees one.
+  replaces a visible notification with the same tag, so the employee sees one
+  while the first push is shown. After the employee dismisses it, a resend of
+  the same row shows a second push. A resend occurs when a run sends the push
+  and then crashes, or fails to mark the row: the row stays `claimed`, and a
+  claim after the lease sends it again. The design adds no other push
+  deduplication.
 - **Role checks differ.** `publish_schedule` admits any member
   (`20260729120000_publish_schedule_tz_bucketing.sql:68`).
   `notify-schedule-published` admits owner and manager only (`:66`).
@@ -512,7 +517,8 @@ Second hardening review (2026-11-29):
 - Row caps: `get_schedule_pending_notifications` and
   `get_schedule_week_change_log` take `p_limit`. The MCP tools ask for 301
   rows and show 300, so the database does not send rows that the tool
-  drops. The notifier count reads every row (no limit).
+  drops. The notifier count asks for 1000 rows (the API max_rows). A full
+  page gives an unknown count (null), never a false zero (third review).
 - A Resend 409 is uncertain, not a clean failure: with an Idempotency-Key,
   it can mean that the first request of the key is still in progress.
 - `week_start` must be a Monday. The UI week is Monday to Sunday
@@ -535,6 +541,46 @@ Second hardening review (2026-11-29):
 - Toast text: an empty claim with nothing open shows "No notifications were
   sent. Nobody has a change since the last notification." The longer text is
   the intended one.
+
+Third review (CodeRabbit on `687a207`, 2026-11-29):
+
+- Push: `sendWebPushToUser` returns `lookupFailed`, `uncertain`, and
+  `deferred`, and takes `deadlineMs`. `pushResultToChannel` maps them: a
+  failed device read is `failed` (the next claim retries it), a device send
+  with no status code is `uncertain`, and a deadline before the first device
+  send is `deferred`. The other callers read `sent` only, so they do not
+  change.
+- Mark result: `markNotification` returns false when the ledger did not
+  record the result. The outcome keeps the provider answer, the answer adds
+  `unconfirmed`, and the run goes on with the next row.
+- Recipients: the deploy-gap publication stamp covers the after side only. A
+  removal (the before side) counts `notified_at` only, because the old
+  publish notifier did not reach an employee who lost a shift.
+- Recipients: a row that cancels a published shift (or undoes a cancel)
+  stays eligible after a later edit while the shift keeps that status. The
+  publish claim then holds both rows, and delivery nets them ("Removed").
+  When the shift is restored, the row is void again.
+- Change log: the merge of a cascade row with its trigger row also matches
+  `after_data`. Two edits of one shift in one transaction stay two rows.
+- The date indexes are built `CONCURRENTLY`, one per migration file
+  (`20261128120120`, `20261128120130`), so a build does not block shift
+  edits.
+- `notify-shift-changed`: an empty claim with a live claim of another run
+  answers 409 `inProgress`; the UI reads it as unknown, not as a success. A
+  send also reports `unresolved`: the other employees of the change that the
+  run did not try. The `notified_at` stamp filters by `restaurant_id`.
+- `notify-schedule-published`: a failed publication read answers 500, not
+  400.
+- MCP: the quiet preview does not read the pending pairs; the preview reads
+  `status` (a cancelled draft gives no line) and reports a full pending page
+  in `data_limits`; `week_start` must be in 1970 or later; each pointer to
+  `get_pending_notifications` names the week; a mixed send names the
+  no-channel employees; `shifts_published` is null when its read runs past
+  `answerBy`.
+- Not changed: `changed_at` stays the transaction time. A write time
+  (`clock_timestamp()`) breaks the grouping of a cascade row with its
+  trigger row, which the claim and the change log need. The race needs two
+  writes of one shift where the later-starting transaction commits first.
 
 ## Decisions (approved by the user, 2026-11-28)
 

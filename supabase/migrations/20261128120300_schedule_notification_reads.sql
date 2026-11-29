@@ -16,7 +16,10 @@
 --     is void once a newer row exists: the newer row carries the current
 --     state. A pair for a shift that was later deleted as a draft,
 --     unpublished, or reassigned is void: a reassignment tells the old
---     employee "Removed" through its own before side.
+--     employee "Removed" through its own before side. One exception: a row
+--     that cancels a published shift (or undoes a cancel) stays eligible
+--     after a later edit while the shift keeps that status. The later edit
+--     does not carry the move, and delivery nets the rows of one shift;
 --   * the before side also when the old employee got no notification for
 --     the shift: a published shift shows in the employee app, so the old
 --     employee can have seen it, and "Removed" is the safe message;
@@ -38,12 +41,17 @@
 -- notifier sets notification_sent on the publication, and that publication
 -- has no ledger row. New code always writes the ledger row first, so these
 -- tests cannot match a change of the new code.
+-- p_use_publication: the publication stamp counts only for the after side.
+-- The old publish notifier emailed the employees with a current published
+-- shift, so it did not reach an employee who lost a shift. A removal pair
+-- (the before side) counts only notified_at.
 CREATE OR REPLACE FUNCTION public.schedule_change_handled_before_ledger(
   p_change_log_id UUID,
   p_restaurant_id UUID,
   p_notified_at TIMESTAMPTZ,
   p_changed_at TIMESTAMPTZ,
-  p_shift_date DATE
+  p_shift_date DATE,
+  p_use_publication BOOLEAN
 )
 RETURNS BOOLEAN
 LANGUAGE sql
@@ -57,7 +65,7 @@ AS $$
          )
      AND (
            p_notified_at IS NOT NULL
-           OR EXISTS (
+           OR (p_use_publication AND EXISTS (
              SELECT 1 FROM public.schedule_publications sp
              WHERE sp.restaurant_id = p_restaurant_id
                AND sp.notification_sent
@@ -66,12 +74,22 @@ AS $$
                AND NOT EXISTS (
                  SELECT 1 FROM public.schedule_notifications n WHERE n.publication_id = sp.id
                )
-           )
+           ))
          );
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.schedule_change_handled_before_ledger(UUID, UUID, TIMESTAMPTZ, TIMESTAMPTZ, DATE)
+REVOKE EXECUTE ON FUNCTION public.schedule_change_handled_before_ledger(UUID, UUID, TIMESTAMPTZ, TIMESTAMPTZ, DATE, BOOLEAN)
   FROM PUBLIC, anon, authenticated;
+
+-- A shift status of a snapshot, or of the current row, is "cancelled".
+CREATE OR REPLACE FUNCTION public.schedule_is_cancelled(p_status TEXT)
+RETURNS BOOLEAN
+LANGUAGE sql
+IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(p_status, '') = 'cancelled';
+$$;
 
 -- p_change_log_ids set: only those rows (by primary key). Else the date
 -- range. The two branches are separate statements, so each one gets an
@@ -99,9 +117,6 @@ BEGIN
       WHERE l.id = ANY(p_change_log_ids)
         AND l.restaurant_id = p_restaurant_id
         AND l.tracked
-        AND NOT public.schedule_change_handled_before_ledger(
-              l.id, l.restaurant_id, l.notified_at, l.changed_at,
-              COALESCE(l.shift_date_after, l.shift_date_before))
     )
     SELECT DISTINCT ON (x.cid, x.eid) x.cid, x.eid, x.d
     FROM (
@@ -112,6 +127,8 @@ BEGIN
                  AND r.before_data->>'employee_id' IS DISTINCT FROM r.after_data->>'employee_id'))
         AND NULLIF(r.before_data->>'employee_id', '') IS NOT NULL
         AND COALESCE((r.before_data->>'is_published')::boolean, false)
+        AND NOT public.schedule_change_handled_before_ledger(
+              r.id, r.restaurant_id, r.notified_at, r.changed_at, r.shift_date_before, false)
       UNION ALL
       SELECT r.id, (r.after_data->>'employee_id')::uuid, r.shift_date_after, 1
       FROM rows r
@@ -119,16 +136,30 @@ BEGIN
         ON s.id = r.shift_id AND s.is_published
        AND s.employee_id = (r.after_data->>'employee_id')::uuid
       WHERE r.change_type IN ('published', 'updated')
-        AND NOT EXISTS (
-          SELECT 1 FROM public.schedule_change_logs later
-          WHERE later.shift_id = r.shift_id
-            AND later.restaurant_id = p_restaurant_id
-            AND later.tracked
-            AND later.change_type IN ('published', 'updated')
-            AND later.changed_at > r.changed_at
+        AND (
+          NOT EXISTS (
+            SELECT 1 FROM public.schedule_change_logs later
+            WHERE later.shift_id = r.shift_id
+              AND later.restaurant_id = p_restaurant_id
+              AND later.tracked
+              AND later.change_type IN ('published', 'updated')
+              AND later.changed_at > r.changed_at
+          )
+          -- A cancel (or an undo of a cancel) of a published shift stays
+          -- eligible after a later edit, while the shift still has that
+          -- status: the later edit does not carry the move.
+          OR (
+            COALESCE((r.before_data->>'is_published')::boolean, false)
+            AND public.schedule_is_cancelled(r.before_data->>'status')
+                <> public.schedule_is_cancelled(r.after_data->>'status')
+            AND public.schedule_is_cancelled(s.status)
+                = public.schedule_is_cancelled(r.after_data->>'status')
+          )
         )
         AND NULLIF(r.after_data->>'employee_id', '') IS NOT NULL
         AND COALESCE((r.after_data->>'is_published')::boolean, false)
+        AND NOT public.schedule_change_handled_before_ledger(
+              r.id, r.restaurant_id, r.notified_at, r.changed_at, r.shift_date_after, true)
     ) x
     JOIN public.employees e ON e.id = x.eid AND e.restaurant_id = p_restaurant_id AND e.status = 'active'
     ORDER BY x.cid, x.eid, x.pref;
@@ -149,7 +180,7 @@ BEGIN
       AND NULLIF(l.before_data->>'employee_id', '') IS NOT NULL
       AND COALESCE((l.before_data->>'is_published')::boolean, false)
       AND NOT public.schedule_change_handled_before_ledger(
-            l.id, l.restaurant_id, l.notified_at, l.changed_at, l.shift_date_before)
+            l.id, l.restaurant_id, l.notified_at, l.changed_at, l.shift_date_before, false)
     UNION ALL
     SELECT l.id, (l.after_data->>'employee_id')::uuid, l.shift_date_after, 1
     FROM public.schedule_change_logs l
@@ -157,13 +188,23 @@ BEGIN
       ON s.id = l.shift_id AND s.is_published
      AND s.employee_id = (l.after_data->>'employee_id')::uuid
     WHERE l.restaurant_id = p_restaurant_id
-      AND NOT EXISTS (
-        SELECT 1 FROM public.schedule_change_logs later
-        WHERE later.shift_id = l.shift_id
-          AND later.restaurant_id = p_restaurant_id
-          AND later.tracked
-          AND later.change_type IN ('published', 'updated')
-          AND later.changed_at > l.changed_at
+      AND (
+        NOT EXISTS (
+          SELECT 1 FROM public.schedule_change_logs later
+          WHERE later.shift_id = l.shift_id
+            AND later.restaurant_id = p_restaurant_id
+            AND later.tracked
+            AND later.change_type IN ('published', 'updated')
+            AND later.changed_at > l.changed_at
+        )
+        -- The cancel rule of the branch above.
+        OR (
+          COALESCE((l.before_data->>'is_published')::boolean, false)
+          AND public.schedule_is_cancelled(l.before_data->>'status')
+              <> public.schedule_is_cancelled(l.after_data->>'status')
+          AND public.schedule_is_cancelled(s.status)
+              = public.schedule_is_cancelled(l.after_data->>'status')
+        )
       )
       AND l.tracked
       AND l.shift_date_after BETWEEN v_from AND v_to
@@ -171,7 +212,7 @@ BEGIN
       AND NULLIF(l.after_data->>'employee_id', '') IS NOT NULL
       AND COALESCE((l.after_data->>'is_published')::boolean, false)
       AND NOT public.schedule_change_handled_before_ledger(
-            l.id, l.restaurant_id, l.notified_at, l.changed_at, l.shift_date_after)
+            l.id, l.restaurant_id, l.notified_at, l.changed_at, l.shift_date_after, true)
   ) x
   JOIN public.employees e ON e.id = x.eid AND e.restaurant_id = p_restaurant_id AND e.status = 'active'
   ORDER BY x.cid, x.eid, x.pref;
@@ -353,12 +394,14 @@ BEGIN
   RETURN QUERY
   WITH grp AS (
     -- The template cascade writes two rows for one change: the trigger row
-    -- and its own tagged row, with the same shift and changed_at. The log
-    -- lists that change once, under the tagged row, with the notifications
-    -- of both rows.
+    -- and its own tagged row, with the same shift, changed_at, and after
+    -- snapshot. The log lists that change once, under the tagged row, with
+    -- the notifications of both rows. Two edits of one shift in one
+    -- transaction share changed_at but not the after snapshot, so the log
+    -- keeps both.
     SELECT l.id,
            first_value(l.id) OVER (
-             PARTITION BY COALESCE(l.shift_id, l.id), l.changed_at, l.change_type
+             PARTITION BY COALESCE(l.shift_id, l.id), l.changed_at, l.change_type, l.after_data
              ORDER BY (l.cascade_batch_id IS NULL), l.id
            ) AS canon
     FROM public.schedule_change_logs l

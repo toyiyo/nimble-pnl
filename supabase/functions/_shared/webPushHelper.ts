@@ -64,12 +64,14 @@ function getVapidConfig(): VapidConfig | null {
 /**
  * Sends one payload to one subscription. Classifies 410 Gone / 404 Not Found as a stale
  * subscription (caller should batch-delete it) rather than an error worth logging.
+ * A rejection with no status code (a socket timeout, a reset) is `uncertain`:
+ * the request can have reached the push service.
  */
 async function sendToSubscription(
   webpush: WebPushClient,
   sub: WebPushSubscription,
   payload: WebPushPayload
-): Promise<{ sent: boolean; stale: boolean }> {
+): Promise<{ sent: boolean; stale: boolean; uncertain: boolean }> {
   try {
     await webpush.sendNotification(
       {
@@ -79,34 +81,53 @@ async function sendToSubscription(
       JSON.stringify(payload),
       { TTL: 86400, timeout: PUSH_REQUEST_TIMEOUT_MS } // 24h TTL; bounded socket timeout
     );
-    return { sent: true, stale: false };
+    return { sent: true, stale: false, uncertain: false };
   } catch (err: unknown) {
     const statusCode = (err as { statusCode?: number })?.statusCode;
     if (statusCode === 410 || statusCode === 404) {
-      return { sent: false, stale: true };
+      return { sent: false, stale: true, uncertain: false };
     }
     console.error(`Web push failed for subscription ${sub.id}:`, err);
-    return { sent: false, stale: false };
+    return { sent: false, stale: false, uncertain: typeof statusCode !== 'number' };
   }
+}
+
+/** The result of sendWebPushToUser. */
+export interface WebPushUserResult {
+  sent: number;
+  cleaned: number;
+  /** The subscriptions found. 0 with no lookupFailed: the user has no device. */
+  targets: number;
+  /** Device sends with no answer: the push can have arrived. */
+  uncertain: number;
+  /** The subscription read failed: the devices are unknown. */
+  lookupFailed: boolean;
+  /** The deadline came before the first device send: nothing was tried. */
+  deferred: boolean;
 }
 
 /**
  * Send Web Push notifications to all subscriptions for a user at a restaurant.
  * Silently skips if VAPID keys are not configured.
  * Cleans up stale subscriptions (410 Gone, 404 Not Found).
+ * `opts.deadlineMs` (epoch ms): no device send starts after it.
  */
 export async function sendWebPushToUser(
   supabase: SupabaseClient,
   userId: string,
   restaurantId: string,
-  payload: WebPushPayload
-): Promise<{ sent: number; cleaned: number; targets: number }> {
-  // `targets`: the subscriptions that the send tried. 0 means that the user
-  // has no device to reach (or push is not configured), not a failed send.
+  payload: WebPushPayload,
+  opts?: { deadlineMs?: number; now?: () => number }
+): Promise<WebPushUserResult> {
+  const now = opts?.now ?? Date.now;
+  const pastDeadline = () => opts?.deadlineMs !== undefined && now() >= opts.deadlineMs;
+  const empty = { sent: 0, cleaned: 0, targets: 0, uncertain: 0, lookupFailed: false, deferred: false };
+  // `targets`: the subscriptions found. 0 means that the user has no device
+  // to reach (or push is not configured), not a failed send.
   const vapidConfig = getVapidConfig();
   if (!vapidConfig) {
     console.log('Web push: VAPID keys not configured, skipping');
-    return { sent: 0, cleaned: 0, targets: 0 };
+    return empty;
   }
 
   // Look up subscriptions
@@ -116,8 +137,15 @@ export async function sendWebPushToUser(
     .eq('user_id', userId)
     .eq('restaurant_id', restaurantId);
 
-  if (error || !subscriptions?.length) {
-    return { sent: 0, cleaned: 0, targets: 0 };
+  if (error) {
+    console.error(`Web push: subscription lookup failed for user ${userId}: ${error.message}`);
+    return { ...empty, lookupFailed: true };
+  }
+  if (!subscriptions?.length) {
+    return empty;
+  }
+  if (pastDeadline()) {
+    return { ...empty, targets: subscriptions.length, deferred: true };
   }
 
   // Import web-push library
@@ -125,11 +153,16 @@ export async function sendWebPushToUser(
   webpush.setVapidDetails(vapidConfig.subject, vapidConfig.publicKey, vapidConfig.privateKey);
 
   let sent = 0;
+  let uncertain = 0;
+  let tried = 0;
   const staleIds: string[] = [];
 
   for (const sub of subscriptions as WebPushSubscription[]) {
+    if (pastDeadline()) break;
+    tried++;
     const result = await sendToSubscription(webpush, sub, payload);
     if (result.sent) sent++;
+    if (result.uncertain) uncertain++;
     if (result.stale) staleIds.push(sub.id);
   }
 
@@ -140,7 +173,14 @@ export async function sendWebPushToUser(
   }
 
   console.log(`Web push: sent ${sent}/${subscriptions.length} to user ${userId}`);
-  return { sent, cleaned: staleIds.length, targets: subscriptions.length };
+  return {
+    sent,
+    cleaned: staleIds.length,
+    targets: subscriptions.length,
+    uncertain,
+    lookupFailed: false,
+    deferred: tried === 0,
+  };
 }
 
 /**

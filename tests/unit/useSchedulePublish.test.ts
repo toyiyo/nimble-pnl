@@ -179,10 +179,31 @@ describe('publish notification outcomes', () => {
   it('warns after a send when the server could not count the other changes', async () => {
     mockSupabase.functions.invoke.mockResolvedValue({ data: { sent: 3, failed: 0, unresolved: null }, error: null });
     const outcome = await invokeScheduleNotification('notify-schedule-published', {}, 1000);
-    expect(outcome).toEqual({ status: 'sent', sent: 3, unresolved: null });
+    expect(outcome).toEqual({ status: 'sent', sent: 3, unresolved: null, noChannel: 0 });
     const toasted = notificationToast(outcome, { title: 'Schedule Published', successDescription: 'Done.' });
     expect(toasted.title).toBe('Schedule Published — check unsent changes');
     expect(toasted.variant).toBe('destructive');
+  });
+
+  it('warns when a send reaches some employees and others have no channel', async () => {
+    mockSupabase.functions.invoke.mockResolvedValue({
+      data: { sent: 1, failed: 0, noChannel: 1, unresolved: 0 },
+      error: null,
+    });
+    const outcome = await invokeScheduleNotification('notify-schedule-published', {}, 1000);
+    expect(outcome).toEqual({ status: 'sent', sent: 1, unresolved: 0, noChannel: 1 });
+    const toasted = notificationToast(outcome, { title: 'Schedule Published', successDescription: 'Done.' });
+    expect(toasted.title).toBe('Schedule Published — some employees not notified');
+    expect(toasted.description).toContain('1 employee has no email address and no app device');
+    expect(toasted.variant).toBe('destructive');
+  });
+
+  it('reads a 409 inProgress as unknown, not as a success', async () => {
+    mockSupabase.functions.invoke.mockResolvedValue(invokeFailure({ sent: 0, failed: 0, inProgress: 1 }));
+    const outcome = await invokeScheduleNotification('notify-shift-changed', {}, 1000);
+    expect(outcome).toEqual({ status: 'unknown', message: 'Another request is sending this notification now.' });
+    const toasted = notificationToast(outcome, { title: 'Shift updated', successDescription: 'Ana was notified.' });
+    expect(toasted.title).toBe('Shift updated — notifications unconfirmed');
   });
 
   it('reads a 409 nothingToSend as nothingToSend, not as an error', async () => {
@@ -495,7 +516,7 @@ describe('notification timeout', () => {
     mockSupabase.functions.invoke.mockResolvedValue({ data: { sent: 4 }, error: null });
 
     await expect(invokeScheduleNotification('notify-schedule-published', {}, 5000)).resolves.toEqual(
-      { status: 'sent', sent: 4, unresolved: 0 }
+      { status: 'sent', sent: 4, unresolved: 0, noChannel: 0 }
     );
   });
 });

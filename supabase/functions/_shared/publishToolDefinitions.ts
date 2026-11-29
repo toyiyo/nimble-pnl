@@ -27,7 +27,8 @@ export const PUBLISH_TOOL_DEFINITIONS: ToolDefinition[] = [
       'Publish the schedule of one week, the same as the Publish button on the Scheduling page. ' +
       'With preview:true, it changes nothing and lists each employee who gets a notification and the shifts in it. ' +
       'With confirmed:true, it publishes and notifies only the employees with a change that has no notification yet. ' +
-      'A second publish with no change sends nothing.',
+      'With notify:false, it publishes and calls no notifier; the changes stay pending. ' +
+      'A second publish sends nothing when no eligible notification remains. It can send changes that a quiet publish left pending, or a retry of a failed send.',
     parameters: {
       type: 'object',
       properties: {
@@ -47,7 +48,8 @@ export const PUBLISH_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'get_week_change_log',
     description:
       'Every change to the shifts of one week: what changed, who made it (a user name, or "System" for an automatic change), when, ' +
-      'and which employees got a notification about it. Times are local to the restaurant, with a tz field.',
+      'and which employees got a notification about it. Times are local to the restaurant, with a tz field. ' +
+      'It lists at most 300 changes. When a week has more, the answer has data_limits: check it before you treat the list as complete.',
     parameters: {
       type: 'object',
       properties: { week_start: WEEK_START },

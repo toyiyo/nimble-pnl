@@ -41,12 +41,6 @@ WHERE z.id = l.restaurant_id
   AND l.changed_at >= now() - interval '90 days'
   AND (l.before_data ? 'start_time' OR l.after_data ? 'start_time');
 
--- The change log, pending, and the claim read by date. Rows without dates
--- stay out of these partial indexes. `tracked` is not in the predicate: it is
--- a filter on the heap row.
-CREATE INDEX IF NOT EXISTS idx_schedule_change_logs_restaurant_date_after
-  ON public.schedule_change_logs (restaurant_id, shift_date_after)
-  WHERE shift_date_after IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_schedule_change_logs_restaurant_date_before
-  ON public.schedule_change_logs (restaurant_id, shift_date_before)
-  WHERE shift_date_before IS NOT NULL;
+-- The date indexes are in 20261128120120 and 20261128120130. They are built
+-- CONCURRENTLY, so a build does not block writes to the change log, and
+-- CONCURRENTLY cannot run inside a transaction.

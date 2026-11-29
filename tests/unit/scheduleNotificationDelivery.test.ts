@@ -16,6 +16,11 @@ import {
   nothingToSend,
   NO_CHANNEL_ERROR,
   emailResultToChannel,
+  pushResultToChannel,
+  inProgressEmployees,
+  unsentOtherEmployees,
+  openEmployeesOrUnknown,
+  PENDING_READ_LIMIT,
   type DeliveryChange,
   type DeliveryEmployee,
   type DeliverDeps,
@@ -310,20 +315,53 @@ describe('deliverClaimed', () => {
     expect(deps.mark).toHaveBeenCalledWith('n1', 'sent', ['push'], null, false, 1);
   });
 
-  it('records the mark only after the send (TLA+ RecordAfter)', async () => {
-    const order: string[] = [];
+  it('records the mark only after the provider answers (TLA+ RecordAfter)', async () => {
+    // The provider answer stays open until the test resolves it, so a mark
+    // that runs before the answer is seen.
+    let answer: (value: 'sent') => void = () => {};
+    const providerAnswer = new Promise<'sent'>((resolve) => {
+      answer = resolve;
+    });
+    let started: () => void = () => {};
+    const sendStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     const deps = makeDeps({
-      sendEmail: vi.fn(async () => {
-        order.push('send');
-        return 'sent' as const;
+      sendEmail: vi.fn(() => {
+        started();
+        return providerAnswer;
       }),
       sendPush: null,
-      mark: vi.fn(async () => {
-        order.push('mark');
-      }),
     });
-    await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
-    expect(order).toEqual(['send', 'mark']);
+    const run = deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
+    await sendStarted;
+    await Promise.resolve();
+    expect(deps.mark).not.toHaveBeenCalled();
+    answer('sent');
+    await run;
+    expect(deps.mark).toHaveBeenCalledTimes(1);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'sent', ['email'], null, false, 1);
+  });
+
+  it('keeps the send result when the mark is not recorded, and goes on with the next row', async () => {
+    const reachable: DeliveryEmployee[] = [employees[0], { ...employees[1], email: 'ben@example.com' }];
+    const mark = vi
+      .fn<DeliverDeps['mark']>()
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error('network'));
+    const deps = makeDeps({
+      loadEmployees: vi.fn(async () => reachable),
+      sendPush: null,
+      mark,
+    });
+    const outcomes = await deliverClaimed([claim('n1', ANA, ['c-ana']), claim('n2', BEN, ['c-ben'])], deps);
+    expect(deps.sendEmail).toHaveBeenCalledTimes(2);
+    expect(outcomes.map((o) => [o.status, o.recorded])).toEqual([
+      ['sent', false],
+      ['sent', false],
+    ]);
+    const body = buildNotifyResponse(outcomes, 0);
+    expect(body).toMatchObject({ sent: 2, failed: 0, unconfirmed: 2, success: true });
   });
 
   it('marks a thrown send as an uncertain failure, and goes on with the next row', async () => {
@@ -464,7 +502,7 @@ describe('summarizeOutcomes and buildNotifyResponse', () => {
 
   it('counts each status and answers 200 when nobody was missed', () => {
     expect(summarizeOutcomes([outcome('sent'), outcome('skipped')])).toEqual({
-      sent: 1, skipped: 1, noChannel: 0, failedRows: 0, deferred: 0, notReached: 0, totalEmployees: 2, httpStatus: 200,
+      sent: 1, skipped: 1, noChannel: 0, failedRows: 0, deferred: 0, unconfirmed: 0, notReached: 0, totalEmployees: 2, httpStatus: 200,
     });
   });
 
@@ -600,6 +638,82 @@ describe('emptyClaimAnswer', () => {
     const answer = emptyClaimAnswer([{ employee_id: 'a', schedule_notifications: { status: 'failed' } }]);
     expect(answer.status).toBe(409);
     expect(answer.body).toMatchObject({ nothingToSend: true, unresolved: 1, failed: 0, sent: 0 });
+  });
+});
+
+describe('emptyClaimAnswer with a live claim', () => {
+  const NOW = Date.parse('2030-01-03T18:00:00Z');
+  it('answers 409 inProgress, not alreadyNotified, when another run holds the row', () => {
+    const answer = emptyClaimAnswer(
+      [
+        { employee_id: 'a', schedule_notifications: { status: 'claimed', claimed_at: '2030-01-03T17:58:00Z' } },
+        { employee_id: 'b', schedule_notifications: { status: 'sent' } },
+      ],
+      NOW,
+    );
+    expect(answer).toEqual({ status: 409, body: { sent: 0, failed: 0, inProgress: 1 } });
+  });
+
+  it('reports the open count first when a row is open and another is in progress', () => {
+    const answer = emptyClaimAnswer(
+      [
+        { employee_id: 'a', schedule_notifications: { status: 'claimed', claimed_at: '2030-01-03T17:58:00Z' } },
+        { employee_id: 'b', schedule_notifications: { status: 'failed' } },
+      ],
+      NOW,
+    );
+    expect(answer.status).toBe(409);
+    expect(answer.body).toMatchObject({ nothingToSend: true, unresolved: 1 });
+  });
+});
+
+describe('inProgressEmployees and unsentOtherEmployees', () => {
+  const NOW = Date.parse('2030-01-03T18:00:00Z');
+  const links = [
+    { employee_id: 'run', schedule_notifications: { status: 'failed' } },
+    { employee_id: 'gave-up', schedule_notifications: { status: 'failed' } },
+    { employee_id: 'live', schedule_notifications: { status: 'claimed', claimed_at: '2030-01-03T17:59:00Z' } },
+    { employee_id: 'done', schedule_notifications: { status: 'sent' } },
+  ];
+
+  it('counts the live claims only', () => {
+    expect(inProgressEmployees(links, NOW)).toBe(1);
+  });
+
+  it('counts the open and the in-progress employees outside this run', () => {
+    expect(unsentOtherEmployees(links, new Set(['run']), NOW)).toBe(2);
+  });
+
+  it('counts nothing when every other employee is done', () => {
+    expect(unsentOtherEmployees([links[0], links[3]], new Set(['run']), NOW)).toBe(0);
+  });
+});
+
+describe('openEmployeesOrUnknown', () => {
+  it('counts the open employees of a short read', () => {
+    expect(openEmployeesOrUnknown([{ employee_id: 'a', notification_id: null, state: 'gave_up' }], new Set())).toBe(1);
+  });
+
+  it('gives null for a full page: more open pairs can exist after it', () => {
+    const rows = Array.from({ length: PENDING_READ_LIMIT }, () => ({ employee_id: 'a', notification_id: null, state: 'sending' }));
+    expect(openEmployeesOrUnknown(rows, new Set())).toBeNull();
+  });
+});
+
+describe('pushResultToChannel', () => {
+  const base = { sent: 0, targets: 1, uncertain: 0, lookupFailed: false, deferred: false };
+  it('maps each push result', () => {
+    expect(pushResultToChannel({ ...base, sent: 1, uncertain: 1 })).toBe('sent');
+    expect(pushResultToChannel({ ...base, targets: 0, lookupFailed: true })).toBe('failed');
+    expect(pushResultToChannel({ ...base, deferred: true })).toBe('deferred');
+    expect(pushResultToChannel({ ...base, targets: 0 })).toBe('unavailable');
+    expect(pushResultToChannel({ ...base, uncertain: 1 })).toBe('uncertain');
+    expect(pushResultToChannel(base)).toBe('failed');
+  });
+
+  it('reads an old result shape with no new fields', () => {
+    expect(pushResultToChannel({ sent: 0, targets: 0 })).toBe('unavailable');
+    expect(pushResultToChannel({ sent: 0, targets: 2 })).toBe('failed');
   });
 });
 

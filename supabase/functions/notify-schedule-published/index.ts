@@ -4,7 +4,8 @@ import { corsHeaders } from "../_shared/cors.ts";
 import {
   buildNotifyResponse,
   claimNotifications,
-  countOpenEmployees,
+  openEmployeesOrUnknown,
+  PENDING_READ_LIMIT,
   deliverClaimed,
   nothingToSend,
   notifyHttpStatus,
@@ -110,7 +111,12 @@ serve(async (req) => {
       .eq("id", publicationId)
       .eq("restaurant_id", restaurantId)
       .maybeSingle();
-    const scope = publicationError ? null : claimScope(publication, weekStart);
+    // A failed read is not a wrong week: the generic 500 path answers it, so
+    // the caller can retry the same request.
+    if (publicationError) {
+      throw new Error(`Failed to read publication: ${publicationError.message}`);
+    }
+    const scope = claimScope(publication, weekStart);
     if (!scope) {
       return new Response(JSON.stringify({ error: "Publication does not match the requested week" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -124,17 +130,20 @@ serve(async (req) => {
     // run reports it. The unit is employees, the same as notify-shift-changed.
     // The caller's own access runs the read (the function checks
     // view:scheduling). Null means the count failed: unknown, not zero.
+    // The API returns at most PENDING_READ_LIMIT rows. A full page can hide
+    // more open pairs, so it also gives an unknown count, never a false zero.
     const countUnresolved = async (claimedIds: Set<string>): Promise<number | null> => {
       const { data: open, error: openError } = await supabase.rpc("get_schedule_pending_notifications", {
         p_restaurant_id: restaurantId,
         p_from: scope.from,
         p_to: scope.to,
+        p_limit: PENDING_READ_LIMIT,
       });
       if (openError || !Array.isArray(open)) {
         console.error("notify-schedule-published: pending count failed", openError);
         return null;
       }
-      return countOpenEmployees(open, claimedIds);
+      return openEmployeesOrUnknown(open, claimedIds);
     };
 
     // Claim before the send (TLA+ UniqueClaim). Only employees with a change
@@ -189,7 +198,7 @@ serve(async (req) => {
     }
 
     console.log(
-      `publication ${publicationId}: ${summary.sent} sent, ${summary.skipped} skipped, ${summary.failedRows} failed, ${summary.deferred} deferred, ${pushSentCount} pushes`,
+      `publication ${publicationId}: ${summary.sent} sent, ${summary.skipped} skipped, ${summary.failedRows} failed, ${summary.deferred} deferred, ${summary.unconfirmed} unrecorded, ${pushSentCount} pushes`,
     );
 
     const unresolved = await countUnresolved(new Set(claims.map((c) => c.notification_id)));

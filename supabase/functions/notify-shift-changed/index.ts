@@ -22,6 +22,7 @@ import { checkShiftChangeValidity, type ShiftChangeLogRow } from "../_shared/shi
 import {
   claimNotifications,
   emptyClaimAnswer,
+  unsentOtherEmployees,
   deliverClaimed,
   summarizeOutcomes,
   type LedgerLink,
@@ -110,6 +111,15 @@ serve(async (req) => {
     // keeps a 'failed' row, and a retry takes it back.
     // Design: docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md
     const rpcClient = serviceClient as unknown as RpcClient;
+    // The ledger links of this change, with the status of each row.
+    const readLinks = async (): Promise<{ links: LedgerLink[]; error: { message: string } | null }> => {
+      const { data, error } = await serviceClient
+        .from("schedule_notification_changes")
+        .select("employee_id, schedule_notifications!inner(status, claimed_at)")
+        .eq("change_log_id", changeLogId)
+        .eq("restaurant_id", row.restaurant_id);
+      return { links: (data ?? []) as LedgerLink[], error };
+    };
     const claims = await claimNotifications(rpcClient, {
       restaurantId: row.restaurant_id,
       from: null,
@@ -122,16 +132,12 @@ serve(async (req) => {
       // Nothing free to claim. That is "already notified" only when every
       // ledger row of this change is done (sent or skipped). A row that
       // failed 5 times, or that is in doubt, still needs the employee told.
-      // A live claim of another run is not counted: that run reports it.
-      const { data: links, error: linkError } = await serviceClient
-        .from("schedule_notification_changes")
-        .select("employee_id, schedule_notifications!inner(status, claimed_at)")
-        .eq("change_log_id", changeLogId)
-        .eq("restaurant_id", row.restaurant_id);
+      // A live claim of another run gives inProgress: that run can still fail.
+      const { links, error: linkError } = await readLinks();
       if (linkError) {
         throw new Error(`Failed to read the notification ledger: ${linkError.message}`);
       }
-      const answer = emptyClaimAnswer((links ?? []) as LedgerLink[]);
+      const answer = emptyClaimAnswer(links);
       return new Response(JSON.stringify(answer.body), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
         status: answer.status,
@@ -161,20 +167,35 @@ serve(async (req) => {
         .from("schedule_change_logs")
         .update({ notified_at: new Date().toISOString() })
         .eq("id", changeLogId)
+        .eq("restaurant_id", row.restaurant_id)
         .is("notified_at", null);
       if (stampError) {
         console.error(`notify-shift-changed: failed to stamp notified_at on ${changeLogId}`, stampError);
       }
     }
 
+    // Other employees of this change that this run did not try: a row that
+    // gave up, is in doubt, or is held by another run. The UI shows them, so
+    // a send to one employee does not read as a clean success. Null when the
+    // read failed: unknown, not zero.
+    const runEmployees = new Set(outcomes.map((o) => o.employeeId));
+    const after = await readLinks();
+    if (after.error) {
+      console.error(`notify-shift-changed: ledger read after the send failed for ${changeLogId}`, after.error);
+    }
+    const unresolved = after.error ? null : unsentOtherEmployees(after.links, runEmployees);
+
     // Step 9. 502 when an employee was not reached: the UI shows the shortfall.
     // Every row skipped (no visible change, or no channel): nothing went out,
     // so the answer says nothingToSend and the UI does not say "notified".
     const nothing = sent === 0 && notReached === 0;
-    const body = { sent, failed: notReached, skipped, noChannel, ...(nothing ? { nothingToSend: true, unresolved: 0 } : {}) };
+    const body = { sent, failed: notReached, skipped, noChannel, unresolved, ...(nothing ? { nothingToSend: true } : {}) };
+    // Nothing went out while some employee still waits (or the count is
+    // unknown): 409, so an old client does not read a success.
+    const status = nothing && (unresolved === null || unresolved > 0) ? 409 : httpStatus;
     return new Response(JSON.stringify(body), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
-      status: httpStatus,
+      status,
     });
   } catch (error: unknown) {
     console.error("Error in notify-shift-changed:", error);

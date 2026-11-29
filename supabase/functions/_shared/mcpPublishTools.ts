@@ -110,6 +110,9 @@ export function localDateTime(iso: string | null | undefined, tz: string): strin
 
 type WeekRange = { start: string; end: string };
 
+/** The first year that weekOf accepts. */
+const MIN_WEEK_YEAR = 1970;
+
 /**
  * The schedule week is Monday to Sunday: the UI uses weekStartsOn 1
  * (src/pages/Scheduling.tsx), and no restaurant setting changes it. A week
@@ -117,6 +120,11 @@ type WeekRange = { start: string; end: string };
  */
 function weekOf(weekStart: unknown): WeekRange | { error: string } {
   if (!isRealDate(weekStart)) return { error: "week_start must be a real date in YYYY-MM-DD form." };
+  // Date.UTC reads the years 0-99 as 1900-1999, so the end date of such a
+  // week would be wrong. No schedule is that old.
+  if (Number(weekStart.slice(0, 4)) < MIN_WEEK_YEAR) {
+    return { error: `week_start must be in ${MIN_WEEK_YEAR} or later.` };
+  }
   if (new Date(`${weekStart}T00:00:00Z`).getUTCDay() !== 1) {
     return { error: "week_start must be a Monday: the schedule week is Monday to Sunday." };
   }
@@ -165,9 +173,18 @@ interface Recipient {
 /** The preview reads at most this many drafts (the API max_rows). */
 const DRAFT_LIMIT = 1000;
 
+/**
+ * The preview reads at most this many pending pairs (the API max_rows). A
+ * full page means that more pairs can exist, so the recipient plan is
+ * incomplete.
+ */
+const PENDING_PREVIEW_LIMIT = 1000;
+
 interface WeekPlan {
   /** True when the week has more drafts than the preview reads. */
   truncated: boolean;
+  /** True when the pending read filled a whole page: recipients can be missing. */
+  pendingTruncated: boolean;
   /** The number of drafts in the week, from the exact count. */
   totalDrafts: number;
   shiftsToPublish: number;
@@ -194,20 +211,26 @@ async function previewWeek(
       .from("shifts")
       // The API returns at most max_rows (1000) rows, so a longer limit cannot
       // show truncation. The exact count gives the true number of drafts.
-      .select("id, employee_id, start_time, end_time, position", { count: "exact" })
+      .select("id, employee_id, start_time, end_time, position, status", { count: "exact" })
       .eq("restaurant_id", restaurantId)
       .eq("is_published", false)
       .gte("start_time", bounds.start.toISOString())
       .lte("start_time", bounds.end.toISOString())
       .order("start_time", { ascending: true })
       .limit(DRAFT_LIMIT),
-    loadPending(deps, restaurantId, week.start, week.end),
+    // A quiet preview names no recipients, so it does not read the pairs.
+    notify
+      ? loadPending(deps, restaurantId, week.start, week.end, PENDING_PREVIEW_LIMIT)
+      : Promise.resolve({ rows: [] as PendingRow[], error: null }),
   ]);
   if (draftsRes.error) return { error: `Failed to fetch shifts: ${draftsRes.error.message}` };
   if (pending.error) return { error: pending.error.message };
 
   const allDrafts = (draftsRes.data ?? []) as {
+    // status: a cancelled draft is published too, but it gives no line, the
+    // same as in delivery.
     id: string; employee_id: string | null; start_time: string; end_time: string; position: string | null;
+    status: string | null;
   }[];
   const drafts = allDrafts;
   const totalDrafts = draftsRes.count ?? drafts.length;
@@ -272,6 +295,7 @@ async function previewWeek(
 
   return {
     truncated,
+    pendingTruncated: pending.rows.length >= PENDING_PREVIEW_LIMIT,
     totalDrafts,
     shiftsToPublish: drafts.length,
     openShiftsToPublish: drafts.filter((d) => !d.employee_id).length,
@@ -326,6 +350,13 @@ async function previewResult(
   } else {
     message = `Will publish ${plan.shiftsToPublish} shift(s) and notify ${plan.recipients.length} employee(s). Please confirm to proceed.`;
   }
+  const limits: string[] = [];
+  if (plan.truncated) {
+    limits.push(`The week has ${plan.totalDrafts} draft shifts, more than ${DRAFT_LIMIT}. shifts_to_publish and recipients cover the first ${DRAFT_LIMIT} only.`);
+  }
+  if (plan.pendingTruncated) {
+    limits.push(`The week has ${PENDING_PREVIEW_LIMIT} or more pending notification pairs. recipients covers the first ${PENDING_PREVIEW_LIMIT} only, so more employees can get a notification.`);
+  }
   return {
     ok: true,
     data: {
@@ -338,10 +369,9 @@ async function previewResult(
       open_shifts_to_publish: plan.openShiftsToPublish,
       recipients: plan.recipients,
       unconfirmed: plan.unconfirmed,
-      ...(plan.truncated
-        ? { total_draft_shifts: plan.totalDrafts, data_limits: [`The week has ${plan.totalDrafts} draft shifts, more than ${DRAFT_LIMIT}. shifts_to_publish and recipients cover the first ${DRAFT_LIMIT} only.`] }
-        : {}),
-      message: plan.truncated ? `${message} The preview is incomplete: see data_limits.` : message,
+      ...(plan.truncated ? { total_draft_shifts: plan.totalDrafts } : {}),
+      ...(limits.length > 0 ? { data_limits: limits } : {}),
+      message: limits.length > 0 ? `${message} The preview is incomplete: see data_limits.` : message,
     },
     evidence: [{ table: "shifts", summary: `${plan.shiftsToPublish} draft shift(s) in ${week.start}..${week.end}` }],
   };
@@ -367,6 +397,20 @@ async function publishedCount(deps: PublishToolDeps, publicationId: string): Pro
   return typeof row?.shift_count === "number" ? row.shift_count : null;
 }
 
+/**
+ * publishedCount inside the time left before answerBy. The publish has
+ * committed, so the answer must reach the caller with publication_id; a slow
+ * count gives null.
+ */
+async function boundedPublishedCount(deps: PublishToolDeps, publicationId: string): Promise<number | null> {
+  const count = publishedCount(deps, publicationId);
+  if (deps.answerBy === undefined) return count;
+  const left = deps.answerBy - (deps.clock ?? Date.now)();
+  if (left <= 0) return null;
+  const result = await withTimeout(count, left);
+  return result.done ? result.value : null;
+}
+
 async function confirmPublish(
   deps: PublishToolDeps,
   restaurantId: string,
@@ -389,7 +433,7 @@ async function confirmPublish(
     week,
     tz: deps.tz,
     publication_id: publicationId as string,
-    shifts_published: await publishedCount(deps, publicationId as string),
+    shifts_published: await boundedPublishedCount(deps, publicationId as string),
   };
 
   if (!notify) {
@@ -423,7 +467,7 @@ async function confirmPublish(
         notifications: "sending",
         recipients: [],
         message:
-          "The schedule is published. Notifications are still sending. Call get_pending_notifications in a minute to see what did not go out.",
+          `The schedule is published. Notifications are still sending. Call get_pending_notifications with week_start ${week.start} in a minute to see what did not go out.`,
       },
     };
   }
@@ -437,7 +481,7 @@ async function confirmPublish(
         ...base,
         notifications: "error",
         recipients: [],
-        message: `The schedule is published, but the notification service answered ${status}${body?.error ? ` (${body.error})` : ""}. Call get_pending_notifications to see who still needs a notification.`,
+        message: `The schedule is published, but the notification service answered ${status}${body?.error ? ` (${body.error})` : ""}. Call get_pending_notifications with week_start ${week.start} to see who still needs a notification.`,
       },
     };
   }
@@ -464,10 +508,10 @@ async function confirmPublish(
   const unresolved = body.unresolved;
   if (body.nothingToSend && unresolved === null) {
     notifications = "unknown";
-    message = "The schedule is published. No new notification was sent, and the check for unsent changes failed. Call get_pending_notifications.";
+    message = `The schedule is published. No new notification was sent, and the check for unsent changes failed. Call get_pending_notifications with week_start ${week.start}.`;
   } else if (body.nothingToSend && (unresolved ?? 0) > 0) {
     notifications = "unresolved";
-    message = `The schedule is published. No new notification was sent, but ${unresolved} employee(s) still have a change with no sent notification. Call get_pending_notifications to see who needs a direct message.`;
+    message = `The schedule is published. No new notification was sent, but ${unresolved} employee(s) still have a change with no sent notification. Call get_pending_notifications with week_start ${week.start} to see who needs a direct message.`;
   } else if (body.nothingToSend && (body.noChannel ?? 0) > 0) {
     notifications = "no_channel";
     message = `The schedule is published. No notification was sent: ${body.noChannel} employee(s) have no email address and no app device. Tell them directly.`;
@@ -482,12 +526,17 @@ async function confirmPublish(
     message = `The schedule is published. ${sent} employee(s) notified.`;
   } else {
     notifications = sent > 0 ? "partial" : "failed";
-    message = `The schedule is published. ${sent} notified, ${notReached} not reached. They stay in get_pending_notifications. publish_week again retries a rejected send up to 5 times in all, and a send with no answer only within 60 minutes; after that get_pending_notifications shows it as gave_up or in_doubt, and nothing retries it.`;
+    message = `The schedule is published. ${sent} notified, ${notReached} not reached. They stay in get_pending_notifications (week_start ${week.start}). publish_week again retries a rejected send up to 5 times in all, and a send with no answer only within 60 minutes; after that get_pending_notifications shows it as gave_up or in_doubt, and nothing retries it.`;
   }
   if (!body.nothingToSend && unresolved === null) {
-    message += " The check for other unsent changes failed: call get_pending_notifications.";
+    message += ` The check for other unsent changes failed: call get_pending_notifications with week_start ${week.start}.`;
   } else if (!body.nothingToSend && (unresolved ?? 0) > 0) {
-    message += ` ${unresolved} other employee(s) of the week still have a change with no sent notification: call get_pending_notifications.`;
+    message += ` ${unresolved} other employee(s) of the week still have a change with no sent notification: call get_pending_notifications with week_start ${week.start}.`;
+  }
+  // A mixed send: some employees got the notification, and others have no
+  // channel. The send count stays; the direct-contact step is added.
+  if (!body.nothingToSend && (body.noChannel ?? 0) > 0) {
+    message += ` ${body.noChannel} employee(s) have no email address and no app device: tell them directly.`;
   }
 
   return {

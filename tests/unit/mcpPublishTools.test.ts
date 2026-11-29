@@ -130,7 +130,7 @@ describe('runPublishWeek', () => {
     expect(out.data.data_limits[0]).toContain('1001 draft shifts, more than 1000');
     expect(out.data.message).toContain('The preview is incomplete');
     const shiftCall = fake.calls.find((c) => c.table === 'shifts');
-    expect(shiftCall?.filters).toContainEqual(['select', 'id, employee_id, start_time, end_time, position', { count: 'exact' }]);
+    expect(shiftCall?.filters).toContainEqual(['select', 'id, employee_id, start_time, end_time, position, status', { count: 'exact' }]);
     expect(shiftCall?.filters).toContainEqual(['limit', 1000]);
   });
 
@@ -202,15 +202,78 @@ describe('runPublishWeek', () => {
   });
 
   it('lists in-doubt pairs apart, and leaves out pairs that a notifier sends now', async () => {
+    // Carl has one pair, in state sending, with his own shift snapshots and
+    // no draft. Without the sending filter, the preview would list him.
+    const CARL = 'emp-carl';
+    const carlShift = { employee_id: CARL, start_time: '2030-01-09T16:00:00Z', end_time: '2030-01-10T00:00:00Z', position: 'Cook' };
     const fake = fakeSupabase(baseTables(), {
       get_schedule_pending_notifications: {
-        data: [pendingRow({ state: 'in_doubt' }), pendingRow({ change_log_id: 'c2', employee_id: BEN, employee_name: 'Ben', state: 'sending' })],
+        data: [
+          pendingRow({ state: 'in_doubt' }),
+          pendingRow({
+            change_log_id: 'c2',
+            employee_id: CARL,
+            employee_name: 'Carl',
+            shift_id: 's3',
+            shift_before: carlShift,
+            shift_after: { ...carlShift, start_time: '2030-01-09T17:00:00Z' },
+            state: 'sending',
+          }),
+        ],
         error: null,
       },
     });
     const out = await runPublishWeek({ week_start: '2030-01-07', preview: true }, R, deps(fake));
     expect(out.data.unconfirmed).toEqual([{ employee_id: ANA, employee_name: 'Ana', change_log_id: 'c1' }]);
     expect(out.data.recipients.map((r: { employee_id: string }) => r.employee_id)).toEqual([BEN]);
+    expect(out.data.recipients.map((r: { employee_id: string }) => r.employee_id)).not.toContain(CARL);
+  });
+
+  it('does not read the pending pairs for a quiet preview, so a failed read does not fail it', async () => {
+    const fake = fakeSupabase(baseTables(), {
+      get_schedule_pending_notifications: { data: null, error: { message: 'boom' } },
+    });
+    const out = await runPublishWeek({ week_start: '2030-01-07', preview: true, notify: false }, R, deps(fake));
+    expect(out.ok).toBe(true);
+    expect(fake.rpc).not.toHaveBeenCalledWith('get_schedule_pending_notifications', expect.anything());
+  });
+
+  it('still fails a preview with notifications when the pending read fails', async () => {
+    const fake = fakeSupabase(baseTables(), {
+      get_schedule_pending_notifications: { data: null, error: { message: 'boom' } },
+    });
+    const out = await runPublishWeek({ week_start: '2030-01-07', preview: true }, R, deps(fake));
+    expect(out.ok).toBe(false);
+    expect(out.error.code).toBe('PREVIEW_FAILED');
+  });
+
+  it('marks the preview incomplete when the pending read fills the 1000-row page', async () => {
+    const rows = Array.from({ length: 1000 }, (_, i) => pendingRow({ change_log_id: `c${i}` }));
+    const fake = fakeSupabase(baseTables(), {
+      get_schedule_pending_notifications: { data: rows, error: null },
+    });
+    const out = await runPublishWeek({ week_start: '2030-01-07', preview: true }, R, deps(fake));
+    expect(fake.rpc).toHaveBeenCalledWith('get_schedule_pending_notifications', expect.objectContaining({ p_limit: 1000 }));
+    expect(out.data.data_limits.join(' ')).toContain('1000 or more pending notification pairs');
+    expect(out.data.message).toContain('The preview is incomplete');
+  });
+
+  it('leaves a cancelled draft out of the recipients, the same as delivery', async () => {
+    const cancelled = { ...draftShift('d1', BEN, '2030-01-08T15:00:00Z', '2030-01-08T23:00:00Z'), status: 'cancelled' };
+    const fake = fakeSupabase({ ...baseTables(), shifts: { data: [cancelled], error: null } }, {
+      get_schedule_pending_notifications: { data: [], error: null },
+    });
+    const out = await runPublishWeek({ week_start: '2030-01-07', preview: true }, R, deps(fake));
+    expect(out.data.shifts_to_publish).toBe(1);
+    expect(out.data.recipients).toEqual([]);
+  });
+
+  it('rejects a week before 1970, whose end date Date.UTC would read wrong', async () => {
+    const fake = fakeSupabase(baseTables(), {});
+    const out = await runPublishWeek({ week_start: '0001-01-01', preview: true }, R, deps(fake));
+    expect(out.ok).toBe(false);
+    expect(out.error.code).toBe('INVALID_ARGUMENTS');
+    expect(fake.rpc).not.toHaveBeenCalled();
   });
 
   it('previews no recipients for a quiet publish', async () => {
@@ -451,6 +514,50 @@ describe('runPublishWeek', () => {
     const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
     expect(out.data.notifications).toBe('partial');
     expect(out.data.message).toContain('1 notified, 1 not reached');
+  });
+
+  it('adds the direct-contact step to a mixed send with no-channel employees', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-1', error: null } });
+    const invokeNotify = vi.fn(async () => ({
+      status: 200,
+      body: { sent: 1, failed: 0, noChannel: 1, unresolved: 0, recipients: [
+        { employeeId: BEN, employeeName: 'Ben', status: 'sent', channels: ['email'], changes: ['y'] },
+        { employeeId: ANA, employeeName: 'Ana', status: 'skipped', channels: [], changes: ['x'], error: 'no channel' },
+      ] },
+    }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.notifications).toBe('done');
+    expect(out.data.message).toContain('1 employee(s) notified');
+    expect(out.data.message).toContain('1 employee(s) have no email address and no app device: tell them directly.');
+  });
+
+  it('names the published week in every pointer to get_pending_notifications', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-1', error: null } });
+    const invokeNotify = vi.fn(async () => ({ status: 500, body: { error: 'boom' } }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.message).toContain('get_pending_notifications with week_start 2030-01-07');
+  });
+
+  it('gives shifts_published null when the count read runs past answerBy', async () => {
+    let t = 1_000_000;
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-1', error: null } });
+    // The count read never answers; the bound is the time left before answerBy.
+    const slow = fake.from;
+    fake.client.from = vi.fn((table: string) => {
+      const b = slow(table) as Record<string, unknown>;
+      if (table === 'schedule_publications') b.then = () => new Promise(() => {});
+      return b;
+    }) as typeof fake.client.from;
+    const invokeNotify = vi.fn(async () => ({ status: 200, body: { sent: 0, failed: 0, nothingToSend: true, recipients: [] } }));
+    const out = await runPublishWeek(
+      { week_start: '2030-01-07', confirmed: true },
+      R,
+      deps(fake, { invokeNotify, answerBy: t + 30, clock: () => t }),
+    );
+    t += 1;
+    expect(out.ok).toBe(true);
+    expect(out.data.publication_id).toBe('pub-1');
+    expect(out.data.shifts_published).toBeNull();
   });
 
   it('reports a notify error after a committed publish, without a throw', async () => {

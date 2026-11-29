@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(126);
+SELECT plan(133);
 
 SET LOCAL role TO postgres;
 
@@ -374,14 +374,27 @@ VALUES ('5c100000-0000-0000-0000-000000000003', gen_random_uuid(), '5c200000-000
 SELECT is((SELECT shift_date_after FROM schedule_change_logs WHERE restaurant_id = '5c100000-0000-0000-0000-000000000003'),
           DATE '2030-01-07', 'an invalid time zone falls back to UTC; a null changed_by is accepted');
 
--- Untracked (pre-deploy) rows are never pending.
+-- Untracked (pre-deploy) rows are never pending. The fixture is a real
+-- published shift, so its pair is pending while the row is tracked, and only
+-- the tracked filter can take it away.
+DELETE FROM schedule_change_logs WHERE restaurant_id = '5c100000-0000-0000-0000-000000000003';
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+VALUES ('5c300000-0000-0000-0000-0000000000c7', '5c100000-0000-0000-0000-000000000003',
+        '5c200000-0000-0000-0000-00000000000d',
+        ((SELECT ws FROM cfg) + 1 + time '10:00') AT TIME ZONE 'UTC',
+        ((SELECT ws FROM cfg) + 1 + time '18:00') AT TIME ZONE 'UTC',
+        'Server', true);
+SET LOCAL role TO authenticated;
+SELECT is((SELECT count(*)::int FROM get_schedule_pending_notifications(
+  '5c100000-0000-0000-0000-000000000003', NULL, NULL)
+  WHERE employee_id = '5c200000-0000-0000-0000-00000000000d'), 1,
+  'a tracked published shift gives one pending pair');
+SET LOCAL role TO postgres;
 UPDATE schedule_change_logs SET tracked = false WHERE restaurant_id = '5c100000-0000-0000-0000-000000000003';
-UPDATE schedule_change_logs SET after_data = after_data || '{"is_published": true}'::jsonb
-WHERE restaurant_id = '5c100000-0000-0000-0000-000000000003';
 SET LOCAL role TO authenticated;
 SELECT is((SELECT count(*)::int FROM get_schedule_pending_notifications(
   '5c100000-0000-0000-0000-000000000003', NULL, NULL)), 0,
-  'an untracked row is never pending');
+  'the same pair is not pending once its row is untracked');
 
 
 -- ============================================================
@@ -596,20 +609,33 @@ SET LOCAL role TO authenticated;
 UPDATE shifts SET end_time = end_time + interval '30 minutes'
 WHERE id = '5c300000-0000-0000-0000-000000000009';
 SET LOCAL role TO postgres;
+-- Select the end-time edit by its snapshot: an earlier row of this shift in
+-- the same test transaction has the same changed_at and created_at.
 CREATE TEMP TABLE r15 AS
-SELECT id AS trigger_id FROM schedule_change_logs
+SELECT id AS trigger_id, NULL::uuid AS sibling_id FROM schedule_change_logs
 WHERE shift_id = '5c300000-0000-0000-0000-000000000009' AND change_type = 'updated'
-ORDER BY changed_at DESC, created_at DESC LIMIT 1;
+  AND before_data->>'end_time' IS DISTINCT FROM after_data->>'end_time'
+  AND before_data->>'employee_id' = after_data->>'employee_id'
+  AND before_data->>'start_time' = after_data->>'start_time';
 GRANT SELECT ON r15 TO service_role;
 -- The cascade-style sibling: same shift, same changed_at, its own row.
-INSERT INTO schedule_change_logs (restaurant_id, shift_id, employee_id, change_type, changed_by, changed_at, before_data, after_data, reason)
-SELECT restaurant_id, shift_id, employee_id, 'updated', changed_by, changed_at, before_data, after_data, 'Template hours cascade'
-FROM schedule_change_logs WHERE id = (SELECT trigger_id FROM r15);
+WITH ins AS (
+  INSERT INTO schedule_change_logs (restaurant_id, shift_id, employee_id, change_type, changed_by, changed_at, before_data, after_data, reason)
+  SELECT restaurant_id, shift_id, employee_id, 'updated', changed_by, changed_at, before_data, after_data, 'Template hours cascade'
+  FROM schedule_change_logs WHERE id = (SELECT trigger_id FROM r15)
+  RETURNING id
+)
+UPDATE r15 SET sibling_id = (SELECT id FROM ins);
 SET LOCAL role TO service_role;
-SELECT is((SELECT array_length(change_log_ids, 1) FROM claim_schedule_notifications(
-             '5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT trigger_id FROM r15))
-           WHERE employee_id = '5c200000-0000-0000-0000-00000000000b'), 2,
-  'the claim puts the trigger row and its sibling into one message');
+CREATE TEMP TABLE claim15 AS
+SELECT * FROM claim_schedule_notifications(
+  '5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT trigger_id FROM r15))
+WHERE employee_id = '5c200000-0000-0000-0000-00000000000b';
+SELECT ok((SELECT count(*) = 1 FROM r15)
+          AND (SELECT array_length(change_log_ids, 1) = 2
+                      AND change_log_ids @> ARRAY[(SELECT trigger_id FROM r15), (SELECT sibling_id FROM r15)]
+               FROM claim15),
+  'the claim puts the end-time edit and its sibling into one message');
 
 -- ============================================================
 -- 16. Hardening review: compare fields, inactive employees, the attempt
@@ -868,6 +894,88 @@ SET LOCAL role TO service_role;
 SELECT ok(NOT EXISTS (SELECT 1 FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT cid FROM r17))
                       WHERE notification_id = (SELECT notification_id FROM claim17)),
   'an uncertain failure 61 minutes old is not taken back (in_doubt)');
+
+
+-- ============================================================
+-- 18. CodeRabbit on 687a207: a quiet cancel after a later edit, the
+--     deploy-gap stamp and removals, and two edits in one transaction
+-- ============================================================
+-- (a) Cancel a published shift with no notification, then edit its notes.
+-- The test runs in one transaction, so changed_at is set by hand to order
+-- the rows.
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-000000001801', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a',
+       ((ws + 5)::timestamp + interval '9 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 5)::timestamp + interval '13 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+UPDATE schedule_change_logs SET changed_at = now() - interval '3 minutes'
+WHERE shift_id = '5c300000-0000-0000-0000-000000001801';
+UPDATE shifts SET status = 'cancelled' WHERE id = '5c300000-0000-0000-0000-000000001801';
+CREATE TEMP TABLE r18 AS
+SELECT
+  (SELECT id FROM schedule_change_logs WHERE shift_id = '5c300000-0000-0000-0000-000000001801'
+     AND change_type = 'published') AS published_id,
+  (SELECT id FROM schedule_change_logs WHERE shift_id = '5c300000-0000-0000-0000-000000001801'
+     AND change_type = 'updated' AND after_data->>'status' = 'cancelled') AS cancel_id;
+GRANT SELECT ON r18 TO service_role, authenticated;
+UPDATE schedule_change_logs SET changed_at = now() - interval '2 minutes' WHERE id = (SELECT cancel_id FROM r18);
+UPDATE shifts SET notes = 'see the manager' WHERE id = '5c300000-0000-0000-0000-000000001801';
+SET LOCAL role TO authenticated;
+SELECT ok(EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL)
+                  WHERE change_log_id = (SELECT cancel_id FROM r18)
+                    AND employee_id = '5c200000-0000-0000-0000-00000000000a'),
+  'a quiet cancel stays pending after a later notes edit');
+SELECT ok(NOT EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL)
+                      WHERE change_log_id = (SELECT published_id FROM r18)),
+  'the older publish row is still void after the later rows');
+-- Restore the shift: the cancel row is void again, so no stale removal goes out.
+SET LOCAL role TO postgres;
+UPDATE shifts SET status = 'scheduled' WHERE id = '5c300000-0000-0000-0000-000000001801';
+UPDATE schedule_change_logs SET changed_at = now() + interval '1 minute'
+WHERE shift_id = '5c300000-0000-0000-0000-000000001801' AND change_type = 'updated'
+  AND before_data->>'status' = 'cancelled' AND after_data->>'status' = 'scheduled';
+SET LOCAL role TO authenticated;
+SELECT ok(NOT EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL)
+                      WHERE change_log_id = (SELECT cancel_id FROM r18)),
+  'the cancel row is void once the shift is restored');
+
+-- (b) The deploy gap: a publication stamped by the old notifier, with no
+-- ledger row. It covers an after-side pair, but not a removal (the old
+-- notifier did not reach an employee who lost a shift).
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT x.id, '5c100000-0000-0000-0000-000000000001', x.emp,
+       ((ws + 15)::timestamp + interval '9 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 15)::timestamp + interval '13 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg, (VALUES ('5c300000-0000-0000-0000-000000001802'::uuid, '5c200000-0000-0000-0000-00000000000b'::uuid),
+                  ('5c300000-0000-0000-0000-000000001803'::uuid, '5c200000-0000-0000-0000-00000000000a'::uuid)) AS x(id, emp);
+DELETE FROM shifts WHERE id = '5c300000-0000-0000-0000-000000001802';
+INSERT INTO schedule_publications (restaurant_id, week_start_date, week_end_date, published_by, published_at, notification_sent)
+SELECT '5c100000-0000-0000-0000-000000000001', ws + 14, ws + 20, '5c000000-0000-0000-0000-000000000001', now(), true
+FROM cfg;
+SET LOCAL role TO authenticated;
+SELECT ok(EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', (SELECT ws + 14 FROM cfg), (SELECT ws + 20 FROM cfg))
+                  WHERE employee_id = '5c200000-0000-0000-0000-00000000000b' AND change_type = 'deleted'),
+  'a legacy publication stamp does not hide a removal');
+SELECT ok(NOT EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', (SELECT ws + 14 FROM cfg), (SELECT ws + 20 FROM cfg))
+                      WHERE employee_id = '5c200000-0000-0000-0000-00000000000a'),
+  'a legacy publication stamp still covers a current shift');
+
+-- (c) Two edits of one shift in one transaction share changed_at. The log
+-- keeps both, because their after snapshots differ.
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-000000001804', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000b',
+       ((ws + 6)::timestamp + interval '9 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 6)::timestamp + interval '13 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+UPDATE shifts SET notes = 'first edit' WHERE id = '5c300000-0000-0000-0000-000000001804';
+UPDATE shifts SET position = 'Host' WHERE id = '5c300000-0000-0000-0000-000000001804';
+SET LOCAL role TO authenticated;
+SELECT is((SELECT count(*)::int FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg))
+           WHERE shift_id = '5c300000-0000-0000-0000-000000001804' AND change_type = 'updated'), 2,
+  'two edits of one shift in one transaction stay two rows in the log');
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -562,7 +562,7 @@ const SHIFT_CAP = 200;
 const AVAILABILITY_CAP = 500;
 
 /**
- * The text budget of a read: MAX_TOOL_TEXT_CHARS (40_000 in mcpHandler.ts)
+ * The text budget of a read and of a write preview: MAX_TOOL_TEXT_CHARS (40_000 in mcpHandler.ts)
  * minus 2000, as in schedulingContextTool.ts. Do not import mcpHandler.ts:
  * it runs getTools at load time, and that import gives a cycle.
  */
@@ -840,6 +840,18 @@ export async function runGetAvailability(
   return { ok: true, data: fitReadToLimit(payload, READ_TEXT_LIMIT, capOmitted) };
 }
 
+/** The largest count in [0, max] for which `ok` is true, or 0. */
+function largest(max: number, ok: (n: number) => boolean): number {
+  let lo = 0;
+  let hi = max;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ok(mid)) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
 /** The count of rows that a read leaves out, per list. */
 export type OmittedRows = { recurring: number; exceptions: number };
 
@@ -872,23 +884,77 @@ export function fitReadToLimit<T extends { recurring: unknown[]; exceptions: unk
     };
   };
   const fits = (r: number, e: number) => JSON.stringify(build(r, e)).length < limit;
-  /** The largest count in [0, max] for which `ok` is true, or 0. */
-  const largest = (max: number, ok: (n: number) => boolean) => {
-    let lo = 0;
-    let hi = max;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      if (ok(mid)) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo;
-  };
   const recurringMax = payload.recurring.length;
   if (fits(recurringMax, payload.exceptions.length)) return build(recurringMax, payload.exceptions.length);
   const exceptionCount = largest(payload.exceptions.length, (n) => fits(recurringMax, n));
   if (fits(recurringMax, exceptionCount)) return build(recurringMax, exceptionCount);
   const recurringCount = largest(recurringMax, (n) => fits(n, 0));
   return build(recurringCount, 0);
+}
+
+/** The note length that a shortened preview keeps. */
+const PREVIEW_NOTE_CHARS = 500;
+
+/** The parts that a shortened write preview leaves out or shortens. */
+export type OmittedPreviewDetails = {
+  notes_shortened: number;
+  conflicting_shifts: number;
+  skipped_dates: number;
+  before_rows: number;
+};
+
+type NoteRow = { note?: unknown };
+type WritePreview = {
+  change: { before: NoteRow[]; after: NoteRow };
+  conflicting_shifts: unknown[];
+  skipped_dates?: unknown[];
+  preview_token: string;
+  message: string;
+};
+
+/**
+ * Keep a write preview under the MCP text limit, so the JSON stays valid and
+ * the preview_token stays in it. The shortened preview puts preview_token
+ * first. It shortens long notes first. Then it cuts the conflict list, the
+ * skipped dates, and the before rows. `omitted_preview_details` counts each cut.
+ */
+export function fitPreviewToLimit<T extends WritePreview>(
+  data: T,
+  limit: number,
+): T & { preview_truncated?: true; omitted_preview_details?: OmittedPreviewDetails } {
+  if (JSON.stringify(data).length < limit) return data;
+  let notesShortened = 0;
+  const shorten = <R extends NoteRow>(row: R): R => {
+    if (typeof row.note !== "string" || row.note.length <= PREVIEW_NOTE_CHARS) return row;
+    notesShortened++;
+    return { ...row, note: `${row.note.slice(0, PREVIEW_NOTE_CHARS)}…` };
+  };
+  const before = data.change.before.map(shorten);
+  const after = shorten(data.change.after);
+  const skipped = data.skipped_dates ?? [];
+  const build = (shiftCount: number, skippedCount: number, beforeCount: number) => ({
+    preview_token: data.preview_token,
+    message: data.message,
+    preview_truncated: true as const,
+    omitted_preview_details: {
+      notes_shortened: notesShortened,
+      conflicting_shifts: data.conflicting_shifts.length - shiftCount,
+      skipped_dates: skipped.length - skippedCount,
+      before_rows: before.length - beforeCount,
+    },
+    ...data,
+    change: { ...data.change, before: before.slice(0, beforeCount), after },
+    conflicting_shifts: data.conflicting_shifts.slice(0, shiftCount),
+    ...(data.skipped_dates ? { skipped_dates: skipped.slice(0, skippedCount) } : {}),
+  });
+  const fits = (s: number, k: number, b: number) => JSON.stringify(build(s, k, b)).length < limit;
+  const shiftMax = data.conflicting_shifts.length;
+  if (fits(shiftMax, skipped.length, before.length)) return build(shiftMax, skipped.length, before.length);
+  const shiftCount = largest(shiftMax, (n) => fits(n, skipped.length, before.length));
+  if (fits(shiftCount, skipped.length, before.length)) return build(shiftCount, skipped.length, before.length);
+  const skippedCount = largest(skipped.length, (n) => fits(0, n, before.length));
+  if (fits(0, skippedCount, before.length)) return build(0, skippedCount, before.length);
+  return build(0, 0, largest(before.length, (n) => fits(0, 0, n)));
 }
 
 /**
@@ -1196,7 +1262,7 @@ export async function runUpdateAvailability(
 
   return {
     ok: true,
-    data: {
+    data: fitPreviewToLimit({
       action: "update_availability",
       preview: true,
       change: {
@@ -1212,7 +1278,7 @@ export async function runUpdateAvailability(
       ...shiftsCappedField(shiftRes.capped),
       preview_token: tokenRes.token,
       message: CONFIRM_MESSAGE,
-    },
+    }, READ_TEXT_LIMIT),
   };
 }
 
@@ -1326,7 +1392,7 @@ export async function runAddAvailabilityException(
 
   return {
     ok: true,
-    data: {
+    data: fitPreviewToLimit({
       action: "add_availability_exception",
       preview: true,
       change: {
@@ -1342,7 +1408,7 @@ export async function runAddAvailabilityException(
       ...shiftsCappedField(shiftRes.capped),
       preview_token: tokenRes.token,
       message: CONFIRM_MESSAGE,
-    },
+    }, READ_TEXT_LIMIT),
   };
 }
 

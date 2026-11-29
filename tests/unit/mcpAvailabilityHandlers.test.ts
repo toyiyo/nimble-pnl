@@ -656,6 +656,43 @@ describe('runAddAvailabilityException', () => {
   });
 });
 
+describe('write preview text budget', () => {
+  it('keeps the update preview under the MCP text limit with a 40,000-character note', async () => {
+    const { client } = fakeClient({
+      employees,
+      employee_availability: [{
+        id: 'a1', restaurant_id: R, employee_id: E, day_of_week: 5, is_available: true,
+        start_time_local: '09:00:00', end_time_local: '17:00:00', start_time: null, end_time: null,
+        notes: 'n'.repeat(40_000),
+      }],
+      availability_exceptions: [],
+      shifts: [],
+    }, { availability_write_token: () => ({ data: 'tok-big', error: null }) });
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '10:00', end: '18:00', preview: true },
+      R, client, TZ, NOW,
+    );
+    const text = JSON.stringify(res.data);
+    expect(text.length).toBeLessThan(38_000);
+    expect(JSON.parse(text).preview_token).toBe('tok-big');
+    expect(res.data.preview_truncated).toBe(true);
+  });
+
+  it('keeps the exception preview under the MCP text limit with a 40,000-character new note', async () => {
+    const { client } = fakeClient(
+      { employees, availability_exceptions: [], shifts: [] },
+      { availability_write_token: () => ({ data: 'tok-x', error: null }) },
+    );
+    const res = await runAddAvailabilityException(
+      { employee_id: E, date: '2027-03-12', unavailable: true, note: 'x'.repeat(40_000), preview: true },
+      R, client, TZ,
+    );
+    const text = JSON.stringify(res.data);
+    expect(text.length).toBeLessThan(38_000);
+    expect(JSON.parse(text).preview_token).toBe('tok-x');
+  });
+});
+
 describe('canUseAvailabilityTool', () => {
   it('lets view:payroll read but not write', async () => {
     const { client } = fakeClient({}, { user_has_capability: capabilityRpc(['view:payroll']) });

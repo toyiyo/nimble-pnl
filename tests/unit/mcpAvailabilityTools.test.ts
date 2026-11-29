@@ -13,6 +13,7 @@ import {
   recurringTargetDates,
   overnightCarryEnds,
   fitReadToLimit,
+  fitPreviewToLimit,
   READ_TEXT_LIMIT,
 } from '../../supabase/functions/_shared/mcpAvailabilityTools';
 import { localTimeToUtcTime } from '../../src/lib/availabilityTimeUtils';
@@ -567,6 +568,70 @@ describe('fitReadToLimit', () => {
     const out = fitReadToLimit(data, 10_000, { recurring: 3, exceptions: 0 });
     expect(out.recurring).toEqual([1]);
     expect(out.omitted_rows).toEqual({ recurring: 3, exceptions: 0 });
+  });
+});
+
+describe('fitPreviewToLimit', () => {
+  const preview = (over: Record<string, unknown> = {}) => ({
+    action: 'update_availability',
+    preview: true,
+    change: {
+      employee: 'Ana',
+      day: 'friday',
+      before: [{ day: 'friday', note: 'short' }],
+      after: { available: true, start: '10:00', end: '18:00', note: null as string | null },
+    },
+    tz: 'America/Chicago',
+    conflicting_shifts: [] as unknown[],
+    skipped_dates: [] as unknown[],
+    preview_token: 'tok-1',
+    message: 'Confirm with confirmed: true and the same preview_token.',
+    ...over,
+  });
+
+  it('returns the data unchanged under the limit', () => {
+    const data = preview();
+    expect(fitPreviewToLimit(data, 10_000)).toBe(data);
+  });
+
+  it('shortens a long stored note and keeps the token', () => {
+    const data = preview();
+    data.change.before = [{ day: 'friday', note: 'n'.repeat(40_000) }];
+    const out = fitPreviewToLimit(data, 38_000);
+    const text = JSON.stringify(out);
+    expect(text.length).toBeLessThan(38_000);
+    expect(JSON.parse(text).preview_token).toBe('tok-1');
+    expect(Object.keys(out)[0]).toBe('preview_token');
+    expect(out.preview_truncated).toBe(true);
+    expect(out.omitted_preview_details).toMatchObject({ notes_shortened: 1, conflicting_shifts: 0 });
+    expect((out.change.before[0].note as string).length).toBeLessThan(1000);
+  });
+
+  it('shortens a long new note', () => {
+    const data = preview();
+    data.change.after.note = 'a'.repeat(40_000);
+    const out = fitPreviewToLimit(data, 38_000);
+    expect(JSON.stringify(out).length).toBeLessThan(38_000);
+    expect(out.omitted_preview_details?.notes_shortened).toBe(1);
+  });
+
+  it('cuts the conflict list to the largest count that fits and counts the cut', () => {
+    const shift = { shift_id: 's', reason: 'r'.repeat(200) };
+    const data = preview({ conflicting_shifts: Array.from({ length: 300 }, () => shift) });
+    const out = fitPreviewToLimit(data, 20_000);
+    expect(JSON.stringify(out).length).toBeLessThan(20_000);
+    expect(out.preview_token).toBe('tok-1');
+    expect(out.conflicting_shifts.length).toBeGreaterThan(0);
+    expect(out.conflicting_shifts.length + (out.omitted_preview_details?.conflicting_shifts ?? 0)).toBe(300);
+  });
+
+  it('works for a preview with no skipped_dates field', () => {
+    const shift = { shift_id: 's', reason: 'r'.repeat(200) };
+    const data = preview({ conflicting_shifts: Array.from({ length: 300 }, () => shift) });
+    delete (data as Record<string, unknown>).skipped_dates;
+    const out = fitPreviewToLimit(data, 20_000);
+    expect('skipped_dates' in out).toBe(false);
+    expect(JSON.stringify(out).length).toBeLessThan(20_000);
   });
 });
 

@@ -223,74 +223,18 @@ describe('scheduledCostInputs', () => {
   });
 });
 
-describe('groupShiftsByRestaurantDay local time and position flags', () => {
-  const base = {
-    id: 's1',
-    start_time: '2026-12-05T23:00:00Z',
-    end_time: '2026-12-06T05:00:00Z',
-    status: 'scheduled',
-  };
-
-  it('adds the local times and the tz to each row, and keeps the UTC times', () => {
-    const byDate = groupShiftsByRestaurantDay(
-      [{ ...base, position: 'Server', employee: { name: 'Ana', position: 'Server' } }],
-      'America/Chicago',
-    );
-    expect(byDate['2026-12-05'][0]).toMatchObject({
-      start_time: '2026-12-05T23:00:00Z',
-      end_time: '2026-12-06T05:00:00Z',
-      start_time_local: '2026-12-05T17:00:00-06:00',
-      end_time_local: '2026-12-05T23:00:00-06:00',
-      tz: 'America/Chicago',
-      position_mismatch: false,
-    });
-    expect(byDate['2026-12-05'][0]).not.toHaveProperty('shift_position');
-  });
-
-  it('flags a shift position that differs from the employee position, with both values', () => {
-    const byDate = groupShiftsByRestaurantDay(
-      [{ ...base, position: 'Bartender', employee: { name: 'Ana', position: 'Server' } }],
-      'America/Chicago',
-    );
-    expect(byDate['2026-12-05'][0]).toMatchObject({
-      position: 'Bartender',
-      position_mismatch: true,
-      shift_position: 'Bartender',
-      employee_position: 'Server',
-    });
-  });
-
-  it('does not flag a shift with no position, and keeps the employee position fallback', () => {
-    const byDate = groupShiftsByRestaurantDay(
-      [{ ...base, position: null, employee: { name: 'Ana', position: 'Server' } }],
-      'America/Chicago',
-    );
-    expect(byDate['2026-12-05'][0]).toMatchObject({ position: 'Server', position_mismatch: false });
-  });
-});
-
 describe('fitOverviewToLimit', () => {
   const LIMIT = OVERVIEW_TEXT_LIMIT;
 
-  /**
-   * A ScheduleShiftRow plus the 4 local-time fields that the open scheduling-read
-   * work adds to each row. The larger row is the stricter case for the limit.
-   */
-  type FixtureRow = ScheduleShiftRow & {
-    start_time_local: string;
-    end_time_local: string;
-    tz: string;
-    position_mismatch: boolean;
-  };
-
-  const shiftRow = (day: string, i: number): FixtureRow => ({
+  // A row in the shape that groupShiftsByRestaurantDay makes, with one conflict.
+  const shiftRow = (day: string, i: number): ScheduleShiftRow => ({
     id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
     employee_name: `Employee ${i}`,
     position: 'Server',
     start_time: `${day}T15:00:00+00:00`,
     end_time: `${day}T23:00:00+00:00`,
-    start_time_local: `${day}T10:00:00`,
-    end_time_local: `${day}T18:00:00`,
+    start_time_local: `${day}T10:00:00-05:00`,
+    end_time_local: `${day}T18:00:00-05:00`,
     tz: 'America/Chicago',
     position_mismatch: false,
     status: 'scheduled',
@@ -531,5 +475,51 @@ describe('fitOverviewToLimit', () => {
       { table: 'shifts', summary: '99999 shifts with conflicts' },
     ];
     expect(OVERVIEW_TEXT_LIMIT + size({ ok: true, evidence })).toBeLessThan(MAX_TOOL_TEXT_CHARS);
+  });
+});
+
+describe('groupShiftsByRestaurantDay local time and position flags', () => {
+  const base = {
+    id: 's1',
+    start_time: '2026-12-05T23:00:00Z',
+    end_time: '2026-12-06T05:00:00Z',
+    status: 'scheduled',
+  };
+
+  it('adds the local times and the tz to each row, and keeps the UTC times', () => {
+    const byDate = groupShiftsByRestaurantDay(
+      [{ ...base, position: 'Server', employee: { name: 'Ana', position: 'Server' } }],
+      'America/Chicago',
+    );
+    expect(byDate['2026-12-05'][0]).toMatchObject({
+      start_time: '2026-12-05T23:00:00Z',
+      end_time: '2026-12-06T05:00:00Z',
+      start_time_local: '2026-12-05T17:00:00-06:00',
+      end_time_local: '2026-12-05T23:00:00-06:00',
+      tz: 'America/Chicago',
+      position_mismatch: false,
+    });
+    expect(byDate['2026-12-05'][0]).not.toHaveProperty('shift_position');
+  });
+
+  it('flags a shift position that differs from the employee position, with both values', () => {
+    const byDate = groupShiftsByRestaurantDay(
+      [{ ...base, position: 'Bartender', employee: { name: 'Ana', position: 'Server' } }],
+      'America/Chicago',
+    );
+    expect(byDate['2026-12-05'][0]).toMatchObject({
+      position: 'Bartender',
+      position_mismatch: true,
+      shift_position: 'Bartender',
+      employee_position: 'Server',
+    });
+  });
+
+  it('does not flag a shift with no position, and keeps the employee position fallback', () => {
+    const byDate = groupShiftsByRestaurantDay(
+      [{ ...base, position: null, employee: { name: 'Ana', position: 'Server' } }],
+      'America/Chicago',
+    );
+    expect(byDate['2026-12-05'][0]).toMatchObject({ position: 'Server', position_mismatch: false });
   });
 });

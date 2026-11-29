@@ -519,7 +519,7 @@ describe('fitToLimit', () => {
     expect(out).toHaveProperty('coverage');
     expect(out.omitted_sections).toContain('roster.weekly_hours');
     expect((out.roster as Record<string, unknown>[])[0]).not.toHaveProperty('weekly_hours');
-    expect((out.roster as unknown[]).length).toBe(40);
+    expect(out.roster as unknown[]).toHaveLength(40);
   });
   it('does not set truncated when nothing is deleted', () => {
     const out = fitToLimit({ roster: [], availability: [], time_off: [], conflicts: [] }, 40_000);

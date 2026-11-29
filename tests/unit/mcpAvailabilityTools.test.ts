@@ -8,6 +8,8 @@ import {
   exceptionUtcToLocal,
   uiShows,
   shiftConflicts,
+  shiftSegments,
+  segmentReason,
   recurringTargetDates,
   overnightCarryEnds,
   fitReadToLimit,
@@ -225,6 +227,13 @@ describe('exceptionWindowLocalToUtc', () => {
     expect(accepted).toBeGreaterThan(0);
   });
 
+  it('rejects a fall window whose start and end give the same UTC clock', () => {
+    // 2027-11-07 01:30 (first occurrence, 06:30Z) to 2027-11-08 00:30 CST (06:30Z).
+    const r = exceptionWindowLocalToUtc('2027-11-07', '01:30', '00:30', TZ);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.message).toMatch(/same stored time/);
+  });
+
   it('anchors an end at 00:00 to the next date', () => {
     expect(exceptionWindowLocalToUtc('2027-03-14', '20:00', '00:00', TZ)).toEqual({
       ok: true,
@@ -316,15 +325,27 @@ describe('shiftConflicts', () => {
     position: 'Server',
     status: 'published',
   });
+  const FRI = 5;
+  const SAT = 6;
+  type Rows = Record<number, { available: boolean; start: string | null; end: string | null }[]>;
+  const model = (recurring: Rows, exceptions: Record<string, { available: boolean; start: string | null; end: string | null }> = {}) => ({
+    recurring: new Map(Object.entries(recurring).map(([k, v]) => [Number(k), v])),
+    exceptions: new Map(Object.entries(exceptions)),
+  });
+  const win = (start: string, end: string) => ({ available: true, start, end });
+  const closed = { available: false, start: null, end: null };
+  const onFriday = (s: { date: string }) => s.date === '2026-12-04';
+  const check = (shifts: ReturnType<typeof shift>[], rows: Rows, touches = onFriday) =>
+    shiftConflicts(shifts, TZ, model(rows), touches);
 
   it('returns no conflict for a shift inside the window', () => {
     const shifts = [shift('a', '2026-12-04T16:00:00Z', '2026-12-05T00:00:00Z')];
-    expect(shiftConflicts(shifts, { available: true, start: '10:00', end: '18:00' }, TZ)).toEqual([]);
+    expect(check(shifts, { [FRI]: [win('10:00', '18:00')] })).toEqual([]);
   });
 
   it('flags a shift that ends after the window', () => {
     const shifts = [shift('b', '2026-12-04T23:00:00Z', '2026-12-05T05:00:00Z')];
-    expect(shiftConflicts(shifts, { available: true, start: '10:00', end: '18:00' }, TZ)).toEqual([
+    expect(check(shifts, { [FRI]: [win('10:00', '18:00')] })).toEqual([
       {
         shift_id: 'b',
         date: '2026-12-04',
@@ -339,31 +360,33 @@ describe('shiftConflicts', () => {
 
   it('flags a shift that starts before the window', () => {
     const shifts = [shift('c', '2026-12-04T14:00:00Z', '2026-12-04T20:00:00Z')];
-    const out = shiftConflicts(shifts, { available: true, start: '10:00', end: '18:00' }, TZ);
+    const out = check(shifts, { [FRI]: [win('10:00', '18:00')] });
     expect(out.map((c) => [c.shift_id, c.start, c.reason])).toEqual([['c', '08:00', 'starts before 10:00']]);
   });
 
   it('accepts a shift inside an overnight window that ends on the next day', () => {
-    // Local 2026-12-04 20:00 to 2026-12-05 01:30.
+    // Local 2026-12-04 20:00 to 2026-12-05 01:30. The Saturday part uses the Friday carry.
     const shifts = [shift('d', '2026-12-05T02:00:00Z', '2026-12-05T07:30:00Z')];
-    expect(shiftConflicts(shifts, { available: true, start: '18:00', end: '02:00' }, TZ)).toEqual([]);
+    expect(check(shifts, { [FRI]: [win('18:00', '02:00')] })).toEqual([]);
   });
 
   it('flags a shift that runs past the end of an overnight window', () => {
     // Local 2026-12-04 22:00 to 2026-12-05 03:00.
     const shifts = [shift('e', '2026-12-05T04:00:00Z', '2026-12-05T09:00:00Z')];
-    const out = shiftConflicts(shifts, { available: true, start: '18:00', end: '02:00' }, TZ);
-    expect(out.map((c) => [c.shift_id, c.reason])).toEqual([['e', 'ends after 02:00']]);
+    const out = check(shifts, { [FRI]: [win('18:00', '02:00')] });
+    expect(out.map((c) => [c.shift_id, c.reason])).toEqual([['e', 'ends after 02:00 (on 2026-12-05)']]);
   });
 
   it('treats a 00:00 end as midnight at the end of the day', () => {
-    // Local 2026-12-04 16:00 to 2026-12-05 00:00.
+    // Local 2026-12-04 16:00 to 2026-12-05 00:00: no Saturday part.
     const ok = [shift('f', '2026-12-04T22:00:00Z', '2026-12-05T06:00:00Z')];
-    expect(shiftConflicts(ok, { available: true, start: '10:00', end: '00:00' }, TZ)).toEqual([]);
-    // Local 2026-12-04 18:00 to 2026-12-05 00:30.
+    expect(check(ok, { [FRI]: [win('10:00', '00:00')], [SAT]: [closed] })).toEqual([]);
+    // Local 2026-12-04 18:00 to 2026-12-05 00:30. The Saturday part fails on a closed Saturday.
     const late = [shift('g', '2026-12-05T00:00:00Z', '2026-12-05T06:30:00Z')];
-    const out = shiftConflicts(late, { available: true, start: '10:00', end: '00:00' }, TZ);
-    expect(out.map((c) => [c.shift_id, c.reason])).toEqual([['g', 'ends after 00:00']]);
+    const out = check(late, { [FRI]: [win('10:00', '00:00')], [SAT]: [closed] });
+    expect(out.map((c) => [c.shift_id, c.reason])).toEqual([['g', 'unavailable on this day (on 2026-12-05)']]);
+    // A Saturday with no rows has no conflict (the RPC rule).
+    expect(check(late, { [FRI]: [win('10:00', '00:00')] })).toEqual([]);
   });
 
   it('flags every shift on a closed day', () => {
@@ -371,7 +394,7 @@ describe('shiftConflicts', () => {
       shift('h', '2026-12-04T16:00:00Z', '2026-12-04T20:00:00Z'),
       shift('i', '2026-12-04T22:00:00Z', '2026-12-05T02:00:00Z'),
     ];
-    const out = shiftConflicts(shifts, { available: false }, TZ);
+    const out = check(shifts, { [FRI]: [closed] });
     expect(out.map((c) => [c.shift_id, c.reason])).toEqual([
       ['h', 'unavailable on this day'],
       ['i', 'unavailable on this day'],
@@ -380,20 +403,78 @@ describe('shiftConflicts', () => {
 
   it('accepts an early shift inside the overnight window of the previous day', () => {
     // Local 2026-12-05 01:00 to 02:30. Friday 20:00-03:00 covers it (RPC step 3c).
+    const onSaturday = (s: { date: string }) => s.date === '2026-12-05';
     const shifts = [shift('k', '2026-12-05T07:00:00Z', '2026-12-05T08:30:00Z')];
-    const window = { available: true as const, start: '10:00', end: '18:00' };
-    expect(shiftConflicts(shifts, window, TZ).map((c) => c.reason)).toEqual(['starts before 10:00']);
-    expect(shiftConflicts(shifts, window, TZ, ['03:00'])).toEqual([]);
-    // A shift that runs past the carry-over end is still a conflict.
+    const sat = { [SAT]: [win('10:00', '18:00')] };
+    expect(check(shifts, sat, onSaturday).map((c) => c.reason)).toEqual(['starts before 10:00']);
+    expect(check(shifts, { ...sat, [FRI]: [win('20:00', '03:00')] }, onSaturday)).toEqual([]);
+    // The carry covers a closed Saturday too.
+    expect(check(shifts, { [SAT]: [closed], [FRI]: [win('20:00', '03:00')] }, onSaturday)).toEqual([]);
+    // A shift that runs past the carry end is still a conflict.
     const late = [shift('l', '2026-12-05T07:00:00Z', '2026-12-05T10:00:00Z')];
-    expect(shiftConflicts(late, window, TZ, ['03:00']).map((c) => c.shift_id)).toEqual(['l']);
+    expect(check(late, { ...sat, [FRI]: [win('20:00', '03:00')] }, onSaturday).map((c) => c.shift_id)).toEqual(['l']);
   });
 
   it('uses the local start date of the shift', () => {
     // Local 2026-12-04 21:00, which is 2026-12-05 in UTC.
     const shifts = [shift('j', '2026-12-05T03:00:00Z', '2026-12-05T05:00:00Z')];
-    const out = shiftConflicts(shifts, { available: false }, TZ);
+    const out = check(shifts, { [FRI]: [closed] });
     expect(out[0].date).toBe('2026-12-04');
+  });
+
+  it('skips a shift with no part on a target date', () => {
+    const shifts = [shift('m', '2026-12-05T16:00:00Z', '2026-12-05T20:00:00Z')];
+    expect(check(shifts, { [SAT]: [closed] })).toEqual([]);
+  });
+
+  it('checks an exception date with the exception, not the weekday rows', () => {
+    // Local 2026-12-04 17:00 to 23:00. The Friday row is closed, the exception is open.
+    const shifts = [shift('n', '2026-12-04T23:00:00Z', '2026-12-05T05:00:00Z')];
+    const m = model({ [FRI]: [closed] }, { '2026-12-04': win('16:00', '23:30') });
+    expect(shiftConflicts(shifts, TZ, m, onFriday)).toEqual([]);
+    const shut = model({ [FRI]: [win('10:00', '23:30')] }, { '2026-12-04': closed });
+    expect(shiftConflicts(shifts, TZ, shut, onFriday).map((c) => c.reason)).toEqual(['unavailable on this day']);
+  });
+});
+
+describe('shiftSegments', () => {
+  const shift = (start: string, end: string) => ({ id: 's', start_time: start, end_time: end, position: null, status: null });
+
+  it('splits a shift at local midnight', () => {
+    // Local 2026-12-04 22:00 to 2026-12-05 01:00.
+    expect(shiftSegments(shift('2026-12-05T04:00:00Z', '2026-12-05T07:00:00Z'), TZ)).toEqual([
+      { date: '2026-12-04', start: '2026-12-04 22:00', end: '2026-12-05 00:00' },
+      { date: '2026-12-05', start: '2026-12-05 00:00', end: '2026-12-05 01:00' },
+    ]);
+  });
+
+  it('gives no part on the end date for a 00:00 end', () => {
+    expect(shiftSegments(shift('2026-12-04T22:00:00Z', '2026-12-05T06:00:00Z'), TZ)).toEqual([
+      { date: '2026-12-04', start: '2026-12-04 16:00', end: '2026-12-05 00:00' },
+    ]);
+  });
+
+  it('splits at local midnight on the fall change date 2027-11-07 in America/Chicago', () => {
+    // Local 2027-11-06 22:00 CDT (03:00Z) to 2027-11-07 03:00 CST (09:00Z).
+    expect(shiftSegments(shift('2027-11-07T03:00:00Z', '2027-11-07T09:00:00Z'), TZ)).toEqual([
+      { date: '2027-11-06', start: '2027-11-06 22:00', end: '2027-11-07 00:00' },
+      { date: '2027-11-07', start: '2027-11-07 00:00', end: '2027-11-07 03:00' },
+    ]);
+  });
+});
+
+describe('segmentReason', () => {
+  it('has no conflict on a weekday with no rows and no carry', () => {
+    const m = { recurring: new Map(), exceptions: new Map() };
+    expect(segmentReason({ date: '2026-12-05', start: '2026-12-05 00:00', end: '2026-12-05 01:00' }, m)).toBeNull();
+  });
+
+  it('names the latest carry end when only a carry exists and it is too short', () => {
+    const m = {
+      recurring: new Map([[5, [{ available: true, start: '20:00', end: '02:00' }, { available: true, start: '21:00', end: '03:00' }]]]),
+      exceptions: new Map(),
+    };
+    expect(segmentReason({ date: '2026-12-05', start: '2026-12-05 00:00', end: '2026-12-05 04:00' }, m)).toBe('ends after 03:00');
   });
 });
 
@@ -413,6 +494,12 @@ describe('recurringTargetDates', () => {
       '2026-12-12',
       '2026-12-19',
     ]);
+  });
+
+  it('covers 29 days when the caller asks for the W+1 range', () => {
+    // 2026-11-28 is a Saturday. Today + 28 is the Saturday 2026-12-26.
+    expect(recurringTargetDates('2026-11-28', 6, [], 29).dates).toContain('2026-12-26');
+    expect(recurringTargetDates('2026-11-28', 6, []).dates).not.toContain('2026-12-26');
   });
 
   it('moves an exception date into skipped_dates', () => {

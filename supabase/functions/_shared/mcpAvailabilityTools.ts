@@ -251,6 +251,12 @@ export function exceptionWindowLocalToUtc(
   const endDate = end <= start ? addDays(date, 1) : date;
   const e = exceptionLocalToUtc(endDate, end, tz);
   if (!e.ok) return e;
+  // On the fall change date, two different local clocks can give the same UTC clock.
+  if (s.utc === e.utc) {
+    return fail(
+      `${start} to ${end} on ${date} gives the same stored time for the start and the end in ${tz}, because the clocks move back. Pick a different time.`,
+    );
+  }
   // Read-back check: the stored values must read back as the input.
   const back = exceptionUtcToLocal(date, s.utc, e.utc, tz);
   if (!back.ok || back.start !== start || back.end !== end) {
@@ -326,10 +332,6 @@ export type ConflictShift = {
   status: string | null;
 };
 
-export type ConflictWindow =
-  | { available: false }
-  | { available: true; start: string; end: string };
-
 export type ShiftConflict = {
   shift_id: string;
   date: string;
@@ -340,7 +342,32 @@ export type ShiftConflict = {
   reason: string;
 };
 
-/** The reason a shift is outside a local window, or null when it is inside. */
+/** A recurring row with local clocks. A null clock is a data problem. */
+export type DayRow = { available: boolean; start: string | null; end: string | null };
+
+/**
+ * The exception of one date with local clocks, as RPC step 3a reads it.
+ * An available exception with a null clock has no window check.
+ */
+export type ExceptionDay = { available: boolean; start: string | null; end: string | null };
+
+/** The availability rows that the conflict check reads, as the conflict RPC reads them. */
+export type AvailabilityModel = {
+  /** The recurring rows of each weekday (0 = sunday). */
+  recurring: Map<number, DayRow[]>;
+  /** The exception of each date. The RPC reads one row for each date. */
+  exceptions: Map<string, ExceptionDay>;
+};
+
+/** One local-date part of a shift. `start` and `end` are `YYYY-MM-DD HH:MM` wall clocks. */
+export type ShiftSegment = { date: string; start: string; end: string };
+
+/** The weekday (0 = sunday) of a `YYYY-MM-DD` date. */
+function weekday(date: string): number {
+  return new Date(`${date}T00:00:00Z`).getUTCDay();
+}
+
+/** The reason a part of a shift is outside a local window, or null when it is inside. */
 function windowReason(localStart: string, localEnd: string, date: string, start: string, end: string): string | null {
   const endDate = end <= start ? addDays(date, 1) : date;
   if (localStart < `${date} ${start}`) return `starts before ${start}`;
@@ -348,116 +375,144 @@ function windowReason(localStart: string, localEnd: string, date: string, start:
   return null;
 }
 
-function conflictRow(shift: ConflictShift, localStart: string, localEnd: string, reason: string): ShiftConflict {
+/** The local start and the local end of a shift, `YYYY-MM-DD HH:MM`. */
+function localShift(shift: ConflictShift, tz: string): { localStart: string; localEnd: string } {
   return {
-    shift_id: shift.id,
-    date: localStart.slice(0, 10),
-    start: localStart.slice(11),
-    end: localEnd.slice(11),
-    position: shift.position,
-    status: shift.status,
-    reason,
+    localStart: formatIn(new Date(shift.start_time), tz, true),
+    localEnd: formatIn(new Date(shift.end_time), tz, true),
   };
 }
 
 /**
- * Find the shifts that are not inside a local availability window.
- * A shift belongs to its local start date. The check uses the rule of the
- * conflict RPC: wall clock values, and a window with `end <= start` ends on
- * the next day (so a 00:00 end is midnight at the end of the day).
- *
- * `carryEnds` holds the local end clocks of the overnight windows of the
- * previous weekday (step 3c of the conflict RPC). Such a window covers the
- * early hours of the shift date, so a shift that ends before one of these
- * clocks is not a conflict. This applies also on an unavailable day, because
- * the RPC accepts that shift.
+ * Split a shift at local midnight, like step 3 of the conflict RPC.
+ * A shift that ends at 00:00 has no part on its end date.
+ */
+export function shiftSegments(shift: ConflictShift, tz: string): ShiftSegment[] {
+  const { localStart, localEnd } = localShift(shift, tz);
+  const first = localStart.slice(0, 10);
+  let last = localEnd.slice(0, 10);
+  if (localEnd.slice(11) === "00:00" && localEnd > localStart) last = addDays(last, -1);
+  const out: ShiftSegment[] = [];
+  for (let date = first; date <= last; date = addDays(date, 1)) {
+    const dayStart = `${date} 00:00`;
+    const dayEnd = `${addDays(date, 1)} 00:00`;
+    out.push({
+      date,
+      start: localStart > dayStart ? localStart : dayStart,
+      end: localEnd < dayEnd ? localEnd : dayEnd,
+    });
+  }
+  return out;
+}
+
+/**
+ * The end clocks of the overnight windows that spill into the next day: the
+ * rule of step 3c of the conflict RPC (`end <= start` and `end <> 00:00`).
+ */
+export function overnightCarryEnds(
+  rows: { start_time_local: string | null; end_time_local: string | null }[],
+): string[] {
+  const ends: string[] = [];
+  for (const row of rows) {
+    const start = hhmm(row.start_time_local);
+    const end = hhmm(row.end_time_local);
+    if (start && end && end <= start && end !== "00:00") ends.push(end);
+  }
+  return ends;
+}
+
+/** The carry ends of the available rows of one weekday. */
+function carryEndsOf(rows: DayRow[]): string[] {
+  return overnightCarryEnds(
+    rows.filter((r) => r.available).map((r) => ({ start_time_local: r.start, end_time_local: r.end })),
+  );
+}
+
+/**
+ * The reason a part of a shift is a conflict, or null. The rule is step 3 of
+ * the conflict RPC for one local date:
+ * 3a. The exception of the date has priority. An unavailable exception is a
+ *     conflict. An available exception needs the part inside its window.
+ * 3b. Else the part must be inside one available recurring row of the weekday.
+ * 3c. Else an overnight row of the previous weekday can cover the part. This
+ *     applies also when the weekday is unavailable.
+ * A weekday with no rows and no carry has no conflict.
+ */
+export function segmentReason(segment: ShiftSegment, model: AvailabilityModel): string | null {
+  const exception = model.exceptions.get(segment.date);
+  if (exception) {
+    if (!exception.available) return "unavailable on this day";
+    if (!exception.start || !exception.end) return null;
+    return windowReason(segment.start, segment.end, segment.date, exception.start, exception.end);
+  }
+  const rows = model.recurring.get(weekday(segment.date)) ?? [];
+  const reasons = rows.filter((r) => r.available).map((w) =>
+    w.start && w.end
+      ? windowReason(segment.start, segment.end, segment.date, w.start, w.end)
+      : "outside the availability window"
+  );
+  if (reasons.some((r) => r === null)) return null;
+  const carryEnds = carryEndsOf(model.recurring.get((weekday(segment.date) + 6) % 7) ?? []);
+  if (carryEnds.some((e) => segment.end <= `${segment.date} ${e}`)) return null;
+  if (reasons.length > 0) return reasons[0];
+  if (carryEnds.length > 0) return `ends after ${carryEnds.reduce((a, b) => (a > b ? a : b))}`;
+  if (rows.some((r) => !r.available)) return "unavailable on this day";
+  return null;
+}
+
+/**
+ * Find the shifts that the conflict RPC flags. The function checks only the
+ * shifts with a part for which `touches` is true. It checks every part of
+ * such a shift against the rows of its own date, and it reports the first
+ * part that fails, like the RPC. `date` is the local start date of the shift.
+ * When the failing part is on a later date, the reason names that date.
  */
 export function shiftConflicts(
   shifts: ConflictShift[],
-  window: ConflictWindow,
   tz: string,
-  carryEnds: string[] = [],
+  model: AvailabilityModel,
+  touches: (segment: ShiftSegment) => boolean,
 ): ShiftConflict[] {
   const out: ShiftConflict[] = [];
   for (const shift of shifts) {
-    const { localStart, localEnd, date } = localShift(shift, tz);
-    let reason = window.available
-      ? windowReason(localStart, localEnd, date, window.start, window.end)
-      : "unavailable on this day";
-    if (reason && coveredByCarry(localEnd, date, carryEnds)) reason = null;
-    if (reason) out.push(conflictRow(shift, localStart, localEnd, reason));
-  }
-  return out;
-}
-
-/** The local start, the local end, and the local start date of a shift. */
-function localShift(shift: ConflictShift, tz: string): { localStart: string; localEnd: string; date: string } {
-  const localStart = formatIn(new Date(shift.start_time), tz, true);
-  const localEnd = formatIn(new Date(shift.end_time), tz, true);
-  return { localStart, localEnd, date: localStart.slice(0, 10) };
-}
-
-/** True when an overnight window of the previous weekday covers the shift end (RPC step 3c). */
-function coveredByCarry(localEnd: string, date: string, carryEnds: string[]): boolean {
-  return carryEnds.some((e) => localEnd <= `${date} ${e}`);
-}
-
-/** A recurring row with local clocks. A null clock is a data problem. */
-export type DayRow = { available: boolean; start: string | null; end: string | null };
-
-/**
- * The conflicts on the day after a recurring change to weekday W.
- * The function checks only the shifts on `dates` that start before one of
- * `checkEnds` (the old and the new overnight ends of W). It evaluates each
- * shift like steps 3b and 3c of the conflict RPC. First it uses the rows of
- * the shift weekday, then the new overnight ends of W (`carryEnds`).
- * A day with no rows has no conflict.
- */
-export function nextDayConflicts(
-  shifts: ConflictShift[],
-  tz: string,
-  opts: { dayRows: DayRow[]; carryEnds: string[]; checkEnds: string[]; dates: Set<string> },
-): ShiftConflict[] {
-  const { dayRows, carryEnds, checkEnds, dates } = opts;
-  const out: ShiftConflict[] = [];
-  if (checkEnds.length === 0) return out;
-  const windows = dayRows.filter((r) => r.available);
-  const hasUnavailable = dayRows.some((r) => !r.available);
-  for (const shift of shifts) {
-    const { localStart, localEnd, date } = localShift(shift, tz);
-    if (!dates.has(date)) continue;
-    if (!checkEnds.some((e) => localStart < `${date} ${e}`)) continue;
-    // Step 3b: the rows of the shift weekday.
-    const reasons = windows.map((w) =>
-      w.start && w.end ? windowReason(localStart, localEnd, date, w.start, w.end) : "outside the availability window"
-    );
-    if (reasons.some((r) => r === null)) continue;
-    // Step 3c: the new overnight windows of the previous weekday.
-    if (coveredByCarry(localEnd, date, carryEnds)) continue;
-    let reason: string | null = null;
-    if (reasons.length > 0) reason = reasons[0];
-    else if (carryEnds.length > 0) reason = `ends after ${carryEnds.reduce((a, b) => (a > b ? a : b))}`;
-    else if (hasUnavailable) reason = "unavailable on this day";
-    if (reason) out.push(conflictRow(shift, localStart, localEnd, reason));
+    const segments = shiftSegments(shift, tz);
+    if (!segments.some(touches)) continue;
+    for (const segment of segments) {
+      const reason = segmentReason(segment, model);
+      if (!reason) continue;
+      const { localStart, localEnd } = localShift(shift, tz);
+      const date = localStart.slice(0, 10);
+      out.push({
+        shift_id: shift.id,
+        date,
+        start: localStart.slice(11),
+        end: localEnd.slice(11),
+        position: shift.position,
+        status: shift.status,
+        reason: segment.date === date ? reason : `${reason} (on ${segment.date})`,
+      });
+      break;
+    }
   }
   return out;
 }
 
 /**
- * The dates on weekday `dow` from `today` to 27 days later (28 days).
- * A date with an exception goes into `skipped_dates`.
+ * The dates on weekday `dow` from `today` to `days - 1` days later
+ * (28 days by default). A date with an exception goes into `skipped_dates`.
  */
 export function recurringTargetDates(
   today: string,
   dow: number,
   exceptionDates: string[],
+  days = 28,
 ): { dates: string[]; skipped_dates: { date: string; reason: string }[] } {
   const exceptions = new Set(exceptionDates);
   const dates: string[] = [];
   const skipped_dates: { date: string; reason: string }[] = [];
-  for (let i = 0; i < 28; i++) {
+  for (let i = 0; i < days; i++) {
     const date = addDays(today, i);
-    if (new Date(`${date}T00:00:00Z`).getUTCDay() !== dow) continue;
+    if (weekday(date) !== dow) continue;
     if (exceptions.has(date)) {
       skipped_dates.push({ date, reason: "exception on this date has priority" });
     } else {
@@ -814,7 +869,11 @@ export function fitReadToLimit<T extends { recurring: unknown[]; exceptions: unk
   return build(recurringCount, 0);
 }
 
-/** Read the shifts of an employee that start from `fromDate` to `toDate` (local dates, both included). */
+/**
+ * Read the shifts of an employee that start near `fromDate` to `toDate`
+ * (local dates). The UTC range is one day wider on each side. The caller
+ * picks the shifts by their local parts.
+ */
 async function loadShifts(
   client: AvailabilityClient,
   restaurantId: string,
@@ -822,7 +881,6 @@ async function loadShifts(
   fromDate: string,
   toDate: string,
 ): Promise<{ shifts: ConflictShift[]; capped: boolean }> {
-  // A wide UTC range, then a filter on the local start date.
   const res = await client.from("shifts")
     .select("id, start_time, end_time, position, status")
     .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
@@ -833,6 +891,83 @@ async function loadShifts(
   if (res.error) dbFail("shifts", res.error);
   const rows = (res.data ?? []) as ConflictShift[];
   return { shifts: rows.slice(0, SHIFT_CAP), capped: rows.length > SHIFT_CAP };
+}
+
+/** Read all recurring rows of an employee, ordered by weekday and id. */
+async function loadRecurringRows(
+  client: AvailabilityClient,
+  restaurantId: string,
+  employeeId: string,
+): Promise<RecurringRow[]> {
+  const res = await client.from("employee_availability")
+    .select(RECURRING_COLUMNS)
+    .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
+    .order("day_of_week").order("id");
+  if (res.error) dbFail("availability", res.error);
+  return (res.data ?? []) as RecurringRow[];
+}
+
+/** Read the exceptions of an employee from `fromDate` to `toDate` (both included), ordered by date and id. */
+async function loadExceptionRows(
+  client: AvailabilityClient,
+  restaurantId: string,
+  employeeId: string,
+  fromDate: string,
+  toDate: string,
+): Promise<ExceptionRow[]> {
+  const res = await client.from("availability_exceptions")
+    .select(EXCEPTION_COLUMNS)
+    .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
+    .gte("date", fromDate).lte("date", toDate)
+    .order("date").order("id");
+  if (res.error) dbFail("availability exceptions", res.error);
+  return (res.data ?? []) as ExceptionRow[];
+}
+
+/** The local clocks of recurring rows. */
+function dayRowsOf(rows: RecurringRow[]): DayRow[] {
+  return rows.map((r) => ({ available: r.is_available, start: hhmm(r.start_time_local), end: hhmm(r.end_time_local) }));
+}
+
+/** Group recurring rows by weekday. */
+function dayRowsByWeekday(rows: RecurringRow[]): Map<number, DayRow[]> {
+  const out = new Map<number, DayRow[]>();
+  for (const row of rows) {
+    const list = out.get(row.day_of_week) ?? [];
+    list.push(...dayRowsOf([row]));
+    out.set(row.day_of_week, list);
+  }
+  return out;
+}
+
+/**
+ * An exception as RPC step 3a reads it. The RPC anchors each stored UTC clock
+ * to the exception date, so on a time change date the window can differ from
+ * the input by one hour. A null clock gives no window check.
+ */
+function exceptionDay(
+  date: string,
+  available: boolean,
+  startUtc: string | null,
+  endUtc: string | null,
+  tz: string,
+): ExceptionDay {
+  if (!available) return { available: false, start: null, end: null };
+  return {
+    available: true,
+    start: startUtc ? uiShows(date, startUtc, tz) : null,
+    end: endUtc ? uiShows(date, endUtc, tz) : null,
+  };
+}
+
+/** The exception of each date. The rows come ordered by date and id, and the first row of a date wins. */
+function exceptionDays(rows: ExceptionRow[], tz: string): Map<string, ExceptionDay> {
+  const out = new Map<string, ExceptionDay>();
+  for (const row of rows) {
+    if (out.has(row.date)) continue;
+    out.set(row.date, exceptionDay(row.date, row.is_available, row.start_time, row.end_time, tz));
+  }
+  return out;
 }
 
 function confirmFlags(args: Record<string, unknown>):
@@ -982,57 +1117,43 @@ export async function runUpdateAvailability(
   if ("ok" in tokenRes) return tokenRes;
 
   const today = localDate(now, tz);
-  const lastDate = addDays(today, 27);
-  const prevDay = (input.day_of_week + 6) % 7;
-  const nextDay = (input.day_of_week + 1) % 7;
-  const [employee, beforeRes, prevDayRes, nextDayRes, exceptionsRes, shiftRes] = await Promise.all([
+  const day = input.day_of_week;
+  const nextDay = (day + 1) % 7;
+  // The shifts that touch a target date can start on the day before it and
+  // end on the day after it. Read the exceptions of those dates too.
+  const [employee, recurringRes, exceptionsRes, shiftRes] = await Promise.all([
     loadEmployee(client, restaurantId, employeeId),
-    client.from("employee_availability")
-      .select(RECURRING_COLUMNS)
-      .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
-      .eq("day_of_week", input.day_of_week).order("id"),
-    client.from("employee_availability")
-      .select("start_time_local, end_time_local")
-      .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
-      .eq("day_of_week", prevDay).eq("is_available", true),
-    client.from("employee_availability")
-      .select("is_available, start_time_local, end_time_local")
-      .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
-      .eq("day_of_week", nextDay),
-    client.from("availability_exceptions").select("date")
-      .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
-      .gte("date", today).lte("date", lastDate),
-    loadShifts(client, restaurantId, employeeId, today, lastDate),
+    loadRecurringRows(client, restaurantId, employeeId),
+    loadExceptionRows(client, restaurantId, employeeId, addDays(today, -1), addDays(today, 29)),
+    loadShifts(client, restaurantId, employeeId, addDays(today, -1), addDays(today, 28)),
   ]);
   if (!employee) return employeeNotFound();
-  if (beforeRes.error) dbFail("availability", beforeRes.error);
-  if (prevDayRes.error) dbFail("availability", prevDayRes.error);
-  if (nextDayRes.error) dbFail("availability", nextDayRes.error);
-  if (exceptionsRes.error) dbFail("availability exceptions", exceptionsRes.error);
 
-  const beforeRows = (beforeRes.data ?? []) as RecurringRow[];
-  const exceptionDates = ((exceptionsRes.data ?? []) as { date: string }[]).map((r) => r.date);
-  const target = recurringTargetDates(today, input.day_of_week, exceptionDates);
-  const dates = new Set(target.dates);
-  const window: ConflictWindow = input.available
-    ? { available: true, start: input.start, end: input.end }
-    : { available: false };
-  const conflicts = shiftConflicts(shiftRes.shifts, window, tz, overnightCarryEnds(prevDayRes.data ?? []))
-    .filter((c) => dates.has(c.date));
+  const beforeRows = recurringRes.filter((r) => r.day_of_week === day);
+  // Evaluate with the new row for weekday W and the stored rows for the other days.
+  const model: AvailabilityModel = {
+    recurring: dayRowsByWeekday(recurringRes.filter((r) => r.day_of_week !== day)),
+    exceptions: exceptionDays(exceptionsRes, tz),
+  };
+  const newRow: DayRow = { available: input.available, start: input.start, end: input.end };
+  model.recurring.set(day, [newRow]);
 
-  const next = previewNextDayConflicts({
-    shifts: shiftRes.shifts,
-    tz,
-    input,
-    beforeRows,
-    nextDayRows: (nextDayRes.data ?? []) as NextDayRow[],
-    nextDay,
-    today,
-    exceptionDates,
-  });
-  conflicts.push(...next.conflicts);
+  const exceptionDates = [...model.exceptions.keys()];
+  const target = recurringTargetDates(today, day, exceptionDates);
+  const wDates = new Set(target.dates);
+  // RPC step 3c: the overnight row of W covers the early hours of W+1. Check
+  // the W+1 parts that start before the old or the new overnight end of W.
+  // The W+1 range is one day longer, so the day after the last W date is in it.
+  const checkEnds = [...new Set([...carryEndsOf(dayRowsOf(beforeRows)), ...carryEndsOf([newRow])])];
+  const next = checkEnds.length > 0
+    ? recurringTargetDates(today, nextDay, exceptionDates, 29)
+    : { dates: [], skipped_dates: [] };
+  const nextDates = new Set(next.dates);
+  const touches = (s: ShiftSegment) =>
+    wDates.has(s.date) || (nextDates.has(s.date) && checkEnds.some((e) => s.start < `${s.date} ${e}`));
+  const conflicts = shiftConflicts(shiftRes.shifts, tz, model, touches);
   const skippedDates = [...target.skipped_dates, ...next.skipped_dates]
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((x, y) => x.date.localeCompare(y.date));
 
   return {
     ok: true,
@@ -1041,7 +1162,7 @@ export async function runUpdateAvailability(
       preview: true,
       change: {
         employee: employee.name,
-        day: DAY_NAMES[input.day_of_week],
+        day: DAY_NAMES[day],
         before: beforeRows.map((r) => readRecurringRow(r, employee.name)),
         after: { available: input.available, start: input.available ? input.start : null, end: input.available ? input.end : null, note: input.note },
       },
@@ -1054,59 +1175,6 @@ export async function runUpdateAvailability(
       message: CONFIRM_MESSAGE,
     },
   };
-}
-
-type NextDayRow = Pick<RecurringRow, "is_available" | "start_time_local" | "end_time_local">;
-
-/**
- * The W+1 part of a recurring preview for weekday W (RPC step 3c).
- * The overnight window of W covers the early hours of W+1. The helper checks
- * the W+1 shifts that start before the old or the new overnight end of W.
- * It returns the W+1 conflicts and the W+1 dates with an exception.
- */
-function previewNextDayConflicts(args: {
-  shifts: ConflictShift[];
-  tz: string;
-  input: { available: boolean; start: string | null; end: string | null };
-  beforeRows: RecurringRow[];
-  nextDayRows: NextDayRow[];
-  nextDay: number;
-  today: string;
-  exceptionDates: string[];
-}): { conflicts: ShiftConflict[]; skipped_dates: { date: string; reason: string }[] } {
-  const { input } = args;
-  const newCarryEnds = input.available
-    ? overnightCarryEnds([{ start_time_local: input.start, end_time_local: input.end }])
-    : [];
-  const oldCarryEnds = overnightCarryEnds(args.beforeRows.filter((r) => r.is_available));
-  const checkEnds = [...new Set([...oldCarryEnds, ...newCarryEnds])];
-  if (checkEnds.length === 0) return { conflicts: [], skipped_dates: [] };
-  const next = recurringTargetDates(args.today, args.nextDay, args.exceptionDates);
-  const dayRows = args.nextDayRows
-    .map((r) => ({ available: r.is_available, start: hhmm(r.start_time_local), end: hhmm(r.end_time_local) }));
-  const conflicts = nextDayConflicts(args.shifts, args.tz, {
-    dayRows,
-    carryEnds: newCarryEnds,
-    checkEnds,
-    dates: new Set(next.dates),
-  });
-  return { conflicts, skipped_dates: next.skipped_dates };
-}
-
-/**
- * The end clocks of the overnight windows that spill into the next day: the
- * rule of step 3c of the conflict RPC (`end <= start` and `end <> 00:00`).
- */
-export function overnightCarryEnds(
-  rows: { start_time_local: string | null; end_time_local: string | null }[],
-): string[] {
-  const ends: string[] = [];
-  for (const row of rows) {
-    const start = hhmm(row.start_time_local);
-    const end = hhmm(row.end_time_local);
-    if (start && end && end <= start && end !== "00:00") ends.push(end);
-  }
-  return ends;
 }
 
 /** True when the local clock `local` on `date` occurs two times (the fall change). */
@@ -1189,21 +1257,31 @@ export async function runAddAvailabilityException(
   });
   if ("ok" in tokenRes) return tokenRes;
 
-  const [employee, beforeRes, shiftRes] = await Promise.all([
+  const date = input.date;
+  // A shift that touches the date can start on the day before it and end on
+  // the day after it. Read the rows of those dates too.
+  const [employee, recurringRes, exceptionsRes, shiftRes] = await Promise.all([
     loadEmployee(client, restaurantId, employeeId),
-    client.from("availability_exceptions")
-      .select(EXCEPTION_COLUMNS)
-      .eq("restaurant_id", restaurantId).eq("employee_id", employeeId)
-      .eq("date", input.date).order("id"),
-    loadShifts(client, restaurantId, employeeId, input.date, input.date),
+    loadRecurringRows(client, restaurantId, employeeId),
+    loadExceptionRows(client, restaurantId, employeeId, addDays(date, -2), addDays(date, 2)),
+    loadShifts(client, restaurantId, employeeId, addDays(date, -1), date),
   ]);
   if (!employee) return employeeNotFound();
-  if (beforeRes.error) dbFail("availability exceptions", beforeRes.error);
 
-  const window: ConflictWindow = input.available && input.start && input.end
-    ? { available: true, start: input.start, end: input.end }
-    : { available: false };
-  const conflicts = shiftConflicts(shiftRes.shifts, window, tz).filter((c) => c.date === input.date);
+  const beforeRows = exceptionsRes.filter((r) => r.date === date);
+  // Evaluate with the new exception for the date and the stored rows for the other dates.
+  const model: AvailabilityModel = {
+    recurring: dayRowsByWeekday(recurringRes),
+    exceptions: exceptionDays(exceptionsRes.filter((r) => r.date !== date), tz),
+  };
+  const newDay = exceptionDay(date, input.available, startUtc, endUtc, tz);
+  model.exceptions.set(date, newDay);
+  if (newDay.available && (newDay.start !== input.start || newDay.end !== input.end)) {
+    notes.push(
+      `The clocks change on this date. The shift conflict check reads this exception as ${newDay.start} to ${newDay.end}, so the preview uses that window.`,
+    );
+  }
+  const conflicts = shiftConflicts(shiftRes.shifts, tz, model, (s) => s.date === date);
 
   return {
     ok: true,
@@ -1213,7 +1291,7 @@ export async function runAddAvailabilityException(
       change: {
         employee: employee.name,
         date: input.date,
-        before: ((beforeRes.data ?? []) as ExceptionRow[]).map((r) => readExceptionRow(r, tz, employee.name)),
+        before: beforeRows.map((r) => readExceptionRow(r, tz, employee.name)),
         after: { available: input.available, start: input.start, end: input.end, note: input.note },
       },
       tz,

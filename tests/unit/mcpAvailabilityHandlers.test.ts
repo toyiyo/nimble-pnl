@@ -425,6 +425,109 @@ describe('runUpdateAvailability conflict rules', () => {
   });
 });
 
+describe('per-segment conflict check (RPC step 3)', () => {
+  const token = { availability_write_token: () => ({ data: 't', error: null }) };
+  const row = (id: string, day: number, start: string | null, end: string | null, available = true) => ({
+    id, restaurant_id: R, employee_id: E, day_of_week: day, is_available: available,
+    start_time_local: start, end_time_local: end, notes: null,
+  });
+  const shift = (id: string, start: string, end: string) => ({
+    id, restaurant_id: R, employee_id: E, start_time: start, end_time: end, position: 'Server', status: 'published',
+  });
+  // Friday 2027-03-05 22:00 to Saturday 2027-03-06 01:00 local (CST = UTC-6).
+  const lateFri = shift('sA', '2027-03-06T04:00:00Z', '2027-03-06T07:00:00Z');
+
+  it('Example A: a Friday change gives no conflict when the Saturday row covers the Saturday part', async () => {
+    const { client } = fakeClient({
+      employees, availability_exceptions: [], shifts: [lateFri],
+      employee_availability: [row('a1', 5, '16:00:00', '00:00:00'), row('a2', 6, '00:00:00', '04:00:00')],
+    }, token);
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'friday', start: '16:00', end: '00:00', preview: true }, R, client, TZ, NOW,
+    );
+    expect(res.data.conflicting_shifts).toEqual([]);
+  });
+
+  it('Example B: setting Saturday unavailable flags a Friday shift that runs into Saturday', async () => {
+    // Friday 2027-03-05 18:00 to Saturday 01:00 local.
+    const s = shift('sB', '2027-03-06T00:00:00Z', '2027-03-06T07:00:00Z');
+    const { client } = fakeClient({
+      employees, availability_exceptions: [], shifts: [s],
+      employee_availability: [row('a1', 5, '17:00:00', '00:00:00')],
+    }, token);
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'saturday', unavailable: true, preview: true }, R, client, TZ, NOW,
+    );
+    expect(res.data.conflicting_shifts).toEqual([{
+      shift_id: 'sB', date: '2027-03-05', start: '18:00', end: '01:00',
+      position: 'Server', status: 'published', reason: 'unavailable on this day (on 2027-03-06)',
+    }]);
+  });
+
+  it('flags a shift from the day before when an exception makes the date unavailable', async () => {
+    const { client } = fakeClient({
+      employees, availability_exceptions: [], shifts: [lateFri],
+      // The Friday overnight row covers the Saturday hours, but the exception has priority (step 3a).
+      employee_availability: [row('a1', 5, '20:00:00', '02:00:00')],
+    }, { availability_write_token: () => ({ data: 'tok-x', error: null }) });
+    const res = await runAddAvailabilityException(
+      { employee_id: E, date: '2027-03-06', unavailable: true, preview: true }, R, client, TZ,
+    );
+    expect(res.data.conflicting_shifts).toEqual([{
+      shift_id: 'sA', date: '2027-03-05', start: '22:00', end: '01:00',
+      position: 'Server', status: 'published', reason: 'unavailable on this day (on 2027-03-06)',
+    }]);
+  });
+
+  it('uses the stored exception of the day before for a shift that crosses into the date', async () => {
+    const { client } = fakeClient({
+      employees, shifts: [lateFri], employee_availability: [],
+      // Friday 2027-03-05 exception 16:00 to 23:00 local, stored as UTC clocks.
+      availability_exceptions: [{
+        id: 'x1', restaurant_id: R, employee_id: E, date: '2027-03-05', is_available: true,
+        start_time: '22:00:00', end_time: '05:00:00', reason: null,
+      }],
+    }, { availability_write_token: () => ({ data: 'tok-x', error: null }) });
+    const res = await runAddAvailabilityException(
+      { employee_id: E, date: '2027-03-06', start: '00:00', end: '04:00', preview: true }, R, client, TZ,
+    );
+    expect(res.data.conflicting_shifts.map((c: { reason: string }) => c.reason)).toEqual(['ends after 23:00']);
+  });
+
+  it('checks the Sunday part of a shift on the spring change date 2027-03-14 in America/Chicago', async () => {
+    // Saturday 2027-03-13 20:00 CST to Sunday 2027-03-14 03:00 CDT.
+    const s = shift('sD', '2027-03-14T02:00:00Z', '2027-03-14T08:00:00Z');
+    const tablesFor = (sundayEnd: string) => ({
+      employees, availability_exceptions: [], shifts: [s],
+      employee_availability: [row('a2', 0, '00:00:00', sundayEnd)],
+    });
+    const preview = { employee_id: E, day: 'saturday', start: '18:00', end: '00:00', preview: true };
+    const ok = await runUpdateAvailability(preview, R, fakeClient(tablesFor('04:00:00'), token).client, TZ, NOW);
+    expect(ok.data.conflicting_shifts).toEqual([]);
+    const short = await runUpdateAvailability(preview, R, fakeClient(tablesFor('02:30:00'), token).client, TZ, NOW);
+    expect(short.data.conflicting_shifts).toEqual([{
+      shift_id: 'sD', date: '2027-03-13', start: '20:00', end: '03:00',
+      position: 'Server', status: 'published', reason: 'ends after 02:30 (on 2027-03-14)',
+    }]);
+  });
+
+  it('checks the W+1 date after the last W date of the 28-day range', async () => {
+    // Today + 27 is Sunday 2027-03-28. Monday 2027-03-29 01:00 to 02:30 CDT.
+    const s = shift('sE', '2027-03-29T06:00:00Z', '2027-03-29T07:30:00Z');
+    const { client } = fakeClient({
+      employees, availability_exceptions: [], shifts: [s],
+      employee_availability: [row('a0', 0, '20:00:00', '03:00:00'), row('a1', 1, '10:00:00', '18:00:00')],
+    }, token);
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 'sunday', start: '20:00', end: '00:00', preview: true }, R, client, TZ, NOW,
+    );
+    expect(res.data.conflicting_shifts).toEqual([{
+      shift_id: 'sE', date: '2027-03-29', start: '01:00', end: '02:30',
+      position: 'Server', status: 'published', reason: 'starts before 10:00',
+    }]);
+  });
+});
+
 describe('runAddAvailabilityException', () => {
   const tables = () => ({ employees, availability_exceptions: [], shifts: [] });
 

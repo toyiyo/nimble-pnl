@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(133);
+SELECT plan(134);
 
 SET LOCAL role TO postgres;
 
@@ -980,6 +980,22 @@ SET LOCAL role TO authenticated;
 SELECT is((SELECT count(*)::int FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg))
            WHERE shift_id = '5c300000-0000-0000-0000-000000001804' AND change_type = 'updated'), 2,
   'two edits of one shift in one transaction stay two rows in the log');
+-- A repeated snapshot: notes A -> B -> C -> B in one transaction. The first
+-- and the third rows have the same after snapshot and changed_at, but no
+-- cascade tag, so the log keeps all three.
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published, notes)
+SELECT '5c300000-0000-0000-0000-000000001805', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a',
+       ((ws + 6)::timestamp + interval '14 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 6)::timestamp + interval '18 hours') AT TIME ZONE 'America/Chicago', 'Server', true, 'A'
+FROM cfg;
+UPDATE shifts SET notes = 'B' WHERE id = '5c300000-0000-0000-0000-000000001805';
+UPDATE shifts SET notes = 'C' WHERE id = '5c300000-0000-0000-0000-000000001805';
+UPDATE shifts SET notes = 'B' WHERE id = '5c300000-0000-0000-0000-000000001805';
+SET LOCAL role TO authenticated;
+SELECT is((SELECT count(*)::int FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg))
+           WHERE shift_id = '5c300000-0000-0000-0000-000000001805' AND change_type = 'updated'), 3,
+  'a repeated snapshot with no cascade tag stays three rows in the log');
 
 SELECT * FROM finish();
 ROLLBACK;

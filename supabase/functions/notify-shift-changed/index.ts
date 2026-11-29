@@ -158,7 +158,7 @@ serve(async (req) => {
       }),
     );
 
-    const { sent, skipped, noChannel, notReached, httpStatus } = summarizeOutcomes(outcomes);
+    const { sent, skipped, noChannel, notReached, unconfirmed, httpStatus } = summarizeOutcomes(outcomes);
 
     // The ledger row stops a second send. notified_at records the first send
     // that reached an employee.
@@ -189,7 +189,20 @@ serve(async (req) => {
     // Every row skipped (no visible change, or no channel): nothing went out,
     // so the answer says nothingToSend and the UI does not say "notified".
     const nothing = sent === 0 && notReached === 0;
-    const body = { sent, failed: notReached, skipped, noChannel, unresolved, ...(nothing ? { nothingToSend: true } : {}) };
+    // unconfirmed: rows whose result the ledger did not record. The send
+    // result stands; the row stays claimed until a claim after the lease.
+    const body = {
+      sent,
+      failed: notReached,
+      skipped,
+      noChannel,
+      unconfirmed,
+      unresolved,
+      ...(nothing ? { nothingToSend: true } : {}),
+    };
+    if (unconfirmed > 0) {
+      console.error(`notify-shift-changed: ${unconfirmed} ledger mark(s) not recorded for ${changeLogId}`);
+    }
     // Nothing went out while some employee still waits (or the count is
     // unknown): 409, so an old client does not read a success.
     const status = nothing && (unresolved === null || unresolved > 0) ? 409 : httpStatus;

@@ -374,15 +374,24 @@ BEGIN
   RETURN QUERY
   WITH grp AS (
     -- The template cascade writes two rows for one change: the trigger row
-    -- and its own tagged row, with the same shift, changed_at, and after
-    -- snapshot. The log lists that change once, under the tagged row, with
-    -- the notifications of both rows. Two edits of one shift in one
-    -- transaction share changed_at but not the after snapshot, so the log
-    -- keeps both.
+    -- and its own tagged row (cascade_batch_id), with the same shift,
+    -- changed_at, change type, and after snapshot. The log lists that change
+    -- once, under the tagged row, with the notifications of both rows. Only
+    -- a trigger row joins a tagged row: two untagged rows are never merged,
+    -- so repeat edits in one transaction (notes A -> B -> C -> B) stay apart.
     SELECT l.id,
-           first_value(l.id) OVER (
-             PARTITION BY COALESCE(l.shift_id, l.id), l.changed_at, l.change_type, l.after_data
-             ORDER BY (l.cascade_batch_id IS NULL), l.id
+           COALESCE(
+             (SELECT c.id FROM public.schedule_change_logs c
+              WHERE l.cascade_batch_id IS NULL
+                AND c.cascade_batch_id IS NOT NULL
+                AND c.id = ANY(v_ids)
+                AND c.shift_id = l.shift_id
+                AND c.changed_at = l.changed_at
+                AND c.change_type = l.change_type
+                AND c.after_data = l.after_data
+              ORDER BY c.id
+              LIMIT 1),
+             l.id
            ) AS canon
     FROM public.schedule_change_logs l
     WHERE l.id = ANY(v_ids)

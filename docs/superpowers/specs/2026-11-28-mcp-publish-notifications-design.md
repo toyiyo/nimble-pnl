@@ -565,8 +565,11 @@ Third review (CodeRabbit on `687a207`, 2026-11-29):
   stays eligible after a later edit while the shift keeps that status. The
   publish claim then holds both rows, and delivery nets them ("Removed").
   When the shift is restored, the row is void again.
-- Change log: the merge of a cascade row with its trigger row also matches
-  `after_data`. Two edits of one shift in one transaction stay two rows.
+- Change log: only a trigger row joins a tagged cascade row (same shift,
+  `changed_at`, change type, and `after_data`). Two untagged rows are never
+  merged, so repeat edits in one transaction stay apart, also when a
+  snapshot repeats (notes A -> B -> C -> B).
+- `notify-shift-changed` reports `unconfirmed` too.
 - The date indexes are built `CONCURRENTLY`, one per migration file
   (`20261128120120`, `20261128120130`), so a build does not block shift
   edits.

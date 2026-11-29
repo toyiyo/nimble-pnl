@@ -231,20 +231,20 @@ export function ShiftDialog({ open, onOpenChange, shift, restaurantId, timezone 
         // looks up the change-log row right after `run` resolves, and that
         // row only exists once this UPDATE (and its trigger) have committed.
         run: async ({ allowPublished }) => {
-          // Return the exact change-log key so the guard notifies about THIS
-          // write, not a later write by the same user. The series RPC paths
-          // return no key; the guard then uses its time-window fallback.
+          // Return the exact change-log key. The guard then notifies about
+          // this write, not a later write by the same user. The series RPC
+          // paths return no key, so the guard uses its time-window fallback.
           let changeLogKey: ChangeLogKey | undefined;
           // If we have an edit scope (from recurring action dialog), use series update
           if (editScope && editScope !== 'this') {
-            const result = await updateShiftSeries.mutateAsync({
+            const seriesOutcome = await updateShiftSeries.mutateAsync({
               shift,
               scope: editScope,
               updates: shiftData,
               restaurantId,
               allowPublished,
             });
-            changeLogKey = result.changeLogKey;
+            changeLogKey = seriesOutcome.changeLogKey;
           } else {
             const saved = await updateShift.mutateAsync({ id: shift.id, ...shiftData, allowPublished });
             changeLogKey = updatedChangeLogKey(saved?.updated_at);

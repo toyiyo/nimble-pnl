@@ -536,7 +536,7 @@ export function useDeleteShiftSeries() {
   return useMutation({
     mutationFn: async ({ shift, scope, restaurantId, allowPublished }: SeriesOperationParams): Promise<SeriesOperationResult> => {
       if (scope === 'this') {
-        const { data, error } = await supabase
+        const { data: deletedRows, error } = await supabase
           .from('shifts')
           .delete()
           .eq('id', shift.id)
@@ -548,7 +548,7 @@ export function useDeleteShiftSeries() {
           deletedCount: 1,
           lockedCount: 0,
           restaurantId,
-          changeLogKey: deletedChangeLogKey(data?.[0]?.updated_at),
+          changeLogKey: deletedChangeLogKey(deletedRows?.[0]?.updated_at),
         };
       }
 

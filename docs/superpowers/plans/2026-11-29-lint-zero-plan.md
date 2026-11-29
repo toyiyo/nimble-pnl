@@ -8,63 +8,82 @@ STE-aligned. Stage explicit paths only. Never stage `progress.md`.
 
 ## Part A: PR 1, the ratchet (`chore/lint-any-ratchet`)
 
-### Task A1: Test the type-only compare (RED)
+Rebase the branch on the latest `origin/main` before task A5.
 
-- File: `tests/unit/checkTypeOnlyDiff.test.ts`.
-- Import `compareSources` from `../../dev-tools/check-type-only-diff.mjs`.
+### Task A1: Type-only compare (RED, then GREEN)
+
+- Test first: `tests/unit/checkTypeOnlyDiff.test.ts`. Import
+  `compareSources` from `../../dev-tools/check-type-only-diff.mjs`.
 - Cases:
   1. `any` to a real type, `import` to `import type`, a new `interface`: `same`.
   2. A changed literal or a new call: `DIFF`.
-  3. `.tsx` with JSX and a type change: `same`.
+  3. `.tsx`: a type change and a deleted JSX comment child: `same`.
   4. A new file of types only: `added-types-only`.
   5. A new file with a runtime statement: `added-with-code`.
-  6. An `enum` change: `DIFF` (an `enum` emits code).
-- Run `npx vitest run tests/unit/checkTypeOnlyDiff.test.ts`. It fails (no module).
+  6. `import { X }` changed to `import { type X }` from a new path:
+     `graph-changed`.
+  7. `vi.mocked(fn)` added: `DIFF`.
+  8. A syntax error: `parse-error`.
+- Run the test. It fails (no module).
+- Write `dev-tools/check-type-only-diff.mjs`: `compareSources` plus the CLI
+  from the design (merge base, untracked files, allowlist, Oxc and SWC).
+- Run the test. It passes. Run the CLI on the branch. Commit.
 
-### Task A2: Write the tool (GREEN)
+### Task A2: Suppressions guard (RED, then GREEN)
 
-- File: `dev-tools/check-type-only-diff.mjs`.
-- Export `compareSources(oldSrc, newSrc, filePath)`. Return
-  `{ status, oldJs, newJs }`. `oldSrc` is `null` for an added file.
-- CLI: `node dev-tools/check-type-only-diff.mjs [--base <ref>]`. Default base:
-  `origin/main`. Read `git diff --name-status <base>` for `.ts`/`.tsx`. Print
-  one line for each file. Exit 1 when a file is not `same` or
-  `added-types-only`.
-- esbuild options: see the design.
-- Run the test from A1. It passes. Commit.
+- Test first: `tests/unit/checkLintSuppressions.test.ts`. Import
+  `compareSuppressions` from `../../dev-tools/check-lint-suppressions.mjs`.
+- Cases: a count goes down (pass); a count goes up (fail); a new key (fail);
+  a rename with the same count (pass); a second rule (fail); no base file
+  (pass); no head file (pass).
+- Write the tool and its CLI (`--base <ref>`, default the merge base with
+  `origin/main`). Run the test. It passes. Commit.
 
-### Task A3: Pin the suppressions file (RED, then GREEN)
+### Task A3: Diagnostics diff (RED, then GREEN)
 
-- File: `tests/unit/eslintSuppressions.test.ts`.
-- Case 1: when `eslint-suppressions.json` exists, each entry holds only the
-  rule `@typescript-eslint/no-explicit-any`. This blocks a `--suppress-all`.
-- Case 2: when the file exists, `package.json` `lint` holds
-  `--pass-on-unpruned-suppressions`. When the file does not exist, `lint` is
-  `eslint .`.
-- Generate the file: `npx eslint . --suppress-rule @typescript-eslint/no-explicit-any`.
+- Test first: `tests/unit/typeDiagnosticsDiff.test.ts`. Import
+  `parseDiagnostics` and `diffDiagnostics` from
+  `../../dev-tools/type-diagnostics-diff.mjs`.
+- Cases: `tsc` lines (`file(1,2): error TS2339: ...`); `deno check` blocks
+  (`TS2345 [ERROR]: ...` and `at file:///...:3957:67`, with color codes);
+  a moved line is not new; a new diagnostic fails; a fixed one does not hide
+  a new one.
+- Write the tool and its CLI (`<base.txt> <head.txt>`). Run the test. It
+  passes. Commit.
+
+### Task A4: Ratchet state (RED, then GREEN)
+
+- Test first: `tests/unit/eslintSuppressions.test.ts` (see the design, PR 1
+  item 9). Run it. It fails.
+- Add the 4 global ignores to `eslint.config.js:59`.
+- Generate `eslint-suppressions.json` on the rebased branch:
+  `npx eslint . --suppress-rule @typescript-eslint/no-explicit-any`.
 - Change `package.json:17` to `"lint": "eslint . --pass-on-unpruned-suppressions"`.
-- Run `npm run lint`. It exits 0. Run the test. It passes. Commit.
+- Run `npm run lint` (exit 0) and the test (pass). Commit.
 
-### Task A4: Add the CI job
+### Task A5: CI job
 
-- File: `.github/workflows/lint.yml`. Job name `ESLint`. See the design for the
-  triggers, permissions, and steps.
-- Check: the YAML parses with
-  `python3 -c "import sys,yaml; yaml.safe_load(open(sys.argv[1]))" .github/workflows/lint.yml`.
-  Run the job steps locally (`npm ci`, `npm run lint`). Commit.
+- File: `.github/workflows/lint.yml`. See the design, PR 1 item 5.
+- Check: `python3 -c "import sys,yaml; yaml.safe_load(open(sys.argv[1]))" .github/workflows/lint.yml`.
+  Run the job commands locally. Commit.
 
-### Task A5: Write the docs
+### Task A6: Docs
 
-- File: `docs/LINT.md`. Sections: what the ratchet does, how to read a lint
-  failure, how to prune, how to fix a conflict in `eslint-suppressions.json`,
-  and the type-preference order from the design.
-- `CLAUDE.md`: one line in "Development Commands" after `npm run lint`.
+- `docs/LINT.md` (see the design, PR 1 item 8).
+- `CLAUDE.md`: one line after `npm run lint` in "Development Commands".
 - Commit.
 
-### Task A6: Prove the gate in CI
+### Task A7: Review and verify
+
+- Phase 6 simplify on the 3 tools. Phase 7a: all 5 reviewers. Fold findings.
+- Phase 8: `npm run lint`, `npm run typecheck`, `npm run typecheck:types`,
+  `npm run test`, `npm run build`.
+
+### Task A8: Prove the gate in CI
 
 1. Push and open the PR. The `ESLint` job passes.
-2. Push a test commit that adds `const x: any = 1` to a new file. The job fails.
+2. Push a test commit that adds `const x: any = 1` to a new file. The job
+   fails.
 3. Revert the test commit. The job passes.
 
 ## Part B: the slice PRs
@@ -90,7 +109,7 @@ STE-aligned. Stage explicit paths only. Never stage `progress.md`.
 Files held for the final PR (an open PR changes them on 2026-11-29):
 `src/components/ShiftDialog.tsx` (1), `src/hooks/useOnboardingStatus.ts` (2),
 `src/types/scheduling.ts` (2), `supabase/functions/ai-chat-stream/index.ts` (3).
-Slice 13 waits until PRs 889, 891 and 892 merge or close.
+Slice 13 waits until PRs 888, 889, 891 and 892 merge or close.
 
 Total: 1473 in slices, 8 held, 1481.
 
@@ -109,47 +128,31 @@ Total: 1473 in slices, 8 held, 1481.
 2. Get the file list of each open PR (GitHub MCP `pull_request_read`,
    `get_files`). Delete from the slice each file that an open PR changes. Add
    it to the held list.
-3. Record the base: `git rev-parse HEAD`. Record the type-check baseline for the
-   slice files (see "Gates").
-4. Fix the `any` uses. Obey the type-preference order in the design. Add each
-   new type import as `import type`. Split the files among at most 3
-   sub-agents. Each sub-agent gets a disjoint file list.
+3. Record the base: `git rev-parse HEAD`. Save the base diagnostics for the
+   area (the design, "Gates for each slice").
+4. Fix the `any` uses. Obey the rules and the type-preference order for the
+   area. Split the files among at most 3 sub-agents. Each sub-agent gets a
+   disjoint file list and the rules from the design.
 5. Run `npx eslint <slice files> --prune-suppressions`.
-6. Run the gates. Fix each failure. Commit with explicit paths:
-   `refactor(types): replace any in <area> (lint slice N/13)`.
+6. Run each gate in the design table. Fix each failure. Commit with explicit
+   paths: `refactor(types): replace any in <area> (lint slice N/13)`.
 7. Review (see "Workflow adaptations"). Fold the findings. Commit.
 8. Push. Open the PR with the GitHub MCP tool. Subscribe to PR activity.
 9. Fix CI failures and reply to each review comment (Phase 9d rules).
-
-### Gates (each slice, before push)
-
-1. `npx eslint <slice files>`: 0 errors. No slice file has an entry in
-   `eslint-suppressions.json`.
-2. `npm run lint`: exit 0.
-3. `node dev-tools/check-type-only-diff.mjs`: exit 0.
-4. Type check:
-   - `src/` slices: `npm run typecheck` exits 0, and `npm run build` exits 0.
-   - `tests/` slices: `tsc` with the temporary config (`src` + `tests`). Run it
-     on the base commit and on HEAD. For each slice file, HEAD has the same
-     count of errors or fewer.
-   - `supabase/` slices: `deno check <file>` (Deno 2.9.6 from npm, in the
-     scratchpad). Run it on the base commit and on HEAD. For each slice file,
-     HEAD has the same count of errors or fewer.
-5. `npm run test`: all pass.
-6. The PR body lists each new `eslint-disable` comment with its reason.
+10. For a `supabase/` slice: after the merge, check the "Deploy Supabase" run.
 
 ## Part C: the final PR (`chore/lint-any-final`)
 
-1. Fix the held files and any `any` that came in during the work. Use the same
-   gates.
+1. Fix the held files and each `any` that came in during the work. Use the
+   same gates.
 2. Delete `eslint-suppressions.json`.
 3. Change `package.json` `lint` back to `"eslint ."`.
-4. Update `docs/LINT.md`. Update the test from A3 (it covers both states).
+4. Update `docs/LINT.md`. The test from A4 covers both states.
 5. `npm run lint` exits 0. The `ESLint` CI job passes.
 
 ## Workflow adaptations (the user approves these with the plan)
 
-The skill gives the full contract. These changes apply here, and the PR body
+The skill gives the full contract. These changes apply here, and each PR body
 says so.
 
 1. **Phase 4–9 runner.** The phases run in this session with sub-agents. The
@@ -157,9 +160,9 @@ says so.
    phases call `gh pr create` and `gh pr checks --watch`. This cloud session
    permits `gh` only for search. PR work uses the GitHub MCP tools and
    `subscribe_pr_activity`.
-2. **Phase 4 (TDD).** PR 1 follows TDD (tasks A1–A3). A slice adds no new
-   test. A type-only change has no runtime effect to test. The type-only check
-   and the existing tests are the gates.
+2. **Phase 4 (TDD).** PR 1 follows TDD (tasks A1–A4). A slice adds no new
+   test. A type-only change has no runtime effect to test. The type-only check,
+   the diagnostics diff and the existing tests are the gates.
 3. **Phase 5 (UI review).** Skip. No PR changes UI.
 4. **Phase 6 (Simplify).** Run for PR 1. Skip for the slices, because a
    simplify pass changes runtime code, which is out of scope.
@@ -172,11 +175,12 @@ says so.
    PR, and Phase 9d triages its comments.
 7. **Phase 8 (Verify).** Lint, typecheck, unit tests, and build run locally.
    pgTAP and E2E run in CI only: no PR changes SQL, and the slices give the
-   same JS output.
+   same transpiler output.
 8. **Phase 8.5 (QA).** Justified exception for each PR. A slice gives the same
-   JS output, and PR 1 changes no runtime code. A browser pass cannot find a
-   defect in byte-identical JS. The skill says that a change under `src/` or
-   `supabase/` is never an exception. This item needs your explicit approval.
+   transpiler output, and PR 1 changes no runtime code. A browser pass cannot
+   find a defect in the same emitted code. The skill says that a change under
+   `src/` or `supabase/` is never an exception. This item needs your explicit
+   approval.
 9. **Step 9a.1 (Auto-fix).** The `mcp__ccd_pr__*` tools are not in this
    session. `subscribe_pr_activity` sends CI and comment events here instead.
    I never turn on auto-merge. You merge each PR.

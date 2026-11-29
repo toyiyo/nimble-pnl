@@ -270,9 +270,29 @@ Conflict rules:
   local) to 28 days ahead, on that weekday. A date with an exception is not
   checked. It goes into `skipped_dates`.
 - Exception: check the shifts of the employee on that date.
-- A shift belongs to its local start date. The check is the same as the RPC:
-  the shift must be inside the window. An overnight window ends on the next day
-  (`20261105120100_availability_conflict_local_time.sql:150-156`).
+- Per-segment check (user decision, 2026-11-29). The preview mirrors RPC step 3
+  (`20261105120100_availability_conflict_local_time.sql`, the WHILE loop):
+  - Split each shift into local-date segments at local midnight.
+  - Check each segment against its own date: 3a the exception of that date,
+    else 3b the recurring rows of that weekday, else 3c the W-1 overnight
+    carry (next rule).
+  - The segment must be inside the window. An overnight window ends on the
+    next day (`20261105120100_availability_conflict_local_time.sql:150-156`).
+  - The shift is a conflict if one segment is a conflict. Report the first
+    segment that fails, like the RPC.
+  - A shift touches a target date when one of its segments falls on that date.
+    The preview reads every shift that touches a target date. This includes a
+    shift that starts on W-1 (or date-1 for an exception) and ends on the
+    target date.
+  - Evaluate with the NEW row (or the new exception) for the target date, and
+    the stored rows for all other dates.
+  - Example A: Friday 16:00-00:00, Saturday 00:00-04:00, a shift Fri 22:00 to
+    Sat 01:00. The RPC accepts it, so the preview reports no conflict.
+  - Example B: Friday 17:00-00:00, a shift Fri 18:00 to Sat 01:00, Saturday
+    changed to unavailable. The Saturday segment fails, so the preview reports
+    a conflict.
+  - The W+1 range end includes the last W+1 date that the 28-day range can
+    reach.
 - Overnight window of the previous day (user decision, 2026-11-28). Mirror RPC
   step 3c (`20261105120100_availability_conflict_local_time.sql:160-185`):
   - The RPC accepts a shift on weekday W when an available overnight row of

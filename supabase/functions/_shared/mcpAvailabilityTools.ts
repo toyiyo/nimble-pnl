@@ -195,9 +195,9 @@ export function parseWriteInput(
     return fail("Send start and end, or unavailable: true.");
   }
   const start = parseClock(args.start);
-  if (!start.ok) return start;
+  if (start.ok === false) return start;
   const end = parseClock(args.end);
-  if (!end.ok) return end;
+  if (end.ok === false) return end;
   if (start.value === end.value) {
     return fail("start and end must be different times.");
   }
@@ -247,10 +247,10 @@ export function exceptionWindowLocalToUtc(
   tz: string,
 ): { ok: true; start_utc: string; end_utc: string } | Fail {
   const s = exceptionLocalToUtc(date, start, tz);
-  if (!s.ok) return s;
+  if (s.ok === false) return s;
   const endDate = end <= start ? addDays(date, 1) : date;
   const e = exceptionLocalToUtc(endDate, end, tz);
-  if (!e.ok) return e;
+  if (e.ok === false) return e;
   // On the fall change date, two different local clocks can give the same UTC clock.
   if (s.utc === e.utc) {
     return fail(
@@ -755,7 +755,7 @@ export function readExceptionRow(row: ExceptionRow, tz: string, employeeName: st
     return out;
   }
   const read = exceptionUtcToLocal(row.date, row.start_time as string, row.end_time as string, tz);
-  if (!read.ok) {
+  if (read.ok === false) {
     out.data_problem = read.data_problem;
     return out;
   }
@@ -1172,7 +1172,7 @@ export async function runUpdateAvailability(
   now: Date,
 ): Promise<ToolResult> {
   const parsed = parseWriteInput(args ?? {}, "recurring");
-  if (!parsed.ok) return err(parsed.code, parsed.message);
+  if (parsed.ok === false) return err(parsed.code, parsed.message);
   const request = parseWriteRequest(args ?? {});
   if ("ok" in request) return request;
   const { flags, employeeId } = request;
@@ -1298,7 +1298,7 @@ export async function runAddAvailabilityException(
   tz: string,
 ): Promise<ToolResult> {
   const parsed = parseWriteInput(args ?? {}, "exception");
-  if (!parsed.ok) return err(parsed.code, parsed.message);
+  if (parsed.ok === false) return err(parsed.code, parsed.message);
   const request = parseWriteRequest(args ?? {});
   if ("ok" in request) return request;
   const { flags, employeeId } = request;
@@ -1309,7 +1309,7 @@ export async function runAddAvailabilityException(
   const notes: string[] = [];
   if (input.available && input.start && input.end) {
     const conv = exceptionWindowLocalToUtc(input.date, input.start, input.end, tz);
-    if (!conv.ok) return err(conv.code, conv.message);
+    if (conv.ok === false) return err(conv.code, conv.message);
     startUtc = conv.start_utc;
     endUtc = conv.end_utc;
     const endDate = input.end <= input.start ? addDays(input.date, 1) : input.date;

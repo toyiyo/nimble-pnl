@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(137);
+SELECT plan(139);
 
 SET LOCAL role TO postgres;
 
@@ -1070,6 +1070,32 @@ SELECT ok((SELECT count(*) = 3 FROM log18d)
 SELECT ok((SELECT jsonb_array_length(notifications) = 1 FROM log18d WHERE change_log_id = (SELECT cb_id FROM r18d))
           AND (SELECT jsonb_array_length(notifications) = 0 FROM log18d WHERE change_log_id = (SELECT tag_id FROM r18d)),
   'a notification of the C -> B row stays under the C -> B entry');
+
+-- A stamp on the trigger row of a cascade pair shows on the merged entry.
+SET LOCAL role TO postgres;
+UPDATE schedule_change_logs SET notified_at = now() WHERE id = (SELECT ab_id FROM r18d);
+SET LOCAL role TO authenticated;
+SELECT ok((SELECT notified_at IS NOT NULL
+           FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg))
+           WHERE change_log_id = (SELECT tag_id FROM r18d)),
+  'a stamp on the trigger row of a cascade pair shows on the merged entry');
+
+-- Identical transitions (hours A -> B -> A -> B, the 135 fixture): a stamp
+-- on one of the two B rows shows on exactly one entry, whichever B row the
+-- tagged row takes. The two B rows carry the same text and recipients.
+SET LOCAL role TO postgres;
+UPDATE schedule_change_logs SET notified_at = now()
+WHERE id = (SELECT id FROM schedule_change_logs
+            WHERE shift_id = '5c300000-0000-0000-0000-000000001806' AND change_type = 'updated'
+              AND cascade_batch_id IS NULL
+              AND (after_data->>'end_time')::timestamptz > (before_data->>'end_time')::timestamptz
+            ORDER BY id DESC LIMIT 1);
+SET LOCAL role TO authenticated;
+SELECT is((SELECT count(*)::int
+           FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg))
+           WHERE shift_id = '5c300000-0000-0000-0000-000000001806' AND change_type = 'updated'
+             AND notified_at IS NOT NULL), 1,
+  'a stamp on one of two identical rows shows on exactly one entry');
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -471,7 +471,12 @@ BEGIN
          public.schedule_shift_summary(l.after_data),
          l.reason,
          l.tracked,
-         l.notified_at,
+         -- The latest stamp of every row in the entry: the shift notifier
+         -- can stamp the trigger row of a cascade pair, not the tagged row.
+         (SELECT max(x.notified_at)
+          FROM grp g2
+          JOIN public.schedule_change_logs x ON x.id = g2.id
+          WHERE g2.canon = l.id),
          COALESCE(nt.list, '[]'::jsonb),
          COALESCE(o.pending, '[]'::jsonb)
   FROM public.schedule_change_logs l

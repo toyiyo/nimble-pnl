@@ -570,7 +570,11 @@ Third review (CodeRabbit on `687a207`, 2026-11-29):
   untagged match joins the k-th tagged row. Two untagged rows are never
   merged, so repeat edits in one transaction stay apart, also when a
   snapshot repeats (notes A -> B -> C -> B, or hours A -> B -> A -> B
-  around a cascade).
+  around a cascade). A merged entry shows the latest `notified_at` of its rows, because
+  the shift notifier can stamp the trigger row and not the tagged row. Two
+  rows with identical snapshots and `changed_at` cannot be told apart; they
+  carry the same text and recipients, and a stamp on either one shows on
+  exactly one entry.
 - `notify-shift-changed` reports `unconfirmed` too.
 - The date indexes are built `CONCURRENTLY`, one per migration file
   (`20261128120120`, `20261128120130`), so a build does not block shift

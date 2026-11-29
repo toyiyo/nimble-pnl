@@ -36,6 +36,8 @@ import {
 
 export interface PreviewTokenInput {
   restaurantId: string;
+  /** The restaurant time zone that resolved the wall-clock times of the preview. */
+  tz?: string | null;
   tool: string;
   shiftId: string | null;
   /** Raw updated_at string from the row. Null for a create. */
@@ -113,6 +115,7 @@ async function sha256Hex(text: string): Promise<string> {
 function hashInput(input: PreviewTokenInput): string {
   return canonicalJson({
     restaurant_id: input.restaurantId,
+    tz: input.tz ?? undefined,
     tool: input.tool,
     shift_id: input.shiftId,
     updated_at: input.updatedAt,

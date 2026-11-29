@@ -114,8 +114,14 @@ Each claim has a citation. The design depends on these facts.
 
 The preview returns `preview_token`. The token is
 `base64url({ v: 1, u: <raw updated_at string> }) + "." + sha256hex(...)`.
-The hash input is the canonical JSON of `restaurant_id`, `tool`, `shift_id`,
-the raw `updated_at`, the change args, and `notify`.
+The hash input is the canonical JSON of `restaurant_id`, the restaurant time
+zone (`tz`), `tool`, `shift_id`, the raw `updated_at`, the change args, and
+`notify`.
+
+The hash includes `tz` because a wall-clock `start` or `end` resolves in the
+restaurant zone. If the zone changes between the preview and the confirm,
+the confirm gives `PREVIEW_MISMATCH`. It does not write a different instant
+than the preview showed (PR review, 2026-11-29).
 
 The confirm:
 
@@ -290,6 +296,17 @@ row back for the result.
 The confirm also refuses a create when a not-cancelled shift with the same
 restaurant, employee, start, and end exists. That check catches a copy from
 another path (`DUPLICATE_SHIFT`).
+
+The copy check and the INSERT run in one transaction, in the SQL function
+`mcp_create_draft_shift` (migration `20261129120000`). The function takes
+`pg_advisory_xact_lock` for the restaurant and the employee, then checks for
+a not-cancelled copy, then inserts. Two confirms from two previews have two
+ids. Without the lock, both can pass the check before either INSERT commits,
+and the employee gets the same shift two times (PR review, 2026-11-29). With
+the lock, the second confirm waits, sees the first row, and gets
+`DUPLICATE_SHIFT`. The function is SECURITY INVOKER, so RLS applies. A UI
+insert does not take the lock, so a UI insert and an MCP confirm in the same
+moment can still both insert. That window is the same as in the UI today.
 
 The token for a create hashes the args and a random nonce. The preview makes
 a new 16-byte nonce and puts it in the token head (`{v:1,u:null,n}`). The

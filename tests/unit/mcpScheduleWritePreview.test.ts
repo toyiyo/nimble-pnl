@@ -108,6 +108,12 @@ describe('preview token', () => {
     }
   });
 
+  it('gives mismatch when the time zone differs from the token', async () => {
+    const token = await makePreviewToken({ ...base, tz: 'America/Chicago' });
+    expect(await checkPreviewToken(token, { ...base, tz: 'America/Chicago' })).toBe('ok');
+    expect(await checkPreviewToken(token, { ...base, tz: 'America/New_York' })).toBe('mismatch');
+  });
+
   it('carries a null updated_at and the nonce for a create', async () => {
     const nonce = newPreviewNonce();
     const create: PreviewTokenInput = { ...base, tool: 'create_shift', shiftId: null, updatedAt: null, nonce };

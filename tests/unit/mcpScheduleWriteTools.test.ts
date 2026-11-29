@@ -43,6 +43,44 @@ const state: FakeState = {
 };
 
 /** A fake Supabase client. It applies eq, neq, in, gte, lte, and limit to in-memory rows. */
+/**
+ * The rules of the SQL function `mcp_create_draft_shift`: the copy check of a
+ * not-cancelled shift, then the INSERT. A `shifts_pkey` 23505 gives "duplicate".
+ */
+function fakeCreateDraft(args: Row) {
+  const all = state.rows.shifts ?? [];
+  const same = (a: unknown, b: unknown) => Date.parse(String(a)) === Date.parse(String(b));
+  const copy = all.find(
+    (r) =>
+      r.restaurant_id === args.p_restaurant_id &&
+      r.employee_id === args.p_employee_id &&
+      same(r.start_time, args.p_start) &&
+      same(r.end_time, args.p_end) &&
+      r.status !== 'cancelled',
+  );
+  if (copy) return { data: { status: 'duplicate', shift_id: copy.id }, error: null };
+  const values: Row = {
+    id: args.p_id,
+    restaurant_id: args.p_restaurant_id,
+    employee_id: args.p_employee_id,
+    start_time: args.p_start,
+    end_time: args.p_end,
+    break_duration: args.p_break_duration,
+    position: args.p_position,
+    notes: args.p_notes,
+    is_published: false,
+    locked: false,
+    source: 'manual',
+    status: 'scheduled',
+  };
+  state.mutations.push({ table: 'shifts', kind: 'insert', values, eqs: [] });
+  if (state.insertError || all.some((r) => r.id === args.p_id)) {
+    return { data: { status: 'duplicate', shift_id: args.p_id }, error: null };
+  }
+  state.rows.shifts = [...all, { ...values, updated_at: state.nextUpdatedAt }];
+  return { data: { status: 'created', shift_id: args.p_id }, error: null };
+}
+
 function makeSupabase() {
   return {
     functions: {
@@ -56,6 +94,7 @@ function makeSupabase() {
       if (name === 'user_has_capability') {
         return { data: state.caps[String(args.p_capability)] ?? false, error: null };
       }
+      if (name === 'mcp_create_draft_shift') return fakeCreateDraft(args);
       return { data: state.rpcData[name] ?? [], error: null };
     },
     from: (table: string) => {
@@ -275,9 +314,9 @@ describe('buildPreview update_shift', () => {
   it('gives a token that passes checkPreviewToken for the same args', async () => {
     const args = { shift_id: 's-1', employee_id: 'e-ben', start: '2026-12-01T15:00', notify: true, preview: true };
     const out = await buildPreview(makeSupabase(), CTX, 'update_shift', args);
-    const input = previewTokenInputFor(RID, 'update_shift', args, '2026-11-27T10:00:00.654321+00:00');
+    const input = previewTokenInputFor(CTX, 'update_shift', args, '2026-11-27T10:00:00.654321+00:00');
     expect(await checkPreviewToken(out.preview_token, input)).toBe('ok');
-    const changed = previewTokenInputFor(RID, 'update_shift', { ...args, start: '2026-12-01T14:00' }, input.updatedAt);
+    const changed = previewTokenInputFor(CTX, 'update_shift', { ...args, start: '2026-12-01T14:00' }, input.updatedAt);
     expect(await checkPreviewToken(out.preview_token, changed)).toBe('mismatch');
   });
 
@@ -405,7 +444,7 @@ describe('buildPreview delete_shift', () => {
     const out = await buildPreview(makeSupabase(), CTX, 'delete_shift', args);
     expect(out.after).toBeNull();
     expect(out.notifications.will_notify).toEqual([{ id: 'e-ana', name: 'Ana', role: 'removed' }]);
-    const input = previewTokenInputFor(RID, 'delete_shift', args, '2026-11-27T10:00:00.654321+00:00');
+    const input = previewTokenInputFor(CTX, 'delete_shift', args, '2026-11-27T10:00:00.654321+00:00');
     expect(await checkPreviewToken(out.preview_token, input)).toBe('ok');
   });
 });
@@ -436,6 +475,14 @@ describe('confirmShiftWrite', () => {
   it('gives PREVIEW_MISMATCH for args that differ from the token, with no update', async () => {
     const args = await confirmWith('update_shift', updateArgs);
     const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'update_shift', { ...args, employee_id: 'e-ana' }));
+    expect(code).toBe('PREVIEW_MISMATCH');
+    expect(shiftMutations()).toHaveLength(0);
+    expect(state.invokes).toHaveLength(0);
+  });
+
+  it('gives PREVIEW_MISMATCH with no update when the restaurant time zone changes after the preview', async () => {
+    const args = await confirmWith('update_shift', updateArgs);
+    const code = await codeOf(confirmShiftWrite(makeSupabase(), { ...CTX, tz: 'America/Denver' }, 'update_shift', args));
     expect(code).toBe('PREVIEW_MISMATCH');
     expect(shiftMutations()).toHaveLength(0);
     expect(state.invokes).toHaveLength(0);
@@ -691,6 +738,30 @@ describe('create_shift', () => {
     expect(state.invokes).toHaveLength(0);
   });
 
+  it('creates through mcp_create_draft_shift with the token id and the resolved times', async () => {
+    const { args, preview } = await confirmCreate();
+    await confirmShiftWrite(makeSupabase(), CTX, 'create_shift', args);
+    const calls = state.rpcCalls.filter((c) => c.name === 'mcp_create_draft_shift');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args).toMatchObject({
+      p_id: createdShiftId(preview.preview_token),
+      p_restaurant_id: RID,
+      p_employee_id: 'e-ben',
+      p_position: 'Host',
+    });
+    expect(Date.parse(String(calls[0].args.p_end))).toBe(Date.parse('2026-12-04T03:00:00Z'));
+  });
+
+  it('gives DUPLICATE_SHIFT to the second of two confirms from two previews (one transaction)', async () => {
+    const a = await confirmCreate();
+    const b = await confirmCreate();
+    expect(a.preview.shift_id).not.toBe(b.preview.shift_id);
+    await confirmShiftWrite(makeSupabase(), CTX, 'create_shift', a.args);
+    const code = await codeOf(confirmShiftWrite(makeSupabase(), CTX, 'create_shift', b.args));
+    expect(code).toBe('DUPLICATE_SHIFT');
+    expect(state.rows.shifts.filter((r) => r.employee_id === 'e-ben' && r.status !== 'cancelled' && r.position === 'Host')).toHaveLength(1);
+  });
+
   it('gives DUPLICATE_SHIFT and the existing row for a 23505 on the insert', async () => {
     const { args, preview } = await confirmCreate();
     const id = createdShiftId(preview.preview_token);
@@ -766,6 +837,13 @@ describe('create_shift', () => {
     const code = await codeOf(
       confirmShiftWrite(makeSupabase(), CTX, 'create_shift', { ...createArgs, confirmed: true, preview_token: upd.preview_token }),
     );
+    expect(code).toBe('PREVIEW_MISMATCH');
+    expect(inserts()).toHaveLength(0);
+  });
+
+  it('gives PREVIEW_MISMATCH when the restaurant time zone changes after the preview', async () => {
+    const { args } = await confirmCreate({ ...createArgs, start: '2026-12-03T16:00', end: '2026-12-03T21:00' });
+    const code = await codeOf(confirmShiftWrite(makeSupabase(), { ...CTX, tz: 'America/New_York' }, 'create_shift', args));
     expect(code).toBe('PREVIEW_MISMATCH');
     expect(inserts()).toHaveLength(0);
   });

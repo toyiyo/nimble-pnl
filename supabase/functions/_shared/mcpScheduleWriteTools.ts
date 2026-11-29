@@ -152,20 +152,27 @@ export function changeArgsOf(args: Record<string, unknown>): Record<string, unkn
   return out;
 }
 
-/** The token input for a call. The preview and the confirm use this one function. */
+/**
+ * The token input for a call. The preview and the confirm use this one function.
+ * The hash includes the restaurant time zone, because a wall-clock time in the
+ * args resolves in that zone (D1). A zone change after the preview gives
+ * PREVIEW_MISMATCH, not a different instant.
+ */
 export function previewTokenInputFor(
-  restaurantId: string,
+  ctx: Readonly<Pick<PreviewContext, 'restaurantId' | 'tz'>>,
   tool: ScheduleWriteToolName,
   args: Record<string, unknown>,
   updatedAt: string | null,
   nonce: string | null = null,
 ): PreviewTokenInput {
+  const { restaurantId, tz } = ctx;
   if (tool === 'create_shift') {
     // D8: the token of a create hashes the args and the nonce of the preview.
-    return { restaurantId, tool, shiftId: null, updatedAt: null, args: changeArgsOf(args), notify: args.notify === true, nonce };
+    return { restaurantId, tz, tool, shiftId: null, updatedAt: null, args: changeArgsOf(args), notify: args.notify === true, nonce };
   }
   return {
     restaurantId,
+    tz,
     tool,
     shiftId: String(args.shift_id),
     updatedAt,
@@ -597,7 +604,7 @@ async function buildCreatePreview(
   const { restaurantId, tz } = ctx;
   const { after, employees } = await checkCreate(supabase, ctx, args);
   const previewToken = await makePreviewToken(
-    previewTokenInputFor(restaurantId, 'create_shift', args, null, newPreviewNonce()),
+    previewTokenInputFor(ctx, 'create_shift', args, null, newPreviewNonce()),
   );
   const shiftId = createdShiftId(previewToken);
   const [window, rpcFor, labor] = await Promise.all([
@@ -728,7 +735,7 @@ export async function buildPreview(
   if (!shift.is_published) note = DRAFT_NOTE;
   else if (!notify) note = NOTIFY_OFF_NOTE;
 
-  const token = previewTokenInputFor(restaurantId, tool, args, shift.updated_at);
+  const token = previewTokenInputFor({ restaurantId, tz }, tool, args, shift.updated_at);
   return {
     action: tool,
     preview: true,
@@ -948,7 +955,7 @@ const DETACH = { recurrence_parent_id: null, is_recurring: false, recurrence_pat
 
 /** D1 step 1. Gives the raw `updated_at` of the token. It is null for a create. */
 async function tokenUpdatedAt(
-  restaurantId: string,
+  ctx: Readonly<Pick<PreviewContext, 'restaurantId' | 'tz'>>,
   tool: ScheduleWriteToolName,
   args: Record<string, unknown>,
 ): Promise<string | null> {
@@ -962,9 +969,9 @@ async function tokenUpdatedAt(
   const shapeOk = tool === 'create_shift'
     ? u === null && parts?.nonce !== null
     : typeof u === 'string' && parts?.nonce === null;
-  const input = previewTokenInputFor(restaurantId, tool, args, u ?? null, parts?.nonce ?? null);
+  const input = previewTokenInputFor(ctx, tool, args, u ?? null, parts?.nonce ?? null);
   const ok = shapeOk && (await checkPreviewToken(token, input)) === 'ok';
-  if (!ok) return fail('PREVIEW_MISMATCH', 'The args are not the args of the preview. Run the preview again.');
+  if (!ok) return fail('PREVIEW_MISMATCH', 'The args or the restaurant time zone are not the same as in the preview. Run the preview again.');
   return u ?? null;
 }
 
@@ -1036,40 +1043,28 @@ const duplicate = (row: ShiftForWrite): never => {
 async function confirmCreate(supabase: Client, ctx: PreviewContext, args: Record<string, unknown>): Promise<ShiftWriteResult> {
   const { restaurantId } = ctx;
   const notify = requireNotify(args);
-  await tokenUpdatedAt(restaurantId, 'create_shift', args);
+  await tokenUpdatedAt(ctx, 'create_shift', args);
   const { after } = await checkCreate(supabase, ctx, args);
   const id = createdShiftId(args.preview_token as string);
 
-  // A copy from another path: a not-cancelled shift with the same employee, start, and end.
-  const copyRes = await supabase
-    .from('shifts')
-    .select(SHIFT_WRITE_COLUMNS)
-    .eq('restaurant_id', restaurantId)
-    .eq('employee_id', after.employee_id)
-    .eq('start_time', after.start_time)
-    .eq('end_time', after.end_time)
-    .neq('status', 'cancelled')
-    .limit(1);
-  const copy = (must<ShiftForWrite[] | null>(copyRes, 'duplicate check') ?? [])[0];
-  if (copy) return duplicate(copy);
-
-  const res = await supabase
-    .from('shifts')
-    .insert({
-      id,
-      restaurant_id: restaurantId,
-      ...after,
-      is_published: false,
-      locked: false,
-      source: 'manual',
-      status: 'scheduled',
-    })
-    .select(SHIFT_WRITE_COLUMNS);
-  if (res.error?.code === '23505') {
-    // A replay of the same token: its id exists. A new preview has a new nonce, so a new id.
-    return duplicate(await loadShiftForWrite(supabase, restaurantId, id));
+  // One transaction: an advisory lock for the employee, the copy check, then
+  // the INSERT. So two confirms from two previews cannot both insert.
+  const res = await supabase.rpc('mcp_create_draft_shift', {
+    p_id: id,
+    p_restaurant_id: restaurantId,
+    p_employee_id: after.employee_id,
+    p_start: after.start_time,
+    p_end: after.end_time,
+    p_break_duration: after.break_duration,
+    p_position: after.position,
+    p_notes: after.notes,
+  });
+  const out = must<{ status?: string; shift_id?: string } | null>(res, 'shift insert');
+  if (out?.status === 'duplicate' && typeof out.shift_id === 'string') {
+    // The id of the token (a replay) or of a not-cancelled copy from another path.
+    return duplicate(await loadShiftForWrite(supabase, restaurantId, out.shift_id));
   }
-  must(res, 'shift insert');
+  if (out?.status !== 'created') throw new Error('mcp_create_draft_shift: unexpected result');
   return {
     action: 'create_shift',
     changed: true,
@@ -1088,7 +1083,7 @@ export async function confirmShiftWrite(
   if (tool === 'create_shift') return confirmCreate(supabase, ctx, args);
   const { restaurantId, tz } = ctx;
   const { shiftId, notify } = requireTarget(args);
-  const u = (await tokenUpdatedAt(restaurantId, tool, args)) as string;
+  const u = (await tokenUpdatedAt(ctx, tool, args)) as string;
 
   let row: { employee_id: string; is_published: boolean } | undefined;
   let beforeEmployeeId: string;

@@ -465,7 +465,7 @@ describe('tools/call', () => {
         body: { ok: false, error: { code: 'STALE_PREVIEW', message: 'The shift changed after the preview.' } },
       })),
     });
-    const result = await call(deps, 'update_shift', { shift_id: 's-1', confirmed: true });
+    const result = await call(deps, 'update_shift', { restaurant_id: 'r-1', shift_id: 's-1', confirmed: true });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toBe('STALE_PREVIEW: The shift changed after the preview.');
   });
@@ -474,7 +474,7 @@ describe('tools/call', () => {
     const deps = makeDeps({
       executeTool: vi.fn(async () => ({ status: 500, body: { error: { message: 'Boom' } } })),
     });
-    const result = await call(deps, 'get_kpis', { period: 'week' });
+    const result = await call(deps, 'get_kpis', { restaurant_id: 'r-1', period: 'week' });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toBe('Boom');
   });

@@ -107,6 +107,18 @@ describe('changedFieldsEntry', () => {
     });
   });
 
+  it('reports a notes change that is past the shown excerpt', () => {
+    const head = 'n'.repeat(200);
+    const out = changedFieldsEntry({ notes: `${head}A` }, { notes: `${head}B` }, TZ);
+    expect(out.changed_fields?.notes).toEqual({
+      from: `${head}…`, to: `${head}…`, note: 'The notes differ after the first 200 characters.',
+    });
+  });
+
+  it('treats an empty note and a missing note as the same', () => {
+    expect(changedFieldsEntry({ notes: '' }, { notes: null }, TZ)).toEqual({});
+  });
+
   it('gives no entry for a publish, a delete, or no difference', () => {
     const snap = { start_time: '2030-01-07T16:00:00Z' };
     expect(changedFieldsEntry(null, snap, TZ)).toEqual({});
@@ -569,6 +581,19 @@ describe('runPublishWeek', () => {
     expect(out.data.unconfirmed).toBe(1);
     expect(out.data.message).toContain('1 employee(s) notified');
     expect(out.data.message).toContain('did not save');
+  });
+
+  it('gives recovery guidance when an empty run has a record that did not save', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-1', error: null } });
+    const invokeNotify = vi.fn(async () => ({
+      status: 200,
+      body: { nothingToSend: true, sent: 0, failed: 0, unconfirmed: 1, unresolved: 0, recipients: [] },
+    }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.notifications).toBe('unconfirmed');
+    expect(out.data.unconfirmed).toBe(1);
+    expect(out.data.message).toContain('1 notification record(s) did not save');
+    expect(out.data.message).toContain('get_pending_notifications (week_start 2030-01-07)');
   });
 
   it('names the published week in every pointer to get_pending_notifications', async () => {

@@ -545,6 +545,12 @@ async function confirmPublish(
   if (!body.nothingToSend && (body.noChannel ?? 0) > 0) {
     message += ` ${body.noChannel} employee(s) have no email address and no app device: tell them directly.`;
   }
+  // An empty run can still hold a skipped row whose ledger mark did not save.
+  // The run sent nothing, but the row stays claimed until its lease ends.
+  if (body.nothingToSend && unconfirmed > 0) {
+    if (notifications === "none") notifications = "unconfirmed";
+    message += ` ${unconfirmed} notification record(s) did not save. get_pending_notifications (week_start ${week.start}) shows them as sending, then retrying after 10 minutes. Check that list before you publish again.`;
+  }
 
   return {
     ok: true,
@@ -587,6 +593,10 @@ const DIFF_FIELDS = ["start_time", "end_time", "position", "employee_id", "break
 
 const DIFF_NOTE_MAX = 200;
 
+function emptyToNull(value: unknown): unknown {
+  return value === undefined || value === null || value === "" ? null : value;
+}
+
 /** A field value for the change log: local times, short notes. */
 function diffValue(field: string, value: unknown, tz: string): unknown {
   if (value === undefined || value === null || value === "") return null;
@@ -607,13 +617,18 @@ export function changedFieldsEntry(
   before: Record<string, unknown> | null,
   after: Record<string, unknown> | null,
   tz: string,
-): { changed_fields?: Record<string, { from: unknown; to: unknown }> } {
+): { changed_fields?: Record<string, { from: unknown; to: unknown; note?: string }> } {
   if (!before || !after) return {};
-  const out: Record<string, { from: unknown; to: unknown }> = {};
+  const out: Record<string, { from: unknown; to: unknown; note?: string }> = {};
   for (const f of DIFF_FIELDS) {
+    // Compare the full values. The shown values cut long notes, so two notes
+    // can differ after the cut and still show the same text.
+    if (JSON.stringify(emptyToNull(before[f])) === JSON.stringify(emptyToNull(after[f]))) continue;
     const from = diffValue(f, before[f], tz);
     const to = diffValue(f, after[f], tz);
-    if (JSON.stringify(from) !== JSON.stringify(to)) out[f] = { from, to };
+    out[f] = JSON.stringify(from) === JSON.stringify(to)
+      ? { from, to, note: `The notes differ after the first ${DIFF_NOTE_MAX} characters.` }
+      : { from, to };
   }
   return Object.keys(out).length > 0 ? { changed_fields: out } : {};
 }

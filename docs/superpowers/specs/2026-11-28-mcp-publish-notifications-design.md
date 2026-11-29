@@ -121,10 +121,11 @@ other email inputs are not fixed: a retry reads the employee name, the
 restaurant name, and the time zone again. When one of them changes between
 an uncertain send and its retry, the retry sends a different body under the
 same Idempotency-Key. Resend does not send a second email under a used key;
-it answers an error. `emailResultToChannel` reads a 409 as uncertain (the row
-goes to `in_doubt` after 60 minutes) and another 4xx as a clean failure (the
-row reaches `gave_up` after 5 attempts). The first send can have arrived in
-both cases, and `get_pending_notifications` shows the row. Storing the
+it answers an error. `emailResultToChannel` reads a 409 as uncertain and
+another 4xx as a clean failure. The row is already uncertain from the first
+send, and a clean failure does not clear that flag. So in both cases the row
+goes to `in_doubt` after 60 minutes, not to `gave_up`. The first send can
+have arrived, and `get_pending_notifications` shows the row. Storing the
 request body on the row, so that a retry sends the same bytes, is a deferred
 change (CodeRabbit 4728326931).
 
@@ -442,7 +443,9 @@ first invariant.
   retried (`sendPaced`). The push step checks the budget first. Change ids
   load in chunks of 100.
 - The email thread header comes from the row's first shift date (Monday of
-  that week), so a retry sends the same body under the same key.
+  that week), so a retry keeps the same thread header. The body can still
+  differ on a retry: see "Ledger" for the email inputs that a retry reads
+  again.
 - TLA+: a `SendTimeout` step (delivered, recorded as an uncertain failure)
   is in the model. All invariants still hold.
 - Phase 7d re-review:
@@ -474,10 +477,13 @@ Order and the gap:
    invalid index, and `IF NOT EXISTS` then skips it on the next run. Before
    a retry of `20261128120120` or `20261128120130`, check the index:
    `SELECT indexrelid::regclass, indisvalid FROM pg_index WHERE indexrelid IN
-   ('idx_schedule_change_logs_restaurant_date_after'::regclass,
-   'idx_schedule_change_logs_restaurant_date_before'::regclass);`. Drop an
-   invalid one outside a transaction (`DROP INDEX CONCURRENTLY IF EXISTS
-   ...`), then run the migration again. Leave a valid index in place.
+   (to_regclass('public.idx_schedule_change_logs_restaurant_date_after'),
+   to_regclass('public.idx_schedule_change_logs_restaurant_date_before'));`.
+   `to_regclass` gives null for an index that does not exist, so the query
+   does not fail when the first build stops before the second starts. A
+   missing index gives no row and needs no drop. Drop an invalid one outside
+   a transaction (`DROP INDEX CONCURRENTLY IF EXISTS ...`), then run the
+   migration again. Leave a valid index in place.
 2. Between the migrations and the functions (a few minutes), new rows are
    `tracked`, but the old notifiers send without ledger rows. The old shift
    notifier stamps `notified_at`, and `schedule_change_handled_before_ledger`
@@ -613,6 +619,24 @@ Third review (CodeRabbit on `687a207`, 2026-11-29):
   (`clock_timestamp()`) breaks the grouping of a cascade row with its
   trigger row, which the claim and the change log need. The race needs two
   writes of one shift where the later-starting transaction commits first.
+- The same limit covers several status changes of one shift in one
+  transaction (a cancel, a restore, and a second cancel). The rows share
+  `changed_at`, so the strict `>` tests cannot see which one is last, and
+  each of them can stay pending. One claim takes them together and folds
+  them into one message per employee. No code path writes them in one
+  transaction: each UI save is its own transaction, and the cascade RPC
+  writes each shift once.
+- The legacy stamp in `schedule_change_handled_before_ledger` can match more
+  than one row in one case only: a tagged cascade row and two untagged rows
+  with the same snapshots and `changed_at`. That needs manual edits inside
+  the cascade transaction and a stamp from the old shift notifier, which
+  writes stamps only in the deploy gap. All of those rows carry the text
+  that the stamp marks as sent, so no employee misses a change.
+- Fourth review (CodeRabbit follow-ups on `1bb55a2`): `changed_fields`
+  compares the full notes and adds a `note` when they differ after the
+  200-character excerpt. An empty publish run with a notification record
+  that did not save answers `unconfirmed` with recovery guidance. The index
+  recovery query uses `to_regclass`, so a missing index gives no row.
 
 ## Decisions (approved by the user, 2026-11-28)
 

@@ -455,7 +455,28 @@ describe('tools/call', () => {
     });
     const result = await call(deps, 'get_kpis', { restaurant_id: 'r-1', period: 'week' });
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe('Access denied to this restaurant');
+    expect(result.content[0].text).toBe('TOOL_EXECUTION_ERROR: Access denied to this restaurant');
+  });
+
+  it('keeps the error code in the tool error text, so Claude can see STALE_PREVIEW', async () => {
+    const deps = makeDeps({
+      executeTool: vi.fn(async () => ({
+        status: 409,
+        body: { ok: false, error: { code: 'STALE_PREVIEW', message: 'The shift changed after the preview.' } },
+      })),
+    });
+    const result = await call(deps, 'update_shift', { shift_id: 's-1', confirmed: true });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe('STALE_PREVIEW: The shift changed after the preview.');
+  });
+
+  it('gives only the message when the error has no code', async () => {
+    const deps = makeDeps({
+      executeTool: vi.fn(async () => ({ status: 500, body: { error: { message: 'Boom' } } })),
+    });
+    const result = await call(deps, 'get_kpis', { period: 'week' });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe('Boom');
   });
 
   it('cuts a large result to MAX_TOOL_TEXT_CHARS, with the marker inside the limit', async () => {

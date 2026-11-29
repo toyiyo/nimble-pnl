@@ -54,7 +54,16 @@ exact key of one change-log row:
 Both lookups also keep the `shift_id` and `changed_by` filters.
 
 A guarded `run` resolves with `{ changeLogKey }`. `notifyAfterDeferredCommit`
-also accepts `changeLogKey`. The guard uses the key when it gets one.
+also accepts `changeLogKey`. The value has three forms (`ChangeLogKeyResult`):
+
+| Value | Meaning | Guard action |
+|---|---|---|
+| a `ChangeLogKey` | The write changed one row. | Exact lookup. |
+| `null` | The write changed no row (another tab deleted the shift first). | Skip the lookup and the notify call. |
+| `undefined` | The path cannot give a key (series RPCs). | Time-window fallback. |
+
+`null` is necessary. Without it, a zero-row write uses the fallback, and the
+fallback finds the row of the other write.
 
 The mutation hooks return the key:
 
@@ -64,10 +73,11 @@ The mutation hooks return the key:
 | `useDeleteShift` | `.select('id, updated_at')` on the DELETE. |
 | `useUpdateShiftSeries`, scope `this` | `updated_at` of the returned row. |
 | `useDeleteShiftSeries`, scope `this` | `.select('id, updated_at')` on the DELETE. |
-| `useValidatedShiftMutations` update paths | `UpdateTimeOutcome.updatedAt`. |
+| `useValidatedShiftMutations` update paths | `UpdateTimeOutcome.changeLogKey`. |
 
-`forceUpdateTime` now returns `UpdateTimeOutcome`, not `boolean`, so that it
-can carry `updatedAt`.
+`UpdateTimeOutcome` carries `changeLogKey`, so the components pass the key
+through and do not build it. `forceUpdateTime` now returns
+`UpdateTimeOutcome`, not `boolean`, so that it can carry the key.
 
 ## 4. Decided trade-offs
 

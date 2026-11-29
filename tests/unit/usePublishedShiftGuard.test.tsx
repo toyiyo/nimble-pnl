@@ -520,6 +520,34 @@ describe('usePublishedShiftGuard — exact change-log key', () => {
     expect(mockInvokeScheduleNotification).not.toHaveBeenCalled();
   });
 
+  it('skips the lookup and the notify call when the write changed no row (null key)', async () => {
+    // Another tab deleted the shift first. This delete removed 0 rows, so the
+    // newest row since `startedAt` belongs to the other write.
+    setupChangeLogTable([
+      logRow({
+        id: 'log-other-tab-delete',
+        change_type: 'deleted',
+        changed_at: '2999-01-01T00:00:00.111111+00:00',
+        before_data: { id: 'shift-1', updated_at: T1 },
+      }),
+    ]);
+    const run = vi.fn().mockResolvedValue({ changeLogKey: null });
+    render(<TestHarness run={run} shiftId="shift-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger' }));
+    await waitFor(() =>
+      expect(screen.getByText('This shift is published')).toBeInTheDocument()
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save change' }));
+
+    await waitFor(() =>
+      expect(screen.queryByText('This shift is published')).not.toBeInTheDocument()
+    );
+    expect(run).toHaveBeenCalledWith({ allowPublished: true, notify: true });
+    expect(mockSupabase.from).not.toHaveBeenCalledWith('schedule_change_logs');
+    expect(mockInvokeScheduleNotification).not.toHaveBeenCalled();
+  });
+
   it('uses the exact key in notifyAfterDeferredCommit', async () => {
     const { calls } = setupChangeLogTable([
       logRow({ id: 'log-this-write', changed_at: T1 }),

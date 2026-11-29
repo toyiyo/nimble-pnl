@@ -394,7 +394,7 @@ describe('useDeleteShift — explicit restaurant_id filter', () => {
     });
   });
 
-  it('returns no change-log key when the delete removed no row', async () => {
+  it('returns a null change-log key when the delete removed no row', async () => {
     const deleteSelect = vi.fn().mockResolvedValue({ data: [], error: null });
     const deleteEqRestaurant = vi.fn().mockReturnValue({ select: deleteSelect });
     const deleteEqId = vi.fn().mockReturnValue({ eq: deleteEqRestaurant });
@@ -407,7 +407,9 @@ describe('useDeleteShift — explicit restaurant_id filter', () => {
       data = await result.current.mutateAsync({ id: 'shift-1', restaurantId: 'rest-123' });
     });
 
-    expect(data?.changeLogKey).toBeUndefined();
+    // `null` (not `undefined`): the guard must skip the notify step, not
+    // fall back to the time window.
+    expect(data?.changeLogKey).toBeNull();
   });
 
   it('allowPublished absent deletes as before (unchanged)', async () => {

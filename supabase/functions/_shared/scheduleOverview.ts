@@ -68,22 +68,68 @@ export function groupShiftsByRestaurantDay(
   return byDate;
 }
 
+/** The data that executeGetScheduleOverview sends through fitOverviewToLimit. */
+export interface ScheduleOverviewData {
+  period: unknown;
+  start_date: string;
+  end_date: string;
+  total_shifts: number;
+  shifts_by_date: Record<string, unknown[]>;
+  conflicted_shift_count: number;
+  projected_labor_costs: unknown;
+  pay_hidden?: unknown;
+}
+
 export interface OverviewTruncation {
   truncated: true;
   shifts_shown: number;
   shifts_omitted: number;
-  /** The first day with no rows in the result. Absent when no later day has rows. */
+  /** The first day after the days shown that has rows. Absent when no later day has rows. */
   next_start_date?: string;
   /** Set only when the first day alone is over the limit: the day that is partly shown. */
   partial_day?: string;
+  /** Set only by the last guard: the fields deleted because the other fields alone were too large. */
+  omitted_fields?: string[];
   truncation_hint: string;
 }
 
-const DAYS_HINT =
-  "Some shifts are not shown. Call again with period 'custom', start_date = next_start_date and the same end_date.";
-const PARTIAL_DAY_HINT =
-  'partial_day has too many shifts to show. Only its first shifts are shown. ' +
-  "For later days, call again with period 'custom', start_date = next_start_date and the same end_date.";
+/** The fields that the last guard keeps. All other fields are deleted and named in omitted_fields. */
+const COUNTS_ONLY_FIELDS = [
+  'period', 'start_date', 'end_date', 'total_shifts', 'conflicted_shift_count', 'pay_hidden',
+] as const satisfies readonly (keyof ScheduleOverviewData)[];
+
+/** Fields that the cut does not report in omitted_fields: the rows have their own counts. */
+const NOT_REPORTED_FIELDS: ReadonlySet<string> = new Set(['shifts_by_date', 'conflict_messages_omitted']);
+
+const CALL_AGAIN = "call again with period 'custom', start_date = next_start_date and the same end_date.";
+const SHORTER_PERIOD = "Call again with period 'custom' and a shorter period.";
+
+type HintCase = 'days' | 'partial_day' | 'too_large';
+
+/** The hint for the reader. It names next_start_date only when the result has that field. */
+function truncationHint(kind: HintCase, hasNextStart: boolean): string {
+  if (kind === 'too_large') return `The result is too large. ${SHORTER_PERIOD}`;
+  const later = hasNextStart ? `For later days, ${CALL_AGAIN}` : 'No later day has shifts.';
+  if (kind === 'partial_day') return `partial_day has too many shifts to show. Only its first shifts are shown. ${later}`;
+  return `Some shifts are not shown. ${later}`;
+}
+
+function buildTruncation(
+  shown: number,
+  total: number,
+  kind: HintCase,
+  extra: { nextStartDate?: string; partialDay?: string; omittedFields?: string[] } = {},
+): OverviewTruncation {
+  return {
+    truncated: true,
+    shifts_shown: shown,
+    shifts_omitted: total - shown,
+    ...(extra.nextStartDate ? { next_start_date: extra.nextStartDate } : {}),
+    ...(extra.partialDay ? { partial_day: extra.partialDay } : {}),
+    ...(extra.omittedFields?.length ? { omitted_fields: extra.omittedFields } : {}),
+    truncation_hint: truncationHint(kind, Boolean(extra.nextStartDate)),
+  };
+}
 
 /** The largest n in [0, max] where fits(n) is true. fits(0) is not tested. fits must not turn true again after false. */
 function largestFit(max: number, fits: (n: number) => boolean): number {
@@ -111,6 +157,8 @@ export const OVERVIEW_TEXT_LIMIT = MAX_TOOL_TEXT_CHARS - 2000;
  * 2. compactConflictsToFit deletes the conflict messages.
  * 3. Then whole days are cut from the end of the period.
  * 4. If the first day alone is over the limit, rows are cut from that day.
+ * 5. If not one row fits, the result has no rows.
+ * 6. If the other fields alone are over the limit, only COUNTS_ONLY_FIELDS stay.
  *
  * A cut adds the OverviewTruncation fields. The size test includes them.
  * total_shifts and the other counts stay for the full period.
@@ -128,35 +176,32 @@ export function fitOverviewToLimit<T extends { shifts_by_date: Record<string, un
   const total = days.reduce((n, day) => n + byDate[day].length, 0);
   const fits = (value: unknown) => JSON.stringify(value).length < limit;
 
-  const withRows = (shiftsByDate: Record<string, unknown[]>, nextStartDate: string | undefined, partialDay?: string) => {
+  const withRows = (
+    shiftsByDate: Record<string, unknown[]>,
+    kind: HintCase,
+    extra: { nextStartDate?: string; partialDay?: string } = {},
+  ) => {
     const shown = Object.values(shiftsByDate).reduce((n, list) => n + list.length, 0);
-    const truncation: OverviewTruncation = {
-      truncated: true,
-      shifts_shown: shown,
-      shifts_omitted: total - shown,
-      ...(nextStartDate ? { next_start_date: nextStartDate } : {}),
-      ...(partialDay ? { partial_day: partialDay } : {}),
-      truncation_hint: partialDay ? PARTIAL_DAY_HINT : DAYS_HINT,
-    };
-    return { ...compact, shifts_by_date: shiftsByDate, ...truncation };
+    return { ...compact, shifts_by_date: shiftsByDate, ...buildTruncation(shown, total, kind, extra) };
   };
 
-  // The other fields alone are over the limit. Keep the period, the counts and the flags.
+  // Step 6: the other fields alone are over the limit.
   const countsOnly = (): ConflictsCompacted<T> & Partial<OverviewTruncation> => {
+    const source = compact as Record<string, unknown>;
     const kept: Record<string, unknown> = { shifts_by_date: {} };
-    for (const key of ['period', 'start_date', 'end_date', 'total_shifts', 'conflicted_shift_count', 'pay_hidden']) {
-      if (key in compact) kept[key] = (compact as Record<string, unknown>)[key];
+    for (const key of COUNTS_ONLY_FIELDS) {
+      if (key in source) kept[key] = source[key];
     }
-    const truncation: OverviewTruncation = {
-      truncated: true,
-      shifts_shown: 0,
-      shifts_omitted: total,
-      ...(days[0] ? { next_start_date: days[0] } : {}),
-      truncation_hint: "The result is too large. Call again with period 'custom' and a shorter period.",
-    };
-    const out: Record<string, unknown> = { ...kept, ...truncation };
+    const keptKeys = new Set<string>(COUNTS_ONLY_FIELDS);
+    const omitted = Object.keys(source).filter((k) => !keptKeys.has(k) && !NOT_REPORTED_FIELDS.has(k));
+    const build = () => ({ ...kept, ...buildTruncation(0, total, 'too_large', { omittedFields: omitted }) });
+    let out = build();
     // pay_hidden is small with real data. Delete it only if the result is still too large.
-    if (!fits(out)) delete out.pay_hidden;
+    if (!fits(out) && 'pay_hidden' in kept) {
+      delete kept.pay_hidden;
+      omitted.push('pay_hidden');
+      out = build();
+    }
     // The cast is safe for the callers: they read the result only as JSON text.
     return out as unknown as ConflictsCompacted<T> & OverviewTruncation;
   };
@@ -164,19 +209,21 @@ export function fitOverviewToLimit<T extends { shifts_by_date: Record<string, un
   if (days.length === 0) return countsOnly();
 
   // Step 3: keep the first n whole days. The full data does not fit, so n < days.length.
-  const firstDays = (n: number) => withRows(Object.fromEntries(days.slice(0, n).map((d) => [d, byDate[d]])), days[n]);
+  const firstDays = (n: number) =>
+    withRows(Object.fromEntries(days.slice(0, n).map((d) => [d, byDate[d]])), 'days', { nextStartDate: days[n] });
   const dayCount = largestFit(days.length - 1, (n) => fits(firstDays(n)));
   if (dayCount > 0) return firstDays(dayCount);
 
   // Step 4: keep the first n rows of the first day. next_start_date moves to the next day, so a
   // caller that follows the hint does not get the same partial day again.
   const firstDay = days[0];
-  const firstRows = (n: number) => withRows({ [firstDay]: byDate[firstDay].slice(0, n) }, days[1], firstDay);
+  const firstRows = (n: number) =>
+    withRows({ [firstDay]: byDate[firstDay].slice(0, n) }, 'partial_day', { nextStartDate: days[1], partialDay: firstDay });
   const rows = largestFit(byDate[firstDay].length - 1, (n) => fits(firstRows(n)));
   if (rows > 0) return firstRows(rows);
 
-  // Not one row fits: show no rows, and point to the first day.
-  const none = withRows({}, firstDay);
+  // Step 5: not one row fits. No next_start_date: the same call would give the same result.
+  const none = withRows({}, 'too_large');
   return fits(none) ? none : countsOnly();
 }
 

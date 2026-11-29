@@ -19,7 +19,8 @@ Design: `docs/superpowers/specs/2026-11-28-schedule-overview-size-design.md`
 
 - In `supabase/functions/ai-execute-tool/index.ts`, call
   `fitOverviewToLimit` in place of `compactConflictsToFit`.
-- Keep `OVERVIEW_TEXT_LIMIT` in the edge function.
+- Import `OVERVIEW_TEXT_LIMIT` from `scheduleOverview.ts`, so the test and the
+  edge function use one value.
 - Delete the `compactConflictsToFit` import if nothing else uses it.
 
 ## Task 4: Change the tool description

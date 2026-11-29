@@ -614,3 +614,13 @@ describe('tools-registry: list_categories', () => {
     },
   );
 });
+
+describe('tools-registry: get_schedule_overview tells the model how to page a cut result', () => {
+  it('names truncated: true and the custom-period call in the description', () => {
+    const tool = getTools('rest-1', 'owner', { hasSchedulingOrPayroll: true })
+      .find((t) => t.name === 'get_schedule_overview');
+    expect(tool).toBeDefined();
+    expect(tool!.description).toContain('truncated: true');
+    expect(tool!.description).toContain("period 'custom', start_date = next_start_date and the same end_date");
+  });
+});

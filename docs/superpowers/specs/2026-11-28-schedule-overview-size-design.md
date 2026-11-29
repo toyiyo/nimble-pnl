@@ -3,6 +3,9 @@
 Date: 2026-11-28
 Status: Draft
 
+TLA+: not applicable. The change is a pure function over one in-memory
+result. It has no concurrent writers, queue, lock, retry or state machine.
+
 ## Problem
 
 The MCP tool `get_schedule_overview` can return text that is not valid JSON.
@@ -79,8 +82,8 @@ Steps:
    - `truncated: true`
    - `shifts_shown`: the count of rows shown.
    - `shifts_omitted`: the count of rows not shown.
-   - `next_start_date`: the first day with no rows in the result. It is
-     absent when no later day has rows.
+   - `next_start_date`: the first day after the days shown that has rows.
+     It is absent when no later day has rows.
    - `partial_day`: set only after step 4. It names the first day, which is
      partly shown. `next_start_date` is then the next day. A caller that
      follows the hint does not get the same partial day again.
@@ -88,8 +91,14 @@ Steps:
      'custom', start_date = next_start_date and the same end_date." After
      step 4 the hint also says that `partial_day` shows only its first
      shifts.
-6. If the result with 0 rows is still over the limit, return only the
-   period, the counts and the truncation fields.
+6. If not one row fits, return no rows and no `next_start_date`. The same
+   call would give the same result, so the hint asks for a shorter period.
+7. If the other fields alone are over the limit, keep only `period`,
+   `start_date`, `end_date`, `total_shifts`, `conflicted_shift_count`,
+   `pay_hidden` and the truncation fields. `start_date` and `end_date` help
+   the caller choose a shorter period. `omitted_fields` names each deleted
+   field, for example `projected_labor_costs`. `pay_hidden` is deleted (and
+   named) only if the result is still too large.
 
 The hint names `period: 'custom'`. `scheduleOverviewDays` reads `start_date`
 only for `custom` (`supabase/functions/_shared/scheduleOverview.ts:75-86`).
@@ -99,8 +108,8 @@ JSON is below the limit. The JSON size grows with the count of rows kept.
 The digits of `shifts_shown` and `shifts_omitted` change by 1 character or
 less, and a row adds about 200 characters. So the binary search is correct.
 
-Step 6 makes the limit a hard guarantee. The other fields are small and
-have a fixed shape, so step 6 does not occur with the real limit.
+Step 7 makes the limit a hard guarantee. The other fields are small and
+have a fixed shape, so step 7 does not occur with the real limit.
 
 `OVERVIEW_TEXT_LIMIT` moves into `scheduleOverview.ts`, so the test and the
 edge function use one value.
@@ -110,7 +119,9 @@ for the full period. `projected_labor_costs` is small and has a fixed shape
 (`supabase/functions/_shared/laborCalculations.ts:621-642`).
 
 `executeGetScheduleOverview` calls `fitOverviewToLimit` in place of
-`compactConflictsToFit`.
+`compactConflictsToFit`. When the result has `truncated: true`, it writes one
+`console.warn` line with `restaurant_id`, `period`, the two counts and the cut
+branch. The line has no shift rows.
 
 Callers: the MCP handler (`supabase/functions/_shared/mcpHandler.ts:366`)
 and the in-app AI chat. Both give the JSON to a model as text. Neither

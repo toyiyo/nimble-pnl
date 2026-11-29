@@ -114,14 +114,14 @@ export function withNeighbors<T extends WarnShift>(shifts: T[], neighbors: WarnS
   return [...shifts, ...neighbors.filter((n) => !ids.has(n.id))];
 }
 
+/** The data after compactConflictsToFit: the flag is set when the conflict messages are deleted. */
+export type ConflictsCompacted<T> = T & { conflict_messages_omitted?: true };
+
 /**
  * Keep an overview below the text limit after the conflicts are attached. The
  * messages are the long part, so delete them first. The type, rule, source and
  * status of each conflict stay.
  */
-/** The data after compactConflictsToFit: the flag is set when the conflict messages are deleted. */
-export type ConflictsCompacted<T> = T & { conflict_messages_omitted?: true };
-
 export function compactConflictsToFit<T extends { shifts_by_date: Record<string, unknown[]> }>(
   data: T,
   limit: number,

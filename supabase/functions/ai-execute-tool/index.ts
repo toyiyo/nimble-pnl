@@ -12,7 +12,7 @@ import {
   daysBetweenYmd,
   restaurantDayBounds,
 } from '../_shared/restaurantDate.ts';
-import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs, fitOverviewToLimit, OVERVIEW_TEXT_LIMIT } from '../_shared/scheduleOverview.ts';
+import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs, fitOverviewToLimit, OVERVIEW_TEXT_LIMIT, type ScheduleOverviewData } from '../_shared/scheduleOverview.ts';
 import { runGetSchedulingContext } from '../_shared/schedulingContextTool.ts';
 import { canUseAvailabilityTool, isAvailabilityTool, runAvailabilityTool } from '../_shared/mcpAvailabilityTools.ts';
 import { runFindCoverage } from '../_shared/mcpFindCoverageTool.ts';
@@ -2344,18 +2344,32 @@ async function executeGetScheduleOverview(
   // Group shifts by restaurant calendar day
   const shiftsByDate = groupShiftsByRestaurantDay(shifts, restaurantTimeZone);
 
+  const overview: ScheduleOverviewData = {
+    period,
+    start_date: startDateStr,
+    end_date: endDateStr,
+    total_shifts: shifts.length,
+    shifts_by_date: shiftsByDate,
+    conflicted_shift_count: conflictedShiftCount,
+    projected_labor_costs: projectedCosts,
+    pay_hidden: include_projected_costs && !hasPayRates ? payHidden() : undefined,
+  };
+  const data = fitOverviewToLimit(overview, OVERVIEW_TEXT_LIMIT);
+  if (data.truncated) {
+    // Counts only, no shift rows: this shows how often restaurants reach the limit.
+    console.warn(JSON.stringify({
+      event: 'schedule_overview_truncated',
+      restaurant_id: restaurantId,
+      period,
+      shifts_shown: data.shifts_shown,
+      shifts_omitted: data.shifts_omitted,
+      branch: data.omitted_fields ? 'counts_only' : data.partial_day ? 'partial_day' : data.shifts_shown === 0 ? 'no_rows' : 'days',
+    }));
+  }
+
   return {
     ok: true,
-    data: fitOverviewToLimit({
-      period,
-      start_date: startDateStr,
-      end_date: endDateStr,
-      total_shifts: shifts.length,
-      shifts_by_date: shiftsByDate,
-      conflicted_shift_count: conflictedShiftCount,
-      projected_labor_costs: projectedCosts,
-      pay_hidden: include_projected_costs && !hasPayRates ? payHidden() : undefined,
-    }, OVERVIEW_TEXT_LIMIT),
+    data,
     evidence: [
       { table: 'shifts', summary: `${shifts.length} scheduled shifts from ${startDateStr} to ${endDateStr}` },
       { table: 'shifts', summary: `${conflictedShiftCount} shifts with conflicts` },

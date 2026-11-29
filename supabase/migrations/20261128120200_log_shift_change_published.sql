@@ -87,6 +87,10 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.log_shift_change() FROM PUBLIC, anon, authenticated;
 
+-- The trigger swap takes an ACCESS EXCLUSIVE lock on shifts. Fail fast
+-- instead of queueing every shift read behind a long query.
+SET lock_timeout = '5s';
+
 DROP TRIGGER IF EXISTS log_shift_changes ON public.shifts;
 CREATE TRIGGER log_shift_changes
   AFTER INSERT OR UPDATE OR DELETE ON public.shifts

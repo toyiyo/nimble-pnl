@@ -10,7 +10,7 @@
 // (src/hooks/useSchedulePublish.tsx): the publish_schedule RPC with the
 // user client, then the notify-schedule-published edge function with the
 // user JWT. ai-execute-tool only dispatches here and injects the deps.
-import { addDaysToDateStr } from "./labor/restaurantClock.ts";
+import { addDaysToDateStr, isValidTimezone } from "./labor/restaurantClock.ts";
 import { restaurantDayBounds, ymdInTimeZone } from "./restaurantDate.ts";
 import {
   buildChangeLines,
@@ -19,10 +19,29 @@ import {
   type NotifyScheduleResponse,
 } from "./scheduleNotificationDelivery.ts";
 
+/**
+ * The zone of the schedule tools: the restaurant zone, or UTC when it is
+ * null, empty, or invalid. This is the rule of the SQL (publish_schedule and
+ * schedule_restaurant_tz), so the preview window, the local times and the
+ * `tz` field match the publish and the claim. The other AI tools fall back
+ * to America/Chicago (_shared/timezone.ts); these tools must not.
+ */
+export function scheduleTimeZone(raw: string | null | undefined): string {
+  return raw && isValidTimezone(raw) ? raw : "UTC";
+}
+
+// deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function loadScheduleTimeZone(supabase: any, restaurantId: string): Promise<string> { // supabase-js client
+  const { data, error } = await supabase.from("restaurants").select("timezone").eq("id", restaurantId).maybeSingle();
+  if (error) throw new Error(`Failed to load the restaurant time zone: ${error.message}`);
+  return scheduleTimeZone(data?.timezone ?? null);
+}
+
 /** The answer of notify-schedule-published, as the tool reads it. */
 export interface NotifyAnswer {
   status: number;
-  /** NotifyScheduleResponse on 200/502; an `{ error }` body otherwise. */
+  /** NotifyScheduleResponse on 200/409/502; an `{ error }` body otherwise. */
   body: Partial<NotifyScheduleResponse> & { error?: string } | null;
 }
 
@@ -133,12 +152,7 @@ interface Recipient {
   changes: string[];
 }
 
-/**
- * What a publish would send, per employee: the pending pairs that a claim
- * takes (pending, failed, retrying), plus the drafts that the publish flips
- * for active employees. Pairs that a notifier sends now (sending) are not in it; in-doubt
- * pairs are listed apart.
- */
+/** The preview reads at most this many drafts (the API max_rows). */
 const DRAFT_LIMIT = 1000;
 
 interface WeekPlan {
@@ -152,6 +166,12 @@ interface WeekPlan {
   unconfirmed: { employee_id: string; employee_name: string | null; change_log_id: string }[];
 }
 
+/**
+ * What a publish would send, per employee: the pending pairs that a claim
+ * takes (pending, failed, retrying), plus the drafts that the publish flips
+ * for active employees. Pairs that a notifier sends now (sending) are not in
+ * it; in-doubt pairs are listed apart.
+ */
 async function previewWeek(
   deps: PublishToolDeps,
   restaurantId: string,
@@ -179,8 +199,8 @@ async function previewWeek(
   const allDrafts = (draftsRes.data ?? []) as {
     id: string; employee_id: string | null; start_time: string; end_time: string; position: string | null;
   }[];
-  const drafts = allDrafts.slice(0, DRAFT_LIMIT);
-  const totalDrafts = Math.max(draftsRes.count ?? allDrafts.length, allDrafts.length);
+  const drafts = allDrafts;
+  const totalDrafts = draftsRes.count ?? drafts.length;
   const truncated = totalDrafts > drafts.length;
 
   const changesByEmployee = new Map<string, DeliveryChange[]>();
@@ -430,7 +450,13 @@ async function confirmPublish(
     message = "The schedule is published. No new notification was sent, and the check for unsent changes failed. Call get_pending_notifications.";
   } else if (body.nothingToSend && (unresolved ?? 0) > 0) {
     notifications = "unresolved";
-    message = `The schedule is published. No new notification was sent, but ${body.unresolved} change(s) still have no sent notification. Call get_pending_notifications to see who needs a direct message.`;
+    message = `The schedule is published. No new notification was sent, but ${unresolved} employee(s) still have a change with no sent notification. Call get_pending_notifications to see who needs a direct message.`;
+  } else if (body.nothingToSend && (body.noChannel ?? 0) > 0) {
+    notifications = "no_channel";
+    message = `The schedule is published. No notification was sent: ${body.noChannel} employee(s) have no email address and no app device. Tell them directly.`;
+  } else if (body.nothingToSend && recipients.length > 0) {
+    notifications = "none";
+    message = "The schedule is published. No notification was sent: the changes are not visible to the employees (for example, a cancelled shift).";
   } else if (body.nothingToSend) {
     notifications = "none";
     message = "The schedule is published. Nobody has a change since the last notification, so no notification was sent.";
@@ -444,7 +470,7 @@ async function confirmPublish(
   if (!body.nothingToSend && unresolved === null) {
     message += " The check for other unsent changes failed: call get_pending_notifications.";
   } else if (!body.nothingToSend && (unresolved ?? 0) > 0) {
-    message += ` ${unresolved} other change(s) of the week still have no sent notification: call get_pending_notifications.`;
+    message += ` ${unresolved} other employee(s) of the week still have a change with no sent notification: call get_pending_notifications.`;
   }
 
   return {

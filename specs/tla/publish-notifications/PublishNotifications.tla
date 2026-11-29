@@ -84,8 +84,25 @@ InRow(c, e, S) == \E i \in 1..Len(rows) :
 
 \* get_schedule_pending_notifications(): a logged change whose recipient has
 \* no link row with status 'sent'. A 'claimed' or 'failed' link still counts
-\* as pending (state in_doubt or failed in the tool output).
+\* as pending (state sending, retrying, failed, gave_up, or in_doubt in the
+\* tool output). This is the query over the ledger, not the ground truth.
+\*
+\* Out of scope of this model (see the design, "Recipients" and "Reclaim"):
+\*  - a void pair (an older row of the shift that a newer row replaces) is
+\*    not pending and has no sent row: the newer row carries the change;
+\*  - 'skipped' (no visible change, or no channel) is final like 'sent';
+\*  - the 5-attempt limit and the 60-minute window bound Reclaim; the model
+\*    bounds it with MaxRuns.
 PendingQuery == {<<c, chg[c]>> : c \in {d \in Logged : ~InRow(d, chg[d], {"sent"})}}
+
+\* The provider accepted a send of a row that holds change c for its
+\* recipient, and the record step did not run: the row is 'claimed' or
+\* 'failed'. The ledger cannot know if the employee got it.
+InDoubt(c) == \E i \in 1..Len(rows) :
+                 /\ rows[i].emp = chg[c]
+                 /\ c \in rows[i].chgs
+                 /\ rows[i].status \in {"claimed", "failed"}
+                 /\ i \in keysSeen
 
 \* What the claim treats as free. With UniqueClaim, any link row blocks the
 \* pair (UNIQUE index). Without it, only a 'sent' row blocks it, and two runs
@@ -167,7 +184,7 @@ NotifierFixed == <<published, drafts, chg, logCount, unlogged>>
 
 \* claim_schedule_notifications(): one statement under the advisory lock.
 \* Makes one new row for employee e with every free change of e
-\* (supabase/migrations/20261128120400_schedule_notification_claim.sql:134, step 2).
+\* (supabase/migrations/20261128120400_schedule_notification_claim.sql:168, step 2).
 \* RecordAfter = FALSE marks the row 'sent' already at claim time.
 ClaimNew(w, e) ==
     /\ pc[w] = "idle"
@@ -186,7 +203,7 @@ ClaimNew(w, e) ==
 \* The same function also takes back a 'failed' row, or a 'claimed' row
 \* whose owner crashed (lease older than the edge function wall-clock
 \* limit). The row keeps its id, so it keeps its idempotency key
-\* (supabase/migrations/20261128120400_schedule_notification_claim.sql:101, step 1).
+\* (supabase/migrations/20261128120400_schedule_notification_claim.sql:135, step 1).
 Reclaim(w, i) ==
     /\ pc[w] = "idle"
     /\ runs < MaxRuns
@@ -201,7 +218,7 @@ Reclaim(w, i) ==
     /\ UNCHANGED <<received, keysSeen, emptySends, crashes>>
 
 \* sendEmailResult / sendWebPushToUser. The provider accepts
-\* (supabase/functions/_shared/scheduleNotificationSenders.ts:96, :116).
+\* (supabase/functions/_shared/scheduleNotificationSenders.ts:105, :126).
 SendOk(w) ==
     /\ pc[w] = "claimed"
     /\ LET r == rows[cur[w]]
@@ -221,7 +238,7 @@ SendOk(w) ==
 \* The provider accepts, but the answer does not arrive (a timeout). The
 \* worker records an uncertain failure. claim_schedule_notifications takes it
 \* back only inside the idempotency window, so the resend reuses the key
-\* (scheduleNotificationSenders.ts:96: status 0 or 5xx gives 'uncertain').
+\* (scheduleNotificationSenders.ts:111: status 0 or 5xx gives 'uncertain').
 SendTimeout(w) ==
     /\ pc[w] = "claimed"
     /\ LET r == rows[cur[w]]
@@ -239,15 +256,15 @@ SendTimeout(w) ==
     /\ UNCHANGED <<rows, cur, runs, crashes>>
 
 \* The provider rejects the send. Nothing reaches the employee
-\* (scheduleNotificationSenders.ts:96: a 4xx gives 'failed').
+\* (scheduleNotificationSenders.ts:111: a 4xx gives 'failed').
 SendFail(w) ==
     /\ pc[w] = "claimed"
     /\ pc' = [pc EXCEPT ![w] = "sendfail"]
     /\ UNCHANGED NotifierFixed
     /\ UNCHANGED <<rows, cur, received, keysSeen, emptySends, runs, crashes>>
 
-\* mark_schedule_notification(id, 'sent') (supabase/migrations/20261128120400_schedule_notification_claim.sql:178), called after the
-\* send (supabase/functions/_shared/scheduleNotificationDelivery.ts:320).
+\* mark_schedule_notification(id, 'sent') (supabase/migrations/20261128120400_schedule_notification_claim.sql:218), called after the
+\* send (supabase/functions/_shared/scheduleNotificationDelivery.ts:342).
 RecordSent(w) ==
     /\ pc[w] = "sent"
     /\ rows' = [rows EXCEPT ![cur[w]].status = "sent"]
@@ -256,8 +273,8 @@ RecordSent(w) ==
     /\ UNCHANGED NotifierFixed
     /\ UNCHANGED <<received, keysSeen, emptySends, runs, crashes>>
 
-\* mark_schedule_notification(id, 'failed') (supabase/migrations/20261128120400_schedule_notification_claim.sql:178;
-\* scheduleNotificationDelivery.ts:322). The pairs stay pending.
+\* mark_schedule_notification(id, 'failed') (supabase/migrations/20261128120400_schedule_notification_claim.sql:218;
+\* scheduleNotificationDelivery.ts:353). The pairs stay pending.
 RecordFailed(w) ==
     /\ pc[w] = "sendfail"
     /\ rows' = [rows EXCEPT ![cur[w]].status =
@@ -268,7 +285,7 @@ RecordFailed(w) ==
     /\ UNCHANGED <<received, keysSeen, emptySends, runs, crashes>>
 
 \* The edge function dies after the claim or after the send, before the
-\* record step (between scheduleNotificationDelivery.ts:320 and the send).
+\* record step (between the send and scheduleNotificationDelivery.ts:342).
 \* The row stays 'claimed' until a Reclaim.
 Crash(w) ==
     /\ pc[w] \in {"claimed", "sent"}
@@ -323,6 +340,13 @@ SentRecordIsTrue ==
 UndeliveredIsPending ==
     \A c \in Logged : received[c][chg[c]] = 0 => <<c, chg[c]>> \in PendingQuery
 
+\* The brief's rule, checked against the ground truth (received), not
+\* against the ledger that the query reads:
+\*  - a pending change did not reach the employee, or its send is in doubt;
+\*  - a change that is not pending reached the employee.
 PendingIffNotSent ==
-    \A c \in Logged : (<<c, chg[c]>> \in PendingQuery) <=> ~InRow(c, chg[c], {"sent"})
+    \A c \in Logged :
+       IF <<c, chg[c]>> \in PendingQuery
+          THEN received[c][chg[c]] = 0 \/ InDoubt(c)
+          ELSE received[c][chg[c]] >= 1
 =============================================================================

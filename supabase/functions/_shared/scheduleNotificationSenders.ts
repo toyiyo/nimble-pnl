@@ -10,7 +10,7 @@
  * Design: docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md
  */
 import { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { sendEmailResult, sendPaced } from './emailQueue.ts';
+import { BUDGET_EXHAUSTED_ERROR, sendEmailResult, sendPaced } from './emailQueue.ts';
 import { APP_URL, NOTIFICATION_FROM } from './notificationHelpers.ts';
 import { sendWebPushToUser } from './webPushHelper.ts';
 import { scheduleThreadHeaders, shiftBusinessDay } from './scheduleEmailThread.ts';
@@ -103,6 +103,8 @@ export function makeDeliverDeps(ctx: SenderContext): DeliverDeps {
               { intervalMs: 0, budgetMs: remainingMs, label: `schedule-notification ${notificationId}` },
             );
             if (result.ok) return 'sent';
+            // The budget ended before the request left: nothing was sent.
+            if (result.error === BUDGET_EXHAUSTED_ERROR) return 'deferred';
             console.error(`schedule notification: email failed for employee ${employee.id} [${result.status}]`, result.error);
             // Status 0 (no answer: a timeout or a network error) or a 5xx
             // (a gateway error after Resend accepted it): the email can arrive.
@@ -111,7 +113,7 @@ export function makeDeliverDeps(ctx: SenderContext): DeliverDeps {
         : null,
     sendPush: ctx.channels.push
       ? async (employee, lines, notificationId) => {
-          if (!employee.user_id) return 'failed';
+          if (!employee.user_id) return 'unavailable';
           const summary = summarizeLines(lines);
           const result = await sendWebPushToUser(ctx.serviceClient, employee.user_id, ctx.restaurantId, {
             title: summary.title,
@@ -121,7 +123,9 @@ export function makeDeliverDeps(ctx: SenderContext): DeliverDeps {
             tag: `schedule-notification-${notificationId}`,
           });
           ctx.onPushSent?.(result.sent);
-          return result.sent > 0 ? 'sent' : 'failed';
+          if (result.sent > 0) return 'sent';
+          // No device (or push not configured): the channel was not tried.
+          return result.targets === 0 ? 'unavailable' : 'failed';
         }
       : null,
     mark: (id, status, channels, error, uncertain) =>

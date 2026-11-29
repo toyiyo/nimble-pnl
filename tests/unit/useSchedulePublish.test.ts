@@ -18,6 +18,7 @@ vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mockToast }) }))
 import {
   invokeScheduleNotification,
   notificationToast,
+  readUnresolved,
   usePublishSchedule,
   useUnpublishSchedule,
 } from '@/hooks/useSchedulePublish';
@@ -42,7 +43,7 @@ function createWrapper() {
  * carries the per-recipient counts ({ sent, failed }); a 500 carries only an
  * engineering `error` string. The client must read both.
  */
-function invokeFailure(body: { error?: string; sent?: number; failed?: number; unresolved?: number | null }) {
+function invokeFailure(body: { error?: string; sent?: number; failed?: number; unresolved?: number | null; nothingToSend?: boolean; noChannel?: number }) {
   return {
     data: null,
     error: {
@@ -114,7 +115,7 @@ describe('publish notification outcomes', () => {
     const toasted = lastToast();
     expect(toasted.variant).toBe('destructive');
     expect(toasted.title).toBe('Schedule Published — some changes not notified');
-    expect(toasted.description).toContain('2 changes still have no sent notification');
+    expect(toasted.description).toContain('2 employees have a change with no sent notification');
     expect(toasted.description).not.toContain('Open Changes');
   });
 
@@ -129,7 +130,7 @@ describe('publish notification outcomes', () => {
 
     const toasted = lastToast();
     expect(toasted.variant).toBe('destructive');
-    expect(toasted.description).toContain('1 other change still has no sent notification');
+    expect(toasted.description).toContain('1 other employee has a change with no sent notification');
   });
 
   it('says the state is unknown when the unsent-change check failed', async () => {
@@ -163,8 +164,8 @@ describe('publish notification outcomes', () => {
   });
 
   it.each([
-    [{ sent: 8, failed: 3, unresolved: 2 }, 'partial', '2 other changes also have no sent notification'],
-    [{ sent: 0, failed: 4, unresolved: 1 }, 'failed', '1 other change also has no sent notification'],
+    [{ sent: 8, failed: 3, unresolved: 2 }, 'partial', '2 other employees have a change with no sent notification'],
+    [{ sent: 0, failed: 4, unresolved: 1 }, 'failed', '1 other employee has a change with no sent notification'],
     [{ sent: 8, failed: 3, unresolved: null }, 'partial', 'We could not check for other changes without a notification'],
     [{ sent: 0, failed: 4, unresolved: null }, 'failed', 'We could not check for other changes without a notification'],
   ] as const)('keeps unresolved on the 502 path (%j)', async (body, status, note) => {
@@ -173,6 +174,33 @@ describe('publish notification outcomes', () => {
     expect(outcome).toEqual(expect.objectContaining({ status, unresolved: body.unresolved }));
     const toasted = notificationToast(outcome, { title: 'Schedule Published', successDescription: 'Done.' });
     expect(toasted.description).toContain(note);
+  });
+
+  it('warns after a send when the server could not count the other changes', async () => {
+    mockSupabase.functions.invoke.mockResolvedValue({ data: { sent: 3, failed: 0, unresolved: null }, error: null });
+    const outcome = await invokeScheduleNotification('notify-schedule-published', {}, 1000);
+    expect(outcome).toEqual({ status: 'sent', sent: 3, unresolved: null });
+    const toasted = notificationToast(outcome, { title: 'Schedule Published', successDescription: 'Done.' });
+    expect(toasted.title).toBe('Schedule Published — check unsent changes');
+    expect(toasted.variant).toBe('destructive');
+  });
+
+  it('reads a 409 nothingToSend as nothingToSend, not as an error', async () => {
+    mockSupabase.functions.invoke.mockResolvedValue(invokeFailure({ sent: 0, failed: 0, nothingToSend: true, unresolved: 2 }));
+    const outcome = await invokeScheduleNotification('notify-schedule-published', {}, 1000);
+    expect(outcome).toEqual({ status: 'nothingToSend', unresolved: 2, noChannel: 0 });
+  });
+
+  it('tells the manager when employees have no email and no device', async () => {
+    mockSupabase.functions.invoke.mockResolvedValue({
+      data: { sent: 0, failed: 0, nothingToSend: true, unresolved: 0, noChannel: 2 },
+      error: null,
+    });
+    const outcome = await invokeScheduleNotification('notify-schedule-published', {}, 1000);
+    const toasted = notificationToast(outcome, { title: 'Schedule Published', successDescription: 'Done.' });
+    expect(toasted.title).toBe('Schedule Published — some employees not notified');
+    expect(toasted.description).toContain('2 employees have no email address and no app device');
+    expect(toasted.variant).toBe('destructive');
   });
 
   it('adds no unresolved note on the 502 path when the count is 0 or absent', async () => {
@@ -469,5 +497,14 @@ describe('notification timeout', () => {
     await expect(invokeScheduleNotification('notify-schedule-published', {}, 5000)).resolves.toEqual(
       { status: 'sent', sent: 4, unresolved: 0 }
     );
+  });
+});
+
+describe('readUnresolved', () => {
+  it('keeps null as unknown, keeps a number, and reads anything else as 0', () => {
+    expect(readUnresolved(null)).toBeNull();
+    expect(readUnresolved(3)).toBe(3);
+    expect(readUnresolved(undefined)).toBe(0);
+    expect(readUnresolved('2')).toBe(0);
   });
 });

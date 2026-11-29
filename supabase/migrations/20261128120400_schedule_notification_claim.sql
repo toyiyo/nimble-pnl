@@ -77,33 +77,60 @@ BEGIN
   --    a void pair is deleted, so step 2 rebuilds it from the pairs that are
   --    still eligible, under a new id and key. A row that can have arrived
   --    (uncertain, or claimed) keeps its frozen set: its retry must send the
-  --    same body under the same key. v_prior keeps the attempt count of each
-  --    deleted row, so the rebuilt row keeps the 5-attempt limit.
-  WITH deleted AS (
-  DELETE FROM public.schedule_notifications n
-  WHERE n.restaurant_id = p_restaurant_id
-    AND n.status = 'failed'
-    AND NOT n.uncertain
-    AND n.attempts < 5
-    AND EXISTS (
-      SELECT 1 FROM public.schedule_notification_changes c
-      WHERE c.notification_id = n.id
-        AND NOT EXISTS (
-          SELECT 1 FROM public.schedule_change_recipients(p_restaurant_id, NULL, NULL, ARRAY[c.change_log_id]) r
-          WHERE r.employee_id = c.employee_id
-        )
-    )
-    AND EXISTS (
-      SELECT 1
-      FROM public.schedule_notification_changes c
-      JOIN public.schedule_change_recipients(p_restaurant_id, p_from, p_to, v_ids) s
-        ON s.change_log_id = c.change_log_id AND s.employee_id = c.employee_id
-      WHERE c.notification_id = n.id
-    )
-  RETURNING n.employee_id, n.attempts
+  --    same body under the same key.
+  --    The row is deleted only when every eligible pair of it is in this
+  --    claim's scope, so step 2 rebuilds all of them now. v_prior keeps the
+  --    attempt count of each rebuilt pair (key "change_log_id:employee_id"),
+  --    so the 5-attempt limit holds for those pairs, and a new pair starts
+  --    at 1.
+  WITH doomed AS (
+    SELECT n.id, n.attempts
+    FROM public.schedule_notifications n
+    WHERE n.restaurant_id = p_restaurant_id
+      AND n.status = 'failed'
+      AND NOT n.uncertain
+      AND n.attempts < 5
+      AND EXISTS (
+        SELECT 1 FROM public.schedule_notification_changes c
+        WHERE c.notification_id = n.id
+          AND NOT EXISTS (
+            SELECT 1 FROM public.schedule_change_recipients(p_restaurant_id, NULL, NULL, ARRAY[c.change_log_id]) r
+            WHERE r.employee_id = c.employee_id
+          )
+      )
+      AND EXISTS (
+        SELECT 1
+        FROM public.schedule_notification_changes c
+        JOIN public.schedule_change_recipients(p_restaurant_id, p_from, p_to, v_ids) s
+          ON s.change_log_id = c.change_log_id AND s.employee_id = c.employee_id
+        WHERE c.notification_id = n.id
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.schedule_notification_changes c
+        JOIN public.schedule_change_recipients(p_restaurant_id, NULL, NULL, ARRAY[c.change_log_id]) e
+          ON e.employee_id = c.employee_id
+        WHERE c.notification_id = n.id
+          AND NOT EXISTS (
+            SELECT 1 FROM public.schedule_change_recipients(p_restaurant_id, p_from, p_to, v_ids) s
+            WHERE s.change_log_id = c.change_log_id AND s.employee_id = c.employee_id
+          )
+      )
+  ),
+  prior AS (
+    SELECT c.change_log_id, c.employee_id, d.attempts
+    FROM public.schedule_notification_changes c
+    JOIN doomed d ON d.id = c.notification_id
+  ),
+  gone AS (
+    DELETE FROM public.schedule_notifications n
+    USING doomed d
+    WHERE n.id = d.id
+    RETURNING n.id
   )
-  SELECT COALESCE(jsonb_object_agg(d.employee_id::text, d.attempts), '{}'::jsonb) INTO v_prior
-  FROM (SELECT deleted.employee_id, max(deleted.attempts) AS attempts FROM deleted GROUP BY deleted.employee_id) d;
+  SELECT COALESCE(jsonb_object_agg(p.change_log_id::text || ':' || p.employee_id::text, p.attempts), '{}'::jsonb)
+  INTO v_prior
+  FROM prior p;
 
   -- 1. Take back eligible rows that hold a pair in scope. Same id, same set.
   FOR v_row IN
@@ -138,19 +165,24 @@ BEGIN
     RETURN NEXT;
   END LOOP;
 
-  -- 2. New rows for free pairs, one row per employee.
+  -- 2. New rows for free pairs, one row per employee and prior attempt
+  --    count. Normally that is one row per employee. A pair rebuilt by step 0
+  --    keeps its count, so it goes into its own row and a new pair starts at 1.
   FOR v_row IN
-    SELECT s.employee_id AS emp, array_agg(s.change_log_id ORDER BY s.change_log_id) AS ids
-    FROM public.schedule_change_recipients(p_restaurant_id, p_from, p_to, v_ids) s
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.schedule_notification_changes c
-      WHERE c.change_log_id = s.change_log_id AND c.employee_id = s.employee_id
-    )
-    GROUP BY s.employee_id
+    SELECT x.emp, x.prior, array_agg(x.cid ORDER BY x.cid) AS ids
+    FROM (
+      SELECT s.employee_id AS emp, s.change_log_id AS cid,
+             COALESCE((v_prior ->> (s.change_log_id::text || ':' || s.employee_id::text))::int, 0) AS prior
+      FROM public.schedule_change_recipients(p_restaurant_id, p_from, p_to, v_ids) s
+      WHERE NOT EXISTS (
+        SELECT 1 FROM public.schedule_notification_changes c
+        WHERE c.change_log_id = s.change_log_id AND c.employee_id = s.employee_id
+      )
+    ) x
+    GROUP BY x.emp, x.prior
   LOOP
     INSERT INTO public.schedule_notifications (restaurant_id, employee_id, source, publication_id, attempts)
-    VALUES (p_restaurant_id, v_row.emp, p_source, p_publication_id,
-            COALESCE((v_prior ->> v_row.emp::text)::int, 0) + 1)
+    VALUES (p_restaurant_id, v_row.emp, p_source, p_publication_id, v_row.prior + 1)
     RETURNING id INTO v_id;
 
     INSERT INTO public.schedule_notification_changes (notification_id, change_log_id, employee_id, restaurant_id)

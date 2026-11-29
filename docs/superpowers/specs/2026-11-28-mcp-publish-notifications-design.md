@@ -178,6 +178,16 @@ change to `string | null`. The filter `.eq('changed_by', user.id)` in
 - the after employee, on the after date, for a `published` or `updated`
   row, while the shift still exists and is published. A pair for a shift
   that was later deleted as a draft, or unpublished, is void.
+- only the latest `published` or `updated` row of a shift. An older row is
+  void once a newer row exists: the newer row carries the current state of
+  the shift, so the employee gets one message with the current state.
+- the before employee also when that employee got no notification for the
+  shift. A published shift shows in the employee app, so the employee can
+  have seen it, and "Removed" is the safe message. (The hardening review
+  asked to skip this case. It is kept on purpose; see "Hardening review
+  changes".)
+- not a change that an old notifier already sent in the deploy gap
+  (`schedule_change_handled_before_ledger`; see "Deploy and rollback").
 - active employees only. An open shift has no recipient.
 
 **Pending pair.** A tracked row with `change_type IN ('published',
@@ -185,6 +195,10 @@ change to `string | null`. The filter `.eq('changed_by', user.id)` in
 or `skipped`.
 The rule uses the change type, not the publish state of the week, so a
 per-shift `unpublished` row never becomes pending after a republish.
+
+Exception to the brief's invariant "pending if and only if no sent
+notification": a void pair has no sent notification and is not pending.
+The newer row of the same shift is pending (or sent) in its place.
 
 **SQL functions** (all take `restaurant_id`):
 
@@ -209,6 +223,16 @@ so a staff caller sees every change as pending. All four functions get
 - A `failed` row that the provider rejected: nothing arrived. The next
   claim takes it back, with the same id and the same change set, up to 5
   attempts. A budget stop (`deferred`) does not use an attempt.
+- Step 0 of the claim: a rejected row that now holds a void pair is
+  deleted, and step 2 rebuilds it from the pairs that are still eligible,
+  under a new id and key. Nothing arrived, so a new key is safe. The row is
+  deleted only when every eligible pair of it is in the claim's scope. Each
+  rebuilt pair keeps its attempt count, and a new pair starts at 1, so the
+  5-attempt limit holds per pair. The deleted row does not show in
+  `get_week_change_log`; the rebuilt row does.
+- An uncertain row keeps its frozen change set, also when a pair is void:
+  a changed body under the same key gives a 409, and a new key can deliver
+  a copy.
 - A `failed` row with `uncertain = true`, or a `claimed` row with
   `claimed_at` older than 10 minutes: the next claim takes it back only
   while the row is less than 60 minutes old.
@@ -234,8 +258,19 @@ code.
 1. Auth and the owner/manager check stay as they are
    (`supabase/functions/notify-schedule-published/index.ts:66`).
 2. Call `claim_schedule_notifications(source = 'publish')` for the week.
-3. Zero rows claimed: answer 200 with `{ sent: 0, nothingToSend: true }`.
+3. Zero rows claimed: answer `nothingToSend: true`, with `unresolved` =
+   the employees of the week whose changes still have no sent notification
+   (gave_up or in_doubt; a pair that another run sends now is not counted).
+   The status is 200 when `unresolved` is 0, and 409 when it is above 0 or
+   unknown (null). A tab from before this change reads every 2xx as
+   "Employees have been notified", and reads a 409 with no `failed` count
+   as "tell your team", which is the right action.
    Today the function answers 502 when nobody was reached (`:382-395`).
+   An employee that no channel can reach (no email address and no app
+   device, or the channels off) is `skipped` with the error "no channel",
+   not `failed`: a retry cannot reach them. When every claimed row is
+   skipped, the answer is also `nothingToSend: true`, with a `noChannel`
+   count, so the UI does not say "notified".
 4. For each claimed row, send to that employee only. The email lists the
    employee's changes, one line per shift. Send email with
    `Idempotency-Key: <row id>`. Send push with `tag: <row id>`.
@@ -246,7 +281,10 @@ code.
 only latch. The `notified_at` claim moves after the send, as a record only.
 Today a latch set after a partial send blocks a retry of the missed
 recipient (`supabase/functions/notify-shift-changed/index.ts:117-121`,
-`:277-298`). Zero rows claimed answers 200 with `alreadyNotified: true`.
+`:277-298`). Zero rows claimed answers 200 with `alreadyNotified: true`
+when every employee of the change is done (`sent` or `skipped`). Else it
+answers 409 `nothingToSend` with `unresolved` (employees), the same shape
+as the publish notifier. A live claim of another run is not counted.
 
 **`sendEmailResult`** (`supabase/functions/_shared/emailQueue.ts:94`) gets an
 optional `idempotencyKey` argument for the Resend HTTP header.
@@ -275,7 +313,6 @@ preview lists them first. See "Decision for the user" below.
     result tells the model to call `get_pending_notifications` later. A
     second `confirmed` call is safe: the publish flips nothing, and the
     claim finds nothing free.
-  - When the real recipients differ from the preview, the result says so.
 - `runGetWeekChangeLog`: call `get_schedule_week_change_log`. Each entry:
   change type, shift summary before and after, actor name (or "System"),
   `changed_at` local, and the notifications (employee, status, `sent_at`
@@ -285,7 +322,15 @@ preview lists them first. See "Decision for the user" below.
 
 Registration: `tools-registry.ts` gets the three definitions, the
 manager/owner list, and `publish_week` in `WRITE_TOOLS`. `ai-execute-tool`
-gets three `case` lines that call the new file. The change log records
+gets one `case` group that calls the new file, and a `publishToolDeps`
+helper that builds the deps (the notify `fetch` with the caller's JWT, the
+answer deadline, and `waitUntil`).
+
+Time zone of the three tools: the restaurant zone, or UTC when it is null,
+empty, or invalid (`scheduleTimeZone`). This is the rule of
+`publish_schedule` and `schedule_restaurant_tz`. The other AI tools fall
+back to America/Chicago; these tools must not, so the preview covers the
+same hours as the publish and the claim. The change log records
 changes from the UI and from the MCP, because both write `shifts` and the
 trigger now runs on INSERT, UPDATE, and DELETE.
 
@@ -356,8 +401,10 @@ first invariant.
   does not align them. The MCP tools admit owner and manager only.
 - **Double rows from the template cascade.** The cascade writes its own
   `updated` row, and the trigger writes one more for the same UPDATE. This
-  exists today. The email builder groups lines by shift id, so the employee
-  sees one line.
+  exists today. The claim takes both rows into one message, and the email
+  builder groups lines by shift id, so the employee sees one line. The
+  change log shows the two rows as one change (the tagged cascade row,
+  with the notifications of both).
 - **Preview drift.** The confirm does not lock the preview. The tool has no
   state, so it cannot compare with the earlier preview call. It returns the
   real recipients.
@@ -369,7 +416,8 @@ first invariant.
 
 - The recipient function runs a separate statement for an id list and for a
   date range, so each gets an index plan. The change log calls it once per
-  week, not once per row. Partial indexes `WHERE tracked` keep old rows out.
+  week, not once per row. Partial indexes `WHERE shift_date_* IS NOT NULL`
+  keep rows without dates out; `tracked` is a filter on the heap row.
 - The backfill rewrites no table: `tracked` is added with `DEFAULT false`,
   then the default becomes `true`. Dates are filled only for the last
   90 days, with one join to `restaurants`.
@@ -392,6 +440,69 @@ first invariant.
     not a count taken before it.
   - The answer deadline counts from the request start.
   - The change log joins employees of this restaurant only.
+
+## Deploy and rollback
+
+`deploy-supabase.yml` runs `supabase db push`, then deploys the edge
+functions. Vercel deploys the frontend at the same time, in no fixed order.
+
+Order and the gap:
+
+1. The migrations go first. `20261128120100` sets `lock_timeout = '5s'` and
+   holds the ACCESS EXCLUSIVE lock on `schedule_change_logs` for the column
+   changes only. `20261128120110` runs the 90-day backfill (row locks) and
+   builds the date indexes. `20261128120200` swaps the trigger on `shifts`,
+   also with `lock_timeout = '5s'`. A lock timeout fails the job; run it
+   again (every statement is idempotent).
+2. Between the migrations and the functions (a few minutes), new rows are
+   `tracked`, but the old notifiers send without ledger rows. The old shift
+   notifier stamps `notified_at`. The old publish notifier sets
+   `notification_sent` on a publication that has no ledger row.
+   `schedule_change_handled_before_ledger` reads these marks, so the new
+   notifiers do not send those changes again.
+3. The new frontend works with the old functions: an absent `unresolved`
+   reads as 0. An old tab works with the new functions: the 409 answers
+   show its "tell your team" error, not a false success. A 200 nothingToSend
+   (nobody has a change) shows the old "notified" text; nothing was missed.
+
+Rollback (forward only):
+
+1. Revert the frontend and the edge functions first.
+2. Then add a new migration. Do not set `changed_by` back to NOT NULL:
+   service-role writes store null after the deploy. Bring back the old
+   `log_shift_change` (from `20251123000000_schedule_publishing.sql`) and an
+   `AFTER UPDATE OR DELETE` trigger. Keep the new tables and columns: the
+   old code does not read them.
+3. The client INSERT policy on `schedule_change_logs` stays deleted. No
+   client code inserts change logs.
+
+## Hardening review changes (2026-11-29)
+
+- An employee with no channel to try is `skipped` ("no channel"), not a
+  retryable failure. Push reports `unavailable` when the user has no
+  device. A run where every row is skipped answers `nothingToSend`.
+- A budget stop before a channel was tried defers the row (the attempt is
+  given back). An email that the budget stops before it leaves is a
+  deferral, not an uncertain failure.
+- The claim keeps the attempt count per rebuilt pair (step 0).
+- The client INSERT policy on `schedule_change_logs` is deleted. A forged
+  row could send a "Removed" message for a shift that does not exist.
+- A start_time that is not a valid timestamp gives a null date, not an
+  error, in the trigger and the backfill (`schedule_try_timestamptz`).
+- The unresolved count is of employees in both notifiers, without pairs
+  that another run sends now.
+- The tool description does not say "from the app or from Claude": the log
+  does not record the source.
+- Kept on purpose: the "Removed" message for an employee who got no
+  notification for the shift. The review asked to skip it. A published
+  shift shows in the employee app, so the employee can have seen it, and
+  "Removed" is the safe message. pgTAP section 13 depends on it.
+- Kept on purpose: an uncertain row with no attempt limit inside the
+  60-minute window. Each retry uses the same key, so the provider does not
+  deliver a second copy.
+- TLA+: `PendingIffNotSent` checks the ledger query against `received`
+  (the ground truth), with `InDoubt` as the one gap. The new cfg
+  `PublishNotifications_PendingIff.cfg` breaks it (mark sent at claim time).
 
 ## Decisions (approved by the user, 2026-11-28)
 

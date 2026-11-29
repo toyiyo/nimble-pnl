@@ -100,11 +100,13 @@ export async function sendWebPushToUser(
   userId: string,
   restaurantId: string,
   payload: WebPushPayload
-): Promise<{ sent: number; cleaned: number }> {
+): Promise<{ sent: number; cleaned: number; targets: number }> {
+  // `targets`: the subscriptions that the send tried. 0 means that the user
+  // has no device to reach (or push is not configured), not a failed send.
   const vapidConfig = getVapidConfig();
   if (!vapidConfig) {
     console.log('Web push: VAPID keys not configured, skipping');
-    return { sent: 0, cleaned: 0 };
+    return { sent: 0, cleaned: 0, targets: 0 };
   }
 
   // Look up subscriptions
@@ -115,7 +117,7 @@ export async function sendWebPushToUser(
     .eq('restaurant_id', restaurantId);
 
   if (error || !subscriptions?.length) {
-    return { sent: 0, cleaned: 0 };
+    return { sent: 0, cleaned: 0, targets: 0 };
   }
 
   // Import web-push library
@@ -138,7 +140,7 @@ export async function sendWebPushToUser(
   }
 
   console.log(`Web push: sent ${sent}/${subscriptions.length} to user ${userId}`);
-  return { sent, cleaned: staleIds.length };
+  return { sent, cleaned: staleIds.length, targets: subscriptions.length };
 }
 
 /**

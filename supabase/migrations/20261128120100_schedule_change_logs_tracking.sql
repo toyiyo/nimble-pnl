@@ -21,6 +21,10 @@
 --   example the Sling sync, sling-bulk-sync/index.ts:214), where auth.uid()
 --   is null. Before this change such a write failed NOT NULL.
 
+-- Fail fast instead of waiting behind a long query on this table. A deploy
+-- that fails on the timeout runs again; the statements are idempotent.
+SET lock_timeout = '5s';
+
 ALTER TABLE public.schedule_change_logs
   ADD COLUMN IF NOT EXISTS shift_date_before DATE,
   ADD COLUMN IF NOT EXISTS shift_date_after  DATE,
@@ -29,6 +33,12 @@ ALTER TABLE public.schedule_change_logs
 ALTER TABLE public.schedule_change_logs ALTER COLUMN tracked SET DEFAULT true;
 
 ALTER TABLE public.schedule_change_logs ALTER COLUMN changed_by DROP NOT NULL;
+
+-- Clients only read the change log. Every row comes from log_shift_change or
+-- a SECURITY DEFINER RPC. A client INSERT would be a tracked row with a
+-- forged before_data, and it would send a notification for a shift that does
+-- not exist (hardening review on PR 888).
+DROP POLICY IF EXISTS "Managers can create change logs" ON public.schedule_change_logs;
 
 COMMENT ON COLUMN public.schedule_change_logs.changed_by IS
   'The user who made the change. Null for a service-role (system) write.';
@@ -59,6 +69,24 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.schedule_restaurant_tz(UUID) FROM PUBLIC, anon, authenticated;
 
+-- A start_time that is not a valid timestamp gives null, not an error. Old
+-- rows hold any jsonb (the client INSERT policy accepted it), so one bad value
+-- must not stop the backfill or an insert.
+CREATE OR REPLACE FUNCTION public.schedule_try_timestamptz(p_value TEXT)
+RETURNS TIMESTAMPTZ
+LANGUAGE plpgsql
+STABLE
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  RETURN NULLIF(p_value, '')::timestamptz;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.schedule_try_timestamptz(TEXT) FROM PUBLIC, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION public.schedule_change_log_fill_dates()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -74,12 +102,8 @@ BEGIN
   NEW.shift_date_after := NULL;
   IF NEW.before_data ? 'start_time' OR NEW.after_data ? 'start_time' THEN
     v_tz := public.schedule_restaurant_tz(NEW.restaurant_id);
-    IF NULLIF(NEW.before_data->>'start_time', '') IS NOT NULL THEN
-      NEW.shift_date_before := ((NEW.before_data->>'start_time')::timestamptz AT TIME ZONE v_tz)::date;
-    END IF;
-    IF NULLIF(NEW.after_data->>'start_time', '') IS NOT NULL THEN
-      NEW.shift_date_after := ((NEW.after_data->>'start_time')::timestamptz AT TIME ZONE v_tz)::date;
-    END IF;
+    NEW.shift_date_before := (public.schedule_try_timestamptz(NEW.before_data->>'start_time') AT TIME ZONE v_tz)::date;
+    NEW.shift_date_after := (public.schedule_try_timestamptz(NEW.after_data->>'start_time') AT TIME ZONE v_tz)::date;
   END IF;
   RETURN NEW;
 END;
@@ -93,27 +117,5 @@ CREATE TRIGGER schedule_change_log_fill_dates
   FOR EACH ROW
   EXECUTE FUNCTION public.schedule_change_log_fill_dates();
 
--- Backfill dates for the last 90 days only. The zone is resolved once per
--- restaurant with the same rule as the trigger (schedule_restaurant_tz), not
--- once per row. tracked stays false on these rows.
-UPDATE public.schedule_change_logs l
-SET shift_date_before = CASE WHEN NULLIF(l.before_data->>'start_time', '') IS NOT NULL
-      THEN ((l.before_data->>'start_time')::timestamptz AT TIME ZONE z.tz)::date END,
-    shift_date_after = CASE WHEN NULLIF(l.after_data->>'start_time', '') IS NOT NULL
-      THEN ((l.after_data->>'start_time')::timestamptz AT TIME ZONE z.tz)::date END
-FROM (
-  SELECT r.id, public.schedule_restaurant_tz(r.id) AS tz
-  FROM public.restaurants r
-) z
-WHERE z.id = l.restaurant_id
-  AND l.changed_at >= now() - interval '90 days'
-  AND (l.before_data ? 'start_time' OR l.after_data ? 'start_time');
-
--- The change log, pending, and the claim read by date. Old rows without
--- dates stay out of these indexes; `tracked` is a filter on the heap row.
-CREATE INDEX IF NOT EXISTS idx_schedule_change_logs_restaurant_date_after
-  ON public.schedule_change_logs (restaurant_id, shift_date_after)
-  WHERE shift_date_after IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_schedule_change_logs_restaurant_date_before
-  ON public.schedule_change_logs (restaurant_id, shift_date_before)
-  WHERE shift_date_before IS NOT NULL;
+-- The backfill and the indexes are in 20261128120110, so this file holds
+-- the ACCESS EXCLUSIVE lock for catalog changes only.

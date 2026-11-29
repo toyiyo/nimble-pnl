@@ -145,12 +145,18 @@ export function summarizeLines(lines: ChangeLine[]): { title: string; body: stri
 
 /**
  * The result of one channel send.
- *   sent      - the provider accepted it;
- *   failed    - the provider rejected it, so nothing arrived;
- *   uncertain - no clear answer (a timeout or a 5xx); the provider can
- *               deliver it.
+ *   sent        - the provider accepted it;
+ *   failed      - the provider rejected it, so nothing arrived;
+ *   uncertain   - no clear answer (a timeout or a 5xx); the provider can
+ *                 deliver it;
+ *   unavailable - the employee has no target on this channel (no push
+ *                 device), so the channel was not tried;
+ *   deferred    - the run budget ended before the send, so nothing left.
  */
-export type ChannelResult = 'sent' | 'failed' | 'uncertain';
+export type ChannelResult = 'sent' | 'failed' | 'uncertain' | 'unavailable' | 'deferred';
+
+/** The error of a row that no channel can reach. Final, not retried. */
+export const NO_CHANNEL_ERROR = 'no channel';
 
 /**
  * A channel sender. Null when the channel is off for this restaurant.
@@ -197,14 +203,13 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
 
 /** Try one channel. A throw counts as uncertain: the request can have left. */
 async function attempt(
-  sender: ChannelSender,
+  sender: NonNullable<ChannelSender>,
   employee: DeliveryEmployee,
   lines: ChangeLine[],
   notificationId: string,
   remainingMs: number,
   errors: string[],
 ): Promise<ChannelResult> {
-  if (!sender) return 'failed';
   try {
     return await sender(employee, lines, notificationId, remainingMs);
   } catch (e) {
@@ -288,12 +293,25 @@ export async function deliverClaimed(
       continue;
     }
 
+    // An employee that no channel can reach is final: a retry cannot reach
+    // them, so the row is skipped, not failed (no 502, no retry, no gave_up).
+    const canEmail = Boolean(deps.sendEmail && employee.email);
+    const canPush = Boolean(deps.sendPush && employee.user_id);
+    if (!canEmail && !canPush) {
+      await finish('skipped', [], NO_CHANNEL_ERROR);
+      continue;
+    }
+
     const errors: string[] = [];
     const channels: string[] = [];
     let uncertain = false;
+    let tried = false;
+    let budgetSkip = false;
     const record = (channel: string, result: ChannelResult) => {
       if (result === 'sent') channels.push(channel);
       if (result === 'uncertain') uncertain = true;
+      if (result === 'deferred') budgetSkip = true;
+      if (result === 'sent' || result === 'failed' || result === 'uncertain') tried = true;
     };
 
     if (deps.sendEmail && employee.email) {
@@ -312,14 +330,27 @@ export async function deliverClaimed(
       record('email', await attempt(deps.sendEmail, employee, lines, claim.notification_id, remaining(), errors));
     }
     // A slow push must not take the budget of the next rows.
-    if (deps.sendPush && employee.user_id && !outOfBudget()) {
-      record('push', await attempt(deps.sendPush, employee, lines, claim.notification_id, remaining(), errors));
+    if (deps.sendPush && employee.user_id) {
+      if (outOfBudget()) {
+        budgetSkip = true;
+      } else {
+        record('push', await attempt(deps.sendPush, employee, lines, claim.notification_id, remaining(), errors));
+      }
     }
 
     if (channels.length > 0) {
       await finish('sent', channels, null);
+    } else if (uncertain) {
+      await finish('failed', [], errors[0] ?? 'no answer from the provider', true);
+    } else if (budgetSkip) {
+      // A channel was not tried for lack of budget: give the attempt back,
+      // so the next claim tries every channel again.
+      await finish('deferred', [], BUDGET_EXHAUSTED_ERROR);
+    } else if (!tried) {
+      // Every channel had no target (for example, no push device).
+      await finish('skipped', [], NO_CHANNEL_ERROR);
     } else {
-      await finish('failed', [], errors[0] ?? 'no channel reached the employee', uncertain);
+      await finish('failed', [], errors[0] ?? 'no channel reached the employee');
     }
   }
 
@@ -332,13 +363,15 @@ export async function deliverClaimed(
  *   sent       - employees with one sent row or more;
  *   notReached - employees with one failed or deferred row or more (an
  *                employee can be in both: some changes reached them);
- *   skipped    - employees whose every row was skipped.
- * failed and deferred count rows, for the logs.
+ *   skipped    - employees whose every row was skipped;
+ *   noChannel  - skipped employees with a row that no channel can reach.
+ * failedRows and deferred count rows, for the logs.
  */
 export interface OutcomeSummary {
   sent: number;
   skipped: number;
-  failed: number;
+  noChannel: number;
+  failedRows: number;
   deferred: number;
   notReached: number;
   totalEmployees: number;
@@ -352,12 +385,16 @@ export function summarizeOutcomes(outcomes: DeliveryOutcome[]): OutcomeSummary {
   const sentSet = employeesWith((o) => o.status === 'sent');
   const missSet = employeesWith((o) => o.status === 'failed' || o.status === 'deferred');
   const all = employeesWith(() => true);
-  const skipped = [...all].filter((e) => !sentSet.has(e) && !missSet.has(e)).length;
+  const skippedSet = new Set([...all].filter((e) => !sentSet.has(e) && !missSet.has(e)));
+  const noChannelSet = employeesWith(
+    (o) => o.status === 'skipped' && o.error === NO_CHANNEL_ERROR && skippedSet.has(o.employeeId),
+  );
   const rows = (s: MarkStatus) => outcomes.filter((o) => o.status === s).length;
   return {
     sent: sentSet.size,
-    skipped,
-    failed: rows('failed'),
+    skipped: skippedSet.size,
+    noChannel: noChannelSet.size,
+    failedRows: rows('failed'),
     deferred: rows('deferred'),
     notReached: missSet.size,
     totalEmployees: all.size,
@@ -368,18 +405,90 @@ export function summarizeOutcomes(outcomes: DeliveryOutcome[]): OutcomeSummary {
 /** A ledger link with the status of its notification row. */
 export interface LedgerLink {
   employee_id: string;
-  schedule_notifications: { status: string } | { status: string }[] | null;
+  schedule_notifications: LedgerRowState | LedgerRowState[] | null;
 }
 
-/** Employees with a ledger row that is not sent or skipped. */
-export function countUnsentEmployees(links: LedgerLink[]): number {
-  const statusOf = (l: LedgerLink) => {
-    const n = Array.isArray(l.schedule_notifications) ? l.schedule_notifications[0] : l.schedule_notifications;
-    return n?.status ?? null;
+interface LedgerRowState {
+  status: string;
+  claimed_at?: string | null;
+}
+
+/** A claim younger than this belongs to a live run (the reclaim window). */
+const LIVE_CLAIM_MS = 10 * 60 * 1000;
+
+/**
+ * Employees whose notification for this change is not done. Done means
+ * `sent` or `skipped`. A live claim (another run sends it now) is not
+ * counted: that run reports its own result.
+ */
+export function countUnsentEmployees(links: LedgerLink[], nowMs: number = Date.now()): number {
+  const rowOf = (l: LedgerLink) =>
+    Array.isArray(l.schedule_notifications) ? l.schedule_notifications[0] ?? null : l.schedule_notifications;
+  const open = (l: LedgerLink) => {
+    const n = rowOf(l);
+    if (!n) return true;
+    if (n.status === 'sent' || n.status === 'skipped') return false;
+    if (n.status === 'claimed' && n.claimed_at && nowMs - Date.parse(n.claimed_at) < LIVE_CLAIM_MS) return false;
+    return true;
   };
+  return new Set(links.filter(open).map((l) => l.employee_id)).size;
+}
+
+/**
+ * The answer of notify-shift-changed when its claim found nothing free.
+ * 200 alreadyNotified when every employee of the change is done. Else a
+ * nothingToSend answer with the open count, as 409, so an old client (built
+ * before the ledger) shows its "tell your team" error and not a success.
+ */
+export function emptyClaimAnswer(
+  links: LedgerLink[],
+  nowMs: number = Date.now(),
+): { status: 200 | 409; body: Record<string, unknown> } {
+  const unresolved = countUnsentEmployees(links, nowMs);
+  if (unresolved === 0) {
+    return { status: 200, body: { sent: 0, failed: 0, alreadyNotified: true } };
+  }
+  return { status: 409, body: nothingToSend(unresolved) as unknown as Record<string, unknown> };
+}
+
+/**
+ * The HTTP status of an answer. 502 when an employee was not reached. 409
+ * for nothingToSend with open changes (or an unknown count): an old client
+ * reads any 2xx as "Employees have been notified", and reads a 409 with no
+ * `failed` count as its "tell your team" error, which is the right action.
+ */
+export function notifyHttpStatus(body: NotifyScheduleResponse): 200 | 409 | 502 {
+  if (body.failed > 0) return 502;
+  if (body.nothingToSend && (body.unresolved === null || (body.unresolved ?? 0) > 0)) return 409;
+  return 200;
+}
+
+/** One row of get_schedule_pending_notifications, as the count reads it. */
+export interface PendingRow {
+  employee_id: string;
+  notification_id: string | null;
+  state: string;
+}
+
+/**
+ * Distinct employees with an open pair that this run did not claim. A pair
+ * in state `sending` belongs to another live run, which reports it.
+ */
+export function countOpenEmployees(rows: PendingRow[], claimedIds: Set<string>): number {
   return new Set(
-    links.filter((l) => statusOf(l) !== 'sent' && statusOf(l) !== 'skipped').map((l) => l.employee_id),
+    rows
+      .filter((p) => p.state !== 'sending')
+      .filter((p) => !p.notification_id || !claimedIds.has(p.notification_id))
+      .map((p) => p.employee_id),
   ).size;
+}
+
+/** True when the publication row is the one of the requested week. */
+export function publicationMatchesWeek(
+  publication: { week_start_date: string; week_end_date: string } | null,
+  weekStart: string,
+): publication is { week_start_date: string; week_end_date: string } {
+  return publication !== null && publication.week_start_date === weekStart;
 }
 
 /** One recipient in the notify-schedule-published answer. */
@@ -400,13 +509,16 @@ export interface NotifyScheduleResponse {
   /** Employees not reached (failed or deferred), for the UI toast. */
   failed: number;
   skipped: number;
+  /** Skipped employees that no channel can reach (no email, no device). */
+  noChannel: number;
   deferred: number;
   pushSent: number;
   totalEmployees: number;
+  /** Nothing went out and nothing failed: the claim was empty, or every row was skipped. */
   nothingToSend?: true;
   /**
-   * Changes outside this run that still have no sent notification and that
-   * no claim takes now (gave_up, in_doubt, or another run sends them).
+   * Other employees of the week whose changes still have no sent
+   * notification and that no claim takes now (gave_up or in_doubt).
    * Null when the count failed: the state is unknown.
    */
   unresolved?: number | null;
@@ -424,9 +536,12 @@ export function buildNotifyResponse(
     sent: s.sent,
     failed: s.notReached,
     skipped: s.skipped,
+    noChannel: s.noChannel,
     deferred: s.deferred,
     pushSent,
     totalEmployees: s.totalEmployees,
+    // Every row skipped: nothing went out, and the UI must not say "notified".
+    ...(s.sent === 0 && s.notReached === 0 ? { nothingToSend: true as const } : {}),
     unresolved,
     recipients: outcomes.map((o) => ({
       notificationId: o.notificationId,
@@ -447,6 +562,7 @@ export function nothingToSend(unresolved: number | null): NotifyScheduleResponse
     sent: 0,
     failed: 0,
     skipped: 0,
+    noChannel: 0,
     deferred: 0,
     pushSent: 0,
     totalEmployees: 0,

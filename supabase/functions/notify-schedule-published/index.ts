@@ -4,8 +4,11 @@ import { corsHeaders } from "../_shared/cors.ts";
 import {
   buildNotifyResponse,
   claimNotifications,
+  countOpenEmployees,
   deliverClaimed,
   nothingToSend,
+  notifyHttpStatus,
+  publicationMatchesWeek,
   summarizeOutcomes,
   type RpcClient,
 } from "../_shared/scheduleNotificationDelivery.ts";
@@ -107,7 +110,7 @@ serve(async (req) => {
       .eq("id", publicationId)
       .eq("restaurant_id", restaurantId)
       .maybeSingle();
-    if (publicationError || !publication || publication.week_start_date !== weekStart) {
+    if (publicationError || !publicationMatchesWeek(publication, weekStart)) {
       return new Response(JSON.stringify({ error: "Publication does not match the requested week" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
         status: 400,
@@ -115,10 +118,12 @@ serve(async (req) => {
     }
     const claimEnd: string = publication.week_end_date;
 
-    // Changes of the week that still have no sent notification and that this
-    // run did not claim (gave_up, in_doubt, or held by another run). The
-    // caller's own access runs the read (the function checks view:scheduling).
-    // Null means the count failed, so the state is unknown, not zero.
+    // Employees of the week with a change that still has no sent
+    // notification and that this run did not claim (gave_up or in_doubt).
+    // A pair that another run sends now (state sending) is not counted: that
+    // run reports it. The unit is employees, the same as notify-shift-changed.
+    // The caller's own access runs the read (the function checks
+    // view:scheduling). Null means the count failed: unknown, not zero.
     const countUnresolved = async (claimedIds: Set<string>): Promise<number | null> => {
       const { data: open, error: openError } = await supabase.rpc("get_schedule_pending_notifications", {
         p_restaurant_id: restaurantId,
@@ -129,9 +134,7 @@ serve(async (req) => {
         console.error("notify-schedule-published: pending count failed", openError);
         return null;
       }
-      return open.filter((p: { notification_id: string | null }) =>
-        !p.notification_id || !claimedIds.has(p.notification_id)
-      ).length;
+      return countOpenEmployees(open, claimedIds);
     };
 
     // Claim before the send (TLA+ UniqueClaim). Only employees with a change
@@ -148,10 +151,10 @@ serve(async (req) => {
 
     if (claims.length === 0) {
       // An empty claim does not prove that everybody is up to date.
-      const unresolved = await countUnresolved(new Set());
-      return new Response(JSON.stringify(nothingToSend(unresolved)), {
+      const body = nothingToSend(await countUnresolved(new Set()));
+      return new Response(JSON.stringify(body), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
-        status: 200,
+        status: notifyHttpStatus(body),
       });
     }
 
@@ -186,13 +189,14 @@ serve(async (req) => {
     }
 
     console.log(
-      `publication ${publicationId}: ${summary.sent} sent, ${summary.skipped} skipped, ${summary.failed} failed, ${summary.deferred} deferred, ${pushSentCount} pushes`,
+      `publication ${publicationId}: ${summary.sent} sent, ${summary.skipped} skipped, ${summary.failedRows} failed, ${summary.deferred} deferred, ${pushSentCount} pushes`,
     );
 
     const unresolved = await countUnresolved(new Set(claims.map((c) => c.notification_id)));
-    return new Response(JSON.stringify(buildNotifyResponse(outcomes, pushSentCount, unresolved)), {
+    const body = buildNotifyResponse(outcomes, pushSentCount, unresolved);
+    return new Response(JSON.stringify(body), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
-      status: summary.httpStatus,
+      status: notifyHttpStatus(body),
     });
   } catch (error: unknown) {
     console.error("Error in notify-schedule-published:", error);

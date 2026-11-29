@@ -4,6 +4,7 @@ import {
   runGetWeekChangeLog,
   runGetPendingNotifications,
   localDateTime,
+  scheduleTimeZone,
   type PublishToolDeps,
 } from '../../supabase/functions/_shared/mcpPublishTools';
 
@@ -337,7 +338,7 @@ describe('runPublishWeek', () => {
     const invokeNotify = vi.fn(async () => ({ status: 200, body: { sent: 0, failed: 0, nothingToSend: true as const, unresolved: 3, recipients: [] } }));
     const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
     expect(out.data.notifications).toBe('unresolved');
-    expect(out.data.message).toContain('3 change(s) still have no sent notification');
+    expect(out.data.message).toContain('3 employee(s) still have a change with no sent notification');
   });
 
   it('names other unsent changes after a send that reached everybody it claimed', async () => {
@@ -349,7 +350,47 @@ describe('runPublishWeek', () => {
     const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
     expect(out.data.notifications).toBe('done');
     expect(out.data.unresolved).toBe(2);
-    expect(out.data.message).toContain('2 other change(s) of the week still have no sent notification');
+    expect(out.data.message).toContain('2 other employee(s) of the week still have a change with no sent notification');
+  });
+
+  it('says no_channel when the employees have no email and no device', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-7', error: null } });
+    const invokeNotify = vi.fn(async () => ({
+      status: 200,
+      body: {
+        sent: 0, failed: 0, skipped: 1, noChannel: 1, nothingToSend: true as const, unresolved: 0,
+        recipients: [{ employeeId: BEN, employeeName: 'Ben', status: 'skipped', channels: [], changes: ['New shift: x'], error: 'no channel' }],
+      },
+    }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.notifications).toBe('no_channel');
+    expect(out.data.message).toContain('1 employee(s) have no email address and no app device');
+  });
+
+  it('does not say "nobody has a change" when every claimed row was skipped', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-8', error: null } });
+    const invokeNotify = vi.fn(async () => ({
+      status: 200,
+      body: {
+        sent: 0, failed: 0, skipped: 1, noChannel: 0, nothingToSend: true as const, unresolved: 0,
+        recipients: [{ employeeId: BEN, employeeName: 'Ben', status: 'skipped', channels: [], changes: [], error: 'no visible change' }],
+      },
+    }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.notifications).toBe('none');
+    expect(out.data.message).toContain('not visible to the employees');
+    expect(out.data.message).not.toContain('Nobody has a change');
+  });
+
+  it('reads a 409 nothingToSend answer the same as a 200 one', async () => {
+    const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-9', error: null } });
+    const invokeNotify = vi.fn(async () => ({
+      status: 409,
+      body: { sent: 0, failed: 0, nothingToSend: true as const, unresolved: 2, recipients: [] },
+    }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.notifications).toBe('unresolved');
+    expect(out.data.unresolved).toBe(2);
   });
 
   it('says the state is unknown when the unsent-change count failed', async () => {
@@ -594,5 +635,16 @@ describe('runGetPendingNotifications', () => {
       changed_at: '2030-01-03 11:00',
       state: 'pending',
     });
+  });
+});
+
+describe('scheduleTimeZone', () => {
+  it('keeps a valid zone', () => {
+    expect(scheduleTimeZone('America/New_York')).toBe('America/New_York');
+  });
+  it('falls back to UTC, the rule of the SQL, not to America/Chicago', () => {
+    expect(scheduleTimeZone(null)).toBe('UTC');
+    expect(scheduleTimeZone('')).toBe('UTC');
+    expect(scheduleTimeZone('Not/AZone')).toBe('UTC');
   });
 });

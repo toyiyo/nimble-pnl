@@ -7,6 +7,13 @@ import {
   summarizeOutcomes,
   buildNotifyResponse,
   describeShift,
+  countUnsentEmployees,
+  countOpenEmployees,
+  emptyClaimAnswer,
+  notifyHttpStatus,
+  publicationMatchesWeek,
+  nothingToSend,
+  NO_CHANNEL_ERROR,
   type DeliveryChange,
   type DeliveryEmployee,
   type DeliverDeps,
@@ -224,13 +231,74 @@ describe('deliverClaimed', () => {
     expect(out[0]).toMatchObject({ notificationId: 'n1', employeeName: 'Ana', status: 'sent', channels: ['email', 'push'] });
   });
 
-  it('marks failed when no channel can reach the employee, so the pair stays pending', async () => {
+  it('skips, not fails, an employee with no email and no user: a retry cannot reach them', async () => {
     const deps = makeDeps();
     const out = await deliverClaimed([claim('n2', BEN, ['c-ben'])], deps);
 
     expect(deps.sendEmail).not.toHaveBeenCalled();
-    expect(deps.mark).toHaveBeenCalledWith('n2', 'failed', [], 'no channel reached the employee', false);
-    expect(out[0].status).toBe('failed');
+    expect(deps.sendPush).not.toHaveBeenCalled();
+    expect(deps.mark).toHaveBeenCalledWith('n2', 'skipped', [], NO_CHANNEL_ERROR, false);
+    expect(out[0].status).toBe('skipped');
+  });
+
+  it('skips when the restaurant turns off both channels', async () => {
+    const deps = makeDeps({ sendEmail: null, sendPush: null });
+    await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false);
+  });
+
+  it('skips when only email is on and the employee has no email address', async () => {
+    const deps = makeDeps({
+      sendPush: null,
+      loadEmployees: vi.fn(async () => [{ id: ANA, name: 'Ana', email: null, user_id: 'user-ana' }]),
+    });
+    await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
+    expect(deps.sendEmail).not.toHaveBeenCalled();
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false);
+  });
+
+  it('skips when only push is on and the employee has no user', async () => {
+    const deps = makeDeps({
+      sendEmail: null,
+      loadEmployees: vi.fn(async () => [{ id: ANA, name: 'Ana', email: 'ana@example.com', user_id: null }]),
+    });
+    await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
+    expect(deps.sendPush).not.toHaveBeenCalled();
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false);
+  });
+
+  it('skips when push has no device and email is off', async () => {
+    const deps = makeDeps({ sendEmail: null, sendPush: vi.fn(async () => 'unavailable' as const) });
+    await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
+    expect(deps.sendPush).toHaveBeenCalled();
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'skipped', [], NO_CHANNEL_ERROR, false);
+  });
+
+  it('fails, not skips, when email is rejected and push has no device', async () => {
+    const deps = makeDeps({
+      sendEmail: vi.fn(async () => 'failed' as const),
+      sendPush: vi.fn(async () => 'unavailable' as const),
+    });
+    await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'failed', [], 'no channel reached the employee', false);
+  });
+
+  it('defers, not fails, when the budget ends after a rejected email and before push', async () => {
+    let t = 0;
+    const deps = makeDeps({
+      budgetMs: 100,
+      now: () => t,
+      sendEmail: vi.fn(async () => { t += 100; return 'failed' as const; }),
+    });
+    await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
+    expect(deps.sendPush).not.toHaveBeenCalled();
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'deferred', [], 'send budget exhausted', false);
+  });
+
+  it('defers when the email sender reports that the budget ended before the send', async () => {
+    const deps = makeDeps({ sendEmail: vi.fn(async () => 'deferred' as const), sendPush: null });
+    await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'deferred', [], 'send budget exhausted', false);
   });
 
   it('marks sent with one channel when the other fails', async () => {
@@ -335,7 +403,7 @@ describe('deliverClaimed', () => {
   it('marks a timed-out email as an uncertain failure', async () => {
     const deps = makeDeps({ sendEmail: vi.fn(async () => 'uncertain' as const), sendPush: null });
     await deliverClaimed([claim('n1', ANA, ['c-ana'])], deps);
-    expect(deps.mark).toHaveBeenCalledWith('n1', 'failed', [], 'no channel reached the employee', true);
+    expect(deps.mark).toHaveBeenCalledWith('n1', 'failed', [], 'no answer from the provider', true);
   });
 
   it('gives every row back when a load fails, then throws', async () => {
@@ -383,14 +451,32 @@ describe('deliverClaimed', () => {
 });
 
 describe('summarizeOutcomes and buildNotifyResponse', () => {
-  const outcome = (status: 'sent' | 'skipped' | 'failed' | 'deferred', employeeId = `e-${status}`) => ({
-    notificationId: `n-${status}-${employeeId}`, employeeId, employeeName: 'E', status, channels: [], lines: [], error: null,
+  const outcome = (
+    status: 'sent' | 'skipped' | 'failed' | 'deferred',
+    employeeId = `e-${status}`,
+    error: string | null = null,
+  ) => ({
+    notificationId: `n-${status}-${employeeId}`, employeeId, employeeName: 'E', status, channels: [], lines: [], error,
   });
 
   it('counts each status and answers 200 when nobody was missed', () => {
     expect(summarizeOutcomes([outcome('sent'), outcome('skipped')])).toEqual({
-      sent: 1, skipped: 1, failed: 0, deferred: 0, notReached: 0, totalEmployees: 2, httpStatus: 200,
+      sent: 1, skipped: 1, noChannel: 0, failedRows: 0, deferred: 0, notReached: 0, totalEmployees: 2, httpStatus: 200,
     });
+  });
+
+  it('counts the skipped employees that no channel can reach', () => {
+    const s = summarizeOutcomes([outcome('skipped', 'ana', NO_CHANNEL_ERROR), outcome('skipped', 'ben', 'no visible change')]);
+    expect(s).toMatchObject({ skipped: 2, noChannel: 1, sent: 0, notReached: 0 });
+  });
+
+  it('says nothingToSend when every row was skipped, so the UI does not say "notified"', () => {
+    const body = buildNotifyResponse([outcome('skipped', 'ana', NO_CHANNEL_ERROR)], 0, 0);
+    expect(body).toMatchObject({ nothingToSend: true, sent: 0, failed: 0, skipped: 1, noChannel: 1, success: true });
+  });
+
+  it('does not say nothingToSend when a row went out', () => {
+    expect(buildNotifyResponse([outcome('sent'), outcome('skipped')], 0, 0).nothingToSend).toBeUndefined();
   });
 
   it('counts distinct employees, not notification rows', () => {
@@ -464,5 +550,88 @@ describe('claimNotifications', () => {
     await expect(
       claimNotifications({ rpc }, { restaurantId: 'r1', from: null, to: null, source: 'shift_change', changeLogId: 'c1' }),
     ).rejects.toThrow('claim_schedule_notifications failed: nope');
+  });
+});
+
+describe('countUnsentEmployees', () => {
+  const NOW = Date.parse('2030-01-03T18:00:00Z');
+  const link = (employee_id: string, status: string | null, claimed_at: string | null = null, asArray = false) => {
+    const row = status === null ? null : { status, claimed_at };
+    return { employee_id, schedule_notifications: asArray && row ? [row] : row };
+  };
+
+  it('counts nothing when every row is sent or skipped', () => {
+    expect(countUnsentEmployees([link('a', 'sent'), link('b', 'skipped')], NOW)).toBe(0);
+  });
+
+  it('counts a failed row', () => {
+    expect(countUnsentEmployees([link('a', 'failed'), link('b', 'sent')], NOW)).toBe(1);
+  });
+
+  it('does not count a live claim of another run', () => {
+    expect(countUnsentEmployees([link('a', 'claimed', '2030-01-03T17:55:00Z')], NOW)).toBe(0);
+  });
+
+  it('counts a stale claim (older than 10 minutes)', () => {
+    expect(countUnsentEmployees([link('a', 'claimed', '2030-01-03T17:40:00Z')], NOW)).toBe(1);
+  });
+
+  it('reads the array shape and the object shape, and counts a missing row', () => {
+    expect(countUnsentEmployees([link('a', 'failed', null, true), link('b', 'sent', null, true), link('c', null)], NOW)).toBe(2);
+  });
+
+  it('counts each employee once', () => {
+    expect(countUnsentEmployees([link('a', 'failed'), link('a', 'failed')], NOW)).toBe(1);
+  });
+});
+
+describe('emptyClaimAnswer', () => {
+  it('answers 200 alreadyNotified when every employee is done', () => {
+    expect(emptyClaimAnswer([{ employee_id: 'a', schedule_notifications: { status: 'sent' } }])).toEqual({
+      status: 200,
+      body: { sent: 0, failed: 0, alreadyNotified: true },
+    });
+  });
+
+  it('answers 409 nothingToSend with the open count, and does not count it again as failed', () => {
+    const answer = emptyClaimAnswer([{ employee_id: 'a', schedule_notifications: { status: 'failed' } }]);
+    expect(answer.status).toBe(409);
+    expect(answer.body).toMatchObject({ nothingToSend: true, unresolved: 1, failed: 0, sent: 0 });
+  });
+});
+
+describe('notifyHttpStatus', () => {
+  it('answers 502 when an employee was not reached', () => {
+    expect(notifyHttpStatus({ ...nothingToSend(0), nothingToSend: undefined, failed: 1 })).toBe(502);
+  });
+  it('answers 409 for nothingToSend with open or unknown changes, so an old client does not say "notified"', () => {
+    expect(notifyHttpStatus(nothingToSend(2))).toBe(409);
+    expect(notifyHttpStatus(nothingToSend(null))).toBe(409);
+  });
+  it('answers 200 for nothingToSend with no open change', () => {
+    expect(notifyHttpStatus(nothingToSend(0))).toBe(200);
+  });
+});
+
+describe('publicationMatchesWeek', () => {
+  it('accepts the publication of the requested week', () => {
+    expect(publicationMatchesWeek({ week_start_date: '2030-01-07', week_end_date: '2030-01-13' }, '2030-01-07')).toBe(true);
+  });
+  it('rejects another week and a missing row', () => {
+    expect(publicationMatchesWeek({ week_start_date: '2030-01-14', week_end_date: '2030-01-20' }, '2030-01-07')).toBe(false);
+    expect(publicationMatchesWeek(null, '2030-01-07')).toBe(false);
+  });
+});
+
+describe('countOpenEmployees', () => {
+  it('counts distinct employees, leaves out pairs that another run sends, and the rows of this run', () => {
+    const rows = [
+      { employee_id: 'a', notification_id: 'n1', state: 'gave_up' },
+      { employee_id: 'a', notification_id: 'n2', state: 'in_doubt' },
+      { employee_id: 'b', notification_id: 'n3', state: 'sending' },
+      { employee_id: 'c', notification_id: 'n4', state: 'failed' },
+      { employee_id: 'd', notification_id: null, state: 'pending' },
+    ];
+    expect(countOpenEmployees(rows, new Set(['n4']))).toBe(2);
   });
 });

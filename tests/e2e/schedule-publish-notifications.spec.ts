@@ -1,6 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
 import { signUpAndCreateRestaurant, exposeSupabaseHelpers, generateTestUser } from '../helpers/e2e-supabase';
-import { getServiceRoleClient } from '../helpers/e2e-service-role';
 
 /**
  * Design: docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md
@@ -14,9 +13,10 @@ import { getServiceRoleClient } from '../helpers/e2e-service-role';
  *   - get_week_change_log names who got a notification, and
  *     get_pending_notifications is empty after the send.
  *
- * CI has no email or push keys, so a send reaches nobody and the row is
- * `failed`. The test then marks the row `sent` with the service role (Node
- * process only), the same state a real delivery leaves.
+ * CI has no email key and no VAPID keys, so no channel can reach the
+ * employee. The notifier marks the row `skipped` ("no channel"), a final
+ * state, and the answer says nothingToSend with noChannel = 1. The test
+ * asserts that exact state, so a notifier that marks rows `failed` fails it.
  */
 test.use({ timezoneId: 'America/New_York' });
 
@@ -118,15 +118,6 @@ async function ledger(page: Page, restaurantId: string) {
   }, restaurantId);
 }
 
-async function markAllSent(restaurantId: string) {
-  const admin = getServiceRoleClient();
-  const { error } = await admin
-    .from('schedule_notifications')
-    .update({ status: 'sent', sent_at: new Date().toISOString(), channels: ['email'] })
-    .eq('restaurant_id', restaurantId);
-  if (error) throw new Error(`mark sent failed: ${error.message}`);
-}
-
 async function signUp(page: Page, prefix: string): Promise<string> {
   await signUpAndCreateRestaurant(page, generateTestUser(prefix));
   await exposeSupabaseHelpers(page);
@@ -157,7 +148,8 @@ test.describe('Publish notification ledger', () => {
     const state = await ledger(page, restaurantId);
     expect(state.notifications).toHaveLength(1);
     expect(state.notifications[0].employee_id).toBe(employeeId);
-    expect(['sent', 'failed']).toContain(state.notifications[0].status);
+    // CI has no channel to reach the employee: a final skipped row, not a retryable failure.
+    expect(state.notifications[0].status).toBe('skipped');
     expect(state.links).toHaveLength(1);
 
     // The change log dialog shows the new published row. The week status
@@ -184,9 +176,12 @@ test.describe('Publish notification ledger', () => {
     const first = await callTool(page, restaurantId, 'publish_week', { week_start: weekStart, confirmed: true });
     expect(first.ok).toBe(true);
     expect(first.data.publication_id).toBeTruthy();
+    // The notifier ran and wrote the row: no channel can reach Milo in CI.
+    expect(first.data.notifications).toBe('no_channel');
+    expect(first.data.recipients).toEqual([
+      expect.objectContaining({ employee_name: 'Milo Mcp', status: 'skipped', error: 'no channel' }),
+    ]);
     expect((await ledger(page, restaurantId)).published).toBe(1);
-
-    await markAllSent(restaurantId);
 
     const pending = await callTool(page, restaurantId, 'get_pending_notifications', { week_start: weekStart });
     expect(pending.data.count).toBe(0);
@@ -202,7 +197,7 @@ test.describe('Publish notification ledger', () => {
     expect(log.data.changes).toHaveLength(1);
     expect(log.data.changes[0].change_type).toBe('published');
     expect(log.data.changes[0].notifications).toEqual([
-      expect.objectContaining({ employee: 'Milo Mcp', status: 'sent' }),
+      expect.objectContaining({ employee: 'Milo Mcp', status: 'skipped' }),
     ]);
   });
 });

@@ -183,7 +183,7 @@ export const ChangeLogDialog = ({
                         {(log.change_type === 'created' || log.change_type === 'published') &&
                           renderShiftSnapshot(
                             log.after_data,
-                            'New shift:',
+                            log.change_type === 'published' ? 'Published shift:' : 'New shift:',
                             'bg-green-50 dark:bg-green-950/20 text-green-700 dark:text-green-400'
                           )}
                       </div>

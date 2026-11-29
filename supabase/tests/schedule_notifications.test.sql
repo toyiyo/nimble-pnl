@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(91);
+SELECT plan(111);
 
 SET LOCAL role TO postgres;
 
@@ -410,29 +410,28 @@ CREATE TEMP TABLE claim5 AS
 SELECT * FROM claim_schedule_notifications(
   '5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg), 'publish', NULL, NULL);
 GRANT SELECT ON claim5 TO authenticated;
-SELECT ok((SELECT count(*) FROM claim5) >= 1, 'the republish claims the visible changes again');
+SELECT ok((SELECT count(*) FROM claim5) >= 2, 'the republish claims the visible changes again (two rows or more)');
 
-SELECT ok(mark_schedule_notification((SELECT notification_id FROM claim5 LIMIT 1), 'skipped', ARRAY[]::text[], 'no visible change'),
+SELECT ok(mark_schedule_notification((SELECT notification_id FROM claim5 ORDER BY notification_id LIMIT 1), 'skipped', ARRAY[]::text[], 'no visible change'),
   'a row can be marked skipped');
-SELECT is((SELECT status FROM schedule_notifications WHERE id = (SELECT notification_id FROM claim5 LIMIT 1)), 'skipped',
+SELECT is((SELECT status FROM schedule_notifications WHERE id = (SELECT notification_id FROM claim5 ORDER BY notification_id LIMIT 1)), 'skipped',
   'skipped is stored');
 
 -- deferred gives the attempt back and leaves the row failed.
-SELECT ok(mark_schedule_notification((SELECT notification_id FROM claim5 OFFSET 1 LIMIT 1), 'deferred', ARRAY[]::text[], 'send budget exhausted')
-          OR (SELECT count(*) FROM claim5) = 1,
+SELECT ok(mark_schedule_notification((SELECT notification_id FROM claim5 ORDER BY notification_id OFFSET 1 LIMIT 1), 'deferred', ARRAY[]::text[], 'send budget exhausted'),
   'a row can be marked deferred');
 
 -- An uncertain failure older than the window is not taken back.
 UPDATE schedule_notifications SET status = 'failed', uncertain = true, created_at = now() - interval '2 hours'
-WHERE id = (SELECT notification_id FROM claim5 LIMIT 1);
+WHERE id = (SELECT notification_id FROM claim5 ORDER BY notification_id LIMIT 1);
 SELECT ok(NOT EXISTS (SELECT 1 FROM claim_schedule_notifications(
   '5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg), 'publish', NULL, NULL)
-  WHERE notification_id = (SELECT notification_id FROM claim5 LIMIT 1)),
+  WHERE notification_id = (SELECT notification_id FROM claim5 ORDER BY notification_id LIMIT 1)),
   'an uncertain failure older than 60 minutes is never resent');
 
 SET LOCAL role TO authenticated;
 SELECT ok(EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL)
-  WHERE notification_id = (SELECT notification_id FROM claim5 LIMIT 1) AND state = 'in_doubt'),
+  WHERE notification_id = (SELECT notification_id FROM claim5 ORDER BY notification_id LIMIT 1) AND state = 'in_doubt'),
   'an old uncertain failure shows as in_doubt');
 
 SET LOCAL role TO postgres;
@@ -611,6 +610,174 @@ SELECT is((SELECT array_length(change_log_ids, 1) FROM claim_schedule_notificati
              '5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT trigger_id FROM r15))
            WHERE employee_id = '5c200000-0000-0000-0000-00000000000b'), 2,
   'the claim puts the trigger row and its sibling into one message');
+
+-- ============================================================
+-- 16. Hardening review: compare fields, inactive employees, the attempt
+--     limit, deferral refund, states, the deploy gap, the cascade log row,
+--     no client insert, and the per-pair attempt carry
+-- ============================================================
+SET LOCAL role TO postgres;
+INSERT INTO employees (id, restaurant_id, name, position, status, is_active) VALUES
+  ('5c200000-0000-0000-0000-0000000000e1', '5c100000-0000-0000-0000-000000000001', 'Ivy', 'Server', 'inactive', false)
+ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, is_active = EXCLUDED.is_active;
+
+-- (a) Each visible column gives exactly one updated row.
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-0000000000a1', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a',
+       ((ws + 2)::timestamp + interval '18 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 2)::timestamp + interval '22 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+UPDATE shifts SET notes = 'Bring a jacket' WHERE id = '5c300000-0000-0000-0000-0000000000a1';
+SELECT is((SELECT count(*)::int FROM schedule_change_logs
+           WHERE shift_id = '5c300000-0000-0000-0000-0000000000a1' AND change_type = 'updated'), 1,
+  'a notes change gives one updated row');
+UPDATE shifts SET position = 'Host' WHERE id = '5c300000-0000-0000-0000-0000000000a1';
+SELECT is((SELECT count(*)::int FROM schedule_change_logs
+           WHERE shift_id = '5c300000-0000-0000-0000-0000000000a1' AND change_type = 'updated'), 2,
+  'a position change gives one updated row');
+UPDATE shifts SET break_duration = 30 WHERE id = '5c300000-0000-0000-0000-0000000000a1';
+SELECT is((SELECT count(*)::int FROM schedule_change_logs
+           WHERE shift_id = '5c300000-0000-0000-0000-0000000000a1' AND change_type = 'updated'), 3,
+  'a break change gives one updated row');
+UPDATE shifts SET status = 'cancelled' WHERE id = '5c300000-0000-0000-0000-0000000000a1';
+SELECT is((SELECT count(*)::int FROM schedule_change_logs
+           WHERE shift_id = '5c300000-0000-0000-0000-0000000000a1' AND change_type = 'updated'), 4,
+  'a move to cancelled gives one updated row');
+
+-- (b) An inactive employee gets no pair.
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-0000000000b1', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-0000000000e1',
+       ((ws + 6)::timestamp + interval '6 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 6)::timestamp + interval '8 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+SELECT ok(NOT EXISTS (SELECT 1 FROM schedule_change_recipients('5c100000-0000-0000-0000-000000000001', NULL, NULL, NULL)
+                      WHERE employee_id = '5c200000-0000-0000-0000-0000000000e1'),
+  'an inactive employee gets no pending pair');
+
+-- (c)-(e) The states, the deferral refund, and the attempt limit.
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-0000000000c1', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000b',
+       ((ws + 6)::timestamp + interval '10 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 6)::timestamp + interval '14 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+SET LOCAL role TO service_role;
+CREATE TEMP TABLE claim16 AS
+SELECT * FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', (SELECT ws + 6 FROM cfg), (SELECT ws + 6 FROM cfg), 'publish', NULL, NULL);
+GRANT SELECT ON claim16 TO authenticated;
+SET LOCAL role TO postgres;
+SELECT is((SELECT count(*)::int FROM claim16 WHERE employee_id = '5c200000-0000-0000-0000-00000000000b'), 1, 'the claim takes the new published shift');
+SET LOCAL role TO authenticated;
+SELECT is((SELECT state FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', (SELECT ws + 6 FROM cfg), (SELECT ws + 6 FROM cfg))
+           WHERE notification_id = (SELECT notification_id FROM claim16 WHERE employee_id = '5c200000-0000-0000-0000-00000000000b')), 'sending',
+  'a fresh claim reads as sending');
+SET LOCAL role TO service_role;
+SELECT ok(mark_schedule_notification((SELECT notification_id FROM claim16 WHERE employee_id = '5c200000-0000-0000-0000-00000000000b'),
+          'deferred', ARRAY[]::text[], 'send budget exhausted'),
+  'the claimed row can be deferred');
+SET LOCAL role TO postgres;
+SELECT is((SELECT status || ':' || attempts FROM schedule_notifications
+           WHERE id = (SELECT notification_id FROM claim16 WHERE employee_id = '5c200000-0000-0000-0000-00000000000b')), 'failed:0',
+  'a deferral stores failed and gives the attempt back');
+UPDATE schedule_notifications SET uncertain = true
+WHERE id = (SELECT notification_id FROM claim16 WHERE employee_id = '5c200000-0000-0000-0000-00000000000b');
+SET LOCAL role TO authenticated;
+SELECT is((SELECT state FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', (SELECT ws + 6 FROM cfg), (SELECT ws + 6 FROM cfg))
+           WHERE notification_id = (SELECT notification_id FROM claim16 WHERE employee_id = '5c200000-0000-0000-0000-00000000000b')), 'retrying',
+  'an uncertain failure inside the window reads as retrying');
+SET LOCAL role TO postgres;
+UPDATE schedule_notifications SET uncertain = false, attempts = 5
+WHERE id = (SELECT notification_id FROM claim16 WHERE employee_id = '5c200000-0000-0000-0000-00000000000b');
+SET LOCAL role TO service_role;
+SELECT ok(NOT EXISTS (SELECT 1 FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', (SELECT ws + 6 FROM cfg), (SELECT ws + 6 FROM cfg), 'publish', NULL, NULL)
+                      WHERE notification_id = (SELECT notification_id FROM claim16 WHERE employee_id = '5c200000-0000-0000-0000-00000000000b')),
+  'a row with 5 clean failures is not taken back');
+
+-- (f) The deploy gap: a change that an old notifier sent gets no pair.
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-0000000000f1', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a',
+       ((ws + 1)::timestamp + interval '18 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 1)::timestamp + interval '20 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+UPDATE schedule_change_logs SET notified_at = now()
+WHERE shift_id = '5c300000-0000-0000-0000-0000000000f1';
+SELECT ok(NOT EXISTS (SELECT 1 FROM schedule_change_recipients('5c100000-0000-0000-0000-000000000001', NULL, NULL, NULL) r
+                      JOIN schedule_change_logs l ON l.id = r.change_log_id
+                      WHERE l.shift_id = '5c300000-0000-0000-0000-0000000000f1'),
+  'a change that the old shift notifier stamped gets no pair');
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-0000000000f2', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000b',
+       ((ws + 1)::timestamp + interval '6 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 1)::timestamp + interval '9 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+INSERT INTO schedule_publications (id, restaurant_id, week_start_date, week_end_date, published_by, published_at, shift_count, notification_sent)
+SELECT '5c400000-0000-0000-0000-0000000000f2', '5c100000-0000-0000-0000-000000000001', ws, ws + 6, '5c000000-0000-0000-0000-000000000001', now(), 1, true
+FROM cfg;
+SELECT ok(NOT EXISTS (SELECT 1 FROM schedule_change_recipients('5c100000-0000-0000-0000-000000000001', NULL, NULL, NULL) r
+                      JOIN schedule_change_logs l ON l.id = r.change_log_id
+                      WHERE l.shift_id = '5c300000-0000-0000-0000-0000000000f2'),
+  'a change that an old publish notifier sent (no ledger row) gets no pair');
+INSERT INTO schedule_notifications (restaurant_id, employee_id, source, publication_id, status)
+VALUES ('5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000b', 'publish', '5c400000-0000-0000-0000-0000000000f2', 'sent');
+SELECT ok(EXISTS (SELECT 1 FROM schedule_change_recipients('5c100000-0000-0000-0000-000000000001', NULL, NULL, NULL) r
+                  JOIN schedule_change_logs l ON l.id = r.change_log_id
+                  WHERE l.shift_id = '5c300000-0000-0000-0000-0000000000f2'),
+  'a publication of the new notifier (with a ledger row) does not hide a change');
+
+-- (g) The template cascade row: one entry in the change log.
+UPDATE shifts SET end_time = end_time + interval '1 hour' WHERE id = '5c300000-0000-0000-0000-0000000000c1';
+INSERT INTO schedule_change_logs (restaurant_id, shift_id, employee_id, change_type, changed_by, changed_at, before_data, after_data, reason, cascade_batch_id)
+SELECT restaurant_id, shift_id, employee_id, 'updated', changed_by, changed_at, before_data, after_data, 'Template hours cascade', gen_random_uuid()
+FROM schedule_change_logs
+WHERE shift_id = '5c300000-0000-0000-0000-0000000000c1' AND change_type = 'updated';
+SET LOCAL role TO authenticated;
+SELECT is((SELECT count(*)::int FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws + 6 FROM cfg), (SELECT ws + 6 FROM cfg))
+           WHERE shift_id = '5c300000-0000-0000-0000-0000000000c1' AND change_type = 'updated'), 1,
+  'the cascade row and the trigger row show as one change');
+SELECT is((SELECT reason FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws + 6 FROM cfg), (SELECT ws + 6 FROM cfg))
+           WHERE shift_id = '5c300000-0000-0000-0000-0000000000c1' AND change_type = 'updated'), 'Template hours cascade',
+  'the change log keeps the tagged cascade row');
+
+-- (h) A client cannot insert a change log.
+SELECT throws_ok($$
+  INSERT INTO schedule_change_logs (restaurant_id, change_type, changed_by, before_data)
+  VALUES ('5c100000-0000-0000-0000-000000000001', 'deleted', '5c000000-0000-0000-0000-000000000001',
+          jsonb_build_object('employee_id', '5c200000-0000-0000-0000-00000000000a', 'is_published', true))
+$$, '42501', NULL, 'a client INSERT into schedule_change_logs is refused');
+
+-- (i) A rebuilt pair keeps its attempt count; a new pair starts at 1.
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published) VALUES
+  ('5c300000-0000-0000-0000-0000000000d1', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a',
+   ((SELECT ws + 5 FROM cfg)::timestamp + interval '9 hours') AT TIME ZONE 'America/Chicago',
+   ((SELECT ws + 5 FROM cfg)::timestamp + interval '12 hours') AT TIME ZONE 'America/Chicago', 'Server', true),
+  ('5c300000-0000-0000-0000-0000000000d2', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a',
+   ((SELECT ws + 5 FROM cfg)::timestamp + interval '14 hours') AT TIME ZONE 'America/Chicago',
+   ((SELECT ws + 5 FROM cfg)::timestamp + interval '17 hours') AT TIME ZONE 'America/Chicago', 'Server', true);
+UPDATE schedule_change_logs SET changed_at = changed_at - interval '2 minutes'
+WHERE shift_id IN ('5c300000-0000-0000-0000-0000000000d1', '5c300000-0000-0000-0000-0000000000d2');
+SET LOCAL role TO service_role;
+CREATE TEMP TABLE claim16i AS
+SELECT * FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', (SELECT ws + 5 FROM cfg), (SELECT ws + 5 FROM cfg), 'publish', NULL, NULL);
+GRANT SELECT ON claim16i TO authenticated, service_role;
+SET LOCAL role TO postgres;
+SELECT is((SELECT cardinality(change_log_ids) FROM claim16i WHERE employee_id = '5c200000-0000-0000-0000-00000000000a'), 2,
+  'one row holds both new shifts of Ana');
+UPDATE schedule_notifications SET status = 'failed', uncertain = false, attempts = 4
+WHERE id = (SELECT notification_id FROM claim16i WHERE employee_id = '5c200000-0000-0000-0000-00000000000a');
+-- A newer row for d1 makes its first pair void; d2 stays eligible.
+UPDATE shifts SET end_time = end_time + interval '30 minutes' WHERE id = '5c300000-0000-0000-0000-0000000000d1';
+SET LOCAL role TO service_role;
+CREATE TEMP TABLE claim16j AS
+SELECT * FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', (SELECT ws + 5 FROM cfg), (SELECT ws + 5 FROM cfg), 'publish', NULL, NULL);
+GRANT SELECT ON claim16j TO authenticated, service_role;
+SET LOCAL role TO postgres;
+SELECT ok(NOT EXISTS (SELECT 1 FROM schedule_notifications WHERE id = (SELECT notification_id FROM claim16i WHERE employee_id = '5c200000-0000-0000-0000-00000000000a')),
+  'the row with a void pair is deleted');
+SELECT is((SELECT array_agg(n.attempts ORDER BY n.attempts) FROM schedule_notifications n
+           JOIN claim16j c ON c.notification_id = n.id WHERE c.employee_id = '5c200000-0000-0000-0000-00000000000a'),
+          ARRAY[1, 5],
+  'the rebuilt pair keeps 4 + 1 attempts, and the new change starts at 1');
 
 SELECT * FROM finish();
 ROLLBACK;

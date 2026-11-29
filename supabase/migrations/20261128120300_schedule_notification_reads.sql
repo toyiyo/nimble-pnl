@@ -17,6 +17,11 @@
 --     state. A pair for a shift that was later deleted as a draft,
 --     unpublished, or reassigned is void: a reassignment tells the old
 --     employee "Removed" through its own before side.
+--   * the before side also when the old employee got no notification for
+--     the shift: a published shift shows in the employee app, so the old
+--     employee can have seen it, and "Removed" is the safe message;
+--   * not for a change that an old notifier sent in the deploy gap, before
+--     the ledger existed (schedule_change_handled_before_ledger);
 --   * active employees of the restaurant only; tracked rows only.
 -- The template cascade also logs draft shifts, so the visibility tests matter.
 --
@@ -25,6 +30,48 @@
 -- schedule_change_logs SELECT policy admits any member
 -- (20251123000000_schedule_publishing.sql:74-82), but the ledger tables do
 -- not, so a staff caller would see every change as pending.
+
+-- True when a notifier from before the ledger already sent this change.
+-- The deploy runs the migrations a few minutes before the edge functions. In
+-- that gap new rows are tracked, but the old notifiers send without ledger
+-- rows. The old shift notifier stamps notified_at on the row. The old publish
+-- notifier sets notification_sent on the publication, and that publication
+-- has no ledger row. New code always writes the ledger row first, so these
+-- tests cannot match a change of the new code.
+CREATE OR REPLACE FUNCTION public.schedule_change_handled_before_ledger(
+  p_change_log_id UUID,
+  p_restaurant_id UUID,
+  p_notified_at TIMESTAMPTZ,
+  p_changed_at TIMESTAMPTZ,
+  p_shift_date DATE
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT NOT EXISTS (
+           SELECT 1 FROM public.schedule_notification_changes c
+           WHERE c.change_log_id = p_change_log_id
+         )
+     AND (
+           p_notified_at IS NOT NULL
+           OR EXISTS (
+             SELECT 1 FROM public.schedule_publications sp
+             WHERE sp.restaurant_id = p_restaurant_id
+               AND sp.notification_sent
+               AND sp.published_at >= p_changed_at
+               AND p_shift_date BETWEEN sp.week_start_date AND sp.week_end_date
+               AND NOT EXISTS (
+                 SELECT 1 FROM public.schedule_notifications n WHERE n.publication_id = sp.id
+               )
+           )
+         );
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.schedule_change_handled_before_ledger(UUID, UUID, TIMESTAMPTZ, TIMESTAMPTZ, DATE)
+  FROM PUBLIC, anon, authenticated;
 
 -- p_change_log_ids set: only those rows (by primary key). Else the date
 -- range. The two branches are separate statements, so each one gets an
@@ -52,6 +99,9 @@ BEGIN
       WHERE l.id = ANY(p_change_log_ids)
         AND l.restaurant_id = p_restaurant_id
         AND l.tracked
+        AND NOT public.schedule_change_handled_before_ledger(
+              l.id, l.restaurant_id, l.notified_at, l.changed_at,
+              COALESCE(l.shift_date_after, l.shift_date_before))
     )
     SELECT DISTINCT ON (x.cid, x.eid) x.cid, x.eid, x.d
     FROM (
@@ -98,6 +148,8 @@ BEGIN
                AND l.before_data->>'employee_id' IS DISTINCT FROM l.after_data->>'employee_id'))
       AND NULLIF(l.before_data->>'employee_id', '') IS NOT NULL
       AND COALESCE((l.before_data->>'is_published')::boolean, false)
+      AND NOT public.schedule_change_handled_before_ledger(
+            l.id, l.restaurant_id, l.notified_at, l.changed_at, l.shift_date_before)
     UNION ALL
     SELECT l.id, (l.after_data->>'employee_id')::uuid, l.shift_date_after, 1
     FROM public.schedule_change_logs l
@@ -118,6 +170,8 @@ BEGIN
       AND l.change_type IN ('published', 'updated')
       AND NULLIF(l.after_data->>'employee_id', '') IS NOT NULL
       AND COALESCE((l.after_data->>'is_published')::boolean, false)
+      AND NOT public.schedule_change_handled_before_ledger(
+            l.id, l.restaurant_id, l.notified_at, l.changed_at, l.shift_date_after)
   ) x
   JOIN public.employees e ON e.id = x.eid AND e.restaurant_id = p_restaurant_id AND e.status = 'active'
   ORDER BY x.cid, x.eid, x.pref;
@@ -285,43 +339,66 @@ BEGIN
   END IF;
 
   RETURN QUERY
-  WITH recips AS (
+  WITH grp AS (
+    -- The template cascade writes two rows for one change: the trigger row
+    -- and its own tagged row, with the same shift and changed_at. The log
+    -- lists that change once, under the tagged row, with the notifications
+    -- of both rows.
+    SELECT l.id,
+           first_value(l.id) OVER (
+             PARTITION BY COALESCE(l.shift_id, l.id), l.changed_at, l.change_type
+             ORDER BY (l.cascade_batch_id IS NULL), l.id
+           ) AS canon
+    FROM public.schedule_change_logs l
+    WHERE l.id = ANY(v_ids)
+  ),
+  recips AS (
     -- One recipient call for the whole week, by id.
     SELECT r.change_log_id, r.employee_id
     FROM public.schedule_change_recipients(p_restaurant_id, NULL, NULL, v_ids) r
   ),
   open_recips AS (
-    SELECT r.change_log_id,
-           jsonb_agg(jsonb_build_object('employee_id', r.employee_id, 'employee_name', re.name)
-                     ORDER BY re.name) AS pending
-    FROM recips r
-    JOIN public.employees re ON re.id = r.employee_id
-    WHERE NOT EXISTS (
-      SELECT 1
-      FROM public.schedule_notification_changes c
-      JOIN public.schedule_notifications n ON n.id = c.notification_id
-      WHERE c.change_log_id = r.change_log_id AND c.employee_id = r.employee_id
-        AND n.status IN ('sent', 'skipped')
-    )
-    GROUP BY r.change_log_id
+    SELECT y.canon,
+           jsonb_agg(jsonb_build_object('employee_id', y.employee_id, 'employee_name', y.name)
+                     ORDER BY y.name) AS pending
+    FROM (
+      SELECT DISTINCT g.canon, r.employee_id, re.name
+      FROM recips r
+      JOIN grp g ON g.id = r.change_log_id
+      JOIN public.employees re ON re.id = r.employee_id
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM public.schedule_notification_changes c
+        JOIN public.schedule_notifications n ON n.id = c.notification_id
+        WHERE c.change_log_id = r.change_log_id AND c.employee_id = r.employee_id
+          AND n.status IN ('sent', 'skipped')
+      )
+    ) y
+    GROUP BY y.canon
   ),
   notes AS (
-    SELECT c.change_log_id,
+    SELECT z.canon,
            jsonb_agg(jsonb_build_object(
-             'notification_id', n.id,
-             'employee_id', c.employee_id,
-             'employee_name', ce.name,
-             'status', n.status,
-             'source', n.source,
-             'channels', to_jsonb(n.channels),
-             'claimed_at', n.claimed_at,
-             'sent_at', n.sent_at
-           ) ORDER BY ce.name) AS list
-    FROM public.schedule_notification_changes c
-    JOIN public.schedule_notifications n ON n.id = c.notification_id
-    LEFT JOIN public.employees ce ON ce.id = c.employee_id AND ce.restaurant_id = p_restaurant_id
-    WHERE c.change_log_id = ANY(v_ids)
-    GROUP BY c.change_log_id
+             'notification_id', z.nid,
+             'employee_id', z.employee_id,
+             'employee_name', z.name,
+             'status', z.status,
+             'source', z.source,
+             'channels', z.channels,
+             'claimed_at', z.claimed_at,
+             'sent_at', z.sent_at
+           ) ORDER BY z.name) AS list
+    FROM (
+      SELECT DISTINCT ON (g.canon, n.id, c.employee_id)
+             g.canon, n.id AS nid, c.employee_id, ce.name, n.status, n.source,
+             to_jsonb(n.channels) AS channels, n.claimed_at, n.sent_at
+      FROM public.schedule_notification_changes c
+      JOIN grp g ON g.id = c.change_log_id
+      JOIN public.schedule_notifications n ON n.id = c.notification_id
+      LEFT JOIN public.employees ce ON ce.id = c.employee_id AND ce.restaurant_id = p_restaurant_id
+      ORDER BY g.canon, n.id, c.employee_id
+    ) z
+    GROUP BY z.canon
   )
   SELECT l.id,
          l.change_type,
@@ -344,9 +421,9 @@ BEGIN
   LEFT JOIN LATERAL (
     SELECT pr.full_name FROM public.profiles pr WHERE pr.user_id = l.changed_by LIMIT 1
   ) p ON true
-  LEFT JOIN notes nt ON nt.change_log_id = l.id
-  LEFT JOIN open_recips o ON o.change_log_id = l.id
-  WHERE l.id = ANY(v_ids)
+  LEFT JOIN notes nt ON nt.canon = l.id
+  LEFT JOIN open_recips o ON o.canon = l.id
+  WHERE l.id IN (SELECT g.canon FROM grp g)
   ORDER BY l.changed_at, l.id;
 END;
 $$;

@@ -46,7 +46,7 @@ export const PUBLISH_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'get_week_change_log',
     description:
-      'Every change to the shifts of one week: what changed, who made it (from the app or from Claude), when, ' +
+      'Every change to the shifts of one week: what changed, who made it (a user name, or "System" for an automatic change), when, ' +
       'and which employees got a notification about it. Times are local to the restaurant, with a tz field.',
     parameters: {
       type: 'object',
@@ -58,7 +58,7 @@ export const PUBLISH_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'get_pending_notifications',
     description:
       'Changes to published shifts that did not send a notification yet, one row per employee and change, ' +
-      'with a state: pending, failed, retrying, in_doubt, or sending. Without week_start, it covers today and the next 8 weeks.',
+      'with a state: pending, sending, retrying, failed, gave_up, or in_doubt. Without week_start, it covers today and the next 8 weeks.',
     parameters: {
       type: 'object',
       properties: {

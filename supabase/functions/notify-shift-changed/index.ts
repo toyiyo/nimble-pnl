@@ -3,9 +3,11 @@
 // Design: docs/superpowers/specs/2026-08-15-quiet-publish-live-edit-design.md,
 // "Change: the notification". The request body carries only {changeLogId} —
 // no decision fields (lesson 2026-07-20). Everything sent is derived from the
-// schedule_change_logs row the trigger wrote in the same transaction as the
-// shift change, so a malicious or buggy caller can only cause a notification
-// that matches what actually happened, to the people it happened to.
+// schedule_change_logs row that the trigger (or a SECURITY DEFINER RPC) wrote
+// in the same transaction as the shift change. Clients cannot insert change
+// logs (20261128120100 deletes that policy), so a malicious or buggy caller
+// can only cause a notification that matches what actually happened, to the
+// people it happened to.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -19,7 +21,7 @@ import { safeTz } from "../_shared/timezone.ts";
 import { checkShiftChangeValidity, type ShiftChangeLogRow } from "../_shared/shiftChangedNotification.ts";
 import {
   claimNotifications,
-  countUnsentEmployees,
+  emptyClaimAnswer,
   deliverClaimed,
   summarizeOutcomes,
   type LedgerLink,
@@ -118,26 +120,21 @@ serve(async (req) => {
 
     if (claims.length === 0) {
       // Nothing free to claim. That is "already notified" only when every
-      // ledger row of this change is sent or skipped. A row that another run
-      // holds, or that failed 5 times, still needs the employee told.
+      // ledger row of this change is done (sent or skipped). A row that
+      // failed 5 times, or that is in doubt, still needs the employee told.
+      // A live claim of another run is not counted: that run reports it.
       const { data: links, error: linkError } = await serviceClient
         .from("schedule_notification_changes")
-        .select("employee_id, schedule_notifications!inner(status)")
+        .select("employee_id, schedule_notifications!inner(status, claimed_at)")
         .eq("change_log_id", changeLogId)
         .eq("restaurant_id", row.restaurant_id);
       if (linkError) {
         throw new Error(`Failed to read the notification ledger: ${linkError.message}`);
       }
-      const unresolved = countUnsentEmployees((links ?? []) as LedgerLink[]);
-      if (unresolved > 0) {
-        return new Response(JSON.stringify({ sent: 0, failed: unresolved, unresolved }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-          status: 502,
-        });
-      }
-      return new Response(JSON.stringify({ sent: 0, failed: 0, alreadyNotified: true }), {
+      const answer = emptyClaimAnswer((links ?? []) as LedgerLink[]);
+      return new Response(JSON.stringify(answer.body), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
-        status: 200,
+        status: answer.status,
       });
     }
 
@@ -155,7 +152,7 @@ serve(async (req) => {
       }),
     );
 
-    const { sent, skipped, notReached, httpStatus } = summarizeOutcomes(outcomes);
+    const { sent, skipped, noChannel, notReached, httpStatus } = summarizeOutcomes(outcomes);
 
     // The ledger row stops a second send. notified_at records the first send
     // that reached an employee.
@@ -171,7 +168,11 @@ serve(async (req) => {
     }
 
     // Step 9. 502 when an employee was not reached: the UI shows the shortfall.
-    return new Response(JSON.stringify({ sent, failed: notReached, skipped }), {
+    // Every row skipped (no visible change, or no channel): nothing went out,
+    // so the answer says nothingToSend and the UI does not say "notified".
+    const nothing = sent === 0 && notReached === 0;
+    const body = { sent, failed: notReached, skipped, noChannel, ...(nothing ? { nothingToSend: true, unresolved: 0 } : {}) };
+    return new Response(JSON.stringify(body), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
       status: httpStatus,
     });

@@ -7,8 +7,6 @@ import { useToast } from '@/hooks/use-toast';
 import { invokeScheduleNotification, notificationToast } from '@/hooks/useSchedulePublish';
 import type { ChangeLogKey } from '@/lib/scheduling/changeLogKey';
 
-export type { ChangeLogKey } from '@/lib/scheduling/changeLogKey';
-
 /**
  * What a guarded write resolves with.
  * - `deferred: true`: nothing committed yet (e.g. a conflict dialog opened
@@ -26,6 +24,39 @@ export interface GuardedRunResult {
 type GuardedRun = (
   options: { allowPublished: boolean; notify: boolean }
 ) => void | GuardedRunResult | Promise<void | GuardedRunResult>;
+
+/**
+ * Builds the `schedule_change_logs` query for one write. Every branch keeps
+ * the `shift_id` and `changed_by` scope.
+ * - `updated` key: `changed_at` equals the `updated_at` of the UPDATE.
+ * - `deleted` key: `before_data.updated_at` equals the `updated_at` of the
+ *   deleted row.
+ * - No key: the newest row since `startedAt`. This fallback can pick the row
+ *   of a later write by the same user.
+ * Design: docs/superpowers/specs/2026-11-28-exact-change-log-lookup-design.md.
+ */
+function buildChangeLogLookup(
+  shiftId: string,
+  userId: string,
+  startedAt: string,
+  changeLogKey: ChangeLogKey | undefined
+) {
+  const scoped = supabase
+    .from('schedule_change_logs')
+    .select('id')
+    .eq('shift_id', shiftId)
+    .eq('changed_by', userId);
+
+  if (changeLogKey?.changeType === 'updated') {
+    return scoped.eq('change_type', 'updated').eq('changed_at', changeLogKey.updatedAt);
+  }
+  if (changeLogKey?.changeType === 'deleted') {
+    return scoped
+      .eq('change_type', 'deleted')
+      .eq('before_data->>updated_at', changeLogKey.priorUpdatedAt);
+  }
+  return scoped.gte('changed_at', startedAt).order('changed_at', { ascending: false });
+}
 
 export interface GuardShiftChangeOptions {
   shiftId: string;
@@ -168,15 +199,15 @@ export function usePublishedShiftGuard() {
    * the notify function. Design:
    * docs/superpowers/specs/2026-08-15-quiet-publish-live-edit-design.md
    * ("Client: after the guarded mutation commits...") and
-   * docs/superpowers/specs/2026-11-28-mcp-shift-writes-design.md §8.
+   * docs/superpowers/specs/2026-11-28-exact-change-log-lookup-design.md
+   * (section 8 of the mcp-shift-writes design).
    *
-   * With a `changeLogKey`, the lookup is exact: it matches only the row this
+   * With a `changeLogKey`, the lookup is exact. It matches only the row this
    * write created. A second write to the same shift by the same user (another
-   * tab, the MCP connector) cannot take this write's notification.
+   * tab, the MCP connector) cannot take the notification of this write.
    *
-   * Without a key (the series RPC paths, which return no `updated_at`), the
-   * lookup falls back to the newest row since `startedAt`. That fallback can
-   * still pick a later write's row.
+   * The series RPC paths return no `updated_at`, so they give no key. For
+   * them, the lookup uses the time-window fallback in `buildChangeLogLookup`.
    *
    * Never throws. Both callers (`handleConfirm` and
    * `notifyAfterDeferredCommit`) run after the shift write already
@@ -197,31 +228,12 @@ export function usePublishedShiftGuard() {
         } = await supabase.auth.getUser();
         if (!user) return;
 
-        const scoped = supabase
-          .from('schedule_change_logs')
-          .select('id')
-          .eq('shift_id', shiftId)
-          .eq('changed_by', user.id);
-
-        let lookup;
-        if (changeLogKey?.changeType === 'updated') {
-          lookup = scoped
-            .eq('change_type', 'updated')
-            .eq('changed_at', changeLogKey.updatedAt)
-            .limit(1);
-        } else if (changeLogKey?.changeType === 'deleted') {
-          lookup = scoped
-            .eq('change_type', 'deleted')
-            .eq('before_data->>updated_at', changeLogKey.priorUpdatedAt)
-            .limit(1);
-        } else {
-          lookup = scoped
-            .gte('changed_at', startedAt)
-            .order('changed_at', { ascending: false })
-            .limit(1);
-        }
-
-        const { data: rows, error } = await lookup;
+        const { data: rows, error } = await buildChangeLogLookup(
+          shiftId,
+          user.id,
+          startedAt,
+          changeLogKey
+        ).limit(1);
 
         if (error || !rows || rows.length === 0) {
           // The shift write committed; only the notification cannot go out.

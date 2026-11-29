@@ -9,7 +9,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { usePublishedShiftGuard } from '@/hooks/usePublishedShiftGuard';
-import type { GuardShiftChangeOptions, ChangeLogKey } from '@/hooks/usePublishedShiftGuard';
+import type { GuardShiftChangeOptions } from '@/hooks/usePublishedShiftGuard';
+import type { ChangeLogKey } from '@/lib/scheduling/changeLogKey';
 
 const mockSingle = vi.fn();
 const mockEq = vi.fn();
@@ -413,13 +414,13 @@ async function confirmGuardedChange(run: GuardShiftChangeOptions['run']) {
   await waitFor(() => expect(mockInvokeScheduleNotification).toHaveBeenCalled());
 }
 
-describe('usePublishedShiftGuard — exact change-log key (mcp-shift-writes §8)', () => {
+describe('usePublishedShiftGuard — exact change-log key', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockInvokeScheduleNotification.mockResolvedValue({ status: 'sent', sent: 1 });
   });
 
-  it('notifies the row of THIS update when a later write by the same user also logged a row', async () => {
+  it('notifies the row of this update when a later write by the same user also logged a row', async () => {
     const { calls } = setupChangeLogTable([
       logRow({ id: 'log-this-write', changed_at: T1 }),
       logRow({ id: 'log-later-write', changed_at: T2 }),
@@ -443,7 +444,7 @@ describe('usePublishedShiftGuard — exact change-log key (mcp-shift-writes §8)
     expect(calls.some(([op]) => op === 'gte' || op === 'order')).toBe(false);
   });
 
-  it('notifies the row of THIS delete by its before_data.updated_at', async () => {
+  it('notifies the row of this delete by its before_data.updated_at', async () => {
     const { calls } = setupChangeLogTable([
       // A later update by the same user lands before the delete (same window).
       logRow({ id: 'log-other-update', change_type: 'updated', changed_at: T1 }),

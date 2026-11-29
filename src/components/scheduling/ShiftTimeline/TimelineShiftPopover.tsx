@@ -29,7 +29,6 @@ import { Lock, AlertTriangle } from 'lucide-react';
 import { minutesToCompact, isoToLocalMinutes } from '@/lib/shiftCoverage';
 import { calculateShiftHours } from '@/lib/scheduleRoster';
 import { minutesToIso, minutesToHHMM, resolveOvernightMinutes } from '@/lib/shiftTimeMath';
-import { updatedChangeLogKey } from '@/lib/scheduling/changeLogKey';
 import { AvailabilityConflictDialog } from '@/components/scheduling/ShiftPlanner/AvailabilityConflictDialog';
 import { TimelineShiftEditor, type TimelineShiftEditorValues } from './TimelineShiftEditor';
 
@@ -399,7 +398,7 @@ export function TimelineShiftPopover({
           if (outcome.updated) {
             onSaved?.(activeShift);
             handleClose();
-            return { changeLogKey: updatedChangeLogKey(outcome.updatedAt) };
+            return { changeLogKey: outcome.changeLogKey };
           }
 
           if (outcome.pendingConflicts?.length || outcome.pendingWarnings?.length) {
@@ -456,7 +455,7 @@ export function TimelineShiftPopover({
             employeeName: pendingIssues.employeeName,
             secondEmployeeName: pendingIssues.secondEmployeeName,
             startedAt,
-            changeLogKey: updatedChangeLogKey(outcome.updatedAt),
+            changeLogKey: outcome.changeLogKey,
           });
         }
       }

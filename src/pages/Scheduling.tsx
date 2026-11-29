@@ -831,10 +831,10 @@ const Scheduling = () => {
         // looks up the change-log row right after `run` resolves, and that
         // row only exists once this DELETE (and its trigger) have committed.
         run: async ({ allowPublished }) => {
-          const result = await deleteShiftSeries.mutateAsync({ shift, scope, restaurantId, allowPublished });
+          const seriesOutcome = await deleteShiftSeries.mutateAsync({ shift, scope, restaurantId, allowPublished });
           setRecurringActionDialog({ open: false, shift: null, actionType: 'edit' });
           // Set only for the 'this' scope. See `SeriesOperationResult.changeLogKey`.
-          return { changeLogKey: result.changeLogKey };
+          return { changeLogKey: seriesOutcome.changeLogKey };
         },
       });
     } else {
@@ -868,7 +868,7 @@ const Scheduling = () => {
         // `useDeleteShift` must not also fire — that would ignore an
         // unchecked box and could double-notify when checked.
         run: async ({ allowPublished }) => {
-          const result = await deleteShift.mutateAsync({
+          const deleteOutcome = await deleteShift.mutateAsync({
             id: shiftToDelete.id,
             restaurantId,
             shift: shiftToDelete,
@@ -876,8 +876,7 @@ const Scheduling = () => {
             skipLegacyNotify: true,
           });
           setShiftToDelete(null);
-          // Exact change-log key, so the guard notifies about THIS delete.
-          return { changeLogKey: result.changeLogKey };
+          return { changeLogKey: deleteOutcome.changeLogKey };
         },
       });
     }

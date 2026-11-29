@@ -26,6 +26,7 @@ import {
 import { buildShiftPayload, buildShiftInsert, type ShiftCreateInput } from '@/hooks/useShiftPlanner';
 
 import type { Shift, ConflictCheck } from '@/types/scheduling';
+import { updatedChangeLogKey, type ChangeLogKey } from '@/lib/scheduling/changeLogKey';
 import type { ValidationIssue } from '@/lib/shiftValidator';
 
 /**
@@ -96,11 +97,10 @@ export interface CreateAtTimeOutcome {
 export interface UpdateTimeOutcome {
   updated: boolean;
   /**
-   * The `updated_at` the UPDATE returned. Set when `updated` is true. The
-   * published-shift guard uses it as the exact change-log key
-   * (`updatedChangeLogKey`).
+   * The exact key of the change-log row this UPDATE created. Set when
+   * `updated` is true. Pass it to the published-shift guard.
    */
-  updatedAt?: string;
+  changeLogKey?: ChangeLogKey;
   pendingConflicts?: ConflictCheck[];
   pendingWarnings?: ValidationIssue[];
 }
@@ -404,7 +404,7 @@ export function useValidatedShiftMutations(
         });
 
         setValidationResult(null);
-        return { updated: true, updatedAt: saved?.updated_at };
+        return { updated: true, changeLogKey: updatedChangeLogKey(saved?.updated_at) };
       } catch (err) {
         setValidationResult(errorToValidationResult(err, 'Invalid shift time'));
         return { updated: false };
@@ -435,7 +435,7 @@ export function useValidatedShiftMutations(
         });
 
         setValidationResult(null);
-        return { updated: true, updatedAt: saved?.updated_at };
+        return { updated: true, changeLogKey: updatedChangeLogKey(saved?.updated_at) };
       } catch (err) {
         setValidationResult(errorToValidationResult(err, 'Failed to update shift'));
         return { updated: false };
@@ -492,7 +492,7 @@ export function useValidatedShiftMutations(
         });
 
         setValidationResult(null);
-        return { updated: true, updatedAt: saved?.updated_at };
+        return { updated: true, changeLogKey: updatedChangeLogKey(saved?.updated_at) };
       } catch (err) {
         setValidationResult(errorToValidationResult(err, 'Invalid shift'));
         return { updated: false };
@@ -526,7 +526,7 @@ export function useValidatedShiftMutations(
         });
 
         setValidationResult(null);
-        return { updated: true, updatedAt: saved?.updated_at };
+        return { updated: true, changeLogKey: updatedChangeLogKey(saved?.updated_at) };
       } catch (err) {
         setValidationResult(errorToValidationResult(err, 'Failed to update shift'));
         return { updated: false };

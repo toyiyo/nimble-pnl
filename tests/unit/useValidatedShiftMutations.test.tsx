@@ -655,7 +655,7 @@ describe('useValidatedShiftMutations — forceUpdateTime', () => {
     expect(mockUpdateMutateAsync).toHaveBeenCalledTimes(1);
   });
 
-  it('returns the updated_at of the write, for the exact change-log key', async () => {
+  it('returns the exact change-log key from the updated_at of the write', async () => {
     mockUpdateMutateAsync.mockResolvedValue(
       makeShift({ id: 'shift-9', updated_at: '2026-11-28T10:00:00.123456+00:00' }),
     );
@@ -668,7 +668,10 @@ describe('useValidatedShiftMutations — forceUpdateTime', () => {
       businessDate: '2026-02-01',
     });
 
-    expect(outcome).toEqual({ updated: true, updatedAt: '2026-11-28T10:00:00.123456+00:00' });
+    expect(outcome).toEqual({
+      updated: true,
+      changeLogKey: { changeType: 'updated', updatedAt: '2026-11-28T10:00:00.123456+00:00' },
+    });
   });
 
   it('returns updated: false with a lock validationResult for a locked shift', async () => {

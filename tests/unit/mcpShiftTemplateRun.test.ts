@@ -285,6 +285,70 @@ describe('runShiftTemplateTool: update', () => {
     expect(rows[0]).not.toHaveProperty('overnight');
   });
 
+  it('gives STALE_PREVIEW, not PREVIEW_MISMATCH, when a planner edits a field the patch does not set', async () => {
+    // Calls 0-2 are the preview reads. Call 3 is the confirm read, after a planner edit of area.
+    const m = mockClient({
+      tables: {
+        shift_templates: (call) =>
+          call < 3 ? [templateRow(T1)] : [templateRow(T1, { area: 'Patio', updated_at: '2026-11-02T10:00:00+00:00' })],
+      },
+      rpc: {
+        mcp_shift_template_impact: { data: [impactRow(T1)] },
+        mcp_update_shift_templates: { error: { code: 'PT409', message: 'STALE_PREVIEW' } },
+      },
+    });
+    const args = { updates: [{ template_id: T1, name: 'Brunch' }] };
+    const preview = await runShiftTemplateTool('update_shift_template', { ...args, preview: true }, RID, m.client, TZ, NOW);
+    expect(preview.ok).toBe(true);
+
+    const res = await runShiftTemplateTool(
+      'update_shift_template', { ...args, confirmed: true, preview_token: preview.data.preview_token },
+      RID, m.client, TZ, NOW,
+    );
+    expect(res.error.code).toBe('STALE_PREVIEW');
+    const call = m.rpcCalls.find((c) => c.name === 'mcp_update_shift_templates');
+    expect((call?.params.p_rows as Record<string, unknown>[])[0]).toMatchObject({
+      id: T1, updated_at: impactRow(T1).updated_at_text,
+    });
+  });
+
+  it('accepts a confirm whose patch has the same normalized value as the preview', async () => {
+    const m = mockClient({
+      tables: { shift_templates: [templateRow(T1)] },
+      rpc: {
+        mcp_shift_template_impact: { data: [impactRow(T1)] },
+        mcp_update_shift_templates: { data: { count: 1, rows: [] } },
+      },
+    });
+    const preview = await runShiftTemplateTool(
+      'update_shift_template', { updates: [{ template_id: T1, days: ['tue', 'mon'], name: ' Brunch ' }], preview: true },
+      RID, m.client, TZ, NOW,
+    );
+    const res = await runShiftTemplateTool(
+      'update_shift_template',
+      { updates: [{ template_id: T1, days: [1, 2], name: 'Brunch' }], confirmed: true, preview_token: preview.data.preview_token },
+      RID, m.client, TZ, NOW,
+    );
+    expect(res.ok).toBe(true);
+  });
+
+  it('gives PREVIEW_MISMATCH when the confirm patch sets a different value', async () => {
+    const m = mockClient({
+      tables: { shift_templates: [templateRow(T1)] },
+      rpc: { mcp_shift_template_impact: { data: [impactRow(T1)] } },
+    });
+    const preview = await runShiftTemplateTool(
+      'update_shift_template', { updates: [{ template_id: T1, name: 'Brunch' }], preview: true }, RID, m.client, TZ, NOW,
+    );
+    const res = await runShiftTemplateTool(
+      'update_shift_template',
+      { updates: [{ template_id: T1, name: 'Dinner' }], confirmed: true, preview_token: preview.data.preview_token },
+      RID, m.client, TZ, NOW,
+    );
+    expect(res.error.code).toBe('PREVIEW_MISMATCH');
+    expect(m.rpcCalls.some((c) => c.name === 'mcp_update_shift_templates')).toBe(false);
+  });
+
   it('gives NOT_FOUND for a template of another restaurant', async () => {
     const OTHER = '55555555-5555-5555-5555-555555555555';
     const m = mockClient({

@@ -253,9 +253,12 @@ The token is base64url JSON:
   "rows": [{ "id": "…", "updated_at": "…", "shifts_hash": "…", "claims_hash": "…" }] }
 ```
 
-- `args_sha256` is the SHA-256 of the normalized rows (after trim, day parse,
-  and merge), not of the raw arguments. `["mon"]` and `[1]` give the same hash.
+- `args_sha256` is the SHA-256 of the normalized rows (after trim and day
+  parse), not of the raw arguments. `["mon"]` and `[1]` give the same hash.
   The confirm computes it again. A different value gives `PREVIEW_MISMATCH`.
+- For update, the hash holds only the fields that each patch sets, not the
+  merged row. A planner edit of another field after the preview does not
+  change the hash. The RPC sees the new `updated_at` and gives `STALE_PREVIEW`.
 - `exp` is 15 minutes after the preview. `user_id` must match the caller. A
   failure gives `PREVIEW_EXPIRED`.
 - `rows` is the fingerprint. The RPC compares it under a row lock.

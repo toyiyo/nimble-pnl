@@ -237,6 +237,32 @@ export function mergeTemplatePatch(
   return unique.length ? { ok: false, errors: unique } : { ok: true, row: { ...row, is_active } };
 }
 
+/** The merged column that holds each patch field. */
+const PATCH_COLUMN: Record<string, keyof MergedTemplate> = {
+  name: 'name',
+  position: 'position',
+  area: 'area',
+  days: 'days',
+  start_time: 'start_time',
+  end_time: 'end_time',
+  break_minutes: 'break_duration',
+  staff_needed: 'capacity',
+  is_active: 'is_active',
+};
+
+/**
+ * The normalized values of the fields that a patch sets, by column name.
+ * The update args hash uses this, not the merged row. Thus a planner edit of
+ * a field that the patch does not set gives STALE_PREVIEW, not PREVIEW_MISMATCH.
+ */
+export function patchedColumns(patch: Record<string, unknown>, merged: MergedTemplate): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [field, column] of Object.entries(PATCH_COLUMN)) {
+    if (patch[field] !== undefined) out[column] = merged[column];
+  }
+  return out;
+}
+
 function dedupeErrors(errors: FieldError[]): FieldError[] {
   const seen = new Set<string>();
   return errors.filter((e) => {
@@ -1083,7 +1109,11 @@ async function runUpdate(ctx: WriteContext): Promise<ToolResult> {
   if (errors.length) return rowErrors(errors);
 
   return previewOrConfirm(ctx, {
-    normalizedArgs: { restaurant_id: ctx.restaurantId, updates: merged },
+    // Hash only the patched fields. The RPC compares updated_at for the other fields.
+    normalizedArgs: {
+      restaurant_id: ctx.restaurantId,
+      updates: merged.map((m, index) => ({ id: m.id, ...patchedColumns(patches[index], m) })),
+    },
     preview: async () => {
       const existing = await loadActiveSlots(ctx.supabase, ctx.restaurantId);
       const slotErrors = checkSlotsInOrder(merged.map((m) => ({ id: m.id, key: slotKey(m), active: m.is_active })), existing);

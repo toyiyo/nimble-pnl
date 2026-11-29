@@ -373,7 +373,7 @@ BEGIN
 
   RETURN QUERY
   WITH base AS (
-    SELECT l.id, l.shift_id, l.changed_at, l.change_type, l.after_data,
+    SELECT l.id, l.shift_id, l.changed_at, l.change_type, l.before_data, l.after_data,
            (l.cascade_batch_id IS NOT NULL) AS tagged
     FROM public.schedule_change_logs l
     WHERE l.id = ANY(v_ids)
@@ -381,7 +381,7 @@ BEGIN
   ranked AS (
     SELECT b.*,
            row_number() OVER (
-             PARTITION BY b.shift_id, b.changed_at, b.change_type, b.after_data, b.tagged
+             PARTITION BY b.shift_id, b.changed_at, b.change_type, b.before_data, b.after_data, b.tagged
              ORDER BY b.id
            ) AS rn
     FROM base b
@@ -389,12 +389,16 @@ BEGIN
   grp AS (
     -- The template cascade writes two rows for one change: the trigger row
     -- and its own tagged row (cascade_batch_id), with the same shift,
-    -- changed_at, change type, and after snapshot. The log lists that change
+    -- changed_at, change type, and before and after snapshots (both rows
+    -- come from one UPDATE of one row). The log lists that change
     -- once, under the tagged row, with the notifications of both rows.
     -- The pairs are one to one: the k-th untagged match joins the k-th
     -- tagged row, and an extra untagged row stays apart. Two untagged rows
     -- never merge, so repeat edits in one transaction (notes A -> B -> C ->
-    -- B, or hours A -> B -> A -> B around a cascade) stay apart.
+    -- B, or hours A -> B -> A -> B around a cascade) stay apart. The before
+    -- snapshot keeps a later C -> B row from taking the place of the A -> B
+    -- trigger row. Rows that match on every key carry the same text and the
+    -- same recipients, so the choice between them changes nothing.
     SELECT u.id, COALESCE(t.id, u.id) AS canon
     FROM ranked u
     LEFT JOIN ranked t
@@ -403,6 +407,7 @@ BEGIN
      AND t.shift_id = u.shift_id
      AND t.changed_at = u.changed_at
      AND t.change_type = u.change_type
+     AND t.before_data IS NOT DISTINCT FROM u.before_data
      AND t.after_data = u.after_data
      AND t.rn = u.rn
   ),

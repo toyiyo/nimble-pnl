@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(135);
+SELECT plan(137);
 
 SET LOCAL role TO postgres;
 
@@ -1019,6 +1019,57 @@ SET LOCAL role TO authenticated;
 SELECT is((SELECT count(*)::int FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg))
            WHERE shift_id = '5c300000-0000-0000-0000-000000001806' AND change_type = 'updated'), 3,
   'a cascade row pairs with one trigger row only: A -> B -> A -> B stays three rows');
+
+-- The pair must be the right one: hours A -> B (the cascade), then B -> C,
+-- then C -> B, in one transaction. The two B rows have the same after
+-- snapshot but different before snapshots. The tagged row must pair with
+-- the A -> B trigger row, so the log shows A -> B, B -> C, and C -> B, and a
+-- notification of the C -> B row stays under the C -> B entry.
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-000000001807', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a',
+       ((ws + 4)::timestamp + interval '14 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 4)::timestamp + interval '18 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+UPDATE shifts SET end_time = end_time + interval '1 hour' WHERE id = '5c300000-0000-0000-0000-000000001807';
+UPDATE shifts SET end_time = end_time + interval '1 hour' WHERE id = '5c300000-0000-0000-0000-000000001807';
+UPDATE shifts SET end_time = end_time - interval '1 hour' WHERE id = '5c300000-0000-0000-0000-000000001807';
+CREATE TEMP TABLE r18d AS
+SELECT
+  (SELECT id FROM schedule_change_logs WHERE shift_id = '5c300000-0000-0000-0000-000000001807' AND change_type = 'updated'
+     AND (after_data->>'end_time')::timestamptz - (before_data->>'end_time')::timestamptz = interval '1 hour'
+     AND (before_data->>'end_time')::timestamptz = (before_data->>'start_time')::timestamptz + interval '4 hours') AS ab_id,
+  (SELECT id FROM schedule_change_logs WHERE shift_id = '5c300000-0000-0000-0000-000000001807' AND change_type = 'updated'
+     AND (after_data->>'end_time')::timestamptz < (before_data->>'end_time')::timestamptz) AS cb_id,
+  NULL::uuid AS tag_id;
+GRANT SELECT ON r18d TO authenticated;
+WITH ins AS (
+  INSERT INTO schedule_change_logs (restaurant_id, shift_id, employee_id, change_type, changed_by, changed_at, before_data, after_data, reason, cascade_batch_id)
+  SELECT restaurant_id, shift_id, employee_id, 'updated', changed_by, changed_at, before_data, after_data, 'Template hours cascade', gen_random_uuid()
+  FROM schedule_change_logs WHERE id = (SELECT ab_id FROM r18d)
+  RETURNING id
+)
+UPDATE r18d SET tag_id = (SELECT id FROM ins);
+-- A sent notification on the C -> B row.
+WITH n AS (
+  INSERT INTO schedule_notifications (restaurant_id, employee_id, source, status)
+  VALUES ('5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000a', 'shift_change', 'sent')
+  RETURNING id
+)
+INSERT INTO schedule_notification_changes (notification_id, change_log_id, employee_id, restaurant_id)
+SELECT n.id, (SELECT cb_id FROM r18d), '5c200000-0000-0000-0000-00000000000a', '5c100000-0000-0000-0000-000000000001' FROM n;
+SET LOCAL role TO authenticated;
+CREATE TEMP TABLE log18d AS
+SELECT * FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg))
+WHERE shift_id = '5c300000-0000-0000-0000-000000001807' AND change_type = 'updated';
+SELECT ok((SELECT count(*) = 3 FROM log18d)
+          AND EXISTS (SELECT 1 FROM log18d WHERE change_log_id = (SELECT tag_id FROM r18d))
+          AND EXISTS (SELECT 1 FROM log18d WHERE change_log_id = (SELECT cb_id FROM r18d))
+          AND NOT EXISTS (SELECT 1 FROM log18d WHERE change_log_id = (SELECT ab_id FROM r18d)),
+  'the cascade row pairs with the A -> B trigger row, not with the C -> B row');
+SELECT ok((SELECT jsonb_array_length(notifications) = 1 FROM log18d WHERE change_log_id = (SELECT cb_id FROM r18d))
+          AND (SELECT jsonb_array_length(notifications) = 0 FROM log18d WHERE change_log_id = (SELECT tag_id FROM r18d)),
+  'a notification of the C -> B row stays under the C -> B entry');
 
 SELECT * FROM finish();
 ROLLBACK;

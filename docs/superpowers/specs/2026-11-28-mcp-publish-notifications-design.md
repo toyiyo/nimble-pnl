@@ -566,7 +566,7 @@ Third review (CodeRabbit on `687a207`, 2026-11-29):
   publish claim then holds both rows, and delivery nets them ("Removed").
   When the shift is restored, the row is void again.
 - Change log: only a trigger row joins a tagged cascade row (same shift,
-  `changed_at`, change type, and `after_data`), one to one: the k-th
+  `changed_at`, change type, `before_data`, and `after_data`), one to one: the k-th
   untagged match joins the k-th tagged row. Two untagged rows are never
   merged, so repeat edits in one transaction stay apart, also when a
   snapshot repeats (notes A -> B -> C -> B, or hours A -> B -> A -> B

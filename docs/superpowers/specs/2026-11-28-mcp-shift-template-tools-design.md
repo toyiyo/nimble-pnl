@@ -148,8 +148,10 @@ Arguments: `restaurant_id`, optional `status` (`active` default, `inactive`,
 Returns `{ tz, templates: [...] }`. Each template has `template_id`, the fields
 above, `days` as names (`["Mon","Tue"]`), `is_active`, `updated_at`, and
 `linked_future_shifts` (count, from one grouped query, not one query per
-template). Sort: area, start time, position. Cap: 500 rows,
-with `truncated: true` if more exist.
+template). Sort: area, start time, position. A page holds at
+most 100 rows, and it must fit the text budget. The sort ends with `id`, so
+it is unique. If more rows exist, the page has `truncated: true` and a
+`next_cursor`. The caller sends `cursor` to get the next page.
 
 ### `create_shift_template`
 

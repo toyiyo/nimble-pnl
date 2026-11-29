@@ -68,7 +68,7 @@ export const SHIFT_TEMPLATE_TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: 'list_shift_templates',
     description:
-      'List the shift templates (the recurring slots of the planner) of the restaurant. Each template has template_id, name, position, area, days, start_time, end_time, overnight, break_minutes, staff_needed, is_active, updated_at, and linked_future_shifts. Times are "HH:MM" in the restaurant time zone (tz). Needs view:scheduling.',
+      'List the shift templates (the recurring slots of the planner) of the restaurant. Each template has template_id, name, position, area, days, start_time, end_time, overnight, break_minutes, staff_needed, is_active, updated_at, and linked_future_shifts. Times are "HH:MM" in the restaurant time zone (tz). A page holds at most 100 templates. If truncated is true, call again with cursor set to next_cursor. Needs view:scheduling.',
     parameters: {
       type: 'object',
       properties: {
@@ -80,6 +80,10 @@ export const SHIFT_TEMPLATE_TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         },
         area: { type: 'string', description: 'Only templates in this area' },
         position: { type: 'string', description: 'Only templates for this position' },
+        cursor: {
+          type: 'string',
+          description: 'The next_cursor value of an earlier call. Omit it for the first page.',
+        },
       },
       required: [],
     },

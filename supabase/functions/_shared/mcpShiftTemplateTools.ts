@@ -792,7 +792,9 @@ type ToolFailure = Extract<ToolResult, { ok: false }>;
 
 const TEMPLATE_COLUMNS =
   'id, name, position, area, days, start_time, end_time, break_duration, capacity, is_active, updated_at';
-const LIST_CAP = 500;
+/** Rows per list page. A full page with long text must fit the text budget. */
+const LIST_PAGE_SIZE = 100;
+const CURSOR_RE = /^\d{1,9}$/;
 // The MCP handler cuts a tool result at 40,000 characters (MAX_TOOL_TEXT_CHARS
 // in mcpHandler.ts). A cut preview loses its preview_token, so a preview must
 // fit below this budget. The margin covers the result wrapper.
@@ -1015,32 +1017,41 @@ async function runList(args: Record<string, unknown>, restaurantId: string, supa
   if (status !== 'active' && status !== 'inactive' && status !== 'all') {
     return fail('INVALID_ARGUMENTS', 'status must be active, inactive, or all.');
   }
+  // The cursor is the row offset of the next page. The order ends with id, so it is unique.
+  const cursor = args.cursor ?? null;
+  if (cursor !== null && (typeof cursor !== 'string' || !CURSOR_RE.test(cursor))) {
+    return fail('INVALID_ARGUMENTS', 'cursor must be the next_cursor value of an earlier list_shift_templates call.');
+  }
+  const offset = cursor === null ? 0 : Number(cursor);
   let query = supabase.from('shift_templates').select(TEMPLATE_COLUMNS).eq('restaurant_id', restaurantId);
   if (status !== 'all') query = query.eq('is_active', status === 'active');
   if (typeof args.area === 'string' && args.area.trim()) query = query.eq('area', args.area.trim());
   if (typeof args.position === 'string' && args.position.trim()) query = query.eq('position', args.position.trim());
+  // Ask for one extra row. It tells if a next page exists.
   const res = await query
     .order('area', { ascending: true, nullsFirst: false })
     .order('start_time', { ascending: true })
     .order('position', { ascending: true })
-    .limit(LIST_CAP + 1);
+    .order('id', { ascending: true })
+    .range(offset, offset + LIST_PAGE_SIZE);
   const all = must<TemplateRow[]>(res, 'shift templates');
-  const rows = all.slice(0, LIST_CAP);
+  const rows = all.slice(0, LIST_PAGE_SIZE);
   const impact = await loadImpact(supabase, restaurantId, rows.map((r) => r.id));
-  return {
-    ok: true,
-    data: {
-      tz,
-      truncated: all.length > LIST_CAP,
-      templates: rows.map((r) => ({
-        template_id: r.id,
-        ...toView(rowToNormalized(r)),
-        is_active: r.is_active,
-        updated_at: r.updated_at,
-        linked_future_shifts: impact.get(r.id)?.future_linked_shifts ?? 0,
-      })),
-    },
+  const templates = rows.map((r) => ({
+    template_id: r.id,
+    ...toView(rowToNormalized(r)),
+    is_active: r.is_active,
+    updated_at: r.updated_at,
+    linked_future_shifts: impact.get(r.id)?.future_linked_shifts ?? 0,
+  }));
+  const page = (count: number) => {
+    const more = all.length > count;
+    return { tz, truncated: more, next_cursor: more ? String(offset + count) : null, templates: templates.slice(0, count) };
   };
+  // Drop rows from the end until the page fits. The cursor then starts at the first dropped row.
+  let count = templates.length;
+  while (count > 1 && JSON.stringify(page(count)).length > PREVIEW_TEXT_BUDGET) count -= 1;
+  return { ok: true, data: page(count) };
 }
 
 async function runCreate(ctx: WriteContext): Promise<ToolResult> {

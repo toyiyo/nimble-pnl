@@ -3781,6 +3781,7 @@
   - Use `executablePath: '/opt/pw-browsers/chromium'` in a gitignored Playwright config.
   - The full QA run then passed (9 of 9 rows).
 - **Rule:** Before you report a cloud session as blocked on Supabase images, try `mirror.gcr.io`. Look at sibling sessions (`list_sessions`, `list_events`) for a working setup. Do not report "blocked" while another session in the same environment has the stack up.
+- **Confirmed [2026-11-29] (PR #894):** I reported QA as blocked again, because `docker info` showed no daemon (`/var/run/docker.sock` missing). I did not start `dockerd` and did not try the mirror. Phase 0 missed this lesson, because I searched the lessons by task topic only. Search the lessons for `cloud`, `docker` and `QA` in every cloud session too.
 - **Confirmed again [2026-11-28] (PR #890):** I did not read this entry in Phase 0, because I searched the file only for task words (MCP, scheduling). I lost time on the realtime seed failure that this entry already fixes. Docker Hub (`docker pull supabase/postgres:<tag>`) also works as a mirror. A second path also works for pgTAP and a data-path QA: run the plain `supabase/postgres` image, apply `supabase/migrations/*.sql` with `psql -v ON_ERROR_STOP=1`, add a small `storage` schema and the missing `auth.users` columns as `supabase_admin`, replace `auth.uid()` with the `request.jwt.claims` form, and run `postgrest/postgrest` with a test JWT secret. In Phase 0, also search the lessons file for the environment: `grep -n "cloud\|remote container"`.
 
 ## Category: Security (continued, PR #853)
@@ -3842,4 +3843,29 @@
 - **Mistake:** The weekly cap compared `week + slot.hours > 40`. Ten 3 h 6 min shifts sum to 31.000000000000007 h, so an exact 40 h total got a false flag. An earlier version also rounded the slot to 0.01 h before the compare (5 h 10 min became 5.17 h). Both gave false flags that lowered the rank.
 - **Correction:** Compare `Math.round((week + slot) * 3_600_000) > cap * 3_600_000`. Round only the values that the tool shows. Tests pin an exact 40 h total and a one-second excess.
 - **Rule:** A boundary check on summed durations compares integer milliseconds (or minutes). Never round an input before a compare; round only the output.
+
+## Category: Development Workflow (cloud session setup, PR #894)
+
+### [2026-11-29] Check the saved environment of the repository before you work around blocked hosts (PR #894)
+- **Mistake:** The session ran on the Default environment. `npm install` failed on `cdn.sheetjs.com`, and `deno check` failed on `deno.land`. I stubbed `xlsx` in a scratch `node_modules` and skipped two `deno check` targets. A `nimble-pnl` environment already allowed both hosts.
+- **Correction:** `get_environment` lists `saved_for_session_repositories`. `switch_environment` (network only) moved the session to `nimble-pnl`. I added `sonarcloud.io` there with `update_environment`, to read the SonarCloud issues of the PR.
+- **Rule:** At the start of a cloud session, call `get_environment`. If `is_default` is true and an environment is saved for the repository, move to it before the first install.
+
+### [2026-11-29] `dev-build-and-ship` preflight stops when the CodeRabbit CLI is missing (PR #894)
+- **Mistake:** The preflight treats `coderabbit` as a hard dependency (`.claude/workflows/dev-build-and-ship.js:333-338`). Phase 7c treats the same CLI as best-effort (`:662`). In a cloud session without the CLI, the workflow stops at Preflight, and Phases 4–9 must run by hand.
+- **Rule:** Before you launch the workflow in a cloud session, run `coderabbit --version` and `gh auth status`. If either one fails, run Phases 4–9 inline by the same contract, and say so in the PR body.
+
+## Category: Testing (mocks)
+
+### [2026-11-29] A PostgREST mock whose `range()` ignores the page makes a paged loader read duplicate rows (PR #894)
+- **Mistake:** The `getSchedulingContext` test mock returned all rows for each `range()` call. A test with 1,000 rows went through `SHIFT_PAGE_MAX` (10) pages and got each id 10 times. The overlap check then made about 100,000 conflicts, and the test ran 20 s, then out of memory.
+- **Correction:** The mock now records `range(from, to)` and returns `rows.slice(from, to + 1)`. The test seeds 10,000 unique rows and runs in 133 ms.
+- **Rule:** A mock for a paged read must return only the asked page. Measure a slow test before you blame the production code: the pure builders took 235 ms for 10,000 shifts.
+
+## Category: Domain — Scheduling (MCP read tools)
+
+### [2026-11-29] A read tool that copies a UI rule in part gives wrong counts (PR #894)
+- **Mistake:** `buildCoverage` (MCP) matched a shift to a template by `shift_template_id` only. The planner UI also matches a shift with no id on local time, position, day and area. "Apply week template" and "copy week" write shifts without the id. In production, 344 of 344 live December shifts had no id, so the MCP showed `assigned: 0` for every slot.
+- **Correction:** The area rule moved to `supabase/functions/_shared/templateAreaMatch.ts`, and `src/lib/templateAreaMatch.ts` re-exports it. The MCP and the grid call one copy. `tests/unit/coverageParity.test.ts` runs both on the same rows.
+- **Rule:** When server code must agree with a UI rule, put the rule in `supabase/functions/_shared/` as a pure module, and re-export it from `src/`. Add a parity test that runs both callers on the same data. Before you trust a read path, list the writers of the table and check which columns each one sets.
 

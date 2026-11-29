@@ -739,10 +739,13 @@ FROM cfg;
 INSERT INTO schedule_publications (id, restaurant_id, week_start_date, week_end_date, published_by, published_at, shift_count, notification_sent)
 SELECT '5c400000-0000-0000-0000-0000000000f2', '5c100000-0000-0000-0000-000000000001', ws, ws + 6, '5c000000-0000-0000-0000-000000000001', now(), 1, true
 FROM cfg;
-SELECT ok(NOT EXISTS (SELECT 1 FROM schedule_change_recipients('5c100000-0000-0000-0000-000000000001', NULL, NULL, NULL) r
-                      JOIN schedule_change_logs l ON l.id = r.change_log_id
-                      WHERE l.shift_id = '5c300000-0000-0000-0000-0000000000f2'),
-  'a change that an old publish notifier sent (no ledger row) gets no pair');
+-- The old publish stamp does not prove that this employee got a message
+-- (the old notifier set it after one send), so the pair stays: a duplicate
+-- is the accepted risk, not a missed notification.
+SELECT ok(EXISTS (SELECT 1 FROM schedule_change_recipients('5c100000-0000-0000-0000-000000000001', NULL, NULL, NULL) r
+                  JOIN schedule_change_logs l ON l.id = r.change_log_id
+                  WHERE l.shift_id = '5c300000-0000-0000-0000-0000000000f2'),
+  'an old publish stamp (no ledger row) does not hide a change');
 INSERT INTO schedule_notifications (restaurant_id, employee_id, source, publication_id, status)
 VALUES ('5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000b', 'publish', '5c400000-0000-0000-0000-0000000000f2', 'sent');
 SELECT ok(EXISTS (SELECT 1 FROM schedule_change_recipients('5c100000-0000-0000-0000-000000000001', NULL, NULL, NULL) r
@@ -941,8 +944,9 @@ SELECT ok(NOT EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000
   'the cancel row is void once the shift is restored');
 
 -- (b) The deploy gap: a publication stamped by the old notifier, with no
--- ledger row. It covers an after-side pair, but not a removal (the old
--- notifier did not reach an employee who lost a shift).
+-- ledger row. The stamp hides neither a removal (the old notifier did not
+-- reach an employee who lost a shift) nor a current shift (the old notifier
+-- set the stamp after one send, so a failed send can hide behind it).
 SET LOCAL role TO postgres;
 INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
 SELECT x.id, '5c100000-0000-0000-0000-000000000001', x.emp,
@@ -958,9 +962,9 @@ SET LOCAL role TO authenticated;
 SELECT ok(EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', (SELECT ws + 14 FROM cfg), (SELECT ws + 20 FROM cfg))
                   WHERE employee_id = '5c200000-0000-0000-0000-00000000000b' AND change_type = 'deleted'),
   'a legacy publication stamp does not hide a removal');
-SELECT ok(NOT EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', (SELECT ws + 14 FROM cfg), (SELECT ws + 20 FROM cfg))
-                      WHERE employee_id = '5c200000-0000-0000-0000-00000000000a'),
-  'a legacy publication stamp still covers a current shift');
+SELECT ok(EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', (SELECT ws + 14 FROM cfg), (SELECT ws + 20 FROM cfg))
+                  WHERE employee_id = '5c200000-0000-0000-0000-00000000000a'),
+  'a legacy publication stamp does not hide a current shift');
 
 -- (c) Two edits of one shift in one transaction share changed_at. The log
 -- keeps both, because their after snapshots differ.

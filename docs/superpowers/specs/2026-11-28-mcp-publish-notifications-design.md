@@ -186,8 +186,9 @@ change to `string | null`. The filter `.eq('changed_by', user.id)` in
   have seen it, and "Removed" is the safe message. (The hardening review
   asked to skip this case. It is kept on purpose; see "Hardening review
   changes".)
-- not a change that an old notifier already sent in the deploy gap
-  (`schedule_change_handled_before_ledger`; see "Deploy and rollback").
+- not a change that the old shift notifier already sent in the deploy gap
+  (`notified_at`; `schedule_change_handled_before_ledger`; see "Deploy and
+  rollback").
 - active employees only. An open shift has no recipient.
 
 **Pending pair.** A tracked row with `change_type IN ('published',
@@ -461,10 +462,12 @@ Order and the gap:
    again (every statement is idempotent).
 2. Between the migrations and the functions (a few minutes), new rows are
    `tracked`, but the old notifiers send without ledger rows. The old shift
-   notifier stamps `notified_at`. The old publish notifier sets
-   `notification_sent` on a publication that has no ledger row.
-   `schedule_change_handled_before_ledger` reads these marks, so the new
-   notifiers do not send those changes again.
+   notifier stamps `notified_at`, and `schedule_change_handled_before_ledger`
+   reads it, so the new notifiers do not send those changes again. The old
+   publish notifier sets `notification_sent` after one send, so that stamp
+   does not prove that a given employee got a message. It is not read: the
+   next publish sends those gap changes again (a duplicate in a window of a
+   few minutes, not a missed notification).
 3. The new frontend works with the old functions: an absent `unresolved`
    reads as 0. An old tab works with the new functions: the 409 answers
    show its "tell your team" error, not a false success. A 200 nothingToSend
@@ -553,9 +556,11 @@ Third review (CodeRabbit on `687a207`, 2026-11-29):
 - Mark result: `markNotification` returns false when the ledger did not
   record the result. The outcome keeps the provider answer, the answer adds
   `unconfirmed`, and the run goes on with the next row.
-- Recipients: the deploy-gap publication stamp covers the after side only. A
-  removal (the before side) counts `notified_at` only, because the old
-  publish notifier did not reach an employee who lost a shift.
+- Recipients: the deploy-gap publication stamp is not read. The old publish
+  notifier did not reach an employee who lost a shift, and it set the stamp
+  after one send, so a failed send could hide behind it. Only `notified_at`
+  (the old shift notifier, per change) hides a gap change. The cost is a
+  possible duplicate for a change of the few-minute gap.
 - Recipients: a row that cancels a published shift (or undoes a cancel)
   stays eligible after a later edit while the shift keeps that status. The
   publish claim then holds both rows, and delivery nets them ("Removed").

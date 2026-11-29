@@ -23,8 +23,8 @@
 --   * the before side also when the old employee got no notification for
 --     the shift: a published shift shows in the employee app, so the old
 --     employee can have seen it, and "Removed" is the safe message;
---   * not for a change that an old notifier sent in the deploy gap, before
---     the ledger existed (schedule_change_handled_before_ledger);
+--   * not for a change that the old shift notifier sent in the deploy gap,
+--     before the ledger existed (schedule_change_handled_before_ledger);
 --   * active employees of the restaurant only; tracked rows only.
 -- The template cascade also logs draft shifts, so the visibility tests matter.
 --
@@ -34,24 +34,20 @@
 -- (20251123000000_schedule_publishing.sql:74-82), but the ledger tables do
 -- not, so a staff caller would see every change as pending.
 
--- True when a notifier from before the ledger already sent this change.
--- The deploy runs the migrations a few minutes before the edge functions. In
--- that gap new rows are tracked, but the old notifiers send without ledger
--- rows. The old shift notifier stamps notified_at on the row. The old publish
--- notifier sets notification_sent on the publication, and that publication
--- has no ledger row. New code always writes the ledger row first, so these
--- tests cannot match a change of the new code.
--- p_use_publication: the publication stamp counts only for the after side.
--- The old publish notifier emailed the employees with a current published
--- shift, so it did not reach an employee who lost a shift. A removal pair
--- (the before side) counts only notified_at.
+-- True when the shift notifier from before the ledger already sent this
+-- change. The deploy runs the migrations a few minutes before the edge
+-- functions. In that gap new rows are tracked, but the old notifiers send
+-- without ledger rows. The old shift notifier stamps notified_at on the row,
+-- and new code writes the ledger row first, so this test cannot match a
+-- change of the new code.
+-- The publication stamp of the old publish notifier (notification_sent) is
+-- not read. The old notifier set it when one employee got a message, so it
+-- does not prove that a given employee got one. A change of the gap that the
+-- old publish notifier sent is sent again by the next publish: a duplicate
+-- in a window of a few minutes, not a missed notification.
 CREATE OR REPLACE FUNCTION public.schedule_change_handled_before_ledger(
   p_change_log_id UUID,
-  p_restaurant_id UUID,
-  p_notified_at TIMESTAMPTZ,
-  p_changed_at TIMESTAMPTZ,
-  p_shift_date DATE,
-  p_use_publication BOOLEAN
+  p_notified_at TIMESTAMPTZ
 )
 RETURNS BOOLEAN
 LANGUAGE sql
@@ -59,26 +55,14 @@ STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-  SELECT NOT EXISTS (
+  SELECT p_notified_at IS NOT NULL
+     AND NOT EXISTS (
            SELECT 1 FROM public.schedule_notification_changes c
            WHERE c.change_log_id = p_change_log_id
-         )
-     AND (
-           p_notified_at IS NOT NULL
-           OR (p_use_publication AND EXISTS (
-             SELECT 1 FROM public.schedule_publications sp
-             WHERE sp.restaurant_id = p_restaurant_id
-               AND sp.notification_sent
-               AND sp.published_at >= p_changed_at
-               AND p_shift_date BETWEEN sp.week_start_date AND sp.week_end_date
-               AND NOT EXISTS (
-                 SELECT 1 FROM public.schedule_notifications n WHERE n.publication_id = sp.id
-               )
-           ))
          );
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.schedule_change_handled_before_ledger(UUID, UUID, TIMESTAMPTZ, TIMESTAMPTZ, DATE, BOOLEAN)
+REVOKE EXECUTE ON FUNCTION public.schedule_change_handled_before_ledger(UUID, TIMESTAMPTZ)
   FROM PUBLIC, anon, authenticated;
 
 -- A shift status of a snapshot, or of the current row, is "cancelled".
@@ -127,8 +111,7 @@ BEGIN
                  AND r.before_data->>'employee_id' IS DISTINCT FROM r.after_data->>'employee_id'))
         AND NULLIF(r.before_data->>'employee_id', '') IS NOT NULL
         AND COALESCE((r.before_data->>'is_published')::boolean, false)
-        AND NOT public.schedule_change_handled_before_ledger(
-              r.id, r.restaurant_id, r.notified_at, r.changed_at, r.shift_date_before, false)
+        AND NOT public.schedule_change_handled_before_ledger(r.id, r.notified_at)
       UNION ALL
       SELECT r.id, (r.after_data->>'employee_id')::uuid, r.shift_date_after, 1
       FROM rows r
@@ -158,8 +141,7 @@ BEGIN
         )
         AND NULLIF(r.after_data->>'employee_id', '') IS NOT NULL
         AND COALESCE((r.after_data->>'is_published')::boolean, false)
-        AND NOT public.schedule_change_handled_before_ledger(
-              r.id, r.restaurant_id, r.notified_at, r.changed_at, r.shift_date_after, true)
+        AND NOT public.schedule_change_handled_before_ledger(r.id, r.notified_at)
     ) x
     JOIN public.employees e ON e.id = x.eid AND e.restaurant_id = p_restaurant_id AND e.status = 'active'
     ORDER BY x.cid, x.eid, x.pref;
@@ -179,8 +161,7 @@ BEGIN
                AND l.before_data->>'employee_id' IS DISTINCT FROM l.after_data->>'employee_id'))
       AND NULLIF(l.before_data->>'employee_id', '') IS NOT NULL
       AND COALESCE((l.before_data->>'is_published')::boolean, false)
-      AND NOT public.schedule_change_handled_before_ledger(
-            l.id, l.restaurant_id, l.notified_at, l.changed_at, l.shift_date_before, false)
+      AND NOT public.schedule_change_handled_before_ledger(l.id, l.notified_at)
     UNION ALL
     SELECT l.id, (l.after_data->>'employee_id')::uuid, l.shift_date_after, 1
     FROM public.schedule_change_logs l
@@ -211,8 +192,7 @@ BEGIN
       AND l.change_type IN ('published', 'updated')
       AND NULLIF(l.after_data->>'employee_id', '') IS NOT NULL
       AND COALESCE((l.after_data->>'is_published')::boolean, false)
-      AND NOT public.schedule_change_handled_before_ledger(
-            l.id, l.restaurant_id, l.notified_at, l.changed_at, l.shift_date_after, true)
+      AND NOT public.schedule_change_handled_before_ledger(l.id, l.notified_at)
   ) x
   JOIN public.employees e ON e.id = x.eid AND e.restaurant_id = p_restaurant_id AND e.status = 'active'
   ORDER BY x.cid, x.eid, x.pref;

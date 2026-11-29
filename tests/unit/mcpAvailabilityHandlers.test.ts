@@ -53,6 +53,14 @@ function fakeClient(tables: Record<string, Row[]>, rpcs: Record<string, RpcHandl
   return { client: { from, rpc }, calls };
 }
 
+/** Wrap a client and record each `from:<table>` and `rpc:<fn>` call in order. */
+function recordingClient(client: ReturnType<typeof fakeClient>['client'], order: string[]) {
+  return {
+    from: (t: string) => (order.push(`from:${t}`), client.from(t)),
+    rpc: (fn: string, a: Record<string, unknown>) => (order.push(`rpc:${fn}`), client.rpc(fn, a)),
+  };
+}
+
 const employees = [{ id: E, name: 'Ana', restaurant_id: R }];
 const capabilityRpc = (granted: string[]): RpcHandler => (args) => ({
   data: granted.includes(String(args.p_capability)),
@@ -214,6 +222,37 @@ describe('runUpdateAvailability', () => {
     });
   });
 
+  it('returns the committed row with a null name when the employee read fails', async () => {
+    const { client: base } = fakeClient(tables(), {
+      mcp_set_recurring_availability: () => ({
+        data: {
+          id: 'a9', restaurant_id: R, employee_id: E, day_of_week: 5, is_available: true,
+          start_time_local: '10:00:00', end_time_local: '18:00:00',
+          start_time: '16:00:00', end_time: '00:00:00', notes: null,
+        },
+        error: null,
+      }),
+    });
+    const failing = {
+      from: (t: string) => {
+        if (t !== 'employees') return base.from(t);
+        const b = {
+          select: () => b, eq: () => b, maybeSingle: () => b,
+          then: (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) =>
+            Promise.resolve({ data: null, error: { message: 'read failed' } }).then(ok, bad),
+        };
+        return b;
+      },
+      rpc: base.rpc,
+    };
+    const res = await runUpdateAvailability(
+      { employee_id: E, day: 5, start: '10:00', end: '18:00', confirmed: true, preview_token: 'tok-1' },
+      R, failing, TZ, NOW,
+    );
+    expect(res.ok).toBe(true);
+    expect(res.data.row).toMatchObject({ day: 'friday', employee_name: null });
+  });
+
   it('does not map a serialization failure (40001) to STALE_PREVIEW', async () => {
     const { client } = fakeClient(tables(), {
       mcp_set_recurring_availability: () => ({ data: null, error: { code: '40001', message: 'could not serialize access' } }),
@@ -301,10 +340,7 @@ describe('runUpdateAvailability', () => {
     const { client } = fakeClient(tables(), {
       availability_write_token: () => ({ data: 'tok-1', error: null }),
     });
-    const logged = {
-      from: (t: string) => (order.push(`from:${t}`), client.from(t)),
-      rpc: (fn: string, a: Record<string, unknown>) => (order.push(`rpc:${fn}`), client.rpc(fn, a)),
-    };
+    const logged = recordingClient(client, order);
     const res = await runUpdateAvailability(
       { employee_id: E, day: 'friday', start: '10:00', end: '18:00', preview: true },
       R, logged, TZ, NOW,
@@ -536,16 +572,14 @@ describe('runAddAvailabilityException', () => {
     const { client } = fakeClient(tables(), {
       availability_write_token: () => ({ data: 'tok-x', error: null }),
     });
-    const logged = {
-      from: (t: string) => (order.push(`from:${t}`), client.from(t)),
-      rpc: (fn: string, a: Record<string, unknown>) => (order.push(`rpc:${fn}`), client.rpc(fn, a)),
-    };
+    const logged = recordingClient(client, order);
     const res = await runAddAvailabilityException(
       { employee_id: E, date: '2027-03-12', start: '10:00', end: '18:00', preview: true },
       R, logged, TZ,
     );
     expect(res.ok).toBe(true);
     expect(order[0]).toBe('rpc:availability_write_token');
+    expect(order.filter((o) => o === 'rpc:availability_write_token')).toHaveLength(1);
   });
 
   it('puts the UTC clocks with the end anchor in the token and the preview', async () => {

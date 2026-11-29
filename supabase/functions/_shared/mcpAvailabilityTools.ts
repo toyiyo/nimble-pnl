@@ -342,14 +342,17 @@ export type ShiftConflict = {
   reason: string;
 };
 
+/** An availability flag with local `HH:MM` clocks. */
+type LocalWindow = { available: boolean; start: string | null; end: string | null };
+
 /** A recurring row with local clocks. A null clock is a data problem. */
-export type DayRow = { available: boolean; start: string | null; end: string | null };
+export type DayRow = LocalWindow;
 
 /**
  * The exception of one date with local clocks, as RPC step 3a reads it.
  * An available exception with a null clock has no window check.
  */
-export type ExceptionDay = { available: boolean; start: string | null; end: string | null };
+export type ExceptionDay = LocalWindow;
 
 /** The availability rows that the conflict check reads, as the conflict RPC reads them. */
 export type AvailabilityModel = {
@@ -388,7 +391,11 @@ function localShift(shift: ConflictShift, tz: string): { localStart: string; loc
  * A shift that ends at 00:00 has no part on its end date.
  */
 export function shiftSegments(shift: ConflictShift, tz: string): ShiftSegment[] {
-  const { localStart, localEnd } = localShift(shift, tz);
+  return segmentsOf(localShift(shift, tz));
+}
+
+/** The local-date parts of a shift from its local start and local end. */
+function segmentsOf({ localStart, localEnd }: { localStart: string; localEnd: string }): ShiftSegment[] {
   const first = localStart.slice(0, 10);
   let last = localEnd.slice(0, 10);
   if (localEnd.slice(11) === "00:00" && localEnd > localStart) last = addDays(last, -1);
@@ -454,6 +461,15 @@ export function segmentReason(segment: ShiftSegment, model: AvailabilityModel): 
   if (reasons.some((r) => r === null)) return null;
   const carryEnds = carryEndsOf(model.recurring.get((weekday(segment.date) + 6) % 7) ?? []);
   if (carryEnds.some((e) => segment.end <= `${segment.date} ${e}`)) return null;
+  return fallbackReason(reasons as string[], carryEnds, rows);
+}
+
+/**
+ * The reason for a part that no window of step 3b or 3c covers. A failed
+ * recurring window comes first, then the latest carry end, then an
+ * unavailable row. A weekday with no rows and no carry gives null.
+ */
+function fallbackReason(reasons: string[], carryEnds: string[], rows: DayRow[]): string | null {
   if (reasons.length > 0) return reasons[0];
   if (carryEnds.length > 0) return `ends after ${carryEnds.reduce((a, b) => (a > b ? a : b))}`;
   if (rows.some((r) => !r.available)) return "unavailable on this day";
@@ -475,12 +491,12 @@ export function shiftConflicts(
 ): ShiftConflict[] {
   const out: ShiftConflict[] = [];
   for (const shift of shifts) {
-    const segments = shiftSegments(shift, tz);
+    const { localStart, localEnd } = localShift(shift, tz);
+    const segments = segmentsOf({ localStart, localEnd });
     if (!segments.some(touches)) continue;
     for (const segment of segments) {
       const reason = segmentReason(segment, model);
       if (!reason) continue;
-      const { localStart, localEnd } = localShift(shift, tz);
       const date = localStart.slice(0, 10);
       out.push({
         shift_id: shift.id,
@@ -505,7 +521,7 @@ export function recurringTargetDates(
   today: string,
   dow: number,
   exceptionDates: string[],
-  days = 28,
+  days = PREVIEW_DAYS,
 ): { dates: string[]; skipped_dates: { date: string; reason: string }[] } {
   const exceptions = new Set(exceptionDates);
   const dates: string[] = [];
@@ -537,6 +553,11 @@ type ToolResult = { ok: boolean; data?: any; error?: { code: string; message: st
 
 type DbError = { code?: string; message: string } | null;
 
+/**
+ * The days of the recurring preview, from today. The shifts that touch a
+ * target date can start one day before it. The W+1 check reads one more day.
+ */
+const PREVIEW_DAYS = 28;
 const SHIFT_CAP = 200;
 const AVAILABILITY_CAP = 500;
 
@@ -776,13 +797,14 @@ export async function runGetAvailability(
   if (employeeId !== undefined && employeeId !== null && typeof employeeId !== "string") {
     return err("INVALID_ARGUMENTS", "employee_id must be a string.");
   }
-  const scoped = <Q extends { eq: (c: string, v: unknown) => Q }>(q: Q): Q =>
-    typeof employeeId === "string" && employeeId !== "" ? q.eq("employee_id", employeeId) : q;
+  const hasEmployee = typeof employeeId === "string" && employeeId !== "";
+  /** Filter the query on the employee when the call gives one. */
+  const scopedBy = (column: string) => <Q extends { eq: (c: string, v: unknown) => Q }>(q: Q): Q =>
+    hasEmployee ? q.eq(column, employeeId) : q;
+  const scoped = scopedBy("employee_id");
 
   const [employeesRes, recurringRes, exceptionsRes] = await Promise.all([
-    typeof employeeId === "string" && employeeId !== ""
-      ? client.from("employees").select("id, name").eq("restaurant_id", restaurantId).eq("id", employeeId)
-      : client.from("employees").select("id, name").eq("restaurant_id", restaurantId),
+    scopedBy("id")(client.from("employees").select("id, name").eq("restaurant_id", restaurantId)),
     scoped(client.from("employee_availability")
       .select(RECURRING_COLUMNS)
       .eq("restaurant_id", restaurantId))
@@ -926,7 +948,12 @@ async function loadExceptionRows(
 
 /** The local clocks of recurring rows. */
 function dayRowsOf(rows: RecurringRow[]): DayRow[] {
-  return rows.map((r) => ({ available: r.is_available, start: hhmm(r.start_time_local), end: hhmm(r.end_time_local) }));
+  return rows.map(toDayRow);
+}
+
+/** The local clocks of one recurring row. */
+function toDayRow(r: RecurringRow): DayRow {
+  return { available: r.is_available, start: hhmm(r.start_time_local), end: hhmm(r.end_time_local) };
 }
 
 /** Group recurring rows by weekday. */
@@ -934,7 +961,7 @@ function dayRowsByWeekday(rows: RecurringRow[]): Map<number, DayRow[]> {
   const out = new Map<number, DayRow[]>();
   for (const row of rows) {
     const list = out.get(row.day_of_week) ?? [];
-    list.push(...dayRowsOf([row]));
+    list.push(toDayRow(row));
     out.set(row.day_of_week, list);
   }
   return out;
@@ -1058,6 +1085,18 @@ async function writeToken(
 
 const CONFIRM_MESSAGE = "Confirm with confirmed: true and the same preview_token.";
 
+/**
+ * The employee name for a confirm result. The write is already committed, so
+ * a failed read gives a null name and not an error.
+ */
+function employeeAfterWrite(
+  client: AvailabilityClient,
+  restaurantId: string,
+  employeeId: string,
+): Promise<{ id: string; name: string } | null> {
+  return loadEmployee(client, restaurantId, employeeId).catch(() => null);
+}
+
 /** update_availability: set the recurring window of one weekday. */
 export async function runUpdateAvailability(
   args: Record<string, unknown>,
@@ -1075,7 +1114,7 @@ export async function runUpdateAvailability(
 
   if (flags.mode === "confirm") {
     const [employee, res] = await Promise.all([
-      loadEmployee(client, restaurantId, employeeId),
+      employeeAfterWrite(client, restaurantId, employeeId),
       callWrite(client, "mcp_set_recurring_availability", {
         p_restaurant_id: restaurantId,
         p_employee_id: employeeId,
@@ -1099,10 +1138,10 @@ export async function runUpdateAvailability(
     };
   }
 
-  // Get the token before the reads. A write after the token then makes the
-  // confirm fail with STALE_PREVIEW, so the user always confirms what the
-  // preview shows. A token after the reads can hash rows that the preview
-  // did not show.
+  // Get the token before the reads. A write to the rows of weekday W after the
+  // token then makes the confirm fail with STALE_PREVIEW. A token after the
+  // reads can hash W rows that the preview did not show. The token hashes only
+  // the W rows. A change to other weekdays or to exceptions does not stale it.
   const tokenRes = await writeToken(client, {
     p_restaurant_id: restaurantId,
     p_employee_id: employeeId,
@@ -1124,8 +1163,8 @@ export async function runUpdateAvailability(
   const [employee, recurringRes, exceptionsRes, shiftRes] = await Promise.all([
     loadEmployee(client, restaurantId, employeeId),
     loadRecurringRows(client, restaurantId, employeeId),
-    loadExceptionRows(client, restaurantId, employeeId, addDays(today, -1), addDays(today, 29)),
-    loadShifts(client, restaurantId, employeeId, addDays(today, -1), addDays(today, 28)),
+    loadExceptionRows(client, restaurantId, employeeId, addDays(today, -1), addDays(today, PREVIEW_DAYS + 1)),
+    loadShifts(client, restaurantId, employeeId, addDays(today, -1), addDays(today, PREVIEW_DAYS)),
   ]);
   if (!employee) return employeeNotFound();
 
@@ -1146,7 +1185,7 @@ export async function runUpdateAvailability(
   // The W+1 range is one day longer, so the day after the last W date is in it.
   const checkEnds = [...new Set([...carryEndsOf(dayRowsOf(beforeRows)), ...carryEndsOf([newRow])])];
   const next = checkEnds.length > 0
-    ? recurringTargetDates(today, nextDay, exceptionDates, 29)
+    ? recurringTargetDates(today, nextDay, exceptionDates, PREVIEW_DAYS + 1)
     : { dates: [], skipped_dates: [] };
   const nextDates = new Set(next.dates);
   const touches = (s: ShiftSegment) =>
@@ -1215,7 +1254,7 @@ export async function runAddAvailabilityException(
 
   if (flags.mode === "confirm") {
     const [employee, res] = await Promise.all([
-      loadEmployee(client, restaurantId, employeeId),
+      employeeAfterWrite(client, restaurantId, employeeId),
       callWrite(client, "mcp_set_availability_exception", {
         p_restaurant_id: restaurantId,
         p_employee_id: employeeId,
@@ -1241,7 +1280,9 @@ export async function runAddAvailabilityException(
     };
   }
 
-  // Get the token before the reads, for the reason in runUpdateAvailability.
+  // Get the token before the reads. A write to the exception of the date after
+  // the token then makes the confirm fail with STALE_PREVIEW. The token hashes
+  // only the rows of this date.
   const tokenRes = await writeToken(client, {
     p_restaurant_id: restaurantId,
     p_employee_id: employeeId,

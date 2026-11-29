@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(134);
+SELECT plan(135);
 
 SET LOCAL role TO postgres;
 
@@ -996,6 +996,29 @@ SET LOCAL role TO authenticated;
 SELECT is((SELECT count(*)::int FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg))
            WHERE shift_id = '5c300000-0000-0000-0000-000000001805' AND change_type = 'updated'), 3,
   'a repeated snapshot with no cascade tag stays three rows in the log');
+-- A cascade pair next to a repeated snapshot: hours A -> B -> A -> B in one
+-- transaction, and one tagged cascade row for the last B. The tagged row
+-- takes one untagged B; the other untagged B and the A stay apart.
+SET LOCAL role TO postgres;
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, is_published)
+SELECT '5c300000-0000-0000-0000-000000001806', '5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-00000000000b',
+       ((ws + 5)::timestamp + interval '14 hours') AT TIME ZONE 'America/Chicago',
+       ((ws + 5)::timestamp + interval '18 hours') AT TIME ZONE 'America/Chicago', 'Server', true
+FROM cfg;
+UPDATE shifts SET end_time = end_time + interval '1 hour' WHERE id = '5c300000-0000-0000-0000-000000001806';
+UPDATE shifts SET end_time = end_time - interval '1 hour' WHERE id = '5c300000-0000-0000-0000-000000001806';
+UPDATE shifts SET end_time = end_time + interval '1 hour' WHERE id = '5c300000-0000-0000-0000-000000001806';
+INSERT INTO schedule_change_logs (restaurant_id, shift_id, employee_id, change_type, changed_by, changed_at, before_data, after_data, reason, cascade_batch_id)
+SELECT restaurant_id, shift_id, employee_id, 'updated', changed_by, changed_at, before_data, after_data, 'Template hours cascade', gen_random_uuid()
+FROM schedule_change_logs
+WHERE shift_id = '5c300000-0000-0000-0000-000000001806' AND change_type = 'updated'
+  AND (after_data->>'end_time')::timestamptz > (before_data->>'end_time')::timestamptz
+ORDER BY id
+LIMIT 1;
+SET LOCAL role TO authenticated;
+SELECT is((SELECT count(*)::int FROM get_schedule_week_change_log('5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg))
+           WHERE shift_id = '5c300000-0000-0000-0000-000000001806' AND change_type = 'updated'), 3,
+  'a cascade row pairs with one trigger row only: A -> B -> A -> B stays three rows');
 
 SELECT * FROM finish();
 ROLLBACK;

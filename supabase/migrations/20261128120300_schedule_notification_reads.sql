@@ -372,29 +372,39 @@ BEGIN
   END IF;
 
   RETURN QUERY
-  WITH grp AS (
+  WITH base AS (
+    SELECT l.id, l.shift_id, l.changed_at, l.change_type, l.after_data,
+           (l.cascade_batch_id IS NOT NULL) AS tagged
+    FROM public.schedule_change_logs l
+    WHERE l.id = ANY(v_ids)
+  ),
+  ranked AS (
+    SELECT b.*,
+           row_number() OVER (
+             PARTITION BY b.shift_id, b.changed_at, b.change_type, b.after_data, b.tagged
+             ORDER BY b.id
+           ) AS rn
+    FROM base b
+  ),
+  grp AS (
     -- The template cascade writes two rows for one change: the trigger row
     -- and its own tagged row (cascade_batch_id), with the same shift,
     -- changed_at, change type, and after snapshot. The log lists that change
-    -- once, under the tagged row, with the notifications of both rows. Only
-    -- a trigger row joins a tagged row: two untagged rows are never merged,
-    -- so repeat edits in one transaction (notes A -> B -> C -> B) stay apart.
-    SELECT l.id,
-           COALESCE(
-             (SELECT c.id FROM public.schedule_change_logs c
-              WHERE l.cascade_batch_id IS NULL
-                AND c.cascade_batch_id IS NOT NULL
-                AND c.id = ANY(v_ids)
-                AND c.shift_id = l.shift_id
-                AND c.changed_at = l.changed_at
-                AND c.change_type = l.change_type
-                AND c.after_data = l.after_data
-              ORDER BY c.id
-              LIMIT 1),
-             l.id
-           ) AS canon
-    FROM public.schedule_change_logs l
-    WHERE l.id = ANY(v_ids)
+    -- once, under the tagged row, with the notifications of both rows.
+    -- The pairs are one to one: the k-th untagged match joins the k-th
+    -- tagged row, and an extra untagged row stays apart. Two untagged rows
+    -- never merge, so repeat edits in one transaction (notes A -> B -> C ->
+    -- B, or hours A -> B -> A -> B around a cascade) stay apart.
+    SELECT u.id, COALESCE(t.id, u.id) AS canon
+    FROM ranked u
+    LEFT JOIN ranked t
+      ON NOT u.tagged
+     AND t.tagged
+     AND t.shift_id = u.shift_id
+     AND t.changed_at = u.changed_at
+     AND t.change_type = u.change_type
+     AND t.after_data = u.after_data
+     AND t.rn = u.rn
   ),
   recips AS (
     -- One recipient call for the whole week, by id.

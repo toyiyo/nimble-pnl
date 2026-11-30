@@ -19,11 +19,12 @@
 --     ...0204 hide, ...0205 hide (new link), ...0206 delete (new claim),
 --     ...0207 delete (new shift), ...0208 delete (A-B-A),
 --     ...0209 delete (claim status), ...0210 delete (old updated_at),
---     ...0211 hard delete OK, ...0212 slot owner for the create tests
+--     ...0211 hard delete OK, ...0212 slot owner for the create tests,
+--     ...0213 update of a row whose start_time has seconds
 --   Template (R2): ...0299
 -- ============================================================================
 BEGIN;
-SELECT plan(57);
+SELECT plan(63);
 
 SET LOCAL role TO postgres;
 
@@ -61,25 +62,35 @@ INSERT INTO public.shift_templates (id, restaurant_id, name, start_time, end_tim
   ('11280000-0000-0000-0000-000000000210', '11280000-0000-0000-0000-000000000001', 'DelOld', '10:00', '11:00', 'Bar',    1, ARRAY[4], true, 0, '2026-01-01 00:00:00+00'),
   ('11280000-0000-0000-0000-000000000211', '11280000-0000-0000-0000-000000000001', 'DelOK',  '11:00', '12:00', 'Bar',    1, ARRAY[4], true, 0, '2026-01-01 00:00:00+00'),
   ('11280000-0000-0000-0000-000000000212', '11280000-0000-0000-0000-000000000001', 'Owner',  '17:00', '23:00', 'Server', 2, ARRAY[5,6], true, 0, '2026-01-01 00:00:00+00'),
+  ('11280000-0000-0000-0000-000000000213', '11280000-0000-0000-0000-000000000001', 'Secs',   '11:00:30', '15:00', 'Server', 1, ARRAY[2], true, 0, '2026-01-01 00:00:00+00'),
   ('11280000-0000-0000-0000-000000000299', '11280000-0000-0000-0000-000000000002', 'R2Tpl',  '08:00', '12:00', 'Server', 1, ARRAY[1], true, 0, '2026-01-01 00:00:00+00');
 
 -- Linked shifts. 0301 past (Hide1), 0302 future (Hide1), 0303 (DelABA, to unlink),
--- 0311 past + 0312 future published (DelOK).
+-- 0311 past, 0312 future published, 0313 future (DelOK: 3 total, 2 future, 1 published).
 INSERT INTO public.shifts (id, restaurant_id, employee_id, start_time, end_time, position, shift_template_id, is_published) VALUES
   ('11280000-0000-0000-0000-000000000301', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000101', now() - interval '3 days', now() - interval '3 days' + interval '4 hours', 'Host', '11280000-0000-0000-0000-000000000204', false),
   ('11280000-0000-0000-0000-000000000302', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000101', now() + interval '3 days', now() + interval '3 days' + interval '4 hours', 'Host', '11280000-0000-0000-0000-000000000204', false),
   ('11280000-0000-0000-0000-000000000303', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000101', now() + interval '4 days', now() + interval '4 days' + interval '2 hours', 'Bar',  '11280000-0000-0000-0000-000000000208', false),
   ('11280000-0000-0000-0000-000000000311', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000101', now() - interval '5 days', now() - interval '5 days' + interval '1 hour', 'Bar', '11280000-0000-0000-0000-000000000211', false),
-  ('11280000-0000-0000-0000-000000000312', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000101', now() + interval '5 days', now() + interval '5 days' + interval '1 hour', 'Bar', '11280000-0000-0000-0000-000000000211', true);
+  ('11280000-0000-0000-0000-000000000312', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000101', now() + interval '5 days', now() + interval '5 days' + interval '1 hour', 'Bar', '11280000-0000-0000-0000-000000000211', true),
+  ('11280000-0000-0000-0000-000000000313', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000101', now() + interval '8 days', now() + interval '8 days' + interval '1 hour', 'Bar', '11280000-0000-0000-0000-000000000211', false);
 
--- Claims. 0401 pending (Hide1), 0402 pending (DelSt), 0411-0414 every status (DelOK).
+-- Claims. 0401 pending (Hide1), 0402 pending (DelSt).
+-- DelOK has every status, each with a different count: 4 pending, 3 approved,
+-- 2 rejected, 1 cancelled (0411-0420).
 INSERT INTO public.open_shift_claims (id, restaurant_id, shift_template_id, shift_date, claimed_by_employee_id, status) VALUES
   ('11280000-0000-0000-0000-000000000401', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000204', CURRENT_DATE + 10, '11280000-0000-0000-0000-000000000101', 'pending_approval'),
   ('11280000-0000-0000-0000-000000000402', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000209', CURRENT_DATE + 10, '11280000-0000-0000-0000-000000000101', 'pending_approval'),
   ('11280000-0000-0000-0000-000000000411', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000211', CURRENT_DATE + 11, '11280000-0000-0000-0000-000000000101', 'pending_approval'),
   ('11280000-0000-0000-0000-000000000412', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000211', CURRENT_DATE + 12, '11280000-0000-0000-0000-000000000101', 'approved'),
   ('11280000-0000-0000-0000-000000000413', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000211', CURRENT_DATE + 13, '11280000-0000-0000-0000-000000000101', 'rejected'),
-  ('11280000-0000-0000-0000-000000000414', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000211', CURRENT_DATE + 14, '11280000-0000-0000-0000-000000000101', 'cancelled');
+  ('11280000-0000-0000-0000-000000000414', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000211', CURRENT_DATE + 14, '11280000-0000-0000-0000-000000000101', 'cancelled'),
+  ('11280000-0000-0000-0000-000000000415', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000211', CURRENT_DATE + 15, '11280000-0000-0000-0000-000000000101', 'pending_approval'),
+  ('11280000-0000-0000-0000-000000000416', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000211', CURRENT_DATE + 16, '11280000-0000-0000-0000-000000000101', 'pending_approval'),
+  ('11280000-0000-0000-0000-000000000417', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000211', CURRENT_DATE + 17, '11280000-0000-0000-0000-000000000101', 'pending_approval'),
+  ('11280000-0000-0000-0000-000000000418', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000211', CURRENT_DATE + 18, '11280000-0000-0000-0000-000000000101', 'approved'),
+  ('11280000-0000-0000-0000-000000000419', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000211', CURRENT_DATE + 19, '11280000-0000-0000-0000-000000000101', 'approved'),
+  ('11280000-0000-0000-0000-000000000420', '11280000-0000-0000-0000-000000000001', '11280000-0000-0000-0000-000000000211', CURRENT_DATE + 20, '11280000-0000-0000-0000-000000000101', 'rejected');
 
 -- ============================================================================
 -- Grants and settings
@@ -208,11 +219,18 @@ SELECT throws_ok(
   'PT409', 'STALE_PREVIEW', 'update with an old updated_at gives PT409');
 SELECT is((SELECT name FROM public.shift_templates WHERE id = '11280000-0000-0000-0000-000000000201'), 'Upd2', 'a stale update changes nothing');
 
+-- The fingerprints come from the fixture rows. Thus the session time zone
+-- does not change them, and the call gets to the slot check.
 SELECT throws_ok(
-  $$SELECT public.mcp_update_shift_templates('11280000-0000-0000-0000-000000000001',
-    '[{"id":"11280000-0000-0000-0000-000000000202","updated_at":"2026-01-01 00:00:00+00","name":"SwapA","position":"Cook","days":[2],"start_time":"14:00","end_time":"18:00"},
-      {"id":"11280000-0000-0000-0000-000000000203","updated_at":"2026-01-01 00:00:00+00","name":"SwapB","position":"Cook","days":[2],"start_time":"09:00","end_time":"13:00"}]'::jsonb)$$,
-  '23505', NULL, 'a slot swap in one update batch gives 23505');
+  format($$SELECT public.mcp_update_shift_templates('11280000-0000-0000-0000-000000000001', %L::jsonb)$$,
+    jsonb_build_array(
+      jsonb_build_object('id', t_a.id, 'updated_at', t_a.updated_at::text, 'name', 'SwapA', 'position', 'Cook',
+        'days', jsonb_build_array(2), 'start_time', '14:00', 'end_time', '18:00'),
+      jsonb_build_object('id', t_b.id, 'updated_at', t_b.updated_at::text, 'name', 'SwapB', 'position', 'Cook',
+        'days', jsonb_build_array(2), 'start_time', '09:00', 'end_time', '13:00'))::text),
+  '23505', NULL, 'a slot swap in one update batch gives 23505')
+FROM public.shift_templates t_a, public.shift_templates t_b
+WHERE t_a.id = '11280000-0000-0000-0000-000000000202' AND t_b.id = '11280000-0000-0000-0000-000000000203';
 SELECT is((SELECT start_time FROM public.shift_templates WHERE id = '11280000-0000-0000-0000-000000000202'), '09:00'::time, 'a failed swap changes nothing');
 
 SELECT throws_ok(
@@ -224,13 +242,32 @@ SELECT throws_ok(
     '[{"id":"11280000-0000-0000-0000-000000000201","updated_at":"x","name":"","position":"Server","days":[1],"start_time":"08:00","end_time":"12:00"}]'::jsonb)$$,
   '22023', NULL, 'update with an empty name gives 22023');
 
+-- Secs (0213) starts at 11:00:30. A time with seconds must be the stored value.
+SELECT throws_ok(
+  format($$SELECT public.mcp_update_shift_templates('11280000-0000-0000-0000-000000000001', %L::jsonb)$$,
+    jsonb_build_array(jsonb_build_object('id', t.id, 'updated_at', t.updated_at::text, 'name', 'Secs', 'position', 'Server',
+      'days', jsonb_build_array(2), 'start_time', '11:00:45', 'end_time', '15:00', 'capacity', 3))::text),
+  '22023', 'row 0: start_time must be HH:MM', 'update with a new time that has seconds gives 22023')
+FROM public.shift_templates t WHERE t.id = '11280000-0000-0000-0000-000000000213';
+SELECT is(
+  (public.mcp_update_shift_templates('11280000-0000-0000-0000-000000000001',
+    jsonb_build_array(jsonb_build_object('id', '11280000-0000-0000-0000-000000000213',
+      'updated_at', (SELECT updated_at::text FROM public.shift_templates WHERE id = '11280000-0000-0000-0000-000000000213'),
+      'name', 'Secs', 'position', 'Server', 'days', jsonb_build_array(2),
+      'start_time', '11:00:30', 'end_time', '15:00', 'capacity', 3))) ->> 'count')::int,
+  1, 'update that sends the stored time with seconds returns count 1');
+SELECT is(
+  (SELECT row(start_time, capacity)::text FROM public.shift_templates WHERE id = '11280000-0000-0000-0000-000000000213'),
+  row('11:00:30'::time, 3)::text,
+  'update keeps the seconds of an unpatched start_time');
+
 -- ============================================================================
 -- Impact read
 -- ============================================================================
 SELECT is(
   (SELECT row(linked_shifts, future_linked_shifts, published_linked_shifts, claims_pending, claims_approved, claims_rejected, claims_cancelled)::text
      FROM public.mcp_shift_template_impact('11280000-0000-0000-0000-000000000001', ARRAY['11280000-0000-0000-0000-000000000211'::uuid])),
-  row(2, 1, 1, 1, 1, 1, 1)::text,
+  row(3, 2, 1, 4, 3, 2, 1)::text,
   'impact counts linked shifts and claims per status');
 SELECT is(
   (SELECT array_agg(shifts_hash || claims_hash || updated_at_text ORDER BY template_id)
@@ -255,7 +292,7 @@ SELECT set_config('test.fp', (
   FROM public.mcp_shift_template_impact('11280000-0000-0000-0000-000000000001', ARRAY[
     '11280000-0000-0000-0000-000000000204', '11280000-0000-0000-0000-000000000205', '11280000-0000-0000-0000-000000000206',
     '11280000-0000-0000-0000-000000000207', '11280000-0000-0000-0000-000000000208', '11280000-0000-0000-0000-000000000209',
-    '11280000-0000-0000-0000-000000000211']::uuid[])), true);
+    '11280000-0000-0000-0000-000000000210', '11280000-0000-0000-0000-000000000211']::uuid[])), true);
 
 -- ============================================================================
 -- Fixture changes after the preview (as postgres)
@@ -312,9 +349,11 @@ SELECT throws_ok(
   $$SELECT public.mcp_delete_shift_templates('11280000-0000-0000-0000-000000000001', 'delete',
     jsonb_build_array(current_setting('test.fp')::jsonb -> '11280000-0000-0000-0000-000000000209'))$$,
   'PT409', 'STALE_PREVIEW', 'a claim status change gives PT409 for delete');
+-- The real DelOld fingerprint with only updated_at changed. The two hashes stay valid.
 SELECT throws_ok(
   $$SELECT public.mcp_delete_shift_templates('11280000-0000-0000-0000-000000000001', 'delete',
-    '[{"id":"11280000-0000-0000-0000-000000000210","updated_at":"2020-01-01 00:00:00+00","shifts_hash":"x","claims_hash":"x"}]'::jsonb)$$,
+    jsonb_build_array(jsonb_set(current_setting('test.fp')::jsonb -> '11280000-0000-0000-0000-000000000210',
+      '{updated_at}', '"2020-01-01 00:00:00+00"')))$$,
   'PT409', 'STALE_PREVIEW', 'an old updated_at gives PT409 for delete');
 SELECT is((SELECT count(*)::int FROM public.shift_templates WHERE id IN (
   '11280000-0000-0000-0000-000000000206', '11280000-0000-0000-0000-000000000207', '11280000-0000-0000-0000-000000000208',
@@ -336,21 +375,34 @@ SELECT throws_ok(
 -- ============================================================================
 -- Delete: hard delete OK
 -- ============================================================================
+SELECT set_config('test.del', public.mcp_delete_shift_templates('11280000-0000-0000-0000-000000000001', 'delete',
+    jsonb_build_array(current_setting('test.fp')::jsonb -> '11280000-0000-0000-0000-000000000211'))::text, true);
+SELECT is((current_setting('test.del')::jsonb ->> 'count')::int, 1, 'hard delete returns count 1');
 SELECT is(
-  (public.mcp_delete_shift_templates('11280000-0000-0000-0000-000000000001', 'delete',
-    jsonb_build_array(current_setting('test.fp')::jsonb -> '11280000-0000-0000-0000-000000000211')) ->> 'count')::int,
-  1, 'hard delete returns count 1');
+  (SELECT row((r ->> 'linked_shifts')::int, (r ->> 'future_linked_shifts')::int, (r ->> 'published_linked_shifts')::int)::text
+     FROM jsonb_array_elements(current_setting('test.del')::jsonb -> 'rows') r),
+  row(3, 2, 1)::text,
+  'hard delete returns the linked shift counts of the deleted template');
 
 RESET ROLE;
 SELECT is((SELECT count(*)::int FROM public.shift_templates WHERE id = '11280000-0000-0000-0000-000000000211'), 0, 'hard delete deletes the template');
 SELECT is(
-  (SELECT count(*)::int FROM public.shifts WHERE id IN ('11280000-0000-0000-0000-000000000311', '11280000-0000-0000-0000-000000000312') AND shift_template_id IS NULL),
-  2, 'hard delete keeps the linked shifts and sets shift_template_id to NULL');
+  (SELECT count(*)::int FROM public.shifts WHERE id IN (
+    '11280000-0000-0000-0000-000000000311', '11280000-0000-0000-0000-000000000312',
+    '11280000-0000-0000-0000-000000000313') AND shift_template_id IS NULL),
+  3, 'hard delete keeps the linked shifts and sets shift_template_id to NULL');
 SELECT is(
-  (SELECT count(*)::int FROM public.open_shift_claims WHERE id IN (
-    '11280000-0000-0000-0000-000000000411', '11280000-0000-0000-0000-000000000412',
-    '11280000-0000-0000-0000-000000000413', '11280000-0000-0000-0000-000000000414')),
+  (SELECT count(*)::int FROM public.shifts WHERE id IN (
+    '11280000-0000-0000-0000-000000000301', '11280000-0000-0000-0000-000000000302')
+    AND shift_template_id = '11280000-0000-0000-0000-000000000204'),
+  2, 'hard delete keeps the links of shifts on another template');
+SELECT is(
+  (SELECT count(*)::int FROM public.open_shift_claims WHERE shift_template_id = '11280000-0000-0000-0000-000000000211'
+     OR id BETWEEN '11280000-0000-0000-0000-000000000411' AND '11280000-0000-0000-0000-000000000420'),
   0, 'hard delete deletes the claims in every status');
+SELECT is(
+  (SELECT count(*)::int FROM public.open_shift_claims WHERE id = '11280000-0000-0000-0000-000000000401'),
+  1, 'hard delete keeps the claim of another template');
 
 SELECT * FROM finish();
 ROLLBACK;

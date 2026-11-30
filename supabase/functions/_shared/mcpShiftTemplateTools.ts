@@ -133,12 +133,21 @@ function parseDays(value: unknown, errors: FieldError[]): number[] {
   return [...days].sort((a, b) => a - b);
 }
 
+/**
+ * Parse a time. A tool input must be "HH:MM". The DB_TIME_RE pattern also
+ * accepts a stored "HH:MM:SS" value and keeps it as it is, with its seconds.
+ */
 function parseTime(value: unknown, field: string, errors: FieldError[], pattern = TIME_RE): string {
   if (typeof value !== 'string' || !pattern.test(value)) {
     errors.push({ field, message: `${field} must be "HH:MM" in 24 h time` });
     return '';
   }
-  return value.slice(0, 5);
+  return value;
+}
+
+/** A time as "HH:MM:SS", so that "11:00" and "11:00:00" compare equal, as the SQL TIME type does. */
+export function fullTime(time: string): string {
+  return time.length === 5 ? `${time}:00` : time;
 }
 
 function parseInteger(
@@ -175,7 +184,7 @@ function normalizeFields(
   const days = parseDays(raw.days, errors);
   const start_time = parseTime(raw.start_time, 'start_time', errors, timePattern);
   const end_time = parseTime(raw.end_time, 'end_time', errors, timePattern);
-  if (start_time && end_time && start_time === end_time) {
+  if (start_time && end_time && fullTime(start_time) === fullTime(end_time)) {
     errors.push({ field: 'end_time', message: 'end_time must not equal start_time' });
   }
   const break_duration = parseInteger(raw.break_minutes, 'break_minutes', 0, 0, errors);
@@ -189,7 +198,7 @@ function normalizeFields(
     end_time,
     break_duration,
     capacity,
-    overnight: Boolean(start_time && end_time && end_time < start_time),
+    overnight: Boolean(start_time && end_time && fullTime(end_time) < fullTime(start_time)),
   };
 }
 
@@ -228,6 +237,7 @@ export function mergeTemplatePatch(
     if (patch[key] !== undefined) merged[key] = patch[key];
   }
   // Patch times must be "HH:MM". Only the current times can carry seconds.
+  // An unpatched time keeps its stored value, so the write keeps its seconds.
   for (const key of ['start_time', 'end_time']) {
     if (patch[key] !== undefined) parseTime(patch[key], key, errors);
   }
@@ -276,13 +286,15 @@ function dedupeErrors(errors: FieldError[]): FieldError[] {
 /**
  * The slot key. It matches the partial unique index on active rows:
  * (restaurant_id, position, start_time, end_time, days, COALESCE(area, '')).
- * The caller scopes keys to one restaurant. `days` must be sorted.
+ * The caller scopes keys to one restaurant. Pass `days` in the order that SQL
+ * stores or writes them: SQL compares the arrays as they are. The key keeps
+ * the seconds of a time, and "11:00" gives the same key as "11:00:00".
  */
 export function slotKey(row: SlotFields): string {
   return JSON.stringify([
     row.position,
-    row.start_time.slice(0, 5),
-    row.end_time.slice(0, 5),
+    fullTime(row.start_time),
+    fullTime(row.end_time),
     row.days,
     row.area ?? '',
   ]);
@@ -592,6 +604,12 @@ function hhmm(time: string): string {
   return time.slice(0, 5);
 }
 
+/** "HH:MM", or the full value when the seconds are not zero. */
+function displayTime(time: string): string {
+  const full = fullTime(time);
+  return full.slice(5) === ':00' ? full.slice(0, 5) : full;
+}
+
 function dayLabels(days: number[]): string[] {
   return [...days].sort((a, b) => a - b).map((d) => DAY_LABELS[d]);
 }
@@ -662,8 +680,8 @@ function diffRow(current: TemplateRow, merged: MergedTemplate): Record<string, F
     ['position', current.position, merged.position],
     ['area', current.area, merged.area],
     ['days', dayLabels(current.days), dayLabels(merged.days)],
-    ['start_time', hhmm(current.start_time), hhmm(merged.start_time)],
-    ['end_time', hhmm(current.end_time), hhmm(merged.end_time)],
+    ['start_time', displayTime(current.start_time), displayTime(merged.start_time)],
+    ['end_time', displayTime(current.end_time), displayTime(merged.end_time)],
     ['break_minutes', current.break_duration, merged.break_duration],
     ['staff_needed', current.capacity, merged.capacity],
     ['is_active', current.is_active, merged.is_active],
@@ -865,7 +883,8 @@ async function loadActiveSlots(supabase: Client, restaurantId: string): Promise<
     .eq('restaurant_id', restaurantId)
     .eq('is_active', true);
   const rows = must<TemplateRow[]>(res, 'active shift templates');
-  return rows.map((r) => ({ id: r.id, key: slotKey({ ...r, days: [...r.days].sort((a, b) => a - b) }) }));
+  // The stored values, with no sort and no cut of the seconds: SQL compares them as stored.
+  return rows.map((r) => ({ id: r.id, key: slotKey(r) }));
 }
 
 /** One impact RPC call for the whole batch. */

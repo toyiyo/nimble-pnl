@@ -257,6 +257,37 @@ describe('runShiftTemplateTool: create', () => {
     expect(res.error.errors[0].index).toBe(0);
   });
 
+  it('does not report a conflict with a stored slot that SQL sees as different', async () => {
+    // SQL compares the full TIME and the days array as stored.
+    const m = mockClient({
+      tables: {
+        shift_templates: [
+          templateRow(T1, { position: 'Server', area: 'Front', days: [1, 2], start_time: '11:00:30', end_time: '15:00:00' }),
+          templateRow(T2, { position: 'Server', area: 'Front', days: [2, 1], start_time: '11:00:00', end_time: '15:00:00' }),
+        ],
+      },
+    });
+    const res = await runShiftTemplateTool(
+      'create_shift_template', { templates: [createRow], preview: true }, RID, m.client, TZ, NOW,
+    );
+    expect(res.ok).toBe(true);
+  });
+
+  it('reports a conflict when a stored 11:00:00 slot matches a new 11:00 slot', async () => {
+    const m = mockClient({
+      tables: {
+        shift_templates: [
+          templateRow(T1, { position: 'Server', area: 'Front', days: [1, 2], start_time: '11:00:00', end_time: '15:00:00' }),
+        ],
+      },
+    });
+    const res = await runShiftTemplateTool(
+      'create_shift_template', { templates: [createRow], preview: true }, RID, m.client, TZ, NOW,
+    );
+    expect(res.error.code).toBe('INVALID_ARGUMENTS');
+    expect(res.error.errors[0].field).toBe('slot');
+  });
+
   it('maps an RPC error by its SQLSTATE', async () => {
     const m = mockClient({
       rpc: { mcp_create_shift_templates: { error: { code: '23505', message: 'row 0: SLOT_TAKEN by template x' } } },
@@ -353,6 +384,27 @@ describe('runShiftTemplateTool: update', () => {
     const call = m.rpcCalls.find((c) => c.name === 'mcp_update_shift_templates');
     expect((call?.params.p_rows as Record<string, unknown>[])[0]).toMatchObject({
       id: T1, updated_at: impactRow(T1).updated_at_text,
+    });
+  });
+
+  it('sends the stored start time with its seconds when the patch does not set it', async () => {
+    const m = mockClient({
+      tables: { shift_templates: [templateRow(T1, { start_time: '11:00:30' })] },
+      rpc: {
+        mcp_shift_template_impact: { data: [impactRow(T1)] },
+        mcp_update_shift_templates: { data: { count: 1, rows: [] } },
+      },
+    });
+    const args = { updates: [{ template_id: T1, staff_needed: 4 }] };
+    const preview = await runShiftTemplateTool('update_shift_template', { ...args, preview: true }, RID, m.client, TZ, NOW);
+    expect(preview.data.templates[0].changes).toEqual({ staff_needed: { before: 2, after: 4 } });
+    await runShiftTemplateTool(
+      'update_shift_template', { ...args, confirmed: true, preview_token: preview.data.preview_token },
+      RID, m.client, TZ, NOW,
+    );
+    const call = m.rpcCalls.find((c) => c.name === 'mcp_update_shift_templates');
+    expect((call?.params.p_rows as Record<string, unknown>[])[0]).toMatchObject({
+      start_time: '11:00:30', end_time: '15:00:00', capacity: 4,
     });
   });
 

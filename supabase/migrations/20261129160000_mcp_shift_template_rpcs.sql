@@ -9,7 +9,9 @@
 --   create: { name, position, area?, days: int[], start_time "HH:MM",
 --             end_time "HH:MM", break_duration?, capacity? }
 --   update: the create fields plus { id, updated_at, is_active? }.
---           The row is the full merged row, not a patch.
+--           The row is the full merged row, not a patch. A time can be
+--           "HH:MM:SS" only when it is equal to the stored value. Thus an
+--           unpatched time keeps its seconds.
 --   delete: { id, updated_at, shifts_hash?, claims_hash? }
 --
 -- Error codes:
@@ -92,10 +94,17 @@ $$;
 
 -- ---------------------------------------------------------------------------
 -- Row rules. Internal helper for the create and update RPCs.
+-- p_allow_seconds accepts "HH:MM:SS" times. The update RPC uses it, and then
+-- checks that a time with seconds is equal to the stored value.
 -- ---------------------------------------------------------------------------
+-- An earlier draft of this file had a 2-argument form. Remove it, so that a
+-- 2-argument call is not ambiguous.
+DROP FUNCTION IF EXISTS public.mcp_shift_template_parse_row(jsonb, integer);
+
 CREATE OR REPLACE FUNCTION public.mcp_shift_template_parse_row(
   p_row jsonb,
   p_idx integer,
+  p_allow_seconds boolean DEFAULT false,
   OUT name text,
   OUT "position" text,
   OUT area text,
@@ -114,8 +123,12 @@ DECLARE
   v_text text;
   v_day jsonb;
   v_days integer[] := ARRAY[]::integer[];
-  v_time_re constant text := '^([01][0-9]|2[0-3]):[0-5][0-9]$';
+  v_time_re text := '^([01][0-9]|2[0-3]):[0-5][0-9]$';
 BEGIN
+  IF p_allow_seconds THEN
+    v_time_re := '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,6})?)?$';
+  END IF;
+
   IF jsonb_typeof(p_row) IS DISTINCT FROM 'object' THEN
     RAISE EXCEPTION 'row %: row must be an object', p_idx USING ERRCODE = '22023';
   END IF;
@@ -400,6 +413,8 @@ DECLARE
   v_idx integer := 0;
   r record;
   v_active boolean;
+  v_cur public.shift_templates;
+  v_hhmm constant text := '^([01][0-9]|2[0-3]):[0-5][0-9]$';
   v_new public.shift_templates;
   v_out jsonb := '[]'::jsonb;
 BEGIN
@@ -407,7 +422,7 @@ BEGIN
 
   -- Check every row before the lock. A bad row then fails before any lock wait.
   FOR v_row IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
-    PERFORM public.mcp_shift_template_parse_row(v_row, v_idx);
+    PERFORM public.mcp_shift_template_parse_row(v_row, v_idx, true);
     IF v_row ? 'is_active' AND jsonb_typeof(v_row -> 'is_active') NOT IN ('boolean', 'null') THEN
       RAISE EXCEPTION 'row %: is_active must be true or false', v_idx USING ERRCODE = '22023';
     END IF;
@@ -433,9 +448,19 @@ BEGIN
   -- Write in batch order. The slot index is partial, so Postgres checks each row.
   v_idx := 0;
   FOR v_row IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
-    SELECT * INTO r FROM public.mcp_shift_template_parse_row(v_row, v_idx);
-    v_active := COALESCE((v_row ->> 'is_active')::boolean,
-      (SELECT t.is_active FROM public.shift_templates t WHERE t.id = (v_row ->> 'id')::uuid));
+    SELECT * INTO r FROM public.mcp_shift_template_parse_row(v_row, v_idx, true);
+    SELECT * INTO v_cur FROM public.shift_templates t
+    WHERE t.restaurant_id = p_restaurant_id AND t.id = (v_row ->> 'id')::uuid;
+
+    -- A new time must be "HH:MM". A time with seconds must be the stored value.
+    IF (v_row ->> 'start_time') !~ v_hhmm AND r.start_time IS DISTINCT FROM v_cur.start_time THEN
+      RAISE EXCEPTION 'row %: start_time must be HH:MM', v_idx USING ERRCODE = '22023';
+    END IF;
+    IF (v_row ->> 'end_time') !~ v_hhmm AND r.end_time IS DISTINCT FROM v_cur.end_time THEN
+      RAISE EXCEPTION 'row %: end_time must be HH:MM', v_idx USING ERRCODE = '22023';
+    END IF;
+
+    v_active := COALESCE((v_row ->> 'is_active')::boolean, v_cur.is_active);
 
     IF v_active THEN
       PERFORM public.mcp_shift_template_check_slot(
@@ -498,6 +523,20 @@ BEGIN
 
   v_ids := public.mcp_shift_template_lock_rows(p_restaurant_id, p_rows);
 
+  -- Hard delete: lock the linked shifts too, in id order, after the template
+  -- rows. A publish of a linked shift then cannot commit between the impact
+  -- read and the DELETE. Thus published_linked_shifts in the result matches
+  -- the shifts that the DELETE unlinks. The FK action (ON DELETE SET NULL)
+  -- of the DELETE locks these shifts after the template rows anyway. This
+  -- statement takes the same locks in the same order, only earlier.
+  IF p_mode = 'delete' THEN
+    PERFORM 1
+    FROM public.shifts
+    WHERE shift_template_id = ANY (v_ids)
+    ORDER BY id
+    FOR UPDATE;
+  END IF;
+
   -- A separate statement: it sees every row that committed while the lock waited.
   -- One impact read gives the stale flag and the result rows.
   SELECT bool_or(
@@ -551,7 +590,7 @@ $$;
 -- Grants.
 -- ---------------------------------------------------------------------------
 REVOKE ALL ON FUNCTION public.mcp_shift_template_impact(uuid, uuid[]) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.mcp_shift_template_parse_row(jsonb, integer) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.mcp_shift_template_parse_row(jsonb, integer, boolean) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.mcp_shift_template_check_batch(uuid, jsonb) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.mcp_shift_template_lock_rows(uuid, jsonb) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.mcp_shift_template_check_slot(uuid, integer, uuid, text, time, time, integer[], text) FROM PUBLIC, anon;
@@ -561,7 +600,7 @@ REVOKE ALL ON FUNCTION public.mcp_update_shift_templates(uuid, jsonb) FROM PUBLI
 REVOKE ALL ON FUNCTION public.mcp_delete_shift_templates(uuid, text, jsonb) FROM PUBLIC, anon;
 
 GRANT EXECUTE ON FUNCTION public.mcp_shift_template_impact(uuid, uuid[]) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.mcp_shift_template_parse_row(jsonb, integer) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.mcp_shift_template_parse_row(jsonb, integer, boolean) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.mcp_shift_template_check_batch(uuid, jsonb) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.mcp_shift_template_lock_rows(uuid, jsonb) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.mcp_shift_template_check_slot(uuid, integer, uuid, text, time, time, integer[], text) TO authenticated;

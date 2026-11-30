@@ -183,9 +183,28 @@ describe('mergeTemplatePatch', () => {
     expect(!r.ok && r.errors[0].field).toBe('end_time');
   });
 
-  it('accepts current times with seconds', () => {
+  it('accepts current times with seconds and keeps them when the patch does not set the time', () => {
     const r = mergeTemplatePatch({ ...current, start_time: '11:00:00', end_time: '15:00:00' }, {});
-    expect(r.ok && r.row.start_time).toBe('11:00');
+    expect(r.ok && r.row.start_time).toBe('11:00:00');
+  });
+
+  it('keeps an unpatched 11:00:30 start time, so the write does not drop the seconds', () => {
+    const r = mergeTemplatePatch({ ...current, start_time: '11:00:30', end_time: '15:00:00' }, { staff_needed: 4 });
+    expect(r.ok && r.row.start_time).toBe('11:00:30');
+    expect(r.ok && r.row.end_time).toBe('15:00:00');
+    expect(r.ok && r.row.capacity).toBe(4);
+  });
+
+  it('normalizes a patched time and still requires HH:MM for it', () => {
+    const r = mergeTemplatePatch({ ...current, start_time: '11:00:30' }, { start_time: '10:00' });
+    expect(r.ok && r.row.start_time).toBe('10:00');
+    const bad = mergeTemplatePatch(current, { start_time: '10:00:30' });
+    expect(!bad.ok && bad.errors.map((e) => e.field)).toEqual(['start_time']);
+  });
+
+  it('compares the start and end with their seconds, as SQL does', () => {
+    const r = mergeTemplatePatch({ ...current, end_time: '11:00:30' }, { start_time: '11:00' });
+    expect(r.ok).toBe(true);
   });
 
   it('rejects a non-boolean is_active and unknown fields', () => {
@@ -206,6 +225,18 @@ describe('slotKey', () => {
   it('compares the sorted days array exactly', () => {
     expect(slotKey(row)).not.toBe(slotKey(ok({ ...base, days: [1], area: 'Bar' })));
     expect(slotKey(row)).not.toBe(slotKey(ok({ ...base, days: [1, 2, 3], area: 'Bar' })));
+  });
+
+  it('gives the same key for 11:00 and 11:00:00', () => {
+    expect(slotKey({ ...row, start_time: '11:00' })).toBe(slotKey({ ...row, start_time: '11:00:00' }));
+  });
+
+  it('keeps the seconds of a stored time', () => {
+    expect(slotKey({ ...row, start_time: '11:00:30' })).not.toBe(slotKey({ ...row, start_time: '11:00' }));
+  });
+
+  it('keeps the stored order of the days', () => {
+    expect(slotKey({ ...row, days: [2, 1] })).not.toBe(slotKey({ ...row, days: [1, 2] }));
   });
 
   it('treats a null area as an empty area', () => {

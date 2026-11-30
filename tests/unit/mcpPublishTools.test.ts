@@ -257,6 +257,16 @@ describe('runPublishWeek', () => {
     ]);
   });
 
+  it('names the recipients as candidates whose channels the preview does not check', async () => {
+    const fake = fakeSupabase(baseTables(), {
+      get_schedule_pending_notifications: { data: [pendingRow({})], error: null },
+    });
+    const out = await runPublishWeek({ week_start: '2030-01-07', preview: true }, R, deps(fake));
+    expect(out.data.message).toContain('2 employee(s) are notification candidates');
+    expect(out.data.message).toContain('This preview does not check channels');
+    expect(out.data.message).not.toMatch(/will notify/i);
+  });
+
   it('leaves out gave_up pairs, which no claim takes again', async () => {
     const fake = fakeSupabase(baseTables(), {
       get_schedule_pending_notifications: { data: [pendingRow({ state: 'gave_up' })], error: null },

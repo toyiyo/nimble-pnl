@@ -358,7 +358,7 @@ async function previewResult(
   } else if (!notify) {
     message = `Will publish ${plan.shiftsToPublish} shift(s). No employee gets a notification (notify: false); their changes stay pending. Please confirm to proceed.`;
   } else {
-    message = `Will publish ${plan.shiftsToPublish} shift(s) and notify ${plan.recipients.length} employee(s). The send checks each employee's email address, app devices, and notification settings; an employee with no channel is skipped and shows in the result. Please confirm to proceed.`;
+    message = `Will publish ${plan.shiftsToPublish} shift(s). ${plan.recipients.length} employee(s) are notification candidates. This preview does not check channels: the send checks each employee's email address, app devices, and notification settings, and skips an employee with no channel (the result names them). Please confirm to proceed.`;
   }
   const limits: string[] = [];
   if (plan.truncated) {

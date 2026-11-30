@@ -605,6 +605,18 @@ const DIFF_FIELDS = ["start_time", "end_time", "position", "employee_id", "break
 
 const DIFF_NOTE_MAX = 200;
 
+/**
+ * An instant as a key with microsecond precision. Date.parse keeps whole
+ * milliseconds only, and a timestamptz can differ below that. Null for a
+ * value that does not parse.
+ */
+function instantKey(value: string): string | null {
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return null;
+  const fraction = /:\d{2}\.(\d+)/.exec(value)?.[1] ?? "";
+  return `${ms}.${fraction.padEnd(6, "0").slice(3, 6)}`;
+}
+
 function emptyToNull(value: unknown): unknown {
   return value === undefined || value === null || value === "" ? null : value;
 }
@@ -640,16 +652,16 @@ export function changedFieldsEntry(
     const a = emptyToNull(before[f]);
     const b = emptyToNull(after[f]);
     const isTime = f === "start_time" || f === "end_time";
-    const same = isTime && typeof a === "string" && typeof b === "string"
-      ? Date.parse(a) === Date.parse(b)
-      : JSON.stringify(a) === JSON.stringify(b);
+    const ka = isTime && typeof a === "string" ? instantKey(a) : null;
+    const kb = isTime && typeof b === "string" ? instantKey(b) : null;
+    const same = ka !== null && kb !== null ? ka === kb : JSON.stringify(a) === JSON.stringify(b);
     if (same) continue;
     const from = diffValue(f, before[f], tz);
     const to = diffValue(f, after[f], tz);
     if (JSON.stringify(from) !== JSON.stringify(to)) {
       out[f] = { from, to };
     } else if (isTime) {
-      out[f] = { from: a, to: b, note: `Both times show as ${String(from)} local time (a DST change); the values are the exact instants.` };
+      out[f] = { from: a, to: b, note: `Both times show as ${String(from)} local time; the values are the exact instants.` };
     } else {
       out[f] = { from, to, note: `The notes differ after the first ${DIFF_NOTE_MAX} characters.` };
     }

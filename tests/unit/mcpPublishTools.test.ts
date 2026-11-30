@@ -126,8 +126,24 @@ describe('changedFieldsEntry', () => {
     expect(out.changed_fields?.start_time).toEqual({
       from: '2030-11-03T06:30:00Z',
       to: '2030-11-03T07:30:00Z',
-      note: 'Both times show as 2030-11-03 01:30 local time (a DST change); the values are the exact instants.',
+      note: 'Both times show as 2030-11-03 01:30 local time; the values are the exact instants.',
     });
+  });
+
+  it('reports a change of seconds, or below one millisecond, with the exact instants', () => {
+    const seconds = changedFieldsEntry({ start_time: '2030-01-07T16:00:00Z' }, { start_time: '2030-01-07T16:00:30Z' }, TZ);
+    expect(seconds.changed_fields?.start_time).toEqual({
+      from: '2030-01-07T16:00:00Z',
+      to: '2030-01-07T16:00:30Z',
+      note: 'Both times show as 2030-01-07 10:00 local time; the values are the exact instants.',
+    });
+    const micros = changedFieldsEntry(
+      { start_time: '2030-01-07T16:00:00.000001+00:00' }, { start_time: '2030-01-07T16:00:00.000002+00:00' }, TZ,
+    );
+    expect(micros.changed_fields?.start_time?.from).toBe('2030-01-07T16:00:00.000001+00:00');
+    expect(changedFieldsEntry(
+      { start_time: '2030-01-07T16:00:00.5Z' }, { start_time: '2030-01-07T16:00:00.500000+00:00' }, TZ,
+    )).toEqual({});
   });
 
   it('treats two spellings of one instant as no change', () => {

@@ -6,12 +6,12 @@ import {
   SIGNUP_ACCOUNT_ROLE_STORAGE_KEY,
   SIGNUP_INVITED_TO_ORG_ID_STORAGE_KEY,
   SIGNUP_PATH_STORAGE_KEY,
-  TRIAL_DURATION_DAYS,
   accountCreatedFlagKey,
   clearStoredAttribution,
   clearStoredSignupPath,
   firstPnlViewedFlagKey,
   getStoredAttribution,
+  isAnalyticsHostAllowed,
   isInternalEmail,
   posIntegrationCompletedFlagKey,
   readStoredSignupClassification,
@@ -19,8 +19,10 @@ import {
   recordFirstPnlViewed,
   recordPosIntegrationCompleted,
   recordTeamMemberJoined,
+  recordTrialStarted,
   storeAttribution,
   storeSignupPath,
+  trialStartedFlagKey,
 } from '../../src/lib/analytics';
 
 describe('isInternalEmail', () => {
@@ -285,7 +287,7 @@ describe('recordAuthEvents', () => {
     localStorage.clear();
   });
 
-  it('fires identify + account_created + trial_started for a fresh signup', () => {
+  it('fires identify + account_created (via signup) for a fresh signup, and no trial_started', () => {
     storeAttribution('?utm_source=google&utm_medium=cpc&utm_campaign=launch', '', '/auth');
 
     recordAuthEvents({
@@ -310,19 +312,17 @@ describe('recordAuthEvents', () => {
     const identifyProps = posthog.identify.mock.calls[0][1];
     expect(identifyProps).not.toHaveProperty('email');
 
-    expect(posthog.capture).toHaveBeenCalledTimes(2);
+    // trial_started belongs to restaurant creation (recordTrialStarted),
+    // not to the auth user. A user can sign up and create the restaurant
+    // later, or never.
+    expect(posthog.capture).toHaveBeenCalledTimes(1);
     expect(posthog.capture).toHaveBeenCalledWith('account_created', {
+      via: 'signup',
       signup_path: 'self_serve',
       account_role: 'owner',
       invited_to_org_id: null,
     });
-    const trialEndsAt = new Date(FIXED_NOW.getTime() + TRIAL_DURATION_DAYS * 24 * 60 * 60 * 1000).toISOString();
-    expect(posthog.capture).toHaveBeenCalledWith('trial_started', {
-      trial_ends_at: trialEndsAt,
-      signup_path: 'self_serve',
-      account_role: 'owner',
-      invited_to_org_id: null,
-    });
+    expect(posthog.capture).not.toHaveBeenCalledWith('trial_started', expect.anything());
 
     expect(localStorage.getItem(accountCreatedFlagKey('user-1'))).toBeTruthy();
     expect(localStorage.getItem(ATTRIBUTION_STORAGE_KEY)).toBeNull();
@@ -439,6 +439,7 @@ describe('recordAuthEvents', () => {
     const identifyProps = posthog.identify.mock.calls[0][1];
     expect(identifyProps).not.toHaveProperty('email');
     expect(posthog.capture).toHaveBeenCalledWith('account_created', {
+      via: 'signup',
       signup_path: 'self_serve',
       account_role: 'owner',
       invited_to_org_id: null,
@@ -459,12 +460,9 @@ describe('recordAuthEvents', () => {
     })).not.toThrow();
   });
 
-  it('does not re-fire account_created if trial_started capture throws (atomic dedup)', () => {
-    // Simulate: account_created succeeds, trial_started throws.
-    let callCount = 0;
+  it('does not re-fire account_created if the capture throws (atomic dedup)', () => {
     posthog.capture = vi.fn(() => {
-      callCount += 1;
-      if (callCount === 2) throw new Error('posthog blew up on second call');
+      throw new Error('posthog blew up');
     });
 
     recordAuthEvents({
@@ -475,7 +473,7 @@ describe('recordAuthEvents', () => {
       now: FIXED_NOW,
     });
 
-    // Flag must be set even though trial_started threw, so the next call
+    // Flag must be set even though the capture threw, so the next call
     // within the 5-min window does not re-fire account_created.
     expect(localStorage.getItem(accountCreatedFlagKey('user-partial-fail'))).toBeTruthy();
 
@@ -510,6 +508,7 @@ describe('recordAuthEvents', () => {
     }));
 
     expect(posthog.capture).toHaveBeenCalledWith('account_created', {
+      via: 'invitation',
       signup_path: 'invitation_accept',
       account_role: 'manager',
       invited_to_org_id: null,
@@ -540,6 +539,7 @@ describe('recordAuthEvents', () => {
       });
 
       expect(posthog.capture).toHaveBeenCalledWith('account_created', {
+        via: 'invitation',
         signup_path: 'invitation_accept',
         account_role: 'employee',
         invited_to_org_id: null,
@@ -584,6 +584,7 @@ describe('recordAuthEvents', () => {
     });
 
     expect(posthog.capture).toHaveBeenCalledWith('account_created', {
+      via: 'invitation',
       signup_path: 'invitation_accept',
       account_role: 'staff',
       invited_to_org_id: 'org-xyz',
@@ -904,5 +905,114 @@ describe('recordFirstPnlViewed', () => {
     });
     expect(posthog.capture).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(firstPnlViewedFlagKey('user-pnl-retry'))).toBeTruthy();
+  });
+});
+
+describe('isAnalyticsHostAllowed', () => {
+  it.each(['app.easyshifthq.com', 'easyshifthq.com', 'APP.EasyShiftHQ.com'])(
+    'allows the production host %s',
+    (host) => {
+      expect(isAnalyticsHostAllowed({ hostname: host })).toBe(true);
+    },
+  );
+
+  it.each([
+    'easyshifthq-git-fix-x-jdelgado2002s-projects.vercel.app',
+    'easyshifthq.netlify.app',
+    'stable.easyshifthq.com',
+    'localhost',
+    '127.0.0.1',
+    'evil-easyshifthq.com',
+    'easyshifthq.com.evil.io',
+    '',
+  ])('blocks the non-production host "%s"', (host) => {
+    expect(isAnalyticsHostAllowed({ hostname: host })).toBe(false);
+  });
+
+  it('allows any host when the force flag is "true"', () => {
+    expect(isAnalyticsHostAllowed({ hostname: 'localhost', forceEnable: 'true' })).toBe(true);
+  });
+
+  it('allows the Capacitor native app, whose WebView host is localhost', () => {
+    expect(isAnalyticsHostAllowed({ hostname: 'localhost', isNativeApp: true })).toBe(true);
+  });
+
+  it('ignores a force flag that is not exactly "true"', () => {
+    expect(isAnalyticsHostAllowed({ hostname: 'localhost', forceEnable: 'false' })).toBe(false);
+    expect(isAnalyticsHostAllowed({ hostname: 'localhost', forceEnable: '1' })).toBe(false);
+    expect(isAnalyticsHostAllowed({ hostname: 'localhost', forceEnable: undefined })).toBe(false);
+  });
+});
+
+describe('recordTrialStarted', () => {
+  let posthog: { identify: ReturnType<typeof vi.fn>; capture: ReturnType<typeof vi.fn> };
+
+  beforeEach(() => {
+    localStorage.clear();
+    posthog = { identify: vi.fn(), capture: vi.fn() };
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('captures trial_started with restaurant_id, source, plan and trial_ends_at', () => {
+    recordTrialStarted({
+      posthog,
+      restaurantId: 'rest-1',
+      plan: 'growth',
+      trialEndsAt: '2026-12-14T12:00:00Z',
+      isFirstRestaurant: true,
+    });
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1);
+    expect(posthog.capture).toHaveBeenCalledWith('trial_started', {
+      restaurant_id: 'rest-1',
+      source: 'signup',
+      plan: 'growth',
+      trial_ends_at: '2026-12-14T12:00:00Z',
+      is_first_restaurant: true,
+    });
+    expect(localStorage.getItem(trialStartedFlagKey('rest-1'))).toBeTruthy();
+  });
+
+  it('sends null plan and trial_ends_at when they are not known', () => {
+    recordTrialStarted({ posthog, restaurantId: 'rest-2' });
+
+    expect(posthog.capture).toHaveBeenCalledWith('trial_started', {
+      restaurant_id: 'rest-2',
+      source: 'signup',
+      plan: null,
+      trial_ends_at: null,
+      is_first_restaurant: null,
+    });
+  });
+
+  it('fires only once for the same restaurant id', () => {
+    recordTrialStarted({ posthog, restaurantId: 'rest-3', plan: 'growth' });
+    recordTrialStarted({ posthog, restaurantId: 'rest-3', plan: 'growth' });
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1);
+  });
+
+  it('fires one event for each different restaurant', () => {
+    recordTrialStarted({ posthog, restaurantId: 'rest-a' });
+    recordTrialStarted({ posthog, restaurantId: 'rest-b' });
+
+    expect(posthog.capture).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing when restaurantId is empty', () => {
+    recordTrialStarted({ posthog, restaurantId: '' });
+
+    expect(posthog.capture).not.toHaveBeenCalled();
+  });
+
+  it('does not throw when posthog.capture throws', () => {
+    posthog.capture = vi.fn(() => {
+      throw new Error('posthog blew up');
+    });
+
+    expect(() => recordTrialStarted({ posthog, restaurantId: 'rest-4' })).not.toThrow();
   });
 });

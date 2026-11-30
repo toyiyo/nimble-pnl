@@ -1,5 +1,34 @@
 export const INTERNAL_DOMAINS: readonly string[] = ['@easyshifthq.com'] as const;
 
+/**
+ * Hosts that may send events to the production PostHog project. Preview
+ * builds (Vercel, Netlify), localhost and other subdomains do not send,
+ * because their events count as real signups and trials.
+ */
+export const PRODUCTION_ANALYTICS_HOSTS: readonly string[] = [
+  'app.easyshifthq.com',
+  'easyshifthq.com',
+] as const;
+
+export interface AnalyticsHostCheck {
+  hostname: string;
+  /** Capacitor native app. Its WebView host is "localhost". */
+  isNativeApp?: boolean;
+  /** Value of VITE_PUBLIC_POSTHOG_FORCE_ENABLE. "true" allows any host. */
+  forceEnable?: string;
+}
+
+/**
+ * Return true when PostHog may start. Allow the production web hosts and
+ * the native app. Set VITE_PUBLIC_POSTHOG_FORCE_ENABLE=true to allow any
+ * host for a test.
+ */
+export function isAnalyticsHostAllowed({ hostname, isNativeApp, forceEnable }: AnalyticsHostCheck): boolean {
+  if (forceEnable === 'true') return true;
+  if (isNativeApp) return true;
+  return PRODUCTION_ANALYTICS_HOSTS.includes(hostname.toLowerCase());
+}
+
 export const ATTRIBUTION_STORAGE_KEY = 'signup_attribution';
 
 export interface SignupAttribution {
@@ -160,7 +189,6 @@ export function clearStoredSignupPath(): void {
 }
 
 export const NEW_SIGNUP_WINDOW_MS = 5 * 60 * 1000;
-export const TRIAL_DURATION_DAYS = 14;
 const ACCOUNT_CREATED_FLAG_PREFIX = 'posthog_account_created_';
 
 export function accountCreatedFlagKey(userId: string): string {
@@ -210,7 +238,6 @@ export function recordAuthEvents(options: RecordAuthEventsOptions): void {
       }
 
       const attribution = getStoredAttribution();
-      const trialEndsAt = new Date(now.getTime() + TRIAL_DURATION_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
       // Classify signup path. The entry-page components (Auth.tsx for self-serve,
       // AcceptInvitation.tsx for invites) write the signup_path/account_role keys
@@ -230,18 +257,14 @@ export function recordAuthEvents(options: RecordAuthEventsOptions): void {
         ...classification,
       });
 
-      posthog.capture('account_created', { ...classification });
-
-      // trial_started fires only for self-serve signups. Invited team members
-      // join an existing tenant's existing subscription/trial — they don't
-      // start their own. team_member_joined is NOT fired here: this function
-      // runs on any auth resolve, and the localStorage classification only
-      // proves the user once OPENED an invite link, not that they joined.
-      // The real join signal is recordTeamMemberJoined, called at accept
-      // success.
-      if (classification.signup_path === 'self_serve') {
-        posthog.capture('trial_started', { trial_ends_at: trialEndsAt, ...classification });
-      }
+      // trial_started is NOT sent here. A trial belongs to a restaurant, and
+      // the user creates the restaurant later (or never). recordTrialStarted
+      // sends it after create_restaurant_with_owner succeeds.
+      // team_member_joined is NOT sent here either: the localStorage
+      // classification only proves that the user opened an invite link.
+      // recordTeamMemberJoined sends it at accept success.
+      const via = classification.signup_path === 'invitation_accept' ? 'invitation' : 'signup';
+      posthog.capture('account_created', { via, ...classification });
 
       clearStoredAttribution();
       clearStoredSignupPath();
@@ -269,6 +292,56 @@ export function recordTeamMemberJoined(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error('[analytics] recordTeamMemberJoined failed:', msg);
+  }
+}
+
+const TRIAL_STARTED_FLAG_PREFIX = 'posthog_trial_started_';
+
+export function trialStartedFlagKey(restaurantId: string): string {
+  return `${TRIAL_STARTED_FLAG_PREFIX}${restaurantId}`;
+}
+
+export interface RecordTrialStartedOptions {
+  posthog: PostHogLike;
+  restaurantId: string;
+  plan?: string | null;
+  trialEndsAt?: string | null;
+  isFirstRestaurant?: boolean | null;
+}
+
+/**
+ * Send trial_started for a restaurant that an owner just created. Call it
+ * only after create_restaurant_with_owner succeeds. That RPC starts the
+ * trial on the restaurant row. Invitation accepts do not call the RPC, so
+ * they never reach this function.
+ *
+ * The RPC returns the same id for a double submit within 5 seconds. The
+ * per-restaurant flag stops a second event for that id. The flag is set
+ * before the capture: a lost event is better than a double count.
+ */
+export function recordTrialStarted(options: RecordTrialStartedOptions): void {
+  const { posthog, restaurantId } = options;
+  if (!restaurantId) return;
+
+  const flagKey = trialStartedFlagKey(restaurantId);
+  try {
+    if (localStorage.getItem(flagKey)) return;
+    localStorage.setItem(flagKey, '1');
+  } catch {
+    // Storage disabled: send the event without dedup.
+  }
+
+  try {
+    posthog.capture('trial_started', {
+      restaurant_id: restaurantId,
+      source: 'signup',
+      plan: options.plan ?? null,
+      trial_ends_at: options.trialEndsAt ?? null,
+      is_first_restaurant: options.isFirstRestaurant ?? null,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[analytics] recordTrialStarted failed:', msg);
   }
 }
 

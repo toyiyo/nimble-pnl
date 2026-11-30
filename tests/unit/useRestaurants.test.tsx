@@ -37,6 +37,13 @@ vi.mock('@/lib/chartOfAccountsUtils', () => ({
   createDefaultChartOfAccounts: vi.fn().mockResolvedValue(undefined),
 }));
 
+const mockPosthog = vi.hoisted(() => ({
+  capture: vi.fn(),
+  identify: vi.fn(),
+}));
+
+vi.mock('posthog-js', () => ({ default: mockPosthog }));
+
 const mockSupabase = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
@@ -185,5 +192,98 @@ describe('useRestaurants — React Query conversion with embedded roleRecord', (
     await result.current.createRestaurant({ name: 'New Spot' });
 
     await waitFor(() => expect(mockSupabase.from).toHaveBeenCalledTimes(2));
+  });
+
+  describe('trial_started analytics', () => {
+    beforeEach(() => {
+      localStorage.clear();
+    });
+
+    it('sends one trial_started with restaurant_id, source, plan and trial_ends_at after a successful create', async () => {
+      const newRow = {
+        ...restaurantRowFixture,
+        id: 'membership-2',
+        restaurant_id: 'new-restaurant-id',
+        role: 'owner',
+        restaurant: {
+          id: 'new-restaurant-id',
+          name: 'New Spot',
+          subscription_tier: 'growth',
+          subscription_status: 'trialing',
+          trial_ends_at: '2026-12-14T12:00:00Z',
+        },
+      };
+      const builder = createUserRestaurantsBuilder({ data: [], error: null });
+      mockSupabase.from.mockReturnValue(builder);
+      mockSupabase.rpc.mockResolvedValue({ data: 'new-restaurant-id', error: null });
+
+      const { Wrapper } = createWrapper();
+      const { result } = renderHook(() => useRestaurants(), { wrapper: Wrapper });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      // The refetch after the create returns the new membership row.
+      builder.eq.mockResolvedValue({ data: [newRow], error: null });
+      await result.current.createRestaurant({ name: 'New Spot' });
+
+      const trialCalls = mockPosthog.capture.mock.calls.filter(([event]) => event === 'trial_started');
+      expect(trialCalls).toHaveLength(1);
+      expect(trialCalls[0][1]).toEqual({
+        restaurant_id: 'new-restaurant-id',
+        source: 'signup',
+        plan: 'growth',
+        trial_ends_at: '2026-12-14T12:00:00Z',
+        is_first_restaurant: true,
+      });
+    });
+
+    it('marks is_first_restaurant false when the user already has a restaurant', async () => {
+      const builder = createUserRestaurantsBuilder({ data: [restaurantRowFixture], error: null });
+      mockSupabase.from.mockReturnValue(builder);
+      mockSupabase.rpc.mockResolvedValue({ data: 'second-restaurant-id', error: null });
+
+      const { Wrapper } = createWrapper();
+      const { result } = renderHook(() => useRestaurants(), { wrapper: Wrapper });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await result.current.createRestaurant({ name: 'Second Spot' });
+
+      expect(mockPosthog.capture).toHaveBeenCalledWith('trial_started', expect.objectContaining({
+        restaurant_id: 'second-restaurant-id',
+        is_first_restaurant: false,
+        // The refetch has no row for the new id, so plan is unknown.
+        plan: null,
+      }));
+    });
+
+    it('does not send trial_started when the RPC fails', async () => {
+      const builder = createUserRestaurantsBuilder({ data: [], error: null });
+      mockSupabase.from.mockReturnValue(builder);
+      mockSupabase.rpc.mockResolvedValue({ data: null, error: { message: 'boom' } });
+
+      const { Wrapper } = createWrapper();
+      const { result } = renderHook(() => useRestaurants(), { wrapper: Wrapper });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      const created = await result.current.createRestaurant({ name: 'Broken Spot' });
+
+      expect(created).toBeNull();
+      expect(mockPosthog.capture).not.toHaveBeenCalledWith('trial_started', expect.anything());
+    });
+
+    it('sends trial_started only once when the RPC returns the same id for a double submit', async () => {
+      const builder = createUserRestaurantsBuilder({ data: [], error: null });
+      mockSupabase.from.mockReturnValue(builder);
+      mockSupabase.rpc.mockResolvedValue({ data: 'dup-restaurant-id', error: null });
+
+      const { Wrapper } = createWrapper();
+      const { result } = renderHook(() => useRestaurants(), { wrapper: Wrapper });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await result.current.createRestaurant({ name: 'Dup Spot' });
+      await result.current.createRestaurant({ name: 'Dup Spot' });
+
+      const trialCalls = mockPosthog.capture.mock.calls.filter(([event]) => event === 'trial_started');
+      expect(trialCalls).toHaveLength(1);
+    });
   });
 });

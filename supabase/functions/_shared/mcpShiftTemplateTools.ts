@@ -822,7 +822,10 @@ const TEMPLATE_COLUMNS =
   'id, name, position, area, days, start_time, end_time, break_duration, capacity, is_active, updated_at';
 /** Rows per list page. A full page with long text must fit the text budget. */
 const LIST_PAGE_SIZE = 100;
-const CURSOR_RE = /^\d{1,9}$/;
+/** The cursor holds area and position as text up to this length. A longer value makes an id-only cursor. */
+const CURSOR_TEXT_MAX = 1000;
+/** A list row that alone is over the text budget shows at most this many characters per text field. */
+const LIST_TEXT_ABBREVIATION = 200;
 // The MCP handler cuts a tool result at 40,000 characters (MAX_TOOL_TEXT_CHARS
 // in mcpHandler.ts). A cut preview loses its preview_token, so a preview must
 // fit below this budget. The margin covers the result wrapper.
@@ -1050,28 +1053,135 @@ class ToolResultSignal extends Error {
   }
 }
 
+// ---------------------------------------------------------------------------
+// List cursor. It is a keyset cursor: base64url JSON of the sort key of the
+// last returned row (area, start_time, position, id). The next page starts
+// after that key, with the same filters and the same order. Thus a row that
+// leaves the result between calls does not make the next page skip a row.
+
+/** The sort key of a list row. */
+interface ListKey {
+  id: string;
+  area: string | null;
+  start_time: string;
+  position: string;
+}
+
+/** A decoded cursor. `key` is null for an id-only cursor: the tool then reads the key of that row. */
+type ListCursor = { id: string; key: ListKey | null };
+
+function encodeListCursor(row: ListKey): string {
+  // A long area or position makes a long cursor. Then the cursor holds only the id.
+  const long = (row.area?.length ?? 0) > CURSOR_TEXT_MAX || row.position.length > CURSOR_TEXT_MAX;
+  const body = long
+    ? { v: 1, i: row.id }
+    : { v: 1, i: row.id, a: row.area, s: row.start_time, p: row.position };
+  return toBase64Url(new TextEncoder().encode(JSON.stringify(body)));
+}
+
+function decodeListCursor(text: unknown): ListCursor | null {
+  if (typeof text !== 'string' || text === '') return null;
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(fromBase64Url(text)));
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(body) || body.v !== 1 || typeof body.i !== 'string' || !UUID_RE.test(body.i)) return null;
+  const id = body.i.toLowerCase();
+  const keys = Object.keys(body).sort().join(',');
+  if (keys === 'i,v') return { id, key: null };
+  if (
+    keys !== 'a,i,p,s,v' ||
+    !(body.a === null || typeof body.a === 'string') ||
+    typeof body.p !== 'string' ||
+    typeof body.s !== 'string' ||
+    !DB_TIME_RE.test(body.s)
+  ) {
+    return null;
+  }
+  return { id, key: { id, area: body.a, start_time: body.s, position: body.p } };
+}
+
+/** A PostgREST filter value in double quotes. A backslash goes before a quote or a backslash. */
+function filterValue(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * The PostgREST `or` filter for the rows after `key` in the list order:
+ * area ascending with NULL last, then start_time, position, and id.
+ */
+export function listRowsAfter(key: ListKey): string {
+  const s = filterValue(key.start_time);
+  const p = filterValue(key.position);
+  const tail =
+    `or(start_time.gt.${s},and(start_time.eq.${s},` +
+    `or(position.gt.${p},and(position.eq.${p},id.gt.${filterValue(key.id)}))))`;
+  if (key.area === null) return `and(area.is.null,${tail})`;
+  const a = filterValue(key.area);
+  return `area.gt.${a},area.is.null,and(area.eq.${a},${tail})`;
+}
+
+const BAD_CURSOR = 'cursor must be the next_cursor value of an earlier list_shift_templates call.';
+
+/** Read the sort key of the row of an id-only cursor. Gives null when the row is gone. */
+async function loadListKey(supabase: Client, restaurantId: string, id: string): Promise<ListKey | null> {
+  const res = await supabase
+    .from('shift_templates')
+    .select('id, area, start_time, position')
+    .eq('restaurant_id', restaurantId)
+    .eq('id', id);
+  const rows = must<ListKey[]>(res, 'the cursor row');
+  return rows[0] ?? null;
+}
+
+/** Abbreviate the long text fields of one list row. `truncated_fields` names them. */
+function abbreviateListRow<T extends { name: string; position: string; area: string | null }>(
+  row: T,
+): T & { truncated_fields?: string[] } {
+  const out: T & { truncated_fields?: string[] } = { ...row };
+  const cut: string[] = [];
+  for (const field of ['name', 'position', 'area'] as const) {
+    const value = row[field];
+    if (typeof value === 'string' && value.length > LIST_TEXT_ABBREVIATION) {
+      (out as Record<string, unknown>)[field] = `${value.slice(0, LIST_TEXT_ABBREVIATION)}…`;
+      cut.push(field);
+    }
+  }
+  if (cut.length) out.truncated_fields = cut;
+  return out;
+}
+
 async function runList(args: Record<string, unknown>, restaurantId: string, supabase: Client, tz: string): Promise<ToolResult> {
   const status = args.status ?? 'active';
   if (status !== 'active' && status !== 'inactive' && status !== 'all') {
     return fail('INVALID_ARGUMENTS', 'status must be active, inactive, or all.');
   }
-  // The cursor is the row offset of the next page. The order ends with id, so it is unique.
-  const cursor = args.cursor ?? null;
-  if (cursor !== null && (typeof cursor !== 'string' || !CURSOR_RE.test(cursor))) {
-    return fail('INVALID_ARGUMENTS', 'cursor must be the next_cursor value of an earlier list_shift_templates call.');
+  let after: ListKey | null = null;
+  if (args.cursor !== undefined && args.cursor !== null) {
+    const cursor = decodeListCursor(args.cursor);
+    if (!cursor) return fail('INVALID_ARGUMENTS', BAD_CURSOR);
+    after = cursor.key ?? (await loadListKey(supabase, restaurantId, cursor.id));
+    if (!after) {
+      return fail(
+        'INVALID_ARGUMENTS',
+        'The template of the cursor no longer exists. Call list_shift_templates without cursor to start again.',
+      );
+    }
   }
-  const offset = cursor === null ? 0 : Number(cursor);
   let query = supabase.from('shift_templates').select(TEMPLATE_COLUMNS).eq('restaurant_id', restaurantId);
   if (status !== 'all') query = query.eq('is_active', status === 'active');
   if (typeof args.area === 'string' && args.area.trim()) query = query.eq('area', args.area.trim());
   if (typeof args.position === 'string' && args.position.trim()) query = query.eq('position', args.position.trim());
+  if (after) query = query.or(listRowsAfter(after));
   // Ask for one extra row. It tells if a next page exists.
   const res = await query
     .order('area', { ascending: true, nullsFirst: false })
     .order('start_time', { ascending: true })
     .order('position', { ascending: true })
     .order('id', { ascending: true })
-    .range(offset, offset + LIST_PAGE_SIZE);
+    .limit(LIST_PAGE_SIZE + 1);
   const all = must<TemplateRow[]>(res, 'shift templates');
   const rows = all.slice(0, LIST_PAGE_SIZE);
   const impact = await loadImpact(supabase, restaurantId, rows.map((r) => r.id));
@@ -1082,14 +1192,20 @@ async function runList(args: Record<string, unknown>, restaurantId: string, supa
     updated_at: r.updated_at,
     linked_future_shifts: impact.get(r.id)?.future_linked_shifts ?? 0,
   }));
-  const page = (count: number) => {
+  // The cursor is the key of the last row that the page returns.
+  const page = (count: number, shown: object[] = templates.slice(0, count)) => {
     const more = all.length > count;
-    return { tz, truncated: more, next_cursor: more ? String(offset + count) : null, templates: templates.slice(0, count) };
+    return { tz, truncated: more, next_cursor: more ? encodeListCursor(rows[count - 1]) : null, templates: shown };
   };
-  // Drop rows from the end until the page fits. The cursor then starts at the first dropped row.
+  // Drop rows from the end until the page fits.
   let count = templates.length;
   while (count > 1 && JSON.stringify(page(count)).length > PREVIEW_TEXT_BUDGET) count -= 1;
-  return { ok: true, data: page(count) };
+  const fit = page(count);
+  if (count === 1 && JSON.stringify(fit).length > PREVIEW_TEXT_BUDGET) {
+    // One row alone is over the budget. Abbreviate its long text fields. The cursor still uses the full row.
+    return { ok: true, data: page(1, [abbreviateListRow(templates[0])]) };
+  }
+  return { ok: true, data: fit };
 }
 
 async function runCreate(ctx: WriteContext): Promise<ToolResult> {

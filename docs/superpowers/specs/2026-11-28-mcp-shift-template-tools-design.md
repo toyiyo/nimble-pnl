@@ -148,10 +148,28 @@ Arguments: `restaurant_id`, optional `status` (`active` default, `inactive`,
 Returns `{ tz, templates: [...] }`. Each template has `template_id`, the fields
 above, `days` as names (`["Mon","Tue"]`), `is_active`, `updated_at`, and
 `linked_future_shifts` (count, from one grouped query, not one query per
-template). Sort: area, start time, position. A page holds at
-most 100 rows, and it must fit the text budget. The sort ends with `id`, so
-it is unique. If more rows exist, the page has `truncated: true` and a
-`next_cursor`. The caller sends `cursor` to get the next page.
+template). Sort: area (NULL last), start time, position, and `id`. The sort
+ends with `id`, so it is unique. A page holds at most 100 rows, and it must
+fit the text budget. If more rows exist, the page has `truncated: true` and a
+`next_cursor`. The caller sends `cursor` with the same filters to get the
+next page.
+
+The cursor is a keyset cursor, not a row offset. It is base64url JSON of the
+sort key of the last row that the page returns: `{ v: 1, i: id, a: area,
+s: start_time, p: position }`. The next page holds the rows after that key,
+with the same filters and order (one PostgREST `or` filter). Thus a row that
+leaves the result between calls does not make the next page skip a row. When
+the text budget makes a page shorter, the cursor uses the last row that the
+page returns. When the area or the position is longer than 1,000 characters,
+the cursor holds only `{ v: 1, i: id }`. The tool then reads the key of that
+row. If that row is gone, the tool returns `INVALID_ARGUMENTS`. A cursor that
+does not decode to one of these two forms also gives `INVALID_ARGUMENTS`.
+
+One row can be larger than the text budget, for example with a 41,000
+character area. Then the page holds that row only, with each text field
+longer than 200 characters cut and marked with `…`. `truncated_fields` names
+the cut fields. The row keeps its `template_id`, and `next_cursor` points
+after it.
 
 ### `create_shift_template`
 

@@ -259,8 +259,33 @@ describe('runShiftTemplateTool: list', () => {
       templateRow(`00000000-0000-0000-0000-${String(i).padStart(12, '0')}`, { start_time: '09:00:00', ...over }),
     );
 
-  it('returns a next_cursor, and the next page has the rest with no repeat', async () => {
-    const m = mockClient({ tables: { shift_templates: manyRows(150) } });
+  const templateIds = (res: { data: { templates: { template_id: string }[] } }) =>
+    res.data.templates.map((t) => t.template_id);
+
+  /** 150 rows in the list order: area ascending with NULL last, then start_time, position, id. */
+  function mixedRows() {
+    const areas = ['Bar', 'Front, "Main" (a\\b)', null];
+    const rows = Array.from({ length: 150 }, (_, i) =>
+      templateRow(`00000000-0000-0000-0000-${String(i).padStart(12, '0')}`, {
+        area: areas[i % 3],
+        start_time: `${String(8 + (i % 4)).padStart(2, '0')}:00:00`,
+        position: i % 2 ? 'Cook' : 'Server',
+      }),
+    );
+    const cmp = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+    return rows.sort((x, y) => {
+      if (x.area !== y.area) {
+        if (x.area === null) return 1;
+        if (y.area === null) return -1;
+        return cmp(x.area as string, y.area as string);
+      }
+      return cmp(x.start_time, y.start_time) || cmp(x.position, y.position) || cmp(x.id, y.id);
+    });
+  }
+
+  it('returns a next_cursor, and the next page has the rest in order with no repeat', async () => {
+    const rows = mixedRows();
+    const m = mockClient({ tables: { shift_templates: rows } });
     const first = await runShiftTemplateTool('list_shift_templates', {}, RID, m.client, TZ, NOW);
     expect(first.data.truncated).toBe(true);
     expect(first.data.templates).toHaveLength(100);
@@ -271,8 +296,28 @@ describe('runShiftTemplateTool: list', () => {
     );
     expect(second.data.truncated).toBe(false);
     expect(second.data.next_cursor).toBeNull();
-    const ids = [...first.data.templates, ...second.data.templates].map((t: { template_id: string }) => t.template_id);
-    expect(new Set(ids).size).toBe(150);
+    expect([...templateIds(first), ...templateIds(second)]).toEqual(rows.map((r) => r.id));
+  });
+
+  it('sorts by area, start_time, position, and then id', async () => {
+    const m = mockClient({ tables: { shift_templates: [templateRow(T1)] } });
+    await runShiftTemplateTool('list_shift_templates', {}, RID, m.client, TZ, NOW);
+    const list = m.queries.find((q) => q.table === 'shift_templates');
+    expect(list?.orders).toEqual(['area', 'start_time', 'position', 'id']);
+    expect(list?.orders.at(-1)).toBe('id');
+  });
+
+  it('does not skip a row when an earlier row leaves the result between calls', async () => {
+    let rows = mixedRows();
+    const all = rows.map((r) => r.id);
+    const m = mockClient({ tables: { shift_templates: () => rows } });
+    const first = await runShiftTemplateTool('list_shift_templates', {}, RID, m.client, TZ, NOW);
+    // A planner hides a row of the first page.
+    rows = rows.filter((r) => r.id !== all[10]);
+    const second = await runShiftTemplateTool(
+      'list_shift_templates', { cursor: first.data.next_cursor }, RID, m.client, TZ, NOW,
+    );
+    expect(templateIds(second)).toEqual(all.slice(100));
   });
 
   it('keeps a page with its cursor inside the text budget for long names', async () => {
@@ -287,8 +332,47 @@ describe('runShiftTemplateTool: list', () => {
 
   it('rejects a bad cursor', async () => {
     const m = mockClient();
-    const res = await runShiftTemplateTool('list_shift_templates', { cursor: 'abc' }, RID, m.client, TZ, NOW);
-    expect(res.error.code).toBe('INVALID_ARGUMENTS');
+    const b64 = (v: unknown) => Buffer.from(JSON.stringify(v), 'utf8').toString('base64url');
+    for (const cursor of ['abc', '100', b64({ v: 1 }), b64({ v: 1, i: T1, a: null, s: 'noon', p: 'Server' }), 7]) {
+      const res = await runShiftTemplateTool('list_shift_templates', { cursor }, RID, m.client, TZ, NOW);
+      expect(res.error.code).toBe('INVALID_ARGUMENTS');
+    }
+  });
+
+  it('returns one bounded row with its id, the cut fields, and a valid cursor when one row is over the budget', async () => {
+    const big = templateRow(T1, { area: 'A'.repeat(41_000) });
+    const next = templateRow(T2, { area: 'B' });
+    const m = mockClient({ tables: { shift_templates: [big, next] } });
+    const res = await runShiftTemplateTool('list_shift_templates', {}, RID, m.client, TZ, NOW);
+    expect(res.ok).toBe(true);
+    expect(JSON.stringify(res.data).length).toBeLessThanOrEqual(PREVIEW_TEXT_BUDGET);
+    expect(res.data.templates).toHaveLength(1);
+    expect(res.data.templates[0].template_id).toBe(T1);
+    expect(res.data.templates[0].truncated_fields).toEqual(['area']);
+    expect(res.data.templates[0].area.length).toBeLessThan(300);
+    expect(res.data.truncated).toBe(true);
+
+    const second = await runShiftTemplateTool('list_shift_templates', { cursor: res.data.next_cursor }, RID, m.client, TZ, NOW);
+    expect(templateIds(second)).toEqual([T2]);
+    expect(second.data.next_cursor).toBeNull();
+  });
+
+  it('returns one bounded row with no cursor when it is the only row', async () => {
+    const m = mockClient({ tables: { shift_templates: [templateRow(T1, { area: 'A'.repeat(41_000) })] } });
+    const res = await runShiftTemplateTool('list_shift_templates', {}, RID, m.client, TZ, NOW);
+    expect(JSON.stringify(res.data).length).toBeLessThanOrEqual(PREVIEW_TEXT_BUDGET);
+    expect(res.data.templates[0]).toMatchObject({ template_id: T1, truncated_fields: ['area'] });
+    expect(res.data.truncated).toBe(false);
+    expect(res.data.next_cursor).toBeNull();
+  });
+
+  it('gives INVALID_ARGUMENTS when the row of an id-only cursor is gone', async () => {
+    let rows = [templateRow(T1, { area: 'A'.repeat(41_000) }), templateRow(T2, { area: 'B' })];
+    const m = mockClient({ tables: { shift_templates: () => rows } });
+    const res = await runShiftTemplateTool('list_shift_templates', {}, RID, m.client, TZ, NOW);
+    rows = rows.slice(1);
+    const second = await runShiftTemplateTool('list_shift_templates', { cursor: res.data.next_cursor }, RID, m.client, TZ, NOW);
+    expect(second.error.code).toBe('INVALID_ARGUMENTS');
   });
 
   it('rejects a bad status', async () => {

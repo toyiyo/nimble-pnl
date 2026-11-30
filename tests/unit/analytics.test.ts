@@ -967,6 +967,7 @@ describe('recordTrialStarted', () => {
 
     expect(posthog.capture).toHaveBeenCalledTimes(1);
     expect(posthog.capture).toHaveBeenCalledWith('trial_started', {
+      $groups: { restaurant: 'rest-1' },
       restaurant_id: 'rest-1',
       source: 'signup',
       plan: 'growth',
@@ -980,6 +981,7 @@ describe('recordTrialStarted', () => {
     recordTrialStarted({ posthog, restaurantId: 'rest-2' });
 
     expect(posthog.capture).toHaveBeenCalledWith('trial_started', {
+      $groups: { restaurant: 'rest-2' },
       restaurant_id: 'rest-2',
       source: 'signup',
       plan: null,

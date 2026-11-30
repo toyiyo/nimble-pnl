@@ -333,6 +333,10 @@ export function recordTrialStarted(options: RecordTrialStartedOptions): void {
 
   try {
     posthog.capture('trial_started', {
+      // RestaurantContext registers the selected restaurant as the PostHog
+      // group. An owner can create a restaurant while another one is
+      // selected, so set the group of this event to the new restaurant.
+      $groups: { restaurant: restaurantId },
       restaurant_id: restaurantId,
       source: 'signup',
       plan: options.plan ?? null,

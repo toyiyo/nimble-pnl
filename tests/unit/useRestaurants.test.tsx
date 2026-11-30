@@ -228,6 +228,7 @@ describe('useRestaurants — React Query conversion with embedded roleRecord', (
       const trialCalls = mockPosthog.capture.mock.calls.filter(([event]) => event === 'trial_started');
       expect(trialCalls).toHaveLength(1);
       expect(trialCalls[0][1]).toEqual({
+        $groups: { restaurant: 'new-restaurant-id' },
         restaurant_id: 'new-restaurant-id',
         source: 'signup',
         plan: 'growth',
@@ -252,6 +253,23 @@ describe('useRestaurants — React Query conversion with embedded roleRecord', (
         is_first_restaurant: false,
         // The refetch has no row for the new id, so plan is unknown.
         plan: null,
+      }));
+    });
+
+    it('sends is_first_restaurant null when the restaurant list failed to load', async () => {
+      const builder = createUserRestaurantsBuilder({ data: null, error: { message: 'load failed' } });
+      mockSupabase.from.mockReturnValue(builder);
+      mockSupabase.rpc.mockResolvedValue({ data: 'unknown-list-restaurant-id', error: null });
+
+      const { Wrapper } = createWrapper();
+      const { result } = renderHook(() => useRestaurants(), { wrapper: Wrapper });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await result.current.createRestaurant({ name: 'Unknown List Spot' });
+
+      expect(mockPosthog.capture).toHaveBeenCalledWith('trial_started', expect.objectContaining({
+        restaurant_id: 'unknown-list-restaurant-id',
+        is_first_restaurant: null,
       }));
     });
 

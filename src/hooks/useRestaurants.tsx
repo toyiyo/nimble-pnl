@@ -193,7 +193,9 @@ export function useRestaurants() {
   }) => {
     if (!user) return null;
 
-    const isFirstRestaurant = (query.data?.length ?? 0) === 0;
+    // Unknown (null) when the list did not load. A failed load must not
+    // report a first restaurant for a user who has restaurants.
+    const isFirstRestaurant = query.isSuccess ? query.data.length === 0 : null;
 
     try {
       const { data, error } = await supabase.rpc('create_restaurant_with_owner', {

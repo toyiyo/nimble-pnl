@@ -622,6 +622,16 @@ describe('tools-registry: list_categories', () => {
   );
 });
 
+describe('tools-registry: get_schedule_overview tells the model how to page a cut result', () => {
+  it('names truncated: true and the custom-period call in the description', () => {
+    const tool = getTools('rest-1', 'owner', { hasSchedulingOrPayroll: true })
+      .find((t) => t.name === 'get_schedule_overview');
+    expect(tool).toBeDefined();
+    expect(tool!.description).toContain('truncated: true');
+    expect(tool!.description).toContain("period 'custom', start_date = next_start_date and the same end_date");
+    expect(tool!.description).toContain('truncation_hint');
+    // next_start_date does not page the shifts of a partial day that are not shown.
+    expect(tool!.description).toContain('next_start_date gives later days only');
 describe('tools-registry: publish and notification tools', () => {
   const names = ['publish_week', 'get_week_change_log', 'get_pending_notifications'];
 

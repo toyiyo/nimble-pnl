@@ -109,3 +109,15 @@ describe('executeGetTimePunches', () => {
     expect(body).toMatch(/buildTimePunchShifts\(/);
   });
 });
+
+describe('executeGetScheduleOverview keeps its result below the connector limit', () => {
+  const body = functionBody(source, 'executeGetScheduleOverview');
+
+  it('cuts the data with fitOverviewToLimit and OVERVIEW_TEXT_LIMIT', () => {
+    expect(body).toMatch(/fitOverviewToLimit\(\s*overview,\s*OVERVIEW_TEXT_LIMIT\s*\)/);
+  });
+
+  it('does not call compactConflictsToFit directly', () => {
+    expect(body).not.toMatch(/compactConflictsToFit\(/);
+  });
+});

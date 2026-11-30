@@ -503,6 +503,14 @@ BEGIN
       ORDER BY g.canon, n.id, c.employee_id
     ) z
     GROUP BY z.canon
+  ),
+  -- The latest stamp of every row in the entry, once per entry: the shift
+  -- notifier can stamp the trigger row of a cascade pair, not the tagged row.
+  stamps AS (
+    SELECT g.canon, max(x.notified_at) AS notified_at
+    FROM grp g
+    JOIN public.schedule_change_logs x ON x.id = g.id
+    GROUP BY g.canon
   )
   SELECT l.id,
          l.change_type,
@@ -516,12 +524,7 @@ BEGIN
          public.schedule_shift_summary(l.after_data),
          l.reason,
          l.tracked,
-         -- The latest stamp of every row in the entry: the shift notifier
-         -- can stamp the trigger row of a cascade pair, not the tagged row.
-         (SELECT max(x.notified_at)
-          FROM grp g2
-          JOIN public.schedule_change_logs x ON x.id = g2.id
-          WHERE g2.canon = l.id),
+         st.notified_at,
          COALESCE(nt.list, '[]'::jsonb),
          COALESCE(o.pending, '[]'::jsonb)
   FROM public.schedule_change_logs l
@@ -532,6 +535,7 @@ BEGIN
   ) p ON true
   LEFT JOIN notes nt ON nt.canon = l.id
   LEFT JOIN open_recips o ON o.canon = l.id
+  LEFT JOIN stamps st ON st.canon = l.id
   WHERE l.id IN (SELECT g.canon FROM grp g)
   ORDER BY l.changed_at, l.id
   LIMIT p_limit;

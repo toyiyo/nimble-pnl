@@ -513,6 +513,12 @@ describe('summarizeOutcomes and buildNotifyResponse', () => {
     expect(s).toMatchObject({ skipped: 2, noChannel: 1, sent: 0, notReached: 0 });
   });
 
+  it('counts a no-channel row even when the same employee has a sent row', () => {
+    // Push-only: row 1 went out by push, row 2 found no device and is final.
+    const s = summarizeOutcomes([outcome('sent', 'ana'), { ...outcome('skipped', 'ana', NO_CHANNEL_ERROR), notificationId: 'n-2' }]);
+    expect(s).toMatchObject({ sent: 1, skipped: 0, noChannel: 1, totalEmployees: 1 });
+  });
+
   it('says nothingToSend when every row was skipped, so the UI does not say "notified"', () => {
     const body = buildNotifyResponse([outcome('skipped', 'ana', NO_CHANNEL_ERROR)], 0, 0);
     expect(body).toMatchObject({ nothingToSend: true, sent: 0, failed: 0, skipped: 1, noChannel: 1, success: true });
@@ -716,6 +722,10 @@ describe('deliverClaimed load failure', () => {
       const deps = makeDeps({ loadChanges: vi.fn(async () => { throw new Error('load down'); }), mark });
       await expect(deliverClaimed([claim('n1', ANA, ['c-ana']), claim('n2', BEN, ['c-ben'])], deps)).rejects.toThrow('load down');
       expect(mark).toHaveBeenCalledTimes(2);
+      // n1 (whose release fails) and then n2 each get one deferred release,
+      // with the attempt of their own claim.
+      expect(mark).toHaveBeenNthCalledWith(1, 'n1', 'deferred', [], expect.stringContaining('load failed: load down'), false, 1);
+      expect(mark).toHaveBeenNthCalledWith(2, 'n2', 'deferred', [], expect.stringContaining('load failed: load down'), false, 1);
       expect(err).toHaveBeenCalledWith(expect.stringContaining('release failed for n1'));
     } finally {
       err.mockRestore();

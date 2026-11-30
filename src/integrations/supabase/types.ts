@@ -11425,12 +11425,12 @@ export type Database = {
       }
       claim_schedule_notifications: {
         Args: {
-          p_change_log_id?: string
-          p_from: string
-          p_publication_id?: string
+          p_change_log_id?: string | null
+          p_from: string | null
+          p_publication_id?: string | null
           p_restaurant_id: string
           p_source: string
-          p_to: string
+          p_to: string | null
         }
         Returns: {
           attempt: number
@@ -12514,9 +12514,9 @@ export type Database = {
       }
       mark_schedule_notification: {
         Args: {
-          p_attempt?: number
+          p_attempt?: number | null
           p_channels?: string[]
-          p_error?: string
+          p_error?: string | null
           p_id: string
           p_status: string
           p_uncertain?: boolean
@@ -12803,10 +12803,10 @@ export type Database = {
       }
       schedule_change_recipients: {
         Args: {
-          p_change_log_ids?: string[]
-          p_from: string
+          p_change_log_ids?: string[] | null
+          p_from: string | null
           p_restaurant_id: string
-          p_to: string
+          p_to: string | null
         }
         Returns: {
           change_log_id: string

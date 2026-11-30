@@ -438,7 +438,8 @@ export async function deliverClaimed(
  *   notReached - employees with one failed or deferred row or more (an
  *                employee can be in both: some changes reached them);
  *   skipped    - employees whose every row was skipped;
- *   noChannel  - skipped employees with a row that no channel can reach.
+ *   noChannel  - employees with a row that no channel can reach (also when
+ *                another row of theirs was sent).
  * failedRows and deferred count rows, for the logs. unconfirmed counts rows
  * whose result the ledger did not record.
  */
@@ -462,9 +463,11 @@ export function summarizeOutcomes(outcomes: DeliveryOutcome[]): OutcomeSummary {
   const missSet = employeesWith((o) => o.status === 'failed' || o.status === 'deferred');
   const all = employeesWith(() => true);
   const skippedSet = new Set([...all].filter((e) => !sentSet.has(e) && !missSet.has(e)));
-  const noChannelSet = employeesWith(
-    (o) => o.status === 'skipped' && o.error === NO_CHANNEL_ERROR && skippedSet.has(o.employeeId),
-  );
+  // Every employee with a no-channel row, also one with a sent row in the
+  // same run: a push-only employee can get row 1 by push, then have no device
+  // for row 2. That row is final and its change is not sent, so the manager
+  // must still see the direct-contact step.
+  const noChannelSet = employeesWith((o) => o.status === 'skipped' && o.error === NO_CHANNEL_ERROR);
   const rows = (s: MarkStatus) => outcomes.filter((o) => o.status === s).length;
   return {
     sent: sentSet.size,

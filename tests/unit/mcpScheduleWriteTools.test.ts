@@ -620,6 +620,19 @@ describe('confirmShiftWrite', () => {
     expect(result.notification.notified.map((n) => n.name).sort()).toEqual(['Ana', 'Ben']);
   });
 
+  it('gives partial with a note for a 502 that reached one of two employees', async () => {
+    const args = await confirmWith('update_shift', updateArgs);
+    state.rows.schedule_change_logs = [logRow('log-mine', {})];
+    state.invokeResult = async () => ({
+      data: null,
+      error: { name: 'FunctionsHttpError', message: 'x', context: new Response('{"sent":1,"failed":1}', { status: 502 }) },
+    });
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args);
+    expect(result.notification.status).toBe('partial');
+    expect(result.notification.notified.map((n) => n.name).sort()).toEqual(['Ana', 'Ben']);
+    expect(result.notification.note).toContain('does not show who got the message');
+  });
+
   it('gives notification status failed for a thrown invoke', async () => {
     const args = await confirmWith('update_shift', updateArgs);
     state.rows.schedule_change_logs = [logRow('log-mine', {})];

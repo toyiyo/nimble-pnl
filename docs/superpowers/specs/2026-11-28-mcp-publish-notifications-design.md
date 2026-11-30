@@ -399,9 +399,13 @@ first invariant.
 ## Decided trade-offs
 
 - **In doubt state.** A crash after the provider accepts and before the
-  record step leaves the row `claimed`. The pending tool shows it as
-  `in_doubt`. Inside 60 minutes, the next claim sends it again with the same
-  key, and Resend drops the copy. After 60 minutes, nothing sends it again.
+  record step leaves the row `claimed`. The pending tool shows it in three
+  states over time, so a recent crash is not a final outcome:
+  - `sending` while the 10-minute lease is live (the run can still mark it);
+  - `retrying` after the lease, inside 60 minutes: the next claim sends it
+    again with the same key, and Resend drops the copy;
+  - `in_doubt` after 60 minutes: nothing sends it again, and the manager must
+    ask the employee.
 - **Push has no provider key.** Web push uses `tag = <row id>`. The browser
   replaces a visible notification with the same tag, so the employee sees one
   while the first push is shown. After the employee dismisses it, a resend of
@@ -637,6 +641,27 @@ Third review (CodeRabbit on `687a207`, 2026-11-29):
   200-character excerpt. An empty publish run with a notification record
   that did not save answers `unconfirmed` with recovery guidance. The index
   recovery query uses `to_regclass`, so a missing index gives no row.
+- Fifth review (CodeRabbit on the merge `32affe8`). Fixed: the preview folds
+  the changes of each ledger row on its own (a retry keeps its first change
+  set, so it is a separate message); the preview says that the send checks
+  the channels; a partial run with an unsaved record adds the ledger
+  guidance; `changed_fields` compares times as instants and shows the exact
+  instants when two times show as the same local minute (DST); `noChannel`
+  counts a no-channel row also when the employee has a sent row; the shift
+  write tools add a `note` to a `partial` result; the change log aggregates
+  the stamps once; the null arguments of the claim, mark and recipient RPCs
+  are typed. Deferred, with the reason:
+  - Pages for a large week (finding 4744737868). A week has at most 300
+    log entries (`data_limits` says so). A page cursor is a contract change
+    for both read tools.
+  - A claim that a newer edit supersedes before its first send (finding
+    4744737887). The window is the load time of one run, and the newer edit
+    must be sent first by another run. A check before the first send needs
+    the same write order that `changed_at` does not give.
+  - A quiet cancel, then a reassignment of the still-cancelled shift before
+    any notification (finding 4744737918). The old employee's only pair is
+    then the reassignment row, whose before snapshot is cancelled, so the
+    removal is skipped. The fix changes both recipient branches.
 
 ## Decisions (approved by the user, 2026-11-28)
 

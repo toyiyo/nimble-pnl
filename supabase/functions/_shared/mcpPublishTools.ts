@@ -142,6 +142,8 @@ interface PendingRow {
   shift_before: Record<string, unknown> | null;
   shift_after: Record<string, unknown> | null;
   state: "pending" | "failed" | "gave_up" | "retrying" | "in_doubt" | "sending";
+  /** The ledger row that holds the pair, or null when no claim took it yet. */
+  notification_id?: string | null;
 }
 
 const asChange = (r: PendingRow): DeliveryChange => ({
@@ -236,7 +238,19 @@ async function previewWeek(
   const totalDrafts = draftsRes.count ?? drafts.length;
   const truncated = totalDrafts > drafts.length;
 
-  const changesByEmployee = new Map<string, DeliveryChange[]>();
+  // Changes per employee, then per message. The claim keeps the change set of
+  // an existing ledger row (a retry sends its first set again), and it puts
+  // every new pair of an employee in one new row. So the preview folds the
+  // changes of each row on their own, the same as the messages that go out.
+  const NEW_MESSAGE = "new";
+  const changesByEmployee = new Map<string, Map<string, DeliveryChange[]>>();
+  const addChange = (employeeId: string, messageKey: string, change: DeliveryChange) => {
+    const byMessage = changesByEmployee.get(employeeId) ?? new Map<string, DeliveryChange[]>();
+    const list = byMessage.get(messageKey) ?? [];
+    list.push(change);
+    byMessage.set(messageKey, list);
+    changesByEmployee.set(employeeId, byMessage);
+  };
   const names = new Map<string, string | null>();
   const unconfirmed: { employee_id: string; employee_name: string | null; change_log_id: string }[] = [];
 
@@ -249,14 +263,11 @@ async function previewWeek(
         continue;
       }
       if (r.state === "sending") continue;
-      const list = changesByEmployee.get(r.employee_id) ?? [];
-      list.push(asChange(r));
-      changesByEmployee.set(r.employee_id, list);
+      addChange(r.employee_id, r.notification_id ?? NEW_MESSAGE, asChange(r));
     }
     for (const d of drafts) {
       if (!d.employee_id) continue;
-      const list = changesByEmployee.get(d.employee_id) ?? [];
-      list.push({
+      addChange(d.employee_id, NEW_MESSAGE, {
         id: `draft:${d.id}`,
         shift_id: d.id,
         change_type: "published",
@@ -264,7 +275,6 @@ async function previewWeek(
         before_data: null,
         after_data: { ...d, is_published: true },
       });
-      changesByEmployee.set(d.employee_id, list);
     }
   }
 
@@ -285,9 +295,9 @@ async function previewWeek(
   }
 
   const recipients: Recipient[] = [];
-  for (const [employeeId, changes] of changesByEmployee) {
+  for (const [employeeId, byMessage] of changesByEmployee) {
     if (!active.has(employeeId)) continue;
-    const lines = buildChangeLines(changes, employeeId, deps.tz);
+    const lines = [...byMessage.values()].flatMap((changes) => buildChangeLines(changes, employeeId, deps.tz));
     if (lines.length === 0) continue;
     recipients.push({ employee_id: employeeId, employee_name: names.get(employeeId) ?? null, changes: lines.map((l) => l.text) });
   }
@@ -348,7 +358,7 @@ async function previewResult(
   } else if (!notify) {
     message = `Will publish ${plan.shiftsToPublish} shift(s). No employee gets a notification (notify: false); their changes stay pending. Please confirm to proceed.`;
   } else {
-    message = `Will publish ${plan.shiftsToPublish} shift(s) and notify ${plan.recipients.length} employee(s). Please confirm to proceed.`;
+    message = `Will publish ${plan.shiftsToPublish} shift(s) and notify ${plan.recipients.length} employee(s). The send checks each employee's email address, app devices, and notification settings; an employee with no channel is skipped and shows in the result. Please confirm to proceed.`;
   }
   const limits: string[] = [];
   if (plan.truncated) {
@@ -545,9 +555,11 @@ async function confirmPublish(
   if (!body.nothingToSend && (body.noChannel ?? 0) > 0) {
     message += ` ${body.noChannel} employee(s) have no email address and no app device: tell them directly.`;
   }
-  // An empty run can still hold a skipped row whose ledger mark did not save.
-  // The run sent nothing, but the row stays claimed until its lease ends.
-  if (body.nothingToSend && unconfirmed > 0) {
+  // A ledger mark that did not save: an empty run (a skipped row) or a
+  // partial or failed run (a sent row next to a rejected one). The row stays
+  // claimed until its lease ends, so the guidance is the same. The
+  // "unconfirmed" branch above already says it.
+  if (unconfirmed > 0 && notifications !== "unconfirmed") {
     if (notifications === "none") notifications = "unconfirmed";
     message += ` ${unconfirmed} notification record(s) did not save. get_pending_notifications (week_start ${week.start}) shows them as sending, then retrying after 10 minutes. Check that list before you publish again.`;
   }
@@ -621,14 +633,26 @@ export function changedFieldsEntry(
   if (!before || !after) return {};
   const out: Record<string, { from: unknown; to: unknown; note?: string }> = {};
   for (const f of DIFF_FIELDS) {
-    // Compare the full values. The shown values cut long notes, so two notes
-    // can differ after the cut and still show the same text.
-    if (JSON.stringify(emptyToNull(before[f])) === JSON.stringify(emptyToNull(after[f]))) continue;
+    // Compare the full values, not the shown values: the shown notes are cut,
+    // and two instants can show as the same local minute (the repeated hour
+    // of a DST change). Times compare as instants, so two spellings of one
+    // instant are not a change.
+    const a = emptyToNull(before[f]);
+    const b = emptyToNull(after[f]);
+    const isTime = f === "start_time" || f === "end_time";
+    const same = isTime && typeof a === "string" && typeof b === "string"
+      ? Date.parse(a) === Date.parse(b)
+      : JSON.stringify(a) === JSON.stringify(b);
+    if (same) continue;
     const from = diffValue(f, before[f], tz);
     const to = diffValue(f, after[f], tz);
-    out[f] = JSON.stringify(from) === JSON.stringify(to)
-      ? { from, to, note: `The notes differ after the first ${DIFF_NOTE_MAX} characters.` }
-      : { from, to };
+    if (JSON.stringify(from) !== JSON.stringify(to)) {
+      out[f] = { from, to };
+    } else if (isTime) {
+      out[f] = { from: a, to: b, note: `Both times show as ${String(from)} local time (a DST change); the values are the exact instants.` };
+    } else {
+      out[f] = { from, to, note: `The notes differ after the first ${DIFF_NOTE_MAX} characters.` };
+    }
   }
   return Object.keys(out).length > 0 ? { changed_fields: out } : {};
 }

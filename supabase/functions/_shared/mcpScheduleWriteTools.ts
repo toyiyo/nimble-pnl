@@ -937,8 +937,16 @@ export interface ShiftWriteResult {
   action: ScheduleWriteToolName;
   changed: true;
   shift_id: string;
-  notification: { status: NotifyStatus; notified: NotifiedEmployee[] };
+  /**
+   * `notified` lists the employees that the change concerns. On `partial`,
+   * `note` says that the list does not show which of them got the message:
+   * the notifier reports counts only.
+   */
+  notification: { status: NotifyStatus; notified: NotifiedEmployee[]; note?: string };
 }
+
+const PARTIAL_NOTE =
+  'Some of these employees were not reached. The notifier reports counts only, so this list does not show who got the message. Call get_pending_notifications to see who still has no sent notification.';
 
 /** The columns of the update for each change field. */
 const COLUMN_OF: Record<(typeof CHANGE_FIELDS)[number], keyof ShiftSide> = {
@@ -1135,7 +1143,7 @@ export async function confirmShiftWrite(
     action: tool,
     changed: true,
     shift_id: shiftId,
-    notification: { status, notified },
+    notification: status === 'partial' ? { status, notified, note: PARTIAL_NOTE } : { status, notified },
   });
   if (recipients.length === 0) {
     return done(notifyStatusWithoutCall({ published: committed.is_published, notify }), []);

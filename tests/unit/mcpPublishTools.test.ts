@@ -119,6 +119,21 @@ describe('changedFieldsEntry', () => {
     expect(changedFieldsEntry({ notes: '' }, { notes: null }, TZ)).toEqual({});
   });
 
+  it('shows the exact instants when two times show as the same local minute (DST)', () => {
+    const out = changedFieldsEntry(
+      { start_time: '2030-11-03T06:30:00Z' }, { start_time: '2030-11-03T07:30:00Z' }, 'America/Chicago',
+    );
+    expect(out.changed_fields?.start_time).toEqual({
+      from: '2030-11-03T06:30:00Z',
+      to: '2030-11-03T07:30:00Z',
+      note: 'Both times show as 2030-11-03 01:30 local time (a DST change); the values are the exact instants.',
+    });
+  });
+
+  it('treats two spellings of one instant as no change', () => {
+    expect(changedFieldsEntry({ start_time: '2030-01-07T16:00:00Z' }, { start_time: '2030-01-07T16:00:00+00:00' }, TZ)).toEqual({});
+  });
+
   it('gives no entry for a publish, a delete, or no difference', () => {
     const snap = { start_time: '2030-01-07T16:00:00Z' };
     expect(changedFieldsEntry(null, snap, TZ)).toEqual({});
@@ -217,6 +232,29 @@ describe('runPublishWeek', () => {
     const shiftsCall = fake.calls.find((c) => c.table === 'shifts')!;
     expect(shiftsCall.filters).toContainEqual(['eq', 'is_published', false]);
     expect(shiftsCall.filters).toContainEqual(['eq', 'restaurant_id', R]);
+  });
+
+  it('previews a retry and a new change as two messages, the same as the claim', async () => {
+    const fake = fakeSupabase(baseTables(), {
+      get_schedule_pending_notifications: {
+        data: [
+          pendingRow({ state: 'failed', notification_id: 'n-old' }),
+          pendingRow({
+            change_log_id: 'c2',
+            changed_at: '2030-01-04T17:00:00Z',
+            shift_before: { employee_id: ANA, start_time: '2030-01-07T17:00:00Z', end_time: '2030-01-08T00:00:00Z', position: 'Server' },
+            shift_after: { employee_id: ANA, start_time: '2030-01-07T18:00:00Z', end_time: '2030-01-08T00:00:00Z', position: 'Server' },
+          }),
+        ],
+        error: null,
+      },
+    });
+    const out = await runPublishWeek({ week_start: '2030-01-07', preview: true }, R, deps(fake));
+    const ana = out.data.recipients.find((r: { employee_id: string }) => r.employee_id === ANA);
+    expect(ana.changes).toEqual([
+      'Changed: Mon, Jan 7, 10:00 AM – 6:00 PM → Mon, Jan 7, 11:00 AM – 6:00 PM (Server)',
+      'Changed: Mon, Jan 7, 11:00 AM – 6:00 PM → Mon, Jan 7, 12:00 PM – 6:00 PM (Server)',
+    ]);
   });
 
   it('leaves out gave_up pairs, which no claim takes again', async () => {
@@ -553,6 +591,25 @@ describe('runPublishWeek', () => {
     expect(out.data.message).toContain('1 notified, 1 not reached');
   });
 
+  it('adds the ledger guidance to a partial send with a record that did not save', async () => {
+    const fake = fakeSupabase(baseTables(), {
+      get_schedule_pending_notifications: { data: [], error: null },
+      publish_schedule: { data: 'pub-1', error: null },
+    });
+    const invokeNotify = vi.fn(async () => ({
+      status: 502,
+      body: { sent: 1, failed: 1, unconfirmed: 1, unresolved: 0, recipients: [
+        { employeeId: ANA, employeeName: 'Ana', status: 'sent', channels: ['email'], changes: ['x'] },
+        { employeeId: BEN, employeeName: 'Ben', status: 'failed', channels: [], changes: ['y'], error: 'rejected' },
+      ] },
+    }));
+    const out = await runPublishWeek({ week_start: '2030-01-07', confirmed: true }, R, deps(fake, { invokeNotify }));
+    expect(out.data.notifications).toBe('partial');
+    expect(out.data.unconfirmed).toBe(1);
+    expect(out.data.message).toContain('1 notified, 1 not reached');
+    expect(out.data.message).toContain('1 notification record(s) did not save');
+  });
+
   it('adds the direct-contact step to a mixed send with no-channel employees', async () => {
     const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-1', error: null } });
     const invokeNotify = vi.fn(async () => ({
@@ -826,7 +883,11 @@ describe('runGetPendingNotifications', () => {
   it('lists each pending pair with its state and a count by state', async () => {
     const fake = fakeSupabase({}, {
       get_schedule_pending_notifications: {
-        data: [pendingRow({}), pendingRow({ change_log_id: 'c2', employee_id: BEN, employee_name: 'Ben', state: 'failed' })],
+        data: [pendingRow({}), pendingRow({
+          change_log_id: 'c2', employee_id: BEN, employee_name: 'Ben', state: 'failed', shift_id: 's2',
+          shift_before: { employee_id: BEN, start_time: '2030-01-08T15:00:00Z', end_time: '2030-01-08T23:00:00Z', position: 'Cook' },
+          shift_after: { employee_id: BEN, start_time: '2030-01-08T16:00:00Z', end_time: '2030-01-08T23:00:00Z', position: 'Cook' },
+        })],
         error: null,
       },
     });
@@ -847,6 +908,12 @@ describe('runGetPendingNotifications', () => {
       change: 'Changed: Mon, Jan 7, 10:00 AM – 6:00 PM → Mon, Jan 7, 11:00 AM – 6:00 PM (Server)',
       changed_at: '2030-01-03 11:00',
       state: 'pending',
+    });
+    expect(out.data.pending[1]).toMatchObject({
+      change_log_id: 'c2',
+      employee: 'Ben',
+      change: 'Changed: Tue, Jan 8, 9:00 AM – 5:00 PM → Tue, Jan 8, 10:00 AM – 5:00 PM (Cook)',
+      state: 'failed',
     });
   });
 });

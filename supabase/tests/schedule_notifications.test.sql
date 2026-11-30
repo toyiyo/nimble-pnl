@@ -437,10 +437,17 @@ SELECT ok(mark_schedule_notification((SELECT notification_id FROM claim5 ORDER B
 -- An uncertain failure older than the window is not taken back.
 UPDATE schedule_notifications SET status = 'failed', uncertain = true, created_at = now() - interval '2 hours'
 WHERE id = (SELECT notification_id FROM claim5 ORDER BY notification_id LIMIT 1);
+-- Check the changes of the row, not its id: a regression could put the same
+-- pairs in a new row, which the notifier would send under a new key.
+-- A pair is (change, employee): one change can also have a pair for another
+-- employee (a reassignment), which a new row can take.
+CREATE TEMP TABLE old5_changes ON COMMIT DROP AS
+  SELECT change_log_id, employee_id FROM schedule_notification_changes
+  WHERE notification_id = (SELECT notification_id FROM claim5 ORDER BY notification_id LIMIT 1);
 SELECT ok(NOT EXISTS (SELECT 1 FROM claim_schedule_notifications(
-  '5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg), 'publish', NULL, NULL)
-  WHERE notification_id = (SELECT notification_id FROM claim5 ORDER BY notification_id LIMIT 1)),
-  'an uncertain failure older than 60 minutes is never resent');
+  '5c100000-0000-0000-0000-000000000001', (SELECT ws FROM cfg), (SELECT ws + 6 FROM cfg), 'publish', NULL, NULL) cl
+  JOIN old5_changes o ON o.employee_id = cl.employee_id AND o.change_log_id = ANY(cl.change_log_ids)),
+  'an uncertain failure older than 60 minutes is never resent, not even under a new id');
 
 SET LOCAL role TO authenticated;
 SELECT ok(EXISTS (SELECT 1 FROM get_schedule_pending_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL)
@@ -894,9 +901,10 @@ SET LOCAL role TO postgres;
 UPDATE schedule_notifications SET status = 'failed', created_at = now() - interval '61 minutes'
 WHERE id = (SELECT notification_id FROM claim17);
 SET LOCAL role TO service_role;
-SELECT ok(NOT EXISTS (SELECT 1 FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT cid FROM r17))
-                      WHERE notification_id = (SELECT notification_id FROM claim17)),
-  'an uncertain failure 61 minutes old is not taken back (in_doubt)');
+-- The claim is scoped to this change, so it must give no row at all: a row
+-- under a new id would send the change again under a new key.
+SELECT ok(NOT EXISTS (SELECT 1 FROM claim_schedule_notifications('5c100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT cid FROM r17))),
+  'an uncertain failure 61 minutes old is not taken back (in_doubt), not even under a new id');
 
 
 -- ============================================================

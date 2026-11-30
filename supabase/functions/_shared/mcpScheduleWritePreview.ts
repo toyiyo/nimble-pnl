@@ -296,6 +296,7 @@ export type NotifyStatus =
   | 'partial'
   | 'already_sent'
   | 'none_needed'
+  | 'no_channel'
   | 'failed'
   | 'not_requested';
 
@@ -311,7 +312,9 @@ const countOf = (value: unknown): number =>
 /**
  * Design D2 status table for a call to `notify-shift-changed`. A thrown
  * error, a non-200 status, or an unknown 200 body gives `failed`. A 502 with
- * a sent count above 0 gives `partial`.
+ * a sent count above 0 gives `partial`. A 200 that sent nothing because the
+ * employees have no email address and no app device gives `no_channel`: they
+ * were not reached, so the manager must tell them directly.
  */
 export function notifyStatusFrom(answer: NotifyAnswer): NotifyStatus {
   if (answer.thrown !== undefined) return 'failed';
@@ -326,7 +329,8 @@ export function notifyStatusFrom(answer: NotifyAnswer): NotifyStatus {
   const failed = countOf(record.failed);
   if (sent > 0) return failed > 0 ? 'partial' : 'sent';
   if (record.alreadyNotified === true) return 'already_sent';
-  return failed > 0 ? 'failed' : 'none_needed';
+  if (failed > 0) return 'failed';
+  return countOf(record.noChannel) > 0 ? 'no_channel' : 'none_needed';
 }
 
 /**

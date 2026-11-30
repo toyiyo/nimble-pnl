@@ -633,6 +633,15 @@ describe('confirmShiftWrite', () => {
     expect(result.notification.note).toContain('does not show who got the message');
   });
 
+  it('gives no_channel with a note when the notifier reached nobody for lack of a channel', async () => {
+    const args = await confirmWith('update_shift', updateArgs);
+    state.rows.schedule_change_logs = [logRow('log-mine', {})];
+    state.invokeResult = async () => ({ data: { sent: 0, failed: 0, noChannel: 2, nothingToSend: true }, error: null });
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args);
+    expect(result.notification.status).toBe('no_channel');
+    expect(result.notification.note).toContain('Tell them directly');
+  });
+
   it('gives notification status failed for a thrown invoke', async () => {
     const args = await confirmWith('update_shift', updateArgs);
     state.rows.schedule_change_logs = [logRow('log-mine', {})];

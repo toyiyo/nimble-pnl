@@ -360,6 +360,11 @@ describe('notifyStatusFrom (design D2 status table)', () => {
     expect(notifyStatusFrom({ thrown: new Error('network') })).toBe('failed');
   });
 
+  it('gives no_channel for a 200 that reached nobody because no employee has a channel', () => {
+    expect(notifyStatusFrom({ httpStatus: 200, body: { sent: 0, failed: 0, noChannel: 2, nothingToSend: true } })).toBe('no_channel');
+    expect(notifyStatusFrom({ httpStatus: 200, body: { sent: 0, failed: 0, noChannel: 0, nothingToSend: true } })).toBe('none_needed');
+  });
+
   it('gives partial for a 502 that still sent to an employee, and failed for a 502 that sent nothing', () => {
     expect(notifyStatusFrom({ httpStatus: 502, body: { sent: 1, failed: 1 } })).toBe('partial');
     expect(notifyStatusFrom({ httpStatus: 502, body: { sent: 0, failed: 2 } })).toBe('failed');

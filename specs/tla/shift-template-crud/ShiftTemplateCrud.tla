@@ -178,7 +178,7 @@ CreateOne(n) ==
 
 \* updateMutation -> update_shift_template_with_cascade (bumps updated_at).
 \* Source: src/hooks/useShiftTemplates.tsx:249,
-\*         supabase/migrations/20260804130000_template_hours_cascade.sql:57.
+\*         supabase/migrations/20260804130000_template_hours_cascade.sql:140 (the UPDATE).
 UiEdit == /\ t1Exists
           /\ edits < MaxEdits
           /\ t1Ver' = t1Ver + 1
@@ -205,8 +205,8 @@ UiTakeSlot(n) == /\ n \notin slotTaken
                                 mcpOp, snap, writeQueue, uiPc, edits, staleCommit>>
 
 \* FK insert: the reference check and the write are one statement.
-\* Source: src/hooks/useShiftPlanner.ts:333 (shift insert payload with
-\*         shift_template_id), supabase/migrations/20260721140000_open_shift_claim_authz_guard.sql:443 (approve inserts a shift),
+\* Source: src/hooks/useShifts.tsx:208 (the shift insert; useShiftPlanner.ts:333 builds
+\*         its payload with shift_template_id), supabase/migrations/20260721140000_open_shift_claim_authz_guard.sql:443 (approve inserts a shift),
 \*         supabase/migrations/20260416000000_add_shift_template_id.sql:4 (FK).
 UiLinkShift(s) == /\ FkGuard
                   /\ shiftTpl[s] = NONE
@@ -217,7 +217,7 @@ UiLinkShift(s) == /\ FkGuard
 
 \* Counterfactual without the FK: read the template, then write the shift.
 \* It removes the FK at supabase/migrations/20260416000000_add_shift_template_id.sql:4,
-\* so the reference check of the insert at src/hooks/useShiftPlanner.ts:333 is a separate read.
+\* so the reference check of the insert at src/hooks/useShifts.tsx:208 is a separate read.
 UiReadTpl(s) == /\ ~FkGuard
                 /\ uiPc[s] = "idle"
                 /\ shiftTpl[s] = NONE
@@ -226,7 +226,7 @@ UiReadTpl(s) == /\ ~FkGuard
                 /\ UNCHANGED <<t1Exists, t1Ver, created, slotTaken, shiftTpl, claimSt,
                                mcpPc, mcpOp, snap, writeQueue, edits, staleCommit>>
 
-\* Counterfactual: the write step of UiReadTpl. Source: src/hooks/useShiftPlanner.ts:333.
+\* Counterfactual: the write step of UiReadTpl. Source: src/hooks/useShifts.tsx:208 (the insert).
 UiWriteShift(s) == /\ ~FkGuard
                    /\ uiPc[s] = "read"
                    /\ shiftTpl' = [shiftTpl EXCEPT ![s] = "t1"]

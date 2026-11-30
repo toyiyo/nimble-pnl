@@ -13,6 +13,12 @@ import {
   type CapabilityCheckClient,
 } from '../../supabase/functions/_shared/tools-registry';
 import { PAY_HIDDEN_TOOL_HINT } from '../../supabase/functions/_shared/payHidden';
+import {
+  SCHEDULE_WRITE_TOOL_DEFINITIONS,
+  SCHEDULE_WRITE_TOOL_NAMES,
+  isMcpOnlyTool,
+  isScheduleWriteTool,
+} from '../../supabase/functions/_shared/mcpScheduleWriteTools';
 
 type RpcResult = { data: boolean | null; error: unknown };
 
@@ -563,7 +569,8 @@ describe('tools-registry: every dispatcher case has a registry entry', () => {
     const src = readFileSync(resolve(__dirname, '../../supabase/functions/ai-execute-tool/index.ts'), 'utf8');
     const switchBody = src.slice(src.indexOf('switch (tool_name) {'));
     const cases = [...switchBody.matchAll(/^\s+case '([a-z_]+)':/gm)].map((m) => m[1]);
-    const registered = getTools('rest-1', 'owner').map((t) => t.name);
+    // The schedule tools use one dispatch line before the switch.
+    const registered = getTools('rest-1', 'owner').map((t) => t.name).filter((name) => !isMcpOnlyTool(name));
     expect(cases.length).toBeGreaterThan(20);
     expect([...cases].sort()).toEqual([...registered].sort());
   });
@@ -613,4 +620,47 @@ describe('tools-registry: list_categories', () => {
       expect(text).toContain('list_categories');
     },
   );
+});
+
+describe('tools-registry: MCP shift write tools (T10)', () => {
+  const ALL_FOUR = ['update_shift', 'delete_shift', 'create_shift', 'simulate_schedule_change'];
+
+  it('lists the 3 writes in SCHEDULE_WRITE_TOOL_NAMES and WRITE_TOOLS, but not simulate', () => {
+    expect([...SCHEDULE_WRITE_TOOL_NAMES].sort()).toEqual(['create_shift', 'delete_shift', 'update_shift']);
+    for (const name of SCHEDULE_WRITE_TOOL_NAMES) expect(WRITE_TOOLS).toContain(name);
+    expect(WRITE_TOOLS).not.toContain('simulate_schedule_change');
+  });
+
+  it('has 4 definitions', () => {
+    expect(SCHEDULE_WRITE_TOOL_DEFINITIONS.map((t) => t.name).sort()).toEqual([...ALL_FOUR].sort());
+  });
+
+  it.each(ALL_ROLES)('getTools offers the 4 tools to %s (the dispatcher gates edit:scheduling)', (role) => {
+    const names = getTools('', role).map((t) => t.name);
+    for (const name of ALL_FOUR) expect(names).toContain(name);
+  });
+
+  it('getTools offers the 4 tools to a manager', () => {
+    const names = getTools('', 'manager').map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(ALL_FOUR));
+  });
+
+  it('isScheduleWriteTool is true for the 3 writes only; isMcpOnlyTool covers all 4', () => {
+    expect(isScheduleWriteTool('update_shift')).toBe(true);
+    expect(isScheduleWriteTool('simulate_schedule_change')).toBe(false);
+    expect(isScheduleWriteTool('get_kpis')).toBe(false);
+    for (const name of ALL_FOUR) expect(isMcpOnlyTool(name)).toBe(true);
+    expect(isMcpOnlyTool('get_kpis')).toBe(false);
+  });
+
+  it('missingRequiredArgs accepts notify: false and asks for the contract fields', () => {
+    expect(missingRequiredArgs('update_shift', { shift_id: 's1', notify: false })).toEqual([]);
+    expect(missingRequiredArgs('delete_shift', {})).toEqual(['shift_id', 'notify']);
+    expect(missingRequiredArgs('create_shift', { notify: true }).sort()).toEqual(['employee_id', 'end', 'position', 'start']);
+    expect(missingRequiredArgs('simulate_schedule_change', { changes: [] })).toEqual(['changes']);
+  });
+
+  it('canUseTool denies the 4 tools: the dispatcher gates them on edit:scheduling first', () => {
+    for (const name of ALL_FOUR) expect(canUseTool(name, 'owner')).toBe(false);
+  });
 });

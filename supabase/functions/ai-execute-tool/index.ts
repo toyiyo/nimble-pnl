@@ -17,6 +17,7 @@ import { MAX_TOOL_TEXT_CHARS } from '../_shared/mcpHandler.ts';
 import { runGetSchedulingContext } from '../_shared/schedulingContextTool.ts';
 import { canUseAvailabilityTool, isAvailabilityTool, runAvailabilityTool } from '../_shared/mcpAvailabilityTools.ts';
 import { runFindCoverage } from '../_shared/mcpFindCoverageTool.ts';
+import { runPublishTool } from '../_shared/mcpPublishDeps.ts';
 import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
   buildConflictIndex, attachConflicts, compactConflictsToFit, loadNeighborShifts, loadShiftConflicts, withNeighbors,
@@ -3777,6 +3778,7 @@ function toolErrorResponse(status: number, error: Record<string, unknown>): Resp
 }
 
 serve(async (req) => {
+  const requestStartedAt = Date.now();
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -3996,6 +3998,12 @@ serve(async (req) => {
       case 'create_categorization_rule':
         result = await executeCreateCategorizationRule(args, restaurant_id, supabase);
         break;
+      case 'publish_week':
+      case 'get_week_change_log':
+      case 'get_pending_notifications': {
+        result = await runPublishTool(tool_name, args, restaurant_id, supabase, authHeader, requestStartedAt);
+        break;
+      }
       default:
         throw new Error(`Unknown tool: ${tool_name}`);
     }

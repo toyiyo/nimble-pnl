@@ -195,6 +195,7 @@ The preview computes this set with the same rule as
 | 200 `{ sent > 0, failed: 0 }` | `sent` |
 | 200 `{ sent > 0, failed > 0 }` | `partial` |
 | 200 `{ sent: 0, alreadyNotified: true }` | `already_sent` |
+| 200 `{ sent: 0, failed: 0, noChannel > 0 }` | `no_channel` (nobody reached: no email address and no app device) |
 | 200 `{ sent: 0, failed: 0 }` | `none_needed` |
 | 502, 403, 404, 409, 500, or a thrown error | `failed` |
 | no call (`notify: false`, or a draft) | `not_requested` or `none_needed` |

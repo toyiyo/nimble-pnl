@@ -241,18 +241,21 @@ SELECT lives_ok(
 );
 
 -- ============================================================================
--- Test 13: edit:scheduling — INSERT into schedule_change_logs (residual role IN policy)
--- Policy: "Managers can create change logs" uses role IN ('owner','manager')
--- Must be widened to include operations_manager.
+-- Test 13: no client INSERT into schedule_change_logs, for any role.
+-- 20261128120100_schedule_change_logs_tracking.sql deletes the policy
+-- "Managers can create change logs": every row comes from log_shift_change
+-- or a SECURITY DEFINER RPC, and a forged row could send a notification
+-- for a shift that does not exist (hardening review on PR 888).
 -- ============================================================================
 
-SELECT lives_ok(
+SELECT throws_ok(
     $$ INSERT INTO public.schedule_change_logs
           (restaurant_id, change_type, changed_by)
        VALUES ('22000000-0000-0000-0000-000000000099'::uuid,
                'created',
                '22000000-0000-0000-0000-000000000002'::uuid) $$,
-    'ops-mgr can insert schedule_change_logs (edit:scheduling)'
+    '42501', NULL,
+    'ops-mgr cannot insert schedule_change_logs from the client (the policy is deleted)'
 );
 
 -- ============================================================================

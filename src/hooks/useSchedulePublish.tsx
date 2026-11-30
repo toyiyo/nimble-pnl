@@ -45,12 +45,54 @@ interface UnpublishScheduleParams {
  * schedule change itself already committed.
  */
 export type NotificationOutcome =
-  | { status: 'sent'; sent: number }
-  | { status: 'partial'; sent: number; failed: number }
-  | { status: 'failed'; failed: number }
+  // `unresolved`: other employees of the week with a change that still has
+  // no sent notification (0 when none; null when the check failed).
+  // `noChannel`: employees of this send with no email address and no app device.
+  | { status: 'sent'; sent: number; unresolved?: number | null; noChannel?: number }
+  | { status: 'partial'; sent: number; failed: number; unresolved?: number | null; noChannel?: number }
+  | { status: 'failed'; failed: number; unresolved?: number | null; noChannel?: number }
   | { status: 'error' }
   | { status: 'unknown'; message: string }
-  | { status: 'skipped' };
+  | { status: 'skipped' }
+  // The function ran and sent nothing: no change that it can send now, or
+  // every change was skipped. `unresolved` counts employees whose changes
+  // still have no sent notification (for example, after 5 failed sends).
+  // `noChannel` counts employees with no email address and no app device.
+  | { status: 'nothingToSend'; unresolved: number | null; noChannel?: number };
+
+/**
+ * The `unresolved` field of an answer: null = the server could not count;
+ * absent or not a number = an older answer, read as 0.
+ */
+export function readUnresolved(value: unknown): number | null {
+  if (value === null) return null;
+  if (typeof value === 'number') return value;
+  return 0;
+}
+
+/** A count field of an answer; absent or not a number reads as 0. */
+function readCount(value: unknown): number {
+  return typeof value === 'number' ? value : 0;
+}
+
+/**
+ * Another request sends this notification now. That run can still fail, so
+ * the outcome is unknown, not a success.
+ */
+const IN_PROGRESS_OUTCOME: NotificationOutcome = {
+  status: 'unknown',
+  message: 'Another request is sending this notification now.',
+};
+
+/** "1 other employee has" / "3 other employees have". */
+function otherEmployees(n: number): string {
+  return n === 1 ? '1 other employee has' : `${n} other employees have`;
+}
+
+/** "1 employee has" / "3 employees have". */
+function employeesHave(n: number): string {
+  return n === 1 ? '1 employee has' : `${n} employees have`;
+}
 
 interface InvokeError {
   context?: { json?: () => Promise<unknown> };
@@ -124,12 +166,24 @@ async function invokeAndInterpret(
     const { data, error } = await supabase.functions.invoke(functionName, { body });
 
     if (!error) {
-      const sent = typeof data?.sent === 'number' ? data.sent : 0;
-      return { status: 'sent', sent };
+      const unresolved = readUnresolved(data?.unresolved);
+      if (readCount(data?.inProgress) > 0) return IN_PROGRESS_OUTCOME;
+      if (data?.nothingToSend === true) {
+        return { status: 'nothingToSend', unresolved, noChannel: readCount(data?.noChannel) };
+      }
+      const sent = readCount(data?.sent);
+      return { status: 'sent', sent, unresolved, noChannel: readCount(data?.noChannel) };
     }
 
     const payload = (await (error as InvokeError).context?.json?.()) as
-      | { sent?: number; failed?: number }
+      | {
+          sent?: number;
+          failed?: number;
+          unresolved?: number | null;
+          nothingToSend?: boolean;
+          noChannel?: number;
+          inProgress?: number;
+        }
       | undefined;
 
     // `context.json()` returns undefined only when the body was unreadable
@@ -140,11 +194,26 @@ async function invokeAndInterpret(
       return unreachableOutcome;
     }
 
+    // A 409 nothingToSend: nothing went out, and some changes are open (or
+    // the count failed). The server answers 409, not 200, so a tab from
+    // before this answer shows its "tell your team" error, not a success.
+    // A 409 inProgress: another request holds the send.
+    if (payload && readCount(payload.inProgress) > 0) return IN_PROGRESS_OUTCOME;
+
+    if (payload && payload.nothingToSend === true) {
+      return {
+        status: 'nothingToSend',
+        unresolved: readUnresolved(payload.unresolved),
+        noChannel: readCount(payload.noChannel),
+      };
+    }
+
     if (payload && typeof payload.failed === 'number' && payload.failed > 0) {
       const sent = typeof payload.sent === 'number' ? payload.sent : 0;
+      const unresolved = readUnresolved(payload.unresolved);
       return sent > 0
-        ? { status: 'partial', sent, failed: payload.failed }
-        : { status: 'failed', failed: payload.failed };
+        ? { status: 'partial', sent, failed: payload.failed, unresolved, noChannel: readCount(payload.noChannel) }
+        : { status: 'failed', failed: payload.failed, unresolved, noChannel: readCount(payload.noChannel) };
     }
 
     // The function answered with a body, but not the { sent, failed } shape -- a
@@ -174,6 +243,21 @@ interface ToastPayload {
   variant?: 'destructive';
 }
 
+/** The extra sentence for employees of a send that no channel can reach. */
+function noChannelNote(noChannel: number | undefined): string {
+  const n = noChannel ?? 0;
+  if (n <= 0) return '';
+  return ` ${employeesHave(n)} no email address and no app device. Please tell them directly.`;
+}
+
+/** The extra sentence for other unsent changes after a failed send. */
+function unresolvedNote(unresolved: number | null | undefined): string {
+  if (unresolved === null) return ' We could not check for other changes without a notification.';
+  const n = unresolved ?? 0;
+  if (n <= 0) return '';
+  return ` ${otherEmployees(n)} a change with no sent notification.`;
+}
+
 /**
  * The mutation itself has already committed by the time notifications run, so
  * every branch reports the schedule change as done. Only the notification half
@@ -186,6 +270,27 @@ export function notificationToast(
 ): ToastPayload {
   switch (outcome.status) {
     case 'sent':
+      if (outcome.unresolved === null) {
+        return {
+          title: `${title} — check unsent changes`,
+          description: `${successDescription} We could not check for other changes without a notification. Please tell your team about recent changes directly.${noChannelNote(outcome.noChannel)}`,
+          variant: 'destructive',
+        };
+      }
+      if ((outcome.unresolved ?? 0) > 0) {
+        return {
+          title: `${title} — some changes not notified`,
+          description: `${successDescription} ${otherEmployees(outcome.unresolved ?? 0)} a change with no sent notification. Please tell them directly.${noChannelNote(outcome.noChannel)}`,
+          variant: 'destructive',
+        };
+      }
+      if ((outcome.noChannel ?? 0) > 0) {
+        return {
+          title: `${title} — some employees not notified`,
+          description: `${successDescription}${noChannelNote(outcome.noChannel)}`,
+          variant: 'destructive',
+        };
+      }
       return { title, description: successDescription };
     // The caller chose not to notify (a quiet publish). This is not a
     // failure -- the title stays the plain success title, not the
@@ -193,16 +298,43 @@ export function notificationToast(
     // tried and fell short.
     case 'skipped':
       return { title, description: skippedDescription ?? 'No notifications were sent.' };
+    // Not a failure: nobody had a change that was not already announced.
+    case 'nothingToSend':
+      if (outcome.unresolved === null) {
+        return {
+          title: `${title} — notifications unconfirmed`,
+          description: `No new notifications were sent, and we could not check for changes without a notification. Please tell your team about recent changes directly.${noChannelNote(outcome.noChannel)}`,
+          variant: 'destructive',
+        };
+      }
+      if (outcome.unresolved > 0) {
+        return {
+          title: `${title} — some changes not notified`,
+          description: `No new notifications were sent. ${employeesHave(outcome.unresolved)} a change with no sent notification. Please tell them directly.${noChannelNote(outcome.noChannel)}`,
+          variant: 'destructive',
+        };
+      }
+      if ((outcome.noChannel ?? 0) > 0) {
+        return {
+          title: `${title} — some employees not notified`,
+          description: `No notifications were sent. ${employeesHave(outcome.noChannel ?? 0)} no email address and no app device. Please tell them directly.`,
+          variant: 'destructive',
+        };
+      }
+      return {
+        title,
+        description: 'No notifications were sent. Nobody has a change since the last notification.',
+      };
     case 'partial':
       return {
         title: `${title} — some employees not notified`,
-        description: `${outcome.sent} notified, ${outcome.failed} could not be reached. Please contact them directly.`,
+        description: `${outcome.sent} notified, ${outcome.failed} could not be reached. Please contact them directly.${unresolvedNote(outcome.unresolved)}${noChannelNote(outcome.noChannel)}`,
         variant: 'destructive',
       };
     case 'failed':
       return {
         title: `${title} — nobody was notified`,
-        description: `All ${outcome.failed} notification${outcome.failed !== 1 ? 's' : ''} failed to send. Please tell your team directly.`,
+        description: `All ${outcome.failed} notification${outcome.failed !== 1 ? 's' : ''} failed to send. Please tell your team directly.${unresolvedNote(outcome.unresolved)}${noChannelNote(outcome.noChannel)}`,
         variant: 'destructive',
       };
     case 'error':

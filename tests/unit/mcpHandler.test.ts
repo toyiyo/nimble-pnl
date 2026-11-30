@@ -115,6 +115,20 @@ describe('buildMcpTools', () => {
     );
   });
 
+  it('marks the 3 shift writes as destructive and simulate_schedule_change as read-only', () => {
+    const tools = buildMcpTools(['manager']);
+    for (const name of ['update_shift', 'delete_shift', 'create_shift']) {
+      const tool = tools.find((t) => t.name === name);
+      expect(tool, name).toBeDefined();
+      expect(tool!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+      expect(tool!.inputSchema.properties).toHaveProperty('restaurant_id');
+    }
+    const simulate = tools.find((t) => t.name === 'simulate_schedule_change');
+    expect(simulate).toBeDefined();
+    expect(simulate!.annotations.readOnlyHint).toBe(true);
+    expect(simulate!.annotations.destructiveHint).toBeUndefined();
+  });
+
   it('offers list_categories to a manager as a read-only tool with a title', () => {
     const tool = buildMcpTools(['manager']).find((t) => t.name === 'list_categories');
     expect(tool).toBeDefined();
@@ -306,6 +320,16 @@ describe('handleMcpRequest transport', () => {
     expect(instructions).toMatch(/clear yes/);
   });
 
+  it('tells Claude to send the preview_token and to preview again on STALE_PREVIEW', async () => {
+    const res = await handleMcpRequest(
+      rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }),
+      makeDeps(),
+    );
+    const { instructions } = (await res.json()).result;
+    expect(instructions).toMatch(/preview_token/);
+    expect(instructions).toMatch(/STALE_PREVIEW/);
+  });
+
   it('answers initialize with tools capability and the chosen version', async () => {
     const res = await handleMcpRequest(
       rpc({
@@ -431,7 +455,28 @@ describe('tools/call', () => {
     });
     const result = await call(deps, 'get_kpis', { restaurant_id: 'r-1', period: 'week' });
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe('Access denied to this restaurant');
+    expect(result.content[0].text).toBe('TOOL_EXECUTION_ERROR: Access denied to this restaurant');
+  });
+
+  it('keeps the error code in the tool error text, so Claude can see STALE_PREVIEW', async () => {
+    const deps = makeDeps({
+      executeTool: vi.fn(async () => ({
+        status: 409,
+        body: { ok: false, error: { code: 'STALE_PREVIEW', message: 'The shift changed after the preview.' } },
+      })),
+    });
+    const result = await call(deps, 'update_shift', { restaurant_id: 'r-1', shift_id: 's-1', confirmed: true });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe('STALE_PREVIEW: The shift changed after the preview.');
+  });
+
+  it('gives only the message when the error has no code', async () => {
+    const deps = makeDeps({
+      executeTool: vi.fn(async () => ({ status: 500, body: { error: { message: 'Boom' } } })),
+    });
+    const result = await call(deps, 'get_kpis', { restaurant_id: 'r-1', period: 'week' });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe('Boom');
   });
 
   it('cuts a large result to MAX_TOOL_TEXT_CHARS, with the marker inside the limit', async () => {

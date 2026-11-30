@@ -744,7 +744,7 @@ export function ShiftTimelineTab({
           if (outcome.updated) {
             setDragDraft(null);
             flashHighlight(shiftId);
-            return;
+            return { changeLogKey: outcome.changeLogKey };
           }
 
           if (outcome.pendingConflicts?.length || outcome.pendingWarnings?.length) {
@@ -793,13 +793,18 @@ export function ShiftTimelineTab({
     if (!dragConflict) return;
     const { shift, startIso, endIso, allowPublished, notify, employeeName } = dragConflict;
     const startedAt = new Date().toISOString();
-    const ok = await forceUpdateTime({ shift, startIso, endIso, businessDate: selectedDay, allowPublished });
-    if (ok) {
+    const outcome = await forceUpdateTime({ shift, startIso, endIso, businessDate: selectedDay, allowPublished });
+    if (outcome.updated) {
       setDragConflict(null);
       setDragDraft(null);
       flashHighlight(shift.id);
       if (notify) {
-        await notifyAfterDeferredCommit({ shiftId: shift.id, employeeName, startedAt });
+        await notifyAfterDeferredCommit({
+          shiftId: shift.id,
+          employeeName,
+          startedAt,
+          changeLogKey: outcome.changeLogKey,
+        });
       }
     }
   }, [dragConflict, forceUpdateTime, selectedDay, flashHighlight, notifyAfterDeferredCommit]);

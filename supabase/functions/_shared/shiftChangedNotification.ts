@@ -1,5 +1,6 @@
 /**
- * Validity check for the "your published shift changed" notification
+ * Validity check and preview recipients for the "your published shift
+ * changed" notification
  * (docs/superpowers/specs/2026-08-15-quiet-publish-live-edit-design.md).
  *
  * The recipients and the message come from the notification ledger:
@@ -45,4 +46,45 @@ export function checkShiftChangeValidity(
     return { valid: false, reason: 'too-old' };
   }
   return { valid: true };
+}
+
+export type ShiftChangeRole = 'removed' | 'assigned' | 'updated';
+
+export interface ShiftChangeRecipient {
+  employeeId: string;
+  role: ShiftChangeRole;
+}
+
+const employeeIdOf = (data: Record<string, unknown> | null | undefined): string | null => {
+  const id = data?.employee_id;
+  return typeof id === 'string' ? id : null;
+};
+
+/**
+ * Who a change of one published shift concerns, from the row alone: the
+ * before employee, and the after employee when it is different (a
+ * reassignment). An open shift (both sides null) gives nobody.
+ *
+ * The MCP shift write tools use this for their preview. The send itself uses
+ * schedule_change_recipients() in SQL, which also checks the ledger, so a
+ * preview can name an employee that the send then finds already notified.
+ */
+export function deriveShiftChangeRecipients(
+  row: Pick<ShiftChangeLogRow, 'change_type' | 'before_data' | 'after_data'>,
+): ShiftChangeRecipient[] {
+  const beforeId = employeeIdOf(row.before_data);
+  const afterId = employeeIdOf(row.after_data);
+
+  if (row.change_type === 'deleted') {
+    return beforeId ? [{ employeeId: beforeId, role: 'removed' }] : [];
+  }
+
+  if (beforeId && afterId && beforeId !== afterId) {
+    return [
+      { employeeId: beforeId, role: 'removed' },
+      { employeeId: afterId, role: 'assigned' },
+    ];
+  }
+  const sameId = afterId ?? beforeId;
+  return sameId ? [{ employeeId: sameId, role: 'updated' }] : [];
 }

@@ -3843,3 +3843,15 @@
 - **Correction:** Compare `Math.round((week + slot) * 3_600_000) > cap * 3_600_000`. Round only the values that the tool shows. Tests pin an exact 40 h total and a one-second excess.
 - **Rule:** A boundary check on summed durations compares integer milliseconds (or minutes). Never round an input before a compare; round only the output.
 
+
+## Category: Development Workflow (MCP shift write tools, PR #892)
+
+### [2026-11-29] A derived id must not repeat after the row is gone
+- **Mistake:** Design D8 derived the `create_shift` id from a hash of the args only, to make a retry idempotent. The sound-logic reviewer found the gap. A re-create after a cancel got the same id and failed with `23505`. A re-create after a hard delete reused the old id, so old `schedule_change_logs` rows attached to the new shift.
+- **Correction:** The create preview puts a random 16-byte nonce in the token head and in its hash (commit 4e55ea3). A replay of the same token keeps its id. Each new preview gives a new id.
+- **Rule:** When an id comes from a hash for idempotency, hash a per-attempt value (a nonce of the preview or the request), not only the business args. Test a re-create after a cancel and after a delete.
+
+### [2026-11-29] Cloud session: allow deno.land and esm.sh before Verify and QA
+- **Mistake:** The first Verify run could not start the edge runtime. The proxy blocked `deno.land` and `esm.sh` ("CONNECT tunnel failed, response 403"), so E2E and QA stopped. The local CodeRabbit CLI (`cli.coderabbit.ai`) and `cdn.sheetjs.com` were also blocked. The workflow was launched once with no args and stopped at Preflight.
+- **Correction:** Moved the session to the `nimble-pnl` environment and added `deno.land` and `esm.sh` to its allowed hosts. E2E then passed 8 of 8 shards. CodeRabbit ran only as the GitHub bot in 9d.
+- **Rule:** In Phase 0 of a cloud session, check that `deno.land`, `esm.sh`, and `cdn.sheetjs.com` answer through the proxy (`curl -s -o /dev/null -w '%{http_code}'`). Always pass the full args object when you launch a named workflow.

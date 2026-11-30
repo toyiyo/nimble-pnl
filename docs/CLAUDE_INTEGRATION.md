@@ -56,6 +56,8 @@ Claude ──(1) POST /functions/v1/mcp, no token──────────�
 | `batch_categorize_transactions`, `batch_categorize_pos_sales`, `create_categorization_rule` | **write** | Manager or owner. Marked destructive, so Claude asks before it calls them. `category_id` takes the category id, the account code (such as `4000`), or the exact account name when only one active account has it. An inactive category is refused. |
 | `get_week_change_log`, `get_pending_notifications` | read | Manager or owner, with `view:scheduling`. The change log lists at most 300 changes; a longer week adds `data_limits`, so check it before you treat the list as complete. Each change to a week, who made it (a user name, or "System" for an automatic change), when, and who got a notification. The log does not record if a change came from the app or from Claude. Times are restaurant-local, with a `tz` field. Pending lists the (change, employee) pairs with no sent notification: `pending`, `sending`, `retrying`, `failed`, `gave_up`, or `in_doubt`. |
 | `publish_week` | **write** | Manager or owner. `preview: true` lists each employee who gets a notification and the shifts in it. `confirmed: true` calls `publish_schedule`. It calls `notify-schedule-published`, the same path as the UI, only when `notify` is true. With `notify: false`, no notifier runs and the changes stay pending. It notifies only employees with a change that has no notification yet. A second publish sends nothing when no eligible notification remains; it can send the changes that a quiet publish left pending, or retry a failed send. Design: `docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md`. |
+| `update_shift`, `delete_shift`, `create_shift` | **write** | Need `edit:scheduling` (else 403). Two steps: see "Shift write tools" below. `notify` is required. Only a published shift sends a notification. |
+| `simulate_schedule_change` | read | Needs `edit:scheduling`. Applies up to 20 changes in memory and gives the conflicts and the labor change. Writes nothing and gives no `preview_token`. |
 
 Every tool except `list_restaurants` requires `restaurant_id`. The schema lists
 it in `required`. A call without it fails, also for a user with one restaurant.
@@ -89,6 +91,29 @@ These fields are on the shift rows of `get_schedule_overview`
   `scheduled_hours`, `partial_week`, and `over_max_weekly_hours`. The last one
   is `null` on a partial week. When the result is too large, these lists go
   before `coverage`.
+
+### Shift write tools (preview and confirm)
+
+These four tools are MCP-only. The in-app assistant does not offer them.
+
+1. Call the tool with `preview: true`. The result shows the change, the
+   conflicts, the labor change, and the people to notify. It gives a
+   `preview_token` and writes nothing.
+2. Show the preview to the user and get a clear yes.
+3. Call the tool again with `confirmed: true`, the `preview_token`, and the
+   same arguments. The tool writes the change.
+
+The token binds the arguments and the shift as it was at the preview.
+
+- A confirm with no token gives `PREVIEW_REQUIRED`.
+- A confirm with different arguments gives `PREVIEW_MISMATCH`.
+- A shift that changed after the preview gives `STALE_PREVIEW`. Nothing is
+  written. Show a new preview to the user.
+- Other errors: `INVALID_ARGUMENTS`, `SHIFT_NOT_FOUND`, `EMPLOYEE_NOT_FOUND`,
+  `DUPLICATE_SHIFT`, and `SERIES_PARENT` (delete of a recurring series parent).
+
+The server instructions in `mcpHandler.ts` tell Claude to send the
+`preview_token` and to preview again on `STALE_PREVIEW`.
 
 The connector does not offer `navigate` (UI only) or `get_ai_insights` (it runs
 a paid LLM loop with no time limit; Claude does the same analysis from the data

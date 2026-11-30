@@ -1,11 +1,12 @@
 /**
- * Pure derive/validity logic for the "your published shift changed"
- * notification (design doc, "Change: the notification").
+ * Validity check and preview recipients for the "your published shift
+ * changed" notification
+ * (docs/superpowers/specs/2026-08-15-quiet-publish-live-edit-design.md).
  *
- * Kept import-free of Deno-only modules so vitest can exercise it directly,
- * the same precedent as shiftDeletedNotification.ts. The edge function
- * (notify-shift-changed/index.ts) owns the DB reads, the auth/capability
- * checks, the notified_at latch, and the actual send.
+ * The recipients and the message come from the notification ledger:
+ * schedule_change_recipients() in SQL and buildChangeLines() in
+ * scheduleNotificationDelivery.ts
+ * (docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md).
  */
 
 export interface ShiftChangeLogRow {
@@ -60,10 +61,13 @@ const employeeIdOf = (data: Record<string, unknown> | null | undefined): string 
 };
 
 /**
- * Design steps 6-7: derive who to tell and what happened to each of them,
- * from the row alone. `before_data.employee_id` plus `after_data.employee_id`
- * when different (reassignment). An open shift (both sides null) yields no
- * recipients.
+ * Who a change of one published shift concerns, from the row alone: the
+ * before employee, and the after employee when it is different (a
+ * reassignment). An open shift (both sides null) gives nobody.
+ *
+ * The MCP shift write tools use this for their preview. The send itself uses
+ * schedule_change_recipients() in SQL, which also checks the ledger, so a
+ * preview can name an employee that the send then finds already notified.
  */
 export function deriveShiftChangeRecipients(
   row: Pick<ShiftChangeLogRow, 'change_type' | 'before_data' | 'after_data'>,
@@ -75,7 +79,6 @@ export function deriveShiftChangeRecipients(
     return beforeId ? [{ employeeId: beforeId, role: 'removed' }] : [];
   }
 
-  // updated
   if (beforeId && afterId && beforeId !== afterId) {
     return [
       { employeeId: beforeId, role: 'removed' },
@@ -84,67 +87,4 @@ export function deriveShiftChangeRecipients(
   }
   const sameId = afterId ?? beforeId;
   return sameId ? [{ employeeId: sameId, role: 'updated' }] : [];
-}
-
-export interface ShiftChangeMessage {
-  title: string;
-  body: string;
-}
-
-const formatWeekdayTime = (iso: string, timeZone: string): string =>
-  new Date(iso).toLocaleString('en-US', {
-    weekday: 'short',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone,
-  });
-
-const formatTimeOnly = (iso: string, timeZone: string): string =>
-  new Date(iso).toLocaleString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone,
-  });
-
-/**
- * Design step 8: the concrete per-recipient message, e.g. "Your Tue 5:00 PM
- * shift changed to 6:00 PM", "Your Tue shift was removed", "You have a new
- * shift".
- */
-export function buildShiftChangeMessage(
-  recipient: ShiftChangeRecipient,
-  row: Pick<ShiftChangeLogRow, 'before_data' | 'after_data'>,
-  timeZone: string,
-): ShiftChangeMessage {
-  if (recipient.role === 'removed') {
-    const start = row.before_data?.start_time;
-    const when = typeof start === 'string' ? formatWeekdayTime(start, timeZone) : '';
-    return {
-      title: 'Shift Removed',
-      body: when ? `Your ${when} shift was removed.` : 'Your shift was removed.',
-    };
-  }
-  if (recipient.role === 'assigned') {
-    return { title: 'New Shift Assigned', body: 'You have a new shift.' };
-  }
-  // updated
-  const oldStart = row.before_data?.start_time;
-  const newStart = row.after_data?.start_time;
-  const oldEnd = row.before_data?.end_time;
-  const newEnd = row.after_data?.end_time;
-  if (typeof oldStart === 'string' && typeof newStart === 'string') {
-    const oldWhen = formatWeekdayTime(oldStart, timeZone);
-    if (oldStart !== newStart) {
-      const newWhen = formatTimeOnly(newStart, timeZone);
-      return { title: 'Shift Updated', body: `Your ${oldWhen} shift changed to ${newWhen}.` };
-    }
-    // Start unchanged. "changed to <same time>" would read as no change,
-    // so name the part that moved.
-    if (typeof oldEnd === 'string' && typeof newEnd === 'string' && oldEnd !== newEnd) {
-      const newEndWhen = formatTimeOnly(newEnd, timeZone);
-      return { title: 'Shift Updated', body: `Your ${oldWhen} shift now ends at ${newEndWhen}.` };
-    }
-    return { title: 'Shift Updated', body: `Your ${oldWhen} shift was updated.` };
-  }
-  return { title: 'Shift Updated', body: 'Your shift changed.' };
 }

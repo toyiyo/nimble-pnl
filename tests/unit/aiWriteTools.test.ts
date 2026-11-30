@@ -33,6 +33,7 @@ describe('aiWriteTools', () => {
   });
 
   it('holds the eight write tools', () => {
+  it('holds the six write tools', () => {
     expect([...WRITE_TOOL_NAMES].sort()).toEqual([
       'add_availability_exception',
       'batch_categorize_pos_sales',
@@ -40,6 +41,7 @@ describe('aiWriteTools', () => {
       'create_categorization_rule',
       'create_shift_template',
       'delete_shift_template',
+      'publish_week',
       'update_availability',
       'update_shift_template',
     ]);

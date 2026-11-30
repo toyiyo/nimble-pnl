@@ -12,16 +12,16 @@ import {
   daysBetweenYmd,
   restaurantDayBounds,
 } from '../_shared/restaurantDate.ts';
-import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs } from '../_shared/scheduleOverview.ts';
-import { MAX_TOOL_TEXT_CHARS } from '../_shared/mcpHandler.ts';
+import { scheduleOverviewDays, groupShiftsByRestaurantDay, scheduledCostInputs, fitOverviewToLimit, OVERVIEW_TEXT_LIMIT, type ScheduleOverviewData } from '../_shared/scheduleOverview.ts';
 import { runGetSchedulingContext } from '../_shared/schedulingContextTool.ts';
 import { canUseAvailabilityTool, isAvailabilityTool, runAvailabilityTool } from '../_shared/mcpAvailabilityTools.ts';
 import { runFindCoverage } from '../_shared/mcpFindCoverageTool.ts';
 import { runShiftTemplateTool } from '../_shared/mcpShiftTemplateTools.ts';
 import { isShiftTemplateTool } from '../_shared/shiftTemplateToolDefs.ts';
+import { runPublishTool } from '../_shared/mcpPublishDeps.ts';
 import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
-  buildConflictIndex, attachConflicts, compactConflictsToFit, loadNeighborShifts, loadShiftConflicts, withNeighbors,
+  buildConflictIndex, attachConflicts, loadNeighborShifts, loadShiftConflicts, withNeighbors,
 } from '../_shared/shiftConflictFlags.ts';
 import { buildTimePunchShifts } from '../_shared/timePunchShifts.ts';
 import { resolveRestaurantTimeZone } from '../_shared/timezone.ts';
@@ -2268,9 +2268,6 @@ async function executeGetTimePunches(
   };
 }
 
-// The overview data stays below the connector text cap. The margin holds the evidence.
-const OVERVIEW_TEXT_LIMIT = MAX_TOOL_TEXT_CHARS - 2000;
-
 /**
  * Execute get_schedule_overview tool
  * Shows scheduled shifts and projected labor costs
@@ -2351,18 +2348,32 @@ async function executeGetScheduleOverview(
   // Group shifts by restaurant calendar day
   const shiftsByDate = groupShiftsByRestaurantDay(shifts, restaurantTimeZone);
 
+  const overview: ScheduleOverviewData = {
+    period,
+    start_date: startDateStr,
+    end_date: endDateStr,
+    total_shifts: shifts.length,
+    shifts_by_date: shiftsByDate,
+    conflicted_shift_count: conflictedShiftCount,
+    projected_labor_costs: projectedCosts,
+    pay_hidden: include_projected_costs && !hasPayRates ? payHidden() : undefined,
+  };
+  const data = fitOverviewToLimit(overview, OVERVIEW_TEXT_LIMIT);
+  if (data.truncated) {
+    // Counts only, no shift rows: this shows how often restaurants reach the limit.
+    console.warn(JSON.stringify({
+      event: 'schedule_overview_truncated',
+      restaurant_id: restaurantId,
+      period,
+      shifts_shown: data.shifts_shown,
+      shifts_omitted: data.shifts_omitted,
+      branch: data.omitted_fields ? 'counts_only' : data.partial_day ? 'partial_day' : data.shifts_shown === 0 ? 'no_rows' : 'days',
+    }));
+  }
+
   return {
     ok: true,
-    data: compactConflictsToFit({
-      period,
-      start_date: startDateStr,
-      end_date: endDateStr,
-      total_shifts: shifts.length,
-      shifts_by_date: shiftsByDate,
-      conflicted_shift_count: conflictedShiftCount,
-      projected_labor_costs: projectedCosts,
-      pay_hidden: include_projected_costs && !hasPayRates ? payHidden() : undefined,
-    }, OVERVIEW_TEXT_LIMIT),
+    data,
     evidence: [
       { table: 'shifts', summary: `${shifts.length} scheduled shifts from ${startDateStr} to ${endDateStr}` },
       { table: 'shifts', summary: `${conflictedShiftCount} shifts with conflicts` },
@@ -3779,6 +3790,7 @@ function toolErrorResponse(status: number, error: Record<string, unknown>): Resp
 }
 
 serve(async (req) => {
+  const requestStartedAt = Date.now();
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -4007,6 +4019,12 @@ serve(async (req) => {
       case 'delete_shift_template':
         result = await runShiftTemplateTool(tool_name, args, restaurant_id, supabase, restaurantTimeZone);
         break;
+      case 'publish_week':
+      case 'get_week_change_log':
+      case 'get_pending_notifications': {
+        result = await runPublishTool(tool_name, args, restaurant_id, supabase, authHeader, requestStartedAt);
+        break;
+      }
       default:
         throw new Error(`Unknown tool: ${tool_name}`);
     }

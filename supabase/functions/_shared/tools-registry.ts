@@ -1269,7 +1269,8 @@ export async function hasEditSchedulingCapability(
 }
 
 /**
- * Resolves one named capability for the calling user. Fails closed: only `data === true` grants access. Logs an RPC failure.
+ * Resolves one named capability for the calling user. Fails closed: an RPC error gives false,
+ * also when `data` is true. Only `data === true` without an error grants access. Logs an RPC failure.
  */
 export async function hasCapability(
   restaurantId: string,
@@ -1283,6 +1284,7 @@ export async function hasCapability(
       restaurantId,
       error: result.error,
     });
+    return false;
   }
 
   return result.data === true;

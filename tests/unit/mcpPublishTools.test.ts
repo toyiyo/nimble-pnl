@@ -690,22 +690,34 @@ describe('runPublishWeek', () => {
     let t = 1_000_000;
     const fake = fakeSupabase(baseTables(), { publish_schedule: { data: 'pub-1', error: null } });
     // The count read never answers; the bound is the time left before answerBy.
+    // The read moves the clock past answerBy while it waits, the same as a
+    // slow database: the count uses the whole budget.
     const slow = fake.from;
     fake.client.from = vi.fn((table: string) => {
       const b = slow(table) as Record<string, unknown>;
-      if (table === 'schedule_publications') b.then = () => new Promise(() => {});
+      if (table === 'schedule_publications') {
+        b.then = () => {
+          t += 30;
+          return new Promise(() => {});
+        };
+      }
       return b;
     }) as typeof fake.client.from;
-    const invokeNotify = vi.fn(async () => ({ status: 200, body: { sent: 0, failed: 0, nothingToSend: true, recipients: [] } }));
+    // The notifier never answers, so only the budget can end the wait.
+    const invokeNotify = vi.fn(() => new Promise<never>(() => {}));
+    const started = Date.now();
     const out = await runPublishWeek(
       { week_start: '2030-01-07', confirmed: true },
       R,
-      deps(fake, { invokeNotify, answerBy: t + 30, clock: () => t }),
+      deps(fake, { invokeNotify, answerBy: t + 30, clock: () => t, notifyWaitMs: 5_000 }),
     );
-    t += 1;
     expect(out.ok).toBe(true);
     expect(out.data.publication_id).toBe('pub-1');
     expect(out.data.shifts_published).toBeNull();
+    // No budget is left after the count, so the tool does not wait for the
+    // notifier (notifyWaitMs is 5 s) and reports the send as in progress.
+    expect(out.data.notifications).toBe('sending');
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 
   it('reports a notify error after a committed publish, without a throw', async () => {

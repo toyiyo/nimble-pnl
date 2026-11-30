@@ -404,8 +404,10 @@ first invariant.
   - `sending` while the 10-minute lease is live (the run can still mark it);
   - `retrying` after the lease, inside 60 minutes: the next claim sends it
     again with the same key, and Resend drops the copy;
-  - `in_doubt` after 60 minutes: nothing sends it again, and the manager must
-    ask the employee.
+  - `in_doubt` when both are true: the row is older than 60 minutes and no
+    claim lease is live. A claim taken at minute 59 renews the lease, so the
+    row reads `sending` until that lease ends, even past minute 60. After
+    that, nothing sends it again, and the manager must ask the employee.
 - **Push has no provider key.** Web push uses `tag = <row id>`. The browser
   replaces a visible notification with the same tag, so the employee sees one
   while the first push is shown. After the employee dismisses it, a resend of
@@ -662,6 +664,11 @@ Third review (CodeRabbit on `687a207`, 2026-11-29):
     any notification (finding 4744737918). The old employee's only pair is
     then the reassignment row, whose before snapshot is cancelled, so the
     removal is skipped. The fix changes both recipient branches.
+  - The preview of an uncertain retry whose frozen change set holds a pair
+    that is now void (finding 4744737831, follow-up). The pending reader
+    leaves the void pair out, but the claim sends the frozen set again under
+    the same key. The preview then shows less than the retry sends. A full
+    preview needs a read of the frozen sets by notification id.
 
 ## Decisions (approved by the user, 2026-11-28)
 

@@ -102,7 +102,9 @@ const INSTRUCTIONS =
   'get_hourly_sales for sales by time of day. Call get_scheduling_context ' +
   'before you propose or change a schedule. Time off and availability ' +
   'conflicts show on the schedule grid. Overlap and short-rest flags are ' +
-  'editor rules: the grid does not show them.';
+  'editor rules: the grid does not show them. For a shift change, send the ' +
+  'preview_token of the preview in the confirm, and on STALE_PREVIEW show a ' +
+  'new preview.';
 
 export interface Membership {
   restaurant_id: string;
@@ -293,6 +295,19 @@ function forwardErrorMessage(body: unknown, status: number): string {
   return `The tool failed (HTTP ${status}).`;
 }
 
+/**
+ * The tool error text for Claude. It keeps the error code (for example
+ * STALE_PREVIEW), because the server instructions tell Claude to act on it.
+ */
+function forwardErrorText(body: unknown, status: number): string {
+  const message = forwardErrorMessage(body, status);
+  if (body && typeof body === 'object' && 'error' in body) {
+    const error = (body as { error?: { code?: unknown } }).error;
+    if (error && typeof error.code === 'string' && error.code) return `${error.code}: ${message}`;
+  }
+  return message;
+}
+
 async function callTool(
   name: string,
   args: Record<string, unknown>,
@@ -358,7 +373,7 @@ async function callTool(
 
   const body = response.body as { ok?: unknown; data?: unknown } | null;
   if (response.status >= 400 || !body || body.ok !== true) {
-    return toolText(forwardErrorMessage(response.body, response.status), true);
+    return toolText(forwardErrorText(response.body, response.status), true);
   }
   return toolText(body.data ?? null);
 }

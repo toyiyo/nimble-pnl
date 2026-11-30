@@ -644,29 +644,48 @@ describe('useValidatedShiftMutations — forceUpdateTime', () => {
     const { result } = renderPipeline([], checkConflicts);
     const shift = makeShift({ id: 'shift-9' });
 
-    const updated = await result.current.forceUpdateTime({
+    const outcome = await result.current.forceUpdateTime({
       shift,
       startIso: '2026-02-01T15:00:00.000Z',
       endIso: '2026-02-01T23:00:00.000Z',
       businessDate: '2026-02-01',
     });
 
-    expect(updated).toBe(true);
+    expect(outcome.updated).toBe(true);
     expect(mockUpdateMutateAsync).toHaveBeenCalledTimes(1);
   });
 
-  it('returns false with a lock validationResult for a locked shift', async () => {
+  it('returns the exact change-log key from the updated_at of the write', async () => {
+    mockUpdateMutateAsync.mockResolvedValue(
+      makeShift({ id: 'shift-9', updated_at: '2026-11-28T10:00:00.123456+00:00' }),
+    );
+    const { result } = renderPipeline([]);
+
+    const outcome = await result.current.forceUpdateTime({
+      shift: makeShift({ id: 'shift-9' }),
+      startIso: '2026-02-01T15:00:00.000Z',
+      endIso: '2026-02-01T23:00:00.000Z',
+      businessDate: '2026-02-01',
+    });
+
+    expect(outcome).toEqual({
+      updated: true,
+      changeLogKey: { changeType: 'updated', updatedAt: '2026-11-28T10:00:00.123456+00:00' },
+    });
+  });
+
+  it('returns updated: false with a lock validationResult for a locked shift', async () => {
     const { result } = renderPipeline([]);
     const lockedShift = makeShift({ id: 'shift-locked', locked: true });
 
-    const updated = await result.current.forceUpdateTime({
+    const outcome = await result.current.forceUpdateTime({
       shift: lockedShift,
       startIso: '2026-02-01T15:00:00.000Z',
       endIso: '2026-02-01T23:00:00.000Z',
       businessDate: '2026-02-01',
     });
 
-    expect(updated).toBe(false);
+    expect(outcome.updated).toBe(false);
     expect(mockUpdateMutateAsync).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(result.current.validationResult).toEqual(
@@ -682,7 +701,7 @@ describe('useValidatedShiftMutations — forceUpdateTime', () => {
     const { result } = renderPipeline([]);
     const lockedShift = makeShift({ id: 'shift-locked', locked: true });
 
-    const updated = await result.current.forceUpdateTime({
+    const outcome = await result.current.forceUpdateTime({
       shift: lockedShift,
       startIso: '2026-02-01T15:00:00.000Z',
       endIso: '2026-02-01T23:00:00.000Z',
@@ -690,7 +709,7 @@ describe('useValidatedShiftMutations — forceUpdateTime', () => {
       allowPublished: true,
     });
 
-    expect(updated).toBe(true);
+    expect(outcome.updated).toBe(true);
     expect(mockUpdateMutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'shift-locked', allowPublished: true }),
     );

@@ -8,6 +8,7 @@ import { generateRecurringDates } from '@/utils/recurrenceUtils';
 import { buildShiftDeletedInvoke, DeletableShift } from '@/lib/shiftDeleteNotification';
 import { ShiftInterval, formatLocalDate, formatLocalDateInTz, formatLocalHHMMInTz, localDayOffsetInTz, requireTz } from '@/lib/shiftInterval';
 import { EMPLOYEE_EMBED_COLUMNS } from '@/lib/employeeMaskedFields';
+import { deletedChangeLogKey, updatedChangeLogKey, type ChangeLogKeyResult } from '@/lib/scheduling/changeLogKey';
 
 import { Shift, RecurrencePattern } from '@/types/scheduling';
 import { Json } from '@/integrations/supabase/types';
@@ -440,7 +441,9 @@ export function useDeleteShift(options: UseDeleteShiftOptions = {}) {
         .delete()
         .eq('id', id)
         .eq('restaurant_id', restaurantId)
-        .select('id');
+        // `updated_at` is the deleted row's value. It equals
+        // `before_data.updated_at` in the change-log row of this delete.
+        .select('id, updated_at');
 
       if (error) throw error;
 
@@ -449,7 +452,12 @@ export function useDeleteShift(options: UseDeleteShiftOptions = {}) {
       // RLS) returns error:null with zero rows — notifying there would send a
       // false "shift removed" message to the employee.
       const deletedCount = deletedRows?.length ?? 0;
-      return { id, restaurantId, shift: deletedCount > 0 ? shift : undefined };
+      return {
+        id,
+        restaurantId,
+        shift: deletedCount > 0 ? shift : undefined,
+        changeLogKey: deletedChangeLogKey(deletedRows?.[0]?.updated_at),
+      };
     },
     onSuccess: (data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['shifts', data.restaurantId] });
@@ -508,6 +516,12 @@ interface SeriesOperationResult {
   updatedCount?: number;
   lockedCount: number;
   restaurantId: string;
+  /**
+   * Exact key of the change-log row for `shift`, or `null` when no row
+   * changed. Set only for the 'this' scope, which writes one row directly.
+   * The series RPCs return counts only, so the key stays `undefined`.
+   */
+  changeLogKey?: ChangeLogKeyResult;
 }
 
 /**
@@ -523,14 +537,20 @@ export function useDeleteShiftSeries() {
   return useMutation({
     mutationFn: async ({ shift, scope, restaurantId, allowPublished }: SeriesOperationParams): Promise<SeriesOperationResult> => {
       if (scope === 'this') {
-        const { error } = await supabase
+        const { data: deletedRows, error } = await supabase
           .from('shifts')
           .delete()
           .eq('id', shift.id)
-          .eq('restaurant_id', restaurantId);
+          .eq('restaurant_id', restaurantId)
+          .select('id, updated_at');
 
         if (error) throw error;
-        return { deletedCount: 1, lockedCount: 0, restaurantId };
+        return {
+          deletedCount: deletedRows?.length ?? 0,
+          lockedCount: 0,
+          restaurantId,
+          changeLogKey: deletedChangeLogKey(deletedRows?.[0]?.updated_at),
+        };
       }
 
       const parentId = getSeriesParentId(shift);
@@ -666,7 +686,12 @@ export function useUpdateShiftSeries() {
           .select();
 
         if (error) throw error;
-        return { updatedCount: data?.length || 0, lockedCount: 0, restaurantId };
+        return {
+          updatedCount: data?.length || 0,
+          lockedCount: 0,
+          restaurantId,
+          changeLogKey: updatedChangeLogKey(data?.[0]?.updated_at),
+        };
       }
 
       const parentId = getSeriesParentId(shift);

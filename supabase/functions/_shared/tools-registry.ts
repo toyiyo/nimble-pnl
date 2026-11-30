@@ -4,6 +4,8 @@ import { PAY_HIDDEN_TOOL_HINT } from './payHidden.ts';
 import { AVAILABILITY_TOOL_DEFINITIONS, AVAILABILITY_WRITE_TOOLS } from './mcpAvailabilityTools.ts';
 import { MAX_CONSECUTIVE_DAYS } from './schedule-validator.ts';
 import { MIN_REST_HOURS } from './shiftWarnings.ts';
+import { PUBLISH_TOOL_DEFINITIONS, PUBLISH_TOOL_NAMES, PUBLISH_WRITE_TOOL_NAMES } from './publishToolDefinitions.ts';
+import { SCHEDULE_WRITE_TOOL_DEFINITIONS, SCHEDULE_WRITE_TOOL_NAMES } from './mcpScheduleWriteToolDefs.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -949,7 +951,8 @@ export function getTools(
           },
           required: ['rule_name', 'pattern_type', 'pattern_value', 'category_id']
         }
-      }
+      },
+      ...PUBLISH_TOOL_DEFINITIONS
     );
   }
 
@@ -980,6 +983,9 @@ export function getTools(
   // rejected as TOOL_PERMISSION_DENIED.
   // The availability tools have their own gate (canUseAvailabilityTool).
   tools.push(...AVAILABILITY_TOOL_DEFINITIONS);
+  // The shift tools are for every role. The dispatcher gates them on
+  // edit:scheduling, so a custom area role with scheduling: manage sees them.
+  tools.push(...SCHEDULE_WRITE_TOOL_DEFINITIONS);
 
   const visible = tools.filter((tool) => {
     if (options.hasSchedulingOrPayroll === false) {
@@ -1008,6 +1014,8 @@ export const WRITE_TOOLS: readonly string[] = [
   // of AVAILABILITY_WRITE_TOOLS here can run before that module is ready.
   'update_availability',
   'add_availability_exception',
+  ...PUBLISH_WRITE_TOOL_NAMES,
+  ...SCHEDULE_WRITE_TOOL_NAMES,
 ];
 
 /**
@@ -1063,7 +1071,8 @@ export function canUseTool(toolName: string, userRole: string): boolean {
     'list_categories',                  // Chart of accounts lookup - manager+
     'batch_categorize_transactions',    // Action: categorize bank txns - manager+
     'batch_categorize_pos_sales',       // Action: categorize POS sales - manager+
-    'create_categorization_rule'        // Action: create rules - manager+
+    'create_categorization_rule',       // Action: create rules - manager+
+    ...PUBLISH_TOOL_NAMES               // Publish and notification tools - manager+
   ];
 
   if (managerOwnerTools.includes(toolName)) {

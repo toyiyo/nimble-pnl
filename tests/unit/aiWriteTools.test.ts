@@ -1,10 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import { getTools } from '../../supabase/functions/_shared/tools-registry';
 import { WRITE_TOOL_NAMES, isWriteTool } from '../../supabase/functions/_shared/aiWriteTools';
+import { isMcpOnlyTool } from '../../supabase/functions/_shared/mcpScheduleWriteToolDefs';
 
-/** The registry tools that take a `confirmed` argument. These tools change data. */
+/**
+ * The registry tools of the in-app chat that take a `confirmed` argument.
+ * These tools change data. The shift tools are for the connector only (D4).
+ */
 function toolsWithConfirmed(): string[] {
   return getTools('', 'owner')
+    .filter((tool) => !isMcpOnlyTool(tool.name))
     .filter((tool) => {
       const properties = (tool.parameters as { properties?: Record<string, unknown> })?.properties ?? {};
       return Object.prototype.hasOwnProperty.call(properties, 'confirmed');
@@ -27,12 +32,13 @@ describe('aiWriteTools', () => {
     }
   });
 
-  it('holds the five write tools', () => {
+  it('holds the six write tools', () => {
     expect([...WRITE_TOOL_NAMES].sort()).toEqual([
       'add_availability_exception',
       'batch_categorize_pos_sales',
       'batch_categorize_transactions',
       'create_categorization_rule',
+      'publish_week',
       'update_availability',
     ]);
   });

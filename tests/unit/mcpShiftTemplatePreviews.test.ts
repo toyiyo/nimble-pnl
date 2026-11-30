@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import {
   buildCreatePreview,
   buildUpdatePreview,
@@ -10,6 +10,18 @@ import {
 } from '../../supabase/functions/_shared/mcpShiftTemplateTools.ts';
 
 const TZ = 'America/New_York';
+// A host zone that differs from TZ. A formatter that uses the host zone then gives other times.
+const HOST_TZ = 'Asia/Tokyo';
+
+/** The UTC offset in minutes of `zone` at `iso`, from Intl. */
+function offsetMinutes(iso: string, zone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(new Date(iso));
+  const name = parts.find((p) => p.type === 'timeZoneName')?.value ?? 'GMT';
+  const match = /GMT([+-])(\d{2}):(\d{2})/.exec(name);
+  if (!match) return 0;
+  const minutes = Number(match[2]) * 60 + Number(match[3]);
+  return match[1] === '-' ? -minutes : minutes;
+}
 const ID = '22222222-2222-2222-2222-222222222222';
 
 function normalized(over: Partial<NormalizedTemplate> = {}): NormalizedTemplate {
@@ -115,44 +127,67 @@ describe('buildUpdatePreview', () => {
     expect(preview.templates[0].changes).toEqual({});
   });
 
-  it('lists linked shifts in local time when the hours change', () => {
+  it('shows a change from a stored time with seconds to the same minute', () => {
     const preview = buildUpdatePreview(
-      [
-        {
-          current: current(),
-          merged: merged({ start_time: '10:00' }),
-          linkedShifts: {
-            count: 12,
-            samples: [
-              {
-                start_time: '2026-12-01T16:00:00Z',
-                end_time: '2026-12-01T20:00:00Z',
-                employee_name: 'Ana Ruiz',
-                is_published: true,
-              },
-              {
-                start_time: '2026-12-02T03:30:00Z',
-                end_time: '2026-12-02T06:00:00Z',
-                employee_name: null,
-                is_published: false,
-              },
-            ],
-          },
-        },
-      ],
+      [{ current: current({ start_time: '11:00:30' }), merged: merged({ start_time: '11:00' }) }],
       TZ,
     );
-    const row = preview.templates[0];
-    expect(row.changes.start_time).toEqual({ before: '11:00', after: '10:00' });
-    expect(row.linked_shifts?.count).toBe(12);
-    expect(row.linked_shifts?.samples).toEqual([
-      { date: '2026-12-01', start: '11:00', end: '15:00', employee_name: 'Ana Ruiz', published: true },
-      { date: '2026-12-01', start: '22:30', end: '01:00', employee_name: null, published: false },
-    ]);
-    const notes = row.linked_shifts?.notes.join(' ') ?? '';
-    expect(notes).toContain('keep their current hours');
-    expect(notes).toContain('drifted');
-    expect(notes).toContain('planner edit dialog');
+    expect(preview.templates[0].changes).toEqual({ start_time: { before: '11:00:30', after: '11:00' } });
+  });
+
+  describe('under a host zone that differs from the restaurant zone', () => {
+    const originalTz = process.env.TZ;
+    afterEach(() => {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    });
+
+    it('lists linked shifts in local time when the hours change', () => {
+      process.env.TZ = HOST_TZ;
+      for (const instant of ['2026-12-01T16:00:00Z', '2026-12-02T03:30:00Z']) {
+        // getTimezoneOffset is minutes behind UTC, so negate it.
+        const hostOffset = -new Date(instant).getTimezoneOffset();
+        expect(hostOffset).toBe(offsetMinutes(instant, HOST_TZ));
+        expect(hostOffset).not.toBe(offsetMinutes(instant, TZ));
+      }
+      const preview = buildUpdatePreview(
+        [
+          {
+            current: current(),
+            merged: merged({ start_time: '10:00' }),
+            linkedShifts: {
+              count: 12,
+              samples: [
+                {
+                  start_time: '2026-12-01T16:00:00Z',
+                  end_time: '2026-12-01T20:00:00Z',
+                  employee_name: 'Ana Ruiz',
+                  is_published: true,
+                },
+                {
+                  start_time: '2026-12-02T03:30:00Z',
+                  end_time: '2026-12-02T06:00:00Z',
+                  employee_name: null,
+                  is_published: false,
+                },
+              ],
+            },
+          },
+        ],
+        TZ,
+      );
+      const row = preview.templates[0];
+      expect(row.changes.start_time).toEqual({ before: '11:00', after: '10:00' });
+      expect(row.linked_shifts?.count).toBe(12);
+      expect(row.linked_shifts?.samples).toEqual([
+        { date: '2026-12-01', start: '11:00', end: '15:00', employee_name: 'Ana Ruiz', published: true },
+        { date: '2026-12-01', start: '22:30', end: '01:00', employee_name: null, published: false },
+      ]);
+      const notes = row.linked_shifts?.notes.join(' ') ?? '';
+      expect(notes).toContain('keep their current hours');
+      expect(notes).toContain('drifted');
+      expect(notes).toContain('planner edit dialog');
+    });
   });
 
   it('caps the samples at 10', () => {
@@ -183,7 +218,7 @@ describe('buildUpdatePreview', () => {
     expect(preview.templates[0].linked_shifts).toBeUndefined();
   });
 
-  it('shows the open spots and the change per slot day when staff_needed changes', () => {
+  it('shows the open spots and labels the staff_needed change as a capacity change', () => {
     const preview = buildUpdatePreview(
       [{ current: current(), merged: merged({ capacity: 4 }), openSpots: 7 }],
       TZ,
@@ -191,9 +226,24 @@ describe('buildUpdatePreview', () => {
     expect(preview.templates[0].changes.staff_needed).toEqual({ before: 2, after: 4 });
     expect(preview.templates[0].open_spots).toEqual({
       upcoming_open_spots_28_days: 7,
-      change_per_slot_day: 2,
-      text: 'The template has 7 open spots in the next 28 days. Each slot day changes by +2 spots.',
+      capacity_change_per_slot_day: 2,
+      text:
+        'The template has 7 open spots in the next 28 days. ' +
+        'The capacity of each slot day changes by +2 staff spots. ' +
+        'This is not the open-spot change: filled spots stay filled, so the open spots can change by less.',
     });
+  });
+
+  it('does not report a capacity cut as an open-spot loss when every slot is full', () => {
+    const preview = buildUpdatePreview(
+      [{ current: current({ capacity: 4 }), merged: merged({ capacity: 1 }), openSpots: 0 }],
+      TZ,
+    );
+    const spots = preview.templates[0].open_spots;
+    expect(spots).not.toHaveProperty('change_per_slot_day');
+    expect(spots?.capacity_change_per_slot_day).toBe(-3);
+    expect(spots?.upcoming_open_spots_28_days).toBe(0);
+    expect(spots?.text).toContain('capacity of each slot day changes by -3 staff spots');
   });
 
   it('does not claim extra open spots when the same update hides the template', () => {
@@ -203,7 +253,7 @@ describe('buildUpdatePreview', () => {
     );
     expect(preview.templates[0].open_spots).toEqual({
       upcoming_open_spots_28_days: 7,
-      change_per_slot_day: null,
+      capacity_change_per_slot_day: null,
       text:
         'The template is hidden after the update, so it gives no open spots. ' +
         'Its 7 open spots in the next 28 days go away. ' +

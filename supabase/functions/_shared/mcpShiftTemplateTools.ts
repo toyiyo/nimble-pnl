@@ -538,8 +538,11 @@ export interface UpdatePreviewRow {
   changes: Record<string, FieldChange>;
   /** `notes` is absent when the preview holds one shared `linked_shift_notes` list. */
   linked_shifts?: { count: number; samples: LocalShiftSample[]; notes?: string[] };
-  /** `change_per_slot_day` is null when the template is hidden after the update. */
-  open_spots?: { upcoming_open_spots_28_days: number; change_per_slot_day: number | null; text: string };
+  /**
+   * `capacity_change_per_slot_day` is the staff_needed change, not an open-spot
+   * change: filled spots stay filled. It is null when the template is hidden after the update.
+   */
+  open_spots?: { upcoming_open_spots_28_days: number; capacity_change_per_slot_day: number | null; text: string };
 }
 
 export interface UpdatePreviewInput {
@@ -693,6 +696,12 @@ function diffRow(current: TemplateRow, merged: MergedTemplate): Record<string, F
   return changes;
 }
 
+/** True when the update changes the days or the hours of the template. */
+export function hoursChanged(current: TemplateRow, merged: MergedTemplate): boolean {
+  const changes = diffRow(current, merged);
+  return 'days' in changes || 'start_time' in changes || 'end_time' in changes;
+}
+
 export function buildUpdatePreview(
   items: UpdatePreviewInput[],
   tz: string,
@@ -701,8 +710,8 @@ export function buildUpdatePreview(
   const templates = items.map(({ current, merged, linkedShifts, openSpots }) => {
     const changes = diffRow(current, merged);
     const row: UpdatePreviewRow = { template_id: current.id, name: merged.name, changes };
-    const hoursChanged = 'days' in changes || 'start_time' in changes || 'end_time' in changes;
-    if (hoursChanged && linkedShifts) {
+    const hoursChange = 'days' in changes || 'start_time' in changes || 'end_time' in changes;
+    if (hoursChange && linkedShifts) {
       row.linked_shifts = {
         count: linkedShifts.count,
         samples: linkedShifts.samples.slice(0, Math.min(maxSamples, MAX_SHIFT_SAMPLES)).map((s) => toLocalSample(s, tz)),
@@ -718,7 +727,7 @@ export function buildUpdatePreview(
   return preview;
 }
 
-/** The open-spot effect of a staff_needed change. A hidden template has no open spots. */
+/** The capacity effect of a staff_needed change. A hidden template has no open spots. */
 function openSpotsChange(
   current: TemplateRow,
   merged: MergedTemplate,
@@ -728,7 +737,7 @@ function openSpotsChange(
     const lost = current.is_active ? `Its ${plural(open, 'open spot')} in the next 28 days go away. ` : '';
     return {
       upcoming_open_spots_28_days: open,
-      change_per_slot_day: null,
+      capacity_change_per_slot_day: null,
       text:
         `The template is hidden after the update, so it gives no open spots. ${lost}` +
         'The new staff_needed applies when the template is active again.',
@@ -738,10 +747,11 @@ function openSpotsChange(
   const sign = delta > 0 ? '+' : '';
   return {
     upcoming_open_spots_28_days: open,
-    change_per_slot_day: delta,
+    capacity_change_per_slot_day: delta,
     text:
       `The template has ${plural(open, 'open spot')} in the next 28 days. ` +
-      `Each slot day changes by ${sign}${delta} spots.`,
+      `The capacity of each slot day changes by ${sign}${delta} staff spots. ` +
+      'This is not the open-spot change: filled spots stay filled, so the open spots can change by less.',
   };
 }
 
@@ -818,7 +828,6 @@ const CURSOR_RE = /^\d{1,9}$/;
 // fit below this budget. The margin covers the result wrapper.
 export const PREVIEW_TEXT_BUDGET = 36_000;
 const OPEN_SPOT_DAYS = 28;
-const SAMPLE_QUERY_CAP = 500;
 const WRITE_RPC_BY_TOOL: Record<ShiftTemplateWriteToolName, string> = {
   create_shift_template: 'mcp_create_shift_templates',
   update_shift_template: 'mcp_update_shift_templates',
@@ -909,30 +918,40 @@ async function loadOpenSpots(supabase: Client, restaurantId: string, tz: string,
   return out;
 }
 
+/**
+ * The first future linked shifts of each template, at most MAX_SHIFT_SAMPLES
+ * per template. One query per template: a template with many shifts then
+ * cannot take the samples of another template.
+ */
 async function loadShiftSamples(
   supabase: Client,
   restaurantId: string,
   ids: string[],
   now: Date,
 ): Promise<Map<string, LinkedShiftSample[]>> {
-  const res = await supabase
-    .from('shifts')
-    .select('shift_template_id, start_time, end_time, is_published, employee:employees(name)')
-    .eq('restaurant_id', restaurantId)
-    .in('shift_template_id', ids)
-    .gt('start_time', now.toISOString())
-    .order('start_time')
-    .limit(SAMPLE_QUERY_CAP);
-  const rows = must<
-    { shift_template_id: string; start_time: string; end_time: string; is_published: boolean; employee: { name: string } | null }[]
-  >(res, 'linked shifts');
-  const out = new Map<string, LinkedShiftSample[]>();
-  for (const r of rows) {
-    const list = out.get(r.shift_template_id) ?? [];
-    list.push({ start_time: r.start_time, end_time: r.end_time, employee_name: r.employee?.name ?? null, is_published: r.is_published });
-    out.set(r.shift_template_id, list);
-  }
-  return out;
+  const lists = await Promise.all(
+    ids.map(async (id) => {
+      const res = await supabase
+        .from('shifts')
+        .select('start_time, end_time, is_published, employee:employees(name)')
+        .eq('restaurant_id', restaurantId)
+        .eq('shift_template_id', id)
+        .gt('start_time', now.toISOString())
+        .order('start_time')
+        .limit(MAX_SHIFT_SAMPLES);
+      const rows = must<
+        { start_time: string; end_time: string; is_published: boolean; employee: { name: string } | null }[]
+      >(res, 'linked shifts');
+      const samples: LinkedShiftSample[] = rows.map((r) => ({
+        start_time: r.start_time,
+        end_time: r.end_time,
+        employee_name: r.employee?.name ?? null,
+        is_published: r.is_published,
+      }));
+      return [id, samples] as const;
+    }),
+  );
+  return new Map(lists);
 }
 
 async function loadPendingClaimNames(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, string[]>> {
@@ -1100,12 +1119,15 @@ async function runCreate(ctx: WriteContext): Promise<ToolResult> {
 function readIds(value: unknown, field: string): { ids: string[] } | { error: string } {
   const countError = checkRowCount(value, field);
   if (countError) return { error: countError };
-  const ids = value as unknown[];
-  const bad = ids.findIndex((id) => typeof id !== 'string' || !UUID_RE.test(id));
+  const raw = value as unknown[];
+  const bad = raw.findIndex((id) => typeof id !== 'string' || !UUID_RE.test(id));
   if (bad !== -1) return { error: `row ${bad}: template_id must be a template id (a uuid) from list_shift_templates` };
+  // Postgres returns a uuid in lowercase. Lowercase each id before the repeat
+  // check, the lookup, the args hash, and the token compare.
+  const ids = (raw as string[]).map((id) => id.toLowerCase());
   const repeated = ids.findIndex((id, index) => ids.indexOf(id) !== index);
   if (repeated !== -1) return { error: `row ${repeated}: template ${ids[repeated]} is repeated; send each template once` };
-  return { ids: ids as string[] };
+  return { ids };
 }
 
 function notFound(ids: string[], found: TemplateRow[]): ToolResult | null {
@@ -1115,6 +1137,20 @@ function notFound(ids: string[], found: TemplateRow[]): ToolResult | null {
     .filter(({ id }) => !known.has(id))
     .map(({ id, index }) => ({ index, field: 'template_id', message: `row ${index}: template ${id} is not in this restaurant` }));
   return errors.length ? fail('NOT_FOUND', 'One or more templates are not in this restaurant. No row changed.', { errors }) : null;
+}
+
+/**
+ * The preview shows the first template read. The token uses the impact read.
+ * Read the rows again after the impact read: a changed or missing updated_at
+ * means an edit between the reads. Then stop with STALE_PREVIEW, so that the
+ * token never holds a version that the preview did not show.
+ */
+async function assertUnchangedSinceRead(ctx: WriteContext, ids: string[], shown: Map<string, TemplateRow>): Promise<void> {
+  const again = await loadTemplates(ctx.supabase, ctx.restaurantId, ids);
+  const stampNow = new Map(again.map((r) => [r.id, r.updated_at]));
+  if (ids.some((id) => stampNow.get(id) !== shown.get(id)?.updated_at)) {
+    throw new ToolResultSignal(fail('STALE_PREVIEW', SQLSTATE_HINTS.STALE_PREVIEW));
+  }
 }
 
 async function runUpdate(ctx: WriteContext): Promise<ToolResult> {
@@ -1148,20 +1184,15 @@ async function runUpdate(ctx: WriteContext): Promise<ToolResult> {
       const existing = await loadActiveSlots(ctx.supabase, ctx.restaurantId);
       const slotErrors = checkSlotsInOrder(merged.map((m) => ({ id: m.id, key: slotKey(m), active: m.is_active })), existing);
       if (slotErrors.length) throw new ToolResultSignal(rowErrors(slotErrors));
-      const hoursTouched = patches.some((p) => p.days !== undefined || p.start_time !== undefined || p.end_time !== undefined);
+      // Load samples only for the templates whose days or hours change.
+      const hoursIds = merged.filter((m) => hoursChanged(byId.get(m.id)!, m)).map((m) => m.id);
       const staffTouched = patches.some((p) => p.staff_needed !== undefined);
       const [impact, samples, spots] = await Promise.all([
         loadImpact(ctx.supabase, ctx.restaurantId, ids),
-        hoursTouched ? loadShiftSamples(ctx.supabase, ctx.restaurantId, ids, ctx.now) : Promise.resolve(new Map()),
+        loadShiftSamples(ctx.supabase, ctx.restaurantId, hoursIds, ctx.now),
         staffTouched ? loadOpenSpots(ctx.supabase, ctx.restaurantId, ctx.tz, ctx.now) : Promise.resolve(new Map()),
       ]);
-      // The diff uses the first read. The token uses the impact read. Read the
-      // rows again: a changed updated_at means an edit between the reads.
-      const again = await loadTemplates(ctx.supabase, ctx.restaurantId, ids);
-      const stampNow = new Map(again.map((r) => [r.id, r.updated_at]));
-      if (ids.some((id) => stampNow.get(id) !== byId.get(id)!.updated_at)) {
-        throw new ToolResultSignal(fail('STALE_PREVIEW', SQLSTATE_HINTS.STALE_PREVIEW));
-      }
+      await assertUnchangedSinceRead(ctx, ids, byId);
       const items = merged.map((m) => ({
         current: byId.get(m.id)!,
         merged: m,
@@ -1223,6 +1254,7 @@ async function runDelete(ctx: WriteContext): Promise<ToolResult> {
         }
         items.push({ template, impact: row, pendingClaimNames: names.get(id) ?? [], openSpots: spots.get(id) ?? 0 });
       }
+      await assertUnchangedSinceRead(ctx, ids, byId);
       const rows = items.map(({ impact: i }) =>
         mode === 'delete'
           ? { id: i.template_id, updated_at: i.updated_at_text, shifts_hash: i.shifts_hash, claims_hash: i.claims_hash }

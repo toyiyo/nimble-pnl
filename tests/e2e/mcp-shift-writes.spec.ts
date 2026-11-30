@@ -213,7 +213,10 @@ test.describe('MCP shift write tools through ai-execute-tool', () => {
         p_notes: null,
       });
       expect(publishError).toBeNull();
-      expect(await changeLogs(seed.restaurantId, shiftId)).toHaveLength(0);
+      // The publish flip logs one `published` row (the notification ledger,
+      // PR 888), and no `updated` row.
+      const published = await changeLogs(seed.restaurantId, shiftId);
+      expect(published.map((l) => l.change_type)).toEqual(['published']);
 
       const callTool = (args: Record<string, unknown>) =>
         request.post(`${SUPABASE_URL()}/functions/v1/ai-execute-tool`, {
@@ -245,9 +248,11 @@ test.describe('MCP shift write tools through ai-execute-tool', () => {
       expect((updated[0].after_data as { employee_id: string }).employee_id).toBe(toId);
 
       // notify-shift-changed keeps notified_at only when a send reaches somebody.
-      // Local Supabase has no email key and no push subscription, so it can be `failed`.
+      // Local Supabase has no email key and no push subscription. The ledger
+      // notifier then records both employees as `skipped` (no channel), which
+      // answers 200 with nothing sent: `none_needed`.
       const status = confirm.data.notification.status as string;
-      expect(['sent', 'partial', 'failed']).toContain(status);
+      expect(['sent', 'partial', 'failed', 'none_needed']).toContain(status);
       if (status === 'sent' || status === 'partial') {
         expect(updated[0].notified_at).not.toBeNull();
       } else {

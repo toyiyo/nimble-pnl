@@ -95,6 +95,9 @@ Init == /\ t1Exists = TRUE
 \* preview:true. Read-only. It reads t1, its linked shifts and its pending
 \* claims (the same reads as useTemplateDeletionImpact.ts), and the slots of
 \* the New rows. It returns the fingerprint inside preview_token.
+\* Source: supabase/functions/_shared/mcpShiftTemplateTools.ts:1227 (create preview), supabase/functions/_shared/mcpShiftTemplateTools.ts:1301 (update preview),
+\*         supabase/functions/_shared/mcpShiftTemplateTools.ts:1349 (delete preview), supabase/functions/_shared/mcpShiftTemplateTools.ts:907 (impact RPC call),
+\*         supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:36 (mcp_shift_template_impact).
 Preview(op) == /\ mcpPc = "idle"
                /\ op = "create" \/ t1Exists
                /\ mcpOp' = op
@@ -105,6 +108,11 @@ Preview(op) == /\ mcpPc = "idle"
 
 \* confirmed:true for update or delete. One RPC transaction.
 \* StaleCheck: SELECT ... FOR UPDATE on t1, then compare with the fingerprint.
+\* Source: supabase/functions/_shared/mcpShiftTemplateTools.ts:1038 (write RPC call), supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:278 (FOR UPDATE on the templates),
+\*         supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:443 (update stale check), supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:533 (hard delete locks the shifts),
+\*         supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:542 (delete stale check), supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:572 (DELETE).
+\* StaleCheck = FALSE removes the guards at supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:443 and supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:542.
+\* IdFingerprint = FALSE replaces the id hashes of supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:36 with counts.
 ConfirmT1 == /\ mcpPc = "previewed"
              /\ mcpOp \in {"update", "delete"}
              /\ LET ok == t1Exists /\ (~StaleCheck \/ Checked(Truth(mcpOp)) = Checked(snap))
@@ -127,6 +135,8 @@ ConfirmT1 == /\ mcpPc = "previewed"
 \* confirmed:true for the batch create, planned design: one transaction.
 \* The partial unique index uq_shift_templates_active_slot rejects a row
 \* whose slot is taken, and the error rolls back every row.
+\* Source: supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:376 (the row loop of mcp_create_shift_templates),
+\*         supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:381 (INSERT), supabase/migrations/20260528120000_shift_templates_idempotent_apply.sql:22 (index).
 ConfirmCreateAtomic ==
     /\ AtomicBatch
     /\ mcpPc = "previewed"
@@ -140,6 +150,8 @@ ConfirmCreateAtomic ==
                    writeQueue, uiPc, edits, staleCommit>>
 
 \* Counterfactual: one INSERT per row, each in its own request.
+\* It changes the transaction boundary of the loop at supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:376:
+\* each INSERT at supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:381 commits alone.
 StartCreateLoop ==
     /\ ~AtomicBatch
     /\ mcpPc = "previewed"
@@ -149,6 +161,7 @@ StartCreateLoop ==
     /\ UNCHANGED <<t1Exists, t1Ver, created, slotTaken, shiftTpl, claimSt,
                    mcpOp, snap, uiPc, edits, staleCommit>>
 
+\* Counterfactual: one INSERT of StartCreateLoop. Source: supabase/migrations/20261129160000_mcp_shift_template_rpcs.sql:381.
 CreateOne(n) ==
     /\ mcpPc = "writing"
     /\ n \in writeQueue
@@ -164,6 +177,8 @@ CreateOne(n) ==
 (* ---------------- Planner UI ---------------- *)
 
 \* updateMutation -> update_shift_template_with_cascade (bumps updated_at).
+\* Source: src/hooks/useShiftTemplates.tsx:249,
+\*         supabase/migrations/20260804130000_template_hours_cascade.sql:57.
 UiEdit == /\ t1Exists
           /\ edits < MaxEdits
           /\ t1Ver' = t1Ver + 1
@@ -172,6 +187,7 @@ UiEdit == /\ t1Exists
                          mcpOp, snap, writeQueue, uiPc, staleCommit>>
 
 \* deleteMutation: DELETE FROM shift_templates; FK actions in the same statement.
+\* Source: src/hooks/useShiftTemplates.tsx:419.
 UiDelete == /\ t1Exists
             /\ t1Exists' = FALSE
             /\ shiftTpl' = [s \in Shifts |->
@@ -181,6 +197,7 @@ UiDelete == /\ t1Exists
                            writeQueue, uiPc, edits, staleCommit>>
 
 \* A UI create that takes the active slot of a row in New.
+\* Source: src/hooks/useShiftTemplates.tsx:168 (createMutation insert).
 UiTakeSlot(n) == /\ n \notin slotTaken
                  /\ n \notin created
                  /\ slotTaken' = slotTaken \cup {n}
@@ -188,6 +205,9 @@ UiTakeSlot(n) == /\ n \notin slotTaken
                                 mcpOp, snap, writeQueue, uiPc, edits, staleCommit>>
 
 \* FK insert: the reference check and the write are one statement.
+\* Source: src/hooks/useShiftPlanner.ts:333 (shift insert payload with
+\*         shift_template_id), supabase/migrations/20260721140000_open_shift_claim_authz_guard.sql:443 (approve inserts a shift),
+\*         supabase/migrations/20260416000000_add_shift_template_id.sql:4 (FK).
 UiLinkShift(s) == /\ FkGuard
                   /\ shiftTpl[s] = NONE
                   /\ t1Exists
@@ -196,6 +216,8 @@ UiLinkShift(s) == /\ FkGuard
                                  mcpOp, snap, writeQueue, uiPc, edits, staleCommit>>
 
 \* Counterfactual without the FK: read the template, then write the shift.
+\* It removes the FK at supabase/migrations/20260416000000_add_shift_template_id.sql:4,
+\* so the reference check of the insert at src/hooks/useShiftPlanner.ts:333 is a separate read.
 UiReadTpl(s) == /\ ~FkGuard
                 /\ uiPc[s] = "idle"
                 /\ shiftTpl[s] = NONE
@@ -204,6 +226,7 @@ UiReadTpl(s) == /\ ~FkGuard
                 /\ UNCHANGED <<t1Exists, t1Ver, created, slotTaken, shiftTpl, claimSt,
                                mcpPc, mcpOp, snap, writeQueue, edits, staleCommit>>
 
+\* Counterfactual: the write step of UiReadTpl. Source: src/hooks/useShiftPlanner.ts:333.
 UiWriteShift(s) == /\ ~FkGuard
                    /\ uiPc[s] = "read"
                    /\ shiftTpl' = [shiftTpl EXCEPT ![s] = "t1"]
@@ -212,6 +235,8 @@ UiWriteShift(s) == /\ ~FkGuard
                                   mcpOp, snap, writeQueue, edits, staleCommit>>
 
 \* claim_open_shift: INSERT into open_shift_claims (FK to shift_templates).
+\* Source: supabase/migrations/20260721140000_open_shift_claim_authz_guard.sql:325 (claim_open_shift INSERT),
+\*         supabase/migrations/20260412145842_open_shift_claims.sql:9 (FK, ON DELETE CASCADE).
 UiAddClaim(c) == /\ claimSt[c] = "none"
                  /\ t1Exists
                  /\ claimSt' = [claimSt EXCEPT ![c] = "pending"]
@@ -219,12 +244,14 @@ UiAddClaim(c) == /\ claimSt[c] = "none"
                                 mcpOp, snap, writeQueue, uiPc, edits, staleCommit>>
 
 \* approve_open_shift_claim: a status change, no FK write on the template.
+\* Source: supabase/migrations/20260721140000_open_shift_claim_authz_guard.sql:454 (UPDATE open_shift_claims SET status = 'approved').
 UiApproveClaim(c) == /\ claimSt[c] = "pending"
                      /\ claimSt' = [claimSt EXCEPT ![c] = "approved"]
                      /\ UNCHANGED <<t1Exists, t1Ver, created, slotTaken, shiftTpl, mcpPc,
                                     mcpOp, snap, writeQueue, uiPc, edits, staleCommit>>
 
 \* A manager moves a shift off the template, or deletes the shift.
+\* Source: src/hooks/useShifts.tsx:326 (shift update), src/hooks/useShifts.tsx:440 (shift delete).
 \* With UiLinkShift on another shift, the count stays the same (A-B-A).
 UiUnlinkShift(s) == /\ shiftTpl[s] = "t1"
                     /\ shiftTpl' = [shiftTpl EXCEPT ![s] = NONE]

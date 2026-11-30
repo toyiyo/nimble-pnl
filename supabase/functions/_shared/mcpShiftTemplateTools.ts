@@ -353,8 +353,10 @@ export function checkRowCount(value: unknown, field: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Preview token. The token is base64url JSON. It is not signed: the SQL stale
-// check is the guard, and a forged fingerprint can only make the RPC fail.
+// Preview token. The token is base64url JSON. It is not signed. The
+// fingerprint is a stale-state check: SQL rejects a fingerprint that differs
+// from the current rows. A match does not prove that this server issued the
+// preview. The edit:scheduling check and RLS in SQL guard every write.
 
 export const PREVIEW_TOKEN_TTL_SECONDS = 15 * 60;
 

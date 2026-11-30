@@ -434,9 +434,15 @@ real code. See "Decided trade-offs".
 - **The token is not signed.** A signature needs a new production secret. It
   also cannot prove that the user saw the preview: a model can preview and
   confirm without the user. The MCP `destructiveHint` and the server
-  instructions make the client ask the user. The stale check runs in SQL, and
-  a forged fingerprint can only make the RPC fail. The token has `exp` and
-  `user_id`.
+  instructions make the client ask the user. The fingerprint is a stale-state
+  check, not a proof that the server issued the preview. SQL rejects a
+  fingerprint that differs from the current rows. A match does not show where
+  the fingerprint came from: a caller can build a token from current data and
+  skip the preview. The `exp` and `user_id` fields are not signed either, so
+  they do not prove that the token is authentic. They only make an honest
+  client stop on an old token or on a token of another user. The real guards
+  are the `edit:scheduling` check and RLS in SQL, which run on every write.
+  The decision stays: the token is not signed.
 - **The approve race exists today and stays.** `approve_open_shift_claim` reads
   the template without a lock, then inserts a shift. If an MCP hide or hour
   change commits between those 2 steps, the new shift has the old hours or

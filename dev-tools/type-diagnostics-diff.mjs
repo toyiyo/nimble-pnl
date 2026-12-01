@@ -62,7 +62,18 @@ export function parseDiagnostics(text, { root } = {}) {
   return diagnostics;
 }
 
-const keyOf = (d) => `${d.file}\u0000${d.code}\u0000${d.message}`;
+function keyOf(d) {
+  return `${d.file}\u0000${d.code}\u0000${d.message}`;
+}
+
+/** Remove one copy of `d` from `counts`. Returns false when no copy is left. */
+function takeOne(counts, d) {
+  const key = keyOf(d);
+  const left = counts.get(key) ?? 0;
+  if (left === 0) return false;
+  counts.set(key, left - 1);
+  return true;
+}
 
 /** Multiset difference: what HEAD adds, and what it fixes. */
 export function diffDiagnostics(base, head) {
@@ -70,17 +81,12 @@ export function diffDiagnostics(base, head) {
   for (const d of base) counts.set(keyOf(d), (counts.get(keyOf(d)) ?? 0) + 1);
   const added = [];
   for (const d of head) {
-    const left = counts.get(keyOf(d)) ?? 0;
-    if (left > 0) counts.set(keyOf(d), left - 1);
-    else added.push(d);
+    if (!takeOne(counts, d)) added.push(d);
   }
+  // HEAD takes its copies first. Each base copy that is left is a fixed diagnostic.
   const fixed = [];
   for (const d of base) {
-    const left = counts.get(keyOf(d)) ?? 0;
-    if (left > 0) {
-      counts.set(keyOf(d), left - 1);
-      fixed.push(d);
-    }
+    if (takeOne(counts, d)) fixed.push(d);
   }
   return { added, fixed };
 }

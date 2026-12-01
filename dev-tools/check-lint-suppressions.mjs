@@ -25,8 +25,13 @@ import { fileURLToPath } from 'node:url';
 export const SUPPRESSIONS_FILE = 'eslint-suppressions.json';
 export const ALLOWED_RULE = '@typescript-eslint/no-explicit-any';
 
-const countOf = (rules) => rules?.[ALLOWED_RULE]?.count ?? 0;
-const total = (file) => Object.values(file).reduce((sum, rules) => sum + countOf(rules), 0);
+function countOf(rules) {
+  return rules?.[ALLOWED_RULE]?.count ?? 0;
+}
+
+function total(file) {
+  return Object.values(file).reduce((sum, rules) => sum + countOf(rules), 0);
+}
 
 /**
  * Compare two parsed suppressions files. Either side is null when the file
@@ -45,11 +50,11 @@ export function compareSuppressions(base, head) {
 
   let addedCount = 0;
   let deletedCount = 0;
-  const added = [];
+  const addedFiles = [];
   for (const [file, rules] of Object.entries(head)) {
     if (!(file in base)) {
       addedCount += countOf(rules);
-      added.push(file);
+      addedFiles.push(file);
     } else if (countOf(rules) > countOf(base[file])) {
       problems.push(`${file}: count goes up from ${countOf(base[file])} to ${countOf(rules)}.`);
     }
@@ -59,7 +64,7 @@ export function compareSuppressions(base, head) {
   }
   if (addedCount > deletedCount) {
     problems.push(
-      `new entries (${added.join(', ')}) hold ${addedCount}, but deleted entries hold only ${deletedCount}. ` +
+      `new entries (${addedFiles.join(', ')}) hold ${addedCount}, but deleted entries hold only ${deletedCount}. ` +
         'Fix the new any with a type. Rename a key only to follow a moved file.',
     );
   }

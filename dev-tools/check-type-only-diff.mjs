@@ -81,7 +81,7 @@ function emitSwc(src, filePath) {
     });
     return normalize(code);
   } catch (error) {
-    throw new ParseError(`swc: ${String(error && error.message ? error.message : error).split('\n')[0]}`);
+    throw new ParseError(`swc: ${String(error?.message || error).split('\n')[0]}`);
   }
 }
 
@@ -120,14 +120,16 @@ function addedSpecifiers(base, head) {
 
 /** A short view of the first lines that differ. */
 function firstDifference(oldJs, newJs) {
-  const a = oldJs.split('\n');
-  const b = newJs.split('\n');
+  const oldLines = oldJs.split('\n');
+  const newLines = newJs.split('\n');
   let i = 0;
-  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  while (i < oldLines.length && i < newLines.length && oldLines[i] === newLines[i]) i += 1;
   const from = Math.max(0, i - 2);
-  const old = a.slice(from, i + 3).map((l) => `- ${l}`);
-  const neu = b.slice(from, i + 3).map((l) => `+ ${l}`);
-  return [`first difference at output line ${i + 1}:`, ...old, ...neu].join('\n');
+  return [
+    `first difference at output line ${i + 1}:`,
+    ...oldLines.slice(from, i + 3).map((line) => `- ${line}`),
+    ...newLines.slice(from, i + 3).map((line) => `+ ${line}`),
+  ].join('\n');
 }
 
 const EMPTY_MODULE = /^\s*(export\s*\{\s*\}\s*;?)?\s*$/;
@@ -183,8 +185,7 @@ async function checkPath(base, entry) {
     return { status: allowed ? 'allowed' : 'not-allowed', detail: '' };
   }
   if (entry.status === 'R' || entry.status === 'C') return { status: 'renamed', detail: `from ${entry.from}` };
-  if (entry.status === 'D') return compareSources(git(['show', `${base}:${entry.path}`]), null, entry.path);
-  const newSrc = readFileSync(entry.path, 'utf8');
+  const newSrc = entry.status === 'D' ? null : readFileSync(entry.path, 'utf8');
   const oldSrc = entry.status === 'A' || entry.status === '?' ? null : git(['show', `${base}:${entry.path}`]);
   return compareSources(oldSrc, newSrc, entry.path);
 }

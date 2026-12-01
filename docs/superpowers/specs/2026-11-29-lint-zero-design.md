@@ -1,6 +1,7 @@
 # Lint to zero: a ratchet first, then type fixes by slice
 
-Date: 2026-11-29. Status: reviewed (Phase 2.5), waiting for plan approval.
+Date: 2026-11-29. Status: approved by the user on 2026-12-01. PR 1 review
+findings (Phase 7a) are folded in.
 STE-aligned (see `docs/STE100_STYLE.md`).
 
 ## Goal
@@ -136,7 +137,7 @@ Each fact has a citation, a command with its output, or a source.
 ## Decisions from the user (2026-11-29)
 
 1. **Branches:** one `chore/lint-any-<slice>` branch and one PR for each slice.
-2. **CI timing:** the ratchet comes first. The CI lint job lands in PR 1.
+2. **CI order:** the ratchet comes first. The CI lint job lands in PR 1.
 3. **Test files:** real types in `tests/` too. No rule relaxation for tests.
 
 The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
@@ -146,7 +147,7 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
 
 ### PR 1: the ratchet (`chore/lint-any-ratchet`)
 
-1. **Suppressions file.** Add `eslint-suppressions.json`. Generate it with
+1. **Suppressions file.** Add `eslint-suppressions.json`. Make it with
    `npx eslint . --suppress-rule @typescript-eslint/no-explicit-any`.
    It suppresses only that rule. Each other rule stays a hard error.
 2. **Lint script.** Change it to
@@ -158,19 +159,21 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
      PRs prune their own files. The final PR deletes the file and the flag.
 3. **Ignores.** Add `.claude/worktrees/**`, `coverage/**`,
    `playwright-report/**` and `test-results/**` to the global ignores in
-   `eslint.config.js`. Without this, `npm run lint` in the main checkout
-   fails whenever a worktree exists.
+   `eslint.config.js`. Also add the gitignored `.worktrees/**` and
+   `dev-tools/qa/**` (QA scratch specs). Without this, `npm run lint` in the
+   main checkout fails when a worktree or a QA scratch spec exists.
 4. **Suppressions guard.** Add `dev-tools/check-lint-suppressions.mjs`. It
    compares `eslint-suppressions.json` at a base ref with the working tree. It
    fails when:
    - an entry holds a rule other than `@typescript-eslint/no-explicit-any`;
    - the count of a key goes up;
    - the sum of the counts of new keys is more than the sum of the counts of
-     deleted keys (this permits a rename that keeps the count);
-   - the total goes up.
+     deleted keys. This lets a rename that keeps the count pass.
 
-   It passes when the file is missing at the base (PR 1 itself) and when the
-   file is missing in the working tree (the final PR). A pure function
+   These conditions also block a higher total, so the guard has no separate
+   total check. It passes when the base has no file (PR 1 itself). It also
+   passes when the working tree has no file (the final PR). A `git show`
+   failure means "no file". Invalid JSON at the base fails the guard. A pure function
    `compareSuppressions(base, head)` holds the logic, with a unit test.
 5. **CI job.** Add `.github/workflows/lint.yml`, next to `unit-tests.yml`.
    A separate file does not conflict with sessions that edit `unit-tests.yml`.
@@ -179,16 +182,20 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
      `feature/**`; `pull_request` to `main`, `develop`; `workflow_dispatch`).
    - `permissions: contents: read`. `timeout-minutes: 10`.
      `concurrency: { group: lint-${{ github.ref }}, cancel-in-progress: true }`.
-   - Steps: checkout with `fetch-depth: 0` and no persisted credentials, Node
+   - Steps: checkout with `fetch-depth: 2` and no persisted credentials, Node
      20 with npm cache, `npm ci`, `npm run lint`.
-   - On `pull_request` only: run the suppressions guard against
-     `github.event.pull_request.base.sha`. Also print a `::warning::` for each
-     added line that holds `eslint-disable` and `no-explicit-any`. The warning
-     does not fail the job, because the user prefers types but permits a
-     justified disable.
+   - On `pull_request` only: run the suppressions guard against `HEAD^1`. A
+     `pull_request` run checks out the merge commit, and its first parent is
+     the base branch tip that GitHub merged with. Depth 2 fetches that parent.
+   - On `pull_request` only: print a `::warning::` for each added line that
+     holds `eslint-disable` and `no-explicit-any`. The warning does not fail
+     the job. The user prefers types, but lets a developer write a disable
+     comment with a reason.
 6. **Type-only check.** Add `dev-tools/check-type-only-diff.mjs`. Details below.
 7. **Diagnostics diff.** Add `dev-tools/type-diagnostics-diff.mjs`. Details
-   below.
+   below. Add `dev-tools/lint-slice-gates.sh` to run the `tsc` and
+   `deno check` gates on the base and on the working tree. Its `entries` mode
+   checks that no slice file has an entry left.
 8. **Docs.** Add `docs/LINT.md`. Add one line to the "Development Commands"
    block in `CLAUDE.md` that points to it. `docs/LINT.md` covers:
    - what the ratchet does and how to read a lint failure;
@@ -196,8 +203,8 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
    - how to prune, and that a prune also deletes entries of missing files;
    - how to rename a file: rename its key and keep the count;
    - how to fix a conflict in `eslint-suppressions.json`;
-   - a red lint on `main` after a merge race: the session that sees it first
-     fixes the `any` with a type;
+   - a failed lint on `main` after a merge race: the session that sees it
+     first fixes the `any` with a type;
    - the type-preference orders below;
    - that whole-file `eslint-disable` comments are outside the ratchet.
 9. **Unit test for the ratchet state.** `tests/unit/eslintSuppressions.test.ts`:
@@ -205,7 +212,7 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
      `@typescript-eslint/no-explicit-any`, and the `lint` script holds
      `--pass-on-unpruned-suppressions`.
    - When the file does not exist, the `lint` script is `eslint .`.
-   - ESLint ignores the 4 new paths and does not ignore `src/App.tsx`.
+   - ESLint ignores the 6 new paths and does not ignore `src/App.tsx`.
 
 ### The type-only check (`dev-tools/check-type-only-diff.mjs`)
 
@@ -230,14 +237,17 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
 - **Import graph.** For each changed file, the tool also compares the list of
   module specifiers of the statements that are not `import type` or
   `export type` (TypeScript parser, top-level `import` and `export ... from`).
-  A different list is `graph-changed`. Reason: Deno keeps a module in its
-  graph for `import { type X }`. Only statement-level `import type` leaves the
-  graph the same.
+  A specifier in the new list that is not in the old list is
+  `graph-changed`. Reason: Deno keeps a module in its graph for
+  `import { type X }`. A deleted specifier passes, because the JS compare
+  catches a deleted runtime import. An `import` that becomes `import type`
+  deletes a specifier and must pass.
 - An added file passes only when both outputs are empty and it has no runtime
   import (`added-types-only`).
 - A deleted or renamed file is `deleted` or `renamed`.
 - A transpiler error is `parse-error`.
-- Output: one line for each path, and a short unified diff for each `DIFF`.
+- Output: one line for each path. For each `diff`, the first output lines
+  that differ.
 - Exit code: 0 when each path is `same`, `added-types-only` or allowlisted.
   Else 1.
 - Dependencies: `rolldown`, `@swc/core` and `typescript` are already in
@@ -292,7 +302,7 @@ about 150 errors or fewer. The plan gives the exact file ranges. Each slice:
   - A runtime guard such as `instanceof` is a behavior change. It is out of
     scope.
 - Last choice: `// eslint-disable-next-line @typescript-eslint/no-explicit-any -- <reason>`.
-  Use it only where no type can be written. The PR body lists each one.
+  Use it only where you cannot write a type. The PR body lists each one.
 
 #### Type-preference order for `src/` and `tests/`
 
@@ -302,7 +312,7 @@ about 150 errors or fewer. The plan gives the exact file ranges. Each slice:
      select of the full row. A partial select or a join does not return all
      fields of `Tables<'x'>`.
    - `import type { Database, Tables }`. `types.ts` also exports the runtime
-     value `Constants`, so never use a plain `import` for types from it.
+     value `Constants`. Thus never use a plain `import` for types from it.
    - An existing interface in `src/types/` or next to the code.
    - Playwright `Page`, `Locator`, `APIRequestContext`.
 2. No annotation, when TypeScript infers a type that is not `any`.
@@ -363,7 +373,7 @@ about 150 errors or fewer. The plan gives the exact file ranges. Each slice:
 - Git marks a conflict when two branches change adjacent lines. Two slices
   whose blocks touch in the sorted file can conflict. A prune can also delete
   the entry of a file that another session deleted.
-- The fix is mechanical: take `main`'s copy of the file, then run
+- Do these steps: take `main`'s copy of the file, then run
   `npx eslint <slice paths> --prune-suppressions`. A prune only lowers counts
   or deletes entries. It never adds one. `docs/LINT.md` gives the steps.
 - Maximum 3 slice PRs open at the same time. Pick slices whose blocks are not
@@ -380,14 +390,14 @@ about 150 errors or fewer. The plan gives the exact file ranges. Each slice:
   If it fails, report it to the user.
 - The type-only check covers the diff with the two transpilers that build,
   test and serve the app. Playwright uses its own transform for the E2E specs.
-  The type-only edits in `tests/e2e` use the same TypeScript syntax, so the
+  The type-only edits in `tests/e2e` use the same TypeScript syntax. Thus the
   risk is low. CI runs the E2E suite on each PR.
 
 ## Limits that need the user
 
 - **Required check.** Make `ESLint` a required status check on `main`, and turn
   on "Require branches to be up to date". Without this, a merge race can make
-  `main` red (two PRs that each pass alone). This is a repository setting. I
+  the lint on `main` fail (two PRs that each pass alone). This is a repository setting. I
   cannot change it.
 - **Open PRs.** After PR 1 merges, an open PR gets the `ESLint` job only after
   its next push. Until then, it can merge a new `any` with no check.
@@ -413,9 +423,9 @@ about 150 errors or fewer. The plan gives the exact file ranges. Each slice:
 - No new dependencies. `rolldown`, `@swc/core` and `typescript` come from the
   existing tree. If one goes away, the tool fails with a clear message.
 - The disable-comment warning in CI does not fail the job. The user prefers
-  types, but permits a justified disable.
+  types, but lets a developer write a disable comment with a reason.
 - Two `supabase/functions` slices instead of one, to keep each PR small. Each
-  merge deploys all functions, but other sessions' merges do the same daily.
+  merge deploys all functions. Other sessions' merges do the same each day.
 
 ## Review log (Phase 2.5)
 
@@ -423,9 +433,17 @@ about 150 errors or fewer. The plan gives the exact file ranges. Each slice:
   premise fixes are in "Facts". The major fixes are the transpilers, the
   merge base, the allowlist, the suppressions guard, the implicit-any gate,
   the whole-program diagnostics diff, the edge-function import rule, and the
-  rename steps. Minor m5 (a stale-count warning step) is not taken: it runs
-  ESLint a second time, and the final PR deletes all counts.
+  rename steps. I did not take minor m5 (a stale-count warning step). It
+  runs ESLint a second time. The final PR deletes all counts.
 - Supabase reviewer: 5 premise findings, 4 major, 4 minor. All accepted. The
   major fixes are the import-graph compare, the full Deno baseline with a
   multiset diff, the edge-function type order, and the deploy notes. Minor
   "pin esbuild": not needed, because the tool no longer uses esbuild.
+- PR 1 review (Phase 7a, snapshot `9d1ec4b`): security 0 findings;
+  performance 2 minor; maintainability 4 major and 15 minor; OCR rules 1 major
+  and many STE minors; sound logic in the PR body. The folded fixes: 2 more
+  ignores, tests for `parseNameStatus`, `classifyPath` and the per-file count
+  check, exact slice commands in `docs/LINT.md` and the gates script, a
+  stricter base read in the guard, and `DIFF` renamed to `diff`. Deferred: an
+  ESLint cache for local runs (it changes the local lint of each session, and
+  the design does not include it).

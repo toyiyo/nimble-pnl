@@ -1,11 +1,10 @@
 name: Lint
 
-# `npm run lint` on each PR. Before this job, no workflow ran ESLint, and the
-# error count grew without a check (docs/LINT.md).
+# Run `npm run lint` on each PR and on each push to `main` (docs/LINT.md).
 #
-# `eslint-suppressions.json` holds the `no-explicit-any` errors that existed
-# when the job started. A new `any` fails here. The lint slices delete the
-# entries one directory at a time, and the last slice deletes the file.
+# `eslint-suppressions.json` holds the `no-explicit-any` errors that were on
+# `main` when the ratchet started. A new `any` fails here. The lint slices
+# delete the entries, one directory at a time. The final PR deletes the file.
 
 on:
   push:
@@ -25,8 +24,8 @@ jobs:
   eslint:
     name: ESLint
     runs-on: ubuntu-latest
-    # About 1 minute for `npm ci` and 30 seconds for ESLint. The cap is a hang
-    # detector.
+    # About 15 seconds for `npm ci` and 45 seconds for ESLint. The limit stops
+    # a job that does not end.
     timeout-minutes: 10
 
     steps:
@@ -50,13 +49,15 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
-      # A PR may lower a count in eslint-suppressions.json or delete an entry.
-      # It may not raise a count, add a file, or suppress a second rule.
+      # A PR can lower a count in eslint-suppressions.json or delete an entry.
+      # It cannot raise a count, add a file, or suppress a second rule. A rename
+      # with the same count passes.
       - name: Check the suppressions ratchet
         if: github.event_name == 'pull_request'
         run: node dev-tools/check-lint-suppressions.mjs --base HEAD^1
 
-      # A justified disable comment is permitted, so this step only warns.
+      # docs/LINT.md lets a developer write a disable comment with a reason.
+      # Thus this step only prints a warning.
       - name: Warn about new no-explicit-any disable comments
         if: github.event_name == 'pull_request'
         run: |

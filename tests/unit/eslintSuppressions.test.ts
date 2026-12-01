@@ -4,11 +4,13 @@ import path from 'node:path';
 import { ESLint } from 'eslint';
 
 /**
- * The lint ratchet (docs/LINT.md). While `eslint-suppressions.json` exists,
- * it may suppress only `@typescript-eslint/no-explicit-any`, and `npm run
- * lint` must pass `--pass-on-unpruned-suppressions`, so that a PR that deletes
- * an `any` does not fail. When the last lint slice deletes the file, the
- * script goes back to plain `eslint .`.
+ * The lint ratchet (docs/LINT.md).
+ * - While `eslint-suppressions.json` exists, it can suppress only
+ *   `@typescript-eslint/no-explicit-any`.
+ * - While the file exists, `npm run lint` passes
+ *   `--pass-on-unpruned-suppressions`. Then a PR that deletes an `any` does
+ *   not fail.
+ * - The final PR deletes the file. The script then goes back to `eslint .`.
  */
 const repoRoot = path.resolve(__dirname, '../..');
 const suppressionsPath = path.join(repoRoot, 'eslint-suppressions.json');
@@ -40,6 +42,8 @@ describe('ESLint global ignores', () => {
 
   it.each([
     '.claude/worktrees/some-branch/src/App.tsx',
+    '.worktrees/some-branch/src/App.tsx',
+    'dev-tools/qa/scratch/flow.spec.ts',
     'coverage/lcov-report/x.ts',
     'playwright-report/x.ts',
     'test-results/x.ts',

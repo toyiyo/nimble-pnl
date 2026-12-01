@@ -48,7 +48,7 @@ npm run functions:serve        # Serve edge functions locally
 npm run build                  # Production build
 npm run build:dev              # Development build
 npm run typecheck              # TypeScript type check (tsc --noEmit)
-npm run lint                   # ESLint
+npm run lint                   # ESLint (no-explicit-any ratchet: see docs/LINT.md)
 
 # Testing
 npm run test                   # Vitest (single run)

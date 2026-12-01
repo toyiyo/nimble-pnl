@@ -166,7 +166,9 @@ worktree.
   600000 ms.
 - The cache is `$LINT_GATES_CACHE` (default
   `~/.cache/lint-slice-gates`). It holds a copy of the base commit (about
-  60 MB). Delete the folder to free space.
+  60 MB). Each run writes its outputs to a new `run.XXXXXX` folder in the
+  cache, and prints the paths. Thus two worktrees can run the gates at the
+  same time. Delete the cache folder to free space.
 
 1. Prune: `npx eslint <slice files> --prune-suppressions`.
 2. Check that no key under a slice file is left:

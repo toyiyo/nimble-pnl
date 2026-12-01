@@ -215,7 +215,9 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
    - copies each base commit one time with `git archive`, into a cache;
    - keeps the base `tsc` output for a base commit, and runs the head `tsc`
      with `--incremental`;
-   - stops on a bad base ref or a `_shared` path that is not a file.
+   - stops on a bad base ref or a `_shared` path that is not a file;
+   - writes the configs and outputs of each run to its own folder, so that
+     two worktrees can run the gates at the same time (Codex PR review).
 8. **Docs.** Add `docs/LINT.md`. Add one line to the "Development Commands"
    block in `CLAUDE.md` that points to it. `docs/LINT.md` covers:
    - what the ratchet does and how to read a lint failure;

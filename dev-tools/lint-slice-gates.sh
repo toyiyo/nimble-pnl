@@ -54,7 +54,9 @@ commit_of() {
 }
 
 # Copy the tree of a commit one time, into $cache/base-<sha>. The copy goes to
-# a temporary folder first. Thus a stopped run leaves no half copy.
+# a temporary folder first. Thus a stopped run leaves no half copy. Two runs
+# can make the copy at the same time. When the folder exists, `mv` puts the
+# second copy inside it. The next line deletes that second copy.
 base_tree() {
   local cache=$1 sha=$2
   local dir="$cache/base-$sha"
@@ -65,12 +67,20 @@ base_tree() {
       rm -rf "$tmp"
       die "git archive of $sha failed"
     fi
-    mv "$tmp" "$dir" || die "cannot move the base copy to $dir"
+    mv "$tmp" "$dir" 2>/dev/null
+    rm -rf "$dir/$(basename "$tmp")" "$tmp"
+    [ -d "$dir" ] || die "cannot make the base copy $dir"
   fi
-  # Delete the base copies and outputs of other commits after one day.
-  find "$cache" -maxdepth 1 \( -name 'base-*' -o -name 'tsc-base-*' -o -name 'tmp.*' \) \
+  # Delete the base copies, outputs and run folders of other commits after one day.
+  find "$cache" -maxdepth 1 \( -name 'base-*' -o -name 'tsc-base-*' -o -name 'tmp.*' -o -name 'run.*' \) \
     ! -name "base-$sha" ! -name "tsc-base-$sha-*" -mtime +1 -exec rm -rf {} + 2>/dev/null
   echo "$dir"
+}
+
+# A folder for the configs and outputs of this run only. Two worktrees can run
+# the gates at the same time. Thus no run writes a file that another run reads.
+run_dir() {
+  mktemp -d "$1/run.XXXXXX" || die "mktemp failed"
 }
 
 # A temporary config: src + tests, and noImplicitAny. A deleted annotation
@@ -130,19 +140,21 @@ case "$mode" in
     # The base output depends only on the base commit, the lock file and this
     # script. Thus the script keeps it and runs tsc on the base one time.
     key="$sha-$(git -C "$root" hash-object package-lock.json)-$(git -C "$root" hash-object dev-tools/lint-slice-gates.sh)"
+    run=$(run_dir "$cache") || exit 2
     base_out="$cache/tsc-base-$key.txt"
     if [ ! -s "$base_out" ]; then
-      write_tsconfig "$base_root" "$cache/tsconfig.base.json"
-      (cd "$base_root" && "$tsc" -p "$cache/tsconfig.base.json" --noEmit > "$base_out.tmp" 2>&1)
-      check_tsc_status base $? "$base_out.tmp"
-      mv "$base_out.tmp" "$base_out"
+      write_tsconfig "$base_root" "$run/tsconfig.base.json"
+      (cd "$base_root" && "$tsc" -p "$run/tsconfig.base.json" --noEmit > "$run/tsc-base.txt" 2>&1)
+      check_tsc_status base $? "$run/tsc-base.txt"
+      # A rename in one folder is atomic. A second run writes the same content.
+      cp "$run/tsc-base.txt" "$base_out.$$" && mv -f "$base_out.$$" "$base_out"
     fi
 
-    head_out="$cache/tsc-head.txt"
+    head_out="$run/tsc-head.txt"
     build_info="$cache/head-$(printf '%s' "$root" | git hash-object --stdin).tsbuildinfo"
-    write_tsconfig "$root" "$cache/tsconfig.head.json"
+    write_tsconfig "$root" "$run/tsconfig.head.json"
     # tsc prints paths relative to the current folder. Thus each run starts in its own root.
-    (cd "$root" && "$tsc" -p "$cache/tsconfig.head.json" --noEmit --incremental --tsBuildInfoFile "$build_info" > "$head_out" 2>&1)
+    (cd "$root" && "$tsc" -p "$run/tsconfig.head.json" --noEmit --incremental --tsBuildInfoFile "$build_info" > "$head_out" 2>&1)
     check_tsc_status head $? "$head_out"
 
     echo "outputs: $base_out $head_out"
@@ -165,8 +177,9 @@ case "$mode" in
     cache=$(cache_dir) || exit 2
     export DENO_DIR=${DENO_DIR:-$cache/deno}
     base_root=$(base_tree "$cache" "$sha") || exit 2
-    base_out="$cache/deno-base.txt"
-    head_out="$cache/deno-head.txt"
+    run=$(run_dir "$cache") || exit 2
+    base_out="$run/deno-base.txt"
+    head_out="$run/deno-head.txt"
     # $DENO has no quotes, so that "npx --yes deno@2.9.6" splits into words.
     # deno check writes its diagnostics to stderr. The base run fills the
     # cache. The head run uses --cached-only. Thus it uses the same remote

@@ -1,0 +1,67 @@
+name: Lint
+
+# `npm run lint` on each PR. Before this job, no workflow ran ESLint, and the
+# error count grew without a check (docs/LINT.md).
+#
+# `eslint-suppressions.json` holds the `no-explicit-any` errors that existed
+# when the job started. A new `any` fails here. The lint slices delete the
+# entries one directory at a time, and the last slice deletes the file.
+
+on:
+  push:
+    branches: [main, develop, 'feature/**']
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eslint:
+    name: ESLint
+    runs-on: ubuntu-latest
+    # About 1 minute for `npm ci` and 30 seconds for ESLint. The cap is a hang
+    # detector.
+    timeout-minutes: 10
+
+    steps:
+      # A `pull_request` run checks out the merge commit. Depth 2 also fetches
+      # its first parent, the base branch tip, which the ratchet steps read.
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      # A PR may lower a count in eslint-suppressions.json or delete an entry.
+      # It may not raise a count, add a file, or suppress a second rule.
+      - name: Check the suppressions ratchet
+        if: github.event_name == 'pull_request'
+        run: node dev-tools/check-lint-suppressions.mjs --base HEAD^1
+
+      # A justified disable comment is permitted, so this step only warns.
+      - name: Warn about new no-explicit-any disable comments
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --unified=0 HEAD^1 HEAD -- '*.ts' '*.tsx' | awk '
+            /^\+\+\+ b\// { file = substr($0, 7); next }
+            /^\+/ && /eslint-disable/ && /no-explicit-any/ {
+              printf "::warning file=%s::A new eslint-disable for no-explicit-any. Prefer a real type (docs/LINT.md).\n", file
+            }'

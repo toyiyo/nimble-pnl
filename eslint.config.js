@@ -56,7 +56,21 @@ export default tseslint.config(
   // these files match zero rules (no config object below targets `.js` outside
   // `src/`), so the parse error was their entire lint output. Kept narrow --
   // a future `.claude/**` script outside `workflows/` should still be linted.
-  { ignores: ["dist", ".claude/workflows/**"] },
+  //
+  // ESLint 9 does not read `.gitignore`. Without the next four entries,
+  // `npm run lint` in the main checkout also lints each git worktree under
+  // `.claude/worktrees/` and the test output, and fails on files that
+  // `eslint-suppressions.json` does not list (docs/LINT.md).
+  {
+    ignores: [
+      "dist",
+      ".claude/workflows/**",
+      ".claude/worktrees/**",
+      "coverage/**",
+      "playwright-report/**",
+      "test-results/**",
+    ],
+  },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],

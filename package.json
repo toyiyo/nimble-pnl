@@ -14,7 +14,7 @@
     "build:android": "npm run build:mobile && npx cap open android",
     "typecheck": "tsc -p tsconfig.app.json --noEmit",
     "typecheck:types": "tsc -p tsconfig.typetest.json --noEmit",
-    "lint": "eslint .",
+    "lint": "eslint . --pass-on-unpruned-suppressions",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

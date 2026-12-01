@@ -160,8 +160,13 @@ worktree.
   `git merge-base origin/main HEAD`.
 - `<slice files>` is the list of the files or folders of the slice, as paths
   from the repository root. A folder covers each key under it.
-- The `tsc` gate takes about 4 minutes. The `deno` gate takes about 1 minute.
-  Run each gate with a Bash tool timeout of 600000 ms.
+- The first `tsc` gate for a base takes about 4 minutes. The script keeps
+  the base output in its cache, so a second run takes about 1 minute. The
+  `deno` gate takes about 1 minute. Run each gate with a Bash tool timeout of
+  600000 ms.
+- The cache is `$LINT_GATES_CACHE` (default
+  `~/.cache/lint-slice-gates`). It holds a copy of the base commit (about
+  60 MB). Delete the folder to free space.
 
 1. Prune: `npx eslint <slice files> --prune-suppressions`.
 2. Check that no key under a slice file is left:
@@ -192,6 +197,11 @@ Each command must exit 0.
 | `NEW    <code> <file>: <message>` | HEAD has a type diagnostic that the base does not have. | Fix the type. A deleted annotation that infers `any` shows as TS7xxx. |
 | `CANNOT COMPARE  base: ...` | The base run did not type-check. | Check the command and the base SHA. Run the gate again. |
 | `CANNOT COMPARE  head: the run did not type-check: ...` | The head run did not type-check. With `deno`, a new remote import fails `--cached-only`. | Delete the new import. A lint slice adds no new module. |
+| `lint-slice-gates: the base tsc run did not finish (exit 134)` | tsc stopped, for example out of memory. | Read the lines above the message. The script gives tsc 4 GB of heap. |
+| `lint-slice-gates: ... deno check did not run` | deno did not start, for example no network for `npx`. | Install deno, or set `DENO`. Run the gate again. |
+| `lint-slice-gates: not a file under supabase/functions: <path>` | A `_shared` path is not relative to `supabase/functions`. | Give the path as `_shared/<file>`. |
+
+Exit code 2 means that a gate did not run. It is never a pass.
 
 ### Status of `check-type-only-diff`
 

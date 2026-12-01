@@ -208,7 +208,14 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
 7. **Diagnostics diff.** Add `dev-tools/type-diagnostics-diff.mjs`. Details
    below. Add `dev-tools/lint-slice-gates.sh` to run the `tsc` and
    `deno check` gates on the base and on the working tree. Its `entries` mode
-   calls the guard in `--left` mode.
+   calls the guard in `--left` mode. The script:
+   - checks the exit status of `tsc` and `deno`, and exits 2 when a checker
+     did not run or finish;
+   - uses physical paths (`pwd -P`), because the checkers print them;
+   - copies each base commit one time with `git archive`, into a cache;
+   - keeps the base `tsc` output for a base commit, and runs the head `tsc`
+     with `--incremental`;
+   - stops on a bad base ref or a `_shared` path that is not a file.
 8. **Docs.** Add `docs/LINT.md`. Add one line to the "Development Commands"
    block in `CLAUDE.md` that points to it. `docs/LINT.md` covers:
    - what the ratchet does and how to read a lint failure;
@@ -484,7 +491,13 @@ about 150 errors or fewer. The plan gives the exact file ranges. Each slice:
   - a failure for a run that did not type-check in the diagnostics diff.
 - Deferred: an ESLint cache for local runs. It changes the local lint of each
   session. The design does not include it.
-- PR 1 review, Phase 7d (one pass on `9d1ec4b..384656a`): security no
-  findings; maintainability 5 major and 16 minor; OCR 34 STE minors. The fixes
-  are in the next commit. They include the `--left` mode, a cleanup trap in
-  the gates script, the merge step for a conflict, and a gate output table.
+- PR 1 review, Phase 7d (one pass on `9d1ec4b..384656a`):
+  - security: no findings;
+  - performance: 2 major, 3 minor;
+  - maintainability: 5 major, 16 minor;
+  - OCR rules: 34 STE minors;
+  - sound logic: 3 major, 3 minor.
+- The Phase 7d fixes: the `--left` mode, the exit status checks, physical
+  paths, a cached base copy and base output, the merge step for a conflict,
+  a table of gate outputs, and the CI warning step header rule.
+- Deferred from 7d: parallel `tsc` runs (2 times 2.5 GB of heap).

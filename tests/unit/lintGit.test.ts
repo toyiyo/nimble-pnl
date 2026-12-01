@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { parseNameStatus } from '../../dev-tools/git-name-status.mjs';
+import { parseNameStatus } from '../../dev-tools/lint-git.mjs';
 
 // `git diff --name-status -z -M` separates each field with NUL. Git does not
-// quote a path in this form, so a path with a space or a non-ASCII letter
+// quote a path in this form. Thus a path with a space or a non-ASCII letter
 // stays exact.
 
 describe('parseNameStatus', () => {

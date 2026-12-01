@@ -16,16 +16,14 @@
  *
  * Usage: node dev-tools/check-type-only-diff.mjs [--base <ref>]
  *   <ref> defaults to origin/main. The tool compares with the merge base. It
- *   runs from the repository root and also checks untracked files.
- * Exit code: 0 when each changed path passes, 1 otherwise.
+ *   runs from the repository root. It also checks untracked files.
+ * Exit code: 0 when each changed path passes, 1 when one fails, 2 on a usage
+ * error.
  */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import path from 'node:path';
-import process from 'node:process';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { changedPaths, chdirToRepoRoot, git, mergeBase, untrackedPaths } from './git-name-status.mjs';
+import { changedPaths, chdirToRepoRoot, git, mergeBase, runCli, untrackedPaths } from './lint-git.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -159,11 +157,10 @@ function firstDifference(oldJs, newJs) {
 const EMPTY_MODULE = /^\s*(export\s*\{\s*\}\s*;?)?\s*$/;
 
 /**
- * Compare one file. `oldSrc` is null for an added file. `newSrc` is null for a
- * deleted file. Returns { status, detail }.
+ * Compare one file. `oldSrc` is null for an added file. `classifyPath`
+ * handles a deleted file. Returns { status, detail }.
  */
 export function compareSources(oldSrc, newSrc, filePath) {
-  if (newSrc === null) return { status: 'deleted', detail: '' };
   try {
     if (oldSrc === null) {
       const typesOnly =
@@ -210,12 +207,15 @@ export function classifyPath(entry) {
   return null;
 }
 
+function detailFor(entry, status) {
+  if (entry.from) return `from ${entry.from}`;
+  if (status === 'unsupported') return `git status ${entry.status}`;
+  return '';
+}
+
 function checkPath(base, entry) {
   const status = classifyPath(entry);
-  if (status !== null) {
-    const detail = entry.from ? `from ${entry.from}` : status === 'unsupported' ? `git status ${entry.status}` : '';
-    return { status, detail };
-  }
+  if (status !== null) return { status, detail: detailFor(entry, status) };
   const newSrc = readFileSync(entry.path, 'utf8');
   const oldSrc = entry.status === 'A' || entry.status === '?' ? null : git(['show', `${base}:${entry.path}`]);
   return compareSources(oldSrc, newSrc, entry.path);
@@ -227,7 +227,7 @@ export function main(argv) {
     ref = parseArgs({ args: argv, options: { base: { type: 'string', default: 'origin/main' } }, strict: true }).values.base;
   } catch (error) {
     console.error(`${error.message}\n${USAGE}`);
-    return 1;
+    return 2;
   }
   chdirToRepoRoot();
   const base = mergeBase(ref);
@@ -243,11 +243,4 @@ export function main(argv) {
   return failed === 0 ? 0 : 1;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try {
-    process.exit(main(process.argv.slice(2)));
-  } catch (error) {
-    console.error(String(error.message).split('\n')[0]);
-    process.exit(1);
-  }
-}
+runCli(import.meta.url, main, 'check-type-only-diff');

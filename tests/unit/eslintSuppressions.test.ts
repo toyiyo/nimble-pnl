@@ -8,7 +8,7 @@ import { ESLint } from 'eslint';
  * - While `eslint-suppressions.json` exists, it can suppress only
  *   `@typescript-eslint/no-explicit-any`.
  * - While the file exists, `npm run lint` passes
- *   `--pass-on-unpruned-suppressions`. Then a PR that deletes an `any` does
+ *   `--pass-on-unpruned-suppressions`. Thus a PR that deletes an `any` does
  *   not fail.
  * - The final PR deletes the file. The script then goes back to `eslint .`.
  */

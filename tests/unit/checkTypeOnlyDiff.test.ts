@@ -115,10 +115,6 @@ describe('compareSources', () => {
     expect(result.status).toBe('graph-changed');
   });
 
-  it('reports deleted when the new source is missing', () => {
-    const result = compareSources('export const a = 1;', null, 'src/lib/a.ts');
-    expect(result.status).toBe('deleted');
-  });
 });
 
 describe('runtimeSpecifiers', () => {

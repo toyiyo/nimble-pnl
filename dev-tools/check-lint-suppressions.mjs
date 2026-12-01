@@ -6,27 +6,34 @@
  * while the lint slices fix them (docs/LINT.md). A PR can lower a count or
  * delete an entry. This check fails when a PR:
  *   - suppresses a rule other than `@typescript-eslint/no-explicit-any`;
- *   - raises the count of a file;
- *   - adds a file. A new key passes only when git shows a rename from an old
- *     key, the PR deletes the old key, and the count does not go up.
+ *   - raises the count of an entry;
+ *   - adds an entry. A new key passes only when all of these are true:
+ *       - git shows a rename from an old key;
+ *       - the PR deletes the old key;
+ *       - the count does not go up.
  * These conditions also block a higher total.
  *
- * Usage: node dev-tools/check-lint-suppressions.mjs [--base <ref>]
- *   <ref> defaults to origin/main. The check compares the file at the merge
- *   base with the file in the working tree. It runs from the repository root.
- * Exit code: 0 when the ratchet holds, 1 otherwise.
+ * Usage:
+ *   node dev-tools/check-lint-suppressions.mjs [--base <ref>]
+ *     Compares the file at the merge base with <ref> (default origin/main)
+ *     with the file in the working tree.
+ *   node dev-tools/check-lint-suppressions.mjs --left <paths...>
+ *     Fails when a key under one of the paths is still in the file. A path
+ *     can be a file or a folder, relative to the current folder.
+ * The tool runs from the repository root.
+ * Exit code: 0 when the check passes, 1 when it fails, 2 on a usage error.
  */
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { changedPaths, chdirToRepoRoot, mergeBase } from './git-name-status.mjs';
+import { changedPaths, chdirToRepoRoot, git, mergeBase, repoRoot, runCli } from './lint-git.mjs';
 
 const SUPPRESSIONS_FILE = 'eslint-suppressions.json';
 const ALLOWED_RULE = '@typescript-eslint/no-explicit-any';
-const USAGE = 'Usage: node dev-tools/check-lint-suppressions.mjs [--base <ref>]';
+const USAGE =
+  'Usage: node dev-tools/check-lint-suppressions.mjs [--base <ref>]\n' +
+  '       node dev-tools/check-lint-suppressions.mjs --left <paths...>';
 
 function countOf(rules) {
   return rules?.[ALLOWED_RULE]?.count ?? 0;
@@ -47,25 +54,25 @@ export function compareSuppressions(base, head, renames = []) {
   const problems = [];
   if (head === null) return { ok: true, problems };
 
-  for (const [file, rules] of Object.entries(head)) {
+  for (const [key, rules] of Object.entries(head)) {
     for (const rule of Object.keys(rules)) {
-      if (rule !== ALLOWED_RULE) problems.push(`${file}: suppresses "${rule}". Only ${ALLOWED_RULE} can have an entry.`);
+      if (rule !== ALLOWED_RULE) problems.push(`${key}: suppresses "${rule}". Only ${ALLOWED_RULE} can have an entry.`);
     }
   }
   if (base === null) return { ok: problems.length === 0, problems };
 
-  for (const [file, rules] of Object.entries(head)) {
-    if (has(base, file)) {
-      if (countOf(rules) > countOf(base[file])) {
-        problems.push(`${file}: count goes up from ${countOf(base[file])} to ${countOf(rules)}.`);
+  for (const [key, rules] of Object.entries(head)) {
+    if (has(base, key)) {
+      if (countOf(rules) > countOf(base[key])) {
+        problems.push(`${key}: count goes up from ${countOf(base[key])} to ${countOf(rules)}.`);
       }
       continue;
     }
-    const rename = renames.find((r) => r.to === file && has(base, r.from) && !has(head, r.from));
+    const rename = renames.find((r) => r.to === key && has(base, r.from) && !has(head, r.from));
     if (!rename) {
-      problems.push(`${file}: new entry. Fix the new any with a type. A key can only follow a git rename.`);
+      problems.push(`${key}: new entry. Fix the new any with a type. A new key needs a git rename from an old key.`);
     } else if (countOf(rules) > countOf(base[rename.from])) {
-      problems.push(`${file}: count goes up from ${countOf(base[rename.from])} (as ${rename.from}) to ${countOf(rules)}.`);
+      problems.push(`${key}: count goes up from ${countOf(base[rename.from])} (as ${rename.from}) to ${countOf(rules)}.`);
     }
   }
   return { ok: problems.length === 0, problems };
@@ -76,14 +83,26 @@ export function isMissingPathError(stderr) {
   return /does not exist in '|exists on disk, but not in '/.test(stderr);
 }
 
+/** Make each path relative to the repository root. Delete a trailing slash. */
+export function toRepoPaths(paths, cwd, root) {
+  return paths.map((p) => path.relative(root, path.resolve(cwd, p)).split(path.sep).join('/'));
+}
+
+/**
+ * The keys that are one of `paths`, or that are under a folder in `paths`.
+ * The empty path is the repository root.
+ */
+export function keysLeft(suppressions, paths) {
+  if (suppressions === null) return [];
+  return Object.keys(suppressions).filter((key) =>
+    paths.some((p) => p === '' || key === p || key.startsWith(`${p}/`)),
+  );
+}
+
 function readAt(commit) {
   let text;
   try {
-    text = execFileSync('git', ['show', `${commit}:${SUPPRESSIONS_FILE}`], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 16 * 1024 * 1024,
-    });
+    text = git(['show', `${commit}:${SUPPRESSIONS_FILE}`]);
   } catch (error) {
     if (isMissingPathError(String(error.stderr ?? ''))) return null;
     throw error;
@@ -91,18 +110,35 @@ function readAt(commit) {
   return JSON.parse(text);
 }
 
-export function main(argv) {
-  let ref;
-  try {
-    ref = parseArgs({ args: argv, options: { base: { type: 'string', default: 'origin/main' } }, strict: true }).values.base;
-  } catch (error) {
-    console.error(`${error.message}\n${USAGE}`);
-    return 1;
+function readHead() {
+  return existsSync(SUPPRESSIONS_FILE) ? JSON.parse(readFileSync(SUPPRESSIONS_FILE, 'utf8')) : null;
+}
+
+function checkLeft(argPaths) {
+  if (argPaths.length === 0) {
+    console.error(`--left needs at least one path.\n${USAGE}`);
+    return 2;
   }
+  const cwd = process.cwd();
+  const root = repoRoot();
+  const missing = argPaths.filter((p) => !existsSync(path.resolve(cwd, p)));
+  if (missing.length > 0) {
+    console.error(`not on disk: ${missing.join(', ')}`);
+    return 2;
+  }
+  const paths = toRepoPaths(argPaths, cwd, root);
+  chdirToRepoRoot();
+  const left = keysLeft(readHead(), paths);
+  for (const key of left) console.log(`entry left: ${key}`);
+  console.log(`${paths.length} slice path(s), ${left.length} key(s) left.`);
+  return left.length === 0 ? 0 : 1;
+}
+
+function checkRatchet(ref) {
   chdirToRepoRoot();
   const base = mergeBase(ref);
   const baseSuppressions = readAt(base);
-  const headSuppressions = existsSync(SUPPRESSIONS_FILE) ? JSON.parse(readFileSync(SUPPRESSIONS_FILE, 'utf8')) : null;
+  const headSuppressions = readHead();
   const renames = changedPaths(base)
     .filter((entry) => entry.status === 'R')
     .map((entry) => ({ from: entry.from, to: entry.path }));
@@ -114,11 +150,25 @@ export function main(argv) {
   return ok ? 0 : 1;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+export function main(argv) {
+  let parsed;
   try {
-    process.exit(main(process.argv.slice(2)));
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      strict: true,
+      options: { base: { type: 'string', default: 'origin/main' }, left: { type: 'boolean', default: false } },
+    });
   } catch (error) {
-    console.error(`check-lint-suppressions: ${String(error.message).split('\n')[0]}`);
-    process.exit(1);
+    console.error(`${error.message}\n${USAGE}`);
+    return 2;
   }
+  if (parsed.values.left) return checkLeft(parsed.positionals);
+  if (parsed.positionals.length > 0) {
+    console.error(USAGE);
+    return 2;
+  }
+  return checkRatchet(parsed.values.base);
 }
+
+runCli(import.meta.url, main, 'check-lint-suppressions');

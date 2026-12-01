@@ -61,8 +61,8 @@ export default tseslint.config(
   // copies of the code (git worktrees), QA scratch specs, local marketing and
   // video projects, and test output.
   // `eslint-suppressions.json` has no entry for these files. Without these
-  // entries, `npm run lint` in the main checkout fails (docs/LINT.md, "Ignored
-  // paths").
+  // ignore paths, `npm run lint` in the main checkout fails (docs/LINT.md,
+  // "Ignored paths").
   {
     ignores: [
       "dist",

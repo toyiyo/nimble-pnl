@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseDiagnostics, parseOutput, diffDiagnostics } from '../../dev-tools/type-diagnostics-diff.mjs';
+import { parseOutput, diffDiagnostics } from '../../dev-tools/type-diagnostics-diff.mjs';
 
 // The lint slices compare type-check output on the base commit and on HEAD.
 // Edits move lines. Thus a diagnostic is (file, code, message), with no line.
@@ -17,7 +17,7 @@ const denoBlock = (code: string, message: string, file: string, line: number) =>
     '',
   ].join('\n');
 
-describe('parseDiagnostics', () => {
+describe('parseOutput', () => {
   it('parses tsc lines and keeps the path relative to the run', () => {
     const text = [
       "src/a.ts(10,5): error TS2339: Property 'single' does not exist on type 'unknown'.",
@@ -25,7 +25,7 @@ describe('parseDiagnostics', () => {
       '  A second line of the same message chain.',
       'Found 2 errors.',
     ].join('\n');
-    expect(parseDiagnostics(text)).toEqual([
+    expect(parseOutput(text).diagnostics).toEqual([
       { file: 'src/a.ts', code: 'TS2339', message: "Property 'single' does not exist on type 'unknown'." },
       { file: 'tests/b.test.ts', code: 'TS7006', message: "Parameter 'x' implicitly has an 'any' type." },
     ]);
@@ -39,7 +39,7 @@ describe('parseDiagnostics', () => {
       '',
       `${color('31', 'error')}: Type checking failed.`,
     ].join('\n');
-    expect(parseDiagnostics(text, { root: '/work/base/supabase/functions' })).toEqual([
+    expect(parseOutput(text, { roots: ['/work/base/supabase/functions'] }).diagnostics).toEqual([
       {
         file: 'review-public/index.ts',
         code: 'TS2345',
@@ -50,14 +50,12 @@ describe('parseDiagnostics', () => {
 
   it('keeps a fatal deno error, such as a missing module, with a relative path', () => {
     const text = `${color('31', 'error')}: Module not found "file:///work/head/supabase/functions/_shared/nope.ts".`;
-    const { fatals } = parseOutput(text, { root: '/work/head/supabase/functions' });
+    const { fatals } = parseOutput(text, { roots: ['/work/head/supabase/functions'] });
     expect(fatals).toHaveLength(1);
     expect(fatals[0]).toContain('_shared/nope.ts');
     expect(fatals[0]).not.toContain('/work/head');
   });
-});
 
-describe('parseOutput', () => {
   it('parses the tsc --pretty format', () => {
     const text = "src/(auth)/login(1).ts:3:14 - error TS2322: Type 'string' is not assignable to type 'number'.";
     expect(parseOutput(text).diagnostics).toEqual([
@@ -89,7 +87,7 @@ describe('parseOutput', () => {
 
   it('reports a Found count that does not match the parsed diagnostics', () => {
     const text = [denoBlock('TS2339', 'm', 'x/index.ts', 3), 'Found 2 errors.'].join('\n');
-    const output = parseOutput(text, { root: '/work/base/supabase/functions' });
+    const output = parseOutput(text, { roots: ['/work/base/supabase/functions'] });
     expect(output.found).toBe(2);
     expect(output.problems.join('\n')).toContain('Found 2');
   });
@@ -100,7 +98,7 @@ describe('parseOutput', () => {
       denoBlock('TS2339', 'm2', 'y/index.ts', 4),
       'Found 1 error.',
     ].join('\n');
-    expect(parseOutput(text, { root: '/work/base/supabase/functions' }).problems).toEqual([]);
+    expect(parseOutput(text, { roots: ['/work/base/supabase/functions'] }).problems).toEqual([]);
   });
 
   it('keeps a deno diagnostic that has no file location', () => {
@@ -119,10 +117,32 @@ describe('parseOutput', () => {
   it('makes an absolute path in a tsc message relative to the root', () => {
     const line = (root: string) =>
       `tests/unit/a.test.ts(2,30): error TS7016: Could not find a declaration file for module '../../dev-tools/x.mjs'. '${root}/dev-tools/x.mjs' implicitly has an 'any' type.`;
-    const base = parseOutput(line('/tmp/base'), { root: '/tmp/base' }).diagnostics;
-    const head = parseOutput(line('/work/head'), { root: '/work/head' }).diagnostics;
+    const base = parseOutput(line('/tmp/base'), { roots: ['/tmp/base'] }).diagnostics;
+    const head = parseOutput(line('/work/head'), { roots: ['/work/head'] }).diagnostics;
     expect(head[0].message).toContain("'dev-tools/x.mjs' implicitly");
     expect(diffDiagnostics(base, head).added).toEqual([]);
+  });
+
+  it('uses each of several roots, for a base that links to the head node_modules', () => {
+    const message = (path: string) =>
+      `tests/unit/x.test.ts(1,1): error TS7016: Could not find a declaration file for module 'picomatch'. '${path}' implicitly has an 'any' type.`;
+    const base = parseOutput(message('/head/node_modules/picomatch/index.js'), { roots: ['/cache/base-abc', '/head'] });
+    const head = parseOutput(message('/head/node_modules/picomatch/index.js'), { roots: ['/head'] });
+    expect(base.diagnostics[0].message).toContain("'node_modules/picomatch/index.js'");
+    expect(diffDiagnostics(base.diagnostics, head.diagnostics).added).toEqual([]);
+  });
+
+  it('reports a crash of the type checker as fatal', () => {
+    const text = [
+      '<--- Last few GCs --->',
+      'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory',
+    ].join('\n');
+    expect(parseOutput(text).problems.join('\n')).toContain('did not type-check');
+  });
+
+  it('keeps a file URL with a host as text, and does not throw', () => {
+    const text = `${color('31', 'error')}: Module not found "file://server/share/x.ts".`;
+    expect(parseOutput(text).fatals[0]).toContain('file://server/share/x.ts');
   });
 
   it('decodes a file URL before it makes the path relative', () => {
@@ -130,7 +150,7 @@ describe('parseOutput', () => {
       `${color('1', 'TS2345 ')}[ERROR]: m`,
       '    at file:///tmp/base%20copy/supabase/functions/x/index.ts:3:5',
     ].join('\n');
-    const [diagnostic] = parseOutput(block, { root: '/tmp/base copy/supabase/functions' }).diagnostics;
+    const [diagnostic] = parseOutput(block, { roots: ['/tmp/base copy/supabase/functions'] }).diagnostics;
     expect(diagnostic.file).toBe('x/index.ts');
   });
 });

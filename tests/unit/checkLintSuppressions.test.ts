@@ -1,9 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { compareSuppressions, isMissingPathError } from '../../dev-tools/check-lint-suppressions.mjs';
+import {
+  compareSuppressions,
+  isMissingPathError,
+  keysLeft,
+  toRepoPaths,
+} from '../../dev-tools/check-lint-suppressions.mjs';
 
 // eslint-suppressions.json is a ratchet (docs/LINT.md). A PR can lower a count
-// or delete an entry. It cannot raise a count, add a file, or suppress a second
-// rule. A git rename passes when the new key keeps the count or lowers it.
+// or delete an entry. It cannot raise a count, add an entry, or suppress a
+// second rule. A git rename passes when the new key keeps the count or lowers
+// it.
 
 const RULE = '@typescript-eslint/no-explicit-any';
 const entry = (count: number) => ({ [RULE]: { count } });
@@ -30,13 +36,13 @@ describe('compareSuppressions', () => {
     expect(problemsOf(result)).toContain('count goes up');
   });
 
-  it('fails when a new file is added', () => {
+  it('fails when a new entry is added', () => {
     const result = compareSuppressions(base, { ...base, 'src/c.ts': entry(1) });
     expect(result.ok).toBe(false);
     expect(problemsOf(result)).toContain('src/c.ts: new entry');
   });
 
-  it('fails when a new file takes the count of a deleted file without a git rename', () => {
+  it('fails when a new entry takes the count of a deleted entry without a git rename', () => {
     const result = compareSuppressions(base, { 'src/a.ts': entry(3), 'src/brand-new.ts': entry(2) });
     expect(result.ok).toBe(false);
     expect(problemsOf(result)).toContain('src/brand-new.ts: new entry');
@@ -52,13 +58,14 @@ describe('compareSuppressions', () => {
     const renames = [{ from: 'src/b.ts', to: 'src/lib/b.ts' }];
     const result = compareSuppressions(base, { 'src/a.ts': entry(3), 'src/lib/b.ts': entry(3) }, renames);
     expect(result.ok).toBe(false);
-    expect(problemsOf(result)).toContain('src/lib/b.ts');
+    expect(problemsOf(result)).toContain('src/lib/b.ts: count goes up from 2 (as src/b.ts) to 3');
   });
 
   it('fails a git rename when the old key is still in the file', () => {
     const renames = [{ from: 'src/b.ts', to: 'src/lib/b.ts' }];
     const result = compareSuppressions(base, { ...base, 'src/lib/b.ts': entry(2) }, renames);
     expect(result.ok).toBe(false);
+    expect(problemsOf(result)).toContain('src/lib/b.ts: new entry');
   });
 
   it('fails when an entry suppresses a second rule', () => {
@@ -66,6 +73,11 @@ describe('compareSuppressions', () => {
     const result = compareSuppressions(base, head);
     expect(result.ok).toBe(false);
     expect(problemsOf(result)).toContain('suppresses "no-restricted-syntax"');
+  });
+
+  it('does not match a key with a name from Object.prototype', () => {
+    const result = compareSuppressions(base, { ...base, constructor: entry(1) });
+    expect(result.ok).toBe(false);
   });
 
   it('passes when the base has no file (the PR that adds the ratchet)', () => {
@@ -93,5 +105,45 @@ describe('isMissingPathError', () => {
   it('is false for each other git error', () => {
     expect(isMissingPathError("fatal: invalid object name 'nope'.")).toBe(false);
     expect(isMissingPathError('')).toBe(false);
+  });
+});
+
+describe('toRepoPaths', () => {
+  it('makes each path relative to the repository root', () => {
+    expect(
+      toRepoPaths(['./', 'adapters/x.tsx', '/repo/tests/e2e/', '../../src/lib'], '/repo/src/hooks', '/repo'),
+    ).toEqual(['src/hooks', 'src/hooks/adapters/x.tsx', 'tests/e2e', 'src/lib']);
+  });
+});
+
+describe('keysLeft', () => {
+  const suppressions = {
+    'src/hooks/adapters/useCloverSalesAdapter.tsx': entry(2),
+    'src/hooks/useProducts.tsx': entry(13),
+    'src/hooksExtra/x.ts': entry(1),
+    'tests/e2e/a.spec.ts': entry(4),
+  };
+
+  it('finds an exact key', () => {
+    expect(keysLeft(suppressions, ['src/hooks/useProducts.tsx'])).toEqual(['src/hooks/useProducts.tsx']);
+  });
+
+  it('finds each key under a folder, and not a key of a folder with a longer name', () => {
+    expect(keysLeft(suppressions, ['src/hooks'])).toEqual([
+      'src/hooks/adapters/useCloverSalesAdapter.tsx',
+      'src/hooks/useProducts.tsx',
+    ]);
+  });
+
+  it('finds each key for the repository root', () => {
+    expect(keysLeft(suppressions, [''])).toHaveLength(4);
+  });
+
+  it('finds nothing when the slice has no key left', () => {
+    expect(keysLeft(suppressions, ['src/lib'])).toEqual([]);
+  });
+
+  it('finds nothing when the file does not exist', () => {
+    expect(keysLeft(null, ['src/hooks'])).toEqual([]);
   });
 });

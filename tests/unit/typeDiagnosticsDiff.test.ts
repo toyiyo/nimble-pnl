@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { parseDiagnostics, diffDiagnostics } from '../../dev-tools/type-diagnostics-diff.mjs';
+import { parseDiagnostics, parseOutput, diffDiagnostics } from '../../dev-tools/type-diagnostics-diff.mjs';
 
 // The lint slices compare type-check output on the base commit and on HEAD.
-// Edits move lines, so a diagnostic is (file, code, message), without a line.
+// Edits move lines. Thus a diagnostic is (file, code, message), with no line.
 
 const ESC = '\u001b';
 const color = (code: string, text: string) => `${ESC}[0m${ESC}[${code}m${text}${ESC}[0m`;
@@ -48,12 +48,90 @@ describe('parseDiagnostics', () => {
     ]);
   });
 
-  it('keeps a fatal deno error, such as a missing module', () => {
+  it('keeps a fatal deno error, such as a missing module, with a relative path', () => {
     const text = `${color('31', 'error')}: Module not found "file:///work/head/supabase/functions/_shared/nope.ts".`;
-    const [diagnostic] = parseDiagnostics(text, { root: '/work/head/supabase/functions' });
-    expect(diagnostic.code).toBe('FATAL');
-    expect(diagnostic.message).toContain('_shared/nope.ts');
-    expect(diagnostic.message).not.toContain('/work/head');
+    const { fatals } = parseOutput(text, { root: '/work/head/supabase/functions' });
+    expect(fatals).toHaveLength(1);
+    expect(fatals[0]).toContain('_shared/nope.ts');
+    expect(fatals[0]).not.toContain('/work/head');
+  });
+});
+
+describe('parseOutput', () => {
+  it('parses the tsc --pretty format', () => {
+    const text = "src/(auth)/login(1).ts:3:14 - error TS2322: Type 'string' is not assignable to type 'number'.";
+    expect(parseOutput(text).diagnostics).toEqual([
+      {
+        file: 'src/(auth)/login(1).ts',
+        code: 'TS2322',
+        message: "Type 'string' is not assignable to type 'number'.",
+      },
+    ]);
+  });
+
+  it('reports a tsc config error as fatal', () => {
+    const output = parseOutput("error TS5058: The specified path does not exist: 'tsconfig.tpm.json'.");
+    expect(output.fatals).toEqual(["TS5058: The specified path does not exist: 'tsconfig.tpm.json'."]);
+    expect(output.problems.join('\n')).toContain('did not type-check');
+  });
+
+  it('reports a deno error line as fatal', () => {
+    const output = parseOutput(`${color('31', 'error')}: Import 'https://esm.sh/x@2' failed.`);
+    expect(output.fatals).toHaveLength(1);
+    expect(output.problems).not.toEqual([]);
+  });
+
+  it('reports an error line that no pattern parses', () => {
+    const output = parseOutput('weird.ts at 3 has error TS9999 in a new format');
+    expect(output.unparsed).toEqual(['weird.ts at 3 has error TS9999 in a new format']);
+    expect(output.problems.join('\n')).toContain('could not parse');
+  });
+
+  it('reports a Found count that does not match the parsed diagnostics', () => {
+    const text = [denoBlock('TS2339', 'm', 'x/index.ts', 3), 'Found 2 errors.'].join('\n');
+    const output = parseOutput(text, { root: '/work/base/supabase/functions' });
+    expect(output.found).toBe(2);
+    expect(output.problems.join('\n')).toContain('Found 2');
+  });
+
+  it('accepts more parsed blocks than the Found count, as deno check prints them', () => {
+    const text = [
+      denoBlock('TS2339', 'm1', 'x/index.ts', 3),
+      denoBlock('TS2339', 'm2', 'y/index.ts', 4),
+      'Found 1 error.',
+    ].join('\n');
+    expect(parseOutput(text, { root: '/work/base/supabase/functions' }).problems).toEqual([]);
+  });
+
+  it('keeps a deno diagnostic that has no file location', () => {
+    const text = [
+      `${color('1', 'TS2688 ')}[ERROR]: Cannot find type definition file for 'node'.`,
+      '',
+      'Found 1 error.',
+    ].join('\n');
+    const output = parseOutput(text);
+    expect(output.diagnostics).toEqual([
+      { file: '', code: 'TS2688', message: "Cannot find type definition file for 'node'." },
+    ]);
+    expect(output.problems).toEqual([]);
+  });
+
+  it('makes an absolute path in a tsc message relative to the root', () => {
+    const line = (root: string) =>
+      `tests/unit/a.test.ts(2,30): error TS7016: Could not find a declaration file for module '../../dev-tools/x.mjs'. '${root}/dev-tools/x.mjs' implicitly has an 'any' type.`;
+    const base = parseOutput(line('/tmp/base'), { root: '/tmp/base' }).diagnostics;
+    const head = parseOutput(line('/work/head'), { root: '/work/head' }).diagnostics;
+    expect(head[0].message).toContain("'dev-tools/x.mjs' implicitly");
+    expect(diffDiagnostics(base, head).added).toEqual([]);
+  });
+
+  it('decodes a file URL before it makes the path relative', () => {
+    const block = [
+      `${color('1', 'TS2345 ')}[ERROR]: m`,
+      '    at file:///tmp/base%20copy/supabase/functions/x/index.ts:3:5',
+    ].join('\n');
+    const [diagnostic] = parseOutput(block, { root: '/tmp/base copy/supabase/functions' }).diagnostics;
+    expect(diagnostic.file).toBe('x/index.ts');
   });
 });
 

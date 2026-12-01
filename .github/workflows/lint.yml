@@ -61,8 +61,8 @@ jobs:
       - name: Warn about new no-explicit-any disable comments
         if: github.event_name == 'pull_request'
         run: |
-          git diff --unified=0 HEAD^1 HEAD -- '*.ts' '*.tsx' | awk '
-            /^\+\+\+ b\// { file = substr($0, 7); next }
+          git -c core.quotePath=false diff --unified=0 HEAD^1 HEAD -- '*.ts' '*.tsx' '*.mts' '*.cts' | awk '
+            /^\+\+\+ b\// { file = substr($0, 7); sub(/\t$/, "", file); next }
             /^\+/ && /eslint-disable/ && /no-explicit-any/ {
               printf "::warning file=%s::A new eslint-disable for no-explicit-any. Prefer a real type (docs/LINT.md).\n", file
             }'

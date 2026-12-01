@@ -8,29 +8,33 @@
  *
  *   1. Oxc (`rolldown/experimental`), the transpiler of `vite build` and Vitest.
  *   2. SWC (`@swc/core`), the transpiler of the Vite dev server.
- *      The two outputs are reprinted without comments before the compare.
+ *      The tool reprints each output without comments before the compare.
+ *      It also compares the bundler annotations, for example `#__PURE__`.
  *   3. The module specifiers of each statement that is not `import type` or
- *      `export type`. Deno keeps such a module in its graph even when the
- *      code uses its bindings only as types, so a NEW specifier is a change.
+ *      `export type`. Deno keeps such a module in its graph, also when the
+ *      code uses its bindings only as types. Thus a NEW specifier is a change.
  *
  * Usage: node dev-tools/check-type-only-diff.mjs [--base <ref>]
- *   <ref> defaults to origin/main. The tool compares with the merge base.
+ *   <ref> defaults to origin/main. The tool compares with the merge base. It
+ *   runs from the repository root and also checks untracked files.
  * Exit code: 0 when each changed path passes, 1 otherwise.
  */
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { changedPaths, chdirToRepoRoot, git, mergeBase, untrackedPaths } from './git-name-status.mjs';
 
 const require = createRequire(import.meta.url);
 
 function loadModule(name) {
   try {
     return require(name);
-  } catch {
-    throw new Error(`check-type-only-diff: cannot load "${name}". Run npm ci.`);
+  } catch (error) {
+    const reason = String(error?.message ?? error).split('\n')[0];
+    throw new Error(`check-type-only-diff: cannot load "${name}" (${reason}). Run npm ci.`, { cause: error });
   }
 }
 
@@ -38,12 +42,16 @@ const ts = loadModule('typescript');
 const swc = loadModule('@swc/core');
 const { transformSync: oxcTransformSync } = loadModule('rolldown/experimental');
 
+const USAGE = 'Usage: node dev-tools/check-type-only-diff.mjs [--base <ref>]';
 const TS_FILE = /\.(ts|tsx|mts|cts)$/;
-/** Paths that a lint slice may change and that this tool does not compare. */
+/** Paths that a lint slice can change and that this tool does not compare. */
 const ALLOWED_OTHER = [/^eslint-suppressions\.json$/, /^docs\//];
-
+/** git statuses that the tool can compare. R and C have their own rule. */
+const COMPARABLE = new Set(['A', 'M', 'D', '?']);
 /** Statuses that pass. Each other status fails. */
-export const PASSING = new Set(['same', 'added-types-only', 'allowed']);
+const PASSING = new Set(['same', 'added-types-only', 'allowed']);
+/** Comments that change what a bundler does. */
+const ANNOTATION = /[#@]__(?:PURE|NO_SIDE_EFFECTS)__|@vite-ignore/g;
 
 class ParseError extends Error {}
 
@@ -57,17 +65,21 @@ function normalize(code) {
   return ts.createPrinter({ removeComments: true }).printFile(source);
 }
 
+function annotations(code) {
+  return (code.match(ANNOTATION) ?? []).sort().join(' ');
+}
+
 function emitOxc(src, filePath) {
   const result = oxcTransformSync(filePath, src, { jsx: { runtime: 'automatic' } });
   if (result.errors && result.errors.length > 0) {
     throw new ParseError(`oxc: ${result.errors.map((e) => e.message).join('; ')}`);
   }
-  return normalize(result.code);
+  return result.code;
 }
 
 function emitSwc(src, filePath) {
   try {
-    const { code } = swc.transformSync(src, {
+    return swc.transformSync(src, {
       filename: filePath,
       swcrc: false,
       configFile: false,
@@ -78,28 +90,40 @@ function emitSwc(src, filePath) {
         target: 'esnext',
         transform: { react: { runtime: 'automatic' }, useDefineForClassFields: true },
       },
-    });
-    return normalize(code);
+    }).code;
   } catch (error) {
     throw new ParseError(`swc: ${String(error?.message || error).split('\n')[0]}`);
   }
 }
 
+const EMITTERS = [
+  ['oxc', emitOxc],
+  ['swc', emitSwc],
+];
+
 /**
- * The module specifiers that a runtime loads, in source order. Statement-level
- * `import type` and `export type` are skipped. An inline `import { type X }`
- * stays: Deno keeps that module in its graph.
+ * The module specifiers that a runtime loads, in source order. The function
+ * skips statement-level `import type`, `export type` and `import type X =
+ * require()`. An inline `import { type X }` stays, because Deno keeps that
+ * module in its graph.
  */
 export function runtimeSpecifiers(src, filePath) {
   const source = ts.createSourceFile(filePath, src, ts.ScriptTarget.Latest, false, scriptKindFor(filePath));
   const specifiers = [];
   for (const statement of source.statements) {
     if (ts.isImportDeclaration(statement)) {
-      if (statement.importClause && statement.importClause.isTypeOnly) continue;
+      if (statement.importClause?.isTypeOnly) continue;
       specifiers.push(statement.moduleSpecifier.text);
     } else if (ts.isExportDeclaration(statement) && statement.moduleSpecifier) {
       if (statement.isTypeOnly) continue;
       specifiers.push(statement.moduleSpecifier.text);
+    } else if (
+      ts.isImportEqualsDeclaration(statement) &&
+      !statement.isTypeOnly &&
+      ts.isExternalModuleReference(statement.moduleReference) &&
+      ts.isStringLiteral(statement.moduleReference.expression)
+    ) {
+      specifiers.push(statement.moduleReference.expression.text);
     }
   }
   return specifiers;
@@ -135,23 +159,30 @@ function firstDifference(oldJs, newJs) {
 const EMPTY_MODULE = /^\s*(export\s*\{\s*\}\s*;?)?\s*$/;
 
 /**
- * Compare one file. `oldSrc` is null for an added file; `newSrc` is null for a
+ * Compare one file. `oldSrc` is null for an added file. `newSrc` is null for a
  * deleted file. Returns { status, detail }.
  */
-export async function compareSources(oldSrc, newSrc, filePath) {
+export function compareSources(oldSrc, newSrc, filePath) {
   if (newSrc === null) return { status: 'deleted', detail: '' };
   try {
     if (oldSrc === null) {
       const typesOnly =
-        EMPTY_MODULE.test(emitOxc(newSrc, filePath)) &&
-        EMPTY_MODULE.test(emitSwc(newSrc, filePath)) &&
+        EMITTERS.every(([, emit]) => EMPTY_MODULE.test(normalize(emit(newSrc, filePath)))) &&
         runtimeSpecifiers(newSrc, filePath).length === 0;
       return { status: typesOnly ? 'added-types-only' : 'added-with-code', detail: '' };
     }
-    for (const [name, emit] of [['oxc', emitOxc], ['swc', emitSwc]]) {
-      const oldJs = emit(oldSrc, filePath);
-      const newJs = emit(newSrc, filePath);
-      if (oldJs !== newJs) return { status: 'DIFF', detail: `${name} ${firstDifference(oldJs, newJs)}` };
+    for (const [name, emit] of EMITTERS) {
+      const oldRaw = emit(oldSrc, filePath);
+      const newRaw = emit(newSrc, filePath);
+      const oldJs = normalize(oldRaw);
+      const newJs = normalize(newRaw);
+      if (oldJs !== newJs) return { status: 'diff', detail: `${name} ${firstDifference(oldJs, newJs)}` };
+      if (annotations(oldRaw) !== annotations(newRaw)) {
+        return {
+          status: 'diff',
+          detail: `${name}: bundler annotation comments changed: [${annotations(oldRaw)}] -> [${annotations(newRaw)}]`,
+        };
+      }
     }
     const added = addedSpecifiers(runtimeSpecifiers(oldSrc, filePath), runtimeSpecifiers(newSrc, filePath));
     if (added.length > 0) return { status: 'graph-changed', detail: `new runtime import: ${added.join(', ')}` };
@@ -162,45 +193,48 @@ export async function compareSources(oldSrc, newSrc, filePath) {
   }
 }
 
-function git(args) {
-  return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-}
+const isAllowedOther = (p) => ALLOWED_OTHER.some((re) => re.test(p));
 
-/** Parse `git diff --name-status -M` output into { status, path, from }. */
-export function parseNameStatus(text) {
-  return text
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const [code, first, second] = line.split('\t');
-      const letter = code[0];
-      if (letter === 'R' || letter === 'C') return { status: letter, from: first, path: second };
-      return { status: letter, path: first };
-    });
-}
-
-async function checkPath(base, entry) {
-  if (!TS_FILE.test(entry.path)) {
-    const allowed = ALLOWED_OTHER.some((re) => re.test(entry.path));
-    return { status: allowed ? 'allowed' : 'not-allowed', detail: '' };
+/**
+ * The status of a path that the tool does not compare, or null when the tool
+ * must compare the TypeScript source. A rename or a copy passes only when both
+ * paths are allowed non-TypeScript paths.
+ */
+export function classifyPath(entry) {
+  if (entry.status === 'R' || entry.status === 'C') {
+    return isAllowedOther(entry.from) && isAllowedOther(entry.path) ? 'allowed' : 'renamed';
   }
-  if (entry.status === 'R' || entry.status === 'C') return { status: 'renamed', detail: `from ${entry.from}` };
-  const newSrc = entry.status === 'D' ? null : readFileSync(entry.path, 'utf8');
+  if (!COMPARABLE.has(entry.status)) return 'unsupported';
+  if (!TS_FILE.test(entry.path)) return isAllowedOther(entry.path) ? 'allowed' : 'not-allowed';
+  if (entry.status === 'D') return 'deleted';
+  return null;
+}
+
+function checkPath(base, entry) {
+  const status = classifyPath(entry);
+  if (status !== null) {
+    const detail = entry.from ? `from ${entry.from}` : status === 'unsupported' ? `git status ${entry.status}` : '';
+    return { status, detail };
+  }
+  const newSrc = readFileSync(entry.path, 'utf8');
   const oldSrc = entry.status === 'A' || entry.status === '?' ? null : git(['show', `${base}:${entry.path}`]);
   return compareSources(oldSrc, newSrc, entry.path);
 }
 
-export async function main(argv) {
-  const baseIndex = argv.indexOf('--base');
-  const ref = baseIndex >= 0 ? argv[baseIndex + 1] : 'origin/main';
-  const base = git(['merge-base', ref, 'HEAD']).trim();
-  const entries = parseNameStatus(git(['diff', '--name-status', '-M', base]));
-  for (const file of git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean)) {
-    entries.push({ status: '?', path: file });
+export function main(argv) {
+  let ref;
+  try {
+    ref = parseArgs({ args: argv, options: { base: { type: 'string', default: 'origin/main' } }, strict: true }).values.base;
+  } catch (error) {
+    console.error(`${error.message}\n${USAGE}`);
+    return 1;
   }
+  chdirToRepoRoot();
+  const base = mergeBase(ref);
+  const entries = [...changedPaths(base), ...untrackedPaths().map((file) => ({ status: '?', path: file }))];
   let failed = 0;
   for (const entry of entries) {
-    const result = await checkPath(base, entry);
+    const result = checkPath(base, entry);
     if (!PASSING.has(result.status)) failed += 1;
     console.log(`${result.status.padEnd(16)} ${entry.path}`);
     if (result.detail) console.log(result.detail.replace(/^/gm, '    '));
@@ -210,11 +244,10 @@ export async function main(argv) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main(process.argv.slice(2)).then(
-    (code) => process.exit(code),
-    (error) => {
-      console.error(error.message);
-      process.exit(1);
-    },
-  );
+  try {
+    process.exit(main(process.argv.slice(2)));
+  } catch (error) {
+    console.error(String(error.message).split('\n')[0]);
+    process.exit(1);
+  }
 }

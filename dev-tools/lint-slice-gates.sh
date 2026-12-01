@@ -59,6 +59,8 @@ case "$mode" in
 EOF
     }
     git worktree add -q --detach "$base_root" "$base_sha" || exit 2
+    # The base checkout uses the head's node_modules. Thus base messages can
+    # hold head paths, and the diff gets both roots for the base run.
     ln -s "$root/node_modules" "$base_root/node_modules"
     write_config "$base_root" "$out/tsconfig.base.json"
     write_config "$root" "$out/tsconfig.head.json"
@@ -67,7 +69,8 @@ EOF
     (cd "$root" && "$root/node_modules/.bin/tsc" -p "$out/tsconfig.head.json" --noEmit > "$out/tsc-head.txt" 2>&1)
     git worktree remove --force "$base_root"
     echo "outputs: $out/tsc-base.txt $out/tsc-head.txt"
-    node "$root/dev-tools/type-diagnostics-diff.mjs" "$out/tsc-base.txt" "$out/tsc-head.txt"
+    node "$root/dev-tools/type-diagnostics-diff.mjs" "$out/tsc-base.txt" "$out/tsc-head.txt" \
+      --base-root "$base_root" --base-root "$root" --head-root "$root"
     ;;
 
   deno)

@@ -58,7 +58,8 @@ export default tseslint.config(
   // a future `.claude/**` script outside `workflows/` should still be linted.
   //
   // ESLint 9 does not read `.gitignore`. The other entries below are gitignored
-  // copies of the code (git worktrees), QA scratch specs, and test output.
+  // copies of the code (git worktrees), QA scratch specs, local marketing and
+  // video projects, and test output.
   // `eslint-suppressions.json` has no entry for these files. Without these
   // entries, `npm run lint` in the main checkout fails (docs/LINT.md, "Ignored
   // paths").
@@ -69,6 +70,8 @@ export default tseslint.config(
       ".claude/worktrees/**",
       ".worktrees/**",
       "dev-tools/qa/**",
+      "marketing/**",
+      "demo-video/**",
       "coverage/**",
       "playwright-report/**",
       "test-results/**",

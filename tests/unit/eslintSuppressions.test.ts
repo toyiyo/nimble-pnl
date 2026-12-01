@@ -44,6 +44,8 @@ describe('ESLint global ignores', () => {
     '.claude/worktrees/some-branch/src/App.tsx',
     '.worktrees/some-branch/src/App.tsx',
     'dev-tools/qa/scratch/flow.spec.ts',
+    'marketing/site/x.ts',
+    'demo-video/src/x.tsx',
     'coverage/lcov-report/x.ts',
     'playwright-report/x.ts',
     'test-results/x.ts',

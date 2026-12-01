@@ -32,6 +32,7 @@ copies of the code or test output:
 
 - `.claude/worktrees/**` and `.worktrees/**` (git worktrees)
 - `dev-tools/qa/**` (QA scratch specs)
+- `marketing/**` and `demo-video/**` (local projects)
 - `coverage/**`, `playwright-report/**`, `test-results/**`
 
 ## How to read a lint failure
@@ -48,7 +49,7 @@ To see if a file has an entry: `grep -n '"src/x.ts"' eslint-suppressions.json`.
 | The same message for **all** `any` in a file that has an entry | The file has more `any` than its count. | Find the new `any` with `git diff origin/main -- <file>`. Write a real type. |
 | `There are suppressions left that do not occur anymore` | You ran `npx eslint .` without the flag. | Use `npm run lint`. It passes `--pass-on-unpruned-suppressions`. |
 | `check-lint-suppressions`: `count goes up` | The PR raises a count in `eslint-suppressions.json`. | Do not raise a count. Fix the `any` with a type. |
-| `check-lint-suppressions`: `new entries ... hold` | The PR adds a file to `eslint-suppressions.json` with no matching deleted entry. | Fix the `any` with a type. Rename a key only to follow a moved file. |
+| `check-lint-suppressions`: `new entry` | The PR adds a key to `eslint-suppressions.json`, and git shows no rename to it. | Fix the `any` with a type. Rename a key only to follow a file that `git mv` moved. |
 | `check-lint-suppressions`: `suppresses "<rule>"` | The file suppresses a rule other than `no-explicit-any`. | Delete that rule from the file. Fix the errors of that rule. |
 
 ## Rules
@@ -62,7 +63,9 @@ To see if a file has an entry: `grep -n '"src/x.ts"' eslint-suppressions.json`.
   entry of each file that is no longer on disk.
 - To move or rename a file that has an entry, rename its key in
   `eslint-suppressions.json` and keep the count. The keys are paths from the
-  repository root. The CI guard lets a rename with the same count pass.
+  repository root. The CI guard lets the new key pass only when git shows the
+  rename (`git diff --name-status -M`) and the count does not go up. Keep the
+  file content close to the old file, so that git finds the rename.
 - Write a real type. Use a disable comment only when you cannot write a type:
   `// eslint-disable-next-line @typescript-eslint/no-explicit-any -- <reason>`.
   The CI job prints a warning for each new one.
@@ -169,17 +172,18 @@ Each command must exit 0.
 ### Status of `check-type-only-diff`
 
 The tool compares each changed path with the merge base. It also checks
-untracked files.
+untracked files. It runs from the repository root, wherever you start it.
 
 | Status | Pass | Cause | Fix |
 |---|---|---|---|
 | `same` | yes | Oxc and SWC emit the same code, and no new runtime import. | None. |
 | `added-types-only` | yes | A new file that emits no code. | None. |
 | `allowed` | yes | `eslint-suppressions.json` or a file under `docs/`. | None. |
-| `diff` | no | The emitted code changed. | Undo the runtime change. The output shows the first lines that differ. |
+| `diff` | no | The emitted code or a bundler annotation (`#__PURE__`, `@vite-ignore`) changed. | Undo the runtime change. The output shows the first lines that differ. |
 | `graph-changed` | no | A new runtime import, for example `import { type X }` from a new path. | Use a statement-level `import type`. |
 | `added-with-code` | no | A new file that emits code. | Keep new code out of a lint slice. |
 | `not-allowed` | no | A changed path that is not TypeScript, for example `package.json`. | Keep the change out of a lint slice. |
-| `renamed` | no | A renamed or copied file. | Keep the rename out of a lint slice. |
+| `renamed` | no | A renamed or copied file (a move inside `docs/` passes). | Keep the rename out of a lint slice. |
+| `unsupported` | no | A git status other than added, modified, deleted, renamed or copied, for example a file that became a symlink. | Keep the change out of a lint slice. |
 | `deleted` | no | A deleted file. | Keep the delete out of a lint slice. |
 | `parse-error` | no | Oxc or SWC cannot parse the file. | Fix the syntax. |

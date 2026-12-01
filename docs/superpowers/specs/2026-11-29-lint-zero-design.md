@@ -167,11 +167,13 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
    fails when:
    - an entry holds a rule other than `@typescript-eslint/no-explicit-any`;
    - the count of a key goes up;
-   - the sum of the counts of new keys is more than the sum of the counts of
-     deleted keys. This lets a rename that keeps the count pass.
+   - a new key appears. A new key passes only when git shows a rename from an
+     old key (`git diff --name-status -M`), the PR deletes the old key, and
+     the count does not go up. A sum rule is not safe: a PR that deletes a
+     file could then add the same count of `any` to a new file.
 
    These conditions also block a higher total, so the guard has no separate
-   total check. It passes when the base has no file (PR 1 itself). It also
+   total check. The guard runs from the repository root. It passes when the base has no file (PR 1 itself). It also
    passes when the working tree has no file (the final PR). A `git show`
    failure means "no file". Invalid JSON at the base fails the guard. A pure function
    `compareSuppressions(base, head)` holds the logic, with a unit test.
@@ -244,8 +246,17 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
   deletes a specifier and must pass.
 - An added file passes only when both outputs are empty and it has no runtime
   import (`added-types-only`).
-- A deleted or renamed file is `deleted` or `renamed`.
+- A deleted TypeScript file is `deleted`. A rename or a copy is `renamed`,
+  unless both paths are allowed non-TypeScript paths. The tool checks both
+  paths of a rename.
+- A git status other than A, M, D, R, C or untracked is `unsupported` (for
+  example `T`, a file that became a symlink).
 - A transpiler error is `parse-error`.
+- A changed bundler annotation (`#__PURE__`, `#__NO_SIDE_EFFECTS__`,
+  `@vite-ignore`) is `diff`. The reprint deletes comments, so the tool
+  compares these annotations on their own.
+- The tool reads paths with `git -z`, so it does not get quoted paths. It runs
+  from the repository root.
 - Output: one line for each path. For each `diff`, the first output lines
   that differ.
 - Exit code: 0 when each path is `same`, `added-types-only` or allowlisted.
@@ -264,6 +275,9 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
   lines.
 - It compares a base run with a head run. It fails on each new diagnostic. A
   fixed diagnostic cannot hide a new one.
+- It also fails when an output shows that the run did not type-check: a fatal
+  error (a tsc config error or a deno `error:` line), an error line that no
+  pattern parses, or fewer parsed diagnostics than the `Found N` line.
 - Pure functions `parseDiagnostics(text)` and `diffDiagnostics(base, head)`
   hold the logic, with a unit test.
 - The slice runs the commands. The tool only compares two saved outputs.
@@ -441,9 +455,12 @@ about 150 errors or fewer. The plan gives the exact file ranges. Each slice:
   "pin esbuild": not needed, because the tool no longer uses esbuild.
 - PR 1 review (Phase 7a, snapshot `9d1ec4b`): security 0 findings;
   performance 2 minor; maintainability 4 major and 15 minor; OCR rules 1 major
-  and many STE minors; sound logic in the PR body. The folded fixes: 2 more
+  and many STE minors; sound logic 3 major and 11 minor. The folded fixes: 2 more
   ignores, tests for `parseNameStatus`, `classifyPath` and the per-file count
   check, exact slice commands in `docs/LINT.md` and the gates script, a
-  stricter base read in the guard, and `DIFF` renamed to `diff`. Deferred: an
+  stricter base read in the guard, and `DIFF` renamed to `diff`. The sound
+  logic reviewer found 3 major and 11 minor issues, all fixed: the guard now
+  needs a git rename for a new key, the type-only check reads both paths of a
+  rename, and the diagnostics diff fails on a run that did not type-check. Deferred: an
   ESLint cache for local runs (it changes the local lint of each session, and
   the design does not include it).

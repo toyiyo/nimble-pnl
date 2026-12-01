@@ -3,70 +3,147 @@
  * type-diagnostics-diff — find type errors that a branch adds.
  *
  * A lint slice saves the output of `tsc` or `deno check` on the base commit
- * and on HEAD, then compares the two (docs/LINT.md). Edits move lines, so a
- * diagnostic is the triple (file, code, first message line), without a line
- * number. The compare uses multisets: a fixed diagnostic cannot hide a new one
- * with a different key.
+ * and on HEAD (docs/LINT.md). This tool compares the two outputs. Edits move
+ * lines. Thus a diagnostic is the triple (file, code, first message line),
+ * with no line number. The compare uses multisets. A fixed diagnostic cannot
+ * hide a new one with a different key.
+ *
+ * The tool fails when an output shows that the run did not type-check:
+ *   - a fatal error (a tsc config error, or a deno `error:` line);
+ *   - an error line that no pattern can parse;
+ *   - a `Found N errors` line with a higher N than the parsed count.
  *
  * Usage:
  *   node dev-tools/type-diagnostics-diff.mjs <base.txt> <head.txt>
  *     [--base-root <dir>] [--head-root <dir>]
- *   A root makes the absolute `file:///` paths of `deno check` relative.
+ *   A root makes absolute paths under it relative, in file names and in
+ *   messages. Pass the root of each run. Repeat an option for more roots.
  * Exit code: 0 when HEAD adds no diagnostic, 1 otherwise.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const USAGE =
+  'Usage: node dev-tools/type-diagnostics-diff.mjs <base.txt> <head.txt> [--base-root <dir>] [--head-root <dir>]';
 
 // The ANSI color codes in `deno check` output.
 const ANSI = /\u001b\[[0-9;]*m/g;
-const TSC_LINE = /^(.+?)\(\d+,\d+\): error (TS\d+): (.*)$/;
+const TSC_PLAIN = /^(.+?)\(\d+,\d+\): error (TS\d+): (.*)$/;
+const TSC_PRETTY = /^(.+?):\d+:\d+ - error (TS\d+): (.*)$/;
+const TSC_GLOBAL = /^error (TS\d+): (.*)$/;
 const DENO_HEADER = /^(TS\d+) \[ERROR\]: (.*)$/;
-const DENO_AT = /^\s+at file:\/\/(.+?):\d+:\d+$/;
+const DENO_AT = /^\s+at (\S+?):\d+:\d+$/;
 const DENO_FATAL = /^error: (.*)$/;
 const DENO_SUMMARY = /^error: Type checking failed\.?$/;
+const FOUND = /^Found (\d+) errors?\b/;
+const LOOKS_LIKE_ERROR = /error TS\d+|\[ERROR\]/;
 
-function relative(file, root) {
-  return root ? path.relative(root, file) : file;
+/** `root` is undefined, one folder, or a list of folders. */
+function rootsOf(root) {
+  if (!root) return [];
+  return Array.isArray(root) ? root : [root];
 }
 
-/** Parse tsc or deno check output into [{ file, code, message }]. */
-export function parseDiagnostics(text, { root } = {}) {
+/** A file path for the key: decoded, and relative to the first root that holds it. */
+function toFile(location, root) {
+  const file = location.startsWith('file://') ? fileURLToPath(location) : location;
+  if (!path.isAbsolute(file)) return file;
+  const holder = rootsOf(root).find((r) => file.startsWith(`${r}${path.sep}`));
+  return holder ? path.relative(holder, file) : file;
+}
+
+/**
+ * A message with each path under a root made relative. Some messages hold an
+ * absolute path (for example TS7016), and the base and head runs use
+ * different roots.
+ */
+function toMessage(message, root) {
+  let text = message.replace(/file:\/\/[^"'\s]+/g, (url) => toFile(url, root));
+  for (const r of rootsOf(root)) text = text.split(`${r}${path.sep}`).join('');
+  return text;
+}
+
+/**
+ * Parse tsc or deno check output. Returns { diagnostics, fatals, unparsed,
+ * found, problems }. `problems` lists each reason why the run did not
+ * type-check.
+ */
+export function parseOutput(text, { root } = {}) {
   const diagnostics = [];
+  const fatals = [];
+  const unparsed = [];
+  let found = null;
   let pending = null;
+
+  const flush = (file) => {
+    if (pending) diagnostics.push({ file, ...pending });
+    pending = null;
+  };
+
   for (const raw of text.replace(ANSI, '').split('\n')) {
     const line = raw.trimEnd();
-    const tsc = TSC_LINE.exec(line);
+    const tsc = TSC_PLAIN.exec(line) ?? TSC_PRETTY.exec(line);
     if (tsc) {
-      diagnostics.push({ file: tsc[1], code: tsc[2], message: tsc[3] });
+      diagnostics.push({ file: toFile(tsc[1], root), code: tsc[2], message: toMessage(tsc[3], root) });
+      continue;
+    }
+    const global = TSC_GLOBAL.exec(line);
+    if (global) {
+      fatals.push(`${global[1]}: ${toMessage(global[2], root)}`);
       continue;
     }
     const header = DENO_HEADER.exec(line);
     if (header) {
-      pending = { code: header[1], message: header[2] };
+      flush('');
+      pending = { code: header[1], message: toMessage(header[2], root) };
       continue;
     }
     const at = DENO_AT.exec(line);
     if (at && pending) {
-      diagnostics.push({ file: relative(at[1], root), ...pending });
-      pending = null;
+      flush(toFile(at[1], root));
+      continue;
+    }
+    const count = FOUND.exec(line);
+    if (count) {
+      found = Number(count[1]);
       continue;
     }
     const fatal = DENO_FATAL.exec(line);
-    if (fatal && !DENO_SUMMARY.test(line)) {
-      const message = fatal[1].replace(/file:\/\/([^"'\s]+)/g, (_, file) => relative(file, root));
-      diagnostics.push({ file: '', code: 'FATAL', message });
+    if (fatal) {
+      if (!DENO_SUMMARY.test(line)) {
+        fatals.push(toMessage(fatal[1], root));
+      }
+      continue;
     }
+    if (LOOKS_LIKE_ERROR.test(line)) unparsed.push(line);
   }
-  return diagnostics;
+  flush('');
+
+  const problems = [];
+  if (fatals.length > 0) problems.push(`the run did not type-check: ${fatals[0]}`);
+  if (unparsed.length > 0) problems.push(`could not parse ${unparsed.length} error line(s), first: ${unparsed[0]}`);
+  // Only fewer is a problem: it means that the parser missed a block. deno
+  // check can print more blocks than its Found count (2026-12-01, Deno 2.9.6:
+  // 81 blocks, "Found 79 errors."), with no duplicate block.
+  if (found !== null && diagnostics.length < found) {
+    problems.push(`the output says "Found ${found}", but the tool parsed only ${diagnostics.length}.`);
+  }
+  return { diagnostics, fatals, unparsed, found, problems };
+}
+
+/** Parse tsc or deno check output into [{ file, code, message }]. */
+export function parseDiagnostics(text, options = {}) {
+  return parseOutput(text, options).diagnostics;
 }
 
 function keyOf(d) {
   return `${d.file}\u0000${d.code}\u0000${d.message}`;
 }
 
-/** Remove one copy of `d` from `counts`. Returns false when no copy is left. */
+/** Delete one copy of `d` from `counts`. Returns false when no copy is left. */
 function takeOne(counts, d) {
   const key = keyOf(d);
   const left = counts.get(key) ?? 0;
@@ -91,22 +168,42 @@ export function diffDiagnostics(base, head) {
   return { added, fixed };
 }
 
-function option(argv, name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] : undefined;
-}
-
 export function main(argv) {
-  const files = argv.filter((arg, i) => !arg.startsWith('--') && !argv[i - 1]?.startsWith('--'));
-  if (files.length !== 2) {
-    console.error('Usage: type-diagnostics-diff.mjs <base.txt> <head.txt> [--base-root <dir>] [--head-root <dir>]');
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      strict: true,
+      options: {
+        'base-root': { type: 'string', multiple: true },
+        'head-root': { type: 'string', multiple: true },
+      },
+    });
+  } catch (error) {
+    console.error(`${error.message}\n${USAGE}`);
     return 1;
   }
-  const base = parseDiagnostics(readFileSync(files[0], 'utf8'), { root: option(argv, '--base-root') });
-  const head = parseDiagnostics(readFileSync(files[1], 'utf8'), { root: option(argv, '--head-root') });
-  const { added, fixed } = diffDiagnostics(base, head);
+  if (parsed.positionals.length !== 2) {
+    console.error(USAGE);
+    return 1;
+  }
+  const [baseFile, headFile] = parsed.positionals;
+  const base = parseOutput(readFileSync(baseFile, 'utf8'), { root: parsed.values['base-root'] });
+  const head = parseOutput(readFileSync(headFile, 'utf8'), { root: parsed.values['head-root'] });
+  const problems = [
+    ...base.problems.map((p) => `base: ${p}`),
+    ...head.problems.map((p) => `head: ${p}`),
+  ];
+  if (problems.length > 0) {
+    for (const problem of problems) console.log(`CANNOT COMPARE  ${problem}`);
+    return 1;
+  }
+  const { added, fixed } = diffDiagnostics(base.diagnostics, head.diagnostics);
   for (const d of added) console.log(`NEW    ${d.code} ${d.file}: ${d.message}`);
-  console.log(`base ${base.length}, head ${head.length}, new ${added.length}, fixed ${fixed.length}.`);
+  console.log(
+    `base ${base.diagnostics.length}, head ${head.diagnostics.length}, new ${added.length}, fixed ${fixed.length}.`,
+  );
   return added.length === 0 ? 0 : 1;
 }
 

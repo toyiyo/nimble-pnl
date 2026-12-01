@@ -142,20 +142,20 @@ Total: 1473 in slices, 8 held, 1481.
 2. Get the file list of each open PR
    (`gh api repos/toyiyo/nimble-pnl/pulls/<n>/files`). Delete from the slice
    each file that an open PR changes. Add it to the held list.
-3. Record the base: `git rev-parse HEAD`.
+3. Record the base: `git merge-base origin/main HEAD` (the `<base>` of
+   `docs/LINT.md`).
 4. Split the files among at most 3 sub-agents. Each sub-agent gets a
    disjoint file list and the rules from `docs/LINT.md`.
 5. Fix the `any` uses. Obey the rules and the type-preference order for the
    area.
-6. Run `npx eslint <slice files> --prune-suppressions`.
-7. Run each step in `docs/LINT.md`, "Checks for a lint slice". Fix each
-   failure.
-8. Commit with explicit paths:
+6. Run each step in `docs/LINT.md`, "Checks for a lint slice". Step 1 there
+   is the prune. Fix each failure.
+7. Commit with explicit paths:
    `refactor(types): replace any in <area> (lint slice N/13)`.
-9. Review (see "Workflow adaptations"). Fold the findings. Commit.
-10. Push. Open the PR with `gh api` (REST). Subscribe to PR activity.
-11. Fix CI failures and reply to each review comment (Phase 9d rules).
-12. For a `supabase/` slice: after the merge, check the "Deploy Supabase" run.
+8. Review (see "Workflow adaptations"). Fold the findings. Commit.
+9. Push. Open the PR with `gh api` (REST). Subscribe to PR activity.
+10. Fix the CI failures. Reply to each review comment (Phase 9d rules).
+11. For a `supabase/` slice: after the merge, check the "Deploy Supabase" run.
 
 ## Part C: the final PR (`chore/lint-any-final`)
 

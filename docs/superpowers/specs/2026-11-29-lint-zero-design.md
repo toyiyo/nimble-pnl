@@ -1,7 +1,7 @@
 # Lint to zero: a ratchet first, then type fixes by slice
 
-Date: 2026-11-29. Status: approved by the user on 2026-12-01. PR 1 review
-findings (Phase 7a) are folded in.
+Date: 2026-11-29. Status: approved by the user on 2026-12-01. The design
+includes the fixes from the PR 1 review (Phase 7a and 7d).
 STE-aligned (see `docs/STE100_STYLE.md`).
 
 ## Goal
@@ -137,7 +137,7 @@ Each fact has a citation, a command with its output, or a source.
 ## Decisions from the user (2026-11-29)
 
 1. **Branches:** one `chore/lint-any-<slice>` branch and one PR for each slice.
-2. **CI order:** the ratchet comes first. The CI lint job lands in PR 1.
+2. **CI order:** the ratchet comes first. PR 1 adds the CI lint job.
 3. **Test files:** real types in `tests/` too. No rule relaxation for tests.
 
 The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
@@ -159,24 +159,35 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
      PRs prune their own files. The final PR deletes the file and the flag.
 3. **Ignores.** Add `.claude/worktrees/**`, `coverage/**`,
    `playwright-report/**` and `test-results/**` to the global ignores in
-   `eslint.config.js`. Also add the gitignored `.worktrees/**` and
-   `dev-tools/qa/**` (QA scratch specs). Without this, `npm run lint` in the
-   main checkout fails when a worktree or a QA scratch spec exists.
+   `eslint.config.js`. Also add the gitignored `.worktrees/**`,
+   `dev-tools/qa/**` (QA scratch specs), `marketing/**` and `demo-video/**`.
+   Without these ignore paths, `npm run lint` in the main checkout fails when
+   one of these folders holds TypeScript.
 4. **Suppressions guard.** Add `dev-tools/check-lint-suppressions.mjs`. It
    compares `eslint-suppressions.json` at a base ref with the working tree. It
    fails when:
    - an entry holds a rule other than `@typescript-eslint/no-explicit-any`;
    - the count of a key goes up;
-   - a new key appears. A new key passes only when git shows a rename from an
-     old key (`git diff --name-status -M`), the PR deletes the old key, and
-     the count does not go up. A sum rule is not safe: a PR that deletes a
-     file could then add the same count of `any` to a new file.
+   - a new key appears, except a git rename. A new key passes only when all
+     of these are true:
+     - git shows a rename from an old key (`git diff --name-status -M`);
+     - the PR deletes the old key;
+     - the count does not go up.
 
-   These conditions also block a higher total, so the guard has no separate
-   total check. The guard runs from the repository root. It passes when the base has no file (PR 1 itself). It also
-   passes when the working tree has no file (the final PR). A `git show`
-   failure means "no file". Invalid JSON at the base fails the guard. A pure function
-   `compareSuppressions(base, head)` holds the logic, with a unit test.
+   A sum rule is not safe. With it, a PR that deletes a file can add the same
+   count of `any` to a new file.
+
+   These conditions also block a higher total. Thus the guard has no separate
+   check for the total. The guard runs from the repository root.
+
+   The guard passes when the base has no file (PR 1 itself). It also passes
+   when the working tree has no file (the final PR). Only a "path not in the
+   commit" error from `git show` means "no file". Each other `git show` error
+   fails the guard. Invalid JSON at the base fails the guard.
+
+   A pure function `compareSuppressions(base, head, renames)` holds the
+   logic, with a unit test. The guard also has a `--left <paths>` mode for
+   the slices: it fails when a key under one of the paths is left.
 5. **CI job.** Add `.github/workflows/lint.yml`, next to `unit-tests.yml`.
    A separate file does not conflict with sessions that edit `unit-tests.yml`.
    - Name: `Lint`. Job name: `ESLint`.
@@ -187,8 +198,8 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
    - Steps: checkout with `fetch-depth: 2` and no persisted credentials, Node
      20 with npm cache, `npm ci`, `npm run lint`.
    - On `pull_request` only: run the suppressions guard against `HEAD^1`. A
-     `pull_request` run checks out the merge commit, and its first parent is
-     the base branch tip that GitHub merged with. Depth 2 fetches that parent.
+     `pull_request` run checks out the merge commit. Its first parent is the
+     base branch tip that GitHub merged with. Depth 2 fetches that parent.
    - On `pull_request` only: print a `::warning::` for each added line that
      holds `eslint-disable` and `no-explicit-any`. The warning does not fail
      the job. The user prefers types, but lets a developer write a disable
@@ -197,7 +208,7 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
 7. **Diagnostics diff.** Add `dev-tools/type-diagnostics-diff.mjs`. Details
    below. Add `dev-tools/lint-slice-gates.sh` to run the `tsc` and
    `deno check` gates on the base and on the working tree. Its `entries` mode
-   checks that no slice file has an entry left.
+   calls the guard in `--left` mode.
 8. **Docs.** Add `docs/LINT.md`. Add one line to the "Development Commands"
    block in `CLAUDE.md` that points to it. `docs/LINT.md` covers:
    - what the ratchet does and how to read a lint failure;
@@ -214,7 +225,7 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
      `@typescript-eslint/no-explicit-any`, and the `lint` script holds
      `--pass-on-unpruned-suppressions`.
    - When the file does not exist, the `lint` script is `eslint .`.
-   - ESLint ignores the 6 new paths and does not ignore `src/App.tsx`.
+   - ESLint ignores the 8 new paths and does not ignore `src/App.tsx`.
 
 ### The type-only check (`dev-tools/check-type-only-diff.mjs`)
 
@@ -243,7 +254,7 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
   `graph-changed`. Reason: Deno keeps a module in its graph for
   `import { type X }`. A deleted specifier passes, because the JS compare
   catches a deleted runtime import. An `import` that becomes `import type`
-  deletes a specifier and must pass.
+  deletes a specifier. That change must pass.
 - An added file passes only when both outputs are empty and it has no runtime
   import (`added-types-only`).
 - A deleted TypeScript file is `deleted`. A rename or a copy is `renamed`,
@@ -253,10 +264,10 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
   example `T`, a file that became a symlink).
 - A transpiler error is `parse-error`.
 - A changed bundler annotation (`#__PURE__`, `#__NO_SIDE_EFFECTS__`,
-  `@vite-ignore`) is `diff`. The reprint deletes comments, so the tool
+  `@vite-ignore`) is `diff`. The reprint deletes comments. Thus the tool
   compares these annotations on their own.
-- The tool reads paths with `git -z`, so it does not get quoted paths. It runs
-  from the repository root.
+- The tool reads paths with `git -z`. Thus it does not get quoted paths. It
+  runs from the repository root.
 - Output: one line for each path. For each `diff`, the first output lines
   that differ.
 - Exit code: 0 when each path is `same`, `added-types-only` or allowlisted.
@@ -272,14 +283,17 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
 
 - It parses `tsc` or `deno check` output into a multiset of
   `(file, TS code, message)`. It does not use line numbers, because edits move
-  lines.
+  lines. It makes each path under a given root relative, also inside a
+  message (for example TS7016).
 - It compares a base run with a head run. It fails on each new diagnostic. A
   fixed diagnostic cannot hide a new one.
-- It also fails when an output shows that the run did not type-check: a fatal
-  error (a tsc config error or a deno `error:` line), an error line that no
-  pattern parses, or fewer parsed diagnostics than the `Found N` line.
-- Pure functions `parseDiagnostics(text)` and `diffDiagnostics(base, head)`
-  hold the logic, with a unit test.
+- It also fails when an output shows that the run did not type-check:
+  - a fatal error (a tsc config error, or a deno `error:` line);
+  - an error line that no pattern parses;
+  - fewer parsed diagnostics than the `Found N` line. (`deno check` can print
+    more blocks than its `Found N`, so more is not a problem.)
+- Pure functions `parseOutput(text, { roots })` and
+  `diffDiagnostics(base, head)` hold the logic, with a unit test.
 - The slice runs the commands. The tool only compares two saved outputs.
 
 ### The slice PRs (`chore/lint-any-<slice>`)
@@ -358,15 +372,16 @@ about 150 errors or fewer. The plan gives the exact file ranges. Each slice:
 
 | Area | Check | Pass rule |
 |---|---|---|
-| All | `npx eslint <slice paths>` | 0 errors. No slice file has an entry left. |
+| All | `npx eslint <slice paths>` | 0 errors. |
+| All | `dev-tools/lint-slice-gates.sh entries <slice paths>` | No key under a slice path is left. |
 | All | `npm run lint` | Exit 0. |
 | All | `node dev-tools/check-type-only-diff.mjs` | Exit 0. |
 | All | `node dev-tools/check-lint-suppressions.mjs` | Exit 0. |
 | All | `npm run test` | All pass. |
 | `src/`, `tests/` | `npm run typecheck` and `npm run typecheck:types` | Exit 0. |
 | `src/` | `npm run build` | Exit 0. |
-| `src/`, `tests/` | `tsc` with a temporary config: `src` + `tests`, `noImplicitAny: true`. Run on base and head. | `type-diagnostics-diff` finds no new diagnostic. |
-| `supabase/` | `deno check --no-lock */index.ts` plus each changed `_shared` file, from `supabase/functions`. Base from `git archive <base> supabase/functions`. One `DENO_DIR`. Head with `--cached-only`. | `type-diagnostics-diff` finds no new diagnostic. |
+| `src/`, `tests/` | `dev-tools/lint-slice-gates.sh tsc <base>`: `tsc` with a temporary config (`src` + `tests`, `noImplicitAny: true`) on base and head. | `type-diagnostics-diff` finds no new diagnostic. |
+| `supabase/` | `dev-tools/lint-slice-gates.sh deno <base> [_shared files]`: `deno check --no-lock */index.ts` plus each changed `_shared` file. Base from `git archive`. One `DENO_DIR`. Head with `--cached-only`. | `type-diagnostics-diff` finds no new diagnostic. |
 | `supabase/` files in the `src` program | `npm run typecheck` and `npm run build` | Exit 0. |
 
 ### The final PR (`chore/lint-any-final`)
@@ -453,14 +468,23 @@ about 150 errors or fewer. The plan gives the exact file ranges. Each slice:
   major fixes are the import-graph compare, the full Deno baseline with a
   multiset diff, the edge-function type order, and the deploy notes. Minor
   "pin esbuild": not needed, because the tool no longer uses esbuild.
-- PR 1 review (Phase 7a, snapshot `9d1ec4b`): security 0 findings;
-  performance 2 minor; maintainability 4 major and 15 minor; OCR rules 1 major
-  and many STE minors; sound logic 3 major and 11 minor. The folded fixes: 2 more
-  ignores, tests for `parseNameStatus`, `classifyPath` and the per-file count
-  check, exact slice commands in `docs/LINT.md` and the gates script, a
-  stricter base read in the guard, and `DIFF` renamed to `diff`. The sound
-  logic reviewer found 3 major and 11 minor issues, all fixed: the guard now
-  needs a git rename for a new key, the type-only check reads both paths of a
-  rename, and the diagnostics diff fails on a run that did not type-check. Deferred: an
-  ESLint cache for local runs (it changes the local lint of each session, and
-  the design does not include it).
+- PR 1 review, Phase 7a (snapshot `9d1ec4b`):
+  - security: no findings;
+  - performance: 2 minor;
+  - maintainability: 4 major, 15 minor;
+  - OCR rules: 1 major, many STE minors;
+  - sound logic: 3 major, 11 minor.
+- The Phase 7b fixes:
+  - 4 more ignore paths;
+  - tests for `parseNameStatus`, `classifyPath` and the per-file count check;
+  - exact slice commands in `docs/LINT.md` and the gates script;
+  - a stricter base read in the guard, and `DIFF` renamed to `diff`;
+  - a git rename for each new key in the guard;
+  - both paths of a rename in the type-only check;
+  - a failure for a run that did not type-check in the diagnostics diff.
+- Deferred: an ESLint cache for local runs. It changes the local lint of each
+  session. The design does not include it.
+- PR 1 review, Phase 7d (one pass on `9d1ec4b..384656a`): security no
+  findings; maintainability 5 major and 16 minor; OCR 34 STE minors. The fixes
+  are in the next commit. They include the `--left` mode, a cleanup trap in
+  the gates script, the merge step for a conflict, and a gate output table.

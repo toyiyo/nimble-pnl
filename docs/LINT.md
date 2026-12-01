@@ -16,7 +16,8 @@ Plan: `docs/superpowers/plans/2026-11-29-lint-zero-plan.md`.
 ## What the ratchet does
 
 - `npm run lint` runs ESLint on the whole repository. The `ESLint` job in
-  `.github/workflows/lint.yml` runs it on each PR and on each push to `main`.
+  `.github/workflows/lint.yml` runs it on each PR, and on each push to `main`,
+  `develop` or `feature/**`.
 - `eslint-suppressions.json` holds the `@typescript-eslint/no-explicit-any`
   errors that were on `main` when the ratchet started (1481 errors in 292
   files, 2026-12-01). ESLint does not report them. The lint slices make the
@@ -49,23 +50,28 @@ To see if a file has an entry: `grep -n '"src/x.ts"' eslint-suppressions.json`.
 | The same message for **all** `any` in a file that has an entry | The file has more `any` than its count. | Find the new `any` with `git diff origin/main -- <file>`. Write a real type. |
 | `There are suppressions left that do not occur anymore` | You ran `npx eslint .` without the flag. | Use `npm run lint`. It passes `--pass-on-unpruned-suppressions`. |
 | `check-lint-suppressions`: `count goes up` | The PR raises a count in `eslint-suppressions.json`. | Do not raise a count. Fix the `any` with a type. |
-| `check-lint-suppressions`: `new entry` | The PR adds a key to `eslint-suppressions.json`, and git shows no rename to it. | Fix the `any` with a type. Rename a key only to follow a file that `git mv` moved. |
-| `check-lint-suppressions`: `suppresses "<rule>"` | The file suppresses a rule other than `no-explicit-any`. | Delete that rule from the file. Fix the errors of that rule. |
+| `check-lint-suppressions`: `new entry` | The PR adds a key to `eslint-suppressions.json`. Git shows no rename to it. | Fix the `any` with a type. Rename a key only to follow a file that `git mv` moved. |
+| `check-lint-suppressions`: `suppresses "<rule>"` | An entry suppresses a rule other than `no-explicit-any`. | Delete that rule from the entry. Fix the errors of that rule. |
 
 ## Rules
 
-- The CI guard fails a PR that runs `--suppress-rule` or `--suppress-all`.
-  These commands write the current count over the old one and add new files.
-  **Never run them.**
+- `--suppress-rule` and `--suppress-all` write the current count over the old
+  one. They also add new entries. The CI guard then fails the PR. **Never run
+  them.**
 - To lower a count after you delete an `any`, run
   `npx eslint <your files> --prune-suppressions` from the root. This is
   optional for a feature PR. A lint slice must do it. A prune also deletes the
   entry of each file that is no longer on disk.
-- To move or rename a file that has an entry, rename its key in
-  `eslint-suppressions.json` and keep the count. The keys are paths from the
-  repository root. The CI guard lets the new key pass only when git shows the
-  rename (`git diff --name-status -M`) and the count does not go up. Keep the
-  file content close to the old file, so that git finds the rename.
+- To move or rename a file that has an entry, use `git mv`. Then rename its
+  key in `eslint-suppressions.json` and keep the count. The keys are paths
+  from the repository root. The CI guard lets the new key pass only when all
+  of these are true:
+  - git shows the rename (`git diff --name-status -M`);
+  - the old key is gone;
+  - the count does not go up.
+
+  Keep the content of the moved file close to the old file. Then git finds the
+  rename.
 - Write a real type. Use a disable comment only when you cannot write a type:
   `// eslint-disable-next-line @typescript-eslint/no-explicit-any -- <reason>`.
   The CI job prints a warning for each new one.
@@ -78,10 +84,11 @@ To see if a file has an entry: `grep -n '"src/x.ts"' eslint-suppressions.json`.
 Two PRs that delete adjacent entries can conflict. Do these steps:
 
 1. Run `git fetch origin main`.
-2. Take `main`'s copy: `git checkout origin/main -- eslint-suppressions.json`.
-3. Prune your files again: `npx eslint <your files> --prune-suppressions`.
-4. Run `npm run lint` and `node dev-tools/check-lint-suppressions.mjs`.
-5. Commit the file.
+2. Run `git merge origin/main`. Git stops on the conflict.
+3. Take `main`'s copy: `git checkout origin/main -- eslint-suppressions.json`.
+4. Prune your files again: `npx eslint <your files> --prune-suppressions`.
+5. Run `npm run lint` and `node dev-tools/check-lint-suppressions.mjs`.
+6. Run `git add eslint-suppressions.json`. Then commit the merge.
 
 A prune only lowers counts or deletes entries. It never adds one.
 
@@ -99,8 +106,8 @@ The full fix is a repository setting. Make `ESLint` a required check. Turn on
 ### All code
 
 - Add each import for a type as a statement-level `import type`. Deno keeps
-  the module of `import { type X }` in its graph, so do not use that form for
-  a new import.
+  the module of `import { type X }` in its graph. Do not use that form for a
+  new import.
 - Delete an annotation only when TypeScript infers a type that is not `any`.
   With `noImplicitAny: false`, `useState(null)`, `useState([])` and
   `let x = null` infer `any`.
@@ -147,11 +154,17 @@ The full fix is a repository setting. Make `ESLint` a required check. Turn on
 ## Checks for a lint slice
 
 A lint slice changes types only. Do these steps from the root of the slice
-worktree. `<base>` is the commit where the slice branch starts
-(`git merge-base origin/main HEAD`).
+worktree.
+
+- `<base>` is the commit where the slice branch starts:
+  `git merge-base origin/main HEAD`.
+- `<slice files>` is the list of the files or folders of the slice, as paths
+  from the repository root. A folder covers each key under it.
+- The `tsc` gate takes about 4 minutes. The `deno` gate takes about 1 minute.
+  Run each gate with a Bash tool timeout of 600000 ms.
 
 1. Prune: `npx eslint <slice files> --prune-suppressions`.
-2. Check that no slice file has an entry:
+2. Check that no key under a slice file is left:
    `dev-tools/lint-slice-gates.sh entries <slice files>`.
 3. Run `npm run lint`.
 4. Run `node dev-tools/check-type-only-diff.mjs`. See the status table below.
@@ -159,15 +172,26 @@ worktree. `<base>` is the commit where the slice branch starts
 6. Run `npm run test`.
 7. For `src/` or `tests/`:
    - Run `npm run typecheck` and `npm run typecheck:types`.
-   - Run `dev-tools/lint-slice-gates.sh tsc <base>`. It takes about 4 minutes.
+   - Run `dev-tools/lint-slice-gates.sh tsc <base>`.
    - For `src/`, also run `npm run build`.
 8. For `supabase/functions/`:
-   - Run `dev-tools/lint-slice-gates.sh deno <base> <changed _shared files>`.
-     Give the `_shared` paths relative to `supabase/functions`.
-   - If a changed file is in the `src` program (for example
-     `_shared/labor/**`), also run `npm run typecheck` and `npm run build`.
+   - List the changed `_shared` files (this can be empty):
+     `git diff --name-only <base> -- supabase/functions/_shared | sed 's#^supabase/functions/##'`.
+   - Run `dev-tools/lint-slice-gates.sh deno <base> [changed _shared files]`.
+   - A file in `src/` can import a `_shared` file (for example
+     `_shared/labor/**`). To find one, run `grep -rl '<file name>' src`. If you
+     find one, also run `npm run typecheck` and `npm run build`.
 
 Each command must exit 0.
+
+### Output of the gates
+
+| Output | Cause | Fix |
+|---|---|---|
+| `entry left: <path>` | A key under a slice file is still in `eslint-suppressions.json`. | Fix the `any` uses in that file. Run step 1 again. |
+| `NEW    <code> <file>: <message>` | HEAD has a type diagnostic that the base does not have. | Fix the type. A deleted annotation that infers `any` shows as TS7xxx. |
+| `CANNOT COMPARE  base: ...` | The base run did not type-check. | Check the command and the base SHA. Run the gate again. |
+| `CANNOT COMPARE  head: the run did not type-check: ...` | The head run did not type-check. With `deno`, a new remote import fails `--cached-only`. | Delete the new import. A lint slice adds no new module. |
 
 ### Status of `check-type-only-diff`
 
@@ -176,7 +200,7 @@ untracked files. It runs from the repository root, wherever you start it.
 
 | Status | Pass | Cause | Fix |
 |---|---|---|---|
-| `same` | yes | Oxc and SWC emit the same code, and no new runtime import. | None. |
+| `same` | yes | Oxc and SWC emit the same code. The file has no new runtime import. | None. |
 | `added-types-only` | yes | A new file that emits no code. | None. |
 | `allowed` | yes | `eslint-suppressions.json` or a file under `docs/`. | None. |
 | `diff` | no | The emitted code or a bundler annotation (`#__PURE__`, `@vite-ignore`) changed. | Undo the runtime change. The output shows the first lines that differ. |
@@ -185,5 +209,5 @@ untracked files. It runs from the repository root, wherever you start it.
 | `not-allowed` | no | A changed path that is not TypeScript, for example `package.json`. | Keep the change out of a lint slice. |
 | `renamed` | no | A renamed or copied file (a move inside `docs/` passes). | Keep the rename out of a lint slice. |
 | `unsupported` | no | A git status other than added, modified, deleted, renamed or copied, for example a file that became a symlink. | Keep the change out of a lint slice. |
-| `deleted` | no | A deleted file. | Keep the delete out of a lint slice. |
+| `deleted` | no | A deleted TypeScript file. | Keep the delete out of a lint slice. |
 | `parse-error` | no | Oxc or SWC cannot parse the file. | Fix the syntax. |

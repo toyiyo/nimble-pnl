@@ -632,6 +632,9 @@ describe('tools-registry: get_schedule_overview tells the model how to page a cu
     expect(tool!.description).toContain('truncation_hint');
     // next_start_date does not page the shifts of a partial day that are not shown.
     expect(tool!.description).toContain('next_start_date gives later days only');
+  });
+});
+
 describe('tools-registry: publish and notification tools', () => {
   const names = ['publish_week', 'get_week_change_log', 'get_pending_notifications'];
 

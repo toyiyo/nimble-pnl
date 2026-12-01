@@ -32,8 +32,7 @@ describe('aiWriteTools', () => {
     }
   });
 
-  it('holds the eight write tools', () => {
-  it('holds the six write tools', () => {
+  it('holds the nine write tools', () => {
     expect([...WRITE_TOOL_NAMES].sort()).toEqual([
       'add_availability_exception',
       'batch_categorize_pos_sales',

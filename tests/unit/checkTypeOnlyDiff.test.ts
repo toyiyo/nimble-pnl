@@ -116,6 +116,26 @@ describe('compareSources', () => {
     expect(result.detail).toContain('annotation');
   });
 
+  it('reports diff when a bundler annotation moves between two identical calls', () => {
+    const decls = 'declare function f(): number;\ndeclare function observe(): void;\n';
+    const result = compareSources(
+      `${decls}export const a = /*#__PURE__*/ f();\nobserve();\nexport const b = f();`,
+      `${decls}export const a = f();\nobserve();\nexport const b = /*#__PURE__*/ f();`,
+      'src/lib/x.ts',
+    );
+    expect(result.status).toBe('diff');
+    expect(result.detail).toContain('annotation');
+  });
+
+  it('reports same when a type change moves code but keeps each annotation on its call', () => {
+    const result = compareSources(
+      'declare function f(x: any): number;\nexport const a: any = /*#__PURE__*/ f(1 as any);',
+      'declare function f(x: number): number;\nexport const a: number = /*#__PURE__*/ f(1);',
+      'src/lib/x.ts',
+    );
+    expect(result.status).toBe('same');
+  });
+
   it('reports graph-changed for a new import-equals require', () => {
     const result = compareSources(
       'export const x: any = 1;',

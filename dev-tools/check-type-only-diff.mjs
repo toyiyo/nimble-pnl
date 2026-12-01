@@ -49,11 +49,10 @@ const COMPARABLE = new Set(['A', 'M', 'D', '?']);
 /** Statuses that pass. Each other status fails. */
 const PASSING = new Set(['same', 'added-types-only', 'allowed']);
 /**
- * A comment that changes what a bundler does, with the rest of its line. The
- * bundler applies the comment to the code right after it. Thus a moved
- * comment is a change.
+ * A comment that changes what a bundler does. The bundler applies the comment
+ * to the code right after it. Thus a moved comment is a change.
  */
-const ANNOTATION = /([#@]__(?:PURE|NO_SIDE_EFFECTS)__|@vite-ignore)\s*\*\/([^\n]*)/g;
+const ANNOTATION = /[#@]__(?:PURE|NO_SIDE_EFFECTS)__|@vite-ignore/;
 
 class ParseError extends Error {}
 
@@ -67,11 +66,24 @@ function normalize(code) {
   return ts.createPrinter({ removeComments: true }).printFile(source);
 }
 
-/** Each annotation with the first 40 characters of the code after it, in order. */
+/**
+ * Each annotation with its position: the count of code tokens before it. The
+ * compare runs only when the old and new code is the same without comments.
+ * Thus the same position means the same call, also for two identical calls.
+ */
 function annotations(code) {
-  return [...code.matchAll(ANNOTATION)]
-    .map(([, annotation, rest]) => `${annotation} ${rest.replace(/\s+/g, '').slice(0, 40)}`)
-    .join(' | ');
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, code);
+  const found = [];
+  let position = 0;
+  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
+    if (kind === ts.SyntaxKind.MultiLineCommentTrivia || kind === ts.SyntaxKind.SingleLineCommentTrivia) {
+      const match = ANNOTATION.exec(scanner.getTokenText());
+      if (match) found.push(`${match[0]}@${position}`);
+    } else if (kind !== ts.SyntaxKind.WhitespaceTrivia && kind !== ts.SyntaxKind.NewLineTrivia) {
+      position += 1;
+    }
+  }
+  return found.join(' ');
 }
 
 function emitOxc(src, filePath) {

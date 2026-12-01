@@ -4,6 +4,7 @@ import { PAY_HIDDEN_TOOL_HINT } from './payHidden.ts';
 import { AVAILABILITY_TOOL_DEFINITIONS, AVAILABILITY_WRITE_TOOLS } from './mcpAvailabilityTools.ts';
 import { MAX_CONSECUTIVE_DAYS } from './schedule-validator.ts';
 import { MIN_REST_HOURS } from './shiftWarnings.ts';
+import { SHIFT_TEMPLATE_TOOL_DEFINITIONS, SHIFT_TEMPLATE_WRITE_TOOLS } from './shiftTemplateToolDefs.ts';
 import { PUBLISH_TOOL_DEFINITIONS, PUBLISH_TOOL_NAMES, PUBLISH_WRITE_TOOL_NAMES } from './publishToolDefinitions.ts';
 import { SCHEDULE_WRITE_TOOL_DEFINITIONS, SCHEDULE_WRITE_TOOL_NAMES } from './mcpScheduleWriteToolDefs.ts';
 
@@ -975,6 +976,12 @@ export function getTools(
     });
   }
 
+  // Shift template tools. staff and kiosk never hold edit:scheduling, so the
+  // tools only add noise for them. The module checks the capability.
+  if (userRole !== 'staff' && userRole !== 'kiosk') {
+    tools.push(...SHIFT_TEMPLATE_TOOL_DEFINITIONS);
+  }
+
   // get_kpis exposes P&L-equivalent data (revenue, COGS, labor, prime cost,
   // margins). collaborator_operations_manager is explicitly excluded from
   // financial_intelligence/the P&L dashboard, so don't offer this tool to
@@ -1014,6 +1021,7 @@ export const WRITE_TOOLS: readonly string[] = [
   // of AVAILABILITY_WRITE_TOOLS here can run before that module is ready.
   'update_availability',
   'add_availability_exception',
+  ...SHIFT_TEMPLATE_WRITE_TOOLS,
   ...PUBLISH_WRITE_TOOL_NAMES,
   ...SCHEDULE_WRITE_TOOL_NAMES,
 ];
@@ -1235,60 +1243,55 @@ export async function hasSchedulingOrPayrollCapability(
  * the view returns NULL pay, so the labor engine computes $0 for every
  * masked employee. The labor tools use this check to omit cost figures
  * instead of reporting a masked $0 as a real total. Fails closed and logs an
- * RPC failure, as hasSchedulingOrPayrollCapability does.
+ * RPC failure through hasCapability.
  */
 export async function hasPayRatesCapability(
   restaurantId: string,
   supabase: CapabilityCheckClient
 ): Promise<boolean> {
-  const result = await callCapabilityRpc(supabase, restaurantId, 'view:pay_rates');
-
-  if (result.error) {
-    console.error('hasPayRatesCapability: view:pay_rates RPC failed', {
-      restaurantId,
-      error: result.error,
-    });
-  }
-
-  return Boolean(result.data);
+  return hasCapability(restaurantId, supabase, 'view:pay_rates');
 }
 
 /**
- * Resolves view:pos_sales for the calling user. Fails closed and logs an RPC failure, as hasPayRatesCapability does.
+ * Resolves view:pos_sales for the calling user. Fails closed and logs an RPC failure through hasCapability.
  */
 export async function hasPosSalesCapability(
   restaurantId: string,
   supabase: CapabilityCheckClient
 ): Promise<boolean> {
-  const result = await callCapabilityRpc(supabase, restaurantId, 'view:pos_sales');
-
-  if (result.error) {
-    console.error('hasPosSalesCapability: view:pos_sales RPC failed', {
-      restaurantId,
-      error: result.error,
-    });
-  }
-
-  return Boolean(result.data);
+  return hasCapability(restaurantId, supabase, 'view:pos_sales');
 }
 
 /**
- * Resolves edit:scheduling for the calling user. Fails closed and logs an RPC failure, as hasPayRatesCapability does.
+ * Resolves edit:scheduling for the calling user. Fails closed and logs an RPC failure through hasCapability.
  */
 export async function hasEditSchedulingCapability(
   restaurantId: string,
   supabase: CapabilityCheckClient
 ): Promise<boolean> {
-  const result = await callCapabilityRpc(supabase, restaurantId, 'edit:scheduling');
+  return hasCapability(restaurantId, supabase, 'edit:scheduling');
+}
+
+/**
+ * Resolves one named capability for the calling user. Fails closed: an RPC error gives false,
+ * also when `data` is true. Only `data === true` without an error grants access. Logs an RPC failure.
+ */
+export async function hasCapability(
+  restaurantId: string,
+  supabase: CapabilityCheckClient,
+  capability: string
+): Promise<boolean> {
+  const result = await callCapabilityRpc(supabase, restaurantId, capability);
 
   if (result.error) {
-    console.error('hasEditSchedulingCapability: edit:scheduling RPC failed', {
+    console.error(`hasCapability: ${capability} RPC failed`, {
       restaurantId,
       error: result.error,
     });
+    return false;
   }
 
-  return Boolean(result.data);
+  return result.data === true;
 }
 
 /**

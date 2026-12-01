@@ -38,6 +38,13 @@ describe.each(cases)('$name', ({ fn, capability }) => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
+  it('returns false and logs when the RPC returns data true with an error', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const rpc = vi.fn().mockResolvedValue({ data: true, error: { message: 'boom' } });
+    expect(await fn(RID, { rpc })).toBe(false);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
   it('returns false when the RPC throws', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const rpc = vi.fn().mockRejectedValue(new Error('network'));

@@ -48,8 +48,12 @@ const ALLOWED_OTHER = [/^eslint-suppressions\.json$/, /^docs\//];
 const COMPARABLE = new Set(['A', 'M', 'D', '?']);
 /** Statuses that pass. Each other status fails. */
 const PASSING = new Set(['same', 'added-types-only', 'allowed']);
-/** Comments that change what a bundler does. */
-const ANNOTATION = /[#@]__(?:PURE|NO_SIDE_EFFECTS)__|@vite-ignore/g;
+/**
+ * A comment that changes what a bundler does, with the rest of its line. The
+ * bundler applies the comment to the code right after it. Thus a moved
+ * comment is a change.
+ */
+const ANNOTATION = /([#@]__(?:PURE|NO_SIDE_EFFECTS)__|@vite-ignore)\s*\*\/([^\n]*)/g;
 
 class ParseError extends Error {}
 
@@ -63,8 +67,11 @@ function normalize(code) {
   return ts.createPrinter({ removeComments: true }).printFile(source);
 }
 
+/** Each annotation with the first 40 characters of the code after it, in order. */
 function annotations(code) {
-  return (code.match(ANNOTATION) ?? []).sort().join(' ');
+  return [...code.matchAll(ANNOTATION)]
+    .map(([, annotation, rest]) => `${annotation} ${rest.replace(/\s+/g, '').slice(0, 40)}`)
+    .join(' | ');
 }
 
 function emitOxc(src, filePath) {
@@ -192,14 +199,16 @@ export function compareSources(oldSrc, newSrc, filePath) {
 
 const isAllowedOther = (p) => ALLOWED_OTHER.some((re) => re.test(p));
 
+const isAllowedNonTs = (p) => isAllowedOther(p) && !TS_FILE.test(p);
+
 /**
  * The status of a path that the tool does not compare, or null when the tool
  * must compare the TypeScript source. A rename or a copy passes only when both
- * paths are allowed non-TypeScript paths.
+ * paths are allowed paths that are not TypeScript.
  */
 export function classifyPath(entry) {
   if (entry.status === 'R' || entry.status === 'C') {
-    return isAllowedOther(entry.from) && isAllowedOther(entry.path) ? 'allowed' : 'renamed';
+    return isAllowedNonTs(entry.from) && isAllowedNonTs(entry.path) ? 'allowed' : 'renamed';
   }
   if (!COMPARABLE.has(entry.status)) return 'unsupported';
   if (!TS_FILE.test(entry.path)) return isAllowedOther(entry.path) ? 'allowed' : 'not-allowed';

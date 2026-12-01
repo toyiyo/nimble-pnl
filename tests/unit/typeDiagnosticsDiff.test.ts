@@ -159,6 +159,13 @@ describe('diffDiagnostics', () => {
   const a = { file: 'src/a.ts', code: 'TS2339', message: 'm1' };
   const b = { file: 'src/b.ts', code: 'TS7006', message: 'm2' };
 
+  it('handles empty inputs and moves to or from zero diagnostics', () => {
+    expect(parseOutput('')).toMatchObject({ diagnostics: [], fatals: [], unparsed: [], found: null, problems: [] });
+    expect(diffDiagnostics([], [])).toEqual({ added: [], fixed: [] });
+    expect(diffDiagnostics([], [a])).toEqual({ added: [a], fixed: [] });
+    expect(diffDiagnostics([a], [])).toEqual({ added: [], fixed: [a] });
+  });
+
   it('ignores a diagnostic that only moved', () => {
     expect(diffDiagnostics([a, b], [b, a]).added).toEqual([]);
   });

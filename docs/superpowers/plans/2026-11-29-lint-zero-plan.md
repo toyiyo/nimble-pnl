@@ -49,8 +49,9 @@ Rebase the branch on the latest `origin/main` before task A5.
 ### Task A3: Diagnostics diff (RED, then GREEN)
 
 - Test first: `tests/unit/typeDiagnosticsDiff.test.ts`. Import
-  `parseDiagnostics` and `diffDiagnostics` from
-  `../../dev-tools/type-diagnostics-diff.mjs`.
+  `parseOutput` and `diffDiagnostics` from
+  `../../dev-tools/type-diagnostics-diff.mjs`. `parseOutput(text).diagnostics`
+  holds the parsed diagnostics.
 - Cases:
   1. `tsc` lines (`file(1,2): error TS2339: ...`).
   2. `deno check` blocks (`TS2345 [ERROR]: ...` and

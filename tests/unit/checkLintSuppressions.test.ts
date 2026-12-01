@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   compareSuppressions,
   isMissingPathError,
+  isOutsideRepo,
   keysLeft,
   toRepoPaths,
 } from '../../dev-tools/check-lint-suppressions.mjs';
@@ -80,6 +81,27 @@ describe('compareSuppressions', () => {
     expect(result.ok).toBe(false);
   });
 
+  it.each([
+    ['a numeric string', '13'],
+    ['a negative count', -1],
+    ['a fraction', 1.5],
+    ['a missing count', undefined],
+  ])('fails when a count is %s', (_name, count) => {
+    const head = { 'src/a.ts': { [RULE]: { count } }, 'src/b.ts': entry(2) };
+    const result = compareSuppressions(base, head);
+    expect(result.ok).toBe(false);
+    expect(problemsOf(result)).toContain('src/a.ts: the count is not a whole number of 0 or more');
+  });
+
+  it('accepts a count of zero', () => {
+    expect(compareSuppressions(base, { 'src/a.ts': entry(0), 'src/b.ts': entry(2) }).ok).toBe(true);
+  });
+
+  it('fails when the base holds a count that is not a whole number', () => {
+    const badBase = { 'src/a.ts': { [RULE]: { count: '13' } } };
+    expect(compareSuppressions(badBase, { 'src/a.ts': entry(1) }).ok).toBe(false);
+  });
+
   it('passes when the base has no file (the PR that adds the ratchet)', () => {
     expect(compareSuppressions(null, base).ok).toBe(true);
   });
@@ -113,6 +135,16 @@ describe('toRepoPaths', () => {
     expect(
       toRepoPaths(['./', 'adapters/x.tsx', '/repo/tests/e2e/', '../../src/lib'], '/repo/src/hooks', '/repo'),
     ).toEqual(['src/hooks', 'src/hooks/adapters/x.tsx', 'tests/e2e', 'src/lib']);
+  });
+});
+
+describe('isOutsideRepo', () => {
+  it.each(['..', '../x', '../../src'])('is true for %s', (p) => {
+    expect(isOutsideRepo(p)).toBe(true);
+  });
+
+  it.each(['', 'src', 'src/..x', '..x/y'])('is false for %s', (p) => {
+    expect(isOutsideRepo(p)).toBe(false);
   });
 });
 

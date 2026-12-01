@@ -22,8 +22,12 @@ Plan: `docs/superpowers/plans/2026-11-29-lint-zero-plan.md`.
   errors that were on `main` when the ratchet started (1481 errors in 292
   files, 2026-12-01). ESLint does not report them. The lint slices make the
   counts go down.
-- A new `any` fails `npm run lint`. An error from each other rule also fails
-  it. Warnings do not fail it.
+- A new `any` in a file with no entry fails `npm run lint`. An error from
+  each other rule also fails it. Warnings do not fail it.
+- Limit: ESLint counts the `any` uses of each file, not their lines. If a file
+  has fewer `any` uses than its count (a stale count), a new `any` in that
+  file passes until the count is reached. A prune of the file closes the gap.
+  The final PR deletes all counts.
 
 ## Ignored paths
 
@@ -86,9 +90,11 @@ Two PRs that delete adjacent entries can conflict. Do these steps:
 1. Run `git fetch origin main`.
 2. Run `git merge origin/main`. Git stops on the conflict.
 3. Take `main`'s copy: `git checkout origin/main -- eslint-suppressions.json`.
-4. Prune your files again: `npx eslint <your files> --prune-suppressions`.
-5. Run `npm run lint` and `node dev-tools/check-lint-suppressions.mjs`.
-6. Run `git add eslint-suppressions.json`. Then commit the merge.
+4. If your PR renamed a file that has an entry, rename its key again in
+   `eslint-suppressions.json`. `main`'s copy has the old key.
+5. Prune your files again: `npx eslint <your files> --prune-suppressions`.
+6. Run `npm run lint` and `node dev-tools/check-lint-suppressions.mjs`.
+7. Run `git add eslint-suppressions.json`. Then commit the merge.
 
 A prune only lowers counts or deletes entries. It never adds one.
 
@@ -165,8 +171,8 @@ worktree.
   `deno` gate takes about 1 minute. Run each gate with a Bash tool timeout of
   600000 ms.
 - The cache is `$LINT_GATES_CACHE` (default
-  `~/.cache/lint-slice-gates`). It holds a copy of the base commit (about
-  60 MB). Each run writes its outputs to a new `run.XXXXXX` folder in the
+  `~/.cache/lint-slice-gates`). It holds a copy of the base commit for each
+  checkout (about 60 MB each). Each run writes its outputs to a new `run.XXXXXX` folder in the
   cache, and prints the paths. Thus two worktrees can run the gates at the
   same time. Delete the cache folder to free space.
 

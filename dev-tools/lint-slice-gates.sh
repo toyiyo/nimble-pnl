@@ -39,6 +39,8 @@ start=$(pwd -P)
 root=$(git rev-parse --show-toplevel) || die "not in a git repository"
 # tsc and deno print physical paths. Thus all roots are physical paths too.
 root=$(cd "$root" && pwd -P)
+# A short key for this checkout, for the names of its cached files.
+checkout=$(printf '%s' "$root" | git hash-object --stdin | cut -c1-12)
 mode=${1:-}
 [ $# -gt 0 ] && shift
 
@@ -53,13 +55,15 @@ commit_of() {
   git -C "$root" rev-parse --verify --quiet "$1^{commit}" || die "not a commit: $1"
 }
 
-# Copy the tree of a commit one time, into $cache/base-<sha>. The copy goes to
-# a temporary folder first. Thus a stopped run leaves no half copy. Two runs
-# can make the copy at the same time. When the folder exists, `mv` puts the
-# second copy inside it. The next line deletes that second copy.
+# Copy the tree of a commit one time for each checkout, into
+# $cache/base-<sha>-<checkout>. The copy links to the node_modules of its
+# checkout, and messages hold that path. Thus two checkouts do not share a copy.
+# The copy goes to a temporary folder first. Thus a stopped run leaves no half
+# copy. Two runs can make the copy at the same time. When the folder exists,
+# `mv` puts the second copy inside it. The next line deletes that second copy.
 base_tree() {
   local cache=$1 sha=$2
-  local dir="$cache/base-$sha"
+  local dir="$cache/base-$sha-$checkout"
   if [ ! -d "$dir" ]; then
     local tmp
     tmp=$(mktemp -d "$cache/tmp.XXXXXX") || die "mktemp failed"
@@ -73,7 +77,7 @@ base_tree() {
   fi
   # Delete the base copies, outputs and run folders of other commits after one day.
   find "$cache" -maxdepth 1 \( -name 'base-*' -o -name 'tsc-base-*' -o -name 'tmp.*' -o -name 'run.*' \) \
-    ! -name "base-$sha" ! -name "tsc-base-$sha-*" -mtime +1 -exec rm -rf {} + 2>/dev/null
+    ! -name "base-$sha-$checkout" ! -name "tsc-base-$sha-$checkout-*" -mtime +1 -exec rm -rf {} + 2>/dev/null
   echo "$dir"
 }
 
@@ -137,9 +141,10 @@ case "$mode" in
     tsc="$root/node_modules/.bin/tsc"
     [ -x "$tsc" ] || die "no $tsc. Run npm ci."
 
-    # The base output depends only on the base commit, the lock file and this
-    # script. Thus the script keeps it and runs tsc on the base one time.
-    key="$sha-$(git -C "$root" hash-object package-lock.json)-$(git -C "$root" hash-object dev-tools/lint-slice-gates.sh)"
+    # The base output depends only on the base commit, the checkout, the lock
+    # file and this script. Thus the script keeps it and runs tsc on the base
+    # one time.
+    key="$sha-$checkout-$(git -C "$root" hash-object package-lock.json)-$(git -C "$root" hash-object dev-tools/lint-slice-gates.sh)"
     run=$(run_dir "$cache") || exit 2
     base_out="$cache/tsc-base-$key.txt"
     if [ ! -s "$base_out" ]; then
@@ -151,7 +156,7 @@ case "$mode" in
     fi
 
     head_out="$run/tsc-head.txt"
-    build_info="$cache/head-$(printf '%s' "$root" | git hash-object --stdin).tsbuildinfo"
+    build_info="$cache/head-$checkout.tsbuildinfo"
     write_tsconfig "$root" "$run/tsconfig.head.json"
     # tsc prints paths relative to the current folder. Thus each run starts in its own root.
     (cd "$root" && "$tsc" -p "$run/tsconfig.head.json" --noEmit --incremental --tsBuildInfoFile "$build_info" > "$head_out" 2>&1)

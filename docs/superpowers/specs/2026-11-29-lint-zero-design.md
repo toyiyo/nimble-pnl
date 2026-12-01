@@ -212,7 +212,9 @@ The task brief also says: "About 8 sessions work in parallel." On 2026-11-29,
    - checks the exit status of `tsc` and `deno`, and exits 2 when a checker
      did not run or finish;
    - uses physical paths (`pwd -P`), because the checkers print them;
-   - copies each base commit one time with `git archive`, into a cache;
+   - copies each base commit one time for each checkout with `git archive`,
+     into a cache (CodeRabbit PR review: a shared copy linked to the
+     `node_modules` of another checkout);
    - keeps the base `tsc` output for a base commit, and runs the head `tsc`
      with `--incremental`;
    - stops on a bad base ref or a `_shared` path that is not a file;

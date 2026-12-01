@@ -106,6 +106,16 @@ describe('compareSources', () => {
     expect(result.detail).toContain('annotation');
   });
 
+  it('reports diff when a bundler annotation moves to another call', () => {
+    const result = compareSources(
+      'declare function f(): number;\ndeclare function g(): number;\nexport const a = /*#__PURE__*/ f();\nexport const b = g();',
+      'declare function f(): number;\ndeclare function g(): number;\nexport const a = f();\nexport const b = /*#__PURE__*/ g();',
+      'src/lib/x.ts',
+    );
+    expect(result.status).toBe('diff');
+    expect(result.detail).toContain('annotation');
+  });
+
   it('reports graph-changed for a new import-equals require', () => {
     const result = compareSources(
       'export const x: any = 1;',
@@ -140,6 +150,7 @@ describe('classifyPath', () => {
     [{ status: 'M', path: 'eslint-suppressions.json' }, 'allowed'],
     [{ status: 'D', path: 'docs/old.md' }, 'allowed'],
     [{ status: 'R', from: 'docs/a.md', path: 'docs/b.md' }, 'allowed'],
+    [{ status: 'R', from: 'docs/example.ts', path: 'docs/renamed.ts' }, 'renamed'],
     [{ status: 'R', from: 'supabase/functions/foo/index.ts', path: 'docs/foo-index.ts.txt' }, 'renamed'],
     [{ status: 'R', from: 'package.json', path: 'docs/package.json' }, 'renamed'],
     [{ status: 'C', from: 'src/b.ts', path: 'src/c.ts' }, 'renamed'],

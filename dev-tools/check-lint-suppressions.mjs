@@ -7,6 +7,7 @@
  * delete an entry. This check fails when a PR:
  *   - suppresses a rule other than `@typescript-eslint/no-explicit-any`;
  *   - raises the count of an entry;
+ *   - holds a count that is not a whole number of 0 or more;
  *   - adds an entry. A new key passes only when all of these are true:
  *       - git shows a rename from an old key;
  *       - the PR deletes the old key;
@@ -45,6 +46,23 @@ function totalCount(suppressions) {
 
 const has = (suppressions, key) => Object.hasOwn(suppressions, key);
 
+/** ESLint compares counts as numbers. A string such as "13" compares as text here. */
+function isValidCount(count) {
+  return Number.isSafeInteger(count) && count >= 0;
+}
+
+/** A problem for each entry whose count is not a whole number of 0 or more. */
+function countProblems(suppressions, prefix) {
+  const problems = [];
+  for (const [key, rules] of Object.entries(suppressions)) {
+    const holdsRule = has(rules, ALLOWED_RULE) || Object.keys(rules).length === 0;
+    if (holdsRule && !isValidCount(rules[ALLOWED_RULE]?.count)) {
+      problems.push(`${prefix}${key}: the count is not a whole number of 0 or more.`);
+    }
+  }
+  return problems;
+}
+
 /**
  * Compare two parsed suppressions files. Either side is null when the file
  * does not exist. `renames` is the list of git renames ({ from, to }) between
@@ -59,7 +77,9 @@ export function compareSuppressions(base, head, renames = []) {
       if (rule !== ALLOWED_RULE) problems.push(`${key}: suppresses "${rule}". Only ${ALLOWED_RULE} can have an entry.`);
     }
   }
+  problems.push(...countProblems(head, ''));
   if (base === null) return { ok: problems.length === 0, problems };
+  problems.push(...countProblems(base, 'base: '));
 
   for (const [key, rules] of Object.entries(head)) {
     if (has(base, key)) {
@@ -81,6 +101,11 @@ export function compareSuppressions(base, head, renames = []) {
 /** True when `git show <commit>:<path>` failed only because the path is not in the commit. */
 export function isMissingPathError(stderr) {
   return /does not exist in '|exists on disk, but not in '/.test(stderr);
+}
+
+/** True for a path from `toRepoPaths` that points outside the repository. */
+export function isOutsideRepo(p) {
+  return p === '..' || p.startsWith('../') || path.isAbsolute(p);
 }
 
 /** Make each path relative to the repository root. Delete a trailing slash. */
@@ -127,6 +152,11 @@ function checkLeft(argPaths) {
     return 2;
   }
   const paths = toRepoPaths(argPaths, cwd, root);
+  const outside = argPaths.filter((_, i) => isOutsideRepo(paths[i]));
+  if (outside.length > 0) {
+    console.error(`outside the repository: ${outside.join(', ')}`);
+    return 2;
+  }
   chdirToRepoRoot();
   const left = keysLeft(readHead(), paths);
   for (const key of left) console.log(`entry left: ${key}`);

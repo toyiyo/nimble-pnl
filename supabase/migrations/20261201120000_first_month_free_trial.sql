@@ -39,7 +39,6 @@ BEGIN
     RETURN existing_restaurant_id;
   END IF;
 
-  -- Insert restaurant with 30-day Growth trial
   INSERT INTO public.restaurants (
     name, address, phone, cuisine_type, timezone,
     subscription_tier, subscription_status, trial_ends_at
@@ -49,7 +48,7 @@ BEGIN
     restaurant_cuisine_type, restaurant_timezone,
     'growth',           -- Trial starts at Growth tier
     'trialing',         -- Status indicates trial period
-    NOW() + INTERVAL '30 days'  -- 30-day trial
+    NOW() + INTERVAL '30 days'
   )
   RETURNING id INTO new_restaurant_id;
 
@@ -102,6 +101,7 @@ AS $$
 BEGIN
   RETURN QUERY
   WITH day_map(d, t) AS (
+    -- The name 'halfway' stays because of the CHECK constraint and old trial_emails_sent rows.
     VALUES
       (15, 'halfway'),
       (3,  '3_days'),

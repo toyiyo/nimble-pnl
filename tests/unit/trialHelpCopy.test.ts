@@ -5,9 +5,10 @@ import { describe, it, expect } from 'vitest';
 const root = resolve(__dirname, '../..');
 const read = (p: string) => readFileSync(resolve(root, p), 'utf8');
 
+const SIGN_IN_ARTICLE = 'src/content/help/getting-started/sign-in-create-account.md';
 const files = [
   'src/content/help/getting-started/subscription-plans.md',
-  'src/content/help/getting-started/sign-in-create-account.md',
+  SIGN_IN_ARTICLE,
 ];
 
 describe('trial help copy', () => {
@@ -17,15 +18,15 @@ describe('trial help copy', () => {
     expect(text).not.toMatch(/14 days/i);
   });
 
-  it.each(files)('%s mentions 30', (f) => {
-    expect(read(f)).toContain('30');
+  it.each(files)('%s mentions a 30-day trial', (f) => {
+    expect(read(f)).toMatch(/30[- ]day|30 days/i);
   });
 
   it('helpdesk README copies the sign-in summary', () => {
-    const article = read(files[1]);
-    const match = article.match(/^summary:\s*"(.*)"\s*$/m);
-    expect(match).not.toBeNull();
-    expect(read('docs/helpdesk/README.md')).toContain(match![1]);
+    const article = read(SIGN_IN_ARTICLE);
+    const summary = article.match(/^summary:\s*"(.*)"\s*$/m)?.[1];
+    expect(summary).toBeTruthy();
+    expect(read('docs/helpdesk/README.md')).toContain(summary as string);
   });
 
   it('INTEGRATIONS.md has no 14-day Growth trial text', () => {

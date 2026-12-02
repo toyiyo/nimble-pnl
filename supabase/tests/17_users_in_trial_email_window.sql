@@ -1,8 +1,10 @@
 -- pgTAP coverage for public.users_in_trial_email_window().
 --
 -- Covers:
---   * trial_day in (7, 11, 13, 15) -> returned with the right email_type
---   * other trial_days (0, 6, 8, 12, 14, 16) -> excluded
+--   * days left in the trial (UTC date of trial_ends_at minus UTC today) of
+--     15 / 3 / 1 / -1 -> returned with email_type halfway / 3_days / tomorrow / expired
+--   * other days left (16, 14, 4, 2, 0, -2) -> excluded
+--   * trialing rows with NULL trial_ends_at -> excluded
 --   * subscription_status filter (only 'trialing' returns)
 --   * internal-email exclusion (@easyshifthq.com, @camiluke.com)
 --   * activated flag flips when any of the four POS connection tables has
@@ -21,6 +23,10 @@ SELECT plan(34);
 
 SET LOCAL role TO postgres;
 
+-- Helper: noon UTC, offset_days from UTC today. Gives a stable days-left value.
+CREATE FUNCTION pg_temp.utc_noon(offset_days int) RETURNS timestamptz LANGUAGE sql AS
+$f$ SELECT (((now() AT TIME ZONE 'UTC')::date + offset_days)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' $f$;
+
 -- Disable RLS for fixture inserts so we don't depend on a session JWT.
 ALTER TABLE public.restaurants DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_restaurants DISABLE ROW LEVEL SECURITY;
@@ -32,18 +38,22 @@ ALTER TABLE public.toast_connections DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.clover_connections DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.shift4_connections DISABLE ROW LEVEL SECURITY;
 
+-- Helper: user id of extra fixture n.
+CREATE FUNCTION pg_temp.xu(n int) RETURNS uuid LANGUAGE sql AS
+$f$ SELECT ('00000000-0000-0000-0000-0000000a01' || lpad(n::text, 2, '0'))::uuid $f$;
+
 -- Stable IDs for everything we touch.
 -- Users
 CREATE TEMP TABLE _ids AS
 SELECT
-  '00000000-0000-0000-0000-0000000a0007'::uuid AS u_day7,
-  '00000000-0000-0000-0000-0000000a0011'::uuid AS u_day11,
-  '00000000-0000-0000-0000-0000000a0013'::uuid AS u_day13,
-  '00000000-0000-0000-0000-0000000a0015'::uuid AS u_day15,
-  '00000000-0000-0000-0000-0000000a0006'::uuid AS u_day6,
-  '00000000-0000-0000-0000-0000000a0008'::uuid AS u_day8,
-  '00000000-0000-0000-0000-0000000a0014'::uuid AS u_day14,
-  '00000000-0000-0000-0000-0000000a0016'::uuid AS u_day16,
+  '00000000-0000-0000-0000-0000000a0007'::uuid AS u_left15,
+  '00000000-0000-0000-0000-0000000a0011'::uuid AS u_left3,
+  '00000000-0000-0000-0000-0000000a0013'::uuid AS u_left1,
+  '00000000-0000-0000-0000-0000000a0015'::uuid AS u_leftm1,
+  '00000000-0000-0000-0000-0000000a0006'::uuid AS u_left16,
+  '00000000-0000-0000-0000-0000000a0008'::uuid AS u_left14,
+  '00000000-0000-0000-0000-0000000a0014'::uuid AS u_left4,
+  '00000000-0000-0000-0000-0000000a0016'::uuid AS u_left2,
   '00000000-0000-0000-0000-0000000a000a'::uuid AS u_active,
   '00000000-0000-0000-0000-0000000a000b'::uuid AS u_canceled,
   '00000000-0000-0000-0000-0000000a000c'::uuid AS u_grandfathered,
@@ -60,14 +70,14 @@ SELECT
   '00000000-0000-0000-0000-0000000a0033'::uuid AS u_unsub_marketing,
   '00000000-0000-0000-0000-0000000a0040'::uuid AS u_manager,
   -- Restaurants
-  '00000000-0000-0000-0000-0000000b0007'::uuid AS r_day7,
-  '00000000-0000-0000-0000-0000000b0011'::uuid AS r_day11,
-  '00000000-0000-0000-0000-0000000b0013'::uuid AS r_day13,
-  '00000000-0000-0000-0000-0000000b0015'::uuid AS r_day15,
-  '00000000-0000-0000-0000-0000000b0006'::uuid AS r_day6,
-  '00000000-0000-0000-0000-0000000b0008'::uuid AS r_day8,
-  '00000000-0000-0000-0000-0000000b0014'::uuid AS r_day14,
-  '00000000-0000-0000-0000-0000000b0016'::uuid AS r_day16,
+  '00000000-0000-0000-0000-0000000b0007'::uuid AS r_left15,
+  '00000000-0000-0000-0000-0000000b0011'::uuid AS r_left3,
+  '00000000-0000-0000-0000-0000000b0013'::uuid AS r_left1,
+  '00000000-0000-0000-0000-0000000b0015'::uuid AS r_leftm1,
+  '00000000-0000-0000-0000-0000000b0006'::uuid AS r_left16,
+  '00000000-0000-0000-0000-0000000b0008'::uuid AS r_left14,
+  '00000000-0000-0000-0000-0000000b0014'::uuid AS r_left4,
+  '00000000-0000-0000-0000-0000000b0016'::uuid AS r_left2,
   '00000000-0000-0000-0000-0000000b000a'::uuid AS r_active,
   '00000000-0000-0000-0000-0000000b000b'::uuid AS r_canceled,
   '00000000-0000-0000-0000-0000000b000c'::uuid AS r_grandfathered,
@@ -92,11 +102,11 @@ SELECT
 -- Clean any prior state in FK-safe order.
 DELETE FROM public.trial_emails_sent
   WHERE restaurant_id IN (
-    SELECT r_day7 FROM _ids UNION ALL
-    SELECT r_day11 FROM _ids UNION ALL SELECT r_day13 FROM _ids UNION ALL
-    SELECT r_day15 FROM _ids UNION ALL SELECT r_day6 FROM _ids UNION ALL
-    SELECT r_day8 FROM _ids UNION ALL SELECT r_day14 FROM _ids UNION ALL
-    SELECT r_day16 FROM _ids UNION ALL SELECT r_active FROM _ids UNION ALL
+    SELECT r_left15 FROM _ids UNION ALL
+    SELECT r_left3 FROM _ids UNION ALL SELECT r_left1 FROM _ids UNION ALL
+    SELECT r_leftm1 FROM _ids UNION ALL SELECT r_left16 FROM _ids UNION ALL
+    SELECT r_left14 FROM _ids UNION ALL SELECT r_left4 FROM _ids UNION ALL
+    SELECT r_left2 FROM _ids UNION ALL SELECT r_active FROM _ids UNION ALL
     SELECT r_canceled FROM _ids UNION ALL SELECT r_grandfathered FROM _ids UNION ALL
     SELECT r_pastdue FROM _ids UNION ALL SELECT r_internal_eshq FROM _ids UNION ALL
     SELECT r_internal_camiluke FROM _ids UNION ALL SELECT r_pos_square FROM _ids UNION ALL
@@ -116,10 +126,10 @@ DELETE FROM public.toast_connections WHERE restaurant_id IN (SELECT r_pos_toast 
 DELETE FROM public.clover_connections WHERE restaurant_id IN (SELECT r_pos_clover FROM _ids);
 DELETE FROM public.shift4_connections WHERE restaurant_id IN (SELECT r_pos_shift4 FROM _ids);
 DELETE FROM public.user_restaurants WHERE user_id IN (
-  SELECT u_day7 FROM _ids UNION ALL SELECT u_day11 FROM _ids UNION ALL
-  SELECT u_day13 FROM _ids UNION ALL SELECT u_day15 FROM _ids UNION ALL
-  SELECT u_day6 FROM _ids UNION ALL SELECT u_day8 FROM _ids UNION ALL
-  SELECT u_day14 FROM _ids UNION ALL SELECT u_day16 FROM _ids UNION ALL
+  SELECT u_left15 FROM _ids UNION ALL SELECT u_left3 FROM _ids UNION ALL
+  SELECT u_left1 FROM _ids UNION ALL SELECT u_leftm1 FROM _ids UNION ALL
+  SELECT u_left16 FROM _ids UNION ALL SELECT u_left14 FROM _ids UNION ALL
+  SELECT u_left4 FROM _ids UNION ALL SELECT u_left2 FROM _ids UNION ALL
   SELECT u_active FROM _ids UNION ALL SELECT u_canceled FROM _ids UNION ALL
   SELECT u_grandfathered FROM _ids UNION ALL SELECT u_pastdue FROM _ids UNION ALL
   SELECT u_internal_eshq FROM _ids UNION ALL SELECT u_internal_camiluke FROM _ids UNION ALL
@@ -130,10 +140,10 @@ DELETE FROM public.user_restaurants WHERE user_id IN (
   SELECT u_manager FROM _ids
 );
 DELETE FROM public.restaurants WHERE id IN (
-  SELECT r_day7 FROM _ids UNION ALL SELECT r_day11 FROM _ids UNION ALL
-  SELECT r_day13 FROM _ids UNION ALL SELECT r_day15 FROM _ids UNION ALL
-  SELECT r_day6 FROM _ids UNION ALL SELECT r_day8 FROM _ids UNION ALL
-  SELECT r_day14 FROM _ids UNION ALL SELECT r_day16 FROM _ids UNION ALL
+  SELECT r_left15 FROM _ids UNION ALL SELECT r_left3 FROM _ids UNION ALL
+  SELECT r_left1 FROM _ids UNION ALL SELECT r_leftm1 FROM _ids UNION ALL
+  SELECT r_left16 FROM _ids UNION ALL SELECT r_left14 FROM _ids UNION ALL
+  SELECT r_left4 FROM _ids UNION ALL SELECT r_left2 FROM _ids UNION ALL
   SELECT r_active FROM _ids UNION ALL SELECT r_canceled FROM _ids UNION ALL
   SELECT r_grandfathered FROM _ids UNION ALL SELECT r_pastdue FROM _ids UNION ALL
   SELECT r_internal_eshq FROM _ids UNION ALL SELECT r_internal_camiluke FROM _ids UNION ALL
@@ -144,10 +154,10 @@ DELETE FROM public.restaurants WHERE id IN (
   SELECT r_manager FROM _ids
 );
 DELETE FROM public.profiles WHERE user_id IN (
-  SELECT u_day7 FROM _ids UNION ALL SELECT u_day11 FROM _ids UNION ALL
-  SELECT u_day13 FROM _ids UNION ALL SELECT u_day15 FROM _ids UNION ALL
-  SELECT u_day6 FROM _ids UNION ALL SELECT u_day8 FROM _ids UNION ALL
-  SELECT u_day14 FROM _ids UNION ALL SELECT u_day16 FROM _ids UNION ALL
+  SELECT u_left15 FROM _ids UNION ALL SELECT u_left3 FROM _ids UNION ALL
+  SELECT u_left1 FROM _ids UNION ALL SELECT u_leftm1 FROM _ids UNION ALL
+  SELECT u_left16 FROM _ids UNION ALL SELECT u_left14 FROM _ids UNION ALL
+  SELECT u_left4 FROM _ids UNION ALL SELECT u_left2 FROM _ids UNION ALL
   SELECT u_active FROM _ids UNION ALL SELECT u_canceled FROM _ids UNION ALL
   SELECT u_grandfathered FROM _ids UNION ALL SELECT u_pastdue FROM _ids UNION ALL
   SELECT u_internal_eshq FROM _ids UNION ALL SELECT u_internal_camiluke FROM _ids UNION ALL
@@ -158,10 +168,10 @@ DELETE FROM public.profiles WHERE user_id IN (
   SELECT u_manager FROM _ids
 );
 DELETE FROM auth.users WHERE id IN (
-  SELECT u_day7 FROM _ids UNION ALL SELECT u_day11 FROM _ids UNION ALL
-  SELECT u_day13 FROM _ids UNION ALL SELECT u_day15 FROM _ids UNION ALL
-  SELECT u_day6 FROM _ids UNION ALL SELECT u_day8 FROM _ids UNION ALL
-  SELECT u_day14 FROM _ids UNION ALL SELECT u_day16 FROM _ids UNION ALL
+  SELECT u_left15 FROM _ids UNION ALL SELECT u_left3 FROM _ids UNION ALL
+  SELECT u_left1 FROM _ids UNION ALL SELECT u_leftm1 FROM _ids UNION ALL
+  SELECT u_left16 FROM _ids UNION ALL SELECT u_left14 FROM _ids UNION ALL
+  SELECT u_left4 FROM _ids UNION ALL SELECT u_left2 FROM _ids UNION ALL
   SELECT u_active FROM _ids UNION ALL SELECT u_canceled FROM _ids UNION ALL
   SELECT u_grandfathered FROM _ids UNION ALL SELECT u_pastdue FROM _ids UNION ALL
   SELECT u_internal_eshq FROM _ids UNION ALL SELECT u_internal_camiluke FROM _ids UNION ALL
@@ -183,14 +193,14 @@ BEGIN
   SELECT * INTO ids FROM _ids;
   FOR rec IN
     SELECT * FROM (VALUES
-      (ids.u_day7,             'day7@example.com'),
-      (ids.u_day11,            'day11@example.com'),
-      (ids.u_day13,            'day13@example.com'),
-      (ids.u_day15,            'day15@example.com'),
-      (ids.u_day6,             'day6@example.com'),
-      (ids.u_day8,             'day8@example.com'),
-      (ids.u_day14,            'day14@example.com'),
-      (ids.u_day16,            'day16@example.com'),
+      (ids.u_left15,             'left15@example.com'),
+      (ids.u_left3,            'left3@example.com'),
+      (ids.u_left1,            'left1@example.com'),
+      (ids.u_leftm1,            'leftm1@example.com'),
+      (ids.u_left16,             'left16@example.com'),
+      (ids.u_left14,             'left14@example.com'),
+      (ids.u_left4,            'left4@example.com'),
+      (ids.u_left2,            'left2@example.com'),
       (ids.u_active,           'active@example.com'),
       (ids.u_canceled,         'canceled@example.com'),
       (ids.u_grandfathered,    'grandfathered@example.com'),
@@ -224,10 +234,10 @@ END $$;
 -- Profiles (full_name); upsert because the auth.users insert may have
 -- triggered an auto-create profile row in some environments.
 INSERT INTO public.profiles (user_id, full_name, email)
-SELECT u_day7, 'Day Seven', 'day7@example.com' FROM _ids
-UNION ALL SELECT u_day11, 'Day Eleven', 'day11@example.com' FROM _ids
-UNION ALL SELECT u_day13, 'Day Thirteen', 'day13@example.com' FROM _ids
-UNION ALL SELECT u_day15, 'Day Fifteen', 'day15@example.com' FROM _ids
+SELECT u_left15, 'Left 15', 'left15@example.com' FROM _ids
+UNION ALL SELECT u_left3, 'Left 3', 'left3@example.com' FROM _ids
+UNION ALL SELECT u_left1, 'Left 1', 'left1@example.com' FROM _ids
+UNION ALL SELECT u_leftm1, 'Left M1', 'leftm1@example.com' FROM _ids
 UNION ALL SELECT u_pos_square, 'POS Square', 'pos-sq@example.com' FROM _ids
 UNION ALL SELECT u_pos_toast, 'POS Toast', 'pos-tt@example.com' FROM _ids
 UNION ALL SELECT u_pos_clover, 'POS Clover', 'pos-cl@example.com' FROM _ids
@@ -237,19 +247,19 @@ UNION ALL SELECT u_unsub_all, 'All Unsub', 'unsub-all@example.com' FROM _ids
 UNION ALL SELECT u_unsub_marketing, 'Marketing Unsub', 'unsub-marketing@example.com' FROM _ids
 ON CONFLICT (user_id) DO UPDATE SET full_name = EXCLUDED.full_name, email = EXCLUDED.email;
 
--- Restaurants. created_at offsets line up with day-N test buckets.
+-- Restaurants. created_at is kept for trial_day; the schedule keys on trial_ends_at.
 -- All start as 'trialing' unless overridden below.
 -- trial_ends_at: whole-day offsets from UTC today (noon UTC) for the day-window
 -- fixtures; now() + 15 days for rows that test another exclusion.
 INSERT INTO public.restaurants (id, name, created_at, subscription_status, trial_ends_at)
-SELECT r_day7,             'R Day7',             now() - INTERVAL '7 days',  'trialing', (((now() AT TIME ZONE 'UTC')::date + 15)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
-UNION ALL SELECT r_day11,  'R Day11',            now() - INTERVAL '11 days', 'trialing', (((now() AT TIME ZONE 'UTC')::date + 3)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
-UNION ALL SELECT r_day13,  'R Day13',            now() - INTERVAL '13 days', 'trialing', (((now() AT TIME ZONE 'UTC')::date + 1)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
-UNION ALL SELECT r_day15,  'R Day15',            now() - INTERVAL '15 days', 'trialing', (((now() AT TIME ZONE 'UTC')::date + -1)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
-UNION ALL SELECT r_day6,   'R Day6',             now() - INTERVAL '6 days',  'trialing', (((now() AT TIME ZONE 'UTC')::date + 16)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
-UNION ALL SELECT r_day8,   'R Day8',             now() - INTERVAL '8 days',  'trialing', (((now() AT TIME ZONE 'UTC')::date + 14)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
-UNION ALL SELECT r_day14,  'R Day14',            now() - INTERVAL '14 days', 'trialing', (((now() AT TIME ZONE 'UTC')::date + 4)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
-UNION ALL SELECT r_day16,  'R Day16',            now() - INTERVAL '16 days', 'trialing', (((now() AT TIME ZONE 'UTC')::date + 2)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
+SELECT r_left15,             'R Left15',             now() - INTERVAL '7 days',  'trialing', pg_temp.utc_noon(15) FROM _ids
+UNION ALL SELECT r_left3,  'R Left3',            now() - INTERVAL '11 days', 'trialing', pg_temp.utc_noon(3) FROM _ids
+UNION ALL SELECT r_left1,  'R Left1',            now() - INTERVAL '13 days', 'trialing', pg_temp.utc_noon(1) FROM _ids
+UNION ALL SELECT r_leftm1,  'R Leftm1',            now() - INTERVAL '15 days', 'trialing', pg_temp.utc_noon(-1) FROM _ids
+UNION ALL SELECT r_left16,   'R Left16',             now() - INTERVAL '6 days',  'trialing', pg_temp.utc_noon(16) FROM _ids
+UNION ALL SELECT r_left14,   'R Left14',             now() - INTERVAL '8 days',  'trialing', pg_temp.utc_noon(14) FROM _ids
+UNION ALL SELECT r_left4,  'R Left4',            now() - INTERVAL '14 days', 'trialing', pg_temp.utc_noon(4) FROM _ids
+UNION ALL SELECT r_left2,  'R Left2',            now() - INTERVAL '16 days', 'trialing', pg_temp.utc_noon(2) FROM _ids
 UNION ALL SELECT r_active, 'R Active',           now() - INTERVAL '7 days',  'active', now() + INTERVAL '15 days' FROM _ids
 UNION ALL SELECT r_canceled, 'R Canceled',       now() - INTERVAL '7 days',  'canceled', now() + INTERVAL '15 days' FROM _ids
 UNION ALL SELECT r_grandfathered, 'R Grandfath', now() - INTERVAL '7 days',  'grandfathered', now() + INTERVAL '15 days' FROM _ids
@@ -268,14 +278,14 @@ UNION ALL SELECT r_manager, 'R Mgr',             now() - INTERVAL '7 days',  'tr
 
 -- user_restaurants links (mostly owner; the manager case is non-owner).
 INSERT INTO public.user_restaurants (user_id, restaurant_id, role)
-SELECT u_day7, r_day7, 'owner' FROM _ids
-UNION ALL SELECT u_day11, r_day11, 'owner' FROM _ids
-UNION ALL SELECT u_day13, r_day13, 'owner' FROM _ids
-UNION ALL SELECT u_day15, r_day15, 'owner' FROM _ids
-UNION ALL SELECT u_day6, r_day6, 'owner' FROM _ids
-UNION ALL SELECT u_day8, r_day8, 'owner' FROM _ids
-UNION ALL SELECT u_day14, r_day14, 'owner' FROM _ids
-UNION ALL SELECT u_day16, r_day16, 'owner' FROM _ids
+SELECT u_left15, r_left15, 'owner' FROM _ids
+UNION ALL SELECT u_left3, r_left3, 'owner' FROM _ids
+UNION ALL SELECT u_left1, r_left1, 'owner' FROM _ids
+UNION ALL SELECT u_leftm1, r_leftm1, 'owner' FROM _ids
+UNION ALL SELECT u_left16, r_left16, 'owner' FROM _ids
+UNION ALL SELECT u_left14, r_left14, 'owner' FROM _ids
+UNION ALL SELECT u_left4, r_left4, 'owner' FROM _ids
+UNION ALL SELECT u_left2, r_left2, 'owner' FROM _ids
 UNION ALL SELECT u_active, r_active, 'owner' FROM _ids
 UNION ALL SELECT u_canceled, r_canceled, 'owner' FROM _ids
 UNION ALL SELECT u_grandfathered, r_grandfathered, 'owner' FROM _ids
@@ -296,8 +306,8 @@ UNION ALL SELECT u_manager, r_manager, 'manager' FROM _ids;
 -- NULL trial_ends_at. One owner per restaurant. IDs are generated.
 CREATE TEMP TABLE _x (n int, label text, created_at timestamptz, trial_ends_at timestamptz);
 INSERT INTO _x VALUES
-  (1,  'left0',        now() - INTERVAL '30 days', (((now() AT TIME ZONE 'UTC')::date + 0)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC'),
-  (2,  'left-2',       now() - INTERVAL '30 days', (((now() AT TIME ZONE 'UTC')::date + -2)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC'),
+  (1,  'left0',        now() - INTERVAL '30 days', pg_temp.utc_noon(0)),
+  (2,  'left-2',       now() - INTERVAL '30 days', pg_temp.utc_noon(-2)),
   (3,  'h15_start',    now() - INTERVAL '30 days', ((now() AT TIME ZONE 'UTC')::date + 15)::timestamp AT TIME ZONE 'UTC' + INTERVAL '1 second'),
   (4,  'h15_end',      now() - INTERVAL '30 days', ((now() AT TIME ZONE 'UTC')::date + 16)::timestamp AT TIME ZONE 'UTC' - INTERVAL '1 second'),
   (5,  'exp_start',    now() - INTERVAL '30 days', ((now() AT TIME ZONE 'UTC')::date - 1)::timestamp AT TIME ZONE 'UTC' + INTERVAL '1 second'),
@@ -357,30 +367,30 @@ SELECT * FROM public.users_in_trial_email_window();
 -- Assertions.
 -- ------------------------------------------------------------------
 
--- Day windows: 7 / 11 / 13 / 15 must each appear exactly once with the
+-- Days left 15 / 3 / 1 / -1 must each appear exactly once with the
 -- expected email_type.
 SELECT is(
-  (SELECT email_type FROM _rpc WHERE user_id = (SELECT u_day7 FROM _ids)),
+  (SELECT email_type FROM _rpc WHERE user_id = (SELECT u_left15 FROM _ids)),
   'halfway',
-  'day 7 returns email_type halfway'
+  '15 days left returns email_type halfway'
 );
 
 SELECT is(
-  (SELECT email_type FROM _rpc WHERE user_id = (SELECT u_day11 FROM _ids)),
+  (SELECT email_type FROM _rpc WHERE user_id = (SELECT u_left3 FROM _ids)),
   '3_days',
-  'day 11 returns email_type 3_days'
+  '3 days left returns email_type 3_days'
 );
 
 SELECT is(
-  (SELECT email_type FROM _rpc WHERE user_id = (SELECT u_day13 FROM _ids)),
+  (SELECT email_type FROM _rpc WHERE user_id = (SELECT u_left1 FROM _ids)),
   'tomorrow',
-  'day 13 returns email_type tomorrow'
+  '1 day left returns email_type tomorrow'
 );
 
 SELECT is(
-  (SELECT email_type FROM _rpc WHERE user_id = (SELECT u_day15 FROM _ids)),
+  (SELECT email_type FROM _rpc WHERE user_id = (SELECT u_leftm1 FROM _ids)),
   'expired',
-  'day 15 returns email_type expired'
+  '-1 days left returns email_type expired'
 );
 
 -- Out-of-window days are excluded.
@@ -388,8 +398,8 @@ SELECT ok(
   NOT EXISTS (
     SELECT 1 FROM _rpc
     WHERE user_id IN (
-      SELECT u_day6 FROM _ids UNION ALL SELECT u_day8 FROM _ids
-      UNION ALL SELECT u_day14 FROM _ids UNION ALL SELECT u_day16 FROM _ids
+      SELECT u_left16 FROM _ids UNION ALL SELECT u_left14 FROM _ids
+      UNION ALL SELECT u_left4 FROM _ids UNION ALL SELECT u_left2 FROM _ids
     )
   ),
   'days left 16/14/4/2 are excluded'
@@ -443,9 +453,9 @@ SELECT is(
   'shift4_connections row makes activated TRUE'
 );
 
--- Without any POS row, activated stays FALSE (for the basic day7 fixture).
+-- Without any POS row, activated stays FALSE (for the left15 fixture).
 SELECT is(
-  (SELECT activated FROM _rpc WHERE user_id = (SELECT u_day7 FROM _ids)),
+  (SELECT activated FROM _rpc WHERE user_id = (SELECT u_left15 FROM _ids)),
   false,
   'no POS rows -> activated FALSE'
 );
@@ -482,14 +492,10 @@ SELECT ok(
 
 -- Full name flows through (sanity check on the projection).
 SELECT is(
-  (SELECT full_name FROM _rpc WHERE user_id = (SELECT u_day7 FROM _ids)),
-  'Day Seven',
+  (SELECT full_name FROM _rpc WHERE user_id = (SELECT u_left15 FROM _ids)),
+  'Left 15',
   'full_name passes through from profiles'
 );
-
--- Helper: user id of extra fixture n.
-CREATE FUNCTION pg_temp.xu(n int) RETURNS uuid LANGUAGE sql AS
-$f$ SELECT ('00000000-0000-0000-0000-0000000a01' || lpad(n::text, 2, '0'))::uuid $f$;
 
 SELECT ok(
   NOT EXISTS (SELECT 1 FROM _rpc WHERE user_id IN (pg_temp.xu(1), pg_temp.xu(2))),
@@ -512,7 +518,7 @@ SELECT ok(NOT EXISTS (SELECT 1 FROM _rpc WHERE user_id = pg_temp.xu(9)),
 SELECT ok(NOT EXISTS (SELECT 1 FROM _rpc WHERE user_id = pg_temp.xu(10)),
   'trialing row with NULL trial_ends_at returns nothing');
 SELECT is(
-  (SELECT trial_day FROM _rpc WHERE user_id = (SELECT u_day7 FROM _ids)),
+  (SELECT trial_day FROM _rpc WHERE user_id = (SELECT u_left15 FROM _ids)),
   7,
   'trial_day equals days since created_at'
 );

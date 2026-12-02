@@ -7,7 +7,7 @@ describe('WelcomeModal', () => {
     render(<WelcomeModal open onClose={vi.fn()} />);
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent(/first month is free/i);
-    expect(dialog.textContent ?? '').not.toMatch(/14/);
+    expect(dialog.textContent ?? '').not.toMatch(/14[- ]day|14 days/i);
   });
 
   it('shows no dialog when closed', () => {

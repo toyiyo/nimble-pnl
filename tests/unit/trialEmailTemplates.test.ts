@@ -122,7 +122,7 @@ describe('renderTrialEmail', () => {
     for (const variant of ALL_VARIANTS) {
       const out = renderTrialEmail('expired', variant, CTX);
       expect(out.text).not.toContain('14-day');
-      expect(out.text).toContain('Your free trial ended yesterday.');
+      expect(out.text).toContain('Your free trial has ended.');
     }
   });
 });

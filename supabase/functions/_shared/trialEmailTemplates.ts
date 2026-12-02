@@ -119,7 +119,7 @@ function copyFor(type: EmailType, variant: Variant): Copy {
   if (type === 'expired' && variant === 'not_activated') {
     return {
       subject: 'Your EasyShiftHQ trial just ended — want me to restart it?',
-      intro: 'Your free trial ended yesterday.',
+      intro: 'Your free trial has ended.',
       body: [
         'I noticed you never connected a POS, so the trial probably didn\'t show you the value EasyShiftHQ is supposed to bring. That\'s on me to fix.',
         'If you want to give it another shot, reply to this email and I\'ll reactivate the trial after we get a POS hooked up. No subscription required to try again.',
@@ -130,7 +130,7 @@ function copyFor(type: EmailType, variant: Variant): Copy {
   // expired × activated
   return {
     subject: 'Your EasyShiftHQ trial just ended — pick a plan to unlock your data',
-    intro: 'Your free trial ended yesterday.',
+    intro: 'Your free trial has ended.',
     body: [
       'Your POS is still connected and the data is still there — just paywalled now. Subscribe and you pick up exactly where you left off.',
       'If you\'re holding off on a question (pricing, features, plan tier), reply to this email and I\'ll get back to you the same day.',

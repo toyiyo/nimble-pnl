@@ -106,7 +106,7 @@ The `halfway` email fires at 15 days left. For an extended trial, 15 days left
 is not the halfway point. The new text is true for every trial length. The
 `email_type` name `halfway` stays, because a `CHECK` constraint and the
 `trial_emails_sent` rows use it.
-- expired (both): "Your free trial ended yesterday."
+- expired (both): "Your free trial has ended. (No relative day: the job counts UTC days.)"
 
 ### C. Welcome modal
 

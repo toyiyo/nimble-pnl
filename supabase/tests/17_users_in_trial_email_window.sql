@@ -17,7 +17,7 @@
 
 BEGIN;
 
-SELECT plan(19);
+SELECT plan(34);
 
 SET LOCAL role TO postgres;
 
@@ -239,30 +239,32 @@ ON CONFLICT (user_id) DO UPDATE SET full_name = EXCLUDED.full_name, email = EXCL
 
 -- Restaurants. created_at offsets line up with day-N test buckets.
 -- All start as 'trialing' unless overridden below.
-INSERT INTO public.restaurants (id, name, created_at, subscription_status)
-SELECT r_day7,             'R Day7',             now() - INTERVAL '7 days',  'trialing' FROM _ids
-UNION ALL SELECT r_day11,  'R Day11',            now() - INTERVAL '11 days', 'trialing' FROM _ids
-UNION ALL SELECT r_day13,  'R Day13',            now() - INTERVAL '13 days', 'trialing' FROM _ids
-UNION ALL SELECT r_day15,  'R Day15',            now() - INTERVAL '15 days', 'trialing' FROM _ids
-UNION ALL SELECT r_day6,   'R Day6',             now() - INTERVAL '6 days',  'trialing' FROM _ids
-UNION ALL SELECT r_day8,   'R Day8',             now() - INTERVAL '8 days',  'trialing' FROM _ids
-UNION ALL SELECT r_day14,  'R Day14',            now() - INTERVAL '14 days', 'trialing' FROM _ids
-UNION ALL SELECT r_day16,  'R Day16',            now() - INTERVAL '16 days', 'trialing' FROM _ids
-UNION ALL SELECT r_active, 'R Active',           now() - INTERVAL '7 days',  'active' FROM _ids
-UNION ALL SELECT r_canceled, 'R Canceled',       now() - INTERVAL '7 days',  'canceled' FROM _ids
-UNION ALL SELECT r_grandfathered, 'R Grandfath', now() - INTERVAL '7 days',  'grandfathered' FROM _ids
-UNION ALL SELECT r_pastdue, 'R PastDue',         now() - INTERVAL '7 days',  'past_due' FROM _ids
-UNION ALL SELECT r_internal_eshq, 'R EshQ',      now() - INTERVAL '7 days',  'trialing' FROM _ids
-UNION ALL SELECT r_internal_camiluke, 'R Cami',  now() - INTERVAL '7 days',  'trialing' FROM _ids
-UNION ALL SELECT r_pos_square, 'R Sq',           now() - INTERVAL '7 days',  'trialing' FROM _ids
-UNION ALL SELECT r_pos_toast, 'R Tt',            now() - INTERVAL '7 days',  'trialing' FROM _ids
-UNION ALL SELECT r_pos_clover, 'R Cl',           now() - INTERVAL '7 days',  'trialing' FROM _ids
-UNION ALL SELECT r_pos_shift4, 'R S4',           now() - INTERVAL '7 days',  'trialing' FROM _ids
-UNION ALL SELECT r_already_sent, 'R Sent',       now() - INTERVAL '7 days',  'trialing' FROM _ids
-UNION ALL SELECT r_unsub_trial, 'R UnsubT',      now() - INTERVAL '7 days',  'trialing' FROM _ids
-UNION ALL SELECT r_unsub_all, 'R UnsubAll',      now() - INTERVAL '7 days',  'trialing' FROM _ids
-UNION ALL SELECT r_unsub_marketing, 'R UnsubMk', now() - INTERVAL '7 days',  'trialing' FROM _ids
-UNION ALL SELECT r_manager, 'R Mgr',             now() - INTERVAL '7 days',  'trialing' FROM _ids;
+-- trial_ends_at: whole-day offsets from UTC today (noon UTC) for the day-window
+-- fixtures; now() + 15 days for rows that test another exclusion.
+INSERT INTO public.restaurants (id, name, created_at, subscription_status, trial_ends_at)
+SELECT r_day7,             'R Day7',             now() - INTERVAL '7 days',  'trialing', (((now() AT TIME ZONE 'UTC')::date + 15)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
+UNION ALL SELECT r_day11,  'R Day11',            now() - INTERVAL '11 days', 'trialing', (((now() AT TIME ZONE 'UTC')::date + 3)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
+UNION ALL SELECT r_day13,  'R Day13',            now() - INTERVAL '13 days', 'trialing', (((now() AT TIME ZONE 'UTC')::date + 1)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
+UNION ALL SELECT r_day15,  'R Day15',            now() - INTERVAL '15 days', 'trialing', (((now() AT TIME ZONE 'UTC')::date + -1)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
+UNION ALL SELECT r_day6,   'R Day6',             now() - INTERVAL '6 days',  'trialing', (((now() AT TIME ZONE 'UTC')::date + 16)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
+UNION ALL SELECT r_day8,   'R Day8',             now() - INTERVAL '8 days',  'trialing', (((now() AT TIME ZONE 'UTC')::date + 14)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
+UNION ALL SELECT r_day14,  'R Day14',            now() - INTERVAL '14 days', 'trialing', (((now() AT TIME ZONE 'UTC')::date + 4)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
+UNION ALL SELECT r_day16,  'R Day16',            now() - INTERVAL '16 days', 'trialing', (((now() AT TIME ZONE 'UTC')::date + 2)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC' FROM _ids
+UNION ALL SELECT r_active, 'R Active',           now() - INTERVAL '7 days',  'active', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_canceled, 'R Canceled',       now() - INTERVAL '7 days',  'canceled', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_grandfathered, 'R Grandfath', now() - INTERVAL '7 days',  'grandfathered', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_pastdue, 'R PastDue',         now() - INTERVAL '7 days',  'past_due', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_internal_eshq, 'R EshQ',      now() - INTERVAL '7 days',  'trialing', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_internal_camiluke, 'R Cami',  now() - INTERVAL '7 days',  'trialing', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_pos_square, 'R Sq',           now() - INTERVAL '7 days',  'trialing', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_pos_toast, 'R Tt',            now() - INTERVAL '7 days',  'trialing', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_pos_clover, 'R Cl',           now() - INTERVAL '7 days',  'trialing', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_pos_shift4, 'R S4',           now() - INTERVAL '7 days',  'trialing', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_already_sent, 'R Sent',       now() - INTERVAL '7 days',  'trialing', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_unsub_trial, 'R UnsubT',      now() - INTERVAL '7 days',  'trialing', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_unsub_all, 'R UnsubAll',      now() - INTERVAL '7 days',  'trialing', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_unsub_marketing, 'R UnsubMk', now() - INTERVAL '7 days',  'trialing', now() + INTERVAL '15 days' FROM _ids
+UNION ALL SELECT r_manager, 'R Mgr',             now() - INTERVAL '7 days',  'trialing', now() + INTERVAL '15 days' FROM _ids;
 
 -- user_restaurants links (mostly owner; the manager case is non-owner).
 INSERT INTO public.user_restaurants (user_id, restaurant_id, role)
@@ -289,6 +291,39 @@ UNION ALL SELECT u_unsub_trial, r_unsub_trial, 'owner' FROM _ids
 UNION ALL SELECT u_unsub_all, r_unsub_all, 'owner' FROM _ids
 UNION ALL SELECT u_unsub_marketing, r_unsub_marketing, 'owner' FROM _ids
 UNION ALL SELECT u_manager, r_manager, 'manager' FROM _ids;
+
+-- Extra fixtures: UTC boundaries, extra offsets, created_at vs trial_ends_at,
+-- NULL trial_ends_at. One owner per restaurant. IDs are generated.
+CREATE TEMP TABLE _x (n int, label text, created_at timestamptz, trial_ends_at timestamptz);
+INSERT INTO _x VALUES
+  (1,  'left0',        now() - INTERVAL '30 days', (((now() AT TIME ZONE 'UTC')::date + 0)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC'),
+  (2,  'left-2',       now() - INTERVAL '30 days', (((now() AT TIME ZONE 'UTC')::date + -2)::timestamp + INTERVAL '12 hours') AT TIME ZONE 'UTC'),
+  (3,  'h15_start',    now() - INTERVAL '30 days', ((now() AT TIME ZONE 'UTC')::date + 15)::timestamp AT TIME ZONE 'UTC' + INTERVAL '1 second'),
+  (4,  'h15_end',      now() - INTERVAL '30 days', ((now() AT TIME ZONE 'UTC')::date + 16)::timestamp AT TIME ZONE 'UTC' - INTERVAL '1 second'),
+  (5,  'exp_start',    now() - INTERVAL '30 days', ((now() AT TIME ZONE 'UTC')::date - 1)::timestamp AT TIME ZONE 'UTC' + INTERVAL '1 second'),
+  (6,  'exp_end',      now() - INTERVAL '30 days', ((now() AT TIME ZONE 'UTC')::date)::timestamp AT TIME ZONE 'UTC' - INTERVAL '1 second'),
+  (7,  'today_end',    now() - INTERVAL '30 days', ((now() AT TIME ZONE 'UTC')::date + 1)::timestamp AT TIME ZONE 'UTC' - INTERVAL '1 second'),
+  (8,  'minus2_start', now() - INTERVAL '30 days', ((now() AT TIME ZONE 'UTC')::date - 2)::timestamp AT TIME ZONE 'UTC' + INTERVAL '1 second'),
+  (9,  'created7_end23', now() - INTERVAL '7 days', now() + INTERVAL '23 days'),
+  (10, 'null_trial_end', now() - INTERVAL '7 days', NULL);
+
+INSERT INTO auth.users
+  (id, instance_id, aud, role, email, encrypted_password,
+   email_confirmed_at, created_at, updated_at,
+   confirmation_token, recovery_token, email_change_token_new, email_change)
+SELECT ('00000000-0000-0000-0000-0000000a01' || lpad(n::text, 2, '0'))::uuid,
+  '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+  'x' || n || '@example.com', crypt('password123', gen_salt('bf')),
+  now(), now(), now(), '', '', '', ''
+FROM _x;
+INSERT INTO public.restaurants (id, name, created_at, subscription_status, trial_ends_at)
+SELECT ('00000000-0000-0000-0000-0000000b01' || lpad(n::text, 2, '0'))::uuid,
+  'R X' || label, created_at, 'trialing', trial_ends_at
+FROM _x;
+INSERT INTO public.user_restaurants (user_id, restaurant_id, role)
+SELECT ('00000000-0000-0000-0000-0000000a01' || lpad(n::text, 2, '0'))::uuid,
+  ('00000000-0000-0000-0000-0000000b01' || lpad(n::text, 2, '0'))::uuid, 'owner'
+FROM _x;
 
 -- POS connections (one per per-POS-test restaurant)
 INSERT INTO public.square_connections (restaurant_id, merchant_id, access_token)
@@ -357,7 +392,7 @@ SELECT ok(
       UNION ALL SELECT u_day14 FROM _ids UNION ALL SELECT u_day16 FROM _ids
     )
   ),
-  'days 6/8/14/16 are excluded'
+  'days left 16/14/4/2 are excluded'
 );
 
 -- Status filter: only trialing returns.
@@ -450,6 +485,52 @@ SELECT is(
   (SELECT full_name FROM _rpc WHERE user_id = (SELECT u_day7 FROM _ids)),
   'Day Seven',
   'full_name passes through from profiles'
+);
+
+-- Helper: user id of extra fixture n.
+CREATE FUNCTION pg_temp.xu(n int) RETURNS uuid LANGUAGE sql AS
+$f$ SELECT ('00000000-0000-0000-0000-0000000a01' || lpad(n::text, 2, '0'))::uuid $f$;
+
+SELECT ok(
+  NOT EXISTS (SELECT 1 FROM _rpc WHERE user_id IN (pg_temp.xu(1), pg_temp.xu(2))),
+  'days left 0 and -2 are excluded'
+);
+SELECT is((SELECT email_type FROM _rpc WHERE user_id = pg_temp.xu(3)), 'halfway',
+  'UTC today + 15 days at 00:00:01 returns halfway');
+SELECT is((SELECT email_type FROM _rpc WHERE user_id = pg_temp.xu(4)), 'halfway',
+  'UTC today + 15 days at 23:59:59 returns halfway');
+SELECT is((SELECT email_type FROM _rpc WHERE user_id = pg_temp.xu(5)), 'expired',
+  'UTC today - 1 day at 00:00:01 returns expired');
+SELECT is((SELECT email_type FROM _rpc WHERE user_id = pg_temp.xu(6)), 'expired',
+  'UTC today - 1 day at 23:59:59 returns expired');
+SELECT ok(NOT EXISTS (SELECT 1 FROM _rpc WHERE user_id = pg_temp.xu(7)),
+  'UTC today at 23:59:59 is excluded');
+SELECT ok(NOT EXISTS (SELECT 1 FROM _rpc WHERE user_id = pg_temp.xu(8)),
+  'UTC today - 2 days is excluded');
+SELECT ok(NOT EXISTS (SELECT 1 FROM _rpc WHERE user_id = pg_temp.xu(9)),
+  'created 7 days ago with trial_ends_at 23 days out returns nothing');
+SELECT ok(NOT EXISTS (SELECT 1 FROM _rpc WHERE user_id = pg_temp.xu(10)),
+  'trialing row with NULL trial_ends_at returns nothing');
+SELECT is(
+  (SELECT trial_day FROM _rpc WHERE user_id = (SELECT u_day7 FROM _ids)),
+  7,
+  'trial_day equals days since created_at'
+);
+
+SELECT ok(NOT has_function_privilege('anon', 'public.users_in_trial_email_window()', 'EXECUTE'),
+  'anon has no EXECUTE');
+SELECT ok(NOT has_function_privilege('authenticated', 'public.users_in_trial_email_window()', 'EXECUTE'),
+  'authenticated has no EXECUTE');
+SELECT ok(has_function_privilege('service_role', 'public.users_in_trial_email_window()', 'EXECUTE'),
+  'service_role has EXECUTE');
+SELECT ok(
+  (SELECT prosecdef FROM pg_proc WHERE oid = 'public.users_in_trial_email_window()'::regprocedure),
+  'function is SECURITY DEFINER'
+);
+SELECT ok(
+  (SELECT 'search_path=public' = ANY (proconfig) FROM pg_proc
+    WHERE oid = 'public.users_in_trial_email_window()'::regprocedure),
+  'proconfig contains search_path=public'
 );
 
 SELECT * FROM finish();

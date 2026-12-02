@@ -77,6 +77,21 @@ Fact 3 shows that `created_at` is not a reliable base for the email schedule.
    (`supabase/functions/_shared/trialExpiryEmailsHandler.ts:142`, `:154`).
    Rows with a NULL `trial_ends_at` are excluded (0 such rows in production).
 
+   Rules for the migration:
+   - Use `CREATE OR REPLACE` only. Do not `DROP` a function. A `DROP` resets
+     the ACL, and `users_in_trial_email_window()` reads `auth.users` emails.
+   - Repeat the `REVOKE`/`GRANT` lines of
+     `20260507120200_users_in_trial_email_window_rpc.sql:105-107`.
+   - Copy the `create_restaurant_with_owner` body from
+     `20260129000000_add_subscription_system.sql:367-419` exactly. Keep
+     `SECURITY DEFINER`, `SET search_path = public` and the advisory lock.
+   - Rewrite the header and `COMMENT` text that says "7, 11, 13, 15" for the
+     days-left key.
+   - Add no index. The scan covers about 33 trial rows.
+
+   Known limit (not new): the schedule matches one exact day. If the daily cron
+   does not run on that day, the email for that day does not go out.
+
    Why days left and not new fixed days (for example 23, 28, 30): the copy says
    "3 days left" and "ends tomorrow". A days-left key keeps the copy true for
    30-day trials, for the in-flight trial, and for manual extensions.
@@ -84,37 +99,92 @@ Fact 3 shows that `created_at` is not a reliable base for the email schedule.
 ### B. Email copy
 
 Delete the fixed numbers from the copy:
-- halfway (not activated): "You're halfway through your free trial."
-- halfway (activated): "You're halfway through your free trial and your POS is connected — nice."
+- halfway (not activated): "You have about two weeks left in your free trial."
+- halfway (activated): "You have about two weeks left in your free trial, and your POS is connected — nice."
+
+The `halfway` email fires at 15 days left. For an extended trial, 15 days left
+is not the halfway point. The new text is true for every trial length. The
+`email_type` name `halfway` stays, because a `CHECK` constraint and the
+`trial_emails_sent` rows use it.
 - expired (both): "Your free trial ended yesterday."
 
 ### C. Welcome modal
 
-Headline: "Your first month is free". Sub-line keeps the Growth tier and the
-"No credit card required to start." text.
+Exact strings in `src/components/subscription/WelcomeModal.tsx`:
+- Badge (lines 28-34): "Your first month is free" (24 characters). The
+  short text stays on one line at 375 px. Add `shrink-0` to the `Clock` icon.
+- `DialogTitle` (line 38): no change ("Welcome to EasyShiftHQ").
+- `DialogDescription` (lines 41-43): "Growth features are included. After your
+  first month, choose the plan that fits your restaurant. No credit card
+  required to start."
+- The badge colors (`bg-emerald-100 ...`) are a known token-rule gap. This
+  change does not fix them.
 
 ### D. Help articles and docs
 
-Change every trial-length mention to "30-day" or "first month free". Change the
-quoted modal text so that it matches the new modal.
+Change these lines. Use "first month free (30 days)" at the first mention in
+each article, and "30-day" or "free month" after that.
+- `src/content/help/getting-started/subscription-plans.md:21`, `:77`, `:82`,
+  `:90`, `:110`, `:112` (heading becomes "What happens when my free month
+  ends?").
+- `src/content/help/getting-started/sign-in-create-account.md:4` (front-matter
+  `summary:`), `:54`, `:77`, `:100`, `:106`.
+- `docs/helpdesk/README.md:13`. It copies the `summary:` of
+  `sign-in-create-account.md`. The two must stay identical.
+- `docs/INTEGRATIONS.md:1259`.
+
+Every quote of the modal must match the new strings in section C exactly. The
+articles say "Pro" for the trial tier. The code uses
+`TRIAL_TIER = 'growth'` (`src/lib/subscriptionPlans.ts:20`). Change "Pro" to
+"Growth" in each trial sentence.
+
+No change: the "1-week extension" offer in the email templates
+(`trialEmailTemplates.ts:99`, `:106`), the badge thresholds in
+`switch-restaurants-add-location.md:79`, and unrelated "14 days" text such as
+`purchase-orders.md:56` and `budget-break-even.md:136`.
 
 ## Tests
 
 - pgTAP `supabase/tests/20260129000000_subscription_system.sql`: the new
   restaurant trial ends in about 30 days.
-- pgTAP `supabase/tests/17_users_in_trial_email_window.sql`: set
-  `trial_ends_at` on fixtures. Days left 15, 3, 1, -1 return the right
-  `email_type`. Days left 16, 14, 4, 2, 0, -2 are excluded. A restaurant
-  with `created_at` 7 days ago and `trial_ends_at` 23 days out gets no email
-  (proof that the old key is gone).
+- pgTAP `supabase/tests/20260129000000_subscription_system.sql`: change the
+  range at lines 28-29 to `> now() + interval '29 days' AND < now() + interval '31 days'`.
+  Change the labels at lines 3 and 29.
+- pgTAP `supabase/tests/17_users_in_trial_email_window.sql`:
+  - Set `trial_ends_at` on every fixture. Rows that test another exclusion
+    (`active`, `canceled`, `grandfathered`, `past_due`, internal email,
+    `already_sent`, `unsub_*`, `manager`) get `now() + interval '15 days'`.
+    Positive rows (POS `activated`, `unsub_marketing`, `full_name`) get the
+    same window. Each exclusion then fails for its own reason only.
+  - Whole-day offsets: days left 15, 3, 1, -1 return `halfway`, `3_days`,
+    `tomorrow`, `expired`. Days left 16, 14, 4, 2, 0, -2 are excluded.
+  - UTC boundaries with absolute timestamps: (UTC today + 15 days) at
+    00:00:01 and 23:59:59 return `halfway`. (UTC today - 1 day) at 00:00:01
+    and 23:59:59 return `expired`. (UTC today) at 23:59:59 and
+    (UTC today - 2 days) are excluded.
+  - `created_at` 7 days ago with `trial_ends_at` 23 days out returns nothing.
+  - A `trialing` row with NULL `trial_ends_at` returns nothing.
+  - `trial_day` equals the days since `created_at`.
+  - ACL and settings: `anon` and `authenticated` have no `EXECUTE`.
+    `service_role` has `EXECUTE`. `prosecdef` is true. `proconfig` contains
+    `search_path=public`.
 - Vitest `tests/unit/trialEmailTemplates.test.ts`: no rendered email contains
   "14-day" or "7 days".
-- Vitest new `tests/unit/WelcomeModal.test.tsx`: the modal shows "first month
-  is free" and does not show "14 days".
+- Vitest new `tests/unit/WelcomeModal.test.tsx`: use
+  `render(<WelcomeModal open onClose={vi.fn()} />)` (pattern:
+  `tests/unit/TrialBanner.test.tsx`). Inside `screen.getByRole('dialog')`,
+  `getByText(/first month is free/i)` exists and no text matches `/14/`.
+  `open={false}` shows no dialog. The "Get Started" button calls `onClose`.
+- Vitest new `tests/unit/trialHelpCopy.test.ts`: read
+  `subscription-plans.md` and `sign-in-create-account.md`. Neither file
+  contains "14-day" or "14 days". Each file contains "30". Also check that the
+  `summary:` of `sign-in-create-account.md` appears in `docs/helpdesk/README.md`.
 
 ## Risks
 
-- The one active trial switches to the days-left schedule mid-trial. It can miss
-  the `halfway` email if it already passed 15 days left. It still gets the
-  later emails at the right time. Dedupe in `trial_emails_sent` prevents a
+- The one active trial is a 14-day trial. It never has 15 days left, so it
+  always misses the `halfway` email. It still gets the later emails at the
+  right time.
+- The 22 extended trials follow the new key. The `halfway` email reaches them
+  at 15 days left. The new copy (section B) stays true for them. Dedupe in `trial_emails_sent` prevents a
   second send of a type that it already received.

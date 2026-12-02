@@ -104,4 +104,25 @@ describe('renderTrialEmail', () => {
     expect(evil.html).not.toContain('<script>alert(1)</script>');
     expect(evil.html).toContain('&lt;script&gt;');
   });
+
+  it('halfway copy does not state a fixed day count', () => {
+    for (const variant of ALL_VARIANTS) {
+      const out = renderTrialEmail('halfway', variant, CTX);
+      expect(out.text).not.toMatch(/7 days|halfway through/i);
+      expect(out.text).toContain('about two weeks left in your free trial');
+    }
+  });
+
+  it('halfway activated copy says the POS is connected', () => {
+    const out = renderTrialEmail('halfway', 'activated', CTX);
+    expect(out.text).toContain('about two weeks left in your free trial, and your POS is connected');
+  });
+
+  it('expired copy does not state a 14-day trial', () => {
+    for (const variant of ALL_VARIANTS) {
+      const out = renderTrialEmail('expired', variant, CTX);
+      expect(out.text).not.toContain('14-day');
+      expect(out.text).toContain('Your free trial ended yesterday.');
+    }
+  });
 });

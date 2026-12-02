@@ -26,7 +26,7 @@ describe('trial help copy', () => {
     const article = read(SIGN_IN_ARTICLE);
     const summary = article.match(/^summary:\s*"(.*)"\s*$/m)?.[1];
     expect(summary).toBeTruthy();
-    expect(read('docs/helpdesk/README.md')).toContain(summary as string);
+    expect(read('docs/helpdesk/README.md')).toContain(summary ?? '');
   });
 
   it('INTEGRATIONS.md has no 14-day Growth trial text', () => {

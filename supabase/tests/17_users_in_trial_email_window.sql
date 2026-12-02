@@ -69,7 +69,7 @@ SELECT
   '00000000-0000-0000-0000-0000000a0032'::uuid AS u_unsub_all,
   '00000000-0000-0000-0000-0000000a0033'::uuid AS u_unsub_marketing,
   '00000000-0000-0000-0000-0000000a0040'::uuid AS u_manager,
-  -- Restaurants
+  -- Restaurants (UUID suffixes are legacy trial-day numbers; they do not match left-N)
   '00000000-0000-0000-0000-0000000b0007'::uuid AS r_left15,
   '00000000-0000-0000-0000-0000000b0011'::uuid AS r_left3,
   '00000000-0000-0000-0000-0000000b0013'::uuid AS r_left1,
@@ -193,14 +193,14 @@ BEGIN
   SELECT * INTO ids FROM _ids;
   FOR rec IN
     SELECT * FROM (VALUES
-      (ids.u_left15,             'left15@example.com'),
-      (ids.u_left3,            'left3@example.com'),
-      (ids.u_left1,            'left1@example.com'),
+      (ids.u_left15,            'left15@example.com'),
+      (ids.u_left3,             'left3@example.com'),
+      (ids.u_left1,             'left1@example.com'),
       (ids.u_leftm1,            'leftm1@example.com'),
-      (ids.u_left16,             'left16@example.com'),
-      (ids.u_left14,             'left14@example.com'),
-      (ids.u_left4,            'left4@example.com'),
-      (ids.u_left2,            'left2@example.com'),
+      (ids.u_left16,            'left16@example.com'),
+      (ids.u_left14,            'left14@example.com'),
+      (ids.u_left4,             'left4@example.com'),
+      (ids.u_left2,             'left2@example.com'),
       (ids.u_active,           'active@example.com'),
       (ids.u_canceled,         'canceled@example.com'),
       (ids.u_grandfathered,    'grandfathered@example.com'),
@@ -237,7 +237,7 @@ INSERT INTO public.profiles (user_id, full_name, email)
 SELECT u_left15, 'Left 15', 'left15@example.com' FROM _ids
 UNION ALL SELECT u_left3, 'Left 3', 'left3@example.com' FROM _ids
 UNION ALL SELECT u_left1, 'Left 1', 'left1@example.com' FROM _ids
-UNION ALL SELECT u_leftm1, 'Left M1', 'leftm1@example.com' FROM _ids
+UNION ALL SELECT u_leftm1, 'Left -1', 'leftm1@example.com' FROM _ids
 UNION ALL SELECT u_pos_square, 'POS Square', 'pos-sq@example.com' FROM _ids
 UNION ALL SELECT u_pos_toast, 'POS Toast', 'pos-tt@example.com' FROM _ids
 UNION ALL SELECT u_pos_clover, 'POS Clover', 'pos-cl@example.com' FROM _ids
@@ -248,6 +248,8 @@ UNION ALL SELECT u_unsub_marketing, 'Marketing Unsub', 'unsub-marketing@example.
 ON CONFLICT (user_id) DO UPDATE SET full_name = EXCLUDED.full_name, email = EXCLUDED.email;
 
 -- Restaurants. created_at is kept for trial_day; the schedule keys on trial_ends_at.
+-- The created_at offsets are legacy values and do not match the left-N names.
+-- Only the final trial_day assertion reads created_at (u_left15 is 7 days old).
 -- All start as 'trialing' unless overridden below.
 -- trial_ends_at: whole-day offsets from UTC today (noon UTC) for the day-window
 -- fixtures; now() + 15 days for rows that test another exclusion.
@@ -255,7 +257,7 @@ INSERT INTO public.restaurants (id, name, created_at, subscription_status, trial
 SELECT r_left15,             'R Left15',             now() - INTERVAL '7 days',  'trialing', pg_temp.utc_noon(15) FROM _ids
 UNION ALL SELECT r_left3,  'R Left3',            now() - INTERVAL '11 days', 'trialing', pg_temp.utc_noon(3) FROM _ids
 UNION ALL SELECT r_left1,  'R Left1',            now() - INTERVAL '13 days', 'trialing', pg_temp.utc_noon(1) FROM _ids
-UNION ALL SELECT r_leftm1,  'R Leftm1',            now() - INTERVAL '15 days', 'trialing', pg_temp.utc_noon(-1) FROM _ids
+UNION ALL SELECT r_leftm1,  'R Left-1',            now() - INTERVAL '15 days', 'trialing', pg_temp.utc_noon(-1) FROM _ids
 UNION ALL SELECT r_left16,   'R Left16',             now() - INTERVAL '6 days',  'trialing', pg_temp.utc_noon(16) FROM _ids
 UNION ALL SELECT r_left14,   'R Left14',             now() - INTERVAL '8 days',  'trialing', pg_temp.utc_noon(14) FROM _ids
 UNION ALL SELECT r_left4,  'R Left4',            now() - INTERVAL '14 days', 'trialing', pg_temp.utc_noon(4) FROM _ids
@@ -518,6 +520,7 @@ SELECT ok(NOT EXISTS (SELECT 1 FROM _rpc WHERE user_id = pg_temp.xu(9)),
 SELECT ok(NOT EXISTS (SELECT 1 FROM _rpc WHERE user_id = pg_temp.xu(10)),
   'trialing row with NULL trial_ends_at returns nothing');
 SELECT is(
+  -- u_left15 has created_at = now() - 7 days (see the restaurants INSERT).
   (SELECT trial_day FROM _rpc WHERE user_id = (SELECT u_left15 FROM _ids)),
   7,
   'trial_day equals days since created_at'

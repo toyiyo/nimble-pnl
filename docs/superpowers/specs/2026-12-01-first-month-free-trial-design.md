@@ -188,3 +188,21 @@ No change: the "1-week extension" offer in the email templates
 - The 22 extended trials follow the new key. The `halfway` email reaches them
   at 15 days left. The new copy (section B) stays true for them. Dedupe in `trial_emails_sent` prevents a
   second send of a type that it already received.
+
+## TLA+ check
+
+Spec: `specs/tla/trial-email-schedule/TrialEmailSchedule.tla`. The model has
+one owner, a daily UTC clock, the edge function steps (fetch, send, record),
+and an admin extension. Run `.claude/skills/run-tla/tlc.sh all specs/tla/trial-email-schedule`.
+
+| Config | Expect | Result |
+|---|---|---|
+| `TrialEmailSchedule.cfg` (this design: 30 days, days-left key, one 7-day extension) | pass | pass, 361 states. Each email goes out one time, on its day, with true copy. |
+| `_CreatedAtKey.cfg` (old `created_at` key, 30-day trial) | violation | `CopyTrue` fails. "3 days left" goes out with 19 days left. |
+| `_OldTrial.cfg` (the 14-day trial in flight) | violation | `AllSentIfNoExtension` fails. No `halfway` email (see Risks). |
+| `_ExtendAfterWarn.cfg` (extension after the `tomorrow` email) | violation | `WarnedBeforeEnd` fails. Dedupe blocks a second `tomorrow` email for the new end date. |
+| `_Overlap.cfg` (two edge function runs on one day) | violation | `NoDuplicate` fails. The handler sends before it records (`trialExpiryEmailsHandler.ts:117`, `:137`). |
+
+The last two are known limits. This change does not cause them and does not
+fix them. The overlap limit existed before this change. A fix is to claim the
+`trial_emails_sent` row before the send.

@@ -3855,3 +3855,20 @@
 - **Mistake:** The first Verify run could not start the edge runtime. The proxy blocked `deno.land` and `esm.sh` ("CONNECT tunnel failed, response 403"), so E2E and QA stopped. The local CodeRabbit CLI (`cli.coderabbit.ai`) and `cdn.sheetjs.com` were also blocked. The workflow was launched once with no args and stopped at Preflight.
 - **Correction:** Moved the session to the `nimble-pnl` environment and added `deno.land` and `esm.sh` to its allowed hosts. E2E then passed 8 of 8 shards. CodeRabbit ran only as the GitHub bot in 9d.
 - **Rule:** In Phase 0 of a cloud session, check that `deno.land`, `esm.sh`, and `cdn.sheetjs.com` answer through the proxy (`curl -s -o /dev/null -w '%{http_code}'`). Always pass the full args object when you launch a named workflow.
+
+---
+
+## Category: Domain — Subscription Trials
+
+### [2026-12-02] Key lifecycle emails on the deadline, not on the start date
+- **Mistake:** `users_in_trial_email_window()` used days since `created_at` (7, 11, 13, 15). That key assumed a 14-day trial. 22 of 33 trialing rows in production had manual extensions, so "3 days left" was false for them.
+- **Correction:** PR #899 keys each email on UTC days left until `trial_ends_at` (15, 3, 1, -1). The copy has no fixed day counts. TLC (`specs/tla/trial-email-schedule`) shows the old key gives false copy for a 30-day trial.
+- **Rule:** When an email text names a time to a deadline, compute the schedule from the deadline column. Check production for rows where the deadline moved before you choose the key.
+
+### [2026-12-02] Send-then-record jobs duplicate on overlap
+- **Mistake:** `trialExpiryEmailsHandler.ts` sends the email, then inserts the dedupe row. TLC found that two runs on one day can send the same email two times. This limit existed before PR #899 and is not fixed.
+- **Rule:** For a job with an external side effect, claim the dedupe row first (`INSERT ... ON CONFLICT DO NOTHING RETURNING`), then send. Model the job in TLA+ with separate fetch, send and record steps.
+
+### [2026-12-02] TLC needs Java on PATH on this Mac
+- **Mistake:** `tlc.sh` failed with "Unable to locate a Java Runtime". The system `java` stub has no JDK.
+- **Rule:** Put `/opt/homebrew/opt/openjdk/bin` first on PATH before `tlc.sh`.

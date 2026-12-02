@@ -24,3 +24,18 @@ restaurants. Do not commit `package-lock.json` (it changes from the bootstrap
    articles and docs (design section D).
 7. Run `npm run typecheck`, `npm run lint`, `npm run test`, `npm run build`,
    and `npm run test:db`.
+
+## PR body (required by the user)
+
+- List every changed file.
+- Give these steps to check the change:
+  1. Create a new account and restaurant. Run
+     `SELECT trial_ends_at - created_at FROM restaurants ORDER BY created_at DESC LIMIT 1;`.
+     The result is 30 days.
+  2. The welcome modal says "Your first month is free".
+- Explain the email schedule. The user's example days were 23, 28 and 30.
+  The build uses days left (15, 3, 1, -1), which is days 15, 27, 29 and 31
+  for a 30-day trial. Days left keep "3 days left" and "ends tomorrow" true,
+  also for the 22 extended trials in production.
+- State that the landing page lives in `jdelgado2002/shiftlease`. This PR
+  does not change it.

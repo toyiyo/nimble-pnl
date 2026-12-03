@@ -1,7 +1,8 @@
 // Daily worker — fired by pg_cron at 09:00 UTC. Pulls trial-window
 // candidates from the RPC, renders the appropriate template variant
-// per row, sends via Resend, records the send for dedupe, and
-// captures PostHog telemetry. Internal-team callers can invoke this
+// per row, claims the trial_emails_sent row, sends via Resend, and
+// captures PostHog telemetry. The handler sends only when this run owns
+// the claim, so two runs on one day send one email. Internal-team callers can invoke this
 // manually with the service-role key for backfill / debugging.
 //
 // JWT verification is disabled (config.toml) because pg_net cron jobs
@@ -17,9 +18,12 @@ import { corsHeaders } from '../_shared/cors.ts';
 import { captureServerEvent } from '../_shared/posthogServer.ts';
 import {
   runTrialExpiryEmails,
+  isDefiniteResendRejection,
   type FetchCandidatesFn,
   type SendEmailFn,
-  type RecordSentFn,
+  type ClaimFn,
+  type MarkSentFn,
+  type ReleaseFn,
   type TrialEmailRow,
 } from '../_shared/trialExpiryEmailsHandler.ts';
 
@@ -100,16 +104,52 @@ serve(async (req: Request): Promise<Response> => {
         text: msg.text,
       });
       if (error) {
-        return { id: null, error: { message: error.message } };
+        return {
+          id: null,
+          error: {
+            message: `${error.name}: ${error.message}`,
+            definite: isDefiniteResendRejection(error.name),
+          },
+        };
       }
       return { id: data?.id ?? null, error: null };
     } catch (e) {
-      return { id: null, error: { message: (e as Error).message } };
+      // A thrown error (network, timeout) gives no proof that the email
+      // did not go out.
+      return { id: null, error: { message: (e as Error).message, definite: false } };
     }
   };
 
-  const record: RecordSentFn = async (row) => {
-    const { error } = await supabase.from('trial_emails_sent').insert(row);
+  // INSERT ... ON CONFLICT (restaurant_id, user_id, email_type) DO NOTHING
+  // RETURNING id. A conflict returns no row.
+  const claim: ClaimFn = async (row) => {
+    const { data, error } = await supabase
+      .from('trial_emails_sent')
+      .upsert(row, {
+        onConflict: 'restaurant_id,user_id,email_type',
+        ignoreDuplicates: true,
+      })
+      .select('id');
+    if (error) return { id: null, error: { message: error.message } };
+    return { id: (data?.[0]?.id as string | undefined) ?? null, error: null };
+  };
+
+  const markSent: MarkSentFn = async (claimId, messageId) => {
+    const { error } = await supabase
+      .from('trial_emails_sent')
+      .update({ resend_message_id: messageId })
+      .eq('id', claimId);
+    return { error: error ? { message: error.message } : null };
+  };
+
+  // The IS NULL guard stops a release from deleting a row that a send
+  // already marked.
+  const release: ReleaseFn = async (claimId) => {
+    const { error } = await supabase
+      .from('trial_emails_sent')
+      .delete()
+      .eq('id', claimId)
+      .is('resend_message_id', null);
     return { error: error ? { message: error.message } : null };
   };
 
@@ -118,17 +158,21 @@ serve(async (req: Request): Promise<Response> => {
   const result = await runTrialExpiryEmails({
     fetchCandidates,
     send,
-    record,
+    claim,
+    markSent,
+    release,
     capture,
     fromEmail,
     appUrl,
     unsubscribeSecret,
   });
 
+  const countOf = (status: string) =>
+    result.results.filter((r) => r.status === status).length;
   console.log(
-    `[trial-expiry-emails] count=${result.count} sent=${result.results.filter(
-      (r) => r.status === 'sent'
-    ).length} errors=${result.results.filter((r) => r.status === 'error').length}`
+    `[trial-expiry-emails] count=${result.count} sent=${countOf('sent')} skipped=${countOf(
+      'skipped'
+    )} errors=${countOf('error')}`
   );
 
   return new Response(JSON.stringify({ ok: !result.error, ...result }), {

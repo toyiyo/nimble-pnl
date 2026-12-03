@@ -3,6 +3,14 @@
 // The Deno entry wires real Supabase / Resend / PostHog clients into the
 // dependency interface; tests inject mocks. Telemetry failures must
 // never surface to the caller — every send is independent.
+//
+// Order per email: claim the trial_emails_sent row, send, then mark or
+// release. The UNIQUE key (restaurant_id, user_id, email_type) lets only
+// one run own the claim, so two runs on one day send one email. The
+// handler releases the claim only when Resend rejects the email for
+// certain. A timeout, a 5xx or a crash keeps the claim: the email can be
+// missed, but it is never sent two times.
+// Model: specs/tla/trial-email-schedule/.
 
 import { renderTrialEmail, type EmailType, type Variant } from './trialEmailTemplates.ts';
 import { signUnsubscribe } from './unsubscribeToken.ts';
@@ -28,16 +36,64 @@ export type SendEmailFn = (msg: {
   subject: string;
   html: string;
   text: string;
-}) => Promise<{ id: string | null; error: { message: string } | null }>;
+}) => Promise<{ id: string | null; error: SendError | null }>;
 
-export type RecordSentFn = (row: {
+// definite=true: Resend rejected the email (4xx), so it did not go out.
+// definite=false: the result is unknown (timeout, 5xx, network error).
+export interface SendError {
+  message: string;
+  definite: boolean;
+}
+
+// Resend error names that mean "the email did not go out". Resend
+// returns these before it accepts the email. Every other name
+// (application_error, internal_server_error, an unknown name) and every
+// thrown error is an unknown result.
+const DEFINITE_RESEND_REJECTIONS = new Set([
+  'validation_error',
+  'missing_required_field',
+  'invalid_idempotency_key',
+  'invalid_from_address',
+  'invalid_access',
+  'invalid_parameter',
+  'invalid_region',
+  'invalid_api_key',
+  'missing_api_key',
+  'restricted_api_key',
+  'rate_limit_exceeded',
+  'daily_quota_exceeded',
+  'monthly_quota_exceeded',
+  'not_found',
+  'method_not_allowed',
+  'security_error',
+]);
+
+export function isDefiniteResendRejection(name: string | null | undefined): boolean {
+  return !!name && DEFINITE_RESEND_REJECTIONS.has(name);
+}
+
+export interface ClaimKey {
   restaurant_id: string;
   user_id: string;
   email_type: EmailType;
+}
+
+// INSERT ... ON CONFLICT (restaurant_id, user_id, email_type) DO NOTHING
+// RETURNING id. id=null with no error means a different run owns the row.
+export type ClaimFn = (row: ClaimKey & {
   variant: Variant;
   trial_day_at_send: number;
-  resend_message_id: string | null;
-}) => Promise<{ error: { message: string } | null }>;
+}) => Promise<{ id: string | null; error: { message: string } | null }>;
+
+// Writes the Resend message id on the claimed row.
+export type MarkSentFn = (
+  claimId: string,
+  messageId: string
+) => Promise<{ error: { message: string } | null }>;
+
+// Deletes the claimed row (only while resend_message_id IS NULL) after a
+// definite send rejection, so a later run on the same day can try again.
+export type ReleaseFn = (claimId: string) => Promise<{ error: { message: string } | null }>;
 
 export type TelemetryFn = (input: {
   distinctId: string;
@@ -48,7 +104,9 @@ export type TelemetryFn = (input: {
 export interface TrialEmailDeps {
   fetchCandidates: FetchCandidatesFn;
   send: SendEmailFn;
-  record: RecordSentFn;
+  claim: ClaimFn;
+  markSent: MarkSentFn;
+  release: ReleaseFn;
   capture: TelemetryFn;
   fromEmail: string;
   appUrl: string;
@@ -60,9 +118,11 @@ export interface PerEmailResult {
   restaurant_id: string;
   email_type: EmailType;
   variant: Variant;
-  status: 'sent' | 'error';
+  status: 'sent' | 'skipped' | 'error';
   error?: string;
   record_error?: string;
+  release_error?: string;
+  claim_kept?: boolean;
   message_id?: string | null;
 }
 
@@ -114,6 +174,23 @@ export async function runTrialExpiryEmails(
       appUrl: deps.appUrl,
     });
 
+    const key: ClaimKey = {
+      restaurant_id: row.restaurant_id,
+      user_id: row.user_id,
+      email_type: row.email_type,
+    };
+    const base = { ...key, variant };
+
+    const claim = await deps.claim({ ...key, variant, trial_day_at_send: row.trial_day });
+    if (claim.error) {
+      results.push({ ...base, status: 'error', error: claim.error.message });
+      continue;
+    }
+    if (!claim.id) {
+      results.push({ ...base, status: 'skipped' });
+      continue;
+    }
+
     const sent = await deps.send({
       to: row.email,
       from: deps.fromEmail,
@@ -123,25 +200,39 @@ export async function runTrialExpiryEmails(
     });
 
     if (sent.error || !sent.id) {
+      const error = sent.error?.message ?? 'unknown send error';
+      if (!sent.error?.definite) {
+        // The email can be out. Keep the claim, so no run sends it again.
+        console.warn(
+          `[trial-expiry-emails] unknown send result, claim kept: claim=${claim.id} type=${row.email_type}`
+        );
+        results.push({ ...base, status: 'error', error, claim_kept: true });
+        continue;
+      }
+      const released = await deps.release(claim.id);
+      if (released.error) {
+        console.warn(
+          `[trial-expiry-emails] release failed, claim kept: claim=${claim.id} type=${row.email_type}`
+        );
+      }
       results.push({
-        user_id: row.user_id,
-        restaurant_id: row.restaurant_id,
-        email_type: row.email_type,
-        variant,
+        ...base,
         status: 'error',
-        error: sent.error?.message ?? 'unknown send error',
+        error,
+        ...(released.error
+          ? { release_error: released.error.message, claim_kept: true }
+          : {}),
       });
       continue;
     }
 
-    const recorded = await deps.record({
-      restaurant_id: row.restaurant_id,
-      user_id: row.user_id,
-      email_type: row.email_type,
-      variant,
-      trial_day_at_send: row.trial_day,
-      resend_message_id: sent.id,
-    });
+    const marked = await deps.markSent(claim.id, sent.id);
+    if (marked.error) {
+      // The row stays, so dedupe holds. Log the id for the ledger.
+      console.warn(
+        `[trial-expiry-emails] markSent failed: claim=${claim.id} message_id=${sent.id}`
+      );
+    }
 
     try {
       await deps.capture({
@@ -160,13 +251,10 @@ export async function runTrialExpiryEmails(
     }
 
     results.push({
-      user_id: row.user_id,
-      restaurant_id: row.restaurant_id,
-      email_type: row.email_type,
-      variant,
+      ...base,
       status: 'sent',
       message_id: sent.id,
-      ...(recorded.error ? { record_error: recorded.error.message } : {}),
+      ...(marked.error ? { record_error: marked.error.message } : {}),
     });
   }
 

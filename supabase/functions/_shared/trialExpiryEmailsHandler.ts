@@ -7,9 +7,9 @@
 // Order per email: claim the trial_emails_sent row, send, then mark or
 // release. The UNIQUE key (restaurant_id, user_id, email_type) lets only
 // one run own the claim, so two runs on one day send one email. The
-// handler releases the claim only when Resend rejects the email for
-// certain. A timeout, a 5xx or a crash keeps the claim: the email can be
-// missed, but it is never sent two times.
+// handler releases the claim only when Resend rejects the email. A
+// timeout, a 5xx error or a crash keeps the claim. The email can fail to
+// go out. The email never goes out two times.
 // Model: specs/tla/trial-email-schedule/.
 
 import { renderTrialEmail, type EmailType, type Variant } from './trialEmailTemplates.ts';
@@ -120,8 +120,10 @@ export interface PerEmailResult {
   variant: Variant;
   status: 'sent' | 'skipped' | 'error';
   error?: string;
+  // The markSent error. The name stays from the old "record" step.
   record_error?: string;
   release_error?: string;
+  // true when the row stays in trial_emails_sent and no run sends again.
   claim_kept?: boolean;
   message_id?: string | null;
 }
@@ -131,6 +133,21 @@ export interface TrialEmailRunResult {
   results: PerEmailResult[];
   error?: string;
 }
+
+// Changes a throw into an error result, so one bad row does not stop the
+// run for the rows after it.
+async function catchThrow<T>(
+  call: () => Promise<T>,
+  onThrow: (message: string) => T
+): Promise<T> {
+  try {
+    return await call();
+  } catch (e) {
+    return onThrow((e as Error).message);
+  }
+}
+
+const asError = (message: string) => ({ error: { message } });
 
 function firstNameOf(full?: string | null): string {
   const trimmed = full?.trim();
@@ -179,17 +196,21 @@ export async function runTrialExpiryEmails(
       user_id: row.user_id,
       email_type: row.email_type,
     };
-    const base = { ...key, variant };
+    const resultKey = { ...key, variant };
 
-    const claim = await deps.claim({ ...key, variant, trial_day_at_send: row.trial_day });
+    const claim = await catchThrow(
+      () => deps.claim({ ...key, variant, trial_day_at_send: row.trial_day }),
+      (message) => ({ id: null, ...asError(message) })
+    );
     if (claim.error) {
-      results.push({ ...base, status: 'error', error: claim.error.message });
+      results.push({ ...resultKey, status: 'error', error: claim.error.message });
       continue;
     }
     if (!claim.id) {
-      results.push({ ...base, status: 'skipped' });
+      results.push({ ...resultKey, status: 'skipped' });
       continue;
     }
+    const claimId = claim.id;
 
     const sent = await deps.send({
       to: row.email,
@@ -201,36 +222,39 @@ export async function runTrialExpiryEmails(
 
     if (sent.error || !sent.id) {
       const error = sent.error?.message ?? 'unknown send error';
-      if (!sent.error?.definite) {
-        // The email can be out. Keep the claim, so no run sends it again.
+      if (sent.error?.definite) {
+        const released = await catchThrow(() => deps.release(claimId), asError);
+        if (!released.error) {
+          results.push({ ...resultKey, status: 'error', error });
+          continue;
+        }
         console.warn(
-          `[trial-expiry-emails] unknown send result, claim kept: claim=${claim.id} type=${row.email_type}`
+          `[trial-expiry-emails] release failed, claim kept: claim=${claimId} type=${row.email_type}`
         );
-        results.push({ ...base, status: 'error', error, claim_kept: true });
+        results.push({
+          ...resultKey,
+          status: 'error',
+          error,
+          release_error: released.error.message,
+          claim_kept: true,
+        });
         continue;
       }
-      const released = await deps.release(claim.id);
-      if (released.error) {
-        console.warn(
-          `[trial-expiry-emails] release failed, claim kept: claim=${claim.id} type=${row.email_type}`
-        );
-      }
-      results.push({
-        ...base,
-        status: 'error',
-        error,
-        ...(released.error
-          ? { release_error: released.error.message, claim_kept: true }
-          : {}),
-      });
+      // Resend can already have sent the email. Keep the claim, so no run
+      // sends it again.
+      console.warn(
+        `[trial-expiry-emails] unknown send result, claim kept: claim=${claimId} type=${row.email_type}`
+      );
+      results.push({ ...resultKey, status: 'error', error, claim_kept: true });
       continue;
     }
 
-    const marked = await deps.markSent(claim.id, sent.id);
+    const sentId = sent.id;
+    const marked = await catchThrow(() => deps.markSent(claimId, sentId), asError);
     if (marked.error) {
       // The row stays, so dedupe holds. Log the id for the ledger.
       console.warn(
-        `[trial-expiry-emails] markSent failed: claim=${claim.id} message_id=${sent.id}`
+        `[trial-expiry-emails] markSent failed: claim=${claimId} message_id=${sentId}`
       );
     }
 
@@ -251,7 +275,7 @@ export async function runTrialExpiryEmails(
     }
 
     results.push({
-      ...base,
+      ...resultKey,
       status: 'sent',
       message_id: sent.id,
       ...(marked.error ? { record_error: marked.error.message } : {}),

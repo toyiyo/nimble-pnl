@@ -1,8 +1,7 @@
 // Daily worker — fired by pg_cron at 09:00 UTC. Pulls trial-window
 // candidates from the RPC, renders the appropriate template variant
 // per row, claims the trial_emails_sent row, sends via Resend, and
-// captures PostHog telemetry. The handler sends only when this run owns
-// the claim, so two runs on one day send one email. Internal-team callers can invoke this
+// captures PostHog telemetry. Internal-team callers can invoke this
 // manually with the service-role key for backfill / debugging.
 //
 // JWT verification is disabled (config.toml) because pg_net cron jobs
@@ -18,6 +17,7 @@ import { corsHeaders } from '../_shared/cors.ts';
 import { captureServerEvent } from '../_shared/posthogServer.ts';
 import {
   runTrialExpiryEmails,
+  type PerEmailResult,
   isDefiniteResendRejection,
   type FetchCandidatesFn,
   type SendEmailFn,
@@ -120,8 +120,7 @@ serve(async (req: Request): Promise<Response> => {
     }
   };
 
-  // INSERT ... ON CONFLICT (restaurant_id, user_id, email_type) DO NOTHING
-  // RETURNING id. A conflict returns no row.
+  // ignoreDuplicates makes a conflict return no row, not an error.
   const claim: ClaimFn = async (row) => {
     const { data, error } = await supabase
       .from('trial_emails_sent')
@@ -167,7 +166,7 @@ serve(async (req: Request): Promise<Response> => {
     unsubscribeSecret,
   });
 
-  const countOf = (status: string) =>
+  const countOf = (status: PerEmailResult['status']) =>
     result.results.filter((r) => r.status === status).length;
   console.log(
     `[trial-expiry-emails] count=${result.count} sent=${countOf('sent')} skipped=${countOf(

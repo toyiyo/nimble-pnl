@@ -71,6 +71,17 @@ Claim the row first. Send only when this run owns the claim.
 - **No new pgTAP test.** The claim uses the existing UNIQUE constraint, which
   `supabase/tests/17_trial_emails_sent_unique.sql` tests. ON CONFLICT DO
   NOTHING is Postgres behavior. The unit tests cover the handler order.
+- **A throw does not stop the run.** The handler changes a throw from
+  `claim`, `markSent` or `release` into an error result for that row. The
+  rows after it still go out. A throw from `release` keeps the claim.
+- **Release and overlap.** Run A gets a definite rejection. Run B sees A's
+  claim and skips the row. Then A releases the claim. Nobody sends that
+  email on that day. This is rare, and the TLA+ model accepts it (no
+  duplicate, `AllSentIfNoExtension` needs no failure).
+- **Stale claims.** A claim with a null `resend_message_id` after one day
+  is an email that did not go out for certain. This query finds them:
+  `SELECT * FROM trial_emails_sent WHERE resend_message_id IS NULL AND
+  sent_at < now() - interval '1 day'`.
 - **Time of `sent_at`.** The column now holds the claim time. The send
   follows within seconds.
 
@@ -102,3 +113,6 @@ Claim the row first. Send only when this run owns the claim.
   false.
 - `markSent` failure: status `sent` with `record_error`. A second run sends
   nothing.
+- A throw from `claim`: status `error`, and the next row still sends. A
+  throw from `markSent`: status `sent` with `record_error`. A throw from
+  `release`: status `error` with `release_error` and `claim_kept`.

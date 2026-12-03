@@ -374,7 +374,7 @@ describe('runTrialExpiryEmails', () => {
     expect(out.results[0].status).toBe('error');
     expect(out.results[0].claim_kept).toBe(true);
     expect(release).not.toHaveBeenCalled();
-    // The email can be out, so a second run must not send it again.
+    // Resend can already have sent the email, so a second run must not send it.
     const again = await runTrialExpiryEmails(env.deps);
     expect(again.results[0].status).toBe('skipped');
   });
@@ -387,7 +387,54 @@ describe('runTrialExpiryEmails', () => {
       releaseImpl: release,
     });
     await runTrialExpiryEmails(env.deps);
+    // The mock release does not delete the row, so the claim id is still there.
     expect(release).toHaveBeenCalledWith(env.ledgerRows()[0].id);
+  });
+
+  it('reports error and continues when the claim throws', async () => {
+    let n = 0;
+    const throwOnce: ClaimFn = async (r) => {
+      n++;
+      if (n === 1) throw new Error('fetch failed');
+      return env.ledger.claim(r);
+    };
+    env = makeDeps({
+      candidates: [row({ user_id: 'u-1' }), row({ user_id: 'u-2' })],
+      claimImpl: throwOnce,
+    });
+    const out = await runTrialExpiryEmails(env.deps);
+    expect(out.results[0].status).toBe('error');
+    expect(out.results[0].error).toMatch(/fetch failed/);
+    expect(out.results[1].status).toBe('sent');
+    expect(env.sendCalls).toHaveLength(1);
+  });
+
+  it('reports sent with record_error when markSent throws', async () => {
+    env = makeDeps({
+      candidates: [row()],
+      markSentImpl: async () => {
+        throw new Error('socket hang up');
+      },
+    });
+    const out = await runTrialExpiryEmails(env.deps);
+    expect(out.results[0].status).toBe('sent');
+    expect(out.results[0].record_error).toMatch(/socket hang up/);
+    expect(env.ledgerRows()).toHaveLength(1);
+  });
+
+  it('keeps the claim when the release throws', async () => {
+    env = makeDeps({
+      candidates: [row()],
+      sendImpl: async () => ({ id: null, error: { message: 'bad address', definite: true } }),
+      releaseImpl: async () => {
+        throw new Error('socket hang up');
+      },
+    });
+    const out = await runTrialExpiryEmails(env.deps);
+    expect(out.results[0].status).toBe('error');
+    expect(out.results[0].release_error).toMatch(/socket hang up/);
+    expect(out.results[0].claim_kept).toBe(true);
+    expect(env.ledgerRows()).toHaveLength(1);
   });
 
   it('reports release_error and keeps the claim when the release fails', async () => {

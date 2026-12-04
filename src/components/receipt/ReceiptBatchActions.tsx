@@ -23,6 +23,9 @@ interface ReceiptBatchActionsProps {
   isImported: boolean;
 }
 
+/** No query or writer sets parsed_category. The value is always undefined. */
+type ReceiptLineItemWithCategory = ReceiptLineItem & { parsed_category?: string };
+
 // Map parsed categories to display names and icons
 const CATEGORY_MAP: Record<string, { display: string; icon: string }> = {
   'beverages': { display: 'Beverages', icon: '🥤' },
@@ -84,7 +87,7 @@ export const ReceiptBatchActions: React.FC<ReceiptBatchActionsProps> = ({
     
     lineItems.forEach(item => {
       // Try to extract category from matched product or raw text
-      const categoryKey = (item as ReceiptLineItem & { parsed_category?: string }).parsed_category || 'other';
+      const categoryKey = (item as ReceiptLineItemWithCategory).parsed_category || 'other';
       const { display, icon } = getCategoryInfo(categoryKey);
       
       if (!groups[display]) {

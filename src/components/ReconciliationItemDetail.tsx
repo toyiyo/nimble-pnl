@@ -32,7 +32,7 @@ import { Product } from '@/hooks/useProducts';
 import type { useReconciliation } from '@/hooks/useReconciliation';
 import type { Tables } from '@/integrations/supabase/types';
 
-type ReconciliationItem = ReturnType<typeof useReconciliation>['items'][number];
+export type ReconciliationItem = ReturnType<typeof useReconciliation>['items'][number];
 
 interface ReconciliationItemDetailProps {
   item: ReconciliationItem;

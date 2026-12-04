@@ -36,6 +36,8 @@ export interface ParsedSale {
   rawData: Record<string, unknown>;
 }
 
+type FlaggedSales = ParsedSale[] & { needsDateInput?: boolean };
+
 export const POSSalesFileUpload: React.FC<POSSalesFileUploadProps> = ({ onFileProcessed }) => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [parsingErrors, setParsingErrors] = useState<{ rowNumber: number; reason: string }[]>([]);
@@ -352,7 +354,7 @@ export const POSSalesFileUpload: React.FC<POSSalesFileUploadProps> = ({ onFilePr
       const rowsMissingDates = parsedSales.some(sale => !sale.saleDate);
       if (rowsMissingDates) {
         // Set a flag on the array to indicate date input is needed
-        (parsedSales as ParsedSale[] & { needsDateInput?: boolean }).needsDateInput = true;
+        (parsedSales as FlaggedSales).needsDateInput = true;
       }
 
       // Check for summary rows

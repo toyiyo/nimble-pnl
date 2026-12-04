@@ -7,7 +7,7 @@ import { Lightbulb, Loader2, ChevronDown, ChevronUp } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { useProducts } from '@/hooks/useProducts';
-import type { Database } from '@/integrations/supabase/types';
+import type { Enums } from '@/integrations/supabase/types';
 
 interface RecipeSuggestionsProps {
   unmappedItems: string[];
@@ -110,7 +110,7 @@ export const RecipeSuggestions: React.FC<RecipeSuggestionsProps> = ({
             recipe_id: recipe.id,
             product_id: product.id,
             quantity: ingredient.quantity,
-            unit: ingredient.unit as Database['public']['Enums']['measurement_unit']
+            unit: ingredient.unit as Enums<'measurement_unit'>
           };
         })
         .filter(Boolean);

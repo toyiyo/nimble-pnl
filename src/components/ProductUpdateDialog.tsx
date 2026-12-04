@@ -42,6 +42,7 @@ import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { describeStorageError, UPLOAD_ERROR_TOAST_DURATION } from '@/lib/storageError';
 import { useProductSuppliers } from '@/hooks/useProductSuppliers';
 import { useSuppliers } from '@/hooks/useSuppliers';
+import type { ProductSupplier } from '@/hooks/useProductSuppliers';
 import { SearchableSupplierSelector } from '@/components/SearchableSupplierSelector';
 import {
   Table,
@@ -53,7 +54,6 @@ import {
 } from '@/components/ui/table';
 import { Star, Trash2, Plus, DollarSign } from 'lucide-react';
 import { uploadBlobBytes } from '@/lib/storageUpload';
-import type { ProductSupplier } from '@/hooks/useProductSuppliers';
 
 const updateSchema = z.object({
   quantity_to_add: z.coerce.number().min(0, 'Quantity must be positive').optional(),
@@ -303,9 +303,9 @@ const ProductUpdateContent: React.FC<ProductUpdateDialogProps> = ({
     }
   };
 
-  const applyEnhancedField = (field: string, value: string) => {
-    form.setValue(field as keyof UpdateFormData, value);
-    setEnhancedData((prev: EnhancedProductSuggestions) => ({
+  const applyEnhancedField = (field: 'description' | 'brand' | 'category', value: string) => {
+    form.setValue(field, value);
+    setEnhancedData((prev) => ({
       ...prev,
       [field]: undefined // Remove applied field from suggestions
     }));

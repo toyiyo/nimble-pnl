@@ -1,7 +1,6 @@
 import React from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { ProfitabilityData } from '@/hooks/useRecipeAnalytics';
-import type { Payload } from 'recharts/types/component/DefaultTooltipContent';
 
 interface RecipeProfitabilityChartProps {
   data: ProfitabilityData | null;
@@ -31,7 +30,7 @@ export const RecipeProfitabilityChart: React.FC<RecipeProfitabilityChartProps> =
     return '#ef4444'; // Red for low margin (<50%)
   };
 
-  const formatTooltip = (value: number, name: string, props: Payload<number, string>) => {
+  const formatTooltip = (value: number, name: string, props: unknown) => {
     if (name === 'margin') {
       return [`${value.toFixed(1)}%`, 'Profit Margin'];
     }

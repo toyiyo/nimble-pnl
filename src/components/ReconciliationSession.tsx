@@ -29,6 +29,7 @@ import { QuickInventoryDialog } from './QuickInventoryDialog';
 import { supabase } from '@/integrations/supabase/client';
 import { Product } from '@/hooks/useProducts';
 import { useToast } from '@/hooks/use-toast';
+import type { ReconciliationItem } from './ReconciliationItemDetail';
 import { cn, sanitizeForOrFilter } from '@/lib/utils';
 
 interface ReconciliationSessionProps {
@@ -36,8 +37,6 @@ interface ReconciliationSessionProps {
   onComplete: () => void;
   onCancel?: () => void;
 }
-
-type ReconciliationItem = ReturnType<typeof useReconciliation>['items'][number];
 
 type SortField = 'name' | 'unit' | 'expected' | 'actual' | 'variance' | 'status';
 type SortDirection = 'asc' | 'desc';

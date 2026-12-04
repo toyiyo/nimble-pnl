@@ -34,6 +34,11 @@ interface ReceiptMappingReviewProps {
 
 type ConfidenceTier = 'auto-approved' | 'quick-review' | 'needs-attention';
 
+type LineItemUpdates = Parameters<ReturnType<typeof useReceiptImport>['updateLineItemMapping']>[1];
+
+/** No query or writer sets parsed_category. The value is always undefined. */
+type ReceiptLineItemWithCategory = ReceiptLineItem & { parsed_category?: string };
+
 // Determine tier based on confidence and mapping status
 const getItemTier = (item: ReceiptLineItem): ConfidenceTier => {
   // Already resolved items (mapped or new_item with high confidence)
@@ -288,7 +293,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
     ));
   };
 
-  const handleItemUpdate = (itemId: string, updates: Partial<ReceiptLineItem>): Promise<boolean> => {
+  const handleItemUpdate = (itemId: string, updates: LineItemUpdates): Promise<boolean> => {
     const writePromise = updateLineItemMapping(itemId, updates).then((success) => {
       if (success) {
         applyLineItemUpdate(itemId, updates);
@@ -399,7 +404,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   };
 
   const handleApplySuggestion = (item: ReceiptLineItem, field: 'size' | 'package' | 'all') => {
-    const updates: Partial<ReceiptLineItem> = {};
+    const updates: LineItemUpdates = {};
     
     if ((field === 'size' || field === 'all') && item.suggested_size_value) {
       updates.size_value = item.suggested_size_value;
@@ -416,7 +421,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   };
 
   const handleQuickFill = (itemId: string, quickFill: { sizeValue: number; sizeUnit: string; packageType?: string }) => {
-    const updates: Partial<ReceiptLineItem> = {
+    const updates: LineItemUpdates = {
       size_value: quickFill.sizeValue,
       size_unit: quickFill.sizeUnit,
     };
@@ -753,7 +758,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                     onSkuChange={handleSkuChange}
                     onApplySuggestion={handleApplySuggestion}
                     onQuickFill={handleQuickFill}
-                    categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItem & { parsed_category?: string }).parsed_category)}
+                    categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItemWithCategory).parsed_category)}
                   />
                 ))}
               </div>
@@ -790,7 +795,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                     onSkuChange={handleSkuChange}
                     onApplySuggestion={handleApplySuggestion}
                     onQuickFill={handleQuickFill}
-                    categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItem & { parsed_category?: string }).parsed_category)}
+                    categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItemWithCategory).parsed_category)}
                   />
                 ))}
               </div>
@@ -841,7 +846,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                       onSkuChange={handleSkuChange}
                       onApplySuggestion={handleApplySuggestion}
                       onQuickFill={handleQuickFill}
-                      categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItem & { parsed_category?: string }).parsed_category)}
+                      categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItemWithCategory).parsed_category)}
                     />
                   ))}
                 </div>

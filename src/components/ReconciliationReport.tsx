@@ -6,8 +6,8 @@ import { ArrowLeft, Download } from 'lucide-react';
 import { useReconciliationHistory } from '@/hooks/useReconciliationHistory';
 import { format } from 'date-fns';
 
-type ReconciliationDetail = Awaited<
-  ReturnType<ReturnType<typeof useReconciliationHistory>['getReconciliationDetail']>
+type ReconciliationDetail = NonNullable<
+  Awaited<ReturnType<ReturnType<typeof useReconciliationHistory>['getReconciliationDetail']>>
 >;
 
 interface ReconciliationReportProps {

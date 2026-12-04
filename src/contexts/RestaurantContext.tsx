@@ -16,13 +16,7 @@ interface RestaurantContextType {
   restaurants: UserRestaurant[];
   loading: boolean;
   canCreateRestaurant: boolean;
-  createRestaurant: (data: {
-    name: string;
-    address?: string;
-    phone?: string;
-    cuisine_type?: string;
-    timezone?: string;
-  }) => Promise<string | null>;
+  createRestaurant: ReturnType<typeof useRestaurants>['createRestaurant'];
 }
 
 const RestaurantContext = createContext<RestaurantContextType | undefined>(undefined);

@@ -45,15 +45,9 @@ interface SankeyNodeRenderProps {
   payload: SankeyNodeData & { value?: number };
 }
 
-// Link payload that recharts passes to the custom link. It holds the fields of SankeyLinkData.
-interface SankeyLinkPayload {
-  color?: string;
-  targetColor?: string;
-  sourceName?: string;
-  targetName?: string;
-  value?: number;
-  percentage?: number;
-}
+// Link payload that recharts passes to the custom link. Recharts replaces source and target
+// with node objects, so this type omits them. No link sets targetColor.
+type SankeyLinkPayload = Partial<Omit<SankeyLinkData, 'source' | 'target'>> & { targetColor?: string };
 
 // Props of the custom link. Recharts adds the geometry props when it clones the element.
 interface SankeyLinkRenderProps {

@@ -25,7 +25,7 @@ describe('useIsMobile', () => {
       addListener: vi.fn(),
       removeListener: vi.fn(),
       dispatchEvent: vi.fn(),
-    })) as any;
+    })) as unknown as typeof window.matchMedia;
   });
 
   it('returns false on desktop viewport', async () => {

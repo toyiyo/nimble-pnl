@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { computeAuditDisplayValues } from '@/lib/inventoryAuditUtils';
 
-const makeTransaction = (overrides: Record<string, any> = {}) => ({
+const makeTransaction = (overrides: Partial<Parameters<typeof computeAuditDisplayValues>[0]> = {}) => ({
   id: 'txn-1',
   product_name: 'Tomatoes',
   quantity: 10,

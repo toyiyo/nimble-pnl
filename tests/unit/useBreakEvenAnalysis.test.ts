@@ -55,7 +55,7 @@ beforeEach(() => {
   // Override Date constructor so new Date() returns our fixed date,
   // but leave setTimeout/setInterval working normally.
   class MockDate extends RealDate {
-    constructor(...args: any[]) {
+    constructor(...args: unknown[]) {
       if (args.length === 0) {
         super(FAKE_NOW);
       } else {
@@ -104,7 +104,7 @@ describe('useBreakEvenAnalysis', () => {
     mockUseRestaurantContext.mockReturnValue({ selectedRestaurant: null });
 
     // Default: bank_transactions query for auto utility costs returns empty
-    const mockFromChain: Record<string, any> = {
+    const mockFromChain = {
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
       gte: vi.fn().mockReturnThis(),
@@ -231,7 +231,7 @@ describe('useBreakEvenAnalysis', () => {
 
     // The RPC for get_daily_sales_totals should NOT have been called
     const salesCalls = mockSupabase.rpc.mock.calls.filter(
-      (call: any[]) => call[0] === 'get_daily_sales_totals',
+      (call: unknown[]) => call[0] === 'get_daily_sales_totals',
     );
     expect(salesCalls).toHaveLength(0);
   });

@@ -722,11 +722,11 @@ serve(async (req) => {
       // Calculate totals for logging and database update (only from valid transactions with amounts)
       totalDebits = validationResult.transactions
         .filter((t): t is TransactionWithAmount => !t.has_validation_error && typeof t.amount === 'number' && t.amount < 0)
-        .reduce((sum: number, t: TransactionWithAmount) => sum + Math.abs(t.amount), 0);
+        .reduce((sum: number, t) => sum + Math.abs(t.amount), 0);
       
       totalCredits = validationResult.transactions
         .filter((t): t is TransactionWithAmount => !t.has_validation_error && typeof t.amount === 'number' && t.amount > 0)
-        .reduce((sum: number, t: TransactionWithAmount) => sum + t.amount, 0);
+        .reduce((sum: number, t) => sum + t.amount, 0);
 
       console.log(`✅ Successfully parsed ${parsedData.transactions.length} transactions`);
       console.log(`📊 Bank: ${parsedData.bankName}, Period: ${parsedData.statementPeriodStart} to ${parsedData.statementPeriodEnd}`);

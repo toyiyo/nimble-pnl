@@ -28,10 +28,10 @@ interface OpenRouterRequestBody {
 interface ParsedInvoiceData {
   vendorName?: string | null;
   invoiceNumber?: string | null;
-  invoiceDate?: string;
-  dueDate?: string;
+  invoiceDate?: string | null;
+  dueDate?: string | null;
   totalAmount?: number | string | null;
-  fieldConfidence?: Record<string, number>;
+  fieldConfidence?: Record<string, unknown>;
 }
 
 const INVOICE_ANALYSIS_PROMPT = `ANALYSIS TARGET: This document is a vendor invoice/bill that represents an expense.

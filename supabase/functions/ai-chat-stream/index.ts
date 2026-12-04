@@ -4,6 +4,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { getModel, getModelFallbackList, getMalformedFallbackModels } from "../_shared/model-router.ts";
 import { getTools, hasSchedulingOrPayrollCapability } from "../_shared/tools-registry.ts";
+import type { ToolDefinition } from "../_shared/tools-registry.ts";
 import { isMcpOnlyTool } from "../_shared/mcpScheduleWriteToolDefs.ts";
 import { resolveRestaurantTimeZone } from "../_shared/timezone.ts";
 import { ymdInTimeZone } from "../_shared/restaurantDate.ts";
@@ -82,7 +83,7 @@ interface ChatRequest {
 async function callOpenRouter(
   model: string,
   messages: ChatMessage[],
-  tools: Array<{ name: string; description: string; parameters: Record<string, unknown> }>,
+  tools: ToolDefinition[],
   restaurantId: string,
   signal?: AbortSignal
 ): Promise<ReadableStream> {
@@ -248,7 +249,7 @@ function createSSEStream(
   model: string,
   messages: ChatMessage[],
   restaurantId: string,
-  tools: Array<{ name: string; description: string; parameters: Record<string, unknown> }>
+  tools: ToolDefinition[]
 ): ReadableStream {
   return new ReadableStream({
     async start(controller) {
@@ -260,7 +261,7 @@ function createSSEStream(
       );
 
       let fullContent = '';
-      let toolCalls: Array<{ id: string; type: string; function: { name: string; arguments: string } }> = [];
+      let toolCalls: ChatToolCall[] = [];
       let currentStream = openRouterStream;
       let currentModel = model;
       const triedModels = [model];

@@ -784,7 +784,7 @@ serve(async (req) => {
 
       // Validate each line item has required fields
       let validItemCount = 0;
-      parsedData.lineItems = parsedData.lineItems.filter((item: ParsedLineItem, index: number) => {
+      parsedData.lineItems = parsedData.lineItems.filter((item: Partial<ParsedLineItem>, index: number) => {
         if (!hasValidPriceData(item)) {
           console.warn(`Line item ${index} missing required fields, skipping:`, item);
           return false;

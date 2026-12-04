@@ -42,7 +42,8 @@ For each rule, provide:
 
 /**
  * A row of get_uncovered_bank_patterns (source 'bank') or
- * get_uncovered_pos_patterns (source 'pos'). The source decides which fields are set.
+ * get_uncovered_pos_patterns (source 'pos'). The source decides which fields are present.
+ * A present field can be null, because the SQL can return NULL for it.
  */
 interface UncoveredPattern {
   category_code: string;
@@ -51,14 +52,14 @@ interface UncoveredPattern {
   occurrence_count: number;
   // get_uncovered_bank_patterns
   description?: string;
-  merchant_name?: string;
-  normalized_payee?: string;
+  merchant_name?: string | null;
+  normalized_payee?: string | null;
   typical_amount?: number;
   amount_range?: string;
   // get_uncovered_pos_patterns
   item_name?: string;
-  pos_category?: string;
-  typical_price?: number;
+  pos_category?: string | null;
+  typical_price?: number | null;
 }
 
 interface RuleAccount {

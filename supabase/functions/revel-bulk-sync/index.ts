@@ -1,11 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { revelFetch, fetchOrderItemsByDate, fetchPaymentsByDate } from "../_shared/revelClient.ts";
 import { getEncryptionService } from "../_shared/encryption.ts";
+import type { EncryptionService } from "../_shared/encryption.ts";
 import { processOrder } from "../_shared/revelOrderProcessor.ts";
 import { resolveRestaurantTimeZone } from "../_shared/timezone.ts";
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import type { EncryptionService } from "../_shared/encryption.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -23,6 +23,7 @@ const MAX_PAGES = 20;
 // backfills as many 3-day batches as fit, then the cron finishes the rest.
 const TARGETED_BUDGET_MS = 110_000;
 
+/** A revel_connections row after the caller checks that both credentials are set. */
 interface RevelConnectionRow {
   id: string;
   restaurant_id: string;

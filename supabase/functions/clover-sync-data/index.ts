@@ -24,6 +24,7 @@ interface CloverPayment {
 /** The fields of a Clover line item that the callbacks read. Price is in cents. unitQty is in thousandths. */
 interface CloverLineItem {
   id?: string;
+  name?: string;
   isRevenue?: boolean;
   unitQty?: number;
   price?: number;

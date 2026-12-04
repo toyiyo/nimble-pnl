@@ -45,8 +45,32 @@ interface ParsedTransaction {
   confidenceScore: number;
 }
 
+/**
+ * A transaction as the AI returns it (see BANK_STATEMENT_ANALYSIS_PROMPT).
+ * The prompt allows null for each unclear field. validateTransactions also
+ * checks for a missing field and for an amount that is not a number.
+ */
+interface ExtractedTransaction {
+  date?: string | null;
+  description?: string | null;
+  amount?: number | string | null;
+  transactionType?: string | null;
+  balance?: number | null;
+  confidenceScore?: number | null;
+}
+
+/** An extracted transaction with the result of validateTransactions. */
+interface ValidatedTransaction extends ExtractedTransaction {
+  has_validation_error: boolean;
+  validation_errors: Record<string, string> | null;
+  originalIndex: number;
+}
+
+/** A validated transaction with a numeric amount. */
+type TransactionWithAmount = ValidatedTransaction & { amount: number };
+
 interface ValidationResult {
-  transactions: any[];
+  transactions: ValidatedTransaction[];
   validCount: number;
   invalidCount: number;
   warnings: string[];
@@ -57,8 +81,8 @@ interface ValidationResult {
  * Adds validation error details to each transaction instead of filtering them out
  * Returns all transactions with validation_errors field populated where needed
  */
-function validateTransactions(transactions: any[]): ValidationResult {
-  const allTransactions: any[] = [];
+function validateTransactions(transactions: ExtractedTransaction[]): ValidationResult {
+  const allTransactions: ValidatedTransaction[] = [];
   const warnings: string[] = [];
   let validCount = 0;
   let invalidCount = 0;
@@ -224,7 +248,7 @@ const DEFAULT_MAX_TOKENS = 4096;
 const MAX_FILE_SIZE_BYTES = MAX_BANK_STATEMENT_BYTES;
 const MAX_FILE_SIZE_MB = MAX_FILE_SIZE_BYTES / (1024 * 1024);
 
-function buildRequestBody(modelId: string, systemPrompt: string, pdfData: string, isBase64: boolean = false): any {
+function buildRequestBody(modelId: string, systemPrompt: string, pdfData: string, isBase64: boolean = false) {
   const requestedMax = 8000; // Increased from 2500 to 8000 for large statements
   const modelMaxLimit = MODEL_TOKEN_LIMITS[modelId] || DEFAULT_MAX_TOKENS;
   const clampedMaxTokens = Math.min(requestedMax, modelMaxLimit);
@@ -697,12 +721,12 @@ serve(async (req) => {
       
       // Calculate totals for logging and database update (only from valid transactions with amounts)
       totalDebits = validationResult.transactions
-        .filter((t: any) => !t.has_validation_error && typeof t.amount === 'number' && t.amount < 0)
-        .reduce((sum: number, t: any) => sum + Math.abs(t.amount), 0);
+        .filter((t): t is TransactionWithAmount => !t.has_validation_error && typeof t.amount === 'number' && t.amount < 0)
+        .reduce((sum: number, t: TransactionWithAmount) => sum + Math.abs(t.amount), 0);
       
       totalCredits = validationResult.transactions
-        .filter((t: any) => !t.has_validation_error && typeof t.amount === 'number' && t.amount > 0)
-        .reduce((sum: number, t: any) => sum + t.amount, 0);
+        .filter((t): t is TransactionWithAmount => !t.has_validation_error && typeof t.amount === 'number' && t.amount > 0)
+        .reduce((sum: number, t: TransactionWithAmount) => sum + t.amount, 0);
 
       console.log(`✅ Successfully parsed ${parsedData.transactions.length} transactions`);
       console.log(`📊 Bank: ${parsedData.bankName}, Period: ${parsedData.statementPeriodStart} to ${parsedData.statementPeriodEnd}`);
@@ -733,7 +757,7 @@ serve(async (req) => {
           periodEnd: parsedData.statementPeriodEnd,
           totalDebits: totalDebits,
           totalCredits: totalCredits,
-          sampleTransactions: validationResult.transactions.slice(0, 3).map((t: any) => ({
+          sampleTransactions: validationResult.transactions.slice(0, 3).map((t) => ({
             date: t.date,
             description: t.description?.substring(0, 30),
             amount: t.amount,
@@ -851,7 +875,7 @@ serve(async (req) => {
 
     // Filter out transactions with validation errors before insertion
     // Only insert valid transactions - invalid ones are stored in error_message for user review
-    const validTransactionsForInsert = validationResult.transactions.filter((tx: any) => !tx.has_validation_error);
+    const validTransactionsForInsert = validationResult.transactions.filter((tx) => !tx.has_validation_error);
     
     const BATCH_SIZE = 50;
     const totalValidTransactions = validTransactionsForInsert.length;
@@ -864,7 +888,7 @@ serve(async (req) => {
       const batchTransactions = validTransactionsForInsert.slice(i, endIndex);
       
       // Map to database schema just for this batch
-      const batch = batchTransactions.map((transaction: any, batchIndex: number) => ({
+      const batch = batchTransactions.map((transaction, batchIndex: number) => ({
         statement_upload_id: statementUploadId,
         transaction_date: transaction.date || null,
         description: transaction.description || 'Unknown',

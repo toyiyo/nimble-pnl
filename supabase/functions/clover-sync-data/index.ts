@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { getEncryptionService } from "../_shared/encryption.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -14,6 +15,20 @@ interface CloverConnection {
   merchant_id: string;
 }
 
+/** The fields of a Clover payment that the sync reads. Amounts are in cents. */
+interface CloverPayment {
+  amount?: number;
+  tipAmount?: number;
+}
+
+/** The fields of a Clover line item that the callbacks read. Price is in cents. unitQty is in thousandths. */
+interface CloverLineItem {
+  id?: string;
+  isRevenue?: boolean;
+  unitQty?: number;
+  price?: number;
+}
+
 const regionAPIDomains: Record<string, string> = {
   na: "api.clover.com",
   eu: "api.eu.clover.com",
@@ -23,7 +38,7 @@ const regionAPIDomains: Record<string, string> = {
 
 /**
  * Helper function to refresh Clover access token
- */ async function refreshCloverToken(connection: CloverConnection, supabase: any): Promise<string> {
+ */ async function refreshCloverToken(connection: CloverConnection, supabase: SupabaseClient): Promise<string> {
   console.log("Attempting to refresh Clover token...");
   if (!connection.refresh_token) {
     throw new Error("No refresh token available. Please reconnect your Clover account.");
@@ -361,8 +376,8 @@ Deno.serve(async (req) => {
 
                 // Sum tips and amounts from payments (source of truth)
                 // Note: taxAmount is not provided by Clover API - we calculate it later from order total
-                tipCents = payments.reduce((s: number, p: any) => s + (p.tipAmount ?? 0), 0);
-                paidCents = payments.reduce((s: number, p: any) => s + (p.amount ?? 0), 0); // includes tax, excludes tip
+                tipCents = payments.reduce((s: number, p: CloverPayment) => s + (p.tipAmount ?? 0), 0);
+                paidCents = payments.reduce((s: number, p: CloverPayment) => s + (p.amount ?? 0), 0); // includes tax, excludes tip
 
                 console.log(`Order ${order.id} payments:`, {
                   paymentCount: payments.length,
@@ -397,8 +412,8 @@ Deno.serve(async (req) => {
             if (taxCents === 0) {
               // Calculate tax from order total minus line items subtotal
               const revenueSubtotal = order.lineItems?.elements
-                ?.filter((li: any) => li.isRevenue)
-                .reduce((sum: number, li: any) => {
+                ?.filter((li: CloverLineItem) => li.isRevenue)
+                .reduce((sum: number, li: CloverLineItem) => {
                   const qty = (li.unitQty ?? 1000) / 1000;
                   const price = li.price ?? 0;
                   return sum + (price * qty);
@@ -585,7 +600,7 @@ Deno.serve(async (req) => {
                 let itemName = null;
                 if (disc.lineItemRef?.id) {
                   // Find the line item name by matching the ID
-                  const lineItem = order.lineItems?.elements?.find((li: any) => li.id === disc.lineItemRef.id);
+                  const lineItem = order.lineItems?.elements?.find((li: CloverLineItem) => li.id === disc.lineItemRef.id);
                   if (lineItem) itemName = lineItem.name;
                 }
 

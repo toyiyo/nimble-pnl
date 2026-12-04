@@ -52,6 +52,20 @@ interface ParsedLineItem {
   confidenceScore: number;
 }
 
+type OpenRouterContentPart =
+  | { type: "text"; text: string }
+  | { type: "file"; file: { file_data: string; filename: string } }
+  | { type: "image_url"; image_url: { url: string } };
+
+interface OpenRouterRequestBody {
+  model: string;
+  messages: Array<{ role: string; content: string | OpenRouterContentPart[] }>;
+  max_tokens: number;
+  temperature: number;
+  stream?: boolean;
+  plugins?: Array<{ id: string; pdf: { engine: string } }>;
+}
+
 // Helper function to parse and validate purchase date from receipt
 function parsePurchaseDate(dateString: string | undefined): string | null {
   if (!dateString) return null;
@@ -330,7 +344,7 @@ const MODELS = [
 ];
 
 // Helper function to build consistent request bodies
-function buildRequestBody(modelId: string, systemPrompt: string, isPDF: boolean, mediaData: string): any {
+function buildRequestBody(modelId: string, systemPrompt: string, isPDF: boolean, mediaData: string): OpenRouterRequestBody {
   // Calculate model-specific max tokens (clamped to provider limits)
   const requestedMax = 32000;
   const modelMaxLimit = MODEL_TOKEN_LIMITS[modelId] || DEFAULT_MAX_TOKENS;
@@ -338,7 +352,7 @@ function buildRequestBody(modelId: string, systemPrompt: string, isPDF: boolean,
   
   console.log(`📊 Token limit for ${modelId}: ${clampedMaxTokens} (model max: ${modelMaxLimit})`);
 
-  const requestBody: any = {
+  const requestBody: OpenRouterRequestBody = {
     model: modelId,
     messages: [
       {
@@ -770,7 +784,7 @@ serve(async (req) => {
 
       // Validate each line item has required fields
       let validItemCount = 0;
-      parsedData.lineItems = parsedData.lineItems.filter((item: any, index: number) => {
+      parsedData.lineItems = parsedData.lineItems.filter((item: ParsedLineItem, index: number) => {
         if (!hasValidPriceData(item)) {
           console.warn(`Line item ${index} missing required fields, skipping:`, item);
           return false;
@@ -782,7 +796,7 @@ serve(async (req) => {
       });
 
       // Normalize and validate prices for each line item using shared utility
-      parsedData.lineItems = parsedData.lineItems.map((item: any) => {
+      parsedData.lineItems = parsedData.lineItems.map((item: ParsedLineItem) => {
         const normalized = normalizePrices({
           parsedName: item.parsedName,
           parsedQuantity: item.parsedQuantity,

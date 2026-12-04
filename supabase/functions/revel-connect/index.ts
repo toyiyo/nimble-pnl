@@ -62,8 +62,8 @@ serve(async (req) => {
     let res: Response;
     try {
       res = await revelFetch(instance, String(apiKey).trim(), String(apiSecret).trim(), '/resources/Order/?limit=1');
-    } catch (e: any) {
-      const reason = e?.name === 'AbortError' ? 'request timed out (15s)' : (e?.message || 'network error');
+    } catch (e: unknown) {
+      const reason = (e as Error)?.name === 'AbortError' ? 'request timed out (15s)' : ((e as Error)?.message || 'network error');
       await logSecurityEvent(service, 'REVEL_CONNECT_UNREACHABLE', user.id, restaurantId, { instance, reason });
       return json({ error: `Could not reach https://${instance}.revelup.com (${reason}). Check the Revel URL/subdomain.` }, 502);
     }
@@ -106,13 +106,13 @@ serve(async (req) => {
         headers: { 'Authorization': `Bearer ${serviceKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ restaurantId }),
       }).catch(() => {});
-      const er = (globalThis as any).EdgeRuntime;
+      const er = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
       if (er && typeof er.waitUntil === 'function') er.waitUntil(trigger);
     } catch (_e) { /* non-fatal: the cron still backfills */ }
 
     await logSecurityEvent(service, 'REVEL_CONNECTED', user.id, restaurantId, { instance });
     return json({ success: true, instance });
-  } catch (error: any) {
-    return json({ error: error.message }, 500);
+  } catch (error: unknown) {
+    return json({ error: (error as Error).message }, 500);
   }
 });

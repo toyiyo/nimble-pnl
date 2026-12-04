@@ -12,6 +12,28 @@ interface ExpenseInvoiceProcessRequest {
   isPDF?: boolean;
 }
 
+type OpenRouterContentPart =
+  | { type: "text"; text: string }
+  | { type: "file"; file: { file_data: string; filename: string } }
+  | { type: "image_url"; image_url: { url: string } };
+
+interface OpenRouterRequestBody {
+  model: string;
+  messages: Array<{ role: string; content: string | OpenRouterContentPart[] }>;
+  max_tokens: number;
+  temperature: number;
+  plugins?: Array<{ id: string; pdf: { engine: string } }>;
+}
+
+interface ParsedInvoiceData {
+  vendorName?: string | null;
+  invoiceNumber?: string | null;
+  invoiceDate?: string;
+  dueDate?: string;
+  totalAmount?: number | string | null;
+  fieldConfidence?: Record<string, number>;
+}
+
 const INVOICE_ANALYSIS_PROMPT = `ANALYSIS TARGET: This document is a vendor invoice/bill that represents an expense.
 
 CRITICAL REQUIREMENTS:
@@ -84,12 +106,12 @@ const MODEL_TOKEN_LIMITS: Record<string, number> = {
 
 const DEFAULT_MAX_TOKENS = 4096;
 
-function buildRequestBody(modelId: string, systemPrompt: string, isPDF: boolean, mediaData: string): any {
+function buildRequestBody(modelId: string, systemPrompt: string, isPDF: boolean, mediaData: string): OpenRouterRequestBody {
   const requestedMax = 4000;
   const modelMaxLimit = MODEL_TOKEN_LIMITS[modelId] || DEFAULT_MAX_TOKENS;
   const clampedMaxTokens = Math.min(requestedMax, modelMaxLimit);
 
-  const requestBody: any = {
+  const requestBody: OpenRouterRequestBody = {
     model: modelId,
     messages: [
       { role: "system", content: systemPrompt },
@@ -450,7 +472,7 @@ serve(async (req) => {
       );
     }
 
-    let parsedData: any;
+    let parsedData: ParsedInvoiceData;
     try {
       const jsonContent = cleanJsonContent(content);
       parsedData = JSON.parse(jsonContent);

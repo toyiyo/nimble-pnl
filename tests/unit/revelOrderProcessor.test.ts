@@ -26,7 +26,12 @@ const SAMPLE = {
 };
 
 function makeFakeSupabase() {
-  const calls: Record<string, Record<string, unknown>[]> = { orders: [], items: [], payments: [], rpc: [] };
+  const calls: {
+    orders: Record<string, unknown>[];
+    items: Record<string, unknown>[];
+    payments: Record<string, unknown>[];
+    rpc: { fn: string; args: Record<string, unknown> }[];
+  } = { orders: [], items: [], payments: [], rpc: [] };
   const table = (name: string) => ({
     upsert: (row: Record<string, unknown>) => {
       if (name === 'revel_orders') calls.orders.push(row);

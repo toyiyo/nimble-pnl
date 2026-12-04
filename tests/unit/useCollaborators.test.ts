@@ -56,7 +56,8 @@ const createWrapper = () => {
 const mockFrom = vi.mocked(supabase.from);
 const mockInvoke = vi.mocked(supabase.functions.invoke);
 
-// A typed partial of the query builder that `supabase.from` returns.
+// The return type of `supabase.from` (its last overload). Each mock below is
+// a partial, so it is cast with `as unknown as FromResult`.
 type FromResult = ReturnType<typeof supabase.from>;
 
 describe('useCollaborators Hook', () => {

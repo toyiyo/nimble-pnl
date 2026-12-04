@@ -1,7 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import { handleCreateConnectedAccount } from '../../supabase/functions/_shared/createConnectedAccountHandler';
-import type { CreateConnectedAccountDeps } from '../../supabase/functions/_shared/createConnectedAccountHandler';
 
 const RID = 'rest_1';
 const ACCT = 'acct_new';
@@ -22,8 +21,8 @@ const liveIncomplete = { id: 'acct_old', charges_enabled: false, payouts_enabled
 
 // The query chain that the mock `db.from()` returns.
 interface QueryChain {
-  select: Mock<() => QueryChain>;
-  eq: Mock<() => QueryChain>;
+  select: Mock<(...args: unknown[]) => QueryChain>;
+  eq: Mock<(...args: unknown[]) => QueryChain>;
   maybeSingle?: Mock;
   single?: Mock;
   update?: Mock;
@@ -113,7 +112,7 @@ const makeDeps = (o: Opts = {}) => {
 };
 
 const run = (m: ReturnType<typeof makeDeps>, req = makeReq()) =>
-  handleCreateConnectedAccount(req, m.deps as CreateConnectedAccountDeps);
+  handleCreateConnectedAccount(req, m.deps);
 
 describe('handleCreateConnectedAccount', () => {
   it('returns 401 when the Authorization header is missing', async () => {

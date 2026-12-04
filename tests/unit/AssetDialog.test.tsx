@@ -2,7 +2,7 @@
 vi.mock('react-dropzone', () => {
   // Only append the file input to the DOM when the Photos tab is present
   return {
-    useDropzone: (opts: { onDrop?: (files: File[], event: React.ChangeEvent<HTMLInputElement>) => void }) => {
+    useDropzone: (opts: { onDrop?: (acceptedFiles: File[], ...rest: unknown[]) => void }) => {
       return {
         getRootProps: () => ({}),
         getInputProps: () => {

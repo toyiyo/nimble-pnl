@@ -4,16 +4,10 @@ import { render, screen, within, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { IncomeStatement } from '@/components/financial-statements/IncomeStatement';
 import type { UseQueryOptions } from '@tanstack/react-query';
+import type { ChartAccount } from '@/hooks/useChartOfAccounts';
 
 // The account row fields that the income statement fixtures set.
-interface IncomeAccountRow {
-  id: string;
-  account_code: string;
-  account_name: string;
-  account_type: string;
-  account_subtype?: string;
-  current_balance: number;
-}
+type IncomeAccountRow = Pick<ChartAccount, 'id' | 'account_code' | 'account_name' | 'account_type' | 'current_balance'> & { account_subtype?: string };
 
 interface IncomeData {
   revenue: IncomeAccountRow[];

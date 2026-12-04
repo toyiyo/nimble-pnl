@@ -53,10 +53,10 @@ const mockItems = [
 
 // The select chain on `inventory_reconciliations`. Each filter returns the chain.
 interface InventorySelectChain {
-  eq: Mock<() => InventorySelectChain>;
-  in: Mock<() => InventorySelectChain>;
-  order: Mock<() => InventorySelectChain>;
-  limit: Mock<() => InventorySelectChain>;
+  eq: Mock<(...args: unknown[]) => InventorySelectChain>;
+  in: Mock<(...args: unknown[]) => InventorySelectChain>;
+  order: Mock<(...args: unknown[]) => InventorySelectChain>;
+  limit: Mock<(...args: unknown[]) => InventorySelectChain>;
   maybeSingle: Mock;
 }
 

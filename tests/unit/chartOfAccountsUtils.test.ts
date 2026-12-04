@@ -1,11 +1,11 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   createDefaultChartOfAccounts,
   DEFAULT_ACCOUNTS,
   isTransferCategoryType,
 } from '@/lib/chartOfAccountsUtils';
-import type { SupabaseClient } from '@supabase/supabase-js';
 
 // Mock Supabase client
 const mockUpsert = vi.fn();

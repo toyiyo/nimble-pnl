@@ -9,7 +9,7 @@ interface AutoTableDoc {
 }
 interface RosterTableOptions {
   startY?: number;
-  body: CellDef[][];
+  body: (string | CellDef)[][];
 }
 
 const { mockText, mockSave, mockAutoTable } = vi.hoisted(() => ({
@@ -97,15 +97,15 @@ describe('generateRosterPDF', () => {
     generateRosterPDF({ ...base, days: [DAY], sortBy: 'startTime', groupBy: 'none' });
     expect(mockAutoTable).toHaveBeenCalledTimes(1);
     const body = mockAutoTable.mock.calls[0][1].body;
-    expect(body.map((r: CellDef[]) => r[1])).toEqual(['Alice', 'Bob', 'Dave', 'Carol']);
+    expect(body.map((r: (string | CellDef)[]) => r[1])).toEqual(['Alice', 'Bob', 'Dave', 'Carol']);
   });
 
   it('inserts area section header rows when groupBy is area', () => {
     generateRosterPDF({ ...base, days: [DAY], sortBy: 'startTime', groupBy: 'area' });
     const body = mockAutoTable.mock.calls[0][1].body;
     const headerLabels = body
-      .filter((r: CellDef[]) => r.length === 1 && r[0].colSpan)
-      .map((r: CellDef[]) => r[0].content as string);
+      .filter((r: (string | CellDef)[]) => r.length === 1 && (r[0] as CellDef).colSpan)
+      .map((r: (string | CellDef)[]) => (r[0] as CellDef).content as string);
     expect(headerLabels.some(l => l.startsWith('Back Store'))).toBe(true);
     expect(headerLabels.some(l => l.startsWith('Front Store'))).toBe(true);
     expect(headerLabels.some(l => l.startsWith('Unassigned'))).toBe(true);
@@ -124,7 +124,7 @@ describe('generateRosterPDF', () => {
     generateRosterPDF({ ...base, shifts: [], days: [DAY], sortBy: 'startTime', groupBy: 'none' });
     const body = mockAutoTable.mock.calls[0][1].body;
     expect(body).toHaveLength(1);
-    expect(body[0][0].content).toBe('No one scheduled');
+    expect((body[0][0] as CellDef).content).toBe('No one scheduled');
   });
 
   it('emits a "Filtered: <area>" subtitle and narrows rows when areaFilter is active', () => {
@@ -135,7 +135,7 @@ describe('generateRosterPDF', () => {
     expect(filtered).toBeDefined();
     expect(filtered![0]).toContain('Front Store');
     const body = mockAutoTable.mock.calls[0][1].body;
-    expect(body.map((r: CellDef[]) => r[1])).toEqual(['Alice', 'Carol']);
+    expect(body.map((r: (string | CellDef)[]) => r[1])).toEqual(['Alice', 'Carol']);
   });
 
   it('includes an Hours column value when includeHoursSummary is set', () => {

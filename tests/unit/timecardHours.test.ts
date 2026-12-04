@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { hoursByClockInDay } from '@/utils/timecardHours';
 import type { TimePunch } from '@/types/timeTracking';
+import { hoursByClockInDay } from '@/utils/timecardHours';
 
-const punch = (type: string, iso: string) => ({
+const punch = (type: TimePunch['punch_type'], iso: string) => ({
   id: `${type}-${iso}`, employee_id: 'e1', restaurant_id: 'r1',
   punch_type: type, punch_time: iso,
 }) as TimePunch;

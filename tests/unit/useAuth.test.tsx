@@ -15,7 +15,7 @@ vi.mock('@/integrations/supabase/client', () => ({
       getSession: (...args: unknown[]) => mockGetSession(...args),
       onAuthStateChange: (...args: unknown[]) => mockOnAuthStateChange(...args),
       refreshSession: (...args: unknown[]) => mockRefreshSession(...args),
-      signOut: (...args: unknown[]) => mockSupabaseSignOut(...args), // passthrough mock, matches this file's mock pattern
+      signOut: (...args: unknown[]) => mockSupabaseSignOut(...args),
     },
   },
 }));
@@ -26,7 +26,7 @@ vi.mock('posthog-js', () => ({
   default: {
     identify: vi.fn(),
     capture: vi.fn(),
-    reset: (...args: unknown[]) => mockPosthogReset(...args), // passthrough mock, matches this file's mock pattern
+    reset: (...args: unknown[]) => mockPosthogReset(...args),
   },
 }));
 

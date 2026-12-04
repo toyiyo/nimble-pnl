@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const { mockText, mockSave, mockAutoTable } = vi.hoisted(() => ({
   mockText: vi.fn(),
   mockSave: vi.fn(),
-  mockAutoTable: vi.fn(),
+  mockAutoTable: vi.fn<(doc: unknown, opts: { body: CellDef[][] }) => void>(),
 }));
 
 vi.mock("jspdf", () => ({
@@ -101,7 +101,7 @@ describe("generateSchedulePDF", () => {
     expect(mockAutoTable).toHaveBeenCalledTimes(1);
     const body = mockAutoTable.mock.calls[0][1].body;
     expect(body).toHaveLength(2);
-    const names = body.map((row: CellDef[]) => row[0].content);
+    const names = body.map((row) => row[0].content);
     expect(names[0]).toContain("Ana Garcia");
     expect(names[1]).toContain("Carlos Rivera");
   });
@@ -160,8 +160,8 @@ describe("generateSchedulePDF", () => {
 
       const body = mockAutoTable.mock.calls[0][1].body;
       expect(body).toHaveLength(2);
-      // jspdf-autotable body rows are untyped at the mock boundary
-      const names = body.map((row: CellDef[]) => row[0].content as string);
+      // `CellDef.content` is a union type, so the `as string` cast is necessary.
+      const names = body.map((row) => row[0].content as string);
       expect(names.some(n => n.includes("Ana Garcia"))).toBe(true);
       expect(names.some(n => n.includes("Carlos Rivera"))).toBe(true);
       expect(names.some(n => n.includes("Bob Smith"))).toBe(false);
@@ -178,8 +178,8 @@ describe("generateSchedulePDF", () => {
       const body = mockAutoTable.mock.calls[0][1].body;
       // Only Wetzel's Cooks: Ana Garcia and Carlos Rivera (both match area AND position)
       expect(body).toHaveLength(2);
-      // jspdf-autotable body rows are untyped at the mock boundary
-      const names = body.map((row: CellDef[]) => row[0].content as string);
+      // `CellDef.content` is a union type, so the `as string` cast is necessary.
+      const names = body.map((row) => row[0].content as string);
       expect(names.some(n => n.includes("Ana Garcia"))).toBe(true);
       expect(names.some(n => n.includes("Carlos Rivera"))).toBe(true);
     });
@@ -223,8 +223,8 @@ describe("generateSchedulePDF", () => {
 
       const body = mockAutoTable.mock.calls[0][1].body;
       expect(body).toHaveLength(1);
-      // jspdf-autotable body rows are untyped at the mock boundary
-      const names = body.map((row: CellDef[]) => row[0].content as string);
+      // `CellDef.content` is a union type, so the `as string` cast is necessary.
+      const names = body.map((row) => row[0].content as string);
       expect(names.some(n => n.includes("Bob Smith"))).toBe(true);
       // Diana Prince (no area) must be excluded
       expect(names.some(n => n.includes("Diana Prince"))).toBe(false);

@@ -37,6 +37,8 @@ interface ReconciliationSessionProps {
   onCancel?: () => void;
 }
 
+type ReconciliationItem = ReturnType<typeof useReconciliation>['items'][number];
+
 type SortField = 'name' | 'unit' | 'expected' | 'actual' | 'variance' | 'status';
 type SortDirection = 'asc' | 'desc';
 
@@ -54,7 +56,7 @@ export function ReconciliationSession({ restaurantId, onComplete, onCancel }: Re
     deleteFind
   } = useReconciliation(restaurantId);
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedItem, setSelectedItem] = useState<any>(null);
+  const [selectedItem, setSelectedItem] = useState<ReconciliationItem | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [scannerMode, setScannerMode] = useState(false);
   const [scannerType, setScannerType] = useState<'camera' | 'ai-ocr' | 'keyboard'>('camera');
@@ -160,7 +162,7 @@ export function ReconciliationSession({ restaurantId, onComplete, onCancel }: Re
   };
   
   // Calculate live variance for an item based on current input
-  const calculateLiveVariance = (item: any) => {
+  const calculateLiveVariance = (item: ReconciliationItem) => {
     const inputValue = inputValues[item.id];
     if (!inputValue || inputValue === '') {
       return { variance: null, varianceValue: null };
@@ -197,7 +199,7 @@ export function ReconciliationSession({ restaurantId, onComplete, onCancel }: Re
     }
   };
 
-  const handleItemClick = (item: any) => {
+  const handleItemClick = (item: ReconciliationItem) => {
     setSelectedItem(item);
     setDetailOpen(true);
   };
@@ -239,11 +241,11 @@ export function ReconciliationSession({ restaurantId, onComplete, onCancel }: Re
       const product = products[0] as Product;
       setScannedProduct(product);
       setQuickDialogOpen(true);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error looking up product:', error);
       toast({
         title: 'Error',
-        description: error.message,
+        description: (error as Error).message,
         variant: 'destructive'
       });
     }

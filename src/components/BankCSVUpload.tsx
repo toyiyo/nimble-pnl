@@ -88,7 +88,7 @@ export const BankCSVUpload: React.FC<BankCSVUploadProps> = ({
       .eq('restaurant_id', selectedRestaurant.restaurant_id)
       .eq('status', 'connected');
 
-    const banks = (data ?? []) as any as ConnectedBankWithBalances[];
+    const banks = (data ?? []) as ConnectedBankWithBalances[];
     setConnectedBanksWithBalances(banks);
     setConnectedBanks(banks.map((b) => ({ id: b.id, institution_name: b.institution_name, status: b.status })));
   };
@@ -375,7 +375,7 @@ export const BankCSVUpload: React.FC<BankCSVUploadProps> = ({
           };
           if (accountInfo.accountMask) balanceInsert.account_mask = accountInfo.accountMask;
           if (accountInfo.accountType) balanceInsert.account_type = accountInfo.accountType;
-          const { error: balanceError } = await supabase.from('bank_account_balances').insert(balanceInsert as any);
+          const { error: balanceError } = await supabase.from('bank_account_balances').insert(balanceInsert);
           if (balanceError && import.meta.env.DEV) {
             console.error('Failed to create balance record:', balanceError);
           }

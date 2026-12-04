@@ -112,7 +112,7 @@ export function TeamInvitations({ restaurantId, userRole }: TeamInvitationsProps
       }));
 
       setInvitations(formattedInvitations);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching invitations:', error);
       toast({
         title: "Error",
@@ -140,7 +140,7 @@ export function TeamInvitations({ restaurantId, userRole }: TeamInvitationsProps
       });
 
       fetchInvitations();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error deleting invitation:', error);
       toast({
         title: "Error",
@@ -199,7 +199,7 @@ export function TeamInvitations({ restaurantId, userRole }: TeamInvitationsProps
       setInviteForm({ email: '', role: invitableRoles[0] ?? 'staff' });
       setIsDialogOpen(false);
       fetchInvitations();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error",
         description: "Failed to send invitation",

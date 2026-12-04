@@ -282,13 +282,13 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   // (rather than inlined in handleItemUpdate's .then callback) to keep handleItemUpdate's nesting
   // shallow: inlining `setLineItems(prev => prev.map(...))` inside `.then((success) => {...})`
   // inside `handleItemUpdate` put the `.map` callback 4 arrow-functions deep.
-  const applyLineItemUpdate = (itemId: string, updates: Record<string, any>) => {
+  const applyLineItemUpdate = (itemId: string, updates: Partial<ReceiptLineItem>) => {
     setLineItems(prev => prev.map(item =>
       item.id === itemId ? { ...item, ...updates } : item
     ));
   };
 
-  const handleItemUpdate = (itemId: string, updates: Record<string, any>): Promise<boolean> => {
+  const handleItemUpdate = (itemId: string, updates: Partial<ReceiptLineItem>): Promise<boolean> => {
     const writePromise = updateLineItemMapping(itemId, updates).then((success) => {
       if (success) {
         applyLineItemUpdate(itemId, updates);
@@ -399,7 +399,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   };
 
   const handleApplySuggestion = (item: ReceiptLineItem, field: 'size' | 'package' | 'all') => {
-    const updates: Record<string, any> = {};
+    const updates: Partial<ReceiptLineItem> = {};
     
     if ((field === 'size' || field === 'all') && item.suggested_size_value) {
       updates.size_value = item.suggested_size_value;
@@ -416,7 +416,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   };
 
   const handleQuickFill = (itemId: string, quickFill: { sizeValue: number; sizeUnit: string; packageType?: string }) => {
-    const updates: Record<string, any> = {
+    const updates: Partial<ReceiptLineItem> = {
       size_value: quickFill.sizeValue,
       size_unit: quickFill.sizeUnit,
     };
@@ -753,7 +753,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                     onSkuChange={handleSkuChange}
                     onApplySuggestion={handleApplySuggestion}
                     onQuickFill={handleQuickFill}
-                    categoryQuickFills={getCategoryQuickFills((item as any).parsed_category)}
+                    categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItem & { parsed_category?: string }).parsed_category)}
                   />
                 ))}
               </div>
@@ -790,7 +790,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                     onSkuChange={handleSkuChange}
                     onApplySuggestion={handleApplySuggestion}
                     onQuickFill={handleQuickFill}
-                    categoryQuickFills={getCategoryQuickFills((item as any).parsed_category)}
+                    categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItem & { parsed_category?: string }).parsed_category)}
                   />
                 ))}
               </div>
@@ -841,7 +841,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                       onSkuChange={handleSkuChange}
                       onApplySuggestion={handleApplySuggestion}
                       onQuickFill={handleQuickFill}
-                      categoryQuickFills={getCategoryQuickFills((item as any).parsed_category)}
+                      categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItem & { parsed_category?: string }).parsed_category)}
                     />
                   ))}
                 </div>

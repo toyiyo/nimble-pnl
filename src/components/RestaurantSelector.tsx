@@ -15,7 +15,7 @@ interface RestaurantSelectorProps {
   restaurants: UserRestaurant[];
   loading: boolean;
   canCreateRestaurant: boolean;
-  createRestaurant: (data: { name: string; address?: string; phone?: string; cuisine_type?: string; timezone?: string }) => Promise<any>;
+  createRestaurant: (data: { name: string; address?: string; phone?: string; cuisine_type?: string; timezone?: string }) => Promise<string | null>;
 }
 
 export function RestaurantSelector({ 

@@ -81,7 +81,7 @@ export const POSSalesImportReview: React.FC<POSSalesImportReviewProps> = ({
 
   useEffect(() => {
     // Check if we need date input from the metadata
-    const needsDate = (salesData as any).needsDateInput === true;
+    const needsDate = (salesData as ParsedSale[] & { needsDateInput?: boolean }).needsDateInput === true;
     setNeedsDateInput(needsDate);
     
     // Convert parsed sales to editable format
@@ -302,7 +302,7 @@ export const POSSalesImportReview: React.FC<POSSalesImportReviewProps> = ({
           // If all are duplicates, throw an error with details
           if (filteredSales.length === 0) {
             const error = new Error(`All ${recordsToInsert.length} records appear to be duplicates of existing sales data.`);
-            (error as any).duplicates = existingIds.slice(0, 10); // Include up to 10 duplicate IDs for reference
+            (error as Error & { duplicates?: string[] }).duplicates = existingIds.slice(0, 10); // Include up to 10 duplicate IDs for reference
             throw error;
           }
           
@@ -332,7 +332,7 @@ export const POSSalesImportReview: React.FC<POSSalesImportReviewProps> = ({
       // Now proceed with bulk insert for non-duplicate records
       const { error, data } = await supabase
         .from('unified_sales')
-        .insert(recordsToInsert as any)
+        .insert(recordsToInsert)
         .select();
 
       if (error) {
@@ -369,10 +369,10 @@ export const POSSalesImportReview: React.FC<POSSalesImportReviewProps> = ({
       // Set detailed error for prominent display
       setImportError({
         message: errorMessage,
-        details: error instanceof Error && (error as any).duplicates 
+        details: error instanceof Error && (error as Error & { duplicates?: string[] }).duplicates 
           ? "All records in your file have already been imported. This typically happens when uploading the same file twice."
           : "There was an error importing your sales data. Please check the details below and try again.",
-        duplicates: (error as any).duplicates
+        duplicates: (error as Error & { duplicates?: string[] }).duplicates
       });
       
       toast({

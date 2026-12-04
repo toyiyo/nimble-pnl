@@ -2,6 +2,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Loader2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import type { Tables } from '@/integrations/supabase/types';
 import { format } from 'date-fns';
 import { useToast } from '@/hooks/use-toast';
 import { ExportDropdown } from './shared/ExportDropdown';
@@ -158,7 +159,7 @@ export function BalanceSheet({ restaurantId, asOfDate }: BalanceSheetProps) {
       const payrollExpenseJE = accountsWithBalances
         .filter(a =>
           a.account_type === 'expense' &&
-          ((a as any).account_subtype === 'payroll' ||
+          ((a as Partial<Tables<'chart_of_accounts'>>).account_subtype === 'payroll' ||
             (a.account_name || '').toLowerCase().includes('payroll'))
         )
         .reduce((sum, acc) => sum + acc.current_balance, 0);

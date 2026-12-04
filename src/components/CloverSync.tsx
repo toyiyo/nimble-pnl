@@ -64,11 +64,11 @@ export const CloverSync = ({ restaurantId, isConnected }: CloverSyncProps) => {
           description: `Successfully synced ${totalSynced} records from Clover`,
         });
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Sync error:', error);
       toast({
         title: "Sync Failed",
-        description: error.message || "Failed to sync data from Clover",
+        description: (error as Error).message || "Failed to sync data from Clover",
         variant: "destructive",
       });
     } finally {

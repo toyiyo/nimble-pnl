@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ReceiptLineItem } from '@/hooks/useReceiptImport';
+import type { Product } from '@/hooks/useProducts';
 import { WEIGHT_UNITS, VOLUME_UNITS } from '@/lib/enhancedUnitConversion';
 import { PACKAGE_TYPE_OPTIONS } from '@/lib/packageTypes';
 import { GroupedUnitSelector } from '@/components/GroupedUnitSelector';
@@ -52,7 +53,7 @@ interface ReceiptItemRowProps {
   index: number;
   tier: ConfidenceTier;
   linkedCount: number;
-  products: any[];
+  products: Product[];
   isImported: boolean;
   onMappingChange: (itemId: string, productId: string | null) => void;
   onQuantityChange: (itemId: string, quantity: number) => void;

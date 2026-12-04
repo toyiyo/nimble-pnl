@@ -352,7 +352,7 @@ export const POSSalesFileUpload: React.FC<POSSalesFileUploadProps> = ({ onFilePr
       const rowsMissingDates = parsedSales.some(sale => !sale.saleDate);
       if (rowsMissingDates) {
         // Set a flag on the array to indicate date input is needed
-        (parsedSales as any).needsDateInput = true;
+        (parsedSales as ParsedSale[] & { needsDateInput?: boolean }).needsDateInput = true;
       }
 
       // Check for summary rows

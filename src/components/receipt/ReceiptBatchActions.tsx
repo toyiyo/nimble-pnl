@@ -84,7 +84,7 @@ export const ReceiptBatchActions: React.FC<ReceiptBatchActionsProps> = ({
     
     lineItems.forEach(item => {
       // Try to extract category from matched product or raw text
-      const categoryKey = (item as any).parsed_category || 'other';
+      const categoryKey = (item as ReceiptLineItem & { parsed_category?: string }).parsed_category || 'other';
       const { display, icon } = getCategoryInfo(categoryKey);
       
       if (!groups[display]) {

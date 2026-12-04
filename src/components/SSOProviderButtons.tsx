@@ -28,10 +28,10 @@ export const SSOProviderButtons = ({ onSuccess }: SSOProviderButtonsProps) => {
       });
 
       onSuccess?.();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     } finally {

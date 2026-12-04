@@ -29,9 +29,13 @@ import { format } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { Product } from '@/hooks/useProducts';
+import type { useReconciliation } from '@/hooks/useReconciliation';
+import type { Tables } from '@/integrations/supabase/types';
+
+type ReconciliationItem = ReturnType<typeof useReconciliation>['items'][number];
 
 interface ReconciliationItemDetailProps {
-  item: any;
+  item: ReconciliationItem;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onUpdate: (itemId: string, actualQty: number | null, notes?: string) => Promise<boolean>;
@@ -50,7 +54,7 @@ export function ReconciliationItemDetail({
   restaurantId,
 }: ReconciliationItemDetailProps) {
   const [notes, setNotes] = useState(item.notes || '');
-  const [transactionHistory, setTransactionHistory] = useState<any[]>([]);
+  const [transactionHistory, setTransactionHistory] = useState<Tables<'inventory_transactions'>[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [showAddFindDialog, setShowAddFindDialog] = useState(false);
   const [findsRefetchTrigger, setFindsRefetchTrigger] = useState(0);

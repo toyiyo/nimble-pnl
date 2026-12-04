@@ -22,7 +22,7 @@ interface RestaurantContextType {
     phone?: string;
     cuisine_type?: string;
     timezone?: string;
-  }) => Promise<any>;
+  }) => Promise<string | null>;
 }
 
 const RestaurantContext = createContext<RestaurantContextType | undefined>(undefined);

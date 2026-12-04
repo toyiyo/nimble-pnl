@@ -5,9 +5,23 @@ import { Badge } from '@/components/ui/badge';
 import { Scan, X, Zap } from 'lucide-react';
 
 // Type declaration for native BarcodeDetector API
+interface DetectedBarcode {
+  rawValue: string;
+  format: string;
+}
+
+interface BarcodeDetectorInstance {
+  detect(source: HTMLVideoElement): Promise<DetectedBarcode[]>;
+}
+
+interface BarcodeDetectorConstructor {
+  new (options?: { formats?: string[] }): BarcodeDetectorInstance;
+  getSupportedFormats(): Promise<string[]>;
+}
+
 declare global {
   interface Window {
-    BarcodeDetector: any;
+    BarcodeDetector: BarcodeDetectorConstructor;
   }
 }
 
@@ -28,7 +42,7 @@ export const NativeBarcodeScanner = ({
 }: NativeBarcodeScannerProps) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const detectorRef = useRef<any>(null);
+  const detectorRef = useRef<BarcodeDetectorInstance>(null);
   const isDetectorReady = useRef<boolean>(false);
   const animationFrameRef = useRef<number | null>(null);
   const lastScanRef = useRef<{ value: string; time: number } | null>(null);

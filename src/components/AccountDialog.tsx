@@ -10,6 +10,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAccountSubtypes } from '@/hooks/useAccountSubtypes';
 import { Loader2 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
+import type { TablesInsert } from '@/integrations/supabase/types';
 
 interface AccountDialogProps {
   open: boolean;
@@ -141,7 +142,7 @@ export function AccountDialog({ open, onOpenChange, restaurantId, parentAccount,
           normal_balance: formData.normal_balance,
           parent_account_id: parentAccount?.id || null,
           is_system_account: false,
-        } as any);
+        } as TablesInsert<'chart_of_accounts'>);
 
       if (error) throw error;
 
@@ -155,10 +156,10 @@ export function AccountDialog({ open, onOpenChange, restaurantId, parentAccount,
 
       onSuccess();
       onOpenChange(false);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Error',
-        description: error.message,
+        description: (error as Error).message,
         variant: 'destructive',
       });
     } finally {

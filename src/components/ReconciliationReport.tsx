@@ -6,6 +6,10 @@ import { ArrowLeft, Download } from 'lucide-react';
 import { useReconciliationHistory } from '@/hooks/useReconciliationHistory';
 import { format } from 'date-fns';
 
+type ReconciliationDetail = Awaited<
+  ReturnType<ReturnType<typeof useReconciliationHistory>['getReconciliationDetail']>
+>;
+
 interface ReconciliationReportProps {
   reconciliationId: string;
   onBack: () => void;
@@ -13,7 +17,7 @@ interface ReconciliationReportProps {
 
 export function ReconciliationReport({ reconciliationId, onBack }: ReconciliationReportProps) {
   const { getReconciliationDetail, exportReconciliationCSV } = useReconciliationHistory(null);
-  const [detail, setDetail] = useState<any>(null);
+  const [detail, setDetail] = useState<ReconciliationDetail | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -45,7 +49,7 @@ export function ReconciliationReport({ reconciliationId, onBack }: Reconciliatio
   }
 
   const { reconciliation, items } = detail;
-  const itemsWithVariance = items.filter((item: any) => item.variance !== null && item.variance !== 0);
+  const itemsWithVariance = items.filter((item) => item.variance !== null && item.variance !== 0);
 
   return (
     <div className="space-y-6">
@@ -118,7 +122,7 @@ export function ReconciliationReport({ reconciliationId, onBack }: Reconciliatio
                 </tr>
               </thead>
               <tbody>
-                {items.map((item: any) => (
+                {items.map((item) => (
                   <tr key={item.id} className="border-t">
                     <td className="p-3">
                       <div>

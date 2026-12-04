@@ -262,7 +262,7 @@ export function ReconciliationVarianceReport({ restaurantId, dateFrom, dateTo }:
                   <YAxis label={{ value: 'Variance Rate %', angle: -90, position: 'insideLeft' }} />
                   <Tooltip 
                     labelFormatter={(value) => format(new Date(value), 'MMM dd, yyyy')}
-                    formatter={(value: any) => [`${value.toFixed(1)}%`, 'Variance Rate']}
+                    formatter={(value: number) => [`${value.toFixed(1)}%`, 'Variance Rate']}
                   />
                   <Area 
                     type="monotone" 
@@ -292,7 +292,7 @@ export function ReconciliationVarianceReport({ restaurantId, dateFrom, dateTo }:
                   <YAxis label={{ value: 'Cost Impact ($)', angle: -90, position: 'insideLeft' }} />
                   <Tooltip 
                     labelFormatter={(value) => format(new Date(value), 'MMM dd, yyyy')}
-                    formatter={(value: any) => [`$${value.toFixed(2)}`, 'Shrinkage']}
+                    formatter={(value: number) => [`$${value.toFixed(2)}`, 'Shrinkage']}
                   />
                   <Line 
                     type="monotone" 
@@ -330,7 +330,7 @@ export function ReconciliationVarianceReport({ restaurantId, dateFrom, dateTo }:
                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                       ))}
                     </Pie>
-                    <Tooltip formatter={(value: any) => `$${value.toFixed(2)}`} />
+                    <Tooltip formatter={(value: number) => `$${value.toFixed(2)}`} />
                   </RePieChart>
                 </ResponsiveContainer>
               </CardContent>
@@ -346,7 +346,7 @@ export function ReconciliationVarianceReport({ restaurantId, dateFrom, dateTo }:
                     <CartesianGrid strokeDasharray="3 3" />
                     <XAxis type="number" />
                     <YAxis type="category" dataKey="category" width={100} />
-                    <Tooltip formatter={(value: any) => `$${value.toFixed(2)}`} />
+                    <Tooltip formatter={(value: number) => `$${value.toFixed(2)}`} />
                     <Bar dataKey="total_variance_value" fill="#ef4444" />
                   </BarChart>
                 </ResponsiveContainer>

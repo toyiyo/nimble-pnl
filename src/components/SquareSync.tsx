@@ -75,11 +75,11 @@ export const SquareSync = ({ restaurantId, isConnected }: SquareSyncProps) => {
           description: `Successfully synced ${totalSynced} records from Square`,
         });
       }
-    } catch (error: unknown) {
+    } catch (error: any) {
       console.error('Sync error:', error);
       toast({
         title: "Sync Failed",
-        description: (error as Error).message || "Failed to sync data from Square",
+        description: error.message || "Failed to sync data from Square",
         variant: "destructive",
       });
     } finally {

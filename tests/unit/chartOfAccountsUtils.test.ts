@@ -5,6 +5,7 @@ import {
   DEFAULT_ACCOUNTS,
   isTransferCategoryType,
 } from '@/lib/chartOfAccountsUtils';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 // Mock Supabase client
 const mockUpsert = vi.fn();
@@ -15,11 +16,11 @@ const mockSupabaseChain = {
   upsert: mockUpsert,
   select: mockSelect,
   eq: mockEq,
-} as any;
+};
 
 const mockSupabase = {
   from: vi.fn(() => mockSupabaseChain),
-} as any;
+} as unknown as SupabaseClient;
 
 describe('chartOfAccountsUtils', () => {
   beforeEach(() => {

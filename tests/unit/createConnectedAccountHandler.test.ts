@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
+import type { Mock } from 'vitest';
 import { handleCreateConnectedAccount } from '../../supabase/functions/_shared/createConnectedAccountHandler';
+import type { CreateConnectedAccountDeps } from '../../supabase/functions/_shared/createConnectedAccountHandler';
 
 const RID = 'rest_1';
 const ACCT = 'acct_new';
@@ -17,6 +19,16 @@ const makeReq = (
 
 const liveOk = { id: 'acct_old', charges_enabled: true, payouts_enabled: true, details_submitted: true };
 const liveIncomplete = { id: 'acct_old', charges_enabled: false, payouts_enabled: false, details_submitted: false };
+
+// The query chain that the mock `db.from()` returns.
+interface QueryChain {
+  select: Mock<() => QueryChain>;
+  eq: Mock<() => QueryChain>;
+  maybeSingle?: Mock;
+  single?: Mock;
+  update?: Mock;
+  insert?: Mock;
+}
 
 interface Opts {
   user?: unknown;
@@ -51,7 +63,7 @@ const makeDeps = (o: Opts = {}) => {
 
   const from = vi.fn((table: string) => {
     if (table === 'user_restaurants') {
-      const chain: any = {
+      const chain: QueryChain = {
         select: vi.fn(() => chain),
         eq: vi.fn(() => chain),
         maybeSingle: vi.fn().mockResolvedValue({
@@ -62,7 +74,7 @@ const makeDeps = (o: Opts = {}) => {
       return chain;
     }
     if (table === 'restaurants') {
-      const chain: any = {
+      const chain: QueryChain = {
         select: vi.fn(() => chain),
         eq: vi.fn(() => chain),
         single: vi.fn().mockResolvedValue({
@@ -72,7 +84,7 @@ const makeDeps = (o: Opts = {}) => {
       };
       return chain;
     }
-    const chain: any = {
+    const chain: QueryChain = {
       select: vi.fn(() => chain),
       eq: vi.fn(() => chain),
       maybeSingle: vi.fn(() => Promise.resolve(accountLookups.shift())),
@@ -101,7 +113,7 @@ const makeDeps = (o: Opts = {}) => {
 };
 
 const run = (m: ReturnType<typeof makeDeps>, req = makeReq()) =>
-  handleCreateConnectedAccount(req, m.deps as any);
+  handleCreateConnectedAccount(req, m.deps as CreateConnectedAccountDeps);
 
 describe('handleCreateConnectedAccount', () => {
   it('returns 401 when the Authorization header is missing', async () => {

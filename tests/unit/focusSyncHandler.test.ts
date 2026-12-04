@@ -116,7 +116,7 @@ describe('processReportDay', () => {
 
       const deps: SyncDeps = {
         fetch: fetchMock,
-        supabase: client as any,
+        supabase: client as SyncDeps['supabase'],
         restaurantId: RESTAURANT_ID,
       };
 
@@ -209,7 +209,7 @@ describe('processReportDay', () => {
 
       const deps: SyncDeps = {
         fetch: fetchMock,
-        supabase: client as any,
+        supabase: client as SyncDeps['supabase'],
         restaurantId: RESTAURANT_ID,
       };
 
@@ -235,7 +235,7 @@ describe('processReportDay', () => {
 
       const deps: SyncDeps = {
         fetch: fetchMock,
-        supabase: client as any,
+        supabase: client as SyncDeps['supabase'],
         restaurantId: RESTAURANT_ID,
       };
 
@@ -254,7 +254,7 @@ describe('processReportDay', () => {
 
       const deps: SyncDeps = {
         fetch: fetchMock,
-        supabase: client as any,
+        supabase: client as SyncDeps['supabase'],
         restaurantId: RESTAURANT_ID,
       };
 
@@ -295,7 +295,7 @@ describe('processReportDay', () => {
 
       const deps: SyncDeps = {
         fetch: fetchMock,
-        supabase: client as any,
+        supabase: client as SyncDeps['supabase'],
         restaurantId: RESTAURANT_ID,
       };
 
@@ -314,7 +314,7 @@ describe('processReportDay', () => {
 
       const deps: SyncDeps = {
         fetch: fetchMock,
-        supabase: client as any,
+        supabase: client as SyncDeps['supabase'],
         restaurantId: RESTAURANT_ID,
       };
 
@@ -338,7 +338,7 @@ describe('processReportDay', () => {
 
       const deps: SyncDeps = {
         fetch: fetchMock,
-        supabase: client as any,
+        supabase: client as SyncDeps['supabase'],
         restaurantId: RESTAURANT_ID,
       };
 
@@ -357,7 +357,7 @@ describe('processReportDay', () => {
 
       const deps: SyncDeps = {
         fetch: fetchMock,
-        supabase: client as any,
+        supabase: client as SyncDeps['supabase'],
         restaurantId: RESTAURANT_ID,
       };
 
@@ -379,7 +379,7 @@ describe('processReportDay', () => {
 
       const deps: SyncDeps = {
         fetch: fetchMock,
-        supabase: client as any,
+        supabase: client as SyncDeps['supabase'],
         restaurantId: RESTAURANT_ID,
       };
 

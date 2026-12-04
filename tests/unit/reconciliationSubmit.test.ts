@@ -1,5 +1,7 @@
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Mock } from 'vitest';
+import type { TablesInsert } from '@/integrations/supabase/types';
 
 const mockSupabase = vi.hoisted(() => ({
   from: vi.fn(),
@@ -49,6 +51,15 @@ const mockItems = [
   },
 ];
 
+// The select chain on `inventory_reconciliations`. Each filter returns the chain.
+interface InventorySelectChain {
+  eq: Mock<() => InventorySelectChain>;
+  in: Mock<() => InventorySelectChain>;
+  order: Mock<() => InventorySelectChain>;
+  limit: Mock<() => InventorySelectChain>;
+  maybeSingle: Mock;
+}
+
 type MockOptions = {
   productError?: Error | null;
 };
@@ -56,7 +67,7 @@ type MockOptions = {
 function setupSupabaseMocks(options: MockOptions = {}) {
   const callOrder: string[] = [];
 
-  const inventorySelectChain: any = {
+  const inventorySelectChain: InventorySelectChain = {
     eq: vi.fn(() => inventorySelectChain),
     in: vi.fn(() => inventorySelectChain),
     order: vi.fn(() => inventorySelectChain),
@@ -64,7 +75,7 @@ function setupSupabaseMocks(options: MockOptions = {}) {
     maybeSingle: vi.fn().mockResolvedValue({ data: mockSession, error: null }),
   };
 
-  const inventoryUpdateChain: any = {
+  const inventoryUpdateChain = {
     eq: vi.fn(() => {
       callOrder.push('status-update');
       return Promise.resolve({ data: null, error: null });
@@ -83,7 +94,7 @@ function setupSupabaseMocks(options: MockOptions = {}) {
     }),
   );
 
-  const itemsSelectChain: any = {
+  const itemsSelectChain = {
     eq: vi.fn(() => ({
       order: itemsOrder,
     })),
@@ -107,7 +118,7 @@ function setupSupabaseMocks(options: MockOptions = {}) {
     })),
   };
 
-  const transactionsInsert = vi.fn((payload: any) => {
+  const transactionsInsert = vi.fn((payload: TablesInsert<'inventory_transactions'>) => {
     callOrder.push(`transaction-${payload.product_id}`);
     return Promise.resolve({ data: null, error: null });
   });
@@ -119,20 +130,20 @@ function setupSupabaseMocks(options: MockOptions = {}) {
   mockSupabase.from.mockImplementation((table: string) => {
     switch (table) {
       case 'inventory_reconciliations':
-        return inventoryFrom as any;
+        return inventoryFrom;
       case 'reconciliation_items':
-        return itemsFrom as any;
+        return itemsFrom;
       case 'products':
-        return productsFrom as any;
+        return productsFrom;
       case 'inventory_transactions':
-        return transactionsFrom as any;
+        return transactionsFrom;
       default:
         return {
           select: vi.fn(),
           update: vi.fn(),
           insert: vi.fn(),
           delete: vi.fn(),
-        } as any;
+        };
     }
   });
 

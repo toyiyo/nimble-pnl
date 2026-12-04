@@ -1,9 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { CellDef } from 'jspdf-autotable';
+
+// These types give the fields that the autoTable mock and the tests read.
+// A roster body cell is a string or a cell object. The tests read `content` and
+// `colSpan` only on cell objects. They compare string cells by value only.
+interface AutoTableDoc {
+  lastAutoTable?: { finalY: number };
+}
+interface RosterTableOptions {
+  startY?: number;
+  body: CellDef[][];
+}
 
 const { mockText, mockSave, mockAutoTable } = vi.hoisted(() => ({
   mockText: vi.fn(),
   mockSave: vi.fn(),
-  mockAutoTable: vi.fn((doc: any, opts: any) => {
+  mockAutoTable: vi.fn((doc: AutoTableDoc, opts: RosterTableOptions) => {
     doc.lastAutoTable = { finalY: (opts?.startY ?? 100) + 50 };
   }),
 }));
@@ -85,15 +97,15 @@ describe('generateRosterPDF', () => {
     generateRosterPDF({ ...base, days: [DAY], sortBy: 'startTime', groupBy: 'none' });
     expect(mockAutoTable).toHaveBeenCalledTimes(1);
     const body = mockAutoTable.mock.calls[0][1].body;
-    expect(body.map((r: any[]) => r[1])).toEqual(['Alice', 'Bob', 'Dave', 'Carol']);
+    expect(body.map((r: CellDef[]) => r[1])).toEqual(['Alice', 'Bob', 'Dave', 'Carol']);
   });
 
   it('inserts area section header rows when groupBy is area', () => {
     generateRosterPDF({ ...base, days: [DAY], sortBy: 'startTime', groupBy: 'area' });
     const body = mockAutoTable.mock.calls[0][1].body;
     const headerLabels = body
-      .filter((r: any[]) => r.length === 1 && r[0].colSpan)
-      .map((r: any[]) => r[0].content as string);
+      .filter((r: CellDef[]) => r.length === 1 && r[0].colSpan)
+      .map((r: CellDef[]) => r[0].content as string);
     expect(headerLabels.some(l => l.startsWith('Back Store'))).toBe(true);
     expect(headerLabels.some(l => l.startsWith('Front Store'))).toBe(true);
     expect(headerLabels.some(l => l.startsWith('Unassigned'))).toBe(true);
@@ -103,7 +115,7 @@ describe('generateRosterPDF', () => {
     const days = [DAY, new Date(2026, 5, 26), new Date(2026, 5, 27)];
     generateRosterPDF({ ...base, weekStart: days[0], weekEnd: days[2], days, sortBy: 'startTime', groupBy: 'none' });
     expect(mockAutoTable).toHaveBeenCalledTimes(3);
-    const startYs = mockAutoTable.mock.calls.map((c: any[]) => c[1].startY);
+    const startYs = mockAutoTable.mock.calls.map((c) => c[1].startY);
     expect(startYs[1]).toBeGreaterThan(startYs[0]);
     expect(startYs[2]).toBeGreaterThan(startYs[1]);
   });
@@ -118,12 +130,12 @@ describe('generateRosterPDF', () => {
   it('emits a "Filtered: <area>" subtitle and narrows rows when areaFilter is active', () => {
     generateRosterPDF({ ...base, days: [DAY], sortBy: 'startTime', groupBy: 'none', areaFilter: 'Front Store' });
     const filtered = mockText.mock.calls.find(
-      (c: any[]) => typeof c[0] === 'string' && c[0].startsWith('Filtered:'),
+      (c: unknown[]) => typeof c[0] === 'string' && c[0].startsWith('Filtered:'),
     );
     expect(filtered).toBeDefined();
     expect(filtered![0]).toContain('Front Store');
     const body = mockAutoTable.mock.calls[0][1].body;
-    expect(body.map((r: any[]) => r[1])).toEqual(['Alice', 'Carol']);
+    expect(body.map((r: CellDef[]) => r[1])).toEqual(['Alice', 'Carol']);
   });
 
   it('includes an Hours column value when includeHoursSummary is set', () => {
@@ -136,7 +148,7 @@ describe('generateRosterPDF', () => {
       includeHoursSummary: true,
     });
     const body = mockAutoTable.mock.calls[0][1].body;
-    const aliceRow = body.find((r: any[]) => r[1] === 'Alice');
+    const aliceRow = body.find((r: (string | CellDef)[]) => r[1] === 'Alice');
     expect(aliceRow[2]).toBe('8.0'); // columns: [time, name, hours]
   });
 });

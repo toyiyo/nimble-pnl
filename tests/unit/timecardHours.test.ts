@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { hoursByClockInDay } from '@/utils/timecardHours';
+import type { TimePunch } from '@/types/timeTracking';
 
 const punch = (type: string, iso: string) => ({
   id: `${type}-${iso}`, employee_id: 'e1', restaurant_id: 'r1',
   punch_type: type, punch_time: iso,
-}) as any;
+}) as TimePunch;
 
 // Every fixture below is an explicit UTC instant, and the restaurant zone is
 // pinned, so the expected days are the same in every host TZ. The `days` array

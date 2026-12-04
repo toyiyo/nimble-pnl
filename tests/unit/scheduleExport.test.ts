@@ -22,6 +22,7 @@ vi.mock("jspdf-autotable", () => ({ default: mockAutoTable }));
 
 import { generateSchedulePDF } from "@/utils/scheduleExport";
 import type { Shift, Employee } from "@/types/scheduling";
+import type { CellDef } from "jspdf-autotable";
 
 const makeEmployee = (id: string, name: string, position = "Cook", area?: string): Employee =>
   ({
@@ -100,7 +101,7 @@ describe("generateSchedulePDF", () => {
     expect(mockAutoTable).toHaveBeenCalledTimes(1);
     const body = mockAutoTable.mock.calls[0][1].body;
     expect(body).toHaveLength(2);
-    const names = body.map((row: any[]) => row[0].content);
+    const names = body.map((row: CellDef[]) => row[0].content);
     expect(names[0]).toContain("Ana Garcia");
     expect(names[1]).toContain("Carlos Rivera");
   });
@@ -112,7 +113,7 @@ describe("generateSchedulePDF", () => {
     });
 
     const staffCall = mockText.mock.calls.find(
-      (c: any[]) => typeof c[0] === "string" && c[0].includes("staff")
+      (c: unknown[]) => typeof c[0] === "string" && c[0].includes("staff")
     );
     expect(staffCall).toBeDefined();
     expect(staffCall![0]).toContain("1 staff");
@@ -160,7 +161,7 @@ describe("generateSchedulePDF", () => {
       const body = mockAutoTable.mock.calls[0][1].body;
       expect(body).toHaveLength(2);
       // jspdf-autotable body rows are untyped at the mock boundary
-      const names = body.map((row: any[]) => row[0].content as string);
+      const names = body.map((row: CellDef[]) => row[0].content as string);
       expect(names.some(n => n.includes("Ana Garcia"))).toBe(true);
       expect(names.some(n => n.includes("Carlos Rivera"))).toBe(true);
       expect(names.some(n => n.includes("Bob Smith"))).toBe(false);
@@ -178,7 +179,7 @@ describe("generateSchedulePDF", () => {
       // Only Wetzel's Cooks: Ana Garcia and Carlos Rivera (both match area AND position)
       expect(body).toHaveLength(2);
       // jspdf-autotable body rows are untyped at the mock boundary
-      const names = body.map((row: any[]) => row[0].content as string);
+      const names = body.map((row: CellDef[]) => row[0].content as string);
       expect(names.some(n => n.includes("Ana Garcia"))).toBe(true);
       expect(names.some(n => n.includes("Carlos Rivera"))).toBe(true);
     });
@@ -223,7 +224,7 @@ describe("generateSchedulePDF", () => {
       const body = mockAutoTable.mock.calls[0][1].body;
       expect(body).toHaveLength(1);
       // jspdf-autotable body rows are untyped at the mock boundary
-      const names = body.map((row: any[]) => row[0].content as string);
+      const names = body.map((row: CellDef[]) => row[0].content as string);
       expect(names.some(n => n.includes("Bob Smith"))).toBe(true);
       // Diana Prince (no area) must be excluded
       expect(names.some(n => n.includes("Diana Prince"))).toBe(false);
@@ -238,7 +239,7 @@ describe("generateSchedulePDF", () => {
 
       // jspdf text() call args are untyped at the mock boundary
       const filteredCall = mockText.mock.calls.find(
-        (c: any[]) => typeof c[0] === "string" && c[0].startsWith("Filtered:")
+        (c: unknown[]) => typeof c[0] === "string" && c[0].startsWith("Filtered:")
       );
       expect(filteredCall).toBeDefined();
       expect(filteredCall![0]).toContain("Wetzel's");
@@ -254,7 +255,7 @@ describe("generateSchedulePDF", () => {
 
       // jspdf text() call args are untyped at the mock boundary
       const filteredCall = mockText.mock.calls.find(
-        (c: any[]) => typeof c[0] === "string" && c[0].startsWith("Filtered:")
+        (c: unknown[]) => typeof c[0] === "string" && c[0].startsWith("Filtered:")
       );
       expect(filteredCall).toBeDefined();
       expect(filteredCall![0]).toBe("Filtered: Bar");
@@ -269,7 +270,7 @@ describe("generateSchedulePDF", () => {
 
       // jspdf text() call args are untyped at the mock boundary
       const filteredCall = mockText.mock.calls.find(
-        (c: any[]) => typeof c[0] === "string" && c[0].startsWith("Filtered:")
+        (c: unknown[]) => typeof c[0] === "string" && c[0].startsWith("Filtered:")
       );
       expect(filteredCall).toBeDefined();
       // Should only contain position, not 'all'

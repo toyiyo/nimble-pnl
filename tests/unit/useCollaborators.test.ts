@@ -56,6 +56,9 @@ const createWrapper = () => {
 const mockFrom = vi.mocked(supabase.from);
 const mockInvoke = vi.mocked(supabase.functions.invoke);
 
+// A typed partial of the query builder that `supabase.from` returns.
+type FromResult = ReturnType<typeof supabase.from>;
+
 describe('useCollaborators Hook', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -122,16 +125,16 @@ describe('useCollaborators Hook', () => {
                 like: vi.fn().mockResolvedValue({ data: mockCollaboratorData, error: null }),
               }),
             }),
-          } as any;
+          } as unknown as FromResult;
         }
         if (table === 'profiles') {
           return {
             select: vi.fn().mockReturnValue({
               in: vi.fn().mockResolvedValue({ data: mockProfileData, error: null }),
             }),
-          } as any;
+          } as unknown as FromResult;
         }
-        return { select: vi.fn() } as any;
+        return { select: vi.fn() } as unknown as FromResult;
       });
 
       const { result } = renderHook(() => useCollaboratorsQuery('restaurant-1'), {
@@ -172,7 +175,7 @@ describe('useCollaborators Hook', () => {
             }),
           }),
         }),
-      }) as any);
+      }) as unknown as FromResult);
 
       const { result } = renderHook(() => useCollaboratorsQuery('restaurant-1'), {
         wrapper: createWrapper(),
@@ -203,16 +206,16 @@ describe('useCollaborators Hook', () => {
                 like: vi.fn().mockResolvedValue({ data: mockCollaboratorData, error: null }),
               }),
             }),
-          } as any;
+          } as unknown as FromResult;
         }
         if (table === 'profiles') {
           return {
             select: vi.fn().mockReturnValue({
               in: vi.fn().mockResolvedValue({ data: [], error: null }),
             }),
-          } as any;
+          } as unknown as FromResult;
         }
-        return { select: vi.fn() } as any;
+        return { select: vi.fn() } as unknown as FromResult;
       });
 
       const { result } = renderHook(() => useCollaboratorsQuery('restaurant-1'), {
@@ -271,16 +274,16 @@ describe('useCollaborators Hook', () => {
                 }),
               }),
             }),
-          } as any;
+          } as unknown as FromResult;
         }
         if (table === 'profiles') {
           return {
             select: vi.fn().mockReturnValue({
               in: vi.fn().mockResolvedValue({ data: mockProfiles, error: null }),
             }),
-          } as any;
+          } as unknown as FromResult;
         }
-        return { select: vi.fn() } as any;
+        return { select: vi.fn() } as unknown as FromResult;
       });
 
       const { result } = renderHook(() => useCollaboratorInvitesQuery('restaurant-1'), {
@@ -317,7 +320,7 @@ describe('useCollaborators Hook', () => {
             }),
           }),
         }),
-      }) as any);
+      }) as unknown as FromResult);
 
       const { result } = renderHook(() => useCollaboratorInvitesQuery('restaurant-1'), {
         wrapper: createWrapper(),
@@ -451,7 +454,7 @@ describe('useCollaborators Hook', () => {
             eq: vi.fn().mockResolvedValue({ data: null, error: null }),
           }),
         }),
-      }) as any);
+      }) as unknown as FromResult);
 
       const { result } = renderHook(() => useCancelCollaboratorInvitation(), {
         wrapper: createWrapper(),
@@ -480,7 +483,7 @@ describe('useCollaborators Hook', () => {
             }),
           }),
         }),
-      }) as any);
+      }) as unknown as FromResult);
 
       const { result } = renderHook(() => useCancelCollaboratorInvitation(), {
         wrapper: createWrapper(),
@@ -512,7 +515,7 @@ describe('useCollaborators Hook', () => {
             eq: vi.fn().mockResolvedValue({ data: null, error: null }),
           }),
         }),
-      }) as any);
+      }) as unknown as FromResult);
 
       const { result } = renderHook(() => useRemoveCollaborator(), {
         wrapper: createWrapper(),
@@ -541,7 +544,7 @@ describe('useCollaborators Hook', () => {
             }),
           }),
         }),
-      }) as any);
+      }) as unknown as FromResult);
 
       const { result } = renderHook(() => useRemoveCollaborator(), {
         wrapper: createWrapper(),

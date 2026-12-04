@@ -26,9 +26,9 @@ const SAMPLE = {
 };
 
 function makeFakeSupabase() {
-  const calls: Record<string, any[]> = { orders: [], items: [], payments: [], rpc: [] };
+  const calls: Record<string, Record<string, unknown>[]> = { orders: [], items: [], payments: [], rpc: [] };
   const table = (name: string) => ({
-    upsert: (row: any) => {
+    upsert: (row: Record<string, unknown>) => {
       if (name === 'revel_orders') calls.orders.push(row);
       if (name === 'revel_order_items') calls.items.push(row);
       if (name === 'revel_payments') calls.payments.push(row);
@@ -36,13 +36,13 @@ function makeFakeSupabase() {
       return {
         // real supabase-js only returns rows when .select() is chained
         select: () => ({ maybeSingle: async () => ({ data: { id: 'order-row-uuid' }, error: null }) }),
-        then: (resolve: (v: any) => any) => resolve(awaited),
+        then: (resolve: (v: typeof awaited) => unknown) => resolve(awaited),
       };
     },
   });
   const fake = {
     from: (name: string) => table(name),
-    rpc: async (fn: string, args: any) => { calls.rpc.push({ fn, args }); return { data: 1, error: null }; },
+    rpc: async (fn: string, args: Record<string, unknown>) => { calls.rpc.push({ fn, args }); return { data: 1, error: null }; },
     _calls: calls,
   };
   return fake;

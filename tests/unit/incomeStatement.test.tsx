@@ -3,26 +3,43 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, within, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { IncomeStatement } from '@/components/financial-statements/IncomeStatement';
+import type { UseQueryOptions } from '@tanstack/react-query';
+
+// The account row fields that the income statement fixtures set.
+interface IncomeAccountRow {
+  id: string;
+  account_code: string;
+  account_name: string;
+  account_type: string;
+  account_subtype?: string;
+  current_balance: number;
+}
+
+interface IncomeData {
+  revenue: IncomeAccountRow[];
+  cogs: IncomeAccountRow[];
+  expenses: IncomeAccountRow[];
+}
 
 // Keep track of income statement data returned by useQuery mock
-let currentIncomeData: any = null;
+let currentIncomeData: IncomeData | null = null;
 
 // Mock revenue breakdown hook so we can drive POS vs journal-entry paths
 const mockUseRevenueBreakdown = vi.fn();
 vi.mock('@/hooks/useRevenueBreakdown', () => ({
-  useRevenueBreakdown: (...args: any[]) => mockUseRevenueBreakdown(...args),
+  useRevenueBreakdown: (...args: unknown[]) => mockUseRevenueBreakdown(...args),
 }));
 
 // Mock unified COGS hook — defaults to zero COGS (no tracking data)
 const mockUseUnifiedCOGS = vi.fn();
 vi.mock('@/hooks/useUnifiedCOGS', () => ({
-  useUnifiedCOGS: (...args: any[]) => mockUseUnifiedCOGS(...args),
+  useUnifiedCOGS: (...args: unknown[]) => mockUseUnifiedCOGS(...args),
 }));
 
 // Mock uncategorized totals hook — defaults to zero
 const mockUseUncategorizedTotals = vi.fn();
 vi.mock('@/hooks/useUncategorizedTotals', () => ({
-  useUncategorizedTotals: (...args: any[]) => mockUseUncategorizedTotals(...args),
+  useUncategorizedTotals: (...args: unknown[]) => mockUseUncategorizedTotals(...args),
 }));
 
 // Mock react-query useQuery to return deterministic data (no network/Supabase)
@@ -30,7 +47,7 @@ vi.mock('@tanstack/react-query', async () => {
   const actual = await vi.importActual<typeof import('@tanstack/react-query')>('@tanstack/react-query');
   return {
     ...actual,
-    useQuery: (opts: any) => {
+    useQuery: (opts: UseQueryOptions) => {
       const key = Array.isArray(opts.queryKey) ? opts.queryKey[0] : opts.queryKey;
       if (key === 'restaurant') {
         return { data: { name: 'Test Restaurant' }, isLoading: false };

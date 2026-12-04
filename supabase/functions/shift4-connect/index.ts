@@ -21,7 +21,7 @@ interface Shift4ConnectRequest {
  * The difference is in the API key prefix (sk_test_ vs sk_live_).
  * Returns an empty object on success (no merchant info available from this endpoint).
  */
-async function validateShift4Key(secretKey: string, environment: string = 'production'): Promise<any> {
+async function validateShift4Key(secretKey: string, environment: string = 'production'): Promise<Record<string, never>> {
   // Shift4 uses the same base URL for both test and production environments
   const baseUrl = 'https://api.shift4.com';
 
@@ -117,7 +117,7 @@ Deno.serve(async (req) => {
     }
 
     // Store or update the connection (one connection per restaurant+merchant)
-    const upsertData: Record<string, any> = {
+    const upsertData: Record<string, unknown> = {
       restaurant_id: restaurantId,
       merchant_id: actualMerchantId,
       email: encryptedEmail,
@@ -166,13 +166,13 @@ Deno.serve(async (req) => {
       }
     );
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Shift4 connection error:', error);
     
     return new Response(
       JSON.stringify({
         success: false,
-        error: error.message,
+        error: (error as Error).message,
       }),
       {
         status: 400,

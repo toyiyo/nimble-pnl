@@ -201,8 +201,10 @@ and an admin extension. Run `.claude/skills/run-tla/tlc.sh all specs/tla/trial-e
 | `_CreatedAtKey.cfg` (old `created_at` key, 30-day trial) | violation | `CopyTrue` fails. "3 days left" goes out with 19 days left. |
 | `_OldTrial.cfg` (the 14-day trial in flight) | violation | `AllSentIfNoExtension` fails. No `halfway` email (see Risks). |
 | `_ExtendAfterWarn.cfg` (extension after the `tomorrow` email) | violation | `WarnedBeforeEnd` fails. Dedupe blocks a second `tomorrow` email for the new end date. |
-| `_Overlap.cfg` (two edge function runs on one day) | violation | `NoDuplicate` fails. The handler sends before it records (`trialExpiryEmailsHandler.ts:117`, `:137`). |
+| `_Overlap.cfg` (two edge function runs on one day, send failures) | pass | The handler claims the row before the send. See `docs/superpowers/specs/2026-12-03-trial-email-claim-before-send-design.md`. |
+| `_SendFirst.cfg` (old order: send, then record, two runs) | violation | `NoDuplicate` fails. |
+| `_RecordFail.cfg` (old order: the insert fails after a send) | violation | `LedgerCoversSends` fails. |
 
-The last two are known limits. This change does not cause them and does not
-fix them. The overlap limit existed before this change. A fix is to claim the
-`trial_emails_sent` row before the send.
+`_ExtendAfterWarn.cfg` is a known limit. This change does not cause it and
+does not fix it. The overlap limit existed before this change. The
+claim-before-send change fixes it.

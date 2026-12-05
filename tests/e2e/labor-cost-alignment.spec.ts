@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { randomUUID } from 'crypto';
 import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } from '../helpers/e2e-supabase';
-import type { E2EAllHelpersWindow, E2EHelperWindow } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 const formatDate = (date: Date) => {
   const year = date.getFullYear();
@@ -67,7 +67,7 @@ test.describe('Labor cost alignment across Payroll and Dashboard', () => {
         clockOut,
       }) => {
         const insertEmployees = (window as unknown as E2EHelperWindow).__insertEmployees;
-        const insertTimePunches = (window as unknown as E2EAllHelpersWindow).__insertTimePunches;
+        const insertTimePunches = (window as unknown as E2EHelperWindow).__insertTimePunches;
         if (!insertEmployees || !insertTimePunches) throw new Error('Supabase helpers not available');
 
         await insertEmployees(

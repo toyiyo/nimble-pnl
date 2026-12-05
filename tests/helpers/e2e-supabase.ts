@@ -27,7 +27,11 @@ import { setSubscriptionTier } from './e2e-service-role';
  * `any` cast hides a typo in a helper name until the spec fails at run time,
  * and it reports as an ESLint error.
  *
- * `E2EAllHelpersWindow` adds the seed and check helpers.
+ * `injectHelpers` attaches them after an async import, again after each
+ * navigation, so a member can be absent until `__supabaseHelpersReady` is true.
+ *
+ * The insert helpers that take a `restaurantId` add it to each row as
+ * `restaurant_id`.
  */
 export interface E2EHelperWindow extends Window {
   __supabase: SupabaseClient<Database>;
@@ -36,8 +40,31 @@ export interface E2EHelperWindow extends Window {
   __insertEmployees: (
     employees: Record<string, unknown>[],
     restaurantId: string,
-  ) => Promise<Array<{ id: string; name: string }>>;
+  ) => Promise<Tables<'employees_secure'>[]>;
   __supabaseHelpersReady?: boolean;
+  __insertTimePunches: (
+    punches: Record<string, unknown>[],
+    restaurantId: string,
+  ) => Promise<Tables<'time_punches'>[]>;
+  __checkApprovedSplits: (restaurantId: string) => Promise<boolean>;
+  __getTipPoolSettings: (restaurantId: string) => Promise<RolePercentagesMap | null>;
+  __getApprovedSplitBreakdown: (restaurantId: string) => Promise<ApprovedSplitRow[]>;
+  /** Deletes `start_time` and `end_time` from each row. Send `start_time_local` and `end_time_local`. */
+  __insertAvailability: (
+    rows: Record<string, unknown>[],
+    restaurantId: string,
+  ) => Promise<Tables<'employee_availability'>[]>;
+  __insertAvailabilityExceptions: (
+    rows: Record<string, unknown>[],
+    restaurantId: string,
+  ) => Promise<Tables<'availability_exceptions'>[]>;
+  __insertShifts: (rows: Record<string, unknown>[], restaurantId: string) => Promise<Tables<'shifts'>[]>;
+  __insertDispute: (dispute: Record<string, unknown>) => Promise<void>;
+  __checkResolvedDisputes: (restaurantId: string) => Promise<boolean>;
+  __getApprovedTipAmounts: (restaurantId?: string) => Promise<number[]>;
+  __seedIncomeStatement: (opts: { restaurantId: string; saleDate?: string }) => Promise<void>;
+  __seedBalanceSheet: (opts: { restaurantId: string; asOfDate?: string }) => Promise<void>;
+  __simulateCollaboratorRole: (role: string) => Promise<{ role: string; restaurantId: string }>;
 }
 
 /**
@@ -57,49 +84,16 @@ export type ApprovedSplitRow = {
 };
 
 /**
- * All the helpers that `exposeSupabaseHelpers` attaches to `window`: the
- * helpers of `E2EHelperWindow`, and the seed and check helpers.
- *
- * An input row is a `Record<string, unknown>`, as in `__insertEmployees`.
- * The insert helpers that take a `restaurantId` add it to each row as
- * `restaurant_id`.
- */
-export interface E2EAllHelpersWindow extends E2EHelperWindow {
-  __insertTimePunches: (
-    punches: Record<string, unknown>[],
-    restaurantId: string,
-  ) => Promise<Tables<'time_punches'>[]>;
-  __checkApprovedSplits: (restaurantId: string) => Promise<boolean>;
-  __getTipPoolSettings: (restaurantId: string) => Promise<RolePercentagesMap | null>;
-  __getApprovedSplitBreakdown: (restaurantId: string) => Promise<ApprovedSplitRow[]>;
-  __insertAvailability: (
-    rows: Record<string, unknown>[],
-    restaurantId: string,
-  ) => Promise<Tables<'employee_availability'>[]>;
-  __insertAvailabilityExceptions: (
-    rows: Record<string, unknown>[],
-    restaurantId: string,
-  ) => Promise<Tables<'availability_exceptions'>[]>;
-  __insertShifts: (rows: Record<string, unknown>[], restaurantId: string) => Promise<Tables<'shifts'>[]>;
-  __insertDispute: (dispute: Record<string, unknown>) => Promise<void>;
-  __checkResolvedDisputes: (restaurantId: string) => Promise<boolean>;
-  __getApprovedTipAmounts: (restaurantId?: string) => Promise<number[]>;
-  __seedIncomeStatement: (opts: { restaurantId: string; saleDate?: string }) => Promise<void>;
-  __seedBalanceSheet: (opts: { restaurantId: string; asOfDate?: string }) => Promise<void>;
-  __simulateCollaboratorRole: (role: string) => Promise<{ role: string; restaurantId: string }>;
-}
-
-/**
  * Expose Supabase helper functions to browser context
  * This avoids dynamic imports from /src/ which Vite doesn't serve
  */
 export async function exposeSupabaseHelpers(page: Page) {
   // Inject helpers into the browser so they share the same Supabase client/session as the app
   const injectHelpers = async () => {
-    if ((window as unknown as E2EAllHelpersWindow).__supabaseHelpersReady) return;
+    if ((window as unknown as E2EHelperWindow).__supabaseHelpersReady) return;
 
     const { supabase } = await import('/src/integrations/supabase/client');
-    (window as unknown as E2EAllHelpersWindow).__supabase = supabase;
+    (window as unknown as E2EHelperWindow).__supabase = supabase;
 
     const waitForUser = async (): Promise<{ id: string } | null> => {
       for (let i = 0; i < 50; i++) {
@@ -110,9 +104,9 @@ export async function exposeSupabaseHelpers(page: Page) {
       return null;
     };
 
-    (window as unknown as E2EAllHelpersWindow).__getAuthUser = waitForUser;
+    (window as unknown as E2EHelperWindow).__getAuthUser = waitForUser;
 
-    (window as unknown as E2EAllHelpersWindow).__getRestaurantId = async (userId?: string): Promise<string | null> => {
+    (window as unknown as E2EHelperWindow).__getRestaurantId = async (userId?: string): Promise<string | null> => {
       const user = userId ? { id: userId } : await waitForUser();
       if (!user?.id) return null;
 
@@ -139,7 +133,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       return null;
     };
 
-    (window as unknown as E2EAllHelpersWindow).__insertEmployees = async (employees: Record<string, unknown>[], restaurantId: string) => {
+    (window as unknown as E2EHelperWindow).__insertEmployees = async (employees: Record<string, unknown>[], restaurantId: string) => {
       // Two steps, on purpose. A bare .select() after the insert sends
       // Prefer: return=representation, so PostgREST runs INSERT ... RETURNING *
       // and reads the eight masked columns that `authenticated` no longer holds.
@@ -176,7 +170,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       return ids.map((id: string) => byId.get(id));
     };
 
-    (window as unknown as E2EAllHelpersWindow).__insertTimePunches = async (punches: Record<string, unknown>[], restaurantId: string) => {
+    (window as unknown as E2EHelperWindow).__insertTimePunches = async (punches: Record<string, unknown>[], restaurantId: string) => {
       const payload = punches.map(punch => ({
         id: crypto.randomUUID(),
         created_at: punch.created_at || punch.punch_time || new Date().toISOString(),
@@ -197,7 +191,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       return data;
     };
 
-    (window as unknown as E2EAllHelpersWindow).__checkApprovedSplits = async (restaurantId: string): Promise<boolean> => {
+    (window as unknown as E2EHelperWindow).__checkApprovedSplits = async (restaurantId: string): Promise<boolean> => {
       const { count, error } = await supabase
         .from('tip_splits')
         .select('id', { count: 'exact', head: true })
@@ -212,7 +206,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       return (count || 0) > 0;
     };
 
-    (window as unknown as E2EAllHelpersWindow).__getTipPoolSettings = async (
+    (window as unknown as E2EHelperWindow).__getTipPoolSettings = async (
       restaurantId: string
     ): Promise<RolePercentagesMap | null> => {
       const { data, error } = await supabase
@@ -230,7 +224,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       return (data?.role_percentages as RolePercentagesMap) ?? null;
     };
 
-    (window as unknown as E2EAllHelpersWindow).__getApprovedSplitBreakdown = async (
+    (window as unknown as E2EHelperWindow).__getApprovedSplitBreakdown = async (
       restaurantId: string
     ): Promise<ApprovedSplitRow[]> => {
       const { data, error } = await supabase
@@ -259,7 +253,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       }));
     };
 
-    (window as unknown as E2EAllHelpersWindow).__insertAvailability = async (rows: Record<string, unknown>[], restaurantId: string) => {
+    (window as unknown as E2EHelperWindow).__insertAvailability = async (rows: Record<string, unknown>[], restaurantId: string) => {
       const { data, error } = await supabase
         .from('employee_availability')
         .insert(rows.map(r => {
@@ -272,7 +266,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       return data;
     };
 
-    (window as unknown as E2EAllHelpersWindow).__insertAvailabilityExceptions = async (rows: Record<string, unknown>[], restaurantId: string) => {
+    (window as unknown as E2EHelperWindow).__insertAvailabilityExceptions = async (rows: Record<string, unknown>[], restaurantId: string) => {
       const { data, error } = await supabase
         .from('availability_exceptions')
         .insert(rows.map(r => ({ ...r, restaurant_id: restaurantId })))
@@ -281,7 +275,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       return data;
     };
 
-    (window as unknown as E2EAllHelpersWindow).__insertShifts = async (rows: Record<string, unknown>[], restaurantId: string) => {
+    (window as unknown as E2EHelperWindow).__insertShifts = async (rows: Record<string, unknown>[], restaurantId: string) => {
       const { data, error } = await supabase
         .from('shifts')
         .insert(rows.map(r => ({ ...r, restaurant_id: restaurantId })))
@@ -290,14 +284,14 @@ export async function exposeSupabaseHelpers(page: Page) {
       return data;
     };
 
-    (window as unknown as E2EAllHelpersWindow).__insertDispute = async (dispute: Record<string, unknown>) => {
+    (window as unknown as E2EHelperWindow).__insertDispute = async (dispute: Record<string, unknown>) => {
       const { error } = await supabase.from('tip_disputes').insert(dispute);
       if (error) {
         throw new Error(error.message);
       }
     };
 
-    (window as unknown as E2EAllHelpersWindow).__checkResolvedDisputes = async (restaurantId: string): Promise<boolean> => {
+    (window as unknown as E2EHelperWindow).__checkResolvedDisputes = async (restaurantId: string): Promise<boolean> => {
       const { count, error } = await supabase
         .from('tip_disputes')
         .select('id', { count: 'exact', head: true })
@@ -312,7 +306,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       return (count || 0) > 0;
     };
 
-    (window as unknown as E2EAllHelpersWindow).__getApprovedTipAmounts = async (restaurantId?: string): Promise<number[]> => {
+    (window as unknown as E2EHelperWindow).__getApprovedTipAmounts = async (restaurantId?: string): Promise<number[]> => {
       const user = await waitForUser();
       if (!user?.id) return [];
 
@@ -355,7 +349,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       return (legacy || []).map(l => l.amount);
     };
 
-    (window as unknown as E2EAllHelpersWindow).__seedIncomeStatement = async (opts: {
+    (window as unknown as E2EHelperWindow).__seedIncomeStatement = async (opts: {
       restaurantId: string;
       saleDate?: string;
     }) => {
@@ -580,7 +574,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       });
     };
 
-    (window as unknown as E2EAllHelpersWindow).__seedBalanceSheet = async (opts: { restaurantId: string; asOfDate?: string }) => {
+    (window as unknown as E2EHelperWindow).__seedBalanceSheet = async (opts: { restaurantId: string; asOfDate?: string }) => {
       const asOfDate =
         opts.asOfDate ||
         new Date().toISOString().slice(0, 10);
@@ -705,12 +699,12 @@ export async function exposeSupabaseHelpers(page: Page) {
     };
 
     // Helper to simulate a different role for the current user (for testing routing)
-    (window as unknown as E2EAllHelpersWindow).__simulateCollaboratorRole = async (role: string) => {
+    (window as unknown as E2EHelperWindow).__simulateCollaboratorRole = async (role: string) => {
       const user = await waitForUser();
       if (!user?.id) throw new Error('No user session');
 
       // Get current restaurant
-      const restaurantId = await (window as unknown as E2EAllHelpersWindow).__getRestaurantId(user.id);
+      const restaurantId = await (window as unknown as E2EHelperWindow).__getRestaurantId(user.id);
       if (!restaurantId) throw new Error('No restaurant');
 
       // Update the user's role in user_restaurants
@@ -736,7 +730,7 @@ export async function exposeSupabaseHelpers(page: Page) {
       return { role, restaurantId };
     };
 
-    (window as unknown as E2EAllHelpersWindow).__supabaseHelpersReady = true;
+    (window as unknown as E2EHelperWindow).__supabaseHelpersReady = true;
   };
 
   // Ensure helpers exist now and on future navigations
@@ -1089,7 +1083,7 @@ export async function seedTemplateWithShifts(
 
       const movingRows = rows
         .filter((r) => r.employee_id === movingEmployeeId)
-        .map((r) => ({ shiftId: r.id as string, startTime: r.start_time as string, endTime: r.end_time as string }));
+        .map((r) => ({ shiftId: r.id, startTime: r.start_time, endTime: r.end_time }));
 
       // Match on employee_id alone: every non-moving bucket here gets its own
       // uniquely-named employee, so this is a stable key across the batch.
@@ -1101,10 +1095,10 @@ export async function seedTemplateWithShifts(
         const match = rows.find((r) => r.employee_id === employeeId);
         if (!match) throw new Error(`drifted shift for "${d.employeeName}" not found among inserted rows`);
         return {
-          shiftId: match.id as string,
+          shiftId: match.id,
           employeeName: d.employeeName,
-          startTime: match.start_time as string,
-          endTime: match.end_time as string,
+          startTime: match.start_time,
+          endTime: match.end_time,
         };
       });
 
@@ -1113,7 +1107,7 @@ export async function seedTemplateWithShifts(
         const employeeId = employeeIdByName.get(args.past.employeeName);
         const match = rows.find((r) => r.employee_id === employeeId);
         if (!match) throw new Error('past shift not found among inserted rows');
-        pastResult = { shiftId: match.id as string, startTime: match.start_time as string, endTime: match.end_time as string };
+        pastResult = { shiftId: match.id, startTime: match.start_time, endTime: match.end_time };
       }
 
       let lockedResult: { shiftId: string; startTime: string; endTime: string } | null = null;
@@ -1121,12 +1115,12 @@ export async function seedTemplateWithShifts(
         const employeeId = employeeIdByName.get(args.locked.employeeName);
         const match = rows.find((r) => r.employee_id === employeeId);
         if (!match) throw new Error('locked shift not found among inserted rows');
-        lockedResult = { shiftId: match.id as string, startTime: match.start_time as string, endTime: match.end_time as string };
+        lockedResult = { shiftId: match.id, startTime: match.start_time, endTime: match.end_time };
       }
 
       return {
-        templateId: template.id as string,
-        templateName: template.name as string,
+        templateId: template.id,
+        templateName: template.name,
         moving: movingRows,
         drifted: driftedResults,
         past: pastResult,

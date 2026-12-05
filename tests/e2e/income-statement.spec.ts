@@ -1,6 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } from '../helpers/e2e-supabase';
-import type { E2EAllHelpersWindow, E2EHelperWindow } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 test('Income Statement shows seeded POS + journal data', async ({ page }) => {
   const user = generateTestUser();
@@ -16,7 +16,7 @@ test('Income Statement shows seeded POS + journal data', async ({ page }) => {
   expect(restaurantId).toBeTruthy();
 
   await page.evaluate(async (rid) => {
-    const seed = (window as unknown as E2EAllHelpersWindow).__seedIncomeStatement;
+    const seed = (window as unknown as E2EHelperWindow).__seedIncomeStatement;
     if (!seed) throw new Error('seed helper not available');
     await seed({ restaurantId: rid });
   }, restaurantId);

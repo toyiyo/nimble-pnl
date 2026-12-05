@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { signUpAndCreateRestaurant, exposeSupabaseHelpers, generateTestUser } from '../helpers/e2e-supabase';
-import type { E2EAllHelpersWindow, E2EHelperWindow } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 /**
  * E2E coverage for the Impact-Aware Deletion feature (T8). See
@@ -193,7 +193,7 @@ test.describe('Impact-Aware Deletion', () => {
     // so it always falls inside the grid's default (current-week) view.
     const todayDow = new Date().getDay();
     await page.evaluate(
-      ({ rows, restId }) => (window as unknown as E2EAllHelpersWindow).__insertAvailability(rows, restId),
+      ({ rows, restId }) => (window as unknown as E2EHelperWindow).__insertAvailability(rows, restId),
       {
         rows: [
           {

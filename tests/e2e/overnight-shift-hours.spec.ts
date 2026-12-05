@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'crypto';
 import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } from '../helpers/e2e-supabase';
-import type { E2EAllHelpersWindow, E2EHelperWindow } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 /**
  * E2E validation for the overnight-shift punch-windowing fix.
@@ -56,7 +56,7 @@ test.describe('Overnight shift hours (punch windowing fix)', () => {
     await page.evaluate(
       async ({ restaurantId, hourlyId, hourlyRateCents, hireDateStr, clockIn, clockOut }) => {
         const insertEmployees = (window as unknown as E2EHelperWindow).__insertEmployees;
-        const insertTimePunches = (window as unknown as E2EAllHelpersWindow).__insertTimePunches;
+        const insertTimePunches = (window as unknown as E2EHelperWindow).__insertTimePunches;
         if (!insertEmployees || !insertTimePunches) throw new Error('Supabase helpers not available');
 
         await insertEmployees(
@@ -154,7 +154,7 @@ test.describe('Overnight shift hours (punch windowing fix)', () => {
     await page.evaluate(
       async ({ restaurantId, empId, hireDateStr, clockIn, clockOut }) => {
         const insertEmployees = (window as unknown as E2EHelperWindow).__insertEmployees;
-        const insertTimePunches = (window as unknown as E2EAllHelpersWindow).__insertTimePunches;
+        const insertTimePunches = (window as unknown as E2EHelperWindow).__insertTimePunches;
         if (!insertEmployees || !insertTimePunches) throw new Error('Supabase helpers not available');
         await insertEmployees(
           [{
@@ -219,7 +219,7 @@ test.describe('Overnight shift hours (punch windowing fix)', () => {
     await page.evaluate(
       async ({ restaurantId, overnightId, sameDayId, punches }) => {
         const insertEmployees = (window as unknown as E2EHelperWindow).__insertEmployees;
-        const insertTimePunches = (window as unknown as E2EAllHelpersWindow).__insertTimePunches;
+        const insertTimePunches = (window as unknown as E2EHelperWindow).__insertTimePunches;
         await insertEmployees([
           { id: overnightId, name: 'Rana Overnight', position: 'Server', compensation_type: 'hourly', hourly_rate: 1500, status: 'active', is_active: true, tip_eligible: true, requires_time_punch: true, hire_date: '2026-01-01' },
           { id: sameDayId, name: 'Sam Sameday', position: 'Mixer', compensation_type: 'hourly', hourly_rate: 1500, status: 'active', is_active: true, tip_eligible: true, requires_time_punch: true, hire_date: '2026-01-01' },

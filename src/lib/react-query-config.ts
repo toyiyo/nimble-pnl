@@ -6,28 +6,28 @@ type QueryRetryError = Error & { status?: number; code?: string };
 export const queryClientConfig: QueryClientConfig = {
   defaultOptions: {
     queries: {
-      retry: (failureCount, error: QueryRetryError) => {
+      retry: (failureCount, error) => {
         // Don't retry 404s
-        if (error?.status === 404 || error?.message?.includes('404')) return false;
+        if ((error as QueryRetryError)?.status === 404 || error?.message?.includes('404')) return false;
 
         // Retry auth errors (401/403 or specific JWT messages) up to 2 times
         // This handles race conditions where proactive refresh hasn't completed
         if (
-          error?.status === 401 || 
-          error?.status === 403 || 
+          (error as QueryRetryError)?.status === 401 || 
+          (error as QueryRetryError)?.status === 403 || 
           error?.message?.includes('JWT expired') ||
-          error?.code === 'PGRST303'
+          (error as QueryRetryError)?.code === 'PGRST303'
         ) {
           return failureCount < 2;
         }
         // Default retry for other errors
         return failureCount < 3;
       },
-      retryDelay: (attemptIndex, error: QueryRetryError) => {
+      retryDelay: (attemptIndex, error) => {
         // Shorter delay for auth errors to allow token refresh to complete
         if (
              error?.message?.includes('JWT expired') ||
-             error?.code === 'PGRST303'
+             (error as QueryRetryError)?.code === 'PGRST303'
         ) {
              return 1000; // Wait 1s for token refresh
         }

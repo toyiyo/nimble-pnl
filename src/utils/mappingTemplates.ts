@@ -28,7 +28,7 @@ export async function saveMappingTemplate(
         restaurant_id: restaurantId,
         template_name: templateName,
         csv_headers: csvHeaders,
-        column_mappings: mappings as unknown as Json, // Cast to Json type
+        column_mappings: mappings as unknown as Json, // ColumnMapping is an interface with no index signature, so TypeScript does not accept it as Json.
         updated_at: new Date().toISOString(),
       }, {
         onConflict: 'restaurant_id,template_name',

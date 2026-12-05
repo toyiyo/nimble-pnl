@@ -44,9 +44,9 @@ export interface InventoryTransactionResult {
   created_at: string;
   transaction_date: string | null;
   performed_by: string;
-  product?: Pick<Tables<'products'>, 'id' | 'name' | 'sku' | 'category' | 'uom_recipe'>; // Supabase returns array, we'll handle it
-  supplier?: Pick<Tables<'suppliers'>, 'id' | 'name'>;
-  performed_by_user?: unknown;
+  // Many-to-one embed: PostgREST returns one object. The untyped client infers an array, so the map takes [0].
+  product?: Pick<Tables<'products'>, 'id' | 'name' | 'sku' | 'category' | 'uom_recipe'>;
+  supplier?: Pick<Tables<'suppliers'>, 'id' | 'name'> | null;
 }
 
 /**

@@ -59,6 +59,7 @@ class OCRService {
       
       const result = await this.worker.recognize(processedImageBlob);
       
+      // tesseract.js 6 `Page` has no `words` field, so this read is always undefined.
       const words = (result.data as Page & { words?: Word[] }).words?.map((word) => ({
         text: word.text,
         confidence: word.confidence,

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { productLookupService } from '@/services/productLookupService';
 import type { OCRResult } from '@/services/ocrService';
+import type { Product } from '@/hooks/useProducts';
 
 type CatalogLookup = Parameters<typeof productLookupService.lookupProduct>[1];
 type OcrServiceArg = Parameters<typeof productLookupService.identifyFromImage>[1];
@@ -17,13 +18,16 @@ function jsonResponse(body: unknown, status = 200, statusText = 'OK'): Response 
 /** A fake OCR service that returns one fixed result. */
 function makeOcr(result: OCRResult) {
   const extractText = vi.fn<(blob: Blob) => Promise<OCRResult>>().mockResolvedValue(result);
-  return { extractText, service: { extractText } as unknown as OcrServiceArg };
+  const service: OcrServiceArg = { extractText };
+  return { extractText, service };
 }
 
 const fetchMock = vi.fn<(input: string, init?: RequestInit) => Promise<Response>>();
 const IMAGE = new Blob(['img'], { type: 'image/png' });
 
 beforeEach(() => {
+  // The singleton also keeps an in-memory cache, so each test uses its own GTIN.
+  // An in-memory hit also needs the localStorage entry, so this clear stops a hit from an earlier test.
   localStorage.clear();
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
@@ -108,9 +112,9 @@ describe('productLookupService.lookupProduct', () => {
   });
 
   it('returns the local catalog match and does not call the network', async () => {
-    const lookup = vi.fn().mockResolvedValue({ name: 'House Ketchup', brand: 'House' });
+    const lookup = vi.fn<NonNullable<CatalogLookup>>().mockResolvedValue({ name: 'House Ketchup', brand: 'House' } as Product);
 
-    const result = await productLookupService.lookupProduct('0007778889', lookup as unknown as CatalogLookup);
+    const result = await productLookupService.lookupProduct('0007778889', lookup);
 
     expect(lookup).toHaveBeenCalledWith('0007778889');
     expect(result).toMatchObject({

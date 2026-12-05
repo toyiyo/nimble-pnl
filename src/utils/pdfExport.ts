@@ -1,10 +1,7 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import type { Table } from "jspdf-autotable";
 import { format } from "date-fns";
-
-/** jspdf-autotable stores the last table that it drew on the document. */
-type JsPdfWithAutoTable = jsPDF & { lastAutoTable?: Table };
+import type { JsPdfWithAutoTable } from "@/types/jspdfAutoTable";
 
 export interface PDFExportOptions {
   title: string;

@@ -53,18 +53,25 @@ import { generateTablePDF } from '@/utils/pdfExport';
 import { buildQuickInventoryAudit, type QuickEntrySource } from '@/utils/quickInventoryAudit';
 import { uploadBlobBytes } from '@/lib/storageUpload';
 
-// The fields that the grok-ocr edge function asks the model to return in `structuredData`.
+/** The fields that the grok-ocr edge function asks the model to return in `structuredData`. */
 interface GrokOcrStructuredData {
   brand?: string;
   productName?: string;
-  sizeValue?: string;
-  sizeUnit?: string;
+  sizeValue?: string | number | null;
+  sizeUnit?: string | null;
   packageDescription?: string;
   supplier?: string;
   batchLot?: string;
   upcBarcode?: string;
   ingredients?: string;
   nutritionFacts?: string;
+}
+
+/** The response body of the grok-ocr edge function. */
+interface GrokOcrResponse {
+  text: string;
+  confidence: number;
+  structuredData?: GrokOcrStructuredData | null;
 }
 
 export const Inventory: React.FC = () => {
@@ -597,7 +604,7 @@ export const Inventory: React.FC = () => {
       const ctx = canvas.getContext('2d')!;
       const img = new Image();
       
-      const grokOCRResult = await new Promise<{ text: string; confidence: number; structuredData?: GrokOcrStructuredData | null }>((resolve, reject) => {
+      const grokOCRResult = await new Promise<GrokOcrResponse>((resolve, reject) => {
         img.onload = async () => {
           canvas.width = img.width;
           canvas.height = img.height;
@@ -639,6 +646,8 @@ export const Inventory: React.FC = () => {
         
         if (!searchResponse.error && searchResponse.data?.results?.length > 0) {
           // Step 3: Use AI to enhance product data with search results
+          // The web-search function returns { title, snippet, url }, with no content field, so searchText is empty.
+          // It holds only the line breaks from the join.
           const enhanceResponse = await supabase.functions.invoke('enhance-product-ai', {
             body: {
               searchText: searchResponse.data.results.map((r: { content?: string }) => r.content).join('\n\n'),
@@ -660,7 +669,8 @@ export const Inventory: React.FC = () => {
       let sizeUnit = null;
       
       if (ocrData?.sizeValue && ocrData?.sizeUnit) {
-        sizeValue = parseFloat(ocrData.sizeValue);
+        // The model can return a number. parseFloat also reads a number: it converts the number to a string first.
+        sizeValue = parseFloat(ocrData.sizeValue as string);
         sizeUnit = ocrData.sizeUnit;
       } else if (enhancedData?.sizeValue) {
         sizeValue = enhancedData.sizeValue;

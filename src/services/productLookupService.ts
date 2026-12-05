@@ -32,11 +32,11 @@ interface UPCItemDBResponse {
 interface OpenFoodFactsResponse {
   status: number;
   product?: {
-    product_name: string;
-    brands: string;
-    quantity: string;
-    categories: string;
-    image_url: string;
+    product_name?: string;
+    brands?: string;
+    quantity?: string;
+    categories?: string;
+    image_url?: string;
     generic_name?: string;
     image_front_url?: string;
   };

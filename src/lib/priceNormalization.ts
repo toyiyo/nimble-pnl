@@ -83,7 +83,7 @@ export function normalizePrices(item: LineItemPrices): NormalizedPrices {
  * @param item Line item to validate
  * @returns true if item has valid price data
  */
-export function hasValidPriceData(item: Partial<LineItemPrices>): boolean {
+export function hasValidPriceData(item: { [K in keyof LineItemPrices]?: unknown }): boolean {
   const hasLegacyPrice = typeof item.parsedPrice === "number";
   const hasNewPrices = typeof item.unitPrice === "number" || typeof item.lineTotal === "number";
   

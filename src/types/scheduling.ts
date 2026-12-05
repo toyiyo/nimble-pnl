@@ -245,10 +245,13 @@ export interface ScheduleChangeLog {
   changed_by: string | null;
   changed_at: string;
   reason: string | null;
-  /** A snapshot of the `shifts` row before the change. Null when the change has no old row. */
-  before_data: Tables<'shifts'> | null;
-  /** A snapshot of the `shifts` row after the change. Null for a delete. */
-  after_data: Tables<'shifts'> | null;
+  /**
+   * A snapshot of the `shifts` row before the change. Null when the change has no old row.
+   * The snapshots are partial: an old log row lacks the columns that later migrations added.
+   */
+  before_data: Partial<Tables<'shifts'>> | null;
+  /** A snapshot of the `shifts` row after the change. Null for a delete, and for a range-level unpublish row. */
+  after_data: Partial<Tables<'shifts'>> | null;
   employee?: Employee;
 }
 

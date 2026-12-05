@@ -70,10 +70,11 @@ describe('exportToCSV', () => {
   });
 
   it('does not leave the download link in the document', () => {
-    stubDownload();
+    const dl = stubDownload();
 
     exportToCSV({ data: [{ a: 1 }], filename: 'a.csv' });
 
+    expect(dl.getDownload()).toBe('a.csv');
     expect(document.querySelector('a[download="a.csv"]')).toBeNull();
   });
 });

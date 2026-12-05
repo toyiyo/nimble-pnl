@@ -71,7 +71,9 @@ describe('ocrService.extractText', () => {
     vi.restoreAllMocks();
   });
 
-  it('maps each recognized word to text, confidence and bbox', async () => {
+  it('maps each recognized word to text, confidence and bbox (the result shape before tesseract.js 6)', async () => {
+    // tesseract.js 6 returns no `words` in `data`, so production always gets `[]`.
+    // This case keeps the map for a result that has `words`.
     worker.recognize.mockResolvedValue({
       data: {
         text: 'ACME KETCHUP',
@@ -95,11 +97,12 @@ describe('ocrService.extractText', () => {
     });
     // The worker gets the preprocessed PNG, not the raw input.
     expect(worker.recognize).toHaveBeenCalledWith(PROCESSED);
-    // A 2x2 image is scaled up 3 times before OCR.
+    // The maximum scale is 3, so the 2x2 image becomes 6x6.
     expect(ctx.drawImage).toHaveBeenCalledWith(expect.any(FakeImage), 0, 0, 6, 6);
   });
 
   it('returns an empty word list when Tesseract returns no words', async () => {
+    // This is the shape that tesseract.js 6 returns.
     worker.recognize.mockResolvedValue({ data: { text: 'ACME', confidence: 80 } });
 
     const result = await ocrService.extractText(INPUT);

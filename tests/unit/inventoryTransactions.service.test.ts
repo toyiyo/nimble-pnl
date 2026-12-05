@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fetchInventoryTransactions } from '@/services/inventoryTransactions.service';
 
-function makeClient() {
+function makeClient(rows: unknown[] = []) {
   const calls: string[] = [];
   const builder: Record<string, unknown> = {};
   for (const m of ['select', 'eq', 'gte', 'lte', 'order', 'limit', 'in']) {
@@ -12,7 +12,7 @@ function makeClient() {
     return builder;
   });
   builder.then = (resolve: (v: unknown) => unknown) =>
-    resolve({ data: [], error: null });
+    resolve({ data: rows, error: null });
   const client = { from: vi.fn(() => builder) } as unknown as Parameters<typeof fetchInventoryTransactions>[0];
   return { client, calls };
 }
@@ -63,12 +63,7 @@ describe('fetchInventoryTransactions row shape', () => {
         supplier: null,
       },
     ];
-    const builder: Record<string, unknown> = {};
-    for (const m of ['select', 'eq', 'order', 'limit']) {
-      builder[m] = vi.fn(() => builder);
-    }
-    builder.then = (resolve: (v: unknown) => unknown) => resolve({ data: rows, error: null });
-    const client = { from: vi.fn(() => builder) } as unknown as Parameters<typeof fetchInventoryTransactions>[0];
+    const { client } = makeClient(rows);
 
     const result = await fetchInventoryTransactions(client, { restaurantId: 'r1' });
 

@@ -1,13 +1,11 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import type { CellInput, RowInput, Table } from "jspdf-autotable";
+import type { CellInput, RowInput } from "jspdf-autotable";
 import { format, eachDayOfInterval, isSameDay, parseISO } from "date-fns";
 import type { Shift, Employee } from "@/types/scheduling";
 import { groupEmployees, type GroupByMode } from "@/lib/scheduleGrouping";
 import { calculateShiftHours, buildRoster, type RosterSortBy } from "@/lib/scheduleRoster";
-
-/** jspdf-autotable stores the last table that it drew on the document. */
-type JsPdfWithAutoTable = jsPDF & { lastAutoTable?: Table };
+import type { JsPdfWithAutoTable } from "@/types/jspdfAutoTable";
 
 // Re-exported for backward compatibility; canonical home is @/lib/scheduleRoster.
 export { calculateShiftHours };

@@ -18,7 +18,7 @@ import { signInWithOAuthNative } from '@/utils/nativeRedirect';
 import { SIGNUP_PATH_STORAGE_KEY, storeAttribution, storeSignupPath } from '@/lib/analytics';
 import { postAuthRedirectPath, takeConsentReturnPath } from '@/lib/oauthReturnPath';
 
-type SSOConfig = ReturnType<ReturnType<typeof useSSO>['checkSSORequired']>;
+type SSOConfig = NonNullable<ReturnType<ReturnType<typeof useSSO>['checkSSORequired']>>;
 
 const Auth = () => {
   const [email, setEmail] = useState('');

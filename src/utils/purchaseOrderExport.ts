@@ -1,12 +1,9 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import type { Table } from "jspdf-autotable";
 import { format } from "date-fns";
 import Papa from "papaparse";
 import { PurchaseOrderViewModel, PurchaseOrderLine } from "@/types/purchaseOrder";
-
-/** jspdf-autotable stores the last table that it drew on the document. */
-type JsPdfWithAutoTable = jsPDF & { lastAutoTable?: Table };
+import type { JsPdfWithAutoTable } from "@/types/jspdfAutoTable";
 
 /**
  * Format currency for display

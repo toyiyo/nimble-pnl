@@ -521,3 +521,170 @@ describe('useCheckBankAccounts', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Routing and secrets RPCs, and the auto-create effect
+// ---------------------------------------------------------------------------
+
+function createWrapperWithClient() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: 0 },
+      mutations: { retry: false },
+    },
+  });
+  const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+  function Wrapper({ children }: { children: React.ReactNode }) {
+    return React.createElement(QueryClientProvider, { client: queryClient }, children);
+  }
+
+  return { wrapper: Wrapper, invalidateSpy };
+}
+
+describe('useCheckBankAccounts routing and secrets RPCs', () => {
+  describe('updateAccountRouting', () => {
+    it('calls update_check_bank_account_routing and refreshes the restaurant accounts', async () => {
+      mockSupabase.rpc.mockResolvedValue({ data: null, error: null });
+      const { wrapper, invalidateSpy } = createWrapperWithClient();
+
+      const { result } = renderHook(() => useCheckBankAccounts(), { wrapper });
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      await act(async () => {
+        await result.current.updateAccountRouting.mutateAsync({
+          id: 'acc-1',
+          routing: '021000021',
+        });
+      });
+
+      expect(mockSupabase.rpc).toHaveBeenCalledTimes(1);
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('update_check_bank_account_routing', {
+        p_id: 'acc-1',
+        p_routing: '021000021',
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['check-bank-accounts', 'rest-123'],
+      });
+    });
+
+    it('throws the RPC error message and does not refresh the accounts', async () => {
+      mockSupabase.rpc.mockResolvedValue({
+        data: null,
+        error: { message: 'Routing number must be exactly 9 digits' },
+      });
+      const { wrapper, invalidateSpy } = createWrapperWithClient();
+
+      const { result } = renderHook(() => useCheckBankAccounts(), { wrapper });
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      await expect(
+        act(() =>
+          result.current.updateAccountRouting.mutateAsync({ id: 'acc-1', routing: '0210' }),
+        ),
+      ).rejects.toThrow('Routing number must be exactly 9 digits');
+      expect(invalidateSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('clearAccountSecrets', () => {
+    it('calls clear_check_bank_account_secrets and refreshes the restaurant accounts', async () => {
+      mockSupabase.rpc.mockResolvedValue({ data: null, error: null });
+      const { wrapper, invalidateSpy } = createWrapperWithClient();
+
+      const { result } = renderHook(() => useCheckBankAccounts(), { wrapper });
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      await act(async () => {
+        await result.current.clearAccountSecrets.mutateAsync({ id: 'acc-2' });
+      });
+
+      expect(mockSupabase.rpc).toHaveBeenCalledTimes(1);
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('clear_check_bank_account_secrets', {
+        p_id: 'acc-2',
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['check-bank-accounts', 'rest-123'],
+      });
+    });
+
+    it('throws the RPC error message and does not refresh the accounts', async () => {
+      mockSupabase.rpc.mockResolvedValue({
+        data: null,
+        error: { message: 'Unauthorized' },
+      });
+      const { wrapper, invalidateSpy } = createWrapperWithClient();
+
+      const { result } = renderHook(() => useCheckBankAccounts(), { wrapper });
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      await expect(
+        act(() => result.current.clearAccountSecrets.mutateAsync({ id: 'acc-2' })),
+      ).rejects.toThrow('Unauthorized');
+      expect(invalidateSpy).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('useCheckBankAccounts auto-create from connected banks', () => {
+  it('creates a default check account for a connected bank when the restaurant has none', async () => {
+    const createdAccount = {
+      id: 'acc-auto-1',
+      restaurant_id: 'rest-123',
+      account_name: 'Chase',
+      bank_name: 'Chase',
+      connected_bank_id: 'bank-1',
+      next_check_number: 1001,
+      is_default: true,
+      is_active: true,
+      routing_number: null,
+      account_number_last4: null,
+      print_bank_info: false,
+      created_at: '2026-01-15T00:00:00Z',
+      updated_at: '2026-01-15T00:00:00Z',
+    };
+
+    // from('connected_banks').select(...).eq('restaurant_id').eq('status')
+    const banksStatusEq = vi.fn().mockResolvedValue({
+      data: [{ id: 'bank-1', institution_name: 'Chase' }],
+      error: null,
+    });
+    const banksRestaurantEq = vi.fn().mockReturnValue({ eq: banksStatusEq });
+    const banksSelect = vi.fn().mockReturnValue({ eq: banksRestaurantEq });
+    mockSupabase.from.mockImplementation((table: string) =>
+      table === 'connected_banks' ? { select: banksSelect } : mockFromChain,
+    );
+
+    // Each account fetch calls .order() twice. The first fetch returns no
+    // accounts; the refetch after the insert returns the new account.
+    let orderCalls = 0;
+    mockFromChain.order.mockImplementation(() => {
+      orderCalls++;
+      if (orderCalls % 2 === 1) return mockFromChain;
+      return Promise.resolve({ data: orderCalls === 2 ? [] : [createdAccount], error: null });
+    });
+    mockFromChain.single.mockResolvedValue({ data: createdAccount, error: null });
+
+    const { result } = renderHook(() => useCheckBankAccounts(), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(mockFromChain.insert).toHaveBeenCalledTimes(1));
+
+    expect(banksSelect).toHaveBeenCalledWith('id, institution_name');
+    expect(banksRestaurantEq).toHaveBeenCalledWith('restaurant_id', 'rest-123');
+    expect(banksStatusEq).toHaveBeenCalledWith('status', 'connected');
+    expect(mockFromChain.insert).toHaveBeenCalledWith({
+      restaurant_id: 'rest-123',
+      account_name: 'Chase',
+      bank_name: 'Chase',
+      connected_bank_id: 'bank-1',
+      is_default: true,
+    });
+    // A new default account first clears the old default flag.
+    expect(mockFromChain.update).toHaveBeenCalledWith({ is_default: false });
+
+    await waitFor(() => expect(result.current.accounts).toEqual([createdAccount]));
+    expect(result.current.defaultAccount?.id).toBe('acc-auto-1');
+  });
+});

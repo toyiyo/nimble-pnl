@@ -6,6 +6,7 @@ import { getWeekEnd } from '@/hooks/useShiftPlanner';
 import { buildCopyPayload } from '@/lib/copyWeekShifts';
 
 import type { Shift } from '@/types/scheduling';
+import type { Json } from '@/integrations/supabase/types';
 
 interface CopyWeekParams {
   sourceShifts: Shift[];
@@ -18,6 +19,12 @@ interface CopyWeekParams {
 interface CopyWeekResult {
   copiedCount: number;
   deletedCount: number;
+}
+
+// The JSON object that the copy_week_shifts RPC returns.
+interface CopyWeekRpcResult {
+  copied_count?: number;
+  deleted_count?: number;
 }
 
 export function useCopyWeekShifts() {
@@ -45,14 +52,14 @@ export function useCopyWeekShifts() {
         p_restaurant_id: restaurantId,
         p_target_start: targetMonday.toISOString(),
         p_target_end: targetEnd.toISOString(),
-        p_shifts: inserts as any,
+        p_shifts: inserts as unknown as Json,
       });
 
       if (error) throw error;
 
       return {
-        copiedCount: (data as any)?.copied_count ?? inserts.length,
-        deletedCount: (data as any)?.deleted_count ?? 0,
+        copiedCount: (data as CopyWeekRpcResult | null)?.copied_count ?? inserts.length,
+        deletedCount: (data as CopyWeekRpcResult | null)?.deleted_count ?? 0,
       };
     },
     onSuccess: (data, variables) => {

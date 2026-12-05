@@ -189,12 +189,12 @@ export const useExpenseInvoiceUpload = () => {
         }
 
         return data;
-      } catch (error: any) {
+      } catch (error: unknown) {
         if (timeoutId !== undefined) {
           clearTimeout(timeoutId);
         }
 
-        if (error.name === 'AbortError' || controller.signal.aborted) {
+        if ((error as Error).name === 'AbortError' || controller.signal.aborted) {
           throw new Error('Invoice processing timed out after 60 seconds');
         }
 

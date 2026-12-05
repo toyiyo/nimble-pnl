@@ -2,6 +2,15 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
+import type { PostgrestError } from "@supabase/supabase-js";
+
+// The generated Database types do not have set_reconciliation_boundary.
+interface ReconciliationBoundaryRpcClient {
+  rpc: (
+    fn: 'set_reconciliation_boundary',
+    args: { p_date: string; p_opening_balance: number },
+  ) => PromiseLike<{ data: unknown; error: PostgrestError | null }>;
+}
 
 export function useReconciliationBoundary() {
   const { selectedRestaurant } = useRestaurantContext();
@@ -36,8 +45,8 @@ export function useSetReconciliationBoundary() {
       date: string;
       openingBalance: number;
     }) => {
-      const { data, error } = await supabase
-        .rpc('set_reconciliation_boundary' as any, {
+      const { data, error } = await (supabase as unknown as ReconciliationBoundaryRpcClient)
+        .rpc('set_reconciliation_boundary', {
           p_date: date,
           p_opening_balance: openingBalance,
         });

@@ -5,6 +5,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { parseBankAmount, type BankColumnMapping } from '@/utils/bankTransactionColumnMapping';
 import { uploadBlobBytes } from '@/lib/storageUpload';
+import type { Json, TablesInsert } from '@/integrations/supabase/types';
 
 // Floor for the batch limit on the best-effort rule-apply call after an
 // import. This matches the server default of the public wrapper function
@@ -449,7 +450,7 @@ export function useBankStatementImport() {
           ? `csv_${statementUploadId}_${line.id}`
           : `manual_${statementUploadId}_${line.id}`;
 
-        const insertPayload: Record<string, unknown> = {
+        const insertPayload: TablesInsert<'bank_transactions'> = {
           restaurant_id: selectedRestaurant.restaurant_id,
           connected_bank_id: connectedBankId,
           stripe_transaction_id: syntheticId,
@@ -464,12 +465,12 @@ export function useBankStatementImport() {
         };
 
         if (line.raw_data) {
-          insertPayload.raw_data = line.raw_data;
+          insertPayload.raw_data = line.raw_data as Json;
         }
 
         const { data: newTransaction, error: transactionError } = await supabase
           .from('bank_transactions')
-          .insert(insertPayload as any)
+          .insert(insertPayload)
           .select()
           .single();
 
@@ -818,7 +819,7 @@ export function useBankStatementImport() {
 
           await supabase
             .from('bank_transactions')
-            .update({ is_transfer: true, transfer_pair_id: pairId } as any)
+            .update({ is_transfer: true, transfer_pair_id: pairId })
             .in('id', [debit.id, credit.id]);
 
           flaggedCount++;
@@ -903,7 +904,7 @@ interface StatementLineInsert {
   validation_errors: Record<string, string> | null;
   user_excluded: boolean;
   source_account?: string | null;
-  raw_data?: Record<string, unknown> | null;
+  raw_data?: Record<string, string> | null;
 }
 
 interface MappingLookups {
@@ -1048,7 +1049,7 @@ function parseCSVRow(
     : null;
 
   // Collect unmapped columns into raw_data
-  let rawData: Record<string, unknown> | null = null;
+  let rawData: Record<string, string> | null = null;
   const unmappedEntries: [string, string][] = [];
   for (const [col, val] of Object.entries(row)) {
     if (!lookups.mappedColumns.has(col) && val && val.trim()) {
@@ -1085,7 +1086,7 @@ async function insertLinesInChunks(lines: StatementLineInsert[]) {
     const chunk = lines.slice(i, i + CHUNK_SIZE);
     const { error: insertError } = await supabase
       .from('bank_statement_lines')
-      .insert(chunk as any);
+      .insert(chunk);
 
     if (insertError) {
       if (import.meta.env.DEV) console.error('Error inserting statement lines chunk:', insertError);

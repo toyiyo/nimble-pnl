@@ -23,12 +23,12 @@ export const useEmployeeAreas = (restaurantId: string | null) => {
       const [employeesResult, templatesResult] = await Promise.all([
         supabase
           .from('employees')
-          .select('area' as any)
+          .select('area')
           .eq('restaurant_id', restaurantId)
           .not('area', 'is', null),
         supabase
           .from('shift_templates')
-          .select('area' as any)
+          .select('area')
           .eq('restaurant_id', restaurantId)
           .not('area', 'is', null),
       ]);
@@ -36,11 +36,11 @@ export const useEmployeeAreas = (restaurantId: string | null) => {
       if (employeesResult.error) throw employeesResult.error;
       if (templatesResult.error) throw templatesResult.error;
 
-      const employeeAreas = (employeesResult.data as any[])
+      const employeeAreas = employeesResult.data
         .map((e) => e.area as string)
         .filter(Boolean);
 
-      const templateAreas = (templatesResult.data as any[])
+      const templateAreas = templatesResult.data
         .map((t) => t.area as string)
         .filter(Boolean);
 

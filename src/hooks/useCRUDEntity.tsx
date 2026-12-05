@@ -1,12 +1,30 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import type { PostgrestError } from '@supabase/supabase-js';
+
+type EntityResult<T> = PromiseLike<{ data: T; error: PostgrestError | null }>;
+type EntityUpdate<T> = Partial<T> & { id: string };
+
+// The table name is a runtime string. The typed client accepts only the
+// table names that it knows, so these hooks use this local shape.
+interface EntityTableClient<T> {
+  from: (table: string) => {
+    insert: (values: Partial<T>) => { select: () => { single: () => EntityResult<T> } };
+    update: (values: Omit<EntityUpdate<T>, 'id'>) => {
+      eq: (column: 'id', value: string) => { select: () => { single: () => EntityResult<T> } };
+    };
+    delete: () => {
+      eq: (column: 'id', value: string) => PromiseLike<{ error: PostgrestError | null }>;
+    };
+  };
+}
 
 interface CRUDHookConfig<T> {
   tableName: string;
   queryKey: string;
   entityName: string;
-  getRestaurantId: (data: any) => string;
+  getRestaurantId: (data: T) => string;
   /**
    * Optional error-toast override. Return null to keep the default
    * title and the raw message (e.g. map a database trigger message to
@@ -20,8 +38,8 @@ export function useCreateEntity<T>(config: CRUDHookConfig<T>) {
   const { toast } = useToast();
 
   return useMutation({
-    mutationFn: async (entity: any) => {
-      const { data, error } = await (supabase as any)
+    mutationFn: async (entity: Partial<T>) => {
+      const { data, error } = await (supabase as unknown as EntityTableClient<T>)
         .from(config.tableName)
         .insert(entity)
         .select()
@@ -54,9 +72,9 @@ export function useUpdateEntity<T>(config: CRUDHookConfig<T>) {
   const { toast } = useToast();
 
   return useMutation({
-    mutationFn: async (updates: any) => {
+    mutationFn: async (updates: EntityUpdate<T>) => {
       const { id, ...rest } = updates;
-      const { data, error } = await (supabase as any)
+      const { data, error } = await (supabase as unknown as EntityTableClient<T>)
         .from(config.tableName)
         .update(rest)
         .eq('id', id)
@@ -90,8 +108,8 @@ export function useDeleteEntity<T>(config: CRUDHookConfig<T>) {
   const { toast } = useToast();
 
   return useMutation({
-    mutationFn: async ({ id, restaurantId }: any) => {
-      const { error } = await (supabase as any)
+    mutationFn: async ({ id, restaurantId }: { id: string; restaurantId: string }) => {
+      const { error } = await (supabase as unknown as EntityTableClient<T>)
         .from(config.tableName)
         .delete()
         .eq('id', id);

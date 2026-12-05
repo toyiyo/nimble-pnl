@@ -90,10 +90,10 @@ export function useDailyPnL(restaurantId: string | null, dateRange?: { from: Dat
 
       if (error) throw error;
       setPnlData(data || []);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error fetching P&L data",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     } finally {
@@ -128,10 +128,10 @@ export function useDailyPnL(restaurantId: string | null, dateRange?: { from: Dat
 
       // Refresh P&L data
       await fetchPnLData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error updating sales",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     }
@@ -161,10 +161,10 @@ export function useDailyPnL(restaurantId: string | null, dateRange?: { from: Dat
       });
 
       await fetchPnLData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error updating food costs",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     }
@@ -196,10 +196,10 @@ export function useDailyPnL(restaurantId: string | null, dateRange?: { from: Dat
       });
 
       await fetchPnLData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error updating labor costs",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     }

@@ -92,9 +92,9 @@ export const useHighUsageItems = (
         .slice(0, limit);
 
       setUsageItems(rankedUsage);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error fetching high usage items:', err);
-      setError(err.message || 'Failed to analyze usage history');
+      setError((err as Error).message || 'Failed to analyze usage history');
     } finally {
       setLoading(false);
     }

@@ -2,17 +2,20 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
+import type { TablesUpdate } from "@/integrations/supabase/types";
 
 export type MatchType = 'exact' | 'contains' | 'starts_with' | 'ends_with' | 'regex';
 export type TransactionType = 'debit' | 'credit' | 'any';
 export type AppliesTo = 'bank_transactions' | 'pos_sales' | 'both';
 
-export interface SplitCategory {
+// A type alias (not an interface) so that a SplitCategory[] fits the Json
+// column type of split_categories.
+export type SplitCategory = {
   category_id: string;
   amount?: number;
   percentage?: number;
   description?: string;
-}
+};
 
 export interface CategorizationRule {
   id: string;
@@ -110,7 +113,7 @@ export function useCategorizationRulesV2(appliesTo?: AppliesTo) {
     queryFn: async () => {
       if (!selectedRestaurant?.restaurant_id) throw new Error('No restaurant selected');
 
-      let query = (supabase as any)
+      let query = supabase
         .from('categorization_rules')
         .select(`
           *,
@@ -139,7 +142,7 @@ export function useCreateRuleV2() {
 
   return useMutation({
     mutationFn: async (params: CreateRuleParams) => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('categorization_rules')
         .insert({
           restaurant_id: params.restaurantId,
@@ -190,7 +193,7 @@ export function useUpdateRuleV2() {
 
   return useMutation({
     mutationFn: async (params: UpdateRuleParams) => {
-      const updates: any = { updated_at: new Date().toISOString() };
+      const updates: TablesUpdate<'categorization_rules'> = { updated_at: new Date().toISOString() };
       
       if (params.ruleName !== undefined) updates.rule_name = params.ruleName;
       if (params.descriptionPattern !== undefined) updates.description_pattern = params.descriptionPattern;
@@ -209,7 +212,7 @@ export function useUpdateRuleV2() {
       if (params.isActive !== undefined) updates.is_active = params.isActive;
       if (params.autoApply !== undefined) updates.auto_apply = params.autoApply;
 
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('categorization_rules')
         .update(updates)
         .eq('id', params.ruleId)
@@ -291,7 +294,7 @@ export function useDeleteRuleV2() {
 
   return useMutation({
     mutationFn: async (ruleId: string) => {
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('categorization_rules')
         .delete()
         .eq('id', ruleId);
@@ -340,7 +343,7 @@ async function drainApplyRules(
   let applied = 0;
 
   for (let n = 0; n < MAX_APPLY_BATCHES; n++) {
-    const { data, error } = await (supabase as any).rpc(rpcName, {
+    const { data, error } = await supabase.rpc(rpcName, {
       p_restaurant_id: restaurantId,
       p_batch_limit: batchLimit
     });

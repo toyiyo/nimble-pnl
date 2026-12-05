@@ -85,11 +85,11 @@ export const useInventoryAlerts = (restaurantId: string | null) => {
       setLowStockItems(lowStock);
       setReorderAlerts(reorderNeeded);
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching inventory alerts:', error);
       toast({
         title: "Error loading inventory alerts",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     } finally {

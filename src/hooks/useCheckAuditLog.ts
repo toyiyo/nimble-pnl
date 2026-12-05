@@ -41,7 +41,7 @@ export function useCheckAuditLog() {
       if (!selectedRestaurant?.restaurant_id) throw new Error('No restaurant selected');
 
       const { data, error } = await supabase
-        .from('check_audit_log' as any)
+        .from('check_audit_log')
         .select('id, restaurant_id, check_number, payee_name, amount, issue_date, memo, action, performed_by, performed_at, pending_outflow_id, check_bank_account_id, void_reason, created_at')
         .eq('restaurant_id', selectedRestaurant.restaurant_id)
         .order('performed_at', { ascending: false })
@@ -62,7 +62,7 @@ export function useCheckAuditLog() {
       if (!userData.user) throw new Error('User not authenticated');
 
       const { data, error } = await supabase
-        .from('check_audit_log' as any)
+        .from('check_audit_log')
         .insert({
           restaurant_id: selectedRestaurant.restaurant_id,
           performed_by: userData.user.id,

@@ -69,9 +69,9 @@ export const useInventoryTransactions = ({
       }));
 
       setTransactions(formattedTransactions);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error fetching inventory transactions:', err);
-      setError(err.message || 'Failed to fetch inventory transactions');
+      setError((err as Error).message || 'Failed to fetch inventory transactions');
     } finally {
       setLoading(false);
     }
@@ -79,12 +79,12 @@ export const useInventoryTransactions = ({
 
   const getTransactionsSummary = () => {
     // Use shared service for summary calculation
-    return calculateTransactionsSummary(transactions as any);
+    return calculateTransactionsSummary(transactions as InventoryTransactionResult[]);
   };
 
   const exportToCSV = () => {
     // Use shared service for CSV export
-    const csvContent = exportTransactionsToCSV(transactions as any);
+    const csvContent = exportTransactionsToCSV(transactions as InventoryTransactionResult[]);
     
     const blob = new Blob([csvContent], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);

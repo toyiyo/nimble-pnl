@@ -36,7 +36,7 @@ export function useCheckSettings() {
       if (!restaurantId) throw new Error('No restaurant selected');
 
       const { data, error } = await supabase
-        .from('check_settings' as any)
+        .from('check_settings')
         .select('id, restaurant_id, business_name, business_address_line1, business_address_line2, business_city, business_state, business_zip, created_at, updated_at')
         .eq('restaurant_id', restaurantId)
         .maybeSingle();
@@ -53,7 +53,7 @@ export function useCheckSettings() {
       if (!restaurantId) throw new Error('No restaurant selected');
 
       const { data, error } = await supabase
-        .from('check_settings' as any)
+        .from('check_settings')
         .upsert(
           { restaurant_id: restaurantId, ...input },
           { onConflict: 'restaurant_id' },

@@ -4,6 +4,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { safeTz, toBusinessDay } from '@/lib/restaurantClock';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
+import type { DeductionResult } from '@/hooks/useInventoryDeduction';
 
 interface BatchSale {
   pos_item_name: string;
@@ -15,7 +16,7 @@ interface BatchSale {
 
 interface DeductionResponse {
   recipe_name: string;
-  ingredients_deducted: any[];
+  ingredients_deducted: DeductionResult['ingredients_deducted'];
   total_cost: number;
 }
 
@@ -90,7 +91,7 @@ export const useAutomaticInventoryDeduction = () => {
       }
 
       return results;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Batch deduction error:', error);
       toast({
         title: "Deduction Error", 
@@ -147,7 +148,7 @@ export const useAutomaticInventoryDeduction = () => {
         await processBatchDeductions(salesToProcess);
       }
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Auto deduction setup error:', error);
     }
   }, [selectedRestaurant?.restaurant_id, autoDeductionEnabled, processBatchDeductions, tz]);

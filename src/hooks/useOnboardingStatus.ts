@@ -50,6 +50,18 @@ const onboardingTables = {
 // `supabase.from(table)` hit TS2589 (type instantiation is excessively deep).
 type TableName = (typeof onboardingTables)[keyof typeof onboardingTables];
 
+// The part of the count query that checkTableCount uses. The full builder
+// type over the TableName union is too deep for tsc (TS2589).
+interface CountQueryResult {
+  count: number | null;
+  error: unknown;
+}
+
+interface CountQuery {
+  eq(column: string, value: string): CountQuery;
+  limit(count: number): PromiseLike<CountQueryResult>;
+}
+
 const checkTableCount = async (
   restaurantId: string, 
   table: TableName, 
@@ -57,7 +69,7 @@ const checkTableCount = async (
 ): Promise<{ count: number | null; error: Error | null }> => {
   // Select only 'id' for minimal data transfer, with count: 'exact' to get the count
   // Use type assertion to avoid deep type instantiation issues with Supabase generics
-  const query = supabase.from(table).select('id', { count: 'exact', head: false }) as any;
+  const query = supabase.from(table).select('id', { count: 'exact', head: false }) as unknown as CountQuery;
   
   let result = await query.eq('restaurant_id', restaurantId).limit(1);
 
@@ -191,7 +203,7 @@ export function useOnboardingStatus(): OnboardingStatus {
         }
 
         // Helper to safely get count
-        const getCount = (res: any) => {
+        const getCount = (res: Awaited<ReturnType<typeof checkTableCount>>) => {
           if (res?.error) return 0;
           // Handle both null and undefined, default to 0
           return res?.count ?? 0;

@@ -19,7 +19,7 @@ export const useInventoryLocations = (restaurantId: string | null) => {
     queryFn: async () => {
       if (!restaurantId) return [];
 
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('inventory_locations')
         .select('*')
         .eq('restaurant_id', restaurantId)
@@ -51,7 +51,7 @@ export const useInventoryLocations = (restaurantId: string | null) => {
         name: name.trim(),
       };
 
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('inventory_locations')
         .insert([{ restaurant_id: restaurantId, name: name.trim() }])
         .select()
@@ -71,7 +71,7 @@ export const useInventoryLocations = (restaurantId: string | null) => {
         }
       );
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       console.error('Error creating location:', error);
       toast({
         title: 'Error',
@@ -84,7 +84,7 @@ export const useInventoryLocations = (restaurantId: string | null) => {
   // Delete location
   const deleteLocationMutation = useMutation({
     mutationFn: async (locationId: string) => {
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('inventory_locations')
         .delete()
         .eq('id', locationId);
@@ -104,7 +104,7 @@ export const useInventoryLocations = (restaurantId: string | null) => {
         description: 'Location deleted',
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       console.error('Error deleting location:', error);
       toast({
         title: 'Error',

@@ -4,6 +4,8 @@ import { useAuth } from './useAuth';
 import { useToast } from './use-toast';
 import { IngredientUnit, toIngredientUnit } from '@/lib/recipeUnits';
 import { calculateIngredientsCost } from '@/lib/prepCostCalculation';
+import type { PostgrestError } from '@supabase/supabase-js';
+import type { TablesInsert, TablesUpdate } from '@/integrations/supabase/types';
 
 export interface PrepRecipeIngredient {
   id: string;
@@ -131,6 +133,10 @@ type RawPrepRecipe = Omit<PrepRecipe, 'default_yield_unit' | 'ingredients'> & {
   ingredients?: RawPrepRecipeIngredient[];
 };
 
+// The result of a prep recipe select. The client types some columns as a
+// plain string, so a cast gives the RawPrepRecipe shape.
+type PrepRecipeQueryResult<T> = PromiseLike<{ data: T | null; error: PostgrestError | null }>;
+
 export const usePrepRecipes = (restaurantId: string | null) => {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -149,8 +155,8 @@ export const usePrepRecipes = (restaurantId: string | null) => {
       setError(null); // Clear error on retry
 
       // Try with procedure_steps first, fallback to without if table doesn't exist
-      let data;
-      let error;
+      let data: RawPrepRecipe[] | null;
+      let error: PostgrestError | null;
 
       ({ data, error } = await (supabase
         .from('prep_recipes')
@@ -177,7 +183,7 @@ export const usePrepRecipes = (restaurantId: string | null) => {
           )
         `)
         .eq('restaurant_id', restaurantId)
-        .order('name') as any));
+        .order('name') as PrepRecipeQueryResult<RawPrepRecipe[]>));
 
       // If error mentions procedure_steps table, retry without it
       if (error && (error.message?.includes('prep_recipe_procedure_steps') || error.code === '42P01')) {
@@ -199,7 +205,7 @@ export const usePrepRecipes = (restaurantId: string | null) => {
             )
           `)
           .eq('restaurant_id', restaurantId)
-          .order('name') as any));
+          .order('name') as PrepRecipeQueryResult<RawPrepRecipe[]>));
       }
 
       if (error) throw error;
@@ -445,9 +451,9 @@ export const usePrepRecipes = (restaurantId: string | null) => {
 
     if (stepRows.length === 0) return;
 
-    const { error: stepError } = await (supabase
-      .from('prep_recipe_procedure_steps' as any)
-      .insert(stepRows as any) as any);
+    const { error: stepError } = await supabase
+      .from('prep_recipe_procedure_steps')
+      .insert(stepRows);
 
     if (stepError) throw stepError;
   }, []);
@@ -464,9 +470,9 @@ export const usePrepRecipes = (restaurantId: string | null) => {
       prep_recipe_id: prepRecipeId,
     }));
 
-    const { error: ingredientError } = await (supabase
+    const { error: ingredientError } = await supabase
       .from('prep_recipe_ingredients')
-      .insert(ingredientRows as any) as any);
+      .insert(ingredientRows as TablesInsert<'prep_recipe_ingredients'>[]);
 
     if (ingredientError) throw ingredientError;
 
@@ -478,9 +484,9 @@ export const usePrepRecipes = (restaurantId: string | null) => {
       notes: ing.notes,
     }));
 
-    const { error: recipeIngredientError } = await (supabase
+    const { error: recipeIngredientError } = await supabase
       .from('recipe_ingredients')
-      .insert(recipeIngredientRows as any) as any);
+      .insert(recipeIngredientRows as TablesInsert<'recipe_ingredients'>[]);
 
     if (recipeIngredientError) throw recipeIngredientError;
   }, []);
@@ -509,7 +515,7 @@ export const usePrepRecipes = (restaurantId: string | null) => {
 
       if (linkedRecipeError) throw linkedRecipeError;
 
-      const { data: recipe, error } = await (supabase
+      const { data: recipe, error } = await supabase
         .from('prep_recipes')
         .insert({
           restaurant_id: input.restaurant_id,
@@ -527,9 +533,9 @@ export const usePrepRecipes = (restaurantId: string | null) => {
           oven_temp_unit: input.oven_temp_unit,
           equipment_notes: input.equipment_notes,
           created_by: user.id,
-        } as any)
+        } as TablesInsert<'prep_recipes'>)
         .select()
-        .single() as any);
+        .single();
 
       if (error) {
         await supabase.from('recipes').delete().eq('id', linkedRecipe.id);
@@ -578,7 +584,7 @@ export const usePrepRecipes = (restaurantId: string | null) => {
         `)
         .eq('id', recipe.id)
         .eq('restaurant_id', input.restaurant_id)
-        .single() as any);
+        .single() as PrepRecipeQueryResult<RawPrepRecipe>);
 
       if (fetchError) throw fetchError;
 
@@ -590,7 +596,7 @@ export const usePrepRecipes = (restaurantId: string | null) => {
       const normalizedRecipe: PrepRecipe = {
         ...completeRecipe,
         default_yield_unit: toIngredientUnit(completeRecipe.default_yield_unit),
-        ingredients: (completeRecipe.ingredients || []).map((ing: any) => ({
+        ingredients: (completeRecipe.ingredients || []).map((ing) => ({
           ...ing,
           unit: toIngredientUnit(ing.unit),
         })),
@@ -630,11 +636,11 @@ export const usePrepRecipes = (restaurantId: string | null) => {
 
       if (prepRecipeLinkError) throw prepRecipeLinkError;
 
-      const { error } = await (supabase
+      const { error } = await supabase
         .from('prep_recipes')
-        .update({ ...updates, output_product_id: outputProductId } as any)
+        .update({ ...updates, output_product_id: outputProductId } as TablesUpdate<'prep_recipes'>)
         .eq('id', id)
-        .eq('restaurant_id', targetRestaurantId) as any);
+        .eq('restaurant_id', targetRestaurantId);
 
       if (error) throw error;
 
@@ -690,9 +696,9 @@ export const usePrepRecipes = (restaurantId: string | null) => {
               notes: ing.notes,
             }));
 
-            const { error: recipeIngredientError } = await (supabase
+            const { error: recipeIngredientError } = await supabase
               .from('recipe_ingredients')
-              .insert(recipeIngredientRows as any) as any);
+              .insert(recipeIngredientRows as TablesInsert<'recipe_ingredients'>[]);
 
             if (recipeIngredientError) throw recipeIngredientError;
           }
@@ -702,10 +708,10 @@ export const usePrepRecipes = (restaurantId: string | null) => {
       // Handle procedure steps update if provided
       if (procedure_steps !== undefined) {
         // Delete existing steps
-        const { error: deleteStepsError } = await (supabase
-          .from('prep_recipe_procedure_steps' as any)
+        const { error: deleteStepsError } = await supabase
+          .from('prep_recipe_procedure_steps')
           .delete()
-          .eq('prep_recipe_id', id) as any);
+          .eq('prep_recipe_id', id);
 
         if (deleteStepsError) throw deleteStepsError;
 
@@ -721,9 +727,9 @@ export const usePrepRecipes = (restaurantId: string | null) => {
           }));
 
         if (stepRows.length > 0) {
-          const { error: stepError } = await (supabase
-            .from('prep_recipe_procedure_steps' as any)
-            .insert(stepRows as any) as any);
+          const { error: stepError } = await supabase
+            .from('prep_recipe_procedure_steps')
+            .insert(stepRows);
 
           if (stepError) throw stepError;
         }

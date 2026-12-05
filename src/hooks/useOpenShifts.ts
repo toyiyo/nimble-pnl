@@ -12,7 +12,7 @@ export function useOpenShifts(restaurantId: string | null, weekStart: Date | nul
       const startStr = formatLocalDate(weekStart);
       const endStr = formatLocalDate(weekEnd);
 
-      const { data, error } = await (supabase.rpc as any)('get_open_shifts', {
+      const { data, error } = await supabase.rpc('get_open_shifts', {
         p_restaurant_id: restaurantId,
         p_week_start: startStr,
         p_week_end: endStr,

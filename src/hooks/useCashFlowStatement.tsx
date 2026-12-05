@@ -56,7 +56,7 @@ export function useCashFlowStatement({ restaurantId, dateFrom, dateTo }: CashFlo
       if (linesError) throw linesError;
 
       // Calculate net cash change (debits increase cash, credits decrease cash)
-      const netChange = (cashLines || []).reduce((sum, line: any) => {
+      const netChange = (cashLines || []).reduce((sum, line) => {
         return sum + (line.debit_amount || 0) - (line.credit_amount || 0);
       }, 0);
 

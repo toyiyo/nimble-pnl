@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from '@/integrations/supabase/types';
+import type { PostgrestResponse } from '@supabase/supabase-js';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { SUBSCRIPTION_FEATURES, SubscriptionTier } from '@/lib/subscriptionPlans';
 
@@ -52,14 +53,9 @@ type TableName = (typeof onboardingTables)[keyof typeof onboardingTables];
 
 // The part of the count query that checkTableCount uses. The full builder
 // type over the TableName union is too deep for tsc (TS2589).
-interface CountQueryResult {
-  count: number | null;
-  error: unknown;
-}
-
 interface CountQuery {
   eq(column: string, value: string): CountQuery;
-  limit(count: number): PromiseLike<CountQueryResult>;
+  limit(count: number): PromiseLike<PostgrestResponse<{ id: string }>>;
 }
 
 const checkTableCount = async (
@@ -82,7 +78,7 @@ const checkTableCount = async (
       .limit(1);
   }
 
-  return { count: result.count ?? null, error: result.error as Error | null };
+  return { count: result.count ?? null, error: result.error };
 };
 
 /**

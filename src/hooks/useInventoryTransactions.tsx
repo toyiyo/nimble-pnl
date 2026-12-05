@@ -7,22 +7,7 @@ import {
   type InventoryTransactionResult 
 } from '@/services/inventoryTransactions.service';
 
-interface InventoryTransaction {
-  id: string;
-  product_name: string;
-  quantity: number;
-  unit_cost: number;
-  total_cost: number;
-  transaction_type: string;
-  reason: string;
-  reference_id: string;
-  created_at: string;
-  transaction_date: string | null;
-  performed_by: string;
-  location?: string;
-  lot_number?: string;
-  expiry_date?: string;
-}
+type InventoryTransaction = InventoryTransactionResult & { product_name: string };
 
 interface UseInventoryTransactionsProps {
   restaurantId: string | null;
@@ -79,12 +64,12 @@ export const useInventoryTransactions = ({
 
   const getTransactionsSummary = () => {
     // Use shared service for summary calculation
-    return calculateTransactionsSummary(transactions as InventoryTransactionResult[]);
+    return calculateTransactionsSummary(transactions);
   };
 
   const exportToCSV = () => {
     // Use shared service for CSV export
-    const csvContent = exportTransactionsToCSV(transactions as InventoryTransactionResult[]);
+    const csvContent = exportTransactionsToCSV(transactions);
     
     const blob = new Blob([csvContent], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);

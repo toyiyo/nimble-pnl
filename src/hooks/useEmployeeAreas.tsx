@@ -37,11 +37,11 @@ export const useEmployeeAreas = (restaurantId: string | null) => {
       if (templatesResult.error) throw templatesResult.error;
 
       const employeeAreas = employeesResult.data
-        .map((e) => e.area as string)
+        .map((e) => e.area)
         .filter(Boolean);
 
       const templateAreas = templatesResult.data
-        .map((t) => t.area as string)
+        .map((t) => t.area)
         .filter(Boolean);
 
       return mergeAreas(employeeAreas, templateAreas);

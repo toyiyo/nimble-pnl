@@ -352,10 +352,9 @@ async function drainApplyRules(
       throw new Error(`Failed to apply rules to ${label}: ${error.message}`);
     }
 
-    // Coerced because this RPC is called untyped: an absent applied_count would
-    // make `applied` NaN and surface as "NaN rows" in the toast, and an absent
-    // total_count would never satisfy the exit test, burning all
-    // MAX_APPLY_BATCHES round-trips before giving up.
+    // The `?? 0` fallbacks are for a missing row or a missing count. Without
+    // them, `applied` becomes NaN and the toast shows "NaN rows". Also, the
+    // exit test never passes, so the loop makes all MAX_APPLY_BATCHES calls.
     const batch = data?.[0];
     applied += Number(batch?.applied_count ?? 0);
     if (Number(batch?.total_count ?? 0) === 0) break;

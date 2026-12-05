@@ -10,8 +10,15 @@ interface UnifiedSalesPage {
   hasMore: boolean;
 }
 
-// The optimistic update writes chart_account without an id.
-type OptimisticSale = Omit<UnifiedSaleItem, 'chart_account'> & {
+// The optimistic update writes chart_account without an id. It also writes
+// null to the three AI suggestion fields.
+type OptimisticSale = Omit<
+  UnifiedSaleItem,
+  'chart_account' | 'suggested_category_id' | 'ai_confidence' | 'ai_reasoning'
+> & {
+  suggested_category_id?: string | null;
+  ai_confidence?: UnifiedSaleItem['ai_confidence'] | null;
+  ai_reasoning?: string | null;
   chart_account?: { account_name: string; account_code: string };
 };
 
@@ -44,7 +51,7 @@ export const useCategorizePosSale = (restaurantId: string | null) => {
       const previousSales = queryClient.getQueryData(['unified-sales', restaurantId]);
 
       // Optimistically update the cache for the infinite query shape
-      queryClient.setQueryData(['unified-sales', restaurantId], (old: InfiniteData<UnifiedSalesPage>) => {
+      queryClient.setQueryData(['unified-sales', restaurantId], (old: InfiniteData<UnifiedSalesPage> | undefined) => {
         if (!old?.pages) return old;
 
         return {

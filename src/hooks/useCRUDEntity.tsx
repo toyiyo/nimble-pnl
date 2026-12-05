@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import type { PostgrestError } from '@supabase/supabase-js';
+import type { PostgrestSingleResponse } from '@supabase/supabase-js';
 
-type EntityResult<T> = PromiseLike<{ data: T; error: PostgrestError | null }>;
+type EntityResult<T> = PromiseLike<PostgrestSingleResponse<T>>;
 type EntityUpdate<T> = Partial<T> & { id: string };
 
 // The table name is a runtime string. The typed client accepts only the
@@ -15,7 +15,7 @@ interface EntityTableClient<T> {
       eq: (column: 'id', value: string) => { select: () => { single: () => EntityResult<T> } };
     };
     delete: () => {
-      eq: (column: 'id', value: string) => PromiseLike<{ error: PostgrestError | null }>;
+      eq: (column: 'id', value: string) => PromiseLike<PostgrestSingleResponse<null>>;
     };
   };
 }

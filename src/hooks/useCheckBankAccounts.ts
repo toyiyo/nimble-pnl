@@ -45,7 +45,7 @@ export function useCheckBankAccounts() {
 
   const query = useQuery({
     queryKey: ['check-bank-accounts', restaurantId],
-    queryFn: async () => {
+    queryFn: async (): Promise<CheckBankAccount[]> => {
       if (!restaurantId) throw new Error('No restaurant selected');
       const { data, error } = await supabase
         .from('check_bank_accounts')
@@ -55,14 +55,14 @@ export function useCheckBankAccounts() {
         .order('is_default', { ascending: false })
         .order('account_name');
       if (error) throw error;
-      return data as unknown as CheckBankAccount[];
+      return data;
     },
     enabled: !!restaurantId,
     staleTime: 60_000,
   });
 
   const saveAccount = useMutation({
-    mutationFn: async (input: UpsertCheckBankAccountInput) => {
+    mutationFn: async (input: UpsertCheckBankAccountInput): Promise<CheckBankAccount> => {
       if (!restaurantId) throw new Error('No restaurant selected');
       const { id, ...rest } = input;
 
@@ -85,7 +85,7 @@ export function useCheckBankAccounts() {
           .select()
           .single();
         if (error) throw error;
-        return data as unknown as CheckBankAccount;
+        return data;
       } else {
         const { data, error } = await supabase
           .from('check_bank_accounts')
@@ -93,7 +93,7 @@ export function useCheckBankAccounts() {
           .select()
           .single();
         if (error) throw error;
-        return data as unknown as CheckBankAccount;
+        return data;
       }
     },
     onSuccess: () => {

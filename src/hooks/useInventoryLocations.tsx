@@ -1,13 +1,9 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import type { Tables } from '@/integrations/supabase/types';
 
-export interface InventoryLocation {
-  id: string;
-  restaurant_id: string;
-  name: string;
-  created_at: string;
-}
+export type InventoryLocation = Tables<'inventory_locations'>;
 
 export const useInventoryLocations = (restaurantId: string | null) => {
   const { toast } = useToast();
@@ -26,7 +22,7 @@ export const useInventoryLocations = (restaurantId: string | null) => {
         .order('name', { ascending: true });
 
       if (error) throw error;
-      return data as InventoryLocation[];
+      return data;
     },
     enabled: !!restaurantId,
     staleTime: 30000, // 30 seconds
@@ -58,7 +54,7 @@ export const useInventoryLocations = (restaurantId: string | null) => {
         .single();
 
       if (error) throw error;
-      return data as InventoryLocation;
+      return data;
     },
     onSuccess: (newLocation) => {
       queryClient.setQueryData(

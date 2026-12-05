@@ -1,10 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import React from 'react';
 
 import { useClaimOpenShift, useOpenShiftClaims } from '@/hooks/useOpenShiftClaims';
 import type { OpenShiftClaimWithJoins } from '@/hooks/useOpenShiftClaims';
+import { createQueryWrapper } from './helpers/queryWrapper';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -13,7 +12,6 @@ import type { OpenShiftClaimWithJoins } from '@/hooks/useOpenShiftClaims';
 const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
-  invoke: vi.fn(),
   toast: vi.fn(),
 }));
 
@@ -21,7 +19,6 @@ vi.mock('@/integrations/supabase/client', () => ({
   supabase: {
     from: mocks.from,
     rpc: mocks.rpc,
-    functions: { invoke: mocks.invoke },
   },
 }));
 
@@ -57,7 +54,7 @@ interface ClaimsResult {
 
 /**
  * from('open_shift_claims').select(...).eq('restaurant_id').order(...)
- * The .order() result is awaited directly, or gets one more .eq() for the
+ * The hook awaits the .order() result, or adds one more .eq() for the
  * employee filter. A resolved promise with an `eq` method covers both paths.
  */
 function mockClaimsQuery(result: ClaimsResult) {
@@ -67,19 +64,6 @@ function mockClaimsQuery(result: ClaimsResult) {
   const select = vi.fn().mockReturnValue({ eq: restaurantEq });
   mocks.from.mockReturnValue({ select });
   return { select, restaurantEq, order, employeeEq };
-}
-
-function createWrapperWithClient() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
-
-  function Wrapper({ children }: { children: React.ReactNode }) {
-    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-  }
-
-  return { wrapper: Wrapper, invalidateSpy };
 }
 
 const claimParams = {
@@ -103,7 +87,7 @@ describe('useOpenShiftClaims', () => {
       data: [claimRow],
       error: null,
     });
-    const { wrapper } = createWrapperWithClient();
+    const { wrapper } = createQueryWrapper();
 
     const { result } = renderHook(() => useOpenShiftClaims('rest-1'), { wrapper });
 
@@ -120,7 +104,7 @@ describe('useOpenShiftClaims', () => {
 
   it('filters the claims to one employee when employeeId is given', async () => {
     const { restaurantEq, employeeEq } = mockClaimsQuery({ data: [claimRow], error: null });
-    const { wrapper } = createWrapperWithClient();
+    const { wrapper } = createQueryWrapper();
 
     const { result } = renderHook(() => useOpenShiftClaims('rest-1', 'emp-1'), { wrapper });
 
@@ -135,7 +119,7 @@ describe('useOpenShiftClaims', () => {
   it('exposes the query error and returns no claims', async () => {
     const queryError = new Error('permission denied for table open_shift_claims');
     mockClaimsQuery({ data: null, error: queryError });
-    const { wrapper } = createWrapperWithClient();
+    const { wrapper } = createQueryWrapper();
 
     const { result } = renderHook(() => useOpenShiftClaims('rest-1'), { wrapper });
 
@@ -156,7 +140,8 @@ describe('useClaimOpenShift', () => {
       message: 'Your manager will review the claim.',
     };
     mocks.rpc.mockResolvedValue({ data: rpcResult, error: null });
-    const { wrapper, invalidateSpy } = createWrapperWithClient();
+    const { wrapper, queryClient } = createQueryWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
     const { result } = renderHook(() => useClaimOpenShift(), { wrapper });
 
@@ -187,7 +172,7 @@ describe('useClaimOpenShift', () => {
       data: { success: true, status: 'approved', message: 'The shift is yours.' },
       error: null,
     });
-    const { wrapper } = createWrapperWithClient();
+    const { wrapper } = createQueryWrapper();
 
     const { result } = renderHook(() => useClaimOpenShift(), { wrapper });
 
@@ -203,21 +188,22 @@ describe('useClaimOpenShift', () => {
 
   it('rejects with the RPC error text and does not refresh the shift queries', async () => {
     mocks.rpc.mockResolvedValue({
-      data: { success: false, error: 'This shift has no open spots' },
+      data: { success: false, error: 'No open spots available' },
       error: null,
     });
-    const { wrapper, invalidateSpy } = createWrapperWithClient();
+    const { wrapper, queryClient } = createQueryWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
     const { result } = renderHook(() => useClaimOpenShift(), { wrapper });
 
     await expect(
       act(() => result.current.mutateAsync(claimParams)),
-    ).rejects.toThrow('This shift has no open spots');
+    ).rejects.toThrow('No open spots available');
 
     await waitFor(() =>
       expect(mocks.toast).toHaveBeenCalledWith({
         title: 'Cannot claim shift',
-        description: 'This shift has no open spots',
+        description: 'No open spots available',
         variant: 'destructive',
       }),
     );

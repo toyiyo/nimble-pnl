@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import type { Json, TablesInsert } from '@/integrations/supabase/types';
 import { describeStorageError, UPLOAD_ERROR_TOAST_DURATION } from '@/lib/storageError';
 import { useToast } from '@/hooks/use-toast';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { parseBankAmount, type BankColumnMapping } from '@/utils/bankTransactionColumnMapping';
 import { uploadBlobBytes } from '@/lib/storageUpload';
-import type { Json, TablesInsert } from '@/integrations/supabase/types';
 
 // Floor for the batch limit on the best-effort rule-apply call after an
 // import. This matches the server default of the public wrapper function

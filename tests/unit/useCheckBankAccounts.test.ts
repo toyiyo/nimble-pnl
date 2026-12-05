@@ -4,6 +4,8 @@ import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { useCheckBankAccounts } from '../../src/hooks/useCheckBankAccounts';
+import type { CheckBankAccount } from '../../src/hooks/useCheckBankAccounts';
+import { createQueryWrapper } from './helpers/queryWrapper';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -53,15 +55,22 @@ let mockFromChain: Record<string, ReturnType<typeof vi.fn>>;
 /**
  * The query chain calls .order() twice: once for is_default, once for account_name.
  * The first call must return `this` (the chain), the second resolves with data.
- * We use a counter so the last .order() call resolves the promise.
+ * We use a counter so the last .order() call of each fetch resolves the promise.
+ * Each item of `refetchData` is the data of one more fetch, in order.
  */
-function setupOrderChain(data: unknown[] | null, error: Error | null = null) {
+function setupOrderChain(
+  data: unknown[] | null,
+  error: Error | null = null,
+  refetchData: (unknown[] | null)[] = [],
+) {
+  const fetchData = [data, ...refetchData];
   let orderCallCount = 0;
   mockFromChain.order.mockImplementation(() => {
     orderCallCount++;
-    if (orderCallCount >= 2) {
-      // Last .order() call — resolve with data
-      return Promise.resolve({ data, error });
+    if (orderCallCount % 2 === 0) {
+      // Last .order() call of a fetch — resolve with the data of that fetch
+      const fetchIndex = Math.min(orderCallCount / 2, fetchData.length) - 1;
+      return Promise.resolve({ data: fetchData[fetchIndex], error });
     }
     // First call — return chain for continued chaining
     return mockFromChain;
@@ -526,27 +535,12 @@ describe('useCheckBankAccounts', () => {
 // Routing and secrets RPCs, and the auto-create effect
 // ---------------------------------------------------------------------------
 
-function createWrapperWithClient() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, staleTime: 0 },
-      mutations: { retry: false },
-    },
-  });
-  const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
-
-  function Wrapper({ children }: { children: React.ReactNode }) {
-    return React.createElement(QueryClientProvider, { client: queryClient }, children);
-  }
-
-  return { wrapper: Wrapper, invalidateSpy };
-}
-
 describe('useCheckBankAccounts routing and secrets RPCs', () => {
   describe('updateAccountRouting', () => {
     it('calls update_check_bank_account_routing and refreshes the restaurant accounts', async () => {
       mockSupabase.rpc.mockResolvedValue({ data: null, error: null });
-      const { wrapper, invalidateSpy } = createWrapperWithClient();
+      const { wrapper, queryClient } = createQueryWrapper();
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
       const { result } = renderHook(() => useCheckBankAccounts(), { wrapper });
       await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -573,7 +567,8 @@ describe('useCheckBankAccounts routing and secrets RPCs', () => {
         data: null,
         error: { message: 'Routing number must be exactly 9 digits' },
       });
-      const { wrapper, invalidateSpy } = createWrapperWithClient();
+      const { wrapper, queryClient } = createQueryWrapper();
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
       const { result } = renderHook(() => useCheckBankAccounts(), { wrapper });
       await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -590,7 +585,8 @@ describe('useCheckBankAccounts routing and secrets RPCs', () => {
   describe('clearAccountSecrets', () => {
     it('calls clear_check_bank_account_secrets and refreshes the restaurant accounts', async () => {
       mockSupabase.rpc.mockResolvedValue({ data: null, error: null });
-      const { wrapper, invalidateSpy } = createWrapperWithClient();
+      const { wrapper, queryClient } = createQueryWrapper();
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
       const { result } = renderHook(() => useCheckBankAccounts(), { wrapper });
       await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -613,7 +609,8 @@ describe('useCheckBankAccounts routing and secrets RPCs', () => {
         data: null,
         error: { message: 'Unauthorized' },
       });
-      const { wrapper, invalidateSpy } = createWrapperWithClient();
+      const { wrapper, queryClient } = createQueryWrapper();
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
       const { result } = renderHook(() => useCheckBankAccounts(), { wrapper });
       await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -628,7 +625,7 @@ describe('useCheckBankAccounts routing and secrets RPCs', () => {
 
 describe('useCheckBankAccounts auto-create from connected banks', () => {
   it('creates a default check account for a connected bank when the restaurant has none', async () => {
-    const createdAccount = {
+    const createdAccount: CheckBankAccount = {
       id: 'acc-auto-1',
       restaurant_id: 'rest-123',
       account_name: 'Chase',
@@ -655,15 +652,15 @@ describe('useCheckBankAccounts auto-create from connected banks', () => {
       table === 'connected_banks' ? { select: banksSelect } : mockFromChain,
     );
 
-    // Each account fetch calls .order() twice. The first fetch returns no
-    // accounts; the refetch after the insert returns the new account.
-    let orderCalls = 0;
-    mockFromChain.order.mockImplementation(() => {
-      orderCalls++;
-      if (orderCalls % 2 === 1) return mockFromChain;
-      return Promise.resolve({ data: orderCalls === 2 ? [] : [createdAccount], error: null });
-    });
+    // The first fetch returns no accounts. The refetch after the insert
+    // returns the new account.
+    setupOrderChain([], null, [[createdAccount]]);
     mockFromChain.single.mockResolvedValue({ data: createdAccount, error: null });
+
+    // from('check_bank_accounts').update(...).eq('restaurant_id').eq('is_default')
+    const unsetDefaultEq = vi.fn().mockResolvedValue({ error: null });
+    const unsetRestaurantEq = vi.fn().mockReturnValue({ eq: unsetDefaultEq });
+    mockFromChain.update.mockReturnValue({ eq: unsetRestaurantEq });
 
     const { result } = renderHook(() => useCheckBankAccounts(), {
       wrapper: createWrapper(),
@@ -683,6 +680,8 @@ describe('useCheckBankAccounts auto-create from connected banks', () => {
     });
     // A new default account first clears the old default flag.
     expect(mockFromChain.update).toHaveBeenCalledWith({ is_default: false });
+    expect(unsetRestaurantEq).toHaveBeenCalledWith('restaurant_id', 'rest-123');
+    expect(unsetDefaultEq).toHaveBeenCalledWith('is_default', true);
 
     await waitFor(() => expect(result.current.accounts).toEqual([createdAccount]));
     expect(result.current.defaultAccount?.id).toBe('acc-auto-1');

@@ -14,7 +14,7 @@ import {
 } from '@/types/depositMatch';
 import type { TablesInsert, TablesUpdate } from '@/integrations/supabase/types';
 
-// The src/types/depositMatch.ts contracts type source_config as
+// The src/types/depositMatch.ts contracts give source_config the type
 // Record<string, unknown>. The generated column type is Json. Thus the rule
 // insert and the rule update cast their payload to the generated types.
 
@@ -133,7 +133,7 @@ export function useDepositMatchRule(
         .eq('restaurant_id', restaurantId)
         .single();
       if (error) throw error;
-      return data as unknown as DepositMatchRule;
+      return data as DepositMatchRule;
     },
     enabled: Boolean(ruleId && restaurantId),
     staleTime: 30000,

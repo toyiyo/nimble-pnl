@@ -2,14 +2,15 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
-import type { PostgrestError } from "@supabase/supabase-js";
+import type { PostgrestSingleResponse } from "@supabase/supabase-js";
 
-// The generated Database types do not have set_reconciliation_boundary.
+// No migration defines set_reconciliation_boundary, so the call fails at run
+// time (PGRST202). This local shape keeps the call typed until the RPC exists.
 interface ReconciliationBoundaryRpcClient {
   rpc: (
     fn: 'set_reconciliation_boundary',
     args: { p_date: string; p_opening_balance: number },
-  ) => PromiseLike<{ data: unknown; error: PostgrestError | null }>;
+  ) => PromiseLike<PostgrestSingleResponse<unknown>>;
 }
 
 export function useReconciliationBoundary() {

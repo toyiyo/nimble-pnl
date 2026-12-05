@@ -90,8 +90,8 @@ export const useShift4SalesAdapter = (restaurantId: string | null): POSAdapter =
       rawData: item.raw_data,
       syncedAt: item.synced_at,
       createdAt: item.created_at,
-      item_type: (item.item_type || 'sale') as 'comp' | 'discount' | 'other' | 'sale' | 'service_charge' | 'tax' | 'tip',
-      adjustment_type: (item.adjustment_type || undefined) as 'discount' | 'fee' | 'service_charge' | 'tax' | 'tip' | undefined,
+      item_type: (item.item_type || 'sale') as UnifiedSaleItem['item_type'],
+      adjustment_type: (item.adjustment_type || undefined) as UnifiedSaleItem['adjustment_type'],
     }));
   }, []);
 

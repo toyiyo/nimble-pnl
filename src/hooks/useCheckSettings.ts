@@ -32,7 +32,7 @@ export function useCheckSettings() {
 
   const query = useQuery({
     queryKey: ['check-settings', restaurantId],
-    queryFn: async () => {
+    queryFn: async (): Promise<CheckSettings | null> => {
       if (!restaurantId) throw new Error('No restaurant selected');
 
       const { data, error } = await supabase
@@ -42,14 +42,14 @@ export function useCheckSettings() {
         .maybeSingle();
 
       if (error) throw error;
-      return data as unknown as CheckSettings | null;
+      return data;
     },
     enabled: !!restaurantId,
     staleTime: 60_000,
   });
 
   const saveSettings = useMutation({
-    mutationFn: async (input: UpsertCheckSettingsInput) => {
+    mutationFn: async (input: UpsertCheckSettingsInput): Promise<CheckSettings> => {
       if (!restaurantId) throw new Error('No restaurant selected');
 
       const { data, error } = await supabase
@@ -62,7 +62,7 @@ export function useCheckSettings() {
         .single();
 
       if (error) throw error;
-      return data as unknown as CheckSettings;
+      return data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['check-settings'] });

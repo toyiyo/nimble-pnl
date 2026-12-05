@@ -4,6 +4,9 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { useShift4SalesAdapter } from '@/hooks/adapters/useShift4SalesAdapter';
 import { useSquareSalesAdapter } from '@/hooks/adapters/useSquareSalesAdapter';
 import { useToastSalesAdapter } from '@/hooks/adapters/useToastSalesAdapter';
+import type { useSquareIntegration } from '@/hooks/useSquareIntegration';
+import type { useToastIntegration } from '@/hooks/useToastIntegration';
+import type { Tables } from '@/integrations/supabase/types';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -12,17 +15,15 @@ import { useToastSalesAdapter } from '@/hooks/adapters/useToastSalesAdapter';
 const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
-  invoke: vi.fn(),
   toast: vi.fn(),
-  useSquareIntegration: vi.fn(),
-  useToastIntegration: vi.fn(),
+  useSquareIntegration: vi.fn<typeof useSquareIntegration>(),
+  useToastIntegration: vi.fn<typeof useToastIntegration>(),
 }));
 
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: {
     from: mocks.from,
     rpc: mocks.rpc,
-    functions: { invoke: mocks.invoke },
   },
 }));
 
@@ -42,14 +43,10 @@ vi.mock('@/hooks/useToastIntegration', () => ({
 // Helpers
 // ---------------------------------------------------------------------------
 
-interface Shift4ConnectionRow {
-  id: string;
-  connected_at: string;
-  last_sync_at: string | null;
-}
-
 /** from('shift4_connections').select(...).eq(...).maybeSingle() */
-function mockShift4ConnectionQuery(row: Shift4ConnectionRow | null) {
+function mockShift4ConnectionQuery(
+  row: Pick<Tables<'shift4_connections'>, 'id' | 'connected_at' | 'last_sync_at'> | null,
+) {
   const maybeSingle = vi.fn().mockResolvedValue({ data: row, error: null });
   const eq = vi.fn().mockReturnValue({ maybeSingle });
   const select = vi.fn().mockReturnValue({ eq });
@@ -111,13 +108,26 @@ describe('useShift4SalesAdapter connection check', () => {
   });
 
   it('reports not connected when no shift4_connections row comes back', async () => {
-    const { maybeSingle } = mockShift4ConnectionQuery(null);
+    mockShift4ConnectionQuery({
+      id: 'shift4-conn-1',
+      connected_at: '2026-01-10T15:00:00Z',
+      last_sync_at: '2026-02-01T08:30:00Z',
+    });
 
-    const { result } = renderHook(() => useShift4SalesAdapter('rest-1'));
+    const { result, rerender } = renderHook(
+      ({ restaurantId }: { restaurantId: string }) => useShift4SalesAdapter(restaurantId),
+      { initialProps: { restaurantId: 'rest-1' } },
+    );
 
-    await waitFor(() => expect(maybeSingle).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.isConnected).toBe(true));
 
-    expect(result.current.isConnected).toBe(false);
+    const { eq } = mockShift4ConnectionQuery(null);
+    rerender({ restaurantId: 'rest-2' });
+
+    await waitFor(() => expect(result.current.isConnected).toBe(false));
+
+    expect(eq).toHaveBeenCalledWith('restaurant_id', 'rest-2');
+    expect(console.error).not.toHaveBeenCalled();
     expect(result.current.getIntegrationStatus()).toEqual({
       system: 'shift4',
       isConnected: false,
@@ -137,7 +147,7 @@ describe('useSquareSalesAdapter syncToUnified', () => {
     mocks.useSquareIntegration.mockReturnValue({
       isConnected: true,
       connection: { id: 'square-conn-1', connected_at: '2026-01-05T12:00:00Z' },
-    });
+    } as unknown as ReturnType<typeof useSquareIntegration>);
   });
 
   it('calls sync_square_to_unified_sales for the restaurant and returns the synced count', async () => {
@@ -186,7 +196,10 @@ describe('useSquareSalesAdapter syncToUnified', () => {
   });
 
   it('does not call the RPC when Square is not connected', async () => {
-    mocks.useSquareIntegration.mockReturnValue({ isConnected: false, connection: null });
+    mocks.useSquareIntegration.mockReturnValue({
+      isConnected: false,
+      connection: null,
+    } as unknown as ReturnType<typeof useSquareIntegration>);
 
     const { result } = renderHook(() => useSquareSalesAdapter('rest-1'));
     const synced = await result.current.syncToUnified('rest-1');
@@ -209,7 +222,7 @@ describe('useToastSalesAdapter syncToUnified', () => {
         connected_at: '2026-01-05T12:00:00Z',
         last_sync_at: '2026-03-01T06:00:00Z',
       },
-    });
+    } as unknown as ReturnType<typeof useToastIntegration>);
   });
 
   it('calls sync_toast_to_unified_sales with the given date range and returns the synced count', async () => {
@@ -232,6 +245,7 @@ describe('useToastSalesAdapter syncToUnified', () => {
     });
   });
 
+  // Pins the current default range, which uses UTC dates.
   it('syncs the last 7 UTC days when no date range is given', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-03-15T12:00:00Z'));
@@ -263,7 +277,10 @@ describe('useToastSalesAdapter syncToUnified', () => {
   });
 
   it('does not call the RPC when Toast is not connected', async () => {
-    mocks.useToastIntegration.mockReturnValue({ isConnected: false, connection: null });
+    mocks.useToastIntegration.mockReturnValue({
+      isConnected: false,
+      connection: null,
+    } as unknown as ReturnType<typeof useToastIntegration>);
 
     const { result } = renderHook(() => useToastSalesAdapter('rest-1'));
     const synced = await result.current.syncToUnified('rest-1', '2026-03-01', '2026-03-07');

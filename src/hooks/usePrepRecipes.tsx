@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useToast } from './use-toast';
+import type { PostgrestError, PostgrestSingleResponse } from '@supabase/supabase-js';
+import type { TablesInsert, TablesUpdate } from '@/integrations/supabase/types';
 import { IngredientUnit, toIngredientUnit } from '@/lib/recipeUnits';
 import { calculateIngredientsCost } from '@/lib/prepCostCalculation';
-import type { PostgrestError } from '@supabase/supabase-js';
-import type { TablesInsert, TablesUpdate } from '@/integrations/supabase/types';
 
 export interface PrepRecipeIngredient {
   id: string;
@@ -133,9 +133,9 @@ type RawPrepRecipe = Omit<PrepRecipe, 'default_yield_unit' | 'ingredients'> & {
   ingredients?: RawPrepRecipeIngredient[];
 };
 
-// The result of a prep recipe select. The client types some columns as a
-// plain string, so a cast gives the RawPrepRecipe shape.
-type PrepRecipeQueryResult<T> = PromiseLike<{ data: T | null; error: PostgrestError | null }>;
+// The result of a prep recipe select. The client gives some columns, such as
+// oven_temp_unit, the type string. Thus a cast gives the RawPrepRecipe shape.
+type PrepRecipeQueryResult<T> = PromiseLike<PostgrestSingleResponse<T>>;
 
 export const usePrepRecipes = (restaurantId: string | null) => {
   const { user } = useAuth();

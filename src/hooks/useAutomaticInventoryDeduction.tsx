@@ -2,9 +2,9 @@ import { useState, useCallback, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import type { DeductionResult } from '@/hooks/useInventoryDeduction';
 import { safeTz, toBusinessDay } from '@/lib/restaurantClock';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
-import type { DeductionResult } from '@/hooks/useInventoryDeduction';
 
 interface BatchSale {
   pos_item_name: string;
@@ -14,11 +14,7 @@ interface BatchSale {
   sale_time?: string;
 }
 
-interface DeductionResponse {
-  recipe_name: string;
-  ingredients_deducted: DeductionResult['ingredients_deducted'];
-  total_cost: number;
-}
+type DeductionResponse = Pick<DeductionResult, 'recipe_name' | 'ingredients_deducted' | 'total_cost'>;
 
 export const useAutomaticInventoryDeduction = () => {
   const { toast } = useToast();

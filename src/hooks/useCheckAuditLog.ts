@@ -48,7 +48,7 @@ export function useCheckAuditLog() {
         .limit(500);
 
       if (error) throw error;
-      return data as unknown as CheckAuditEntry[];
+      return data as CheckAuditEntry[];
     },
     enabled: !!selectedRestaurant?.restaurant_id,
     staleTime: 30_000,
@@ -72,7 +72,7 @@ export function useCheckAuditLog() {
         .single();
 
       if (error) throw error;
-      return data as unknown as CheckAuditEntry;
+      return data as CheckAuditEntry;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['check-audit-log'] });

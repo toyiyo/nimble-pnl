@@ -8,10 +8,13 @@
  */
 
 import { test, expect } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
+import type { TablesInsert } from '../../src/integrations/supabase/types';
 
 // Helper to select an option from a Radix UI combobox
-async function selectRadixOption(page: any, dialog: any, labelPattern: RegExp, optionText: string) {
+async function selectRadixOption(page: Page, dialog: Locator, labelPattern: RegExp, optionText: string) {
   const combobox = dialog.getByLabel(labelPattern);
   await combobox.click();
   // Wait for options to appear and click the matching one
@@ -145,7 +148,7 @@ test.describe('Asset Quantity Support', () => {
     await exposeSupabaseHelpers(page);
 
     const restaurantId = await page.evaluate(async () => {
-      const fn = (window as any).__getRestaurantId;
+      const fn = (window as unknown as E2EHelperWindow).__getRestaurantId;
       return fn ? await fn() : null;
     });
 
@@ -153,10 +156,10 @@ test.describe('Asset Quantity Support', () => {
 
     // Seed multiple assets with different quantities directly via Supabase
     await page.evaluate(async ({ rid }) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
 
       // Insert assets with different quantities
-      const assets = [
+      const assets: TablesInsert<'assets'>[] = [
         {
           restaurant_id: rid,
           name: 'Office Chairs',
@@ -225,13 +228,13 @@ test.describe('Asset Quantity Support', () => {
     await exposeSupabaseHelpers(page);
 
     const restaurantId = await page.evaluate(async () => {
-      const fn = (window as any).__getRestaurantId;
+      const fn = (window as unknown as E2EHelperWindow).__getRestaurantId;
       return fn ? await fn() : null;
     });
 
     // Seed an asset with quantity > 1
     await page.evaluate(async ({ rid }) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
       await supabase.from('assets').insert({
         restaurant_id: rid,
         name: 'Dining Tables',

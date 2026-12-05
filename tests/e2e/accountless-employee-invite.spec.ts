@@ -4,6 +4,7 @@ import {
   generateTestUser,
   exposeSupabaseHelpers,
 } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 type EmployeeSeed = {
   name: string;
@@ -133,9 +134,9 @@ test('the employee dialog invites into a custom role, and says so', async ({ pag
 
   await page.evaluate(
     async ({ roleName, roleDescription }) => {
-      // `any`: both are test-only globals attached by exposeSupabaseHelpers, no typed surface.
-      const supabase = (window as any).__supabase;
-      const restaurantId = await (window as any).__getRestaurantId();
+      // Both are test-only globals that exposeSupabaseHelpers attaches. E2EHelperWindow types them.
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
+      const restaurantId = await (window as unknown as E2EHelperWindow).__getRestaurantId();
 
       const { data: role, error: roleError } = await supabase
         .from('roles')

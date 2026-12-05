@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } from '../helpers/e2e-supabase';
+import type { E2EAllHelpersWindow, E2EHelperWindow } from '../helpers/e2e-supabase';
 
 test('Balance Sheet shows accrual balances across cash, inventory, liabilities, and net income', async ({ page }) => {
   const user = generateTestUser();
@@ -8,7 +9,7 @@ test('Balance Sheet shows accrual balances across cash, inventory, liabilities, 
   await exposeSupabaseHelpers(page);
 
   const restaurantId = await page.evaluate(async () => {
-    const fn = (window as any).__getRestaurantId;
+    const fn = (window as unknown as E2EHelperWindow).__getRestaurantId;
     return fn ? await fn() : null;
   });
 
@@ -17,7 +18,7 @@ test('Balance Sheet shows accrual balances across cash, inventory, liabilities, 
   const asOfDate = new Date().toISOString().slice(0, 10);
 
   await page.evaluate(async ({ rid, dateStr }) => {
-    const seed = (window as any).__seedBalanceSheet;
+    const seed = (window as unknown as E2EAllHelpersWindow).__seedBalanceSheet;
     if (!seed) throw new Error('seed helper not available');
     await seed({ restaurantId: rid, asOfDate: dateStr });
   }, { rid: restaurantId, dateStr: asOfDate });

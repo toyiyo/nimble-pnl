@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { exposeSupabaseHelpers, generateTestUser, signUpAndCreateRestaurant } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 test.describe('Bank Transactions Bulk Edit', () => {
   test('should enable selection mode and select transactions', async ({ page }) => {
@@ -14,15 +15,15 @@ test.describe('Bank Transactions Bulk Edit', () => {
     await exposeSupabaseHelpers(page);
     
     const transactions = await page.evaluate(async () => {
-      const user = await (window as any).__getAuthUser();
+      const user = await (window as unknown as E2EHelperWindow).__getAuthUser();
       if (!user?.id) throw new Error('No user session');
 
-      const restaurantId = await (window as any).__getRestaurantId(user.id);
+      const restaurantId = await (window as unknown as E2EHelperWindow).__getRestaurantId(user.id);
       if (!restaurantId) throw new Error('No restaurant');
 
       // Create a connected bank first
       const stripeAccountId = `test-bank-${crypto.randomUUID()}`;
-      const { data: bank, error: bankError } = await (window as any).__supabase
+      const { data: bank, error: bankError } = await (window as unknown as E2EHelperWindow).__supabase
         .from('connected_banks')
         .insert({
           restaurant_id: restaurantId,
@@ -66,7 +67,7 @@ test.describe('Bank Transactions Bulk Edit', () => {
         },
       ];
 
-      const { data, error } = await (window as any).__supabase
+      const { data, error } = await (window as unknown as E2EHelperWindow).__supabase
         .from('bank_transactions')
         .insert(txns)
         .select();
@@ -158,11 +159,11 @@ test.describe('Bank Transactions Bulk Edit', () => {
     await exposeSupabaseHelpers(page);
     
     await page.evaluate(async () => {
-      const user = await (window as any).__getAuthUser();
-      const restaurantId = await (window as any).__getRestaurantId(user.id);
+      const user = await (window as unknown as E2EHelperWindow).__getAuthUser();
+      const restaurantId = await (window as unknown as E2EHelperWindow).__getRestaurantId(user.id);
 
       const stripeAccountId = `test-bank-${crypto.randomUUID()}`;
-      const { data: bank, error: bankError } = await (window as any).__supabase
+      const { data: bank, error: bankError } = await (window as unknown as E2EHelperWindow).__supabase
         .from('connected_banks')
         .insert({
           restaurant_id: restaurantId,
@@ -184,7 +185,7 @@ test.describe('Bank Transactions Bulk Edit', () => {
         is_categorized: false,
       }));
 
-      const { error } = await (window as any).__supabase
+      const { error } = await (window as unknown as E2EHelperWindow).__supabase
         .from('bank_transactions')
         .insert(txns);
       if (error) throw error;

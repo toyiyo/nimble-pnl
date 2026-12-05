@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { signUpAndCreateRestaurant, exposeSupabaseHelpers, generateTestUser } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 test.describe('Open Shift Claiming', () => {
   test('employee can claim an open shift', async ({ page }) => {
@@ -8,12 +9,12 @@ test.describe('Open Shift Claiming', () => {
     await signUpAndCreateRestaurant(page, testUser);
     await exposeSupabaseHelpers(page);
 
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
     expect(restaurantId).toBeTruthy();
 
     // 2. Seed all required data
     await page.evaluate(async (restId: string) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
 
       // Enable open shifts in staffing settings
       const { error: settingsError } = await supabase
@@ -111,10 +112,10 @@ test.describe('Open Shift Claiming', () => {
 
     // Change role to staff so employee routes are accessible
     await page.evaluate(async () => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
       const { data: { user } } = await supabase.auth.getUser();
       if (!user?.id) throw new Error('No user session');
-      const restaurantId = await (window as any).__getRestaurantId(user.id);
+      const restaurantId = await (window as unknown as E2EHelperWindow).__getRestaurantId(user.id);
       const { error } = await supabase
         .from('user_restaurants')
         .update({ role: 'staff' })
@@ -185,12 +186,12 @@ test.describe('Open Shift Claiming', () => {
     await signUpAndCreateRestaurant(page, testUser);
     await exposeSupabaseHelpers(page);
 
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
     expect(restaurantId).toBeTruthy();
 
     // 2. Seed data with explicit timezone
     const seedResult = await page.evaluate(async (restId: string) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
 
       // Use a DST-free timezone so expected UTC hours are deterministic year-round.
       // Etc/GMT+5 = UTC-5 always (POSIX sign convention is reversed).
@@ -273,9 +274,9 @@ test.describe('Open Shift Claiming', () => {
 
     // 3. Switch to staff role
     await page.evaluate(async () => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
       const { data: { user } } = await supabase.auth.getUser();
-      const restaurantId = await (window as any).__getRestaurantId(user?.id);
+      const restaurantId = await (window as unknown as E2EHelperWindow).__getRestaurantId(user?.id);
       await supabase
         .from('user_restaurants')
         .update({ role: 'staff' })
@@ -299,7 +300,7 @@ test.describe('Open Shift Claiming', () => {
 
     // 5. Verify the resulting shift has correct UTC timestamps
     const shiftCheck = await page.evaluate(async (args: { restId: string; sundayStr: string }) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
 
       // Read the shift created by the claim
       const { data: shifts } = await supabase
@@ -334,14 +335,14 @@ test.describe('Open Shift Claiming', () => {
 
     // 6. Verify open_spots via RPC
     const spotsCheck = await page.evaluate(async (args: { restId: string; mondayStr: string; sundayStr: string }) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
       const { data } = await supabase.rpc('get_open_shifts', {
         p_restaurant_id: args.restId,
         p_week_start: args.mondayStr,
         p_week_end: args.sundayStr,
       });
       // Find the Sunday entry for our template
-      const entry = data?.find((d: any) => d.shift_date === args.sundayStr);
+      const entry = data?.find((d) => d.shift_date === args.sundayStr);
       return { openSpots: entry?.open_spots ?? null, assignedCount: entry?.assigned_count ?? null };
     }, { restId: restaurantId as string, mondayStr: seedResult.mondayStr, sundayStr: seedResult.sundayStr });
 
@@ -361,11 +362,11 @@ test.describe('Open Shift Claiming', () => {
     await signUpAndCreateRestaurant(page, testUser);
     await exposeSupabaseHelpers(page);
 
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
     expect(restaurantId).toBeTruthy();
 
     const seed = await page.evaluate(async (restId: string) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
 
       await supabase.from('staffing_settings').upsert(
         { restaurant_id: restId, open_shifts_enabled: true, require_shift_claim_approval: false },
@@ -442,11 +443,11 @@ test.describe('Open Shift Claiming', () => {
 
     // The open shift must be offered despite the overlapping regular entry.
     const before = await page.evaluate(async (args: { restId: string; mondayStr: string; sundayStr: string; targetStr: string; templateId: string }) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
       const { data } = await supabase.rpc('get_open_shifts', {
         p_restaurant_id: args.restId, p_week_start: args.mondayStr, p_week_end: args.sundayStr,
       });
-      const entry = data?.find((d: any) => d.shift_date === args.targetStr && d.template_id === args.templateId);
+      const entry = data?.find((d) => d.shift_date === args.targetStr && d.template_id === args.templateId);
       return { openSpots: entry?.open_spots ?? null, assignedCount: entry?.assigned_count ?? null };
     }, { restId: restaurantId as string, ...seed });
 
@@ -456,9 +457,9 @@ test.describe('Open Shift Claiming', () => {
 
     // Switch to staff so the employee-facing claim flow is reachable.
     await page.evaluate(async () => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
       const { data: { user } } = await supabase.auth.getUser();
-      const restaurantId = await (window as any).__getRestaurantId(user?.id);
+      const restaurantId = await (window as unknown as E2EHelperWindow).__getRestaurantId(user?.id);
       await supabase.from('user_restaurants').update({ role: 'staff' })
         .eq('user_id', user?.id).eq('restaurant_id', restaurantId);
     });
@@ -482,7 +483,7 @@ test.describe('Open Shift Claiming', () => {
     // the (capacity-1) slot is now filled by assignment — so it drops out of the
     // open-shift list. It shows as claimed, no longer available.
     const after = await page.evaluate(async (args: { restId: string; mondayStr: string; sundayStr: string; targetStr: string; templateId: string }) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
       const { data: claimed } = await supabase
         .from('shifts')
         .select('shift_template_id, employee_id')
@@ -491,7 +492,7 @@ test.describe('Open Shift Claiming', () => {
       const { data: openData } = await supabase.rpc('get_open_shifts', {
         p_restaurant_id: args.restId, p_week_start: args.mondayStr, p_week_end: args.sundayStr,
       });
-      const entry = openData?.find((d: any) => d.shift_date === args.targetStr && d.template_id === args.templateId);
+      const entry = openData?.find((d) => d.shift_date === args.targetStr && d.template_id === args.templateId);
       return { stampedCount: claimed?.length ?? 0, stillOffered: !!entry };
     }, { restId: restaurantId as string, ...seed });
 

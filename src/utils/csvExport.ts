@@ -2,7 +2,7 @@ import Papa from "papaparse";
 import { format } from "date-fns";
 
 export interface CSVExportOptions {
-  data: Record<string, any>[];
+  data: Record<string, unknown>[];
   filename: string;
   headers?: string[];
 }
@@ -23,7 +23,7 @@ export const exportToCSV = (options: CSVExportOptions): void => {
   let csvData = data;
   if (headers && headers.length > 0) {
     csvData = data.map(row => {
-      const orderedRow: Record<string, any> = {};
+      const orderedRow: Record<string, unknown> = {};
       headers.forEach(header => {
         orderedRow[header] = row[header] ?? '';
       });
@@ -33,7 +33,7 @@ export const exportToCSV = (options: CSVExportOptions): void => {
   
   // Ensure headers are emitted even when data is empty
   const csv = headers && headers.length > 0
-    ? Papa.unparse({ fields: headers, data: (csvData as Record<string, any>[]).map(r => headers.map(h => r[h])) })
+    ? Papa.unparse({ fields: headers, data: (csvData as Record<string, unknown>[]).map(r => headers.map(h => r[h])) })
     : Papa.unparse(csvData);
   
   // Add BOM for better Excel compatibility

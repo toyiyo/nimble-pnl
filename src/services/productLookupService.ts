@@ -1,3 +1,6 @@
+import type { Product } from '@/hooks/useProducts';
+import type { OCRResult } from '@/services/ocrService';
+
 interface ProductLookupResult {
   gtin: string;
   gtin14: string;
@@ -34,13 +37,15 @@ interface OpenFoodFactsResponse {
     quantity: string;
     categories: string;
     image_url: string;
+    generic_name?: string;
+    image_front_url?: string;
   };
 }
 
 // No GTIN normalization - use barcodes as-is
 
 // Enhanced fetch with timeout and proper error handling
-const fetchJson = async (url: string, init: RequestInit = {}, timeoutMs = 4000): Promise<any> => {
+const fetchJson = async <T>(url: string, init: RequestInit = {}, timeoutMs = 4000): Promise<T> => {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   
@@ -70,7 +75,7 @@ class ProductLookupService {
   private readonly CACHE_DURATION = 30 * 24 * 60 * 60 * 1000; // 30 days
 
   // Enhanced lookup with multiple resolution strategies
-  async lookupProduct(gtin: string, catalogLookup?: (gtin: string) => Promise<any | null>): Promise<ProductLookupResult | null> {
+  async lookupProduct(gtin: string, catalogLookup?: (gtin: string) => Promise<Product | null>): Promise<ProductLookupResult | null> {
     // Use barcode as-is, no normalization
     
     // 1. Check local catalog first
@@ -137,7 +142,7 @@ class ProductLookupService {
     try {
       console.log('🔍 Querying UPCItemDB for:', gtin);
       
-      const data = await fetchJson(`https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(gtin)}`);
+      const data = await fetchJson<UPCItemDBResponse>(`https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(gtin)}`);
       
       if (data.total > 0 && data.items && data.items.length > 0) {
         const item = data.items[0];
@@ -173,7 +178,7 @@ class ProductLookupService {
     try {
       console.log('🔍 Querying Open Food Facts for:', gtin);
       
-      const data = await fetchJson(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(gtin)}.json`);
+      const data = await fetchJson<OpenFoodFactsResponse>(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(gtin)}.json`);
       
       if (data.product) {
         const product = data.product;
@@ -206,7 +211,7 @@ class ProductLookupService {
   }
 
   // Enhanced OCR-based product identification
-  async identifyFromImage(imageBlob: Blob, ocrService?: any): Promise<ProductLookupResult | null> {
+  async identifyFromImage(imageBlob: Blob, ocrService?: { extractText(imageBlob: Blob): Promise<OCRResult> }): Promise<ProductLookupResult | null> {
     if (!ocrService) {
       console.warn('OCR service not available');
       return null;
@@ -246,7 +251,7 @@ class ProductLookupService {
     }
   }
 
-  private parseOCRText(text: string): any {
+  private parseOCRText(text: string) {
     const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
     
     // Brand detection (usually largest, topmost text)

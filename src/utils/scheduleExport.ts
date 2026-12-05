@@ -1,9 +1,13 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import type { CellInput, RowInput, Table } from "jspdf-autotable";
 import { format, eachDayOfInterval, isSameDay, parseISO } from "date-fns";
 import type { Shift, Employee } from "@/types/scheduling";
 import { groupEmployees, type GroupByMode } from "@/lib/scheduleGrouping";
 import { calculateShiftHours, buildRoster, type RosterSortBy } from "@/lib/scheduleRoster";
+
+/** jspdf-autotable stores the last table that it drew on the document. */
+type JsPdfWithAutoTable = jsPDF & { lastAutoTable?: Table };
 
 // Re-exported for backward compatibility; canonical home is @/lib/scheduleRoster.
 export { calculateShiftHours };
@@ -155,12 +159,12 @@ export const generateSchedulePDF = (options: ScheduleExportOptions): void => {
     });
   }
 
-  const tableBody: any[][] = [];
+  const tableBody: RowInput[] = [];
   const colCount = weekDays.length + 1 + (includeHoursSummary ? 1 : 0);
 
   /** Build a single employee row for the PDF table. */
-  const buildEmployeeRow = (employee: Employee): any[] => {
-    const row: any[] = [];
+  const buildEmployeeRow = (employee: Employee): CellInput[] => {
+    const row: CellInput[] = [];
 
     const nameCell = includePositions
       ? `${employee.name}\n${employee.position}`
@@ -251,7 +255,7 @@ export const generateSchedulePDF = (options: ScheduleExportOptions): void => {
   });
 
   // Footer with summary
-  const finalY = (doc as any).lastAutoTable?.finalY || pageHeight - 60;
+  const finalY = (doc as JsPdfWithAutoTable).lastAutoTable?.finalY || pageHeight - 60;
   
   // Summary line
   const totalStaff = employeesWithShifts.length;
@@ -380,7 +384,7 @@ export const generateRosterPDF = (options: RosterExportOptions): void => {
         : ""
     }`;
 
-    const body: any[][] = [];
+    const body: RowInput[] = [];
 
     if (rosterDay.totalStaff === 0) {
       body.push([{
@@ -404,7 +408,7 @@ export const generateRosterPDF = (options: RosterExportOptions): void => {
           }]);
         }
         for (const row of section.rows) {
-          const cells: any[] = [
+          const cells: CellInput[] = [
             formatKitchenTime(row.shift.start_time, row.shift.end_time),
             row.employee.name,
           ];
@@ -439,11 +443,11 @@ export const generateRosterPDF = (options: RosterExportOptions): void => {
       margin: { left: margin, right: margin },
     });
 
-    cursorY = ((doc as any).lastAutoTable?.finalY ?? cursorY) + 18;
+    cursorY = ((doc as JsPdfWithAutoTable).lastAutoTable?.finalY ?? cursorY) + 18;
   }
 
   // Footer — placed just below the last table, clamped to the page (mirrors generateSchedulePDF)
-  const footerY = (doc as any).lastAutoTable?.finalY ?? cursorY;
+  const footerY = (doc as JsPdfWithAutoTable).lastAutoTable?.finalY ?? cursorY;
   doc.setFontSize(9);
   doc.setTextColor(100);
   doc.text(

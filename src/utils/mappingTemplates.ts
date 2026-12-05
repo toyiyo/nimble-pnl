@@ -1,5 +1,6 @@
 import { ColumnMapping } from '@/components/ColumnMappingDialog';
 import { supabase } from '@/integrations/supabase/client';
+import type { Json } from '@/integrations/supabase/types';
 
 export interface MappingTemplate {
   id?: string;
@@ -27,7 +28,7 @@ export async function saveMappingTemplate(
         restaurant_id: restaurantId,
         template_name: templateName,
         csv_headers: csvHeaders,
-        column_mappings: mappings as any, // Cast to Json type
+        column_mappings: mappings as unknown as Json, // Cast to Json type
         updated_at: new Date().toISOString(),
       }, {
         onConflict: 'restaurant_id,template_name',

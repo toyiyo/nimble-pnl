@@ -1,4 +1,5 @@
 import type { ShiftProtectionSettings } from '@/lib/shiftProtection';
+import type { Tables } from '@/integrations/supabase/types';
 
 // The compensation types, the employee status and the labor output types
 // moved to the shared labor engine. Re-export them so the old import path
@@ -244,8 +245,10 @@ export interface ScheduleChangeLog {
   changed_by: string | null;
   changed_at: string;
   reason: string | null;
-  before_data: any;
-  after_data: any;
+  /** A snapshot of the `shifts` row before the change. Null when the change has no old row. */
+  before_data: Tables<'shifts'> | null;
+  /** A snapshot of the `shifts` row after the change. Null for a delete. */
+  after_data: Tables<'shifts'> | null;
   employee?: Employee;
 }
 

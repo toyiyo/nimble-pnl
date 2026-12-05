@@ -1,9 +1,12 @@
 import { Query, QueryClientConfig } from "@tanstack/react-query";
 
+/** The fields of a query error that the retry rules read. */
+type QueryRetryError = Error & { status?: number; code?: string };
+
 export const queryClientConfig: QueryClientConfig = {
   defaultOptions: {
     queries: {
-      retry: (failureCount, error: any) => {
+      retry: (failureCount, error: QueryRetryError) => {
         // Don't retry 404s
         if (error?.status === 404 || error?.message?.includes('404')) return false;
 
@@ -20,7 +23,7 @@ export const queryClientConfig: QueryClientConfig = {
         // Default retry for other errors
         return failureCount < 3;
       },
-      retryDelay: (attemptIndex, error: any) => {
+      retryDelay: (attemptIndex, error: QueryRetryError) => {
         // Shorter delay for auth errors to allow token refresh to complete
         if (
              error?.message?.includes('JWT expired') ||

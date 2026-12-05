@@ -48,3 +48,33 @@ describe('fetchInventoryTransactions search term', () => {
     expect(calls[0]).not.toContain('performed_by');
   });
 });
+
+describe('fetchInventoryTransactions row shape', () => {
+  it('takes the first element when a join returns an array', async () => {
+    const rows: Array<{ id: string; product: unknown; supplier: unknown }> = [
+      {
+        id: 't1',
+        product: [{ id: 'p1', name: 'Flour' }],
+        supplier: [{ id: 's1', name: 'Mill Co' }],
+      },
+      {
+        id: 't2',
+        product: { id: 'p2', name: 'Sugar' },
+        supplier: null,
+      },
+    ];
+    const builder: Record<string, unknown> = {};
+    for (const m of ['select', 'eq', 'order', 'limit']) {
+      builder[m] = vi.fn(() => builder);
+    }
+    builder.then = (resolve: (v: unknown) => unknown) => resolve({ data: rows, error: null });
+    const client = { from: vi.fn(() => builder) } as unknown as Parameters<typeof fetchInventoryTransactions>[0];
+
+    const result = await fetchInventoryTransactions(client, { restaurantId: 'r1' });
+
+    expect(result).toEqual([
+      { id: 't1', product: { id: 'p1', name: 'Flour' }, supplier: { id: 's1', name: 'Mill Co' } },
+      { id: 't2', product: { id: 'p2', name: 'Sugar' }, supplier: null },
+    ]);
+  });
+});

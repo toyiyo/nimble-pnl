@@ -1,0 +1,126 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const { mockCreateWorker, worker } = vi.hoisted(() => ({
+  mockCreateWorker: vi.fn(),
+  worker: {
+    setParameters: vi.fn(),
+    recognize: vi.fn(),
+    terminate: vi.fn(),
+  },
+}));
+
+vi.mock('tesseract.js', () => ({ createWorker: mockCreateWorker }));
+
+import { ocrService } from '@/services/ocrService';
+
+/** jsdom never loads images. This stand-in fires onload as soon as `src` is set. */
+class FakeImage {
+  width = 2;
+  height = 2;
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  set src(_value: string) {
+    queueMicrotask(() => this.onload?.());
+  }
+}
+
+/** A white canvas: the preprocessing keeps every pixel white. */
+function makeContext() {
+  return {
+    filter: 'none',
+    drawImage: vi.fn(),
+    getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({
+      data: new Uint8ClampedArray(w * h * 4).fill(255),
+      width: w,
+      height: h,
+    })),
+    putImageData: vi.fn(),
+  };
+}
+
+const PROCESSED = new Blob(['processed'], { type: 'image/png' });
+const INPUT = new Blob(['raw'], { type: 'image/jpeg' });
+
+const BBOX_ACME = { x0: 1, y0: 2, x1: 30, y1: 12 };
+const BBOX_KETCHUP = { x0: 34, y0: 2, x1: 90, y1: 12 };
+
+describe('ocrService.extractText', () => {
+  let ctx: ReturnType<typeof makeContext>;
+
+  beforeEach(() => {
+    mockCreateWorker.mockReset().mockResolvedValue(worker);
+    worker.setParameters.mockReset().mockResolvedValue(undefined);
+    worker.recognize.mockReset();
+    worker.terminate.mockReset().mockResolvedValue(undefined);
+
+    ctx = makeContext();
+    vi.stubGlobal('Image', FakeImage);
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock');
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      ctx as unknown as CanvasRenderingContext2D,
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback: BlobCallback) => {
+      callback(PROCESSED);
+    });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    await ocrService.terminate();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('maps each recognized word to text, confidence and bbox', async () => {
+    worker.recognize.mockResolvedValue({
+      data: {
+        text: 'ACME KETCHUP',
+        confidence: 91,
+        words: [
+          { text: 'ACME', confidence: 95, bbox: BBOX_ACME, baseline: { x0: 0 }, symbols: [] },
+          { text: 'KETCHUP', confidence: 88, bbox: BBOX_KETCHUP, baseline: { x0: 0 }, symbols: [] },
+        ],
+      },
+    });
+
+    const result = await ocrService.extractText(INPUT);
+
+    expect(result).toEqual({
+      text: 'ACME KETCHUP',
+      confidence: 0.91,
+      words: [
+        { text: 'ACME', confidence: 95, bbox: BBOX_ACME },
+        { text: 'KETCHUP', confidence: 88, bbox: BBOX_KETCHUP },
+      ],
+    });
+    // The worker gets the preprocessed PNG, not the raw input.
+    expect(worker.recognize).toHaveBeenCalledWith(PROCESSED);
+    // A 2x2 image is scaled up 3 times before OCR.
+    expect(ctx.drawImage).toHaveBeenCalledWith(expect.any(FakeImage), 0, 0, 6, 6);
+  });
+
+  it('returns an empty word list when Tesseract returns no words', async () => {
+    worker.recognize.mockResolvedValue({ data: { text: 'ACME', confidence: 80 } });
+
+    const result = await ocrService.extractText(INPUT);
+
+    expect(result).toEqual({ text: 'ACME', confidence: 0.8, words: [] });
+  });
+
+  it('creates the worker once and creates a new one after terminate', async () => {
+    worker.recognize.mockResolvedValue({ data: { text: 'ACME', confidence: 80, words: [] } });
+
+    await ocrService.extractText(INPUT);
+    await ocrService.extractText(INPUT);
+
+    expect(mockCreateWorker).toHaveBeenCalledTimes(1);
+    expect(mockCreateWorker).toHaveBeenCalledWith('eng', 1, expect.objectContaining({ logger: expect.any(Function) }));
+    expect(worker.setParameters).toHaveBeenCalledWith(expect.objectContaining({ tessedit_pageseg_mode: '11' }));
+
+    await ocrService.terminate();
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+
+    await ocrService.extractText(INPUT);
+    expect(mockCreateWorker).toHaveBeenCalledTimes(2);
+  });
+});

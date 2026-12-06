@@ -106,3 +106,14 @@ export function missingTipParticipants(input: {
     .filter((e) => (input.shareCentsByEmployee[e.id] ?? 0) <= 0)
     .map((e) => ({ id: e.id, name: e.name, hours: input.hoursByEmployee[e.id] }));
 }
+
+/** Positions that do not share in tips by default (case is ignored). */
+const NON_TIPPED_POSITION = /\b(manager|owner)\b/i;
+
+/**
+ * The default of the "Shares in tips" switch for a new employee: off for a
+ * manager or owner position, on for every other position.
+ */
+export function defaultTipEligibleForPosition(position: string | null | undefined): boolean {
+  return !NON_TIPPED_POSITION.test(position ?? '');
+}

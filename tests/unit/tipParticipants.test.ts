@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  defaultTipEligibleForPosition,
   isTipEligible,
   missingTipParticipants,
   resolveTipParticipants,
@@ -162,5 +163,22 @@ describe('missingTipParticipants', () => {
     });
 
     expect(missing).toEqual([]);
+  });
+});
+
+describe('defaultTipEligibleForPosition', () => {
+  it.each([
+    ['Server', true],
+    ['Bartender', true],
+    ['', true],
+    [null, true],
+    ['Manager', false],
+    ['General manager', false],
+    ['Operations Manager', false],
+    ['OWNER', false],
+    ['Co-owner', false],
+    ['Managerial trainee', true],
+  ])('%s -> %s', (position, expected) => {
+    expect(defaultTipEligibleForPosition(position)).toBe(expected);
   });
 });

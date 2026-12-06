@@ -7,6 +7,7 @@ import { Lightbulb, Loader2, ChevronDown, ChevronUp } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { useProducts } from '@/hooks/useProducts';
+import type { Enums } from '@/integrations/supabase/types';
 
 interface RecipeSuggestionsProps {
   unmappedItems: string[];
@@ -66,11 +67,11 @@ export const RecipeSuggestions: React.FC<RecipeSuggestionsProps> = ({
       } else {
         throw new Error(data.error || 'Failed to generate recipe suggestion');
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error generating recipe suggestion:', error);
       toast({
         title: "Error generating suggestion",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     } finally {
@@ -109,7 +110,7 @@ export const RecipeSuggestions: React.FC<RecipeSuggestionsProps> = ({
             recipe_id: recipe.id,
             product_id: product.id,
             quantity: ingredient.quantity,
-            unit: ingredient.unit as any
+            unit: ingredient.unit as Enums<'measurement_unit'>
           };
         })
         .filter(Boolean);
@@ -135,11 +136,11 @@ export const RecipeSuggestions: React.FC<RecipeSuggestionsProps> = ({
       });
 
       onRecipeCreated();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error creating recipe:', error);
       toast({
         title: "Error creating recipe",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     }

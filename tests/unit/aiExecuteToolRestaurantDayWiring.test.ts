@@ -121,3 +121,18 @@ describe('executeGetScheduleOverview keeps its result below the connector limit'
     expect(body).not.toMatch(/compactConflictsToFit\(/);
   });
 });
+
+describe('executeGetAiInsights gets the restaurant time zone', () => {
+  // It calls executeGetKpis with restaurantTimeZone. Without the parameter,
+  // the name is not defined and every get_ai_insights call fails.
+  it('declares restaurantTimeZone as a parameter', () => {
+    const header = functionBody(source, 'executeGetAiInsights').split('{')[0];
+    expect(header).toMatch(/restaurantTimeZone: string/);
+  });
+
+  it('gets the time zone from the dispatcher', () => {
+    expect(source).toMatch(
+      /executeGetAiInsights\(args, restaurant_id, supabase, restaurantNow, restaurantTimeZone\)/,
+    );
+  });
+});

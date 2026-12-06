@@ -165,4 +165,59 @@ describe('salary bucket follows the type in effect each day', () => {
     expect(breakdown.salary.cost).toBeCloseTo(1400, 6);
     expect(breakdown.salary.employees).toBe(1);
   });
+
+  it('charges a daily rate only for the days in the range', () => {
+    // $150/day. In 23:00, break 23:30 to 00:30, out 01:30 (UTC).
+    const daily = employee({ id: 'emp-6', compensation_type: 'daily_rate', daily_rate_amount: 15000 });
+    const punches = [
+      punch('emp-6', 'clock_in', '2026-11-25T23:00:00Z'),
+      punch('emp-6', 'break_start', '2026-11-25T23:30:00Z'),
+      punch('emp-6', 'break_end', '2026-11-26T00:30:00Z'),
+      punch('emp-6', 'clock_out', '2026-11-26T01:30:00Z'),
+    ];
+    const oneDay = calculateHoursPerEmployee(
+      [daily], punches, new Date('2026-11-25T00:00:00Z'), new Date('2026-11-25T23:59:59.999Z'), 'UTC',
+    );
+    const twoDays = calculateHoursPerEmployee(
+      [daily], punches, new Date('2026-11-25T00:00:00Z'), new Date('2026-11-26T23:59:59.999Z'), 'UTC',
+    );
+    const aggregate = calculateActualLaborCost(
+      [daily], punches, new Date(2026, 10, 25), new Date(2026, 10, 25, 23, 59, 59, 999), 'UTC',
+    );
+
+    expect(oneDay[0].total_cost_cents).toBe(15000);
+    expect(oneDay[0].total_cost_cents).toBe(Math.round(aggregate.breakdown.daily_rate.cost * 100));
+    expect(twoDays[0].total_cost_cents).toBe(30000);
+  });
+
+  it('charges no daily rate for a shift with no time', () => {
+    const daily = employee({ id: 'emp-7', compensation_type: 'daily_rate', daily_rate_amount: 10000 });
+    const punches = [
+      punch('emp-7', 'clock_in', '2026-12-01T15:00:00Z'),
+      punch('emp-7', 'clock_out', '2026-12-01T15:00:00Z'),
+    ];
+
+    const [summary] = calculateHoursPerEmployee([daily], punches, WINDOW_START, WINDOW_END, CHI);
+    const { breakdown } = calculateActualLaborCost([daily], punches, PERIOD_START, PERIOD_END, CHI);
+
+    expect(summary.total_cost_cents).toBe(0);
+    expect(summary.days_worked).toBe(0);
+    expect(breakdown.daily_rate.cost).toBe(0);
+  });
+
+  it('gives a salary bucket equal to the sum of the rounded employee totals', () => {
+    // 100000 cents a week is 14285.71 cents a day. Each employee rounds to 14286.
+    const a = employee({ id: 'emp-8', compensation_type: 'salary', salary_amount: 100000, pay_period_type: 'weekly' });
+    const b = employee({ id: 'emp-9', compensation_type: 'salary', salary_amount: 100000, pay_period_type: 'weekly' });
+    const dayStart = new Date(2026, 11, 1);
+    const dayEnd = new Date(2026, 11, 1, 23, 59, 59, 999);
+
+    const rows = calculateHoursPerEmployee(
+      [a, b], [], new Date('2026-12-01T06:00:00Z'), new Date('2026-12-02T05:59:59.999Z'), CHI,
+    );
+    const { breakdown } = calculateActualLaborCost([a, b], [], dayStart, dayEnd, CHI);
+
+    expect(rows.map((r) => r.total_cost_cents)).toEqual([14286, 14286]);
+    expect(Math.round(breakdown.salary.cost * 100)).toBe(28572);
+  });
 });

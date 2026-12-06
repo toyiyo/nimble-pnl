@@ -13,12 +13,14 @@ import { format, startOfDay, endOfDay } from 'date-fns';
 import { formatCurrencyFromCents, formatAppliedRuleLabel, ruleAppliesTo, calculateTipSplitByHours, calculateTipSplitByRole, filterTipEligible, calculateTipSplitEven, calculatePercentagePoolAllocations, calculateTipSplitWithGuarantees, type PercentageAllocationResult, type GuaranteedParticipant, type RoleAllocationRule, type TipShare } from '@/utils/tipPooling';
 import { hoursFromPunches, mergeManualHours } from '@/utils/tipHours';
 import { missingTipParticipants, resolveTipParticipants, type MissingTipParticipant } from '@/utils/tipParticipants';
+import { exclusionsToStore, reasonedExclusionIds, type SplitExcluded } from '@/utils/tipExclusions';
 import { shouldHydrateTipSettings, tipSettingsKey, type TipSettingsFields } from '@/utils/tipSettingsSync';
 import { useToast } from '@/hooks/use-toast';
 import { useTipPoolSettings, type TipSource, type ShareMethod, type SplitCadence, type PoolingModel } from '@/hooks/useTipPoolSettings';
 import { useTipContributionPools } from '@/hooks/useTipContributionPools';
 import { useTipSplits, type TipSplitExclusionInput, type TipSplitWithItems } from '@/hooks/useTipSplits';
 import { useTipSplitParticipants } from '@/hooks/useTipSplitParticipants';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 import { useTipPayouts, type CreatePayoutsInput } from '@/hooks/useTipPayouts';
 import { usePOSTipsForDate } from '@/hooks/usePOSTips';
 import { useAutoSaveTipSettings } from '@/hooks/useAutoSaveTipSettings';
@@ -44,6 +46,7 @@ import {
   NewlyAddedBadge,
   TipAutoAddedBanner,
   TipExclusionReasonDialog,
+  TipExclusionsErrorAlert,
 } from '@/components/tips/TipParticipantNotices';
 import { bufferPunchFetchRange } from '@/utils/punchWindow';
 import { Info, Settings, RefreshCw, Clock, DollarSign } from 'lucide-react';
@@ -60,7 +63,6 @@ type ViewMode = 'overview' | 'daily' | 'distribution';
 
 type ShareRow = { employeeId: string; name: string; amountCents: number };
 /** Employee id -> reason. An empty reason means "left out, no hours". */
-type SplitExcluded = Record<string, string>;
 
 export function Tips() {
   // ============ Context Hooks ============
@@ -482,6 +484,14 @@ export function Tips() {
   // A save before the seed would delete the stored reasons.
   const exclusionsPending = exclusionSplitId !== null && seededExclusionsFor !== exclusionSplitId;
 
+  // A resumed split and its exclusions belong to one restaurant. Clear them
+  // when the user picks another restaurant.
+  useResetOnChange(restaurantId, () => {
+    setResumedSplitId(null);
+    setSplitExcluded({});
+    setSeededExclusionsFor(null);
+  });
+
   const resolvedParticipants = useMemo(
     () =>
       resolveTipParticipants({
@@ -646,11 +656,17 @@ export function Tips() {
     setShowReview(true);
   };
 
-  /** The exclusions to store: people with hours that were left out with a reason. */
-  const exclusionsFor = (excluded: SplitExcluded): TipSplitExclusionInput[] =>
-    Object.entries(excluded)
-      .filter(([id, reason]) => reason.trim() && (numericHours[id] ?? 0) > 0)
-      .map(([employee_id, reason]) => ({ employee_id, reason }));
+  /** The exclusions to store: each person left out with a reason. */
+  const exclusionsFor = (excluded: SplitExcluded): TipSplitExclusionInput[] => exclusionsToStore(excluded);
+
+  /** Eligible people with hours, no share and no reason. */
+  const missingFor = (shares: ShareRow[], excluded: SplitExcluded): MissingTipParticipant[] =>
+    missingTipParticipants({
+      employees: eligibleEmployees,
+      hoursByEmployee: numericHours,
+      shareCentsByEmployee: Object.fromEntries(shares.map(s => [s.employeeId, s.amountCents])),
+      excludedIds: reasonedExclusionIds(excluded),
+    });
 
   /**
    * A save stops when an eligible employee with hours gets $0 and has no
@@ -675,12 +691,7 @@ export function Tips() {
       return;
     }
     if (poolingModel === 'full_pool') {
-      const missing = missingTipParticipants({
-        employees: eligibleEmployees,
-        hoursByEmployee: numericHours,
-        shareCentsByEmployee: Object.fromEntries(shares.map(s => [s.employeeId, s.amountCents])),
-        excludedIds: Object.keys(splitExcluded).filter(id => splitExcluded[id].trim()),
-      });
+      const missing = missingFor(shares, splitExcluded);
       if (missing.length > 0) {
         setMissingPrompt({ status, shares, missing });
         return;
@@ -718,6 +729,13 @@ export function Tips() {
     missingPrompt.missing.forEach(m => { next[m.id] = reason; });
     setSplitExcluded(next);
     const { status, shares } = missingPrompt;
+    // Check again with the hours of now: an edit while the prompt was open
+    // can give hours to another person with no share.
+    const stillMissing = missingFor(shares, next);
+    if (stillMissing.length > 0) {
+      setMissingPrompt({ status, shares, missing: stillMissing });
+      return;
+    }
     setMissingPrompt(null);
     saveSplit(status, shares, next);
   };
@@ -914,13 +932,7 @@ export function Tips() {
           </Card>
         )}
 
-        {exclusionsError && (
-          <Alert variant="destructive">
-            <AlertDescription className="text-[13px]">
-              Could not load who was left out of this split. Saving is blocked until they load.
-            </AlertDescription>
-          </Alert>
-        )}
+        {exclusionsError && <TipExclusionsErrorAlert onRetry={() => refetchExclusions()} />}
 
         {!isPercentageContribution && <TipAutoAddedBanner names={newlyAddedNames} />}
 

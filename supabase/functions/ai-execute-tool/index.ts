@@ -1569,7 +1569,8 @@ async function executeGetAiInsights(
   args: any,
   restaurantId: string,
   supabase: any,
-  restaurantNow: Date
+  restaurantNow: Date,
+  restaurantTimeZone: string,
 ): Promise<any> {
   const { focus_area = 'overall_health' } = args;
 
@@ -4007,7 +4008,7 @@ serve(async (req) => {
         result = await executeGetFinancialStatement(args, restaurant_id, supabase);
         break;
       case 'get_ai_insights':
-        result = await executeGetAiInsights(args, restaurant_id, supabase, restaurantNow);
+        result = await executeGetAiInsights(args, restaurant_id, supabase, restaurantNow, restaurantTimeZone);
         break;
       case 'generate_report':
         result = await executeGenerateReport(args, restaurant_id, supabase);

@@ -282,20 +282,31 @@ function distributeFixedCosts(
   costType: 'salary' | 'contractor'
 ): Set<string> {
   const charged = new Set<string>();
+  const add = (dayData: DailyLaborCost, dollars: number) => {
+    if (costType === 'salary') {
+      dayData.salary_cost += dollars;
+    } else {
+      dayData.contractor_cost += dollars;
+    }
+    dayData.total_cost += dollars;
+  };
   employees.forEach(employee => {
+    let rawCents = 0;
+    let lastDay: DailyLaborCost | null = null;
     dateStrings.forEach(dateStr => {
       const dayData = dateMap.get(dateStr);
       if (!dayData) return;
-      const dayCost = fixedCostCentsForDay(employee, dateStr, costType) / 100;
-      if (dayCost <= 0) return;
+      const dayCents = fixedCostCentsForDay(employee, dateStr, costType);
+      if (dayCents <= 0) return;
       charged.add(employee.id);
-      if (costType === 'salary') {
-        dayData.salary_cost += dayCost;
-      } else {
-        dayData.contractor_cost += dayCost;
-      }
-      dayData.total_cost += dayCost;
+      rawCents += dayCents;
+      lastDay = dayData;
+      add(dayData, dayCents / 100);
     });
+    // The per-employee total (calculateSalaryForPeriod) rounds to the cent.
+    // Put the same rounding on the last charged day, so the sum of the
+    // employee rows equals the bucket total.
+    if (lastDay) add(lastDay, (Math.round(rawCents) - rawCents) / 100);
   });
   return charged;
 }
@@ -555,8 +566,9 @@ export function calculateActualLaborCost(
     if (!employeeHours) return;
 
     periods.forEach(period => {
-      // Skip break periods - only count actual work time
-      if (period.isBreak) {
+      // Skip break periods - only count actual work time. A period with no
+      // time (clock-in and clock-out at the same instant) is not a work day.
+      if (period.isBreak || period.hours <= 0) {
         return;
       }
       
@@ -696,8 +708,10 @@ export function calculateHoursPerEmployee(
   // See the comment at the calculateSalaryForPeriod/calculateContractorPayForPeriod
   // call sites below for why this conversion is needed. Hoisted out of the
   // per-employee loop since startDate/endDate/timezone don't vary per employee.
-  const businessDayStart = parseDateOnly(toBusinessDay(startDate, timezone));
-  const businessDayEnd = parseDateOnly(toBusinessDay(endDate, timezone));
+  const firstDay = toBusinessDay(startDate, timezone);
+  const lastDay = toBusinessDay(endDate, timezone);
+  const businessDayStart = parseDateOnly(firstDay);
+  const businessDayEnd = parseDateOnly(lastDay);
 
   return employees.map((employee) => {
     const punches = punchesByEmployee.get(employee.id) ?? [];
@@ -719,14 +733,16 @@ export function calculateHoursPerEmployee(
     let totalHours = 0;
 
     periods.forEach((period) => {
-      if (period.isBreak) return;
+      if (period.isBreak || period.hours <= 0) return;
       const startDay = toBusinessDay(period.clockIn ?? period.startTime, timezone);
       hoursPerDay[startDay] = (hoursPerDay[startDay] ?? 0) + period.hours;
       totalHours += period.hours;
 
-      businessDaysBetween(period.startTime, period.endTime, timezone).forEach((day) =>
-        activeDays.add(day)
-      );
+      // A segment after a break can end on a day after the range. Charge
+      // only the days in the range, as calculateActualLaborCost does.
+      businessDaysBetween(period.startTime, period.endTime, timezone).forEach((day) => {
+        if (day >= firstDay && day <= lastDay) activeDays.add(day);
+      });
     });
 
     const daysWorked = activeDays.size;

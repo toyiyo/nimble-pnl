@@ -5,6 +5,7 @@ import {
   MissingTipParticipantsDialog,
   TipAutoAddedBanner,
   TipExclusionReasonDialog,
+  TipExclusionsErrorAlert,
 } from '@/components/tips/TipParticipantNotices';
 
 describe('TipAutoAddedBanner', () => {
@@ -85,5 +86,15 @@ describe('MissingTipParticipantsDialog', () => {
       <MissingTipParticipantsDialog missing={[]} onAddThem={vi.fn()} onExcludeAnyway={vi.fn()} onCancel={vi.fn()} />,
     );
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('TipExclusionsErrorAlert', () => {
+  it('reads the exclusions again from the Try again button', () => {
+    const onRetry = vi.fn();
+    render(<TipExclusionsErrorAlert onRetry={onRetry} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('You cannot save until they load.');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

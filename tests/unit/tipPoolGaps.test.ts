@@ -190,6 +190,21 @@ describe('fetchTipPoolGaps', () => {
     expect(calls.find((c) => c.table === 'tip_pool_settings')?.filters).toContainEqual(['eq', ['active', true]]);
   });
 
+  it('reads every page of exclusions past the 1000-row cap', async () => {
+    // 1,200 exclusions of other people come first; the trainee row is last.
+    const others = Array.from({ length: 1200 }, (_, i) => ({ tip_split_id: 'split-1201', employee_id: `a${String(i).padStart(4, '0')}` }));
+    const { client, calls } = fakeClient({
+      employees,
+      time_punches: punches,
+      tip_split_exclusions: [...others, { tip_split_id: 'split-1201', employee_id: 'trainee' }],
+    });
+
+    const rows = await fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits, timeZone: CHI });
+
+    expect(rows.map((r) => r.employee_id)).toEqual(['susannah']);
+    expect(calls.filter((c) => c.table === 'tip_split_exclusions')).toHaveLength(2);
+  });
+
   it('makes no query when there are no splits', async () => {
     const { client, calls } = fakeClient({});
     await expect(fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits: [], timeZone: CHI })).resolves.toEqual([]);

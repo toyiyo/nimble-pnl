@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Mock } from 'vitest';
 import React, { ReactNode } from 'react';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -70,9 +71,29 @@ const createMockFile = (name: string = 'test.jpg', size: number = 1024, type: st
   return file;
 };
 
+// The mocked Supabase storage chain and query chain. Each method is a Vitest mock.
+interface MockStorageChain {
+  upload: Mock;
+  download: Mock;
+  getPublicUrl: Mock;
+  createSignedUrl: Mock;
+  remove: Mock;
+}
+
+interface MockFromChain {
+  select: Mock;
+  eq: Mock;
+  order: Mock;
+  insert: Mock;
+  delete: Mock;
+  single: Mock;
+  data?: unknown;
+  error?: Error;
+}
+
 describe('useAssetPhotos Hook', () => {
-  let mockStorageChain: any;
-  let mockFromChain: any;
+  let mockStorageChain: MockStorageChain;
+  let mockFromChain: MockFromChain;
 
   beforeEach(() => {
     vi.clearAllMocks();

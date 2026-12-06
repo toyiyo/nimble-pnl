@@ -6,7 +6,7 @@ import { GroupedUnitSelector } from '@/components/GroupedUnitSelector';
 describe('GroupedUnitSelector', () => {
   beforeAll(() => {
     // JSDOM may not implement scrollIntoView used by Radix; mock it to avoid errors
-    (HTMLElement.prototype as any).scrollIntoView = () => {};
+    HTMLElement.prototype.scrollIntoView = () => {};
   });
 
   it('shows conversion badges when productSizeUnit is provided and units are compatible', async () => {

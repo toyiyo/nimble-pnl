@@ -45,8 +45,8 @@ function mockRevenueBreakdown() {
     error: null,
     refetch: vi.fn(),
     // The mock sets only the fields this test reads, not the hook's full
-    // return type. The `any` cast skips the missing-field type error.
-  } as any);
+    // return type. The `unknown` cast skips the missing-field type error.
+  } as unknown as ReturnType<typeof useRevenueBreakdown>);
 }
 
 function mockPeriodMetrics(laborCost: number) {
@@ -87,8 +87,8 @@ function mockPeriodMetrics(laborCost: number) {
     error: null,
     refetch: vi.fn(),
     // The mock sets only the fields this test reads, not the hook's full
-    // return type. The `any` cast skips the missing-field type error.
-  } as any);
+    // return type. The `unknown` cast skips the missing-field type error.
+  } as unknown as ReturnType<typeof usePeriodMetrics>);
 }
 
 function mockCostsFromSource(pendingTotal: number, actualTotal: number) {
@@ -114,8 +114,8 @@ function mockCostsFromSource(pendingTotal: number, actualTotal: number) {
     error: null,
     refetch: vi.fn(),
     // The mock sets only the fields this test reads, not the hook's full
-    // return type. The `any` cast skips the missing-field type error.
-  } as any);
+    // return type. The `unknown` cast skips the missing-field type error.
+  } as unknown as ReturnType<typeof useCostsFromSource>);
 }
 
 /** Find the rendered row (desktop table view) whose label text matches. */

@@ -2,8 +2,9 @@ import React from "react";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import Customers from "@/pages/Customers";
+import type { Customer } from "@/hooks/useCustomers";
 
-let mockCustomers: any[] = [];
+let mockCustomers: Partial<Customer>[] = [];
 let mockRole = "owner";
 const usePaymentSetupMock = vi.fn(() => ({ state: "not_started", isSheetOpen: false }));
 

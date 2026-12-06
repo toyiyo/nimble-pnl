@@ -214,7 +214,7 @@ describe('ReceiptMappingReview - SonarQube Fixes', () => {
       // handleUnitChange was replaced by direct calls to handleItemUpdate
       // This is the pattern that should be used
       
-      const mockHandleItemUpdate = (itemId: string, updates: Record<string, any>) => {
+      const mockHandleItemUpdate = (itemId: string, updates: Record<string, unknown>) => {
         return { itemId, ...updates };
       };
       

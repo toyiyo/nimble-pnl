@@ -1,6 +1,8 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { PrepRecipeDialog } from '@/components/prep/PrepRecipeDialog';
+import type { PrepRecipe } from '@/hooks/usePrepRecipes';
+import type { Product } from '@/hooks/useProducts';
 
 describe('PrepRecipeDialog - cost preview', () => {
   it('shows per-ingredient cost and inventory deduction for a filled product', async () => {
@@ -27,14 +29,14 @@ describe('PrepRecipeDialog - cost preview', () => {
       ingredients: [
         { id: 'i1', product_id: 'p1', quantity: 1.5, unit: 'fl oz' },
       ],
-    } as any;
+    } as PrepRecipe;
 
     render(
       <PrepRecipeDialog
         open={true}
         onOpenChange={() => {}}
         onSubmit={async () => {}}
-        products={products as any}
+        products={products as Product[]}
         editingRecipe={editingRecipe}
       />
     );
@@ -46,14 +48,14 @@ describe('PrepRecipeDialog - cost preview', () => {
   });
 
   it('shows placeholder when product is not selected', async () => {
-    const products: any[] = [];
+    const products: Product[] = [];
     const editingRecipe = {
       id: 'r2',
       name: 'Empty Recipe',
       default_yield: 1,
       default_yield_unit: 'unit',
       ingredients: [{ id: 'i2', product_id: '', quantity: 2, unit: 'kg' }],
-    } as any;
+    } as PrepRecipe;
 
     render(
       <PrepRecipeDialog

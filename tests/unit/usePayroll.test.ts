@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { aggregateTips, computeTipTotals } from '@/hooks/usePayroll';
+import type { Employee } from '@/types/scheduling';
 
 describe('aggregateTips', () => {
   it('combines tip_split_items and employee_tips (cents) and returns cents', () => {
@@ -30,9 +31,9 @@ describe('aggregateTips', () => {
 
 describe('computeTipTotals', () => {
   it('falls back to split totals when no items exist and only one employee', () => {
-    const employees = [{ id: 'emp1' } as any];
-    const tipItems: any[] = []; // simulate missing tip_split_items rows
-    const employeeTips: any[] = [];
+    const employees = [{ id: 'emp1' } as Employee];
+    const tipItems: Parameters<typeof computeTipTotals>[0] = []; // simulate missing tip_split_items rows
+    const employeeTips: Parameters<typeof computeTipTotals>[1] = [];
     const tipSplits = [
       { id: 's1', total_amount: 50000 },
       { id: 's2', total_amount: 50000 },
@@ -46,11 +47,11 @@ describe('computeTipTotals', () => {
 
   it('evenly allocates split totals to multiple employees when items are missing', () => {
     const employees = [
-      { id: 'emp1', status: 'active' } as any,
-      { id: 'emp2', status: 'active' } as any,
+      { id: 'emp1', status: 'active' } as Employee,
+      { id: 'emp2', status: 'active' } as Employee,
     ];
-    const tipItems: any[] = []; // missing items
-    const employeeTips: any[] = [];
+    const tipItems: Parameters<typeof computeTipTotals>[0] = []; // missing items
+    const employeeTips: Parameters<typeof computeTipTotals>[1] = [];
     const tipSplits = [{ id: 's1', total_amount: 50000 }]; // 50000 cents ($500)
 
     const map = computeTipTotals(tipItems, employeeTips, tipSplits, employees);

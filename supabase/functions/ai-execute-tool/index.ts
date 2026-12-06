@@ -2544,7 +2544,8 @@ async function executeGetTipSummary(
   args: any,
   restaurantId: string,
   supabase: any,
-  restaurantNow: Date
+  restaurantNow: Date,
+  restaurantTimeZone: string
 ): Promise<any> {
   const { period, start_date, end_date, status_filter = 'all' } = args;
   const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
@@ -2599,6 +2600,15 @@ async function executeGetTipSummary(
 
   const totalTipsCents = allSplits.reduce((sum: number, s: any) => sum + s.total_amount, 0);
 
+  // Eligible employees with hours on a split day who got no share and have
+  // no exclusion reason: the same rule as the web Tips page.
+  const { fetchTipPoolGaps } = await import('../_shared/tipPoolGaps.ts');
+  const eligibleWithHoursNotInPool = await fetchTipPoolGaps(supabase, {
+    restaurantId,
+    splits: allSplits,
+    timeZone: restaurantTimeZone,
+  });
+
   return {
     ok: true,
     data: {
@@ -2616,9 +2626,15 @@ async function executeGetTipSummary(
         .map(([id, data]) => ({ employee_id: id, name: data.name, total: data.total / 100 }))
         .sort((a, b) => b.total - a.total)
         .slice(0, 10),
+      tz: restaurantTimeZone,
+      eligible_with_hours_not_in_pool: eligibleWithHoursNotInPool,
     },
     evidence: [
       { table: 'tip_splits', summary: `${allSplits.length} tip splits from ${startDateStr} to ${endDateStr}` },
+      {
+        table: 'time_punches',
+        summary: `${eligibleWithHoursNotInPool.length} tip-eligible employee-days with hours and no share (${restaurantTimeZone} days)`,
+      },
     ],
   };
 }
@@ -4016,7 +4032,7 @@ serve(async (req) => {
         result = await executeGetPayrollSummary(args, restaurant_id, supabase, restaurantTimeZone, restaurantNow);
         break;
       case 'get_tip_summary':
-        result = await executeGetTipSummary(args, restaurant_id, supabase, restaurantNow);
+        result = await executeGetTipSummary(args, restaurant_id, supabase, restaurantNow, restaurantTimeZone);
         break;
       case 'get_pending_outflows':
         result = await executeGetPendingOutflows(args, restaurant_id, supabase);

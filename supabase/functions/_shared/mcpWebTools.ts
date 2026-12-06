@@ -13,6 +13,7 @@ import { runWeekTemplateTool } from './mcpWeekTemplateTools.ts';
 import { runEmployeeTool } from './mcpEmployeeTools.ts';
 import { runTimePunchTool } from './mcpTimePunchTools.ts';
 import { runShiftBatchTool } from './mcpShiftBatchTools.ts';
+import { runTipTool } from './mcpTipTools.ts';
 
 export { isWebTool, gateDenial } from './mcpWebToolDefs.ts';
 
@@ -29,6 +30,7 @@ const GROUPS: { names: readonly string[]; run: GroupRunner }[] = [
     names: ['swap_shifts', 'batch_update_shifts', 'list_shift_trades', 'approve_shift_trade', 'decline_shift_trade'],
     run: runShiftBatchTool,
   },
+  { names: ['set_tip_pool_participants', 'allocate_tips', 'reopen_tip_split'], run: runTipTool },
 ];
 
 /**

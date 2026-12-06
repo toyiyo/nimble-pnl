@@ -18,6 +18,11 @@ export interface FakeOptions {
   userId?: string | null;
   /** An error that a read of the table gives. */
   readErrors?: Record<string, { code?: string; message: string }>;
+  /**
+   * When true, an update changes the matched rows and gives them back, as
+   * `.update().select()` does. Default false: an update gives no rows.
+   */
+  applyUpdates?: boolean;
 }
 
 export interface Recorded {
@@ -93,6 +98,11 @@ export function makeFakeSupabase(options: FakeOptions = {}) {
         return { data: structuredClone(rows), error: null };
       }
       recorded.writes.push({ table, kind, values, filters: [...filters] });
+      if (kind === 'update' && options.applyUpdates) {
+        const hit = (tables[table] ?? []).filter((r) => filters.every((f) => matches(r, f)));
+        for (const r of hit) Object.assign(r, values as Row);
+        return { data: structuredClone(hit), error: null };
+      }
       return { data: [], error: null };
     };
 

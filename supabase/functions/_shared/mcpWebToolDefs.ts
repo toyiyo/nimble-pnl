@@ -11,11 +11,12 @@ import type { ToolDefinition } from './tools-registry.ts';
 
 /** A capability gate (`user_has_capability`) or a role gate (`user_restaurants.role`). */
 export type WebToolGate =
-  | { capability: 'view:scheduling' | 'edit:scheduling' }
+  | { capability: 'view:scheduling' | 'edit:scheduling' | 'edit:tips' }
   | { roles: readonly string[] };
 
 const VIEW_SCHEDULING: WebToolGate = { capability: 'view:scheduling' };
 const EDIT_SCHEDULING: WebToolGate = { capability: 'edit:scheduling' };
+const EDIT_TIPS: WebToolGate = { capability: 'edit:tips' };
 /** The roles of the `time_punches` UPDATE and DELETE policies, and of the history INSERT policy. */
 const OWNER_MANAGER: WebToolGate = { roles: ['owner', 'manager'] };
 
@@ -366,7 +367,86 @@ export const SHIFT_BATCH_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
 ];
 
+const EXCLUDE_PROPERTY = {
+  type: 'array',
+  description:
+    'Tip-eligible employees with hours on the day who get no share, each with a reason. The reason is saved for the audit.',
+  items: {
+    type: 'object',
+    properties: {
+      employee_id: { type: 'string', description: 'The id of the employee.' },
+      reason: { type: 'string', description: 'Why the employee gets no share. Max 500 characters.' },
+    },
+    required: ['employee_id', 'reason'],
+  },
+};
+
+export const TIP_TOOL_DEFINITIONS: ToolDefinition[] = [
+  {
+    name: 'set_tip_pool_participants',
+    description:
+      'Set the saved tip team of the restaurant: the default list of a tip split. Only tip-eligible employees ' +
+      '(active, not salaried, tip eligible) can be in it. An eligible employee with hours on a split day joins that ' +
+      `split also when not in the team, unless excluded with a reason. ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        employee_ids: { type: 'array', items: { type: 'string' }, description: 'The ids of the whole new team.' },
+        ...FLOW_PROPERTIES,
+      },
+      required: ['employee_ids'],
+    },
+  },
+  {
+    name: 'allocate_tips',
+    description:
+      'Split the tips of one day and save the split as a draft or approved, as the Tips page does. hours: the ' +
+      'saved team plus each eligible employee with hours, by hours worked on the restaurant day. manual: the given ' +
+      'amounts. Each eligible employee with hours who gets no share needs an exclude entry with a reason, else the ' +
+      'call gives TIP_PARTICIPANT_MISSING with the list. The split, the shares, and the exclusions are one atomic ' +
+      `write. An approved split must be reopened first. An archived split is locked. ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        split_date: { type: 'string', format: 'date', description: 'The restaurant day, YYYY-MM-DD.' },
+        total_amount: { type: 'number', description: 'The tips to split, in dollars.' },
+        share_method: { type: 'string', enum: ['hours', 'manual'], description: 'Default hours.' },
+        amounts: {
+          type: 'array',
+          description: 'For manual: the share of each employee in dollars. The sum must be total_amount.',
+          items: {
+            type: 'object',
+            properties: { employee_id: { type: 'string' }, amount: { type: 'number' } },
+            required: ['employee_id', 'amount'],
+          },
+        },
+        exclude: EXCLUDE_PROPERTY,
+        status: { type: 'string', enum: ['draft', 'approved'], description: 'Default draft. approved puts the tips in payroll.' },
+        tip_source: { type: 'string', enum: ['manual', 'pos'], description: 'Where the total comes from. Default manual.' },
+        notes: { type: 'string', description: 'Notes on the split. Max 500 characters.' },
+        ...FLOW_PROPERTIES,
+      },
+      required: ['split_date', 'total_amount'],
+    },
+  },
+  {
+    name: 'reopen_tip_split',
+    description:
+      'Reopen an approved tip split: its status goes back to draft, and its tips leave payroll until a new ' +
+      `approval. An archived split is locked for payroll and stays closed. ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        split_id: { type: 'string', description: 'The id of the approved split.' },
+        ...FLOW_PROPERTIES,
+      },
+      required: ['split_id'],
+    },
+  },
+];
+
 const ALL_DEFINITIONS: ToolDefinition[] = [
+  ...TIP_TOOL_DEFINITIONS,
   ...WEEK_TEMPLATE_TOOL_DEFINITIONS,
   ...EMPLOYEE_TOOL_DEFINITIONS,
   ...TIME_PUNCH_TOOL_DEFINITIONS,
@@ -389,6 +469,9 @@ export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = {
   list_shift_trades: VIEW_SCHEDULING,
   approve_shift_trade: EDIT_SCHEDULING,
   decline_shift_trade: EDIT_SCHEDULING,
+  set_tip_pool_participants: EDIT_TIPS,
+  allocate_tips: EDIT_TIPS,
+  reopen_tip_split: EDIT_TIPS,
 };
 
 /** The web tools that change data. */
@@ -404,6 +487,9 @@ export const WEB_WRITE_TOOL_NAMES: readonly string[] = [
   'batch_update_shifts',
   'approve_shift_trade',
   'decline_shift_trade',
+  'set_tip_pool_participants',
+  'allocate_tips',
+  'reopen_tip_split',
 ];
 
 export function isWebTool(name: string): boolean {

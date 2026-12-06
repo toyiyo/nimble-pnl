@@ -111,7 +111,13 @@ export async function fetchTipPoolGaps(
   const bounds = restaurantDayBounds(days[0], days[days.length - 1], timeZone);
   const fetchEnd = new Date(bounds.end.getTime() + OVERNIGHT_BUFFER_HOURS * 3600 * 1000);
 
-  const [employeesRes, punchesRes, exclusionsRes] = await Promise.all([
+  const [settingsRes, employeesRes, punchesRes, exclusionsRes] = await Promise.all([
+    supabase
+      .from('tip_pool_settings')
+      .select('pooling_model')
+      .eq('restaurant_id', restaurantId)
+      .eq('active', true)
+      .maybeSingle(),
     supabase
       .from('employees')
       .select('id, name, status, compensation_type, tip_eligible')
@@ -123,6 +129,12 @@ export async function fetchTipPoolGaps(
       .in('tip_split_id', splits.map((s) => s.id)),
   ]);
 
+  if (settingsRes.error) throw new Error(`Failed to fetch tip pool settings: ${settingsRes.error.message}`);
+  // The web Tips page checks for missing people only in the full pool model
+  // (Tips.tsx requestSave). A percentage contribution split pays the people
+  // in its contribution pools, so a worker with no share is not a gap.
+  const poolingModel = (settingsRes.data as { pooling_model?: string } | null)?.pooling_model ?? 'full_pool';
+  if (poolingModel !== 'full_pool') return [];
   if (employeesRes.error) throw new Error(`Failed to fetch employees: ${employeesRes.error.message}`);
   if (exclusionsRes.error) throw new Error(`Failed to fetch tip exclusions: ${exclusionsRes.error.message}`);
 

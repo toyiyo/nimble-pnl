@@ -118,8 +118,8 @@ export function useTipSplits(restaurantId: string | null, startDate?: string, en
 
   // The Tips page reads the exclusions and the previous split with these keys.
   const invalidateParticipantQueries = () => {
-    queryClient.invalidateQueries({ queryKey: ['tip-split-exclusions'] });
-    queryClient.invalidateQueries({ queryKey: ['tip-split-previous-participants'] });
+    void queryClient.invalidateQueries({ queryKey: ['tip-split-exclusions'] });
+    void queryClient.invalidateQueries({ queryKey: ['tip-split-previous-participants'] });
   };
   const { toast } = useToast();
 

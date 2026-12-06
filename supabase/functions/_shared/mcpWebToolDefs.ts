@@ -445,7 +445,47 @@ export const TIP_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
 ];
 
+const RANGE_PROPERTIES = {
+  start_date: { type: 'string', format: 'date', description: 'The first restaurant day, YYYY-MM-DD. Default today.' },
+  end_date: { type: 'string', format: 'date', description: 'The last restaurant day, YYYY-MM-DD. Default start_date. Max 31 days.' },
+};
+
+export const REPORT_TOOL_DEFINITIONS: ToolDefinition[] = [
+  {
+    name: 'get_attendance_exceptions',
+    description:
+      'Find the attendance problems of a date range: the schedule against the time punches. Flags: late_in and ' +
+      'early_in (more than 10 min), late_out (more than 30 min), early_out (more than 10 min), no_show, ' +
+      'unscheduled_punch, long_day (more than 10 h worked on one day), and overtime_week (more than 40 h in the ' +
+      'Monday-to-Sunday week). Each shift and punch is on the restaurant day of its start. Times are restaurant ' +
+      'local time, with a tz field. Read only.',
+    parameters: {
+      type: 'object',
+      properties: {
+        ...RANGE_PROPERTIES,
+        employee_id: { type: 'string', description: 'Only this employee.' },
+      },
+    },
+  },
+  {
+    name: 'get_coverage_gaps',
+    description:
+      'Find the time spans in which an area had fewer people clocked in than on the schedule, with the missing ' +
+      'employees. Areas come from the employee area. Only the past is checked: an employee who is clocked in ' +
+      'counts as present until now. Times are restaurant local time, with a tz field. Read only.',
+    parameters: {
+      type: 'object',
+      properties: {
+        ...RANGE_PROPERTIES,
+        area: { type: 'string', description: 'Only this area, for example FOH or BOH.' },
+        min_minutes: { type: 'integer', description: 'The shortest gap in the result, 1 to 240. Default 15.' },
+      },
+    },
+  },
+];
+
 const ALL_DEFINITIONS: ToolDefinition[] = [
+  ...REPORT_TOOL_DEFINITIONS,
   ...TIP_TOOL_DEFINITIONS,
   ...WEEK_TEMPLATE_TOOL_DEFINITIONS,
   ...EMPLOYEE_TOOL_DEFINITIONS,
@@ -472,6 +512,8 @@ export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = {
   set_tip_pool_participants: EDIT_TIPS,
   allocate_tips: EDIT_TIPS,
   reopen_tip_split: EDIT_TIPS,
+  get_attendance_exceptions: OWNER_MANAGER,
+  get_coverage_gaps: OWNER_MANAGER,
 };
 
 /** The web tools that change data. */

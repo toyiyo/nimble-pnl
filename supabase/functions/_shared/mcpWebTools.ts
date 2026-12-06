@@ -14,6 +14,7 @@ import { runEmployeeTool } from './mcpEmployeeTools.ts';
 import { runTimePunchTool } from './mcpTimePunchTools.ts';
 import { runShiftBatchTool } from './mcpShiftBatchTools.ts';
 import { runTipTool } from './mcpTipTools.ts';
+import { runAttendanceReport } from './mcpAttendanceReports.ts';
 
 export { isWebTool, gateDenial } from './mcpWebToolDefs.ts';
 
@@ -31,6 +32,7 @@ const GROUPS: { names: readonly string[]; run: GroupRunner }[] = [
     run: runShiftBatchTool,
   },
   { names: ['set_tip_pool_participants', 'allocate_tips', 'reopen_tip_split'], run: runTipTool },
+  { names: ['get_attendance_exceptions', 'get_coverage_gaps'], run: runAttendanceReport },
 ];
 
 /**

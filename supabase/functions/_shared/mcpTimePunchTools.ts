@@ -120,18 +120,12 @@ async function nearbyPunches(ctx: WebToolContext, employeeId: string, at: string
   );
 }
 
-interface PunchLike {
-  id: unknown;
-  punch_type: unknown;
-  punch_time: unknown;
-}
-
 /**
  * Warnings for the punch sequence after the change: two punches of the same
  * type in a row, and a punch after now. The web app shows these as broken
  * shifts. The write still runs.
  */
-function sequenceWarnings(punches: PunchLike[], changedId: string, now: Date): Row[] {
+function sequenceWarnings(punches: Row[], changedId: string, now: Date): Row[] {
   const sorted = [...punches].sort((a, b) => Date.parse(String(a.punch_time)) - Date.parse(String(b.punch_time)));
   const index = sorted.findIndex((p) => p.id === changedId);
   const warnings: Row[] = [];

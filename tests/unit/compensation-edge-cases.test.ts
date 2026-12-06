@@ -1337,6 +1337,37 @@ describe('Validation Edge Cases', () => {
       expect(snapshot.hourly_rate).toBe(1000);
     });
 
+    it('uses the current record when no history entry has the current compensation_type (stale salary only)', () => {
+      // History holds only a salary row, but the employee is hourly now. The
+      // switch to hourly wrote no history row. The salary row is stale: it
+      // must not charge a salary for any day after it.
+      const employee = createEmployee({
+        compensation_type: 'hourly',
+        hourly_rate: 1000,
+        salary_amount: 60000,
+        pay_period_type: 'weekly',
+        compensation_history: [
+          {
+            id: 's-stale',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'salary',
+            amount_cents: 60000,
+            pay_period_type: null,
+            effective_date: '2026-04-11',
+            created_at: '2026-04-11T00:00:00Z',
+          },
+        ],
+      });
+
+      const snapshot = resolveCompensationForDate(employee, '2026-11-26');
+      expect(snapshot.compensation_type).toBe('hourly');
+      expect(snapshot.hourly_rate).toBe(1000);
+      expect(
+        calculateSalaryForPeriod(employee, new Date(2026, 10, 23), new Date(2026, 11, 6)),
+      ).toBe(0);
+    });
+
     it('falls back to a mismatched-type entry when no matching-type entry exists on or before the date (legitimate comp-type transition)', () => {
       // Employee started on salary in Jan, switched to hourly in April. A Feb shift
       // still correctly resolves to the salary rate in effect at that time.

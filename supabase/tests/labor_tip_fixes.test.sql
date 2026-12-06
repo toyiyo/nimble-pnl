@@ -8,7 +8,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(18);
+SELECT plan(20);
 
 INSERT INTO auth.users (id, email) VALUES
   ('d1000000-0000-0000-0000-0000000000aa', 'labor-tip-fixes-a@example.test'),
@@ -30,8 +30,30 @@ VALUES
 -- ---------------------------------------------------------------------------
 -- 1. employees trigger
 -- ---------------------------------------------------------------------------
+-- History: one salary row with no period, one with its own period.
+INSERT INTO employee_compensation_history
+  (employee_id, restaurant_id, compensation_type, amount_cents, pay_period_type, effective_date)
+VALUES
+  ('d1000000-0000-0000-0000-000000000010', 'd1000000-0000-0000-0000-000000000001',
+   'salary', 60000, NULL, '2026-01-01'),
+  ('d1000000-0000-0000-0000-000000000010', 'd1000000-0000-0000-0000-000000000001',
+   'salary', 80000, 'monthly', '2026-06-01');
+
 UPDATE employees SET compensation_type = 'hourly'
 WHERE id = 'd1000000-0000-0000-0000-000000000010';
+
+SELECT is(
+  (SELECT pay_period_type FROM employee_compensation_history
+   WHERE employee_id = 'd1000000-0000-0000-0000-000000000010' AND effective_date = '2026-01-01'),
+  'weekly',
+  'salary -> hourly copies the old pay_period_type onto a salary history row with none'
+);
+SELECT is(
+  (SELECT pay_period_type FROM employee_compensation_history
+   WHERE employee_id = 'd1000000-0000-0000-0000-000000000010' AND effective_date = '2026-06-01'),
+  'monthly',
+  'salary -> hourly keeps the pay_period_type of a history row that has one'
+);
 
 SELECT is(
   (SELECT salary_amount FROM employees WHERE id = 'd1000000-0000-0000-0000-000000000010'),

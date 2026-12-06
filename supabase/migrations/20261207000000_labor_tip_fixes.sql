@@ -5,6 +5,8 @@
 --    stale salary fields. The web form sends `undefined` for them, and
 --    supabase-js drops undefined keys, so the old salary stayed on the row and
 --    a stale history row could charge it again.
+--    Before it clears pay_period_type, it copies the value onto the salary
+--    history rows that have none, so earlier salary days keep a period.
 --    Contractor, daily-rate, and hourly fields stay: the record is their only
 --    source (history has no interval column), and no other type reads them.
 -- 2. tip_split_exclusions: the reason a manager left a tip-eligible employee
@@ -26,6 +28,16 @@ AS $$
 BEGIN
   IF OLD.compensation_type = 'salary'
      AND NEW.compensation_type IS DISTINCT FROM OLD.compensation_type THEN
+    -- A salary history row with no pay_period_type reads the employee's
+    -- field. Copy the field onto those rows first, so the earlier salary
+    -- days keep their pay period after the field is cleared.
+    IF OLD.pay_period_type IS NOT NULL THEN
+      UPDATE public.employee_compensation_history
+      SET pay_period_type = OLD.pay_period_type
+      WHERE employee_id = OLD.id
+        AND compensation_type = 'salary'
+        AND pay_period_type IS NULL;
+    END IF;
     NEW.salary_amount := NULL;
     NEW.pay_period_type := NULL;
     NEW.allocate_daily := NULL;

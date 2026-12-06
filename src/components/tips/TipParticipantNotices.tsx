@@ -43,6 +43,26 @@ export function TipAutoAddedBanner({ names }: Readonly<{ names: string[] }>) {
   );
 }
 
+/** The saved exclusions did not load. A save waits until they load. */
+export function TipExclusionsErrorAlert({ onRetry }: Readonly<{ onRetry: () => void }>) {
+  return (
+    <Alert variant="destructive">
+      <AlertDescription className="text-[13px]">
+        Could not load who was left out of this split. You cannot save until they load.
+      </AlertDescription>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={onRetry}
+        className="mt-2 h-8 px-3 rounded-lg text-[13px] font-medium"
+      >
+        Try again
+      </Button>
+    </Alert>
+  );
+}
+
 export function NewlyAddedBadge() {
   return (
     <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground shrink-0">

@@ -6,6 +6,7 @@
  * no exclusion reason on the split. It uses the same participant rule as the
  * web Tips page (labor/tipParticipants.ts).
  */
+import { asPagedRows, fetchAllRows } from './labor/fetchAllRows.ts';
 import { parseWorkPeriods } from './labor/payrollCalculations.ts';
 import { toBusinessDay } from './labor/restaurantClock.ts';
 import { missingTipParticipants, type TipParticipantEmployee } from './labor/tipParticipants.ts';
@@ -91,6 +92,21 @@ export function findTipPoolGaps(input: {
   return rows;
 }
 
+/** Read every row of a query in pages. `what` names the rows in an error. */
+async function readAllPages<T>(
+  what: string,
+  buildPage: (from: number, to: number) => unknown,
+): Promise<T[]> {
+  try {
+    const { rows, capped } = await fetchAllRows<T>((from, to) => asPagedRows<T>(buildPage(from, to)));
+    if (capped) throw new Error('the range has too many rows. Use a shorter period');
+    return rows;
+  } catch (error) {
+    const message = (error as { message?: string } | null)?.message ?? String(error);
+    throw new Error(`Failed to fetch ${what}: ${message}`);
+  }
+}
+
 /**
  * Read the employees, punches and exclusions for the splits, and return the
  * gap rows. The caller already read the splits with their items.
@@ -118,15 +134,26 @@ export async function fetchTipPoolGaps(
       .eq('restaurant_id', restaurantId)
       .eq('active', true)
       .maybeSingle(),
-    supabase
-      .from('employees')
-      .select('id, name, status, compensation_type, tip_eligible')
-      .eq('restaurant_id', restaurantId),
+    readAllPages<TipParticipantEmployee>('employees', (from, to) =>
+      supabase
+        .from('employees')
+        .select('id, name, status, compensation_type, tip_eligible')
+        .eq('restaurant_id', restaurantId)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
     fetchPunchPages(supabase, restaurantId, bounds.start.toISOString(), fetchEnd.toISOString()),
-    supabase
-      .from('tip_split_exclusions')
-      .select('tip_split_id, employee_id')
-      .in('tip_split_id', splits.map((s) => s.id)),
+    // A long period can hold more than 1000 exclusion rows. The order is on
+    // the unique key (tip_split_id, employee_id), so the pages do not overlap.
+    readAllPages<{ tip_split_id: string; employee_id: string }>('tip exclusions', (from, to) =>
+      supabase
+        .from('tip_split_exclusions')
+        .select('tip_split_id, employee_id')
+        .in('tip_split_id', splits.map((s) => s.id))
+        .order('tip_split_id', { ascending: true })
+        .order('employee_id', { ascending: true })
+        .range(from, to),
+    ),
   ]);
 
   if (settingsRes.error) throw new Error(`Failed to fetch tip pool settings: ${settingsRes.error.message}`);
@@ -135,17 +162,15 @@ export async function fetchTipPoolGaps(
   // in its contribution pools, so a worker with no share is not a gap.
   const poolingModel = (settingsRes.data as { pooling_model?: string } | null)?.pooling_model ?? 'full_pool';
   if (poolingModel !== 'full_pool') return [];
-  if (employeesRes.error) throw new Error(`Failed to fetch employees: ${employeesRes.error.message}`);
-  if (exclusionsRes.error) throw new Error(`Failed to fetch tip exclusions: ${exclusionsRes.error.message}`);
 
   const excludedBySplit: Record<string, string[]> = {};
-  for (const row of (exclusionsRes.data ?? []) as Array<{ tip_split_id: string; employee_id: string }>) {
+  for (const row of exclusionsRes) {
     (excludedBySplit[row.tip_split_id] ??= []).push(row.employee_id);
   }
 
   return findTipPoolGaps({
     splits,
-    employees: employeesRes.data ?? [],
+    employees: employeesRes,
     hours: hoursByEmployeeDay(punchesRes, timeZone),
     excludedBySplit,
   });

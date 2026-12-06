@@ -7,8 +7,9 @@
  * - selected: the saved team (eligible only), plus every eligible employee
  *   with hours on the split day, minus the excluded employees.
  * - autoAdded: selected, with hours, and not in the saved team.
- * - newlyAdded: autoAdded and not in the previous split. With no previous
- *   split, nobody is new.
+ * - newlyAdded: selected, with hours, and not in the previous split. It does
+ *   not use the saved team, because an empty saved team selects everyone.
+ *   With no previous split, nobody is new.
  */
 
 export interface TipParticipantEmployee {
@@ -80,10 +81,8 @@ export function resolveTipParticipants(input: ResolveTipParticipantsInput): Reso
     if (!saved.has(employee.id) && !worked) continue;
 
     selectedIds.push(employee.id);
-    if (!saved.has(employee.id)) {
-      autoAddedIds.push(employee.id);
-      if (previous && !previous.has(employee.id)) newlyAddedIds.push(employee.id);
-    }
+    if (worked && !saved.has(employee.id)) autoAddedIds.push(employee.id);
+    if (worked && previous && !previous.has(employee.id)) newlyAddedIds.push(employee.id);
   }
 
   return { selectedIds, autoAddedIds, newlyAddedIds };

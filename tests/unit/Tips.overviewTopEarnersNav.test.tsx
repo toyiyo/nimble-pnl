@@ -60,6 +60,16 @@ vi.mock('@/hooks/useTipSplits', () => ({
   }),
 }));
 
+vi.mock('@/hooks/useTipSplitParticipants', () => ({
+  useTipSplitParticipants: () => ({
+    previousSplitEmployeeIds: null,
+    isPreviousLoading: false,
+    previousError: null,
+    savedExclusions: [],
+    isExclusionsLoading: false,
+  }),
+}));
+
 vi.mock('@/hooks/useTipPayouts', () => ({
   useTipPayouts: () => ({
     payouts: [],

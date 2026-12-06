@@ -98,6 +98,33 @@ describe('resolveTipParticipants', () => {
     expect(result.newlyAddedIds).toEqual([]);
   });
 
+  it('badges a new worker even when the saved team holds everyone', () => {
+    // An empty saved list selects every eligible employee on the page.
+    const result = resolveTipParticipants({
+      employees,
+      savedTeamIds: ['saved', 'new-with-hours', 'new-no-hours', 'excluded'],
+      hoursByEmployee: hours,
+      excludedIds: ['excluded'],
+      previousSplitEmployeeIds: ['saved'],
+    });
+
+    expect(result.autoAddedIds).toEqual([]);
+    expect(result.newlyAddedIds).toEqual(['new-with-hours']);
+  });
+
+  it('does not badge a saved member with no hours', () => {
+    const result = resolveTipParticipants({
+      employees,
+      savedTeamIds: ['new-no-hours'],
+      hoursByEmployee: {},
+      excludedIds: [],
+      previousSplitEmployeeIds: [],
+    });
+
+    expect(result.selectedIds).toEqual(['new-no-hours']);
+    expect(result.newlyAddedIds).toEqual([]);
+  });
+
   it('drops a saved team id that is no longer eligible', () => {
     const result = resolveTipParticipants({
       employees,

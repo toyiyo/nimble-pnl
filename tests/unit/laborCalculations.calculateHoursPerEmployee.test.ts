@@ -203,7 +203,10 @@ describe('calculateHoursPerEmployee', () => {
       expect(contractor.total_cost_cents).toBeLessThan(80000);
 
       // Invariant: per-employee totals sum back to the aggregate by comp type.
-      const { breakdown } = calculateActualLaborCost(employees, punches, start, end, 'UTC');
+      // calculateActualLaborCost takes day tokens (local midnight), not instants.
+      const { breakdown } = calculateActualLaborCost(
+        employees, punches, new Date(2026, 4, 14), new Date(2026, 4, 20, 23, 59, 59), 'UTC',
+      );
       const hourlyTotalCents = summaries
         .filter((s) => s.compensation_type === 'hourly')
         .reduce((sum, s) => sum + s.total_cost_cents, 0);

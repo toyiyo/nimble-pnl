@@ -24,6 +24,8 @@ function makeOcr(result: OCRResult) {
 
 const fetchMock = vi.fn<(input: string, init?: RequestInit) => Promise<Response>>();
 const IMAGE = new Blob(['img'], { type: 'image/png' });
+/** A UPCItemDB answer with HTTP 200 and no product. */
+const UPC_NO_ITEMS = { code: 'OK', total: 0, items: [] };
 
 beforeEach(() => {
   // The singleton also keeps an in-memory cache, so each test uses its own GTIN.
@@ -109,6 +111,68 @@ describe('productLookupService.lookupProduct', () => {
       '❌ UPCItemDB lookup failed:',
       expect.objectContaining({ message: 'HTTP 503: Service Unavailable' }),
     );
+  });
+
+  it('falls back to Open Food Facts when UPCItemDB answers OK with no items', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(UPC_NO_ITEMS))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          status: 1,
+          product: {
+            product_name: 'Peanut Butter',
+            brands: 'Acme',
+            quantity: '16 oz',
+            categories: 'Spreads, Nut butters',
+            image_front_url: 'https://off.example/pb.png',
+          },
+        }),
+      );
+
+    const result = await productLookupService.lookupProduct('0002223334');
+
+    expect(result).toEqual({
+      gtin: '0002223334',
+      gtin14: '0002223334',
+      product_name: 'Peanut Butter',
+      brand: 'Acme',
+      package_size: '16 oz',
+      package_size_value: 16,
+      package_size_unit: 'oz',
+      category: 'Spreads',
+      image_url: 'https://off.example/pb.png',
+      source: 'openfoodfacts',
+      confidence_score: 0.85,
+      resolution: 'external',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toBe('https://world.openfoodfacts.org/api/v2/product/0002223334.json');
+    // An empty answer is not a failure, so the code logs no error.
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('maps an Open Food Facts product that has no optional fields', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(UPC_NO_ITEMS))
+      .mockResolvedValueOnce(jsonResponse({ status: 1, product: { product_name: 'Plain Crackers' } }));
+
+    const result = await productLookupService.lookupProduct('0003334445');
+
+    // toStrictEqual also checks the keys: the mapper keeps each optional key with the value undefined.
+    expect(result).toStrictEqual({
+      gtin: '0003334445',
+      gtin14: '0003334445',
+      product_name: 'Plain Crackers',
+      brand: undefined,
+      package_size: undefined,
+      package_size_value: undefined,
+      package_size_unit: undefined,
+      category: undefined,
+      image_url: undefined,
+      source: 'openfoodfacts',
+      confidence_score: 0.85,
+      resolution: 'external',
+    });
   });
 
   it('returns the local catalog match and does not call the network', async () => {

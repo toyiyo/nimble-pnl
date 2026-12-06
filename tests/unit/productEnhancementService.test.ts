@@ -85,4 +85,32 @@ describe('ProductEnhancementService.enhanceProduct', () => {
     expect(result).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('returns null and skips the AI step when the search returns an empty result list', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ results: [] }));
+
+    const result = await ProductEnhancementService.enhanceProduct(PRODUCT);
+
+    expect(result).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends no "undefined" text to the AI step when a result has no title, snippet or content', async () => {
+    const enhanced = { brand: 'Acme' };
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({
+          results: [{ title: 'Acme Ham', snippet: 'Sliced' }, { url: 'https://c.example' }],
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ enhancedData: enhanced }));
+
+    const result = await ProductEnhancementService.enhanceProduct(PRODUCT);
+
+    expect(result).toEqual(enhanced);
+    const { searchText } = sentBody(1);
+    // The result with no text gives one space (empty title, space, empty snippet). The join adds one more space.
+    expect(searchText).toBe('Acme Ham Sliced  ');
+    expect(searchText).not.toContain('undefined');
+  });
 });

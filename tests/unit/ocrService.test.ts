@@ -11,6 +11,17 @@ const { mockCreateWorker, worker } = vi.hoisted(() => ({
 
 vi.mock('tesseract.js', () => ({ createWorker: mockCreateWorker }));
 
+type InvokeResult = { data: { text?: string; confidence?: number } | null; error: { message: string } | null };
+
+const { mockInvoke } = vi.hoisted(() => ({
+  mockInvoke: vi.fn<(name: string, options: { body: { imageData: string } }) => Promise<InvokeResult>>(),
+}));
+
+// The enhanced OCR step imports the client with a dynamic import. This mock also applies to that import.
+vi.mock('@/integrations/supabase/client', () => ({
+  supabase: { functions: { invoke: mockInvoke } },
+}));
+
 import { ocrService } from '@/services/ocrService';
 
 /** jsdom never loads images. This stand-in fires onload as soon as `src` is set. */
@@ -125,5 +136,59 @@ describe('ocrService.extractText', () => {
 
     await ocrService.extractText(INPUT);
     expect(mockCreateWorker).toHaveBeenCalledTimes(2);
+  });
+
+  // The code tries the enhanced OCR step when the confidence is below 0.6 or the text is blank.
+  describe('enhanced OCR fallback', () => {
+    const DATA_URL = 'data:image/png;base64,AAAA';
+
+    beforeEach(() => {
+      mockInvoke.mockReset();
+      vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(DATA_URL);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    it('returns the enhanced result when Tesseract gives blank text with high confidence', async () => {
+      worker.recognize.mockResolvedValue({ data: { text: '   ', confidence: 95 } });
+      mockInvoke.mockResolvedValue({ data: { text: 'ACME KETCHUP', confidence: 0.9 }, error: null });
+
+      const result = await ocrService.extractText(INPUT);
+
+      expect(result).toEqual({ text: 'ACME KETCHUP', confidence: 0.9, words: [] });
+      expect(mockInvoke).toHaveBeenCalledWith('grok-ocr', { body: { imageData: DATA_URL } });
+    });
+
+    it('returns the enhanced result when Tesseract gives text with zero confidence', async () => {
+      worker.recognize.mockResolvedValue({ data: { text: 'ACM3 KETCHUP', confidence: 0 } });
+      // The enhanced result has no confidence, so the code uses 0.8.
+      mockInvoke.mockResolvedValue({ data: { text: 'ACME KETCHUP' }, error: null });
+
+      const result = await ocrService.extractText(INPUT);
+
+      expect(result).toEqual({ text: 'ACME KETCHUP', confidence: 0.8, words: [] });
+      expect(mockInvoke).toHaveBeenCalledWith('grok-ocr', { body: { imageData: DATA_URL } });
+    });
+
+    it('returns the Tesseract result when the enhanced OCR step fails', async () => {
+      worker.recognize.mockResolvedValue({ data: { text: 'ACM3', confidence: 0 } });
+      mockInvoke.mockResolvedValue({ data: null, error: { message: 'boom' } });
+
+      const result = await ocrService.extractText(INPUT);
+
+      expect(result).toEqual({ text: 'ACM3', confidence: 0, words: [] });
+      expect(mockInvoke).toHaveBeenCalledWith('grok-ocr', { body: { imageData: DATA_URL } });
+      expect(console.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ message: 'boom' }));
+    });
+
+    it('returns the Tesseract result when the enhanced result has blank text', async () => {
+      worker.recognize.mockResolvedValue({ data: { text: 'ACM3', confidence: 40 } });
+      mockInvoke.mockResolvedValue({ data: { text: '  ', confidence: 0.9 }, error: null });
+
+      const result = await ocrService.extractText(INPUT);
+
+      expect(result).toEqual({ text: 'ACM3', confidence: 0.4, words: [] });
+      expect(mockInvoke).toHaveBeenCalledWith('grok-ocr', { body: { imageData: DATA_URL } });
+    });
   });
 });

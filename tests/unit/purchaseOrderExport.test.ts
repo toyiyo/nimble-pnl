@@ -75,6 +75,13 @@ const PO: PurchaseOrderViewModel = {
   budgetRemaining: 50,
 };
 
+/** Export a copy of PO with the given lines. Return the body that the line-item table gets. */
+function exportLineRows(lines: PurchaseOrderLine[]): string[][] | undefined {
+  exportPurchaseOrderToPDF({ ...PO, lines }, 'Test Bistro', { 'sup-1': 'Fresh Farms' });
+  expect(mockAutoTable).toHaveBeenCalledTimes(1);
+  return mockAutoTable.mock.calls[0][1].body;
+}
+
 describe('exportPurchaseOrderToPDF', () => {
   beforeEach(() => {
     docs.length = 0;
@@ -104,5 +111,33 @@ describe('exportPurchaseOrderToPDF', () => {
     exportPurchaseOrderToPDF(PO, 'Test Bistro', { 'sup-1': 'Fresh Farms' });
 
     expect(mockAutoTable.mock.calls[0][1].body).toEqual([['1', 'Tomatoes', 'Fresh Farms', 'case', '$25.00', '6', '$150.00']]);
+  });
+
+  it('sends an empty table body when the order has no lines', () => {
+    expect(exportLineRows([])).toEqual([]);
+  });
+
+  it('writes Unknown when the line has no supplier or the supplier has no name', () => {
+    const rows = exportLineRows([
+      { ...LINE, id: 'line-2', item_name: 'Basil', supplier_id: null },
+      { ...LINE, id: 'line-3', item_name: 'Garlic', supplier_id: 'sup-9' },
+    ]);
+
+    expect(rows).toEqual([
+      ['1', 'Basil', 'Unknown', 'case', '$25.00', '6', '$150.00'],
+      ['2', 'Garlic', 'Unknown', 'case', '$25.00', '6', '$150.00'],
+    ]);
+  });
+
+  it('writes Unit when the line has no unit label', () => {
+    const rows = exportLineRows([{ ...LINE, unit_label: null }]);
+
+    expect(rows).toEqual([['1', 'Tomatoes', 'Fresh Farms', 'Unit', '$25.00', '6', '$150.00']]);
+  });
+
+  it('writes $0.00 for a zero unit cost and a zero line total', () => {
+    const rows = exportLineRows([{ ...LINE, unit_cost: 0, quantity: 2, line_total: 0 }]);
+
+    expect(rows).toEqual([['1', 'Tomatoes', 'Fresh Farms', 'case', '$0.00', '2', '$0.00']]);
   });
 });

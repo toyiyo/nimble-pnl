@@ -55,6 +55,45 @@ describe('getConsumptionTrends', () => {
     expect(record.orders).toEqual([['created_at', { ascending: true }]]);
   });
 
+  it('keeps a row with zero amounts and a row with no total_cost, with cost 0', async () => {
+    const client = makeLaborStubClient({
+      inventory_transactions: [
+        {
+          restaurant_id: 'rest-1',
+          transaction_type: 'usage',
+          created_at: '2026-03-08T09:00:00Z',
+          quantity: 0,
+          total_cost: 0,
+          product: { name: 'Salt' },
+        },
+        {
+          restaurant_id: 'rest-1',
+          transaction_type: 'usage',
+          created_at: '2026-03-08T10:00:00Z',
+          quantity: -3,
+          product: { name: 'Pepper' },
+        },
+      ],
+    });
+
+    const trends = await getConsumptionTrends(asSupabase(client), 'rest-1');
+
+    // toEqual compares numbers with Object.is. Math.abs gives +0, so these rows match a plain 0.
+    expect(trends).toEqual([
+      { ingredient_name: 'Salt', date: '2026-03-08', quantity_used: 0, cost: 0 },
+      { ingredient_name: 'Pepper', date: '2026-03-08', quantity_used: 3, cost: 0 },
+    ]);
+  });
+
+  it('filters from the current time when daysBack is 0', async () => {
+    const client = makeLaborStubClient({});
+
+    await expect(getConsumptionTrends(asSupabase(client), 'rest-1', 0)).resolves.toEqual([]);
+
+    const [record] = client.recordsFor('inventory_transactions');
+    expect(filterValue(record, 'gte', 'created_at')).toBe('2026-03-10T12:00:00.000Z');
+  });
+
   it('returns an empty list when the query returns no rows', async () => {
     const client = makeLaborStubClient({});
 

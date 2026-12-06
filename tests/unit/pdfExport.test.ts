@@ -38,9 +38,22 @@ vi.mock('jspdf', () => ({
 vi.mock('jspdf-autotable', () => ({ default: mockAutoTable }));
 
 import { generateFinancialReportPDF } from '@/utils/pdfExport';
+import type { PDFExportOptions } from '@/utils/pdfExport';
 
 function startYOfCall(index: number): number | undefined {
   return mockAutoTable.mock.calls[index][1].startY;
+}
+
+/** Make a report with no metrics, so the main table is the first table. Return the body of that table. */
+function mainTableBody(data: PDFExportOptions['data']): string[][] | undefined {
+  generateFinancialReportPDF({
+    title: 'Income Statement',
+    restaurantName: 'Test Bistro',
+    data,
+    filename: 'report.pdf',
+  });
+  expect(mockAutoTable).toHaveBeenCalledTimes(1);
+  return mockAutoTable.mock.calls[0][1].body;
 }
 
 describe('generateFinancialReportPDF', () => {
@@ -115,5 +128,24 @@ describe('generateFinancialReportPDF', () => {
     expect(doc.addPage).toHaveBeenCalledTimes(1);
     expect(doc.text).toHaveBeenCalledWith('Section B', 14, 20);
     expect(startYOfCall(2)).toBe(26);
+  });
+
+  it('sends an empty main table body when the data is empty', () => {
+    expect(mainTableBody([])).toEqual([]);
+  });
+
+  it('writes $0.00 for 0, an empty cell for no amount, and a minus sign for a negative amount', () => {
+    const body = mainTableBody([
+      { label: 'Comps', amount: 0 },
+      { label: 'Expenses' },
+      { label: 'Refunds', amount: -12.5 },
+    ]);
+
+    // The code checks `amount !== undefined`, so 0 is formatted and an omitted amount is not.
+    expect(body).toEqual([
+      ['Comps', '$0.00'],
+      ['Expenses', ''],
+      ['Refunds', '-$12.50'],
+    ]);
   });
 });

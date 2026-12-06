@@ -47,6 +47,19 @@ describe('exportToCSV', () => {
     expect(dl.revoke).toHaveBeenCalledWith('blob:mock');
   });
 
+  it('writes null as an empty cell and keeps 0 and a negative number as text', async () => {
+    const dl = stubDownload();
+
+    exportToCSV({
+      data: [{ name: null, qty: 0, delta: -3.5 }],
+      filename: 'falsy.csv',
+      headers: ['name', 'qty', 'delta'],
+    });
+
+    // The code fills a cell with `??`. A change to `||` makes the 0 cell empty.
+    expect(await readBlobText(dl.getBlob())).toBe('﻿name,qty,delta\r\n,0,-3.5');
+  });
+
   it('writes the header row when the data is empty', async () => {
     const dl = stubDownload();
 

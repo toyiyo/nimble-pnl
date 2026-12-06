@@ -48,7 +48,7 @@ export const useSSO = () => {
       console.log(`Initiating SSO for ${email} with provider ${provider}`);
       
       // Use Supabase's built-in OAuth providers
-      let oauthProvider: 'google' | 'github' | 'azure' | 'linkedin_oidc';
+      let oauthProvider: Parameters<typeof signInWithOAuthNative>[0];
       
       switch (provider.toLowerCase()) {
         case 'google':
@@ -74,7 +74,7 @@ export const useSSO = () => {
           break;
       }
 
-      const { error } = await signInWithOAuthNative(oauthProvider as 'google' | 'github' | 'azure' | 'linkedin_oidc', postAuthRedirectPath());
+      const { error } = await signInWithOAuthNative(oauthProvider, postAuthRedirectPath());
 
       if (error) {
         throw error;

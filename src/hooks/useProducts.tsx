@@ -3,8 +3,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/use-toast';
 import { useInventoryAudit } from '@/hooks/useInventoryAudit';
-import { sanitizeForOrFilter } from '@/lib/utils';
 import type { Json } from '@/integrations/supabase/types';
+import { sanitizeForOrFilter } from '@/lib/utils';
 
 /** The fields that the error helpers read from a Supabase or fetch error. */
 interface SupabaseErrorLike {

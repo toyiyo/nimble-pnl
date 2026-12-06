@@ -4,6 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useToast } from '@/hooks/use-toast';
 import { UnifiedSaleItem, POSSystemType } from '@/types/pos';
+import type { GroupedSaleItem } from './useUnifiedSalesGrouped';
 import { createMappedItemNamesSet, hasRecipeMappingFromSet } from '@/utils/recipeMapping';
 
 // Increased from 200 to 500 - virtualization makes larger pages safe
@@ -23,14 +24,6 @@ type UseUnifiedSalesOptions = {
 export type UnifiedSalesPage = {
   sales: UnifiedSaleItem[];
   hasMore: boolean;
-};
-
-/** One row of getSalesGroupedByItem: the totals for one item name. */
-type ItemSalesGroup = {
-  item_name: string;
-  total_quantity: number;
-  total_revenue: number;
-  sale_count: number;
 };
 
 export const useUnifiedSales = (restaurantId: string | null, options: UseUnifiedSalesOptions = {}) => {
@@ -355,7 +348,7 @@ export const useUnifiedSales = (restaurantId: string | null, options: UseUnified
       acc[key].total_revenue += sale.totalPrice || 0;
       acc[key].sale_count += 1;
       return acc;
-    }, {} as Record<string, ItemSalesGroup>);
+    }, {} as Record<string, GroupedSaleItem>);
 
     return Object.values(grouped);
   }, [flatSales]);

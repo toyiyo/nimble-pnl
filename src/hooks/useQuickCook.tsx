@@ -3,9 +3,9 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useToast } from './use-toast';
 import { PrepRecipe } from './usePrepRecipes';
+import type { Enums } from '@/integrations/supabase/types';
 import { IngredientUnit } from '@/lib/recipeUnits';
 import { calculateIngredientsCost, calculateIngredientCost } from '@/lib/prepCostCalculation';
-import type { Enums, TablesInsert } from '@/integrations/supabase/types';
 
 export interface QuickCookIngredient {
   product_id: string;
@@ -207,19 +207,19 @@ export const useQuickCook = (restaurantId: string | null) => {
         }
 
         // Step 2: Create production run at 1X yield
-        const { data: run, error: runError } = await (supabase
+        const { data: run, error: runError } = await supabase
           .from('production_runs')
           .insert({
             restaurant_id: restaurantId,
             prep_recipe_id: recipe.id,
             status: 'in_progress',
             target_yield: recipe.default_yield,
-            target_yield_unit: recipe.default_yield_unit,
+            target_yield_unit: recipe.default_yield_unit as Enums<'measurement_unit'>,
             notes: 'Quick cook (1X)',
             created_by: user.id,
-          } as TablesInsert<'production_runs'>)
+          })
           .select()
-          .single());
+          .single();
 
         if (runError) throw runError;
 
@@ -256,13 +256,13 @@ export const useQuickCook = (restaurantId: string | null) => {
             product_id: ing.product_id,
             expected_quantity: ing.quantity,
             actual_quantity: ing.quantity,
-            unit: ing.unit,
+            unit: ing.unit as Enums<'measurement_unit'>,
             variance_percent: 0,
           }));
 
-          const { error: ingredientError } = await (supabase
+          const { error: ingredientError } = await supabase
             .from('production_run_ingredients')
-            .insert(ingredientRows as TablesInsert<'production_run_ingredients'>[]));
+            .insert(ingredientRows);
 
           if (ingredientError) {
             await cleanupOrphanedRun(run.id);

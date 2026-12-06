@@ -119,7 +119,7 @@ export function reduceRevenueBreakdownPassThrough(
 // ---------------------------------------------------------------------------
 
 /** The fields of an adjustment row that mergeCategorizedAdjustments reads. */
-interface CategorizedAdjustmentRow {
+interface AdjustmentRow {
   adjustment_type?: string | null;
   total_price?: number | null;
   is_categorized?: boolean | null;
@@ -128,13 +128,13 @@ interface CategorizedAdjustmentRow {
     account_code: string;
     account_name: string;
     account_type: string;
-    account_subtype: string;
+    account_subtype: string | null;
   } | null;
 }
 
 export function mergeCategorizedAdjustments(
   categoryMap: Map<string, RevenueCategory>,
-  adjustments: CategorizedAdjustmentRow[] | null
+  adjustments: AdjustmentRow[] | null
 ) {
   const categorizedAdjustments = (adjustments || []).filter((a) => a.is_categorized && a.chart_account);
   categorizedAdjustments.forEach((adj) => {

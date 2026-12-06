@@ -226,6 +226,23 @@ describe('useTemplateDeletionImpact', () => {
     }
   });
 
+  it('treats null claims data and null open-shifts data as empty lists', async () => {
+    const claimsBuilder = makeQueryBuilder({ data: null, error: null });
+    const shiftsBuilder = makeQueryBuilder({ count: 3, error: null });
+    mockFromByTable(claimsBuilder, shiftsBuilder);
+    mockSupabase.rpc.mockResolvedValue({ data: null, error: null });
+
+    const { result } = renderHook(() => useTemplateDeletionImpact('r1', 't1'), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.scheduledShiftsKept).toBe(3));
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.pendingClaims).toEqual({ count: 0, names: [] });
+    expect(result.current.upcomingOpenSpots).toBe(0);
+  });
+
   it('surfaces an error when the pending-claims read fails', async () => {
     const claimsBuilder = makeQueryBuilder({ data: null, error: { message: 'claims boom' } });
     const shiftsBuilder = makeQueryBuilder({ count: 0, error: null });

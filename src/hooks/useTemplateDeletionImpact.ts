@@ -58,14 +58,12 @@ async function fetchTemplateDeletionImpact(
   if (shiftsResult.error) throw shiftsResult.error;
   if (openShiftsResult.error) throw openShiftsResult.error;
 
-  const claimRows = (claimsResult.data ?? []) as {
-    employee: { name: string } | null;
-  }[];
+  const claimRows: { employee: { name: string } | null }[] = claimsResult.data ?? [];
   const names = claimRows
     .map((row) => row.employee?.name)
     .filter((name): name is string => Boolean(name));
 
-  const openShiftRows = (openShiftsResult.data ?? []) as OpenShift[];
+  const openShiftRows: OpenShift[] = openShiftsResult.data ?? [];
   const upcomingOpenSpots = openShiftRows
     .filter((row) => row.template_id === templateId)
     .reduce((sum, row) => sum + row.open_spots, 0);

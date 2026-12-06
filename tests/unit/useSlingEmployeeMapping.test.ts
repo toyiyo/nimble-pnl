@@ -251,6 +251,39 @@ describe('useSlingEmployeeMapping', () => {
         act(() => result.current.fetchSlingUsersAndEmployees())
       ).rejects.toThrow('Failed to fetch employees: permission denied');
     });
+
+    it('treats null sling_users data as an empty list', async () => {
+      const slingChain = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+      };
+      slingChain.eq
+        .mockReturnValueOnce(slingChain)
+        .mockResolvedValueOnce({ data: null, error: null });
+
+      const empChain = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockResolvedValue({ data: mockEmployees, error: null }),
+      };
+
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'sling_users') return slingChain;
+        if (table === 'employees_secure') return empChain;
+        return mockFromChain;
+      });
+
+      const { result } = renderHook(() => useSlingEmployeeMapping(RESTAURANT_ID), {
+        wrapper: createWrapper(),
+      });
+
+      await act(async () => {
+        await result.current.fetchSlingUsersAndEmployees();
+      });
+
+      expect(result.current.slingUsers).toEqual([]);
+      expect(result.current.existingEmployees).toEqual(mockEmployees);
+      expect(mockMatchEmployees).toHaveBeenCalledWith([], mockEmployees);
+    });
   });
 
   // =========================================================================

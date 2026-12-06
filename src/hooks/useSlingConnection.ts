@@ -27,7 +27,7 @@ export function useSlingConnection(restaurantId?: string | null) {
 
   const { data: connection, isLoading: loading } = useQuery({
     queryKey: ['sling-connection', restaurantId],
-    queryFn: async () => {
+    queryFn: async (): Promise<SlingConnection | null> => {
       if (!restaurantId) {
         return null;
       }
@@ -43,7 +43,7 @@ export function useSlingConnection(restaurantId?: string | null) {
         throw error;
       }
 
-      return data as SlingConnection | null;
+      return data;
     },
     enabled: !!restaurantId,
     staleTime: 30000,

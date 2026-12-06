@@ -5,11 +5,11 @@ import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useToast } from '@/hooks/use-toast';
+import type { TablesInsert } from '@/integrations/supabase/types';
 import { MEASUREMENT_UNITS, type IngredientUnit } from '@/lib/recipeUnits';
 import { computeLineCost } from '@/lib/recipeYield';
 import { fetchAllRows, type PagedResult } from '@/utils/fetchAllRows';
 import { fetchInChunks } from '@/utils/fetchInChunks';
-import type { TablesInsert } from '@/integrations/supabase/types';
 
 export interface Recipe {
   id: string;
@@ -745,9 +745,9 @@ export const useRecipes = (restaurantId: string | null) => {
             recipe_id: recipe.id,
           }));
 
-          const { error: ingredientsError } = await (supabase
+          const { error: ingredientsError } = await supabase
             .from('recipe_ingredients')
-            .insert(ingredients as TablesInsert<'recipe_ingredients'>[]));
+            .insert(ingredients as TablesInsert<'recipe_ingredients'>[]);
 
           if (ingredientsError) throw ingredientsError;
         }
@@ -846,9 +846,9 @@ export const useRecipes = (restaurantId: string | null) => {
           recipe_id: recipeId,
         }));
 
-        const { error: insertError } = await (supabase
+        const { error: insertError } = await supabase
           .from('recipe_ingredients')
-          .insert(ingredientsWithRecipeId as TablesInsert<'recipe_ingredients'>[]));
+          .insert(ingredientsWithRecipeId as TablesInsert<'recipe_ingredients'>[]);
 
         if (insertError) throw insertError;
       }

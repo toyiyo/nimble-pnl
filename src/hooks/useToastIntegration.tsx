@@ -1,15 +1,16 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import type { Tables } from '@/integrations/supabase/types';
 
-interface ToastConnection {
-  id: string;
-  restaurant_id: string;
-  toast_restaurant_guid: string;
-  connected_at: string;
-  last_sync_at: string | null;
-  scopes: string[];
-}
+// toast_connections has no connected_at, last_sync_at or scopes column, so
+// these 3 fields are always undefined. adapters/useToastSalesAdapter.tsx
+// reads last_sync_at and connected_at. This bug is also on the base.
+type ToastConnection = Pick<Tables<'toast_connections'>, 'id' | 'restaurant_id' | 'toast_restaurant_guid' | 'last_sync_time' | 'created_at'> & {
+  connected_at?: never;
+  last_sync_at?: never;
+  scopes?: never;
+};
 
 export const useToastIntegration = (restaurantId: string | null) => {
   const [isConnected, setIsConnected] = useState(false);
@@ -37,7 +38,7 @@ export const useToastIntegration = (restaurantId: string | null) => {
       }
 
       if (data) {
-        setConnection(data as unknown as ToastConnection);
+        setConnection(data);
         setIsConnected(true);
       } else {
         setConnection(null);

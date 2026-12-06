@@ -136,6 +136,41 @@ describe('useReviewPages', () => {
     });
   });
 
+  it('treats null stats data as no stats rows', async () => {
+    mockSupabase.from.mockReturnValue(makeListStub([PAGE_ROW]));
+    mockSupabase.rpc.mockResolvedValue({ data: null, error: null });
+
+    const { result } = renderHook(() => useReviewPages('rest-1'), { wrapper: createWrapper() });
+
+    await waitFor(() => expect(result.current.pages).toHaveLength(1));
+    expect(result.current.error).toBeNull();
+    expect(result.current.pages[0]).toMatchObject({
+      id: 'page-1',
+      averageRating: null,
+      ratingCount: 0,
+      commentCount: 0,
+    });
+  });
+
+  it('treats null pages data as an empty list', async () => {
+    mockSupabase.from.mockReturnValue(makeListStub(null));
+    mockSupabase.rpc.mockResolvedValue({
+      data: [
+        { review_page_id: 'page-1', average_rating: 4.5, rating_count: 8, comment_count: 3 },
+      ],
+      error: null,
+    });
+
+    const { result } = renderHook(() => useReviewPages('rest-1'), { wrapper: createWrapper() });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('review_page_stats', {
+      p_restaurant_id: 'rest-1',
+    });
+    expect(result.current.error).toBeNull();
+    expect(result.current.pages).toEqual([]);
+  });
+
   it('surfaces a failing stats query as an error', async () => {
     mockSupabase.from.mockReturnValue(makeListStub([PAGE_ROW]));
     mockSupabase.rpc.mockResolvedValue({ data: null, error: new Error('rpc down') });

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import type { TablesUpdate } from '@/integrations/supabase/types';
 import { withCollisionSuffix } from '@/lib/reviews/reviewSlug';
 import { uploadBlobBytes } from '@/lib/storageUpload';
 
@@ -55,7 +56,7 @@ const NO_ROW_MESSAGE =
   'That page is no longer available — it may have been deleted, or you may no longer have access.';
 
 /** Shared `UPDATE ... WHERE id = ... AND restaurant_id = ...` chain for review_pages. */
-function updateReviewPageRow(id: string, restaurantId: string, patch: Record<string, unknown>) {
+function updateReviewPageRow(id: string, restaurantId: string, patch: TablesUpdate<'review_pages'>) {
   return supabase
     .from('review_pages')
     .update(patch)
@@ -162,7 +163,7 @@ export function useReviewPages(restaurantId?: string) {
           })
           .select('id')
           .single();
-        return { data: data as unknown as { id: string } | null, error };
+        return { data: data, error };
       });
     },
     onSuccess: () => {
@@ -188,7 +189,7 @@ export function useReviewPages(restaurantId?: string) {
       // error, so the updated row travels straight through as the receipt.
       await withSlugCollisionRetry(rest.slug, async (slug) => {
         const { data, error } = await updateReviewPageRow(id, restaurantId, { ...rest, slug });
-        return { data: data as unknown as { id: string } | null, error };
+        return { data: data, error };
       });
     },
     onSuccess: () => {

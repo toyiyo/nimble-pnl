@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { PostgrestError } from '@supabase/supabase-js';
+import type { DismissalRecord } from '@/lib/expenseSuggestions';
 
 // ---------------------------------------------------------------------------
 // Mocks (vi.hoisted runs before imports)
@@ -57,8 +59,8 @@ function createWrapper() {
  * Build a chainable mock for supabase.from('expense_suggestion_dismissals')
  * that returns the given data/error.
  */
-function mockDismissalsQuery(data: any[] = [], error: any = null) {
-  const chain: Record<string, any> = {
+function mockDismissalsQuery(data: DismissalRecord[] = [], error: PostgrestError | null = null) {
+  const chain = {
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
   };
@@ -71,8 +73,8 @@ function mockDismissalsQuery(data: any[] = [], error: any = null) {
  * Build a chainable mock for supabase.from('expense_suggestion_dismissals')
  * used by the upsert mutation.
  */
-function mockDismissalsUpsert(error: any = null) {
-  const chain: Record<string, any> = {
+function mockDismissalsUpsert(error: PostgrestError | null = null) {
+  const chain = {
     upsert: vi.fn().mockResolvedValue({ data: null, error }),
   };
   return chain;
@@ -83,11 +85,11 @@ function mockDismissalsUpsert(error: any = null) {
  * paths on the same from() return value.
  */
 function mockDismissalsCombined(
-  queryData: any[] = [],
-  queryError: any = null,
-  upsertError: any = null,
+  queryData: DismissalRecord[] = [],
+  queryError: PostgrestError | null = null,
+  upsertError: PostgrestError | null = null,
 ) {
-  const chain: Record<string, any> = {
+  const chain = {
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
     upsert: vi.fn().mockResolvedValue({ data: null, error: upsertError }),

@@ -60,9 +60,23 @@ vi.mock('@/contexts/RestaurantContext', () => ({
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'caller-1' } }) }));
 
 vi.mock('@/integrations/supabase/client', () => {
+  type ChainResult<T> = Promise<{ data: T; error: null }>;
+  interface QueryChain {
+    select: () => QueryChain;
+    eq: () => QueryChain;
+    not: () => QueryChain;
+    order: () => ChainResult<unknown[]>;
+    is: () => QueryChain;
+    single: () => ChainResult<null>;
+    upsert: () => ChainResult<null>;
+    insert: () => QueryChain;
+    update: () => QueryChain;
+    then: (resolve: (v: { data: unknown[]; error: null }) => unknown) => Promise<unknown>;
+    catch: (reject: (e: unknown) => unknown) => Promise<unknown>;
+  }
   // Build a chainable supabase query mock that resolves at any terminal call.
-  function makeChain(): any {
-    const chain: any = {};
+  function makeChain(): QueryChain {
+    const chain = {} as QueryChain;
     chain.select = () => makeChain();
     chain.eq = () => makeChain();
     chain.not = () => makeChain();
@@ -73,9 +87,9 @@ vi.mock('@/integrations/supabase/client', () => {
     chain.insert = () => makeChain();
     chain.update = () => makeChain();
     // Make chain thenable so `await supabase.from(...).select(...).eq(...)` works
-    chain.then = (resolve: (v: { data: any[]; error: null }) => any) =>
+    chain.then = (resolve: (v: { data: unknown[]; error: null }) => unknown) =>
       Promise.resolve({ data: [], error: null }).then(resolve);
-    chain.catch = (reject: (e: unknown) => any) =>
+    chain.catch = (reject: (e: unknown) => unknown) =>
       Promise.resolve({ data: [], error: null }).catch(reject);
     return chain;
   }

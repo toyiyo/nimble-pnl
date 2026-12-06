@@ -40,6 +40,8 @@ interface SquareOrderLineItem {
   quantity?: string;
   base_price_money?: SquareMoney;
   total_money?: SquareMoney;
+  // This field mirrors what syncOrders reads. Square does not send
+  // category_id on an order line item. The read gives undefined.
   category_id?: string;
   modifiers?: unknown[];
 }
@@ -67,7 +69,9 @@ interface SquareOrdersSearchResponse {
   cursor?: string;
 }
 
-// Fields of a Square shift break that syncShifts reads.
+// This type mirrors what syncShifts reads from a Square shift break.
+// Square does not send break_type or duration_seconds on a shift break.
+// Each read gives undefined.
 interface SquareShiftBreak {
   break_type?: { overtime_seconds?: number };
   duration_seconds?: number;
@@ -346,7 +350,7 @@ async function syncOrders(connection: SquareConnection, restaurantId: string, lo
       ...(cursor && { cursor })
     };
 
-    const response: Response = await fetch('https://connect.squareup.com/v2/orders/search', {
+    const response = await fetch('https://connect.squareup.com/v2/orders/search', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${connection.access_token}`,

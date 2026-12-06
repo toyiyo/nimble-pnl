@@ -100,7 +100,7 @@ serve(async (req) => {
     }
 
     const stripe = new Stripe(stripeKey, { 
-      apiVersion: "2025-08-27.basil"
+      apiVersion: "2025-08-27.basil" as Stripe.LatestApiVersion
     });
 
     // Enumerate the account to refresh from connected_banks' CURRENT fca_ —

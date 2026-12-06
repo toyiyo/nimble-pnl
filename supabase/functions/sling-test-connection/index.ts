@@ -7,6 +7,7 @@ import {
   slingApiGet,
   fetchSlingUsers,
 } from "../_shared/slingApiClient.ts";
+import type { SlingConnection } from "../_shared/slingApiClient.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 
 serve(async (req) => {
@@ -230,15 +231,9 @@ interface SlingUser {
   active?: boolean;
 }
 
-// Fields of the sling_connections row that completeConnection reads.
-interface SlingConnectionRow {
-  id: string;
-  restaurant_id: string;
-}
-
 async function completeConnection(
   serviceSupabase: SupabaseClient,
-  connection: SlingConnectionRow,
+  connection: Pick<SlingConnection, "id" | "restaurant_id">,
   token: string,
   orgId: number,
   orgName: string

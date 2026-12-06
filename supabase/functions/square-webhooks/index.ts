@@ -13,6 +13,8 @@ const corsHeaders = {
 // Fields of the Square webhook event data that the handlers read.
 interface SquareWebhookEventData {
   id: string;
+  // This field mirrors what handleInventoryUpdated reads. Square does not
+  // send catalog_object_id on the event data. The read gives undefined.
   catalog_object_id?: string;
 }
 

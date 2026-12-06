@@ -235,7 +235,7 @@ serve(async (req) => {
       };
 
       // Start the background task without waiting
-      void ((globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<void>) => unknown } }).EdgeRuntime?.waitUntil?.(deleteTask()) ?? deleteTask());
+      void ((globalThis as { EdgeRuntime?: { waitUntil<T>(p: Promise<T>): Promise<T> } }).EdgeRuntime?.waitUntil?.(deleteTask()) ?? deleteTask());
 
       const eventId = await recordDisconnectEvent();
 

@@ -91,7 +91,7 @@ serve(async (req) => {
     }
 
     const stripe = new Stripe(stripeKey, { 
-      apiVersion: "2025-08-27.basil"
+      apiVersion: "2025-08-27.basil" as Stripe.LatestApiVersion
     });
 
     // Get or create Stripe customer for this restaurant
@@ -172,7 +172,7 @@ serve(async (req) => {
         console.error("[FC-SESSION] Error verifying Stripe customer:", error);
         
         // If customer doesn't exist in Stripe (404), create a new one
-        if (error && typeof error === 'object' && 'statusCode' in error && (error as { statusCode?: number }).statusCode === 404) {
+        if (error && typeof error === 'object' && 'statusCode' in error && error.statusCode === 404) {
           console.log("[FC-SESSION] Stripe customer not found, creating new customer");
           const newCustomer = await stripe.customers.create({
             metadata: { restaurant_id: restaurantId },

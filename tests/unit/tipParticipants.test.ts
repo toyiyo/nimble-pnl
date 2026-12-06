@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  defaultTipEligibleForPosition,
   isTipEligible,
   missingTipParticipants,
   resolveTipParticipants,
@@ -98,6 +99,33 @@ describe('resolveTipParticipants', () => {
     expect(result.newlyAddedIds).toEqual([]);
   });
 
+  it('badges a new worker even when the saved team holds everyone', () => {
+    // An empty saved list selects every eligible employee on the page.
+    const result = resolveTipParticipants({
+      employees,
+      savedTeamIds: ['saved', 'new-with-hours', 'new-no-hours', 'excluded'],
+      hoursByEmployee: hours,
+      excludedIds: ['excluded'],
+      previousSplitEmployeeIds: ['saved'],
+    });
+
+    expect(result.autoAddedIds).toEqual([]);
+    expect(result.newlyAddedIds).toEqual(['new-with-hours']);
+  });
+
+  it('does not badge a saved member with no hours', () => {
+    const result = resolveTipParticipants({
+      employees,
+      savedTeamIds: ['new-no-hours'],
+      hoursByEmployee: {},
+      excludedIds: [],
+      previousSplitEmployeeIds: [],
+    });
+
+    expect(result.selectedIds).toEqual(['new-no-hours']);
+    expect(result.newlyAddedIds).toEqual([]);
+  });
+
   it('drops a saved team id that is no longer eligible', () => {
     const result = resolveTipParticipants({
       employees,
@@ -135,5 +163,33 @@ describe('missingTipParticipants', () => {
     });
 
     expect(missing).toEqual([]);
+  });
+
+  it('ignores hours that show as 0.0 h on the Tips page', () => {
+    const missing = missingTipParticipants({
+      employees,
+      hoursByEmployee: { idle: 0.04, absent: 0.05 },
+      shareCentsByEmployee: {},
+      excludedIds: [],
+    });
+
+    expect(missing.map((m) => m.id)).toEqual(['absent']);
+  });
+});
+
+describe('defaultTipEligibleForPosition', () => {
+  it.each([
+    ['Server', true],
+    ['Bartender', true],
+    ['', true],
+    [null, true],
+    ['Manager', false],
+    ['General manager', false],
+    ['Operations Manager', false],
+    ['OWNER', false],
+    ['Co-owner', false],
+    ['Managerial trainee', true],
+  ])('%s -> %s', (position, expected) => {
+    expect(defaultTipEligibleForPosition(position)).toBe(expected);
   });
 });

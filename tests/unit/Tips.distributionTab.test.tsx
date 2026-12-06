@@ -133,6 +133,18 @@ vi.mock('@/hooks/useTipSplits', () => ({
 
 const payoutsState = { isLoading: false, error: null as Error | null };
 
+vi.mock('@/hooks/useTipSplitParticipants', () => ({
+  useTipSplitParticipants: () => ({
+    previousSplitEmployeeIds: null,
+    isPreviousLoading: false,
+    previousError: null,
+    savedExclusions: [],
+    isExclusionsLoading: false,
+    exclusionsError: null,
+    refetchExclusions: () => {},
+  }),
+}));
+
 vi.mock('@/hooks/useTipPayouts', () => ({
   useTipPayouts: () => ({
     payouts: [],

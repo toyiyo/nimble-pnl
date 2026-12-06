@@ -9,7 +9,7 @@
  * lands on the day staff mean.
  */
 
-import { addDays, calculateDateRange, localTimeFields, restaurantWallClock, ymdInTimeZone, toLocalYMD, PeriodType } from './restaurantDate.ts';
+import { addDays, calculateDateRange, localTimeFields, ymdInTimeZone, toLocalYMD, PeriodType } from './restaurantDate.ts';
 import { positionFields, type PositionFields } from './shiftRowFields.ts';
 import { compactConflictsToFit, type ConflictsCompacted } from './shiftConflictFlags.ts';
 import { MAX_TOOL_TEXT_CHARS } from './mcpHandler.ts';
@@ -279,11 +279,5 @@ export function scheduledCostInputs(
 ): { shiftData: ScheduledCostShift[]; startDate: Date; endDate: Date } {
   const [sy, sm, sd] = startDateStr.split('-').map(Number);
   const [ey, em, ed] = endDateStr.split('-').map(Number);
-  const shiftData = shifts.map((s) => ({
-    employee_id: s.employee_id,
-    start_time: s.start_time,
-    end_time: s.end_time,
-    break_duration: s.break_duration,
-  }));
-  return { shiftData, startDate: new Date(sy, sm - 1, sd), endDate: new Date(ey, em - 1, ed) };
+  return { shiftData: shifts, startDate: new Date(sy, sm - 1, sd), endDate: new Date(ey, em - 1, ed) };
 }

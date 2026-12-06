@@ -8,7 +8,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(14);
+SELECT plan(18);
 
 INSERT INTO auth.users (id, email) VALUES
   ('d1000000-0000-0000-0000-0000000000aa', 'labor-tip-fixes-a@example.test'),
@@ -146,6 +146,31 @@ SELECT lives_ok(
   $$ UPDATE tip_splits SET notes = 'note' WHERE id = 'd1000000-0000-0000-0000-000000000021' $$,
   'an archived split can change fields other than status'
 );
+
+-- ---------------------------------------------------------------------------
+-- 4. Policy scope: the employee is in the restaurant, and an archived split
+--    keeps its exclusions.
+-- ---------------------------------------------------------------------------
+SELECT ok(
+  (SELECT with_check FROM pg_policies
+    WHERE tablename = 'tip_split_exclusions'
+      AND policyname = 'Tip editors can insert tip split exclusions') ~ 'employees',
+  'the insert policy checks that the employee is in the restaurant'
+);
+SELECT ok(
+  (SELECT with_check FROM pg_policies
+    WHERE tablename = 'tip_split_exclusions'
+      AND policyname = 'Tip editors can insert tip split exclusions') ~ 'archived',
+  'the insert policy refuses an archived split'
+);
+SELECT ok(
+  (SELECT qual FROM pg_policies
+    WHERE tablename = 'tip_split_exclusions'
+      AND policyname = 'Tip editors can delete tip split exclusions') ~ 'archived',
+  'the delete policy refuses an archived split'
+);
+SELECT has_index('public', 'tip_split_exclusions', 'idx_tip_split_exclusions_employee',
+  'tip_split_exclusions has an index on employee_id');
 
 SELECT * FROM finish();
 ROLLBACK;

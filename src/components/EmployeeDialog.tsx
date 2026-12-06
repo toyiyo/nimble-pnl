@@ -49,6 +49,7 @@ import { EmployeeAppAccessRow } from '@/components/employees/EmployeeAppAccessRo
 import type { RoleWithGrants } from '@/hooks/useRoles';
 import { ROLE_METADATA } from '@/lib/permissions/definitions';
 import { CUSTOM_ROLE } from '@/lib/permissions/invitations';
+import { defaultTipEligibleForPosition } from '@/utils/tipParticipants';
 
 interface EmployeeDialogProps {
   open: boolean;
@@ -131,6 +132,10 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
     selectedRestaurant?.restaurant_id === restaurantId ? selectedRestaurant.role : null;
   const [phone, setPhone] = useState('');
   const [position, setPosition] = useState('Server');
+  // "Shares in tips". For a new employee it follows the position until the
+  // user sets it by hand.
+  const [tipEligible, setTipEligible] = useState(true);
+  const [tipEligibleTouched, setTipEligibleTouched] = useState(false);
   const [area, setArea] = useState('');
   const [employmentType, setEmploymentType] = useState<EmploymentType>('full_time');
   const [dateOfBirth, setDateOfBirth] = useState('');
@@ -270,6 +275,8 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
       setEmail(employee.email || '');
       setPhone(employee.phone || '');
       setPosition(employee.position);
+      setTipEligible(employee.tip_eligible ?? true);
+      setTipEligibleTouched(true);
       setArea(employee.area || '');
       setEmploymentType(employee.employment_type || 'full_time');
       setDateOfBirth(employee.date_of_birth || '');
@@ -323,6 +330,8 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
     setLinkToExisting(false);
     setPhone('');
     setPosition('Server');
+    setTipEligible(defaultTipEligibleForPosition('Server'));
+    setTipEligibleTouched(false);
     setArea('');
     setEmploymentType('full_time');
     setDateOfBirth('');
@@ -695,6 +704,7 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
       email: email || undefined,
       phone: phone || undefined,
       position,
+      tip_eligible: tipEligible,
       area: area.trim() || null,
       employment_type: employmentType,
       // See resolveDateOfBirthForSubmit for the undefined-vs-null rule.
@@ -840,8 +850,31 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
                 <PositionCombobox
                   restaurantId={restaurantId}
                   value={position}
-                  onValueChange={setPosition}
+                  onValueChange={(next) => {
+                    setPosition(next);
+                    if (!tipEligibleTouched) setTipEligible(defaultTipEligibleForPosition(next));
+                  }}
                   placeholder="Select or type a position..."
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border border-border/40 bg-muted/30 p-3">
+                <div className="space-y-0.5">
+                  <Label htmlFor="tipEligible" className="text-[14px] font-medium text-foreground cursor-pointer">
+                    Shares in tips
+                  </Label>
+                  <p className="text-[13px] text-muted-foreground">
+                    Tip splits add this person on each day they have hours.
+                  </p>
+                </div>
+                <Switch
+                  id="tipEligible"
+                  checked={tipEligible}
+                  onCheckedChange={(checked) => {
+                    setTipEligible(checked);
+                    setTipEligibleTouched(true);
+                  }}
+                  className="data-[state=checked]:bg-foreground"
                 />
               </div>
 

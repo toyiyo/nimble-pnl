@@ -206,8 +206,7 @@ export const toLocalYMD = (d: Date): string => {
  * Calculate the date range for a period string.
  *
  * `now` sets "today". For restaurant days, pass
- * `restaurantWallClock(new Date(), timeZone)`. The labor paths pass
- * `laborServerNow()`. The start and end Dates are wall-clock Dates: use
+ * `restaurantWallClock(new Date(), timeZone)`. The start and end Dates are wall-clock Dates: use
  * startDateStr / endDateStr for day filters.
  */
 export function calculateDateRange(

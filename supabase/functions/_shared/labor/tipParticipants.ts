@@ -7,8 +7,9 @@
  * - selected: the saved team (eligible only), plus every eligible employee
  *   with hours on the split day, minus the excluded employees.
  * - autoAdded: selected, with hours, and not in the saved team.
- * - newlyAdded: autoAdded and not in the previous split. With no previous
- *   split, nobody is new.
+ * - newlyAdded: selected, with hours, and not in the previous split. It does
+ *   not use the saved team, because an empty saved team selects everyone.
+ *   With no previous split, nobody is new.
  */
 
 export interface TipParticipantEmployee {
@@ -43,8 +44,11 @@ export interface MissingTipParticipant {
   hours: number;
 }
 
-/** Hours below this (about 18 seconds) count as no hours. */
-const MIN_HOURS = 0.005;
+/**
+ * Hours below this (3 minutes) count as no hours. The Tips page shows hours
+ * to 0.1 h, so a smaller value shows as 0.0 h and must not block a save.
+ */
+const MIN_HOURS = 0.05;
 
 export function isTipEligible(employee: TipParticipantEmployee): boolean {
   return (
@@ -80,10 +84,8 @@ export function resolveTipParticipants(input: ResolveTipParticipantsInput): Reso
     if (!saved.has(employee.id) && !worked) continue;
 
     selectedIds.push(employee.id);
-    if (!saved.has(employee.id)) {
-      autoAddedIds.push(employee.id);
-      if (previous && !previous.has(employee.id)) newlyAddedIds.push(employee.id);
-    }
+    if (worked && !saved.has(employee.id)) autoAddedIds.push(employee.id);
+    if (worked && previous && !previous.has(employee.id)) newlyAddedIds.push(employee.id);
   }
 
   return { selectedIds, autoAddedIds, newlyAddedIds };
@@ -106,4 +108,15 @@ export function missingTipParticipants(input: {
     .filter((e) => !excluded.has(e.id))
     .filter((e) => (input.shareCentsByEmployee[e.id] ?? 0) <= 0)
     .map((e) => ({ id: e.id, name: e.name, hours: input.hoursByEmployee[e.id] }));
+}
+
+/** Positions that do not share in tips by default (case is ignored). */
+const NON_TIPPED_POSITION = /\b(manager|owner)\b/i;
+
+/**
+ * The default of the "Shares in tips" switch for a new employee: off for a
+ * manager or owner position, on for every other position.
+ */
+export function defaultTipEligibleForPosition(position: string | null | undefined): boolean {
+  return !NON_TIPPED_POSITION.test(position ?? '');
 }

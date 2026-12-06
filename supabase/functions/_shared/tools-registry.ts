@@ -575,7 +575,7 @@ export function getTools(
       },
       {
         name: 'get_tip_summary',
-        description: 'Get tip pooling summary including daily splits, employee tip earnings, and dispute tracking. Shows approved, draft, and archived tip splits.',
+        description: 'Get tip pooling summary including daily splits, employee tip earnings, and dispute tracking. Shows approved, draft, and archived tip splits. eligible_with_hours_not_in_pool lists each tip-eligible employee with hours on a split day (restaurant time zone, field tz) who got no share and has no exclusion reason.',
         parameters: {
           type: 'object',
           properties: {

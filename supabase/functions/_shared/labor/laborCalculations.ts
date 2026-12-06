@@ -267,6 +267,14 @@ export function calculateEmployeePeriodCost(
  * ids of the employees that got a cost above zero, so the bucket count and
  * the bucket cost come from one set.
  */
+/** True when the record or any history row of the employee has the type. */
+function canHaveCompensationType(employee: LaborEmployee, type: 'salary' | 'contractor'): boolean {
+  return (
+    employee.compensation_type === type ||
+    (employee.compensation_history ?? []).some((h) => h.compensation_type === type)
+  );
+}
+
 function distributeFixedCosts(
   employees: LaborEmployee[],
   dateStrings: string[],
@@ -440,7 +448,9 @@ export function calculateScheduledLaborCost(
   const salaryEmployees = employees.filter(e => 
     e.compensation_type === 'salary' && e.status === 'active'
   );
-  distributeFixedCosts(salaryEmployees, dateStrings, dateMap, 'salary');
+  // Count only the people who get a charge in the range. A person who
+  // changed to hourly before the range has no salary cost in it.
+  const salaryIds = Array.from(distributeFixedCosts(salaryEmployees, dateStrings, dateMap, 'salary'));
 
   // Add contractor costs
   const contractorEmployees = employees.filter(e => 
@@ -448,7 +458,7 @@ export function calculateScheduledLaborCost(
     e.status === 'active' &&
     e.contractor_payment_interval !== 'per-job'
   );
-  distributeFixedCosts(contractorEmployees, dateStrings, dateMap, 'contractor');
+  const contractorIds = Array.from(distributeFixedCosts(contractorEmployees, dateStrings, dateMap, 'contractor'));
 
   // Daily rate employees - track separately (they're already handled in shift processing)
   const dailyRateEmployees = employees.filter(e => 
@@ -462,12 +472,12 @@ export function calculateScheduledLaborCost(
 
   const breakdown = generateLaborBreakdown(
     dailyCosts,
-    salaryEmployees.length,
-    contractorEmployees.length,
+    salaryIds.length,
+    contractorIds.length,
     dailyRateEmployees.length,
     employeesScheduledPerDay,
-    salaryEmployees.map(e => e.id),
-    contractorEmployees.map(e => e.id),
+    salaryIds,
+    contractorIds,
     dailyRateEmployees.map(e => e.id)
   );
 
@@ -617,8 +627,13 @@ export function calculateActualLaborCost(
   // Salary and contractor: every employee, each day by the type in effect
   // that day. A current-type filter here would drop the salaried days of an
   // employee who changed type mid-period.
-  const salaryCharged = distributeFixedCosts(employees, dateStrings, dateMap, 'salary');
-  const contractorCharged = distributeFixedCosts(employees, dateStrings, dateMap, 'contractor');
+  // Only employees whose record or history has the type can have a cost.
+  const salaryCharged = distributeFixedCosts(
+    employees.filter((e) => canHaveCompensationType(e, 'salary')), dateStrings, dateMap, 'salary',
+  );
+  const contractorCharged = distributeFixedCosts(
+    employees.filter((e) => canHaveCompensationType(e, 'contractor')), dateStrings, dateMap, 'contractor',
+  );
 
   const dailyCosts = Array.from(dateMap.values()).sort((a, b) => 
     a.date.localeCompare(b.date)

@@ -59,7 +59,7 @@ import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, norma
 import type { LaborEmployee } from "../_shared/labor/types.ts";
 import { dayTokens } from "../_shared/labor/dateOnly.ts";
 import { OVERNIGHT_BUFFER_HOURS } from "../_shared/labor/punchWindow.ts";
-import { filterLaborBreakdown } from "../_shared/laborBreakdownFilter.ts";
+import { omitIdleInactive } from "../_shared/labor/omitIdleInactive.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
 import {
@@ -2159,20 +2159,20 @@ async function executeGetLaborCosts(
   // Restaurant days, not UTC days: a 20:00 CST clock-in is the same
   // restaurant day, not the next UTC day.
   const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
-  const window = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
+  const laborWindow = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
 
   const canSeeEmployees = userRole === 'manager' || userRole === 'owner';
 
   // The window fetch adds the overnight look-ahead, so a shift whose
   // clock_out lands just after midnight on the last day still pairs whole.
   const [{ timePunches, employees }, hasPayRates] = await Promise.all([
-    fetchLaborData(supabase, restaurantId, window.fetchStart, window.fetchEnd),
+    fetchLaborData(supabase, restaurantId, laborWindow.fetchStart, laborWindow.fetchEnd),
     hasPayRatesCapability(restaurantId, supabase),
   ]);
   // The engine keeps only work periods whose clock-in day is in the range,
   // so the look-ahead punches of a shift after the last day add no cost.
   const { breakdown, dailyCosts } = calculateActualLaborCost(
-    employees, timePunches, window.dayStart, window.dayEnd, restaurantTimeZone,
+    employees, timePunches, laborWindow.dayStart, laborWindow.dayEnd, restaurantTimeZone,
   );
 
   // Per-employee breakdown is manager/owner-only. Lower roles always get null
@@ -2181,11 +2181,12 @@ async function executeGetLaborCosts(
   // An inactive employee with 0 hours and 0 cost is left out, unless
   // include_inactive is true (design D13).
   const employeeBreakdown = include_employee_breakdown && canSeeEmployees
-    ? filterLaborBreakdown(
-      calculateHoursPerEmployee(employees, timePunches, window.windowStart, window.windowEnd, restaurantTimeZone),
-      employees,
-      include_inactive === true,
-    ).map((s) => ({
+    ? (() => {
+        const rows = calculateHoursPerEmployee(
+          employees, timePunches, laborWindow.windowStart, laborWindow.windowEnd, restaurantTimeZone,
+        );
+        return include_inactive === true ? rows : omitIdleInactive(employees, rows);
+      })().map((s) => ({
         employee_id: s.employee_id,
         employee_name: s.employee_name,
         position: s.position,
@@ -2439,14 +2440,14 @@ async function executeGetScheduleOverview(
 async function executeGetPayrollSummary(
   args: any,
   restaurantId: string,
-  supabase: any,
+  supabase: any, // supabase-js client; its generic type differs between the Deno and Vitest builds
   restaurantTimeZone: string,
   restaurantNow: Date
 ): Promise<any> {
   const { period, start_date, end_date, include_employee_details = true } = args;
   const { calculateActualLaborCost } = await import('../_shared/labor/laborCalculations.ts');
   const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
-  const window = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
+  const laborWindow = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
 
   // Fetch all required data in parallel. time_punches upper bound is widened by
   // an overnight look-ahead so a shift crossing endDate still pairs whole;
@@ -2456,8 +2457,8 @@ async function executeGetPayrollSummary(
       .from('time_punches')
       .select('*')
       .eq('restaurant_id', restaurantId)
-      .gte('punch_time', window.fetchStart.toISOString())
-      .lte('punch_time', window.fetchEnd.toISOString())
+      .gte('punch_time', laborWindow.fetchStart.toISOString())
+      .lte('punch_time', laborWindow.fetchEnd.toISOString())
       .order('punch_time', { ascending: true }),
     fetchLaborEmployees(supabase, restaurantId),
     supabase
@@ -2504,8 +2505,8 @@ async function executeGetPayrollSummary(
   const { breakdown } = calculateActualLaborCost(
     employees,
     punches,
-    window.dayStart,
-    window.dayEnd,
+    laborWindow.dayStart,
+    laborWindow.dayEnd,
     restaurantTimeZone,
   );
 
@@ -2566,7 +2567,8 @@ async function executeGetTipSummary(
   args: any,
   restaurantId: string,
   supabase: any,
-  restaurantNow: Date
+  restaurantNow: Date,
+  restaurantTimeZone: string
 ): Promise<any> {
   const { period, start_date, end_date, status_filter = 'all' } = args;
   const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
@@ -2621,6 +2623,15 @@ async function executeGetTipSummary(
 
   const totalTipsCents = allSplits.reduce((sum: number, s: any) => sum + s.total_amount, 0);
 
+  // Eligible employees with hours on a split day who got no share and have
+  // no exclusion reason: the same rule as the web Tips page.
+  const { fetchTipPoolGaps } = await import('../_shared/tipPoolGaps.ts');
+  const eligibleWithHoursNotInPool = await fetchTipPoolGaps(supabase, {
+    restaurantId,
+    splits: allSplits,
+    timeZone: restaurantTimeZone,
+  });
+
   return {
     ok: true,
     data: {
@@ -2638,9 +2649,15 @@ async function executeGetTipSummary(
         .map(([id, data]) => ({ employee_id: id, name: data.name, total: data.total / 100 }))
         .sort((a, b) => b.total - a.total)
         .slice(0, 10),
+      tz: restaurantTimeZone,
+      eligible_with_hours_not_in_pool: eligibleWithHoursNotInPool,
     },
     evidence: [
       { table: 'tip_splits', summary: `${allSplits.length} tip splits from ${startDateStr} to ${endDateStr}` },
+      {
+        table: 'time_punches',
+        summary: `${eligibleWithHoursNotInPool.length} tip-eligible employee-days with hours and no share (${restaurantTimeZone} days)`,
+      },
     ],
   };
 }
@@ -4056,7 +4073,7 @@ serve(async (req) => {
         result = await executeGetPayrollSummary(args, restaurant_id, supabase, restaurantTimeZone, restaurantNow);
         break;
       case 'get_tip_summary':
-        result = await executeGetTipSummary(args, restaurant_id, supabase, restaurantNow);
+        result = await executeGetTipSummary(args, restaurant_id, supabase, restaurantNow, restaurantTimeZone);
         break;
       case 'get_pending_outflows':
         result = await executeGetPendingOutflows(args, restaurant_id, supabase);

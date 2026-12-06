@@ -72,8 +72,22 @@ function createdAtMs(entry: CompensationHistoryEntry): number {
  * The tie-break makes the entry created last win when two entries share an
  * effective date, whatever order the query returns them in.
  */
+// The engines resolve one employee for each day of a range. Sort each history
+// array once. The key is the array, and the cached copy keeps its length, so
+// an array that grows in place sorts again.
+const sortedHistoryCache = new WeakMap<CompensationHistoryEntry[], CompensationHistoryEntry[]>();
+
 function getSortedHistory(employee: LaborEmployee): CompensationHistoryEntry[] {
-  const history = employee.compensation_history || [];
+  const history = employee.compensation_history;
+  if (!history || history.length === 0) return [];
+  const cached = sortedHistoryCache.get(history);
+  if (cached && cached.length === history.length) return cached;
+  const sorted = sortHistory(history);
+  sortedHistoryCache.set(history, sorted);
+  return sorted;
+}
+
+function sortHistory(history: CompensationHistoryEntry[]): CompensationHistoryEntry[] {
   return [...history].sort((a, b) => {
     const byDate = b.effective_date.localeCompare(a.effective_date);
     if (byDate !== 0) return byDate;

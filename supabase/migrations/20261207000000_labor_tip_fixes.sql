@@ -63,6 +63,10 @@ COMMENT ON TABLE public.tip_split_exclusions IS
 CREATE INDEX IF NOT EXISTS idx_tip_split_exclusions_restaurant
   ON public.tip_split_exclusions (restaurant_id);
 
+-- For the ON DELETE CASCADE from employees.
+CREATE INDEX IF NOT EXISTS idx_tip_split_exclusions_employee
+  ON public.tip_split_exclusions (employee_id);
+
 ALTER TABLE public.tip_split_exclusions ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Tip managers can view tip split exclusions" ON public.tip_split_exclusions;
@@ -75,17 +79,33 @@ CREATE POLICY "Tip editors can insert tip split exclusions"
   ON public.tip_split_exclusions FOR INSERT
   WITH CHECK (
     user_has_capability(restaurant_id, 'edit:tips')
+    -- The split is in this restaurant and is not locked for payroll.
     AND EXISTS (
       SELECT 1 FROM public.tip_splits ts
       WHERE ts.id = tip_split_exclusions.tip_split_id
         AND ts.restaurant_id = tip_split_exclusions.restaurant_id
+        AND ts.status <> 'archived'
+    )
+    -- The employee is in this restaurant.
+    AND EXISTS (
+      SELECT 1 FROM public.employees e
+      WHERE e.id = tip_split_exclusions.employee_id
+        AND e.restaurant_id = tip_split_exclusions.restaurant_id
     )
   );
 
 DROP POLICY IF EXISTS "Tip editors can delete tip split exclusions" ON public.tip_split_exclusions;
 CREATE POLICY "Tip editors can delete tip split exclusions"
   ON public.tip_split_exclusions FOR DELETE
-  USING (user_has_capability(restaurant_id, 'edit:tips'));
+  USING (
+    user_has_capability(restaurant_id, 'edit:tips')
+    -- The record of a split locked for payroll stays.
+    AND EXISTS (
+      SELECT 1 FROM public.tip_splits ts
+      WHERE ts.id = tip_split_exclusions.tip_split_id
+        AND ts.status <> 'archived'
+    )
+  );
 
 -- No UPDATE policy: a changed reason is a delete plus an insert, so each row
 -- keeps the person and time that wrote it.

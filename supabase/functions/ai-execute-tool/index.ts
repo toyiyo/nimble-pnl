@@ -59,6 +59,7 @@ import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, norma
 import type { LaborEmployee } from "../_shared/labor/types.ts";
 import { dayTokens } from "../_shared/labor/dateOnly.ts";
 import { OVERNIGHT_BUFFER_HOURS } from "../_shared/labor/punchWindow.ts";
+import { filterLaborBreakdown } from "../_shared/laborBreakdownFilter.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
 import {
@@ -2145,7 +2146,14 @@ async function executeGetLaborCosts(
   restaurantTimeZone: string,
   restaurantNow: Date
 ): Promise<any> {
-  const { period, start_date, end_date, include_daily_breakdown = true, include_employee_breakdown = false } = args;
+  const {
+    period,
+    start_date,
+    end_date,
+    include_daily_breakdown = true,
+    include_employee_breakdown = false,
+    include_inactive = false,
+  } = args;
 
   const { calculateActualLaborCost, calculateHoursPerEmployee } = await import('../_shared/labor/laborCalculations.ts');
   // Restaurant days, not UTC days: a 20:00 CST clock-in is the same
@@ -2170,8 +2178,14 @@ async function executeGetLaborCosts(
   // Per-employee breakdown is manager/owner-only. Lower roles always get null
   // so the field shape stays stable and the model knows not to ask the user
   // for employee-level data it can't see.
+  // An inactive employee with 0 hours and 0 cost is left out, unless
+  // include_inactive is true (design D13).
   const employeeBreakdown = include_employee_breakdown && canSeeEmployees
-    ? calculateHoursPerEmployee(employees, timePunches, window.windowStart, window.windowEnd, restaurantTimeZone).map((s) => ({
+    ? filterLaborBreakdown(
+      calculateHoursPerEmployee(employees, timePunches, window.windowStart, window.windowEnd, restaurantTimeZone),
+      employees,
+      include_inactive === true,
+    ).map((s) => ({
         employee_id: s.employee_id,
         employee_name: s.employee_name,
         position: s.position,

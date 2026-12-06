@@ -280,6 +280,11 @@ export function getTools(
             type: 'boolean',
             description: 'Include per-employee cost breakdown (default: false)',
             default: false
+          },
+          include_inactive: {
+            type: 'boolean',
+            description: 'In the employee breakdown, also list inactive employees with 0 hours and 0 cost (default: false)',
+            default: false
           }
         },
         required: ['period']

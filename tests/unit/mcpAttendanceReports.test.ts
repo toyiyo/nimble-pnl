@@ -134,6 +134,43 @@ describe('buildActualShifts', () => {
     ]);
     expect(shifts[0].out).toEqual(L('2026-12-05T16:00'));
   });
+
+  it('gives one open shift when the employee is still in after a break', () => {
+    const p = (id: string, wall: string, punch_type: LaborTimePunch['punch_type']): LaborTimePunch => ({
+      id,
+      employee_id: ANA,
+      restaurant_id: RID,
+      punch_time: L(wall).toISOString(),
+      punch_type,
+    });
+    // 15:00 in, 18:00-18:30 break, still in at 23:00: 7.5 h so far.
+    const punches = [
+      p('p1', '2026-12-05T15:00', 'clock_in'),
+      p('p2', '2026-12-05T18:00', 'break_start'),
+      p('p3', '2026-12-05T18:30', 'break_end'),
+    ];
+    const bounds = { start: L('2026-12-05T00:00'), end: L('2026-12-06T00:00') };
+    const shifts = buildActualShifts(EMPLOYEES, punches, bounds, TZ, NOW);
+
+    expect(shifts).toHaveLength(1);
+    expect(shifts[0]).toMatchObject({ employee_id: ANA, open: true, hours: 7.5, in: L('2026-12-05T15:00'), out: NOW });
+    expect(shifts[0].segments).toEqual([
+      { start: L('2026-12-05T15:00'), end: L('2026-12-05T18:00') },
+      { start: L('2026-12-05T18:30'), end: NOW },
+    ]);
+  });
+
+  it('adds no work segment while the employee is on a break', () => {
+    const punches: LaborTimePunch[] = [
+      { id: 'q1', employee_id: ANA, restaurant_id: RID, punch_time: L('2026-12-05T18:00').toISOString(), punch_type: 'clock_in' },
+      { id: 'q2', employee_id: ANA, restaurant_id: RID, punch_time: L('2026-12-05T22:00').toISOString(), punch_type: 'break_start' },
+    ];
+    const bounds = { start: L('2026-12-05T00:00'), end: L('2026-12-06T00:00') };
+    const shifts = buildActualShifts(EMPLOYEES, punches, bounds, TZ, NOW);
+
+    expect(shifts).toHaveLength(1);
+    expect(shifts[0].segments).toEqual([{ start: L('2026-12-05T18:00'), end: L('2026-12-05T22:00') }]);
+  });
 });
 
 describe('findCoverageGaps', () => {
@@ -220,6 +257,32 @@ describe('runAttendanceReport', () => {
     });
     return { ...fake, ctx: { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' } };
   }
+
+  it('reads every page of punches past the 1000-row cap', async () => {
+    // 1,200 zero-length punches of another person on Tuesday come first.
+    const filler = Array.from({ length: 1200 }, (_, i) =>
+      punch(`f${String(i).padStart(4, '0')}`, 'ghost', '2026-12-01T09:00', i % 2 === 0 ? 'clock_in' : 'clock_out'),
+    );
+    const fake = makeFakeSupabase({
+      maxRows: 1000,
+      tables: {
+        employees: EMPLOYEES,
+        shifts: [shift('s1', ANA, '2026-12-05T16:00', '2026-12-05T22:00')],
+        time_punches: [
+          ...filler,
+          punch('p1', ANA, '2026-12-05T16:00', 'clock_in'),
+          punch('p2', ANA, '2026-12-05T22:00', 'clock_out'),
+        ],
+      },
+    });
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+
+    const res = await runAttendanceReport('get_attendance_exceptions', { start_date: '2026-12-05' }, ctx);
+    if (!res.ok) throw new Error(res.error.message);
+    // Ana worked her shift: no no_show.
+    expect((res.data as { counts: Record<string, number> }).counts.no_show ?? 0).toBe(0);
+    expect(fake.recorded.reads.filter((r) => r.table === 'time_punches')).toHaveLength(2);
+  });
 
   it('reads the day and gives the exceptions with the tz and the counts', async () => {
     const { ctx } = setup();

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { runTipTool, splitByWeights } from '../../supabase/functions/_shared/mcpTipTools';
+import { hoursOnDay, runTipTool, splitByWeights } from '../../supabase/functions/_shared/mcpTipTools';
 import { makeFakeSupabase, type Row } from './helpers/fakeMcpSupabase';
 
 const RID = '11111111-1111-4111-8111-111111111111';
@@ -308,5 +308,21 @@ describe('set_tip_pool_participants', () => {
     tables.tip_pool_settings[0].updated_at = '2026-12-06T12:00:00Z';
     const error = await err('set_tip_pool_participants', { employee_ids: [E2], confirmed: true, preview_token: preview.preview_token }, ctx);
     expect(error.code).toBe('STALE_PREVIEW');
+  });
+});
+
+describe('hoursOnDay', () => {
+  it('reads every page of punches past the 1000-row cap', async () => {
+    // 1,200 zero-length punches of another person early on Dec 5 come first.
+    const filler = Array.from({ length: 1200 }, (_, i) =>
+      punch(`f${String(i).padStart(4, '0')}`, 'ghost', '2026-12-05T07:00:00Z', i % 2 === 0 ? 'clock_in' : 'clock_out'),
+    );
+    const fake = makeFakeSupabase({ maxRows: 1000, tables: { time_punches: [...filler, ...PUNCHES] } });
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+
+    const hours = await hoursOnDay(ctx, DAY);
+
+    expect(hours).toEqual({ [E1]: 6, [E2]: 4, [E3]: 10, [E4]: 2 });
+    expect(fake.recorded.reads.filter((r) => r.table === 'time_punches')).toHaveLength(2);
   });
 });

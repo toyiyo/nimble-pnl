@@ -7,6 +7,7 @@
  * open shift (the employee is clocked in) counts until now.
  */
 
+import { fetchPunchPages } from './labor/fetchPunchPages.ts';
 import { parseWorkPeriods } from './labor/payrollCalculations.ts';
 import type { LaborEmployee, LaborTimePunch } from './labor/types.ts';
 import {
@@ -120,7 +121,9 @@ export function buildActualShifts(
 ): ActualShift[] {
   const byEmployee = new Map<string, LaborTimePunch[]>();
   for (const p of punches) byEmployee.set(p.employee_id, [...(byEmployee.get(p.employee_id) ?? []), p]);
-  const out: ActualShift[] = [];
+  // Key: employee id and clock-in time. An open shift after a break merges
+  // into the closed part that parseWorkPeriods already gives for it.
+  const byShift = new Map<string, ActualShift>();
   for (const [employeeId, list] of byEmployee) {
     const byClockIn = new Map<number, ActualShift>();
     for (const period of parseWorkPeriods(list, tz).periods) {
@@ -140,21 +143,26 @@ export function buildActualShifts(
       }
       byClockIn.set(key, shift);
     }
-    out.push(...byClockIn.values());
+    for (const [key, shift] of byClockIn) byShift.set(`${employeeId}|${key}`, shift);
   }
   // openPunchRows reads only id, name, and position of an employee.
   for (const row of openPunchRows(employees as unknown as LaborEmployee[], punches, bounds, tz, now)) {
     const start = new Date(row.start_time);
-    out.push({
+    const key = `${row.employee_id}|${start.getTime()}`;
+    const closed = byShift.get(key);
+    // The work after the last punch (a break end, or the clock-in) runs to now.
+    const segments = closed ? [...closed.segments] : [];
+    if (!row.on_break) segments.push({ start: closed ? closed.out : start, end: now });
+    byShift.set(key, {
       employee_id: row.employee_id,
       in: start,
       out: now,
       open: true,
       hours: row.hours_so_far,
-      segments: [{ start, end: now }],
+      segments,
     });
   }
-  return out.sort((a, b) => a.in.getTime() - b.in.getTime());
+  return [...byShift.values()].sort((a, b) => a.in.getTime() - b.in.getTime());
 }
 
 function round2(n: number): number {
@@ -409,15 +417,7 @@ async function loadReportData(ctx: WebToolContext, startDay: string, endDay: str
       .order('start_time', { ascending: true })
       .limit(5000)
       .then((res: { data: Row[] | null; error: { message: string } | null }) => must<Row[]>(res, 'the shifts') ?? []),
-    ctx.supabase
-      .from('time_punches')
-      .select('id, employee_id, restaurant_id, punch_time, punch_type')
-      .eq('restaurant_id', ctx.restaurantId)
-      .gte('punch_time', punchBounds.start.toISOString())
-      .lte('punch_time', punchBounds.end.toISOString())
-      .order('punch_time', { ascending: true })
-      .limit(10000)
-      .then((res: { data: LaborTimePunch[] | null; error: { message: string } | null }) => must<LaborTimePunch[]>(res, 'the time punches') ?? []),
+    fetchPunchPages(ctx.supabase, ctx.restaurantId, punchBounds.start.toISOString(), punchBounds.end.toISOString()),
   ]);
   const scheduled: ScheduledShift[] = shifts
     .filter((s) => s.employee_id)

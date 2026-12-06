@@ -17,6 +17,7 @@ import {
   resolveTipParticipants,
   type TipParticipantEmployee,
 } from './labor/tipParticipants.ts';
+import { fetchPunchPages } from './labor/fetchPunchPages.ts';
 import { parseWorkPeriods } from './labor/payrollCalculations.ts';
 import type { LaborTimePunch } from './labor/types.ts';
 import { businessDayRangeToInstants, toBusinessDay } from './labor/restaurantClock.ts';
@@ -82,18 +83,12 @@ async function loadSettings(ctx: WebToolContext): Promise<Row | null> {
 /** The worked hours of each employee on the restaurant day, by the day of the clock-in. */
 export async function hoursOnDay(ctx: WebToolContext, day: string): Promise<Record<string, number>> {
   const { start, end } = businessDayRangeToInstants(day, day, ctx.tz);
-  const punches =
-    must<LaborTimePunch[]>(
-      await ctx.supabase
-        .from('time_punches')
-        .select('id, employee_id, restaurant_id, punch_time, punch_type')
-        .eq('restaurant_id', ctx.restaurantId)
-        .gte('punch_time', start.toISOString())
-        .lte('punch_time', new Date(end.getTime() + LOOKAHEAD_MS).toISOString())
-        .order('punch_time', { ascending: true })
-        .limit(5000),
-      'the time punches',
-    ) ?? [];
+  const punches = await fetchPunchPages(
+    ctx.supabase,
+    ctx.restaurantId,
+    start.toISOString(),
+    new Date(end.getTime() + LOOKAHEAD_MS).toISOString(),
+  );
   const byEmployee = new Map<string, LaborTimePunch[]>();
   for (const p of punches) byEmployee.set(p.employee_id, [...(byEmployee.get(p.employee_id) ?? []), p]);
   const hours: Record<string, number> = {};

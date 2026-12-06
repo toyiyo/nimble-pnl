@@ -23,6 +23,11 @@ export interface FakeOptions {
    * `.update().select()` does. Default false: an update gives no rows.
    */
   applyUpdates?: boolean;
+  /**
+   * The PostgREST max_rows cap. A read gives at most this many rows, also
+   * with a larger limit(). Default: no cap.
+   */
+  maxRows?: number;
 }
 
 export interface Recorded {
@@ -91,6 +96,7 @@ export function makeFakeSupabase(options: FakeOptions = {}) {
           rows = [...rows].sort((a, b) => (asc ? 1 : -1) * compare(a[col], b[col]));
         }
         if (window) rows = rows.slice(window[0], window[1] + 1);
+        if (options.maxRows !== undefined) rows = rows.slice(0, options.maxRows);
         if (single !== 'none') {
           if (single === 'one' && rows.length !== 1) return { data: null, error: { code: 'PGRST116', message: 'not one row' } };
           return { data: rows[0] ? structuredClone(rows[0]) : null, error: null };

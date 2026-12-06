@@ -1,16 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import { buildTimePunchShifts, openPunchRows } from '../../supabase/functions/_shared/timePunchShifts';
 import { restaurantDayBounds } from '../../supabase/functions/_shared/restaurantDate';
-import type { Employee, TimePunch } from '../../supabase/functions/_shared/laborCalculations';
+import type { LaborEmployee as Employee, LaborTimePunch as TimePunch } from '../../supabase/functions/_shared/labor/types';
 
 const TZ = 'America/Chicago';
 const NOW = new Date('2026-12-06T04:00:00Z'); // Sat Dec 5, 10:00 PM in Chicago.
 const BOUNDS = restaurantDayBounds('2026-12-05', '2026-12-05', TZ);
 
 const employees: Employee[] = [
-  { id: 'e1', name: 'Ana', restaurant_id: 'r1', status: 'active', position: 'Server', compensation_type: 'hourly', hourly_rate: 1500 },
-  { id: 'e2', name: 'Bo', restaurant_id: 'r1', status: 'active', position: 'Cook', compensation_type: 'hourly', hourly_rate: 1600 },
-  { id: 'e3', name: 'Cy', restaurant_id: 'r1', status: 'active', position: 'Host', compensation_type: 'hourly', hourly_rate: 1400 },
+  { id: 'e1', name: 'Ana', restaurant_id: 'r1', status: 'active', is_active: true, position: 'Server', compensation_type: 'hourly', hourly_rate: 1500 },
+  { id: 'e2', name: 'Bo', restaurant_id: 'r1', status: 'active', is_active: true, position: 'Cook', compensation_type: 'hourly', hourly_rate: 1600 },
+  { id: 'e3', name: 'Cy', restaurant_id: 'r1', status: 'active', is_active: true, position: 'Host', compensation_type: 'hourly', hourly_rate: 1400 },
 ];
 
 function punch(id: string, employee_id: string, punch_time: string, punch_type: TimePunch['punch_type']): TimePunch {

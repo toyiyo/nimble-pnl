@@ -21,6 +21,7 @@ import {
   getEmployeeSnapshotForDate,
   calculateSalaryForPeriod,
   calculateContractorPayForPeriod,
+  fixedCostCentsForDay,
 } from './compensationCalculations.ts';
 import { parseWorkPeriods, calculateEmployeePay } from './payrollCalculations.ts';
 import { calculateShiftHours } from './shiftHours.ts';
@@ -260,43 +261,35 @@ export function calculateEmployeePeriodCost(
 // ============================================================================
 
 /**
- * Distribute fixed period costs (salary/contractor) evenly across days
+ * Add fixed (salary/contractor) costs to each day of the range. Each day uses
+ * the compensation snapshot in effect on that day (fixedCostCentsForDay), so
+ * a mid-period change of type charges each day by its own type. Returns the
+ * ids of the employees that got a cost above zero, so the bucket count and
+ * the bucket cost come from one set.
  */
 function distributeFixedCosts(
   employees: LaborEmployee[],
-  startDate: Date,
-  endDate: Date,
   dateStrings: string[],
   dateMap: Map<string, DailyLaborCost>,
   costType: 'salary' | 'contractor'
-) {
+): Set<string> {
+  const charged = new Set<string>();
   employees.forEach(employee => {
-    // Calculate total cost for this employee across the entire date range
-    let periodCost = 0;
-    
-    if (costType === 'salary') {
-      periodCost = calculateSalaryForPeriod(employee, startDate, endDate) / 100;
-    } else {
-      periodCost = calculateContractorPayForPeriod(employee, startDate, endDate) / 100;
-    }
-    
-    if (periodCost > 0 && dateStrings.length > 0) {
-      // Distribute the period cost evenly across all days in the range
-      const dailyAllocation = periodCost / dateStrings.length;
-      
-      dateStrings.forEach(dateStr => {
-        const dayData = dateMap.get(dateStr);
-        if (dayData) {
-          if (costType === 'salary') {
-            dayData.salary_cost += dailyAllocation;
-          } else {
-            dayData.contractor_cost += dailyAllocation;
-          }
-          dayData.total_cost += dailyAllocation;
-        }
-      });
-    }
+    dateStrings.forEach(dateStr => {
+      const dayData = dateMap.get(dateStr);
+      if (!dayData) return;
+      const dayCost = fixedCostCentsForDay(employee, dateStr, costType) / 100;
+      if (dayCost <= 0) return;
+      charged.add(employee.id);
+      if (costType === 'salary') {
+        dayData.salary_cost += dayCost;
+      } else {
+        dayData.contractor_cost += dayCost;
+      }
+      dayData.total_cost += dayCost;
+    });
   });
+  return charged;
 }
 
 /**
@@ -447,7 +440,7 @@ export function calculateScheduledLaborCost(
   const salaryEmployees = employees.filter(e => 
     e.compensation_type === 'salary' && e.status === 'active'
   );
-  distributeFixedCosts(salaryEmployees, startDate, endDate, dateStrings, dateMap, 'salary');
+  distributeFixedCosts(salaryEmployees, dateStrings, dateMap, 'salary');
 
   // Add contractor costs
   const contractorEmployees = employees.filter(e => 
@@ -455,7 +448,7 @@ export function calculateScheduledLaborCost(
     e.status === 'active' &&
     e.contractor_payment_interval !== 'per-job'
   );
-  distributeFixedCosts(contractorEmployees, startDate, endDate, dateStrings, dateMap, 'contractor');
+  distributeFixedCosts(contractorEmployees, dateStrings, dateMap, 'contractor');
 
   // Daily rate employees - track separately (they're already handled in shift processing)
   const dailyRateEmployees = employees.filter(e => 
@@ -557,7 +550,9 @@ export function calculateActualLaborCost(
         return;
       }
       
-      const workDate = toBusinessDay(period.startTime, timezone);
+      // A shift belongs to the restaurant day of its clock-in. A segment after
+      // a break that crosses midnight stays on the shift's day.
+      const workDate = toBusinessDay(period.clockIn ?? period.startTime, timezone);
       const hoursWorked = period.hours;
 
       // Accumulate hours for this employee on this date (start date of work period)
@@ -583,6 +578,7 @@ export function calculateActualLaborCost(
   //   (same logic as payrollCalculations.ts calculatePayrollPeriod)
   
   // First, handle hourly employees based on their time punches
+  const dailyRateCharged = new Set<string>();
   dateStrings.forEach(dateStr => {
     const dayData = dateMap.get(dateStr);
     if (!dayData) {
@@ -611,39 +607,30 @@ export function calculateActualLaborCost(
       } else if (effectiveEmployee.compensation_type === 'daily_rate') {
         // Daily rate employees earn their daily rate for each day they have punches (worked)
         const dailyRateCost = calculateEmployeeDailyCost(effectiveEmployee) / 100; // Convert to dollars
+        if (dailyRateCost > 0) dailyRateCharged.add(empId);
         dayData.daily_rate_cost += dailyRateCost;
         dayData.total_cost += dailyRateCost;
       }
     });
   });
 
-  // Handle salary employees
-  const salaryEmployees = employees.filter(e => 
-    e.compensation_type === 'salary'
-  );
-  distributeFixedCosts(salaryEmployees, startDate, endDate, dateStrings, dateMap, 'salary');
-
-  // Handle contractor employees
-  const contractorEmployees = employees.filter(e => 
-    e.compensation_type === 'contractor' && 
-    e.contractor_payment_interval !== 'per-job'
-  );
-  distributeFixedCosts(contractorEmployees, startDate, endDate, dateStrings, dateMap, 'contractor');
+  // Salary and contractor: every employee, each day by the type in effect
+  // that day. A current-type filter here would drop the salaried days of an
+  // employee who changed type mid-period.
+  const salaryCharged = distributeFixedCosts(employees, dateStrings, dateMap, 'salary');
+  const contractorCharged = distributeFixedCosts(employees, dateStrings, dateMap, 'contractor');
 
   const dailyCosts = Array.from(dateMap.values()).sort((a, b) => 
     a.date.localeCompare(b.date)
   );
 
-  // Use active count for summary display consistent with previous behavior
-  const activeSalaryCount = employees.filter(e => e.compensation_type === 'salary' && e.status === 'active').length;
-  const activeContractorCount = employees.filter(e => e.compensation_type === 'contractor' && e.status === 'active').length;
-  const activeDailyRateCount = employees.filter(e => e.compensation_type === 'daily_rate' && e.status === 'active').length;
-
+  // Each bucket count is the set of employees that bucket charged, so the
+  // count and the cost cannot disagree.
   const breakdown = generateLaborBreakdown(
     dailyCosts,
-    activeSalaryCount,
-    activeContractorCount,
-    activeDailyRateCount
+    salaryCharged.size,
+    contractorCharged.size,
+    dailyRateCharged.size
   );
 
   return { breakdown, dailyCosts };
@@ -701,7 +688,10 @@ export function calculateHoursPerEmployee(
     const punches = punchesByEmployee.get(employee.id) ?? [];
     const { periods: rawPeriods } = parseWorkPeriods(punches, timezone);
     const periods = rawPeriods.filter(
-      (p) => p.startTime >= startDate && p.startTime <= endDate,
+      (p) => {
+        const clockIn = p.clockIn ?? p.startTime;
+        return clockIn >= startDate && clockIn <= endDate;
+      },
     );
 
     // hoursPerDay is keyed by the period's start day (matches
@@ -715,7 +705,7 @@ export function calculateHoursPerEmployee(
 
     periods.forEach((period) => {
       if (period.isBreak) return;
-      const startDay = toBusinessDay(period.startTime, timezone);
+      const startDay = toBusinessDay(period.clockIn ?? period.startTime, timezone);
       hoursPerDay[startDay] = (hoursPerDay[startDay] ?? 0) + period.hours;
       totalHours += period.hours;
 

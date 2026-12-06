@@ -108,14 +108,23 @@ export function resolveCompensationForDate(
   // type transitions). When they disagree, the tail of history contains
   // stale entries of the prior type; filter to matching-type entries to
   // skip past them.
+  // The entries newer than the newest matching-type entry are the stale tail.
+  // When no entry has the current type, every entry is stale: the change to
+  // the current type wrote no history row, so the current record governs.
   const latest = history[0];
   const isStaleTail =
     !!latest && latest.compensation_type !== employee.compensation_type;
-  const entry = isStaleTail
-    ? history.find(
+  const hasMatchingEntry =
+    isStaleTail && history.some(h => h.compensation_type === employee.compensation_type);
+  let entry: CompensationHistoryEntry | undefined;
+  if (!isStaleTail) {
+    entry = history.find(h => h.effective_date <= dateStr);
+  } else if (hasMatchingEntry) {
+    entry =
+      history.find(
         h => h.effective_date <= dateStr && h.compensation_type === employee.compensation_type
-      ) ?? history.find(h => h.effective_date <= dateStr)
-    : history.find(h => h.effective_date <= dateStr);
+      ) ?? history.find(h => h.effective_date <= dateStr);
+  }
 
   const snapshot: CompensationSnapshot = {
     compensation_type: entry?.compensation_type || employee.compensation_type,
@@ -807,6 +816,45 @@ export function calculateContractorPayForPeriod(
   }
 
   return total;
+}
+
+/**
+ * Fixed (salary or contractor) cost of one employee on one calendar day, in
+ * cents, not rounded. The day uses the compensation snapshot in effect on that
+ * day, so a mid-period type change charges each day by its own type. Hire and
+ * termination dates bound the day, as in calculateSalaryForPeriod.
+ *
+ * Salary days sum to calculateSalaryForPeriod before its final rounding.
+ * Contractor days use the rounded daily allocation, as
+ * calculateContractorPayForPeriod does.
+ */
+export function fixedCostCentsForDay(
+  employee: LaborEmployee,
+  day: string,
+  costType: 'salary' | 'contractor'
+): number {
+  if (employee.hire_date && day < normalizeDateString(employee.hire_date)) return 0;
+  if (employee.termination_date && day > normalizeDateString(employee.termination_date)) return 0;
+
+  const snapshot = resolveCompensationForDate(employee, day);
+  if (costType === 'salary') {
+    if (snapshot.compensation_type !== 'salary' || !snapshot.salary_amount || !snapshot.pay_period_type) {
+      return 0;
+    }
+    return snapshot.salary_amount / DAYS_PER_PAY_PERIOD[snapshot.pay_period_type];
+  }
+  if (
+    snapshot.compensation_type !== 'contractor' ||
+    !snapshot.contractor_payment_amount ||
+    !snapshot.contractor_payment_interval ||
+    snapshot.contractor_payment_interval === 'per-job'
+  ) {
+    return 0;
+  }
+  return calculateDailyContractorAllocation(
+    snapshot.contractor_payment_amount,
+    snapshot.contractor_payment_interval
+  );
 }
 
 // ============================================================================

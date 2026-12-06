@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildTimePunchShifts } from '../../supabase/functions/_shared/timePunchShifts';
 import { restaurantDayBounds } from '../../supabase/functions/_shared/restaurantDate';
-import type { Employee, TimePunch } from '../../supabase/functions/_shared/laborCalculations';
+import type { LaborEmployee as Employee, LaborTimePunch as TimePunch } from '../../supabase/functions/_shared/labor/types';
 
 const TZ = 'America/Chicago';
 

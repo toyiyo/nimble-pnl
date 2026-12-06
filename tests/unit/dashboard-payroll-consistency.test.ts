@@ -317,11 +317,10 @@ describe('Dashboard and Payroll Labor Cost Consistency', () => {
       expect(dashboardResult.breakdown.salary.cost).toBeCloseTo(300, 2);
       expect(payrollResult.salaryPay / 100).toBeCloseTo(300, 2);
 
-      const perDay = 300 / dashboardResult.dailyCosts.length;
+      // Each day carries its own salary: $100 through the termination date,
+      // then nothing. An even spread would put salary on days after it.
       dashboardResult.dailyCosts.forEach((day) => {
-        if (day.date >= '2026-01-04' && day.date <= '2026-01-10') {
-          expect(day.salary_cost).toBeCloseTo(perDay, 2);
-        }
+        expect(day.salary_cost).toBeCloseTo(day.date <= '2026-01-06' ? 100 : 0, 2);
       });
     });
   });

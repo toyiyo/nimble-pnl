@@ -7,8 +7,6 @@ import {
   toLocalYMD,
   addDays,
   type PeriodType,
-  laborServerNow,
-  laborWindowMismatchReason,
   daysBetweenYmd,
   restaurantDayBounds,
 } from '../_shared/restaurantDate.ts';
@@ -58,7 +56,9 @@ import {
 import { fetchNetSales, sumMonthlyFoodCost } from "../_shared/financialAggregates.ts";
 import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
 import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, normalizeAccountType, resolveCategoryRef, type CategoryRow } from "../_shared/categoryLookup.ts";
-import type { Employee as LaborEmployee } from "../_shared/laborCalculations.ts";
+import type { LaborEmployee } from "../_shared/labor/types.ts";
+import { dayTokens } from "../_shared/labor/dateOnly.ts";
+import { OVERNIGHT_BUFFER_HOURS } from "../_shared/labor/punchWindow.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
 import {
@@ -116,18 +116,41 @@ function executeNavigate(args: any): any {
 }
 
 /**
- * Why get_kpis omits labor. Order: masked pay, then the missing capability,
- * then a labor window on other days than sales. Only used when labor is
- * omitted; redactLaborFields ignores the reason otherwise.
+ * Why get_kpis omits labor. Order: masked pay, then the missing capability.
+ * Only used when labor is omitted; redactLaborFields ignores the reason
+ * otherwise.
  */
 function pickLaborOmittedReason(access: {
   hasPayRates: boolean;
   hasLaborCapability: boolean;
-  laborMismatchReason: string | undefined;
 }): string | undefined {
   if (!access.hasPayRates) return PAY_HIDDEN_REASON;
   if (!access.hasLaborCapability) return LABOR_CAPABILITY_REASON;
-  return access.laborMismatchReason;
+  return undefined;
+}
+
+/**
+ * The labor window of a restaurant-day range. Labor and sales use the same
+ * restaurant days.
+ * - fetchStart / fetchEnd: instants for the time_punches filter. fetchEnd
+ *   adds the overnight look-ahead so a shift that ends after midnight on the
+ *   last day still pairs whole.
+ * - windowStart / windowEnd: the instants of the first and last restaurant
+ *   day, for engines that filter work periods by instant.
+ * - dayStart / dayEnd: day tokens (local midnight fields) for the engine day
+ *   list.
+ */
+function restaurantLaborWindow(startDay: string, endDay: string, timeZone: string) {
+  const bounds = restaurantDayBounds(startDay, endDay, timeZone);
+  const { dayStart, dayEnd } = dayTokens(startDay, endDay);
+  return {
+    fetchStart: bounds.start,
+    fetchEnd: new Date(bounds.end.getTime() + OVERNIGHT_BUFFER_HOURS * 3600 * 1000),
+    windowStart: bounds.start,
+    windowEnd: bounds.end,
+    dayStart,
+    dayEnd,
+  };
 }
 
 /**
@@ -139,7 +162,8 @@ async function executeGetKpis(
   args: any,
   restaurantId: string,
   supabase: any,
-  restaurantNow: Date
+  restaurantNow: Date,
+  restaurantTimeZone: string
 ): Promise<any> {
   const { period = 'month', start_date, end_date } = args;
 
@@ -149,11 +173,8 @@ async function executeGetKpis(
 
   const salesRange = calculateDateRange(period, start_date, end_date, restaurantNow);
   const { startDateStr, endDateStr } = salesRange;
-  const laborRange = calculateDateRange(period, start_date, end_date, laborServerNow());
-  const { startDate: laborStartDate, endDate: laborEndDate } = laborRange;
-  // When the two windows are different days, labor would cover the wrong
-  // hours. Omit it rather than report a wrong labor % or prime cost.
-  const laborMismatchReason = laborWindowMismatchReason(salesRange, laborRange);
+  // Labor covers the same restaurant days as sales.
+  const laborWindow = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
 
   // This function runs under the caller's forwarded JWT (RLS applies), and
   // time_punches is now self-scoped to own-row unless the caller holds
@@ -218,9 +239,8 @@ async function executeGetKpis(
     throw new Error(`unified_sales count failed: ${salesCountResult.error.message}`);
   }
   const salesCount = salesCountResult.count ?? 0;
-  // Labor needs the capability, unmasked pay rates, AND a labor window on the
-  // same days as sales.
-  const hasLaborAccess = hasLaborCapability && hasPayRates && !laborMismatchReason;
+  // Labor needs the capability and unmasked pay rates.
+  const hasLaborAccess = hasLaborCapability && hasPayRates;
 
   // Fetch labor costs using time_punches + employees (same as Dashboard) —
   // only when the caller can actually see restaurant-wide punches. Skipping
@@ -229,7 +249,7 @@ async function executeGetKpis(
   let laborCostData: { total_labor_cost: number }[] = [];
   if (hasLaborAccess) {
     // Import labor calculation module
-    const { calculateActualLaborCost, LABOR_FETCH_LOOKAHEAD_HOURS } = await import('../_shared/laborCalculations.ts');
+    const { calculateActualLaborCost } = await import('../_shared/labor/laborCalculations.ts');
 
     // Fetch time punches for the period, widened by an overnight look-ahead so a
     // shift whose clock_out lands just after endDate still pairs whole.
@@ -242,8 +262,8 @@ async function executeGetKpis(
         .from('time_punches')
         .select('id, employee_id, restaurant_id, punch_time, punch_type')
         .eq('restaurant_id', restaurantId)
-        .gte('punch_time', laborStartDate.toISOString())
-        .lte('punch_time', new Date(laborEndDate.getTime() + LABOR_FETCH_LOOKAHEAD_HOURS * 3600 * 1000).toISOString())
+        .gte('punch_time', laborWindow.fetchStart.toISOString())
+        .lte('punch_time', laborWindow.fetchEnd.toISOString())
         .order('punch_time', { ascending: true }),
       fetchLaborEmployees(supabase, restaurantId),
     ]);
@@ -256,8 +276,9 @@ async function executeGetKpis(
     const { breakdown: laborBreakdown } = calculateActualLaborCost(
       employees || [],
       timePunches || [],
-      laborStartDate,
-      laborEndDate
+      laborWindow.dayStart,
+      laborWindow.dayEnd,
+      restaurantTimeZone
     );
 
     // Convert to format expected by calculatePeriodMetrics.
@@ -307,7 +328,7 @@ async function executeGetKpis(
   const { costs, profitability, benchmarks, laborOmittedReason } = redactLaborFields(
     { costs: rawCosts, profitability: rawProfitability, benchmarks: rawBenchmarks },
     hasLaborAccess,
-    pickLaborOmittedReason({ hasPayRates, hasLaborCapability, laborMismatchReason })
+    pickLaborOmittedReason({ hasPayRates, hasLaborCapability })
   );
 
   const revenue = {
@@ -1557,7 +1578,7 @@ async function executeGetAiInsights(
 
   try {
     // Get KPIs
-    const kpisResult = await executeGetKpis({ period: 'month' }, restaurantId, supabase, restaurantNow);
+    const kpisResult = await executeGetKpis({ period: 'month' }, restaurantId, supabase, restaurantNow, restaurantTimeZone);
     dataContext.kpis = kpisResult.data;
 
     // Get inventory status
@@ -2120,29 +2141,37 @@ async function executeGetLaborCosts(
   args: any,
   restaurantId: string,
   supabase: any,
-  userRole: string
+  userRole: string,
+  restaurantTimeZone: string,
+  restaurantNow: Date
 ): Promise<any> {
   const { period, start_date, end_date, include_daily_breakdown = true, include_employee_breakdown = false } = args;
 
-  const { calculateActualLaborCost, calculateHoursPerEmployee } = await import('../_shared/laborCalculations.ts');
-  const { startDate, endDate, startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, laborServerNow());
+  const { calculateActualLaborCost, calculateHoursPerEmployee } = await import('../_shared/labor/laborCalculations.ts');
+  // Restaurant days, not UTC days: a 20:00 CST clock-in is the same
+  // restaurant day, not the next UTC day.
+  const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
+  const window = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
 
   const canSeeEmployees = userRole === 'manager' || userRole === 'owner';
 
-  // 18h lookahead so shifts whose clock_out lands just after midnight at the
-  // end of the window still get paired into a complete period.
+  // The window fetch adds the overnight look-ahead, so a shift whose
+  // clock_out lands just after midnight on the last day still pairs whole.
   const [{ timePunches, employees }, hasPayRates] = await Promise.all([
-    fetchLaborData(supabase, restaurantId, startDate, endDate, { endLookaheadHours: 18 }),
+    fetchLaborData(supabase, restaurantId, window.fetchStart, window.fetchEnd),
     hasPayRatesCapability(restaurantId, supabase),
   ]);
-
-  const { breakdown, dailyCosts } = calculateActualLaborCost(employees, timePunches, startDate, endDate);
+  // The engine keeps only work periods whose clock-in day is in the range,
+  // so the look-ahead punches of a shift after the last day add no cost.
+  const { breakdown, dailyCosts } = calculateActualLaborCost(
+    employees, timePunches, window.dayStart, window.dayEnd, restaurantTimeZone,
+  );
 
   // Per-employee breakdown is manager/owner-only. Lower roles always get null
   // so the field shape stays stable and the model knows not to ask the user
   // for employee-level data it can't see.
   const employeeBreakdown = include_employee_breakdown && canSeeEmployees
-    ? calculateHoursPerEmployee(employees, timePunches, startDate, endDate).map((s) => ({
+    ? calculateHoursPerEmployee(employees, timePunches, window.windowStart, window.windowEnd, restaurantTimeZone).map((s) => ({
         employee_id: s.employee_id,
         employee_name: s.employee_name,
         position: s.position,
@@ -2178,7 +2207,7 @@ async function executeGetLaborCosts(
       pay_hidden: hasPayRates ? undefined : payHidden(),
     },
     evidence: [
-      { table: 'time_punches', summary: `${timePunches.length} time punches across ${employees.length} employees from ${startDateStr} to ${endDateStr}` },
+      { table: 'time_punches', summary: `${timePunches.length} time punches across ${employees.length} employees from ${startDateStr} to ${endDateStr} (${restaurantTimeZone} days)` },
     ],
   };
 }
@@ -2289,7 +2318,7 @@ async function executeGetScheduleOverview(
 ): Promise<any> {
   const { period, start_date, end_date, include_projected_costs = true } = args;
 
-  const { calculateScheduledLaborCost } = await import('../_shared/laborCalculations.ts');
+  const { calculateScheduledLaborCost } = await import('../_shared/labor/laborCalculations.ts');
 
   // For schedule overview, 'week' and 'month' look forward from today (in the
   // restaurant's own calendar).
@@ -2341,14 +2370,14 @@ async function executeGetScheduleOverview(
       }]),
       startDateStr,
       endDateStr,
-      restaurantTimeZone
     );
 
     const { breakdown } = calculateScheduledLaborCost(
       costInputs.shiftData,
       employees,
       costInputs.startDate,
-      costInputs.endDate
+      costInputs.endDate,
+      restaurantTimeZone
     );
     projectedCosts = breakdown;
   }
@@ -2396,11 +2425,14 @@ async function executeGetScheduleOverview(
 async function executeGetPayrollSummary(
   args: any,
   restaurantId: string,
-  supabase: any
+  supabase: any,
+  restaurantTimeZone: string,
+  restaurantNow: Date
 ): Promise<any> {
   const { period, start_date, end_date, include_employee_details = true } = args;
-  const { calculateActualLaborCost, LABOR_FETCH_LOOKAHEAD_HOURS } = await import('../_shared/laborCalculations.ts');
-  const { startDate, endDate, startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, laborServerNow());
+  const { calculateActualLaborCost } = await import('../_shared/labor/laborCalculations.ts');
+  const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
+  const window = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
 
   // Fetch all required data in parallel. time_punches upper bound is widened by
   // an overnight look-ahead so a shift crossing endDate still pairs whole;
@@ -2410,8 +2442,8 @@ async function executeGetPayrollSummary(
       .from('time_punches')
       .select('*')
       .eq('restaurant_id', restaurantId)
-      .gte('punch_time', startDate.toISOString())
-      .lte('punch_time', new Date(endDate.getTime() + LABOR_FETCH_LOOKAHEAD_HOURS * 3600 * 1000).toISOString())
+      .gte('punch_time', window.fetchStart.toISOString())
+      .lte('punch_time', window.fetchEnd.toISOString())
       .order('punch_time', { ascending: true }),
     fetchLaborEmployees(supabase, restaurantId),
     supabase
@@ -2455,7 +2487,13 @@ async function executeGetPayrollSummary(
   }
 
   // Calculate labor costs
-  const { breakdown } = calculateActualLaborCost(employees, punches, startDate, endDate);
+  const { breakdown } = calculateActualLaborCost(
+    employees,
+    punches,
+    window.dayStart,
+    window.dayEnd,
+    restaurantTimeZone,
+  );
 
   const totalTipsCents = tipSplits.reduce((sum: number, s: any) => sum + s.total_amount, 0);
   const totalManualPaymentsCents = manualPayments.reduce((sum: number, p: any) => sum + p.allocated_cost, 0);
@@ -3951,7 +3989,7 @@ serve(async (req) => {
         result = executeNavigate(args);
         break;
       case 'get_kpis':
-        result = await executeGetKpis(args, restaurant_id, supabase, restaurantNow);
+        result = await executeGetKpis(args, restaurant_id, supabase, restaurantNow, restaurantTimeZone);
         break;
       case 'get_inventory_status':
         result = await executeGetInventoryStatus(args, restaurant_id, supabase);
@@ -3981,7 +4019,7 @@ serve(async (req) => {
         result = await executeGenerateReport(args, restaurant_id, supabase);
         break;
       case 'get_labor_costs':
-        result = await executeGetLaborCosts(args, restaurant_id, supabase, userRestaurant.role);
+        result = await executeGetLaborCosts(args, restaurant_id, supabase, userRestaurant.role, restaurantTimeZone, restaurantNow);
         break;
       case 'get_time_punches':
         result = await executeGetTimePunches(args, restaurant_id, supabase, userRestaurant.role, restaurantTimeZone, restaurantNow);
@@ -4001,7 +4039,7 @@ serve(async (req) => {
         result = await runFindCoverage(args, restaurant_id, supabase, restaurantTimeZone);
         break;
       case 'get_payroll_summary':
-        result = await executeGetPayrollSummary(args, restaurant_id, supabase);
+        result = await executeGetPayrollSummary(args, restaurant_id, supabase, restaurantTimeZone, restaurantNow);
         break;
       case 'get_tip_summary':
         result = await executeGetTipSummary(args, restaurant_id, supabase, restaurantNow);

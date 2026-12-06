@@ -17,6 +17,13 @@ const DATE_FIELD = 'created_date';
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20; // safety cap per invocation
 
+interface RevelOrderPayload {
+  id?: string | number;
+  uuid?: string;
+  OrderItems?: unknown[];
+  Payments?: unknown[];
+}
+
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 }
@@ -96,7 +103,7 @@ serve(async (req) => {
         return json({ error: `Revel order fetch failed (${res.status})` }, 502);
       }
       const body = await res.json();
-      const orders: any[] = body.objects ?? body.results ?? (Array.isArray(body) ? body : []);
+      const orders: RevelOrderPayload[] = body.objects ?? body.results ?? (Array.isArray(body) ? body : []);
       if (!loggedSample && orders.length) {
         // One-time shape probe to iterate normalizeOrder against real data.
         console.log('revel-sync-data: first order object sample:', JSON.stringify(orders[0]).slice(0, 3000));
@@ -105,8 +112,8 @@ serve(async (req) => {
       for (const order of orders) {
         try {
           const oid = String(order.id ?? order.uuid);
-          (order as any).OrderItems = itemsByOrder[oid] || [];
-          (order as any).Payments = paymentsByOrder[oid] || [];
+          order.OrderItems = itemsByOrder[oid] || [];
+          order.Payments = paymentsByOrder[oid] || [];
           await processOrder(service, order, restaurantId, conn.revel_instance, conn.establishment_id ?? null, { skipUnifiedSalesSync: true }, timeZone);
           processed++;
         } catch (e) {
@@ -127,7 +134,7 @@ serve(async (req) => {
       .eq('restaurant_id', restaurantId);
 
     return json({ success: true, ordersProcessed: processed, salesSynced: Number(synced) || 0 });
-  } catch (error: any) {
-    return json({ error: error.message }, 500);
+  } catch (error: unknown) {
+    return json({ error: (error as Error).message }, 500);
   }
 });

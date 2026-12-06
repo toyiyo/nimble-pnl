@@ -1,7 +1,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { revelFetch, fetchOrderItemsByDate, fetchPaymentsByDate } from "../_shared/revelClient.ts";
 import { getEncryptionService } from "../_shared/encryption.ts";
+import type { EncryptionService } from "../_shared/encryption.ts";
 import { processOrder } from "../_shared/revelOrderProcessor.ts";
 import { resolveRestaurantTimeZone } from "../_shared/timezone.ts";
 
@@ -20,6 +22,25 @@ const MAX_PAGES = 20;
 // Wall-clock budget for a targeted (single-restaurant) run so a fresh connect
 // backfills as many 3-day batches as fit, then the cron finishes the rest.
 const TARGETED_BUDGET_MS = 110_000;
+
+/** A revel_connections row after the caller checks that both credentials are set. */
+interface RevelConnectionRow {
+  id: string;
+  restaurant_id: string;
+  revel_instance: string;
+  establishment_id: string | null;
+  api_key_encrypted: string;
+  api_secret_encrypted: string;
+  initial_sync_done: boolean;
+  sync_cursor: string | null;
+}
+
+interface RevelOrderPayload {
+  id?: string | number;
+  uuid?: string;
+  OrderItems?: unknown[];
+  Payments?: unknown[];
+}
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
@@ -41,7 +62,7 @@ function ordersPath(start: string, end: string, offset: number): string {
  * Mutates conn.sync_cursor / conn.initial_sync_done in memory so a caller can loop.
  * Returns how many orders were processed and whether the backfill is now complete.
  */
-async function processConnectionBatch(service: any, encryption: any, conn: any, timeZone: string): Promise<{ processed: number; done: boolean; failed: boolean }> {
+async function processConnectionBatch(service: SupabaseClient, encryption: EncryptionService, conn: RevelConnectionRow, timeZone: string): Promise<{ processed: number; done: boolean; failed: boolean }> {
   const today = new Date();
   let start: string;
   let end: string;
@@ -68,12 +89,12 @@ async function processConnectionBatch(service: any, encryption: any, conn: any, 
       const res = await revelFetch(conn.revel_instance, apiKey, apiSecret, ordersPath(start, end, page * PAGE_LIMIT));
       if (!res.ok) { fetchFailedStatus = res.status; break; }
       const body = await res.json();
-      const orders: any[] = body.objects ?? body.results ?? (Array.isArray(body) ? body : []);
+      const orders: RevelOrderPayload[] = body.objects ?? body.results ?? (Array.isArray(body) ? body : []);
       for (const order of orders) {
         try {
           const oid = String(order.id ?? order.uuid);
-          (order as any).OrderItems = itemsByOrder[oid] || [];
-          (order as any).Payments = paymentsByOrder[oid] || [];
+          order.OrderItems = itemsByOrder[oid] || [];
+          order.Payments = paymentsByOrder[oid] || [];
           await processOrder(service, order, conn.restaurant_id, conn.revel_instance, conn.establishment_id ?? null, { skipUnifiedSalesSync: true }, timeZone);
           processed++;
         } catch (e) {
@@ -107,9 +128,9 @@ async function processConnectionBatch(service: any, encryption: any, conn: any, 
     }
     await service.from('revel_connections').update(update).eq('id', conn.id);
     return { processed, done: !!conn.initial_sync_done, failed: false };
-  } catch (e: any) {
+  } catch (e: unknown) {
     await service.from('revel_connections')
-      .update({ last_error: e?.message ?? 'bulk sync error', last_error_at: new Date().toISOString() })
+      .update({ last_error: (e as Error)?.message ?? 'bulk sync error', last_error_at: new Date().toISOString() })
       .eq('id', conn.id);
     return { processed, done: false, failed: true };
   }
@@ -193,7 +214,7 @@ serve(async (req) => {
     }
 
     return json({ success: true, mode: 'cron', restaurants: connections?.length ?? 0, ordersProcessed: totalProcessed });
-  } catch (error: any) {
-    return json({ error: error.message }, 500);
+  } catch (error: unknown) {
+    return json({ error: (error as Error).message }, 500);
   }
 });

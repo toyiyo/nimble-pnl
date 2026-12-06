@@ -4,6 +4,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { getModel, getModelFallbackList, getMalformedFallbackModels } from "../_shared/model-router.ts";
 import { getTools, hasSchedulingOrPayrollCapability } from "../_shared/tools-registry.ts";
+import type { ToolDefinition } from "../_shared/tools-registry.ts";
 import { isMcpOnlyTool } from "../_shared/mcpScheduleWriteToolDefs.ts";
 import { resolveRestaurantTimeZone } from "../_shared/timezone.ts";
 import { ymdInTimeZone } from "../_shared/restaurantDate.ts";
@@ -35,13 +36,38 @@ class MalformedFunctionCallError extends Error {
   }
 }
 
+/** A tool call in the OpenAI chat format. */
+interface ChatToolCall {
+  id: string;
+  type: string;
+  function: { name: string; arguments: string };
+}
+
 interface ChatMessage {
   id?: string;
   role: 'user' | 'assistant' | 'tool' | 'system';
   content: string;
   name?: string;
   tool_call_id?: string;
-  tool_calls?: any[];
+  tool_calls?: ChatToolCall[];
+}
+
+/** One parsed SSE chunk from OpenRouter. Each field is optional: models send different shapes. */
+interface OpenRouterStreamChunk {
+  choices?: Array<{
+    finish_reason?: string | null;
+    delta?: {
+      content?: string | null;
+      finish_reason?: string | null;
+      tool_calls?: Array<{
+        index: number;
+        id?: string;
+        function?: { name?: string; arguments?: string };
+      }>;
+    };
+  }>;
+  finish_reason?: string | null;
+  error?: { code?: string | number; message?: string; type?: string };
 }
 
 interface ChatRequest {
@@ -57,7 +83,7 @@ interface ChatRequest {
 async function callOpenRouter(
   model: string,
   messages: ChatMessage[],
-  tools: any[],
+  tools: ToolDefinition[],
   restaurantId: string,
   signal?: AbortSignal
 ): Promise<ReadableStream> {
@@ -155,7 +181,7 @@ async function callOpenRouter(
  * Parse SSE stream from OpenRouter.
  * Detects MALFORMED_FUNCTION_CALL finish_reason and throws error to trigger retry.
  */
-async function* parseSSEStream(stream: ReadableStream, model: string): AsyncGenerator<any> {
+async function* parseSSEStream(stream: ReadableStream, model: string): AsyncGenerator<OpenRouterStreamChunk> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -223,7 +249,7 @@ function createSSEStream(
   model: string,
   messages: ChatMessage[],
   restaurantId: string,
-  tools: Array<{ name: string; description: string; parameters: Record<string, unknown> }>
+  tools: ToolDefinition[]
 ): ReadableStream {
   return new ReadableStream({
     async start(controller) {
@@ -235,7 +261,7 @@ function createSSEStream(
       );
 
       let fullContent = '';
-      let toolCalls: Array<{ id: string; type: string; function: { name: string; arguments: string } }> = [];
+      let toolCalls: ChatToolCall[] = [];
       let currentStream = openRouterStream;
       let currentModel = model;
       const triedModels = [model];

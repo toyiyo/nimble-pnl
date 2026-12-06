@@ -23,7 +23,48 @@ CRITICAL RULES:
 
 IMPORTANT: Double-check that every account_code you return appears in the Chart of Accounts list provided in the user prompt. Invalid codes will be rejected.`;
 
-const buildUserPrompt = (transactions: any[], accounts: any[], examples: any[]) => {
+interface TransactionToCategorize {
+  id: string;
+  description: string | null;
+  merchant_name: string | null;
+  normalized_payee: string | null;
+  amount: number;
+  transaction_date: string;
+}
+
+interface CategorizableAccount {
+  account_code: string;
+  account_name: string;
+  account_type: string;
+}
+
+/** A categorized transaction with its account (the many-to-one join returns one object). */
+interface ExampleTransactionRow {
+  description: string | null;
+  merchant_name: string | null;
+  normalized_payee: string | null;
+  amount: number;
+  chart_of_accounts: CategorizableAccount | null;
+}
+
+interface CategorizationExample {
+  description: string | null;
+  merchant_name: string | null;
+  normalized_payee: string | null;
+  amount: number;
+  account_code: string | undefined;
+  account_name: string | undefined;
+  account_type: string | undefined;
+}
+
+interface TransactionCategorization {
+  transaction_id: string;
+  account_code: string;
+  confidence: string;
+  reasoning: string;
+}
+
+const buildUserPrompt = (transactions: TransactionToCategorize[], accounts: CategorizableAccount[], examples: CategorizationExample[]) => {
   let prompt = `CHART OF ACCOUNTS:
 ${accounts.map(acc => `- ${acc.account_code}: ${acc.account_name} (${acc.account_type})`).join('\n')}
 `;
@@ -60,10 +101,10 @@ Categorize each transaction with the appropriate account code, confidence level,
 
 // Helper function to build structured output request body
 function buildCategorizationRequestBody(
-  transactions: any[],
-  accounts: any[],
-  examples: any[]
-): any {
+  transactions: TransactionToCategorize[],
+  accounts: CategorizableAccount[],
+  examples: CategorizationExample[]
+) {
   return {
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },
@@ -292,7 +333,7 @@ serve(async (req) => {
     }
 
     // Format examples for the prompt
-    const examples = (exampleTransactions || []).map((ex: any) => ({
+    const examples = ((exampleTransactions || []) as unknown as ExampleTransactionRow[]).map((ex): CategorizationExample => ({
       description: ex.description,
       merchant_name: ex.merchant_name,
       normalized_payee: ex.normalized_payee,
@@ -300,13 +341,13 @@ serve(async (req) => {
       account_code: ex.chart_of_accounts?.account_code,
       account_name: ex.chart_of_accounts?.account_name,
       account_type: ex.chart_of_accounts?.account_type
-    })).filter((ex: any) => ex.account_code); // Only include examples with valid account info
+    })).filter((ex) => ex.account_code); // Only include examples with valid account info
 
     console.log(`📚 Using ${examples.length} example categorizations to improve AI accuracy`);
 
     const requestBody = buildCategorizationRequestBody(transactions, accounts, examples);
     console.log(`🎯 Categorizing ${transactions.length} transactions with streaming...`);
-    const aiResult = await callAIWithFallbackStreaming<{ categorizations: any[] }>(
+    const aiResult = await callAIWithFallbackStreaming<{ categorizations: TransactionCategorization[] }>(
       requestBody,
       openRouterApiKey,
       'ai-categorize-transactions',

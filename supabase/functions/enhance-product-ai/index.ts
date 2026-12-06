@@ -66,12 +66,20 @@ const MODELS = [
   }
 ];
 
+/** An OpenRouter chat request. The log line reads temperature and max_tokens. The builder does not set them. */
+interface ProductRequestBody {
+  model: string;
+  messages: Array<{ role: string; content: string }>;
+  temperature?: number;
+  max_tokens?: number;
+}
+
 // Helper function to build consistent request bodies
 function buildProductRequestBody(
   modelId: string,
   systemPrompt: string,
   prompt: string
-): any {
+): ProductRequestBody {
   return {
     model: modelId,
     messages: [

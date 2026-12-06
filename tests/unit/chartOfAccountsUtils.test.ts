@@ -1,5 +1,6 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   createDefaultChartOfAccounts,
   DEFAULT_ACCOUNTS,
@@ -15,11 +16,11 @@ const mockSupabaseChain = {
   upsert: mockUpsert,
   select: mockSelect,
   eq: mockEq,
-} as any;
+};
 
 const mockSupabase = {
   from: vi.fn(() => mockSupabaseChain),
-} as any;
+} as unknown as SupabaseClient;
 
 describe('chartOfAccountsUtils', () => {
   beforeEach(() => {

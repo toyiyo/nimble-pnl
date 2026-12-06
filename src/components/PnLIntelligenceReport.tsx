@@ -396,7 +396,7 @@ export function PnLIntelligenceReport({ restaurantId, dateFrom, dateTo }: PnLInt
                   <YAxis yAxisId="right" orientation="right" label={{ value: 'Percentage (%)', angle: 90, position: 'insideRight' }} />
                   <Tooltip 
                     labelFormatter={(value) => format(new Date(value), 'MMM dd, yyyy')}
-                    formatter={(value: any, name: string) => {
+                    formatter={(value: number, name: string) => {
                       if (name.includes('%')) return [`${value.toFixed(1)}%`, name];
                       return [`$${value.toFixed(2)}`, name];
                     }}
@@ -427,7 +427,7 @@ export function PnLIntelligenceReport({ restaurantId, dateFrom, dateTo }: PnLInt
                   <YAxis label={{ value: 'Percentage (%)', angle: -90, position: 'insideLeft' }} />
                   <Tooltip 
                     labelFormatter={(value) => format(new Date(value), 'MMM dd, yyyy')}
-                    formatter={(value: any) => `${value.toFixed(1)}%`}
+                    formatter={(value: number) => `${value.toFixed(1)}%`}
                   />
                   <Legend />
                   <ReferenceLine y={data.benchmarks.industry_avg_food_cost} stroke="#ef4444" strokeDasharray="3 3" label="Industry Food Cost" />
@@ -558,7 +558,7 @@ export function PnLIntelligenceReport({ restaurantId, dateFrom, dateTo }: PnLInt
                             <Cell key={`cell-${index}`} fill={['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'][index % 6]} />
                           ))}
                         </Pie>
-                        <Tooltip formatter={(value: any) => `$${value.toLocaleString()}`} />
+                        <Tooltip formatter={(value: number) => `$${value.toLocaleString()}`} />
                       </PieChart>
                     </ResponsiveContainer>
                   </CardContent>
@@ -760,7 +760,7 @@ export function PnLIntelligenceReport({ restaurantId, dateFrom, dateTo }: PnLInt
                       <Cell fill={COLORS.laborCost} />
                       <Cell fill={COLORS.profit} />
                     </Pie>
-                    <Tooltip formatter={(value: any) => `$${value.toFixed(2)}`} />
+                    <Tooltip formatter={(value: number) => `$${value.toFixed(2)}`} />
                   </PieChart>
                 </ResponsiveContainer>
               </CardContent>
@@ -836,7 +836,7 @@ export function PnLIntelligenceReport({ restaurantId, dateFrom, dateTo }: PnLInt
                   <YAxis label={{ value: 'Predicted Revenue ($)', angle: -90, position: 'insideLeft' }} />
                   <Tooltip 
                     labelFormatter={(value) => format(new Date(value), 'MMM dd, yyyy')}
-                    formatter={(value: any) => [`$${value.toFixed(2)}`, 'Predicted Revenue']}
+                    formatter={(value: number) => [`$${value.toFixed(2)}`, 'Predicted Revenue']}
                   />
                   <Line 
                     type="monotone" 

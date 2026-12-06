@@ -35,6 +35,35 @@ interface SankeyData {
   links: SankeyLinkData[];
 }
 
+// Props that recharts passes to the custom node. Recharts adds `value` to the node payload.
+interface SankeyNodeRenderProps {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  index: number;
+  payload: SankeyNodeData & { value?: number };
+}
+
+// Link payload that recharts passes to the custom link. Recharts replaces source and target
+// with node objects, so this type omits them. No link sets targetColor.
+type SankeyLinkPayload = Partial<Omit<SankeyLinkData, 'source' | 'target'>> & { targetColor?: string };
+
+// Props of the custom link. Recharts adds the geometry props when it clones the element.
+interface SankeyLinkRenderProps {
+  sourceX?: number;
+  sourceY?: number;
+  sourceControlX?: number;
+  targetX?: number;
+  targetY?: number;
+  targetControlX?: number;
+  linkWidth?: number;
+  payload?: SankeyLinkPayload;
+  index?: number;
+  onMouseEnter?: (e: React.MouseEvent, payload: SankeyLinkPayload) => void;
+  onMouseLeave?: () => void;
+}
+
 // Color palette for income sources (green-based) - more variety for multiple categories
 const INCOME_COLORS: Record<string, string> = {
   'Sales - Food': 'hsl(142, 71%, 45%)',           // Green
@@ -99,7 +128,7 @@ const formatCurrency = (value: number) => {
 // Custom node component factory for the Sankey chart
 // Recharts doesn't pass custom props through, so we use a factory pattern
 const createCustomNode = (onNodeClick: (name: string, categoryIds: string[]) => void) => {
-  return (props: any) => {
+  return (props: SankeyNodeRenderProps) => {
     const { x, y, width, height, index, payload } = props;
     const isMiddle = payload.name === 'Cash Flow';
     const isClickable = payload.categoryIds && payload.categoryIds.length > 0;
@@ -164,7 +193,7 @@ const CustomLink = ({
   index,
   onMouseEnter,
   onMouseLeave,
-}: any) => {
+}: SankeyLinkRenderProps) => {
   // Guard against invalid values - use typeof checks to allow 0 as valid coordinate
   if (typeof sourceX !== 'number' || typeof targetX !== 'number' || typeof linkWidth !== 'number' || linkWidth <= 0) {
     return null;
@@ -282,7 +311,7 @@ export const CashFlowSankeyChart = ({ selectedPeriod }: CashFlowSankeyChartProps
     }
   };
 
-  const handleLinkMouseEnter = (e: React.MouseEvent, payload: any) => {
+  const handleLinkMouseEnter = (e: React.MouseEvent, payload: SankeyLinkPayload) => {
     const rect = (e.currentTarget as SVGElement).closest('.recharts-wrapper')?.getBoundingClientRect();
     if (rect) {
       setTooltipData({

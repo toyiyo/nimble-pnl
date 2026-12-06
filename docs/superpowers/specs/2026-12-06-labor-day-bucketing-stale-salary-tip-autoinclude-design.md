@@ -202,3 +202,105 @@ existing one-row upsert plus items. No TLA+ model is needed.
 - pgTAP: the employees trigger; the `exclusions` column default and check.
 - E2E: Tips daily entry shows the badge and banner for a new employee with
   punches; uncheck needs a reason; approve with a missing employee blocks.
+
+## Changes after design review (Phase 2.5)
+
+These changes replace the matching parts above. Where this section and an
+earlier section disagree, this section is correct.
+
+### Database
+
+1. **Trigger scope.** History has no interval column
+   (`20251216093000_add_employee_compensation_history.sql:11-14`), and the
+   resolver reads `contractor_payment_interval` from the record. The trigger
+   therefore clears ONLY `salary_amount`, `pay_period_type`, and
+   `allocate_daily`, and only when `compensation_type` changes away from
+   `salary` (`OLD.compensation_type IS DISTINCT FROM NEW.compensation_type`).
+   Contractor, daily-rate, and hourly fields stay: the record is their only
+   source, and no other type reads them. The function is `SECURITY INVOKER`
+   with `SET search_path = public`.
+2. **Exclusions in their own table.** Staff can read approved and archived
+   `tip_splits` rows (`20260220000000_add_staff_tip_read_policies.sql:21-30`),
+   so a jsonb column on `tip_splits` leaks reasons. New table
+   `tip_split_exclusions (id, tip_split_id → tip_splits ON DELETE CASCADE,
+   restaurant_id, employee_id, reason text NOT NULL CHECK (length(btrim(reason)) > 0),
+   excluded_by uuid, created_at)`, unique on `(tip_split_id, employee_id)`.
+   RLS: owner and manager only (the same rule as the `tip_splits` manager
+   policies). A BEFORE INSERT trigger sets `excluded_by := auth.uid()` and
+   `created_at := now()`, so a client cannot forge them. The rows are the
+   audit record of who excluded whom and why.
+3. **Archived splits stay locked.** `reopenSplit` updates any id with no
+   status filter (`src/hooks/useTipSplits.tsx:301-308`); only the UI hides the
+   button (`src/components/tips/RecentTipSplits.tsx:80`). Add
+   `.eq('status', 'approved')` to `reopenSplit`, and a BEFORE UPDATE trigger
+   on `tip_splits` that raises when `OLD.status = 'archived'` and
+   `NEW.status <> 'archived'`. No code moves a split out of `archived`
+   (only `src/pages/Tips.tsx:236` writes that status).
+4. **The save is not atomic today.** `saveTipSplit` is a select, then an
+   update or insert, then a delete and insert of items
+   (`src/hooks/useTipSplits.tsx:121-200`). This PR adds one more step: replace
+   the split's exclusions. Both the insert path and the update path write
+   them. If that step fails, the split has no exclusions, so the
+   missing-employee check flags the people again. The failure is safe for the
+   employee. The design adds no concurrent writer, cron, retry, or cursor, so
+   the `run-tla` triggers do not match.
+
+### Engine and MCP
+
+5. `calculateHoursPerEmployee` keeps `calculateSalaryForPeriod`
+   (`_shared/labor/laborCalculations.ts:741`). That function already walks
+   each day with the day snapshot (`compensationCalculations.ts:735-760`), so
+   its total equals the per-day sum. A test checks the per-employee total of
+   a mid-period switch (`tests/unit/laborFixedCostBuckets.test.ts`).
+6. The legacy delete also changes these importers:
+   `ai-execute-tool/index.ts:60` (type import), `:231`, `:2126`, `:2284`,
+   `:2394`, `supabase/functions/_shared/timePunchShifts.ts:18`, and the tests
+   `tests/unit/scheduleOverview.test.ts`, `tests/unit/timePunchShifts.test.ts`,
+   `tests/unit/punchWindow.test.ts`.
+7. The move keeps the `hasLaborAccess` gate (`ai-execute-tool/index.ts:225-229`)
+   and keeps the employee read through `fetchLaborEmployees` (gated columns).
+8. One fetch helper: `restaurantDayBounds` (`_shared/restaurantDate.ts:169`)
+   for the instants, `dayTokens` (`_shared/labor/dateOnly.ts:79`) for the
+   engine day list.
+
+### Tips UI
+
+9. **Rule, restated.** `newlyAdded` = included, hours > 0 on the split date,
+   and not in the items of the previous split before that date. With no
+   previous split, nobody is badged. When `enabled_employee_ids` is empty,
+   every eligible person is selected today (`src/pages/Tips.tsx:370-372`);
+   the badge rule does not depend on the saved list, so this case does not
+   badge everyone.
+10. **Separate state.** The per-split include state is new state
+    (`splitExcluded: Record<employeeId, reason>`). The team list
+    `selectedEmployees` autosaves (`src/pages/Tips.tsx:657-669`), so the
+    per-row checkbox must not write it.
+11. **Rows.** The hours grid maps `participants` only (`src/pages/Tips.tsx:768`).
+    It maps every eligible employee with hours > 0 plus the team list, and
+    shows an excluded row muted. The checkbox sits outside the name `<Label>`
+    (`src/pages/Tips.tsx:776`) with `aria-label="Include {name} in tips"`.
+12. **Cadence.** A split row has one `split_date` for every `split_cadence`
+    (`20251217000001_create_tip_pooling_tables.sql:24`). The check uses the
+    hours the page computes for the split date.
+13. **Reason dialog.** One dialog for the page. A `<Textarea>` with a label in
+    the 12px uppercase style. Save stays disabled until the reason has text.
+    Cancel puts the checkbox back to checked.
+14. **Blocking dialog.** `AlertDialog`, `max-h-[80vh]`, a scrolling name list.
+    Initial focus on "Add them". Esc and Cancel stop the save. "Add them"
+    includes the people and returns to entry, so the shares are calculated
+    again; the old shares are not saved. "Exclude anyway" is the destructive
+    button and stays disabled until the reason has text.
+15. **Loading.** The badge waits for the previous-split query (staleTime
+    30 s). On error, the banner shows without badges.
+16. **Styles.** Banner: `Alert` with `bg-muted/30 border-border/40 text-[13px]`
+    and `role="status"`. Badge: `text-[11px] px-1.5 py-0.5 rounded-md bg-muted`.
+    Switch: `<Label htmlFor>` and `data-[state=checked]:bg-foreground`. The
+    position match ignores case.
+17. `tip_eligible` has no web control today: the only `src/` reader is
+    `src/utils/tipPooling.ts:682`.
+
+### Decided trade-offs (added)
+
+- The employee save and the history write stay two client calls
+  (`EmployeeDialog.tsx:438-470`). A move to one RPC is out of scope. If the
+  history write fails, the existing flow shows an error toast.

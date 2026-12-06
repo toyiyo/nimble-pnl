@@ -78,6 +78,7 @@ export function buildCopyPayload(shift: Shift, targetDay: string, tz: string, ta
 
   const interval = ShiftInterval.createSpanning(targetDay, wallClockStart, wallClockEnd, endDayOffset, tz);
 
+  // The literal has no `source` field, so it needs the cast below. The DB default 'manual' sets it.
   return {
     restaurant_id: shift.restaurant_id,
     employee_id: targetEmployeeId ?? shift.employee_id,
@@ -94,7 +95,7 @@ export function buildCopyPayload(shift: Shift, targetDay: string, tz: string, ta
     locked: false,
     published_at: null,
     published_by: null,
-  } as any;
+  } as ShiftInput;
 }
 
 // ---------------------------------------------------------------------------

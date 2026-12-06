@@ -2,7 +2,7 @@
 vi.mock('react-dropzone', () => {
   // Only append the file input to the DOM when the Photos tab is present
   return {
-    useDropzone: (opts: any) => {
+    useDropzone: (opts: { onDrop?: (acceptedFiles: File[], ...rest: unknown[]) => void }) => {
       return {
         getRootProps: () => ({}),
         getInputProps: () => {
@@ -17,7 +17,7 @@ vi.mock('react-dropzone', () => {
             type: 'file',
             multiple: true,
             'data-testid': 'test-upload-input',
-            onChange: (e: any) => {
+            onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
               if (opts && opts.onDrop && e.target.files.length > 0) {
                 opts.onDrop(Array.from(e.target.files), e);
               }
@@ -113,7 +113,7 @@ vi.mock('react-hook-form', () => ({
     control: {},
   }),
   FormProvider: ({ children }: { children: React.ReactNode }) => React.createElement('div', {}, children),
-  Controller: ({ render }: any) => render({ field: {} }),
+  Controller: ({ render }: { render: (props: { field: Record<string, unknown> }) => React.ReactNode }) => render({ field: {} }),
   useFormContext: () => ({
     getFieldState: vi.fn(() => ({ invalid: false, error: undefined })),
     formState: { errors: {} },
@@ -126,47 +126,51 @@ vi.mock('@hookform/resolvers/zod', () => ({
 
 // Mock UI components
 vi.mock('@/components/ui/dialog', () => ({
-  Dialog: ({ children, open }: any) => open ? React.createElement('div', { 'data-testid': 'dialog' }, children) : null,
-  DialogContent: ({ children }: any) => React.createElement('div', { 'data-testid': 'dialog-content' }, children),
-  DialogHeader: ({ children }: any) => React.createElement('div', { 'data-testid': 'dialog-header' }, children),
-  DialogTitle: ({ children }: any) => React.createElement('div', { 'data-testid': 'dialog-title' }, children),
-  DialogDescription: ({ children }: any) => React.createElement('div', { 'data-testid': 'dialog-description' }, children),
-  DialogFooter: ({ children }: any) => React.createElement('div', { 'data-testid': 'dialog-footer' }, children),
+  Dialog: ({ children, open }: React.PropsWithChildren<{ open?: boolean }>) => open ? React.createElement('div', { 'data-testid': 'dialog' }, children) : null,
+  DialogContent: ({ children }: React.PropsWithChildren) => React.createElement('div', { 'data-testid': 'dialog-content' }, children),
+  DialogHeader: ({ children }: React.PropsWithChildren) => React.createElement('div', { 'data-testid': 'dialog-header' }, children),
+  DialogTitle: ({ children }: React.PropsWithChildren) => React.createElement('div', { 'data-testid': 'dialog-title' }, children),
+  DialogDescription: ({ children }: React.PropsWithChildren) => React.createElement('div', { 'data-testid': 'dialog-description' }, children),
+  DialogFooter: ({ children }: React.PropsWithChildren) => React.createElement('div', { 'data-testid': 'dialog-footer' }, children),
 }));
 
 vi.mock('@/components/ui/button', () => ({
-  Button: ({ children, onClick, disabled, variant }: any) =>
+  Button: ({ children, onClick, disabled, variant }: React.PropsWithChildren<{
+    onClick?: React.MouseEventHandler<HTMLButtonElement>;
+    disabled?: boolean;
+    variant?: string;
+  }>) =>
     React.createElement('button', { onClick, disabled, 'data-variant': variant }, children),
 }));
 
 vi.mock('@/components/ui/input', () => ({
-  Input: React.forwardRef((props: any, ref) => React.createElement('input', { ...props, ref })),
+  Input: React.forwardRef<HTMLInputElement, React.ComponentPropsWithoutRef<'input'>>((props, ref) => React.createElement('input', { ...props, ref })),
 }));
 
 vi.mock('@/components/ui/textarea', () => ({
-  Textarea: (props: any) => React.createElement('textarea', props),
+  Textarea: (props: React.ComponentPropsWithoutRef<'textarea'>) => React.createElement('textarea', props),
 }));
 
 vi.mock('@/components/ui/select', () => ({
-  Select: ({ children }: any) => React.createElement('div', { 'data-testid': 'select' }, children),
-  SelectContent: ({ children }: any) => React.createElement('div', { 'data-testid': 'select-content' }, children),
-  SelectItem: ({ children, value }: any) => React.createElement('option', { value }, children),
-  SelectTrigger: ({ children }: any) => React.createElement('div', { 'data-testid': 'select-trigger' }, children),
-  SelectValue: ({ placeholder }: any) => React.createElement('span', {}, placeholder),
+  Select: ({ children }: React.PropsWithChildren) => React.createElement('div', { 'data-testid': 'select' }, children),
+  SelectContent: ({ children }: React.PropsWithChildren) => React.createElement('div', { 'data-testid': 'select-content' }, children),
+  SelectItem: ({ children, value }: React.PropsWithChildren<{ value?: string }>) => React.createElement('option', { value }, children),
+  SelectTrigger: ({ children }: React.PropsWithChildren) => React.createElement('div', { 'data-testid': 'select-trigger' }, children),
+  SelectValue: ({ placeholder }: { placeholder?: React.ReactNode }) => React.createElement('span', {}, placeholder),
 }));
 
 vi.mock('@/components/ui/label', () => ({
-  Label: ({ children }: any) => React.createElement('label', {}, children),
+  Label: ({ children }: React.PropsWithChildren) => React.createElement('label', {}, children),
 }));
 
 vi.mock('@/components/ui/card', () => ({
-  Card: ({ children }: any) => React.createElement('div', { 'data-testid': 'card' }, children),
-  CardContent: ({ children }: any) => React.createElement('div', { 'data-testid': 'card-content' }, children),
-  CardHeader: ({ children }: any) => React.createElement('div', { 'data-testid': 'card-header' }, children),
+  Card: ({ children }: React.PropsWithChildren) => React.createElement('div', { 'data-testid': 'card' }, children),
+  CardContent: ({ children }: React.PropsWithChildren) => React.createElement('div', { 'data-testid': 'card-content' }, children),
+  CardHeader: ({ children }: React.PropsWithChildren) => React.createElement('div', { 'data-testid': 'card-header' }, children),
 }));
 
 vi.mock('@/components/ui/badge', () => ({
-  Badge: ({ children }: any) => React.createElement('span', { 'data-testid': 'badge' }, children),
+  Badge: ({ children }: React.PropsWithChildren) => React.createElement('span', { 'data-testid': 'badge' }, children),
 }));
 
 vi.mock('@/components/ui/skeleton', () => ({

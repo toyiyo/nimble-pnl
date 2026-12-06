@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Mock } from 'vitest';
 import React, { ReactNode } from 'react';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -93,8 +94,22 @@ const mockAssetWithDetails = {
 
 const mockAssetsFromDB = [mockAssetFromDB];
 
+// The mocked Supabase query chain. Each method is a Vitest mock. The tests set
+// `data` to the rows (or the row) that the query returns.
+interface MockFromChain {
+  select: Mock;
+  eq: Mock;
+  order: Mock;
+  insert: Mock;
+  update: Mock;
+  delete: Mock;
+  single: Mock;
+  data: unknown;
+  error: Error | null;
+}
+
 describe('useAssets Hook', () => {
-  let mockFromChain: any;
+  let mockFromChain: MockFromChain;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -350,7 +365,7 @@ describe('useAssets Hook', () => {
         name: 'New Asset',
         category: 'equipment',
         purchase_date: '2024-01-01',
-        quantity: undefined as any, // Simulate missing quantity
+        quantity: undefined as number, // Simulate missing quantity
         unit_cost: 500,
         salvage_value: 0,
         useful_life_months: 60,

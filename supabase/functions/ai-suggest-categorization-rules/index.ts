@@ -40,7 +40,54 @@ For each rule, provide:
 - Number of historical matches (use the occurrence count provided)
 - Reasoning for the rule`;
 
-const buildUserPrompt = (source: 'bank' | 'pos', categorizedRecords: any[], accounts: any[]) => {
+/**
+ * A row of get_uncovered_bank_patterns (source 'bank') or
+ * get_uncovered_pos_patterns (source 'pos'). The source decides which fields are present.
+ * A present field can be null, because the SQL can return NULL for it.
+ */
+interface UncoveredPattern {
+  category_code: string;
+  category_name: string;
+  date_range: string;
+  occurrence_count: number;
+  // get_uncovered_bank_patterns
+  description?: string;
+  merchant_name?: string | null;
+  normalized_payee?: string | null;
+  typical_amount?: number;
+  amount_range?: string;
+  // get_uncovered_pos_patterns
+  item_name?: string;
+  pos_category?: string | null;
+  typical_price?: number | null;
+}
+
+interface RuleAccount {
+  account_code: string;
+  account_name: string;
+  account_type: string;
+}
+
+/** A rule from the AI. The JSON schema in buildRuleSuggestionRequestBody gives the fields. */
+interface SuggestedRule {
+  rule_name: string;
+  pattern_type: string;
+  account_code: string;
+  confidence: string;
+  historical_matches: number;
+  reasoning: string;
+  priority: number;
+  description_pattern?: string;
+  description_match_type?: string;
+  transaction_type?: string;
+  item_name_pattern?: string;
+  item_name_match_type?: string;
+  pos_category?: string;
+  amount_min?: number;
+  amount_max?: number;
+}
+
+const buildUserPrompt = (source: 'bank' | 'pos', categorizedRecords: UncoveredPattern[], accounts: RuleAccount[]) => {
   const recordType = source === 'bank' ? 'transactions' : 'POS sales';
   const recordDetails = source === 'bank' 
     ? categorizedRecords.map((rec, idx) => `
@@ -75,9 +122,9 @@ Focus on high-occurrence patterns for maximum impact.`;
 
 function buildRuleSuggestionRequestBody(
   source: 'bank' | 'pos',
-  categorizedRecords: any[],
-  accounts: any[]
-): any {
+  categorizedRecords: UncoveredPattern[],
+  accounts: RuleAccount[]
+) {
   const schema = source === 'bank' ? {
     type: 'object',
     properties: {
@@ -248,7 +295,7 @@ serve(async (req) => {
     }
 
     // Get categorized records using aggregated patterns
-    let categorizedRecords: any[] = [];
+    let categorizedRecords: UncoveredPattern[] = [];
     
     if (source === 'bank') {
       // Use aggregated bank transaction patterns
@@ -308,7 +355,7 @@ Please categorize some ${source === 'bank' ? 'transactions' : 'sales'} first or 
     console.log('[AI-SUGGEST-RULES] AI result received:', JSON.stringify(result.data).substring(0, 500));
 
     // Parse and validate the response
-    const suggestions = result.data as { rules?: any[] };
+    const suggestions = result.data as { rules?: SuggestedRule[] };
     
     if (!suggestions || !suggestions.rules || !Array.isArray(suggestions.rules)) {
       console.error('[AI-SUGGEST-RULES] Invalid response structure:', suggestions);
@@ -318,7 +365,7 @@ Please categorize some ${source === 'bank' ? 'transactions' : 'sales'} first or 
     console.log(`[AI-SUGGEST-RULES] Processing ${suggestions.rules.length} suggested rules`);
     
     // Map account codes to IDs
-    const rulesWithIds = suggestions.rules.map((rule: any) => {
+    const rulesWithIds = suggestions.rules.map((rule) => {
       const account = accounts.find(acc => acc.account_code === rule.account_code);
       if (!account) {
         console.warn(`[AI-SUGGEST-RULES] Account code ${rule.account_code} not found for rule: ${rule.rule_name}`);

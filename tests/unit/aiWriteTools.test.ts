@@ -2,14 +2,16 @@ import { describe, it, expect } from 'vitest';
 import { getTools } from '../../supabase/functions/_shared/tools-registry';
 import { WRITE_TOOL_NAMES, isWriteTool } from '../../supabase/functions/_shared/aiWriteTools';
 import { isMcpOnlyTool } from '../../supabase/functions/_shared/mcpScheduleWriteToolDefs';
+import { isWebTool } from '../../supabase/functions/_shared/mcpWebToolDefs';
 
 /**
  * The registry tools of the in-app chat that take a `confirmed` argument.
- * These tools change data. The shift tools are for the connector only (D4).
+ * These tools change data. The shift tools and the web-only tools are for
+ * the connector only.
  */
 function toolsWithConfirmed(): string[] {
   return getTools('', 'owner')
-    .filter((tool) => !isMcpOnlyTool(tool.name))
+    .filter((tool) => !isMcpOnlyTool(tool.name) && !isWebTool(tool.name))
     .filter((tool) => {
       const properties = (tool.parameters as { properties?: Record<string, unknown> })?.properties ?? {};
       return Object.prototype.hasOwnProperty.call(properties, 'confirmed');

@@ -864,7 +864,7 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
                     Shares in tips
                   </Label>
                   <p className="text-[13px] text-muted-foreground">
-                    Tip splits add this person when they have hours. Off by default for managers and owners.
+                    Tip splits add this person on each day they have hours.
                   </p>
                 </div>
                 <Switch

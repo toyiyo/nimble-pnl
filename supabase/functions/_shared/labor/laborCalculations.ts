@@ -550,7 +550,9 @@ export function calculateActualLaborCost(
         return;
       }
       
-      const workDate = toBusinessDay(period.startTime, timezone);
+      // A shift belongs to the restaurant day of its clock-in. A segment after
+      // a break that crosses midnight stays on the shift's day.
+      const workDate = toBusinessDay(period.clockIn ?? period.startTime, timezone);
       const hoursWorked = period.hours;
 
       // Accumulate hours for this employee on this date (start date of work period)
@@ -686,7 +688,10 @@ export function calculateHoursPerEmployee(
     const punches = punchesByEmployee.get(employee.id) ?? [];
     const { periods: rawPeriods } = parseWorkPeriods(punches, timezone);
     const periods = rawPeriods.filter(
-      (p) => p.startTime >= startDate && p.startTime <= endDate,
+      (p) => {
+        const clockIn = p.clockIn ?? p.startTime;
+        return clockIn >= startDate && clockIn <= endDate;
+      },
     );
 
     // hoursPerDay is keyed by the period's start day (matches
@@ -700,7 +705,7 @@ export function calculateHoursPerEmployee(
 
     periods.forEach((period) => {
       if (period.isBreak) return;
-      const startDay = toBusinessDay(period.startTime, timezone);
+      const startDay = toBusinessDay(period.clockIn ?? period.startTime, timezone);
       hoursPerDay[startDay] = (hoursPerDay[startDay] ?? 0) + period.hours;
       totalHours += period.hours;
 

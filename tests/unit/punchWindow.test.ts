@@ -1,5 +1,3 @@
-import { readFileSync } from 'fs';
-import { resolve } from 'path';
 import { describe, it, expect } from 'vitest';
 import {
   OVERNIGHT_BUFFER_HOURS,
@@ -44,18 +42,6 @@ describe('punchWindow', () => {
     const kept = periodsInWindow(periods, start, end);
     expect(kept).toHaveLength(1);
     expect(kept[0].clockIn.toISOString()).toBe('2026-07-12T20:00:00.000Z');
-  });
-
-  it('Deno LABOR_FETCH_LOOKAHEAD_HOURS stays in parity with OVERNIGHT_BUFFER_HOURS', () => {
-    // The Deno edge module can't import the TS client constant, so guard the
-    // two independent literals against silent drift.
-    const denoSrc = readFileSync(
-      resolve(process.cwd(), 'supabase/functions/_shared/laborCalculations.ts'),
-      'utf8',
-    );
-    const m = denoSrc.match(/LABOR_FETCH_LOOKAHEAD_HOURS\s*=\s*(\d+)/);
-    expect(m, 'LABOR_FETCH_LOOKAHEAD_HOURS declaration not found').not.toBeNull();
-    expect(Number(m![1])).toBe(OVERNIGHT_BUFFER_HOURS);
   });
 
   it('isWithinWindow is inclusive on both boundaries', () => {

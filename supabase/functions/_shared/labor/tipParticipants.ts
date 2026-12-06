@@ -1,0 +1,109 @@
+/**
+ * Who is in a tip split. The web Tips page and the MCP tools use the same
+ * rule, so the two never disagree on who was left out.
+ *
+ * - eligible: active, not salaried, and tip_eligible (null counts as true,
+ *   the column default).
+ * - selected: the saved team (eligible only), plus every eligible employee
+ *   with hours on the split day, minus the excluded employees.
+ * - autoAdded: selected, with hours, and not in the saved team.
+ * - newlyAdded: autoAdded and not in the previous split. With no previous
+ *   split, nobody is new.
+ */
+
+export interface TipParticipantEmployee {
+  id: string;
+  name: string;
+  status?: string | null;
+  compensation_type?: string | null;
+  tip_eligible?: boolean | null;
+}
+
+export interface ResolveTipParticipantsInput {
+  employees: TipParticipantEmployee[];
+  /** The team list in tip_pool_settings.enabled_employee_ids. */
+  savedTeamIds: string[];
+  /** Hours on the split day, by employee id. */
+  hoursByEmployee: Record<string, number>;
+  /** Employees left out of this split with a reason. */
+  excludedIds: string[];
+  /** Employee ids in the previous saved split, or null when there is none. */
+  previousSplitEmployeeIds: string[] | null;
+}
+
+export interface ResolvedTipParticipants {
+  selectedIds: string[];
+  autoAddedIds: string[];
+  newlyAddedIds: string[];
+}
+
+export interface MissingTipParticipant {
+  id: string;
+  name: string;
+  hours: number;
+}
+
+/** Hours below this (about 18 seconds) count as no hours. */
+const MIN_HOURS = 0.005;
+
+export function isTipEligible(employee: TipParticipantEmployee): boolean {
+  return (
+    employee.status === 'active' &&
+    employee.compensation_type !== 'salary' &&
+    (employee.tip_eligible ?? true)
+  );
+}
+
+function hasHours(hoursByEmployee: Record<string, number>, id: string): boolean {
+  return (hoursByEmployee[id] ?? 0) >= MIN_HOURS;
+}
+
+export function resolveTipParticipants(input: ResolveTipParticipantsInput): ResolvedTipParticipants {
+  const saved = new Set(input.savedTeamIds);
+  const excluded = new Set(input.excludedIds);
+  const previous = input.previousSplitEmployeeIds ? new Set(input.previousSplitEmployeeIds) : null;
+
+  const selectedIds: string[] = [];
+  const autoAddedIds: string[] = [];
+  const newlyAddedIds: string[] = [];
+
+  // Saved team first, then the others, each in the employee list order.
+  const eligible = input.employees.filter(isTipEligible);
+  const ordered = [
+    ...eligible.filter((e) => saved.has(e.id)),
+    ...eligible.filter((e) => !saved.has(e.id)),
+  ];
+
+  for (const employee of ordered) {
+    if (excluded.has(employee.id)) continue;
+    const worked = hasHours(input.hoursByEmployee, employee.id);
+    if (!saved.has(employee.id) && !worked) continue;
+
+    selectedIds.push(employee.id);
+    if (!saved.has(employee.id)) {
+      autoAddedIds.push(employee.id);
+      if (previous && !previous.has(employee.id)) newlyAddedIds.push(employee.id);
+    }
+  }
+
+  return { selectedIds, autoAddedIds, newlyAddedIds };
+}
+
+/**
+ * Eligible employees with hours on the split day who get no share (or a $0
+ * share) and have no exclusion reason. A save with any of them must stop.
+ */
+export function missingTipParticipants(input: {
+  employees: TipParticipantEmployee[];
+  hoursByEmployee: Record<string, number>;
+  shareCentsByEmployee: Record<string, number>;
+  excludedIds: string[];
+}): MissingTipParticipant[] {
+  const excluded = new Set(input.excludedIds);
+  return input.employees
+    .filter(isTipEligible)
+    .filter((e) => hasHours(input.hoursByEmployee, e.id))
+    .filter((e) => !excluded.has(e.id))
+    .filter((e) => (input.shareCentsByEmployee[e.id] ?? 0) <= 0)
+    .map((e) => ({ id: e.id, name: e.name, hours: input.hoursByEmployee[e.id] }));
+}

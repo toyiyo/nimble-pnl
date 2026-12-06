@@ -100,6 +100,11 @@ describe('fetchTipPoolGaps', () => {
         calls.push(call);
         const builder: Record<string, unknown> = {};
         let range: [number, number] | null = null;
+        let single = false;
+        builder.maybeSingle = () => {
+          single = true;
+          return builder;
+        };
         for (const name of ['select', 'eq', 'gte', 'lte', 'in', 'order']) {
           builder[name] = (...args: unknown[]) => {
             call.filters.push([name, args]);
@@ -114,6 +119,7 @@ describe('fetchTipPoolGaps', () => {
         builder.then = (resolve: (v: unknown) => void) => {
           if (errors[table]) return resolve({ data: null, error: { message: errors[table] } });
           const rows = data[table] ?? [];
+          if (single) return resolve({ data: rows[0] ?? null, error: null });
           return resolve({ data: range ? rows.slice(range[0], range[1] + 1) : rows, error: null });
         };
         return builder;
@@ -157,6 +163,31 @@ describe('fetchTipPoolGaps', () => {
 
     expect(rows.map((r) => r.employee_id)).toEqual(['susannah']);
     expect(calls.filter((c) => c.table === 'time_punches')).toHaveLength(2);
+  });
+
+  it('reports no gaps for a percentage contribution restaurant', async () => {
+    const { client } = fakeClient({
+      tip_pool_settings: [{ pooling_model: 'percentage_contribution' }],
+      employees,
+      time_punches: punches,
+      tip_split_exclusions: [],
+    });
+
+    await expect(fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits, timeZone: CHI })).resolves.toEqual([]);
+  });
+
+  it('checks the gaps in the full pool model', async () => {
+    const { client, calls } = fakeClient({
+      tip_pool_settings: [{ pooling_model: 'full_pool' }],
+      employees,
+      time_punches: punches,
+      tip_split_exclusions: [{ tip_split_id: 'split-1201', employee_id: 'trainee' }],
+    });
+
+    const rows = await fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits, timeZone: CHI });
+
+    expect(rows.map((r) => r.employee_id)).toEqual(['susannah']);
+    expect(calls.find((c) => c.table === 'tip_pool_settings')?.filters).toContainEqual(['eq', ['active', true]]);
   });
 
   it('makes no query when there are no splits', async () => {

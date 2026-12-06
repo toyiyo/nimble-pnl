@@ -50,6 +50,44 @@ export interface CreateTipSplitInput {
   shares: TipShare[];
   notes?: string;
   status?: 'draft' | 'approved';
+  /**
+   * Tip-eligible employees with hours that the manager left out of this
+   * split, each with a reason. When given, these replace the split's saved
+   * exclusions. When undefined, the saved exclusions stay.
+   */
+  exclusions?: TipSplitExclusionInput[];
+}
+
+export interface TipSplitExclusionInput {
+  employee_id: string;
+  reason: string;
+}
+
+/** The longest reason the tip_split_exclusions CHECK accepts. */
+export const MAX_EXCLUSION_REASON_LENGTH = 500;
+
+/**
+ * Build the tip_split_exclusions rows for a split. The server sets
+ * excluded_by and created_at. A blank reason is an error, because the table
+ * rejects it.
+ */
+export function buildExclusionRows(
+  splitId: string,
+  restaurantId: string,
+  exclusions: TipSplitExclusionInput[],
+) {
+  const byEmployee = new Map<string, string>();
+  for (const exclusion of exclusions) {
+    const reason = exclusion.reason.trim();
+    if (!reason) throw new Error('Each excluded employee needs a reason');
+    byEmployee.set(exclusion.employee_id, reason.slice(0, MAX_EXCLUSION_REASON_LENGTH));
+  }
+  return [...byEmployee].map(([employee_id, reason]) => ({
+    tip_split_id: splitId,
+    restaurant_id: restaurantId,
+    employee_id,
+    reason,
+  }));
 }
 
 /**
@@ -204,6 +242,26 @@ export function useTipSplits(restaurantId: string | null, startDate?: string, en
     if (itemsError) throw itemsError;
   };
 
+  // Helper: Replace the split's exclusions (who was left out, and why)
+  const replaceSplitExclusions = async (
+    splitId: string,
+    exclusions: TipSplitExclusionInput[],
+  ): Promise<void> => {
+    const rows = buildExclusionRows(splitId, restaurantId!, exclusions);
+
+    const { error: deleteError } = await supabase
+      .from('tip_split_exclusions')
+      .delete()
+      .eq('tip_split_id', splitId);
+    if (deleteError) throw deleteError;
+
+    if (rows.length === 0) return;
+    const { error: insertError } = await supabase
+      .from('tip_split_exclusions')
+      .insert(rows);
+    if (insertError) throw insertError;
+  };
+
   // Create or update tip split
   const { mutate: saveTipSplit, isPending: isSaving } = useMutation({
     mutationFn: async (input: CreateTipSplitInput) => {
@@ -230,6 +288,9 @@ export function useTipSplits(restaurantId: string | null, startDate?: string, en
         : await createNewSplit(input, user.id);
 
       await insertSplitItems(splitId, input);
+      if (input.exclusions) {
+        await replaceSplitExclusions(splitId, input.exclusions);
+      }
       return splitId;
     },
     onSuccess: (_, variables) => {
@@ -297,17 +358,23 @@ export function useTipSplits(restaurantId: string | null, startDate?: string, en
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
-      // Update split status to draft (audit trigger will log)
-      const { error: updateError } = await supabase
+      // Only an approved split can reopen. An archived split is locked for
+      // payroll (a database trigger also stops it). The audit trigger logs.
+      const { data: reopened, error: updateError } = await supabase
         .from('tip_splits')
-        .update({ 
+        .update({
           status: 'draft',
           approved_by: null,
-          approved_at: null 
+          approved_at: null
         })
-        .eq('id', splitId);
+        .eq('id', splitId)
+        .eq('status', 'approved')
+        .select('id');
 
       if (updateError) throw updateError;
+      if (!reopened || reopened.length === 0) {
+        throw new Error('Only an approved split can be reopened. A split locked for payroll stays locked.');
+      }
 
       return splitId;
     },

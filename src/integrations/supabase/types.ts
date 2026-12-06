@@ -9765,6 +9765,79 @@ export type Database = {
           },
         ]
       }
+      tip_split_exclusions: {
+        Row: {
+          created_at: string
+          employee_id: string
+          excluded_by: string | null
+          id: string
+          reason: string
+          restaurant_id: string
+          tip_split_id: string
+        }
+        Insert: {
+          created_at?: string
+          employee_id: string
+          excluded_by?: string | null
+          id?: string
+          reason: string
+          restaurant_id: string
+          tip_split_id: string
+        }
+        Update: {
+          created_at?: string
+          employee_id?: string
+          excluded_by?: string | null
+          id?: string
+          reason?: string
+          restaurant_id?: string
+          tip_split_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_tip_split_id_fkey"
+            columns: ["tip_split_id"]
+            isOneToOne: false
+            referencedRelation: "tip_splits"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tip_split_items: {
         Row: {
           amount: number

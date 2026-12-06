@@ -26,10 +26,17 @@ with SELECTs, so Jose sees the real rows before any write.
   A salary row with no later hourly row therefore makes every day a salary
   day.
 - The newer engine `_shared/labor/compensationCalculations.ts:100-118` has an
-  `isStaleTail` guard. But its fallback
-  `?? history.find(h => h.effective_date <= dateStr)` (line 117) returns the
-  same stale salary row when no row of the current type exists. So the newer
-  engine has the same bug for Alejandra's history shape.
+  `isStaleTail` guard from an earlier fix. Its regression test names this
+  case: "Reproduces the Alejandra bug"
+  (`tests/unit/compensation-edge-cases.test.ts:1284`). The fixture shape is
+  hourly rows, then a newer `salary` row (60000 cents, `pay_period_type`
+  null). The `pay_period_type` comes from the employee record, which still
+  holds the old value. The web engine resolves this to hourly. The MCP tools
+  still use the legacy engine, which has no guard. This is the root cause of
+  Bug 1 in `get_labor_costs`.
+- A second gap stays in the newer engine. When NO row of the current type
+  exists, its fallback `?? history.find(h => h.effective_date <= dateStr)`
+  (line 117) returns the stale row.
 - The legacy engine charges salary for every employee
   (`_shared/laborCalculations.ts:607`). The bucket `employees` count uses the
   current type and `status = 'active'` (`:617`). The two sets differ, so

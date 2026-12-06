@@ -1,0 +1,148 @@
+/**
+ * An in-memory fake of the Supabase client for the web-only MCP tool tests.
+ * It applies select filters (eq, neq, in, gt, gte, lt, lte, is), order,
+ * range, and limit to rows. It records every read, every write, every RPC,
+ * and every function call. An RPC answers from `rpc` handlers; the default
+ * `user_has_capability` answers from `caps`.
+ */
+import { vi } from 'vitest';
+
+export type Row = Record<string, unknown>;
+type RpcAnswer = { data: unknown; error: { code?: string; message: string } | null };
+type Filter = [op: string, column: string, value: unknown];
+
+export interface FakeOptions {
+  tables?: Record<string, Row[]>;
+  caps?: Record<string, boolean>;
+  rpc?: Record<string, (args: Row) => RpcAnswer | Promise<RpcAnswer>>;
+  userId?: string | null;
+  /** An error that a read of the table gives. */
+  readErrors?: Record<string, { code?: string; message: string }>;
+}
+
+export interface Recorded {
+  reads: { table: string; columns: string; filters: Filter[] }[];
+  writes: { table: string; kind: 'insert' | 'update' | 'delete'; values: unknown; filters: Filter[] }[];
+  rpcs: { name: string; args: Row }[];
+  invokes: { name: string; body: unknown }[];
+}
+
+const DAYISH = /^\d{4}-\d{2}-\d{2}/;
+
+/** Compares two values. Two timestamps compare as instants, two dates as text. */
+function compare(a: unknown, b: unknown): number {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  const x = String(a);
+  const y = String(b);
+  if (DAYISH.test(x) && DAYISH.test(y) && (x.length > 10 || y.length > 10)) return Date.parse(x) - Date.parse(y);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+function matches(row: Row, [op, column, value]: Filter): boolean {
+  const v = row[column];
+  switch (op) {
+    case 'eq':
+      return v !== undefined && v !== null && compare(v, value) === 0;
+    case 'neq':
+      return v === null || v === undefined || compare(v, value) !== 0;
+    case 'in':
+      return (value as unknown[]).some((x) => v !== undefined && v !== null && compare(v, x) === 0);
+    case 'gt':
+      return v != null && compare(v, value) > 0;
+    case 'gte':
+      return v != null && compare(v, value) >= 0;
+    case 'lt':
+      return v != null && compare(v, value) < 0;
+    case 'lte':
+      return v != null && compare(v, value) <= 0;
+    case 'is':
+      return value === null ? v === null || v === undefined : v === value;
+    default:
+      return true;
+  }
+}
+
+export function makeFakeSupabase(options: FakeOptions = {}) {
+  const tables: Record<string, Row[]> = structuredClone(options.tables ?? {});
+  const caps = options.caps ?? {};
+  const recorded: Recorded = { reads: [], writes: [], rpcs: [], invokes: [] };
+
+  const from = vi.fn((table: string) => {
+    const filters: Filter[] = [];
+    const orders: [string, boolean][] = [];
+    let columns = '';
+    let kind: 'select' | 'insert' | 'update' | 'delete' = 'select';
+    let values: unknown = null;
+    let window: [number, number] | null = null;
+    let single: 'none' | 'maybe' | 'one' = 'none';
+
+    const run = (): RpcAnswer => {
+      if (kind === 'select') {
+        recorded.reads.push({ table, columns, filters: [...filters] });
+        const error = options.readErrors?.[table];
+        if (error) return { data: null, error };
+        let rows = (tables[table] ?? []).filter((r) => filters.every((f) => matches(r, f)));
+        for (const [col, asc] of [...orders].reverse()) {
+          rows = [...rows].sort((a, b) => (asc ? 1 : -1) * compare(a[col], b[col]));
+        }
+        if (window) rows = rows.slice(window[0], window[1] + 1);
+        if (single !== 'none') {
+          if (single === 'one' && rows.length !== 1) return { data: null, error: { code: 'PGRST116', message: 'not one row' } };
+          return { data: rows[0] ? structuredClone(rows[0]) : null, error: null };
+        }
+        return { data: structuredClone(rows), error: null };
+      }
+      recorded.writes.push({ table, kind, values, filters: [...filters] });
+      return { data: [], error: null };
+    };
+
+    const chain: Record<string, unknown> = {
+      select: (c?: string) => ((columns = c ?? '*'), chain),
+      insert: (v: unknown) => ((kind = 'insert'), (values = v), chain),
+      update: (v: unknown) => ((kind = 'update'), (values = v), chain),
+      delete: () => ((kind = 'delete'), chain),
+      eq: (c: string, v: unknown) => (filters.push(['eq', c, v]), chain),
+      neq: (c: string, v: unknown) => (filters.push(['neq', c, v]), chain),
+      in: (c: string, v: unknown[]) => (filters.push(['in', c, v]), chain),
+      gt: (c: string, v: unknown) => (filters.push(['gt', c, v]), chain),
+      gte: (c: string, v: unknown) => (filters.push(['gte', c, v]), chain),
+      lt: (c: string, v: unknown) => (filters.push(['lt', c, v]), chain),
+      lte: (c: string, v: unknown) => (filters.push(['lte', c, v]), chain),
+      is: (c: string, v: unknown) => (filters.push(['is', c, v]), chain),
+      or: () => chain,
+      order: (c: string, o?: { ascending?: boolean }) => (orders.push([c, o?.ascending !== false]), chain),
+      limit: (n: number) => ((window = [0, n - 1]), chain),
+      range: (a: number, b: number) => ((window = [a, b]), chain),
+      maybeSingle: () => ((single = 'maybe'), chain),
+      single: () => ((single = 'one'), chain),
+      then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(run()).then(res, rej),
+    };
+    return chain;
+  });
+
+  const rpc = vi.fn(async (name: string, args: Row) => {
+    recorded.rpcs.push({ name, args });
+    const handler = options.rpc?.[name];
+    if (handler) return handler(args);
+    if (name === 'user_has_capability') return { data: caps[String(args.p_capability)] === true, error: null };
+    return { data: [], error: null };
+  });
+
+  const supabase = {
+    from,
+    rpc,
+    auth: {
+      getUser: vi.fn(async () => ({
+        data: { user: options.userId === null ? null : { id: options.userId ?? 'user-1' } },
+        error: null,
+      })),
+    },
+    functions: {
+      invoke: vi.fn(async (name: string, opts: { body: unknown }) => {
+        recorded.invokes.push({ name, body: opts.body });
+        return { data: { ok: true }, error: null };
+      }),
+    },
+  };
+  return { supabase, tables, recorded };
+}

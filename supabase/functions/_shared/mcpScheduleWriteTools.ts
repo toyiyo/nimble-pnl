@@ -244,7 +244,7 @@ function resolveCreate(args: Record<string, unknown>, tz: string): ShiftSide {
   return resolveAfter(blank, args, tz);
 }
 
-interface EmployeeInfo {
+export interface EmployeeInfo {
   id: string;
   name: string;
   date_of_birth: string | null;
@@ -252,7 +252,7 @@ interface EmployeeInfo {
   is_active: boolean;
 }
 
-async function loadEmployees(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, EmployeeInfo>> {
+export async function loadEmployees(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, EmployeeInfo>> {
   const res = await supabase
     .from(EMPLOYEE_LABOR_SOURCE)
     .select('id, name, date_of_birth, is_minor, is_active')
@@ -324,7 +324,7 @@ async function loadShiftsInRanges<T extends { id: string; start_time: string }>(
  * The shifts of the employees from 8 days before to 8 days after each change
  * time: the week plus neighbors. Changes far apart give separate reads.
  */
-function loadWindowShifts(
+export function loadWindowShifts(
   supabase: Client,
   restaurantId: string,
   employeeIds: string[],
@@ -340,7 +340,7 @@ function loadWindowShifts(
   );
 }
 
-interface Slot {
+export interface Slot {
   employee_id: string;
   start_time: string;
   end_time: string;
@@ -365,9 +365,9 @@ async function runPool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T
 
 /**
  * The time-off and availability conflicts of each slot. Duplicate slots run once,
- * and at most `RPC_LIMIT` RPCs run at one time (D6).
+ * and at most `RPC_LIMIT` RPCs run at one time (D6). The web tools use it too.
  */
-async function rpcConflicts(supabase: Client, restaurantId: string, slots: Slot[]) {
+export async function rpcConflicts(supabase: Client, restaurantId: string, slots: Slot[]) {
   const keyOf = (s: Slot) => JSON.stringify([s.employee_id, s.start_time, s.end_time]);
   const unique = [...new Map(slots.map((s) => [keyOf(s), s])).values()];
   const tasks = unique.flatMap((s) => [

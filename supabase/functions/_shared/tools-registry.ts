@@ -7,6 +7,7 @@ import { MIN_REST_HOURS } from './shiftWarnings.ts';
 import { SHIFT_TEMPLATE_TOOL_DEFINITIONS, SHIFT_TEMPLATE_WRITE_TOOLS } from './shiftTemplateToolDefs.ts';
 import { PUBLISH_TOOL_DEFINITIONS, PUBLISH_TOOL_NAMES, PUBLISH_WRITE_TOOL_NAMES } from './publishToolDefinitions.ts';
 import { SCHEDULE_WRITE_TOOL_DEFINITIONS, SCHEDULE_WRITE_TOOL_NAMES } from './mcpScheduleWriteToolDefs.ts';
+import { WEB_WRITE_TOOL_NAMES, webToolsForRole } from './mcpWebToolDefs.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -993,6 +994,9 @@ export function getTools(
   // The shift tools are for every role. The dispatcher gates them on
   // edit:scheduling, so a custom area role with scheduling: manage sees them.
   tools.push(...SCHEDULE_WRITE_TOOL_DEFINITIONS);
+  // The web-only tools (week templates, employees, punches, and more). The
+  // role decides which ones show. The dispatcher checks the gate again.
+  tools.push(...webToolsForRole(userRole));
 
   const visible = tools.filter((tool) => {
     if (options.hasSchedulingOrPayroll === false) {
@@ -1024,6 +1028,8 @@ export const WRITE_TOOLS: readonly string[] = [
   ...SHIFT_TEMPLATE_WRITE_TOOLS,
   ...PUBLISH_WRITE_TOOL_NAMES,
   ...SCHEDULE_WRITE_TOOL_NAMES,
+  // mcpWebToolDefs.ts has no runtime imports, so this spread is safe.
+  ...WEB_WRITE_TOOL_NAMES,
 ];
 
 /**

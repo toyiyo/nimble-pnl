@@ -1,0 +1,166 @@
+/**
+ * The definitions and the gates of the web-only MCP tools.
+ * Design: docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md D3.
+ *
+ * This file has no runtime imports. `tools-registry.ts` imports it, and the
+ * tool modules import `tools-registry.ts`. A runtime import here would make a
+ * cycle (see `mcpScheduleWriteToolDefs.ts`).
+ */
+
+import type { ToolDefinition } from './tools-registry.ts';
+
+/** A capability gate (`user_has_capability`) or a role gate (`user_restaurants.role`). */
+export type WebToolGate =
+  | { capability: 'view:scheduling' | 'edit:scheduling' }
+  | { roles: readonly string[] };
+
+const VIEW_SCHEDULING: WebToolGate = { capability: 'view:scheduling' };
+const EDIT_SCHEDULING: WebToolGate = { capability: 'edit:scheduling' };
+/** The roles of the `time_punches` UPDATE and DELETE policies, and of the history INSERT policy. */
+const OWNER_MANAGER: WebToolGate = { roles: ['owner', 'manager'] };
+
+const FLOW_PROPERTIES = {
+  preview: {
+    type: 'boolean',
+    description: 'true: show the change and return a preview_token. Writes nothing.',
+  },
+  confirmed: {
+    type: 'boolean',
+    description: 'true: write the change. Needs the preview_token of the preview and the same arguments.',
+  },
+  preview_token: {
+    type: 'string',
+    description: 'The preview_token of the preview. Required with confirmed: true. It expires after 15 minutes.',
+  },
+};
+
+const WRITE_STEPS =
+  'Two steps: preview: true returns the change and a preview_token, and writes nothing. ' +
+  'confirmed: true with that preview_token and the same arguments writes. A change after the preview gives STALE_PREVIEW.';
+
+const DAY_PROPERTY = {
+  type: 'string',
+  enum: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+  description: 'The day of the template week.',
+};
+
+const ENTRY_FIELDS = {
+  employee_id: { type: 'string', description: 'The id of an active employee of the restaurant.' },
+  day: DAY_PROPERTY,
+  start: { type: 'string', description: 'Start "HH:MM", 24 h, restaurant local time.' },
+  end: { type: 'string', description: 'End "HH:MM", 24 h. An end at or before the start ends on the next day.' },
+  break_minutes: { type: 'integer', minimum: 0, maximum: 480, description: 'The unpaid break in minutes.' },
+  position: { type: 'string', description: 'The position, for example "Server". Max 100 characters.' },
+  notes: { type: ['string', 'null'], description: 'Notes. Max 500 characters. null clears them.' },
+};
+
+export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
+  {
+    name: 'list_week_templates',
+    description:
+      'List the week templates of the restaurant: saved weeks with people assigned, for example "Stable Winter". ' +
+      'Gives the id, the name, the number of entries, and the last change.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_week_template',
+    description:
+      'Get one week template with its entries. Each entry has an index, the employee, the day, the start and end ' +
+      '(restaurant local time), the break, and the position. employee_active false marks an entry that apply skips.',
+    parameters: {
+      type: 'object',
+      properties: { template_id: { type: 'string', description: 'The id from list_week_templates.' } },
+      required: ['template_id'],
+    },
+  },
+  {
+    name: 'update_week_template',
+    description:
+      'Change a week template in one atomic write: rename it, add entries, change entries (also the employee), and ' +
+      `remove entries. Entries are named by the index from get_week_template. ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        template_id: { type: 'string', description: 'The id of the template.' },
+        name: { type: 'string', description: 'A new name. Max 100 characters.' },
+        add: {
+          type: 'array',
+          description: 'New entries.',
+          items: { type: 'object', properties: ENTRY_FIELDS, required: ['employee_id', 'day', 'start', 'end', 'position'] },
+        },
+        update: {
+          type: 'array',
+          description: 'Changes to entries. Give the index and only the fields to change.',
+          items: {
+            type: 'object',
+            properties: { index: { type: 'integer', minimum: 0, description: 'The entry index.' }, ...ENTRY_FIELDS },
+            required: ['index'],
+          },
+        },
+        remove: {
+          type: 'array',
+          items: { type: 'integer', minimum: 0 },
+          description: 'The indexes of the entries to remove.',
+        },
+        ...FLOW_PROPERTIES,
+      },
+      required: ['template_id'],
+    },
+  },
+  {
+    name: 'apply_week_template',
+    description:
+      'Make the shifts of a week template in one week, as the Week Templates tab does. replace deletes the unlocked ' +
+      'shifts of that week first. merge skips an entry that overlaps a shift of the same employee. Entries of ' +
+      'inactive employees are skipped. The preview lists the shifts to create, the shifts to delete, and the ' +
+      `conflicts. The new shifts are drafts. ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        template_id: { type: 'string', description: 'The id of the template.' },
+        week_start: {
+          type: 'string',
+          format: 'date',
+          description: 'A day (YYYY-MM-DD) in the target week. The week starts on Monday. A past week is refused.',
+        },
+        mode: { type: 'string', enum: ['replace', 'merge'], description: 'How to treat the shifts of the week. Default replace.' },
+        ...FLOW_PROPERTIES,
+      },
+      required: ['template_id', 'week_start'],
+    },
+  },
+];
+
+const ALL_DEFINITIONS: ToolDefinition[] = [...WEEK_TEMPLATE_TOOL_DEFINITIONS];
+
+export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = {
+  list_week_templates: VIEW_SCHEDULING,
+  get_week_template: VIEW_SCHEDULING,
+  update_week_template: EDIT_SCHEDULING,
+  apply_week_template: EDIT_SCHEDULING,
+};
+
+/** The web tools that change data. */
+export const WEB_WRITE_TOOL_NAMES: readonly string[] = ['update_week_template', 'apply_week_template'];
+
+export function isWebTool(name: string): boolean {
+  return Object.prototype.hasOwnProperty.call(WEB_TOOL_GATES, name);
+}
+
+/** The roles that never see a capability-gated web tool: they hold no scheduling capability. */
+const NO_SCHEDULING_ROLES = new Set(['staff', 'kiosk']);
+
+/** The web tool definitions that a role can see. The dispatcher checks the gate again. */
+export function webToolsForRole(role: string): ToolDefinition[] {
+  return ALL_DEFINITIONS.filter((tool) => {
+    const gate = WEB_TOOL_GATES[tool.name];
+    if ('roles' in gate) return gate.roles.includes(role);
+    return !NO_SCHEDULING_ROLES.has(role);
+  });
+}
+
+/** The gate text of a denied call, for the error. */
+export function gateDenial(name: string): { required_capability: string } | { required_role: string } {
+  const gate = WEB_TOOL_GATES[name];
+  return 'roles' in gate ? { required_role: gate.roles.join(' or ') } : { required_capability: gate.capability };
+}

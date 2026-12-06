@@ -92,8 +92,11 @@ export function findTipPoolGaps(input: {
  * Read the employees, punches and exclusions for the splits, and return the
  * gap rows. The caller already read the splits with their items.
  */
-// deno-lint-ignore no-explicit-any
-export async function fetchTipPoolGaps(supabase: any, args: {
+export async function fetchTipPoolGaps(
+  // deno-lint-ignore no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any, // supabase-js client; its generic type differs between the Deno and Vitest builds
+  args: {
   restaurantId: string;
   splits: TipPoolGapSplit[];
   timeZone: string;

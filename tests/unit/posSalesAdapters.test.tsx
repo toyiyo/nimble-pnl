@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 
+import { useCloverSalesAdapter } from '@/hooks/adapters/useCloverSalesAdapter';
 import { useShift4SalesAdapter } from '@/hooks/adapters/useShift4SalesAdapter';
 import { useSquareSalesAdapter } from '@/hooks/adapters/useSquareSalesAdapter';
 import { useToastSalesAdapter } from '@/hooks/adapters/useToastSalesAdapter';
@@ -15,6 +16,7 @@ import type { Tables } from '@/integrations/supabase/types';
 const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
+  invoke: vi.fn(),
   toast: vi.fn(),
   useSquareIntegration: vi.fn<typeof useSquareIntegration>(),
   useToastIntegration: vi.fn<typeof useToastIntegration>(),
@@ -24,6 +26,7 @@ vi.mock('@/integrations/supabase/client', () => ({
   supabase: {
     from: mocks.from,
     rpc: mocks.rpc,
+    functions: { invoke: mocks.invoke },
   },
 }));
 
@@ -52,6 +55,50 @@ function mockShift4ConnectionQuery(
   const select = vi.fn().mockReturnValue({ eq });
   mocks.from.mockReturnValue({ select });
   return { select, eq, maybeSingle };
+}
+
+/** One unified_sales row with a value in each column. */
+function unifiedSaleRow(overrides: Partial<Tables<'unified_sales'>>): Tables<'unified_sales'> {
+  return {
+    adjustment_type: null,
+    ai_confidence: null,
+    ai_reasoning: null,
+    category_id: null,
+    created_at: '2026-03-02T10:00:00Z',
+    external_item_id: 'item-1',
+    external_order_id: 'order-1',
+    id: 'sale-1',
+    is_categorized: null,
+    is_split: null,
+    item_name: 'Burger',
+    item_type: null,
+    parent_sale_id: null,
+    pos_category: 'Food',
+    pos_system: 'shift4',
+    quantity: 2,
+    raw_data: null,
+    restaurant_id: 'rest-1',
+    rules_evaluated_at: '2026-03-02T10:00:00Z',
+    sale_date: '2026-03-01',
+    sale_time: '18:30:00',
+    sold_at: null,
+    suggested_category_id: null,
+    synced_at: '2026-03-02T09:00:00Z',
+    total_price: 25,
+    unit_price: 12.5,
+    updated_at: null,
+    ...overrides,
+  };
+}
+
+/** from('unified_sales').select('*').eq(...).eq(...).order(...) */
+function mockUnifiedSalesQuery(rows: Tables<'unified_sales'>[]) {
+  const order = vi.fn().mockResolvedValue({ data: rows, error: null });
+  const eq = vi.fn();
+  eq.mockReturnValue({ eq, order });
+  const select = vi.fn().mockReturnValue({ eq });
+  mocks.from.mockReturnValue({ select });
+  return { select, eq, order };
 }
 
 beforeEach(() => {
@@ -136,6 +183,81 @@ describe('useShift4SalesAdapter connection check', () => {
       connectionId: undefined,
     });
   });
+});
+
+describe('useShift4SalesAdapter fetchSales', () => {
+  it('keeps item_type and adjustment_type when set, and gives sale and undefined when empty', async () => {
+    const { select, eq, order } = mockUnifiedSalesQuery([
+      unifiedSaleRow({
+        id: 'sale-tax',
+        item_name: 'Sales Tax',
+        item_type: 'tax',
+        adjustment_type: 'tax',
+      }),
+      unifiedSaleRow({ id: 'sale-food', item_type: null, adjustment_type: null }),
+    ]);
+
+    // A null restaurant id skips the connection check, so from() gets only the sales query.
+    const { result } = renderHook(() => useShift4SalesAdapter(null));
+    const sales = await result.current.fetchSales('rest-1');
+
+    expect(mocks.from).toHaveBeenCalledTimes(1);
+    expect(mocks.from).toHaveBeenCalledWith('unified_sales');
+    expect(select).toHaveBeenCalledWith('*');
+    expect(eq).toHaveBeenCalledWith('restaurant_id', 'rest-1');
+    expect(eq).toHaveBeenCalledWith('pos_system', 'shift4');
+    expect(order).toHaveBeenCalledWith('sale_date', { ascending: false });
+    expect(sales).toHaveLength(2);
+    expect(sales[0]).toEqual({
+      id: 'sale-tax',
+      restaurantId: 'rest-1',
+      posSystem: 'shift4',
+      externalOrderId: 'order-1',
+      externalItemId: 'item-1',
+      itemName: 'Sales Tax',
+      quantity: 2,
+      unitPrice: 12.5,
+      totalPrice: 25,
+      saleDate: '2026-03-01',
+      saleTime: '18:30:00',
+      posCategory: 'Food',
+      rawData: null,
+      syncedAt: '2026-03-02T09:00:00Z',
+      createdAt: '2026-03-02T10:00:00Z',
+      item_type: 'tax',
+      adjustment_type: 'tax',
+    });
+    expect(sales[1].id).toBe('sale-food');
+    expect(sales[1].item_type).toBe('sale');
+    expect(sales[1].adjustment_type).toBeUndefined();
+  });
+});
+
+describe('useShift4SalesAdapter syncToUnified', () => {
+  it.each([
+    { message: 'boom', description: 'boom' },
+    { message: '', description: 'Failed to sync Shift4 sales' },
+  ])(
+    'returns 0 and shows "$description" when the sync fails with the message "$message"',
+    async ({ message, description }) => {
+      mocks.invoke.mockResolvedValue({ data: null, error: new Error(message) });
+
+      // A null restaurant id skips the connection check.
+      const { result } = renderHook(() => useShift4SalesAdapter(null));
+      const synced = await result.current.syncToUnified('rest-1');
+
+      expect(synced).toBe(0);
+      expect(mocks.invoke).toHaveBeenCalledWith('shift4-sync-data', {
+        body: { restaurantId: 'rest-1', action: 'hourly_sync' },
+      });
+      expect(mocks.toast).toHaveBeenCalledTimes(1);
+      expect(mocks.toast).toHaveBeenCalledWith({
+        title: 'Sync Error',
+        description,
+        variant: 'destructive',
+      });
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -288,4 +410,36 @@ describe('useToastSalesAdapter syncToUnified', () => {
     expect(synced).toBe(0);
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
+});
+
+// ---------------------------------------------------------------------------
+// Clover
+// ---------------------------------------------------------------------------
+
+describe('useCloverSalesAdapter syncToUnified', () => {
+  it.each([
+    { message: 'boom', description: 'boom' },
+    { message: '', description: 'Failed to sync Clover sales' },
+  ])(
+    'returns 0 and shows "$description" when the RPC fails with the message "$message"',
+    async ({ message, description }) => {
+      mocks.rpc.mockResolvedValue({ data: null, error: new Error(message) });
+
+      // A null restaurant id skips the connection check.
+      const { result } = renderHook(() => useCloverSalesAdapter(null));
+      const synced = await result.current.syncToUnified('rest-1');
+
+      expect(synced).toBe(0);
+      expect(mocks.rpc).toHaveBeenCalledTimes(1);
+      expect(mocks.rpc).toHaveBeenCalledWith('sync_clover_to_unified_sales', {
+        p_restaurant_id: 'rest-1',
+      });
+      expect(mocks.toast).toHaveBeenCalledTimes(1);
+      expect(mocks.toast).toHaveBeenCalledWith({
+        title: 'Sync Error',
+        description,
+        variant: 'destructive',
+      });
+    },
+  );
 });

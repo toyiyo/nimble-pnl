@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { toast } from 'sonner';
 
 import { useCheckBankAccounts } from '../../src/hooks/useCheckBankAccounts';
 import type { CheckBankAccount } from '../../src/hooks/useCheckBankAccounts';
@@ -316,6 +317,39 @@ describe('useCheckBankAccounts', () => {
       await expect(
         act(() => result.current.deleteAccount.mutateAsync('acc-1')),
       ).rejects.toThrow();
+    });
+
+    it('soft-deletes and promotes no other account when the fresh read finds no row', async () => {
+      // Fresh-read: .single() finds no row. The hook ignores the error, so wasDefault is false.
+      mockFromChain.single.mockResolvedValue({
+        data: null,
+        error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' },
+      });
+      const updateEq2 = vi.fn().mockResolvedValue({ error: null });
+      const updateEq1 = vi.fn().mockReturnValue({ eq: updateEq2 });
+      mockFromChain.update.mockReturnValue({ eq: updateEq1 });
+
+      const { result } = renderHook(() => useCheckBankAccounts(), {
+        wrapper: createWrapper(),
+      });
+
+      await waitFor(() => {
+        expect(result.current.isLoading).toBe(false);
+      });
+
+      await act(async () => {
+        await result.current.deleteAccount.mutateAsync('acc-missing');
+      });
+
+      expect(mockFromChain.select).toHaveBeenCalledWith('is_default');
+      expect(mockFromChain.eq).toHaveBeenCalledWith('id', 'acc-missing');
+      // Only the soft-delete update runs. The promotion query and update do not run.
+      expect(mockFromChain.update).toHaveBeenCalledTimes(1);
+      expect(mockFromChain.update).toHaveBeenCalledWith({ is_active: false, is_default: false });
+      expect(updateEq1).toHaveBeenCalledWith('id', 'acc-missing');
+      expect(updateEq2).toHaveBeenCalledWith('restaurant_id', 'rest-123');
+      expect(mockFromChain.select).not.toHaveBeenCalledWith('id');
+      expect(toast.success).toHaveBeenCalledWith('Bank account removed');
     });
   });
 

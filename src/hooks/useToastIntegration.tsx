@@ -26,7 +26,7 @@ export const useToastIntegration = (restaurantId: string | null) => {
 
     try {
       const { data, error } = await supabase
-        .from('toast_connections' as any)
+        .from('toast_connections')
         .select('*')
         .eq('restaurant_id', restaurantId)
         .maybeSingle();

@@ -7,6 +7,7 @@ import { calculateImportedTotal, calculateUnitPrice, resolveLineItemBarcode, res
 import { sha256Hex } from '@/lib/fileHash';
 import { describeStorageError, UPLOAD_ERROR_TOAST_DURATION } from '@/lib/storageError';
 import { uploadBlobBytes } from '@/lib/storageUpload';
+import type { Json, TablesInsert } from '@/integrations/supabase/types';
 
 // Get Supabase base URL from the client configuration for environment portability
 const getSupabaseUrl = (): string => {
@@ -40,7 +41,7 @@ export interface ReceiptImport {
   status: string;
   total_amount: number | null;
   imported_total: number | null;
-  raw_ocr_data: any;
+  raw_ocr_data: Json | null;
   created_at: string;
   updated_at: string;
   processed_by: string | null;
@@ -127,16 +128,12 @@ export const useReceiptImport = () => {
 
   const clearUploadError = () => setUploadErrorMessage(null);
 
-  // Note on `as any`: RECEIPT_IMPORT_COLUMNS includes `file_hash`, a column
-  // added by this feature's migration. Until the generated Supabase types
-  // are regenerated, the cast is required to suppress a column-not-in-schema
-  // type error. Remove once types are regenerated.
   const findDuplicateByHash = async (
     restaurantId: string,
     hash: string,
   ): Promise<ReceiptImport | null> => {
     const { data, error } = await supabase
-      .from('receipt_imports' as any)
+      .from('receipt_imports')
       .select(RECEIPT_IMPORT_COLUMNS)
       .eq('restaurant_id', restaurantId)
       .eq('file_hash', hash)
@@ -148,7 +145,7 @@ export const useReceiptImport = () => {
       console.error('findDuplicateByHash error:', error);
       return null;
     }
-    return (data as unknown as ReceiptImport | null) ?? null;
+    return data ?? null;
   };
 
   const findSemanticDuplicate = async (
@@ -162,7 +159,7 @@ export const useReceiptImport = () => {
     const upper = (total + 0.01).toFixed(2);
 
     const { data, error } = await supabase
-      .from('receipt_imports' as any)
+      .from('receipt_imports')
       .select(RECEIPT_IMPORT_COLUMNS)
       .eq('restaurant_id', restaurantId)
       .ilike('vendor_name', vendor.trim())
@@ -178,7 +175,7 @@ export const useReceiptImport = () => {
       console.error('findSemanticDuplicate error:', error);
       return null;
     }
-    return (data as unknown as ReceiptImport | null) ?? null;
+    return data ?? null;
   };
 
   const uploadReceipt = async (
@@ -321,14 +318,14 @@ export const useReceiptImport = () => {
         });
 
         return data;
-      } catch (error: any) {
+      } catch (error: unknown) {
         // Clear timeout in case of error
         if (timeoutId !== undefined) {
           clearTimeout(timeoutId);
         }
 
         // Handle abort specifically
-        if (error.name === 'AbortError' || controller.signal.aborted) {
+        if ((error as Error).name === 'AbortError' || controller.signal.aborted) {
           throw new Error('Receipt processing timed out after 60 seconds');
         }
 
@@ -352,14 +349,14 @@ export const useReceiptImport = () => {
 
     try {
       const { data, error } = await supabase
-        .from('receipt_imports' as any)
+        .from('receipt_imports')
         .select(RECEIPT_IMPORT_COLUMNS)
         .eq('restaurant_id', selectedRestaurant.restaurant_id)
         .order('created_at', { ascending: false });
 
       if (error) throw error;
 
-      const rows = (data as unknown as ReceiptImport[] | null) ?? [];
+      const rows = data ?? [];
       // Use proxy endpoint for all receipts to avoid Chrome blocking direct Supabase storage URLs
       return rows.map((receipt) => ({
         ...receipt,
@@ -376,7 +373,7 @@ export const useReceiptImport = () => {
 
     try {
       const { data, error } = await supabase
-        .from('receipt_imports' as any)
+        .from('receipt_imports')
         .select(RECEIPT_IMPORT_COLUMNS)
         .eq('id', receiptId)
         .eq('restaurant_id', selectedRestaurant.restaurant_id)
@@ -384,7 +381,7 @@ export const useReceiptImport = () => {
 
       if (error) throw error;
 
-      const receipt = data as unknown as ReceiptImport | null;
+      const receipt = data;
       if (!receipt) return null;
       // Use proxy endpoint instead of direct signed URLs to avoid Chrome blocking
       return { ...receipt, raw_file_url: buildProxyUrl(receiptId) };
@@ -789,7 +786,7 @@ export const useReceiptImport = () => {
           const sizeUnit = item.size_unit || null;
           
           // Build product data with size/packaging info
-          const productData: Record<string, any> = {
+          const productData: TablesInsert<'products'> = {
             restaurant_id: selectedRestaurant.restaurant_id,
             name: item.parsed_name || item.raw_text,
             sku: item.parsed_sku || `RCP_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
@@ -810,7 +807,7 @@ export const useReceiptImport = () => {
 
           const { data: newProduct, error: productError } = await supabase
             .from('products')
-            .insert(productData as any)
+            .insert(productData)
             .select()
             .single();
 

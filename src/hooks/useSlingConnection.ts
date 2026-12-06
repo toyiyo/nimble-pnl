@@ -33,7 +33,7 @@ export function useSlingConnection(restaurantId?: string | null) {
       }
 
       const { data, error } = await supabase
-        .from('sling_connections' as any)
+        .from('sling_connections')
         .select('id, restaurant_id, email, sling_org_id, sling_org_name, last_sync_time, initial_sync_done, sync_cursor, is_active, connection_status, last_error, last_error_at, created_at, updated_at')
         .eq('restaurant_id', restaurantId)
         .eq('is_active', true)
@@ -43,7 +43,7 @@ export function useSlingConnection(restaurantId?: string | null) {
         throw error;
       }
 
-      return data as unknown as SlingConnection | null;
+      return data as SlingConnection | null;
     },
     enabled: !!restaurantId,
     staleTime: 30000,
@@ -118,7 +118,7 @@ export function useSlingConnection(restaurantId?: string | null) {
   const disconnectMutation = useMutation({
     mutationFn: async (restaurantId: string) => {
       const { error } = await supabase
-        .from('sling_connections' as any)
+        .from('sling_connections')
         .update({ is_active: false })
         .eq('restaurant_id', restaurantId);
 

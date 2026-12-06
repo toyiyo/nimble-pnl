@@ -30,7 +30,7 @@ async function fetchTemplateDeletionImpact(
   const [claimsResult, shiftsResult, openShiftsResult] = await Promise.all([
     // 1. Pending claims — destroyed by the open_shift_claims CASCADE, so
     //    these are the irreversible part of a hard delete.
-    (supabase.from('open_shift_claims') as any)
+    supabase.from('open_shift_claims')
       .select('employee:employees(name)')
       .eq('restaurant_id', restaurantId)
       .eq('shift_template_id', templateId)
@@ -40,14 +40,14 @@ async function fetchTemplateDeletionImpact(
     //    `shifts` has no `shift_date` column — it's a `start_time` timestamptz
     //    (UTC), same column the existing shift-range hooks filter on
     //    (useShiftsInRange.ts, useShifts.tsx).
-    (supabase.from('shifts') as any)
+    supabase.from('shifts')
       .select('id', { count: 'exact', head: true })
       .eq('restaurant_id', restaurantId)
       .eq('shift_template_id', templateId)
       .gte('start_time', today.toISOString()),
     // 3. Upcoming open spots — no per-template filter on the RPC, so filter
     //    client-side below (design non-goal #15).
-    (supabase.rpc as any)('get_open_shifts', {
+    supabase.rpc('get_open_shifts', {
       p_restaurant_id: restaurantId,
       p_week_start: formatLocalDate(today),
       p_week_end: formatLocalDate(windowEnd),

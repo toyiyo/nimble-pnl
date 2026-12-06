@@ -86,7 +86,7 @@ export function useReconciliation(restaurantId: string | null) {
         setActiveSession(data as ReconciliationSession);
         await fetchSessionItems(data.id);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching active session:', error);
     }
   };
@@ -107,7 +107,7 @@ export function useReconciliation(restaurantId: string | null) {
       const fetched = data || [];
       setItems(fetched);
       return fetched;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching session items:', error);
       return [];
     }
@@ -163,9 +163,9 @@ export function useReconciliation(restaurantId: string | null) {
 
       toast({ title: 'Success', description: 'Reconciliation session started' });
       return session;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error starting reconciliation:', error);
-      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      toast({ title: 'Error', description: (error as Error).message, variant: 'destructive' });
     } finally {
       setLoading(false);
     }
@@ -217,9 +217,9 @@ export function useReconciliation(restaurantId: string | null) {
       }
 
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error updating item count:', error);
-      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      toast({ title: 'Error', description: (error as Error).message, variant: 'destructive' });
       return false;
     }
   };
@@ -247,9 +247,9 @@ export function useReconciliation(restaurantId: string | null) {
 
       toast({ title: 'Progress saved', description: 'Your counts have been saved' });
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error saving progress:', error);
-      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      toast({ title: 'Error', description: (error as Error).message, variant: 'destructive' });
       return false;
     }
   };
@@ -321,9 +321,9 @@ export function useReconciliation(restaurantId: string | null) {
       setActiveSession(null);
       setItems([]);
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error submitting reconciliation:', error);
-      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      toast({ title: 'Error', description: (error as Error).message, variant: 'destructive' });
       return false;
     } finally {
       setLoading(false);
@@ -390,9 +390,9 @@ export function useReconciliation(restaurantId: string | null) {
       setItems([]);
       toast({ title: 'Reconciliation cancelled', description: 'All progress has been discarded' });
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error cancelling reconciliation:', error);
-      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      toast({ title: 'Error', description: (error as Error).message, variant: 'destructive' });
       return false;
     } finally {
       setLoading(false);
@@ -416,9 +416,9 @@ export function useReconciliation(restaurantId: string | null) {
 
       toast({ title: 'Success', description: 'Draft reconciliation deleted' });
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error deleting reconciliation:', error);
-      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      toast({ title: 'Error', description: (error as Error).message, variant: 'destructive' });
       return false;
     }
   };
@@ -439,9 +439,9 @@ export function useReconciliation(restaurantId: string | null) {
       
       toast({ title: 'Success', description: 'Resumed reconciliation session' });
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error resuming reconciliation:', error);
-      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      toast({ title: 'Error', description: (error as Error).message, variant: 'destructive' });
       return false;
     } finally {
       setLoading(false);

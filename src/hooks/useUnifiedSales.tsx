@@ -20,9 +20,17 @@ type UseUnifiedSalesOptions = {
   autoLoadAll?: boolean;
 };
 
-type UnifiedSalesPage = {
+export type UnifiedSalesPage = {
   sales: UnifiedSaleItem[];
   hasMore: boolean;
+};
+
+/** One row of getSalesGroupedByItem: the totals for one item name. */
+type ItemSalesGroup = {
+  item_name: string;
+  total_quantity: number;
+  total_revenue: number;
+  sale_count: number;
 };
 
 export const useUnifiedSales = (restaurantId: string | null, options: UseUnifiedSalesOptions = {}) => {
@@ -347,7 +355,7 @@ export const useUnifiedSales = (restaurantId: string | null, options: UseUnified
       acc[key].total_revenue += sale.totalPrice || 0;
       acc[key].sale_count += 1;
       return acc;
-    }, {} as Record<string, any>);
+    }, {} as Record<string, ItemSalesGroup>);
 
     return Object.values(grouped);
   }, [flatSales]);

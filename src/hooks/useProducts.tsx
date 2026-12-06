@@ -4,14 +4,25 @@ import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/use-toast';
 import { useInventoryAudit } from '@/hooks/useInventoryAudit';
 import { sanitizeForOrFilter } from '@/lib/utils';
+import type { Json } from '@/integrations/supabase/types';
 
-const formatSupabaseError = (error: any): string => {
+/** The fields that the error helpers read from a Supabase or fetch error. */
+interface SupabaseErrorLike {
+  message?: string;
+  error_description?: string;
+  details?: string;
+  statusText?: string;
+  status?: number;
+  code?: string;
+}
+
+const formatSupabaseError = (error: unknown): string => {
   if (!error) return 'Unknown error';
   if (typeof error === 'string') return error;
-  if (error.message) return error.message;
-  if (error.error_description) return error.error_description;
-  if (error.details) return error.details;
-  if (error.statusText) return error.statusText;
+  if ((error as SupabaseErrorLike).message) return (error as SupabaseErrorLike).message;
+  if ((error as SupabaseErrorLike).error_description) return (error as SupabaseErrorLike).error_description;
+  if ((error as SupabaseErrorLike).details) return (error as SupabaseErrorLike).details;
+  if ((error as SupabaseErrorLike).statusText) return (error as SupabaseErrorLike).statusText;
   try {
     return JSON.stringify(error);
   } catch {
@@ -19,10 +30,10 @@ const formatSupabaseError = (error: any): string => {
   }
 };
 
-const isAuthError = (error: any): boolean => {
-  const message = (error?.message || '').toString().toLowerCase();
+const isAuthError = (error: unknown): boolean => {
+  const message = ((error as SupabaseErrorLike)?.message || '').toString().toLowerCase();
   return (
-    error?.status === 401 ||
+    (error as SupabaseErrorLike)?.status === 401 ||
     message.includes('jwt') ||
     message.includes('auth') ||
     message.includes('token')
@@ -54,7 +65,7 @@ export interface Product {
   supplier_sku?: string | null;
   pos_item_name?: string | null;
   image_url?: string | null;
-  barcode_data?: any | null;
+  barcode_data?: Json | null;
   yield_pct?: number | null;
   waste_reason?: string | null;
   created_at: string;
@@ -85,7 +96,7 @@ export interface CreateProductData {
   supplier_sku?: string | null;
   pos_item_name?: string | null;
   image_url?: string | null;
-  barcode_data?: any | null;
+  barcode_data?: Json | null;
   yield_pct?: number | null;
   waste_reason?: string | null;
 }
@@ -119,9 +130,9 @@ export const useProducts = (restaurantId: string | null) => {
       try {
         const data = await loadProducts();
         setProducts(data);
-      } catch (error: any) {
+      } catch (error: unknown) {
         let message = formatSupabaseError(error);
-        const context = { restaurantId, userId: user.id, code: error?.code };
+        const context = { restaurantId, userId: user.id, code: (error as SupabaseErrorLike)?.code };
         console.error(`Error fetching products: ${message}`, context);
 
         if (isAuthError(error)) {
@@ -131,12 +142,12 @@ export const useProducts = (restaurantId: string | null) => {
               const data = await loadProducts();
               setProducts(data);
               return;
-            } catch (retryError: any) {
+            } catch (retryError: unknown) {
               message = formatSupabaseError(retryError);
               console.error(`Error fetching products after session refresh: ${message}`, {
                 restaurantId,
                 userId: user.id,
-                code: retryError?.code,
+                code: (retryError as SupabaseErrorLike)?.code,
               });
             }
           } else {
@@ -156,12 +167,12 @@ export const useProducts = (restaurantId: string | null) => {
         });
         setProducts([]);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       const message = formatSupabaseError(error);
       console.error(`Error fetching products: ${message}`, {
         restaurantId,
         userId: user.id,
-        code: error?.code,
+        code: (error as SupabaseErrorLike)?.code,
       });
       toast({
         title: "Error loading products",
@@ -180,7 +191,7 @@ export const useProducts = (restaurantId: string | null) => {
     try {
       // Avoid sending fields that might not exist in the DB schema
       // (e.g., pos_item_name can be absent in some environments)
-      const { pos_item_name: _omitPosItemName, ...insertData } = productData as any;
+      const { pos_item_name: _omitPosItemName, ...insertData } = productData;
 
       const { data, error } = await supabase
         .from('products')
@@ -235,11 +246,11 @@ export const useProducts = (restaurantId: string | null) => {
       // Update local state immediately
       setProducts(prev => [...prev, data]);
       return data;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error creating product:', error);
       toast({
         title: "Error creating product",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
       return null;
@@ -275,7 +286,7 @@ export const useProducts = (restaurantId: string | null) => {
         updated_at: new Date().toISOString()
       };
       // Filter fields that may not exist in all schemas
-      const { pos_item_name: _omitPosItemName, ...safeUpdateData } = updatedData as any;
+      const { pos_item_name: _omitPosItemName, ...safeUpdateData } = updatedData;
 
       const { error } = await supabase
         .from('products')
@@ -339,11 +350,11 @@ export const useProducts = (restaurantId: string | null) => {
       });
 
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error updating product:', error);
       toast({
         title: "Error updating product",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
       return false;
@@ -382,7 +393,7 @@ export const useProducts = (restaurantId: string | null) => {
       
       // Return first match or null if no products found
       return (data && data.length > 0) ? data[0] : null;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error finding product by GTIN/SKU:', error);
       return null;
     }
@@ -401,7 +412,7 @@ export const useProducts = (restaurantId: string | null) => {
 
       if (error && error.code !== 'PGRST116') throw error;
       return data || null;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error finding product by SKU:', error);
       return null;
     }

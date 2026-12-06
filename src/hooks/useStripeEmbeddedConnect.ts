@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { loadConnectAndInitialize } from "@stripe/connect-js";
+import type { StripeConnectInstance } from "@stripe/connect-js";
 import { supabase } from "@/integrations/supabase/client";
 
 // Use app's primary and secondary colors for Stripe embed branding
@@ -11,7 +12,7 @@ interface UseStripeEmbeddedConnectOptions {
 }
 
 export function useStripeEmbeddedConnect(restaurantId: string | null, options: UseStripeEmbeddedConnectOptions = {}) {
-  const [connectInstance, setConnectInstance] = useState<any>(null);
+  const [connectInstance, setConnectInstance] = useState<StripeConnectInstance | null>(null);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -48,7 +48,7 @@ export const useSSO = () => {
       console.log(`Initiating SSO for ${email} with provider ${provider}`);
       
       // Use Supabase's built-in OAuth providers
-      let oauthProvider: any;
+      let oauthProvider: 'google' | 'github' | 'azure' | 'linkedin_oidc';
       
       switch (provider.toLowerCase()) {
         case 'google':
@@ -84,10 +84,10 @@ export const useSSO = () => {
         success: true,
         message: `Redirecting to ${provider.toUpperCase()} authentication`,
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       return {
         success: false,
-        error: error.message,
+        error: (error as Error).message,
       };
     }
   };

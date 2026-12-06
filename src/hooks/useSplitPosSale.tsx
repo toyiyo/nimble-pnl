@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { SplitLine, invalidateSplitQueries } from "./useSplitTransactionHelpers";
+import type { Json } from "@/integrations/supabase/types";
 
 export const useSplitPosSale = () => {
   const queryClient = useQueryClient();
@@ -16,7 +17,7 @@ export const useSplitPosSale = () => {
     }) => {
       const { data, error } = await supabase.rpc('split_pos_sale', {
         p_sale_id: saleId,
-        p_splits: splits as any,
+        p_splits: splits as unknown as Json,
       });
 
       if (error) throw error;
@@ -109,7 +110,7 @@ export const useUpdatePosSaleSplit = () => {
       // Then create new splits using the RPC function
       const { data, error } = await supabase.rpc('split_pos_sale', {
         p_sale_id: saleId,
-        p_splits: splits as any,
+        p_splits: splits as unknown as Json,
       });
 
       if (error) throw error;

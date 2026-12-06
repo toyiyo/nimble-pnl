@@ -5,6 +5,7 @@ import { useToast } from './use-toast';
 import { IngredientUnit, toIngredientUnit } from '@/lib/recipeUnits';
 import { calculateIngredientsCost } from '@/lib/prepCostCalculation';
 import { PrepRecipe, PrepRecipeIngredient } from './usePrepRecipes';
+import type { Enums, TablesInsert, TablesUpdate } from '@/integrations/supabase/types';
 
 export type ProductionRunStatus = 'planned' | 'in_progress' | 'completed' | 'cancelled' | 'draft';
 
@@ -193,9 +194,9 @@ export const useProductionRuns = (restaurantId: string | null) => {
           scheduled_for: input.scheduled_for,
           notes: input.notes,
           created_by: user.id,
-        } as any)
+        } as TablesInsert<'production_runs'>)
         .select()
-        .single() as any);
+        .single());
 
       if (error) throw error;
 
@@ -212,7 +213,7 @@ export const useProductionRuns = (restaurantId: string | null) => {
 
         const { error: ingredientError } = await (supabase
           .from('production_run_ingredients')
-          .insert(ingredientRows as any) as any);
+          .insert(ingredientRows as TablesInsert<'production_run_ingredients'>[]));
 
         if (ingredientError) throw ingredientError;
       }
@@ -503,10 +504,10 @@ export const useProductionRuns = (restaurantId: string | null) => {
     actualYield: number,
     ingredientJson: ReturnType<typeof buildIngredientJson>
   ) => {
-    const { error } = await (supabase.rpc as any)('complete_production_run', {
+    const { error } = await supabase.rpc('complete_production_run', {
       p_run_id: payload.runId,
       p_actual_yield: actualYield,
-      p_actual_yield_unit: payload.actual_yield_unit || run?.actual_yield_unit || run?.target_yield_unit || 'unit',
+      p_actual_yield_unit: (payload.actual_yield_unit || run?.actual_yield_unit || run?.target_yield_unit || 'unit') as Enums<'measurement_unit'>,
       p_ingredients: ingredientJson
     });
 
@@ -529,8 +530,8 @@ export const useProductionRuns = (restaurantId: string | null) => {
         variance_percent: variance,
         status: statusToSet,
         completed_at: statusToSet === 'completed' ? new Date().toISOString() : run?.completed_at,
-      } as any)
-      .eq('id', payload.runId) as any);
+      } as TablesUpdate<'production_runs'>)
+      .eq('id', payload.runId));
 
     if (error) throw error;
 
@@ -549,7 +550,7 @@ export const useProductionRuns = (restaurantId: string | null) => {
 
       const { error: ingredientError } = await (supabase
         .from('production_run_ingredients')
-        .upsert(ingredientRows as any) as any);
+        .upsert(ingredientRows as TablesInsert<'production_run_ingredients'>[]));
 
       if (ingredientError) throw ingredientError;
     }

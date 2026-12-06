@@ -117,10 +117,8 @@ export function useShiftTemplates(
     queryKey: ['shift_templates', restaurantId, status],
     queryFn: async () => {
       if (!restaurantId) return [];
-      // Generated types may not have the `days` column yet (migration ahead of codegen),
-      // so we cast to `any` for the query and type the result manually.
-      let query = (supabase
-        .from('shift_templates') as any)
+      let query = supabase
+        .from('shift_templates')
         .select('*')
         .eq('restaurant_id', restaurantId);
 
@@ -163,8 +161,8 @@ export function useShiftTemplates(
 
   const createMutation = useMutation({
     mutationFn: async (input: TemplateInput) => {
-      const { data, error } = await (supabase
-        .from('shift_templates') as any)
+      const { data, error } = await supabase
+        .from('shift_templates')
         .insert(input)
         .select()
         .single();
@@ -355,8 +353,8 @@ export function useShiftTemplates(
 
   const restoreMutation = useMutation({
     mutationFn: async (id: string) => {
-      let query = (supabase
-        .from('shift_templates') as any)
+      let query = supabase
+        .from('shift_templates')
         .update({ is_active: true })
         .eq('id', id);
       if (restaurantId) {
@@ -374,8 +372,8 @@ export function useShiftTemplates(
 
   const hideMutation = useMutation({
     mutationFn: async ({ id }: HideTemplateInput) => {
-      let query = (supabase
-        .from('shift_templates') as any)
+      let query = supabase
+        .from('shift_templates')
         .update({ is_active: false })
         .eq('id', id);
       if (restaurantId) {

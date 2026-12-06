@@ -44,11 +44,11 @@ export const useRecipeAnalytics = (restaurantId: string | null) => {
         averageFoodCost: summary.averageFoodCost
       });
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching recipe analytics:', error);
       toast({
         title: "Error loading analytics",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     } finally {
@@ -62,7 +62,7 @@ export const useRecipeAnalytics = (restaurantId: string | null) => {
     try {
       const trends = await getConsumptionTrends(supabase, restaurantId, 7);
       setConsumptionData(trends);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching consumption data:', error);
     }
   };

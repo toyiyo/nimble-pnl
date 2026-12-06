@@ -5,6 +5,7 @@ import { useToast } from './use-toast';
 import { PrepRecipe } from './usePrepRecipes';
 import { IngredientUnit } from '@/lib/recipeUnits';
 import { calculateIngredientsCost, calculateIngredientCost } from '@/lib/prepCostCalculation';
+import type { Enums, TablesInsert } from '@/integrations/supabase/types';
 
 export interface QuickCookIngredient {
   product_id: string;
@@ -216,9 +217,9 @@ export const useQuickCook = (restaurantId: string | null) => {
             target_yield_unit: recipe.default_yield_unit,
             notes: 'Quick cook (1X)',
             created_by: user.id,
-          } as any)
+          } as TablesInsert<'production_runs'>)
           .select()
-          .single() as any);
+          .single());
 
         if (runError) throw runError;
 
@@ -261,7 +262,7 @@ export const useQuickCook = (restaurantId: string | null) => {
 
           const { error: ingredientError } = await (supabase
             .from('production_run_ingredients')
-            .insert(ingredientRows as any) as any);
+            .insert(ingredientRows as TablesInsert<'production_run_ingredients'>[]));
 
           if (ingredientError) {
             await cleanupOrphanedRun(run.id);
@@ -277,10 +278,10 @@ export const useQuickCook = (restaurantId: string | null) => {
           unit: ing.unit,
         }));
 
-        const { error: completeError } = await (supabase.rpc as any)('complete_production_run', {
+        const { error: completeError } = await supabase.rpc('complete_production_run', {
           p_run_id: run.id,
           p_actual_yield: recipe.default_yield,
-          p_actual_yield_unit: recipe.default_yield_unit,
+          p_actual_yield_unit: recipe.default_yield_unit as Enums<'measurement_unit'>,
           p_ingredients: ingredientPayload,
         });
 

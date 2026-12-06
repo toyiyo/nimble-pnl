@@ -118,12 +118,26 @@ export function reduceRevenueBreakdownPassThrough(
 // Helper: merge categorized adjustments into a category map (exported for tests)
 // ---------------------------------------------------------------------------
 
+/** The fields of an adjustment row that mergeCategorizedAdjustments reads. */
+interface CategorizedAdjustmentRow {
+  adjustment_type?: string | null;
+  total_price?: number | null;
+  is_categorized?: boolean | null;
+  chart_account?: {
+    id: string;
+    account_code: string;
+    account_name: string;
+    account_type: string;
+    account_subtype: string;
+  } | null;
+}
+
 export function mergeCategorizedAdjustments(
   categoryMap: Map<string, RevenueCategory>,
-  adjustments: any[] | null
+  adjustments: CategorizedAdjustmentRow[] | null
 ) {
-  const categorizedAdjustments = (adjustments || []).filter((a: any) => a.is_categorized && a.chart_account);
-  categorizedAdjustments.forEach((adj: any) => {
+  const categorizedAdjustments = (adjustments || []).filter((a) => a.is_categorized && a.chart_account);
+  categorizedAdjustments.forEach((adj) => {
     const key = `${adj.chart_account.id}-${adj.adjustment_type || 'adjustment'}`;
     const existing = categoryMap.get(key);
 
@@ -247,7 +261,7 @@ export function useRevenueBreakdown(
         let uncategorizedRevenueC = 0;
         let categorizedRevenueC = 0;
 
-        (revenueByAccount as any[]).forEach((row: any) => {
+        revenueByAccount.forEach((row) => {
           const amount = Number(row.total_amount) || 0;
           const count = Number(row.transaction_count) || 0;
 
@@ -517,27 +531,27 @@ export function useRevenueBreakdown(
       // Include: unsplit sales (no children) + all child splits
       const parentIdsWithChildren = new Set(
         revenueSales
-          ?.filter((s: any) => s.parent_sale_id !== null)
-          .map((s: any) => s.parent_sale_id) || []
+          ?.filter((s) => s.parent_sale_id !== null)
+          .map((s) => s.parent_sale_id) || []
       );
 
-      const filteredSales = revenueSales?.filter((s: any) => 
+      const filteredSales = revenueSales?.filter((s) => 
         !parentIdsWithChildren.has(s.id)
       ) || [];
 
       const allAdjustments = normalizeAdjustmentsWithPassThrough(adjustments, passThroughSales);
 
       // Separate categorized and uncategorized sales
-      const categorizedSales = filteredSales?.filter((s: any) => s.is_categorized && s.chart_account) || [];
+      const categorizedSales = filteredSales?.filter((s) => s.is_categorized && s.chart_account) || [];
       // Only include actual 'sale' items in uncategorized (exclude refunds, voids, pass-throughs)
-      const uncategorizedSales = filteredSales?.filter((s: any) => 
+      const uncategorizedSales = filteredSales?.filter((s) => 
         !s.is_categorized && String(s.item_type || 'sale').toLowerCase() === 'sale'
       ) || [];
       
       const hasCategorizationData = categorizedSales.length > 0;
 
       // Calculate uncategorized revenue in cents early for empty state check
-      const uncategorizedRevenueC = uncategorizedSales.reduce((sum: number, sale: any) => 
+      const uncategorizedRevenueC = uncategorizedSales.reduce((sum: number, sale) => 
         sum + toC(sale.total_price || 0), 0
       );
       const uncategorizedRevenue = fromC(uncategorizedRevenueC);
@@ -572,7 +586,7 @@ export function useRevenueBreakdown(
   // Group by account and item type (only categorized sales + categorized adjustments merged)
       const categoryMap = new Map<string, RevenueCategory>();
 
-      categorizedSales.forEach((sale: any) => {
+      categorizedSales.forEach((sale) => {
         if (!sale.chart_account) return;
 
         const key = `${sale.chart_account.id}-${sale.item_type || 'sale'}`;

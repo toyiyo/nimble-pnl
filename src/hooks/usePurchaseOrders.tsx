@@ -38,7 +38,7 @@ export const usePurchaseOrders = () => {
 
       if (error) throw error;
 
-      return (data || []).map((po: any) => ({
+      return (data || []).map((po) => ({
         ...po,
         supplier_name: po.suppliers?.name || undefined,
       })) as PurchaseOrder[];
@@ -77,7 +77,7 @@ export const usePurchaseOrders = () => {
 
     const po: PurchaseOrderViewModel = {
       ...poData,
-      status: poData.status as any,
+      status: poData.status as PurchaseOrder['status'],
       supplier_name: poData.suppliers?.name || undefined,
       lines: linesData || [],
     };
@@ -129,7 +129,7 @@ export const usePurchaseOrders = () => {
         description: 'Purchase order created successfully',
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       console.error('Error creating purchase order:', error);
       toast({
         title: 'Error',
@@ -171,7 +171,7 @@ export const usePurchaseOrders = () => {
         description: 'Purchase order updated successfully',
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       console.error('Error updating purchase order:', error);
       toast({
         title: 'Error',
@@ -198,7 +198,7 @@ export const usePurchaseOrders = () => {
         description: 'Purchase order deleted successfully',
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       console.error('Error deleting purchase order:', error);
       toast({
         title: 'Error',
@@ -234,7 +234,7 @@ export const usePurchaseOrders = () => {
         description: 'Item added to purchase order',
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       console.error('Error adding line item:', error);
       toast({
         title: 'Error',
@@ -277,7 +277,7 @@ export const usePurchaseOrders = () => {
       // Invalidate PO queries to refetch with updated totals
       queryClient.invalidateQueries({ queryKey: ['purchase-orders', restaurantId] });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       console.error('Error updating line item:', error);
       toast({
         title: 'Error',
@@ -303,7 +303,7 @@ export const usePurchaseOrders = () => {
         description: 'Item removed from purchase order',
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       console.error('Error deleting line item:', error);
       toast({
         title: 'Error',

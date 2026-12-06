@@ -10,6 +10,7 @@ import { hasCapability } from './tools-registry.ts';
 import { WEB_TOOL_GATES } from './mcpWebToolDefs.ts';
 import { runHandler, type Client, type ToolResult, type WebToolContext } from './mcpWriteFlow.ts';
 import { runWeekTemplateTool } from './mcpWeekTemplateTools.ts';
+import { runEmployeeTool } from './mcpEmployeeTools.ts';
 
 export { isWebTool, gateDenial } from './mcpWebToolDefs.ts';
 
@@ -20,6 +21,7 @@ const GROUPS: { names: readonly string[]; run: GroupRunner }[] = [
     names: ['list_week_templates', 'get_week_template', 'update_week_template', 'apply_week_template'],
     run: runWeekTemplateTool,
   },
+  { names: ['list_employees', 'update_employee', 'set_employee_status'], run: runEmployeeTool },
 ];
 
 /**

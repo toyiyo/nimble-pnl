@@ -131,17 +131,104 @@ export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
 ];
 
-const ALL_DEFINITIONS: ToolDefinition[] = [...WEEK_TEMPLATE_TOOL_DEFINITIONS];
+const EMPLOYEE_ID = { type: 'string', description: 'The id of the employee (from list_employees).' };
+
+export const EMPLOYEE_TOOL_DEFINITIONS: ToolDefinition[] = [
+  {
+    name: 'list_employees',
+    description:
+      'List the employees of the restaurant with position, area, status, employment type, pay type, and hire date. ' +
+      'The pay fields (dollars) show only with the view:pay_rates permission. pay_hidden true marks a result without them.',
+    parameters: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['active', 'inactive', 'all'], description: 'Which employees. Default active.' },
+        position: { type: 'string', description: 'Only this position, for example "Server".' },
+        area: { type: 'string', description: 'Only this area, for example "Kitchen".' },
+      },
+    },
+  },
+  {
+    name: 'update_employee',
+    description:
+      'Change the profile or the pay of one employee. A pay change also writes a compensation history row with ' +
+      'effective_date, in the same transaction. A pay change needs the view:pay_rates permission. Daily rate pay ' +
+      `is not supported here. ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        employee_id: EMPLOYEE_ID,
+        name: { type: 'string', description: 'The full name.' },
+        position: { type: 'string', description: 'The position, for example "Server".' },
+        area: { type: ['string', 'null'], description: 'The area, for example "Kitchen". null clears it.' },
+        employment_type: { type: 'string', enum: ['full_time', 'part_time'] },
+        notes: { type: ['string', 'null'], description: 'Notes. Max 500 characters. null clears them.' },
+        hire_date: { type: 'string', format: 'date', description: 'The hire date, YYYY-MM-DD.' },
+        tip_eligible: { type: 'boolean', description: 'true: the employee gets tips.' },
+        requires_time_punch: { type: 'boolean', description: 'true: the employee clocks in and out.' },
+        compensation_type: { type: 'string', enum: ['hourly', 'salary', 'contractor'], description: 'The pay type.' },
+        hourly_rate: { type: 'number', description: 'The hourly rate in dollars, for example 17.5.' },
+        salary_amount: { type: 'number', description: 'The salary per pay period in dollars.' },
+        pay_period_type: { type: 'string', enum: ['weekly', 'bi-weekly', 'semi-monthly', 'monthly'] },
+        contractor_payment_amount: { type: 'number', description: 'The contractor payment per interval in dollars.' },
+        contractor_payment_interval: { type: 'string', enum: ['weekly', 'bi-weekly', 'monthly', 'per-job'] },
+        effective_date: {
+          type: 'string',
+          format: 'date',
+          description: 'The day the new pay starts, YYYY-MM-DD. Default: today in the restaurant time zone.',
+        },
+        ...FLOW_PROPERTIES,
+      },
+      required: ['employee_id'],
+    },
+  },
+  {
+    name: 'set_employee_status',
+    description:
+      'Deactivate or reactivate one employee, as the web app does. Deactivate sets the termination date and, by ' +
+      'default, cancels the future scheduled shifts of the employee. The preview lists those shifts. ' +
+      WRITE_STEPS,
+    parameters: {
+      type: 'object',
+      properties: {
+        employee_id: EMPLOYEE_ID,
+        status: { type: 'string', enum: ['active', 'inactive'], description: 'The new status.' },
+        reason: { type: 'string', description: 'The reason for a deactivation. Max 500 characters.' },
+        termination_date: {
+          type: 'string',
+          format: 'date',
+          description: 'For inactive: the last day of pay, YYYY-MM-DD. Default: today in the restaurant time zone.',
+        },
+        remove_from_future_shifts: {
+          type: 'boolean',
+          description: 'For inactive: cancel the future scheduled shifts. Default true.',
+        },
+        ...FLOW_PROPERTIES,
+      },
+      required: ['employee_id', 'status'],
+    },
+  },
+];
+
+const ALL_DEFINITIONS: ToolDefinition[] = [...WEEK_TEMPLATE_TOOL_DEFINITIONS, ...EMPLOYEE_TOOL_DEFINITIONS];
 
 export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = {
   list_week_templates: VIEW_SCHEDULING,
   get_week_template: VIEW_SCHEDULING,
   update_week_template: EDIT_SCHEDULING,
   apply_week_template: EDIT_SCHEDULING,
+  list_employees: OWNER_MANAGER,
+  update_employee: OWNER_MANAGER,
+  set_employee_status: OWNER_MANAGER,
 };
 
 /** The web tools that change data. */
-export const WEB_WRITE_TOOL_NAMES: readonly string[] = ['update_week_template', 'apply_week_template'];
+export const WEB_WRITE_TOOL_NAMES: readonly string[] = [
+  'update_week_template',
+  'apply_week_template',
+  'update_employee',
+  'set_employee_status',
+];
 
 export function isWebTool(name: string): boolean {
   return Object.prototype.hasOwnProperty.call(WEB_TOOL_GATES, name);

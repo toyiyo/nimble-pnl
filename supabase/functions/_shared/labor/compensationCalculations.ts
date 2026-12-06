@@ -818,6 +818,45 @@ export function calculateContractorPayForPeriod(
   return total;
 }
 
+/**
+ * Fixed (salary or contractor) cost of one employee on one calendar day, in
+ * cents, not rounded. The day uses the compensation snapshot in effect on that
+ * day, so a mid-period type change charges each day by its own type. Hire and
+ * termination dates bound the day, as in calculateSalaryForPeriod.
+ *
+ * Salary days sum to calculateSalaryForPeriod before its final rounding.
+ * Contractor days use the rounded daily allocation, as
+ * calculateContractorPayForPeriod does.
+ */
+export function fixedCostCentsForDay(
+  employee: LaborEmployee,
+  day: string,
+  costType: 'salary' | 'contractor'
+): number {
+  if (employee.hire_date && day < normalizeDateString(employee.hire_date)) return 0;
+  if (employee.termination_date && day > normalizeDateString(employee.termination_date)) return 0;
+
+  const snapshot = resolveCompensationForDate(employee, day);
+  if (costType === 'salary') {
+    if (snapshot.compensation_type !== 'salary' || !snapshot.salary_amount || !snapshot.pay_period_type) {
+      return 0;
+    }
+    return snapshot.salary_amount / DAYS_PER_PAY_PERIOD[snapshot.pay_period_type];
+  }
+  if (
+    snapshot.compensation_type !== 'contractor' ||
+    !snapshot.contractor_payment_amount ||
+    !snapshot.contractor_payment_interval ||
+    snapshot.contractor_payment_interval === 'per-job'
+  ) {
+    return 0;
+  }
+  return calculateDailyContractorAllocation(
+    snapshot.contractor_payment_amount,
+    snapshot.contractor_payment_interval
+  );
+}
+
 // ============================================================================
 // Per-Job Contractor Manual Payment Utilities
 // ============================================================================

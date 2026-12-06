@@ -53,7 +53,8 @@ function rowFor(filterValue: string) {
   };
 }
 
-type PageResult = { data: unknown[]; error: unknown };
+// One builder gives the pages for 2 tables (`recipes` and `unified_sales`), so `data` is `unknown[]`.
+interface PageResult { data: unknown[]; error: unknown }
 
 // Chainable builder: every method returns the builder. Resolution of the
 // `unified_sales` query is gated by a manually-controlled deferred promise

@@ -77,6 +77,10 @@ const createWrapper = () => {
 const mockInvoke = vi.mocked(supabase.functions.invoke);
 const mockUseRestaurantContext = vi.mocked(useRestaurantContext);
 
+// The value that `useRestaurantContext` returns. Each mock gives only some of
+// its fields.
+type RestaurantContextValue = ReturnType<typeof useRestaurantContext>;
+
 describe('useSubscription Hook', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -84,7 +88,7 @@ describe('useSubscription Hook', () => {
     mockUseRestaurantContext.mockReturnValue({
       selectedRestaurant: mockSelectedRestaurant,
       restaurants: mockRestaurants,
-    } as unknown as ReturnType<typeof useRestaurantContext>);
+    } as RestaurantContextValue);
   });
 
   afterEach(() => {
@@ -118,7 +122,7 @@ describe('useSubscription Hook', () => {
       mockUseRestaurantContext.mockReturnValue({
         selectedRestaurant: null,
         restaurants: [],
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -144,7 +148,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -166,7 +170,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -189,7 +193,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -212,7 +216,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -235,7 +239,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -255,7 +259,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -276,7 +280,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -304,7 +308,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -327,7 +331,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -350,7 +354,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -381,7 +385,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -404,7 +408,7 @@ describe('useSubscription Hook', () => {
           { restaurant_id: 'r1', role: 'owner' },
           { restaurant_id: 'r2', role: 'owner' },
         ],
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -423,7 +427,7 @@ describe('useSubscription Hook', () => {
           { restaurant_id: 'r2', role: 'owner' },
           { restaurant_id: 'r3', role: 'owner' },
         ],
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -442,7 +446,7 @@ describe('useSubscription Hook', () => {
       mockUseRestaurantContext.mockReturnValue({
         selectedRestaurant: mockSelectedRestaurant,
         restaurants: sixOwnerRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -459,7 +463,7 @@ describe('useSubscription Hook', () => {
       mockUseRestaurantContext.mockReturnValue({
         selectedRestaurant: mockSelectedRestaurant,
         restaurants: elevenOwnerRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -477,7 +481,7 @@ describe('useSubscription Hook', () => {
           { restaurant_id: 'r3', role: 'chef' },
           { restaurant_id: 'r4', role: 'staff' },
         ],
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -504,7 +508,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -527,7 +531,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -551,7 +555,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -577,7 +581,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -603,7 +607,7 @@ describe('useSubscription Hook', () => {
       mockUseRestaurantContext.mockReturnValue({
         selectedRestaurant: mockSelectedRestaurant,
         restaurants: threeOwnerRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -623,7 +627,7 @@ describe('useSubscription Hook', () => {
       mockUseRestaurantContext.mockReturnValue({
         selectedRestaurant: mockSelectedRestaurant,
         restaurants: [{ restaurant_id: 'r1', role: 'owner' }],
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),
@@ -779,7 +783,7 @@ describe('useSubscription Hook', () => {
           },
         },
         restaurants: mockRestaurants,
-      } as unknown as ReturnType<typeof useRestaurantContext>);
+      } as RestaurantContextValue);
 
       const { result } = renderHook(() => useSubscription(), {
         wrapper: createWrapper(),

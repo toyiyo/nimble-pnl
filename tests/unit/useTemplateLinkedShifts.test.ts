@@ -32,8 +32,9 @@ interface MockBuilder {
   calls: RecordedCall[];
 }
 
-// The type that `supabase.from` returns. A `MockBuilder` is a partial of it,
-// so the tests cast it with `as unknown as FromResult`.
+// The type that `supabase.from` returns (its last overload). The mock
+// merges the query builder and the filter builder, so it does not overlap
+// with this type. Thus the tests cast it with `as unknown as FromResult`.
 type FromResult = ReturnType<typeof supabase.from>;
 
 /**

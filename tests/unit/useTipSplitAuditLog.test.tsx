@@ -13,6 +13,11 @@ type MockQueryBuilder = {
   in?: ReturnType<typeof vi.fn>;
 };
 
+// The type that `supabase.from` returns (its last overload). The mock
+// merges the query builder and the filter builder, so it does not overlap
+// with this type. Thus the tests cast it with `as unknown as FromResult`.
+type FromResult = ReturnType<typeof supabase.from>;
+
 // Mock Supabase client
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: {
@@ -139,7 +144,7 @@ describe('useTipSplitAuditLog', () => {
       select: mockSelect,
       eq: mockEq,
       order: mockOrder,
-    } as unknown as ReturnType<typeof supabase.from>);
+    } as unknown as FromResult);
 
     mockSelect.mockReturnValue({ eq: mockEq });
     mockEq.mockReturnValue({ order: mockOrder });
@@ -160,7 +165,7 @@ describe('useTipSplitAuditLog', () => {
       select: mockSelect,
       eq: mockEq,
       order: mockOrder,
-    } as unknown as ReturnType<typeof supabase.from>);
+    } as unknown as FromResult);
 
     mockSelect.mockReturnValue({ eq: mockEq });
     mockEq.mockReturnValue({ order: mockOrder });
@@ -193,7 +198,7 @@ describe('useTipSplitAuditLog', () => {
       select: mockSelect,
       eq: mockEq,
       order: mockOrder,
-    } as unknown as ReturnType<typeof supabase.from>);
+    } as unknown as FromResult);
 
     mockSelect.mockReturnValue({ eq: mockEq });
     mockEq.mockReturnValue({ order: mockOrder });

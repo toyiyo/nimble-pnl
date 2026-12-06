@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { reduceRevenueBreakdownPassThrough } from '@/hooks/useRevenueBreakdown';
+import type { RevenueBreakdownPassThroughRow } from '@/hooks/useRevenueBreakdown';
 
 describe('reduceRevenueBreakdownPassThrough', () => {
   it('ignores unknown adjustment types instead of bucketing them as otherLiabilities', () => {
@@ -26,7 +27,7 @@ describe('reduceRevenueBreakdownPassThrough', () => {
   it('handles nullish/missing total_amount gracefully', () => {
     const r = reduceRevenueBreakdownPassThrough([
       { adjustment_type: 'tax', total_amount: null as unknown as number, transaction_count: 1 },
-      { adjustment_type: 'tip', transaction_count: 0 } as any,
+      { adjustment_type: 'tip', transaction_count: 0 } as RevenueBreakdownPassThroughRow,
     ]);
     expect(r.taxCents).toBe(0);
     expect(r.tipsCents).toBe(0);

@@ -57,7 +57,7 @@ describe('useScheduledLaborCosts', () => {
         loading: false,
         error: null,
         refetch: vi.fn(),
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts(mockShifts, dateFrom, dateTo, mockRestaurantId)
@@ -101,7 +101,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: mockEmployees,
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts(mockShifts, dateFrom, dateTo, mockRestaurantId)
@@ -136,7 +136,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: mockEmployees,
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts(mockShifts, dateFrom, dateTo, mockRestaurantId)
@@ -182,7 +182,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: mockEmployees,
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts(mockShifts, dateFrom, dateTo, mockRestaurantId)
@@ -222,7 +222,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: mockEmployees,
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts(mockShifts, dateFrom, dateTo, mockRestaurantId)
@@ -275,7 +275,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: mockEmployees,
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts(mockShifts, dateFrom, dateTo, mockRestaurantId)
@@ -296,7 +296,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: [],
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts([], dateFrom, dateTo, null)
@@ -312,7 +312,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: [],
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts([], dateFrom, dateTo, mockRestaurantId)
@@ -335,7 +335,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: mockEmployees,
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts([], dateFrom, dateTo, mockRestaurantId)
@@ -384,7 +384,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: mockEmployees,
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts(mockShifts, dateFrom, dateTo, mockRestaurantId)
@@ -451,7 +451,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: mockEmployees,
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts(mockShifts, aprDateFrom, aprDateTo, mockRestaurantId)
@@ -487,7 +487,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: mockEmployees,
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts(mockShifts, dateFrom, dateTo, mockRestaurantId)
@@ -531,7 +531,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: mockEmployees,
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts(mockShifts, dateFrom, dateTo, mockRestaurantId)
@@ -552,7 +552,7 @@ describe('useScheduledLaborCosts', () => {
       vi.mocked(useEmployees).mockReturnValue({
         employees: [],
         loading: false,
-      } as any);
+      } as unknown as ReturnType<typeof useEmployees>);
 
       const { result } = renderHook(() =>
         useScheduledLaborCosts([], dateFrom, dateTo, mockRestaurantId)

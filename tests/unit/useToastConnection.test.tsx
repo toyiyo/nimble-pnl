@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import type { Mock } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useToastConnection } from '@/hooks/useToastConnection';
@@ -95,7 +96,7 @@ describe('useToastConnection', () => {
         }),
       });
 
-      (supabase.from as any) = mockFrom;
+      (supabase.from as unknown as Mock) = mockFrom;
 
       // Initialize hook with restaurantId to enable the query
       const { result } = renderHook(() => useToastConnection('rest-1'), { wrapper });
@@ -127,7 +128,7 @@ describe('useToastConnection', () => {
         }),
       });
 
-      (supabase.from as any) = mockFrom;
+      (supabase.from as unknown as Mock) = mockFrom;
 
       const { result } = renderHook(() => useToastConnection(), { wrapper });
 
@@ -155,7 +156,7 @@ describe('useToastConnection', () => {
         }),
       });
 
-      (supabase.from as any) = mockFrom;
+      (supabase.from as unknown as Mock) = mockFrom;
 
       const { result } = renderHook(() => useToastConnection(), { wrapper });
 
@@ -175,7 +176,7 @@ describe('useToastConnection', () => {
         error: null,
       });
 
-      (supabase.functions.invoke as any) = mockInvoke;
+      (supabase.functions.invoke as unknown as Mock) = mockInvoke;
 
       const mockFrom = vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
@@ -190,7 +191,7 @@ describe('useToastConnection', () => {
         }),
       });
 
-      (supabase.from as any) = mockFrom;
+      (supabase.from as unknown as Mock) = mockFrom;
 
       const { result } = renderHook(() => useToastConnection(), { wrapper });
 
@@ -219,7 +220,7 @@ describe('useToastConnection', () => {
         error: { message: 'Failed to save credentials' },
       });
 
-      (supabase.functions.invoke as any) = mockInvoke;
+      (supabase.functions.invoke as unknown as Mock) = mockInvoke;
 
       const { result } = renderHook(() => useToastConnection(), { wrapper });
 
@@ -238,7 +239,7 @@ describe('useToastConnection', () => {
         error: null,
       });
 
-      (supabase.functions.invoke as any) = mockInvoke;
+      (supabase.functions.invoke as unknown as Mock) = mockInvoke;
 
       const { result } = renderHook(() => useToastConnection(), { wrapper });
 
@@ -259,7 +260,7 @@ describe('useToastConnection', () => {
         error: null,
       });
 
-      (supabase.functions.invoke as any) = mockInvoke;
+      (supabase.functions.invoke as unknown as Mock) = mockInvoke;
 
       const { result } = renderHook(() => useToastConnection(), { wrapper });
 
@@ -276,7 +277,7 @@ describe('useToastConnection', () => {
         error: null,
       });
 
-      (supabase.functions.invoke as any) = mockInvoke;
+      (supabase.functions.invoke as unknown as Mock) = mockInvoke;
 
       const mockFrom = vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
@@ -291,7 +292,7 @@ describe('useToastConnection', () => {
         }),
       });
 
-      (supabase.from as any) = mockFrom;
+      (supabase.from as unknown as Mock) = mockFrom;
 
       const { result } = renderHook(() => useToastConnection(), { wrapper });
 
@@ -367,7 +368,7 @@ describe('useToastConnection', () => {
         error: null,
       });
 
-      (supabase.functions.invoke as any) = mockInvoke;
+      (supabase.functions.invoke as unknown as Mock) = mockInvoke;
 
       const mockFrom = vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
@@ -382,7 +383,7 @@ describe('useToastConnection', () => {
         }),
       });
 
-      (supabase.from as any) = mockFrom;
+      (supabase.from as unknown as Mock) = mockFrom;
 
       const { result } = renderHook(() => useToastConnection(), { wrapper });
 
@@ -403,7 +404,7 @@ describe('useToastConnection', () => {
         error: null,
       });
 
-      (supabase.functions.invoke as any) = mockInvoke;
+      (supabase.functions.invoke as unknown as Mock) = mockInvoke;
 
       const { result } = renderHook(() => useToastConnection(), { wrapper });
 

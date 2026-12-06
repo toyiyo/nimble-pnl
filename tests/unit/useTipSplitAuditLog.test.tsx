@@ -139,7 +139,7 @@ describe('useTipSplitAuditLog', () => {
       select: mockSelect,
       eq: mockEq,
       order: mockOrder,
-    } as any);
+    } as unknown as ReturnType<typeof supabase.from>);
 
     mockSelect.mockReturnValue({ eq: mockEq });
     mockEq.mockReturnValue({ order: mockOrder });
@@ -160,7 +160,7 @@ describe('useTipSplitAuditLog', () => {
       select: mockSelect,
       eq: mockEq,
       order: mockOrder,
-    } as any);
+    } as unknown as ReturnType<typeof supabase.from>);
 
     mockSelect.mockReturnValue({ eq: mockEq });
     mockEq.mockReturnValue({ order: mockOrder });
@@ -193,7 +193,7 @@ describe('useTipSplitAuditLog', () => {
       select: mockSelect,
       eq: mockEq,
       order: mockOrder,
-    } as any);
+    } as unknown as ReturnType<typeof supabase.from>);
 
     mockSelect.mockReturnValue({ eq: mockEq });
     mockEq.mockReturnValue({ order: mockOrder });

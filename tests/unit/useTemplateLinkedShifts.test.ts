@@ -32,6 +32,10 @@ interface MockBuilder {
   calls: RecordedCall[];
 }
 
+// The type that `supabase.from` returns. A `MockBuilder` is a partial of it,
+// so the tests cast it with `as unknown as FromResult`.
+type FromResult = ReturnType<typeof supabase.from>;
+
 /**
  * A chainable, thenable mock matching the shape of a real supabase query
  * builder: every filter method (`eq`/`lt`/`gte`/`order`) returns the same
@@ -94,8 +98,8 @@ describe('useTemplateLinkedShifts', () => {
     });
 
     vi.mocked(supabase.from)
-      .mockReturnValueOnce(countBuilder as any)
-      .mockReturnValueOnce(rowsBuilder as any);
+      .mockReturnValueOnce(countBuilder as unknown as FromResult)
+      .mockReturnValueOnce(rowsBuilder as unknown as FromResult);
 
     const { result } = renderHook(
       () => useTemplateLinkedShifts('r1', 't1'),
@@ -123,8 +127,8 @@ describe('useTemplateLinkedShifts', () => {
     const rowsBuilder = makeChainableBuilder({ data: [], error: null });
 
     vi.mocked(supabase.from)
-      .mockReturnValueOnce(countBuilder as any)
-      .mockReturnValueOnce(rowsBuilder as any);
+      .mockReturnValueOnce(countBuilder as unknown as FromResult)
+      .mockReturnValueOnce(rowsBuilder as unknown as FromResult);
 
     const { result } = renderHook(
       () => useTemplateLinkedShifts('r1', 't1'),
@@ -194,7 +198,7 @@ describe('useTemplateLinkedShifts', () => {
     // load. Shifts linked to the template while the dialog was shut have to
     // show up on the next open, or the ledger understates what will move.
     vi.mocked(supabase.from).mockImplementation(
-      () => makeChainableBuilder({ data: [], error: null, count: 0 }) as any,
+      () => makeChainableBuilder({ data: [], error: null, count: 0 }) as unknown as FromResult,
     );
 
     const { result, rerender } = renderHook(
@@ -239,9 +243,9 @@ describe('useTemplateLinkedShifts', () => {
     });
 
     vi.mocked(supabase.from)
-      .mockReturnValueOnce(countBuilder as any)
-      .mockReturnValueOnce(page1 as any)
-      .mockReturnValueOnce(page2 as any);
+      .mockReturnValueOnce(countBuilder as unknown as FromResult)
+      .mockReturnValueOnce(page1 as unknown as FromResult)
+      .mockReturnValueOnce(page2 as unknown as FromResult);
 
     const { result } = renderHook(
       () => useTemplateLinkedShifts('r1', 't1'),
@@ -260,8 +264,8 @@ describe('useTemplateLinkedShifts', () => {
     const page1 = makeChainableBuilder({ data: [], error: null });
 
     vi.mocked(supabase.from)
-      .mockReturnValueOnce(countBuilder as any)
-      .mockReturnValueOnce(page1 as any);
+      .mockReturnValueOnce(countBuilder as unknown as FromResult)
+      .mockReturnValueOnce(page1 as unknown as FromResult);
 
     const { result } = renderHook(
       () => useTemplateLinkedShifts('r1', 't1'),

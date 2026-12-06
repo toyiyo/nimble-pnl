@@ -70,6 +70,14 @@ type MockQueryBuilder = {
   single?: ReturnType<typeof vi.fn>;
 };
 
+// The types that the mocked Supabase calls return. Each mock below is a
+// partial, so the tests cast it with `as unknown as <type>`.
+type FromResult = ReturnType<typeof supabase.from>;
+type RpcResult = Awaited<ReturnType<typeof supabase.rpc>>;
+
+// The input type of `createTemplate`. The hook does not export it.
+type CreateTemplateInput = Parameters<ReturnType<typeof useShiftTemplates>['createTemplate']>[0];
+
 /** Builds a chainable mock that resolves `.order()` (select path) with `data`. */
 function makeSelectBuilder(data: unknown[]): MockQueryBuilder {
   const builder: MockQueryBuilder = {
@@ -132,7 +140,7 @@ describe('useShiftTemplates', () => {
   describe('status filter', () => {
     it('defaults to status "active" and applies .eq(is_active, true)', async () => {
       const builder = makeSelectBuilder([]);
-      vi.mocked(supabase.from).mockReturnValue(builder as any);
+      vi.mocked(supabase.from).mockReturnValue(builder as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
 
@@ -144,7 +152,7 @@ describe('useShiftTemplates', () => {
 
     it('status "inactive" applies .eq(is_active, false)', async () => {
       const builder = makeSelectBuilder([]);
-      vi.mocked(supabase.from).mockReturnValue(builder as any);
+      vi.mocked(supabase.from).mockReturnValue(builder as unknown as FromResult);
 
       const { result } = renderHook(
         () => useShiftTemplates('r1', { status: 'inactive' }),
@@ -159,7 +167,7 @@ describe('useShiftTemplates', () => {
 
     it('status "all" applies no is_active filter', async () => {
       const builder = makeSelectBuilder([]);
-      vi.mocked(supabase.from).mockReturnValue(builder as any);
+      vi.mocked(supabase.from).mockReturnValue(builder as unknown as FromResult);
 
       const { result } = renderHook(
         () => useShiftTemplates('r1', { status: 'all' }),
@@ -175,7 +183,7 @@ describe('useShiftTemplates', () => {
 
     it('query key includes the status segment', async () => {
       const builder = makeSelectBuilder([]);
-      vi.mocked(supabase.from).mockReturnValue(builder as any);
+      vi.mocked(supabase.from).mockReturnValue(builder as unknown as FromResult);
 
       renderHook(() => useShiftTemplates('r1', { status: 'all' }), { wrapper });
 
@@ -195,7 +203,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         update,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -219,7 +227,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         update,
-      } as any);
+      } as unknown as FromResult);
 
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
@@ -242,7 +250,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         update,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -268,7 +276,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         update,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -289,7 +297,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         update,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -312,7 +320,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         delete: del,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -337,7 +345,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         delete: del,
-      } as any);
+      } as unknown as FromResult);
 
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
@@ -360,7 +368,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         delete: del,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -383,7 +391,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         delete: del,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -404,7 +412,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         delete: del,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -425,7 +433,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         delete: del,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -445,7 +453,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         delete: del,
-      } as any);
+      } as unknown as FromResult);
 
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
@@ -473,7 +481,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         delete: del,
-      } as any);
+      } as unknown as FromResult);
 
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
@@ -503,7 +511,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         delete: del,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates(null), { wrapper });
 
@@ -534,7 +542,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         delete: del,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -571,7 +579,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         update,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -602,7 +610,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         update,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -622,7 +630,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         update,
-      } as any);
+      } as unknown as FromResult);
 
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
@@ -645,7 +653,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         update,
-      } as any);
+      } as unknown as FromResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -670,7 +678,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.from).mockReturnValue({
         ...selectBuilder,
         insert,
-      } as any);
+      } as unknown as FromResult);
 
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
@@ -685,7 +693,7 @@ describe('useShiftTemplates', () => {
           end_time: '12:00',
           days: [1],
           is_active: true,
-        } as any);
+        } as CreateTemplateInput);
       });
 
       expect(invalidateSpy).toHaveBeenCalledWith({
@@ -695,11 +703,11 @@ describe('useShiftTemplates', () => {
 
     it('updateTemplate invalidates ["shift_templates", restaurantId]', async () => {
       const selectBuilder = makeSelectBuilder([]);
-      vi.mocked(supabase.from).mockReturnValue(selectBuilder as any);
+      vi.mocked(supabase.from).mockReturnValue(selectBuilder as unknown as FromResult);
       vi.mocked(supabase.rpc).mockResolvedValue({
         data: { batch_id: null, updated_count: 0, published_shifts: [], skipped_count: 0 },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
@@ -719,14 +727,14 @@ describe('useShiftTemplates', () => {
   describe('updateTemplate cascade RPC', () => {
     beforeEach(() => {
       const selectBuilder = makeSelectBuilder([]);
-      vi.mocked(supabase.from).mockReturnValue(selectBuilder as any);
+      vi.mocked(supabase.from).mockReturnValue(selectBuilder as unknown as FromResult);
     });
 
     it('calls update_shift_template_with_cascade with the template fields, cascade flag, and drifted ids', async () => {
       vi.mocked(supabase.rpc).mockResolvedValue({
         data: { batch_id: null, updated_count: 0, published_shifts: [], skipped_count: 0 },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -767,7 +775,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.rpc).mockResolvedValue({
         data: { batch_id: null, updated_count: 0, published_shifts: [], skipped_count: 0 },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -790,7 +798,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.rpc).mockResolvedValue({
         data: { batch_id: null, updated_count: 0, published_shifts: [], skipped_count: 0 },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -806,7 +814,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.rpc).mockResolvedValue({
         data: { batch_id: null, updated_count: 0, published_shifts: [], skipped_count: 3 },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -839,7 +847,7 @@ describe('useShiftTemplates', () => {
           skipped_count: 0,
         },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -867,7 +875,7 @@ describe('useShiftTemplates', () => {
           skipped_count: 1,
         },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -898,7 +906,7 @@ describe('useShiftTemplates', () => {
           skipped_count: 0,
         },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -977,8 +985,8 @@ describe('useShiftTemplates', () => {
           skipped_count: 0,
         },
         error: null,
-      } as any);
-      vi.mocked(supabase.functions.invoke).mockResolvedValue({ data: null, error: null } as any);
+      } as unknown as RpcResult);
+      vi.mocked(supabase.functions.invoke).mockResolvedValue({ data: null, error: null });
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -1027,7 +1035,7 @@ describe('useShiftTemplates', () => {
           skipped_count: 0,
         },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -1050,11 +1058,11 @@ describe('useShiftTemplates', () => {
           skipped_count: 0,
         },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
       vi.mocked(supabase.functions.invoke).mockResolvedValue({
         data: null,
         error: new Error('edge function boom'),
-      } as any);
+      });
 
       const { result } = renderHook(() => useShiftTemplates('r1'), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -1080,7 +1088,7 @@ describe('useShiftTemplates', () => {
   describe('undoCascade (via the Undo toast action)', () => {
     beforeEach(() => {
       const selectBuilder = makeSelectBuilder([]);
-      vi.mocked(supabase.from).mockReturnValue(selectBuilder as any);
+      vi.mocked(supabase.from).mockReturnValue(selectBuilder as unknown as FromResult);
     });
 
     async function triggerCascadeAndClickUndo(restaurantId = 'r1') {
@@ -1092,7 +1100,7 @@ describe('useShiftTemplates', () => {
           skipped_count: 0,
         },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       const { result } = renderHook(() => useShiftTemplates(restaurantId), { wrapper });
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -1116,7 +1124,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.rpc).mockResolvedValueOnce({
         data: { restored_count: 2, changed_since_count: 0, deleted_count: 0 },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       await act(async () => {
         undoAction.props.onClick();
@@ -1136,7 +1144,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.rpc).mockResolvedValueOnce({
         data: { restored_count: 2, changed_since_count: 0, deleted_count: 0 },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       await act(async () => {
         undoAction.props.onClick();
@@ -1158,7 +1166,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.rpc).mockResolvedValueOnce({
         data: { restored_count: 1, changed_since_count: 1, deleted_count: 1 },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       await act(async () => {
         undoAction.props.onClick();
@@ -1180,7 +1188,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.rpc).mockResolvedValueOnce({
         data: { restored_count: 3, changed_since_count: 0, deleted_count: 2 },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       await act(async () => {
         undoAction.props.onClick();
@@ -1211,7 +1219,7 @@ describe('useShiftTemplates', () => {
           protected_count: 2,
         },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       await act(async () => {
         undoAction.props.onClick();
@@ -1245,7 +1253,7 @@ describe('useShiftTemplates', () => {
           template_slot_conflict: true,
         },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       await act(async () => {
         undoAction.props.onClick();
@@ -1268,7 +1276,7 @@ describe('useShiftTemplates', () => {
       vi.mocked(supabase.rpc).mockResolvedValueOnce({
         data: { restored_count: 2, changed_since_count: 0, deleted_count: 0 },
         error: null,
-      } as any);
+      } as unknown as RpcResult);
 
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
@@ -1306,7 +1314,7 @@ describe('useShiftTemplates', () => {
       };
       builder.select.mockReturnValue(builder);
       builder.eq.mockReturnValue(builder);
-      vi.mocked(supabase.from).mockReturnValue(builder as any);
+      vi.mocked(supabase.from).mockReturnValue(builder as unknown as FromResult);
 
       const { result, rerender } = renderHook(() => useShiftTemplates('r1'), { wrapper });
 

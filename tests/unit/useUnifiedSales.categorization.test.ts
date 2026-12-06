@@ -36,7 +36,7 @@ let filterCalls: FilterCall[];
 // unrelated `.not('pos_item_name', 'is', null)` call the hook's separate
 // `recipes` query issues doesn't leak into these assertions.
 function makeBuilder(capture: boolean) {
-  const builder: any = {};
+  const builder: Record<string, unknown> = {};
   for (const m of ['select', 'eq', 'ilike', 'gte', 'lte', 'order', 'range']) {
     builder[m] = vi.fn(() => builder);
   }
@@ -48,7 +48,7 @@ function makeBuilder(capture: boolean) {
     if (capture) filterCalls.push({ kind: 'is', column, value });
     return builder;
   });
-  builder.then = (onFulfilled: any, onRejected: any) =>
+  builder.then = (onFulfilled: (value: unknown) => unknown, onRejected: (reason: unknown) => unknown) =>
     Promise.resolve({ data: [], error: null }).then(onFulfilled, onRejected);
   return builder;
 }

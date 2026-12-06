@@ -3,6 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useShiftsInRange } from '@/hooks/useShiftsInRange';
+import type { Tables } from '@/integrations/supabase/types';
 
 // Mock Supabase client
 const mockSelect = vi.fn();
@@ -31,7 +32,24 @@ const createWrapper = () => {
   return Wrapper;
 };
 
-function setupChain(resolvedValue: { data: any; error: any }) {
+// The columns that the hook selects from `shifts`.
+type ShiftRangeRow = Pick<
+  Tables<'shifts'>,
+  | 'id'
+  | 'restaurant_id'
+  | 'employee_id'
+  | 'start_time'
+  | 'end_time'
+  | 'break_duration'
+  | 'position'
+  | 'status'
+  | 'is_published'
+  | 'locked'
+  | 'created_at'
+  | 'updated_at'
+>;
+
+function setupChain(resolvedValue: { data: ShiftRangeRow[] | null; error: { message: string } | null }) {
   mockLte.mockResolvedValue(resolvedValue);
   mockGte.mockReturnValue({ lte: mockLte });
   mockEq.mockReturnValue({ gte: mockGte });

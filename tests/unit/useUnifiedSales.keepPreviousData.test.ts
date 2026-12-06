@@ -53,18 +53,20 @@ function rowFor(filterValue: string) {
   };
 }
 
+type PageResult = { data: unknown[]; error: unknown };
+
 // Chainable builder: every method returns the builder. Resolution of the
 // `unified_sales` query is gated by a manually-controlled deferred promise
 // so the test can hold a refetch "in flight" and observe hook output while
 // pending. The row returned encodes which `.is('suggested_category_id', ...)`
 // / `.is('is_categorized', ...)` filter was applied, standing in for the
 // server actually filtering by categorizationFilter.
-function makeBuilder(resolvePage: () => Promise<{ data: any; error: any }>) {
-  const builder: any = {};
+function makeBuilder(resolvePage: () => Promise<PageResult>) {
+  const builder: Record<string, unknown> = {};
   for (const m of ['select', 'eq', 'ilike', 'gte', 'lte', 'not', 'is', 'order', 'range']) {
     builder[m] = vi.fn(() => builder);
   }
-  builder.then = (onFulfilled: any, onRejected: any) =>
+  builder.then = (onFulfilled: (value: unknown) => unknown, onRejected: (reason: unknown) => unknown) =>
     resolvePage().then(onFulfilled, onRejected);
   return builder;
 }
@@ -113,7 +115,7 @@ describe('useUnifiedSales keepPreviousData (tab-switch UX)', () => {
 
     // Now switch tabs to 'pending-review'. Gate the new query's resolution
     // behind a deferred promise so we can inspect hook state mid-flight.
-    const gate = defer<{ data: any; error: any }>();
+    const gate = defer<PageResult>();
     mockSupabase.from.mockImplementation((table: string) => {
       if (table === 'recipes') {
         return makeBuilder(() => Promise.resolve({ data: [], error: null }));
@@ -157,7 +159,7 @@ describe('useUnifiedSales keepPreviousData (tab-switch UX)', () => {
     await waitFor(() => expect(result.current.sales[0]?.id).toBe('row-rest-1'));
 
     // Switch restaurants; gate rest-2's fetch so we can inspect mid-flight.
-    const gate = defer<{ data: any; error: any }>();
+    const gate = defer<PageResult>();
     mockSupabase.from.mockImplementation((table: string) => {
       if (table === 'recipes') return makeBuilder(() => Promise.resolve({ data: [], error: null }));
       return makeBuilder(() => gate.promise);

@@ -2151,20 +2151,20 @@ async function executeGetLaborCosts(
   // Restaurant days, not UTC days: a 20:00 CST clock-in is the same
   // restaurant day, not the next UTC day.
   const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
-  const window = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
+  const laborWindow = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
 
   const canSeeEmployees = userRole === 'manager' || userRole === 'owner';
 
   // The window fetch adds the overnight look-ahead, so a shift whose
   // clock_out lands just after midnight on the last day still pairs whole.
   const [{ timePunches, employees }, hasPayRates] = await Promise.all([
-    fetchLaborData(supabase, restaurantId, window.fetchStart, window.fetchEnd),
+    fetchLaborData(supabase, restaurantId, laborWindow.fetchStart, laborWindow.fetchEnd),
     hasPayRatesCapability(restaurantId, supabase),
   ]);
   // The engine keeps only work periods whose clock-in day is in the range,
   // so the look-ahead punches of a shift after the last day add no cost.
   const { breakdown, dailyCosts } = calculateActualLaborCost(
-    employees, timePunches, window.dayStart, window.dayEnd, restaurantTimeZone,
+    employees, timePunches, laborWindow.dayStart, laborWindow.dayEnd, restaurantTimeZone,
   );
 
   // Per-employee breakdown is manager/owner-only. Lower roles always get null
@@ -2173,7 +2173,7 @@ async function executeGetLaborCosts(
   const employeeBreakdown = include_employee_breakdown && canSeeEmployees
     ? omitIdleInactive(
         employees,
-        calculateHoursPerEmployee(employees, timePunches, window.windowStart, window.windowEnd, restaurantTimeZone),
+        calculateHoursPerEmployee(employees, timePunches, laborWindow.windowStart, laborWindow.windowEnd, restaurantTimeZone),
       ).map((s) => ({
         employee_id: s.employee_id,
         employee_name: s.employee_name,
@@ -2421,14 +2421,14 @@ async function executeGetScheduleOverview(
 async function executeGetPayrollSummary(
   args: any,
   restaurantId: string,
-  supabase: any,
+  supabase: any, // supabase-js client; its generic type differs between the Deno and Vitest builds
   restaurantTimeZone: string,
   restaurantNow: Date
 ): Promise<any> {
   const { period, start_date, end_date, include_employee_details = true } = args;
   const { calculateActualLaborCost } = await import('../_shared/labor/laborCalculations.ts');
   const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
-  const window = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
+  const laborWindow = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
 
   // Fetch all required data in parallel. time_punches upper bound is widened by
   // an overnight look-ahead so a shift crossing endDate still pairs whole;
@@ -2438,8 +2438,8 @@ async function executeGetPayrollSummary(
       .from('time_punches')
       .select('*')
       .eq('restaurant_id', restaurantId)
-      .gte('punch_time', window.fetchStart.toISOString())
-      .lte('punch_time', window.fetchEnd.toISOString())
+      .gte('punch_time', laborWindow.fetchStart.toISOString())
+      .lte('punch_time', laborWindow.fetchEnd.toISOString())
       .order('punch_time', { ascending: true }),
     fetchLaborEmployees(supabase, restaurantId),
     supabase
@@ -2486,8 +2486,8 @@ async function executeGetPayrollSummary(
   const { breakdown } = calculateActualLaborCost(
     employees,
     punches,
-    window.dayStart,
-    window.dayEnd,
+    laborWindow.dayStart,
+    laborWindow.dayEnd,
     restaurantTimeZone,
   );
 

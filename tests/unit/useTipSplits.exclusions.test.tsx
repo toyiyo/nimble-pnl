@@ -148,4 +148,15 @@ describe('useTipSplits - saveTipSplit exclusions', () => {
     await waitFor(() => expect(result.current.isSaving).toBe(false));
     expect(calls.filter((c) => c.table === 'tip_split_exclusions')).toEqual([]);
   });
+
+  it('marks the exclusions and the previous split as stale after a save', async () => {
+    fakeClient('split-old');
+    const spy = vi.spyOn(queryClient, 'invalidateQueries');
+    const { result } = renderHook(() => useTipSplits('rest-1'), { wrapper });
+
+    result.current.saveTipSplit({ ...baseInput, exclusions: [] });
+
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ['tip-split-exclusions'] }));
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['tip-split-previous-participants'] });
+  });
 });

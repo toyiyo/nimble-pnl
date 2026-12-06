@@ -23,10 +23,11 @@ import { Textarea } from '@/components/ui/textarea';
 
 import { UserMinus, UserPlus, Users } from 'lucide-react';
 
+import { MAX_EXCLUSION_REASON_LENGTH as MAX_REASON_LENGTH } from '@/hooks/useTipSplits';
+
 import type { MissingTipParticipant } from '@/utils/tipParticipants';
 import { autoAddedBannerText } from '@/utils/tipParticipantText';
 
-const MAX_REASON_LENGTH = 500;
 
 const labelClass = 'text-[12px] font-medium text-muted-foreground uppercase tracking-wider';
 const textareaClass =

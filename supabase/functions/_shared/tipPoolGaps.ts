@@ -88,6 +88,43 @@ export function findTipPoolGaps(input: {
   return rows;
 }
 
+/** PostgREST returns at most this many rows for one request (max_rows). */
+export const PUNCH_PAGE_SIZE = 1000;
+/** A stop for a runaway read: 200 pages is 200,000 punches. */
+const MAX_PUNCH_PAGES = 200;
+
+/**
+ * Read every punch in the window, one page at a time. One request stops at
+ * max_rows without an error, and that drops the last days of the range.
+ */
+async function fetchPunchPages(
+  // deno-lint-ignore no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any, // supabase-js client; its generic type differs between the Deno and Vitest builds
+  restaurantId: string,
+  startIso: string,
+  endIso: string,
+): Promise<LaborTimePunch[]> {
+  const rows: LaborTimePunch[] = [];
+  for (let page = 0; page < MAX_PUNCH_PAGES; page++) {
+    const from = page * PUNCH_PAGE_SIZE;
+    const { data, error } = await supabase
+      .from('time_punches')
+      .select('id, employee_id, restaurant_id, punch_time, punch_type')
+      .eq('restaurant_id', restaurantId)
+      .gte('punch_time', startIso)
+      .lte('punch_time', endIso)
+      .order('punch_time', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PUNCH_PAGE_SIZE - 1);
+    if (error) throw new Error(`Failed to fetch time punches: ${error.message}`);
+    const pageRows = (data ?? []) as LaborTimePunch[];
+    rows.push(...pageRows);
+    if (pageRows.length < PUNCH_PAGE_SIZE) return rows;
+  }
+  throw new Error('Failed to fetch time punches: the range has too many punches. Use a shorter period.');
+}
+
 /**
  * Read the employees, punches and exclusions for the splits, and return the
  * gap rows. The caller already read the splits with their items.
@@ -113,13 +150,7 @@ export async function fetchTipPoolGaps(
       .from('employees')
       .select('id, name, status, compensation_type, tip_eligible')
       .eq('restaurant_id', restaurantId),
-    supabase
-      .from('time_punches')
-      .select('id, employee_id, restaurant_id, punch_time, punch_type')
-      .eq('restaurant_id', restaurantId)
-      .gte('punch_time', bounds.start.toISOString())
-      .lte('punch_time', fetchEnd.toISOString())
-      .order('punch_time', { ascending: true }),
+    fetchPunchPages(supabase, restaurantId, bounds.start.toISOString(), fetchEnd.toISOString()),
     supabase
       .from('tip_split_exclusions')
       .select('tip_split_id, employee_id')
@@ -127,7 +158,6 @@ export async function fetchTipPoolGaps(
   ]);
 
   if (employeesRes.error) throw new Error(`Failed to fetch employees: ${employeesRes.error.message}`);
-  if (punchesRes.error) throw new Error(`Failed to fetch time punches: ${punchesRes.error.message}`);
   if (exclusionsRes.error) throw new Error(`Failed to fetch tip exclusions: ${exclusionsRes.error.message}`);
 
   const excludedBySplit: Record<string, string[]> = {};
@@ -138,7 +168,7 @@ export async function fetchTipPoolGaps(
   return findTipPoolGaps({
     splits,
     employees: employeesRes.data ?? [],
-    hours: hoursByEmployeeDay(punchesRes.data ?? [], timeZone),
+    hours: hoursByEmployeeDay(punchesRes, timeZone),
     excludedBySplit,
   });
 }

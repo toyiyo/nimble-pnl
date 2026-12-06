@@ -140,6 +140,8 @@ vi.mock('@/hooks/useTipSplitParticipants', () => ({
     previousError: null,
     savedExclusions: [],
     isExclusionsLoading: false,
+    exclusionsError: null,
+    refetchExclusions: () => {},
   }),
 }));
 

@@ -74,5 +74,7 @@ export function useTipSplitParticipants(
     previousError: previous.error,
     savedExclusions: exclusions.data ?? [],
     isExclusionsLoading: !!splitId && exclusions.isLoading,
+    exclusionsError: exclusions.error,
+    refetchExclusions: exclusions.refetch,
   };
 }

@@ -15,7 +15,6 @@ import { useToast } from '@/hooks/use-toast';
 import { PositionCombobox } from '@/components/PositionCombobox';
 import { AreaCombobox } from '@/components/AreaCombobox';
 import { HelpCircle, Info, AlertTriangle } from 'lucide-react';
-import { defaultTipEligibleForPosition } from '@/utils/tipParticipants';
 import {
   Tooltip,
   TooltipContent,
@@ -50,6 +49,7 @@ import { EmployeeAppAccessRow } from '@/components/employees/EmployeeAppAccessRo
 import type { RoleWithGrants } from '@/hooks/useRoles';
 import { ROLE_METADATA } from '@/lib/permissions/definitions';
 import { CUSTOM_ROLE } from '@/lib/permissions/invitations';
+import { defaultTipEligibleForPosition } from '@/utils/tipParticipants';
 
 interface EmployeeDialogProps {
   open: boolean;

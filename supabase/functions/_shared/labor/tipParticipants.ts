@@ -44,8 +44,11 @@ export interface MissingTipParticipant {
   hours: number;
 }
 
-/** Hours below this (about 18 seconds) count as no hours. */
-const MIN_HOURS = 0.005;
+/**
+ * Hours below this (3 minutes) count as no hours. The Tips page shows hours
+ * to 0.1 h, so a smaller value shows as 0.0 h and must not block a save.
+ */
+const MIN_HOURS = 0.05;
 
 export function isTipEligible(employee: TipParticipantEmployee): boolean {
   return (

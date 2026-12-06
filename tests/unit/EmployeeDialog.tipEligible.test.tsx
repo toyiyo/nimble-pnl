@@ -53,10 +53,10 @@ vi.mock('@/integrations/supabase/client', () => {
   // Recursive fluent-builder mock — must be `any` because the chain can call
   // any subset of methods in any order; a typed interface would require an
   // exhaustive intersection of all Supabase builder return types.
-  function makeChain(): any { // eslint-disable-line @typescript-eslint/no-explicit-any
+  function makeChain(): any { // eslint-disable-line @typescript-eslint/no-explicit-any -- chainable supabase query mock / partial fixture
     // `chain` is `any` here because the recursive self-reference prevents a
     // concrete type from being declared before the object literal is complete.
-    const chain: any = {}; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const chain: any = {}; // eslint-disable-line @typescript-eslint/no-explicit-any -- chainable supabase query mock / partial fixture
     chain.select = () => makeChain();
     chain.eq = () => makeChain();
     chain.not = () => makeChain();
@@ -68,7 +68,7 @@ vi.mock('@/integrations/supabase/client', () => {
     chain.update = () => makeChain();
     // `resolve` and the return type use `any` to match the overloaded
     // PromiseLike signatures Supabase's query builder emits at runtime.
-    chain.then = (resolve: (v: { data: any[]; error: null }) => any) => // eslint-disable-line @typescript-eslint/no-explicit-any
+    chain.then = (resolve: (v: { data: any[]; error: null }) => any) => // eslint-disable-line @typescript-eslint/no-explicit-any -- chainable supabase query mock / partial fixture
       Promise.resolve({ data: [], error: null }).then(resolve);
     chain.catch = () => Promise.resolve({ data: [], error: null });
     return chain;

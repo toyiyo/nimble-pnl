@@ -164,6 +164,17 @@ describe('missingTipParticipants', () => {
 
     expect(missing).toEqual([]);
   });
+
+  it('ignores hours that show as 0.0 h on the Tips page', () => {
+    const missing = missingTipParticipants({
+      employees,
+      hoursByEmployee: { idle: 0.04, absent: 0.05 },
+      shareCentsByEmployee: {},
+      excludedIds: [],
+    });
+
+    expect(missing.map((m) => m.id)).toEqual(['absent']);
+  });
 });
 
 describe('defaultTipEligibleForPosition', () => {

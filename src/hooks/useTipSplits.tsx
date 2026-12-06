@@ -115,6 +115,12 @@ export function buildSplitItemRows(splitId: string, shares: TipShare[]) {
  */
 export function useTipSplits(restaurantId: string | null, startDate?: string, endDate?: string) {
   const queryClient = useQueryClient();
+
+  // The Tips page reads the exclusions and the previous split with these keys.
+  const invalidateParticipantQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ['tip-split-exclusions'] });
+    queryClient.invalidateQueries({ queryKey: ['tip-split-previous-participants'] });
+  };
   const { toast } = useToast();
 
   // Fetch tip splits for a date range
@@ -295,6 +301,7 @@ export function useTipSplits(restaurantId: string | null, startDate?: string, en
     },
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['tip-splits', restaurantId] });
+      invalidateParticipantQueries();
       
       // Also update employee_tips for payroll integration
       if (variables.status === 'approved') {
@@ -338,6 +345,7 @@ export function useTipSplits(restaurantId: string | null, startDate?: string, en
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tip-splits', restaurantId] });
+      invalidateParticipantQueries();
       toast({
         title: 'Split deleted',
         description: 'The tip split has been removed.',

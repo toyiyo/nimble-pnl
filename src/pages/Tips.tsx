@@ -200,6 +200,7 @@ export function Tips() {
     setAutoCalculatedHours({});
     setHoursByEmployee({});
     setSplitExcluded({});
+    setSeededExclusionsFor(null);
     setResumedSplitId(null);
   };
 
@@ -290,8 +291,8 @@ export function Tips() {
     shares: ShareRow[];
     missing: MissingTipParticipant[];
   } | null>(null);
-  // Bumped by "Add them" so the review shares are calculated again and any
-  // hand edit that set a person to $0 is dropped.
+  // Bumped by "Add them". It is the review screen key, so the screen mounts
+  // again and drops any hand edit that set a person to $0.
   const [shareResetKey, setShareResetKey] = useState(0);
   const [showReview, setShowReview] = useState(false);
   const [serverEntryOpen, setServerEntryOpen] = useState(false);
@@ -459,20 +460,27 @@ export function Tips() {
     previousError,
     savedExclusions,
     isExclusionsLoading,
+    exclusionsError,
+    refetchExclusions,
   } = useTipSplitParticipants(restaurantId, today, exclusionSplitId);
 
   // Seed the per-split exclusions once per saved split (resume or reload).
-  const seededExclusionsForRef = useRef<string | null>(null);
+  // The key is state, not a ref: a reset to null must run the effect again,
+  // also when the same split is resumed a second time.
+  const [seededExclusionsFor, setSeededExclusionsFor] = useState<string | null>(null);
   useEffect(() => {
-    if (!exclusionSplitId || isExclusionsLoading) return;
-    if (seededExclusionsForRef.current === exclusionSplitId) return;
-    seededExclusionsForRef.current = exclusionSplitId;
+    // On a read error, do not seed: a save would drop the stored reasons.
+    if (!exclusionSplitId || isExclusionsLoading || exclusionsError) return;
+    if (seededExclusionsFor === exclusionSplitId) return;
+    setSeededExclusionsFor(exclusionSplitId);
     if (savedExclusions.length === 0) return;
     setSplitExcluded(prev => ({
       ...Object.fromEntries(savedExclusions.map(e => [e.employee_id, e.reason])),
       ...prev,
     }));
-  }, [exclusionSplitId, isExclusionsLoading, savedExclusions]);
+  }, [exclusionSplitId, isExclusionsLoading, exclusionsError, savedExclusions, seededExclusionsFor]);
+  // A save before the seed would delete the stored reasons.
+  const exclusionsPending = exclusionSplitId !== null && seededExclusionsFor !== exclusionSplitId;
 
   const resolvedParticipants = useMemo(
     () =>
@@ -558,9 +566,7 @@ export function Tips() {
 
   const guaranteedResult = useMemo(
     () => calculateTipSplitWithGuarantees(totalTipsCents, guaranteedParticipants, distributeRemainder),
-    // shareResetKey: a new result object makes the review screen drop hand edits.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [totalTipsCents, guaranteedParticipants, distributeRemainder, shareResetKey],
+    [totalTipsCents, guaranteedParticipants, distributeRemainder],
   );
 
   const previewShares = guaranteedResult.shares;
@@ -625,14 +631,12 @@ export function Tips() {
     // Populate hours from items
     const hours: Record<string, string> = {};
     split.items?.forEach(item => {
-      if (item.hours_worked) {
-        hours[item.employee_id] = item.hours_worked.toString();
-      }
+      hours[item.employee_id] = (item.hours_worked ?? 0).toString();
     });
 
     // Load this split's saved exclusions, not the ones of the last split.
     setSplitExcluded({});
-    seededExclusionsForRef.current = null;
+    setSeededExclusionsFor(null);
     setResumedSplitId(split.id);
 
     // Set flag to prevent hours recalculation from overwriting saved hours
@@ -654,6 +658,22 @@ export function Tips() {
    * it has no such check.
    */
   const requestSave = (status: 'approved' | 'draft', shares: ShareRow[]) => {
+    if (exclusionsError) {
+      toast({
+        title: 'Could not load the saved exclusions',
+        description: 'Try again before you save, so the stored reasons are kept.',
+        variant: 'destructive',
+      });
+      refetchExclusions();
+      return;
+    }
+    if (exclusionsPending) {
+      toast({
+        title: 'Loading the saved exclusions',
+        description: 'Try again in a moment.',
+      });
+      return;
+    }
     if (poolingModel === 'full_pool') {
       const missing = missingTipParticipants({
         employees: eligibleEmployees,
@@ -666,9 +686,16 @@ export function Tips() {
         return;
       }
     }
-    if (status === 'approved') saveApproved(shares, splitExcluded);
-    else saveDraft(shares, splitExcluded);
+    saveSplit(status, shares, splitExcluded);
   };
+
+  const saveSplit = (status: 'approved' | 'draft', shares: ShareRow[], excluded: SplitExcluded) => {
+    if (status === 'approved') saveApproved(shares, excluded);
+    else saveDraft(shares, excluded);
+  };
+
+  const withoutIds = (prev: SplitExcluded, ids: Set<string>): SplitExcluded =>
+    Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(id)));
 
   const handleApprove = (shares: ShareRow[]) => requestSave('approved', shares);
   const handleSaveDraft = (shares: ShareRow[]) => requestSave('draft', shares);
@@ -676,7 +703,7 @@ export function Tips() {
   const handleAddMissing = () => {
     if (!missingPrompt) return;
     const ids = new Set(missingPrompt.missing.map(m => m.id));
-    setSplitExcluded(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(id))));
+    setSplitExcluded(prev => withoutIds(prev, ids));
     setShareResetKey(k => k + 1);
     setMissingPrompt(null);
     toast({
@@ -692,13 +719,12 @@ export function Tips() {
     setSplitExcluded(next);
     const { status, shares } = missingPrompt;
     setMissingPrompt(null);
-    if (status === 'approved') saveApproved(shares, next);
-    else saveDraft(shares, next);
+    saveSplit(status, shares, next);
   };
 
   const handleToggleParticipant = (emp: { id: string; name: string }, include: boolean) => {
     if (include) {
-      setSplitExcluded(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== emp.id)));
+      setSplitExcluded(prev => withoutIds(prev, new Set([emp.id])));
       return;
     }
     if ((numericHours[emp.id] ?? 0) > 0) {
@@ -888,6 +914,14 @@ export function Tips() {
           </Card>
         )}
 
+        {exclusionsError && (
+          <Alert variant="destructive">
+            <AlertDescription className="text-[13px]">
+              Could not load who was left out of this split. Saving is blocked until they load.
+            </AlertDescription>
+          </Alert>
+        )}
+
         {!isPercentageContribution && <TipAutoAddedBanner names={newlyAddedNames} />}
 
         <TipExclusionReasonDialog
@@ -1050,6 +1084,7 @@ export function Tips() {
         )}
 
         <TipReviewScreen
+          key={shareResetKey}
           totalTipsCents={totalTipsCents}
           initialShares={isPercentageContribution && percentageResult ? percentageResult.splitItems : previewShares}
           shareMethod={shareMethod}
@@ -1060,7 +1095,7 @@ export function Tips() {
           redistributedLeftoverCents={isPercentageContribution ? 0 : guaranteedResult.redistributedLeftoverCents}
           onApprove={handleApprove}
           onSaveDraft={handleSaveDraft}
-          isLoading={isSaving}
+          isLoading={isSaving || exclusionsPending}
         />
       </div>
     );

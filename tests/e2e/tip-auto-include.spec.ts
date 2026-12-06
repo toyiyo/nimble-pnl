@@ -34,7 +34,7 @@ async function seed(page: Page): Promise<Seeded> {
 
   const ids = await page.evaluate(async ({ previousDay }) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const w = window as any;
+    const w = window as any; // helpers that exposeSupabaseHelpers attaches to window
     const user = await w.__getAuthUser();
     const restaurantId: string = await w.__getRestaurantId(user.id);
     const [alice, bob] = await w.__insertEmployees(
@@ -63,7 +63,7 @@ async function seed(page: Page): Promise<Seeded> {
   await page.evaluate(
     async ({ punches, restaurantId }) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (window as any).__insertTimePunches(punches, restaurantId);
+      await (window as any).__insertTimePunches(punches, restaurantId); // helper attached by exposeSupabaseHelpers
     },
     { punches: [...todayShift(ids.aliceId), ...todayShift(ids.bobId)], restaurantId: ids.restaurantId },
   );
@@ -126,7 +126,7 @@ test.describe('Tip auto-include', () => {
     await expect(async () => {
       const rows = await page.evaluate(async ({ rid }) => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { data, error } = await (window as any).__supabase
+        const { data, error } = await (window as any).__supabase // client attached by exposeSupabaseHelpers
           .from('tip_split_exclusions')
           .select('employee_id, reason, excluded_by')
           .eq('restaurant_id', rid);

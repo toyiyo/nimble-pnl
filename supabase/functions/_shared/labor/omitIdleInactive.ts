@@ -9,7 +9,7 @@ export function omitIdleInactive<T extends { employee_id: string; total_hours: n
 ): T[] {
   const inactive = new Set(
     employees
-      .filter((e) => e.is_active === false || (e.status != null && e.status !== 'active'))
+      .filter((e) => e.is_active === false || (e.status ?? 'active') !== 'active')
       .map((e) => e.id),
   );
   return summaries.filter(

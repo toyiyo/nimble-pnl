@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateActualLaborCost,
   calculateHoursPerEmployee,
+  calculateScheduledLaborCost,
 } from '@/services/laborCalculations';
 import type {
   CompensationHistoryEntry,
@@ -143,5 +144,25 @@ describe('salary bucket follows the type in effect each day', () => {
 
     expect(breakdown.daily_rate.cost).toBe(0);
     expect(breakdown.daily_rate.employees).toBe(0);
+  });
+
+  it('counts only salaried employees with cost in the scheduled salary bucket', () => {
+    // Salaried now, but the salary starts after the period: no cost in it.
+    const futureSalary = employee({
+      id: 'emp-5',
+      compensation_type: 'salary',
+      salary_amount: 140000,
+      pay_period_type: 'bi-weekly',
+      compensation_history: history([
+        { compensation_type: 'hourly', amount_cents: 1000, effective_date: '2026-01-01' },
+        { compensation_type: 'salary', amount_cents: 140000, pay_period_type: 'bi-weekly', effective_date: '2026-12-20' },
+      ]),
+    });
+    const salaried = employee({ id: 'emp-3', compensation_type: 'salary', salary_amount: 140000, pay_period_type: 'bi-weekly' });
+
+    const { breakdown } = calculateScheduledLaborCost([], [futureSalary, salaried], PERIOD_START, PERIOD_END, CHI);
+
+    expect(breakdown.salary.cost).toBeCloseTo(1400, 6);
+    expect(breakdown.salary.employees).toBe(1);
   });
 });

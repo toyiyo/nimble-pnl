@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  PUNCH_PAGE_SIZE,
   fetchTipPoolGaps,
   findTipPoolGaps,
   hoursByEmployeeDay,
@@ -98,14 +99,23 @@ describe('fetchTipPoolGaps', () => {
         const call: Call = { table, filters: [] };
         calls.push(call);
         const builder: Record<string, unknown> = {};
+        let range: [number, number] | null = null;
         for (const name of ['select', 'eq', 'gte', 'lte', 'in', 'order']) {
           builder[name] = (...args: unknown[]) => {
             call.filters.push([name, args]);
             return builder;
           };
         }
-        builder.then = (resolve: (v: unknown) => void) =>
-          resolve(errors[table] ? { data: null, error: { message: errors[table] } } : { data: data[table] ?? [], error: null });
+        builder.range = (from: number, to: number) => {
+          range = [from, to];
+          call.filters.push(['range', [from, to]]);
+          return builder;
+        };
+        builder.then = (resolve: (v: unknown) => void) => {
+          if (errors[table]) return resolve({ data: null, error: { message: errors[table] } });
+          const rows = data[table] ?? [];
+          return resolve({ data: range ? rows.slice(range[0], range[1] + 1) : rows, error: null });
+        };
         return builder;
       },
     };
@@ -131,6 +141,22 @@ describe('fetchTipPoolGaps', () => {
       'in',
       ['tip_split_id', ['split-1201']],
     ]);
+  });
+
+  it('reads every page of punches past the 1000-row cap', async () => {
+    // 1,200 dummy punches from someone else on 12-01, then Susannah's shift.
+    const filler = Array.from({ length: PUNCH_PAGE_SIZE + 200 }, (_, i) =>
+      punch('filler', i % 2 === 0 ? 'clock_in' : 'clock_out', `2026-12-01T10:${String(i % 60).padStart(2, '0')}:00Z`),
+    );
+    const { client, calls } = fakeClient({
+      employees: employees.filter((e) => e.id === 'susannah'),
+      time_punches: [...filler, ...punches.filter((p) => p.employee_id === 'susannah')],
+    });
+
+    const rows = await fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits, timeZone: CHI });
+
+    expect(rows.map((r) => r.employee_id)).toEqual(['susannah']);
+    expect(calls.filter((c) => c.table === 'time_punches')).toHaveLength(2);
   });
 
   it('makes no query when there are no splits', async () => {

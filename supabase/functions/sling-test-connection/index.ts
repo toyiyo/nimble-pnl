@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getEncryptionService } from "../_shared/encryption.ts";
 import {
   slingLogin,
@@ -185,7 +186,7 @@ serve(async (req) => {
       try {
         const sessionData = await slingApiGet(token, "/account/session");
         const matchedOrg = sessionData?.orgs?.find(
-          (o: any) => o.id === slingOrgId
+          (o: SlingOrg) => o.id === slingOrgId
         );
         orgName = matchedOrg?.name || sessionData?.org?.name || `Org ${slingOrgId}`;
       } catch {
@@ -213,9 +214,31 @@ serve(async (req) => {
   }
 });
 
+// Fields of the Sling org in the session response that this function reads.
+interface SlingOrg {
+  id: number;
+  name?: string;
+}
+
+// Fields of a Sling user from /users/concise that this function reads.
+interface SlingUser {
+  id: number;
+  name?: string;
+  legalName?: string;
+  lastname?: string;
+  email?: string;
+  active?: boolean;
+}
+
+// Fields of the sling_connections row that completeConnection reads.
+interface SlingConnectionRow {
+  id: string;
+  restaurant_id: string;
+}
+
 async function completeConnection(
-  serviceSupabase: any,
-  connection: any,
+  serviceSupabase: SupabaseClient,
+  connection: SlingConnectionRow,
   token: string,
   orgId: number,
   orgName: string
@@ -229,7 +252,7 @@ async function completeConnection(
 
   // Upsert users into sling_users table
   if (slingUsers.length > 0) {
-    const userRows = slingUsers.map((u: any) => ({
+    const userRows = slingUsers.map((u: SlingUser) => ({
       restaurant_id: connection.restaurant_id,
       sling_user_id: u.id,
       name: u.name || u.legalName || "",

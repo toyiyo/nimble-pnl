@@ -69,7 +69,7 @@ serve(async (req) => {
       throw new Error("Stripe secret key not configured");
     }
 
-    const stripe = new Stripe(stripeKey, { apiVersion: "2024-12-18.acacia" as any });
+    const stripe = new Stripe(stripeKey, { apiVersion: "2024-12-18.acacia" as Stripe.LatestApiVersion });
 
     const baseUrl = (Deno.env.get("VITE_APP_URL") || "http://localhost:8080").replace(/\/$/, "");
     const targetUrl = returnUrl || `${baseUrl}/stripe-account`;

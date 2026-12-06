@@ -94,7 +94,7 @@ serve(async (req) => {
     }
 
     const stripe = new Stripe(stripeKey, { 
-      apiVersion: "2024-12-18.acacia" as any
+      apiVersion: "2024-12-18.acacia" as Stripe.LatestApiVersion
     });
 
     // Only draft, open, and paid invoices can be sent/resent

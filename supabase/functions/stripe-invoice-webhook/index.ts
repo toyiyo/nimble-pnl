@@ -12,7 +12,7 @@ const corsHeaders = {
 const stripeSecret = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
 const webhookSecret = Deno.env.get("STRIPE_INVOICE_WEBHOOK_SECRET") ?? "";
 
-const stripe = new Stripe(stripeSecret, { apiVersion: "2025-08-27.basil" as any });
+const stripe = new Stripe(stripeSecret, { apiVersion: "2025-08-27.basil" as Stripe.LatestApiVersion });
 
 const isInvoiceObject = (obj: unknown): obj is Stripe.Invoice => {
   if (!obj || typeof obj !== "object") return false;

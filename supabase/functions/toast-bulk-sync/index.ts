@@ -136,7 +136,7 @@ async function fetchOrderPage(
   startDate: string,
   endDate: string,
   page: number
-): Promise<{ orders: any[]; refreshedToken?: string }> {
+): Promise<{ orders: unknown[]; refreshedToken?: string }> {
   const bulkUrl = `https://ws-api.toasttab.com/orders/v2/ordersBulk?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}&pageSize=${PAGE_SIZE}&page=${page}`;
 
   let ordersResponse = await fetchWithTimeout(bulkUrl, {

@@ -76,9 +76,9 @@ Deno.serve(async (req) => {
         // Add a small delay between restaurants to avoid rate limiting
         await new Promise(resolve => setTimeout(resolve, 1000));
 
-      } catch (error: any) {
+      } catch (error: unknown) {
         console.error(`Error syncing restaurant ${connection.restaurant_id}:`, error);
-        results.errors.push(`${connection.restaurant_id}: ${error.message}`);
+        results.errors.push(`${connection.restaurant_id}: ${(error as Error).message}`);
       }
     }
 
@@ -91,10 +91,10 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Periodic sync error:', error);
     return new Response(JSON.stringify({
-      error: error.message
+      error: (error as Error).message
     }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

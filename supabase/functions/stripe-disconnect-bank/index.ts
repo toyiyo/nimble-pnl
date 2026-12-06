@@ -16,7 +16,7 @@ interface DisconnectBankRequest {
   recordEvent?: boolean;
 }
 
-const logStep = (step: string, details?: any) => {
+const logStep = (step: string, details?: Record<string, unknown>) => {
   const detailsStr = details ? ` - ${JSON.stringify(details)}` : '';
   console.log(`[DISCONNECT-BANK] ${step}${detailsStr}`);
 };
@@ -109,12 +109,12 @@ serve(async (req) => {
       logStep("Disconnecting Stripe financial connections account");
       await stripe.financialConnections.accounts.disconnect(bank.stripe_financial_account_id);
       logStep("Stripe financial connections account disconnected");
-    } catch (stripeError: any) {
+    } catch (stripeError: unknown) {
       logStep("Stripe disconnect error", { 
-        error: stripeError.message,
-        code: stripeError.code 
+        error: (stripeError as Error).message,
+        code: (stripeError as { code?: string }).code 
       });
-      throw new Error(`Failed to disconnect bank in Stripe: ${stripeError.message}`);
+      throw new Error(`Failed to disconnect bank in Stripe: ${(stripeError as Error).message}`);
     }
 
     // Record the event only after Stripe succeeds. A failure returns eventId null.
@@ -235,7 +235,7 @@ serve(async (req) => {
       };
 
       // Start the background task without waiting
-      void ((globalThis as any).EdgeRuntime?.waitUntil?.(deleteTask()) ?? deleteTask());
+      void ((globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<void>) => unknown } }).EdgeRuntime?.waitUntil?.(deleteTask()) ?? deleteTask());
 
       const eventId = await recordDisconnectEvent();
 

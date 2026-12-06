@@ -95,15 +95,15 @@ const handler = async (req: Request): Promise<Response> => {
         },
       }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error validating invitation:', error);
     const statusMap: Record<string, number> = {
       'Missing token': 400,
       'Invalid or expired invitation': 404,
       'Invitation has expired': 410,
     };
-    const status = statusMap[error.message] ?? 500;
-    const responseMessage = status === 500 ? 'An unexpected error occurred' : error.message;
+    const status = statusMap[(error as Error).message] ?? 500;
+    const responseMessage = status === 500 ? 'An unexpected error occurred' : (error as Error).message;
     return new Response(
       JSON.stringify({ error: responseMessage, success: false }),
       { status, headers: { 'Content-Type': 'application/json', ...corsHeaders } }

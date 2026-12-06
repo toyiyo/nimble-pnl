@@ -8,6 +8,14 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, stripe-signature",
 };
 
+// Expanded institution fields that the Stripe account type does not declare.
+interface AccountInstitutionImages {
+  institution?: {
+    icon?: { default?: string | null } | null;
+    logo?: { default?: string | null } | null;
+  } | null;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -22,7 +30,7 @@ serve(async (req) => {
     }
 
     const stripe = new Stripe(stripeKey, { 
-      apiVersion: "2025-08-27.basil" as any
+      apiVersion: "2025-08-27.basil"
     });
 
     // Verify webhook signature
@@ -92,8 +100,8 @@ serve(async (req) => {
           }
         }
 
-        const institutionLogoUrl = (accountDetails as any).institution?.icon?.default 
-          || (accountDetails as any).institution?.logo?.default 
+        const institutionLogoUrl = (accountDetails as AccountInstitutionImages).institution?.icon?.default 
+          || (accountDetails as AccountInstitutionImages).institution?.logo?.default 
           || null;
 
         // Get customer ID from account holder
@@ -106,7 +114,7 @@ serve(async (req) => {
 
         // Fetch customer to get restaurant ID from metadata
         const customer = await stripe.customers.retrieve(customerId);
-        const restaurantId = (customer as any).metadata?.restaurant_id;
+        const restaurantId = (customer as Stripe.Customer).metadata?.restaurant_id;
         
         if (!restaurantId) {
           console.error("[FC-WEBHOOK] No restaurant ID in customer metadata");

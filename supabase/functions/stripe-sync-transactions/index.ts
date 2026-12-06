@@ -117,7 +117,7 @@ serve(async (req) => {
     }
 
     const stripe = new Stripe(stripeKey, { 
-      apiVersion: "2025-08-27.basil" as any
+      apiVersion: "2025-08-27.basil"
     });
 
     // Enumerate the account to sync from connected_banks' CURRENT fca_ — the
@@ -173,8 +173,8 @@ serve(async (req) => {
             { features: ['transactions'] }
           );
           console.log(`[SYNC-TRANSACTIONS] Successfully subscribed ${accountId}`);
-        } catch (subscribeError: any) {
-          console.error(`[SYNC-TRANSACTIONS] Subscribe error for ${accountId}:`, subscribeError.message);
+        } catch (subscribeError: unknown) {
+          console.error(`[SYNC-TRANSACTIONS] Subscribe error for ${accountId}:`, (subscribeError as Error).message);
         }
 
         accountResults.push(resultForSubscribing(accountId));
@@ -190,8 +190,8 @@ serve(async (req) => {
         );
         refreshStatus = refreshResult.transaction_refresh?.status;
         console.log(`[SYNC-TRANSACTIONS] Refresh status for ${accountId}:`, refreshStatus);
-      } catch (refreshError: any) {
-        console.log(`[SYNC-TRANSACTIONS] Refresh error for ${accountId} (may be normal):`, refreshError.message);
+      } catch (refreshError: unknown) {
+        console.log(`[SYNC-TRANSACTIONS] Refresh error for ${accountId} (may be normal):`, (refreshError as Error).message);
       }
 
       if (refreshStatus === 'failed') {
@@ -208,7 +208,7 @@ serve(async (req) => {
         let startingAfter: string | undefined = undefined;
 
         while (hasMore) {
-          const params: any = {
+          const params: Stripe.FinancialConnections.TransactionListParams = {
             account: accountId,
             limit: 100,
           };
@@ -227,8 +227,8 @@ serve(async (req) => {
 
           console.log(`[SYNC-TRANSACTIONS] Fetched ${page.data.length} transactions from ${accountId}, total so far: ${allTransactions.length}`);
         }
-      } catch (fetchError: any) {
-        console.error(`[SYNC-TRANSACTIONS] Transaction fetch failed for ${accountId}:`, fetchError.message);
+      } catch (fetchError: unknown) {
+        console.error(`[SYNC-TRANSACTIONS] Transaction fetch failed for ${accountId}:`, (fetchError as Error).message);
         fetchComplete = false;
         accountResults.push(resultForFetchFailed(accountId));
         continue;
@@ -509,8 +509,8 @@ serve(async (req) => {
           const { applied_count, total_count } = rulesResult[0];
           console.log(`[SYNC-TRANSACTIONS] Applied rules to ${applied_count} of ${total_count} transactions`);
         }
-      } catch (error: any) {
-        console.error("[SYNC-TRANSACTIONS] Error applying categorization rules:", error.message);
+      } catch (error: unknown) {
+        console.error("[SYNC-TRANSACTIONS] Error applying categorization rules:", (error as Error).message);
       }
 
       // Best-effort: link newly synced transactions to open pending outflows.
@@ -569,8 +569,8 @@ serve(async (req) => {
           });
           console.log("[SYNC-TRANSACTIONS] Account balances rebuilt successfully");
         }
-      } catch (error: any) {
-        console.error("[SYNC-TRANSACTIONS] Error in reconciliation check/fix:", error.message);
+      } catch (error: unknown) {
+        console.error("[SYNC-TRANSACTIONS] Error in reconciliation check/fix:", (error as Error).message);
       }
     }
 

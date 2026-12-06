@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 import { createHmac } from "node:crypto";
 import { format } from 'https://esm.sh/date-fns@3.6.0';
 import { formatInTimeZone } from 'https://esm.sh/date-fns-tz@3.2.0';
@@ -8,6 +9,12 @@ const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-square-hmacsha256-signature',
 };
+
+// Fields of the Square webhook event data that the handlers read.
+interface SquareWebhookEventData {
+  id: string;
+  catalog_object_id?: string;
+}
 
 Deno.serve(async (req) => {
   // Handle CORS preflight requests
@@ -221,10 +228,10 @@ Deno.serve(async (req) => {
       status: 200 
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Square webhook error:', error);
     return new Response(JSON.stringify({
-      error: error.message
+      error: (error as Error).message
     }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -232,7 +239,7 @@ Deno.serve(async (req) => {
   }
 });
 
-async function handleOrderUpdated(data: any, restaurantId: string, accessToken: string, supabase: any) {
+async function handleOrderUpdated(data: SquareWebhookEventData, restaurantId: string, accessToken: string, supabase: SupabaseClient) {
   console.log('Processing order update:', data.id);
 
   // Fetch the updated order from Square
@@ -420,7 +427,7 @@ async function handleOrderUpdated(data: any, restaurantId: string, accessToken: 
   console.log('Order update processed successfully');
 }
 
-async function handlePaymentUpdated(data: any, restaurantId: string, accessToken: string, supabase: any) {
+async function handlePaymentUpdated(data: SquareWebhookEventData, restaurantId: string, accessToken: string, supabase: SupabaseClient) {
   console.log('Processing payment update:', data.id);
 
   // Fetch the updated payment from Square
@@ -460,7 +467,7 @@ async function handlePaymentUpdated(data: any, restaurantId: string, accessToken
   console.log('Payment update processed successfully');
 }
 
-async function handleRefundUpdated(data: any, restaurantId: string, accessToken: string, supabase: any) {
+async function handleRefundUpdated(data: SquareWebhookEventData, restaurantId: string, accessToken: string, supabase: SupabaseClient) {
   console.log('Processing refund update:', data.id);
 
   // Fetch the updated refund from Square
@@ -515,7 +522,7 @@ async function handleRefundUpdated(data: any, restaurantId: string, accessToken:
   console.log('Refund update processed successfully');
 }
 
-async function handleInventoryUpdated(data: any, restaurantId: string, accessToken: string, supabase: any) {
+async function handleInventoryUpdated(data: SquareWebhookEventData, restaurantId: string, accessToken: string, supabase: SupabaseClient) {
   console.log('Processing inventory update:', data.catalog_object_id);
   
   // For now, just log inventory updates

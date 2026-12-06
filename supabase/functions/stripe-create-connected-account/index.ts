@@ -38,7 +38,7 @@ serve(async (req) => {
   );
 
   const stripe = new Stripe(stripeKey, {
-    apiVersion: "2025-08-27.basil" as any,
+    apiVersion: "2025-08-27.basil" as Stripe.LatestApiVersion,
   });
 
   return handleCreateConnectedAccount(req, {

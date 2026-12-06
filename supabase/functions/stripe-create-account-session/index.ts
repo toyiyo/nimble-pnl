@@ -75,7 +75,7 @@ serve(async (req) => {
       throw new Error("Stripe secret key not configured");
     }
 
-    const stripe = new Stripe(stripeKey, { apiVersion: "2024-12-18.acacia" as any });
+    const stripe = new Stripe(stripeKey, { apiVersion: "2024-12-18.acacia" as Stripe.LatestApiVersion });
 
     const enabledComponents = {
       account_onboarding: { enabled: true },
@@ -89,7 +89,7 @@ serve(async (req) => {
 
     const session = await stripe.accountSessions.create({
       account: connectedAccount.stripe_account_id,
-      components: enabledComponents as any,
+      components: enabledComponents,
     });
 
     return new Response(

@@ -100,7 +100,7 @@ serve(async (req) => {
     }
 
     const stripe = new Stripe(stripeKey, { 
-      apiVersion: "2025-08-27.basil" as any
+      apiVersion: "2025-08-27.basil"
     });
 
     // Enumerate the account to refresh from connected_banks' CURRENT fca_ —
@@ -144,8 +144,8 @@ serve(async (req) => {
           } else {
             accountRefreshNote = "Balance refresh initiated. Updated values will arrive via webhook within 1-2 minutes.";
           }
-        } catch (refreshError: any) {
-          console.log(`[REFRESH-BALANCE] Refresh request sent for ${accountId}, balance will update via webhook:`, refreshError.message);
+        } catch (refreshError: unknown) {
+          console.log(`[REFRESH-BALANCE] Refresh request sent for ${accountId}, balance will update via webhook:`, (refreshError as Error).message);
           accountRefreshNote = "Balance refresh requested. Updated values will arrive via webhook within 1-2 minutes.";
         }
 
@@ -218,13 +218,13 @@ serve(async (req) => {
           }
         }
 
-      } catch (error: any) {
-        console.error(`[REFRESH-BALANCE] Error processing account ${accountId}:`, error.message);
+      } catch (error: unknown) {
+        console.error(`[REFRESH-BALANCE] Error processing account ${accountId}:`, (error as Error).message);
         totalFailed++;
         results.push({
           accountId,
           success: false,
-          error: error.message
+          error: (error as Error).message
         });
       }
     }

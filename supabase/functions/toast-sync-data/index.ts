@@ -42,6 +42,12 @@ interface SyncContext {
   tokenRefreshed?: boolean;  // Prevents multiple refresh attempts per sync session
 }
 
+// Toast order id fields that the error path reads. The order is open JSON from the Toast API.
+interface ToastOrderIds {
+  guid?: string;
+  id?: string;
+}
+
 interface OrderFetchResult {
   ordersProcessed: number;
   errors: Array<{ orderGuid: string; message: string }>;
@@ -238,7 +244,7 @@ async function fetchOrdersForRange(
 
 async function processOrderSafely(
   ctx: SyncContext,
-  order: any,
+  order: unknown,
   errors: Array<{ orderGuid: string; message: string }>
 ): Promise<boolean> {
   try {
@@ -250,12 +256,12 @@ async function processOrderSafely(
       { skipUnifiedSalesSync: true }
     );
     return true;
-  } catch (orderError: any) {
-    console.error(`Error processing order ${order.guid || 'unknown'}:`, orderError.message);
+  } catch (orderError: unknown) {
+    console.error(`Error processing order ${(order as ToastOrderIds).guid || 'unknown'}:`, (orderError as Error).message);
     if (errors.length < MAX_ERRORS) {
       errors.push({
-        orderGuid: order.guid || order.id || 'unknown',
-        message: orderError.message || 'Unknown error'
+        orderGuid: (order as ToastOrderIds).guid || (order as ToastOrderIds).id || 'unknown',
+        message: (orderError as Error).message || 'Unknown error'
       });
     }
     return false;
@@ -584,8 +590,8 @@ serve(async (req) => {
       nextPage  // Page cursor for frontend to resume custom range sync
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Toast manual sync error:', error);
-    return jsonResponse({ error: error.message }, 500);
+    return jsonResponse({ error: (error as Error).message }, 500);
   }
 });

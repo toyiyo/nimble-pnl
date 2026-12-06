@@ -204,6 +204,8 @@ describe('buildTimePunchShifts', () => {
       hours: 6,
       cost_cents: 9000,
       date: '2026-09-25',
+      clock_in_punch_id: 'p1',
+      clock_out_punch_id: 'p2',
     });
   });
 });

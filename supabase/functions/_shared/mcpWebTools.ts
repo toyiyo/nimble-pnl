@@ -11,6 +11,7 @@ import { WEB_TOOL_GATES } from './mcpWebToolDefs.ts';
 import { runHandler, type Client, type ToolResult, type WebToolContext } from './mcpWriteFlow.ts';
 import { runWeekTemplateTool } from './mcpWeekTemplateTools.ts';
 import { runEmployeeTool } from './mcpEmployeeTools.ts';
+import { runTimePunchTool } from './mcpTimePunchTools.ts';
 
 export { isWebTool, gateDenial } from './mcpWebToolDefs.ts';
 
@@ -22,6 +23,7 @@ const GROUPS: { names: readonly string[]; run: GroupRunner }[] = [
     run: runWeekTemplateTool,
   },
   { names: ['list_employees', 'update_employee', 'set_employee_status'], run: runEmployeeTool },
+  { names: ['create_time_punch', 'update_time_punch', 'delete_time_punch'], run: runTimePunchTool },
 ];
 
 /**

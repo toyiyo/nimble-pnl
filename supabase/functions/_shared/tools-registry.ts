@@ -492,7 +492,7 @@ export function getTools(
       },
       {
         name: 'get_time_punches',
-        description: `List individual work periods (clock-in/clock-out pairs with computed hours and breaks deducted) for a date range. Shows who worked when, shift by shift. Returns parsed work periods (one row per shift), joined to employee name/position. Manager+owner only. ${PAY_HIDDEN_TOOL_HINT}`,
+        description: `List individual work periods (clock-in/clock-out pairs with computed hours and breaks deducted) for a date range. Shows who worked when, shift by shift. Returns parsed work periods (one row per shift), joined to employee name/position, with the clock-in and clock-out punch ids. Manager+owner only. ${PAY_HIDDEN_TOOL_HINT}`,
         parameters: {
           type: 'object',
           properties: {
@@ -528,6 +528,11 @@ export function getTools(
               type: 'integer',
               description: 'Max rows returned (default 50, max 200)',
               default: 50
+            },
+            include_open: {
+              type: 'boolean',
+              description: 'true: also list in open_shifts each employee who is clocked in now (no clock-out yet), with the hours so far. Default false.',
+              default: false
             }
           },
           required: ['period']

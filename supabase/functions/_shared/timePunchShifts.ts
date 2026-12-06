@@ -16,7 +16,7 @@
  */
 
 import { Employee, CompensationType, TimePunch, parseWorkPeriods, getEmployeeSnapshotForDate } from './laborCalculations.ts';
-import { localTimeFields, ymdInTimeZone } from './restaurantDate.ts';
+import { localIso, localTimeFields, ymdInTimeZone } from './restaurantDate.ts';
 
 export interface TimePunchShift {
   employee_id: string;
@@ -32,6 +32,9 @@ export interface TimePunchShift {
   hours: number;
   cost_cents: number | null;
   date: string;
+  /** The ids of the punches of the period, for update_time_punch and delete_time_punch. */
+  clock_in_punch_id: string | null;
+  clock_out_punch_id: string | null;
 }
 
 /**
@@ -72,6 +75,8 @@ export function buildTimePunchShifts(
     if (!employee) continue;
 
     const { periods } = parseWorkPeriods(employeePunches);
+    const punchId = (type: string, at: Date): string | null =>
+      employeePunches.find((p) => p.punch_type === type && new Date(p.punch_time).getTime() === at.getTime())?.id ?? null;
 
     for (const period of periods) {
       if (period.isBreak) continue;
@@ -96,9 +101,98 @@ export function buildTimePunchShifts(
         hours: Number(period.hours.toFixed(4)),
         cost_cents,
         date: day,
+        clock_in_punch_id: punchId('clock_in', period.startTime),
+        clock_out_punch_id: punchId('clock_out', period.endTime),
       });
     }
   }
 
   return shifts;
+}
+
+/** An open shift: the employee is clocked in now. */
+export interface OpenPunchRow {
+  open: true;
+  employee_id: string;
+  employee_name: string;
+  position: string | null;
+  start_time: string;
+  start_time_local: string;
+  tz: string;
+  date: string;
+  /** The worked hours from the clock-in to now, without the closed breaks. */
+  hours_so_far: number;
+  on_break: boolean;
+  clock_in_punch_id: string | null;
+}
+
+/** An open shift older than this is a missed clock-out, as in appendOpenShiftClockOuts. */
+const MAX_OPEN_SHIFT_HOURS = 16;
+const HOUR_MS = 3_600_000;
+
+/**
+ * One row for each employee who is clocked in at `now`: the last punch is not
+ * `clock_out`, and the last `clock_in` is at most 16 h old and inside
+ * `bounds`. This is the rule of `appendOpenShiftClockOuts`
+ * (labor/openShiftPunches.ts). The rows of `buildTimePunchShifts` never hold
+ * an open shift, so the two lists do not overlap.
+ */
+export function openPunchRows(
+  employees: Employee[],
+  punches: TimePunch[],
+  bounds: { start: Date; end: Date },
+  timeZone: string,
+  now: Date,
+): OpenPunchRow[] {
+  const employeesById = new Map(employees.map((e) => [e.id, e]));
+  const byEmployee = new Map<string, TimePunch[]>();
+  for (const punch of punches) {
+    const list = byEmployee.get(punch.employee_id) ?? [];
+    list.push(punch);
+    byEmployee.set(punch.employee_id, list);
+  }
+
+  const rows: OpenPunchRow[] = [];
+  for (const [employeeId, list] of byEmployee) {
+    const employee = employeesById.get(employeeId);
+    if (!employee) continue;
+    const sorted = [...list].sort((a, b) => new Date(a.punch_time).getTime() - new Date(b.punch_time).getTime());
+    const last = sorted[sorted.length - 1];
+    if (!last || last.punch_type === 'clock_out') continue;
+    const clockInIndex = sorted.map((p) => p.punch_type).lastIndexOf('clock_in');
+    if (clockInIndex < 0) continue;
+    const clockIn = sorted[clockInIndex];
+    const start = new Date(clockIn.punch_time);
+    const age = now.getTime() - start.getTime();
+    if (Number.isNaN(age) || age < 0 || age > MAX_OPEN_SHIFT_HOURS * HOUR_MS) continue;
+    if (start < bounds.start || start > bounds.end) continue;
+
+    // Worked time: from the clock-in to now, less each break.
+    let breakMs = 0;
+    let breakStart: number | null = null;
+    for (const p of sorted.slice(clockInIndex + 1)) {
+      const at = new Date(p.punch_time).getTime();
+      if (p.punch_type === 'break_start' && breakStart === null) breakStart = at;
+      if (p.punch_type === 'break_end' && breakStart !== null) {
+        breakMs += at - breakStart;
+        breakStart = null;
+      }
+    }
+    if (breakStart !== null) breakMs += now.getTime() - breakStart;
+
+    rows.push({
+      open: true,
+      employee_id: employeeId,
+      employee_name: employee.name,
+      position: employee.position ?? null,
+      start_time: start.toISOString(),
+      start_time_local: localIso(start.toISOString(), timeZone),
+      tz: timeZone,
+      date: ymdInTimeZone(start, timeZone),
+      hours_so_far: Number(((age - breakMs) / HOUR_MS).toFixed(4)),
+      on_break: last.punch_type === 'break_start',
+      clock_in_punch_id: clockIn.id ?? null,
+    });
+  }
+  return rows.sort((a, b) => (a.start_time < b.start_time ? -1 : 1));
 }

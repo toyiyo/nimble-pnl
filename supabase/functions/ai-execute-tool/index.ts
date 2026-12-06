@@ -23,7 +23,7 @@ import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
   buildConflictIndex, attachConflicts, loadNeighborShifts, loadShiftConflicts, withNeighbors,
 } from '../_shared/shiftConflictFlags.ts';
-import { buildTimePunchShifts } from '../_shared/timePunchShifts.ts';
+import { buildTimePunchShifts, openPunchRows } from '../_shared/timePunchShifts.ts';
 import { resolveRestaurantTimeZone } from '../_shared/timezone.ts';
 import {
   parseHourlySalesArgs,
@@ -2236,6 +2236,10 @@ async function executeGetTimePunches(
   ]);
 
   const shifts = buildTimePunchShifts(employees, timePunches, bounds, restaurantTimeZone, minHours);
+  // include_open: the employees who are clocked in now (design D9).
+  const openShifts = args.include_open === true
+    ? openPunchRows(employees, timePunches, bounds, restaurantTimeZone, new Date())
+    : undefined;
 
   // Newest first, then cap.
   shifts.sort((a, b) => (a.start_time < b.start_time ? 1 : -1));
@@ -2252,6 +2256,7 @@ async function executeGetTimePunches(
         employee_id: employee_id || null,
         position: position || null,
         min_hours: minHours,
+        include_open: args.include_open === true,
       },
       total_shifts: shifts.length,
       returned_shifts: limited.length,
@@ -2259,6 +2264,8 @@ async function executeGetTimePunches(
       // Without view:pay_rates each cost_cents is a masked $0. Show null.
       shifts: hasPayRates ? limited : redactTimePunchShifts(limited),
       pay_hidden: hasPayRates ? undefined : payHidden(),
+      tz: restaurantTimeZone,
+      open_shifts: openShifts,
     },
     evidence: [
       {

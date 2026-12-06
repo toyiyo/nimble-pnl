@@ -210,7 +210,66 @@ export const EMPLOYEE_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
 ];
 
-const ALL_DEFINITIONS: ToolDefinition[] = [...WEEK_TEMPLATE_TOOL_DEFINITIONS, ...EMPLOYEE_TOOL_DEFINITIONS];
+const REASON = { type: 'string', description: 'Why the punch changes, for the audit log. Required. Max 500 characters.' };
+const PUNCH_TYPE = { type: 'string', enum: ['clock_in', 'clock_out', 'break_start', 'break_end'] };
+const PUNCH_TIME = { type: 'string', description: 'Restaurant local time "YYYY-MM-DDTHH:MM", 24 h.' };
+const PUNCH_ID = {
+  type: 'string',
+  description: 'The id of the punch: clock_in_punch_id or clock_out_punch_id from get_time_punches.',
+};
+const AUDIT_NOTE = 'Each change writes an audit row with the user, the time, the old and new values, and the reason.';
+
+export const TIME_PUNCH_TOOL_DEFINITIONS: ToolDefinition[] = [
+  {
+    name: 'create_time_punch',
+    description:
+      `Add a missed punch for an employee, for example a forgotten clock-out. ${AUDIT_NOTE} The preview shows the ` +
+      `punches of the employee within 16 h and warns about two punches of the same type in a row. ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        employee_id: { type: 'string', description: 'The id of the employee.' },
+        punch_type: PUNCH_TYPE,
+        punch_time: PUNCH_TIME,
+        notes: { type: 'string', description: 'A note on the punch. Max 500 characters.' },
+        reason: REASON,
+        ...FLOW_PROPERTIES,
+      },
+      required: ['employee_id', 'punch_type', 'punch_time', 'reason'],
+    },
+  },
+  {
+    name: 'update_time_punch',
+    description: `Change the type, the time, or the note of one punch. ${AUDIT_NOTE} ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        punch_id: PUNCH_ID,
+        punch_type: PUNCH_TYPE,
+        punch_time: PUNCH_TIME,
+        notes: { type: ['string', 'null'], description: 'A note on the punch. null clears it.' },
+        reason: REASON,
+        ...FLOW_PROPERTIES,
+      },
+      required: ['punch_id', 'reason'],
+    },
+  },
+  {
+    name: 'delete_time_punch',
+    description: `Delete one punch, for example a double clock-in. ${AUDIT_NOTE} ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: { punch_id: PUNCH_ID, reason: REASON, ...FLOW_PROPERTIES },
+      required: ['punch_id', 'reason'],
+    },
+  },
+];
+
+const ALL_DEFINITIONS: ToolDefinition[] = [
+  ...WEEK_TEMPLATE_TOOL_DEFINITIONS,
+  ...EMPLOYEE_TOOL_DEFINITIONS,
+  ...TIME_PUNCH_TOOL_DEFINITIONS,
+];
 
 export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = {
   list_week_templates: VIEW_SCHEDULING,
@@ -220,6 +279,9 @@ export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = {
   list_employees: OWNER_MANAGER,
   update_employee: OWNER_MANAGER,
   set_employee_status: OWNER_MANAGER,
+  create_time_punch: OWNER_MANAGER,
+  update_time_punch: OWNER_MANAGER,
+  delete_time_punch: OWNER_MANAGER,
 };
 
 /** The web tools that change data. */
@@ -228,6 +290,9 @@ export const WEB_WRITE_TOOL_NAMES: readonly string[] = [
   'apply_week_template',
   'update_employee',
   'set_employee_status',
+  'create_time_punch',
+  'update_time_punch',
+  'delete_time_punch',
 ];
 
 export function isWebTool(name: string): boolean {

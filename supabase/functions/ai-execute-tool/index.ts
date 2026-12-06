@@ -58,6 +58,7 @@ import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, norma
 import type { LaborEmployee } from "../_shared/labor/types.ts";
 import { dayTokens } from "../_shared/labor/dateOnly.ts";
 import { OVERNIGHT_BUFFER_HOURS } from "../_shared/labor/punchWindow.ts";
+import { omitIdleInactive } from "../_shared/labor/omitIdleInactive.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
 import {
@@ -2170,7 +2171,10 @@ async function executeGetLaborCosts(
   // so the field shape stays stable and the model knows not to ask the user
   // for employee-level data it can't see.
   const employeeBreakdown = include_employee_breakdown && canSeeEmployees
-    ? calculateHoursPerEmployee(employees, timePunches, window.windowStart, window.windowEnd, restaurantTimeZone).map((s) => ({
+    ? omitIdleInactive(
+        employees,
+        calculateHoursPerEmployee(employees, timePunches, window.windowStart, window.windowEnd, restaurantTimeZone),
+      ).map((s) => ({
         employee_id: s.employee_id,
         employee_name: s.employee_name,
         position: s.position,

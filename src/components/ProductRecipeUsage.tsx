@@ -6,11 +6,12 @@ import { ChefHat } from 'lucide-react';
 import { useProductRecipes } from '@/hooks/useProductRecipes';
 import { validateRecipeConversions } from '@/utils/recipeConversionValidation';
 import { RecipeConversionStatusBadge } from '@/components/RecipeConversionStatusBadge';
+import type { Product } from '@/hooks/useProducts';
 
 interface ProductRecipeUsageProps {
   productId: string;
   restaurantId: string;
-  products: any[];
+  products: Product[];
 }
 
 export function ProductRecipeUsage({ productId, restaurantId, products }: ProductRecipeUsageProps) {

@@ -187,7 +187,7 @@ export interface PreviewContext {
   now: Date;
 }
 
-interface ShiftSide {
+export interface ShiftSide {
   employee_id: string;
   start_time: string;
   end_time: string;
@@ -197,7 +197,7 @@ interface ShiftSide {
 }
 
 /** Checks the args and gives the shift after the change. */
-function resolveAfter(shift: ShiftSide, args: Record<string, unknown>, tz: string): ShiftSide {
+export function resolveAfter(shift: ShiftSide, args: Record<string, unknown>, tz: string): ShiftSide {
   const change = changeArgsOf(args);
   if (Object.keys(change).length === 0) fail('INVALID_ARGUMENTS', 'Give at least one field to change.');
   const time = (key: 'start' | 'end', current: string): string => {
@@ -272,7 +272,7 @@ function requireActive(employees: Map<string, EmployeeInfo>, employeeId: string)
 const isSide = (s: ShiftSide | null): s is ShiftSide => s !== null;
 
 /** The distinct (employee, restaurant week) pairs of the sides. */
-function weeksOf(sides: ShiftSide[], tz: string): { employeeId: string; weekStart: string }[] {
+export function weeksOf(sides: ShiftSide[], tz: string): { employeeId: string; weekStart: string }[] {
   const byKey = new Map<string, { employeeId: string; weekStart: string }>();
   for (const s of sides) {
     const weekStart = weekStartDateStr(toBusinessDay(s.start_time, tz));
@@ -413,7 +413,7 @@ export async function rpcConflicts(supabase: Client, restaurantId: string, slots
 }
 
 /** Overlap, short rest, and weekly hours of the target shift in one shift set. */
-function shiftSetConflicts(
+export function shiftSetConflicts(
   set: (HourShift & { id: string })[],
   shiftId: string,
   employees: Map<string, EmployeeInfo>,
@@ -437,7 +437,7 @@ function shiftSetConflicts(
 }
 
 /** The open or pending trades of the shifts, in one read. */
-async function loadOpenTrades(supabase: Client, restaurantId: string, shiftIds: string[]) {
+export async function loadOpenTrades(supabase: Client, restaurantId: string, shiftIds: string[]) {
   if (shiftIds.length === 0) return [];
   const res = await supabase
     .from('shift_trades')
@@ -464,7 +464,7 @@ export interface Hidden {
 }
 
 /** One changed shift for the labor: its state before and after all the changes. */
-interface LaborChange {
+export interface LaborChange {
   id: string;
   before: ShiftSide | null;
   after: ShiftSide | null;
@@ -473,7 +473,7 @@ interface LaborChange {
 }
 
 /** The labor change of each touched day (D7), behind `view:pay_rates` and `view:pos_sales`. */
-async function loadLabor(supabase: Client, ctx: PreviewContext, changed: LaborChange[]): Promise<LaborDeltaDay[] | Hidden> {
+export async function loadLabor(supabase: Client, ctx: PreviewContext, changed: LaborChange[]): Promise<LaborDeltaDay[] | Hidden> {
   const { restaurantId, tz, now } = ctx;
   const [payRates, posSales] = await Promise.all([
     hasPayRatesCapability(restaurantId, supabase),
@@ -572,7 +572,7 @@ export interface ShiftWritePreview {
   labor: LaborDeltaDay[] | Hidden;
 }
 
-function previewSide(s: ShiftSide, tz: string, employees: Map<string, EmployeeInfo>): PreviewSide {
+export function previewSide(s: ShiftSide, tz: string, employees: Map<string, EmployeeInfo>): PreviewSide {
   return {
     employee: { id: s.employee_id, name: employees.get(s.employee_id)?.name ?? null },
     start: showTime(s.start_time, tz),
@@ -802,7 +802,7 @@ interface SimStep {
   setsEmployee: boolean;
 }
 
-const sideOf = (r: ShiftForWrite): ShiftSide => ({
+export const sideOf = (r: ShiftForWrite): ShiftSide => ({
   employee_id: r.employee_id,
   start_time: r.start_time,
   end_time: r.end_time,
@@ -837,7 +837,7 @@ function applyChanges(list: Record<string, unknown>[], originals: Map<string, Sh
 }
 
 /** Reads the target shifts in one read. A missing or cross-restaurant id gives `SHIFT_NOT_FOUND`. */
-async function loadTargets(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, ShiftForWrite>> {
+export async function loadTargets(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, ShiftForWrite>> {
   if (ids.length === 0) return new Map();
   const res = await supabase.from('shifts').select(SHIFT_WRITE_COLUMNS).eq('restaurant_id', restaurantId).in('id', ids);
   const rows = must<ShiftForWrite[] | null>(res, 'target shifts') ?? [];

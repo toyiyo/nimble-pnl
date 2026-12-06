@@ -265,10 +265,112 @@ export const TIME_PUNCH_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
 ];
 
+const PENDING_STEPS =
+  'A change to a published shift is logged and stays pending. publish_week sends the notifications.';
+const SHIFT_CHANGE_FIELDS = {
+  employee_id: { type: 'string', description: 'A new employee (active).' },
+  start: { type: 'string', description: 'A new start, restaurant local time "YYYY-MM-DDTHH:MM".' },
+  end: { type: 'string', description: 'A new end, restaurant local time "YYYY-MM-DDTHH:MM".' },
+  break: { type: 'integer', minimum: 0, description: 'The unpaid break in minutes.' },
+  position: { type: 'string', description: 'A new position.' },
+  notes: { type: ['string', 'null'], description: 'New notes. null clears them.' },
+};
+const TRADE_ID = { type: 'string', description: 'The id of the trade (from list_shift_trades).' };
+const MANAGER_NOTE = { type: 'string', description: 'A note to the employees. Max 500 characters.' };
+
+export const SHIFT_BATCH_TOOL_DEFINITIONS: ToolDefinition[] = [
+  {
+    name: 'swap_shifts',
+    description:
+      'Swap the employees of two shifts in one atomic write. The preview checks both shifts after the swap, so two ' +
+      `shifts at the same time show no overlap with each other. ${PENDING_STEPS} ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        shift_id_a: { type: 'string', description: 'The id of the first shift.' },
+        shift_id_b: { type: 'string', description: 'The id of the second shift. It has a different employee.' },
+        ...FLOW_PROPERTIES,
+      },
+      required: ['shift_id_a', 'shift_id_b'],
+    },
+  },
+  {
+    name: 'batch_update_shifts',
+    description:
+      'Change 1 to 50 shifts in one atomic write: all the changes or none. Each shift can occur one time. The ' +
+      'preview lists the conflicts of each shift after all the changes, and the labor change. One preview_token ' +
+      `covers the whole batch. ${PENDING_STEPS} ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        changes: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 50,
+          description: 'The changes. Give the shift_id and only the fields to change.',
+          items: {
+            type: 'object',
+            properties: { shift_id: { type: 'string', description: 'The id of the shift.' }, ...SHIFT_CHANGE_FIELDS },
+            required: ['shift_id'],
+          },
+        },
+        ...FLOW_PROPERTIES,
+      },
+      required: ['changes'],
+    },
+  },
+  {
+    name: 'list_shift_trades',
+    description:
+      'List the shift trades of the restaurant with the shift (restaurant local time), the employee who offers it, ' +
+      'and the employee who accepts it. Default: the trades that wait for a manager (pending_approval).',
+    parameters: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['pending_approval', 'open', 'approved', 'rejected', 'cancelled', 'all'],
+          description: 'Which trades. Default pending_approval.',
+        },
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Max rows (default 50).' },
+      },
+    },
+  },
+  {
+    name: 'approve_shift_trade',
+    description:
+      'Approve a trade in pending_approval. The shift moves to the employee who accepted it, and both employees get ' +
+      'a notification. The preview shows the conflicts of that employee. A scheduling rule warning stops the ' +
+      `approval with POLICY_WARNING. A new preview with override: true approves anyway. ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        trade_id: TRADE_ID,
+        manager_note: MANAGER_NOTE,
+        override: { type: 'boolean', description: 'true: approve also when a scheduling rule warns. Default false.' },
+        ...FLOW_PROPERTIES,
+      },
+      required: ['trade_id'],
+    },
+  },
+  {
+    name: 'decline_shift_trade',
+    description:
+      'Decline a trade in pending_approval. The shift stays with the current holder, and both employees get a ' +
+      `notification. ${WRITE_STEPS}`,
+    parameters: {
+      type: 'object',
+      properties: { trade_id: TRADE_ID, manager_note: MANAGER_NOTE, ...FLOW_PROPERTIES },
+      required: ['trade_id'],
+    },
+  },
+];
+
 const ALL_DEFINITIONS: ToolDefinition[] = [
   ...WEEK_TEMPLATE_TOOL_DEFINITIONS,
   ...EMPLOYEE_TOOL_DEFINITIONS,
   ...TIME_PUNCH_TOOL_DEFINITIONS,
+  ...SHIFT_BATCH_TOOL_DEFINITIONS,
 ];
 
 export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = {
@@ -282,6 +384,11 @@ export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = {
   create_time_punch: OWNER_MANAGER,
   update_time_punch: OWNER_MANAGER,
   delete_time_punch: OWNER_MANAGER,
+  swap_shifts: EDIT_SCHEDULING,
+  batch_update_shifts: EDIT_SCHEDULING,
+  list_shift_trades: VIEW_SCHEDULING,
+  approve_shift_trade: EDIT_SCHEDULING,
+  decline_shift_trade: EDIT_SCHEDULING,
 };
 
 /** The web tools that change data. */
@@ -293,6 +400,10 @@ export const WEB_WRITE_TOOL_NAMES: readonly string[] = [
   'create_time_punch',
   'update_time_punch',
   'delete_time_punch',
+  'swap_shifts',
+  'batch_update_shifts',
+  'approve_shift_trade',
+  'decline_shift_trade',
 ];
 
 export function isWebTool(name: string): boolean {

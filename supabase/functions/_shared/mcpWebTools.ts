@@ -12,6 +12,7 @@ import { runHandler, type Client, type ToolResult, type WebToolContext } from '.
 import { runWeekTemplateTool } from './mcpWeekTemplateTools.ts';
 import { runEmployeeTool } from './mcpEmployeeTools.ts';
 import { runTimePunchTool } from './mcpTimePunchTools.ts';
+import { runShiftBatchTool } from './mcpShiftBatchTools.ts';
 
 export { isWebTool, gateDenial } from './mcpWebToolDefs.ts';
 
@@ -24,6 +25,10 @@ const GROUPS: { names: readonly string[]; run: GroupRunner }[] = [
   },
   { names: ['list_employees', 'update_employee', 'set_employee_status'], run: runEmployeeTool },
   { names: ['create_time_punch', 'update_time_punch', 'delete_time_punch'], run: runTimePunchTool },
+  {
+    names: ['swap_shifts', 'batch_update_shifts', 'list_shift_trades', 'approve_shift_trade', 'decline_shift_trade'],
+    run: runShiftBatchTool,
+  },
 ];
 
 /**

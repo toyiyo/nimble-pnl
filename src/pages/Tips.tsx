@@ -702,12 +702,16 @@ export function Tips() {
    * reason. The percentage contribution model pays from server earnings, so
    * it has no such check.
    */
+  // The lookup of today's split is still in flight. An error is not pending:
+  // the save then stops with a retry, so the buttons stay on.
+  const splitLookupPending = !!restaurantId && !dailySplitsLoaded && !dailySplitsError;
+
   const requestSave = (status: 'approved' | 'draft', shares: ShareRow[]) => {
     const block = exclusionsSaveBlock({
       exclusionsError,
       exclusionsPending,
       splitLookupError: dailySplitsError,
-      splitLookupPending: !!restaurantId && !dailySplitsLoaded,
+      splitLookupPending,
     });
     if (block === 'error') {
       toast({
@@ -1177,7 +1181,7 @@ export function Tips() {
           redistributedLeftoverCents={isPercentageContribution ? 0 : guaranteedResult.redistributedLeftoverCents}
           onApprove={handleApprove}
           onSaveDraft={handleSaveDraft}
-          isLoading={isSaving || exclusionsPending}
+          isLoading={isSaving || exclusionsPending || splitLookupPending}
         />
       </div>
     );

@@ -168,6 +168,18 @@ page uses the same rule.
   be in it.
 - `allocate_tips` splits the tips of one restaurant day by hours or by
   manual amounts. It saves a draft or an approved split.
+- The split math is the math of the Tips page
+  (`_shared/labor/tipSplitMath.ts`, with the shim `src/utils/tipPooling.ts`).
+  The hours method applies the role percentage guarantees of
+  `tip_pool_settings.role_percentages`. Hours have 1 decimal.
+- Only a full pool is supported. A percentage contribution pool gives
+  `TIP_POOL_UNSUPPORTED`, because that split also writes server earnings and
+  pool allocations. The user must use the Tips page.
+- When the call gives no `share_method` or `tip_source`, the tool uses the
+  saved value. A saved share method `role` needs an explicit `share_method`.
+- On a draft split, the typed hours and the stored exclusion reasons of the
+  draft stay, as on the Tips page. The preview lists them. `put_back` removes
+  a stored exclusion. `recompute_hours: true` uses the punch hours.
 - Each tip-eligible employee with hours on the day who gets no share needs an
   `exclude` entry with a reason. Else the tool gives `TIP_PARTICIPANT_MISSING`
   with the list. The reason goes into `tip_split_exclusions`.

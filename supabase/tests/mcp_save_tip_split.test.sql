@@ -1,10 +1,11 @@
 -- mcp_save_tip_split writes a tip split, its items, and its exclusion rows in
 -- one transaction. It must be SECURITY INVOKER, refuse a caller without
 -- edit:tips, give PT409 on a stale preview, refuse an approved or archived
--- split, refuse items that do not add up to the total, and stamp the
+-- split, refuse items that do not add up to the total, refuse an employee of
+-- another restaurant, refuse a caller of another restaurant, and stamp the
 -- exclusion rows with the caller.
 BEGIN;
-SELECT plan(14);
+SELECT plan(21);
 
 SET LOCAL client_min_messages TO WARNING;
 
@@ -20,18 +21,24 @@ CREATE TEMP TABLE t_ids AS SELECT
   '67000000-0000-0000-0000-000000000012'::uuid AS emp_b,
   '67000000-0000-0000-0000-000000000021'::uuid AS uid_owner,
   '67000000-0000-0000-0000-000000000022'::uuid AS uid_staff,
-  '67000000-0000-0000-0000-0000000000c1'::uuid AS archived_split;
+  '67000000-0000-0000-0000-0000000000c1'::uuid AS archived_split,
+  '67000000-0000-0000-0000-000000000002'::uuid AS rid_b,
+  '67000000-0000-0000-0000-000000000013'::uuid AS emp_x,
+  '67000000-0000-0000-0000-000000000023'::uuid AS uid_owner_b;
 GRANT SELECT ON t_ids TO PUBLIC;
 
-DELETE FROM tip_splits       WHERE restaurant_id = (SELECT rid FROM t_ids);
-DELETE FROM user_restaurants WHERE restaurant_id = (SELECT rid FROM t_ids);
-DELETE FROM employees        WHERE restaurant_id = (SELECT rid FROM t_ids);
-DELETE FROM restaurants      WHERE id = (SELECT rid FROM t_ids);
+DELETE FROM tip_splits       WHERE restaurant_id IN (SELECT rid FROM t_ids UNION SELECT rid_b FROM t_ids);
+DELETE FROM user_restaurants WHERE restaurant_id IN (SELECT rid FROM t_ids UNION SELECT rid_b FROM t_ids);
+DELETE FROM employees        WHERE restaurant_id IN (SELECT rid FROM t_ids UNION SELECT rid_b FROM t_ids);
+DELETE FROM restaurants      WHERE id IN (SELECT rid FROM t_ids UNION SELECT rid_b FROM t_ids);
 
-INSERT INTO restaurants (id, name, timezone) VALUES ((SELECT rid FROM t_ids), 'Tips A', 'America/Chicago');
+INSERT INTO restaurants (id, name, timezone) VALUES
+  ((SELECT rid FROM t_ids), 'Tips A', 'America/Chicago'),
+  ((SELECT rid_b FROM t_ids), 'Tips B', 'America/Chicago');
 INSERT INTO employees (id, restaurant_id, name, position, status, is_active) VALUES
   ((SELECT emp_a FROM t_ids), (SELECT rid FROM t_ids), 'Ana', 'Server', 'active', true),
-  ((SELECT emp_b FROM t_ids), (SELECT rid FROM t_ids), 'Bo',  'Server', 'active', true);
+  ((SELECT emp_b FROM t_ids), (SELECT rid FROM t_ids), 'Bo',  'Server', 'active', true),
+  ((SELECT emp_x FROM t_ids), (SELECT rid_b FROM t_ids), 'Xi', 'Server', 'active', true);
 INSERT INTO tip_splits (id, restaurant_id, split_date, total_amount, status) VALUES
   ((SELECT archived_split FROM t_ids), (SELECT rid FROM t_ids), '2026-11-01', 1000, 'archived');
 
@@ -40,11 +47,14 @@ VALUES
   ((SELECT uid_owner FROM t_ids), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
    'tips-owner-67@test.com', crypt('password123', gen_salt('bf')), now(), now(), now(), '', '', '', ''),
   ((SELECT uid_staff FROM t_ids), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
-   'tips-staff-67@test.com', crypt('password123', gen_salt('bf')), now(), now(), now(), '', '', '', '')
+   'tips-staff-67@test.com', crypt('password123', gen_salt('bf')), now(), now(), now(), '', '', '', ''),
+  ((SELECT uid_owner_b FROM t_ids), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+   'tips-owner-b-67@test.com', crypt('password123', gen_salt('bf')), now(), now(), now(), '', '', '', '')
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES
   ((SELECT uid_owner FROM t_ids), (SELECT rid FROM t_ids), 'owner'),
-  ((SELECT uid_staff FROM t_ids), (SELECT rid FROM t_ids), 'staff');
+  ((SELECT uid_staff FROM t_ids), (SELECT rid FROM t_ids), 'staff'),
+  ((SELECT uid_owner_b FROM t_ids), (SELECT rid_b FROM t_ids), 'owner');
 
 -- 1-2
 SELECT is((SELECT prosecdef FROM pg_proc WHERE proname = 'mcp_save_tip_split'), false,
@@ -103,6 +113,18 @@ SELECT throws_ok(
   $$SELECT mcp_save_tip_split('67000000-0000-0000-0000-000000000001', '2026-12-05', NULL, NULL, 1000, 'hours', 'manual',
       NULL, 'draft', '[{"employee_id":"67000000-0000-0000-0000-000000000011","amount":1000}]', '[]')$$,
   'PT409', NULL, 'a preview without the new split is stale');
+-- 9a
+SELECT throws_ok(
+  format($f$SELECT mcp_save_tip_split('67000000-0000-0000-0000-000000000001', '2026-12-05', %L, '2000-01-01T00:00:00Z', 1000, 'hours', 'manual',
+      NULL, 'draft', '[{"employee_id":"67000000-0000-0000-0000-000000000012","amount":1000}]', '[]')$f$,
+    (SELECT id FROM tip_splits WHERE restaurant_id = '67000000-0000-0000-0000-000000000001' AND split_date = '2026-12-05')),
+  'PT409', NULL, 'the real split id with an old updated_at is stale');
+-- 9b
+SELECT results_eq(
+  $$SELECT i.employee_id, i.amount FROM tip_split_items i JOIN tip_splits ts ON ts.id = i.tip_split_id
+    WHERE ts.restaurant_id = '67000000-0000-0000-0000-000000000001' AND ts.split_date = '2026-12-05'$$,
+  $$VALUES ('67000000-0000-0000-0000-000000000011'::uuid, 1000)$$,
+  'the stale save does not change the items of the draft');
 -- 10
 SELECT lives_ok(
   format($f$SELECT mcp_save_tip_split('67000000-0000-0000-0000-000000000001', '2026-12-05', %L, %L, 1200, 'hours', 'manual',
@@ -137,6 +159,36 @@ SELECT throws_ok(
   $$SELECT mcp_save_tip_split('67000000-0000-0000-0000-000000000001', '2026-12-06', NULL, NULL, 0, 'hours', 'manual',
       NULL, 'approved', '[]', '[]')$$,
   '22023', NULL, 'an approved split with no shares raises 22023');
+-- 15
+SELECT throws_ok(
+  $$SELECT mcp_save_tip_split('67000000-0000-0000-0000-000000000001', '2026-12-08', NULL, NULL, 1000, 'hours', 'manual',
+      NULL, 'draft', '[{"employee_id":"67000000-0000-0000-0000-000000000013","amount":1000}]', '[]')$$,
+  '22023', NULL, 'an item employee of another restaurant raises 22023');
+-- 16
+SELECT throws_ok(
+  $$SELECT mcp_save_tip_split('67000000-0000-0000-0000-000000000001', '2026-12-08', NULL, NULL, 1000, 'hours', 'manual',
+      NULL, 'draft', '[{"employee_id":"67000000-0000-0000-0000-000000000011","amount":1000}]',
+      '[{"employee_id":"67000000-0000-0000-0000-000000000013","reason":"Other place"}]')$$,
+  '22023', NULL, 'an exclusion employee of another restaurant raises 22023');
+-- 17
+SELECT is(
+  mcp_save_tip_split('67000000-0000-0000-0000-000000000001', '2026-12-09', NULL, NULL, 1000, 'hours', 'manual',
+    NULL, 'draft', '[{"employee_id":"67000000-0000-0000-0000-000000000011","amount":1000,"applied_rule":{"mode":"at_least","percentage":30}}]',
+    '[]')->>'status',
+  'draft', 'a split with an applied rule saves');
+-- 18
+SELECT is(
+  (SELECT i.applied_rule FROM tip_split_items i JOIN tip_splits ts ON ts.id = i.tip_split_id
+    WHERE ts.restaurant_id = '67000000-0000-0000-0000-000000000001' AND ts.split_date = '2026-12-09'),
+  '{"mode":"at_least","percentage":30}'::jsonb,
+  'the item keeps the applied rule');
+
+SELECT set_config('request.jwt.claims', '{"sub":"67000000-0000-0000-0000-000000000023","role":"authenticated"}', true);
+-- 19
+SELECT throws_ok(
+  $$SELECT mcp_save_tip_split('67000000-0000-0000-0000-000000000001', '2026-12-10', NULL, NULL, 1000, 'hours', 'manual',
+      NULL, 'draft', '[{"employee_id":"67000000-0000-0000-0000-000000000011","amount":1000}]', '[]')$$,
+  '42501', NULL, 'an owner of another restaurant cannot save a split of this restaurant');
 
 SELECT * FROM finish();
 ROLLBACK;

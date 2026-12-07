@@ -15,6 +15,7 @@ import {
   fail,
   failFromRpc,
   isRealDay,
+  MAX_TEXT,
   must,
   requireId,
   requireReason,
@@ -28,7 +29,6 @@ import {
 const PUNCH_TYPES = ['clock_in', 'clock_out', 'break_start', 'break_end'];
 const PUNCH_COLUMNS = 'id, employee_id, punch_type, punch_time, notes, shift_id, created_at, updated_at';
 const WALL_CLOCK_RE = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d$/;
-const MAX_NOTES = 500;
 /** The window around a punch that the preview shows, as in the open shift rule. */
 const CONTEXT_HOURS = 16;
 const HOUR_MS = 3_600_000;
@@ -58,8 +58,8 @@ function readPunchType(args: Row): string {
 
 function readNotes(args: Row): string | null {
   if (args.notes === null || args.notes === undefined) return null;
-  if (typeof args.notes !== 'string' || args.notes.length > MAX_NOTES) {
-    fail('INVALID_ARGUMENTS', `notes must be a string of ${MAX_NOTES} characters or fewer.`);
+  if (typeof args.notes !== 'string' || args.notes.length > MAX_TEXT) {
+    fail('INVALID_ARGUMENTS', `notes must be a string of ${MAX_TEXT} characters or fewer.`);
   }
   return args.notes.trim() || null;
 }

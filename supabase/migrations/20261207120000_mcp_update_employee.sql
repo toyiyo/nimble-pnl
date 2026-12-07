@@ -19,6 +19,9 @@
 --   PT409  updated_at is not p_expected_updated_at (stale preview)
 --   22023  a bad value
 
+-- Fail fast instead of a queue behind a long transaction that holds a lock.
+SET lock_timeout = '5s';
+
 CREATE OR REPLACE FUNCTION public.mcp_update_employee(
   p_restaurant_id UUID,
   p_employee_id UUID,

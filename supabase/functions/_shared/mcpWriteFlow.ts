@@ -16,12 +16,16 @@ import {
   type PreviewFingerprint,
 } from './mcpShiftTemplateTools.ts';
 import { sameInstant } from './mcpScheduleWritePreview.ts';
+import { fetchAllRows, SUPABASE_MAX_ROWS } from './labor/fetchAllRows.ts';
+import { MAX_TEXT } from './mcpWebToolLimits.ts';
 
 export type { PreviewFingerprint } from './mcpShiftTemplateTools.ts';
 
+// The Deno client and the Vitest fake have different types. Deno reads the
+// ignore directive on the line above. ESLint reads the directive at the end
+// of the same line.
 // deno-lint-ignore no-explicit-any
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type Client = any; // The Deno client and the Vitest fake have different types.
+export type Client = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 export interface ToolError {
   code: string;
@@ -78,11 +82,41 @@ export function must<T>(res: { data: T | null; error: { message: string; code?: 
   return res.data as T;
 }
 
+/** A stop for a runaway paged read: 50 pages is 50,000 rows. */
+const MAX_READ_PAGES = 50;
+
+type PageAnswer<T> = { data: T[] | null; error: { message: string; code?: string } | null };
+
+/**
+ * Reads every row of a query, one page of max_rows at a time. One PostgREST
+ * request stops at max_rows (1000) with no error, also with a larger
+ * limit(). `buildPage` must give the same query with a stable order and
+ * `.range(from, to)`. More than MAX_READ_PAGES pages throws.
+ */
+export async function readAllRows<T>(
+  buildPage: (from: number, to: number) => PromiseLike<PageAnswer<T>>,
+  what: string,
+): Promise<T[]> {
+  const { rows, capped } = await fetchAllRows<T>(
+    async (from, to) => ({ data: must<T[] | null>(await buildPage(from, to), what) ?? [], error: null }),
+    { pageSize: SUPABASE_MAX_ROWS, maxPages: MAX_READ_PAGES },
+  );
+  if (capped) throw new Error(`Failed to load ${what}: more than ${MAX_READ_PAGES * SUPABASE_MAX_ROWS} rows.`);
+  return rows;
+}
+
+/** The fingerprint stamp of a row: `updated_at`, else `created_at`. */
+export function rowStamp(row: Record<string, unknown>): string {
+  return String(row.updated_at ?? row.created_at ?? '');
+}
+
 // ---------------------------------------------------------------------------
 // Arg checks
 // ---------------------------------------------------------------------------
 
-export const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+export { MAX_TEXT };
+
+const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -114,7 +148,7 @@ export function requireDay(args: Record<string, unknown>, key: string): string {
 export function requireReason(args: Record<string, unknown>): string {
   const value = args.reason;
   if (typeof value !== 'string' || value.trim() === '') fail('INVALID_ARGUMENTS', 'reason is required.');
-  if (value.trim().length > 500) fail('INVALID_ARGUMENTS', 'reason must be 500 characters or fewer.');
+  if (value.trim().length > MAX_TEXT) fail('INVALID_ARGUMENTS', `reason must be ${MAX_TEXT} characters or fewer.`);
   return value.trim();
 }
 
@@ -139,7 +173,8 @@ export interface WriteFlowSteps {
   tokenIds: string[] | null;
 }
 
-async function currentUserId(supabase: Client): Promise<string | null> {
+/** The id of the signed-in user, or null. */
+export async function currentUserId(supabase: Client): Promise<string | null> {
   const { data } = await supabase.auth.getUser();
   return data?.user?.id ?? null;
 }

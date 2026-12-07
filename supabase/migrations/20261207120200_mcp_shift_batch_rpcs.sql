@@ -22,6 +22,9 @@
 -- ============================================================================
 -- mcp_swap_shifts
 -- ============================================================================
+-- Fail fast instead of a queue behind a long transaction that holds a lock.
+SET lock_timeout = '5s';
+
 CREATE OR REPLACE FUNCTION public.mcp_swap_shifts(
   p_restaurant_id UUID,
   p_shift_a UUID,

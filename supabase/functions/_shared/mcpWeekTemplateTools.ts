@@ -26,16 +26,17 @@ import { rpcConflicts, type EmployeeInfo } from './mcpScheduleWriteTools.ts';
 import { findShiftWarnings } from './shiftWarnings.ts';
 import {
   assertFresh,
+  type Client,
   fail,
   HHMM_RE,
   isPlainObject,
+  MAX_TEXT,
   must,
   requireDay,
   requireId,
   runHandler,
   runWriteFlow,
   stampOf,
-  type Client,
   type ToolResult,
   type WebToolContext,
 } from './mcpWriteFlow.ts';
@@ -224,7 +225,7 @@ function parseEntry(raw: unknown, where: string, full: boolean): EntryPatch {
   }
   if (has('notes')) {
     const n = raw.notes;
-    if (n !== null && (typeof n !== 'string' || n.length > 500)) fail('INVALID_ARGUMENTS', `${where}: notes must be text of 500 characters or fewer, or null.`);
+    if (n !== null && (typeof n !== 'string' || n.length > MAX_TEXT)) fail('INVALID_ARGUMENTS', `${where}: notes must be text of ${MAX_TEXT} characters or fewer, or null.`);
     out.notes = n === null || (n as string).trim() === '' ? null : (n as string);
   }
   return out;

@@ -38,16 +38,17 @@ import {
 } from './mcpScheduleWriteTools.ts';
 import {
   assertFresh,
+  type Client,
   fail,
   failFromRpc,
   isPlainObject,
+  MAX_TEXT,
   must,
   requireId,
   runHandler,
   runWriteFlow,
   stampOf,
   ToolFail,
-  type Client,
   type ToolResult,
   type WebToolContext,
 } from './mcpWriteFlow.ts';
@@ -59,7 +60,6 @@ const TRADE_COLUMNS =
   'id, status, offered_shift_id, offered_by_employee_id, accepted_by_employee_id, target_employee_id, reason, ' +
   'manager_note, created_at, updated_at';
 const TRADE_STATUSES = ['open', 'pending_approval', 'approved', 'rejected', 'cancelled'];
-const MAX_NOTE = 500;
 const PENDING_NOTE =
   'A change to a published shift is in the change log. Nobody gets a notification now. publish_week sends them.';
 
@@ -408,8 +408,8 @@ async function listShiftTrades(args: Row, ctx: WebToolContext): Promise<ToolResu
 
 function readNote(args: Row): string | null {
   if (args.manager_note === undefined || args.manager_note === null) return null;
-  if (typeof args.manager_note !== 'string' || args.manager_note.length > MAX_NOTE) {
-    fail('INVALID_ARGUMENTS', `manager_note must be a string of ${MAX_NOTE} characters or fewer.`);
+  if (typeof args.manager_note !== 'string' || args.manager_note.length > MAX_TEXT) {
+    fail('INVALID_ARGUMENTS', `manager_note must be a string of ${MAX_TEXT} characters or fewer.`);
   }
   return args.manager_note.trim() || null;
 }

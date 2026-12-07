@@ -20,6 +20,7 @@ import {
 import { localIso, restaurantDayBounds } from './restaurantDate.ts';
 import { openPunchRows } from './timePunchShifts.ts';
 import { fail, isRealDay, must, requireId, runHandler, type ToolResult, type WebToolContext } from './mcpWriteFlow.ts';
+import { ATTENDANCE_RULES } from './mcpWebToolLimits.ts';
 
 type Row = Record<string, unknown>;
 
@@ -30,15 +31,7 @@ const LOOKAHEAD_MS = 18 * HOUR_MS;
 const MAX_RANGE_DAYS = 31;
 const MAX_ROWS = 500;
 
-/** The thresholds of design D12, in minutes or hours. */
-export const ATTENDANCE_RULES = {
-  lateInMinutes: 10,
-  earlyInMinutes: 10,
-  lateOutMinutes: 30,
-  earlyOutMinutes: 10,
-  longDayHours: 10,
-  overtimeWeekHours: 40,
-} as const;
+export { ATTENDANCE_RULES };
 
 export type ExceptionType =
   | 'late_in'

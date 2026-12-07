@@ -17,7 +17,14 @@
 --   42501  no edit:tips for the restaurant
 --   PT409  the split of the day changed after the preview
 --   P0001  the split of the day is approved or archived
---   22023  a bad argument
+--   22023  a bad argument, or an item or exclusion employee of another
+--          restaurant (the INSERT policy of tip_split_items does not check
+--          the employee restaurant)
+--
+-- Each item can carry `applied_rule`: the role percentage rule that the split
+-- math applied (an audit record, as the Tips page saves it).
+
+SET lock_timeout = '5s';
 
 CREATE OR REPLACE FUNCTION public.mcp_save_tip_split(
   p_restaurant_id UUID,
@@ -72,6 +79,21 @@ BEGIN
     RAISE EXCEPTION 'An employee cannot have a share and an exclusion.' USING ERRCODE = '22023';
   END IF;
 
+  IF EXISTS (
+    SELECT 1
+    FROM (
+      SELECT i->>'employee_id' AS employee_id FROM jsonb_array_elements(p_items) i
+      UNION ALL
+      SELECT x->>'employee_id' FROM jsonb_array_elements(p_exclusions) x
+    ) e
+    WHERE NOT EXISTS (
+      SELECT 1 FROM public.employees emp
+      WHERE emp.id = e.employee_id::uuid AND emp.restaurant_id = p_restaurant_id
+    )
+  ) THEN
+    RAISE EXCEPTION 'Each item and exclusion employee must belong to the restaurant.' USING ERRCODE = '22023';
+  END IF;
+
   PERFORM pg_advisory_xact_lock(hashtextextended('mcp_save_tip_split:' || p_restaurant_id || ':' || p_split_date, 0));
 
   SELECT * INTO v_split FROM public.tip_splits
@@ -115,7 +137,8 @@ BEGIN
   INSERT INTO public.tip_split_items
     (tip_split_id, employee_id, amount, hours_worked, role, role_weight, manually_edited, applied_rule)
   SELECT v_id, (i->>'employee_id')::uuid, (i->>'amount')::integer, (i->>'hours_worked')::numeric,
-         i->>'role', NULL, COALESCE((i->>'manually_edited')::boolean, false), NULL
+         i->>'role', NULL, COALESCE((i->>'manually_edited')::boolean, false),
+         CASE WHEN jsonb_typeof(i->'applied_rule') = 'object' THEN i->'applied_rule' END
   FROM jsonb_array_elements(p_items) i;
 
   INSERT INTO public.tip_split_exclusions (tip_split_id, restaurant_id, employee_id, reason)

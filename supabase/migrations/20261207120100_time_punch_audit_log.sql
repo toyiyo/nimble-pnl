@@ -22,6 +22,9 @@
 -- ============================================================================
 -- The audit table
 -- ============================================================================
+-- Fail fast instead of a queue behind a long transaction that holds a lock.
+SET lock_timeout = '5s';
+
 CREATE TABLE IF NOT EXISTS public.time_punch_audit_log (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   restaurant_id UUID NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,

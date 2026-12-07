@@ -8,7 +8,12 @@
  * day who gets no share needs an exclusion with a reason. allocate_tips
  * writes the split, the items, and the exclusion rows in one transaction
  * through `mcp_save_tip_split`. Hours are on the restaurant day of the
- * clock-in.
+ * clock-in, rounded to 1 decimal as on the Tips page.
+ *
+ * allocate_tips uses the split math of the Tips page (labor/tipSplitMath.ts):
+ * the hours method and the role percentage guarantees of a full pool. It
+ * refuses a percentage_contribution pool, because that pool also writes
+ * server earnings and pool allocations that this tool does not write.
  */
 
 import {
@@ -18,6 +23,13 @@ import {
   type TipParticipantEmployee,
 } from './labor/tipParticipants.ts';
 import { fetchPunchPages } from './labor/fetchPunchPages.ts';
+import {
+  calculateTipSplitByHours,
+  calculateTipSplitWithGuarantees,
+  ruleAppliesTo,
+  type GuaranteedParticipant,
+  type RoleAllocationRule,
+} from './labor/tipSplitMath.ts';
 import { parseWorkPeriods } from './labor/payrollCalculations.ts';
 import type { LaborTimePunch } from './labor/types.ts';
 import { businessDayRangeToInstants, toBusinessDay } from './labor/restaurantClock.ts';
@@ -28,9 +40,12 @@ import {
   fail,
   failFromRpc,
   isPlainObject,
+  MAX_TEXT,
+  readAllRows,
   must,
   requireDay,
   requireId,
+  rowStamp,
   runHandler,
   runWriteFlow,
   stampOf,
@@ -39,11 +54,10 @@ import {
 } from './mcpWriteFlow.ts';
 
 const EMPLOYEE_COLUMNS = 'id, name, position, status, compensation_type, tip_eligible';
+const SETTINGS_COLUMNS = 'id, enabled_employee_ids, share_method, tip_source, pooling_model, role_percentages, updated_at';
 const SPLIT_COLUMNS = 'id, split_date, status, total_amount, share_method, tip_source, notes, updated_at, created_at';
 /** The clock-out of a late shift can fall on the next day. */
 const LOOKAHEAD_MS = 18 * 3_600_000;
-const MAX_REASON = 500;
-const MAX_NOTES = 500;
 /** One hundred thousand dollars, in cents. A higher total is a typo. */
 const MAX_TOTAL_CENTS = 10_000_000;
 
@@ -54,17 +68,18 @@ type Employee = TipParticipantEmployee & { position?: string | null };
 // Shared reads
 // ---------------------------------------------------------------------------
 
-async function loadEmployees(ctx: WebToolContext): Promise<Employee[]> {
-  return (
-    must<Employee[]>(
-      await ctx.supabase
+/** All employees of the restaurant, page by page: one read stops at max_rows. */
+function loadEmployees(ctx: WebToolContext): Promise<Employee[]> {
+  return readAllRows<Employee>(
+    (from, to) =>
+      ctx.supabase
         .from('employees')
         .select(EMPLOYEE_COLUMNS)
         .eq('restaurant_id', ctx.restaurantId)
         .order('name', { ascending: true })
-        .limit(2000),
-      'the employees',
-    ) ?? []
+        .order('id', { ascending: true })
+        .range(from, to),
+    'the employees',
   );
 }
 
@@ -72,7 +87,7 @@ async function loadSettings(ctx: WebToolContext): Promise<Row | null> {
   return must<Row | null>(
     await ctx.supabase
       .from('tip_pool_settings')
-      .select('id, enabled_employee_ids, share_method, tip_source, updated_at')
+      .select(SETTINGS_COLUMNS)
       .eq('restaurant_id', ctx.restaurantId)
       .eq('active', true)
       .maybeSingle(),
@@ -97,29 +112,11 @@ export async function hoursOnDay(ctx: WebToolContext, day: string): Promise<Reco
     const total = periods
       .filter((p) => !p.isBreak && toBusinessDay(p.clockIn ?? p.startTime, ctx.tz) === day)
       .reduce((sum, p) => sum + p.hours, 0);
-    if (total > 0) hours[id] = Math.round(total * 100) / 100;
+    // 1 decimal, as hoursFromPunches (src/utils/tipHours.ts) on the Tips page.
+    const rounded = Math.round(total * 10) / 10;
+    if (rounded > 0) hours[id] = rounded;
   }
   return hours;
-}
-
-/**
- * Splits `totalCents` by `weights` with the largest remainder, as
- * `distributeByRatio` in src/utils/tipPooling.ts. All weights 0 gives an even
- * split. Ties give the odd cent to the last item.
- */
-export function splitByWeights(totalCents: number, weights: number[]): number[] {
-  if (weights.length === 0) return [];
-  const sum = weights.reduce((a, b) => a + b, 0);
-  const w = sum > 0 ? weights : weights.map(() => 1);
-  const wSum = sum > 0 ? sum : weights.length;
-  const exact = w.map((x) => (totalCents * x) / wSum);
-  const amounts = exact.map(Math.floor);
-  let remainder = totalCents - amounts.reduce((a, b) => a + b, 0);
-  const order = exact
-    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
-    .sort((a, b) => b.fraction - a.fraction || b.index - a.index);
-  for (let k = 0; remainder > 0; k++, remainder--) amounts[order[k % order.length].index] += 1;
-  return amounts;
 }
 
 function readReasonList(args: Row): Map<string, string> {
@@ -131,7 +128,7 @@ function readReasonList(args: Row): Map<string, string> {
     const id = requireId(item, 'employee_id');
     const reason = typeof item.reason === 'string' ? item.reason.trim() : '';
     if (!reason) fail('INVALID_ARGUMENTS', `exclude ${i + 1}: reason is required.`);
-    if (reason.length > MAX_REASON) fail('INVALID_ARGUMENTS', `exclude ${i + 1}: reason must be ${MAX_REASON} characters or fewer.`);
+    if (reason.length > MAX_TEXT) fail('INVALID_ARGUMENTS', `exclude ${i + 1}: reason must be ${MAX_TEXT} characters or fewer.`);
     if (out.has(id)) fail('INVALID_ARGUMENTS', `exclude ${i + 1}: employee ${id} occurs more than one time.`);
     out.set(id, reason);
   }
@@ -151,7 +148,7 @@ function readCents(value: unknown, what: string): number {
 
 async function setTipPoolParticipants(args: Row, ctx: WebToolContext): Promise<ToolResult> {
   if (!Array.isArray(args.employee_ids)) fail('INVALID_ARGUMENTS', 'employee_ids must be a list of employee ids.');
-  const ids = [...new Set((args.employee_ids as unknown[]).map((_, i) => requireId(args.employee_ids as Row, String(i))))].sort();
+  const ids = readIdList(args, 'employee_ids');
 
   return runWriteFlow(ctx.supabase, args, ctx.now, {
     tool: 'set_tip_pool_participants',
@@ -202,22 +199,38 @@ async function setTipPoolParticipants(args: Row, ctx: WebToolContext): Promise<T
 // allocate_tips
 // ---------------------------------------------------------------------------
 
+type ShareMethod = 'hours' | 'manual';
+type TipSource = 'manual' | 'pos';
+
 interface AllocateInput {
   day: string;
   totalCents: number;
-  method: 'hours' | 'manual';
+  /** null: the saved share method of the tip pool. */
+  method: ShareMethod | null;
   manual: Map<string, number> | null;
   exclude: Map<string, string>;
+  /** Stored exclusions of the draft to remove. */
+  putBack: string[];
+  /** true: punch hours for all. false: the typed hours of the draft win. */
+  recomputeHours: boolean;
   status: 'draft' | 'approved';
-  tipSource: 'manual' | 'pos';
+  /** null: the saved tip source of the tip pool. */
+  tipSource: TipSource | null;
   notes: string | null;
+}
+
+function readIdList(args: Row, key: string): string[] {
+  const value = args[key];
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) fail('INVALID_ARGUMENTS', `${key} must be a list of employee ids.`);
+  return [...new Set(value.map((v, i) => requireId({ [`${key}[${i}]`]: v }, `${key}[${i}]`)))].sort((a, b) => a.localeCompare(b));
 }
 
 function readAllocate(args: Row): AllocateInput {
   const day = requireDay(args, 'split_date');
   const totalCents = readCents(args.total_amount, 'total_amount');
-  const method = args.share_method ?? 'hours';
-  if (method !== 'hours' && method !== 'manual') {
+  const method = args.share_method ?? null;
+  if (method !== null && method !== 'hours' && method !== 'manual') {
     fail('INVALID_ARGUMENTS', 'share_method must be hours or manual. Use the Tips page for a role split.');
   }
   let manual: Map<string, number> | null = null;
@@ -241,19 +254,44 @@ function readAllocate(args: Row): AllocateInput {
   }
   const status = args.status ?? 'draft';
   if (status !== 'draft' && status !== 'approved') fail('INVALID_ARGUMENTS', 'status must be draft or approved.');
-  const tipSource = args.tip_source ?? 'manual';
-  if (tipSource !== 'manual' && tipSource !== 'pos') fail('INVALID_ARGUMENTS', 'tip_source must be manual or pos.');
+  const tipSource = args.tip_source ?? null;
+  if (tipSource !== null && tipSource !== 'manual' && tipSource !== 'pos') fail('INVALID_ARGUMENTS', 'tip_source must be manual or pos.');
   let notes: string | null = null;
   if (args.notes !== undefined && args.notes !== null) {
-    if (typeof args.notes !== 'string' || args.notes.length > MAX_NOTES) fail('INVALID_ARGUMENTS', `notes must be ${MAX_NOTES} characters or fewer.`);
+    if (typeof args.notes !== 'string' || args.notes.length > MAX_TEXT) fail('INVALID_ARGUMENTS', `notes must be ${MAX_TEXT} characters or fewer.`);
     notes = args.notes.trim() || null;
   }
-  return { day, totalCents, method, manual, exclude: readReasonList(args), status, tipSource, notes };
+  if (args.recompute_hours !== undefined && typeof args.recompute_hours !== 'boolean') {
+    fail('INVALID_ARGUMENTS', 'recompute_hours must be true or false.');
+  }
+  return {
+    day,
+    totalCents,
+    method: method as ShareMethod | null,
+    manual,
+    exclude: readReasonList(args),
+    putBack: readIdList(args, 'put_back'),
+    recomputeHours: args.recompute_hours === true,
+    status,
+    tipSource: tipSource as TipSource | null,
+    notes,
+  };
+}
+
+interface PlanItem {
+  employee_id: string;
+  amount: number;
+  hours_worked: number | null;
+  role: string | null;
+  manually_edited: boolean;
+  applied_rule: RoleAllocationRule | null;
 }
 
 interface Plan {
   split: Row | null;
-  items: { employee_id: string; amount: number; hours_worked: number | null; role: string | null; manually_edited: boolean }[];
+  method: ShareMethod;
+  tipSource: TipSource;
+  items: PlanItem[];
   exclusions: { employee_id: string; reason: string }[];
   view: Row;
 }
@@ -278,60 +316,185 @@ async function previousSplitIds(ctx: WebToolContext, day: string): Promise<strin
   return items.map((i) => String(i.employee_id));
 }
 
+async function loadSplitOfDay(ctx: WebToolContext, day: string): Promise<Row | null> {
+  return must<Row | null>(
+    await ctx.supabase
+      .from('tip_splits')
+      .select(SPLIT_COLUMNS)
+      .eq('restaurant_id', ctx.restaurantId)
+      .eq('split_date', day)
+      .maybeSingle(),
+    'the split',
+  );
+}
+
+/** The typed hours and the stored exclusions of a draft split. */
+interface DraftState {
+  hours: Map<string, number>;
+  exclusions: Map<string, string>;
+}
+
+async function loadDraftState(ctx: WebToolContext, splitId: string): Promise<DraftState> {
+  const [items, exclusions] = await Promise.all([
+    ctx.supabase.from('tip_split_items').select('employee_id, hours_worked').eq('tip_split_id', splitId),
+    ctx.supabase
+      .from('tip_split_exclusions')
+      .select('employee_id, reason')
+      .eq('tip_split_id', splitId)
+      .eq('restaurant_id', ctx.restaurantId),
+  ]);
+  const hours = new Map<string, number>();
+  for (const item of must<Row[]>(items, 'the draft items') ?? []) {
+    if (item.hours_worked !== null && item.hours_worked !== undefined) hours.set(String(item.employee_id), Number(item.hours_worked));
+  }
+  const stored = new Map<string, string>();
+  for (const x of must<Row[]>(exclusions, 'the draft exclusions') ?? []) stored.set(String(x.employee_id), String(x.reason));
+  return { hours, exclusions: stored };
+}
+
+/** The share method and the tip source of the split: the args, else the saved pool settings. */
+function resolvePool(settings: Row | null, input: AllocateInput): { method: ShareMethod; tipSource: TipSource; rules: Record<string, RoleAllocationRule> } {
+  if ((settings?.pooling_model ?? 'full_pool') !== 'full_pool') {
+    fail(
+      'TIP_POOL_UNSUPPORTED',
+      'The tip pool uses percentage contribution. allocate_tips supports only a full pool, because a percentage ' +
+        'contribution split also saves server earnings and pool allocations. Use the Tips page.',
+    );
+  }
+  let method = input.method;
+  if (method === null) {
+    const saved = settings?.share_method;
+    if (saved === 'role') {
+      fail(
+        'INVALID_ARGUMENTS',
+        'The saved share method of the tip pool is role. allocate_tips does not do a role split. ' +
+          'Send share_method hours or manual, or use the Tips page.',
+      );
+    }
+    method = 'hours';
+  }
+  const savedSource = settings?.tip_source === 'pos' ? 'pos' : 'manual';
+  const rules = (settings?.role_percentages ?? {}) as Record<string, RoleAllocationRule>;
+  return { method, tipSource: input.tipSource ?? savedSource, rules };
+}
+
+/**
+ * The shares of an hours split, with the role percentage guarantees, as the
+ * Tips page calculates them (src/pages/Tips.tsx, guaranteedParticipants).
+ */
+function hoursShares(
+  totalCents: number,
+  selectedIds: string[],
+  byId: Map<string, Employee>,
+  hours: Record<string, number>,
+  rules: Record<string, RoleAllocationRule>,
+) {
+  const participants: GuaranteedParticipant[] = selectedIds.map((id) => {
+    const e = byId.get(id)!;
+    const h = hours[id] ?? 0;
+    const rule = e.position ? rules[e.position] : undefined;
+    return {
+      id,
+      name: e.name,
+      hours: h,
+      role: e.position ?? undefined,
+      rule: ruleAppliesTo(rule, { poolingModel: 'full_pool', shareMethod: 'hours', hours: h }) ? rule : undefined,
+    };
+  });
+  return calculateTipSplitWithGuarantees(totalCents, participants, (pool, subset) =>
+    calculateTipSplitByHours(pool, subset.map((p) => ({ id: p.id, name: p.name, hours: p.hours ?? 0 }))),
+  );
+}
+
 async function planAllocation(ctx: WebToolContext, input: AllocateInput): Promise<Plan> {
-  const [employees, settings, hours, previous, split] = await Promise.all([
+  const [employees, settings, punchHours, previous, split] = await Promise.all([
     loadEmployees(ctx),
     loadSettings(ctx),
     hoursOnDay(ctx, input.day),
     previousSplitIds(ctx, input.day),
-    ctx.supabase
-      .from('tip_splits')
-      .select(SPLIT_COLUMNS)
-      .eq('restaurant_id', ctx.restaurantId)
-      .eq('split_date', input.day)
-      .maybeSingle()
-      .then((res: { data: Row | null; error: { message: string; code?: string } | null }) => must<Row | null>(res, 'the split')),
+    loadSplitOfDay(ctx, input.day),
   ]);
   if (split && split.status === 'archived') fail('TIP_SPLIT_LOCKED', `The tip split of ${input.day} is archived and locked for payroll.`);
   if (split && split.status === 'approved') {
     fail('TIP_SPLIT_APPROVED', `The tip split of ${input.day} is approved. Reopen it with reopen_tip_split first.`);
   }
-
+  const pool = resolvePool(settings, input);
   const byId = new Map(employees.map((e) => [e.id, e]));
-  for (const id of [...input.exclude.keys(), ...(input.manual?.keys() ?? [])]) {
+  const nameOf = (id: string) => ({ id, name: byId.get(id)?.name ?? null });
+
+  // A draft keeps the hours that a manager typed and the stored exclusion
+  // reasons, as the Tips page does when it opens a draft.
+  const draft = split ? await loadDraftState(ctx, String(split.id)) : null;
+  const hours: Record<string, number> = { ...punchHours };
+  const draftHoursKept: Row[] = [];
+  if (draft && !input.recomputeHours) {
+    for (const [id, h] of draft.hours) {
+      if (h !== (punchHours[id] ?? 0)) draftHoursKept.push({ employee: nameOf(id), hours: h, punch_hours: punchHours[id] ?? 0 });
+      if (h > 0) hours[id] = h;
+      else delete hours[id];
+    }
+  }
+  const hasHours = (id: string) => (hours[id] ?? 0) > 0;
+
+  for (const id of [...input.exclude.keys(), ...(input.manual?.keys() ?? []), ...input.putBack]) {
     if (!byId.has(id)) fail('NOT_FOUND', `No employee ${id} in this restaurant.`);
+  }
+  for (const id of input.putBack) {
+    if (!draft?.exclusions.has(id)) fail('INVALID_ARGUMENTS', `${byId.get(id)!.name} has no stored exclusion on ${input.day}.`);
+    if (input.exclude.has(id)) fail('INVALID_ARGUMENTS', `${byId.get(id)!.name} is in put_back and in exclude.`);
   }
   for (const id of input.exclude.keys()) {
     const e = byId.get(id)!;
-    if (!isTipEligible(e) || !(hours[id] > 0)) {
+    if (!isTipEligible(e) || !hasHours(id)) {
       fail('INVALID_ARGUMENTS', `${e.name} is not a tip-eligible employee with hours on ${input.day}. No exclusion is needed.`);
     }
     if (input.manual?.has(id)) fail('INVALID_ARGUMENTS', `${e.name} has an amount and an exclusion.`);
   }
 
-  let shares: Map<string, number>;
+  // The exclusions: the stored ones of the draft that still apply, then the
+  // ones of the call. A reason in the call replaces the stored reason.
+  const exclude = new Map<string, { reason: string; fromDraft: boolean }>();
+  const putBack: Row[] = [];
+  const droppedStored: Row[] = [];
+  for (const [id, reason] of draft?.exclusions ?? []) {
+    const e = byId.get(id);
+    if (input.putBack.includes(id)) putBack.push({ employee: nameOf(id), reason });
+    else if (!e || !isTipEligible(e) || !hasHours(id) || input.manual?.has(id)) droppedStored.push({ employee: nameOf(id), reason });
+    else exclude.set(id, { reason, fromDraft: true });
+  }
+  for (const [id, reason] of input.exclude) exclude.set(id, { reason, fromDraft: false });
+  const excludedIds = [...exclude.keys()];
+
+  const shares = new Map<string, { amount: number; rule: RoleAllocationRule | null }>();
+  const notes: string[] = [];
   if (input.manual) {
     for (const id of input.manual.keys()) {
       if (!isTipEligible(byId.get(id)!)) fail('INVALID_ARGUMENTS', `${byId.get(id)!.name} is not tip eligible.`);
     }
-    shares = input.manual;
+    for (const [id, amount] of input.manual) shares.set(id, { amount, rule: null });
   } else {
     const { selectedIds } = resolveTipParticipants({
       employees,
       savedTeamIds: ((settings?.enabled_employee_ids as string[] | null) ?? []),
       hoursByEmployee: hours,
-      excludedIds: [...input.exclude.keys()],
+      excludedIds,
       previousSplitEmployeeIds: previous,
     });
-    const amounts = splitByWeights(input.totalCents, selectedIds.map((id) => hours[id] ?? 0));
-    shares = new Map(selectedIds.map((id, i) => [id, amounts[i]]));
+    const result = hoursShares(input.totalCents, selectedIds, byId, hours, pool.rules);
+    for (const s of result.shares) shares.set(s.employeeId, { amount: s.amountCents, rule: s.appliedRule ?? null });
+    if (result.scaledDownFactor !== null) {
+      notes.push('The role guarantees add up to more than the total. Each guarantee is scaled down by the same factor.');
+    }
+    if (result.redistributedLeftoverCents > 0) {
+      notes.push('Only employees with a fixed role percentage worked. The rest of the total goes to them by their percentages.');
+    }
   }
 
   const missing = missingTipParticipants({
     employees,
     hoursByEmployee: hours,
-    shareCentsByEmployee: Object.fromEntries(shares),
-    excludedIds: [...input.exclude.keys()],
+    shareCentsByEmployee: Object.fromEntries([...shares].map(([id, s]) => [id, s.amount])),
+    excludedIds,
   });
   if (missing.length > 0) {
     fail(
@@ -340,21 +503,24 @@ async function planAllocation(ctx: WebToolContext, input: AllocateInput): Promis
       { missing },
     );
   }
-  const items = [...shares]
-    .filter(([, amount]) => amount > 0)
-    .map(([id, amount]) => ({
+  const items: PlanItem[] = [...shares]
+    .filter(([, s]) => s.amount > 0)
+    .map(([id, s]) => ({
       employee_id: id,
-      amount,
+      amount: s.amount,
       hours_worked: hours[id] ?? null,
       role: byId.get(id)?.position ?? null,
       manually_edited: input.manual !== null,
+      applied_rule: s.rule,
     }));
   if (input.status === 'approved' && (items.length === 0 || input.totalCents === 0)) {
     fail('INVALID_ARGUMENTS', 'An approved split needs shares and a total more than $0.');
   }
-  const exclusions = [...input.exclude].map(([employee_id, reason]) => ({ employee_id, reason }));
+  const exclusions = [...exclude].map(([employee_id, x]) => ({ employee_id, reason: x.reason }));
   return {
     split,
+    method: pool.method,
+    tipSource: pool.tipSource,
     items,
     exclusions,
     view: {
@@ -362,23 +528,45 @@ async function planAllocation(ctx: WebToolContext, input: AllocateInput): Promis
       split_date: input.day,
       existing_split: split ? { id: split.id, status: split.status, total: dollars(split.total_amount as number) } : null,
       total: dollars(input.totalCents),
-      share_method: input.method,
+      share_method: pool.method,
+      tip_source: pool.tipSource,
       status: input.status,
       shares: items.map((i) => ({
-        employee: { id: i.employee_id, name: byId.get(i.employee_id)?.name ?? null },
+        employee: nameOf(i.employee_id),
         hours: i.hours_worked,
         amount: dollars(i.amount),
+        ...(i.applied_rule ? { applied_rule: i.applied_rule } : {}),
       })),
-      excluded: exclusions.map((x) => ({
-        employee: { id: x.employee_id, name: byId.get(x.employee_id)?.name ?? null },
-        hours: hours[x.employee_id] ?? 0,
+      excluded: [...exclude].map(([id, x]) => ({
+        employee: nameOf(id),
+        hours: hours[id] ?? 0,
         reason: x.reason,
+        ...(x.fromDraft ? { from_draft: true } : {}),
       })),
+      ...(draft
+        ? {
+            draft_hours_kept: draftHoursKept,
+            put_back: putBack,
+            stored_exclusions_dropped: droppedStored,
+          }
+        : {}),
+      ...(notes.length > 0 ? { notes } : {}),
     },
   };
 }
 
 const SPLIT_KEY = (day: string) => `split:${day}`;
+
+/**
+ * The fingerprint of the split of the day. The token row reuses the fields of
+ * PreviewFingerprint with other contents:
+ *   updated_at   the stamp of the split, or 'none' for a new split
+ *   shifts_hash  the id of the split, or 'none' (not a shift hash)
+ *   claims_hash  the hash of the planned items and exclusions (not a claims hash)
+ */
+function splitFingerprint(split: Row | null): { id: string; stamp: string } {
+  return split ? { id: String(split.id), stamp: rowStamp(split) } : { id: 'none', stamp: 'none' };
+}
 
 async function allocateTips(args: Row, ctx: WebToolContext): Promise<ToolResult> {
   const input = readAllocate(args);
@@ -386,13 +574,16 @@ async function allocateTips(args: Row, ctx: WebToolContext): Promise<ToolResult>
     split_date: input.day,
     total: input.totalCents,
     method: input.method,
-    amounts: input.manual ? [...input.manual].sort() : null,
-    exclude: [...input.exclude].sort(),
+    amounts: input.manual ? [...input.manual].sort(([a], [b]) => a.localeCompare(b)) : null,
+    exclude: [...input.exclude].sort(([a], [b]) => a.localeCompare(b)),
+    put_back: input.putBack,
+    recompute_hours: input.recomputeHours,
     status: input.status,
     tip_source: input.tipSource,
     notes: input.notes,
   };
-  const planHash = (plan: Plan) => canonicalArgsHash({ items: plan.items, exclusions: plan.exclusions });
+  const planHash = (plan: Plan) =>
+    canonicalArgsHash({ method: plan.method, tip_source: plan.tipSource, items: plan.items, exclusions: plan.exclusions });
 
   return runWriteFlow(ctx.supabase, args, ctx.now, {
     tool: 'allocate_tips',
@@ -400,36 +591,31 @@ async function allocateTips(args: Row, ctx: WebToolContext): Promise<ToolResult>
     tokenIds: [SPLIT_KEY(input.day)],
     preview: async () => {
       const plan = await planAllocation(ctx, input);
+      const fp = splitFingerprint(plan.split);
       return {
-        // The row holds the split stamp ('none' for a new split) and a hash of
-        // the shares, so new hours after the preview give STALE_PREVIEW.
-        rows: [{
-          id: SPLIT_KEY(input.day),
-          updated_at: plan.split ? String(plan.split.updated_at ?? plan.split.created_at) : 'none',
-          claims_hash: await planHash(plan),
-          shifts_hash: plan.split ? String(plan.split.id) : 'none',
-        }],
+        // New hours, a new team, or new pool settings after the preview
+        // change the plan hash and give STALE_PREVIEW.
+        rows: [{ id: SPLIT_KEY(input.day), updated_at: fp.stamp, shifts_hash: fp.id, claims_hash: await planHash(plan) }],
         data: plan.view,
       };
     },
     confirm: async (rows) => {
       const plan = await planAllocation(ctx, input);
       const row = rows[0];
-      const splitId = plan.split ? String(plan.split.id) : 'none';
-      const stamp = plan.split ? String(plan.split.updated_at ?? plan.split.created_at) : 'none';
+      const fp = splitFingerprint(plan.split);
       const fresh =
-        row.shifts_hash === splitId &&
-        (stamp === 'none' ? row.updated_at === 'none' : sameInstant(row.updated_at, stamp)) &&
+        row.shifts_hash === fp.id &&
+        (fp.stamp === 'none' ? row.updated_at === 'none' : sameInstant(row.updated_at, fp.stamp)) &&
         row.claims_hash === (await planHash(plan));
-      if (!fresh) fail('STALE_PREVIEW', 'The split, the hours, or the team changed after the preview. Run the preview again.');
+      if (!fresh) fail('STALE_PREVIEW', 'The split, the hours, the team, or the pool settings changed after the preview. Run the preview again.');
       const res = await ctx.supabase.rpc('mcp_save_tip_split', {
         p_restaurant_id: ctx.restaurantId,
         p_split_date: input.day,
         p_expected_split_id: plan.split ? plan.split.id : null,
         p_expected_updated_at: plan.split ? row.updated_at : null,
         p_total_amount: input.totalCents,
-        p_share_method: input.method,
-        p_tip_source: input.tipSource,
+        p_share_method: plan.method,
+        p_tip_source: plan.tipSource,
         p_notes: input.notes,
         p_status: input.status,
         p_items: plan.items,
@@ -480,7 +666,7 @@ async function reopenTipSplit(args: Row, ctx: WebToolContext): Promise<ToolResul
       const split = await loadSplit(ctx, splitId);
       requireApproved(split);
       return {
-        rows: [{ id: splitId, updated_at: String(split.updated_at ?? split.created_at) }],
+        rows: [{ id: splitId, updated_at: rowStamp(split) }],
         data: {
           tz: ctx.tz,
           split: { id: splitId, split_date: split.split_date, total: dollars(split.total_amount as number), status: split.status },

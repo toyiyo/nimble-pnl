@@ -7,7 +7,8 @@ Date: 2026-12-06. Branch: `claude/easyshiftq-mcp-tools-vawokz`. STE-aligned.
 The connector can read and change most schedule data. Some tasks are still
 possible only in the web app: week templates, employee edits, punch fixes,
 shift swaps, batch edits, trade approval, and two attendance reports. This
-design adds MCP tools for these tasks. The tip pool tools wait for PR 1.
+design adds MCP tools for these tasks. PR 1 (the labor and tip fixes) is the
+base of this PR, so this PR also adds three tip tools (D14).
 
 ## 2. Facts about the existing code
 
@@ -124,6 +125,21 @@ group employees by `area`. An open shift counts until now.
 
 **D13. `get_labor_costs`.** The breakdown leaves out an employee who is not
 active and has 0 hours and 0 cost, unless `include_inactive: true`.
+
+**D14. Tip tools use the split math of the Tips page.** `allocate_tips`,
+`set_tip_pool_participants`, and `reopen_tip_split` need `edit:tips`. The
+supported pool configurations:
+
+| Pool setting | Supported | Behavior |
+|---|---|---|
+| `pooling_model = full_pool`, method `hours` | yes | `calculateTipSplitWithGuarantees` with `calculateTipSplitByHours` from `_shared/labor/tipSplitMath.ts`, the same module as the Tips page. Role percentage guarantees apply. |
+| `pooling_model = full_pool`, method `manual` | yes | The given amounts. No guarantee applies, as with a manual edit on the Tips page. |
+| `pooling_model = full_pool`, method `role` | no | The call must send `share_method` hours or manual. |
+| `pooling_model = percentage_contribution` | no | `TIP_POOL_UNSUPPORTED`. That split also writes `tip_server_earnings` and `tip_pool_allocations`. |
+
+A unit test compares the shares of the tool with the shares of the web math
+for the same input. On a draft split, the tool keeps the typed hours and the
+stored exclusions, as the Tips page does when it opens a draft.
 
 ## 4. Risks
 

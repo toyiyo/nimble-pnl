@@ -15,16 +15,17 @@ import { showTime } from './mcpScheduleWritePreview.ts';
 import { hasCapability } from './tools-registry.ts';
 import {
   assertFresh,
+  type Client,
   dollars,
   fail,
   failFromRpc,
   isRealDay,
+  MAX_TEXT,
   must,
   requireId,
   runHandler,
   runWriteFlow,
   stampOf,
-  type Client,
   type ToolResult,
   type WebToolContext,
 } from './mcpWriteFlow.ts';
@@ -50,7 +51,6 @@ const AMOUNT_OF_TYPE: Record<string, (typeof AMOUNT_FIELDS)[number]> = {
   salary: 'salary_amount',
   contractor: 'contractor_payment_amount',
 };
-const MAX_TEXT = 500;
 /** One million dollars, in cents. A higher amount is a typo. */
 const MAX_AMOUNT_CENTS = 100_000_000;
 

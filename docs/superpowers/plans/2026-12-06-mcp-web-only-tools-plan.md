@@ -78,7 +78,7 @@ STE-aligned. Each step is test first, then code. Each group is one commit.
 
 ## Not in this plan
 
-- Tip pool tools: they wait for PR 1 (`claude/easyshiftq-labor-tip-fixes-vawokz`).
+- Tip pool tools are in this PR after all (design D14). PR 1 is the base.
 - Max weekly hours on `update_employee` (design D6).
 - The pgTAP files are written but not run here. Another session owns the
   local database.

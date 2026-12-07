@@ -1,6 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { hoursOnDay, runTipTool, splitByWeights } from '../../supabase/functions/_shared/mcpTipTools';
+import { hoursOnDay, runTipTool } from '../../supabase/functions/_shared/mcpTipTools';
+import { distributeByRatio } from '../../supabase/functions/_shared/labor/tipSplitMath';
 import { makeFakeSupabase, type Row } from './helpers/fakeMcpSupabase';
+import {
+  calculateTipSplitByHours,
+  calculateTipSplitWithGuarantees,
+  ruleAppliesTo,
+  type GuaranteedParticipant,
+  type RoleAllocationRule,
+} from '@/utils/tipPooling';
 
 const RID = '11111111-1111-4111-8111-111111111111';
 const E1 = 'e1111111-1111-4111-8111-111111111111'; // Ana, in the saved team.
@@ -40,18 +48,40 @@ const PUNCHES: Row[] = [
 
 type RpcFn = (args: Row) => { data: unknown; error: { code?: string; message: string } | null };
 
-function setup(opts: { splits?: Row[]; rpc?: Record<string, RpcFn>; team?: string[]; settings?: boolean } = {}) {
+interface SetupOptions {
+  splits?: Row[];
+  rpc?: Record<string, RpcFn>;
+  team?: string[];
+  settings?: boolean;
+  /** Extra columns of the tip_pool_settings row. */
+  pool?: Row;
+  items?: Row[];
+  exclusions?: Row[];
+  employees?: Row[];
+  maxRows?: number;
+}
+
+function setup(opts: SetupOptions = {}) {
   const fake = makeFakeSupabase({
     tables: {
-      employees: EMPLOYEES,
+      employees: opts.employees ?? EMPLOYEES,
       time_punches: PUNCHES,
       tip_splits: opts.splits ?? [],
-      tip_split_items: [],
+      tip_split_items: opts.items ?? [],
+      tip_split_exclusions: opts.exclusions ?? [],
       tip_pool_settings:
         opts.settings === false
           ? []
-          : [{ id: SETTINGS, restaurant_id: RID, active: true, enabled_employee_ids: opts.team ?? [E1], updated_at: STAMP }],
+          : [{
+              id: SETTINGS,
+              restaurant_id: RID,
+              active: true,
+              enabled_employee_ids: opts.team ?? [E1],
+              updated_at: STAMP,
+              ...opts.pool,
+            }],
     },
+    maxRows: opts.maxRows,
     rpc: {
       mcp_save_tip_split: (args) => ({ data: { split_id: SPLIT, status: args.p_status }, error: null }),
       ...opts.rpc,
@@ -81,12 +111,12 @@ async function confirm(name: string, args: Row, ctx: Ctx) {
   return runTipTool(name, { ...args, confirmed: true, preview_token: preview.preview_token }, ctx);
 }
 
-describe('splitByWeights', () => {
+describe('distributeByRatio', () => {
   it('splits by weight and gives the odd cents by the largest remainder', () => {
-    expect(splitByWeights(10000, [6, 4])).toEqual([6000, 4000]);
-    expect(splitByWeights(100, [1, 1, 1])).toEqual([33, 33, 34]);
-    expect(splitByWeights(100, [0, 0])).toEqual([50, 50]);
-    expect(splitByWeights(100, [])).toEqual([]);
+    expect(distributeByRatio(10000, [6, 4])).toEqual([6000, 4000]);
+    expect(distributeByRatio(100, [1, 1, 1])).toEqual([33, 33, 34]);
+    expect(distributeByRatio(100, [0, 0])).toEqual([50, 50]);
+    expect(distributeByRatio(100, [])).toEqual([]);
   });
 });
 
@@ -324,5 +354,173 @@ describe('hoursOnDay', () => {
 
     expect(hours).toEqual({ [E1]: 6, [E2]: 4, [E3]: 10, [E4]: 2 });
     expect(fake.recorded.reads.filter((r) => r.table === 'time_punches')).toHaveLength(2);
+  });
+});
+
+describe('allocate_tips parity with the Tips page', () => {
+  /** The shares of the Tips page for the same input: Tips.tsx builds the participants this way. */
+  function webShares(totalCents: number, people: { id: string; position: string; hours: number }[], rules: Record<string, RoleAllocationRule>) {
+    const participants: GuaranteedParticipant[] = people.map((p) => {
+      const rule = rules[p.position];
+      return {
+        id: p.id,
+        name: p.id,
+        hours: p.hours,
+        role: p.position,
+        rule: ruleAppliesTo(rule, { poolingModel: 'full_pool', shareMethod: 'hours', hours: p.hours }) ? rule : undefined,
+      };
+    });
+    const result = calculateTipSplitWithGuarantees(totalCents, participants, (pool, subset) =>
+      calculateTipSplitByHours(pool, subset.map((p) => ({ id: p.id, name: p.name, hours: p.hours ?? 0 }))),
+    );
+    return Object.fromEntries(result.shares.map((s) => [s.employeeId, s.amountCents]));
+  }
+
+  it('applies an at_least role guarantee as the Tips page does', async () => {
+    const rules = { Busser: { mode: 'at_least' as const, percentage: 30 } };
+    const { ctx, recorded } = setup({ pool: { role_percentages: rules, pooling_model: 'full_pool' } });
+    const res = await confirm('allocate_tips', { split_date: DAY, total_amount: 100 }, ctx);
+    expect(res.ok).toBe(true);
+    const call = recorded.rpcs.find((r) => r.name === 'mcp_save_tip_split')!;
+    const got = Object.fromEntries((call.args.p_items as Row[]).map((i) => [i.employee_id, i.amount]));
+    const want = webShares(10000, [
+      { id: E1, position: 'Server', hours: 6 },
+      { id: E2, position: 'Server', hours: 4 },
+      { id: E4, position: 'Busser', hours: 2 },
+    ], rules);
+    expect(got).toEqual(want);
+    expect(got[E4]).toBe(3000);
+    const busser = (call.args.p_items as Row[]).find((i) => i.employee_id === E4)!;
+    expect(busser.applied_rule).toEqual(rules.Busser);
+  });
+
+  it('applies an exactly role rule and shows the rule in the preview', async () => {
+    const rules = { Server: { mode: 'exactly' as const, percentage: 25 } };
+    const { ctx } = setup({ pool: { role_percentages: rules } });
+    const data = await ok('allocate_tips', { split_date: DAY, total_amount: 100, preview: true }, ctx);
+    const byName = Object.fromEntries((data.shares as Row[]).map((s) => [(s.employee as Row).name, s]));
+    expect(byName.Ana.amount).toBe(25);
+    expect(byName.Bo.amount).toBe(25);
+    expect(byName.Di.amount).toBe(50);
+    expect(byName.Ana.applied_rule).toEqual(rules.Server);
+  });
+
+  it('gives the same odd cents as the Tips page with no rule', async () => {
+    const { ctx, recorded } = setup();
+    await confirm('allocate_tips', { split_date: DAY, total_amount: 0.05 }, ctx);
+    const call = recorded.rpcs.find((r) => r.name === 'mcp_save_tip_split')!;
+    const got = Object.fromEntries((call.args.p_items as Row[]).map((i) => [i.employee_id, i.amount]));
+    const want = webShares(5, [
+      { id: E1, position: 'Server', hours: 6 },
+      { id: E2, position: 'Server', hours: 4 },
+      { id: E4, position: 'Busser', hours: 2 },
+    ], {});
+    expect(got).toEqual(Object.fromEntries(Object.entries(want).filter(([, v]) => v > 0)));
+  });
+
+  it('refuses a percentage_contribution pool and sends the user to the Tips page', async () => {
+    const { ctx } = setup({ pool: { pooling_model: 'percentage_contribution' } });
+    const error = await err('allocate_tips', { split_date: DAY, total_amount: 100, preview: true }, ctx);
+    expect(error.code).toBe('TIP_POOL_UNSUPPORTED');
+    expect(error.message).toMatch(/Tips page/);
+  });
+
+  it('refuses an hours split when the saved share method is role and no share_method is given', async () => {
+    const { ctx } = setup({ pool: { share_method: 'role' } });
+    const error = await err('allocate_tips', { split_date: DAY, total_amount: 100, preview: true }, ctx);
+    expect(error.code).toBe('INVALID_ARGUMENTS');
+    expect(error.message).toMatch(/role/);
+  });
+
+  it('uses the saved tip_source when the call gives none', async () => {
+    const { ctx, recorded } = setup({ pool: { tip_source: 'pos' } });
+    await confirm('allocate_tips', { split_date: DAY, total_amount: 100 }, ctx);
+    const call = recorded.rpcs.find((r) => r.name === 'mcp_save_tip_split')!;
+    expect(call.args.p_tip_source).toBe('pos');
+  });
+});
+
+describe('allocate_tips on a draft split', () => {
+  const draft = [{ id: SPLIT, restaurant_id: RID, split_date: DAY, status: 'draft', total_amount: 5000, updated_at: STAMP }];
+
+  it('keeps the stored exclusions and the typed hours of the draft, and shows them in the preview', async () => {
+    const { ctx, recorded } = setup({
+      splits: draft,
+      items: [
+        { tip_split_id: SPLIT, employee_id: E1, amount: 2500, hours_worked: 5 },
+        { tip_split_id: SPLIT, employee_id: E2, amount: 2500, hours_worked: 5 },
+      ],
+      exclusions: [{ tip_split_id: SPLIT, restaurant_id: RID, employee_id: E4, reason: 'Trainee shift' }],
+    });
+    const data = await ok('allocate_tips', { split_date: DAY, total_amount: 100, preview: true }, ctx);
+    const shares = (data.shares as Row[]).map((s) => [(s.employee as Row).name, s.hours, s.amount]);
+    expect(shares).toEqual(expect.arrayContaining([['Ana', 5, 50], ['Bo', 5, 50]]));
+    expect(data.excluded).toEqual([{ employee: { id: E4, name: 'Di' }, hours: 2, reason: 'Trainee shift', from_draft: true }]);
+    expect(data.draft_hours_kept).toEqual(expect.arrayContaining([{ employee: { id: E1, name: 'Ana' }, hours: 5, punch_hours: 6 }]));
+    const res = await runTipTool('allocate_tips', { split_date: DAY, total_amount: 100, confirmed: true, preview_token: data.preview_token }, ctx);
+    expect(res.ok).toBe(true);
+    const call = recorded.rpcs.find((r) => r.name === 'mcp_save_tip_split')!;
+    expect(call.args.p_exclusions).toEqual([{ employee_id: E4, reason: 'Trainee shift' }]);
+  });
+
+  it('puts a stored exclusion back with put_back and lists it in the preview', async () => {
+    const { ctx } = setup({
+      splits: draft,
+      exclusions: [{ tip_split_id: SPLIT, restaurant_id: RID, employee_id: E4, reason: 'Trainee shift' }],
+    });
+    const data = await ok('allocate_tips', { split_date: DAY, total_amount: 120, put_back: [E4], preview: true }, ctx);
+    expect((data.shares as Row[]).map((s) => (s.employee as Row).name).sort()).toEqual(['Ana', 'Bo', 'Di']);
+    expect(data.put_back).toEqual([{ employee: { id: E4, name: 'Di' }, reason: 'Trainee shift' }]);
+  });
+
+  it('uses the punch hours with recompute_hours', async () => {
+    const { ctx } = setup({ splits: draft, items: [{ tip_split_id: SPLIT, employee_id: E1, amount: 5000, hours_worked: 5 }] });
+    const data = await ok('allocate_tips', { split_date: DAY, total_amount: 120, recompute_hours: true, preview: true }, ctx);
+    const ana = (data.shares as Row[]).find((s) => (s.employee as Row).name === 'Ana')!;
+    expect(ana.hours).toBe(6);
+  });
+});
+
+describe('tip tool reads', () => {
+  it('reads every employee page past the 1000-row cap', async () => {
+    const filler = Array.from({ length: 1001 }, (_, i) => ({
+      id: `f${String(i).padStart(7, '0')}-0000-4000-8000-000000000000`,
+      restaurant_id: RID,
+      name: `A${String(i).padStart(4, '0')}`,
+      position: 'Host',
+      status: 'inactive',
+      compensation_type: 'hourly',
+      tip_eligible: true,
+    }));
+    const { ctx } = setup({ employees: [...filler, ...EMPLOYEES], maxRows: 1000 });
+    const data = await ok('allocate_tips', { split_date: DAY, total_amount: 120, preview: true }, ctx);
+    expect((data.shares as Row[]).map((s) => (s.employee as Row).name).sort()).toEqual(['Ana', 'Bo', 'Di']);
+  });
+
+  it('rounds the hours to 1 decimal, as the Tips page does', async () => {
+    const fake = makeFakeSupabase({
+      tables: { time_punches: [punch('q1', E1, '2026-12-05T22:00:00Z', 'clock_in'), punch('q2', E1, '2026-12-05T23:20:00Z', 'clock_out')] },
+    });
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+    expect(await hoursOnDay(ctx, DAY)).toEqual({ [E1]: 1.3 });
+  });
+
+  it('names employee_ids[i] for a bad id', async () => {
+    const error = await err('set_tip_pool_participants', { employee_ids: [E1, 'nope'], preview: true }, setup().ctx);
+    expect(error.message).toBe('employee_ids[1] must be a UUID.');
+  });
+
+  it('never reads a split, an item, or an exclusion of another restaurant', async () => {
+    const OTHER = '99999999-9999-4999-8999-999999999999';
+    const { ctx, recorded } = setup({
+      splits: [{ id: SPLIT, restaurant_id: OTHER, split_date: DAY, status: 'approved', total_amount: 5000, updated_at: STAMP }],
+    });
+    const data = await ok('allocate_tips', { split_date: DAY, total_amount: 120, preview: true }, ctx);
+    expect(data.existing_split).toBeNull();
+    for (const table of ['employees', 'tip_splits', 'tip_pool_settings']) {
+      for (const read of recorded.reads.filter((r) => r.table === table)) {
+        expect(read.filters).toContainEqual(['eq', 'restaurant_id', RID]);
+      }
+    }
   });
 });

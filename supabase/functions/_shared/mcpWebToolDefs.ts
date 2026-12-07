@@ -2,12 +2,24 @@
  * The definitions and the gates of the web-only MCP tools.
  * Design: docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md D3.
  *
- * This file has no runtime imports. `tools-registry.ts` imports it, and the
- * tool modules import `tools-registry.ts`. A runtime import here would make a
+ * This file has one runtime import: `mcpWebToolLimits.ts`, which has no
+ * imports. `tools-registry.ts` imports this file, and the tool modules import
+ * `tools-registry.ts`. A runtime import of a tool module here would make a
  * cycle (see `mcpScheduleWriteToolDefs.ts`).
  */
 
 import type { ToolDefinition } from './tools-registry.ts';
+import {
+  ATTENDANCE_RULES,
+  COVERAGE_MIN_MINUTES_DEFAULT,
+  COVERAGE_MIN_MINUTES_MAX,
+  DAY_NAMES,
+  MAX_BATCH_CHANGES,
+  MAX_TEXT,
+  PUNCH_TYPES,
+  TEMPLATE_MAX_BREAK_MINUTES,
+  TRADE_STATUSES,
+} from './mcpWebToolLimits.ts';
 
 /** A capability gate (`user_has_capability`) or a role gate (`user_restaurants.role`). */
 export type WebToolGate =
@@ -41,7 +53,7 @@ const WRITE_STEPS =
 
 const DAY_PROPERTY = {
   type: 'string',
-  enum: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+  enum: [...DAY_NAMES],
   description: 'The day of the template week.',
 };
 
@@ -50,9 +62,9 @@ const ENTRY_FIELDS = {
   day: DAY_PROPERTY,
   start: { type: 'string', description: 'Start "HH:MM", 24 h, restaurant local time.' },
   end: { type: 'string', description: 'End "HH:MM", 24 h. An end at or before the start ends on the next day.' },
-  break_minutes: { type: 'integer', minimum: 0, maximum: 480, description: 'The unpaid break in minutes.' },
+  break_minutes: { type: 'integer', minimum: 0, maximum: TEMPLATE_MAX_BREAK_MINUTES, description: 'The unpaid break in minutes.' },
   position: { type: 'string', description: 'The position, for example "Server". Max 100 characters.' },
-  notes: { type: ['string', 'null'], description: 'Notes. Max 500 characters. null clears them.' },
+  notes: { type: ['string', 'null'], description: `Notes. Max ${MAX_TEXT} characters. null clears them.` },
 };
 
 export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
@@ -163,7 +175,7 @@ export const EMPLOYEE_TOOL_DEFINITIONS: ToolDefinition[] = [
         position: { type: 'string', description: 'The position, for example "Server".' },
         area: { type: ['string', 'null'], description: 'The area, for example "Kitchen". null clears it.' },
         employment_type: { type: 'string', enum: ['full_time', 'part_time'] },
-        notes: { type: ['string', 'null'], description: 'Notes. Max 500 characters. null clears them.' },
+        notes: { type: ['string', 'null'], description: `Notes. Max ${MAX_TEXT} characters. null clears them.` },
         hire_date: { type: 'string', format: 'date', description: 'The hire date, YYYY-MM-DD.' },
         tip_eligible: { type: 'boolean', description: 'true: the employee gets tips.' },
         requires_time_punch: { type: 'boolean', description: 'true: the employee clocks in and out.' },
@@ -194,7 +206,7 @@ export const EMPLOYEE_TOOL_DEFINITIONS: ToolDefinition[] = [
       properties: {
         employee_id: EMPLOYEE_ID,
         status: { type: 'string', enum: ['active', 'inactive'], description: 'The new status.' },
-        reason: { type: 'string', description: 'The reason for a deactivation. Max 500 characters.' },
+        reason: { type: 'string', description: `The reason for a deactivation. Max ${MAX_TEXT} characters.` },
         termination_date: {
           type: 'string',
           format: 'date',
@@ -211,8 +223,8 @@ export const EMPLOYEE_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
 ];
 
-const REASON = { type: 'string', description: 'Why the punch changes, for the audit log. Required. Max 500 characters.' };
-const PUNCH_TYPE = { type: 'string', enum: ['clock_in', 'clock_out', 'break_start', 'break_end'] };
+const REASON = { type: 'string', description: `Why the punch changes, for the audit log. Required. Max ${MAX_TEXT} characters.` };
+const PUNCH_TYPE = { type: 'string', enum: [...PUNCH_TYPES] };
 const PUNCH_TIME = { type: 'string', description: 'Restaurant local time "YYYY-MM-DDTHH:MM", 24 h.' };
 const PUNCH_ID = {
   type: 'string',
@@ -232,7 +244,7 @@ export const TIME_PUNCH_TOOL_DEFINITIONS: ToolDefinition[] = [
         employee_id: { type: 'string', description: 'The id of the employee.' },
         punch_type: PUNCH_TYPE,
         punch_time: PUNCH_TIME,
-        notes: { type: 'string', description: 'A note on the punch. Max 500 characters.' },
+        notes: { type: 'string', description: `A note on the punch. Max ${MAX_TEXT} characters.` },
         reason: REASON,
         ...FLOW_PROPERTIES,
       },
@@ -277,7 +289,7 @@ const SHIFT_CHANGE_FIELDS = {
   notes: { type: ['string', 'null'], description: 'New notes. null clears them.' },
 };
 const TRADE_ID = { type: 'string', description: 'The id of the trade (from list_shift_trades).' };
-const MANAGER_NOTE = { type: 'string', description: 'A note to the employees. Max 500 characters.' };
+const MANAGER_NOTE = { type: 'string', description: `A note to the employees. Max ${MAX_TEXT} characters.` };
 
 export const SHIFT_BATCH_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
@@ -298,7 +310,7 @@ export const SHIFT_BATCH_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'batch_update_shifts',
     description:
-      'Change 1 to 50 shifts in one atomic write: all the changes or none. Each shift can occur one time. The ' +
+      `Change 1 to ${MAX_BATCH_CHANGES} shifts in one atomic write: all the changes or none. Each shift can occur one time. The ` +
       'preview lists the conflicts of each shift after all the changes, and the labor change. One preview_token ' +
       `covers the whole batch. ${PENDING_STEPS} ${WRITE_STEPS}`,
     parameters: {
@@ -307,7 +319,7 @@ export const SHIFT_BATCH_TOOL_DEFINITIONS: ToolDefinition[] = [
         changes: {
           type: 'array',
           minItems: 1,
-          maxItems: 50,
+          maxItems: MAX_BATCH_CHANGES,
           description: 'The changes. Give the shift_id and only the fields to change.',
           items: {
             type: 'object',
@@ -330,7 +342,7 @@ export const SHIFT_BATCH_TOOL_DEFINITIONS: ToolDefinition[] = [
       properties: {
         status: {
           type: 'string',
-          enum: ['pending_approval', 'open', 'approved', 'rejected', 'cancelled', 'all'],
+          enum: [...TRADE_STATUSES, 'all'],
           description: 'Which trades. Default pending_approval.',
         },
         limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Max rows (default 50).' },
@@ -375,7 +387,7 @@ const EXCLUDE_PROPERTY = {
     type: 'object',
     properties: {
       employee_id: { type: 'string', description: 'The id of the employee.' },
-      reason: { type: 'string', description: 'Why the employee gets no share. Max 500 characters.' },
+      reason: { type: 'string', description: `Why the employee gets no share. Max ${MAX_TEXT} characters.` },
     },
     required: ['employee_id', 'reason'],
   },
@@ -400,17 +412,24 @@ export const TIP_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'allocate_tips',
     description:
-      'Split the tips of one day and save the split as a draft or approved, as the Tips page does. hours: the ' +
-      'saved team plus each eligible employee with hours, by hours worked on the restaurant day. manual: the given ' +
-      'amounts. Each eligible employee with hours who gets no share needs an exclude entry with a reason, else the ' +
-      'call gives TIP_PARTICIPANT_MISSING with the list. The split, the shares, and the exclusions are one atomic ' +
-      `write. An approved split must be reopened first. An archived split is locked. ${WRITE_STEPS}`,
+      'Split the tips of one day and save the split as a draft or approved, with the split math of the Tips page. ' +
+      'Only a full pool: a percentage contribution pool gives TIP_POOL_UNSUPPORTED (use the Tips page). hours: the ' +
+      'saved team plus each eligible employee with hours, by hours worked on the restaurant day (1 decimal), with ' +
+      'the role percentage guarantees of the pool settings. manual: the given amounts. Each eligible employee with ' +
+      'hours who gets no share needs an exclude entry with a reason, else the call gives TIP_PARTICIPANT_MISSING ' +
+      'with the list. On a draft split, the typed hours and the stored exclusions of the draft stay, and the preview ' +
+      'lists them. The split, the shares, and the exclusions are one atomic write. An approved split must be ' +
+      `reopened first. An archived split is locked. ${WRITE_STEPS}`,
     parameters: {
       type: 'object',
       properties: {
         split_date: { type: 'string', format: 'date', description: 'The restaurant day, YYYY-MM-DD.' },
         total_amount: { type: 'number', description: 'The tips to split, in dollars.' },
-        share_method: { type: 'string', enum: ['hours', 'manual'], description: 'Default hours.' },
+        share_method: {
+          type: 'string',
+          enum: ['hours', 'manual'],
+          description: 'Default hours. A pool with the saved share method role needs an explicit value.',
+        },
         amounts: {
           type: 'array',
           description: 'For manual: the share of each employee in dollars. The sum must be total_amount.',
@@ -422,8 +441,21 @@ export const TIP_TOOL_DEFINITIONS: ToolDefinition[] = [
         },
         exclude: EXCLUDE_PROPERTY,
         status: { type: 'string', enum: ['draft', 'approved'], description: 'Default draft. approved puts the tips in payroll.' },
-        tip_source: { type: 'string', enum: ['manual', 'pos'], description: 'Where the total comes from. Default manual.' },
-        notes: { type: 'string', description: 'Notes on the split. Max 500 characters.' },
+        tip_source: {
+          type: 'string',
+          enum: ['manual', 'pos'],
+          description: 'Where the total comes from. Default: the saved tip source of the pool.',
+        },
+        put_back: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Employee ids with a stored exclusion on the draft split to put back in the split.',
+        },
+        recompute_hours: {
+          type: 'boolean',
+          description: 'true: use the punch hours for all. Default false: the typed hours of a draft split stay.',
+        },
+        notes: { type: 'string', description: `Notes on the split. Max ${MAX_TEXT} characters.` },
         ...FLOW_PROPERTIES,
       },
       required: ['split_date', 'total_amount'],
@@ -454,10 +486,13 @@ export const REPORT_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'get_attendance_exceptions',
     description:
-      'Find the attendance problems of a date range: the schedule against the time punches. Flags: late_in and ' +
-      'early_in (more than 10 min), late_out (more than 30 min), early_out (more than 10 min), no_show, ' +
-      'unscheduled_punch, long_day (more than 10 h worked on one day), and overtime_week (more than 40 h in the ' +
-      'Monday-to-Sunday week). Each shift and punch is on the restaurant day of its start. Times are restaurant ' +
+      'Find the attendance problems of a date range: the schedule against the time punches. Flags: ' +
+      `late_in (more than ${ATTENDANCE_RULES.lateInMinutes} min), early_in (more than ${ATTENDANCE_RULES.earlyInMinutes} min), ` +
+      `late_out (more than ${ATTENDANCE_RULES.lateOutMinutes} min), early_out (more than ${ATTENDANCE_RULES.earlyOutMinutes} min), ` +
+      'no_show, missing_clock_out (a clock-in with no clock-out; it counts as a match for the shift), ' +
+      `unscheduled_punch, long_day (more than ${ATTENDANCE_RULES.longDayHours} h worked on one day), and overtime_week ` +
+      `(more than ${ATTENDANCE_RULES.overtimeWeekHours} h in the Monday-to-Sunday week). ` +
+      'Each shift and punch is on the restaurant day of its start. Times are restaurant ' +
       'local time, with a tz field. Read only.',
     parameters: {
       type: 'object',
@@ -478,7 +513,10 @@ export const REPORT_TOOL_DEFINITIONS: ToolDefinition[] = [
       properties: {
         ...RANGE_PROPERTIES,
         area: { type: 'string', description: 'Only this area, for example FOH or BOH.' },
-        min_minutes: { type: 'integer', description: 'The shortest gap in the result, 1 to 240. Default 15.' },
+        min_minutes: {
+          type: 'integer',
+          description: `The shortest gap in the result, 1 to ${COVERAGE_MIN_MINUTES_MAX}. Default ${COVERAGE_MIN_MINUTES_DEFAULT}.`,
+        },
       },
     },
   },

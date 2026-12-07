@@ -57,8 +57,7 @@ import { fetchNetSales, sumMonthlyFoodCost } from "../_shared/financialAggregate
 import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
 import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, normalizeAccountType, resolveCategoryRef, type CategoryRow } from "../_shared/categoryLookup.ts";
 import type { LaborEmployee } from "../_shared/labor/types.ts";
-import { dayTokens } from "../_shared/labor/dateOnly.ts";
-import { OVERNIGHT_BUFFER_HOURS } from "../_shared/labor/punchWindow.ts";
+import { restaurantLaborWindow } from "../_shared/labor/restaurantLaborWindow.ts";
 import { omitIdleInactive } from "../_shared/labor/omitIdleInactive.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
@@ -128,30 +127,6 @@ function pickLaborOmittedReason(access: {
   if (!access.hasPayRates) return PAY_HIDDEN_REASON;
   if (!access.hasLaborCapability) return LABOR_CAPABILITY_REASON;
   return undefined;
-}
-
-/**
- * The labor window of a restaurant-day range. Labor and sales use the same
- * restaurant days.
- * - fetchStart / fetchEnd: instants for the time_punches filter. fetchEnd
- *   adds the overnight look-ahead so a shift that ends after midnight on the
- *   last day still pairs whole.
- * - windowStart / windowEnd: the instants of the first and last restaurant
- *   day, for engines that filter work periods by instant.
- * - dayStart / dayEnd: day tokens (local midnight fields) for the engine day
- *   list.
- */
-function restaurantLaborWindow(startDay: string, endDay: string, timeZone: string) {
-  const bounds = restaurantDayBounds(startDay, endDay, timeZone);
-  const { dayStart, dayEnd } = dayTokens(startDay, endDay);
-  return {
-    fetchStart: bounds.start,
-    fetchEnd: new Date(bounds.end.getTime() + OVERNIGHT_BUFFER_HOURS * 3600 * 1000),
-    windowStart: bounds.start,
-    windowEnd: bounds.end,
-    dayStart,
-    dayEnd,
-  };
 }
 
 /**
@@ -2626,12 +2601,15 @@ async function executeGetTipSummary(
 
   // Eligible employees with hours on a split day who got no share and have
   // no exclusion reason: the same rule as the web Tips page.
-  const { fetchTipPoolGaps } = await import('../_shared/tipPoolGaps.ts');
-  const eligibleWithHoursNotInPool = await fetchTipPoolGaps(supabase, {
+  // A failure of this check must not remove the totals above. On a failure
+  // the field is null (not checked), never [] (checked, no gaps).
+  const { fetchTipPoolGapsOrNull } = await import('../_shared/tipPoolGaps.ts');
+  const gapCheck = await fetchTipPoolGapsOrNull(supabase, {
     restaurantId,
     splits: allSplits,
     timeZone: restaurantTimeZone,
   });
+  const eligibleWithHoursNotInPool = gapCheck.rows;
 
   return {
     ok: true,
@@ -2652,12 +2630,15 @@ async function executeGetTipSummary(
         .slice(0, 10),
       tz: restaurantTimeZone,
       eligible_with_hours_not_in_pool: eligibleWithHoursNotInPool,
+      ...(gapCheck.error ? { eligible_with_hours_not_in_pool_error: gapCheck.error } : {}),
     },
     evidence: [
       { table: 'tip_splits', summary: `${allSplits.length} tip splits from ${startDateStr} to ${endDateStr}` },
       {
         table: 'time_punches',
-        summary: `${eligibleWithHoursNotInPool.length} tip-eligible employee-days with hours and no share (${restaurantTimeZone} days)`,
+        summary: eligibleWithHoursNotInPool
+          ? `${eligibleWithHoursNotInPool.length} tip-eligible employee-days with hours and no share (${restaurantTimeZone} days)`
+          : `The check for tip-eligible employees with hours and no share failed: ${gapCheck.error}`,
       },
     ],
   };

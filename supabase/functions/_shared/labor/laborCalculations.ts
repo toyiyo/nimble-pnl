@@ -260,13 +260,6 @@ export function calculateEmployeePeriodCost(
 // Shared Logic
 // ============================================================================
 
-/**
- * Add fixed (salary/contractor) costs to each day of the range. Each day uses
- * the compensation snapshot in effect on that day (fixedCostCentsForDay), so
- * a mid-period change of type charges each day by its own type. Returns the
- * ids of the employees that got a cost above zero, so the bucket count and
- * the bucket cost come from one set.
- */
 /** True when the record or any history row of the employee has the type. */
 function canHaveCompensationType(employee: LaborEmployee, type: 'salary' | 'contractor'): boolean {
   return (
@@ -275,6 +268,13 @@ function canHaveCompensationType(employee: LaborEmployee, type: 'salary' | 'cont
   );
 }
 
+/**
+ * Add fixed (salary/contractor) costs to each day of the range. Each day uses
+ * the compensation snapshot in effect on that day (fixedCostCentsForDay), so
+ * a mid-period change of type charges each day by its own type. Returns the
+ * ids of the employees that got a cost above zero, so the bucket count and
+ * the bucket cost come from one set.
+ */
 function distributeFixedCosts(
   employees: LaborEmployee[],
   dateStrings: string[],

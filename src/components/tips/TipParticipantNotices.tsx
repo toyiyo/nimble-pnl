@@ -21,7 +21,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
-import { UserMinus, UserPlus, Users } from 'lucide-react';
+import { Undo2, UserMinus, UserPlus, Users } from 'lucide-react';
 
 import { MAX_EXCLUSION_REASON_LENGTH as MAX_REASON_LENGTH } from '@/hooks/useTipSplits';
 
@@ -60,6 +60,53 @@ export function TipExclusionsErrorAlert({ onRetry }: Readonly<{ onRetry: () => v
         Try again
       </Button>
     </Alert>
+  );
+}
+
+/**
+ * The people left out of this split with a reason, each with a "Put back"
+ * button. It shows for each share method, so a person left out in a 'By
+ * role' or 'Manual' split can come back without a change to 'Hours worked'.
+ */
+export function TipLeftOutList({
+  people,
+  onPutBack,
+}: Readonly<{
+  people: Array<{ id: string; name: string; reason: string }>;
+  onPutBack: (id: string) => void;
+}>) {
+  if (people.length === 0) return null;
+  return (
+    <section
+      aria-labelledby="tip-left-out-title"
+      className="rounded-xl border border-border/40 bg-muted/30 overflow-hidden"
+    >
+      <div className="px-4 py-3 border-b border-border/40 bg-muted/50">
+        <h3 id="tip-left-out-title" className="text-[13px] font-semibold text-foreground">
+          Left out of this split
+        </h3>
+      </div>
+      <ul className="divide-y divide-border/40">
+        {people.map((person) => (
+          <li key={person.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+            <div className="min-w-0">
+              <p className="text-[14px] font-medium text-foreground truncate">{person.name}</p>
+              <p className="text-[13px] text-muted-foreground truncate">{person.reason}</p>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => onPutBack(person.id)}
+              aria-label={`Put ${person.name} back in tips`}
+              className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground shrink-0"
+            >
+              <Undo2 className="h-4 w-4 mr-1.5" />
+              Put back
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

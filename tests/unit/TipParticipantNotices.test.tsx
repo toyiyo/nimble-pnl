@@ -6,6 +6,7 @@ import {
   TipAutoAddedBanner,
   TipExclusionReasonDialog,
   TipExclusionsErrorAlert,
+  TipLeftOutList,
 } from '@/components/tips/TipParticipantNotices';
 
 describe('TipAutoAddedBanner', () => {
@@ -96,5 +97,20 @@ describe('TipExclusionsErrorAlert', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('You cannot save until they load.');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TipLeftOutList', () => {
+  it('renders nothing with nobody left out', () => {
+    const { container } = render(<TipLeftOutList people={[]} onPutBack={vi.fn()} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('shows each reason and puts a person back', () => {
+    const onPutBack = vi.fn();
+    render(<TipLeftOutList people={[{ id: 'a', name: 'Al', reason: 'trainee' }]} onPutBack={onPutBack} />);
+    expect(screen.getByRole('region', { name: 'Left out of this split' })).toHaveTextContent('trainee');
+    fireEvent.click(screen.getByRole('button', { name: 'Put Al back in tips' }));
+    expect(onPutBack).toHaveBeenCalledWith('a');
   });
 });

@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { exclusionsToStore, reasonedExclusionIds } from '@/utils/tipExclusions';
+import {
+  exclusionsSaveBlock,
+  exclusionsToSend,
+  exclusionsToStore,
+  hoursSignature,
+  isTipGridEmployee,
+  leftOutWithReason,
+  reasonedExclusionIds,
+  tipBannerEmployeeIds,
+} from '@/utils/tipExclusions';
 
 describe('reasonedExclusionIds', () => {
   it('returns only the people with a reason that is not blank', () => {
@@ -18,5 +27,86 @@ describe('exclusionsToStore', () => {
 
   it('skips blank reasons and trims the stored reason', () => {
     expect(exclusionsToStore({ a: '  trainee ', b: '' })).toEqual([{ employee_id: 'a', reason: 'trainee' }]);
+  });
+});
+
+describe('exclusionsToSend', () => {
+  it('sends nothing when there is no reason and no stored row', () => {
+    // The save then does not touch tip_split_exclusions at all.
+    expect(exclusionsToSend({ a: '' }, 0)).toBeUndefined();
+  });
+
+  it('sends an empty list when stored rows must be deleted', () => {
+    expect(exclusionsToSend({}, 2)).toEqual([]);
+  });
+
+  it('sends the reasons when there are some', () => {
+    expect(exclusionsToSend({ a: 'trainee' }, 0)).toEqual([{ employee_id: 'a', reason: 'trainee' }]);
+  });
+});
+
+describe('leftOutWithReason', () => {
+  it('lists people with a reason in employee order', () => {
+    const employees = [
+      { id: 'b', name: 'Bea' },
+      { id: 'a', name: 'Al' },
+      { id: 'c', name: 'Cy' },
+    ];
+    expect(leftOutWithReason({ a: ' trainee ', c: '', b: 'not tipped' }, employees)).toEqual([
+      { id: 'b', name: 'Bea', reason: 'not tipped' },
+      { id: 'a', name: 'Al', reason: 'trainee' },
+    ]);
+  });
+});
+
+describe('isTipGridEmployee', () => {
+  const ctx = {
+    selectedIds: new Set(['in']),
+    savedTeamIds: new Set(['team']),
+    excluded: { out: '' },
+    hoursByEmployee: { worked: 4, tiny: 0.01 },
+  };
+
+  it('keeps a team member with 0 hours after an uncheck', () => {
+    expect(isTipGridEmployee('team', ctx)).toBe(true);
+  });
+
+  it('keeps people in the split, people left out, and people with hours', () => {
+    expect(['in', 'out', 'worked'].map((id) => isTipGridEmployee(id, ctx))).toEqual([true, true, true]);
+  });
+
+  it('skips a person with hours below the threshold and no other link', () => {
+    expect(isTipGridEmployee('tiny', ctx)).toBe(false);
+    expect(isTipGridEmployee('nobody', ctx)).toBe(false);
+  });
+});
+
+describe('tipBannerEmployeeIds', () => {
+  const resolved = { autoAddedIds: ['a', 'b'], newlyAddedIds: ['b'] };
+
+  it('names the newly added people when the previous split loaded', () => {
+    expect(tipBannerEmployeeIds(resolved, false)).toEqual(['b']);
+  });
+
+  it('names everyone the system added when the previous split did not load', () => {
+    expect(tipBannerEmployeeIds({ ...resolved, newlyAddedIds: [] }, true)).toEqual(['a', 'b']);
+  });
+});
+
+describe('hoursSignature', () => {
+  it('does not change with key order or zero entries', () => {
+    expect(hoursSignature({ b: 2, a: 1, c: 0 })).toBe(hoursSignature({ a: 1, b: 2 }));
+  });
+
+  it('changes when an hour value changes', () => {
+    expect(hoursSignature({ a: 1 })).not.toBe(hoursSignature({ a: 1.5 }));
+  });
+});
+
+describe('exclusionsSaveBlock', () => {
+  it('blocks on a read error first, then while the seed waits', () => {
+    expect(exclusionsSaveBlock({ exclusionsError: new Error('x'), exclusionsPending: true })).toBe('error');
+    expect(exclusionsSaveBlock({ exclusionsError: null, exclusionsPending: true })).toBe('pending');
+    expect(exclusionsSaveBlock({ exclusionsError: null, exclusionsPending: false })).toBeNull();
   });
 });

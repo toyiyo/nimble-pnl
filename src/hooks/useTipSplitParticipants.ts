@@ -32,6 +32,9 @@ export async function fetchPreviousSplitEmployeeIds(
   return items.map((item) => item.employee_id);
 }
 
+/** One shared empty list, so the result keeps the same reference between renders. */
+const NO_EXCLUSIONS: SavedTipSplitExclusion[] = [];
+
 /** The saved exclusions (employee and reason) of one split. */
 export async function fetchSplitExclusions(splitId: string): Promise<SavedTipSplitExclusion[]> {
   const { data, error } = await supabase
@@ -72,7 +75,7 @@ export function useTipSplitParticipants(
     previousSplitEmployeeIds: previous.data ?? null,
     isPreviousLoading: previous.isLoading,
     previousError: previous.error,
-    savedExclusions: exclusions.data ?? [],
+    savedExclusions: exclusions.data ?? NO_EXCLUSIONS,
     isExclusionsLoading: !!splitId && exclusions.isLoading,
     exclusionsError: exclusions.error,
     refetchExclusions: exclusions.refetch,

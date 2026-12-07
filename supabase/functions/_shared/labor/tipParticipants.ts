@@ -47,8 +47,10 @@ export interface MissingTipParticipant {
 /**
  * Hours below this (3 minutes) count as no hours. The Tips page shows hours
  * to 0.1 h, so a smaller value shows as 0.0 h and must not block a save.
+ * The web hours grid, the include toggle, the auto-include rule and the
+ * missing-person check all use this one value.
  */
-const MIN_HOURS = 0.05;
+export const MIN_TIP_HOURS = 0.05;
 
 export function isTipEligible(employee: TipParticipantEmployee): boolean {
   return (
@@ -58,8 +60,8 @@ export function isTipEligible(employee: TipParticipantEmployee): boolean {
   );
 }
 
-function hasHours(hoursByEmployee: Record<string, number>, id: string): boolean {
-  return (hoursByEmployee[id] ?? 0) >= MIN_HOURS;
+export function hasTipHours(hoursByEmployee: Record<string, number>, id: string): boolean {
+  return (hoursByEmployee[id] ?? 0) >= MIN_TIP_HOURS;
 }
 
 export function resolveTipParticipants(input: ResolveTipParticipantsInput): ResolvedTipParticipants {
@@ -80,7 +82,7 @@ export function resolveTipParticipants(input: ResolveTipParticipantsInput): Reso
 
   for (const employee of ordered) {
     if (excluded.has(employee.id)) continue;
-    const worked = hasHours(input.hoursByEmployee, employee.id);
+    const worked = hasTipHours(input.hoursByEmployee, employee.id);
     if (!saved.has(employee.id) && !worked) continue;
 
     selectedIds.push(employee.id);
@@ -104,7 +106,7 @@ export function missingTipParticipants(input: {
   const excluded = new Set(input.excludedIds);
   return input.employees
     .filter(isTipEligible)
-    .filter((e) => hasHours(input.hoursByEmployee, e.id))
+    .filter((e) => hasTipHours(input.hoursByEmployee, e.id))
     .filter((e) => !excluded.has(e.id))
     .filter((e) => (input.shareCentsByEmployee[e.id] ?? 0) <= 0)
     .map((e) => ({ id: e.id, name: e.name, hours: input.hoursByEmployee[e.id] }));

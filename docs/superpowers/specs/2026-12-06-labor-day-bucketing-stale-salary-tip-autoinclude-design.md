@@ -144,6 +144,10 @@ legacy engine. `src/lib/laborPnlAnalytics.ts:376-392` does date math on
    - `newlyAdded` = autoAdded and not in the previous saved split for the
      restaurant. With no previous split, nobody is badged.
    - `missingWithHours` = eligible, hours > 0, share 0, no exclusion reason.
+   - "Hours > 0" means at least `MIN_TIP_HOURS` (0.05 h, 3 minutes) in
+     `tipParticipants.ts`. A shorter punch pair is a clock error, not a
+     shift. The auto-include, the hours grid, the toggle, and the gap check
+     all use `hasTipHours`, so the four use one threshold.
 2. Daily entry screen: a participant checkbox on each hours row. A
    **"New - added automatically"** badge on `newlyAdded` rows. One banner:
    "2 people worked this period and were added to tips: Alfredo Dominguez,
@@ -155,6 +159,9 @@ legacy engine. `src/lib/laborPnlAnalytics.ts:376-392` does date math on
 4. Approve or save: if `missingWithHours` is not empty, show a blocking
    AlertDialog that lists them, with **Add them** and **Exclude anyway**.
    Exclude anyway needs one reason, stored for each person.
+   The check runs only for the `full_pool` model. In the percentage
+   contribution model, a share comes from the role rules, not from hours,
+   so a person with hours and no share is not a gap.
 5. Reopen: a draft or reopened split fills punch hours for eligible employees
    that have no saved item. The saved hours of saved items stay. An `archived`
    (locked) split cannot reopen. This is the existing rule.
@@ -164,14 +171,21 @@ legacy engine. `src/lib/laborPnlAnalytics.ts:376-392` does date math on
    employee and day that has a split, where the employee is eligible, has
    hours on that restaurant-local day, has no share or a $0 share, and has no
    exclusion. Rows: `{employee_id, name, date, hours}`.
+   It also checks only for `full_pool`. `tip_splits` does not store the
+   pooling model, so the check uses the current `tip_pool_settings` model
+   for every split in the range. After a model change, old splits use the
+   new model. A per-split model needs a new column; this is a follow-up.
+   If the check fails, the tool returns the tip data with
+   `eligible_with_hours_not_in_pool: null` and an `_error` field.
 
 ## Decided trade-offs
 
 - Stale history with no row of the current type: the current record governs
   from the oldest history row onward. If the employee really was salaried
   before an unrecorded switch, those past salaried days now read as the
-  current type. The data-fix SQL adds the missing history row, which brings
-  the past days back. The trigger and form fix stop new cases.
+  current type. The PR body has an INSERT template for the missing history
+  row. Jose runs it for each such employee, with the real dates, after the
+  read-only count. The template brings the past days back. The trigger and form fix stop new cases.
 - `tip_eligible` defaults stay `TRUE` in the schema. A migration that flips
   existing managers would write production data on deploy. The PR body has
   that SQL for Jose instead. Corey Trussell ("Operations Manager", hourly,
@@ -300,6 +314,18 @@ earlier section disagree, this section is correct.
     `src/utils/tipPooling.ts:682`.
 
 ### Decided trade-offs (added)
+
+- Two tabs that save the same split at the same time can lose an exclusion
+  reason. The save deletes the stored rows and then inserts its own list,
+  in two requests with no version check (TLC invariant `NoLostReason`).
+  One RPC that saves the split, the items, and the exclusions, and rejects
+  an old `updated_at`, is a follow-up. The same race exists today for
+  `tip_split_items`.
+- An archived split is locked for every role, also the service role. To
+  unlock a split that a user locked by mistake, support adds a migration
+  (or an admin runs SQL in one transaction) that disables
+  `tip_splits_guard_archived`, changes the status, and enables the trigger
+  again.
 
 - The employee save and the history write stay two client calls
   (`EmployeeDialog.tsx:438-470`). A move to one RPC is out of scope. If the

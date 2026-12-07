@@ -6,8 +6,9 @@
  * A week template is a row of `schedule_plan_templates`. Its `shifts` JSONB
  * holds restaurant-local wall clocks with a Monday-anchored `day_offset`.
  * The writes call the RPCs of the Week Templates tab:
- * `update_schedule_plan_template` (one compare-and-set UPDATE) and
- * `apply_schedule_plan_template` (one delete-and-insert call). The time
+ * `update_schedule_plan_template` (one compare-and-set UPDATE). The apply
+ * calls `mcp_apply_week_template`, which applies the template under a lock
+ * for the restaurant week and checks the preview state again. The time
  * helpers port `src/lib/schedulePlanTemplates.ts` to the edge code.
  */
 
@@ -22,10 +23,17 @@ import {
   weeklyHours,
   type HourShift,
 } from './mcpScheduleWritePreview.ts';
-import { rpcConflicts, type EmployeeInfo } from './mcpScheduleWriteTools.ts';
+import { loadEmployees, rpcConflicts, type EmployeeInfo } from './mcpScheduleWriteTools.ts';
 import { findShiftWarnings } from './shiftWarnings.ts';
 import {
+  DAY_NAMES,
+  TEMPLATE_MAX_BREAK_MINUTES,
+  TEMPLATE_MAX_ENTRIES,
+  TEMPLATE_MAX_NAME,
+} from './mcpWebToolLimits.ts';
+import {
   assertFresh,
+  assertFreshBeforeEdit,
   type Client,
   fail,
   HHMM_RE,
@@ -41,11 +49,9 @@ import {
   type WebToolContext,
 } from './mcpWriteFlow.ts';
 
-const DAY_NAMES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 const DAYS_PER_WEEK = 7;
 const STORED_TIME_RE = /^(\d{2}):(\d{2})(?::(\d{2}))?$/;
 const TEMPLATE_COLUMNS = 'id, name, shifts, shift_count, created_at, updated_at';
-const EMPLOYEE_COLUMNS = 'id, name, is_active, date_of_birth, is_minor';
 const SHIFT_COLUMNS = 'id, employee_id, start_time, end_time, break_duration, status, locked, position, updated_at';
 const DAY_MS = 86_400_000;
 
@@ -156,11 +162,19 @@ async function loadTemplate(supabase: Client, restaurantId: string, id: string):
 }
 
 async function loadEmployeeMap(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, EmployeeInfo>> {
-  const unique = [...new Set(ids)];
-  if (unique.length === 0) return new Map();
-  const res = await supabase.from('employees_secure').select(EMPLOYEE_COLUMNS).eq('restaurant_id', restaurantId).in('id', unique);
-  const rows = must<EmployeeInfo[] | null>(res, 'employees') ?? [];
-  return new Map(rows.map((r) => [r.id, r]));
+  const unique = [...new Set(ids)].sort((a, b) => a.localeCompare(b));
+  return unique.length === 0 ? new Map() : loadEmployees(supabase, restaurantId, unique);
+}
+
+/**
+ * A template with more entries than TEMPLATE_MAX_ENTRIES gives
+ * INVALID_ARGUMENTS. The preview makes conflict RPC calls for each entry, so
+ * the limit keeps the preview in the time limit of the connector.
+ */
+function requireEntryLimit(count: number): void {
+  if (count > TEMPLATE_MAX_ENTRIES) {
+    fail('INVALID_ARGUMENTS', `A week template can have at most ${TEMPLATE_MAX_ENTRIES} entries for the connector. This one has ${count}. Use the Week Templates tab.`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -211,15 +225,15 @@ function parseEntry(raw: unknown, where: string, full: boolean): EntryPatch {
   }
   if (has('break_minutes')) {
     const b = raw.break_minutes;
-    if (typeof b !== 'number' || !Number.isInteger(b) || b < 0 || b > 480) {
-      fail('INVALID_ARGUMENTS', `${where}: break_minutes must be a whole number from 0 to 480.`);
+    if (typeof b !== 'number' || !Number.isInteger(b) || b < 0 || b > TEMPLATE_MAX_BREAK_MINUTES) {
+      fail('INVALID_ARGUMENTS', `${where}: break_minutes must be a whole number from 0 to ${TEMPLATE_MAX_BREAK_MINUTES}.`);
     }
     out.break_duration = b;
   }
   if (has('position')) {
     const p = raw.position;
-    if (typeof p !== 'string' || p.trim() === '' || p.trim().length > 100) {
-      fail('INVALID_ARGUMENTS', `${where}: position must be text of 1 to 100 characters.`);
+    if (typeof p !== 'string' || p.trim() === '' || p.trim().length > TEMPLATE_MAX_NAME) {
+      fail('INVALID_ARGUMENTS', `${where}: position must be text of 1 to ${TEMPLATE_MAX_NAME} characters.`);
     }
     out.position = p.trim();
   }
@@ -252,8 +266,8 @@ interface TemplateEdit {
 function readEdit(args: Record<string, unknown>, count: number): TemplateEdit {
   let name: string | null = null;
   if (args.name !== undefined) {
-    if (typeof args.name !== 'string' || args.name.trim() === '' || args.name.trim().length > 100) {
-      fail('INVALID_ARGUMENTS', 'name must be text of 1 to 100 characters.');
+    if (typeof args.name !== 'string' || args.name.trim() === '' || args.name.trim().length > TEMPLATE_MAX_NAME) {
+      fail('INVALID_ARGUMENTS', `name must be text of 1 to ${TEMPLATE_MAX_NAME} characters.`);
     }
     name = args.name.trim();
   }
@@ -286,7 +300,7 @@ function applyEdit(current: TemplateSnapshot[], edit: TemplateEdit, employees: M
     return emp.name;
   };
   const check = (snap: TemplateSnapshot, where: string): TemplateSnapshot => {
-    if (snap.start_time.slice(0, 5) === snap.end_time.slice(0, 5)) fail('INVALID_ARGUMENTS', `${where}: start and end must differ.`);
+    if (hhmmOf(snap.start_time) === hhmmOf(snap.end_time)) fail('INVALID_ARGUMENTS', `${where}: start and end must differ.`);
     return snap;
   };
   const patches = new Map(edit.update.map((u) => [u.index, u.patch]));
@@ -314,12 +328,18 @@ function applyEdit(current: TemplateSnapshot[], edit: TemplateEdit, employees: M
     ));
   const next = [...kept, ...added];
   if (next.length === 0) fail('INVALID_ARGUMENTS', 'A week template needs at least one entry. Delete the template in the app.');
+  requireEntryLimit(next.length);
   return next;
 }
 
 /** Maps the plain errors of the template RPCs (SQLSTATE P0001) to tool errors. */
 function failFromTemplateRpc(error: { code?: string; message?: string }): never {
   const message = error.message ?? '';
+  // The SQLSTATE codes of mcp_apply_week_template.
+  if (error.code === 'PT409') fail('STALE_PREVIEW', 'The template or the shifts of the week changed after the preview. Run the preview again.');
+  if (error.code === '42501') fail('TOOL_PERMISSION_DENIED', 'You do not have edit:scheduling for this restaurant.');
+  if (error.code === 'P0002') fail('NOT_FOUND', message);
+  if (error.code === '22023') fail('INVALID_ARGUMENTS', message);
   if (/changed by another user/i.test(message)) fail('STALE_PREVIEW', 'The template changed after the preview. Run the preview again.');
   if (/not authorized/i.test(message)) fail('TOOL_PERMISSION_DENIED', 'You do not have edit:scheduling for this restaurant.');
   if (/not found/i.test(message)) fail('NOT_FOUND', message);
@@ -366,6 +386,8 @@ async function updateWeekTemplate(args: Record<string, unknown>, ctx: WebToolCon
   const { supabase, restaurantId } = ctx;
   const templateId = requireId(args, 'template_id');
   const current = await loadTemplate(supabase, restaurantId, templateId);
+  // A changed template gives STALE_PREVIEW before the edit is checked against it.
+  assertFreshBeforeEdit(args, templateId, current.updated_at);
   const edit = readEdit(args, current.shifts.length);
   const newIds = [...edit.add.map((a) => a.employee_id!), ...edit.update.flatMap((u) => (u.patch.employee_id ? [u.patch.employee_id] : []))];
   const employees = await loadEmployeeMap(supabase, restaurantId, [...current.shifts.map((s) => s.employee_id), ...newIds]);
@@ -490,6 +512,7 @@ async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolCont
   if (sunday < toBusinessDay(ctx.now, tz)) fail('INVALID_ARGUMENTS', `The week of ${monday} is in the past.`);
 
   const template = await loadTemplate(supabase, restaurantId, templateId);
+  requireEntryLimit(template.shifts.length);
   const built = buildShiftsFromTemplate(template.shifts, monday, tz);
   if (built.length === 0) fail('INVALID_ARGUMENTS', 'The template has no valid entries.');
   const bounds = templateWeekBounds(monday, tz);
@@ -570,12 +593,20 @@ async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolCont
       ]);
       assertFresh(rows, new Map([[templateId, templateNow.updated_at]]));
       if (rows[0].shifts_hash !== (await weekHash(again))) fail('STALE_PREVIEW', 'The shifts of the week changed after the preview. Run the preview again.');
-      const res = await supabase.rpc('apply_schedule_plan_template', {
+      // The RPC locks the restaurant week and checks this state again, so a
+      // shift that the preview did not show is not deleted, and a second
+      // confirm of the same preview gives PT409.
+      const res = await supabase.rpc('mcp_apply_week_template', {
         p_restaurant_id: restaurantId,
+        p_template_id: templateId,
+        p_expected_template_updated_at: stampOf(rows, templateId),
         p_target_start: bounds.start,
         p_target_end: bounds.end,
         p_shifts: built.map(({ index: _index, ...shift }) => shift),
         p_merge_mode: mode,
+        p_expected_shifts: [...again]
+          .sort((a, b) => a.id.localeCompare(b.id))
+          .map((s) => ({ id: s.id, updated_at: s.updated_at })),
       });
       if (res.error) failFromTemplateRpc(res.error);
       return { tz, template_id: templateId, week, mode, ...(res.data ?? {}) };

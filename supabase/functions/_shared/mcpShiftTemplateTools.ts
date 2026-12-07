@@ -443,6 +443,15 @@ function parsePayload(token: string): PreviewTokenPayload | null {
   return null;
 }
 
+/**
+ * The rows of a token, with no check of the user, the expiry, or the args.
+ * Null for a bad token. Use it only to choose between two errors; the
+ * confirm still calls decodePreviewToken.
+ */
+export function peekPreviewTokenRows(token: unknown): PreviewFingerprint[] | null {
+  return typeof token === 'string' && token !== '' ? parsePayload(token)?.rows ?? null : null;
+}
+
 /** Decode a token and check it against the confirm call. */
 export function decodePreviewToken(
   token: unknown,

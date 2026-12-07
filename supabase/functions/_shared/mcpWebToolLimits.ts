@@ -28,6 +28,7 @@ export const PUNCH_LIST_MAX = 100;
 export const DAY_NAMES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 /** The limits of a week template entry and of a template. */
 export const TEMPLATE_MAX_BREAK_MINUTES = 480;
+/** The maximum length of a template name and of an entry position. */
 export const TEMPLATE_MAX_NAME = 100;
 /** The maximum number of entries in one template, after an edit. */
 export const TEMPLATE_MAX_ENTRIES = 100;

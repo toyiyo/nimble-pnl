@@ -11,6 +11,7 @@
 import {
   canonicalArgsHash,
   decodePreviewToken,
+  peekPreviewTokenRows,
   encodePreviewToken,
   PREVIEW_TOKEN_TTL_SECONDS,
   type PreviewFingerprint,
@@ -241,6 +242,17 @@ export function assertFresh(rows: PreviewFingerprint[], current: ReadonlyMap<str
 }
 
 /** The `updated_at` of a token row, by id. */
+/**
+ * Gives STALE_PREVIEW on a confirm when the token stamp of the row `id`
+ * differs from `current`. A tool calls it before it checks the args against
+ * the current row, so a changed row gives STALE_PREVIEW, not an args error.
+ */
+export function assertFreshBeforeEdit(args: Record<string, unknown>, id: string, current: string): void {
+  if (!isConfirm(args)) return;
+  const row = peekPreviewTokenRows(args.preview_token)?.find((r) => r.id === id);
+  if (row && !sameInstant(row.updated_at, current)) fail('STALE_PREVIEW', STALE_MESSAGE);
+}
+
 export function stampOf(rows: PreviewFingerprint[], id: string): string {
   const row = rows.find((r) => r.id === id);
   if (!row) fail('PREVIEW_MISMATCH', 'The preview_token does not hold this row. Run the preview again.');

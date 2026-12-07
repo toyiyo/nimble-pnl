@@ -5,6 +5,7 @@ import {
   runWeekTemplateTool,
   templateWeekBounds,
 } from '../../supabase/functions/_shared/mcpWeekTemplateTools';
+import { TEMPLATE_MAX_ENTRIES } from '../../supabase/functions/_shared/mcpWebToolLimits';
 import type { WebToolContext } from '../../supabase/functions/_shared/mcpWriteFlow';
 import { makeFakeSupabase, type FakeOptions, type Row } from './helpers/fakeMcpSupabase';
 
@@ -214,6 +215,30 @@ describe('update_week_template', () => {
     expect(confirm).toMatchObject({ ok: false, error: { code: 'STALE_PREVIEW' } });
   });
 
+  it('gives STALE_PREVIEW, not INVALID_ARGUMENTS, when the edited entry is gone after the preview', async () => {
+    const fake = setup();
+    const { confirm } = await previewThenConfirm(fake, 'update_week_template', { template_id: T1, update: [{ index: 2, start: '11:00' }] }, () => {
+      const row = fake.tables.schedule_plan_templates[0];
+      row.shifts = SNAPS.slice(0, 2);
+      row.updated_at = '2026-12-02 10:00:00+00';
+    });
+    expect(confirm).toMatchObject({ ok: false, error: { code: 'STALE_PREVIEW' } });
+    expect(fake.recorded.rpcs.some((r) => r.name === 'update_schedule_plan_template')).toBe(false);
+  });
+
+  it('refuses an edit that gives more entries than the limit', async () => {
+    const full = Array.from({ length: TEMPLATE_MAX_ENTRIES }, (_, i) => ({ ...SNAPS[0], day_offset: i % 7 }));
+    const fake = setup({
+      tables: {
+        schedule_plan_templates: [{ id: T1, restaurant_id: RID, name: 'Full', shifts: full, shift_count: full.length, created_at: '2026-11-01T00:00:00Z', updated_at: STAMP }],
+      },
+    });
+    const res = await call(fake, 'update_week_template', {
+      template_id: T1, add: [{ employee_id: E4, day: 'sat', start: '11:00', end: '19:00', position: 'Server' }], preview: true,
+    });
+    expect(res).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } });
+  });
+
   it('gives PREVIEW_MISMATCH when the confirm args differ', async () => {
     const fake = setup();
     const preview = await call(fake, 'update_week_template', { ...ARGS, preview: true });
@@ -286,21 +311,45 @@ describe('apply_week_template', () => {
     expect(res).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } });
   });
 
-  it('calls apply_schedule_plan_template with the shifts and the week bounds of the web UI', async () => {
+  it('calls mcp_apply_week_template with the shifts, the week bounds, and the state of the preview', async () => {
     const fake = setup({
-      rpc: { apply_schedule_plan_template: () => ({ data: { inserted_count: 2, skipped_count: 1, deleted_count: 1 }, error: null }) },
+      rpc: { mcp_apply_week_template: () => ({ data: { inserted_count: 2, skipped_count: 1, deleted_count: 1 }, error: null }) },
     }, WEEK_SHIFTS);
     const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07' });
     expect(confirm).toMatchObject({ ok: true, data: { changed: true, inserted_count: 2, skipped_count: 1, deleted_count: 1, tz: TZ } });
-    const call1 = fake.recorded.rpcs.find((r) => r.name === 'apply_schedule_plan_template');
+    expect(fake.recorded.rpcs.some((r) => r.name === 'apply_schedule_plan_template')).toBe(false);
+    const call1 = fake.recorded.rpcs.find((r) => r.name === 'mcp_apply_week_template');
     expect(call1?.args).toEqual({
       p_restaurant_id: RID,
+      p_template_id: T1,
+      p_expected_template_updated_at: STAMP,
       p_target_start: '2026-12-07T06:00:00.000Z',
       p_target_end: '2026-12-14T05:59:59.999Z',
       p_merge_mode: 'replace',
       p_shifts: buildShiftsFromTemplate(SNAPS, '2026-12-07', TZ).map(({ employee_id, start_time, end_time, break_duration, position, notes }) =>
         ({ employee_id, start_time, end_time, break_duration, position, notes })),
+      p_expected_shifts: ['s1', 's2', 's3'].map((id) => ({ id, updated_at: '2026-12-01T00:00:00+00:00' })),
     });
+  });
+
+  it('maps the PT409 of mcp_apply_week_template to STALE_PREVIEW', async () => {
+    const fake = setup({
+      rpc: { mcp_apply_week_template: () => ({ data: null, error: { code: 'PT409', message: 'The shifts of the week changed after the preview.' } }) },
+    }, WEEK_SHIFTS);
+    const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07' });
+    expect(confirm).toMatchObject({ ok: false, error: { code: 'STALE_PREVIEW' } });
+  });
+
+  it('refuses a template with more entries than the limit, with no conflict RPC', async () => {
+    const big = Array.from({ length: TEMPLATE_MAX_ENTRIES + 1 }, (_, i) => ({ ...SNAPS[0], day_offset: i % 7 }));
+    const fake = setup({
+      tables: {
+        schedule_plan_templates: [{ id: T1, restaurant_id: RID, name: 'Big', shifts: big, shift_count: big.length, created_at: '2026-11-01T00:00:00Z', updated_at: STAMP }],
+      },
+    });
+    const res = await call(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07', preview: true });
+    expect(res).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } });
+    expect(fake.recorded.rpcs.filter((r) => r.name !== 'user_has_capability')).toEqual([]);
   });
 
   it('gives STALE_PREVIEW when a shift of the week changed after the preview', async () => {
@@ -309,6 +358,59 @@ describe('apply_week_template', () => {
       fake.tables.shifts.push(shift('s9', E4, '2026-12-10T15:00:00Z', '2026-12-10T20:00:00Z'));
     });
     expect(confirm).toMatchObject({ ok: false, error: { code: 'STALE_PREVIEW' } });
-    expect(fake.recorded.rpcs.some((r) => r.name === 'apply_schedule_plan_template')).toBe(false);
+    expect(fake.recorded.rpcs.some((r) => r.name === 'mcp_apply_week_template')).toBe(false);
+  });
+});
+
+describe('week templates of another restaurant', () => {
+  const RID_B = '99999999-9999-4999-8999-999999999999';
+  const T_B = '33333333-3333-4333-8333-333333333333';
+  const E_B = 'eb000000-0000-4000-8000-00000000000b';
+  function setupTwo() {
+    return setup({
+      rpc: { mcp_apply_week_template: () => ({ data: { inserted_count: 2, skipped_count: 1, deleted_count: 1 }, error: null }) },
+      tables: {
+        schedule_plan_templates: [
+          { id: T1, restaurant_id: RID, name: 'Stable Winter', shifts: SNAPS, shift_count: 3, created_at: '2026-11-01T00:00:00Z', updated_at: STAMP },
+          { id: T_B, restaurant_id: RID_B, name: 'Other', shifts: SNAPS, shift_count: 3, created_at: '2026-11-02T00:00:00Z', updated_at: STAMP },
+        ],
+        employees_secure: [...EMPLOYEES, { id: E_B, restaurant_id: RID_B, name: 'Bea', is_active: true, date_of_birth: null, is_minor: false }],
+        shifts: [
+          shift('s1', E1, '2026-12-08T15:00:00Z', '2026-12-08T23:00:00Z'),
+          shift('sb', E_B, '2026-12-08T15:00:00Z', '2026-12-08T23:00:00Z', { restaurant_id: RID_B }),
+        ],
+      },
+    });
+  }
+
+  it('does not list the template of another restaurant', async () => {
+    const res = await call(setupTwo(), 'list_week_templates', {});
+    if (!res.ok) throw new Error('list failed');
+    expect((res.data.templates as Row[]).map((t) => t.id)).toEqual([T1]);
+  });
+
+  it('gives NOT_FOUND for the real id of a template of another restaurant', async () => {
+    const fake = setupTwo();
+    expect(await call(fake, 'get_week_template', { template_id: T_B })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+    expect(await call(fake, 'update_week_template', { template_id: T_B, name: 'x', preview: true }))
+      .toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+    expect(await call(fake, 'apply_week_template', { template_id: T_B, week_start: '2026-12-07', preview: true }))
+      .toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+  });
+
+  it('refuses an employee of another restaurant in a template edit', async () => {
+    const res = await call(setupTwo(), 'update_week_template', {
+      template_id: T1, add: [{ employee_id: E_B, day: 'sat', start: '11:00', end: '19:00', position: 'Server' }], preview: true,
+    });
+    expect(res).toMatchObject({ ok: false, error: { code: 'EMPLOYEE_NOT_FOUND' } });
+  });
+
+  it('does not delete or expect a shift of another restaurant', async () => {
+    const fake = setupTwo();
+    const { preview } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07' });
+    if (!preview.ok) throw new Error('preview failed');
+    expect((preview.data.delete as Row[]).map((d) => d.shift_id)).toEqual(['s1']);
+    const sent = fake.recorded.rpcs.find((r) => r.name === 'mcp_apply_week_template');
+    expect((sent?.args.p_expected_shifts as Row[]).map((r) => r.id)).toEqual(['s1']);
   });
 });

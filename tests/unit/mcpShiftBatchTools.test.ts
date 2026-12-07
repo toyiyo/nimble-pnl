@@ -191,8 +191,10 @@ describe('batch_update_shifts', () => {
   it('accepts a change of time on a shift of an inactive employee who keeps the shift', async () => {
     const S5 = 'a5555555-5555-4555-8555-555555555555';
     const { ctx } = setup({}, [shift(S5, EC, '2026-12-12T15:00:00Z', '2026-12-12T23:00:00Z')]);
-    await ok('batch_update_shifts', { changes: [{ shift_id: S5, position: 'Host' }], preview: true }, ctx);
-    await ok('batch_update_shifts', { changes: [{ shift_id: S5, employee_id: EC, end: '2026-12-12T16:00' }], preview: true }, ctx);
+    const keep = await ok('batch_update_shifts', { changes: [{ shift_id: S5, position: 'Host' }], preview: true }, ctx);
+    expect(keep).toMatchObject({ preview: true, preview_token: expect.any(String) });
+    const same = await ok('batch_update_shifts', { changes: [{ shift_id: S5, employee_id: EC, end: '2026-12-12T16:00' }], preview: true }, ctx);
+    expect(same).toMatchObject({ preview: true, preview_token: expect.any(String) });
   });
 
   it('refuses an inactive employee', async () => {

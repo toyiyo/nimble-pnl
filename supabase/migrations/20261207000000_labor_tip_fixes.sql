@@ -5,8 +5,9 @@
 --    stale salary fields. The web form sends `undefined` for them, and
 --    supabase-js drops undefined keys, so the old salary stayed on the row and
 --    a stale history row could charge it again.
---    Before it clears pay_period_type, it copies the value onto the salary
---    history rows that have none, so earlier salary days keep a period.
+--    Before pay_period_type changes or is cleared (on any save), the old
+--    value is copied onto the salary history rows that have none, so the
+--    earlier salary days keep a period.
 --    Contractor, daily-rate, and hourly fields stay: the record is their only
 --    source (history has no interval column), and no other type reads them.
 -- 2. tip_split_exclusions: the reason a manager left a tip-eligible employee
@@ -36,19 +37,22 @@ AS $$
 BEGIN
   IF OLD.compensation_type = 'salary'
      AND NEW.compensation_type IS DISTINCT FROM OLD.compensation_type THEN
-    -- A salary history row with no pay_period_type reads the employee's
-    -- field. Copy the field onto those rows first, so the earlier salary
-    -- days keep their pay period after the field is cleared.
-    IF OLD.pay_period_type IS NOT NULL THEN
-      UPDATE public.employee_compensation_history
-      SET pay_period_type = OLD.pay_period_type
-      WHERE employee_id = OLD.id
-        AND compensation_type = 'salary'
-        AND pay_period_type IS NULL;
-    END IF;
     NEW.salary_amount := NULL;
     NEW.pay_period_type := NULL;
     NEW.allocate_daily := NULL;
+  END IF;
+  -- A salary history row with no pay_period_type reads the employee's
+  -- field. When the field changes or is cleared (also on a save that keeps
+  -- the type, for example an hourly employee with an older salary row), copy
+  -- the old value onto those rows first. The earlier salary days then keep
+  -- their pay period.
+  IF OLD.pay_period_type IS NOT NULL
+     AND NEW.pay_period_type IS DISTINCT FROM OLD.pay_period_type THEN
+    UPDATE public.employee_compensation_history
+    SET pay_period_type = OLD.pay_period_type
+    WHERE employee_id = OLD.id
+      AND compensation_type = 'salary'
+      AND pay_period_type IS NULL;
   END IF;
   RETURN NEW;
 END;
@@ -59,7 +63,7 @@ COMMENT ON FUNCTION public.clear_stale_salary_fields() IS
 
 DROP TRIGGER IF EXISTS employees_clear_stale_salary_fields ON public.employees;
 CREATE TRIGGER employees_clear_stale_salary_fields
-  BEFORE UPDATE OF compensation_type ON public.employees
+  BEFORE UPDATE OF compensation_type, pay_period_type ON public.employees
   FOR EACH ROW
   EXECUTE FUNCTION public.clear_stale_salary_fields();
 

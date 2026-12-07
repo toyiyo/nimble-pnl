@@ -76,7 +76,8 @@ export function useTipSplitParticipants(
     isPreviousLoading: previous.isLoading,
     previousError: previous.error,
     savedExclusions: exclusions.data ?? NO_EXCLUSIONS,
-    isExclusionsLoading: !!splitId && exclusions.isLoading,
+    /** True only after a read returned data. A paused (offline) read is not a success. */
+    isExclusionsSuccess: exclusions.isSuccess,
     exclusionsError: exclusions.error,
     refetchExclusions: exclusions.refetch,
   };

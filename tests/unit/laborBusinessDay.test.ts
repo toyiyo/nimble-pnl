@@ -126,6 +126,24 @@ describe('labor hours go on the restaurant day of the clock-in', () => {
     expect(perEmployee.emp.hours_per_day['2026-11-26']).toBeUndefined();
   });
 
+  it('costs the hours after a midnight break when the period before the break has no time', () => {
+    // In at 23:59 CST and a break at the same instant: the zero-length period
+    // touches only 11-25. The 00:10-01:10 segment touches only 11-26, but its
+    // hour goes on the shift day, 11-25.
+    const punches = [
+      punch('emp', 'clock_in', '2026-11-26T05:59:00Z'),
+      punch('emp', 'break_start', '2026-11-26T05:59:00Z'),
+      punch('emp', 'break_end', '2026-11-26T06:10:00Z'),
+      punch('emp', 'clock_out', '2026-11-26T07:10:00Z'),
+    ];
+    const { daily, perEmployee } = hoursByDay([hourly('emp')], punches, '2026-11-25', '2026-11-26');
+
+    expect(perEmployee.emp.hours_per_day['2026-11-25']).toBeCloseTo(1, 6);
+    expect(daily['2026-11-25'].hours_worked).toBeCloseTo(1, 6);
+    expect(daily['2026-11-25'].hourly_cost).toBeCloseTo(10, 6);
+    expect(daily['2026-11-26'].hourly_cost).toBe(0);
+  });
+
   it('counts the real hours across the spring-forward night (2026-03-08)', () => {
     // 22:00 CST 03-07 (04:00Z) to 06:00 CDT 03-08 (11:00Z): 7 h, not 8.
     // 17:00 CDT 03-08 (22:00Z) to 23:00 CDT (04:00Z 03-09): 6 h on 03-08.

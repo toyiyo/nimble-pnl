@@ -106,9 +106,19 @@ describe('fetchTipPoolGaps', () => {
           single = true;
           return builder;
         };
+        const orderBy: string[] = [];
+        let after: { column: string; key: string; id: string } | null = null;
+        builder.or = (filter: string) => {
+          call.filters.push(['or', [filter]]);
+          // The keyset cursor: `col.gt."key",and(col.eq."key",id.gt."id")`.
+          const m = /^(\w+)\.gt\."([^"]*)",and\(\w+\.eq\."[^"]*",id\.gt\."([^"]*)"\)$/.exec(filter);
+          if (m) after = { column: m[1], key: m[2], id: m[3] };
+          return builder;
+        };
         for (const name of ['select', 'eq', 'gte', 'lte', 'in', 'order']) {
           builder[name] = (...args: unknown[]) => {
             call.filters.push([name, args]);
+            if (name === 'order') orderBy.push(args[0] as string);
             return builder;
           };
         }
@@ -119,7 +129,22 @@ describe('fetchTipPoolGaps', () => {
         };
         builder.then = (resolve: (v: unknown) => void) => {
           if (errors[table]) return resolve({ data: null, error: { message: errors[table] } });
-          const rows = data[table] ?? [];
+          let rows = [...(data[table] ?? [])] as Array<Record<string, string>>;
+          if (orderBy.length > 0) {
+            rows.sort((a, b) => {
+              for (const col of orderBy) {
+                const c = String(a[col]).localeCompare(String(b[col]));
+                if (c !== 0) return c;
+              }
+              return 0;
+            });
+          }
+          if (after) {
+            const cur = after;
+            rows = rows.filter(
+              (r) => r[cur.column] > cur.key || (r[cur.column] === cur.key && r.id > cur.id),
+            );
+          }
           if (single) return resolve({ data: rows[0] ?? null, error: null });
           return resolve({ data: range ? rows.slice(range[0], range[1] + 1) : rows, error: null });
         };
@@ -154,9 +179,10 @@ describe('fetchTipPoolGaps', () => {
 
   it('reads every page of punches past the 1000-row cap', async () => {
     // 1,200 dummy punches from someone else on 12-01, then Susannah's shift.
-    const filler = Array.from({ length: PUNCH_PAGE_SIZE + 200 }, (_, i) =>
-      punch('filler', i % 2 === 0 ? 'clock_in' : 'clock_out', `2026-12-01T10:${String(i % 60).padStart(2, '0')}:00Z`),
-    );
+    const filler = Array.from({ length: PUNCH_PAGE_SIZE + 200 }, (_, i) => ({
+      ...punch('filler', i % 2 === 0 ? 'clock_in' : 'clock_out', `2026-12-01T10:${String(i % 60).padStart(2, '0')}:00Z`),
+      id: `filler-${String(i).padStart(5, '0')}`,
+    }));
     const { client, calls } = fakeClient({
       employees: employees.filter((e) => e.id === 'susannah'),
       time_punches: [...filler, ...punches.filter((p) => p.employee_id === 'susannah')],
@@ -165,11 +191,16 @@ describe('fetchTipPoolGaps', () => {
     const rows = await fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits, timeZone: CHI });
 
     expect(rows.map((r) => r.employee_id)).toEqual(['susannah']);
-    expect(calls.filter((c) => c.table === 'time_punches')).toHaveLength(2);
+    const punchCalls = calls.filter((c) => c.table === 'time_punches');
+    expect(punchCalls).toHaveLength(2);
+    // Keyset paging: the second page starts after the last (punch_time, id)
+    // of the first page, with no offset.
+    expect(punchCalls[1].filters).toContainEqual(['range', [0, PUNCH_PAGE_SIZE - 1]]);
+    expect(punchCalls[1].filters.some(([name]) => name === 'or')).toBe(true);
   });
 
-  it('reports no gaps for a percentage contribution restaurant', async () => {
-    const { client } = fakeClient({
+  it('reports no gaps for a percentage contribution restaurant, and skips the other reads', async () => {
+    const { client, calls } = fakeClient({
       tip_pool_settings: [{ pooling_model: 'percentage_contribution' }],
       employees,
       time_punches: punches,
@@ -177,6 +208,7 @@ describe('fetchTipPoolGaps', () => {
     });
 
     await expect(fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits, timeZone: CHI })).resolves.toEqual([]);
+    expect(calls.map((c) => c.table)).toEqual(['tip_pool_settings']);
   });
 
   it('checks the gaps in the full pool model', async () => {

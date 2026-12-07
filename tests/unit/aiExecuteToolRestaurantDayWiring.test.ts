@@ -158,7 +158,7 @@ describe('the labor tools use the shared restaurant labor window', () => {
 
   it('executeGetLaborCosts counts the hours inside the restaurant days only', () => {
     expect(functionBody(source, 'executeGetLaborCosts')).toMatch(
-      /calculateHoursPerEmployee\([^)]*laborWindow\.windowStart, laborWindow\.windowEnd, restaurantTimeZone\)/,
+      /calculateHoursPerEmployee\([^)]*laborWindow\.windowStart,\s*laborWindow\.windowEnd,\s*restaurantTimeZone,?\s*\)/,
     );
   });
 });

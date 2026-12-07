@@ -449,7 +449,11 @@ describe('calculateHoursPerEmployee', () => {
       const end = new Date('2026-11-26T23:59:59.999Z');
 
       const [row] = calculateHoursPerEmployee([dailyRateEmployee], punches, start, end, 'UTC');
-      const { breakdown } = calculateActualLaborCost([dailyRateEmployee], punches, start, end, 'UTC');
+      // calculateActualLaborCost reads day tokens (local midnight fields), not
+      // instants, so the result does not depend on the host time zone.
+      const { breakdown } = calculateActualLaborCost(
+        [dailyRateEmployee], punches, new Date(2026, 10, 26), new Date(2026, 10, 26, 23, 59, 59), 'UTC',
+      );
 
       expect(breakdown.daily_rate.cost).toBe(150);
       expect(row.total_cost_cents).toBe(15000);

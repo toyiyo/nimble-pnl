@@ -82,6 +82,13 @@ describe('useSeededExclusions', () => {
     expect(result.current.excluded).toEqual({});
   });
 
+  it('copies the saved reason of a person that was not marked (a cancelled reason dialog)', () => {
+    const { result, rerender } = setup({ splitId: 's1', isSuccess: false, error: null, savedExclusions: [] });
+    act(() => result.current.markTouched('someone-else'));
+    rerender({ splitId: 's1', isSuccess: true, error: null, savedExclusions: STORED });
+    expect(result.current.excluded).toEqual({ trainee: 'trainee shift' });
+  });
+
   it('copies again after a reset, for a second resume of the same split', () => {
     const { result } = setup({ splitId: 's1', isSuccess: true, error: null, savedExclusions: STORED });
     act(() => result.current.setExcluded({}));

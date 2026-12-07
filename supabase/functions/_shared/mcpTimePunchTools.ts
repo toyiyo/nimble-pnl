@@ -19,14 +19,15 @@ import {
   must,
   requireId,
   requireReason,
+  rowStamp,
   runHandler,
   runWriteFlow,
   stampOf,
   type ToolResult,
   type WebToolContext,
 } from './mcpWriteFlow.ts';
+import { PUNCH_LIST_MAX, PUNCH_TYPES } from './mcpWebToolLimits.ts';
 
-const PUNCH_TYPES = ['clock_in', 'clock_out', 'break_start', 'break_end'];
 const PUNCH_COLUMNS = 'id, employee_id, punch_type, punch_time, notes, shift_id, created_at, updated_at';
 const WALL_CLOCK_RE = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d$/;
 /** The window around a punch that the preview shows, as in the open shift rule. */
@@ -35,10 +36,6 @@ const HOUR_MS = 3_600_000;
 
 type Row = Record<string, unknown>;
 
-/** The stamp of a punch. An old row can have no updated_at. The SQL uses the same COALESCE. */
-function punchStamp(row: Row): string {
-  return String(row.updated_at ?? row.created_at ?? '');
-}
 
 function readPunchTime(args: Row, tz: string): string {
   const value = args.punch_time;
@@ -50,7 +47,7 @@ function readPunchTime(args: Row, tz: string): string {
 }
 
 function readPunchType(args: Row): string {
-  if (typeof args.punch_type !== 'string' || !PUNCH_TYPES.includes(args.punch_type)) {
+  if (typeof args.punch_type !== 'string' || !(PUNCH_TYPES as readonly string[]).includes(args.punch_type)) {
     fail('INVALID_ARGUMENTS', `punch_type must be one of: ${PUNCH_TYPES.join(', ')}.`);
   }
   return args.punch_type;
@@ -114,7 +111,7 @@ async function nearbyPunches(ctx: WebToolContext, employeeId: string, at: string
         .gte('punch_time', new Date(ms - CONTEXT_HOURS * HOUR_MS).toISOString())
         .lte('punch_time', new Date(ms + CONTEXT_HOURS * HOUR_MS).toISOString())
         .order('punch_time', { ascending: true })
-        .limit(100),
+        .limit(PUNCH_LIST_MAX),
       'the nearby punches',
     ) ?? []
   );
@@ -194,7 +191,20 @@ async function createTimePunch(args: Row, ctx: WebToolContext): Promise<ToolResu
       });
       if (res.error) failFromRpc(res.error, 'mcp_create_time_punch');
       const data = (res.data ?? {}) as Row;
-      return { tz: ctx.tz, status: data.status, punch_id: rows[0].id, punch_time: showTime(punchTime, ctx.tz) };
+      const result = { tz: ctx.tz, status: data.status, punch_id: rows[0].id, punch_time: showTime(punchTime, ctx.tz) };
+      // A replay of the confirm adds nothing: the punch exists ('duplicate'),
+      // or a manager deleted it after the create ('deleted').
+      if (data.status === 'duplicate') {
+        return { ...result, changed: false, message: 'This preview_token already added the punch. Nothing changed.' };
+      }
+      if (data.status === 'deleted') {
+        return {
+          ...result,
+          changed: false,
+          message: 'The punch of this preview_token was deleted after the create. Nothing changed. Run a new preview to add it again.',
+        };
+      }
+      return result;
     },
   });
 }
@@ -226,7 +236,7 @@ async function updateTimePunch(args: Row, ctx: WebToolContext): Promise<ToolResu
       const nearby = await nearbyPunches(ctx, String(current.employee_id), String(after.punch_time));
       const merged = [...nearby.filter((p) => p.id !== punchId), after];
       return {
-        rows: [{ id: punchId, updated_at: punchStamp(current) }],
+        rows: [{ id: punchId, updated_at: rowStamp(current) }],
         data: {
           tz: ctx.tz,
           employee_id: current.employee_id,
@@ -266,7 +276,7 @@ async function deleteTimePunch(args: Row, ctx: WebToolContext): Promise<ToolResu
     preview: async () => {
       const current = await loadPunch(ctx, punchId);
       return {
-        rows: [{ id: punchId, updated_at: punchStamp(current) }],
+        rows: [{ id: punchId, updated_at: rowStamp(current) }],
         data: { tz: ctx.tz, employee_id: current.employee_id, punch: punchView(current, ctx.tz), reason },
       };
     },

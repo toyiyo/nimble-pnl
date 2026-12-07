@@ -112,7 +112,9 @@ GRANT EXECUTE ON FUNCTION public.mcp_time_punch_check(UUID, TEXT) TO authenticat
 -- mcp_create_time_punch
 -- ============================================================================
 -- p_punch_id comes from the preview token, so a replay of a confirm does not
--- add a second punch. It gives status 'duplicate'.
+-- add a second punch. It gives status 'duplicate'. A replay after a delete of
+-- the punch gives status 'deleted' and adds nothing: the audit log still
+-- holds the id.
 CREATE OR REPLACE FUNCTION public.mcp_create_time_punch(
   p_restaurant_id UUID,
   p_punch_id UUID,
@@ -142,6 +144,11 @@ BEGIN
     SELECT 1 FROM public.employees e WHERE e.id = p_employee_id AND e.restaurant_id = p_restaurant_id
   ) THEN
     RAISE EXCEPTION 'Employee not found.' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM public.time_punches t WHERE t.id = p_punch_id)
+     AND EXISTS (SELECT 1 FROM public.time_punch_audit_log a WHERE a.punch_id = p_punch_id) THEN
+    RETURN jsonb_build_object('status', 'deleted', 'punch_id', p_punch_id);
   END IF;
 
   INSERT INTO public.time_punches

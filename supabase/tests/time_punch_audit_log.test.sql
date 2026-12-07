@@ -1,10 +1,13 @@
 -- The punch write functions of the connector write the punch and one audit
 -- row in the same transaction. They must refuse a role other than owner or
 -- manager, refuse a punch of another restaurant, give PT409 on a stale
--- updated_at, require a reason, and give 'duplicate' for a replayed create.
--- The audit table must have no write path for authenticated.
+-- updated_at, require a reason, give 'duplicate' for a replayed create, and
+-- give 'deleted' (no new punch) for a replay after a delete. A manager of one
+-- restaurant cannot write the punches of another restaurant. The audit table
+-- must have no write path for authenticated, and its read policy must hide
+-- the rows of another restaurant and hide all rows from staff.
 BEGIN;
-SELECT plan(24);
+SELECT plan(36);
 
 SET LOCAL client_min_messages TO WARNING;
 
@@ -23,7 +26,8 @@ CREATE TEMP TABLE t_ids AS SELECT
   '65000000-0000-0000-0000-000000000022'::uuid AS uid_staff,
   '65000000-0000-0000-0000-0000000000a1'::uuid AS p1,
   '65000000-0000-0000-0000-0000000000a2'::uuid AS p2,
-  '65000000-0000-0000-0000-0000000000b1'::uuid AS pb;
+  '65000000-0000-0000-0000-0000000000b1'::uuid AS pb,
+  '65000000-0000-0000-0000-0000000000a3'::uuid AS p3;
 GRANT SELECT ON t_ids TO PUBLIC;
 
 DELETE FROM time_punch_audit_log WHERE restaurant_id IN ((SELECT rid FROM t_ids), (SELECT rid_b FROM t_ids));
@@ -41,6 +45,13 @@ INSERT INTO employees (id, restaurant_id, name, position, status, is_active) VAL
 INSERT INTO time_punches (id, restaurant_id, employee_id, punch_type, punch_time, updated_at) VALUES
   ((SELECT p2 FROM t_ids), (SELECT rid FROM t_ids),   (SELECT emp FROM t_ids),   'clock_out', '2026-12-05 23:00+00', '2026-12-05 23:00+00'),
   ((SELECT pb FROM t_ids), (SELECT rid_b FROM t_ids), (SELECT emp_b FROM t_ids), 'clock_in',  '2026-12-05 15:00+00', '2026-12-05 15:00+00');
+
+INSERT INTO time_punch_audit_log (restaurant_id, punch_id, employee_id, action, after, reason, changed_by) VALUES
+  ((SELECT rid_b FROM t_ids), (SELECT pb FROM t_ids), (SELECT emp_b FROM t_ids), 'create', '{}'::jsonb, 'seed B',
+   '65000000-0000-0000-0000-000000000021');
+INSERT INTO time_punch_audit_log (restaurant_id, punch_id, employee_id, action, after, reason, changed_by) VALUES
+  ((SELECT rid FROM t_ids), (SELECT p2 FROM t_ids), (SELECT emp FROM t_ids), 'create', '{}'::jsonb, 'seed A',
+   '65000000-0000-0000-0000-000000000021');
 
 INSERT INTO auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, confirmation_token, recovery_token, email_change_token_new, email_change)
 VALUES
@@ -175,6 +186,67 @@ SELECT throws_ok(
     VALUES ('65000000-0000-0000-0000-000000000001', gen_random_uuid(), '65000000-0000-0000-0000-000000000011',
             'create', 'forged', '65000000-0000-0000-0000-000000000021')$$,
   '42501', NULL, 'a manager cannot write the audit table directly');
+-- 25
+SELECT throws_ok(
+  $$SELECT mcp_delete_time_punch('65000000-0000-0000-0000-000000000001', '65000000-0000-0000-0000-0000000000a1',
+      '2000-01-01 00:00+00', 'wrong')$$,
+  'PT409', NULL, 'a stale updated_at on a delete raises PT409');
+-- 26
+SELECT throws_ok(
+  $$SELECT mcp_delete_time_punch('65000000-0000-0000-0000-000000000001', '65000000-0000-0000-0000-0000000000b1',
+      '2026-12-05 15:00+00', 'other')$$,
+  'P0002', NULL, 'a delete of a punch of another restaurant is not found');
+-- 27
+SELECT throws_ok(
+  $$SELECT mcp_create_time_punch('65000000-0000-0000-0000-000000000002', gen_random_uuid(),
+      '65000000-0000-0000-0000-000000000012', 'clock_in', '2026-12-05 15:00+00', NULL, 'other place')$$,
+  '42501', NULL, 'a manager of A cannot create a punch in B');
+-- 28
+SELECT throws_ok(
+  $$SELECT mcp_update_time_punch('65000000-0000-0000-0000-000000000002', '65000000-0000-0000-0000-0000000000b1',
+      '2026-12-05 15:00+00', '{"punch_time":"2026-12-05T16:00:00Z"}', 'other place')$$,
+  '42501', NULL, 'a manager of A cannot update a punch in B');
+-- 29
+SELECT throws_ok(
+  $$SELECT mcp_delete_time_punch('65000000-0000-0000-0000-000000000002', '65000000-0000-0000-0000-0000000000b1',
+      '2026-12-05 15:00+00', 'other place')$$,
+  '42501', NULL, 'a manager of A cannot delete a punch in B');
+-- 30
+SELECT is(
+  (SELECT count(*)::int FROM time_punch_audit_log WHERE restaurant_id = '65000000-0000-0000-0000-000000000002'),
+  0, 'a manager of A cannot read the audit rows of B');
+-- 31
+SELECT is(
+  mcp_create_time_punch('65000000-0000-0000-0000-000000000001', '65000000-0000-0000-0000-0000000000a3',
+    '65000000-0000-0000-0000-000000000011', 'clock_in', '2026-12-06 15:00+00', NULL, 'missed punch')->>'status',
+  'created', 'a manager creates a second punch');
+-- 32
+SELECT is(
+  mcp_delete_time_punch('65000000-0000-0000-0000-000000000001', '65000000-0000-0000-0000-0000000000a3',
+    (SELECT COALESCE(updated_at, created_at) FROM time_punches WHERE id = '65000000-0000-0000-0000-0000000000a3'),
+    'double clock-in')->>'status',
+  'deleted', 'the manager deletes that punch');
+-- 33
+SELECT is(
+  mcp_create_time_punch('65000000-0000-0000-0000-000000000001', '65000000-0000-0000-0000-0000000000a3',
+    '65000000-0000-0000-0000-000000000011', 'clock_in', '2026-12-06 15:00+00', NULL, 'missed punch')->>'status',
+  'deleted', 'a replay of the create after the delete gives deleted');
+-- 34
+SELECT is(
+  (SELECT count(*)::int FROM time_punches WHERE id = '65000000-0000-0000-0000-0000000000a3'),
+  0, 'the replay does not add the deleted punch again');
+
+-- The staff block again.
+SELECT set_config('request.jwt.claims', '{"sub":"65000000-0000-0000-0000-000000000022","role":"authenticated"}', true);
+-- 35
+SELECT throws_ok(
+  $$SELECT mcp_update_time_punch('65000000-0000-0000-0000-000000000001', '65000000-0000-0000-0000-0000000000a1',
+      '2026-12-05 15:00+00', '{"notes":"x"}', 'wrong')$$,
+  '42501', NULL, 'staff cannot update a punch');
+-- 36
+SELECT is(
+  (SELECT count(*)::int FROM time_punch_audit_log),
+  0, 'staff cannot read any audit row');
 
 SELECT * FROM finish();
 ROLLBACK;

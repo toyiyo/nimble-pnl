@@ -228,7 +228,9 @@ const PUNCH_TYPE = { type: 'string', enum: [...PUNCH_TYPES] };
 const PUNCH_TIME = { type: 'string', description: 'Restaurant local time "YYYY-MM-DDTHH:MM", 24 h.' };
 const PUNCH_ID = {
   type: 'string',
-  description: 'The id of the punch: clock_in_punch_id or clock_out_punch_id from get_time_punches.',
+  description:
+    'The id of the punch: a punch_id from get_time_punches with include_punches: true, or a clock_in_punch_id ' +
+    'or clock_out_punch_id of a work period.',
 };
 const AUDIT_NOTE = 'Each change writes an audit row with the user, the time, the old and new values, and the reason.';
 

@@ -536,7 +536,12 @@ export function getTools(
             },
             include_open: {
               type: 'boolean',
-              description: 'true: also list in open_shifts each employee who is clocked in now (no clock-out yet), with the hours so far. Default false.',
+              description: 'true: also list in open_shifts each employee who is clocked in now (no clock-out yet), with the hours so far. Only a clock-in inside the period and at most 16 h old counts. For a night shift that started yesterday, use a period that holds yesterday. Default false.',
+              default: false
+            },
+            include_punches: {
+              type: 'boolean',
+              description: 'true: also list in punches each raw punch of the period (newest first, up to limit) with its punch_id, also break punches and a double clock-in. Use these ids for update_time_punch and delete_time_punch. Default false.',
               default: false
             }
           },

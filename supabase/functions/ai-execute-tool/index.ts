@@ -21,7 +21,7 @@ import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
   buildConflictIndex, attachConflicts, loadNeighborShifts, loadShiftConflicts, withNeighbors,
 } from '../_shared/shiftConflictFlags.ts';
-import { buildTimePunchShifts, openPunchRows } from '../_shared/timePunchShifts.ts';
+import { buildTimePunchShifts, openPunchRows, rawPunchRows } from '../_shared/timePunchShifts.ts';
 import { resolveRestaurantTimeZone } from '../_shared/timezone.ts';
 import {
   parseHourlySalesArgs,
@@ -2260,6 +2260,11 @@ async function executeGetTimePunches(
   const openShifts = args.include_open === true
     ? openPunchRows(employees, timePunches, bounds, restaurantTimeZone, new Date())
     : undefined;
+  // include_punches: each raw punch with its id, for the punch write tools.
+  // The work periods hide the break punches and a double clock-in.
+  const rawPunches = args.include_punches === true
+    ? rawPunchRows(employees, timePunches, bounds, restaurantTimeZone, cappedLimit)
+    : undefined;
 
   // Newest first, then cap.
   shifts.sort((a, b) => (a.start_time < b.start_time ? 1 : -1));
@@ -2277,6 +2282,7 @@ async function executeGetTimePunches(
         position: position || null,
         min_hours: minHours,
         include_open: args.include_open === true,
+        include_punches: args.include_punches === true,
       },
       total_shifts: shifts.length,
       returned_shifts: limited.length,
@@ -2286,6 +2292,8 @@ async function executeGetTimePunches(
       pay_hidden: hasPayRates ? undefined : payHidden(),
       tz: restaurantTimeZone,
       open_shifts: openShifts,
+      punches: rawPunches?.rows,
+      punches_has_more: rawPunches?.has_more,
     },
     evidence: [
       {

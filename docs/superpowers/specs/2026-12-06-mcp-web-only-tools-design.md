@@ -98,8 +98,12 @@ row. The audit table has a SELECT policy for owner and manager and no write
 policy. A create uses an id from the preview, so a replay does not add a
 second punch.
 
-**D9. `get_time_punches` gets `include_open`.** With `include_open: true`, the
-result adds rows with `open: true` for each open shift (F15).
+**D9. `get_time_punches` gets `include_open` and `include_punches`.** With
+`include_open: true`, the result adds a separate `open_shifts` list. Each row
+has `open: true` (F15). An open shift counts when its clock-in is inside the
+period and at most 16 h old: the rule of `appendOpenShiftClockOuts`. With
+`include_punches: true`, the result adds `punches`: each raw punch with its id,
+so the punch write tools can reach a break punch or a double clock-in.
 
 **D10. Swap and batch are one RPC each.** `mcp_swap_shifts` locks both shifts,
 checks both `updated_at` values, and swaps the employees. The preview applies

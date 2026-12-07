@@ -23,6 +23,7 @@ import type {
   LaborTimePunch as TimePunch,
 } from './labor/types.ts';
 import { localIso, localTimeFields, ymdInTimeZone } from './restaurantDate.ts';
+import { appendOpenShiftClockOuts } from './labor/openShiftPunches.ts';
 
 export interface TimePunchShift {
   employee_id: string;
@@ -135,8 +136,6 @@ export interface OpenPunchRow {
   clock_in_punch_id: string | null;
 }
 
-/** An open shift older than this is a missed clock-out, as in appendOpenShiftClockOuts. */
-const MAX_OPEN_SHIFT_HOURS = 16;
 const HOUR_MS = 3_600_000;
 
 /**
@@ -161,10 +160,19 @@ export function openPunchRows(
     byEmployee.set(punch.employee_id, list);
   }
 
+  // The open-shift rule (last punch not clock_out, clock-in at most 16 h old)
+  // is the rule of appendOpenShiftClockOuts. It adds a synthetic clock_out
+  // for each open employee.
+  const openIds = new Set(
+    appendOpenShiftClockOuts(punches, now)
+      .filter((p) => p.punch_type === 'clock_out' && String(p.id).startsWith('synthetic-'))
+      .map((p) => p.employee_id),
+  );
+
   const rows: OpenPunchRow[] = [];
   for (const [employeeId, list] of byEmployee) {
     const employee = employeesById.get(employeeId);
-    if (!employee) continue;
+    if (!employee || !openIds.has(employeeId)) continue;
     const sorted = [...list].sort((a, b) => new Date(a.punch_time).getTime() - new Date(b.punch_time).getTime());
     const last = sorted[sorted.length - 1];
     if (!last || last.punch_type === 'clock_out') continue;
@@ -173,7 +181,6 @@ export function openPunchRows(
     const clockIn = sorted[clockInIndex];
     const start = new Date(clockIn.punch_time);
     const age = now.getTime() - start.getTime();
-    if (Number.isNaN(age) || age < 0 || age > MAX_OPEN_SHIFT_HOURS * HOUR_MS) continue;
     if (start < bounds.start || start > bounds.end) continue;
 
     // Worked time: from the clock-in to now, less each break.
@@ -204,4 +211,48 @@ export function openPunchRows(
     });
   }
   return rows.sort((a, b) => (a.start_time < b.start_time ? -1 : 1));
+}
+
+/** One raw punch, for update_time_punch and delete_time_punch. */
+export interface RawPunchRow {
+  punch_id: string;
+  employee_id: string;
+  employee_name: string;
+  punch_type: string;
+  punch_time: string;
+  punch_time_local: string;
+  tz: string;
+}
+
+/**
+ * Every punch of the employees in `bounds`, newest first, with its id. The
+ * work periods of `buildTimePunchShifts` hide the break punches and the
+ * earlier of two clock-ins less than 5 minutes apart, so a fix of those
+ * punches needs this list.
+ */
+export function rawPunchRows(
+  employees: Employee[],
+  punches: TimePunch[],
+  bounds: { start: Date; end: Date },
+  timeZone: string,
+  limit: number,
+): { rows: RawPunchRow[]; has_more: boolean } {
+  const names = new Map(employees.map((e) => [e.id, e.name]));
+  const inPeriod = punches
+    .filter((p) => names.has(p.employee_id) && p.id)
+    .filter((p) => {
+      const at = new Date(p.punch_time);
+      return at >= bounds.start && at <= bounds.end;
+    })
+    .sort((a, b) => new Date(b.punch_time).getTime() - new Date(a.punch_time).getTime());
+  const rows = inPeriod.slice(0, limit).map((p) => ({
+    punch_id: String(p.id),
+    employee_id: p.employee_id,
+    employee_name: names.get(p.employee_id) ?? '',
+    punch_type: p.punch_type,
+    punch_time: new Date(p.punch_time).toISOString(),
+    punch_time_local: localIso(new Date(p.punch_time).toISOString(), timeZone),
+    tz: timeZone,
+  }));
+  return { rows, has_more: inPeriod.length > limit };
 }

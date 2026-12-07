@@ -10,7 +10,13 @@ const TZ = 'America/Chicago';
 const NOW = new Date('2026-12-06T18:00:00Z');
 const STAMP = '2026-12-05 15:00:00.5+00';
 
+const OTHER = '99999999-9999-4999-8999-999999999999';
+const EX = 'e9999999-9999-4999-8999-999999999999';
+const PX = 'a9999999-9999-4999-8999-999999999999';
+
 const PUNCHES: Row[] = [
+  // A punch of another restaurant. No tool may read or change it.
+  { id: PX, restaurant_id: OTHER, employee_id: EX, punch_type: 'clock_in', punch_time: '2026-12-05T15:30:00Z', notes: null, created_at: STAMP, updated_at: STAMP },
   { id: P1, restaurant_id: RID, employee_id: E1, punch_type: 'clock_in', punch_time: '2026-12-05T15:00:00Z', notes: null, created_at: STAMP, updated_at: STAMP },
   { id: P2, restaurant_id: RID, employee_id: E1, punch_type: 'clock_in', punch_time: '2026-12-05T15:02:00Z', notes: null, created_at: STAMP, updated_at: null },
 ];
@@ -18,7 +24,7 @@ const PUNCHES: Row[] = [
 function setup(rpc: Record<string, (args: Row) => { data: unknown; error: { code?: string; message: string } | null }> = {}) {
   const fake = makeFakeSupabase({
     tables: {
-      employees: [{ id: E1, restaurant_id: RID, name: 'Ana', status: 'active' }],
+      employees: [{ id: E1, restaurant_id: RID, name: 'Ana', status: 'active' }, { id: EX, restaurant_id: OTHER, name: 'Xi', status: 'active' }],
       time_punches: PUNCHES,
     },
     rpc: {
@@ -210,5 +216,32 @@ describe('delete_time_punch', () => {
   it('gives NOT_FOUND for an unknown punch', async () => {
     const { ctx } = setup();
     expect((await err('delete_time_punch', { punch_id: E1, reason: 'x', preview: true }, ctx)).code).toBe('NOT_FOUND');
+  });
+});
+
+describe('punch tools and other restaurants', () => {
+  it('gives NOT_FOUND for the real ids of an employee and a punch of another restaurant', async () => {
+    const { ctx } = setup();
+    const create = { employee_id: EX, punch_type: 'clock_out', punch_time: '2026-12-05T17:30', reason: 'x', preview: true };
+    expect((await err('create_time_punch', create, ctx)).code).toBe('NOT_FOUND');
+    expect((await err('update_time_punch', { punch_id: PX, notes: 'x', reason: 'x', preview: true }, ctx)).code).toBe('NOT_FOUND');
+    expect((await err('delete_time_punch', { punch_id: PX, reason: 'x', preview: true }, ctx)).code).toBe('NOT_FOUND');
+  });
+
+  it('leaves a punch of another restaurant out of the nearby punches', async () => {
+    const { ctx } = setup();
+    const data = await ok('create_time_punch', { employee_id: E1, punch_type: 'clock_out', punch_time: '2026-12-05T17:30', reason: 'x', preview: true }, ctx);
+    expect((data.nearby_punches as Row[]).map((p) => p.id)).not.toContain(PX);
+  });
+});
+
+describe('create_time_punch replays', () => {
+  const args = { employee_id: E1, punch_type: 'clock_out', punch_time: '2026-12-05T17:30', reason: 'forgot to clock out' };
+
+  it.each(['duplicate', 'deleted'])('reports changed: false when the function gives %s', async (status) => {
+    const { ctx } = setup({ mcp_create_time_punch: (a) => ({ data: { status, punch_id: a.p_punch_id }, error: null }) });
+    const data = await confirm('create_time_punch', args, ctx);
+    expect(data).toMatchObject({ changed: false, status });
+    expect(data.message).toEqual(expect.any(String));
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildTimePunchShifts, openPunchRows } from '../../supabase/functions/_shared/timePunchShifts';
+import { buildTimePunchShifts, openPunchRows, rawPunchRows } from '../../supabase/functions/_shared/timePunchShifts';
 import { restaurantDayBounds } from '../../supabase/functions/_shared/restaurantDate';
 import type { LaborEmployee as Employee, LaborTimePunch as TimePunch } from '../../supabase/functions/_shared/labor/types';
 
@@ -81,5 +81,26 @@ describe('buildTimePunchShifts punch ids', () => {
     ];
     const [row] = buildTimePunchShifts(employees, punches, BOUNDS, TZ, 0);
     expect(row).toMatchObject({ clock_in_punch_id: 'p1', clock_out_punch_id: 'p2' });
+  });
+});
+
+describe('rawPunchRows', () => {
+  it('gives every punch of the period with its id, also a break punch and a double clock-in', () => {
+    const punches = [
+      punch('p1', 'e1', '2026-12-05T15:00:00Z', 'clock_in'),
+      punch('p2', 'e1', '2026-12-05T15:02:00Z', 'clock_in'),
+      punch('p3', 'e1', '2026-12-05T18:00:00Z', 'break_start'),
+      punch('p4', 'e1', '2026-12-05T18:30:00Z', 'break_end'),
+      punch('p5', 'e1', '2026-12-05T23:00:00Z', 'clock_out'),
+      // The lookahead of the next day is not in the period.
+      punch('p6', 'e2', '2026-12-06T15:00:00Z', 'clock_in'),
+    ];
+    const { rows, has_more } = rawPunchRows(employees, punches, BOUNDS, TZ, 50);
+    expect(rows.map((r) => [r.punch_id, r.punch_type])).toEqual([
+      ['p5', 'clock_out'], ['p4', 'break_end'], ['p3', 'break_start'], ['p2', 'clock_in'], ['p1', 'clock_in'],
+    ]);
+    expect(rows[0]).toMatchObject({ employee_id: 'e1', employee_name: 'Ana', tz: TZ, punch_time_local: '2026-12-05T17:00:00-06:00' });
+    expect(has_more).toBe(false);
+    expect(rawPunchRows(employees, punches, BOUNDS, TZ, 2)).toMatchObject({ has_more: true });
   });
 });

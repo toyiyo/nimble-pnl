@@ -124,7 +124,7 @@ export function useTipSplits(restaurantId: string | null, startDate?: string, en
   const { toast } = useToast();
 
   // Fetch tip splits for a date range
-  const { data: splits, isLoading, error } = useQuery({
+  const { data: splits, isLoading, isSuccess, error, refetch } = useQuery({
     queryKey: ['tip-splits', restaurantId, startDate, endDate],
     queryFn: async () => {
       if (!restaurantId) return [];
@@ -405,7 +405,9 @@ export function useTipSplits(restaurantId: string | null, startDate?: string, en
   return {
     splits,
     isLoading,
+    isSuccess,
     error,
+    refetch,
     getSplitForDate,
     saveTipSplit,
     isSaving,

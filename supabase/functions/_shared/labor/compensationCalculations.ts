@@ -81,7 +81,7 @@ function getSortedHistory(employee: LaborEmployee): CompensationHistoryEntry[] {
   const history = employee.compensation_history;
   if (!history || history.length === 0) return [];
   const cached = sortedHistoryCache.get(history);
-  if (cached && cached.length === history.length) return cached;
+  if (cached?.length === history.length) return cached;
   const sorted = sortHistory(history);
   sortedHistoryCache.set(history, sorted);
   return sorted;

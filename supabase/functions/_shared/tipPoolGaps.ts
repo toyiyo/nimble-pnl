@@ -127,13 +127,21 @@ export async function fetchTipPoolGaps(
   const bounds = restaurantDayBounds(days[0], days[days.length - 1], timeZone);
   const { fetchStart, fetchEnd } = lookaheadPunchFetchRange(bounds.start, bounds.end);
 
-  const [settingsRes, employeesRes, punchesRes, exclusionsRes] = await Promise.all([
-    supabase
-      .from('tip_pool_settings')
-      .select('pooling_model')
-      .eq('restaurant_id', restaurantId)
-      .eq('active', true)
-      .maybeSingle(),
+  // The web Tips page checks for missing people only in the full pool model
+  // (Tips.tsx requestSave). A percentage contribution split pays the people
+  // in its contribution pools, so a worker with no share is not a gap. Read
+  // the model first, so the other models skip the employee and punch reads.
+  const settingsRes = await supabase
+    .from('tip_pool_settings')
+    .select('pooling_model')
+    .eq('restaurant_id', restaurantId)
+    .eq('active', true)
+    .maybeSingle();
+  if (settingsRes.error) throw new Error(`Failed to fetch tip pool settings: ${settingsRes.error.message}`);
+  const poolingModel = (settingsRes.data as { pooling_model?: string } | null)?.pooling_model ?? 'full_pool';
+  if (poolingModel !== 'full_pool') return [];
+
+  const [employeesRes, punchesRes, exclusionsRes] = await Promise.all([
     readAllPages<TipParticipantEmployee>('employees', (from, to) =>
       supabase
         .from('employees')
@@ -155,13 +163,6 @@ export async function fetchTipPoolGaps(
         .range(from, to),
     ),
   ]);
-
-  if (settingsRes.error) throw new Error(`Failed to fetch tip pool settings: ${settingsRes.error.message}`);
-  // The web Tips page checks for missing people only in the full pool model
-  // (Tips.tsx requestSave). A percentage contribution split pays the people
-  // in its contribution pools, so a worker with no share is not a gap.
-  const poolingModel = (settingsRes.data as { pooling_model?: string } | null)?.pooling_model ?? 'full_pool';
-  if (poolingModel !== 'full_pool') return [];
 
   const excludedBySplit: Record<string, string[]> = {};
   for (const row of exclusionsRes) {

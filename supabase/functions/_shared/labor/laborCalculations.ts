@@ -607,12 +607,16 @@ export function calculateActualLaborCost(
       return;
     }
 
-    const activeEmployees = employeesActivePerDay.get(dateStr);
-    if (!activeEmployees) {
-      return;
-    }
+    // Hourly pay follows the hours map: a segment after a midnight break is
+    // on the shift day, which it does not touch. Daily rate follows the days
+    // that a work period touches.
+    const activeEmployees = employeesActivePerDay.get(dateStr) ?? new Set<string>();
+    const dayEmployees = new Set(activeEmployees);
+    hoursPerEmployeePerDay.forEach((hoursByDay, empId) => {
+      if ((hoursByDay.get(dateStr) ?? 0) > 0) dayEmployees.add(empId);
+    });
 
-    activeEmployees.forEach(empId => {
+    dayEmployees.forEach(empId => {
       const employee = employeeMap.get(empId);
       if (!employee) return;
 
@@ -626,7 +630,7 @@ export function calculateActualLaborCost(
         dayData.hourly_cost += hourlyCost;
         dayData.hours_worked += hoursWorked;
         dayData.total_cost += hourlyCost;
-      } else if (effectiveEmployee.compensation_type === 'daily_rate') {
+      } else if (effectiveEmployee.compensation_type === 'daily_rate' && activeEmployees.has(empId)) {
         // Daily rate employees earn their daily rate for each day they have punches (worked)
         const dailyRateCost = calculateEmployeeDailyCost(effectiveEmployee) / 100; // Convert to dollars
         if (dailyRateCost > 0) dailyRateCharged.add(empId);

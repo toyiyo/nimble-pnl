@@ -14,6 +14,7 @@ import { formatCurrencyFromCents, formatAppliedRuleLabel, ruleAppliesTo, calcula
 import { hoursFromPunches, mergeManualHours } from '@/utils/tipHours';
 import { hasTipHours, missingTipParticipants, resolveTipParticipants, type MissingTipParticipant } from '@/utils/tipParticipants';
 import {
+  eligibleSignature,
   exclusionsSaveBlock,
   exclusionsToSend,
   hoursSignature,
@@ -146,7 +147,14 @@ export function Tips() {
   const { punches } = useTimePunches(restaurantId, undefined, punchFetchStart, punchFetchEnd);
 
   // Query for Daily Entry mode - single day
-  const { saveTipSplit, isSaving, splits: dailySplits } = useTipSplits(restaurantId, today, today);
+  const {
+    saveTipSplit,
+    isSaving,
+    splits: dailySplits,
+    isSuccess: dailySplitsLoaded,
+    error: dailySplitsError,
+    refetch: refetchDailySplits,
+  } = useTipSplits(restaurantId, today, today);
 
   // Query for Overview mode - full period range
   const {
@@ -304,6 +312,8 @@ export function Tips() {
     missing: MissingTipParticipant[];
     /** The hours when the prompt opened. The shares belong to these hours. */
     hoursKey: string;
+    /** The tip-eligible people when the prompt opened. */
+    eligibleKey: string;
   } | null>(null);
   // Bumped by "Add them". It is the review screen key, so the screen mounts
   // again and drops any hand edit that set a person to $0.
@@ -473,16 +483,20 @@ export function Tips() {
     isPreviousLoading,
     previousError,
     savedExclusions,
-    isExclusionsLoading,
+    isExclusionsSuccess,
     exclusionsError,
     refetchExclusions,
   } = useTipSplitParticipants(restaurantId, today, exclusionSplitId);
 
   // Seed the stored exclusions once per saved split (resume or reload). A
   // save before the seed would delete the stored reasons.
-  const { pending: exclusionsPending, resetSeed: resetExclusionSeed } = useSeededExclusions({
+  const {
+    pending: exclusionsPending,
+    resetSeed: resetExclusionSeed,
+    markTouched: markExclusionTouched,
+  } = useSeededExclusions({
     splitId: exclusionSplitId,
-    isLoading: isExclusionsLoading,
+    isSuccess: isExclusionsSuccess,
     error: exclusionsError,
     savedExclusions,
     setSplitExcluded,
@@ -689,14 +703,20 @@ export function Tips() {
    * it has no such check.
    */
   const requestSave = (status: 'approved' | 'draft', shares: ShareRow[]) => {
-    const block = exclusionsSaveBlock({ exclusionsError, exclusionsPending });
+    const block = exclusionsSaveBlock({
+      exclusionsError,
+      exclusionsPending,
+      splitLookupError: dailySplitsError,
+      splitLookupPending: !!restaurantId && !dailySplitsLoaded,
+    });
     if (block === 'error') {
       toast({
         title: 'Could not load the saved exclusions',
         description: 'Try again before you save, so the stored reasons are kept.',
         variant: 'destructive',
       });
-      refetchExclusions();
+      if (dailySplitsError) void refetchDailySplits();
+      if (exclusionsError) void refetchExclusions();
       return;
     }
     if (block === 'pending') {
@@ -709,7 +729,13 @@ export function Tips() {
     if (poolingModel === 'full_pool') {
       const missing = missingFor(shares, splitExcluded);
       if (missing.length > 0) {
-        setMissingPrompt({ status, shares, missing, hoursKey: hoursSignature(numericHours) });
+        setMissingPrompt({
+          status,
+          shares,
+          missing,
+          hoursKey: hoursSignature(numericHours),
+          eligibleKey: eligibleSignature(eligibleEmployees),
+        });
         return;
       }
     }
@@ -744,14 +770,18 @@ export function Tips() {
     const next: SplitExcluded = { ...splitExcluded };
     missingPrompt.missing.forEach(m => { next[m.id] = reason; });
     setSplitExcluded(next);
-    const { status, shares, hoursKey } = missingPrompt;
-    // A data refresh while the prompt was open changed the hours. The shares
-    // of the prompt are then old: calculate them again before a save.
-    if (hoursSignature(numericHours) !== hoursKey) {
+    const { status, shares, hoursKey, eligibleKey } = missingPrompt;
+    // A data refresh while the prompt was open changed the hours or the
+    // eligible people. The shares of the prompt are then old: calculate them
+    // again before a save.
+    if (
+      hoursSignature(numericHours) !== hoursKey ||
+      eligibleSignature(eligibleEmployees) !== eligibleKey
+    ) {
       setShareResetKey(k => k + 1);
       setMissingPrompt(null);
       toast({
-        title: 'The hours changed',
+        title: 'The hours or the team changed',
         description: 'The shares are calculated again. Review them, then save.',
       });
       return;
@@ -759,7 +789,7 @@ export function Tips() {
     // Check again with the new reasons.
     const stillMissing = missingFor(shares, next);
     if (stillMissing.length > 0) {
-      setMissingPrompt({ status, shares, missing: stillMissing, hoursKey });
+      setMissingPrompt({ status, shares, missing: stillMissing, hoursKey, eligibleKey });
       return;
     }
     setMissingPrompt(null);
@@ -768,11 +798,13 @@ export function Tips() {
 
   /** Put a person that was left out with a reason back in the split. */
   const handlePutBack = (id: string) => {
+    markExclusionTouched(id);
     setSplitExcluded(prev => withoutIds(prev, new Set([id])));
     setShareResetKey(k => k + 1);
   };
 
   const handleToggleParticipant = (emp: { id: string; name: string }, include: boolean) => {
+    markExclusionTouched(emp.id);
     if (include) {
       setSplitExcluded(prev => withoutIds(prev, new Set([emp.id])));
       return;

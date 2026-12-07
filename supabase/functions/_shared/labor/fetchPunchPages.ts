@@ -1,4 +1,5 @@
-import { SUPABASE_MAX_ROWS, asPagedRows, fetchAllRows } from './fetchAllRows.ts';
+import { SUPABASE_MAX_ROWS, fetchAllRowsKeyset } from './fetchAllRows.ts';
+import { keysetPage, type LoaderQuery } from './loaderQuery.ts';
 import type { LaborTimePunch } from './types.ts';
 
 /** PostgREST returns at most this many rows for one request (max_rows). */
@@ -10,6 +11,10 @@ const MAX_PUNCH_PAGES = 200;
  * Read every punch of the restaurant in the window, one page at a time.
  * One request stops at max_rows without an error, even with a larger
  * limit(). That drops the last punches of the range.
+ *
+ * The pages use keyset paging on (punch_time, id). Offset paging can skip or
+ * repeat a punch when a clock-in is written between two pages. The result is
+ * sorted by (punch_time, id).
  */
 export async function fetchPunchPages(
   // deno-lint-ignore no-explicit-any
@@ -21,19 +26,19 @@ export async function fetchPunchPages(
 ): Promise<LaborTimePunch[]> {
   let result;
   try {
-    result = await fetchAllRows<LaborTimePunch>(
-      (from, to) =>
-        asPagedRows<LaborTimePunch>(
-          supabase
-            .from('time_punches')
+    result = await fetchAllRowsKeyset<LaborTimePunch, 'punch_time'>(
+      (after, pageSize) =>
+        keysetPage<LaborTimePunch>(
+          (supabase.from('time_punches') as LoaderQuery)
             .select('id, employee_id, restaurant_id, punch_time, punch_type')
             .eq('restaurant_id', restaurantId)
             .gte('punch_time', startIso)
-            .lte('punch_time', endIso)
-            .order('punch_time', { ascending: true })
-            .order('id', { ascending: true })
-            .range(from, to),
+            .lte('punch_time', endIso),
+          'punch_time',
+          after,
+          pageSize,
         ),
+      'punch_time',
       { pageSize: PUNCH_PAGE_SIZE, maxPages: MAX_PUNCH_PAGES },
     );
   } catch (error) {
@@ -43,5 +48,9 @@ export async function fetchPunchPages(
   if (result.capped) {
     throw new Error('Failed to fetch time punches: the range has too many punches. Use a shorter period.');
   }
-  return result.rows;
+  // A punch whose time changed between two pages is read two times; the
+  // helper keeps the last copy. Sort again, so the order is stable.
+  return result.rows.sort(
+    (a, b) => a.punch_time.localeCompare(b.punch_time) || a.id.localeCompare(b.id),
+  );
 }

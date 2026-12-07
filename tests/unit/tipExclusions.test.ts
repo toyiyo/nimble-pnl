@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  eligibleSignature,
   exclusionsSaveBlock,
   exclusionsToSend,
   exclusionsToStore,
@@ -104,9 +105,29 @@ describe('hoursSignature', () => {
 });
 
 describe('exclusionsSaveBlock', () => {
+  const clear = { exclusionsError: null, exclusionsPending: false, splitLookupError: null, splitLookupPending: false };
+
   it('blocks on a read error first, then while the seed waits', () => {
-    expect(exclusionsSaveBlock({ exclusionsError: new Error('x'), exclusionsPending: true })).toBe('error');
-    expect(exclusionsSaveBlock({ exclusionsError: null, exclusionsPending: true })).toBe('pending');
-    expect(exclusionsSaveBlock({ exclusionsError: null, exclusionsPending: false })).toBeNull();
+    expect(exclusionsSaveBlock({ ...clear, exclusionsError: new Error('x'), exclusionsPending: true })).toBe('error');
+    expect(exclusionsSaveBlock({ ...clear, exclusionsPending: true })).toBe('pending');
+    expect(exclusionsSaveBlock(clear)).toBeNull();
+  });
+
+  it('blocks while the split of today loads, because its id selects the stored reasons', () => {
+    expect(exclusionsSaveBlock({ ...clear, splitLookupPending: true })).toBe('pending');
+  });
+
+  it('blocks on an error in the read of the split of today', () => {
+    expect(exclusionsSaveBlock({ ...clear, splitLookupError: new Error('x'), splitLookupPending: true })).toBe('error');
+  });
+});
+
+describe('eligibleSignature', () => {
+  it('does not depend on the order of the people', () => {
+    expect(eligibleSignature([{ id: 'b' }, { id: 'a' }])).toBe(eligibleSignature([{ id: 'a' }, { id: 'b' }]));
+  });
+
+  it('changes when a person stops being eligible', () => {
+    expect(eligibleSignature([{ id: 'a' }, { id: 'b' }])).not.toBe(eligibleSignature([{ id: 'a' }]));
   });
 });

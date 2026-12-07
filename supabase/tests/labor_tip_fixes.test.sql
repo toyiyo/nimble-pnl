@@ -8,7 +8,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(31);
+SELECT plan(33);
 
 INSERT INTO auth.users (id, email) VALUES
   ('d1000000-0000-0000-0000-0000000000aa', 'labor-tip-fixes-a@example.test'),
@@ -40,6 +40,10 @@ VALUES
    'Hourly Rate Change', 'Server', 'active', 'hourly', 1000, NULL, NULL, NULL),
   ('d1000000-0000-0000-0000-000000000012', 'd1000000-0000-0000-0000-000000000001',
    'Salaried Ops Change', 'Manager', 'active', 'salary', 0, 50000, 'bi-weekly', true),
+  ('d1000000-0000-0000-0000-000000000013', 'd1000000-0000-0000-0000-000000000001',
+   'Hourly With Old Salary Row', 'Server', 'active', 'hourly', 1000, NULL, 'weekly', NULL),
+  ('d1000000-0000-0000-0000-000000000014', 'd1000000-0000-0000-0000-000000000001',
+   'Salaried Period Change', 'Manager', 'active', 'salary', 0, 50000, 'weekly', true),
   ('d1000000-0000-0000-0000-000000000030', 'd1000000-0000-0000-0000-000000000002',
    'Other Restaurant Server', 'Server', 'active', 'hourly', 1000, NULL, NULL, NULL);
 
@@ -137,6 +141,36 @@ SELECT is(
   (SELECT salary_amount FROM employees WHERE id = 'd1000000-0000-0000-0000-000000000011'),
   70000,
   'a change TO salary keeps the new salary_amount'
+);
+
+-- A same-type save that clears the period still copies it onto an older
+-- salary history row with none.
+INSERT INTO employee_compensation_history
+  (employee_id, restaurant_id, compensation_type, amount_cents, pay_period_type, effective_date)
+VALUES
+  ('d1000000-0000-0000-0000-000000000013', 'd1000000-0000-0000-0000-000000000001',
+   'salary', 40000, NULL, '2026-01-01'),
+  ('d1000000-0000-0000-0000-000000000013', 'd1000000-0000-0000-0000-000000000001',
+   'hourly', 1000, NULL, '2026-06-01'),
+  ('d1000000-0000-0000-0000-000000000014', 'd1000000-0000-0000-0000-000000000001',
+   'salary', 50000, NULL, '2026-01-01');
+
+UPDATE employees SET pay_period_type = NULL
+WHERE id = 'd1000000-0000-0000-0000-000000000013';
+SELECT is(
+  (SELECT pay_period_type FROM employee_compensation_history
+   WHERE employee_id = 'd1000000-0000-0000-0000-000000000013' AND compensation_type = 'salary'),
+  'weekly',
+  'an hourly save that clears pay_period_type copies it onto the old salary history row'
+);
+
+UPDATE employees SET pay_period_type = 'monthly'
+WHERE id = 'd1000000-0000-0000-0000-000000000014';
+SELECT is(
+  (SELECT pay_period_type FROM employee_compensation_history
+   WHERE employee_id = 'd1000000-0000-0000-0000-000000000014' AND effective_date = '2026-01-01'),
+  'weekly',
+  'a salary period change keeps the old period on the earlier salary history row'
 );
 
 -- ---------------------------------------------------------------------------

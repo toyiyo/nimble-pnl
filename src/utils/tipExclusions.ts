@@ -88,12 +88,27 @@ export function hoursSignature(hours: Record<string, number>): string {
     .join('|');
 }
 
+/**
+ * A stable key for the set of tip-eligible people. The missing-people prompt
+ * keeps the key, so a refetch that changes who is eligible makes the
+ * captured shares old.
+ */
+export function eligibleSignature(employees: ReadonlyArray<{ id: string }>): string {
+  return employees
+    .map((e) => e.id)
+    .sort((a, b) => a.localeCompare(b))
+    .join('|');
+}
+
 /** Why a save must wait for the stored exclusions, or null when it can go on. */
 export function exclusionsSaveBlock(state: {
   exclusionsError: unknown;
   exclusionsPending: boolean;
+  /** The read of today's split. Its id selects the stored exclusions. */
+  splitLookupError: unknown;
+  splitLookupPending: boolean;
 }): 'error' | 'pending' | null {
-  if (state.exclusionsError) return 'error';
-  if (state.exclusionsPending) return 'pending';
+  if (state.exclusionsError || state.splitLookupError) return 'error';
+  if (state.exclusionsPending || state.splitLookupPending) return 'pending';
   return null;
 }

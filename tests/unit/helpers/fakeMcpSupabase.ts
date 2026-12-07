@@ -55,9 +55,50 @@ function compare(a: unknown, b: unknown): number {
   return 0;
 }
 
+/** One `col.op.value` term of a PostgREST `or` filter. A value can be in double quotes. */
+function parseTerm(term: string): Filter {
+  const [column, op, ...rest] = term.split('.');
+  let value = rest.join('.');
+  if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1).replace(/\\(["\\])/g, '$1');
+  return [op, column, value];
+}
+
+/** Splits on the commas that are outside parentheses and quotes. */
+function splitTop(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"' && text[i - 1] !== '\\') quoted = !quoted;
+    else if (!quoted && c === '(') depth++;
+    else if (!quoted && c === ')') depth--;
+    else if (!quoted && depth === 0 && c === ',') {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+/**
+ * A PostgREST `or` filter as groups: the row matches when every filter of
+ * one group matches. It reads `col.op.value` and `and(term,term)`, as
+ * keysetAfterFilter writes them.
+ */
+function parseOr(text: string): Filter[][] {
+  return splitTop(text).map((part) =>
+    part.startsWith('and(') ? splitTop(part.slice(4, -1)).map(parseTerm) : [parseTerm(part)],
+  );
+}
+
 function matches(row: Row, [op, column, value]: Filter): boolean {
   const v = row[column];
   switch (op) {
+    case 'or':
+      return (value as Filter[][]).some((group) => group.every((f) => matches(row, f)));
     case 'eq':
       return v !== undefined && v !== null && compare(v, value) === 0;
     case 'neq':
@@ -136,7 +177,7 @@ export function makeFakeSupabase(options: FakeOptions = {}) {
       lt: (c: string, v: unknown) => (filters.push(['lt', c, v]), chain),
       lte: (c: string, v: unknown) => (filters.push(['lte', c, v]), chain),
       is: (c: string, v: unknown) => (filters.push(['is', c, v]), chain),
-      or: () => chain,
+      or: (text: string) => (filters.push(['or', '', parseOr(text)]), chain),
       order: (c: string, o?: { ascending?: boolean }) => (orders.push([c, o?.ascending !== false]), chain),
       limit: (n: number) => ((window = [0, n - 1]), chain),
       range: (a: number, b: number) => ((window = [a, b]), chain),

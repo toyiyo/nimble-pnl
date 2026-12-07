@@ -29,8 +29,8 @@ const L = (wall: string) => new Date(`${wall}:00-06:00`);
 // Sat Dec 5, 23:00 in Chicago.
 const NOW = L('2026-12-05T23:00');
 
-function sched(id: string, employee_id: string, start: string, end: string): ScheduledShift {
-  return { id, employee_id, start: L(start), end: L(end), position: null };
+function sched(id: string, employee_id: string, start: string, end: string, published = true): ScheduledShift {
+  return { id, employee_id, start: L(start), end: L(end), published };
 }
 
 function worked(employee_id: string, start: string, end: string | null): ActualShift {
@@ -237,6 +237,7 @@ describe('runAttendanceReport', () => {
     end_time: L(end).toISOString(),
     status,
     position: 'Server',
+    is_published: true,
   });
 
   function setup() {
@@ -316,5 +317,86 @@ describe('runAttendanceReport', () => {
     expect(back.ok ? null : back.error.code).toBe('INVALID_ARGUMENTS');
     const min = await runAttendanceReport('get_coverage_gaps', { min_minutes: 0 }, ctx);
     expect(min.ok ? null : min.error.code).toBe('INVALID_ARGUMENTS');
+  });
+});
+
+describe('missing clock-out', () => {
+  const p = (id: string, employee_id: string, wall: string, punch_type: LaborTimePunch['punch_type']): LaborTimePunch => ({
+    id, employee_id, restaurant_id: RID, punch_time: L(wall).toISOString(), punch_type,
+  });
+
+  it('gives a worked shift with missing_clock_out for a clock-in older than 16 h with no clock-out', () => {
+    const punches = [p('p1', ANA, '2026-12-04T10:00', 'clock_in')];
+    const bounds = { start: L('2026-12-04T00:00'), end: L('2026-12-06T00:00') };
+    const shifts = buildActualShifts(EMPLOYEES, punches, bounds, TZ, NOW);
+    expect(shifts).toHaveLength(1);
+    expect(shifts[0]).toMatchObject({ employee_id: ANA, in: L('2026-12-04T10:00'), open: false, missing_clock_out: true, hours: 0 });
+  });
+
+  it('reports missing_clock_out, not no_show, for a scheduled shift with a clock-in and no clock-out', () => {
+    const punches = [p('p1', ANA, '2026-12-04T09:55', 'clock_in')];
+    const bounds = { start: L('2026-12-04T00:00'), end: L('2026-12-06T00:00') };
+    const actual = buildActualShifts(EMPLOYEES, punches, bounds, TZ, NOW);
+    const rows = exceptions([sched('s1', ANA, '2026-12-04T10:00', '2026-12-04T16:00')], actual, '2026-12-04', '2026-12-04');
+    expect(rows.map((r) => [r.type, r.shift_id])).toEqual([['missing_clock_out', 's1']]);
+    expect(rows[0].actual_in_local).toMatch(/^2026-12-04T09:55:00/);
+  });
+
+  it('reports an unscheduled missed clock-out as missing_clock_out with no shift', () => {
+    const actual = buildActualShifts(EMPLOYEES, [p('p1', BO, '2026-12-04T10:00', 'clock_in')], { start: L('2026-12-04T00:00'), end: L('2026-12-06T00:00') }, TZ, NOW);
+    const rows = exceptions([], actual, '2026-12-04', '2026-12-04');
+    expect(rows.map((r) => [r.type, r.shift_id])).toEqual([['missing_clock_out', null]]);
+  });
+});
+
+describe('unpublished shifts', () => {
+  it('gives no no_show for an unpublished shift with no punch', () => {
+    const rows = exceptions([sched('s1', BO, '2026-12-05T17:00', '2026-12-05T21:00', false)]);
+    expect(rows).toEqual([]);
+  });
+
+  it('leaves an unpublished shift out of the coverage gaps', () => {
+    const gaps = findCoverageGaps({
+      employees: EMPLOYEES,
+      scheduled: [sched('s1', BO, '2026-12-05T17:00', '2026-12-05T21:00', false)],
+      actual: [],
+      window: { start: L('2026-12-05T00:00'), end: NOW },
+      tz: TZ,
+      minMinutes: 15,
+    });
+    expect(gaps).toEqual([]);
+  });
+});
+
+describe('attendance reads', () => {
+  const shiftRow = (i: number, restaurant_id = RID): Row => ({
+    id: `s${String(i).padStart(5, '0')}`,
+    restaurant_id,
+    employee_id: BO,
+    start_time: L('2026-12-05T17:00').toISOString(),
+    end_time: L('2026-12-05T21:00').toISOString(),
+    status: 'scheduled',
+    position: 'Server',
+    is_published: true,
+  });
+
+  it('reads every page of shifts past the 1000-row cap', async () => {
+    const fake = makeFakeSupabase({
+      maxRows: 1000,
+      tables: { employees: EMPLOYEES, shifts: Array.from({ length: 1001 }, (_, i) => shiftRow(i)), time_punches: [] },
+    });
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+    const res = await runAttendanceReport('get_attendance_exceptions', { start_date: '2026-12-05' }, ctx);
+    if (!res.ok) throw new Error(res.error.message);
+    expect((res.data as { counts: Record<string, number> }).counts.no_show).toBe(1001);
+  });
+
+  it('never reads a shift of another restaurant', async () => {
+    const OTHER = '99999999-9999-4999-8999-999999999999';
+    const fake = makeFakeSupabase({ tables: { employees: EMPLOYEES, shifts: [shiftRow(1, OTHER)], time_punches: [] } });
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+    const res = await runAttendanceReport('get_attendance_exceptions', { start_date: '2026-12-05' }, ctx);
+    if (!res.ok) throw new Error(res.error.message);
+    expect(res.data.count).toBe(0);
   });
 });

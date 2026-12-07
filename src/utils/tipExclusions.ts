@@ -83,7 +83,7 @@ export function tipBannerEmployeeIds(
 export function hoursSignature(hours: Record<string, number>): string {
   return Object.keys(hours)
     .filter((id) => hours[id] !== 0)
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .map((id) => `${id}:${hours[id]}`)
     .join('|');
 }

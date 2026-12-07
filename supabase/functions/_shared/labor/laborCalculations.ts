@@ -686,10 +686,11 @@ export function calculateActualLaborCost(
  *   - per-day hourly + daily_rate via getEmployeeSnapshotForDate on each
  *     worked day, gated by the snapshot's compensation_type
  *
- * Periods whose startTime falls outside [startDate, endDate] are dropped.
- * Callers that fetch with an end-of-window lookahead (to catch shifts whose
- * clock_out punch lands just after `endDate`) rely on this filter to drop
- * any orphan periods whose clock_in lands in the lookahead zone.
+ * For hours, periods whose clock-in falls outside [startDate, endDate] are
+ * dropped. Callers that fetch with an end-of-window lookahead (to catch
+ * shifts whose clock_out punch lands just after `endDate`) rely on this
+ * filter to drop any orphan periods whose clock_in lands in the lookahead
+ * zone. The daily_rate days read every segment, clipped to the range days.
  *
  * Per-employee totals across the same comp type sum back to
  * calculateActualLaborCost(...).breakdown.<type>.cost (× 100 cents).
@@ -727,13 +728,9 @@ export function calculateHoursPerEmployee(
       },
     );
 
-    // hoursPerDay is keyed by the period's start day (matches
-    // calculateActualLaborCost's hoursPerEmployeePerDay). activeDays tracks
-    // every calendar day a period touches — used for daily_rate cost so an
-    // overnight period (start day → next day) is charged for both days, in
-    // parity with calculateActualLaborCost's employeesActivePerDay loop.
+    // hoursPerDay is keyed by the shift's clock-in day (matches
+    // calculateActualLaborCost's hoursPerEmployeePerDay).
     const hoursPerDay: Record<string, number> = {};
-    const activeDays = new Set<string>();
     let totalHours = 0;
 
     periods.forEach((period) => {
@@ -741,9 +738,16 @@ export function calculateHoursPerEmployee(
       const startDay = toBusinessDay(period.clockIn ?? period.startTime, timezone);
       hoursPerDay[startDay] = (hoursPerDay[startDay] ?? 0) + period.hours;
       totalHours += period.hours;
+    });
 
-      // A segment after a break can end on a day after the range. Charge
-      // only the days in the range, as calculateActualLaborCost does.
+    // activeDays is every day in the range that a work segment touches. It
+    // is the daily_rate day set, in parity with calculateActualLaborCost's
+    // employeesActivePerDay. It reads all segments, not only those with a
+    // clock-in in the range: a segment after a midnight break keeps the
+    // clock-in of the day before, but it still works on the next day.
+    const activeDays = new Set<string>();
+    rawPeriods.forEach((period) => {
+      if (period.isBreak || period.hours <= 0) return;
       businessDaysBetween(period.startTime, period.endTime, timezone).forEach((day) => {
         if (day >= firstDay && day <= lastDay) activeDays.add(day);
       });

@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { EmployeeDialog } from '@/components/EmployeeDialog';
@@ -33,6 +33,14 @@ vi.mock('@/hooks/useShiftTemplates', () => {
 });
 
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
+
+// A plain input stands in for the position combobox, so a test can pick a
+// position with one change event.
+vi.mock('@/components/PositionCombobox', () => ({
+  PositionCombobox: ({ value, onValueChange }: { value: string; onValueChange: (v: string) => void }) => (
+    <input aria-label="Position" value={value} onChange={(e) => onValueChange(e.target.value)} />
+  ),
+}));
 
 vi.mock('@/contexts/RestaurantContext', () => ({
   useRestaurantContext: () => ({ selectedRestaurant: { restaurant: { id: 'r1', timezone: 'UTC' } } }),
@@ -150,5 +158,39 @@ describe('EmployeeDialog — "Shares in tips" switch', () => {
   it('keeps a manager\'s saved value when the record says on', () => {
     renderEdit(makeEmployee({ position: 'Manager', tip_eligible: true }));
     expect(screen.getByRole('switch', { name: /shares in tips/i })).toBeChecked();
+  });
+
+  it('turns the switch off for a new Manager and sends tip_eligible false on create', async () => {
+    renderCreate();
+    fireEvent.change(screen.getByLabelText('Position'), { target: { value: 'Manager' } });
+    expect(screen.getByRole('switch', { name: /shares in tips/i })).not.toBeChecked();
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Employee name' }), { target: { value: 'Dana Lee' } });
+    await userEvent.click(screen.getByRole('button', { name: /add employee/i }));
+
+    await waitFor(() => expect(createMock).toHaveBeenCalled());
+    expect(createMock.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ name: 'Dana Lee', position: 'Manager', tip_eligible: false }),
+    );
+  });
+
+  it('keeps the user choice when the position changes after a touch', () => {
+    renderCreate();
+    const toggle = screen.getByRole('switch', { name: /shares in tips/i });
+    fireEvent.click(toggle); // off
+    fireEvent.click(toggle); // on again, by hand
+    fireEvent.change(screen.getByLabelText('Position'), { target: { value: 'Manager' } });
+    expect(toggle).toBeChecked();
+  });
+
+  it('sends null for the salary fields of an hourly employee', async () => {
+    renderEdit(makeEmployee({ tip_eligible: false }));
+    await userEvent.click(screen.getByRole('switch', { name: /shares in tips/i }));
+    await userEvent.click(screen.getByRole('button', { name: /update employee/i }));
+
+    await waitFor(() => expect(updateMock).toHaveBeenCalled());
+    expect(updateMock.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ salary_amount: null, pay_period_type: null, allocate_daily: null }),
+    );
   });
 });

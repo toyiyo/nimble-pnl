@@ -16,13 +16,21 @@
 --    change. The web UI only hides the reopen button.
 -- ============================================================================
 
+-- The triggers and foreign keys below lock live tables (employees,
+-- tip_splits). Fail fast instead of queueing behind a long transaction.
+SET lock_timeout = '5s';
+
 -- ---------------------------------------------------------------------------
 -- 1. Clear stale salary fields on a change of compensation type
 -- ---------------------------------------------------------------------------
+-- SECURITY DEFINER: an operations_manager can update employees, but the
+-- history UPDATE policy allows only owner and manager. As INVOKER, the copy
+-- changes 0 rows for that role with no error, and the salary days lose their
+-- pay period. The UPDATE is limited to the history rows of OLD.id.
 CREATE OR REPLACE FUNCTION public.clear_stale_salary_fields()
 RETURNS trigger
 LANGUAGE plpgsql
-SECURITY INVOKER
+SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN

@@ -719,9 +719,12 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
       compensation_type: compensationType,
       is_exempt: isExempt,
       hourly_rate: hourlyRateInCents,
-      salary_amount: salaryAmountInCents,
-      pay_period_type: compensationType === 'salary' ? payPeriodType : undefined,
-      allocate_daily: compensationType === 'salary' ? allocateDaily : undefined,
+      // A type other than salary sends null for the salary fields, so a save
+      // also clears an old stale value (Bug 1). The DB trigger
+      // clear_stale_salary_fields does the same on a type change.
+      salary_amount: compensationType === 'salary' ? salaryAmountInCents : null,
+      pay_period_type: compensationType === 'salary' ? payPeriodType : null,
+      allocate_daily: compensationType === 'salary' ? allocateDaily : null,
       contractor_payment_amount: contractorAmountInCents,
       contractor_payment_interval: compensationType === 'contractor' ? contractorPaymentInterval : undefined,
       daily_rate_amount: dailyRateAmountInCents,

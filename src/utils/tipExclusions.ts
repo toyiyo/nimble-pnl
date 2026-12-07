@@ -1,6 +1,7 @@
 import type { TipSplitExclusionInput } from '@/hooks/useTipSplits';
+import { hasTipHours, type ResolvedTipParticipants } from '@/utils/tipParticipants';
 
-/** Employee id to the reason that leaves them out of a split. */
+/** Employee id to the reason that leaves them out of a split. An empty reason means "left out, no hours". */
 export type SplitExcluded = Record<string, string>;
 
 /** The ids of the people that are left out with a reason that is not blank. */
@@ -19,4 +20,80 @@ export function exclusionsToStore(excluded: SplitExcluded): TipSplitExclusionInp
     employee_id,
     reason: excluded[employee_id].trim(),
   }));
+}
+
+/**
+ * The `exclusions` value of a save. With no reason to store and no stored
+ * row to delete, it is undefined, so the save does not touch the
+ * tip_split_exclusions table at all.
+ */
+export function exclusionsToSend(
+  excluded: SplitExcluded,
+  storedCount: number,
+): TipSplitExclusionInput[] | undefined {
+  const rows = exclusionsToStore(excluded);
+  return rows.length === 0 && storedCount === 0 ? undefined : rows;
+}
+
+/** People left out with a reason, in employee list order, for the "Left out" list. */
+export function leftOutWithReason(
+  excluded: SplitExcluded,
+  employees: ReadonlyArray<{ id: string; name: string }>,
+): Array<{ id: string; name: string; reason: string }> {
+  return employees
+    .filter((e) => excluded[e.id]?.trim())
+    .map((e) => ({ id: e.id, name: e.name, reason: excluded[e.id].trim() }));
+}
+
+/**
+ * Is the employee a row of the hours grid? Everyone in the split, the saved
+ * team, everyone left out, and everyone with hours. A team member with 0
+ * hours stays after an uncheck, so the user can include the person again.
+ */
+export function isTipGridEmployee(
+  id: string,
+  ctx: {
+    selectedIds: ReadonlySet<string>;
+    savedTeamIds: ReadonlySet<string>;
+    excluded: SplitExcluded;
+    hoursByEmployee: Record<string, number>;
+  },
+): boolean {
+  return (
+    ctx.selectedIds.has(id) ||
+    ctx.savedTeamIds.has(id) ||
+    id in ctx.excluded ||
+    hasTipHours(ctx.hoursByEmployee, id)
+  );
+}
+
+/**
+ * The people that the "added to tips" banner names. When the previous split
+ * did not load, nobody is "new", so the banner names everyone that the
+ * system added (with hours, not in the saved team). It then shows no badges.
+ */
+export function tipBannerEmployeeIds(
+  resolved: Pick<ResolvedTipParticipants, 'autoAddedIds' | 'newlyAddedIds'>,
+  previousFailed: boolean,
+): string[] {
+  return previousFailed ? resolved.autoAddedIds : resolved.newlyAddedIds;
+}
+
+/** A stable text form of the hours, to see if they changed. */
+export function hoursSignature(hours: Record<string, number>): string {
+  return Object.keys(hours)
+    .filter((id) => hours[id] !== 0)
+    .sort()
+    .map((id) => `${id}:${hours[id]}`)
+    .join('|');
+}
+
+/** Why a save must wait for the stored exclusions, or null when it can go on. */
+export function exclusionsSaveBlock(state: {
+  exclusionsError: unknown;
+  exclusionsPending: boolean;
+}): 'error' | 'pending' | null {
+  if (state.exclusionsError) return 'error';
+  if (state.exclusionsPending) return 'pending';
+  return null;
 }

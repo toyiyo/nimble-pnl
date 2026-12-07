@@ -1337,6 +1337,72 @@ describe('Validation Edge Cases', () => {
       expect(snapshot.hourly_rate).toBe(1000);
     });
 
+    it('keeps an older salary row when only a newer row is stale (hourly, salary, hourly, stale salary)', () => {
+      // January hourly, March salary, June hourly, then a stale August salary
+      // row. The current type is hourly. Only the August row is stale, so
+      // April still resolves to the March salary.
+      const employee = createEmployee({
+        compensation_type: 'hourly',
+        hourly_rate: 1800,
+        compensation_history: [
+          {
+            id: 'jan',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'hourly',
+            amount_cents: 1500,
+            pay_period_type: null,
+            effective_date: '2026-01-01',
+            created_at: '2026-01-01T00:00:00Z',
+          },
+          {
+            id: 'mar',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'salary',
+            amount_cents: 200000,
+            pay_period_type: 'weekly',
+            effective_date: '2026-03-01',
+            created_at: '2026-03-01T00:00:00Z',
+          },
+          {
+            id: 'jun',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'hourly',
+            amount_cents: 1800,
+            pay_period_type: null,
+            effective_date: '2026-06-01',
+            created_at: '2026-06-01T00:00:00Z',
+          },
+          {
+            id: 'aug-stale',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'salary',
+            amount_cents: 90000,
+            pay_period_type: null,
+            effective_date: '2026-08-01',
+            created_at: '2026-08-01T00:00:00Z',
+          },
+        ],
+      });
+
+      expect(resolveCompensationForDate(employee, '2026-02-10')).toMatchObject({
+        compensation_type: 'hourly',
+        hourly_rate: 1500,
+      });
+      expect(resolveCompensationForDate(employee, '2026-04-15')).toMatchObject({
+        compensation_type: 'salary',
+        salary_amount: 200000,
+        pay_period_type: 'weekly',
+      });
+      expect(resolveCompensationForDate(employee, '2026-09-01')).toMatchObject({
+        compensation_type: 'hourly',
+        hourly_rate: 1800,
+      });
+    });
+
     it('uses the current record when no history entry has the current compensation_type (stale salary only)', () => {
       // History holds only a salary row, but the employee is hourly now. The
       // switch to hourly wrote no history row. The salary row is stale: it

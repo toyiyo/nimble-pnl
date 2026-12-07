@@ -45,7 +45,10 @@ describe('buildExclusionRows', () => {
 });
 
 /** A fake client that records the calls per table. */
-function fakeClient(existingSplitId: string | null) {
+function fakeClient(
+  existingSplitId: string | null,
+  errors: { exclusionsDelete?: string; exclusionsInsert?: string } = {},
+) {
   const calls: Array<{ table: string; op: string; arg?: unknown }> = [];
   vi.mocked(supabase.from).mockImplementation(((table: string) => {
     const builder: Record<string, unknown> = {};
@@ -68,11 +71,20 @@ function fakeClient(existingSplitId: string | null) {
     });
     builder.insert = vi.fn((arg) => {
       calls.push({ table, op: 'insert', arg });
-      return table === 'tip_splits' ? builder : Promise.resolve({ error: null });
+      if (table === 'tip_splits') return builder;
+      const message = table === 'tip_split_exclusions' ? errors.exclusionsInsert : undefined;
+      return Promise.resolve({ error: message ? { message } : null });
     });
     builder.delete = vi.fn(() => {
-      calls.push({ table, op: 'delete' });
-      return { eq: vi.fn(async () => ({ error: null })) };
+      const call: { table: string; op: string; arg?: unknown } = { table, op: 'delete' };
+      calls.push(call);
+      return {
+        eq: vi.fn(async (column: string, value: unknown) => {
+          call.arg = [column, value];
+          const message = table === 'tip_split_exclusions' ? errors.exclusionsDelete : undefined;
+          return { error: message ? { message } : null };
+        }),
+      };
     });
     builder.then = (resolve: (v: unknown) => void) => resolve({ data: [], error: null });
     if (table === 'tip_splits') {
@@ -131,6 +143,8 @@ describe('useTipSplits - saveTipSplit exclusions', () => {
     });
     const exclusionCalls = calls.filter((c) => c.table === 'tip_split_exclusions');
     expect(exclusionCalls.map((c) => c.op)).toEqual(['delete', 'insert']);
+    // The delete removes only the rows of this split.
+    expect(exclusionCalls[0].arg).toEqual(['tip_split_id', existingId ?? 'split-new']);
     expect(exclusionCalls[1].arg).toEqual([
       { tip_split_id: existingId ?? 'split-new', restaurant_id: 'rest-1', employee_id: 'e2', reason: 'Trainee shift' },
     ]);
@@ -158,5 +172,36 @@ describe('useTipSplits - saveTipSplit exclusions', () => {
 
     await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ['tip-split-exclusions'] }));
     expect(spy).toHaveBeenCalledWith({ queryKey: ['tip-split-previous-participants'] });
+  });
+
+  it('only deletes when the list is empty, so the stored reasons are removed', async () => {
+    const calls = fakeClient('split-old');
+    const { result } = renderHook(() => useTipSplits('rest-1'), { wrapper });
+    const onSuccess = vi.fn();
+
+    result.current.saveTipSplit({ ...baseInput, exclusions: [] }, { onSuccess });
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    const exclusionCalls = calls.filter((c) => c.table === 'tip_split_exclusions');
+    expect(exclusionCalls).toEqual([{ table: 'tip_split_exclusions', op: 'delete', arg: ['tip_split_id', 'split-old'] }]);
+  });
+
+  it.each([
+    ['delete', { exclusionsDelete: 'delete denied' }, 'delete denied'],
+    ['insert', { exclusionsInsert: 'insert denied' }, 'insert denied'],
+  ])('fails the save when the exclusions %s fails', async (_op, errors, message) => {
+    fakeClient('split-old', errors);
+    const { result } = renderHook(() => useTipSplits('rest-1'), { wrapper });
+    const onError = vi.fn();
+    const onSuccess = vi.fn();
+
+    result.current.saveTipSplit(
+      { ...baseInput, exclusions: [{ employee_id: 'e2', reason: 'Trainee shift' }] },
+      { onError, onSuccess },
+    );
+
+    await waitFor(() => expect(onError).toHaveBeenCalled());
+    expect(onError.mock.calls[0][0]).toMatchObject({ message });
+    expect(onSuccess).not.toHaveBeenCalled();
   });
 });

@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   PUNCH_PAGE_SIZE,
   fetchTipPoolGaps,
+  fetchTipPoolGapsOrNull,
   findTipPoolGaps,
   hoursByEmployeeDay,
 } from '../../supabase/functions/_shared/tipPoolGaps';
@@ -142,6 +143,8 @@ describe('fetchTipPoolGaps', () => {
     expect(punchCall?.filters).toContainEqual(['eq', ['restaurant_id', 'rest-1']]);
     // 2026-12-01 00:00 CST = 06:00Z; the end adds the overnight look-ahead.
     expect(punchCall?.filters).toContainEqual(['gte', ['punch_time', '2026-12-01T06:00:00.000Z']]);
+    // The end of 2026-12-01 CST is 2026-12-02T05:59:59.999Z, plus 18 hours of look-ahead.
+    expect(punchCall?.filters).toContainEqual(['lte', ['punch_time', '2026-12-02T23:59:59.999Z']]);
     expect(calls.find((c) => c.table === 'employees')?.filters).toContainEqual(['eq', ['restaurant_id', 'rest-1']]);
     expect(calls.find((c) => c.table === 'tip_split_exclusions')?.filters).toContainEqual([
       'in',
@@ -216,5 +219,25 @@ describe('fetchTipPoolGaps', () => {
     await expect(fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits, timeZone: CHI })).rejects.toThrow(
       'Failed to fetch tip exclusions: denied',
     );
+  });
+
+  describe('fetchTipPoolGapsOrNull', () => {
+    it('returns the rows when the check works', async () => {
+      const { client } = fakeClient({ employees, time_punches: punches, tip_split_exclusions: [] });
+      const result = await fetchTipPoolGapsOrNull(client, { restaurantId: 'rest-1', splits, timeZone: CHI });
+      expect(result.error).toBeUndefined();
+      expect(result.rows?.map((r) => r.employee_id)).toContain('susannah');
+    });
+
+    it('returns null rows and the error, and logs it, when a read fails', async () => {
+      const { client } = fakeClient({}, { tip_split_exclusions: 'denied' });
+      const log = vi.fn();
+      const result = await fetchTipPoolGapsOrNull(client, { restaurantId: 'rest-1', splits, timeZone: CHI }, log);
+      expect(result).toEqual({ rows: null, error: 'Failed to fetch tip exclusions: denied' });
+      expect(log).toHaveBeenCalledWith('[get_tip_summary] the tip pool gap check failed', {
+        restaurant_id: 'rest-1',
+        error: 'Failed to fetch tip exclusions: denied',
+      });
+    });
   });
 });

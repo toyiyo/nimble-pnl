@@ -67,16 +67,16 @@ function createdAtMs(entry: CompensationHistoryEntry): number {
   return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
 }
 
-/**
- * Newest first: `effective_date` descending, then `created_at` descending.
- * The tie-break makes the entry created last win when two entries share an
- * effective date, whatever order the query returns them in.
- */
 // The engines resolve one employee for each day of a range. Sort each history
 // array once. The key is the array, and the cached copy keeps its length, so
 // an array that grows in place sorts again.
 const sortedHistoryCache = new WeakMap<CompensationHistoryEntry[], CompensationHistoryEntry[]>();
 
+/**
+ * Newest first: `effective_date` descending, then `created_at` descending.
+ * The tie-break makes the entry created last win when two entries share an
+ * effective date, whatever order the query returns them in.
+ */
 function getSortedHistory(employee: LaborEmployee): CompensationHistoryEntry[] {
   const history = employee.compensation_history;
   if (!history || history.length === 0) return [];
@@ -117,28 +117,14 @@ export function resolveCompensationForDate(
 ): CompensationSnapshot {
   const dateStr = normalizeDateString(targetDate);
   const history = getSortedHistory(employee);
-  // History is trustworthy when its most recent entry agrees with the
-  // employee's current compensation_type (pure chronology preserves past
-  // type transitions). When they disagree, the tail of history contains
-  // stale entries of the prior type; filter to matching-type entries to
-  // skip past them.
-  // The entries newer than the newest matching-type entry are the stale tail.
+  // The entries newer than the newest entry of the current
+  // compensation_type are a stale tail: delete them, then use plain date
+  // order, so the older entries of other types keep the past type changes.
   // When no entry has the current type, every entry is stale: the change to
   // the current type wrote no history row, so the current record governs.
-  const latest = history[0];
-  const isStaleTail =
-    !!latest && latest.compensation_type !== employee.compensation_type;
-  const hasMatchingEntry =
-    isStaleTail && history.some(h => h.compensation_type === employee.compensation_type);
-  let entry: CompensationHistoryEntry | undefined;
-  if (!isStaleTail) {
-    entry = history.find(h => h.effective_date <= dateStr);
-  } else if (hasMatchingEntry) {
-    entry =
-      history.find(
-        h => h.effective_date <= dateStr && h.compensation_type === employee.compensation_type
-      ) ?? history.find(h => h.effective_date <= dateStr);
-  }
+  const newestCurrent = history.findIndex(h => h.compensation_type === employee.compensation_type);
+  const trusted = newestCurrent === -1 ? [] : history.slice(newestCurrent);
+  const entry = trusted.find(h => h.effective_date <= dateStr);
 
   const snapshot: CompensationSnapshot = {
     compensation_type: entry?.compensation_type || employee.compensation_type,

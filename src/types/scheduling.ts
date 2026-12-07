@@ -57,9 +57,9 @@ export interface Employee {
   hourly_rate: number; // In cents (used when compensation_type = 'hourly')
   
   // Salaried employees
-  salary_amount?: number; // In cents (per-period amount)
-  pay_period_type?: PayPeriodType; // How often they're paid
-  allocate_daily?: boolean; // Whether to spread salary across days for Daily P&L
+  salary_amount?: number | null; // In cents (per-period amount)
+  pay_period_type?: PayPeriodType | null; // How often they're paid
+  allocate_daily?: boolean | null; // Whether to spread salary across days for Daily P&L
   
   // Contractors
   contractor_payment_amount?: number; // In cents (per-interval payment)

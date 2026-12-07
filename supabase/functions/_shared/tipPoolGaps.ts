@@ -10,9 +10,12 @@ import { asPagedRows, fetchAllRows } from './labor/fetchAllRows.ts';
 import { parseWorkPeriods } from './labor/payrollCalculations.ts';
 import { toBusinessDay } from './labor/restaurantClock.ts';
 import { missingTipParticipants, type TipParticipantEmployee } from './labor/tipParticipants.ts';
-import { OVERNIGHT_BUFFER_HOURS } from './labor/punchWindow.ts';
+import { fetchPunchPages } from './labor/fetchPunchPages.ts';
+import { lookaheadPunchFetchRange } from './labor/punchWindow.ts';
 import type { LaborTimePunch } from './labor/types.ts';
 import { restaurantDayBounds } from './restaurantDate.ts';
+
+export { PUNCH_PAGE_SIZE } from './labor/fetchPunchPages.ts';
 
 export interface TipPoolGapSplit {
   id: string;
@@ -89,43 +92,6 @@ export function findTipPoolGaps(input: {
   return rows;
 }
 
-/** PostgREST returns at most this many rows for one request (max_rows). */
-export const PUNCH_PAGE_SIZE = 1000;
-/** A stop for a runaway read: 200 pages is 200,000 punches. */
-const MAX_PUNCH_PAGES = 200;
-
-/**
- * Read every punch in the window, one page at a time. One request stops at
- * max_rows without an error, and that drops the last days of the range.
- */
-async function fetchPunchPages(
-  // deno-lint-ignore no-explicit-any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any, // supabase-js client; its generic type differs between the Deno and Vitest builds
-  restaurantId: string,
-  startIso: string,
-  endIso: string,
-): Promise<LaborTimePunch[]> {
-  const rows: LaborTimePunch[] = [];
-  for (let page = 0; page < MAX_PUNCH_PAGES; page++) {
-    const from = page * PUNCH_PAGE_SIZE;
-    const { data, error } = await supabase
-      .from('time_punches')
-      .select('id, employee_id, restaurant_id, punch_time, punch_type')
-      .eq('restaurant_id', restaurantId)
-      .gte('punch_time', startIso)
-      .lte('punch_time', endIso)
-      .order('punch_time', { ascending: true })
-      .order('id', { ascending: true })
-      .range(from, from + PUNCH_PAGE_SIZE - 1);
-    if (error) throw new Error(`Failed to fetch time punches: ${error.message}`);
-    const pageRows = (data ?? []) as LaborTimePunch[];
-    rows.push(...pageRows);
-    if (pageRows.length < PUNCH_PAGE_SIZE) return rows;
-  }
-  throw new Error('Failed to fetch time punches: the range has too many punches. Use a shorter period.');
-}
-
 /** Read every row of a query in pages. `what` names the rows in an error. */
 async function readAllPages<T>(
   what: string,
@@ -159,7 +125,7 @@ export async function fetchTipPoolGaps(
 
   const days = splits.map((s) => s.split_date).sort();
   const bounds = restaurantDayBounds(days[0], days[days.length - 1], timeZone);
-  const fetchEnd = new Date(bounds.end.getTime() + OVERNIGHT_BUFFER_HOURS * 3600 * 1000);
+  const { fetchStart, fetchEnd } = lookaheadPunchFetchRange(bounds.start, bounds.end);
 
   const [settingsRes, employeesRes, punchesRes, exclusionsRes] = await Promise.all([
     supabase
@@ -176,7 +142,7 @@ export async function fetchTipPoolGaps(
         .order('id', { ascending: true })
         .range(from, to),
     ),
-    fetchPunchPages(supabase, restaurantId, bounds.start.toISOString(), fetchEnd.toISOString()),
+    fetchPunchPages(supabase, restaurantId, fetchStart.toISOString(), fetchEnd.toISOString()),
     // A long period can hold more than 1000 exclusion rows. The order is on
     // the unique key (tip_split_id, employee_id), so the pages do not overlap.
     readAllPages<{ tip_split_id: string; employee_id: string }>('tip exclusions', (from, to) =>
@@ -208,4 +174,26 @@ export async function fetchTipPoolGaps(
     hours: hoursByEmployeeDay(punchesRes, timeZone),
     excludedBySplit,
   });
+}
+
+/**
+ * fetchTipPoolGaps for a tool result. A failure gives `rows: null` and the
+ * error text, so the caller can keep its other figures. It never gives an
+ * empty list on a failure, because an empty list means "checked, no gaps".
+ */
+export async function fetchTipPoolGapsOrNull(
+  // deno-lint-ignore no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any, // supabase-js client; its generic type differs between the Deno and Vitest builds
+  args: { restaurantId: string; splits: TipPoolGapSplit[]; timeZone: string },
+  log: (message: string, details: Record<string, unknown>) => void = (message, details) =>
+    console.error(message, details),
+): Promise<{ rows: TipPoolGapRow[] | null; error?: string }> {
+  try {
+    return { rows: await fetchTipPoolGaps(supabase, args) };
+  } catch (error) {
+    const message = (error as { message?: string } | null)?.message ?? String(error);
+    log('[get_tip_summary] the tip pool gap check failed', { restaurant_id: args.restaurantId, error: message });
+    return { rows: null, error: message };
+  }
 }

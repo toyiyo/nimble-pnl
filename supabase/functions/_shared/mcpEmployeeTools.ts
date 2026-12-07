@@ -12,17 +12,19 @@
 
 import { toBusinessDay } from './labor/restaurantClock.ts';
 import { showTime } from './mcpScheduleWritePreview.ts';
+import { canonicalArgsHash } from './mcpShiftTemplateTools.ts';
 import { hasCapability } from './tools-registry.ts';
 import {
   assertFresh,
-  type Client,
   dollars,
   fail,
   failFromRpc,
   isRealDay,
   MAX_TEXT,
   must,
+  readAllRows,
   requireId,
+  requireUserId,
   runHandler,
   runWriteFlow,
   stampOf,
@@ -88,12 +90,14 @@ function employeeView(row: Row, tz: string, pay: boolean): Row {
   return view;
 }
 
+/** The employee columns to read. The pay columns need view:pay_rates. */
+const employeeColumns = (pay: boolean): string => (pay ? `${PLAIN_COLUMNS}, ${PAY_COLUMNS}` : PLAIN_COLUMNS);
+
 async function loadEmployee(ctx: WebToolContext, id: string, pay: boolean): Promise<Row> {
-  const columns = pay ? `${PLAIN_COLUMNS}, ${PAY_COLUMNS}` : PLAIN_COLUMNS;
   const row = must<Row | null>(
     await ctx.supabase
       .from('employees_secure')
-      .select(columns)
+      .select(employeeColumns(pay))
       .eq('restaurant_id', ctx.restaurantId)
       .eq('id', id)
       .maybeSingle(),
@@ -113,15 +117,18 @@ async function listEmployees(args: Row, ctx: WebToolContext): Promise<ToolResult
     fail('INVALID_ARGUMENTS', 'status must be active, inactive, or all.');
   }
   const pay = await canSeePay(ctx);
-  let query = ctx.supabase
-    .from('employees_secure')
-    .select(pay ? `${PLAIN_COLUMNS}, ${PAY_COLUMNS}` : PLAIN_COLUMNS)
-    .eq('restaurant_id', ctx.restaurantId);
-  if (status === 'active') query = query.eq('status', 'active');
-  if (status === 'inactive') query = query.in('status', ['inactive', 'terminated']);
-  if (typeof args.position === 'string' && args.position.trim()) query = query.eq('position', args.position.trim());
-  if (typeof args.area === 'string' && args.area.trim()) query = query.eq('area', args.area.trim());
-  const rows = must<Row[]>(await query.order('name', { ascending: true }).limit(1000), 'the employees') ?? [];
+  // One read stops at max_rows (1000) with no error. Read every page.
+  const rows = await readAllRows<Row>((from, to) => {
+    let query = ctx.supabase
+      .from('employees_secure')
+      .select(employeeColumns(pay))
+      .eq('restaurant_id', ctx.restaurantId);
+    if (status === 'active') query = query.eq('status', 'active');
+    if (status === 'inactive') query = query.in('status', ['inactive', 'terminated']);
+    if (typeof args.position === 'string' && args.position.trim()) query = query.eq('position', args.position.trim());
+    if (typeof args.area === 'string' && args.area.trim()) query = query.eq('area', args.area.trim());
+    return query.order('name', { ascending: true }).order('id', { ascending: true }).range(from, to);
+  }, 'the employees');
   return {
     ok: true,
     data: {
@@ -210,8 +217,7 @@ function changedFields(fields: Row, current: Row): Row {
   if (payChange) {
     const type = (changes.compensation_type ?? current.compensation_type) as string;
     const amountKey = AMOUNT_OF_TYPE[type];
-    if (!amountKey) fail('INVALID_ARGUMENTS', 'The connector cannot change daily rate pay. Use the web app.');
-    if (current.compensation_type === 'daily_rate') {
+    if (!amountKey || current.compensation_type === 'daily_rate') {
       fail('INVALID_ARGUMENTS', 'The connector cannot change daily rate pay. Use the web app.');
     }
     if (!(amountKey in changes)) {
@@ -328,28 +334,30 @@ function readStatusArgs(args: Row, ctx: WebToolContext): StatusArgs {
   };
 }
 
-async function futureShifts(ctx: WebToolContext, employeeId: string): Promise<Row[]> {
-  return (
-    must<Row[]>(
-      await ctx.supabase
+/**
+ * Every future scheduled shift of the employee. deactivate_employee cancels
+ * all of them, so the token binds all of their ids.
+ */
+function futureShifts(ctx: WebToolContext, employeeId: string): Promise<Row[]> {
+  return readAllRows<Row>(
+    (from, to) =>
+      ctx.supabase
         .from('shifts')
-        .select('id, start_time, end_time, position')
+        .select('id, start_time, end_time, position, updated_at')
         .eq('restaurant_id', ctx.restaurantId)
         .eq('employee_id', employeeId)
         .eq('status', 'scheduled')
         .gt('start_time', ctx.now.toISOString())
         .order('start_time', { ascending: true })
-        .limit(MAX_LISTED_SHIFTS + 1),
-      'the future shifts',
-    ) ?? []
+        .order('id', { ascending: true })
+        .range(from, to),
+    'the future shifts',
   );
 }
 
-async function currentUser(supabase: Client): Promise<string> {
-  const { data } = await supabase.auth.getUser();
-  const id = data?.user?.id;
-  if (!id) fail('TOOL_PERMISSION_DENIED', 'No signed-in user.');
-  return id;
+/** A hash of the ids and stamps of the shifts that a deactivation cancels. */
+function shiftsHash(shifts: Row[]): Promise<string> {
+  return canonicalArgsHash(shifts.map((s) => [String(s.id), String(s.updated_at ?? '')]).sort(([a], [b]) => a.localeCompare(b)));
 }
 
 async function setEmployeeStatus(args: Row, ctx: WebToolContext): Promise<ToolResult> {
@@ -373,8 +381,10 @@ async function setEmployeeStatus(args: Row, ctx: WebToolContext): Promise<ToolRe
         employee: { id: current.id, name: current.name, status: current.status },
         new_status: input.status,
       };
+      let cancelHash = 'none';
       if (input.status === 'inactive') {
         const shifts = input.removeFutureShifts ? await futureShifts(ctx, input.employeeId) : [];
+        if (input.removeFutureShifts) cancelHash = await shiftsHash(shifts);
         data.termination_date = input.terminationDate;
         data.reason = input.reason;
         data.shifts_to_cancel = shifts.slice(0, MAX_LISTED_SHIFTS).map((s) => ({
@@ -385,27 +395,36 @@ async function setEmployeeStatus(args: Row, ctx: WebToolContext): Promise<ToolRe
         }));
         data.shifts_to_cancel_more = shifts.length > MAX_LISTED_SHIFTS;
       }
-      return { rows: [{ id: input.employeeId, updated_at: String(current.updated_at) }], data };
+      // shifts_hash binds the shifts that the deactivation cancels, so a new
+      // shift after the preview gives STALE_PREVIEW.
+      return { rows: [{ id: input.employeeId, updated_at: String(current.updated_at), shifts_hash: cancelHash }], data };
     },
     confirm: async (rows) => {
       const current = await loadEmployee(ctx, input.employeeId, false);
       assertFresh(rows, new Map([[input.employeeId, current.updated_at as string]]));
-      const userId = await currentUser(ctx.supabase);
+      if (input.status === 'inactive' && input.removeFutureShifts) {
+        const now = await shiftsHash(await futureShifts(ctx, input.employeeId));
+        if (rows[0].shifts_hash !== now) {
+          fail('STALE_PREVIEW', 'The future shifts of the employee changed after the preview. Run the preview again.');
+        }
+      }
+      const userId = await requireUserId(ctx.supabase);
+      const rpcName = input.status === 'inactive' ? 'deactivate_employee' : 'reactivate_employee';
       const res =
         input.status === 'inactive'
-          ? await ctx.supabase.rpc('deactivate_employee', {
+          ? await ctx.supabase.rpc(rpcName, {
               p_employee_id: input.employeeId,
               p_deactivated_by: userId,
               p_reason: input.reason,
               p_remove_from_future_shifts: input.removeFutureShifts,
               p_termination_date: input.terminationDate,
             })
-          : await ctx.supabase.rpc('reactivate_employee', {
+          : await ctx.supabase.rpc(rpcName, {
               p_employee_id: input.employeeId,
               p_reactivated_by: userId,
               p_new_hourly_rate: null,
             });
-      if (res.error) failFromRpc(res.error, input.status === 'inactive' ? 'deactivate_employee' : 'reactivate_employee');
+      if (res.error) failFromRpc(res.error, rpcName);
       return { tz: ctx.tz, employee_id: input.employeeId, status: input.status };
     },
   });

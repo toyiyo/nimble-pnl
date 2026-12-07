@@ -35,9 +35,26 @@ const SHIFTS: Row[] = [
   { id: 's3', restaurant_id: RID, employee_id: E1, status: 'cancelled', start_time: '2026-12-09T15:00:00Z', end_time: '2026-12-09T23:00:00Z', position: 'Server' },
 ];
 
-function setup(opts: { pay?: boolean; rpc?: Record<string, (args: Row) => { data: unknown; error: { code?: string; message: string } | null }> } = {}) {
+const OTHER = '99999999-9999-4999-8999-999999999999';
+const EX = 'e9999999-9999-4999-8999-999999999999';
+/** An employee and a shift of another restaurant. No tool may read or change them. */
+const FOREIGN_EMPLOYEE: Row = {
+  id: EX, restaurant_id: OTHER, name: 'Xi', position: 'Server', status: 'active', is_active: true,
+  employment_type: 'full_time', compensation_type: 'hourly', hourly_rate: 1500, updated_at: STAMP,
+};
+const FOREIGN_SHIFT: Row = {
+  id: 'sx', restaurant_id: OTHER, employee_id: E1, status: 'scheduled', start_time: '2026-12-10T15:00:00Z', end_time: '2026-12-10T23:00:00Z', position: 'Server',
+};
+
+function setup(opts: {
+  pay?: boolean;
+  rpc?: Record<string, (args: Row) => { data: unknown; error: { code?: string; message: string } | null }>;
+  employees?: Row[];
+  maxRows?: number;
+} = {}) {
   const fake = makeFakeSupabase({
-    tables: { employees_secure: EMPLOYEES, shifts: SHIFTS },
+    maxRows: opts.maxRows,
+    tables: { employees_secure: [...(opts.employees ?? EMPLOYEES), FOREIGN_EMPLOYEE], shifts: [...SHIFTS, FOREIGN_SHIFT] },
     caps: { 'view:pay_rates': opts.pay !== false },
     rpc: {
       mcp_update_employee: (args) => ({
@@ -285,5 +302,44 @@ describe('set_employee_status', () => {
     tables.employees_secure[1].updated_at = '2026-12-06T12:00:00Z';
     const error = await err('set_employee_status', { ...args, confirmed: true, preview_token: preview.preview_token }, ctx);
     expect(error.code).toBe('STALE_PREVIEW');
+  });
+});
+
+describe('employee tools and other restaurants', () => {
+  it('never lists, updates, or deactivates an employee of another restaurant', async () => {
+    const { ctx } = setup();
+    const all = (await ok('list_employees', { status: 'all' }, ctx)).employees as Row[];
+    expect(all.map((r) => r.id)).not.toContain(EX);
+    expect((await err('update_employee', { employee_id: EX, position: 'Host', preview: true }, ctx)).code).toBe('NOT_FOUND');
+    expect((await err('set_employee_status', { employee_id: EX, status: 'inactive', preview: true }, ctx)).code).toBe('NOT_FOUND');
+  });
+
+  it('does not show a shift of another restaurant in the deactivation preview', async () => {
+    const { ctx } = setup();
+    const data = await ok('set_employee_status', { employee_id: E1, status: 'inactive', preview: true }, ctx);
+    expect((data.shifts_to_cancel as Row[]).map((s) => s.id)).toEqual(['s1']);
+  });
+});
+
+describe('employee tool limits', () => {
+  it('lists every employee past the 1000-row cap', async () => {
+    const many = Array.from({ length: 1205 }, (_, i) => ({
+      id: `e${String(i).padStart(7, '0')}-0000-4000-8000-000000000000`, restaurant_id: RID, name: `N${String(i).padStart(5, '0')}`,
+      position: 'Server', status: 'active', is_active: true, employment_type: 'full_time', compensation_type: 'hourly', updated_at: STAMP,
+    }));
+    const { ctx } = setup({ employees: many, maxRows: 1000 });
+    const data = await ok('list_employees', {}, ctx);
+    expect(data.count).toBe(1205);
+    expect((data.employees as Row[])).toHaveLength(1205);
+  });
+
+  it('gives STALE_PREVIEW when a future shift is added after the deactivation preview', async () => {
+    const { ctx, tables, recorded } = setup();
+    const args = { employee_id: E1, status: 'inactive' };
+    const preview = await ok('set_employee_status', { ...args, preview: true }, ctx);
+    tables.shifts.push({ id: 's9', restaurant_id: RID, employee_id: E1, status: 'scheduled', start_time: '2026-12-12T15:00:00Z', end_time: '2026-12-12T23:00:00Z', position: 'Server' });
+    const error = await err('set_employee_status', { ...args, confirmed: true, preview_token: preview.preview_token }, ctx);
+    expect(error.code).toBe('STALE_PREVIEW');
+    expect(recorded.rpcs.filter((r) => r.name === 'deactivate_employee')).toHaveLength(0);
   });
 });

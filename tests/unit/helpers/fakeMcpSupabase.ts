@@ -1,7 +1,8 @@
 /**
  * An in-memory fake of the Supabase client for the web-only MCP tool tests.
  * It applies select filters (eq, neq, in, gt, gte, lt, lte, is), order,
- * range, and limit to rows. It records every read, every write, every RPC,
+ * range, and limit to rows. neq drops a NULL row and maybeSingle with 2 or
+ * more rows gives PGRST116, as PostgREST does. It records every read, every write, every RPC,
  * and every function call. An RPC answers from `rpc` handlers; the default
  * `user_has_capability` answers from `caps`.
  */
@@ -18,6 +19,10 @@ export interface FakeOptions {
   userId?: string | null;
   /** An error that a read of the table gives. */
   readErrors?: Record<string, { code?: string; message: string }>;
+  /** An error that a write (insert, update, delete) of the table gives. */
+  writeErrors?: Record<string, { code?: string; message: string }>;
+  /** The answer of `functions.invoke`. Default: `{ data: { ok: true }, error: null }`. */
+  invoke?: (name: string, body: unknown) => RpcAnswer | Promise<RpcAnswer>;
   /**
    * When true, an update changes the matched rows and gives them back, as
    * `.update().select()` does. Default false: an update gives no rows.
@@ -45,7 +50,9 @@ function compare(a: unknown, b: unknown): number {
   const x = String(a);
   const y = String(b);
   if (DAYISH.test(x) && DAYISH.test(y) && (x.length > 10 || y.length > 10)) return Date.parse(x) - Date.parse(y);
-  return x < y ? -1 : x > y ? 1 : 0;
+  if (x < y) return -1;
+  if (x > y) return 1;
+  return 0;
 }
 
 function matches(row: Row, [op, column, value]: Filter): boolean {
@@ -54,7 +61,8 @@ function matches(row: Row, [op, column, value]: Filter): boolean {
     case 'eq':
       return v !== undefined && v !== null && compare(v, value) === 0;
     case 'neq':
-      return v === null || v === undefined || compare(v, value) !== 0;
+      // SQL: NULL <> x is not true, so PostgREST drops a NULL row.
+      return v !== null && v !== undefined && compare(v, value) !== 0;
     case 'in':
       return (value as unknown[]).some((x) => v !== undefined && v !== null && compare(v, x) === 0);
     case 'gt':
@@ -99,11 +107,14 @@ export function makeFakeSupabase(options: FakeOptions = {}) {
         if (options.maxRows !== undefined) rows = rows.slice(0, options.maxRows);
         if (single !== 'none') {
           if (single === 'one' && rows.length !== 1) return { data: null, error: { code: 'PGRST116', message: 'not one row' } };
+          if (rows.length > 1) return { data: null, error: { code: 'PGRST116', message: 'more than one row' } };
           return { data: rows[0] ? structuredClone(rows[0]) : null, error: null };
         }
         return { data: structuredClone(rows), error: null };
       }
       recorded.writes.push({ table, kind, values, filters: [...filters] });
+      const writeError = options.writeErrors?.[table];
+      if (writeError) return { data: null, error: writeError };
       if (kind === 'update' && options.applyUpdates) {
         const hit = (tables[table] ?? []).filter((r) => filters.every((f) => matches(r, f)));
         for (const r of hit) Object.assign(r, values as Row);
@@ -156,6 +167,7 @@ export function makeFakeSupabase(options: FakeOptions = {}) {
     functions: {
       invoke: vi.fn(async (name: string, opts: { body: unknown }) => {
         recorded.invokes.push({ name, body: opts.body });
+        if (options.invoke) return options.invoke(name, opts.body);
         return { data: { ok: true }, error: null };
       }),
     },

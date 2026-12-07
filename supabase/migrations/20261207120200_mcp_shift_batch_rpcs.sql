@@ -147,7 +147,14 @@ BEGIN
     IF coalesce(btrim(v_item->>'position'), '') = '' THEN
       RAISE EXCEPTION 'Shift %: position must not be empty.', v_id USING ERRCODE = '22023';
     END IF;
+    -- A new employee must be active. A shift that keeps its employee can
+    -- change, also when that employee is inactive now. The preview applies
+    -- the same rule (planPreview, setsEmployee).
     IF NOT EXISTS (
+      SELECT 1 FROM public.shifts s
+      WHERE s.id = v_id AND s.restaurant_id = p_restaurant_id
+        AND s.employee_id = (v_item->>'employee_id')::uuid
+    ) AND NOT EXISTS (
       SELECT 1 FROM public.employees e
       WHERE e.id = (v_item->>'employee_id')::uuid AND e.restaurant_id = p_restaurant_id AND e.is_active
     ) THEN

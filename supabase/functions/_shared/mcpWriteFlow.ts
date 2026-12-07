@@ -179,6 +179,13 @@ export async function currentUserId(supabase: Client): Promise<string | null> {
   return data?.user?.id ?? null;
 }
 
+/** The id of the signed-in user. No user gives `TOOL_PERMISSION_DENIED`. */
+export async function requireUserId(supabase: Client): Promise<string> {
+  const id = await currentUserId(supabase);
+  if (!id) fail('TOOL_PERMISSION_DENIED', 'No signed-in user.');
+  return id;
+}
+
 /**
  * The flow of one write tool. A preview gives `{ preview: true, preview_token,
  * ...data }`. The token is the first field, so a cut result keeps it. A
@@ -190,8 +197,7 @@ export async function runWriteFlow(
   now: Date,
   steps: WriteFlowSteps,
 ): Promise<ToolResult> {
-  const userId = await currentUserId(supabase);
-  if (!userId) fail('TOOL_PERMISSION_DENIED', 'No signed-in user.');
+  const userId = await requireUserId(supabase);
   const argsHash = await canonicalArgsHash(steps.normalizedArgs);
   const nowSec = Math.floor(now.getTime() / 1000);
 

@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { runShiftBatchTool, MAX_BATCH_CHANGES } from '../../supabase/functions/_shared/mcpShiftBatchTools';
-import { makeFakeSupabase, type Row } from './helpers/fakeMcpSupabase';
+import { makeFakeSupabase, type FakeOptions, type Row } from './helpers/fakeMcpSupabase';
 
 const RID = '11111111-1111-4111-8111-111111111111';
 const EA = 'e1111111-1111-4111-8111-111111111111';
@@ -43,8 +43,9 @@ const TRADE: Row = {
 
 type RpcHandler = (args: Row) => { data: unknown; error: { code?: string; message: string } | null };
 
-function setup(rpc: Record<string, RpcHandler> = {}, extraShifts: Row[] = []) {
+function setup(rpc: Record<string, RpcHandler> = {}, extraShifts: Row[] = [], more: Partial<FakeOptions> = {}) {
   const fake = makeFakeSupabase({
+    ...more,
     tables: {
       shifts: [...SHIFTS, ...extraShifts],
       employees_secure: EMPLOYEES,
@@ -187,6 +188,13 @@ describe('batch_update_shifts', () => {
     expect(error).toMatchObject({ code: 'INVALID_ARGUMENTS', message: expect.stringMatching(/^change 1: end must be after start/) });
   });
 
+  it('accepts a change of time on a shift of an inactive employee who keeps the shift', async () => {
+    const S5 = 'a5555555-5555-4555-8555-555555555555';
+    const { ctx } = setup({}, [shift(S5, EC, '2026-12-12T15:00:00Z', '2026-12-12T23:00:00Z')]);
+    await ok('batch_update_shifts', { changes: [{ shift_id: S5, position: 'Host' }], preview: true }, ctx);
+    await ok('batch_update_shifts', { changes: [{ shift_id: S5, employee_id: EC, end: '2026-12-12T16:00' }], preview: true }, ctx);
+  });
+
   it('refuses an inactive employee', async () => {
     const { ctx } = setup();
     const error = await err('batch_update_shifts', { changes: [{ shift_id: S1, employee_id: EC }], preview: true }, ctx);
@@ -283,5 +291,115 @@ describe('shift trades', () => {
       p_manager_note: 'short staffed',
     });
     expect(recorded.invokes[0]).toEqual({ name: 'send-shift-trade-notification', body: { tradeId: T1, action: 'rejected' } });
+  });
+});
+
+describe('shift trade failures', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const moveOnApprove = (tables: Record<string, Row[]>) => () => {
+    tables.shifts.find((s) => s.id === S3)!.employee_id = EA;
+    return { data: { success: true }, error: null };
+  };
+
+  it.each([
+    ['Unauthorized: schedule manage access required', 'TOOL_PERMISSION_DENIED'],
+    ['Trade not found', 'NOT_FOUND'],
+    ['Trade is not pending approval', 'STALE_PREVIEW'],
+    ['No employee has accepted this trade', 'TRADE_FAILED'],
+  ])('maps the trade RPC answer %j to %s and sends no notification', async (message, code) => {
+    for (const [tool, rpc] of [['approve_shift_trade', 'approve_shift_trade'], ['decline_shift_trade', 'reject_shift_trade']] as const) {
+      const { ctx, recorded } = setup({ [rpc]: () => ({ data: { success: false, error: message }, error: null }) });
+      const preview = await ok(tool, { trade_id: T1, preview: true }, ctx);
+      const error = await err(tool, { trade_id: T1, confirmed: true, preview_token: preview.preview_token }, ctx);
+      expect(error.code).toBe(code);
+      expect(recorded.invokes).toHaveLength(0);
+    }
+  });
+
+  it('reports a failed notification when the invoke gives an error, and logs it', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { ctx } = setup({}, [], { invoke: () => ({ data: null, error: { message: 'boom' } }) });
+    const data = await confirm('decline_shift_trade', { trade_id: T1 }, ctx);
+    expect(data.notification).toBe('failed');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(T1), expect.anything());
+  });
+
+  it('reports a failed notification when every email fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { ctx } = setup({}, [], { invoke: () => ({ data: { success: true, email_sent: 0, email_failed: 2 }, error: null }) });
+    const data = await confirm('decline_shift_trade', { trade_id: T1 }, ctx);
+    expect(data).toMatchObject({ notification: 'failed', emails: { sent: 0, failed: 2 } });
+  });
+
+  it('reports a partial notification when some emails fail', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { ctx } = setup({}, [], { invoke: () => ({ data: { success: true, email_sent: 1, email_failed: 1 }, error: null }) });
+    const data = await confirm('decline_shift_trade', { trade_id: T1 }, ctx);
+    expect(data).toMatchObject({ notification: 'partial', emails: { sent: 1, failed: 1 } });
+  });
+
+  it('returns approved and notifies when the read-back of the shift fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fake = setup();
+    const { ctx, recorded, tables } = fake;
+    const preview = await ok('approve_shift_trade', { trade_id: T1, preview: true }, ctx);
+    // The approval saves. Then every read of shifts fails.
+    const realFrom = ctx.supabase.from;
+    const approveCtx = {
+      ...ctx,
+      supabase: {
+        ...ctx.supabase,
+        rpc: async (name: string, args: Row) => {
+          const res = await ctx.supabase.rpc(name, args);
+          if (name === 'approve_shift_trade') {
+            moveOnApprove(tables)();
+            ctx.supabase.from = ((table: string) =>
+              table === 'shifts'
+                ? makeFakeSupabase({ readErrors: { shifts: { message: 'read failed' } } }).supabase.from(table)
+                : realFrom(table)) as typeof realFrom;
+          }
+          return res;
+        },
+        from: (table: string) => ctx.supabase.from(table),
+      },
+    };
+    const data = await ok('approve_shift_trade', { trade_id: T1, confirmed: true, preview_token: preview.preview_token }, approveCtx);
+    expect(data).toMatchObject({ status: 'approved', shift_moved: null, notification: 'sent' });
+    expect(data.warning).toEqual(expect.any(String));
+    expect(recorded.invokes).toHaveLength(1);
+  });
+
+  it('marks the reason and the manager note as user-written text', async () => {
+    const { ctx } = setup();
+    const data = await ok('list_shift_trades', {}, ctx);
+    const [trade] = data.trades as Row[];
+    expect(trade.reason).toBeUndefined();
+    expect(trade.user_written_text).toEqual({ reason: 'family', manager_note: null });
+  });
+});
+
+describe('shift tools and other restaurants', () => {
+  const OTHER = '99999999-9999-4999-8999-999999999999';
+  const SX = 'a9999999-9999-4999-8999-999999999999';
+  const TX = 'f9999999-9999-4999-8999-999999999999';
+  const foreign = () => {
+    const fake = setup({}, [{ ...shift(SX, EA, '2026-12-13T15:00:00Z', '2026-12-13T23:00:00Z'), restaurant_id: OTHER }]);
+    fake.tables.shift_trades.push({ ...TRADE, id: TX, restaurant_id: OTHER, offered_shift_id: SX });
+    return fake;
+  };
+
+  it('gives SHIFT_NOT_FOUND for a shift of another restaurant in a swap and a batch', async () => {
+    const { ctx } = foreign();
+    expect((await err('swap_shifts', { shift_id_a: S1, shift_id_b: SX, preview: true }, ctx)).code).toBe('SHIFT_NOT_FOUND');
+    expect((await err('batch_update_shifts', { changes: [{ shift_id: SX, position: 'Host' }], preview: true }, ctx)).code).toBe('SHIFT_NOT_FOUND');
+  });
+
+  it('never lists or approves a trade of another restaurant', async () => {
+    const { ctx } = foreign();
+    const data = await ok('list_shift_trades', { status: 'all' }, ctx);
+    expect((data.trades as Row[]).map((t) => t.id)).toEqual([T1]);
+    expect((await err('approve_shift_trade', { trade_id: TX, preview: true }, ctx)).code).toBe('NOT_FOUND');
+    expect((await err('decline_shift_trade', { trade_id: TX, preview: true }, ctx)).code).toBe('NOT_FOUND');
   });
 });

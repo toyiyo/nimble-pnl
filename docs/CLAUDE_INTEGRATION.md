@@ -139,10 +139,14 @@ gives a `preview_token`, and `confirmed: true` with the same token and
 arguments writes. A row that changed after the preview gives `STALE_PREVIEW`.
 A token is valid for 15 minutes.
 
-The gate is the gate of the web page:
+The gates:
 
-- A scheduling write needs `edit:scheduling`.
-- An employee write and a time punch write need the owner or manager role.
+- A scheduling write needs `edit:scheduling`, as the web page does.
+- An employee tool, a time punch write, and an attendance report need the
+  owner or manager role. This is the RLS of the employee history write and of
+  the time punch UPDATE and DELETE. It is narrower than the web page: an
+  `operations_manager` can open the Employees page but cannot use these
+  connector tools.
 - A pay field needs `view:pay_rates` to read and to change.
 - A tip write needs `edit:tips`.
 

@@ -18,6 +18,8 @@ import {
   MAX_TEXT,
   PUNCH_TYPES,
   TEMPLATE_MAX_BREAK_MINUTES,
+  TEMPLATE_MAX_ENTRIES,
+  TEMPLATE_MAX_NAME,
   TRADE_STATUSES,
 } from './mcpWebToolLimits.ts';
 
@@ -63,7 +65,7 @@ const ENTRY_FIELDS = {
   start: { type: 'string', description: 'Start "HH:MM", 24 h, restaurant local time.' },
   end: { type: 'string', description: 'End "HH:MM", 24 h. An end at or before the start ends on the next day.' },
   break_minutes: { type: 'integer', minimum: 0, maximum: TEMPLATE_MAX_BREAK_MINUTES, description: 'The unpaid break in minutes.' },
-  position: { type: 'string', description: 'The position, for example "Server". Max 100 characters.' },
+  position: { type: 'string', description: `The position, for example "Server". Max ${TEMPLATE_MAX_NAME} characters.` },
   notes: { type: ['string', 'null'], description: `Notes. Max ${MAX_TEXT} characters. null clears them.` },
 };
 
@@ -90,12 +92,13 @@ export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'update_week_template',
     description:
       'Change a week template in one atomic write: rename it, add entries, change entries (also the employee), and ' +
-      `remove entries. Entries are named by the index from get_week_template. ${WRITE_STEPS}`,
+      'remove entries. Entries are named by the index from get_week_template. A template can have at most ' +
+      `${TEMPLATE_MAX_ENTRIES} entries. ${WRITE_STEPS}`,
     parameters: {
       type: 'object',
       properties: {
         template_id: { type: 'string', description: 'The id of the template.' },
-        name: { type: 'string', description: 'A new name. Max 100 characters.' },
+        name: { type: 'string', description: `A new name. Max ${TEMPLATE_MAX_NAME} characters.` },
         add: {
           type: 'array',
           description: 'New entries.',
@@ -126,7 +129,7 @@ export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
       'Make the shifts of a week template in one week, as the Week Templates tab does. replace deletes the unlocked ' +
       'shifts of that week first. merge skips an entry that overlaps a shift of the same employee. Entries of ' +
       'inactive employees are skipped. The preview lists the shifts to create, the shifts to delete, and the ' +
-      `conflicts. The new shifts are drafts. ${WRITE_STEPS}`,
+      `conflicts. A template with more than ${TEMPLATE_MAX_ENTRIES} entries is refused. The new shifts are drafts. ${WRITE_STEPS}`,
     parameters: {
       type: 'object',
       properties: {
@@ -536,28 +539,36 @@ const ALL_DEFINITIONS: ToolDefinition[] = [
   ...SHIFT_BATCH_TOOL_DEFINITIONS,
 ];
 
-export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = {
-  list_week_templates: VIEW_SCHEDULING,
-  get_week_template: VIEW_SCHEDULING,
-  update_week_template: EDIT_SCHEDULING,
-  apply_week_template: EDIT_SCHEDULING,
-  list_employees: OWNER_MANAGER,
-  update_employee: OWNER_MANAGER,
-  set_employee_status: OWNER_MANAGER,
-  create_time_punch: OWNER_MANAGER,
-  update_time_punch: OWNER_MANAGER,
-  delete_time_punch: OWNER_MANAGER,
-  swap_shifts: EDIT_SCHEDULING,
-  batch_update_shifts: EDIT_SCHEDULING,
-  list_shift_trades: VIEW_SCHEDULING,
-  approve_shift_trade: EDIT_SCHEDULING,
-  decline_shift_trade: EDIT_SCHEDULING,
-  set_tip_pool_participants: EDIT_TIPS,
-  allocate_tips: EDIT_TIPS,
-  reopen_tip_split: EDIT_TIPS,
-  get_attendance_exceptions: OWNER_MANAGER,
-  get_coverage_gaps: OWNER_MANAGER,
+/** The tool modules. mcpWebTools.ts maps each group to the runner of its module. */
+export type WebToolGroup = 'week_template' | 'employee' | 'time_punch' | 'shift_batch' | 'tip' | 'attendance';
+
+/** The one table of the web tools: the gate and the module of each tool. */
+export const WEB_TOOLS: Readonly<Record<string, { gate: WebToolGate; group: WebToolGroup }>> = {
+  list_week_templates: { gate: VIEW_SCHEDULING, group: 'week_template' },
+  get_week_template: { gate: VIEW_SCHEDULING, group: 'week_template' },
+  update_week_template: { gate: EDIT_SCHEDULING, group: 'week_template' },
+  apply_week_template: { gate: EDIT_SCHEDULING, group: 'week_template' },
+  list_employees: { gate: OWNER_MANAGER, group: 'employee' },
+  update_employee: { gate: OWNER_MANAGER, group: 'employee' },
+  set_employee_status: { gate: OWNER_MANAGER, group: 'employee' },
+  create_time_punch: { gate: OWNER_MANAGER, group: 'time_punch' },
+  update_time_punch: { gate: OWNER_MANAGER, group: 'time_punch' },
+  delete_time_punch: { gate: OWNER_MANAGER, group: 'time_punch' },
+  swap_shifts: { gate: EDIT_SCHEDULING, group: 'shift_batch' },
+  batch_update_shifts: { gate: EDIT_SCHEDULING, group: 'shift_batch' },
+  list_shift_trades: { gate: VIEW_SCHEDULING, group: 'shift_batch' },
+  approve_shift_trade: { gate: EDIT_SCHEDULING, group: 'shift_batch' },
+  decline_shift_trade: { gate: EDIT_SCHEDULING, group: 'shift_batch' },
+  set_tip_pool_participants: { gate: EDIT_TIPS, group: 'tip' },
+  allocate_tips: { gate: EDIT_TIPS, group: 'tip' },
+  reopen_tip_split: { gate: EDIT_TIPS, group: 'tip' },
+  get_attendance_exceptions: { gate: OWNER_MANAGER, group: 'attendance' },
+  get_coverage_gaps: { gate: OWNER_MANAGER, group: 'attendance' },
 };
+
+export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = Object.fromEntries(
+  Object.entries(WEB_TOOLS).map(([name, tool]) => [name, tool.gate]),
+);
 
 /** The web tools that change data. */
 export const WEB_WRITE_TOOL_NAMES: readonly string[] = [

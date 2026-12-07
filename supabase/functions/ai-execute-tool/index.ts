@@ -36,7 +36,7 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { asPagedRows, fetchAllRows } from '../_shared/labor/fetchAllRows.ts';
 import { canUseTool, requiredRoleFor, isCapabilityGatedTool, canUseCapabilityGatedTool, hasEditSchedulingCapability, hasPayRatesCapability, missingRequiredArgs, nonBooleanFlagArgs } from "../_shared/tools-registry.ts";
 import { isMcpOnlyTool, runScheduleWriteTool } from "../_shared/mcpScheduleWriteTools.ts";
-import { canUseWebTool, gateDenial, isWebTool, runWebTool } from "../_shared/mcpWebTools.ts";
+import { isWebTool, runWebTool, webToolGateDenial } from "../_shared/mcpWebTools.ts";
 import { MODELS } from "../_shared/model-router.ts";
 import { 
   fetchInventoryTransactions,
@@ -3945,14 +3945,8 @@ serve(async (req) => {
       }
     } else if (isWebTool(tool_name)) {
       // The web-only tools: a capability gate or a role gate (mcpWebToolDefs.ts).
-      if (!(await canUseWebTool(tool_name, { supabase, restaurantId: restaurant_id, userRole: userRestaurant.role }))) {
-        return toolErrorResponse(403, {
-          code: 'TOOL_PERMISSION_DENIED',
-          message: `You don't have permission to use ${tool_name}.`,
-          tool: tool_name,
-          ...gateDenial(tool_name),
-        });
-      }
+      const denial = await webToolGateDenial(tool_name, { supabase, restaurantId: restaurant_id, userRole: userRestaurant.role });
+      if (denial) return toolErrorResponse(403, denial);
     } else if (isShiftTemplateTool(tool_name)) {
       // runShiftTemplateTool checks view:scheduling or edit:scheduling itself,
       // before any read. It returns TOOL_PERMISSION_DENIED on a denial.

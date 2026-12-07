@@ -10,7 +10,7 @@ import {
   isWebTool,
   webToolsForRole,
 } from '../../supabase/functions/_shared/mcpWebToolDefs';
-import { canUseWebTool, runWebTool } from '../../supabase/functions/_shared/mcpWebTools';
+import { canUseWebTool, runWebTool, webToolGateDenial } from '../../supabase/functions/_shared/mcpWebTools';
 import { makeFakeSupabase } from './helpers/fakeMcpSupabase';
 
 const RID = '11111111-1111-4111-8111-111111111111';
@@ -111,12 +111,63 @@ describe('canUseWebTool', () => {
     expect(await canUseWebTool('get_kpis', { supabase, restaurantId: RID, userRole: 'owner' })).toBe(false);
   });
 
+  it.each([
+    ['owner', true],
+    ['manager', true],
+    ['operations_manager', false],
+    ['chef', false],
+    ['staff', false],
+  ])('applies the role gate of list_employees to the %s role', async (role, allowed) => {
+    // The role gate reads only the role: every capability is true here.
+    const { supabase } = makeFakeSupabase({ caps: { 'view:employees': true, 'manage:employees': true } });
+    expect(await canUseWebTool('list_employees', { supabase, restaurantId: RID, userRole: role })).toBe(allowed);
+  });
+
   it('gives the gate text of a denial', () => {
     expect(gateDenial('apply_week_template')).toEqual({ required_capability: 'edit:scheduling' });
   });
 });
 
+describe('webToolGateDenial', () => {
+  it('gives no denial to an allowed role', async () => {
+    const { supabase } = makeFakeSupabase();
+    expect(await webToolGateDenial('update_employee', { supabase, restaurantId: RID, userRole: 'manager' })).toBeNull();
+  });
+
+  it('gives the 403 body to a refused role', async () => {
+    const { supabase } = makeFakeSupabase();
+    expect(await webToolGateDenial('delete_time_punch', { supabase, restaurantId: RID, userRole: 'chef' })).toEqual({
+      code: 'TOOL_PERMISSION_DENIED',
+      message: "You don't have permission to use delete_time_punch.",
+      tool: 'delete_time_punch',
+      required_role: 'owner or manager',
+    });
+  });
+
+  it('gives the 403 body to a caller with no capability', async () => {
+    const { supabase } = makeFakeSupabase({ caps: { 'view:scheduling': true } });
+    expect(await webToolGateDenial('swap_shifts', { supabase, restaurantId: RID, userRole: 'owner' })).toEqual({
+      code: 'TOOL_PERMISSION_DENIED',
+      message: "You don't have permission to use swap_shifts.",
+      tool: 'swap_shifts',
+      required_capability: 'edit:scheduling',
+    });
+  });
+
+  it('gives no denial to a caller with the capability', async () => {
+    const { supabase } = makeFakeSupabase({ caps: { 'edit:tips': true } });
+    expect(await webToolGateDenial('allocate_tips', { supabase, restaurantId: RID, userRole: 'chef' })).toBeNull();
+  });
+});
+
 describe('runWebTool', () => {
+  it.each(ALL)('gives %s to a runner', async (name) => {
+    const { supabase } = makeFakeSupabase();
+    const ctx = { supabase, restaurantId: RID, tz: 'America/Chicago', now: new Date('2026-12-06T18:00:00Z'), userRole: 'owner' };
+    const res = await runWebTool(name, {}, ctx);
+    expect(res.ok === false ? res.error.code : 'ok').not.toBe('UNKNOWN_TOOL');
+  });
+
   it('gives UNKNOWN_TOOL for a name outside the groups', async () => {
     const { supabase } = makeFakeSupabase();
     const ctx = { supabase, restaurantId: RID, tz: 'America/Chicago', now: new Date(), userRole: 'owner' };
@@ -130,7 +181,7 @@ describe('wiring', () => {
 
   it('gates and dispatches the web tools in ai-execute-tool', () => {
     const source = read('supabase/functions/ai-execute-tool/index.ts');
-    expect(source).toMatch(/else if \(isWebTool\(tool_name\)\)\s*\{\s*\/\/[^\n]*\n\s*if \(!\(await canUseWebTool\(/);
+    expect(source).toMatch(/else if \(isWebTool\(tool_name\)\)\s*\{\s*\/\/[^\n]*\n\s*const denial = await webToolGateDenial\(tool_name,[^;]*;\s*if \(denial\) return toolErrorResponse\(403, denial\);/);
     expect(source).toMatch(/else if \(isWebTool\(tool_name\)\)\s*\{\s*result = await runWebTool\(/);
   });
 

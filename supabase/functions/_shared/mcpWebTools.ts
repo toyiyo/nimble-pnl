@@ -7,8 +7,8 @@
  */
 
 import { hasCapability } from './tools-registry.ts';
-import { WEB_TOOL_GATES } from './mcpWebToolDefs.ts';
-import { runHandler, type Client, type ToolResult, type WebToolContext } from './mcpWriteFlow.ts';
+import { gateDenial, WEB_TOOLS, type WebToolGroup } from './mcpWebToolDefs.ts';
+import type { Client, ToolResult, WebToolContext } from './mcpWriteFlow.ts';
 import { runWeekTemplateTool } from './mcpWeekTemplateTools.ts';
 import { runEmployeeTool } from './mcpEmployeeTools.ts';
 import { runTimePunchTool } from './mcpTimePunchTools.ts';
@@ -20,41 +20,51 @@ export { isWebTool, gateDenial } from './mcpWebToolDefs.ts';
 
 type GroupRunner = (name: string, args: Record<string, unknown>, ctx: WebToolContext) => Promise<ToolResult>;
 
-const GROUPS: { names: readonly string[]; run: GroupRunner }[] = [
-  {
-    names: ['list_week_templates', 'get_week_template', 'update_week_template', 'apply_week_template'],
-    run: runWeekTemplateTool,
-  },
-  { names: ['list_employees', 'update_employee', 'set_employee_status'], run: runEmployeeTool },
-  { names: ['create_time_punch', 'update_time_punch', 'delete_time_punch'], run: runTimePunchTool },
-  {
-    names: ['swap_shifts', 'batch_update_shifts', 'list_shift_trades', 'approve_shift_trade', 'decline_shift_trade'],
-    run: runShiftBatchTool,
-  },
-  { names: ['set_tip_pool_participants', 'allocate_tips', 'reopen_tip_split'], run: runTipTool },
-  { names: ['get_attendance_exceptions', 'get_coverage_gaps'], run: runAttendanceReport },
-];
+/**
+ * The runner of each tool group. Each runner wraps its tools in runHandler,
+ * so a `ToolFail` becomes `{ ok: false, error }`. The type needs a runner for
+ * each group of WEB_TOOLS.
+ */
+const RUNNERS: Readonly<Record<WebToolGroup, GroupRunner>> = {
+  week_template: runWeekTemplateTool,
+  employee: runEmployeeTool,
+  time_punch: runTimePunchTool,
+  shift_batch: runShiftBatchTool,
+  tip: runTipTool,
+  attendance: runAttendanceReport,
+};
+
+type GateContext = { supabase: Client; restaurantId: string; userRole: string };
 
 /**
  * True when the caller passes the gate of the tool. A role gate reads
  * `user_restaurants.role`. A capability gate calls `user_has_capability` and
  * fails closed.
  */
-export async function canUseWebTool(
-  name: string,
-  ctx: { supabase: Client; restaurantId: string; userRole: string },
-): Promise<boolean> {
-  const gate = WEB_TOOL_GATES[name];
-  if (!gate) return false;
+export async function canUseWebTool(name: string, ctx: GateContext): Promise<boolean> {
+  const tool = Object.prototype.hasOwnProperty.call(WEB_TOOLS, name) ? WEB_TOOLS[name] : undefined;
+  if (!tool) return false;
+  const gate = tool.gate;
   if ('roles' in gate) return gate.roles.includes(ctx.userRole);
   return hasCapability(ctx.restaurantId, ctx.supabase, gate.capability);
 }
 
-/** Runs a web tool. A `ToolFail` of the handler becomes `{ ok: false, error }`. */
+/** The 403 body of a call that does not pass the gate. Null when the call passes. */
+export async function webToolGateDenial(name: string, ctx: GateContext): Promise<Record<string, string> | null> {
+  if (await canUseWebTool(name, ctx)) return null;
+  return {
+    code: 'TOOL_PERMISSION_DENIED',
+    message: `You don't have permission to use ${name}.`,
+    tool: name,
+    ...gateDenial(name),
+  };
+}
+
+/** Runs a web tool. The group runner turns a `ToolFail` into `{ ok: false, error }`. */
 export function runWebTool(name: string, args: Record<string, unknown>, ctx: WebToolContext): Promise<ToolResult> {
-  const group = GROUPS.find((g) => g.names.includes(name));
-  if (!group) {
+  const tool = Object.prototype.hasOwnProperty.call(WEB_TOOLS, name) ? WEB_TOOLS[name] : undefined;
+  if (!tool) {
     return Promise.resolve({ ok: false, error: { code: 'UNKNOWN_TOOL', message: `Unknown tool: ${name}` } });
   }
-  return runHandler(() => group.run(name, args, ctx));
+  return RUNNERS[tool.group](name, args, ctx);
 }

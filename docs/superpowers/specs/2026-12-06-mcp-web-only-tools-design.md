@@ -52,7 +52,14 @@ the token helpers of F21 (`canonicalArgsHash`, `encodePreviewToken`,
 after the preview gives `STALE_PREVIEW`. The check runs in SQL when the write
 is an RPC of this PR. It runs in TypeScript before an existing RPC call.
 
-**D3. Gates.** The gate is the same as the web UI and RLS:
+**D3. Gates.** A scheduling or tip tool has the capability gate of the web UI
+and RLS. An employee, time punch, or attendance tool has the owner or manager
+role gate. That gate is the RLS of the employee history write (F9) and of the
+time punch UPDATE and DELETE (F13). It is narrower than the web pages: the
+`operations_manager` role holds `manage:employees` and `edit:time_punches` and
+opens these pages, but the connector refuses it. This is intentional for this
+release, because these tools change pay and payroll hours. A wider gate needs
+new RLS and is a follow-up.
 
 | Tool | Gate |
 |------|------|
@@ -70,11 +77,19 @@ new array in TypeScript and calls `update_schedule_plan_template` (F2). That
 call is one UPDATE, so it is atomic. An entry has the index that
 `get_week_template` shows. The token binds `updated_at`, so the indexes stay
 valid. `apply_week_template` ports `buildShiftsFromTemplate` and
-`templateWeekBounds` (F4) to the edge code and calls
-`apply_schedule_plan_template` (F3). The preview shows the shifts to create,
-the shifts that replace mode deletes, the skipped entries, and the conflicts
-(F19). The token holds a hash of the week's shifts. A changed week gives
-`STALE_PREVIEW`.
+`templateWeekBounds` (F4) to the edge code and calls the new
+`mcp_apply_week_template` (SECURITY INVOKER). It has the insert and skip rules
+of `apply_schedule_plan_template` (F3), and it adds three checks. It takes a
+transaction advisory lock for the restaurant and week. Under the lock, it
+compares the template `updated_at` and the (id, `updated_at`) pairs of the
+shifts near the week with the preview. A difference gives PT409. Replace mode
+deletes only the preview shift ids. Thus a shift that the preview did not show
+is not deleted, and a second confirm of the same preview gives
+`STALE_PREVIEW`. The preview shows the shifts to create, the shifts that
+replace mode deletes, the skipped entries, and the conflicts (F19). The token
+holds a hash of the week's shifts. A changed week gives `STALE_PREVIEW`. A
+template with more than 100 entries (`TEMPLATE_MAX_ENTRIES`) gives
+`INVALID_ARGUMENTS`, also after an `update_week_template` edit.
 
 **D5. Employee update is one RPC.** New `mcp_update_employee` (SECURITY
 INVOKER) updates `employees` with a compare-and-set on `updated_at` and
@@ -147,9 +162,11 @@ stored exclusions, as the Tips page does when it opens a draft.
 
 ## 4. Risks
 
-- The TypeScript `updated_at` check before an existing RPC (D7, D11, D4 apply)
-  has a short race window. The RPCs lock their own rows, so the result is
+- The TypeScript `updated_at` check before an existing RPC (D7, D11) has a
+  short race window. `apply_week_template` (D4) has no race window: its RPC
+  checks the state under a lock. The RPCs lock their own rows, so the result is
   still a consistent state.
-- `apply_week_template` makes two RPC calls per new shift for conflicts. A
-  template has at most 500 entries (F1 validator). The pool limit of 6 keeps
-  the load bounded.
+- `apply_week_template` makes two RPC calls per new shift for conflicts. The
+  connector accepts at most 100 entries (`TEMPLATE_MAX_ENTRIES`), and the pool
+  limit of 6 keeps the load bounded. A larger template stays usable in the
+  Week Templates tab.

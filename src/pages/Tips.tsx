@@ -803,9 +803,12 @@ export function Tips() {
     setShareResetKey(k => k + 1);
   };
 
+  // markExclusionTouched runs only when a change takes effect. A reason
+  // dialog that the manager cancels changes nothing, so the saved reason of
+  // that person still loads.
   const handleToggleParticipant = (emp: { id: string; name: string }, include: boolean) => {
-    markExclusionTouched(emp.id);
     if (include) {
+      markExclusionTouched(emp.id);
       setSplitExcluded(prev => withoutIds(prev, new Set([emp.id])));
       return;
     }
@@ -813,6 +816,7 @@ export function Tips() {
       setPendingExclusion(emp);
       return;
     }
+    markExclusionTouched(emp.id);
     setSplitExcluded(prev => ({ ...prev, [emp.id]: '' }));
   };
 
@@ -1006,6 +1010,7 @@ export function Tips() {
           onCancel={() => setPendingExclusion(null)}
           onConfirm={(reason) => {
             if (pendingExclusion) {
+              markExclusionTouched(pendingExclusion.id);
               setSplitExcluded(prev => ({ ...prev, [pendingExclusion.id]: reason }));
             }
             setPendingExclusion(null);

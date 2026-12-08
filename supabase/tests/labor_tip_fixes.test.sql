@@ -254,9 +254,13 @@ SELECT lives_ok(
   'an approved split can reopen to draft'
 );
 
-SELECT lives_ok(
+-- 20261208000000_archived_tip_split_lock.sql locks every column of an
+-- archived split (see archived_tip_split_lock.test.sql).
+SELECT throws_ok(
   $$ UPDATE tip_splits SET notes = 'note' WHERE id = 'd1000000-0000-0000-0000-000000000021' $$,
-  'an archived split can change fields other than status'
+  'P0001',
+  NULL,
+  'an archived split cannot change fields other than status'
 );
 
 INSERT INTO tip_splits (id, restaurant_id, split_date, total_amount, status)

@@ -38,6 +38,12 @@ export interface WorkPeriod {
   // Window attribution filters by this so a break-after-midnight overnight
   // shift is attributed whole to its clock-in period, never split.
   clockIn: Date;
+  // The ids of the punches on the two edges of the period. A work period
+  // starts at a clock_in or a break_end, and ends at a clock_out or a
+  // break_start. A break period starts at a break_start and ends at a
+  // break_end. Null when the punch has no id.
+  startPunchId?: string | null;
+  endPunchId?: string | null;
 }
 
 export interface IncompleteShift {
@@ -106,6 +112,9 @@ interface ShiftParsingState {
   currentBreakStart: LaborTimePunch | null;
   // The current shift's original clock-in time, NOT advanced by breaks.
   shiftClockIn: Date | null;
+  // The punch that started the current work segment: the clock_in, or the
+  // break_end after a break.
+  segmentStartPunchId: string | null;
   // Restaurant IANA timezone. Anomaly messages show times in this zone.
   timezone: string;
 }
@@ -147,6 +156,7 @@ function handleClockIn(
   }
   state.currentClockIn = punch;
   state.shiftClockIn = punchTime; // Pin the shift's clock-in; breaks won't move it
+  state.segmentStartPunchId = punch.id ?? null;
   state.currentBreakStart = null; // Reset break state
 }
 
@@ -154,6 +164,7 @@ function handleClockIn(
  * Handle a clock_out punch
  */
 function handleClockOut(
+  punch: LaborTimePunch,
   punchTime: Date,
   state: ShiftParsingState
 ): void {
@@ -186,6 +197,8 @@ function handleClockOut(
         hours,
         isBreak: false,
         clockIn: state.shiftClockIn ?? startTime,
+        startPunchId: state.segmentStartPunchId,
+        endPunchId: punch.id ?? null,
       });
     } else {
       // Normal valid shift
@@ -195,10 +208,13 @@ function handleClockOut(
         hours,
         isBreak: false,
         clockIn: state.shiftClockIn ?? startTime,
+        startPunchId: state.segmentStartPunchId,
+        endPunchId: punch.id ?? null,
       });
     }
     state.currentClockIn = null;
     state.shiftClockIn = null;
+    state.segmentStartPunchId = null;
     state.currentBreakStart = null;
   } else {
     // Clock out without a clock in - orphan punch
@@ -231,6 +247,8 @@ function handleBreakStart(
         hours,
         isBreak: false,
         clockIn: state.shiftClockIn ?? startTime,
+        startPunchId: state.segmentStartPunchId,
+        endPunchId: punch.id ?? null,
       });
     }
     state.currentBreakStart = punch;
@@ -256,7 +274,10 @@ function handleBreakEnd(
       hours: breakHours,
       isBreak: true,
       clockIn: state.shiftClockIn ?? breakStartTime,
+      startPunchId: state.currentBreakStart.id ?? null,
+      endPunchId: punch.id ?? null,
     });
+    state.segmentStartPunchId = punch.id ?? null;
 
     // Update clock_in to after break for next work period calculation
     if (state.currentClockIn) {
@@ -306,6 +327,7 @@ export function parseWorkPeriods(
     currentClockIn: null,
     currentBreakStart: null,
     shiftClockIn: null,
+    segmentStartPunchId: null,
     timezone,
   };
 
@@ -317,7 +339,7 @@ export function parseWorkPeriods(
         handleClockIn(punch, punchTime, state);
         break;
       case 'clock_out':
-        handleClockOut(punchTime, state);
+        handleClockOut(punch, punchTime, state);
         break;
       case 'break_start':
         handleBreakStart(punch, punchTime, state);

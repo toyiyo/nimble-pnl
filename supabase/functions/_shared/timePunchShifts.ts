@@ -15,7 +15,7 @@
  * never reads those totals, so this module skips that path.
  */
 
-import { parseWorkPeriods, type WorkPeriod } from './labor/payrollCalculations.ts';
+import { parseWorkPeriods } from './labor/payrollCalculations.ts';
 import { getEmployeeSnapshotForDate } from './labor/compensationCalculations.ts';
 import type {
   CompensationType,
@@ -87,24 +87,7 @@ export function buildTimePunchShifts(
     if (!employee) continue;
 
     const { periods } = parseWorkPeriods(employeePunches, timeZone);
-    // One map per employee, built once: a scan per period costs
-    // O(periods x punches) and grows with the square of the range.
-    const idsByTypeAndTime = new Map<string, string>();
-    for (const p of employeePunches) {
-      if (p.id) idsByTypeAndTime.set(`${p.punch_type}|${Date.parse(p.punch_time)}`, p.id);
-    }
-    // A work period starts at a clock_in or at the break_end of a break, and
-    // ends at a clock_out or at the break_start of a break. The id is the
-    // punch on that edge, so a fix of a period next to a break edits the
-    // break punch. The parser pushes the periods in punch order, so a break
-    // period right before (or after) the work period tells which punch made
-    // the edge, also when two punch types share the instant.
-    const edgeId = (type: string, at: Date): string | null =>
-      idsByTypeAndTime.get(`${type}|${at.getTime()}`) ?? null;
-    const touches = (p: WorkPeriod | undefined, edge: 'startTime' | 'endTime', at: Date) =>
-      !!p?.isBreak && p[edge].getTime() === at.getTime();
-
-    periods.forEach((period, i) => {
+    periods.forEach((period) => {
       if (period.isBreak) return;
       if (period.hours < minHours) return;
       // The shift's clock-in decides the day, so a segment after a break past
@@ -130,12 +113,11 @@ export function buildTimePunchShifts(
         hours: Number(period.hours.toFixed(4)),
         cost_cents,
         date: day,
-        clock_in_punch_id: touches(periods[i - 1], 'endTime', period.startTime)
-          ? edgeId('break_end', period.startTime)
-          : edgeId('clock_in', period.startTime),
-        clock_out_punch_id: touches(periods[i + 1], 'startTime', period.endTime)
-          ? edgeId('break_start', period.endTime)
-          : edgeId('clock_out', period.endTime),
+        // The parser keeps the id of the punch on each edge: a clock_in or a
+        // break_end at the start, a clock_out or a break_start at the end.
+        // A fix of a period next to a break thus edits the break punch.
+        clock_in_punch_id: period.startPunchId ?? null,
+        clock_out_punch_id: period.endPunchId ?? null,
       });
     });
   }

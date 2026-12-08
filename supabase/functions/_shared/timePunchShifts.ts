@@ -39,7 +39,12 @@ export interface TimePunchShift {
   hours: number;
   cost_cents: number | null;
   date: string;
-  /** The ids of the punches of the period, for update_time_punch and delete_time_punch. */
+  /**
+   * The ids of the punches on the edges of the period, for update_time_punch
+   * and delete_time_punch. Next to a break, the edge is the break punch:
+   * clock_out_punch_id is the break_start id and clock_in_punch_id is the
+   * break_end id.
+   */
   clock_in_punch_id: string | null;
   clock_out_punch_id: string | null;
 }
@@ -55,6 +60,9 @@ export interface TimePunchShift {
  * uses that same day: an hourly snapshot gives `hourly_rate x hours`; salary,
  * contractor, and daily_rate give `null` (period-allocated, not per-shift).
  */
+const START_TYPES = ['clock_in', 'break_end'] as const;
+const END_TYPES = ['clock_out', 'break_start'] as const;
+
 export function buildTimePunchShifts(
   employees: Employee[],
   punches: TimePunch[],
@@ -82,8 +90,24 @@ export function buildTimePunchShifts(
     if (!employee) continue;
 
     const { periods } = parseWorkPeriods(employeePunches, timeZone);
-    const punchId = (type: string, at: Date): string | null =>
-      employeePunches.find((p) => p.punch_type === type && new Date(p.punch_time).getTime() === at.getTime())?.id ?? null;
+    // One map per employee, built once: a scan per period costs
+    // O(periods x punches) and grows with the square of the range.
+    const idsByTypeAndTime = new Map<string, string>();
+    for (const p of employeePunches) {
+      if (p.id) idsByTypeAndTime.set(`${p.punch_type}|${Date.parse(p.punch_time)}`, p.id);
+    }
+    // A work period starts at a clock_in or at the break_end of a break, and
+    // ends at a clock_out or at the break_start of a break. The id is the
+    // punch on that edge, so a fix of a period next to a break edits the
+    // break punch.
+    const edgeId = (types: readonly string[], at: Date): string | null => {
+      const ms = at.getTime();
+      for (const type of types) {
+        const id = idsByTypeAndTime.get(`${type}|${ms}`);
+        if (id) return id;
+      }
+      return null;
+    };
 
     for (const period of periods) {
       if (period.isBreak) continue;
@@ -111,8 +135,8 @@ export function buildTimePunchShifts(
         hours: Number(period.hours.toFixed(4)),
         cost_cents,
         date: day,
-        clock_in_punch_id: punchId('clock_in', period.startTime),
-        clock_out_punch_id: punchId('clock_out', period.endTime),
+        clock_in_punch_id: edgeId(START_TYPES, period.startTime),
+        clock_out_punch_id: edgeId(END_TYPES, period.endTime),
       });
     }
   }

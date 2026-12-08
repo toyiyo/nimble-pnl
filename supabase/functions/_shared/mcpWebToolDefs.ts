@@ -233,7 +233,7 @@ const PUNCH_ID = {
   type: 'string',
   description:
     'The id of the punch: a punch_id from get_time_punches with include_punches: true, or a clock_in_punch_id ' +
-    'or clock_out_punch_id of a work period.',
+    'or clock_out_punch_id of a work period. Next to a break, these ids are the break_start and break_end punches.',
 };
 const AUDIT_NOTE = 'Each change writes an audit row with the user, the time, the old and new values, and the reason.';
 

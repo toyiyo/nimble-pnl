@@ -226,3 +226,36 @@ describe('buildTimePunchShifts local time', () => {
     });
   });
 });
+
+describe('buildTimePunchShifts punch ids next to a break', () => {
+  it('gives the break punch ids to the work periods on each side of a break', () => {
+    const punches = [
+      punch('in', 'e1', '2026-12-05T15:00:00Z', 'clock_in'),
+      punch('bs', 'e1', '2026-12-05T18:00:00Z', 'break_start'),
+      punch('be', 'e1', '2026-12-05T18:30:00Z', 'break_end'),
+      punch('out', 'e1', '2026-12-05T23:00:00Z', 'clock_out'),
+    ];
+    const bounds = restaurantDayBounds('2026-12-05', '2026-12-05', TZ);
+    const rows = buildTimePunchShifts([hourlyEmployee()], punches, bounds, TZ, 0);
+    expect(rows.map((r) => [r.clock_in_punch_id, r.clock_out_punch_id])).toEqual([
+      ['in', 'bs'],
+      ['be', 'out'],
+    ]);
+  });
+
+  it('keeps the ids of each employee apart when two employees punch at the same instant', () => {
+    const punches = [
+      punch('a-in', 'e1', '2026-12-05T15:00:00Z', 'clock_in'),
+      punch('b-in', 'e2', '2026-12-05T15:00:00Z', 'clock_in'),
+      punch('a-out', 'e1', '2026-12-05T20:00:00Z', 'clock_out'),
+      punch('b-out', 'e2', '2026-12-05T20:00:00Z', 'clock_out'),
+    ];
+    const bounds = restaurantDayBounds('2026-12-05', '2026-12-05', TZ);
+    const employees = [hourlyEmployee(), hourlyEmployee({ id: 'e2', name: 'Ben' })];
+    const rows = buildTimePunchShifts(employees, punches, bounds, TZ, 0);
+    expect(rows.map((r) => [r.employee_id, r.clock_in_punch_id, r.clock_out_punch_id])).toEqual([
+      ['e1', 'a-in', 'a-out'],
+      ['e2', 'b-in', 'b-out'],
+    ]);
+  });
+});

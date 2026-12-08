@@ -179,8 +179,10 @@ page uses the same rule.
 - Only a full pool is supported. A percentage contribution pool gives
   `TIP_POOL_UNSUPPORTED`, because that split also writes server earnings and
   pool allocations. The user must use the Tips page.
-- When the call gives no `share_method` or `tip_source`, the tool uses the
-  saved value. A saved share method `role` needs an explicit `share_method`.
+- When the call gives no `share_method`, the tool uses `hours` if the saved
+  share method is `hours` or not set. A saved share method `role` or `manual`
+  needs an explicit `share_method`. `amounts` needs `share_method: manual`.
+- When the call gives no `tip_source`, the tool uses the saved value.
 - On a draft split, the typed hours and the stored exclusion reasons of the
   draft stay, as on the Tips page. The preview lists them. `put_back` removes
   a stored exclusion. `recompute_hours: true` uses the punch hours.

@@ -109,6 +109,21 @@ describe('calculateTipSplitWithGuarantees', () => {
       expect(result.shares.find(s => s.employeeId === 'mgr')?.lifted).toBeUndefined();
     });
 
+    it('does not round an exact floor up by one cent (7% of 100 cents is 7 cents)', () => {
+      // 100 * (7 / 100) is 7.000000000000001 in floating point.
+      const participants = [person('mgr', 1, atLeast(7)), person('a', 99)];
+      const result = calculateTipSplitWithGuarantees(100, participants, byHours);
+      expect(amountOf(result, 'mgr')).toBe(7);
+      expect(sumOf(result)).toBe(100);
+    });
+
+    it('still rounds a real fraction of a cent up', () => {
+      // 7.5% of 100 cents is 7.5 cents: the floor is 8 cents.
+      const participants = [person('mgr', 1, atLeast(7.5)), person('a', 99)];
+      const result = calculateTipSplitWithGuarantees(100, participants, byHours);
+      expect(amountOf(result, 'mgr')).toBe(8);
+    });
+
     it('gives the whole pool to a lone at_least participant', () => {
       const participants = [person('mgr', 3, atLeast(10))];
       const result = calculateTipSplitWithGuarantees(10000, participants, byHours);

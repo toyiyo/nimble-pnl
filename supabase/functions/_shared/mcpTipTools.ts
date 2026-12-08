@@ -371,6 +371,15 @@ function resolvePool(settings: Row | null, input: AllocateInput): { method: Shar
           'Send share_method hours or manual, or use the Tips page.',
       );
     }
+    // A saved manual split needs the amounts. Do not change it to an hours
+    // split with no word.
+    if (saved === 'manual') {
+      fail(
+        'INVALID_ARGUMENTS',
+        'The saved share method of the tip pool is manual. Send share_method manual with amounts, ' +
+          'or share_method hours for an hours split.',
+      );
+    }
     method = 'hours';
   }
   const savedSource = settings?.tip_source === 'pos' ? 'pos' : 'manual';
@@ -459,7 +468,10 @@ async function planAllocation(ctx: WebToolContext, input: AllocateInput): Promis
   for (const [id, reason] of draft?.exclusions ?? []) {
     const e = byId.get(id);
     if (input.putBack.includes(id)) putBack.push({ employee: nameOf(id), reason });
-    else if (!e || !isTipEligible(e) || !hasHours(id) || input.manual?.has(id)) droppedStored.push({ employee: nameOf(id), reason });
+    // A stored reason stays when the hours are 0 now, as on the Tips page. A
+    // corrected punch can bring the hours back: the person must not enter
+    // the pool with no put_back.
+    else if (!e || !isTipEligible(e) || input.manual?.has(id)) droppedStored.push({ employee: nameOf(id), reason });
     else exclude.set(id, { reason, fromDraft: true });
   }
   for (const [id, reason] of input.exclude) exclude.set(id, { reason, fromDraft: false });
@@ -596,8 +608,17 @@ async function allocateTips(args: Row, ctx: WebToolContext): Promise<ToolResult>
     tip_source: input.tipSource,
     notes: input.notes,
   };
+  // Sort by employee id for the hash only: a new read order of the same plan
+  // is not a change. The allocation and the saved rows keep their order.
+  const byEmployee = <T extends { employee_id: string }>(rows: T[]) =>
+    [...rows].sort((a, b) => a.employee_id.localeCompare(b.employee_id));
   const planHash = (plan: Plan) =>
-    canonicalArgsHash({ method: plan.method, tip_source: plan.tipSource, items: plan.items, exclusions: plan.exclusions });
+    canonicalArgsHash({
+      method: plan.method,
+      tip_source: plan.tipSource,
+      items: byEmployee(plan.items),
+      exclusions: byEmployee(plan.exclusions),
+    });
 
   return runWriteFlow(ctx, args, ctx.now, {
     tool: 'allocate_tips',

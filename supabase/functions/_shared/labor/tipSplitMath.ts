@@ -269,7 +269,9 @@ function guaranteesInCents(totalTipsCents: number, participants: GuaranteedParti
   for (const p of participants) {
     const rule = activeRuleOf(p);
     if (!rule) continue;
-    const exact = totalTipsCents * (rule.percentage / 100);
+    // Multiply first, then cut the float noise (7% of 100 is
+    // 7.000000000000001 the other way). A cent part under 1e-6 is noise.
+    const exact = Math.round(((totalTipsCents * rule.percentage) / 100) * 1e6) / 1e6;
     guarantees.set(p.id, rule.mode === 'at_least' ? Math.ceil(exact) : Math.round(exact));
   }
   return guarantees;

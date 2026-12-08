@@ -440,6 +440,21 @@ describe('allocate_tips parity with the Tips page', () => {
     expect(error.message).toMatch(/role/);
   });
 
+  it('refuses an hours split when the saved share method is manual and no share_method is given', async () => {
+    const { ctx } = setup({ pool: { share_method: 'manual' } });
+    const error = await err('allocate_tips', { split_date: DAY, total_amount: 100, preview: true }, ctx);
+    expect(error.code).toBe('INVALID_ARGUMENTS');
+    expect(error.message).toMatch(/manual/);
+  });
+
+  it('does not give STALE_PREVIEW when only the order of the saved team changes', async () => {
+    const { ctx, tables } = setup({ team: [E1, E2, E4] });
+    const preview = await ok('allocate_tips', { split_date: DAY, total_amount: 120, preview: true }, ctx);
+    tables.tip_pool_settings[0].enabled_employee_ids = [E4, E2, E1];
+    const res = await runTipTool('allocate_tips', { split_date: DAY, total_amount: 120, confirmed: true, preview_token: preview.preview_token }, ctx);
+    expect(res.ok).toBe(true);
+  });
+
   it('uses the saved tip_source when the call gives none', async () => {
     const { ctx, recorded } = setup({ pool: { tip_source: 'pos' } });
     await confirm('allocate_tips', { split_date: DAY, total_amount: 100 }, ctx);
@@ -465,6 +480,24 @@ describe('allocate_tips on a draft split', () => {
     expect(shares).toEqual(expect.arrayContaining([['Ana', 5, 50], ['Bo', 5, 50]]));
     expect(data.excluded).toEqual([{ employee: { id: E4, name: 'Di' }, hours: 2, reason: 'Trainee shift', from_draft: true }]);
     expect(data.draft_hours_kept).toEqual(expect.arrayContaining([{ employee: { id: E1, name: 'Ana' }, hours: 5, punch_hours: 6 }]));
+    const res = await runTipTool('allocate_tips', { split_date: DAY, total_amount: 100, confirmed: true, preview_token: data.preview_token }, ctx);
+    expect(res.ok).toBe(true);
+    const call = recorded.rpcs.find((r) => r.name === 'mcp_save_tip_split')!;
+    expect(call.args.p_exclusions).toEqual([{ employee_id: E4, reason: 'Trainee shift' }]);
+  });
+
+  it('keeps a stored exclusion of an employee whose hours are 0 now', async () => {
+    const { ctx, recorded } = setup({
+      splits: draft,
+      items: [
+        { tip_split_id: SPLIT, employee_id: E1, amount: 2500, hours_worked: 5 },
+        { tip_split_id: SPLIT, employee_id: E2, amount: 2500, hours_worked: 5 },
+        { tip_split_id: SPLIT, employee_id: E4, amount: 0, hours_worked: 0 },
+      ],
+      exclusions: [{ tip_split_id: SPLIT, restaurant_id: RID, employee_id: E4, reason: 'Trainee shift' }],
+    });
+    const data = await ok('allocate_tips', { split_date: DAY, total_amount: 100, preview: true }, ctx);
+    expect(data.stored_exclusions_dropped ?? []).toEqual([]);
     const res = await runTipTool('allocate_tips', { split_date: DAY, total_amount: 100, confirmed: true, preview_token: data.preview_token }, ctx);
     expect(res.ok).toBe(true);
     const call = recorded.rpcs.find((r) => r.name === 'mcp_save_tip_split')!;

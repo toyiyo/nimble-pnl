@@ -362,7 +362,7 @@ export const SHIFT_BATCH_TOOL_DEFINITIONS: ToolDefinition[] = [
       'Approve a trade in pending_approval. The shift moves to the employee who accepted it, and both employees get ' +
       'a notification. The preview shows the conflicts of that employee. A scheduling rule warning stops the ' +
       `approval with POLICY_WARNING. A new preview with override: true approves anyway. The result gives ` +
-      `notification: sent, partial, or failed, with the email counts. ${WRITE_STEPS}`,
+      `notification: sent, partial, failed, or no_email (no email was sent or failed), with the email counts. ${WRITE_STEPS}`,
     parameters: {
       type: 'object',
       properties: {
@@ -436,7 +436,7 @@ export const TIP_TOOL_DEFINITIONS: ToolDefinition[] = [
         share_method: {
           type: 'string',
           enum: ['hours', 'manual'],
-          description: 'Default hours. A pool with the saved share method role needs an explicit value.',
+          description: 'Default hours. A pool with the saved share method role or manual needs an explicit value.',
         },
         amounts: {
           type: 'array',

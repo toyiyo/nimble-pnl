@@ -92,6 +92,18 @@ describe('runWriteFlow', () => {
     await expect(runWriteFlow(supabase, { confirmed: true, preview_token: token }, NOW, steps())).rejects.toBeInstanceOf(ToolFail);
   });
 
+  it('refuses the token of the same user in another restaurant', async () => {
+    const inA = { userId: 'user-1', restaurantId: 'restaurant-a' };
+    const preview = await runWriteFlow(inA, {}, NOW, steps());
+    if (!preview.ok) throw new Error('preview failed');
+    const token = (preview.data as { preview_token: string }).preview_token;
+    const confirm = vi.fn(async () => ({ written: 1 }));
+    const inB = { userId: 'user-1', restaurantId: 'restaurant-b' };
+    await expect(runWriteFlow(inB, { confirmed: true, preview_token: token }, NOW, steps(confirm))).rejects.toBeInstanceOf(ToolFail);
+    expect(confirm).not.toHaveBeenCalled();
+    await expect(runWriteFlow(inA, { confirmed: true, preview_token: token }, NOW, steps(confirm))).resolves.toMatchObject({ ok: true });
+  });
+
   it('refuses a call with no user id', async () => {
     const supabase = { userId: '' };
     await expect(runWriteFlow(supabase, {}, NOW, steps())).rejects.toMatchObject({ code: 'TOOL_PERMISSION_DENIED' });
@@ -137,6 +149,9 @@ describe('the helpers', () => {
     expect(requireReason({ reason: '  late badge  ' })).toBe('late badge');
     expect(() => requireReason({ reason: ' ' })).toThrow(/required/);
     expect(() => requireReason({ reason: 'x'.repeat(501) })).toThrow(/500/);
+    expect(() => requireReason({})).toThrow(ToolFail);
+    expect(() => requireReason({ reason: 42 })).toThrow(ToolFail);
+    expect(() => requireReason({ reason: null })).toThrow(ToolFail);
   });
 
   it('turns a ToolFail into a tool error and lets other errors through', async () => {
@@ -151,5 +166,9 @@ describe('the helpers', () => {
   it('turns cents into dollars', () => {
     expect(dollars(1550)).toBe(15.5);
     expect(dollars(null)).toBeNull();
+    expect(dollars(undefined)).toBeNull();
+    expect(dollars(0)).toBe(0);
+    expect(dollars(-250)).toBe(-2.5);
+    expect(dollars(Number.NaN)).toBeNull();
   });
 });

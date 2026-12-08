@@ -184,14 +184,16 @@ export interface WriteFlowSteps {
  * confirm checks the token, then calls `confirm`.
  */
 export async function runWriteFlow(
-  caller: Pick<WebToolContext, 'userId'>,
+  caller: Pick<WebToolContext, 'userId'> & Partial<Pick<WebToolContext, 'restaurantId'>>,
   args: Record<string, unknown>,
   now: Date,
   steps: WriteFlowSteps,
 ): Promise<ToolResult> {
   const userId = caller.userId;
   if (!userId) fail('TOOL_PERMISSION_DENIED', 'No signed-in user.');
-  const argsHash = await canonicalArgsHash(steps.normalizedArgs);
+  // The hash holds the restaurant: a token from one restaurant does not
+  // confirm in another restaurant of the same user.
+  const argsHash = await canonicalArgsHash({ restaurant_id: caller.restaurantId ?? null, args: steps.normalizedArgs });
   const nowSec = Math.floor(now.getTime() / 1000);
 
   if (!isConfirm(args)) {

@@ -47,6 +47,7 @@ import {
   must,
   requireId,
   runHandler,
+  type PreviewFingerprint,
   runWriteFlow,
   stampOf,
   ToolFail,
@@ -239,13 +240,22 @@ function readBatch(args: Row): BatchItem[] {
     seen.add(shiftId);
     const change: Row = {};
     for (const key of CHANGE_KEYS) if (item[key] !== undefined) change[key] = item[key];
+    // The same form as shift_id: a valid UUID in lower case, so the preview,
+    // the employee check, and the write use one id.
+    if (change.employee_id !== undefined) change.employee_id = requireId(item, 'employee_id');
     if (Object.keys(change).length === 0) fail('INVALID_ARGUMENTS', `change ${i + 1}: give at least one field to change.`);
     return { shiftId, change };
   });
 }
 
-async function planBatch(ctx: WebToolContext, items: BatchItem[]): Promise<PlannedChange[]> {
+async function planBatch(
+  ctx: WebToolContext,
+  items: BatchItem[],
+  /** On a confirm: the token rows. A changed row gives STALE_PREVIEW before the changes are checked again. */
+  previewRows?: PreviewFingerprint[],
+): Promise<PlannedChange[]> {
   const targets = await loadTargets(ctx.supabase, ctx.restaurantId, items.map((i) => i.shiftId));
+  if (previewRows) assertFresh(previewRows, new Map([...targets].map(([id, t]) => [id, t.updated_at])));
   return items.map((item, i) => {
     const original = targets.get(item.shiftId)!;
     try {
@@ -284,8 +294,9 @@ async function batchUpdateShifts(args: Row, ctx: WebToolContext): Promise<ToolRe
     },
     confirm: async (rows) => {
       // The values come from the current rows. A row that changed after the
-      // preview has a new updated_at, so the RPC gives PT409.
-      const changes = await planBatch(ctx, items);
+      // preview gives STALE_PREVIEW here, and the RPC gives PT409 for a change
+      // after this read.
+      const changes = await planBatch(ctx, items, rows);
       const payload = changes.map((c) => ({
         id: c.original.id,
         expected_updated_at: stampOf(rows, c.original.id),
@@ -440,7 +451,8 @@ function checkTradeAnswer(data: unknown): void {
 }
 
 interface NotifyResult {
-  notification: 'sent' | 'partial' | 'failed';
+  /** no_email: the notifier answered, but sent and failed no email (for example, email is off). */
+  notification: 'sent' | 'partial' | 'failed' | 'no_email';
   emails?: { sent: number; failed: number };
 }
 
@@ -462,6 +474,8 @@ async function notifyTrade(supabase: Client, tradeId: string, action: 'approved'
     const answer = isPlainObject(data) ? data : {};
     if (typeof answer.email_sent !== 'number' || typeof answer.email_failed !== 'number') return { notification: 'sent' };
     const emails = { sent: answer.email_sent, failed: answer.email_failed };
+    // Zero failures is not proof of a send: with no attempt, say so.
+    if (emails.sent === 0 && emails.failed === 0) return { notification: 'no_email', emails };
     if (emails.failed === 0) return { notification: 'sent', emails };
     console.error(`[mcp] trade ${tradeId} ${action}: ${emails.failed} of ${emails.sent + emails.failed} emails failed`, emails);
     return { notification: emails.sent === 0 ? 'failed' : 'partial', emails };

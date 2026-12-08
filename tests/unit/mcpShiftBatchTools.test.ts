@@ -182,6 +182,32 @@ describe('batch_update_shifts', () => {
     expect((await err('batch_update_shifts', { changes: [{ shift_id: S1 }], preview: true }, ctx)).message).toMatch(/at least one field/);
   });
 
+  it.each([[{ changes: [] }], [{ changes: null }], [{}]])('refuses %j in the preview', async (args) => {
+    const { ctx, recorded } = setup();
+    expect((await err('batch_update_shifts', { ...args, preview: true }, ctx)).code).toBe('INVALID_ARGUMENTS');
+    expect(recorded.rpcs.filter((r) => r.name === 'mcp_batch_update_shifts')).toHaveLength(0);
+  });
+
+  it('normalizes an upper-case employee_id before the preview and the write', async () => {
+    const { ctx, recorded } = setup();
+    await confirm('batch_update_shifts', { changes: [{ shift_id: S2, employee_id: EA.toUpperCase() }] }, ctx);
+    const payload = recorded.rpcs.find((r) => r.name === 'mcp_batch_update_shifts')!.args.p_changes as Row[];
+    expect(payload[0].employee_id).toBe(EA);
+  });
+
+  it('gives STALE_PREVIEW, not an args error, when a shift changed so the change no longer fits', async () => {
+    const { ctx, recorded, tables } = setup();
+    const args = { changes: [{ shift_id: S1, end: '2026-12-10T20:00' }] };
+    const preview = await ok('batch_update_shifts', { ...args, preview: true }, ctx);
+    const s1 = tables.shifts.find((x) => x.id === S1)!;
+    s1.start_time = '2026-12-11T03:00:00Z';
+    s1.end_time = '2026-12-11T05:00:00Z';
+    s1.updated_at = '2026-12-02 10:00:00+00';
+    const error = await err('batch_update_shifts', { ...args, confirmed: true, preview_token: preview.preview_token }, ctx);
+    expect(error.code).toBe('STALE_PREVIEW');
+    expect(recorded.rpcs.filter((r) => r.name === 'mcp_batch_update_shifts')).toHaveLength(0);
+  });
+
   it('names the change of a bad interval', async () => {
     const { ctx } = setup();
     const error = await err('batch_update_shifts', { changes: [{ shift_id: S1, end: '2026-12-10T08:00' }], preview: true }, ctx);
@@ -342,6 +368,12 @@ describe('shift trade failures', () => {
     const { ctx } = setup({}, [], { invoke: () => ({ data: { success: true, email_sent: 0, email_failed: 2 }, error: null }) });
     const data = await confirm('decline_shift_trade', { trade_id: T1 }, ctx);
     expect(data).toMatchObject({ notification: 'failed', emails: { sent: 0, failed: 2 } });
+  });
+
+  it('reports no_email, not sent, when the notifier sends and fails no email', async () => {
+    const { ctx } = setup({}, [], { invoke: () => ({ data: { success: true, email_sent: 0, email_failed: 0 }, error: null }) });
+    const data = await confirm('decline_shift_trade', { trade_id: T1 }, ctx);
+    expect(data).toMatchObject({ notification: 'no_email', emails: { sent: 0, failed: 0 } });
   });
 
   it('reports a partial notification when some emails fail', async () => {

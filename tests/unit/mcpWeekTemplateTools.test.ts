@@ -394,7 +394,19 @@ describe('apply_week_template', () => {
     const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07', mode: 'merge' });
     expect(confirm).toMatchObject({
       ok: true,
-      data: { changed: false, inserted_count: 0, deleted_count: 0, message: 'Each entry overlaps a shift of the week. Nothing changed.' },
+      data: { changed: false, inserted_count: 0, deleted_count: 0, message: 'No shift was added or deleted. Nothing changed. skipped_count gives the skipped entries.' },
+    });
+  });
+
+  it('says that nothing changed when each employee of the template is inactive', async () => {
+    const fake = setup({
+      tables: { employees_secure: EMPLOYEES.map((e) => ({ ...e, is_active: false })) },
+      rpc: { mcp_apply_week_template: () => ({ data: { inserted_count: 0, skipped_count: 0, deleted_count: 0 }, error: null }) },
+    }, WEEK_SHIFTS);
+    const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07', mode: 'merge' });
+    expect(confirm).toMatchObject({
+      ok: true,
+      data: { changed: false, inserted_count: 0, skipped_count: 3, message: 'No shift was added or deleted. Nothing changed. skipped_count gives the skipped entries.' },
     });
   });
 

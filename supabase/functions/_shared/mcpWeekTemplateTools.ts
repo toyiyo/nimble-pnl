@@ -633,12 +633,14 @@ async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolCont
       // preview counts them.
       const data = (res.data ?? {}) as Record<string, unknown>;
       const inactiveSkips = built.length - activeBuilt.length;
-      // A merge where each entry overlaps a shift writes no row, so no stamp
-      // changes and a second confirm of the token passes again. Say that
-      // nothing changed, so the result does not report a change two times.
+      // A merge can write no row: each entry overlaps a shift, or each
+      // employee of the template is inactive. Then no stamp changes and a
+      // second confirm of the token passes again. Say that nothing changed,
+      // so the result does not report a change two times. skipped_count
+      // gives the reasons.
       const nothingWritten = data.inserted_count === 0 && data.deleted_count === 0;
       return {
-        ...(nothingWritten ? { changed: false, message: 'Each entry overlaps a shift of the week. Nothing changed.' } : {}),
+        ...(nothingWritten ? { changed: false, message: 'No shift was added or deleted. Nothing changed. skipped_count gives the skipped entries.' } : {}),
         tz,
         template_id: templateId,
         week,

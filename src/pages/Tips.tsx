@@ -1028,15 +1028,20 @@ export function Tips() {
           onCancel={() => setMissingPrompt(null)}
         />
 
-        {/* Hours worked — skip for percentage contribution (hours are handled per-pool) */}
-        {!isPercentageContribution && shareMethod === 'hours' && (
+        {/* Hours worked and the include checkboxes, for every share method:
+            auto-include uses the hours for each method, so a manager must be
+            able to leave out an auto-added person. Skip for percentage
+            contribution (hours are handled per-pool). */}
+        {!isPercentageContribution && (
           <Card>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle>Hours worked</CardTitle>
+                  <CardTitle>{shareMethod === 'hours' ? 'Hours worked' : 'Who gets tips'}</CardTitle>
                   <CardDescription>
-                    Hours auto-calculated from time punches. You can manually override any value.
+                    {shareMethod === 'hours'
+                      ? 'Hours auto-calculated from time punches. You can manually override any value.'
+                      : 'People with hours are added. Clear a box to leave a person out, with a reason.'}
                   </CardDescription>
                 </div>
                 <Button
@@ -1181,7 +1186,8 @@ export function Tips() {
           redistributedLeftoverCents={isPercentageContribution ? 0 : guaranteedResult.redistributedLeftoverCents}
           onApprove={handleApprove}
           onSaveDraft={handleSaveDraft}
-          isLoading={isSaving || exclusionsPending || splitLookupPending}
+          isSaving={isSaving}
+          isSaveBlocked={exclusionsPending || splitLookupPending}
         />
       </div>
     );

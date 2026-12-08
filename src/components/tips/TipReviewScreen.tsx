@@ -14,7 +14,10 @@ interface TipReviewScreenProps {
   readonly shareMethod: ShareMethod;
   readonly onApprove: (shares: TipShare[]) => void;
   readonly onSaveDraft: (shares: TipShare[]) => void;
-  readonly isLoading?: boolean;
+  /** A save runs. The approve button shows "Saving...". */
+  readonly isSaving?: boolean;
+  /** The data that a save needs still loads. The buttons are disabled. */
+  readonly isSaveBlocked?: boolean;
   readonly poolingModel?: PoolingModel;
   readonly serverResults?: ServerResult[];
   readonly poolResults?: PoolResult[];
@@ -38,7 +41,8 @@ export function TipReviewScreen({
   shareMethod,
   onApprove,
   onSaveDraft,
-  isLoading = false,
+  isSaving = false,
+  isSaveBlocked = false,
   poolingModel,
   serverResults,
   poolResults,
@@ -58,6 +62,7 @@ export function TipReviewScreen({
     [shares]
   );
   const remaining = totalTipsCents - totalAllocated;
+  const buttonsDisabled = isSaving || isSaveBlocked;
 
   const handleAmountChange = (employeeId: string, newAmountCents: number) => {
     const rebalanced = rebalanceAllocations(
@@ -193,15 +198,15 @@ export function TipReviewScreen({
         <div className="flex items-center gap-3 pt-2">
           <Button
             onClick={() => onApprove(shares)}
-            disabled={isLoading || shares.length === 0 || totalTipsCents <= 0 || remaining !== 0}
+            disabled={buttonsDisabled || shares.length === 0 || totalTipsCents <= 0 || remaining !== 0}
             className="flex-1 h-9 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
           >
-            {isLoading ? 'Saving...' : 'Approve tips'}
+            {isSaving ? 'Saving...' : 'Approve tips'}
           </Button>
           <Button
             variant="outline"
             onClick={() => onSaveDraft(shares)}
-            disabled={isLoading}
+            disabled={buttonsDisabled}
             className="flex-1 h-9 rounded-lg text-[13px] font-medium"
           >
             Save as draft

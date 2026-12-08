@@ -499,6 +499,9 @@ export function Tips() {
     savedExclusions,
     setSplitExcluded,
   });
+  // With no split id, the stored rows are unknown (null): the save then
+  // sends the list, so a "Put back" deletes a stored row.
+  const storedExclusionCount = exclusionSplitId ? savedExclusions.length : null;
 
   /**
    * Start the exclusions of a new split: drop the include state of the last
@@ -837,7 +840,7 @@ export function Tips() {
       tip_source: tipSource,
       shares,
       status: 'approved',
-      exclusions: exclusionsToSend(excluded, savedExclusions.length),
+      exclusions: exclusionsToSend(excluded, storedExclusionCount),
     }, {
       onSuccess: async (splitId) => {
         // Save percentage contribution data (server earnings + pool allocations)
@@ -913,7 +916,7 @@ export function Tips() {
       tip_source: tipSource,
       shares,
       status: 'draft',
-      exclusions: exclusionsToSend(excluded, savedExclusions.length),
+      exclusions: exclusionsToSend(excluded, storedExclusionCount),
     }, {
       onSuccess: () => {
         toast({

@@ -1,12 +1,13 @@
 -- The rechecks of 20261208130000_mcp_rpc_rechecks.sql:
---   * mcp_update_employee refuses contractor pay with no payment interval.
+--   * mcp_update_employee refuses contractor pay with no payment interval,
+--     also with an explicit null interval (20261208150000).
 --   * mcp_swap_shifts refuses an inactive new holder.
 --   * mcp_apply_week_template gives PT409, and deletes nothing, when an
 --     employee of the sent entries is inactive now.
 --   * mcp_update_time_punch refuses an explicit null punch_type with 22023.
 --   * Each connector RPC has its own lock_timeout.
 BEGIN;
-SELECT plan(14);
+SELECT plan(16);
 
 SET LOCAL client_min_messages TO WARNING;
 
@@ -102,7 +103,18 @@ SELECT is(
     '2026-12-07')->>'history_written',
   'true', 'contractor pay with an interval saves');
 
--- 8-9: a swap with an inactive new holder.
+-- 8-9: an explicit null interval cannot clear the interval of a contractor.
+SELECT throws_ok(
+  $$SELECT mcp_update_employee('68000000-0000-0000-0000-000000000001', '68000000-0000-0000-0000-000000000011',
+      (SELECT updated_at FROM employees WHERE id = '68000000-0000-0000-0000-000000000011'),
+      '{"contractor_payment_amount":60000,"contractor_payment_interval":null}', '2026-12-08')$$,
+  '22023', 'A contractor employee needs contractor_payment_interval.',
+  'an explicit null interval for a contractor raises 22023');
+SELECT is(
+  (SELECT contractor_payment_interval FROM employees WHERE id = '68000000-0000-0000-0000-000000000011'),
+  'weekly', 'the refused change keeps the interval');
+
+-- 10-11: a swap with an inactive new holder.
 SELECT throws_ok(
   $$SELECT mcp_swap_shifts('68000000-0000-0000-0000-000000000001',
       '68000000-0000-0000-0000-0000000000a1', '2026-12-01 10:00+00',
@@ -113,7 +125,7 @@ SELECT is(
   (SELECT employee_id FROM shifts WHERE id = '68000000-0000-0000-0000-0000000000a1'),
   '68000000-0000-0000-0000-000000000011'::uuid, 'the refused swap changes no shift');
 
--- 10-12: a template apply with an employee who is inactive now.
+-- 12-14: a template apply with an employee who is inactive now.
 SELECT throws_ok(
   $$SELECT mcp_apply_week_template(
       '68000000-0000-0000-0000-000000000001', '68000000-0000-0000-0000-0000000000c1', '2026-12-01 10:00+00',
@@ -137,7 +149,7 @@ SELECT is(
        WHERE s.restaurant_id = '68000000-0000-0000-0000-000000000001')))->>'inserted_count',
   '1', 'an apply with active employees only inserts the shift');
 
--- 13-14: an explicit null punch_type.
+-- 15-16: an explicit null punch_type.
 SELECT throws_ok(
   $$SELECT mcp_update_time_punch('68000000-0000-0000-0000-000000000001', '68000000-0000-0000-0000-0000000000d1',
       '2026-12-05 15:00+00', '{"punch_type":null}', 'fix type')$$,

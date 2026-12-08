@@ -545,10 +545,11 @@ async function planAllocation(ctx: WebToolContext, input: AllocateInput): Promis
   if (input.status === 'approved' && (items.length === 0 || input.totalCents === 0)) {
     fail('INVALID_ARGUMENTS', 'An approved split needs shares and a total more than $0.');
   }
-  // A typed 0 hours of the draft stays as a 0-cent item. With no item, the
-  // next preview uses the punch hours again and gives the person a share.
+  // A typed 0 hours of the draft stays as a 0-cent item, also for a manual $0
+  // share. With no item, the next preview uses the punch hours again and gives
+  // the person a share.
   const zeroHourItems: PlanItem[] = [...(draft && !input.recomputeHours ? draft.hours : [])]
-    .filter(([id, h]) => h === 0 && byId.has(id) && !items.some((i) => i.employee_id === id) && !exclude.has(id) && !input.manual?.has(id))
+    .filter(([id, h]) => h === 0 && byId.has(id) && !items.some((i) => i.employee_id === id) && !exclude.has(id))
     .map(([id]) => ({
       employee_id: id,
       amount: 0,

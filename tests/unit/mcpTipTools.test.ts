@@ -524,6 +524,32 @@ describe('allocate_tips on a draft split', () => {
     expect(call.args.p_exclusions).toEqual([]);
   });
 
+  it('keeps a typed 0 hours of the draft when a manual split gives the person $0', async () => {
+    const { ctx, recorded } = setup({
+      splits: draft,
+      items: [
+        { tip_split_id: SPLIT, employee_id: E1, amount: 5000, hours_worked: 6 },
+        { tip_split_id: SPLIT, employee_id: E2, amount: 0, hours_worked: 0 },
+      ],
+    });
+    const amounts = [
+      { employee_id: E1, amount: 70 },
+      { employee_id: E2, amount: 0 },
+      { employee_id: E4, amount: 30 },
+    ];
+    const data = await ok('allocate_tips', { split_date: DAY, total_amount: 100, share_method: 'manual', amounts, preview: true }, ctx);
+    const res = await runTipTool(
+      'allocate_tips',
+      { split_date: DAY, total_amount: 100, share_method: 'manual', amounts, confirmed: true, preview_token: data.preview_token },
+      ctx,
+    );
+    expect(res.ok).toBe(true);
+    const call = recorded.rpcs.find((r) => r.name === 'mcp_save_tip_split')!;
+    const items = call.args.p_items as Row[];
+    expect(items.find((i) => i.employee_id === E2)).toMatchObject({ amount: 0, hours_worked: 0 });
+    expect(items.reduce((sum, i) => sum + (i.amount as number), 0)).toBe(10000);
+  });
+
   it('puts a stored exclusion back with put_back and lists it in the preview', async () => {
     const { ctx } = setup({
       splits: draft,

@@ -8,6 +8,7 @@
  */
 
 import { fetchPunchPages } from './labor/fetchPunchPages.ts';
+import { fetchAllKeyset, fromTable } from './labor/loaderQuery.ts';
 import { parseWorkPeriods } from './labor/payrollCalculations.ts';
 import type { LaborEmployee, LaborTimePunch } from './labor/types.ts';
 import {
@@ -30,8 +31,12 @@ const HOUR_MS = 3_600_000;
 const LOOKAHEAD_MS = 18 * HOUR_MS;
 const MAX_RANGE_DAYS = 31;
 const MAX_ROWS = 500;
-/** The shift read starts this long before the range, so a shift that starts the day before and runs into it is read. */
-const SHIFT_LOOKBACK_MS = 24 * HOUR_MS;
+/**
+ * The shift read and the punch read start this long before the range (the
+ * punch read: before the Monday of the range). So a shift that starts the day
+ * before and runs into the range is read with its clock-in.
+ */
+const LOOKBACK_MS = 24 * HOUR_MS;
 /** A clock-in with no clock-out matches a scheduled shift when it is at most this early. */
 const MISSING_OUT_MATCH_EARLY_MS = 2 * HOUR_MS;
 
@@ -204,18 +209,40 @@ function minutesBetween(a: Date, b: Date): number {
   return Math.round((a.getTime() - b.getTime()) / MIN_MS);
 }
 
+/** One scheduled shift and its worked shift, or null for no match. */
+export interface ShiftPair {
+  shift: ScheduledShift;
+  actual: ActualShift | null;
+  /** False when the worked shift also covers an earlier scheduled shift: the clock-in belongs to that shift. */
+  checkIn: boolean;
+  /** False when the worked shift also covers a later scheduled shift: the clock-out belongs to that shift. */
+  checkOut: boolean;
+}
+
 /**
  * Matches each scheduled shift to the worked shift of the same employee that
  * overlaps it, with the clock-in nearest to the scheduled start. A worked
- * shift matches one scheduled shift only. A clock-in with no clock-out has no
- * end: it matches when it is before the scheduled end and at most 2 h before
- * the scheduled start.
+ * shift that no other scheduled shift uses wins. When each overlapping worked
+ * shift is in use, the scheduled shift shares one: an employee who works a
+ * split shift straight through covers both parts with one worked shift. Then
+ * only the first scheduled shift checks the clock-in, and only the last one
+ * checks the clock-out.
+ *
+ * A clock-in with no clock-out has no end: it matches when it is before the
+ * scheduled end and at most 2 h before the scheduled start. It never covers a
+ * second scheduled shift.
  */
 export function matchShifts(
   scheduled: ScheduledShift[],
   actual: ActualShift[],
-): { pairs: { shift: ScheduledShift; actual: ActualShift | null }[]; unmatched: ActualShift[] } {
-  const used = new Set<ActualShift>();
+): { pairs: ShiftPair[]; unmatched: ActualShift[] } {
+  const byEmployee = new Map<string, ActualShift[]>();
+  for (const a of actual) {
+    const list = byEmployee.get(a.employee_id);
+    if (list) list.push(a);
+    else byEmployee.set(a.employee_id, [a]);
+  }
+  const shiftsOf = new Map<ActualShift, ScheduledShift[]>();
   const pairs = [...scheduled]
     .sort((a, b) => a.start.getTime() - b.start.getTime())
     .map((shift) => {
@@ -223,20 +250,33 @@ export function matchShifts(
         a.missing_clock_out
           ? a.in < shift.end && a.in.getTime() >= shift.start.getTime() - MISSING_OUT_MATCH_EARLY_MS
           : a.in < shift.end && a.out > shift.start;
-      const candidates = actual.filter((a) => !used.has(a) && a.employee_id === shift.employee_id && overlaps(a));
-      candidates.sort(
-        (x, y) => Math.abs(x.in.getTime() - shift.start.getTime()) - Math.abs(y.in.getTime() - shift.start.getTime()),
-      );
-      const match = candidates[0] ?? null;
-      if (match) used.add(match);
+      const nearest = (x: ActualShift, y: ActualShift) =>
+        Math.abs(x.in.getTime() - shift.start.getTime()) - Math.abs(y.in.getTime() - shift.start.getTime());
+      const candidates = (byEmployee.get(shift.employee_id) ?? []).filter(overlaps);
+      const free = candidates.filter((a) => !shiftsOf.has(a)).sort(nearest);
+      const shared = candidates.filter((a) => shiftsOf.has(a) && !a.missing_clock_out).sort(nearest);
+      const match = free[0] ?? shared[0] ?? null;
+      if (match) shiftsOf.set(match, [...(shiftsOf.get(match) ?? []), shift]);
       return { shift, actual: match };
     });
-  return { pairs, unmatched: actual.filter((a) => !used.has(a)) };
+  return {
+    pairs: pairs.map(({ shift, actual: match }) => {
+      const covered = match ? shiftsOf.get(match) ?? [] : [];
+      return {
+        shift,
+        actual: match,
+        checkIn: covered.length === 0 || covered[0] === shift,
+        checkOut: covered.length === 0 || covered[covered.length - 1] === shift,
+      };
+    }),
+    unmatched: actual.filter((a) => !shiftsOf.has(a)),
+  };
 }
 
 /**
  * The attendance exceptions of the range (design D12). The rules:
- *   - Each scheduled shift matches one worked shift (see matchShifts).
+ *   - Each scheduled shift matches one worked shift (see matchShifts). One
+ *     worked shift can cover several scheduled shifts of a split shift.
  *   - No match: no_show, when the start is more than lateInMinutes ago and
  *     the shift is published.
  *   - A match with no clock-out: missing_clock_out. It is not a no_show.
@@ -283,7 +323,7 @@ export function findAttendanceExceptions(input: {
     });
 
   const { pairs, unmatched } = matchShifts(input.scheduled, input.actual);
-  for (const { shift, actual } of pairs) {
+  for (const { shift, actual, checkIn, checkOut } of pairs) {
     const date = toBusinessDay(shift.start, tz);
     if (!inRange(date)) continue;
     if (!actual) {
@@ -296,13 +336,17 @@ export function findAttendanceExceptions(input: {
       push('missing_clock_out', shift.employee_id, date, shift, actual);
       continue;
     }
-    const inDelta = minutesBetween(actual.in, shift.start);
-    if (inDelta > ATTENDANCE_RULES.lateInMinutes) push('late_in', shift.employee_id, date, shift, actual, { minutes: inDelta });
-    if (-inDelta > ATTENDANCE_RULES.earlyInMinutes) push('early_in', shift.employee_id, date, shift, actual, { minutes: -inDelta });
-    const outDelta = minutesBetween(actual.out, shift.end);
-    if (outDelta > ATTENDANCE_RULES.lateOutMinutes) push('late_out', shift.employee_id, date, shift, actual, { minutes: outDelta });
-    if (!actual.open && -outDelta > ATTENDANCE_RULES.earlyOutMinutes) {
-      push('early_out', shift.employee_id, date, shift, actual, { minutes: -outDelta });
+    if (checkIn) {
+      const inDelta = minutesBetween(actual.in, shift.start);
+      if (inDelta > ATTENDANCE_RULES.lateInMinutes) push('late_in', shift.employee_id, date, shift, actual, { minutes: inDelta });
+      if (-inDelta > ATTENDANCE_RULES.earlyInMinutes) push('early_in', shift.employee_id, date, shift, actual, { minutes: -inDelta });
+    }
+    if (checkOut) {
+      const outDelta = minutesBetween(actual.out, shift.end);
+      if (outDelta > ATTENDANCE_RULES.lateOutMinutes) push('late_out', shift.employee_id, date, shift, actual, { minutes: outDelta });
+      if (!actual.open && -outDelta > ATTENDANCE_RULES.earlyOutMinutes) {
+        push('early_out', shift.employee_id, date, shift, actual, { minutes: -outDelta });
+      }
     }
   }
   for (const actual of unmatched) {
@@ -451,10 +495,39 @@ function readRange(args: Row, ctx: WebToolContext): { startDay: string; endDay: 
   return { startDay, endDay };
 }
 
-async function loadReportData(ctx: WebToolContext, startDay: string, endDay: string) {
+/**
+ * The punches of one employee in the window, sorted by (punch_time, id). The
+ * restaurant read (fetchPunchPages) has no employee filter.
+ */
+async function readEmployeePunches(ctx: WebToolContext, employeeId: string, startIso: string, endIso: string): Promise<LaborTimePunch[]> {
+  const page = await fetchAllKeyset<LaborTimePunch, 'punch_time'>(
+    () =>
+      fromTable(ctx.supabase, 'time_punches')
+        .select('id, employee_id, restaurant_id, punch_time, punch_type')
+        .eq('restaurant_id', ctx.restaurantId)
+        .eq('employee_id', employeeId)
+        .gte('punch_time', startIso)
+        .lte('punch_time', endIso),
+    'punch_time',
+  );
+  if (page.capped) throw new Error('Failed to fetch time punches: the range has too many punches. Use a shorter period.');
+  return page.rows.sort((a, b) => a.punch_time.localeCompare(b.punch_time) || a.id.localeCompare(b.id));
+}
+
+/**
+ * The employees, the shifts, and the worked shifts of the range. With
+ * `employeeId`, the shift read and the punch read hold that employee only.
+ */
+async function loadReportData(ctx: WebToolContext, startDay: string, endDay: string, employeeId: string | null = null) {
   const range = restaurantDayBounds(startDay, endDay, ctx.tz);
   const weeks = restaurantDayBounds(weekStartDateStr(startDay), weekEndDateStr(endDay), ctx.tz);
-  const punchBounds = { start: weeks.start, end: new Date(weeks.end.getTime() + LOOKAHEAD_MS) };
+  // The look-back reads the clock-in of a shift that starts the day before
+  // the Monday and runs into the range. long_day and overtime_week key on the
+  // clock-in day, so those extra shifts add only to days before the range.
+  const punchBounds = {
+    start: new Date(weeks.start.getTime() - LOOKBACK_MS),
+    end: new Date(weeks.end.getTime() + LOOKAHEAD_MS),
+  };
   // One read stops at max_rows (1000) with no error: read every page.
   const loadEmployees = () =>
     readAllRows<Employee>(
@@ -471,23 +544,28 @@ async function loadReportData(ctx: WebToolContext, startDay: string, endDay: str
   // match it, but it gives no no_show.
   const loadShifts = () =>
     readAllRows<Row>(
-      (from, to) =>
-        ctx.supabase
+      (from, to) => {
+        let query = ctx.supabase
           .from('shifts')
           .select('id, employee_id, start_time, end_time, is_published')
-          .eq('restaurant_id', ctx.restaurantId)
-          .gte('start_time', new Date(range.start.getTime() - SHIFT_LOOKBACK_MS).toISOString())
+          .eq('restaurant_id', ctx.restaurantId);
+        if (employeeId) query = query.eq('employee_id', employeeId);
+        return query
+          .gte('start_time', new Date(range.start.getTime() - LOOKBACK_MS).toISOString())
           .lte('start_time', range.end.toISOString())
           .neq('status', 'cancelled')
           .order('start_time', { ascending: true })
           .order('id', { ascending: true })
-          .range(from, to),
+          .range(from, to);
+      },
       'the shifts',
     );
   const [employees, shifts, punches] = await Promise.all([
     loadEmployees(),
     loadShifts(),
-    fetchPunchPages(ctx.supabase, ctx.restaurantId, punchBounds.start.toISOString(), punchBounds.end.toISOString()),
+    employeeId
+      ? readEmployeePunches(ctx, employeeId, punchBounds.start.toISOString(), punchBounds.end.toISOString())
+      : fetchPunchPages(ctx.supabase, ctx.restaurantId, punchBounds.start.toISOString(), punchBounds.end.toISOString()),
   ]);
   const scheduled: ScheduledShift[] = shifts
     .filter((s) => s.employee_id)
@@ -505,12 +583,11 @@ async function loadReportData(ctx: WebToolContext, startDay: string, endDay: str
 async function getAttendanceExceptions(args: Row, ctx: WebToolContext): Promise<ToolResult> {
   const { startDay, endDay } = readRange(args, ctx);
   const employeeId = args.employee_id === undefined ? null : requireId(args, 'employee_id');
-  const data = await loadReportData(ctx, startDay, endDay);
-  const keep = <T extends { employee_id: string }>(rows: T[]) => (employeeId ? rows.filter((r) => r.employee_id === employeeId) : rows);
+  const data = await loadReportData(ctx, startDay, endDay, employeeId);
   const all = findAttendanceExceptions({
     employees: data.employees,
-    scheduled: keep(data.scheduled),
-    actual: keep(data.actual),
+    scheduled: data.scheduled,
+    actual: data.actual,
     startDay,
     endDay,
     tz: ctx.tz,

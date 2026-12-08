@@ -400,3 +400,82 @@ describe('attendance reads', () => {
     expect(res.data.count).toBe(0);
   });
 });
+
+describe('a split shift worked straight through', () => {
+  it('matches one worked shift to both scheduled shifts, with no no_show and no false late_out or early_in', () => {
+    const rows = exceptions(
+      [sched('s1', ANA, '2026-12-05T10:00', '2026-12-05T14:00'), sched('s2', ANA, '2026-12-05T17:00', '2026-12-05T21:00')],
+      [worked(ANA, '2026-12-05T10:00', '2026-12-05T21:00')],
+    );
+    expect(rows.map((r) => r.type)).toEqual(['long_day']);
+  });
+
+  it('checks the clock-in against the first shift and the clock-out against the last shift', () => {
+    const rows = exceptions(
+      [sched('s1', ANA, '2026-12-05T10:00', '2026-12-05T14:00'), sched('s2', ANA, '2026-12-05T17:00', '2026-12-05T21:00')],
+      [worked(ANA, '2026-12-05T10:30', '2026-12-05T20:00')],
+    );
+    expect(rows.map((r) => [r.type, r.shift_id, r.minutes])).toEqual([
+      ['late_in', 's1', 30],
+      ['early_out', 's2', 60],
+    ]);
+  });
+
+  it('still gives each of two worked shifts to its own scheduled shift', () => {
+    const rows = exceptions(
+      [sched('s1', ANA, '2026-12-05T10:00', '2026-12-05T14:00'), sched('s2', ANA, '2026-12-05T17:00', '2026-12-05T21:00')],
+      [worked(ANA, '2026-12-05T10:00', '2026-12-05T14:00'), worked(ANA, '2026-12-05T17:40', '2026-12-05T21:00')],
+    );
+    expect(rows.map((r) => [r.type, r.shift_id, r.minutes])).toEqual([['late_in', 's2', 40]]);
+  });
+});
+
+describe('an overnight shift into a Monday range', () => {
+  const punchRow = (id: string, employee_id: string, wall: string, punch_type: string): Row => ({
+    id, restaurant_id: RID, employee_id, punch_time: L(wall).toISOString(), punch_type,
+  });
+  const shiftRow = (id: string, employee_id: string, start: string, end: string): Row => ({
+    id, restaurant_id: RID, employee_id, start_time: L(start).toISOString(), end_time: L(end).toISOString(),
+    status: 'scheduled', position: 'Cook', is_published: true,
+  });
+  const run = (now: Date, punches: Row[]) => {
+    const fake = makeFakeSupabase({
+      tables: {
+        employees: EMPLOYEES,
+        shifts: [shiftRow('s1', CY, '2026-12-06T22:00', '2026-12-07T06:00')],
+        time_punches: punches,
+      },
+    });
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now, userRole: 'manager' };
+    return runAttendanceReport('get_coverage_gaps', { start_date: '2026-12-07' }, ctx);
+  };
+
+  it('reads the Sunday clock-in, so a worker who stays past midnight is not a gap', async () => {
+    const res = await run(L('2026-12-07T08:00'), [
+      punchRow('p1', CY, '2026-12-06T21:58', 'clock_in'),
+      punchRow('p2', CY, '2026-12-07T06:02', 'clock_out'),
+    ]);
+    if (!res.ok) throw new Error(res.error.message);
+    expect(res.data.count).toBe(0);
+  });
+
+  it('counts a worker who clocked in on Sunday and is still in as present', async () => {
+    const res = await run(L('2026-12-07T03:00'), [punchRow('p1', CY, '2026-12-06T21:58', 'clock_in')]);
+    if (!res.ok) throw new Error(res.error.message);
+    expect(res.data.count).toBe(0);
+  });
+});
+
+describe('get_attendance_exceptions with employee_id', () => {
+  it('sends the employee filter to the shift read and the punch read', async () => {
+    const fake = makeFakeSupabase({ tables: { employees: EMPLOYEES, shifts: [], time_punches: [] } });
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+    const res = await runAttendanceReport('get_attendance_exceptions', { start_date: '2026-12-05', employee_id: BO }, ctx);
+    if (!res.ok) throw new Error(res.error.message);
+    for (const table of ['shifts', 'time_punches']) {
+      const reads = fake.recorded.reads.filter((r) => r.table === table);
+      expect(reads.length).toBeGreaterThan(0);
+      for (const read of reads) expect(read.filters).toContainEqual(['eq', 'employee_id', BO]);
+    }
+  });
+});

@@ -107,13 +107,13 @@ function matches(row: Row, [op, column, value]: Filter): boolean {
     case 'in':
       return (value as unknown[]).some((x) => v !== undefined && v !== null && compare(v, x) === 0);
     case 'gt':
-      return v != null && compare(v, value) > 0;
+      return v !== undefined && v !== null && compare(v, value) > 0;
     case 'gte':
-      return v != null && compare(v, value) >= 0;
+      return v !== undefined && v !== null && compare(v, value) >= 0;
     case 'lt':
-      return v != null && compare(v, value) < 0;
+      return v !== undefined && v !== null && compare(v, value) < 0;
     case 'lte':
-      return v != null && compare(v, value) <= 0;
+      return v !== undefined && v !== null && compare(v, value) <= 0;
     case 'is':
       return value === null ? v === null || v === undefined : v === value;
     default:

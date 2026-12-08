@@ -22,11 +22,10 @@ import { MAX_TEXT } from './mcpWebToolLimits.ts';
 
 export type { PreviewFingerprint } from './mcpShiftTemplateTools.ts';
 
-// The Deno client and the Vitest fake have different types. Deno reads the
-// ignore directive on the line above. ESLint reads the directive at the end
-// of the same line.
+// Deno reads the ignore directive on the line above. ESLint reads the
+// directive at the end of the same line.
 // deno-lint-ignore no-explicit-any
-export type Client = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+export type Client = any; // eslint-disable-line @typescript-eslint/no-explicit-any -- The Deno client and the Vitest fake have different types.
 
 export interface ToolError {
   code: string;

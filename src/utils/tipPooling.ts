@@ -1,4 +1,5 @@
 import type { Employee } from '@/types/scheduling';
+import { isTipEligible } from '@/utils/tipParticipants';
 
 export type RoleAllocationMode = 'at_least' | 'exactly';
 
@@ -675,10 +676,5 @@ export function formatCurrencyFromCents(cents: number): string {
 }
 
 export function filterTipEligible(employees: Employee[]): Employee[] {
-  return employees.filter(
-    e =>
-      e.status === 'active' &&
-      e.compensation_type !== 'salary' &&
-      (e.tip_eligible ?? true)
-  );
+  return employees.filter(isTipEligible);
 }

@@ -266,4 +266,159 @@ test.describe('Employee compensation history', () => {
 
     await expect(page.getByText('$54000.00/month')).toBeVisible();
   });
+
+  test('salary -> hourly clears the salary fields and keeps the period of the salary history', async ({ page }) => {
+    const testUser = generateTestUser();
+    const name = `Salary To Hourly ${Date.now()}`;
+
+    await signUpAndCreateRestaurant(page, testUser);
+
+    await goToEmployeesPage(page);
+    await page.getByRole('button', { name: /add employee/i }).first().click();
+    const dialog = page.getByRole('dialog', { name: /add new employee|edit employee/i });
+    await expect(dialog).toBeVisible();
+
+    await dialog.getByLabel(/name/i).fill(name);
+    await dialog.getByLabel(/compensation type/i).click();
+    await page.getByRole('option', { name: /^salary$/i }).click();
+    await dialog.getByLabel(/salary amount/i).fill('52000');
+    await dialog.getByLabel(/pay period/i).click();
+    await page.getByRole('option', { name: /bi-weekly/i }).click();
+    await dialog.getByRole('button', { name: /add employee|save/i }).click();
+    await expect(dialog).not.toBeVisible({ timeout: 5000 });
+
+    const employeeId = await fetchEmployeeId(page, name);
+    expect(employeeId).toBeTruthy();
+
+    // A salary history row from an older write path has no pay period. It
+    // reads the period of the employee record, which the change clears.
+    await page.evaluate(async ({ id }) => {
+      const { supabase } = await import('/src/integrations/supabase/client');
+      const { error } = await supabase
+        .from('employee_compensation_history')
+        .update({ pay_period_type: null })
+        .eq('employee_id', id)
+        .eq('compensation_type', 'salary');
+      if (error) throw new Error(error.message);
+    }, { id: employeeId! });
+
+    // Change the type to hourly in the dialog.
+    await page.getByRole('button', { name: `Edit ${name}` }).click();
+    const editDialog = page.getByRole('dialog', { name: /add new employee|edit employee/i });
+    await expect(editDialog).toBeVisible();
+    await editDialog.getByLabel(/compensation type/i).click();
+    await page.getByRole('option', { name: /^hourly$/i }).click();
+    await editDialog.getByLabel(/hourly rate/i).fill('15.00');
+    await editDialog.getByRole('button', { name: /update employee/i }).click();
+
+    // A change of type can ask for an effective date. Use tomorrow, so the
+    // new row does not replace the salary row of today.
+    const modal = page.getByRole('dialog', { name: /apply new compensation rate/i });
+    if (await modal.isVisible({ timeout: 3000 }).catch(() => false)) {
+      const today = businessDay(await fetchRestaurantTimezone(page));
+      await modal.getByLabel(/effective date/i).fill(addDays(today, 1));
+      await modal.getByRole('button', { name: /save new rate|apply new rate/i }).click();
+      await expect(modal).not.toBeVisible({ timeout: 5000 });
+    }
+    await expect(editDialog).not.toBeVisible({ timeout: 5000 });
+
+    const stored = await page.evaluate(async ({ id }) => {
+      const { supabase } = await import('/src/integrations/supabase/client');
+      // The pay columns are readable only through employees_secure. The owner
+      // sees the real values, so a null here is a null in the table.
+      const { data, error } = await supabase
+        .from('employees_secure')
+        .select('compensation_type, salary_amount, pay_period_type, allocate_daily')
+        .eq('id', id)
+        .single();
+      if (error) throw new Error(error.message);
+      return data;
+    }, { id: employeeId! });
+    expect(stored).toEqual({
+      compensation_type: 'hourly',
+      salary_amount: null,
+      pay_period_type: null,
+      allocate_daily: null,
+    });
+
+    // The earlier salary days keep their pay period, so their cost stays.
+    const history = await fetchCompHistory(page, employeeId!);
+    const salaryRow = history.find((h) => h.compensation_type === 'salary');
+    expect(salaryRow).toMatchObject({ amount_cents: 52000 * 100, pay_period_type: 'bi-weekly' });
+  });
+
+  test('an hourly save with stale salary fields clears them and keeps the period of an older salary row', async ({ page }) => {
+    const testUser = generateTestUser();
+    const name = `Hourly Stale Salary ${Date.now()}`;
+
+    await signUpAndCreateRestaurant(page, testUser);
+
+    await goToEmployeesPage(page);
+    await page.getByRole('button', { name: /add employee/i }).first().click();
+    const dialog = page.getByRole('dialog', { name: /add new employee|edit employee/i });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel(/name/i).fill(name);
+    await dialog.getByLabel(/hourly rate/i).fill('15.00');
+    await dialog.getByRole('button', { name: /add employee|save/i }).click();
+    await expect(dialog).not.toBeVisible({ timeout: 5000 });
+
+    const employeeId = await fetchEmployeeId(page, name);
+    expect(employeeId).toBeTruthy();
+    const today = businessDay(await fetchRestaurantTimezone(page));
+
+    // An older write path left salary fields on this hourly employee, and an
+    // older salary history row with no period reads the employee's period.
+    await page.evaluate(async ({ id, salaryDay }) => {
+      const { supabase } = await import('/src/integrations/supabase/client');
+      const { data: emp, error: readError } = await supabase
+        .from('employees')
+        .select('restaurant_id')
+        .eq('id', id)
+        .single();
+      if (readError) throw new Error(readError.message);
+      const { error: empError } = await supabase
+        .from('employees')
+        .update({ salary_amount: 5200000, pay_period_type: 'weekly', allocate_daily: true })
+        .eq('id', id);
+      if (empError) throw new Error(empError.message);
+      const { error: histError } = await supabase.from('employee_compensation_history').insert({
+        employee_id: id,
+        restaurant_id: emp.restaurant_id,
+        compensation_type: 'salary',
+        amount_cents: 5200000,
+        pay_period_type: null,
+        effective_date: salaryDay,
+      });
+      if (histError) throw new Error(histError.message);
+    }, { id: employeeId!, salaryDay: addDays(today, -30) });
+
+    // Save the employee in the dialog with no change of type or rate.
+    await page.getByRole('button', { name: `Edit ${name}` }).click();
+    const editDialog = page.getByRole('dialog', { name: /add new employee|edit employee/i });
+    await expect(editDialog).toBeVisible();
+    await editDialog.getByRole('button', { name: /update employee/i }).click();
+    await expect(editDialog).not.toBeVisible({ timeout: 5000 });
+
+    const stored = await page.evaluate(async ({ id }) => {
+      const { supabase } = await import('/src/integrations/supabase/client');
+      const { data, error } = await supabase
+        .from('employees_secure')
+        .select('compensation_type, salary_amount, pay_period_type, allocate_daily')
+        .eq('id', id)
+        .single();
+      if (error) throw new Error(error.message);
+      return data;
+    }, { id: employeeId! });
+    expect(stored).toEqual({
+      compensation_type: 'hourly',
+      salary_amount: null,
+      pay_period_type: null,
+      allocate_daily: null,
+    });
+
+    // The older salary row keeps the period that the save cleared.
+    const history = await fetchCompHistory(page, employeeId!);
+    const salaryRow = history.find((h) => h.compensation_type === 'salary');
+    expect(salaryRow).toMatchObject({ amount_cents: 5200000, pay_period_type: 'weekly' });
+  });
 });

@@ -15,7 +15,13 @@
  * never reads those totals, so this module skips that path.
  */
 
-import { Employee, CompensationType, TimePunch, parseWorkPeriods, getEmployeeSnapshotForDate } from './laborCalculations.ts';
+import { parseWorkPeriods } from './labor/payrollCalculations.ts';
+import { getEmployeeSnapshotForDate } from './labor/compensationCalculations.ts';
+import type {
+  CompensationType,
+  LaborEmployee as Employee,
+  LaborTimePunch as TimePunch,
+} from './labor/types.ts';
 import { localTimeFields, ymdInTimeZone } from './restaurantDate.ts';
 
 export interface TimePunchShift {
@@ -41,7 +47,7 @@ export interface TimePunchShift {
  * break, and `hours >= minHours`. An overnight period whose clock-out lands
  * after `bounds.end` is still kept — only the clock-in decides membership.
  *
- * `date` is `ymdInTimeZone(startTime, timeZone)`. The pay snapshot for cost
+ * `date` is `ymdInTimeZone(clockIn, timeZone)`, the shift's clock-in day. The pay snapshot for cost
  * uses that same day: an hourly snapshot gives `hourly_rate x hours`; salary,
  * contractor, and daily_rate give `null` (period-allocated, not per-shift).
  */
@@ -71,14 +77,17 @@ export function buildTimePunchShifts(
     const employee = employeesById[employeeId];
     if (!employee) continue;
 
-    const { periods } = parseWorkPeriods(employeePunches);
+    const { periods } = parseWorkPeriods(employeePunches, timeZone);
 
     for (const period of periods) {
       if (period.isBreak) continue;
       if (period.hours < minHours) continue;
-      if (period.startTime < bounds.start || period.startTime > bounds.end) continue;
+      // The shift's clock-in decides the day, so a segment after a break past
+      // midnight stays on the day the shift started.
+      const clockIn = period.clockIn ?? period.startTime;
+      if (clockIn < bounds.start || clockIn > bounds.end) continue;
 
-      const day = ymdInTimeZone(period.startTime, timeZone);
+      const day = ymdInTimeZone(clockIn, timeZone);
       const snapshot = getEmployeeSnapshotForDate(employee, day);
       const cost_cents =
         snapshot.compensation_type === 'hourly' && snapshot.hourly_rate

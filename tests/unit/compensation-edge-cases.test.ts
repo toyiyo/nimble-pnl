@@ -40,6 +40,7 @@ import type {
 } from '@/types/scheduling';
 import type { TimePunch } from '@/types/timeTracking';
 import { parseDateOnly } from '@/lib/dateOnly';
+import { calculateActualLaborCost } from '@/services/laborCalculations';
 
 // ============================================================================
 // Test Helpers
@@ -1335,6 +1336,163 @@ describe('Validation Edge Cases', () => {
 
       expect(snapshot.compensation_type).toBe('hourly');
       expect(snapshot.hourly_rate).toBe(1000);
+    });
+
+    it('keeps an older salary row when only a newer row is stale (hourly, salary, hourly, stale salary)', () => {
+      // January hourly, March salary, June hourly, then a stale August salary
+      // row. The current type is hourly. Only the August row is stale, so
+      // April still resolves to the March salary.
+      const employee = createEmployee({
+        compensation_type: 'hourly',
+        hourly_rate: 1800,
+        compensation_history: [
+          {
+            id: 'jan',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'hourly',
+            amount_cents: 1500,
+            pay_period_type: null,
+            effective_date: '2026-01-01',
+            created_at: '2026-01-01T00:00:00Z',
+          },
+          {
+            id: 'mar',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'salary',
+            amount_cents: 200000,
+            pay_period_type: 'weekly',
+            effective_date: '2026-03-01',
+            created_at: '2026-03-01T00:00:00Z',
+          },
+          {
+            id: 'jun',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'hourly',
+            amount_cents: 1800,
+            pay_period_type: null,
+            effective_date: '2026-06-01',
+            created_at: '2026-06-01T00:00:00Z',
+          },
+          {
+            id: 'aug-stale',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'salary',
+            amount_cents: 90000,
+            pay_period_type: null,
+            effective_date: '2026-08-01',
+            created_at: '2026-08-01T00:00:00Z',
+          },
+        ],
+      });
+
+      expect(resolveCompensationForDate(employee, '2026-02-10')).toMatchObject({
+        compensation_type: 'hourly',
+        hourly_rate: 1500,
+      });
+      expect(resolveCompensationForDate(employee, '2026-04-15')).toMatchObject({
+        compensation_type: 'salary',
+        salary_amount: 200000,
+        pay_period_type: 'weekly',
+      });
+      expect(resolveCompensationForDate(employee, '2026-09-01')).toMatchObject({
+        compensation_type: 'hourly',
+        hourly_rate: 1800,
+      });
+    });
+
+    it('uses the current record when no history entry has the current compensation_type (stale salary only)', () => {
+      // History holds only a salary row, but the employee is hourly now. The
+      // switch to hourly wrote no history row. The salary row is stale: it
+      // must not charge a salary for any day after it.
+      const employee = createEmployee({
+        compensation_type: 'hourly',
+        hourly_rate: 1000,
+        salary_amount: 60000,
+        pay_period_type: 'weekly',
+        compensation_history: [
+          {
+            id: 's-stale',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'salary',
+            amount_cents: 60000,
+            pay_period_type: null,
+            effective_date: '2026-04-11',
+            created_at: '2026-04-11T00:00:00Z',
+          },
+        ],
+      });
+
+      const snapshot = resolveCompensationForDate(employee, '2026-11-26');
+      expect(snapshot.compensation_type).toBe('hourly');
+      expect(snapshot.hourly_rate).toBe(1000);
+      expect(
+        calculateSalaryForPeriod(employee, new Date(2026, 10, 23), new Date(2026, 11, 6)),
+      ).toBe(0);
+    });
+
+    it('uses the current daily rate, not an older hourly row (history cannot store a daily_rate row)', () => {
+      // Hourly $15 from 2026-01-01. The employee changed to daily_rate $150
+      // later. The history CHECK allows no daily_rate row, so the change wrote
+      // no row and its date is unknown. The current record governs every date.
+      const employee = createEmployee({
+        compensation_type: 'daily_rate',
+        hourly_rate: 0,
+        daily_rate_amount: 15000,
+        compensation_history: [
+          {
+            id: 'h-jan',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'hourly',
+            amount_cents: 1500,
+            pay_period_type: null,
+            effective_date: '2026-01-01',
+            created_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+      });
+
+      expect(resolveCompensationForDate(employee, '2026-11-15').compensation_type).toBe('daily_rate');
+      expect(resolveCompensationForDate(employee, '2025-12-01').compensation_type).toBe('daily_rate');
+    });
+
+    it('charges no salary on a day with no punches after a change from salary to daily_rate', () => {
+      // Salary $1,400 bi-weekly from 2026-01-01, then daily_rate $150. An old
+      // salary row must not charge $100 on a day with no punches.
+      const employee = createEmployee({
+        compensation_type: 'daily_rate',
+        hourly_rate: 0,
+        daily_rate_amount: 15000,
+        compensation_history: [
+          {
+            id: 's-jan',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'salary',
+            amount_cents: 140000,
+            pay_period_type: 'bi-weekly',
+            effective_date: '2026-01-01',
+            created_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+      });
+
+      expect(resolveCompensationForDate(employee, '2026-06-10').compensation_type).toBe('daily_rate');
+      const { breakdown, dailyCosts } = calculateActualLaborCost(
+        [employee],
+        [],
+        new Date('2026-06-10T00:00:00Z'),
+        new Date('2026-06-10T23:59:59Z'),
+        'UTC',
+      );
+      expect(dailyCosts.find((d) => d.date === '2026-06-10')?.total_cost ?? 0).toBe(0);
+      expect(breakdown.salary.cost).toBe(0);
+      expect(breakdown.total).toBe(0);
     });
 
     it('falls back to a mismatched-type entry when no matching-type entry exists on or before the date (legitimate comp-type transition)', () => {

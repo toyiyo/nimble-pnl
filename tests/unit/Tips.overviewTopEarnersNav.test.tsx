@@ -54,9 +54,22 @@ vi.mock('@/hooks/useTipSplits', () => ({
   useTipSplits: () => ({
     splits: [],
     isLoading: false,
+    isSuccess: true,
     error: null,
     saveTipSplit: vi.fn(),
     isSaving: false,
+  }),
+}));
+
+vi.mock('@/hooks/useTipSplitParticipants', () => ({
+  useTipSplitParticipants: () => ({
+    previousSplitEmployeeIds: null,
+    isPreviousLoading: false,
+    previousError: null,
+    savedExclusions: [],
+    isExclusionsSuccess: true,
+    exclusionsError: null,
+    refetchExclusions: () => {},
   }),
 }));
 

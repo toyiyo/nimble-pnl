@@ -121,3 +121,80 @@ describe('executeGetScheduleOverview keeps its result below the connector limit'
     expect(body).not.toMatch(/compactConflictsToFit\(/);
   });
 });
+
+describe('executeGetAiInsights gets the restaurant time zone', () => {
+  // It calls executeGetKpis with restaurantTimeZone. Without the parameter,
+  // the name is not defined and every get_ai_insights call fails.
+  it('declares restaurantTimeZone as a parameter', () => {
+    const header = functionBody(source, 'executeGetAiInsights').split('{')[0];
+    expect(header).toMatch(/restaurantTimeZone: string/);
+  });
+
+  it('gets the time zone from the dispatcher', () => {
+    expect(source).toMatch(
+      /executeGetAiInsights\(args, restaurant_id, supabase, restaurantNow, restaurantTimeZone\)/,
+    );
+  });
+});
+
+describe('the labor tools use the shared restaurant labor window', () => {
+  it('imports restaurantLaborWindow from _shared/labor/restaurantLaborWindow.ts', () => {
+    expect(source).toMatch(
+      /import \{ restaurantLaborWindow \} from "\.\.\/_shared\/labor\/restaurantLaborWindow\.ts"/,
+    );
+    expect(source).not.toMatch(/function restaurantLaborWindow\(/);
+  });
+
+  it.each(['executeGetKpis', 'executeGetLaborCosts', 'executeGetPayrollSummary'])(
+    '%s builds the window from the restaurant time zone and uses it for the punches and the days',
+    (name) => {
+      const body = functionBody(source, name);
+      expect(body).toMatch(/restaurantLaborWindow\(startDateStr, endDateStr, restaurantTimeZone\)/);
+      expect(body).toMatch(/laborWindow\.fetchStart/);
+      expect(body).toMatch(/laborWindow\.fetchEnd/);
+      expect(body).toMatch(/laborWindow\.dayStart,\s*laborWindow\.dayEnd/);
+    },
+  );
+
+  it('executeGetLaborCosts counts the hours inside the restaurant days only', () => {
+    expect(functionBody(source, 'executeGetLaborCosts')).toMatch(
+      /calculateHoursPerEmployee\([^)]*laborWindow\.windowStart,\s*laborWindow\.windowEnd,\s*restaurantTimeZone,?\s*\)/,
+    );
+  });
+});
+
+describe('executeGetTipSummary', () => {
+  const body = functionBody(source, 'executeGetTipSummary');
+
+  it('checks the tip pool gaps fail-soft, in the restaurant time zone', () => {
+    expect(body).toMatch(/fetchTipPoolGapsOrNull\(supabase, \{/);
+    expect(body).toMatch(/timeZone: restaurantTimeZone/);
+    expect(body).not.toMatch(/await fetchTipPoolGaps\(/);
+  });
+
+  it('reports the gap-check error next to a null list', () => {
+    expect(body).toMatch(/eligible_with_hours_not_in_pool: eligibleWithHoursNotInPool/);
+    expect(body).toMatch(/eligible_with_hours_not_in_pool_error: gapCheck\.error/);
+  });
+
+  it('reports the skip note of a long range next to a null list', () => {
+    expect(body).toMatch(/eligible_with_hours_not_in_pool_note: gapCheck\.note/);
+  });
+});
+
+describe('the labor tools read every page of punches', () => {
+  // One PostgREST request stops at max_rows (1000) with no error. A month of
+  // punches is more than that, so each read must page with fetchPunchPages.
+  it('imports fetchPunchPages from _shared/labor/fetchPunchPages.ts', () => {
+    expect(source).toMatch(/import \{ fetchPunchPages \} from "\.\.\/_shared\/labor\/fetchPunchPages\.ts"/);
+  });
+
+  it.each(['executeGetKpis', 'fetchLaborData', 'executeGetPayrollSummary'])(
+    '%s reads the punches with fetchPunchPages, not one request',
+    (name) => {
+      const body = functionBody(source, name);
+      expect(body).toMatch(/fetchPunchPages\(/);
+      expect(body).not.toMatch(/from\('time_punches'\)/);
+    },
+  );
+});

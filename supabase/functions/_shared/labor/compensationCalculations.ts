@@ -67,13 +67,27 @@ function createdAtMs(entry: CompensationHistoryEntry): number {
   return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
 }
 
+// The engines resolve one employee for each day of a range. Sort each history
+// array once. The key is the array, and the cached copy keeps its length, so
+// an array that grows in place sorts again.
+const sortedHistoryCache = new WeakMap<CompensationHistoryEntry[], CompensationHistoryEntry[]>();
+
 /**
  * Newest first: `effective_date` descending, then `created_at` descending.
  * The tie-break makes the entry created last win when two entries share an
  * effective date, whatever order the query returns them in.
  */
 function getSortedHistory(employee: LaborEmployee): CompensationHistoryEntry[] {
-  const history = employee.compensation_history || [];
+  const history = employee.compensation_history;
+  if (!history || history.length === 0) return [];
+  const cached = sortedHistoryCache.get(history);
+  if (cached?.length === history.length) return cached;
+  const sorted = sortHistory(history);
+  sortedHistoryCache.set(history, sorted);
+  return sorted;
+}
+
+function sortHistory(history: CompensationHistoryEntry[]): CompensationHistoryEntry[] {
   return [...history].sort((a, b) => {
     const byDate = b.effective_date.localeCompare(a.effective_date);
     if (byDate !== 0) return byDate;
@@ -94,8 +108,33 @@ export type CompensationSnapshot = {
 };
 
 /**
- * Resolve the compensation snapshot for an employee on a specific date
- * Falls back to the employee's current fields when no history entry exists
+ * The compensation types that `employee_compensation_history` can store. The
+ * table CHECK (migration 20251216093000) allows only these types, so a change
+ * to `daily_rate` writes no history row.
+ */
+const HISTORY_STORABLE_TYPES: ReadonlySet<CompensationType> = new Set<CompensationType>([
+  'hourly',
+  'salary',
+  'contractor',
+]);
+
+/**
+ * Resolve the compensation snapshot for an employee on a specific date.
+ * Falls back to the employee's current fields when no history entry applies.
+ *
+ * Rules:
+ * - Current type that history can store (hourly, salary, contractor): the
+ *   entries newer than the newest entry of the current type are a stale tail.
+ *   The resolver deletes them and then uses plain date order, so the older
+ *   entries of other types keep the past type changes. When no entry has the
+ *   current type, every entry is stale: the change to the current type wrote
+ *   no history row, so the current record governs every date.
+ * - Current type that history cannot store (daily_rate): the history does not
+ *   record the date of the change to daily_rate. An older row of another type
+ *   would then govern every later day, for example a salary that costs money
+ *   on a day with no punches. Thus the current record governs every date.
+ *   Limit: a past day before the change also uses the daily rate, until
+ *   history can store a daily_rate row with its effective date.
  */
 export function resolveCompensationForDate(
   employee: LaborEmployee,
@@ -103,19 +142,13 @@ export function resolveCompensationForDate(
 ): CompensationSnapshot {
   const dateStr = normalizeDateString(targetDate);
   const history = getSortedHistory(employee);
-  // History is trustworthy when its most recent entry agrees with the
-  // employee's current compensation_type (pure chronology preserves past
-  // type transitions). When they disagree, the tail of history contains
-  // stale entries of the prior type; filter to matching-type entries to
-  // skip past them.
-  const latest = history[0];
-  const isStaleTail =
-    !!latest && latest.compensation_type !== employee.compensation_type;
-  const entry = isStaleTail
-    ? history.find(
-        h => h.effective_date <= dateStr && h.compensation_type === employee.compensation_type
-      ) ?? history.find(h => h.effective_date <= dateStr)
-    : history.find(h => h.effective_date <= dateStr);
+  // A type that history cannot store has no row of the current type, so
+  // findIndex gives -1 and no row is trusted.
+  const newestCurrent = HISTORY_STORABLE_TYPES.has(employee.compensation_type)
+    ? history.findIndex(h => h.compensation_type === employee.compensation_type)
+    : -1;
+  const trusted = newestCurrent === -1 ? [] : history.slice(newestCurrent);
+  const entry = trusted.find(h => h.effective_date <= dateStr);
 
   const snapshot: CompensationSnapshot = {
     compensation_type: entry?.compensation_type || employee.compensation_type,
@@ -807,6 +840,45 @@ export function calculateContractorPayForPeriod(
   }
 
   return total;
+}
+
+/**
+ * Fixed (salary or contractor) cost of one employee on one calendar day, in
+ * cents, not rounded. The day uses the compensation snapshot in effect on that
+ * day, so a mid-period type change charges each day by its own type. Hire and
+ * termination dates bound the day, as in calculateSalaryForPeriod.
+ *
+ * Salary days sum to calculateSalaryForPeriod before its final rounding.
+ * Contractor days use the rounded daily allocation, as
+ * calculateContractorPayForPeriod does.
+ */
+export function fixedCostCentsForDay(
+  employee: LaborEmployee,
+  day: string,
+  costType: 'salary' | 'contractor'
+): number {
+  if (employee.hire_date && day < normalizeDateString(employee.hire_date)) return 0;
+  if (employee.termination_date && day > normalizeDateString(employee.termination_date)) return 0;
+
+  const snapshot = resolveCompensationForDate(employee, day);
+  if (costType === 'salary') {
+    if (snapshot.compensation_type !== 'salary' || !snapshot.salary_amount || !snapshot.pay_period_type) {
+      return 0;
+    }
+    return snapshot.salary_amount / DAYS_PER_PAY_PERIOD[snapshot.pay_period_type];
+  }
+  if (
+    snapshot.compensation_type !== 'contractor' ||
+    !snapshot.contractor_payment_amount ||
+    !snapshot.contractor_payment_interval ||
+    snapshot.contractor_payment_interval === 'per-job'
+  ) {
+    return 0;
+  }
+  return calculateDailyContractorAllocation(
+    snapshot.contractor_payment_amount,
+    snapshot.contractor_payment_interval
+  );
 }
 
 // ============================================================================

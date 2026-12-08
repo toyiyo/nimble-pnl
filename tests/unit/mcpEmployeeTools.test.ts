@@ -273,28 +273,43 @@ describe('set_employee_status', () => {
     expect(data.shifts_to_cancel).toEqual([]);
   });
 
-  it('calls deactivate_employee on confirm', async () => {
+  it('calls mcp_deactivate_employee with the preview shift ids on confirm', async () => {
     const { ctx, recorded } = setup();
     const args = { employee_id: E1, status: 'inactive', reason: 'moved', termination_date: '2026-12-10' };
     const preview = await ok('set_employee_status', { ...args, preview: true }, ctx);
     await ok('set_employee_status', { ...args, confirmed: true, preview_token: preview.preview_token }, ctx);
-    expect(recorded.rpcs.find((r) => r.name === 'deactivate_employee')?.args).toEqual({
+    expect(recorded.rpcs.find((r) => r.name === 'mcp_deactivate_employee')?.args).toEqual({
+      p_restaurant_id: RID,
       p_employee_id: E1,
-      p_deactivated_by: 'user-1',
       p_reason: 'moved',
-      p_remove_from_future_shifts: true,
       p_termination_date: '2026-12-10',
+      p_expected_shift_ids: ['s1'],
     });
+    expect(recorded.rpcs.filter((r) => r.name === 'deactivate_employee')).toHaveLength(0);
   });
 
-  it('uses the user id of the context and makes no Auth call', async () => {
+  it('calls deactivate_employee when the shifts stay', async () => {
     const { ctx, recorded, supabase } = setup();
     const own = { ...ctx, userId: 'owner-9' };
-    const args = { employee_id: E1, status: 'inactive', reason: 'moved', termination_date: '2026-12-10' };
+    const args = { employee_id: E1, status: 'inactive', remove_from_future_shifts: false, termination_date: '2026-12-10' };
     const preview = await ok('set_employee_status', { ...args, preview: true }, own);
     await ok('set_employee_status', { ...args, confirmed: true, preview_token: preview.preview_token }, own);
-    expect(recorded.rpcs.find((r) => r.name === 'deactivate_employee')?.args.p_deactivated_by).toBe('owner-9');
+    expect(recorded.rpcs.find((r) => r.name === 'deactivate_employee')?.args).toEqual({
+      p_employee_id: E1,
+      p_deactivated_by: 'owner-9',
+      p_reason: null,
+      p_remove_from_future_shifts: false,
+      p_termination_date: '2026-12-10',
+    });
     expect(supabase.auth.getUser).not.toHaveBeenCalled();
+  });
+
+  it('maps the PT409 of mcp_deactivate_employee to STALE_PREVIEW', async () => {
+    const { ctx } = setup({ rpc: { mcp_deactivate_employee: () => ({ data: null, error: { code: 'PT409', message: 'stale' } }) } });
+    const args = { employee_id: E1, status: 'inactive' };
+    const preview = await ok('set_employee_status', { ...args, preview: true }, ctx);
+    const error = await err('set_employee_status', { ...args, confirmed: true, preview_token: preview.preview_token }, ctx);
+    expect(error.code).toBe('STALE_PREVIEW');
   });
 
   it('calls reactivate_employee on confirm', async () => {
@@ -367,6 +382,6 @@ describe('employee tool limits', () => {
     tables.shifts.push({ id: 's9', restaurant_id: RID, employee_id: E1, status: 'scheduled', start_time: '2026-12-12T15:00:00Z', end_time: '2026-12-12T23:00:00Z', position: 'Server' });
     const error = await err('set_employee_status', { ...args, confirmed: true, preview_token: preview.preview_token }, ctx);
     expect(error.code).toBe('STALE_PREVIEW');
-    expect(recorded.rpcs.filter((r) => r.name === 'deactivate_employee')).toHaveLength(0);
+    expect(recorded.rpcs.filter((r) => r.name === 'mcp_deactivate_employee')).toHaveLength(0);
   });
 });

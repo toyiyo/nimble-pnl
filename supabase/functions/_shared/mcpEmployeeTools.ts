@@ -7,7 +7,8 @@
  * so the tools leave out the pay fields for that caller. update_employee
  * writes through `mcp_update_employee` (one transaction with the history row).
  * set_employee_status calls the RPCs of the web UI: `deactivate_employee`
- * and `reactivate_employee`.
+ * and `reactivate_employee`. A deactivation that removes the future shifts
+ * calls `mcp_deactivate_employee`, which cancels only the preview shifts.
  */
 
 import { toBusinessDay } from './labor/restaurantClock.ts';
@@ -340,8 +341,8 @@ function readStatusArgs(args: Row, ctx: WebToolContext): StatusArgs {
 }
 
 /**
- * Every future scheduled shift of the employee. deactivate_employee cancels
- * all of them, so the token binds all of their ids.
+ * Every future scheduled shift of the employee. A deactivation with shift
+ * removal cancels all of them, so the token binds all of their ids.
  */
 function futureShifts(ctx: WebToolContext, employeeId: string): Promise<Row[]> {
   return readAllRows<Row>(
@@ -407,28 +408,43 @@ async function setEmployeeStatus(args: Row, ctx: WebToolContext): Promise<ToolRe
     confirm: async (rows) => {
       const current = await loadEmployee(ctx, input.employeeId, false);
       assertFresh(rows, new Map([[input.employeeId, current.updated_at as string]]));
+      // The ids of the future shifts to cancel, or null when no shift changes.
+      let cancelIds: string[] | null = null;
       if (input.status === 'inactive' && input.removeFutureShifts) {
-        const now = await shiftsHash(await futureShifts(ctx, input.employeeId));
-        if (rows[0].shifts_hash !== now) {
+        const shifts = await futureShifts(ctx, input.employeeId);
+        if (rows[0].shifts_hash !== (await shiftsHash(shifts))) {
           fail('STALE_PREVIEW', 'The future shifts of the employee changed after the preview. Run the preview again.');
         }
+        cancelIds = shifts.map((shift) => String(shift.id));
       }
-      const userId = ctx.userId;
-      const rpcName = input.status === 'inactive' ? 'deactivate_employee' : 'reactivate_employee';
-      const res =
-        input.status === 'inactive'
-          ? await ctx.supabase.rpc(rpcName, {
-              p_employee_id: input.employeeId,
-              p_deactivated_by: userId,
-              p_reason: input.reason,
-              p_remove_from_future_shifts: input.removeFutureShifts,
-              p_termination_date: input.terminationDate,
-            })
-          : await ctx.supabase.rpc(rpcName, {
-              p_employee_id: input.employeeId,
-              p_reactivated_by: userId,
-              p_new_hourly_rate: null,
-            });
+
+      let rpcName: string;
+      let rpcArgs: Row;
+      if (input.status === 'active') {
+        rpcName = 'reactivate_employee';
+        rpcArgs = { p_employee_id: input.employeeId, p_reactivated_by: ctx.userId, p_new_hourly_rate: null };
+      } else if (cancelIds) {
+        // deactivate_employee cancels each future shift that exists when it
+        // runs. mcp_deactivate_employee cancels only the shifts in the preview.
+        rpcName = 'mcp_deactivate_employee';
+        rpcArgs = {
+          p_restaurant_id: ctx.restaurantId,
+          p_employee_id: input.employeeId,
+          p_reason: input.reason,
+          p_termination_date: input.terminationDate,
+          p_expected_shift_ids: cancelIds,
+        };
+      } else {
+        rpcName = 'deactivate_employee';
+        rpcArgs = {
+          p_employee_id: input.employeeId,
+          p_deactivated_by: ctx.userId,
+          p_reason: input.reason,
+          p_remove_from_future_shifts: false,
+          p_termination_date: input.terminationDate,
+        };
+      }
+      const res = await ctx.supabase.rpc(rpcName, rpcArgs);
       if (res.error) failFromRpc(res.error, rpcName);
       return { tz: ctx.tz, employee_id: input.employeeId, status: input.status };
     },

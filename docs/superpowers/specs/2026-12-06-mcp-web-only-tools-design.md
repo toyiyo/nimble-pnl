@@ -103,6 +103,11 @@ column needs a UI and a scheduler change. This is a product decision.
 
 **D7. Status uses the existing RPCs (F11).** TypeScript checks `updated_at`
 first. The preview lists the future shifts that deactivate cancels.
+`deactivate_employee` cancels each future shift that exists when it runs. So a
+deactivation with shift removal calls `mcp_deactivate_employee` (SECURITY
+INVOKER). That function compares the future shifts with the preview ids. It
+calls `deactivate_employee` with no shift removal. Then it cancels only the
+preview ids. A shift that arrives after the check stays scheduled.
 
 **D8. Punch writes are audited in one transaction.** A new table
 `time_punch_audit_log` holds who, when, before, after, and reason. Three
@@ -165,7 +170,8 @@ stored exclusions, as the Tips page does when it opens a draft.
 - The TypeScript `updated_at` check before an existing RPC (D7, D11) has a
   short race window. `apply_week_template` (D4) has no race window: its RPC
   checks the state under a lock. The RPCs lock their own rows, so the result is
-  still a consistent state.
+  still a consistent state. In D7, the window does not let the call cancel a
+  shift that the preview did not show.
 - `apply_week_template` makes two RPC calls per new shift for conflicts. The
   connector accepts at most 100 entries (`TEMPLATE_MAX_ENTRIES`), and the pool
   limit of 6 keeps the load bounded. A larger template stays usable in the

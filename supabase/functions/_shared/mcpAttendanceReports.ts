@@ -343,15 +343,20 @@ export function findAttendanceExceptions(input: {
       push('missing_clock_out', shift.employee_id, date, shift, actual);
       continue;
     }
+    // Compare the exact time with the threshold. Round only the minutes in
+    // the row: 10 min 20 s late is late, and shows 10 minutes.
+    const over = (ms: number, thresholdMinutes: number) => ms > thresholdMinutes * MIN_MS;
     if (checkIn) {
+      const inMs = actual.in.getTime() - shift.start.getTime();
       const inDelta = minutesBetween(actual.in, shift.start);
-      if (inDelta > ATTENDANCE_RULES.lateInMinutes) push('late_in', shift.employee_id, date, shift, actual, { minutes: inDelta });
-      if (-inDelta > ATTENDANCE_RULES.earlyInMinutes) push('early_in', shift.employee_id, date, shift, actual, { minutes: -inDelta });
+      if (over(inMs, ATTENDANCE_RULES.lateInMinutes)) push('late_in', shift.employee_id, date, shift, actual, { minutes: inDelta });
+      if (over(-inMs, ATTENDANCE_RULES.earlyInMinutes)) push('early_in', shift.employee_id, date, shift, actual, { minutes: -inDelta });
     }
     if (checkOut) {
+      const outMs = actual.out.getTime() - shift.end.getTime();
       const outDelta = minutesBetween(actual.out, shift.end);
-      if (outDelta > ATTENDANCE_RULES.lateOutMinutes) push('late_out', shift.employee_id, date, shift, actual, { minutes: outDelta });
-      if (!actual.open && -outDelta > ATTENDANCE_RULES.earlyOutMinutes) {
+      if (over(outMs, ATTENDANCE_RULES.lateOutMinutes)) push('late_out', shift.employee_id, date, shift, actual, { minutes: outDelta });
+      if (!actual.open && over(-outMs, ATTENDANCE_RULES.earlyOutMinutes)) {
         push('early_out', shift.employee_id, date, shift, actual, { minutes: -outDelta });
       }
     }
@@ -562,7 +567,10 @@ async function loadReportData(ctx: WebToolContext, startDay: string, endDay: str
         if (employeeId) query = query.eq('employee_id', employeeId);
         return query
           .gte('start_time', new Date(range.start.getTime() - LOOKBACK_MS).toISOString())
-          .lte('start_time', range.end.toISOString())
+          // The look-ahead reads a shift of the next day: a clock-in before
+          // midnight can match it. Its no_show and its other rows are on the
+          // next day, so the inRange filter drops them.
+          .lte('start_time', new Date(range.end.getTime() + LOOKAHEAD_MS).toISOString())
           .neq('status', 'cancelled')
           .order('start_time', { ascending: true })
           .order('id', { ascending: true })
@@ -628,7 +636,9 @@ async function getCoverageGaps(args: Row, ctx: WebToolContext): Promise<ToolResu
   }
   if (args.area !== undefined && typeof args.area !== 'string') fail('INVALID_ARGUMENTS', 'area must be text.');
   const data = await loadReportData(ctx, startDay, endDay);
-  const window = { start: data.range.start, end: new Date(Math.min(data.range.end.getTime(), ctx.now.getTime())) };
+  // range.end is the last ms of the end day. The next midnight is the
+  // exclusive end, so a gap that ends at midnight keeps its full length.
+  const window = { start: data.range.start, end: new Date(Math.min(data.range.end.getTime() + 1, ctx.now.getTime())) };
   const gaps = findCoverageGaps({
     employees: data.employees,
     scheduled: data.scheduled,
@@ -638,12 +648,15 @@ async function getCoverageGaps(args: Row, ctx: WebToolContext): Promise<ToolResu
     minMinutes,
     area: (args.area as string | undefined) ?? null,
   });
-  const byArea: Record<string, { gaps: number; short_minutes: number }> = {};
+  // A Map: an area name such as "constructor" is a key of a plain object.
+  const areaTotals = new Map<string, { gaps: number; short_minutes: number }>();
   for (const g of gaps) {
-    const a = (byArea[g.area] ??= { gaps: 0, short_minutes: 0 });
+    const a = areaTotals.get(g.area) ?? { gaps: 0, short_minutes: 0 };
     a.gaps += 1;
     a.short_minutes += g.minutes * g.short_by;
+    areaTotals.set(g.area, a);
   }
+  const byArea = Object.fromEntries(areaTotals);
   return {
     ok: true,
     data: {

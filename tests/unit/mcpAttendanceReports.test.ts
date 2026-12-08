@@ -56,6 +56,16 @@ describe('findAttendanceExceptions', () => {
     });
   });
 
+  it('compares the exact time with the threshold before it rounds the minutes', () => {
+    // 10 min 20 s late: more than the 10 min threshold, shown as 10 minutes.
+    // Exactly 10 min early out: not more than the threshold.
+    const s = sched('s1', ANA, '2026-12-05T10:00', '2026-12-05T16:00');
+    const a = worked(ANA, '2026-12-05T10:10', '2026-12-05T15:50');
+    a.in = new Date(a.in.getTime() + 20_000);
+    const rows = exceptions([s], [a]);
+    expect(rows.map((r) => [r.type, r.minutes])).toEqual([['late_in', 10]]);
+  });
+
   it('flags early_in and late_out, and not a change inside the thresholds', () => {
     const rows = exceptions(
       [sched('s1', ANA, '2026-12-05T10:00', '2026-12-05T16:00'), sched('s2', BO, '2026-12-05T10:00', '2026-12-05T16:00')],
@@ -492,10 +502,71 @@ describe('an overnight shift into a Monday range', () => {
     expect(res.data.count).toBe(0);
   });
 
+  it('gives a gap with no punch: the control for the two cases above', async () => {
+    const res = await run(L('2026-12-07T08:00'), []);
+    if (!res.ok) throw new Error(res.error.message);
+    expect(res.data.count).toBeGreaterThan(0);
+  });
+
   it('counts a worker who clocked in on Sunday and is still in as present', async () => {
     const res = await run(L('2026-12-07T03:00'), [punchRow('p1', CY, '2026-12-06T21:58', 'clock_in')]);
     if (!res.ok) throw new Error(res.error.message);
     expect(res.data.count).toBe(0);
+  });
+});
+
+describe('get_coverage_gaps edges', () => {
+  const shiftRow = (id: string, employee_id: string, start: string, end: string): Row => ({
+    id, restaurant_id: RID, employee_id, start_time: L(start).toISOString(), end_time: L(end).toISOString(),
+    status: 'scheduled', position: 'Cook', is_published: true,
+  });
+
+  it('matches a clock-in before midnight to a shift of the next day, outside the range', async () => {
+    const punchRow = (id: string, wall: string, punch_type: string): Row => ({
+      id, employee_id: ANA, restaurant_id: RID, punch_time: L(wall).toISOString(), punch_type,
+    });
+    const fake = makeFakeSupabase({
+      tables: {
+        employees: EMPLOYEES,
+        shifts: [shiftRow('s1', ANA, '2026-12-05T00:00', '2026-12-05T08:00')],
+        time_punches: [punchRow('p1', '2026-12-04T23:55', 'clock_in'), punchRow('p2', '2026-12-05T08:00', 'clock_out')],
+      },
+    });
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' };
+    const res = await runAttendanceReport('get_attendance_exceptions', { start_date: '2026-12-04' }, ctx);
+    if (!res.ok) throw new Error(res.error.message);
+    expect(res.data.exceptions).toEqual([]);
+  });
+
+  it('gives a summary for an area whose name is an Object property', async () => {
+    const fake = makeFakeSupabase({
+      tables: {
+        employees: [{ ...EMPLOYEES[0], area: 'constructor' }],
+        shifts: [shiftRow('s1', ANA, '2026-12-04T10:00', '2026-12-04T12:00')],
+        time_punches: [],
+      },
+    });
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' };
+    const res = await runAttendanceReport('get_coverage_gaps', { start_date: '2026-12-04' }, ctx);
+    if (!res.ok) throw new Error(res.error.message);
+    const byArea = res.data.by_area as Record<string, { gaps: number; short_minutes: number }>;
+    expect(Object.prototype.hasOwnProperty.call(byArea, 'constructor')).toBe(true);
+    expect(byArea.constructor).toEqual({ gaps: 1, short_minutes: 120 });
+  });
+
+  it('counts a gap that ends at midnight with its full length', async () => {
+    const fake = makeFakeSupabase({
+      tables: {
+        employees: EMPLOYEES,
+        shifts: [shiftRow('s1', ANA, '2026-12-04T23:45', '2026-12-05T00:00')],
+        time_punches: [],
+      },
+    });
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' };
+    const res = await runAttendanceReport('get_coverage_gaps', { start_date: '2026-12-04', min_minutes: 15 }, ctx);
+    if (!res.ok) throw new Error(res.error.message);
+    expect(res.data.count).toBe(1);
+    expect((res.data.gaps as Row[])[0].minutes).toBe(15);
   });
 });
 

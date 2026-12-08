@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { format } from 'date-fns';
 import { useToast } from '@/hooks/use-toast';
+import type { Tables } from '@/integrations/supabase/types';
 import { ExportDropdown } from './shared/ExportDropdown';
 import { generateFinancialReportPDF, generateStandardFilename } from '@/utils/pdfExport';
 import { useState } from 'react';
@@ -155,10 +156,11 @@ export function BalanceSheet({ restaurantId, asOfDate }: BalanceSheetProps) {
       }
 
       // Payroll expense/liability fallback (hourly punches + salary/contractor allocations) when no payroll JEs exist
+      // The select at line 56 does not read account_subtype, so the account_subtype value below is undefined.
       const payrollExpenseJE = accountsWithBalances
         .filter(a =>
           a.account_type === 'expense' &&
-          ((a as any).account_subtype === 'payroll' ||
+          ((a as { account_subtype?: Tables<'chart_of_accounts'>['account_subtype'] }).account_subtype === 'payroll' ||
             (a.account_name || '').toLowerCase().includes('payroll'))
         )
         .reduce((sum, acc) => sum + acc.current_balance, 0);

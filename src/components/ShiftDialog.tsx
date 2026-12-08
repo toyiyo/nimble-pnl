@@ -256,7 +256,8 @@ export function ShiftDialog({ open, onOpenChange, shift, restaurantId, timezone 
       });
     } else {
       // A new shift always starts as an unlocked draft.
-      createShift.mutate({ ...shiftData, is_published: false, locked: false } as any, {
+      // The literal has no `source` field, so it needs the cast. The DB default 'manual' sets it.
+      createShift.mutate({ ...shiftData, is_published: false, locked: false } as Parameters<typeof createShift.mutate>[0], {
         onSuccess: () => {
           onOpenChange(false);
           resetForm();

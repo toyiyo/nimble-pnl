@@ -124,9 +124,9 @@ export const Html5QrcodeScannerSimple = ({
 
       setIsScanning(true);
       
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Failed to start scanner:', error);
-      const errorMsg = error.message || 'Unable to access camera';
+      const errorMsg = (error as Error).message || 'Unable to access camera';
       setScannerError(errorMsg);
       onError?.(errorMsg);
     }

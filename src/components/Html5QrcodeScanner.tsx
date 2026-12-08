@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import type { CameraDevice } from 'html5-qrcode';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -47,7 +48,7 @@ export const Html5QrcodeScanner = ({
   const [frozenFrame, setFrozenFrame] = useState<string | null>(null);
   const [lastScanned, setLastScanned] = useState<string | null>(null);
   const [cameraId, setCameraId] = useState<string>('');
-  const [availableCameras, setAvailableCameras] = useState<any[]>([]);
+  const [availableCameras, setAvailableCameras] = useState<CameraDevice[]>([]);
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [scannerError, setScannerError] = useState<string | null>(null);
@@ -252,8 +253,8 @@ export const Html5QrcodeScanner = ({
           checkTorchSupport();
         }, 1000);
 
-      } catch (error: any) {
-        const errorMsg = error.message || error.toString();
+      } catch (error: unknown) {
+        const errorMsg = (error as Error).message || (error as Error).toString();
         console.error('Failed to start scanner:', error);
         
         // User-friendly error messages
@@ -295,7 +296,7 @@ export const Html5QrcodeScanner = ({
   // Torch/flashlight control
   const checkTorchSupport = () => {
     try {
-      const caps = scannerRef.current?.getRunningTrackCapabilities() as any;
+      const caps = scannerRef.current?.getRunningTrackCapabilities() as MediaTrackCapabilities & { torch?: boolean };
       setTorchSupported(!!(caps?.torch));
     } catch {
       setTorchSupported(false);
@@ -308,7 +309,7 @@ export const Html5QrcodeScanner = ({
     try {
       await scannerRef.current?.applyVideoConstraints({
         torch: !torchOn
-      } as any);
+      } as MediaTrackConstraints & { torch?: boolean });
       // Only toggle state after successful constraint application
       setTorchOn(!torchOn);
     } catch (error) {

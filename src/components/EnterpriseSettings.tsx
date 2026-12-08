@@ -82,7 +82,7 @@ export const EnterpriseSettings = ({ restaurantId }: EnterpriseSettingsProps) =>
           default_role: 'staff',
         });
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching enterprise settings:', error);
       toast({
         title: "Error",
@@ -111,7 +111,7 @@ export const EnterpriseSettings = ({ restaurantId }: EnterpriseSettingsProps) =>
         title: "Success",
         description: "Enterprise settings updated successfully",
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error",
         description: "Failed to update enterprise settings",
@@ -136,7 +136,7 @@ export const EnterpriseSettings = ({ restaurantId }: EnterpriseSettingsProps) =>
         title: "Success",
         description: "New SCIM token generated",
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error",
         description: "Failed to generate SCIM token",

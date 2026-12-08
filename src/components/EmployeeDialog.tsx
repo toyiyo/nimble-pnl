@@ -473,11 +473,11 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
           payload: historyPayload,
           effectiveDate: historyEffectiveDate,
         });
-      } catch (historyError: any) {
+      } catch (historyError: unknown) {
         console.error('Error recording compensation history:', historyError);
         toast({
           title: 'Compensation history not saved',
-          description: historyError?.message || 'Please retry saving the new rate.',
+          description: (historyError as Error)?.message || 'Please retry saving the new rate.',
           variant: 'destructive',
         });
         setPendingCompChange({
@@ -804,11 +804,11 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
       setIsEffectiveDateModalOpen(false);
       onOpenChange(false);
       resetForm();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error applying compensation change', error);
       toast({
         title: 'Unable to save new rate',
-        description: error?.message || 'Please try again.',
+        description: (error as Error)?.message || 'Please try again.',
         variant: 'destructive',
       });
     } finally {

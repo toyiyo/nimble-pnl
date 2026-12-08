@@ -11,6 +11,9 @@ import { getEncryptionService } from "../_shared/encryption.ts";
 import { logSecurityEvent } from "../_shared/securityEvents.ts";
 import { Shift4Connection, syncLighthouseData, SyncStats } from "../_shared/lighthouseSync.ts";
 
+// The client is supabase-js@2.57.4. The _shared helpers take the @2 client type (docs/LINT.md).
+type SharedSupabaseClient = Parameters<typeof syncLighthouseData>[0];
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type"
@@ -241,7 +244,7 @@ async function handleSyncRequest(req: Request): Promise<Response> {
   const restaurantTimezone = restaurant?.timezone || 'America/Chicago';
 
   if (userId) {
-    await logSecurityEvent(supabase as any, 'SHIFT4_KEY_ACCESSED', userId, restaurantId, {
+    await logSecurityEvent(supabase as unknown as SharedSupabaseClient, 'SHIFT4_KEY_ACCESSED', userId, restaurantId, {
       action,
       merchantId: connection.merchant_id
     });
@@ -267,7 +270,7 @@ async function handleSyncRequest(req: Request): Promise<Response> {
 
   try {
     stats = await syncLighthouseData(
-      supabase as any,
+      supabase as unknown as SharedSupabaseClient,
       connection as Shift4Connection,
       startDate,
       endDate,
@@ -279,7 +282,7 @@ async function handleSyncRequest(req: Request): Promise<Response> {
     await updateConnectionSuccess(supabase, connection.id, isInitialSync, newCursor, syncComplete);
 
     if (userId) {
-      await logSecurityEvent(supabase as any, 'SHIFT4_SYNC_SUCCESS', userId, restaurantId, {
+      await logSecurityEvent(supabase as unknown as SharedSupabaseClient, 'SHIFT4_SYNC_SUCCESS', userId, restaurantId, {
         ticketsProcessed: stats.ticketsProcessed,
         rowsInserted: stats.rowsInserted,
         action

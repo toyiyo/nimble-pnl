@@ -43,7 +43,7 @@ export const ConsumptionTrendsChart: React.FC<ConsumptionTrendsChartProps> = ({ 
     // Convert to chart format
     const chartData = Object.entries(groupedByDate)
       .map(([date, ingredients]) => {
-        const dataPoint: any = { 
+        const dataPoint: { date: string; fullDate: string; [ingredient: string]: string | number } = { 
           date: new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
           fullDate: date
         };

@@ -712,7 +712,12 @@ export function Tips() {
   // the save then stops with a retry, so the buttons stay on.
   const splitLookupPending = !!restaurantId && !dailySplitsLoaded && !dailySplitsError;
 
-  const requestSave = (status: 'approved' | 'draft', shares: ShareRow[]) => {
+  /**
+   * True when the saved exclusions of the split are loaded. Otherwise show a
+   * toast (and a retry on an error), and return false: a save now would
+   * delete the stored reasons.
+   */
+  const exclusionsReady = (): boolean => {
     const block = exclusionsSaveBlock({
       exclusionsError,
       exclusionsPending,
@@ -727,15 +732,20 @@ export function Tips() {
       });
       if (dailySplitsError) void refetchDailySplits();
       if (exclusionsError) void refetchExclusions();
-      return;
+      return false;
     }
     if (block === 'pending') {
       toast({
         title: 'Loading the saved exclusions',
         description: 'Try again in a moment.',
       });
-      return;
+      return false;
     }
+    return true;
+  };
+
+  const requestSave = (status: 'approved' | 'draft', shares: ShareRow[]) => {
+    if (!exclusionsReady()) return;
     if (poolingModel === 'full_pool') {
       const missing = missingFor(shares, splitExcluded);
       if (missing.length > 0) {
@@ -777,6 +787,10 @@ export function Tips() {
 
   const handleExcludeMissing = (reason: string) => {
     if (!missingPrompt) return;
+    // A refetch while the prompt was open can point at a new split whose
+    // exclusions are not loaded. Keep the prompt open until they load: the
+    // next click then builds the list from the loaded reasons.
+    if (!exclusionsReady()) return;
     const next: SplitExcluded = { ...splitExcluded };
     missingPrompt.missing.forEach(m => { next[m.id] = reason; });
     setSplitExcluded(next);

@@ -91,10 +91,16 @@ describe('list_employees', () => {
     expect(rows[0].hourly_rate).toBe(15);
   });
 
-  it('filters by status inactive and all', async () => {
-    const { ctx } = setup();
-    expect(((await ok('list_employees', { status: 'inactive' }, ctx)).employees as Row[]).map((r) => r.name)).toEqual(['Bo']);
-    expect((await ok('list_employees', { status: 'all' }, ctx)).count).toBe(3);
+  it('filters by status inactive and all, and counts a terminated employee as inactive', async () => {
+    const terminated: Row = {
+      id: 'e4444444-4444-4444-8444-444444444444', restaurant_id: RID, name: 'Di', position: 'Host', status: 'terminated', is_active: false,
+      employment_type: 'part_time', compensation_type: 'hourly', hourly_rate: 1400, updated_at: STAMP,
+    };
+    const { ctx } = setup({ employees: [...EMPLOYEES, terminated] });
+    const names = async (args: Row) => ((await ok('list_employees', args, ctx)).employees as Row[]).map((r) => r.name);
+    expect(await names({})).toEqual(['Ana', 'Cy']);
+    expect(await names({ status: 'inactive' })).toEqual(['Bo', 'Di']);
+    expect(await names({ status: 'all' })).toEqual(['Ana', 'Bo', 'Cy', 'Di']);
   });
 
   it('shows deactivated_at in restaurant local time', async () => {

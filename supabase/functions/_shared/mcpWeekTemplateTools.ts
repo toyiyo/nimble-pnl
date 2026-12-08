@@ -628,7 +628,19 @@ async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolCont
           .map((s) => ({ id: s.id, updated_at: s.updated_at })),
       });
       if (res.error) failFromTemplateRpc(res.error);
-      return { tz, template_id: templateId, week, mode, ...(res.data ?? {}) };
+      // The RPC counts only the skips of the entries it got. The entries of
+      // inactive employees stay out of the payload, so add them here, as the
+      // preview counts them.
+      const data = (res.data ?? {}) as Record<string, unknown>;
+      const inactiveSkips = built.length - activeBuilt.length;
+      return {
+        tz,
+        template_id: templateId,
+        week,
+        mode,
+        ...data,
+        skipped_count: (typeof data.skipped_count === 'number' ? data.skipped_count : 0) + inactiveSkips,
+      };
     },
   });
 }

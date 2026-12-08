@@ -342,8 +342,10 @@ describe('apply_week_template', () => {
   });
 
   it('calls mcp_apply_week_template with the shifts, the week bounds, and the state of the preview', async () => {
+    // The RPC gets no inactive entry, so it counts 0 skips. The tool adds the
+    // inactive entry (E3), so the result shows 1 skip.
     const fake = setup({
-      rpc: { mcp_apply_week_template: () => ({ data: { inserted_count: 2, skipped_count: 1, deleted_count: 1 }, error: null }) },
+      rpc: { mcp_apply_week_template: () => ({ data: { inserted_count: 2, skipped_count: 0, deleted_count: 1 }, error: null }) },
     }, WEEK_SHIFTS);
     const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07' });
     expect(confirm).toMatchObject({ ok: true, data: { changed: true, inserted_count: 2, skipped_count: 1, deleted_count: 1, tz: TZ } });
@@ -365,6 +367,24 @@ describe('apply_week_template', () => {
           ({ employee_id, start_time, end_time, break_duration, position, notes })),
       p_expected_shifts: ['s1', 's2', 's3'].map((id) => ({ id, updated_at: '2026-12-01T00:00:00+00:00' })),
     });
+  });
+
+  it('adds the inactive entries that the confirm does not send to the skipped_count of the RPC', async () => {
+    // The RPC gets only the active entries, so it counts no inactive skip.
+    // The preview showed one inactive skip (E3), so the confirm reports it too.
+    const fake = setup({
+      rpc: { mcp_apply_week_template: () => ({ data: { inserted_count: 2, skipped_count: 0, deleted_count: 1 }, error: null }) },
+    }, WEEK_SHIFTS);
+    const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07' });
+    expect(confirm).toMatchObject({ ok: true, data: { inserted_count: 2, skipped_count: 1, deleted_count: 1 } });
+  });
+
+  it('keeps the overlap skips of the RPC in merge mode and adds the inactive entries', async () => {
+    const fake = setup({
+      rpc: { mcp_apply_week_template: () => ({ data: { inserted_count: 1, skipped_count: 1, deleted_count: 0 }, error: null }) },
+    }, WEEK_SHIFTS);
+    const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07', mode: 'merge' });
+    expect(confirm).toMatchObject({ ok: true, data: { inserted_count: 1, skipped_count: 2, deleted_count: 0 } });
   });
 
   it('maps the PT409 of mcp_apply_week_template to STALE_PREVIEW', async () => {

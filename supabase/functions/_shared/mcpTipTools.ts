@@ -513,6 +513,20 @@ async function planAllocation(ctx: WebToolContext, input: AllocateInput): Promis
       manually_edited: input.manual !== null,
       applied_rule: s.rule,
     }));
+  // mcp_save_tip_split refuses items that do not add up to the total. Stop
+  // here, so the user does not say yes to a preview that the confirm refuses.
+  const itemCents = items.reduce((sum, i) => sum + i.amount, 0);
+  if (itemCents !== input.totalCents) {
+    const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+    fail(
+      'INVALID_ARGUMENTS',
+      items.length === 0
+        ? `No employee gets a share of the ${usd(input.totalCents)} total of ${input.day}. ` +
+            'No tip-eligible employee has hours or is on the saved team. ' +
+            'Add employees with set_tip_pool_participants, or use share_method manual.'
+        : `The shares add up to ${usd(itemCents)}, not to the total of ${usd(input.totalCents)}.`,
+    );
+  }
   if (input.status === 'approved' && (items.length === 0 || input.totalCents === 0)) {
     fail('INVALID_ARGUMENTS', 'An approved split needs shares and a total more than $0.');
   }

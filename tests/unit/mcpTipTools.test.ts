@@ -204,6 +204,14 @@ describe('allocate_tips', () => {
     expect(error.code).toBe('INVALID_ARGUMENTS');
   });
 
+  it('refuses a preview in which no employee gets a share of a total above $0', async () => {
+    const { ctx, recorded } = setup({ team: [] });
+    const error = await err('allocate_tips', { split_date: '2026-12-01', total_amount: 250, preview: true }, ctx);
+    expect(error.code).toBe('INVALID_ARGUMENTS');
+    expect(error.message).toMatch(/no employee gets a share/i);
+    expect(recorded.rpcs.filter((r) => r.name === 'mcp_save_tip_split')).toHaveLength(0);
+  });
+
   it('needs a reason for each exclusion', async () => {
     const { ctx } = setup();
     const error = await err('allocate_tips', { split_date: DAY, total_amount: 100, exclude: [{ employee_id: E4, reason: '  ' }], preview: true }, ctx);

@@ -178,27 +178,27 @@ describe('labor hours go on the restaurant day of the clock-in', () => {
   });
 });
 
-describe('Austin Kahrs, Wetzel\'s Alamo Ranch (production punches)', () => {
-  // The punch times come from production (America/Chicago). The old UTC
+describe('Hourly worker at a Central-time restaurant (regression punches)', () => {
+  // The punch times copy a real regression case (America/Chicago). The old UTC
   // engine moved the 20:00-23:00 shift on 12-02 to 12-03.
-  const austin = hourly('austin');
+  const worker = hourly('worker');
   const punches = [
-    punch('austin', 'clock_in', '2026-12-02T16:21:25.657Z'),
-    punch('austin', 'clock_out', '2026-12-02T23:00:00.000Z'),
-    punch('austin', 'clock_in', '2026-12-03T02:00:00.000Z'),
-    punch('austin', 'clock_out', '2026-12-03T05:00:00.000Z'),
-    punch('austin', 'clock_in', '2026-12-03T17:00:00.000Z'),
-    punch('austin', 'clock_out', '2026-12-04T04:37:00.000Z'),
+    punch('worker', 'clock_in', '2026-12-02T16:21:25.657Z'),
+    punch('worker', 'clock_out', '2026-12-02T23:00:00.000Z'),
+    punch('worker', 'clock_in', '2026-12-03T02:00:00.000Z'),
+    punch('worker', 'clock_out', '2026-12-03T05:00:00.000Z'),
+    punch('worker', 'clock_in', '2026-12-03T17:00:00.000Z'),
+    punch('worker', 'clock_out', '2026-12-04T04:37:00.000Z'),
   ];
 
   it('puts 9.65 h on 12-02 and 11.62 h on 12-03', () => {
-    const { daily, perEmployee } = hoursByDay([austin], punches, '2026-12-02', '2026-12-03');
+    const { daily, perEmployee } = hoursByDay([worker], punches, '2026-12-02', '2026-12-03');
 
     // 6 h 38 m 34 s + 3 h = 9.643 h (9.65 h when each shift rounds to the minute).
     expect(daily['2026-12-02'].hours_worked).toBeCloseTo(9.65, 1);
     expect(Math.abs(daily['2026-12-02'].hours_worked - 9.65)).toBeLessThan(0.01);
     expect(daily['2026-12-03'].hours_worked).toBeCloseTo(11.62, 2);
-    expect(perEmployee.austin.hours_per_day['2026-12-02']).toBeCloseTo(daily['2026-12-02'].hours_worked, 6);
-    expect(perEmployee.austin.hours_per_day['2026-12-03']).toBeCloseTo(11.62, 2);
+    expect(perEmployee.worker.hours_per_day['2026-12-02']).toBeCloseTo(daily['2026-12-02'].hours_worked, 6);
+    expect(perEmployee.worker.hours_per_day['2026-12-03']).toBeCloseTo(11.62, 2);
   });
 });

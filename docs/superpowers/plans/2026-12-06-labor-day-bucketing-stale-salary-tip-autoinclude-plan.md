@@ -25,7 +25,7 @@ Each task: write the failing test, write the code, run the test, commit.
    Delete `_shared/laborCalculations.ts`, `laborServerNow`,
    `laborWindowMismatchReason`. Move their tests.
 5. Tests `tests/unit/laborBusinessDay.test.ts`: 17:59 / 18:01 CST, a close
-   past midnight, DST days, the Austin fixture (12-02 = 9.65 h, 12-03 =
+   past midnight, DST days, the hourly-worker fixture (12-02 = 9.65 h, 12-03 =
    11.62 h), and a 20:10-23:10 CST punch on 11-25.
 
 ## Tip auto-include

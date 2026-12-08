@@ -111,8 +111,7 @@ function renderEdit(employee: ReturnType<typeof makeEmployee>) {
   });
   return render(
     <QueryClientProvider client={qc}>
-      {/* cast: test fixture omits optional Employee fields (e.g. notes, date_of_birth) */}
-      <EmployeeDialog open onOpenChange={vi.fn()} restaurantId="r1" employee={employee as any} /> {/* eslint-disable-line @typescript-eslint/no-explicit-any */}
+      <EmployeeDialog open onOpenChange={vi.fn()} restaurantId="r1" employee={employee as any} /> {/* eslint-disable-line @typescript-eslint/no-explicit-any -- the test fixture omits optional Employee fields (e.g. notes, date_of_birth) */}
     </QueryClientProvider>,
   );
 }

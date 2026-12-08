@@ -504,6 +504,20 @@ describe('allocate_tips on a draft split', () => {
     expect(call.args.p_exclusions).toEqual([{ employee_id: E4, reason: 'Trainee shift' }]);
   });
 
+  /**
+   * Round trip: use the saved items as the draft items, and preview again.
+   * Bo (E2) keeps the typed 0 hours and gets no share.
+   */
+  async function expectBoKeptAtZeroHours(savedItems: Row[]) {
+    const again = setup({
+      splits: draft,
+      items: savedItems.map((i) => ({ tip_split_id: SPLIT, employee_id: i.employee_id, amount: i.amount, hours_worked: i.hours_worked })),
+    });
+    const next = await ok('allocate_tips', { split_date: DAY, total_amount: 100, preview: true }, again.ctx);
+    expect((next.shares as Row[]).some((s) => (s.employee as Row).id === E2)).toBe(false);
+    expect(next.draft_hours_kept).toEqual(expect.arrayContaining([expect.objectContaining({ employee: { id: E2, name: 'Bo' }, hours: 0 })]));
+  }
+
   it('keeps a typed 0 hours of the draft as a 0-cent item, so the next preview keeps it', async () => {
     const { ctx, recorded } = setup({
       splits: draft,
@@ -522,6 +536,7 @@ describe('allocate_tips on a draft split', () => {
     expect(items.find((i) => i.employee_id === E2)).toMatchObject({ amount: 0, hours_worked: 0 });
     expect(items.reduce((sum, i) => sum + (i.amount as number), 0)).toBe(10000);
     expect(call.args.p_exclusions).toEqual([]);
+    await expectBoKeptAtZeroHours(items);
   });
 
   it('keeps a typed 0 hours of the draft when a manual split gives the person $0', async () => {
@@ -548,6 +563,7 @@ describe('allocate_tips on a draft split', () => {
     const items = call.args.p_items as Row[];
     expect(items.find((i) => i.employee_id === E2)).toMatchObject({ amount: 0, hours_worked: 0 });
     expect(items.reduce((sum, i) => sum + (i.amount as number), 0)).toBe(10000);
+    await expectBoKeptAtZeroHours(items);
   });
 
   it('puts a stored exclusion back with put_back and lists it in the preview', async () => {

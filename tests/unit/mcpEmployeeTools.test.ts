@@ -177,13 +177,15 @@ describe('update_employee', () => {
   });
 
   it('accepts a contractor change with an interval, and 0.01 as the smallest amount', async () => {
-    const { ctx } = setup();
-    const data = await ok(
-      'update_employee',
-      { employee_id: E1, compensation_type: 'contractor', contractor_payment_amount: 0.01, contractor_payment_interval: 'per-job', preview: true },
-      ctx,
-    );
+    const { ctx, recorded } = setup();
+    const args = { employee_id: E1, compensation_type: 'contractor', contractor_payment_amount: 0.01, contractor_payment_interval: 'per-job' };
+    const data = await ok('update_employee', { ...args, preview: true }, ctx);
     expect((data.changes as Row[]).map((c) => c.field)).toContain('contractor_payment_interval');
+    await ok('update_employee', { ...args, confirmed: true, preview_token: data.preview_token }, ctx);
+    const changes = recorded.rpcs.find((r) => r.name === 'mcp_update_employee')?.args.p_changes as Row;
+    // $0.01 is 1 cent.
+    expect(changes.contractor_payment_amount).toBe(1);
+    expect(changes.contractor_payment_interval).toBe('per-job');
   });
 
   it('refuses a pay change without view:pay_rates', async () => {

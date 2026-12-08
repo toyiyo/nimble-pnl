@@ -58,11 +58,11 @@ CREATE FUNCTION pg_temp.merge(p_shifts jsonb, p_expected jsonb) RETURNS jsonb LA
     p_shifts, 'merge', p_expected)
 $f$;
 GRANT EXECUTE ON FUNCTION pg_temp.merge(jsonb, jsonb) TO PUBLIC;
--- The preview of 20261208170000 (s_in only) and the preview now (both).
+-- The preview of 20261208170000 (s_in only) and the preview now (in_and_out).
 CREATE TEMP TABLE t_exp AS SELECT
   '[{"id":"68000000-0000-0000-0000-0000000000a1","updated_at":"2026-12-01 10:00+00"}]'::jsonb AS in_only,
   '[{"id":"68000000-0000-0000-0000-0000000000a1","updated_at":"2026-12-01 10:00+00"},
-    {"id":"68000000-0000-0000-0000-0000000000a2","updated_at":"2026-12-01 10:00+00"}]'::jsonb AS both;
+    {"id":"68000000-0000-0000-0000-0000000000a2","updated_at":"2026-12-01 10:00+00"}]'::jsonb AS in_and_out;
 GRANT SELECT ON t_exp TO PUBLIC;
 
 ALTER TABLE restaurants             ENABLE ROW LEVEL SECURITY;
@@ -83,17 +83,17 @@ SELECT is((SELECT count(*)::int FROM shifts WHERE restaurant_id = '68000000-0000
   'the failed merge adds no shift');
 -- 3
 SELECT is(
-  pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000011","start_time":"2026-12-15 16:00+00","end_time":"2026-12-15 22:00+00","break_duration":0,"position":"Server","notes":null}]', (SELECT both FROM t_exp)),
+  pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000011","start_time":"2026-12-15 16:00+00","end_time":"2026-12-15 22:00+00","break_duration":0,"position":"Server","notes":null}]', (SELECT in_and_out FROM t_exp)),
   '{"inserted_count": 0, "skipped_count": 1, "deleted_count": 0}'::jsonb,
   'the merge skips an entry that overlaps a long preview shift, with no PT409');
 -- 4
 SELECT is(
-  pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000012","start_time":"2026-12-16 16:00+00","end_time":"2026-12-16 22:00+00","break_duration":0,"position":"Server","notes":null}]', (SELECT both FROM t_exp)),
+  pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000012","start_time":"2026-12-16 16:00+00","end_time":"2026-12-16 22:00+00","break_duration":0,"position":"Server","notes":null}]', (SELECT in_and_out FROM t_exp)),
   '{"inserted_count": 0, "skipped_count": 1, "deleted_count": 0}'::jsonb,
   'a skip that the preview showed (an overlap with a preview shift) still succeeds');
 -- 5
 SELECT is(
-  pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000012","start_time":"2026-12-17 16:00+00","end_time":"2026-12-17 22:00+00","break_duration":0,"position":"Server","notes":null}]', (SELECT both FROM t_exp)),
+  pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000012","start_time":"2026-12-17 16:00+00","end_time":"2026-12-17 22:00+00","break_duration":0,"position":"Server","notes":null}]', (SELECT in_and_out FROM t_exp)),
   '{"inserted_count": 1, "skipped_count": 0, "deleted_count": 0}'::jsonb,
   'a merge with no overlap adds the shift');
 

@@ -1,13 +1,16 @@
--- mcp_apply_week_template: a merge must not report a create of the preview
--- as a skip. The RPC counts the entries that do not overlap a shift of the
--- preview, and raises PT409 when the INSERT adds a different number of rows.
+-- mcp_apply_week_template (20261208170000, 20261208190000): a merge must not
+-- report a create of the preview as a skip, and the read of the preview and
+-- of the RPC includes each shift that overlaps the read range.
 --
--- One session cannot add a shift between two statements of the RPC. This
--- test uses a shift that the preview does not see in its read range: it
--- starts 2 days before the week, and it overlaps a Tuesday entry. The merge
--- check sees it, the preview count does not, so the counts differ.
+-- s_out starts 2 days before the week and ends on Tuesday, so it overlaps a
+-- Tuesday entry. Its start is before the read range. The RPC reads it
+-- because its time range overlaps the read range.
+--
+-- One session cannot add a shift between two statements of the RPC, so this
+-- file does not reach the insert-count PT409. The freshness check gives
+-- PT409 for a shift that is not in the preview.
 BEGIN;
-SELECT plan(4);
+SELECT plan(5);
 
 SET LOCAL client_min_messages TO WARNING;
 
@@ -47,16 +50,20 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES
   ('68000000-0000-0000-0000-000000000021', '68000000-0000-0000-0000-000000000001', 'owner');
 
--- A merge apply with the given entries. The expected shifts are the shifts
--- in the read range of the preview: s_in only.
-CREATE FUNCTION pg_temp.merge(p_shifts jsonb) RETURNS jsonb LANGUAGE sql AS $f$
+-- A merge apply with the given entries and expected shifts.
+CREATE FUNCTION pg_temp.merge(p_shifts jsonb, p_expected jsonb) RETURNS jsonb LANGUAGE sql AS $f$
   SELECT public.mcp_apply_week_template(
     '68000000-0000-0000-0000-000000000001', '68000000-0000-0000-0000-0000000000c1', '2026-12-01 10:00+00',
     '2026-12-14 06:00+00', '2026-12-21 05:59:59.999+00',
-    p_shifts, 'merge',
-    '[{"id":"68000000-0000-0000-0000-0000000000a1","updated_at":"2026-12-01 10:00+00"}]')
+    p_shifts, 'merge', p_expected)
 $f$;
-GRANT EXECUTE ON FUNCTION pg_temp.merge(jsonb) TO PUBLIC;
+GRANT EXECUTE ON FUNCTION pg_temp.merge(jsonb, jsonb) TO PUBLIC;
+-- The preview of 20261208170000 (s_in only) and the preview now (both).
+CREATE TEMP TABLE t_exp AS SELECT
+  '[{"id":"68000000-0000-0000-0000-0000000000a1","updated_at":"2026-12-01 10:00+00"}]'::jsonb AS in_only,
+  '[{"id":"68000000-0000-0000-0000-0000000000a1","updated_at":"2026-12-01 10:00+00"},
+    {"id":"68000000-0000-0000-0000-0000000000a2","updated_at":"2026-12-01 10:00+00"}]'::jsonb AS both;
+GRANT SELECT ON t_exp TO PUBLIC;
 
 ALTER TABLE restaurants             ENABLE ROW LEVEL SECURITY;
 ALTER TABLE employees               ENABLE ROW LEVEL SECURITY;
@@ -69,19 +76,24 @@ SELECT set_config('request.jwt.claims', '{"sub":"68000000-0000-0000-0000-0000000
 
 -- 1
 SELECT throws_ok(
-  $$SELECT pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000011","start_time":"2026-12-15 16:00+00","end_time":"2026-12-15 22:00+00","break_duration":0,"position":"Server","notes":null}]')$$,
-  'PT409', NULL, 'a merge that skips a create of the preview raises PT409');
+  $$SELECT pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000011","start_time":"2026-12-15 16:00+00","end_time":"2026-12-15 22:00+00","break_duration":0,"position":"Server","notes":null}]', (SELECT in_only FROM t_exp))$$,
+  'PT409', NULL, 'a long shift that starts before the read range and is not in the preview gives PT409');
 -- 2
 SELECT is((SELECT count(*)::int FROM shifts WHERE restaurant_id = '68000000-0000-0000-0000-000000000001'), 2,
   'the failed merge adds no shift');
 -- 3
 SELECT is(
-  pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000012","start_time":"2026-12-16 16:00+00","end_time":"2026-12-16 22:00+00","break_duration":0,"position":"Server","notes":null}]'),
+  pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000011","start_time":"2026-12-15 16:00+00","end_time":"2026-12-15 22:00+00","break_duration":0,"position":"Server","notes":null}]', (SELECT both FROM t_exp)),
   '{"inserted_count": 0, "skipped_count": 1, "deleted_count": 0}'::jsonb,
-  'a skip that the preview showed (an overlap with a preview shift) still succeeds');
+  'the merge skips an entry that overlaps a long preview shift, with no PT409');
 -- 4
 SELECT is(
-  pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000012","start_time":"2026-12-17 16:00+00","end_time":"2026-12-17 22:00+00","break_duration":0,"position":"Server","notes":null}]'),
+  pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000012","start_time":"2026-12-16 16:00+00","end_time":"2026-12-16 22:00+00","break_duration":0,"position":"Server","notes":null}]', (SELECT both FROM t_exp)),
+  '{"inserted_count": 0, "skipped_count": 1, "deleted_count": 0}'::jsonb,
+  'a skip that the preview showed (an overlap with a preview shift) still succeeds');
+-- 5
+SELECT is(
+  pg_temp.merge('[{"employee_id":"68000000-0000-0000-0000-000000000012","start_time":"2026-12-17 16:00+00","end_time":"2026-12-17 22:00+00","break_duration":0,"position":"Server","notes":null}]', (SELECT both FROM t_exp)),
   '{"inserted_count": 1, "skipped_count": 0, "deleted_count": 0}'::jsonb,
   'a merge with no overlap adds the shift');
 

@@ -331,6 +331,28 @@ describe('apply_week_template', () => {
     expect(res.data.delete).toEqual([]);
   });
 
+  it('sees a shift of more than one day that starts before the read range and overlaps an entry', async () => {
+    // The read range starts on Sunday 2026-12-06 00:00 Chicago (1 day before
+    // the week). 'long' starts 2 days before that and ends on Monday, so it
+    // overlaps entry 0 of E1. 'old' ends before the range.
+    const LONG = [
+      shift('long', E1, '2026-12-04T15:00:00Z', '2026-12-07T20:00:00Z'),
+      shift('old', E1, '2026-12-01T15:00:00Z', '2026-12-01T23:00:00Z'),
+    ];
+    const fake = setup({
+      rpc: { mcp_apply_week_template: () => ({ data: { inserted_count: 1, skipped_count: 1, deleted_count: 0 }, error: null }) },
+    }, LONG);
+    const res = await call(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07', mode: 'merge', preview: true });
+    if (!res.ok) throw new Error('preview failed');
+    expect(res.data.skipped).toContainEqual(expect.objectContaining({ index: 0, reason: 'overlaps_existing_shift' }));
+
+    const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07', mode: 'merge' });
+    expect(confirm.ok).toBe(true);
+    const rpc = fake.recorded.rpcs.find((r) => r.name === 'mcp_apply_week_template');
+    // The RPC compares the same set, so the long shift is in it.
+    expect((rpc?.args.p_expected_shifts as Row[]).map((e) => e.id)).toEqual(['long']);
+  });
+
   it('refuses a past week', async () => {
     const res = await call(setup(), 'apply_week_template', { template_id: T1, week_start: '2026-11-23', preview: true });
     expect(res).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } });

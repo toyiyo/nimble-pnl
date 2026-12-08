@@ -451,11 +451,17 @@ async function updateWeekTemplate(args: Record<string, unknown>, ctx: WebToolCon
 type ShiftRow = HourShift & { id: string; locked: boolean; position: string | null; updated_at: string };
 
 /** The shifts that start from one day before the week to one day after it. */
+/**
+ * The shifts whose time range overlaps the week, with 1 day more on each
+ * side. A shift that starts before the range and ends in it (a shift of more
+ * than one day) is in the read, so the merge plan sees each overlap that the
+ * SQL INSERT sees. mcp_apply_week_template reads the same set.
+ */
 async function loadWeekShifts(supabase: Client, restaurantId: string, bounds: { start: string; end: string }): Promise<ShiftRow[]> {
   const from = new Date(Date.parse(bounds.start) - DAY_MS).toISOString();
   const to = new Date(Date.parse(bounds.end) + DAY_MS).toISOString();
   const page = await fetchAllKeyset<ShiftRow, 'start_time'>(
-    () => fromTable(supabase, 'shifts').select(SHIFT_COLUMNS).eq('restaurant_id', restaurantId).gte('start_time', from).lte('start_time', to),
+    () => fromTable(supabase, 'shifts').select(SHIFT_COLUMNS).eq('restaurant_id', restaurantId).lte('start_time', to).gte('end_time', from),
     'start_time',
   );
   if (page.capped) throw new Error('Too many shifts near the week. The read is not complete.');

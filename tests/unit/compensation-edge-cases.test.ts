@@ -40,6 +40,7 @@ import type {
 } from '@/types/scheduling';
 import type { TimePunch } from '@/types/timeTracking';
 import { parseDateOnly } from '@/lib/dateOnly';
+import { calculateActualLaborCost } from '@/services/laborCalculations';
 
 // ============================================================================
 // Test Helpers
@@ -1434,10 +1435,10 @@ describe('Validation Edge Cases', () => {
       ).toBe(0);
     });
 
-    it('keeps the history for a daily_rate employee, because history cannot store a daily_rate row', () => {
+    it('uses the current daily rate, not an older hourly row (history cannot store a daily_rate row)', () => {
       // Hourly $15 from 2026-01-01. The employee changed to daily_rate $150
       // later. The history CHECK allows no daily_rate row, so the change wrote
-      // no row. The hourly row is not stale: a past day costs hours x $15.
+      // no row and its date is unknown. The current record governs every date.
       const employee = createEmployee({
         compensation_type: 'daily_rate',
         hourly_rate: 0,
@@ -1456,16 +1457,13 @@ describe('Validation Edge Cases', () => {
         ],
       });
 
-      expect(resolveCompensationForDate(employee, '2026-11-15')).toMatchObject({
-        compensation_type: 'hourly',
-        hourly_rate: 1500,
-      });
-      expect(calculateEmployeeDailyCostForDate(employee, '2026-11-15', 8)).toBe(12000);
-      // A date before the oldest history row has no row, so the current record governs.
+      expect(resolveCompensationForDate(employee, '2026-11-15').compensation_type).toBe('daily_rate');
       expect(resolveCompensationForDate(employee, '2025-12-01').compensation_type).toBe('daily_rate');
     });
 
-    it('keeps an older salary row for a daily_rate employee (salary, then daily_rate)', () => {
+    it('charges no salary on a day with no punches after a change from salary to daily_rate', () => {
+      // Salary $1,400 bi-weekly from 2026-01-01, then daily_rate $150. An old
+      // salary row must not charge $100 on a day with no punches.
       const employee = createEmployee({
         compensation_type: 'daily_rate',
         hourly_rate: 0,
@@ -1484,11 +1482,17 @@ describe('Validation Edge Cases', () => {
         ],
       });
 
-      expect(resolveCompensationForDate(employee, '2026-06-10')).toMatchObject({
-        compensation_type: 'salary',
-        salary_amount: 140000,
-        pay_period_type: 'bi-weekly',
-      });
+      expect(resolveCompensationForDate(employee, '2026-06-10').compensation_type).toBe('daily_rate');
+      const { breakdown, dailyCosts } = calculateActualLaborCost(
+        [employee],
+        [],
+        new Date('2026-06-10T00:00:00Z'),
+        new Date('2026-06-10T23:59:59Z'),
+        'UTC',
+      );
+      expect(dailyCosts.find((d) => d.date === '2026-06-10')?.total_cost ?? 0).toBe(0);
+      expect(breakdown.salary.cost).toBe(0);
+      expect(breakdown.total).toBe(0);
     });
 
     it('falls back to a mismatched-type entry when no matching-type entry exists on or before the date (legitimate comp-type transition)', () => {

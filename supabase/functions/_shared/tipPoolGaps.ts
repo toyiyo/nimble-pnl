@@ -9,13 +9,52 @@
 import { asPagedRows, fetchAllRows } from './labor/fetchAllRows.ts';
 import { parseWorkPeriods } from './labor/payrollCalculations.ts';
 import { toBusinessDay } from './labor/restaurantClock.ts';
-import { missingTipParticipants, type TipParticipantEmployee } from './labor/tipParticipants.ts';
+import { isTipEligible, missingTipParticipants, type TipParticipantEmployee } from './labor/tipParticipants.ts';
 import { fetchPunchPages } from './labor/fetchPunchPages.ts';
 import { lookaheadPunchFetchRange } from './labor/punchWindow.ts';
 import type { LaborTimePunch } from './labor/types.ts';
 import { restaurantDayBounds } from './restaurantDate.ts';
 
 export { PUNCH_PAGE_SIZE } from './labor/fetchPunchPages.ts';
+
+/**
+ * The longest split range (first to last split day, both included) that the
+ * gap check reads. A longer range is skipped with a note. 62 days holds two
+ * full months, so the week, month and most custom periods are checked. The
+ * punch read of a longer range can take many sequential pages and run past
+ * the edge function time limit.
+ */
+export const MAX_GAP_CHECK_DAYS = 62;
+
+/**
+ * The most ids in one `.in()` filter. The ids go in the request URL, and a
+ * UUID adds about 37 bytes. 100 ids keep the URL near 4 KB, below the usual
+ * 8 KB gateway limit.
+ */
+export const EXCLUSION_ID_CHUNK = 100;
+
+/** The gap check did not run because the split range is too long. */
+export class TipPoolGapRangeTooLongError extends Error {
+  constructor(days: number) {
+    super(
+      `The check for tip-eligible employees with hours and no share was skipped: ` +
+        `the splits cover ${days} days, and the limit is ${MAX_GAP_CHECK_DAYS} days. Use a shorter period.`,
+    );
+    this.name = 'TipPoolGapRangeTooLongError';
+  }
+}
+
+function chunk<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/** Calendar days from the first to the last date, both included. */
+function daySpan(first: string, last: string): number {
+  const ms = Date.parse(`${last}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`);
+  return Math.round(ms / 86_400_000) + 1;
+}
 
 export interface TipPoolGapSplit {
   id: string;
@@ -124,6 +163,8 @@ export async function fetchTipPoolGaps(
   if (splits.length === 0) return [];
 
   const days = splits.map((s) => s.split_date).sort();
+  const span = daySpan(days[0], days[days.length - 1]);
+  if (span > MAX_GAP_CHECK_DAYS) throw new TipPoolGapRangeTooLongError(span);
   const bounds = restaurantDayBounds(days[0], days[days.length - 1], timeZone);
   const { fetchStart, fetchEnd } = lookaheadPunchFetchRange(bounds.start, bounds.end);
 
@@ -141,28 +182,46 @@ export async function fetchTipPoolGaps(
   const poolingModel = (settingsRes.data as { pooling_model?: string } | null)?.pooling_model ?? 'full_pool';
   if (poolingModel !== 'full_pool') return [];
 
-  const [employeesRes, punchesRes, exclusionsRes] = await Promise.all([
-    readAllPages<TipParticipantEmployee>('employees', (from, to) =>
-      supabase
-        .from('employees')
-        .select('id, name, status, compensation_type, tip_eligible')
-        .eq('restaurant_id', restaurantId)
-        .order('id', { ascending: true })
-        .range(from, to),
+  const employeesRes = await readAllPages<TipParticipantEmployee>('employees', (from, to) =>
+    supabase
+      .from('employees')
+      .select('id, name, status, compensation_type, tip_eligible')
+      .eq('restaurant_id', restaurantId)
+      .order('id', { ascending: true })
+      .range(from, to),
+  );
+  // Only a tip-eligible employee can be a gap. Read the punches of these
+  // employees only, in chunks of ids.
+  const eligibleIds = employeesRes.filter(isTipEligible).map((e) => e.id);
+  if (eligibleIds.length === 0) return [];
+
+  const startIso = fetchStart.toISOString();
+  const endIso = fetchEnd.toISOString();
+  const [punchChunks, exclusionChunks] = await Promise.all([
+    Promise.all(
+      chunk(eligibleIds, EXCLUSION_ID_CHUNK).map((ids) =>
+        fetchPunchPages(supabase, restaurantId, startIso, endIso, { employeeIds: ids }),
+      ),
     ),
-    fetchPunchPages(supabase, restaurantId, fetchStart.toISOString(), fetchEnd.toISOString()),
     // A long period can hold more than 1000 exclusion rows. The order is on
     // the unique key (tip_split_id, employee_id), so the pages do not overlap.
-    readAllPages<{ tip_split_id: string; employee_id: string }>('tip exclusions', (from, to) =>
-      supabase
-        .from('tip_split_exclusions')
-        .select('tip_split_id, employee_id')
-        .in('tip_split_id', splits.map((s) => s.id))
-        .order('tip_split_id', { ascending: true })
-        .order('employee_id', { ascending: true })
-        .range(from, to),
+    // The split ids go in the URL, so each request takes one chunk of ids.
+    Promise.all(
+      chunk(splits.map((s) => s.id), EXCLUSION_ID_CHUNK).map((ids) =>
+        readAllPages<{ tip_split_id: string; employee_id: string }>('tip exclusions', (from, to) =>
+          supabase
+            .from('tip_split_exclusions')
+            .select('tip_split_id, employee_id')
+            .in('tip_split_id', ids)
+            .order('tip_split_id', { ascending: true })
+            .order('employee_id', { ascending: true })
+            .range(from, to),
+        ),
+      ),
     ),
   ]);
+  const punchesRes = punchChunks.flat();
+  const exclusionsRes = exclusionChunks.flat();
 
   const excludedBySplit: Record<string, string[]> = {};
   for (const row of exclusionsRes) {
@@ -179,8 +238,9 @@ export async function fetchTipPoolGaps(
 
 /**
  * fetchTipPoolGaps for a tool result. A failure gives `rows: null` and the
- * error text, so the caller can keep its other figures. It never gives an
- * empty list on a failure, because an empty list means "checked, no gaps".
+ * error text, so the caller can keep its other figures. A range longer than
+ * MAX_GAP_CHECK_DAYS gives `rows: null` and a note. It never gives an empty
+ * list on a failure or a skip, because an empty list means "checked, no gaps".
  */
 export async function fetchTipPoolGapsOrNull(
   // deno-lint-ignore no-explicit-any
@@ -189,10 +249,12 @@ export async function fetchTipPoolGapsOrNull(
   args: { restaurantId: string; splits: TipPoolGapSplit[]; timeZone: string },
   log: (message: string, details: Record<string, unknown>) => void = (message, details) =>
     console.error(message, details),
-): Promise<{ rows: TipPoolGapRow[] | null; error?: string }> {
+): Promise<{ rows: TipPoolGapRow[] | null; error?: string; note?: string }> {
   try {
     return { rows: await fetchTipPoolGaps(supabase, args) };
   } catch (error) {
+    // A skip is not a failure: give the note, and do not log it as an error.
+    if (error instanceof TipPoolGapRangeTooLongError) return { rows: null, note: error.message };
     const message = (error as { message?: string } | null)?.message ?? String(error);
     log('[get_tip_summary] the tip pool gap check failed', { restaurant_id: args.restaurantId, error: message });
     return { rows: null, error: message };

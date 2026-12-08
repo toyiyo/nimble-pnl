@@ -26,10 +26,15 @@ export function exclusionsToStore(excluded: SplitExcluded): TipSplitExclusionInp
  * The `exclusions` value of a save. With no reason to store and no stored
  * row to delete, it is undefined, so the save does not touch the
  * tip_split_exclusions table at all.
+ *
+ * `storedCount` is null when the page knows no split id. The save can still
+ * update a split of that date (for example right after the first save), so
+ * the stored rows are unknown: send the list, also when it is empty, so a
+ * "Put back" deletes the stored row.
  */
 export function exclusionsToSend(
   excluded: SplitExcluded,
-  storedCount: number,
+  storedCount: number | null,
 ): TipSplitExclusionInput[] | undefined {
   const rows = exclusionsToStore(excluded);
   return rows.length === 0 && storedCount === 0 ? undefined : rows;

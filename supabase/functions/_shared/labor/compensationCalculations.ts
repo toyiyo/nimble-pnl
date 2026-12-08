@@ -108,8 +108,35 @@ export type CompensationSnapshot = {
 };
 
 /**
- * Resolve the compensation snapshot for an employee on a specific date
- * Falls back to the employee's current fields when no history entry exists
+ * The compensation types that `employee_compensation_history` can store. The
+ * table CHECK (migration 20251216093000) allows only these types, so a change
+ * to `daily_rate` writes no history row.
+ */
+const HISTORY_STORABLE_TYPES: ReadonlySet<CompensationType> = new Set<CompensationType>([
+  'hourly',
+  'salary',
+  'contractor',
+]);
+
+/**
+ * Resolve the compensation snapshot for an employee on a specific date.
+ * Falls back to the employee's current fields when no history entry applies.
+ *
+ * Rules:
+ * - Current type that history can store (hourly, salary, contractor): the
+ *   entries newer than the newest entry of the current type are a stale tail.
+ *   The resolver deletes them and then uses plain date order, so the older
+ *   entries of other types keep the past type changes. When no entry has the
+ *   current type, every entry is stale: the change to the current type wrote
+ *   no history row, so the current record governs every date.
+ * - Current type that history cannot store (daily_rate): no entry can have
+ *   the current type, so a type mismatch does not make an entry stale. The
+ *   resolver uses plain date order on all entries. The history does not record
+ *   the date of the change to daily_rate. Thus the daily rate governs only the
+ *   dates before the oldest entry, and an employee with no history. A date on
+ *   or after an entry uses that entry, so a past day keeps its past rate.
+ *   Limit: a day after the change to daily_rate also uses the newest entry
+ *   until history can store a daily_rate row.
  */
 export function resolveCompensationForDate(
   employee: LaborEmployee,
@@ -117,13 +144,13 @@ export function resolveCompensationForDate(
 ): CompensationSnapshot {
   const dateStr = normalizeDateString(targetDate);
   const history = getSortedHistory(employee);
-  // The entries newer than the newest entry of the current
-  // compensation_type are a stale tail: delete them, then use plain date
-  // order, so the older entries of other types keep the past type changes.
-  // When no entry has the current type, every entry is stale: the change to
-  // the current type wrote no history row, so the current record governs.
-  const newestCurrent = history.findIndex(h => h.compensation_type === employee.compensation_type);
-  const trusted = newestCurrent === -1 ? [] : history.slice(newestCurrent);
+  let trusted = history;
+  if (HISTORY_STORABLE_TYPES.has(employee.compensation_type)) {
+    const newestCurrent = history.findIndex(
+      h => h.compensation_type === employee.compensation_type
+    );
+    trusted = newestCurrent === -1 ? [] : history.slice(newestCurrent);
+  }
   const entry = trusted.find(h => h.effective_date <= dateStr);
 
   const snapshot: CompensationSnapshot = {

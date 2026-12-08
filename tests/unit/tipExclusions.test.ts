@@ -44,6 +44,12 @@ describe('exclusionsToSend', () => {
   it('sends the reasons when there are some', () => {
     expect(exclusionsToSend({ a: 'trainee' }, 0)).toEqual([{ employee_id: 'a', reason: 'trainee' }]);
   });
+
+  it('sends an empty list when the stored rows are unknown (no split id yet)', () => {
+    // Right after the first save, the page has no split id, but the save
+    // updates the split of that date. A "Put back" must delete its stored row.
+    expect(exclusionsToSend({ a: '' }, null)).toEqual([]);
+  });
 });
 
 describe('leftOutWithReason', () => {

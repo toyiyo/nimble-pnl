@@ -55,7 +55,7 @@ export function TipExclusionsErrorAlert({ onRetry }: Readonly<{ onRetry: () => v
         variant="outline"
         size="sm"
         onClick={onRetry}
-        className="mt-2 h-8 px-3 rounded-lg text-[13px] font-medium"
+        className="mt-2 h-9 px-4 rounded-lg text-[13px] font-medium"
       >
         Try again
       </Button>

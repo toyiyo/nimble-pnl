@@ -58,6 +58,7 @@ import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
 import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, normalizeAccountType, resolveCategoryRef, type CategoryRow } from "../_shared/categoryLookup.ts";
 import type { LaborEmployee } from "../_shared/labor/types.ts";
 import { restaurantLaborWindow } from "../_shared/labor/restaurantLaborWindow.ts";
+import { fetchPunchPages } from "../_shared/labor/fetchPunchPages.ts";
 import { omitIdleInactive } from "../_shared/labor/omitIdleInactive.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
@@ -233,20 +234,16 @@ async function executeGetKpis(
     // out-of-window periods, so this never double-counts.
     // All employees (including inactive, for historical accuracy) load in
     // parallel with the punches: the two reads do not depend on each other.
-    const [{ data: timePunches, error: punchesError }, employees] = await Promise.all([
-      supabase
-        .from('time_punches')
-        .select('id, employee_id, restaurant_id, punch_time, punch_type')
-        .eq('restaurant_id', restaurantId)
-        .gte('punch_time', laborWindow.fetchStart.toISOString())
-        .lte('punch_time', laborWindow.fetchEnd.toISOString())
-        .order('punch_time', { ascending: true }),
+    // fetchPunchPages reads every page: one request stops at max_rows.
+    const [timePunches, employees] = await Promise.all([
+      fetchPunchPages(
+        supabase,
+        restaurantId,
+        laborWindow.fetchStart.toISOString(),
+        laborWindow.fetchEnd.toISOString(),
+      ),
       fetchLaborEmployees(supabase, restaurantId),
     ]);
-
-    if (punchesError) {
-      throw new Error(`Failed to fetch time punches: ${punchesError.message}`);
-    }
 
     // Calculate labor costs using shared module (same logic as Dashboard)
     const { breakdown: laborBreakdown } = calculateActualLaborCost(
@@ -2085,29 +2082,19 @@ async function fetchLaborData(
       ? new Date(endDate.getTime() + endLookaheadHours * 60 * 60 * 1000)
       : endDate;
 
-  let punchQuery = supabase
-    .from('time_punches')
-    .select('id, employee_id, restaurant_id, punch_time, punch_type')
-    .eq('restaurant_id', restaurantId)
-    .gte('punch_time', startDate.toISOString())
-    .lte('punch_time', upperBound.toISOString())
-    .order('punch_time', { ascending: true });
-
-  if (employeeId) {
-    punchQuery = punchQuery.eq('employee_id', employeeId);
-  }
-
-  const [punchesResult, employees] = await Promise.all([
-    punchQuery,
+  // fetchPunchPages reads every page: one request stops at max_rows.
+  const [timePunches, employees] = await Promise.all([
+    fetchPunchPages(
+      supabase,
+      restaurantId,
+      startDate.toISOString(),
+      upperBound.toISOString(),
+      employeeId ? { employeeIds: [employeeId] } : {},
+    ),
     fetchLaborEmployees(supabase, restaurantId, { employeeId, position }),
   ]);
 
-  if (punchesResult.error) throw new Error(`Failed to fetch time punches: ${punchesResult.error.message}`);
-
-  return {
-    timePunches: punchesResult.data ?? [],
-    employees,
-  };
+  return { timePunches, employees };
 }
 
 /**
@@ -2436,14 +2423,14 @@ async function executeGetPayrollSummary(
   // Fetch all required data in parallel. time_punches upper bound is widened by
   // an overnight look-ahead so a shift crossing endDate still pairs whole;
   // calculateActualLaborCost drops periods whose clock-in is out of window.
-  const [punchesResult, employees, tipsResult, manualResult, hasPayRates] = await Promise.all([
-    supabase
-      .from('time_punches')
-      .select('*')
-      .eq('restaurant_id', restaurantId)
-      .gte('punch_time', laborWindow.fetchStart.toISOString())
-      .lte('punch_time', laborWindow.fetchEnd.toISOString())
-      .order('punch_time', { ascending: true }),
+  // fetchPunchPages reads every page: one request stops at max_rows.
+  const [punches, employees, tipsResult, manualResult, hasPayRates] = await Promise.all([
+    fetchPunchPages(
+      supabase,
+      restaurantId,
+      laborWindow.fetchStart.toISOString(),
+      laborWindow.fetchEnd.toISOString(),
+    ),
     fetchLaborEmployees(supabase, restaurantId),
     supabase
       .from('tip_splits')
@@ -2462,11 +2449,9 @@ async function executeGetPayrollSummary(
     hasPayRatesCapability(restaurantId, supabase),
   ]);
 
-  if (punchesResult.error) throw new Error(`Failed to fetch time punches: ${punchesResult.error.message}`);
   if (tipsResult.error) throw new Error(`Failed to fetch tips: ${tipsResult.error.message}`);
   if (manualResult.error) throw new Error(`Failed to fetch manual payments: ${manualResult.error.message}`);
 
-  const punches = punchesResult.data || [];
   const tipSplits = tipsResult.data || [];
   const manualPayments = manualResult.data || [];
 
@@ -2639,6 +2624,7 @@ async function executeGetTipSummary(
       tz: restaurantTimeZone,
       eligible_with_hours_not_in_pool: eligibleWithHoursNotInPool,
       ...(gapCheck.error ? { eligible_with_hours_not_in_pool_error: gapCheck.error } : {}),
+      ...(gapCheck.note ? { eligible_with_hours_not_in_pool_note: gapCheck.note } : {}),
     },
     evidence: [
       { table: 'tip_splits', summary: `${allSplits.length} tip splits from ${startDateStr} to ${endDateStr}` },
@@ -2646,7 +2632,7 @@ async function executeGetTipSummary(
         table: 'time_punches',
         summary: eligibleWithHoursNotInPool
           ? `${eligibleWithHoursNotInPool.length} tip-eligible employee-days with hours and no share (${restaurantTimeZone} days)`
-          : `The check for tip-eligible employees with hours and no share failed: ${gapCheck.error}`,
+          : gapCheck.note ?? `The check for tip-eligible employees with hours and no share failed: ${gapCheck.error}`,
       },
     ],
   };

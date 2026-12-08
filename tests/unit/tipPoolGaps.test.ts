@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  EXCLUSION_ID_CHUNK,
+  MAX_GAP_CHECK_DAYS,
   PUNCH_PAGE_SIZE,
   fetchTipPoolGaps,
   fetchTipPoolGapsOrNull,
@@ -240,6 +242,81 @@ describe('fetchTipPoolGaps', () => {
     expect(calls.filter((c) => c.table === 'tip_split_exclusions')).toHaveLength(2);
   });
 
+  it('reads punches only for the tip-eligible employees', async () => {
+    const { client, calls } = fakeClient({
+      employees,
+      time_punches: punches,
+      tip_split_exclusions: [],
+    });
+
+    await fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits, timeZone: CHI });
+
+    const punchCall = calls.find((c) => c.table === 'time_punches');
+    const inFilter = punchCall?.filters.find(([name]) => name === 'in');
+    expect(inFilter?.[1][0]).toBe('employee_id');
+    // Corey has tip_eligible false, so his punches are not read.
+    expect([...(inFilter?.[1][1] as string[])].sort()).toEqual(['alfredo', 'helena', 'susannah', 'trainee']);
+  });
+
+  it('reads no punches and no exclusions when no employee is tip-eligible', async () => {
+    const { client, calls } = fakeClient({
+      employees: employees.filter((e) => e.tip_eligible === false),
+      time_punches: punches,
+      tip_split_exclusions: [],
+    });
+
+    await expect(fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits, timeZone: CHI })).resolves.toEqual([]);
+    expect(calls.some((c) => c.table === 'time_punches')).toBe(false);
+    expect(calls.some((c) => c.table === 'tip_split_exclusions')).toBe(false);
+  });
+
+  it('reads the exclusions in chunks of split ids, so the URL stays short', async () => {
+    const many = Array.from({ length: EXCLUSION_ID_CHUNK + 5 }, (_, i) => ({
+      id: `split-${String(i).padStart(4, '0')}`,
+      split_date: '2026-12-01',
+      items: [],
+    }));
+    const { client, calls } = fakeClient({ employees, time_punches: punches, tip_split_exclusions: [] });
+
+    await fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits: many, timeZone: CHI });
+
+    const inLists = calls
+      .filter((c) => c.table === 'tip_split_exclusions')
+      .map((c) => c.filters.find(([name]) => name === 'in')?.[1][1] as string[]);
+    expect(inLists.map((l) => l.length)).toEqual([EXCLUSION_ID_CHUNK, 5]);
+  });
+
+  it('skips the check with a note when the split range is longer than the limit', async () => {
+    const first = { id: 'split-a', split_date: '2026-01-01', items: [] };
+    const last = { id: 'split-b', split_date: '2026-12-01', items: [] };
+    const { client, calls } = fakeClient({ employees, time_punches: punches, tip_split_exclusions: [] });
+    const log = vi.fn();
+
+    const result = await fetchTipPoolGapsOrNull(
+      client,
+      { restaurantId: 'rest-1', splits: [first, last], timeZone: CHI },
+      log,
+    );
+
+    expect(result.rows).toBeNull();
+    expect(result.error).toBeUndefined();
+    expect(result.note).toContain(`${MAX_GAP_CHECK_DAYS} days`);
+    expect(calls).toEqual([]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('checks a range of exactly the limit', async () => {
+    const start = new Date(Date.UTC(2026, 9, 1));
+    const end = new Date(start.getTime() + (MAX_GAP_CHECK_DAYS - 1) * 86_400_000);
+    const edge = [
+      { id: 'split-a', split_date: start.toISOString().slice(0, 10), items: [] },
+      { id: 'split-b', split_date: end.toISOString().slice(0, 10), items: [] },
+    ];
+    const { client } = fakeClient({ employees, time_punches: [], tip_split_exclusions: [] });
+    const result = await fetchTipPoolGapsOrNull(client, { restaurantId: 'rest-1', splits: edge, timeZone: CHI });
+    expect(result).toEqual({ rows: [] });
+  });
+
   it('makes no query when there are no splits', async () => {
     const { client, calls } = fakeClient({});
     await expect(fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits: [], timeZone: CHI })).resolves.toEqual([]);
@@ -247,7 +324,7 @@ describe('fetchTipPoolGaps', () => {
   });
 
   it('throws a read error', async () => {
-    const { client } = fakeClient({}, { tip_split_exclusions: 'denied' });
+    const { client } = fakeClient({ employees }, { tip_split_exclusions: 'denied' });
     await expect(fetchTipPoolGaps(client, { restaurantId: 'rest-1', splits, timeZone: CHI })).rejects.toThrow(
       'Failed to fetch tip exclusions: denied',
     );
@@ -262,7 +339,7 @@ describe('fetchTipPoolGaps', () => {
     });
 
     it('returns null rows and the error, and logs it, when a read fails', async () => {
-      const { client } = fakeClient({}, { tip_split_exclusions: 'denied' });
+      const { client } = fakeClient({ employees }, { tip_split_exclusions: 'denied' });
       const log = vi.fn();
       const result = await fetchTipPoolGapsOrNull(client, { restaurantId: 'rest-1', splits, timeZone: CHI }, log);
       expect(result).toEqual({ rows: null, error: 'Failed to fetch tip exclusions: denied' });

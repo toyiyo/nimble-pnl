@@ -1434,6 +1434,63 @@ describe('Validation Edge Cases', () => {
       ).toBe(0);
     });
 
+    it('keeps the history for a daily_rate employee, because history cannot store a daily_rate row', () => {
+      // Hourly $15 from 2026-01-01. The employee changed to daily_rate $150
+      // later. The history CHECK allows no daily_rate row, so the change wrote
+      // no row. The hourly row is not stale: a past day costs hours x $15.
+      const employee = createEmployee({
+        compensation_type: 'daily_rate',
+        hourly_rate: 0,
+        daily_rate_amount: 15000,
+        compensation_history: [
+          {
+            id: 'h-jan',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'hourly',
+            amount_cents: 1500,
+            pay_period_type: null,
+            effective_date: '2026-01-01',
+            created_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+      });
+
+      expect(resolveCompensationForDate(employee, '2026-11-15')).toMatchObject({
+        compensation_type: 'hourly',
+        hourly_rate: 1500,
+      });
+      expect(calculateEmployeeDailyCostForDate(employee, '2026-11-15', 8)).toBe(12000);
+      // A date before the oldest history row has no row, so the current record governs.
+      expect(resolveCompensationForDate(employee, '2025-12-01').compensation_type).toBe('daily_rate');
+    });
+
+    it('keeps an older salary row for a daily_rate employee (salary, then daily_rate)', () => {
+      const employee = createEmployee({
+        compensation_type: 'daily_rate',
+        hourly_rate: 0,
+        daily_rate_amount: 15000,
+        compensation_history: [
+          {
+            id: 's-jan',
+            employee_id: 'emp-test',
+            restaurant_id: 'rest-test',
+            compensation_type: 'salary',
+            amount_cents: 140000,
+            pay_period_type: 'bi-weekly',
+            effective_date: '2026-01-01',
+            created_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+      });
+
+      expect(resolveCompensationForDate(employee, '2026-06-10')).toMatchObject({
+        compensation_type: 'salary',
+        salary_amount: 140000,
+        pay_period_type: 'bi-weekly',
+      });
+    });
+
     it('falls back to a mismatched-type entry when no matching-type entry exists on or before the date (legitimate comp-type transition)', () => {
       // Employee started on salary in Jan, switched to hourly in April. A Feb shift
       // still correctly resolves to the salary rate in effect at that time.

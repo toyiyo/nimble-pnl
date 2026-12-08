@@ -34,7 +34,7 @@ function setup(rpc: Record<string, (args: Row) => { data: unknown; error: { code
       ...rpc,
     },
   });
-  return { ...fake, ctx: { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' } };
+  return { ...fake, ctx: { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' } };
 }
 
 type Ctx = ReturnType<typeof setup>['ctx'];

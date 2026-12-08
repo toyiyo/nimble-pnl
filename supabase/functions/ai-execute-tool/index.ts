@@ -3998,6 +3998,7 @@ serve(async (req) => {
         tz: restaurantTimeZone,
         now: new Date(),
         userRole: userRestaurant.role,
+        userId: user.id,
       });
     } else switch (tool_name) {
       case 'navigate':

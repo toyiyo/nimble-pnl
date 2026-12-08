@@ -64,7 +64,7 @@ function setup(opts: {
       ...opts.rpc,
     },
   });
-  const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'owner' };
+  const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'owner', userId: 'user-1' };
   return { ...fake, ctx };
 }
 
@@ -268,6 +268,16 @@ describe('set_employee_status', () => {
       p_remove_from_future_shifts: true,
       p_termination_date: '2026-12-10',
     });
+  });
+
+  it('uses the user id of the context and makes no Auth call', async () => {
+    const { ctx, recorded, supabase } = setup();
+    const own = { ...ctx, userId: 'owner-9' };
+    const args = { employee_id: E1, status: 'inactive', reason: 'moved', termination_date: '2026-12-10' };
+    const preview = await ok('set_employee_status', { ...args, preview: true }, own);
+    await ok('set_employee_status', { ...args, confirmed: true, preview_token: preview.preview_token }, own);
+    expect(recorded.rpcs.find((r) => r.name === 'deactivate_employee')?.args.p_deactivated_by).toBe('owner-9');
+    expect(supabase.auth.getUser).not.toHaveBeenCalled();
   });
 
   it('calls reactivate_employee on confirm', async () => {

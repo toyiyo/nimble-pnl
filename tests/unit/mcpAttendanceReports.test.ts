@@ -256,7 +256,7 @@ describe('runAttendanceReport', () => {
         ],
       },
     });
-    return { ...fake, ctx: { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' } };
+    return { ...fake, ctx: { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' } };
   }
 
   it('reads every page of punches past the 1000-row cap', async () => {
@@ -276,7 +276,7 @@ describe('runAttendanceReport', () => {
         ],
       },
     });
-    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' };
 
     const res = await runAttendanceReport('get_attendance_exceptions', { start_date: '2026-12-05' }, ctx);
     if (!res.ok) throw new Error(res.error.message);
@@ -385,7 +385,7 @@ describe('attendance reads', () => {
       maxRows: 1000,
       tables: { employees: EMPLOYEES, shifts: Array.from({ length: 1001 }, (_, i) => shiftRow(i)), time_punches: [] },
     });
-    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' };
     const res = await runAttendanceReport('get_attendance_exceptions', { start_date: '2026-12-05' }, ctx);
     if (!res.ok) throw new Error(res.error.message);
     expect((res.data as { counts: Record<string, number> }).counts.no_show).toBe(1001);
@@ -394,7 +394,7 @@ describe('attendance reads', () => {
   it('never reads a shift of another restaurant', async () => {
     const OTHER = '99999999-9999-4999-8999-999999999999';
     const fake = makeFakeSupabase({ tables: { employees: EMPLOYEES, shifts: [shiftRow(1, OTHER)], time_punches: [] } });
-    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' };
     const res = await runAttendanceReport('get_attendance_exceptions', { start_date: '2026-12-05' }, ctx);
     if (!res.ok) throw new Error(res.error.message);
     expect(res.data.count).toBe(0);
@@ -446,7 +446,7 @@ describe('an overnight shift into a Monday range', () => {
         time_punches: punches,
       },
     });
-    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now, userRole: 'manager' };
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now, userRole: 'manager', userId: 'user-1' };
     return runAttendanceReport('get_coverage_gaps', { start_date: '2026-12-07' }, ctx);
   };
 
@@ -469,7 +469,7 @@ describe('an overnight shift into a Monday range', () => {
 describe('get_attendance_exceptions with employee_id', () => {
   it('sends the employee filter to the shift read and the punch read', async () => {
     const fake = makeFakeSupabase({ tables: { employees: EMPLOYEES, shifts: [], time_punches: [] } });
-    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' };
     const res = await runAttendanceReport('get_attendance_exceptions', { start_date: '2026-12-05', employee_id: BO }, ctx);
     if (!res.ok) throw new Error(res.error.message);
     for (const table of ['shifts', 'time_punches']) {

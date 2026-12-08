@@ -396,7 +396,7 @@ async function updateWeekTemplate(args: Record<string, unknown>, ctx: WebToolCon
   const next = applyEdit(current.shifts, edit, employees);
   const name = edit.name ?? current.name;
 
-  return runWriteFlow(supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'update_week_template',
     normalizedArgs: { restaurant_id: restaurantId, template_id: templateId, name: edit.name, add: edit.add, update: edit.update, remove: edit.remove },
     tokenIds: [templateId],
@@ -525,7 +525,7 @@ async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolCont
   const hash = await weekHash(shifts);
   const week = { start: monday, end: sunday };
 
-  return runWriteFlow(supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'apply_week_template',
     normalizedArgs: { restaurant_id: restaurantId, template_id: templateId, monday, mode, tz },
     tokenIds: [templateId],

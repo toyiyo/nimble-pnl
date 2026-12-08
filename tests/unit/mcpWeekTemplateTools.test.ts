@@ -54,7 +54,7 @@ function setup(extra: Partial<FakeOptions> = {}, shifts: Row[] = []) {
 }
 
 function ctxOf(supabase: unknown): WebToolContext {
-  return { supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+  return { supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' };
 }
 
 async function call(fake: ReturnType<typeof setup>, name: string, args: Row) {

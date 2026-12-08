@@ -60,7 +60,7 @@ function setup(rpc: Record<string, RpcHandler> = {}, extraShifts: Row[] = [], mo
       ...rpc,
     },
   });
-  return { ...fake, ctx: { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' } };
+  return { ...fake, ctx: { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' } };
 }
 
 type Ctx = ReturnType<typeof setup>['ctx'];
@@ -250,6 +250,16 @@ describe('shift trades', () => {
       p_override: false,
     });
     expect(recorded.invokes).toEqual([{ name: 'send-shift-trade-notification', body: { tradeId: T1, action: 'approved' } }]);
+  });
+
+  it('uses the user id of the context and makes no Auth call', async () => {
+    const { ctx, recorded, supabase } = setup();
+    const own = { ...ctx, userId: 'mgr-9' };
+    await confirm('approve_shift_trade', { trade_id: T1 }, own);
+    await confirm('decline_shift_trade', { trade_id: T1 }, own);
+    expect(recorded.rpcs.find((r) => r.name === 'approve_shift_trade')?.args.p_manager_user_id).toBe('mgr-9');
+    expect(recorded.rpcs.find((r) => r.name === 'reject_shift_trade')?.args.p_manager_user_id).toBe('mgr-9');
+    expect(supabase.auth.getUser).not.toHaveBeenCalled();
   });
 
   it('gives POLICY_WARNING with the warnings and sends no notification', async () => {

@@ -39,7 +39,6 @@ import {
 import {
   assertFresh,
   type Client,
-  requireUserId,
   rowStamp,
   fail,
   failFromRpc,
@@ -183,7 +182,7 @@ async function swapShifts(args: Row, ctx: WebToolContext): Promise<ToolResult> {
     ];
   };
 
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'swap_shifts',
     normalizedArgs: { shift_id_a: a, shift_id_b: b },
     tokenIds: [a, b],
@@ -262,7 +261,7 @@ async function planBatch(ctx: WebToolContext, items: BatchItem[]): Promise<Plann
 async function batchUpdateShifts(args: Row, ctx: WebToolContext): Promise<ToolResult> {
   const items = readBatch(args);
   const ids = items.map((i) => i.shiftId);
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'batch_update_shifts',
     normalizedArgs: items.map((i) => ({ shift_id: i.shiftId, ...i.change })),
     tokenIds: ids,
@@ -489,7 +488,7 @@ async function approveShiftTrade(args: Row, ctx: WebToolContext): Promise<ToolRe
     return { trade, shift, accepter: trade.accepted_by_employee_id as string };
   };
 
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'approve_shift_trade',
     normalizedArgs: { trade_id: tradeId, manager_note: note, override },
     tokenIds: null,
@@ -524,7 +523,7 @@ async function approveShiftTrade(args: Row, ctx: WebToolContext): Promise<ToolRe
       assertFresh(rows, new Map([[tradeId, rowStamp(trade)], [shift.id, shift.updated_at]]));
       const res = await ctx.supabase.rpc('approve_shift_trade', {
         p_trade_id: tradeId,
-        p_manager_user_id: await requireUserId(ctx.supabase),
+        p_manager_user_id: ctx.userId,
         p_manager_note: note,
         p_override: override,
       });
@@ -563,7 +562,7 @@ async function approveShiftTrade(args: Row, ctx: WebToolContext): Promise<ToolRe
 async function declineShiftTrade(args: Row, ctx: WebToolContext): Promise<ToolResult> {
   const tradeId = requireId(args, 'trade_id');
   const note = readNote(args);
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'decline_shift_trade',
     normalizedArgs: { trade_id: tradeId, manager_note: note },
     tokenIds: [tradeId],
@@ -595,7 +594,7 @@ async function declineShiftTrade(args: Row, ctx: WebToolContext): Promise<ToolRe
       assertFresh(rows, new Map([[tradeId, rowStamp(trade)]]));
       const res = await ctx.supabase.rpc('reject_shift_trade', {
         p_trade_id: tradeId,
-        p_manager_user_id: await requireUserId(ctx.supabase),
+        p_manager_user_id: ctx.userId,
         p_manager_note: note,
       });
       if (res.error) failFromRpc(res.error, 'reject_shift_trade');

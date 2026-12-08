@@ -88,7 +88,7 @@ function setup(opts: SetupOptions = {}) {
     },
     applyUpdates: true,
   });
-  const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+  const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' };
   return { ...fake, ctx };
 }
 
@@ -348,7 +348,7 @@ describe('hoursOnDay', () => {
       punch(`f${String(i).padStart(4, '0')}`, 'ghost', '2026-12-05T07:00:00Z', i % 2 === 0 ? 'clock_in' : 'clock_out'),
     );
     const fake = makeFakeSupabase({ maxRows: 1000, tables: { time_punches: [...filler, ...PUNCHES] } });
-    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' };
 
     const hours = await hoursOnDay(ctx, DAY);
 
@@ -501,7 +501,7 @@ describe('tip tool reads', () => {
     const fake = makeFakeSupabase({
       tables: { time_punches: [punch('q1', E1, '2026-12-05T22:00:00Z', 'clock_in'), punch('q2', E1, '2026-12-05T23:20:00Z', 'clock_out')] },
     });
-    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager' };
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: NOW, userRole: 'manager', userId: 'user-1' };
     expect(await hoursOnDay(ctx, DAY)).toEqual({ [E1]: 1.3 });
   });
 

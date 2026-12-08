@@ -154,7 +154,7 @@ async function createTimePunch(args: Row, ctx: WebToolContext): Promise<ToolResu
   const notes = readNotes(args);
   const reason = requireReason(args);
 
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'create_time_punch',
     normalizedArgs: { employee_id: employeeId, punch_type: punchType, punch_time: punchTime, notes, reason },
     // The new id is in the token, so a replay of the confirm gives 'duplicate'.
@@ -222,7 +222,7 @@ async function updateTimePunch(args: Row, ctx: WebToolContext): Promise<ToolResu
   if ('notes' in args) fields.notes = readNotes(args);
   if (Object.keys(fields).length === 0) fail('INVALID_ARGUMENTS', 'Give punch_type, punch_time, or notes to change.');
 
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'update_time_punch',
     normalizedArgs: { punch_id: punchId, fields, reason },
     tokenIds: [punchId],
@@ -269,7 +269,7 @@ async function updateTimePunch(args: Row, ctx: WebToolContext): Promise<ToolResu
 async function deleteTimePunch(args: Row, ctx: WebToolContext): Promise<ToolResult> {
   const punchId = requireId(args, 'punch_id');
   const reason = requireReason(args);
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'delete_time_punch',
     normalizedArgs: { punch_id: punchId, reason },
     tokenIds: [punchId],

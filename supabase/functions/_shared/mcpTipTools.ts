@@ -150,7 +150,7 @@ async function setTipPoolParticipants(args: Row, ctx: WebToolContext): Promise<T
   if (!Array.isArray(args.employee_ids)) fail('INVALID_ARGUMENTS', 'employee_ids must be a list of employee ids.');
   const ids = readIdList(args, 'employee_ids');
 
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'set_tip_pool_participants',
     normalizedArgs: { employee_ids: ids },
     tokenIds: null,
@@ -585,7 +585,7 @@ async function allocateTips(args: Row, ctx: WebToolContext): Promise<ToolResult>
   const planHash = (plan: Plan) =>
     canonicalArgsHash({ method: plan.method, tip_source: plan.tipSource, items: plan.items, exclusions: plan.exclusions });
 
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'allocate_tips',
     normalizedArgs: normalized,
     tokenIds: [SPLIT_KEY(input.day)],
@@ -658,7 +658,7 @@ function requireApproved(split: Row): void {
 
 async function reopenTipSplit(args: Row, ctx: WebToolContext): Promise<ToolResult> {
   const splitId = requireId(args, 'split_id');
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'reopen_tip_split',
     normalizedArgs: { split_id: splitId },
     tokenIds: [splitId],

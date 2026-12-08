@@ -47,6 +47,11 @@ export interface WebToolContext {
   now: Date;
   /** The role of the caller in the restaurant (user_restaurants.role). */
   userRole: string;
+  /**
+   * The id of the signed-in caller. The dispatcher reads it with
+   * auth.getUser() one time, so a tool makes no second Auth call.
+   */
+  userId: string;
 }
 
 /** A tool failure that a handler throws. The entry turns it into `{ ok: false, error }`. */
@@ -174,31 +179,19 @@ export interface WriteFlowSteps {
   tokenIds: string[] | null;
 }
 
-/** The id of the signed-in user, or null. */
-export async function currentUserId(supabase: Client): Promise<string | null> {
-  const { data } = await supabase.auth.getUser();
-  return data?.user?.id ?? null;
-}
-
-/** The id of the signed-in user. No user gives `TOOL_PERMISSION_DENIED`. */
-export async function requireUserId(supabase: Client): Promise<string> {
-  const id = await currentUserId(supabase);
-  if (!id) fail('TOOL_PERMISSION_DENIED', 'No signed-in user.');
-  return id;
-}
-
 /**
  * The flow of one write tool. A preview gives `{ preview: true, preview_token,
  * ...data }`. The token is the first field, so a cut result keeps it. A
  * confirm checks the token, then calls `confirm`.
  */
 export async function runWriteFlow(
-  supabase: Client,
+  caller: Pick<WebToolContext, 'userId'>,
   args: Record<string, unknown>,
   now: Date,
   steps: WriteFlowSteps,
 ): Promise<ToolResult> {
-  const userId = await requireUserId(supabase);
+  const userId = caller.userId;
+  if (!userId) fail('TOOL_PERMISSION_DENIED', 'No signed-in user.');
   const argsHash = await canonicalArgsHash(steps.normalizedArgs);
   const nowSec = Math.floor(now.getTime() / 1000);
 

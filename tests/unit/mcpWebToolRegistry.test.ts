@@ -163,14 +163,14 @@ describe('webToolGateDenial', () => {
 describe('runWebTool', () => {
   it.each(ALL)('gives %s to a runner', async (name) => {
     const { supabase } = makeFakeSupabase();
-    const ctx = { supabase, restaurantId: RID, tz: 'America/Chicago', now: new Date('2026-12-06T18:00:00Z'), userRole: 'owner' };
+    const ctx = { supabase, restaurantId: RID, tz: 'America/Chicago', now: new Date('2026-12-06T18:00:00Z'), userRole: 'owner', userId: 'user-1' };
     const res = await runWebTool(name, {}, ctx);
     expect(res.ok === false ? res.error.code : 'ok').not.toBe('UNKNOWN_TOOL');
   });
 
   it('gives UNKNOWN_TOOL for a name outside the groups', async () => {
     const { supabase } = makeFakeSupabase();
-    const ctx = { supabase, restaurantId: RID, tz: 'America/Chicago', now: new Date(), userRole: 'owner' };
+    const ctx = { supabase, restaurantId: RID, tz: 'America/Chicago', now: new Date(), userRole: 'owner', userId: 'user-1' };
     const res = await runWebTool('get_kpis', {}, ctx);
     expect(res).toMatchObject({ ok: false, error: { code: 'UNKNOWN_TOOL' } });
   });

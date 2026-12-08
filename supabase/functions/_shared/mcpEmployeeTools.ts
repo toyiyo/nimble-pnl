@@ -24,7 +24,6 @@ import {
   must,
   readAllRows,
   requireId,
-  requireUserId,
   runHandler,
   runWriteFlow,
   stampOf,
@@ -248,7 +247,7 @@ async function updateEmployee(args: Row, ctx: WebToolContext): Promise<ToolResul
     });
   }
 
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'update_employee',
     normalizedArgs: { employee_id: input.employeeId, fields: input.fields, effective_date: input.effectiveDate },
     tokenIds: [input.employeeId],
@@ -362,7 +361,7 @@ function shiftsHash(shifts: Row[]): Promise<string> {
 
 async function setEmployeeStatus(args: Row, ctx: WebToolContext): Promise<ToolResult> {
   const input = readStatusArgs(args, ctx);
-  return runWriteFlow(ctx.supabase, args, ctx.now, {
+  return runWriteFlow(ctx, args, ctx.now, {
     tool: 'set_employee_status',
     normalizedArgs: {
       employee_id: input.employeeId,
@@ -408,7 +407,7 @@ async function setEmployeeStatus(args: Row, ctx: WebToolContext): Promise<ToolRe
           fail('STALE_PREVIEW', 'The future shifts of the employee changed after the preview. Run the preview again.');
         }
       }
-      const userId = await requireUserId(ctx.supabase);
+      const userId = ctx.userId;
       const rpcName = input.status === 'inactive' ? 'deactivate_employee' : 'reactivate_employee';
       const res =
         input.status === 'inactive'

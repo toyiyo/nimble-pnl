@@ -181,3 +181,20 @@ describe('executeGetTipSummary', () => {
     expect(body).toMatch(/eligible_with_hours_not_in_pool_note: gapCheck\.note/);
   });
 });
+
+describe('the labor tools read every page of punches', () => {
+  // One PostgREST request stops at max_rows (1000) with no error. A month of
+  // punches is more than that, so each read must page with fetchPunchPages.
+  it('imports fetchPunchPages from _shared/labor/fetchPunchPages.ts', () => {
+    expect(source).toMatch(/import \{ fetchPunchPages \} from "\.\.\/_shared\/labor\/fetchPunchPages\.ts"/);
+  });
+
+  it.each(['executeGetKpis', 'fetchLaborData', 'executeGetPayrollSummary'])(
+    '%s reads the punches with fetchPunchPages, not one request',
+    (name) => {
+      const body = functionBody(source, name);
+      expect(body).toMatch(/fetchPunchPages\(/);
+      expect(body).not.toMatch(/from\('time_punches'\)/);
+    },
+  );
+});

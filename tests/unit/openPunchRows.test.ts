@@ -14,7 +14,7 @@ const employees: Employee[] = [
 ];
 
 function punch(id: string, employee_id: string, punch_time: string, punch_type: TimePunch['punch_type']): TimePunch {
-  return { id, employee_id, restaurant_id: 'r1', punch_time, punch_type };
+  return { id, employee_id, restaurant_id: 'r1', punch_time, punch_type, created_at: punch_time, updated_at: punch_time };
 }
 
 describe('openPunchRows', () => {
@@ -40,6 +40,21 @@ describe('openPunchRows', () => {
         clock_in_punch_id: 'p1',
       },
     ]);
+  });
+
+  it('ignores a punch after now: a clock-out saved ahead of time does not close the shift', () => {
+    const punches = [
+      punch('p1', 'e1', '2026-12-05T22:00:00Z', 'clock_in'),
+      punch('p2', 'e1', '2026-12-06T05:00:00Z', 'clock_out'),
+    ];
+    const rows = openPunchRows(employees, punches, BOUNDS, TZ, NOW);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ employee_id: 'e1', hours_so_far: 6, on_break: false });
+  });
+
+  it('gives no rows, and no raw rows, for a restaurant with no punches', () => {
+    expect(openPunchRows(employees, [], BOUNDS, TZ, NOW)).toEqual([]);
+    expect(rawPunchRows(employees, [], BOUNDS, TZ, 10)).toEqual({ rows: [], has_more: false });
   });
 
   it('marks an employee on break and stops the hours at the break start', () => {

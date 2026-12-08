@@ -177,8 +177,11 @@ export function openPunchRows(
   now: Date,
 ): OpenPunchRow[] {
   const employeesById = new Map(employees.map((e) => [e.id, e]));
+  // A punch after now (a clock-out saved ahead of time) did not occur yet,
+  // so it does not close the shift. rawPunchRows still lists it.
+  const past = punches.filter((p) => new Date(p.punch_time).getTime() <= now.getTime());
   const byEmployee = new Map<string, TimePunch[]>();
-  for (const punch of punches) {
+  for (const punch of past) {
     const list = byEmployee.get(punch.employee_id) ?? [];
     list.push(punch);
     byEmployee.set(punch.employee_id, list);
@@ -188,7 +191,7 @@ export function openPunchRows(
   // is the rule of appendOpenShiftClockOuts. It adds a synthetic clock_out
   // for each open employee.
   const openIds = new Set(
-    appendOpenShiftClockOuts(punches, now)
+    appendOpenShiftClockOuts(past, now)
       .filter((p) => p.punch_type === 'clock_out' && String(p.id).startsWith('synthetic-'))
       .map((p) => p.employee_id),
   );

@@ -285,6 +285,23 @@ describe('runAttendanceReport', () => {
     expect(fake.recorded.reads.filter((r) => r.table === 'time_punches')).toHaveLength(2);
   });
 
+  it('ignores a saved clock-out after now: the shift stays open', async () => {
+    const fake = makeFakeSupabase({
+      tables: {
+        employees: EMPLOYEES,
+        shifts: [shift('s1', ANA, '2026-12-05T09:00', '2026-12-05T17:00')],
+        time_punches: [
+          punch('p1', ANA, '2026-12-05T09:00', 'clock_in'),
+          punch('p2', ANA, '2026-12-05T18:00', 'clock_out'),
+        ],
+      },
+    });
+    const ctx = { supabase: fake.supabase, restaurantId: RID, tz: TZ, now: L('2026-12-05T14:00'), userRole: 'manager', userId: 'user-1' };
+    const res = await runAttendanceReport('get_attendance_exceptions', { start_date: '2026-12-05' }, ctx);
+    if (!res.ok) throw new Error(res.error.message);
+    expect((res.data as { exceptions: unknown[] }).exceptions).toEqual([]);
+  });
+
   it('reads the day and gives the exceptions with the tz and the counts', async () => {
     const { ctx } = setup();
     const res = await runAttendanceReport('get_attendance_exceptions', { start_date: '2026-12-05' }, ctx);
@@ -340,6 +357,22 @@ describe('missing clock-out', () => {
     const rows = exceptions([sched('s1', ANA, '2026-12-04T10:00', '2026-12-04T16:00')], actual, '2026-12-04', '2026-12-04');
     expect(rows.map((r) => [r.type, r.shift_id])).toEqual([['missing_clock_out', 's1']]);
     expect(rows[0].actual_in_local).toMatch(/^2026-12-04T09:55:00/);
+  });
+
+  it('gives one missing_clock_out shift, with the work before the break, for a break and no clock-out', () => {
+    // 10:00 in, 12:00-12:30 break, no clock-out, older than 16 h.
+    const punches = [
+      p('p1', ANA, '2026-12-04T10:00', 'clock_in'),
+      p('p2', ANA, '2026-12-04T12:00', 'break_start'),
+      p('p3', ANA, '2026-12-04T12:30', 'break_end'),
+    ];
+    const bounds = { start: L('2026-12-04T00:00'), end: L('2026-12-06T00:00') };
+    const actual = buildActualShifts(EMPLOYEES, punches, bounds, TZ, NOW);
+    expect(actual).toHaveLength(1);
+    expect(actual[0]).toMatchObject({ in: L('2026-12-04T10:00'), missing_clock_out: true, open: false, hours: 2 });
+    expect(actual[0].segments).toEqual([{ start: L('2026-12-04T10:00'), end: L('2026-12-04T12:00') }]);
+    const rows = exceptions([sched('s1', ANA, '2026-12-04T10:00', '2026-12-04T16:00')], actual, '2026-12-04', '2026-12-04');
+    expect(rows.map((r) => [r.type, r.shift_id])).toEqual([['missing_clock_out', 's1']]);
   });
 
   it('reports an unscheduled missed clock-out as missing_clock_out with no shift', () => {

@@ -196,9 +196,16 @@ export function buildActualShifts(
   }
   // An open shift (at most 16 h old) is also a clock-in with no clock-out.
   // The open row wins.
-  const openKeys = new Set([...byShift.values()].filter((a) => a.open).map((a) => `${a.employee_id}|${a.in.getTime()}`));
-  const missing = missingOut.filter((a) => !openKeys.has(`${a.employee_id}|${a.in.getTime()}`));
-  return [...byShift.values(), ...missing].sort((a, b) => a.in.getTime() - b.in.getTime());
+  // A closed part of the same clock-in (the work before a break) merges into
+  // the missing_clock_out shift: its segments and hours stay, but its end is
+  // not a clock-out.
+  for (const gap of missingOut) {
+    const key = `${gap.employee_id}|${gap.in.getTime()}`;
+    const known = byShift.get(key);
+    if (known?.open) continue;
+    byShift.set(key, known ? { ...gap, hours: known.hours, segments: known.segments } : gap);
+  }
+  return [...byShift.values()].sort((a, b) => a.in.getTime() - b.in.getTime());
 }
 
 function round2(n: number): number {
@@ -524,9 +531,12 @@ async function loadReportData(ctx: WebToolContext, startDay: string, endDay: str
   // The look-back reads the clock-in of a shift that starts the day before
   // the Monday and runs into the range. long_day and overtime_week key on the
   // clock-in day, so those extra shifts add only to days before the range.
+  // A punch after now (a clock-out saved ahead of time) did not occur yet.
+  // The read stops at now; for a past range the look-ahead still reads the
+  // clock-out of an overnight shift.
   const punchBounds = {
     start: new Date(weeks.start.getTime() - LOOKBACK_MS),
-    end: new Date(weeks.end.getTime() + LOOKAHEAD_MS),
+    end: new Date(Math.min(weeks.end.getTime() + LOOKAHEAD_MS, ctx.now.getTime())),
   };
   // One read stops at max_rows (1000) with no error: read every page.
   const loadEmployees = () =>

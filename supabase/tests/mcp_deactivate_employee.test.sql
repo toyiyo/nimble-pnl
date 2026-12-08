@@ -1,7 +1,8 @@
--- mcp_deactivate_employee (20261208160000): the set_employee_status connector
--- tool cancels only the shifts that the preview showed.
+-- mcp_deactivate_employee (20261208160000, 20261208180000): the
+-- set_employee_status connector tool cancels only the shifts that the preview
+-- showed, and gives PT409 when a preview shift changed after the preview.
 BEGIN;
-SELECT plan(10);
+SELECT plan(12);
 
 SET LOCAL client_min_messages TO WARNING;
 SET LOCAL role TO postgres;
@@ -55,29 +56,43 @@ CREATE TRIGGER zz_add_late_shift AFTER UPDATE ON employees
 
 SELECT ok(
   (SELECT 'lock_timeout=5s' = ANY (proconfig) AND NOT prosecdef FROM pg_proc
-   WHERE oid = to_regprocedure('public.mcp_deactivate_employee(uuid,uuid,text,date,uuid[])')),
+   WHERE oid = to_regprocedure('public.mcp_deactivate_employee(uuid,uuid,text,date,jsonb)')),
   'mcp_deactivate_employee is SECURITY INVOKER with a lock_timeout');
+
+SELECT ok(to_regprocedure('public.mcp_deactivate_employee(uuid,uuid,text,date,uuid[])') IS NULL,
+  'the old uuid[] version is gone');
+
+-- The (id, updated_at) pairs of the preview: s1 with its stamp now, and s1
+-- with an old stamp (a shift that changed after the preview).
+CREATE TEMP TABLE t_expected AS SELECT
+  (SELECT jsonb_build_array(jsonb_build_object('id', s.id, 'updated_at', s.updated_at)) FROM shifts s WHERE s.id = (SELECT s1 FROM t_ids)) AS fresh,
+  jsonb_build_array(jsonb_build_object('id', (SELECT s1 FROM t_ids), 'updated_at', '2000-01-01T00:00:00Z')) AS stale;
+GRANT SELECT ON t_expected TO PUBLIC;
 
 SET LOCAL role TO authenticated;
 SELECT set_config('request.jwt.claims', json_build_object('sub', (SELECT uid_staff FROM t_ids), 'role', 'authenticated')::text, true);
 SELECT throws_ok(
-  format('SELECT mcp_deactivate_employee(%L, %L, NULL, current_date, ARRAY[%L]::uuid[])',
-    (SELECT rid FROM t_ids), (SELECT emp_a FROM t_ids), (SELECT s1 FROM t_ids)),
+  format('SELECT mcp_deactivate_employee(%L, %L, NULL, current_date, %L::jsonb)',
+    (SELECT rid FROM t_ids), (SELECT emp_a FROM t_ids), (SELECT fresh FROM t_expected)),
   '42501', NULL, 'staff cannot deactivate');
 
 SELECT set_config('request.jwt.claims', json_build_object('sub', (SELECT uid_owner FROM t_ids), 'role', 'authenticated')::text, true);
 SELECT throws_ok(
-  format('SELECT mcp_deactivate_employee(%L, %L, NULL, current_date, ARRAY[%L]::uuid[])',
-    (SELECT other_rid FROM t_ids), (SELECT emp_a FROM t_ids), (SELECT s1 FROM t_ids)),
+  format('SELECT mcp_deactivate_employee(%L, %L, NULL, current_date, %L::jsonb)',
+    (SELECT other_rid FROM t_ids), (SELECT emp_a FROM t_ids), (SELECT fresh FROM t_expected)),
   'P0002', NULL, 'an employee of another restaurant is not found');
 SELECT throws_ok(
-  format('SELECT mcp_deactivate_employee(%L, %L, NULL, current_date, ARRAY[]::uuid[])',
-    (SELECT rid FROM t_ids), (SELECT emp_a FROM t_ids)),
+  format('SELECT mcp_deactivate_employee(%L, %L, NULL, current_date, %L::jsonb)',
+    (SELECT rid FROM t_ids), (SELECT emp_a FROM t_ids), '[]'),
   'PT409', NULL, 'a shift that the preview did not show gives PT409');
+SELECT throws_ok(
+  format('SELECT mcp_deactivate_employee(%L, %L, NULL, current_date, %L::jsonb)',
+    (SELECT rid FROM t_ids), (SELECT emp_a FROM t_ids), (SELECT stale FROM t_expected)),
+  'PT409', NULL, 'a preview shift that changed after the preview gives PT409');
 SELECT is((SELECT status FROM employees WHERE id = (SELECT emp_a FROM t_ids)), 'active', 'the employee stays active after PT409');
 
 SELECT is(
-  mcp_deactivate_employee((SELECT rid FROM t_ids), (SELECT emp_a FROM t_ids), 'moved', current_date, ARRAY[(SELECT s1 FROM t_ids)])->>'cancelled_count',
+  mcp_deactivate_employee((SELECT rid FROM t_ids), (SELECT emp_a FROM t_ids), 'moved', current_date, (SELECT fresh FROM t_expected))->>'cancelled_count',
   '1', 'the function cancels one shift');
 SELECT is((SELECT status FROM employees WHERE id = (SELECT emp_a FROM t_ids)), 'inactive', 'the employee is inactive');
 SELECT is((SELECT status FROM shifts WHERE id = (SELECT s1 FROM t_ids)), 'cancelled', 'the preview shift is cancelled');

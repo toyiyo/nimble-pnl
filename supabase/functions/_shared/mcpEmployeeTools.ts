@@ -408,14 +408,15 @@ async function setEmployeeStatus(args: Row, ctx: WebToolContext): Promise<ToolRe
     confirm: async (rows) => {
       const current = await loadEmployee(ctx, input.employeeId, false);
       assertFresh(rows, new Map([[input.employeeId, current.updated_at as string]]));
-      // The ids of the future shifts to cancel, or null when no shift changes.
-      let cancelIds: string[] | null = null;
+      // The (id, updated_at) pairs of the future shifts to cancel, or null
+      // when no shift changes. The RPC compares the pairs again under a lock.
+      let cancelShifts: { id: string; updated_at: string }[] | null = null;
       if (input.status === 'inactive' && input.removeFutureShifts) {
         const shifts = await futureShifts(ctx, input.employeeId);
         if (rows[0].shifts_hash !== (await shiftsHash(shifts))) {
           fail('STALE_PREVIEW', 'The future shifts of the employee changed after the preview. Run the preview again.');
         }
-        cancelIds = shifts.map((shift) => String(shift.id));
+        cancelShifts = shifts.map((shift) => ({ id: String(shift.id), updated_at: String(shift.updated_at) }));
       }
 
       let rpcName: string;
@@ -423,7 +424,7 @@ async function setEmployeeStatus(args: Row, ctx: WebToolContext): Promise<ToolRe
       if (input.status === 'active') {
         rpcName = 'reactivate_employee';
         rpcArgs = { p_employee_id: input.employeeId, p_reactivated_by: ctx.userId, p_new_hourly_rate: null };
-      } else if (cancelIds) {
+      } else if (cancelShifts) {
         // deactivate_employee cancels each future shift that exists when it
         // runs. mcp_deactivate_employee cancels only the shifts in the preview.
         rpcName = 'mcp_deactivate_employee';
@@ -432,7 +433,7 @@ async function setEmployeeStatus(args: Row, ctx: WebToolContext): Promise<ToolRe
           p_employee_id: input.employeeId,
           p_reason: input.reason,
           p_termination_date: input.terminationDate,
-          p_expected_shift_ids: cancelIds,
+          p_expected_shifts: cancelShifts,
         };
       } else {
         rpcName = 'deactivate_employee';

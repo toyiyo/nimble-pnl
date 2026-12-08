@@ -30,7 +30,7 @@ const EMPLOYEES: Row[] = [
 ];
 
 const SHIFTS: Row[] = [
-  { id: 's1', restaurant_id: RID, employee_id: E1, status: 'scheduled', start_time: '2026-12-08T15:00:00Z', end_time: '2026-12-08T23:00:00Z', position: 'Server' },
+  { id: 's1', restaurant_id: RID, employee_id: E1, status: 'scheduled', start_time: '2026-12-08T15:00:00Z', end_time: '2026-12-08T23:00:00Z', position: 'Server', updated_at: STAMP },
   { id: 's2', restaurant_id: RID, employee_id: E1, status: 'scheduled', start_time: '2026-12-01T15:00:00Z', end_time: '2026-12-01T23:00:00Z', position: 'Server' },
   { id: 's3', restaurant_id: RID, employee_id: E1, status: 'cancelled', start_time: '2026-12-09T15:00:00Z', end_time: '2026-12-09T23:00:00Z', position: 'Server' },
 ];
@@ -279,7 +279,7 @@ describe('set_employee_status', () => {
     expect(data.shifts_to_cancel).toEqual([]);
   });
 
-  it('calls mcp_deactivate_employee with the preview shift ids on confirm', async () => {
+  it('calls mcp_deactivate_employee with the (id, updated_at) pairs of the preview shifts on confirm', async () => {
     const { ctx, recorded } = setup();
     const args = { employee_id: E1, status: 'inactive', reason: 'moved', termination_date: '2026-12-10' };
     const preview = await ok('set_employee_status', { ...args, preview: true }, ctx);
@@ -289,7 +289,7 @@ describe('set_employee_status', () => {
       p_employee_id: E1,
       p_reason: 'moved',
       p_termination_date: '2026-12-10',
-      p_expected_shift_ids: ['s1'],
+      p_expected_shifts: [{ id: 's1', updated_at: STAMP }],
     });
     expect(recorded.rpcs.filter((r) => r.name === 'deactivate_employee')).toHaveLength(0);
   });

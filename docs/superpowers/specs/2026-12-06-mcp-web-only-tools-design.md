@@ -105,9 +105,11 @@ column needs a UI and a scheduler change. This is a product decision.
 first. The preview lists the future shifts that deactivate cancels.
 `deactivate_employee` cancels each future shift that exists when it runs. So a
 deactivation with shift removal calls `mcp_deactivate_employee` (SECURITY
-INVOKER). That function compares the future shifts with the preview ids. It
-calls `deactivate_employee` with no shift removal. Then it cancels only the
-preview ids. A shift that arrives after the check stays scheduled.
+INVOKER). That function locks the future shifts and compares their
+`(id, updated_at)` pairs with the preview. A new, removed or changed shift
+gives PT409. It calls `deactivate_employee` with no shift removal. Then it
+cancels only the preview ids. A shift that arrives after the check stays
+scheduled.
 
 **D8. Punch writes are audited in one transaction.** A new table
 `time_punch_audit_log` holds who, when, before, after, and reason. Three

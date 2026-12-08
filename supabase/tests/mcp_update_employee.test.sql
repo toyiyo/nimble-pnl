@@ -5,7 +5,7 @@
 -- history row for a plain change, and roll back the employee change when the
 -- history write fails.
 BEGIN;
-SELECT plan(16);
+SELECT plan(18);
 
 SET LOCAL client_min_messages TO WARNING;
 
@@ -136,6 +136,33 @@ SELECT throws_ok(
       (SELECT updated_at FROM employees WHERE id = '64000000-0000-0000-0000-000000000011'),
       '{"compensation_type":"salary","position":"Lead"}', '2026-12-08')$$,
   '22023', NULL, 'a type change without the amount raises 22023 and changes nothing');
+
+-- A valid pay change whose history write fails rolls back the employee too.
+SET LOCAL role TO postgres;
+CREATE FUNCTION pg_temp.fail_history() RETURNS trigger LANGUAGE plpgsql AS $f$
+BEGIN
+  RAISE EXCEPTION 'forced history failure' USING ERRCODE = 'XX001';
+END;
+$f$;
+CREATE TRIGGER t_fail_history BEFORE INSERT ON employee_compensation_history
+  FOR EACH ROW EXECUTE FUNCTION pg_temp.fail_history();
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"64000000-0000-0000-0000-000000000021","role":"authenticated"}', true);
+-- 17
+SELECT throws_ok(
+  $$SELECT mcp_update_employee('64000000-0000-0000-0000-000000000001', '64000000-0000-0000-0000-000000000011',
+      (SELECT updated_at FROM employees WHERE id = '64000000-0000-0000-0000-000000000011'),
+      '{"hourly_rate":1900,"position":"Shift Lead"}', '2026-12-09')$$,
+  'XX001', 'forced history failure', 'a failed history write raises the error');
+SET LOCAL role TO postgres;
+DROP TRIGGER t_fail_history ON employee_compensation_history;
+-- 18
+SELECT results_eq(
+  $$SELECT e.position, e.hourly_rate,
+      (SELECT count(*)::int FROM employee_compensation_history h WHERE h.employee_id = e.id)
+    FROM employees e WHERE e.id = '64000000-0000-0000-0000-000000000011'$$,
+  $$VALUES ('Host'::text, 1800, 1)$$,
+  'the failed history write leaves the employee and the history unchanged');
 
 SELECT * FROM finish();
 ROLLBACK;

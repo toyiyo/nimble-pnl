@@ -368,6 +368,8 @@ export interface PreviewFingerprint {
   updated_at: string;
   shifts_hash?: string;
   claims_hash?: string;
+  /** apply_week_template: the hash of the template employees that are active. */
+  active_hash?: string;
 }
 
 export interface PreviewTokenPayload {
@@ -418,7 +420,8 @@ function isFingerprint(value: unknown): value is PreviewFingerprint {
     typeof value.id === 'string' &&
     typeof value.updated_at === 'string' &&
     (value.shifts_hash === undefined || typeof value.shifts_hash === 'string') &&
-    (value.claims_hash === undefined || typeof value.claims_hash === 'string')
+    (value.claims_hash === undefined || typeof value.claims_hash === 'string') &&
+    (value.active_hash === undefined || typeof value.active_hash === 'string')
   );
 }
 

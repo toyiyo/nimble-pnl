@@ -288,6 +288,7 @@ describe('apply_week_template', () => {
     expect(types).toContainEqual(['overlap', E1]);
     expect(types).toContainEqual(['time_off', E2]);
     expect(fake.recorded.rpcs.some((r) => r.name === 'apply_schedule_plan_template')).toBe(false);
+    expect(fake.recorded.rpcs.some((r) => r.name === 'mcp_apply_week_template')).toBe(false);
   });
 
   it('skips an entry that overlaps a shift of the same employee in merge mode', async () => {
@@ -318,7 +319,9 @@ describe('apply_week_template', () => {
     const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07' });
     expect(confirm).toMatchObject({ ok: true, data: { changed: true, inserted_count: 2, skipped_count: 1, deleted_count: 1, tz: TZ } });
     expect(fake.recorded.rpcs.some((r) => r.name === 'apply_schedule_plan_template')).toBe(false);
-    const call1 = fake.recorded.rpcs.find((r) => r.name === 'mcp_apply_week_template');
+    const applyCalls = fake.recorded.rpcs.filter((r) => r.name === 'mcp_apply_week_template');
+    expect(applyCalls).toHaveLength(1);
+    const call1 = applyCalls[0];
     expect(call1?.args).toEqual({
       p_restaurant_id: RID,
       p_template_id: T1,
@@ -326,8 +329,11 @@ describe('apply_week_template', () => {
       p_target_start: '2026-12-07T06:00:00.000Z',
       p_target_end: '2026-12-14T05:59:59.999Z',
       p_merge_mode: 'replace',
-      p_shifts: buildShiftsFromTemplate(SNAPS, '2026-12-07', TZ).map(({ employee_id, start_time, end_time, break_duration, position, notes }) =>
-        ({ employee_id, start_time, end_time, break_duration, position, notes })),
+      // Only the entries of the employees that were active at the preview.
+      p_shifts: buildShiftsFromTemplate(SNAPS, '2026-12-07', TZ)
+        .filter((b) => b.employee_id !== E3)
+        .map(({ employee_id, start_time, end_time, break_duration, position, notes }) =>
+          ({ employee_id, start_time, end_time, break_duration, position, notes })),
       p_expected_shifts: ['s1', 's2', 's3'].map((id) => ({ id, updated_at: '2026-12-01T00:00:00+00:00' })),
     });
   });
@@ -358,6 +364,18 @@ describe('apply_week_template', () => {
     const res = await call(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07', preview: true });
     expect(res).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } });
     expect(fake.recorded.rpcs.filter((r) => r.name !== 'user_has_capability')).toEqual([]);
+  });
+
+  it('gives STALE_PREVIEW and no write when an employee of the template becomes inactive after the preview', async () => {
+    const fake = setup({
+      rpc: { mcp_apply_week_template: () => ({ data: { inserted_count: 1, skipped_count: 2, deleted_count: 1 }, error: null }) },
+    }, WEEK_SHIFTS);
+    const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07' }, () => {
+      const bob = fake.tables.employees_secure.find((e) => e.id === E2)!;
+      bob.is_active = false;
+    });
+    expect(confirm).toMatchObject({ ok: false, error: { code: 'STALE_PREVIEW' } });
+    expect(fake.recorded.rpcs.some((r) => r.name === 'mcp_apply_week_template')).toBe(false);
   });
 
   it('gives STALE_PREVIEW when a shift of the week changed after the preview', async () => {

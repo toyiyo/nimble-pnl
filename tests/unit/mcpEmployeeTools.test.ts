@@ -145,8 +145,9 @@ describe('update_employee', () => {
     const preview = await ok('update_employee', { ...args, preview: true }, ctx);
     const data = await ok('update_employee', { ...args, confirmed: true, preview_token: preview.preview_token }, ctx);
     expect(data).toMatchObject({ changed: true, compensation_history_written: true, effective_date: '2026-12-06' });
-    const call = recorded.rpcs.find((r) => r.name === 'mcp_update_employee');
-    expect(call?.args).toEqual({
+    const calls = recorded.rpcs.filter((r) => r.name === 'mcp_update_employee');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args).toEqual({
       p_restaurant_id: RID,
       p_employee_id: E1,
       p_expected_updated_at: STAMP,
@@ -175,6 +176,16 @@ describe('update_employee', () => {
     expect((data.changes as Row[]).map((c) => c.field)).toEqual(['compensation_type', 'pay_period_type', 'salary_amount']);
   });
 
+  it('accepts a contractor change with an interval, and 0.01 as the smallest amount', async () => {
+    const { ctx } = setup();
+    const data = await ok(
+      'update_employee',
+      { employee_id: E1, compensation_type: 'contractor', contractor_payment_amount: 0.01, contractor_payment_interval: 'per-job', preview: true },
+      ctx,
+    );
+    expect((data.changes as Row[]).map((c) => c.field)).toContain('contractor_payment_interval');
+  });
+
   it('refuses a pay change without view:pay_rates', async () => {
     const { ctx } = setup({ pay: false });
     const error = await err('update_employee', { employee_id: E1, hourly_rate: 20, preview: true }, ctx);
@@ -196,6 +207,10 @@ describe('update_employee', () => {
     [{ employee_id: E1 }, /at least one field/],
     [{ employee_id: E1, position: 'Server' }, /Nothing changes/],
     [{ employee_id: E1, hourly_rate: -1 }, /more than 0/],
+    [{ employee_id: E1, hourly_rate: 0 }, /more than 0/],
+    [{ employee_id: E1, hourly_rate: null }, /more than 0/],
+    [{ employee_id: E1, hourly_rate: 0.004 }, /more than 0/],
+    [{ employee_id: E1, compensation_type: 'contractor', contractor_payment_amount: 500 }, /contractor_payment_interval/],
     [{ employee_id: E1, employment_type: 'seasonal' }, /employment_type/],
     [{ employee_id: E1, hire_date: '2026-02-30' }, /hire_date/],
     [{ employee_id: 'nope', name: 'X' }, /UUID/],

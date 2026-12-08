@@ -523,6 +523,12 @@ async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolCont
     loadEmployeeMap(supabase, restaurantId, built.map((b) => b.employee_id)),
   ]);
   const hash = await weekHash(shifts);
+  // The entries of the active employees. An employee who is inactive at the
+  // preview is skipped. A change of this set after the preview gives
+  // STALE_PREVIEW, and the RPC refuses an employee who is inactive at the
+  // write, before it deletes a shift.
+  const activeBuilt = built.filter((b) => employees.get(b.employee_id)?.is_active === true);
+  const activeHash = await canonicalArgsHash([...new Set(activeBuilt.map((b) => b.employee_id))].sort());
   const week = { start: monday, end: sunday };
 
   return runWriteFlow(ctx, args, ctx.now, {
@@ -561,7 +567,7 @@ async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolCont
         status: s.status,
       });
       return {
-        rows: [{ id: templateId, updated_at: template.updated_at, shifts_hash: hash }],
+        rows: [{ id: templateId, updated_at: template.updated_at, shifts_hash: hash, active_hash: activeHash }],
         data: {
           tz,
           template_id: templateId,
@@ -595,7 +601,10 @@ async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolCont
       ]);
       assertFresh(rows, new Map([[templateId, templateNow.updated_at]]));
       if (rows[0].shifts_hash !== (await weekHash(again))) fail('STALE_PREVIEW', 'The shifts of the week changed after the preview. Run the preview again.');
-      // The RPC locks the restaurant week and checks this state again, so a
+      if (rows[0].active_hash !== activeHash) {
+        fail('STALE_PREVIEW', 'An employee of the template became active or inactive after the preview. Run the preview again.');
+      }
+      // The RPC locks the restaurant and checks this state again, so a
       // shift that the preview did not show is not deleted, and a second
       // confirm of the same preview gives PT409.
       const res = await supabase.rpc('mcp_apply_week_template', {
@@ -604,7 +613,7 @@ async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolCont
         p_expected_template_updated_at: stampOf(rows, templateId),
         p_target_start: bounds.start,
         p_target_end: bounds.end,
-        p_shifts: built.map(({ index: _index, ...shift }) => shift),
+        p_shifts: activeBuilt.map(({ index: _index, ...shift }) => shift),
         p_merge_mode: mode,
         p_expected_shifts: [...again]
           .sort((a, b) => a.id.localeCompare(b.id))

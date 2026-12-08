@@ -195,6 +195,8 @@ function readUpdateArgs(args: Row, ctx: WebToolContext): UpdateArgs {
       fail('INVALID_ARGUMENTS', `${key} must be a dollar amount more than 0.`);
     }
     const cents = Math.round(value * 100);
+    // An amount under half a cent rounds to 0: refuse it as 0.
+    if (cents <= 0) fail('INVALID_ARGUMENTS', `${key} must be a dollar amount more than 0.`);
     if (cents > MAX_AMOUNT_CENTS) fail('INVALID_ARGUMENTS', `${key} is too large.`);
     fields[key] = cents;
   }
@@ -228,6 +230,10 @@ function changedFields(fields: Row, current: Row): Row {
     }
     if (type === 'salary' && !(changes.pay_period_type ?? current.pay_period_type)) {
       fail('INVALID_ARGUMENTS', 'A salary employee needs pay_period_type.');
+    }
+    // With no interval, the daily labor cost of a contractor is 0.
+    if (type === 'contractor' && !(changes.contractor_payment_interval ?? current.contractor_payment_interval)) {
+      fail('INVALID_ARGUMENTS', 'A contractor employee needs contractor_payment_interval.');
     }
   }
   return changes;

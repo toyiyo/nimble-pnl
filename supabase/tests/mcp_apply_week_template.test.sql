@@ -2,8 +2,10 @@
 -- the restaurant and week. It must be SECURITY INVOKER, refuse a caller
 -- without edit:scheduling, give PT409 when the template or the shifts near
 -- the week changed after the preview, give PT409 on a second apply of the
--- same preview, keep a locked shift, skip an inactive employee, and not
--- touch a template or a shift of another restaurant.
+-- same preview, keep a locked shift, and not touch a template or a shift of
+-- another restaurant. The caller sends only the entries of the employees that
+-- are active at the preview (mcp_rpc_rechecks.test.sql covers an employee who
+-- is inactive at the write).
 BEGIN;
 SELECT plan(14);
 
@@ -71,8 +73,7 @@ RETURNS jsonb LANGUAGE sql AS $f$
   SELECT public.mcp_apply_week_template(
     '67000000-0000-0000-0000-000000000001', p_tpl, p_stamp,
     '2026-12-14 06:00+00', '2026-12-21 05:59:59.999+00',
-    '[{"employee_id":"67000000-0000-0000-0000-000000000011","start_time":"2026-12-15 16:00+00","end_time":"2026-12-15 22:00+00","break_duration":0,"position":"Server","notes":null},
-      {"employee_id":"67000000-0000-0000-0000-000000000013","start_time":"2026-12-17 16:00+00","end_time":"2026-12-17 22:00+00","break_duration":0,"position":"Server","notes":null}]',
+    '[{"employee_id":"67000000-0000-0000-0000-000000000011","start_time":"2026-12-15 16:00+00","end_time":"2026-12-15 22:00+00","break_duration":0,"position":"Server","notes":null}]',
     p_mode, p_expected)
 $f$;
 GRANT EXECUTE ON FUNCTION pg_temp.apply(uuid, timestamptz, text, jsonb) TO PUBLIC;
@@ -127,8 +128,8 @@ SELECT throws_ok(
 -- 7
 SELECT is(
   pg_temp.apply('67000000-0000-0000-0000-0000000000c1', '2026-12-01 10:00+00', 'replace', (SELECT expected FROM t_state)),
-  '{"inserted_count": 1, "skipped_count": 1, "deleted_count": 1}'::jsonb,
-  'replace deletes the unlocked shift, adds 1 shift, and skips the inactive employee');
+  '{"inserted_count": 1, "skipped_count": 0, "deleted_count": 1}'::jsonb,
+  'replace deletes the unlocked shift and adds 1 shift');
 -- 8
 SELECT is((SELECT count(*)::int FROM shifts WHERE id = '67000000-0000-0000-0000-0000000000a1'), 0,
   'the unlocked shift of the preview is deleted');
@@ -148,8 +149,8 @@ SELECT is((SELECT count(*)::int FROM shifts WHERE employee_id = '67000000-0000-0
 -- 13
 SELECT is(
   pg_temp.apply('67000000-0000-0000-0000-0000000000c1', '2026-12-01 10:00+00', 'merge', pg_temp.now_state()),
-  '{"inserted_count": 0, "skipped_count": 2, "deleted_count": 0}'::jsonb,
-  'merge with a fresh state skips the overlap and the inactive employee');
+  '{"inserted_count": 0, "skipped_count": 1, "deleted_count": 0}'::jsonb,
+  'merge with a fresh state skips the overlap');
 
 SET LOCAL role TO postgres;
 -- 14

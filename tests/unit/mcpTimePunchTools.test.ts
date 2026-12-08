@@ -154,6 +154,16 @@ describe('update_time_punch', () => {
     });
   });
 
+  it('clears the notes with an explicit null, in the preview and in the RPC', async () => {
+    const { ctx, recorded, tables } = setup();
+    tables.time_punches.find((p) => p.id === P1)!.notes = 'badge late';
+    const preview = await ok('update_time_punch', { punch_id: P1, notes: null, reason: 'clear note', preview: true }, ctx);
+    expect((preview.before as Row).notes).toBe('badge late');
+    expect((preview.after as Row).notes).toBeNull();
+    await ok('update_time_punch', { punch_id: P1, notes: null, reason: 'clear note', confirmed: true, preview_token: preview.preview_token }, ctx);
+    expect(recorded.rpcs.find((r) => r.name === 'mcp_update_time_punch')?.args.p_changes).toEqual({ notes: null });
+  });
+
   it('uses created_at as the stamp of a punch with no updated_at', async () => {
     const { ctx, recorded } = setup();
     await confirm('update_time_punch', { punch_id: P2, notes: 'fixed', reason: 'note' }, ctx);
@@ -228,10 +238,15 @@ describe('punch tools and other restaurants', () => {
     expect((await err('delete_time_punch', { punch_id: PX, reason: 'x', preview: true }, ctx)).code).toBe('NOT_FOUND');
   });
 
-  it('leaves a punch of another restaurant out of the nearby punches', async () => {
-    const { ctx } = setup();
+  it('leaves a punch of another restaurant out of the nearby punches, also with the same employee id', async () => {
+    const { ctx, tables } = setup();
+    // A foreign punch with the requested employee id, in the preview window.
+    const PY = 'a8888888-8888-4888-8888-888888888888';
+    tables.time_punches.push({ id: PY, restaurant_id: OTHER, employee_id: E1, punch_type: 'clock_in', punch_time: '2026-12-05T16:00:00Z', notes: null, created_at: STAMP, updated_at: STAMP });
     const data = await ok('create_time_punch', { employee_id: E1, punch_type: 'clock_out', punch_time: '2026-12-05T17:30', reason: 'x', preview: true }, ctx);
-    expect((data.nearby_punches as Row[]).map((p) => p.id)).not.toContain(PX);
+    const ids = (data.nearby_punches as Row[]).map((p) => p.id);
+    expect(ids).toEqual([P1, P2]);
+    expect(ids).not.toContain(PY);
   });
 });
 

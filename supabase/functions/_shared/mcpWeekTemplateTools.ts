@@ -102,6 +102,12 @@ function parseStoredTime(time: string): { hhmm: string; seconds: number; sortKey
   return { hhmm: `${hh}:${mm}`, seconds: Number(ss), sortKey: `${hh}:${mm}:${ss}` };
 }
 
+/** The HH:MM:SS key of a stored time, or the raw text when it is not valid. A read must not fail on it. */
+function clockKey(time: string): string {
+  const match = STORED_TIME_RE.exec(time);
+  return match ? `${match[1]}:${match[2]}:${match[3] ?? '00'}` : time;
+}
+
 function isValidDayOffset(snap: TemplateSnapshot): boolean {
   return Number.isInteger(snap.day_offset) && snap.day_offset >= 0 && snap.day_offset < DAYS_PER_WEEK;
 }
@@ -192,7 +198,9 @@ function entryView(snap: TemplateSnapshot, index: number, employees: Map<string,
     day: DAY_NAMES[snap.day_offset] ?? null,
     start: hhmmOf(snap.start_time),
     end: hhmmOf(snap.end_time),
-    overnight: snap.end_time <= snap.start_time,
+    // Compare the clock values, as buildShiftsFromTemplate does: HH:MM and
+    // HH:MM:SS of the same time are equal.
+    overnight: clockKey(snap.end_time) <= clockKey(snap.start_time),
     break_minutes: snap.break_duration,
     position: snap.position,
     employee_id: snap.employee_id,

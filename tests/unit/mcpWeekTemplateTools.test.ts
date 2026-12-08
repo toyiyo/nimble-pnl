@@ -116,6 +116,24 @@ describe('list_week_templates and get_week_template', () => {
     ]);
   });
 
+  it('marks overnight by the clock value, the same as the apply, for mixed HH:MM and HH:MM:SS', async () => {
+    const snaps = [
+      { ...SNAPS[0], start_time: '10:00', end_time: '10:00:00' },
+      { ...SNAPS[0], start_time: '09:00:00', end_time: '17:00' },
+    ];
+    const fake = setup({
+      tables: {
+        schedule_plan_templates: [{ id: T1, restaurant_id: RID, name: 'Mixed', shifts: snaps, shift_count: 2, created_at: '2026-11-01T00:00:00Z', updated_at: STAMP }],
+      },
+    });
+    const res = await call(fake, 'get_week_template', { template_id: T1 });
+    if (!res.ok) throw new Error('read failed');
+    const built = buildShiftsFromTemplate(snaps, '2026-12-07', TZ);
+    const nextDay = built.map((b) => b.end_time.slice(0, 10) !== b.start_time.slice(0, 10) || Date.parse(b.end_time) - Date.parse(b.start_time) >= 86_400_000);
+    expect((res.data.entries as Row[]).map((e) => e.overnight)).toEqual(nextDay);
+    expect((res.data.entries as Row[]).map((e) => e.overnight)).toEqual([true, false]);
+  });
+
   it('gives NOT_FOUND for a template of another restaurant', async () => {
     const res = await call(setup(), 'get_week_template', { template_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
     expect(res).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
@@ -188,9 +206,20 @@ describe('update_week_template', () => {
     [{ add: [{ employee_id: E1, day: 'mon', start: '9am', end: '10:00', position: 'S' }] }, 'INVALID_ARGUMENTS'],
     [{ add: [{ employee_id: E1, day: 'mon', start: '09:00', end: '09:00', position: 'S' }] }, 'INVALID_ARGUMENTS'],
     [{ update: [{ index: 0, employee_id: E3 }] }, 'EMPLOYEE_NOT_FOUND'],
+    [{ update: [{ index: -1, start: '08:00' }] }, 'INVALID_ARGUMENTS'],
+    [{ update: [{ index: 0, break_minutes: -5 }] }, 'INVALID_ARGUMENTS'],
+    [{ add: [{ employee_id: E1, day: 'mon', start: '09:00', end: '10:00', position: 'S', break_minutes: -1 }] }, 'INVALID_ARGUMENTS'],
+    [{ update: null }, 'INVALID_ARGUMENTS'],
+    [{ add: null }, 'INVALID_ARGUMENTS'],
+    [{ remove: null }, 'INVALID_ARGUMENTS'],
   ])('refuses %j with %s', async (change, code) => {
     const res = await call(setup(), 'update_week_template', { template_id: T1, ...change, preview: true });
     expect(res).toMatchObject({ ok: false, error: { code } });
+  });
+
+  it('accepts a break of 0 minutes', async () => {
+    const res = await call(setup(), 'update_week_template', { template_id: T1, update: [{ index: 0, break_minutes: 0 }], preview: true });
+    expect(res.ok).toBe(true);
   });
 
   it('gives STALE_PREVIEW and no write when the template changed after the preview', async () => {

@@ -269,6 +269,11 @@ const SQLSTATE_CODES: Record<string, string> = {
   '55P03': 'CONFLICT_RETRY',
 };
 
+/** True when failFromRpc has a tool error for the SQLSTATE of the error. */
+export function hasMappedSqlstate(error: { code?: string }): boolean {
+  return Object.prototype.hasOwnProperty.call(SQLSTATE_CODES, error.code ?? '');
+}
+
 /**
  * Throws the tool error of an RPC error by its SQLSTATE. An unknown SQLSTATE
  * throws a plain error, so the entry reports an internal error.

@@ -36,6 +36,8 @@ import {
   assertFreshBeforeEdit,
   type Client,
   fail,
+  failFromRpc,
+  hasMappedSqlstate,
   HHMM_RE,
   isPlainObject,
   MAX_TEXT,
@@ -332,14 +334,14 @@ function applyEdit(current: TemplateSnapshot[], edit: TemplateEdit, employees: M
   return next;
 }
 
-/** Maps the plain errors of the template RPCs (SQLSTATE P0001) to tool errors. */
+/**
+ * Maps the errors of the template RPCs to tool errors. The plain errors
+ * (SQLSTATE P0001) go by their message. A SQLSTATE in the shared map of
+ * failFromRpc goes through that map, so the lock codes give CONFLICT_RETRY.
+ */
 function failFromTemplateRpc(error: { code?: string; message?: string }): never {
   const message = error.message ?? '';
-  // The SQLSTATE codes of mcp_apply_week_template.
-  if (error.code === 'PT409') fail('STALE_PREVIEW', 'The template or the shifts of the week changed after the preview. Run the preview again.');
-  if (error.code === '42501') fail('TOOL_PERMISSION_DENIED', 'You do not have edit:scheduling for this restaurant.');
-  if (error.code === 'P0002') fail('NOT_FOUND', message);
-  if (error.code === '22023') fail('INVALID_ARGUMENTS', message);
+  if (hasMappedSqlstate(error)) failFromRpc(error, 'Week template write');
   if (/changed by another user/i.test(message)) fail('STALE_PREVIEW', 'The template changed after the preview. Run the preview again.');
   if (/not authorized/i.test(message)) fail('TOOL_PERMISSION_DENIED', 'You do not have edit:scheduling for this restaurant.');
   if (/not found/i.test(message)) fail('NOT_FOUND', message);

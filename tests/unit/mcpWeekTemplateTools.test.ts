@@ -340,6 +340,14 @@ describe('apply_week_template', () => {
     expect(confirm).toMatchObject({ ok: false, error: { code: 'STALE_PREVIEW' } });
   });
 
+  it.each(['40P01', '55P03'])('maps the lock error %s of mcp_apply_week_template to CONFLICT_RETRY', async (sqlstate) => {
+    const fake = setup({
+      rpc: { mcp_apply_week_template: () => ({ data: null, error: { code: sqlstate, message: 'canceling statement due to lock timeout' } }) },
+    }, WEEK_SHIFTS);
+    const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07' });
+    expect(confirm).toMatchObject({ ok: false, error: { code: 'CONFLICT_RETRY' } });
+  });
+
   it('refuses a template with more entries than the limit, with no conflict RPC', async () => {
     const big = Array.from({ length: TEMPLATE_MAX_ENTRIES + 1 }, (_, i) => ({ ...SNAPS[0], day_offset: i % 7 }));
     const fake = setup({

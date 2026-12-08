@@ -640,6 +640,7 @@ describe('tip tool reads', () => {
   it('reads the items and exclusions of the local draft only', async () => {
     const OTHER = '99999999-9999-4999-8999-999999999999';
     const FOREIGN = '5a999999-9999-4999-8999-999999999999';
+    const LOCAL_OTHER = '5b999999-9999-4999-8999-999999999999';
     const { ctx } = setup({
       splits: [
         { id: SPLIT, restaurant_id: RID, split_date: DAY, status: 'draft', total_amount: 5000, updated_at: STAMP },
@@ -653,9 +654,11 @@ describe('tip tool reads', () => {
       ],
       exclusions: [
         // Foreign exclusions that would leave out Bo: one under the foreign
-        // split, and one with the local split id but another restaurant.
+        // split, one with the local split id but another restaurant, and one
+        // of this restaurant under another split id.
         { tip_split_id: FOREIGN, restaurant_id: OTHER, employee_id: E2, reason: 'Foreign' },
         { tip_split_id: SPLIT, restaurant_id: OTHER, employee_id: E2, reason: 'Foreign' },
+        { tip_split_id: LOCAL_OTHER, restaurant_id: RID, employee_id: E2, reason: 'Other split' },
       ],
     });
     const data = await ok('allocate_tips', { split_date: DAY, total_amount: 120, preview: true }, ctx);

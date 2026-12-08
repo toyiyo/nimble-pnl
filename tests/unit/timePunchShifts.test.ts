@@ -243,6 +243,32 @@ describe('buildTimePunchShifts punch ids next to a break', () => {
     ]);
   });
 
+  it('gives the break_end id to the work after a break when clock_in, break_start and break_end share an instant', () => {
+    const punches = [
+      punch('in', 'e1', '2026-12-05T15:00:00Z', 'clock_in'),
+      punch('bs', 'e1', '2026-12-05T15:00:00Z', 'break_start'),
+      punch('be', 'e1', '2026-12-05T15:00:00Z', 'break_end'),
+      punch('out', 'e1', '2026-12-05T16:00:00Z', 'clock_out'),
+    ];
+    const bounds = restaurantDayBounds('2026-12-05', '2026-12-05', TZ);
+    const rows = buildTimePunchShifts([hourlyEmployee()], punches, bounds, TZ, 0);
+    const hour = rows.find((r) => r.hours === 1)!;
+    expect([hour.clock_in_punch_id, hour.clock_out_punch_id]).toEqual(['be', 'out']);
+  });
+
+  it('gives the clock_out id to the work before a clock_out at the instant of a later break_start', () => {
+    const punches = [
+      punch('in', 'e1', '2026-12-05T15:00:00Z', 'clock_in'),
+      punch('out', 'e1', '2026-12-05T16:00:00Z', 'clock_out'),
+      punch('in2', 'e1', '2026-12-05T16:00:00Z', 'clock_in'),
+      punch('bs', 'e1', '2026-12-05T16:00:00Z', 'break_start'),
+    ];
+    const bounds = restaurantDayBounds('2026-12-05', '2026-12-05', TZ);
+    const rows = buildTimePunchShifts([hourlyEmployee()], punches, bounds, TZ, 0);
+    const hour = rows.find((r) => r.hours === 1)!;
+    expect([hour.clock_in_punch_id, hour.clock_out_punch_id]).toEqual(['in', 'out']);
+  });
+
   it('keeps the ids of each employee apart when two employees punch at the same instant', () => {
     const punches = [
       punch('a-in', 'e1', '2026-12-05T15:00:00Z', 'clock_in'),

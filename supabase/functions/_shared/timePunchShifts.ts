@@ -15,7 +15,7 @@
  * never reads those totals, so this module skips that path.
  */
 
-import { parseWorkPeriods } from './labor/payrollCalculations.ts';
+import { parseWorkPeriods, type WorkPeriod } from './labor/payrollCalculations.ts';
 import { getEmployeeSnapshotForDate } from './labor/compensationCalculations.ts';
 import type {
   CompensationType,
@@ -60,9 +60,6 @@ export interface TimePunchShift {
  * uses that same day: an hourly snapshot gives `hourly_rate x hours`; salary,
  * contractor, and daily_rate give `null` (period-allocated, not per-shift).
  */
-const START_TYPES = ['clock_in', 'break_end'] as const;
-const END_TYPES = ['clock_out', 'break_start'] as const;
-
 export function buildTimePunchShifts(
   employees: Employee[],
   punches: TimePunch[],
@@ -99,23 +96,21 @@ export function buildTimePunchShifts(
     // A work period starts at a clock_in or at the break_end of a break, and
     // ends at a clock_out or at the break_start of a break. The id is the
     // punch on that edge, so a fix of a period next to a break edits the
-    // break punch.
-    const edgeId = (types: readonly string[], at: Date): string | null => {
-      const ms = at.getTime();
-      for (const type of types) {
-        const id = idsByTypeAndTime.get(`${type}|${ms}`);
-        if (id) return id;
-      }
-      return null;
-    };
+    // break punch. The parser pushes the periods in punch order, so a break
+    // period right before (or after) the work period tells which punch made
+    // the edge, also when two punch types share the instant.
+    const edgeId = (type: string, at: Date): string | null =>
+      idsByTypeAndTime.get(`${type}|${at.getTime()}`) ?? null;
+    const touches = (p: WorkPeriod | undefined, edge: 'startTime' | 'endTime', at: Date) =>
+      !!p?.isBreak && p[edge].getTime() === at.getTime();
 
-    for (const period of periods) {
-      if (period.isBreak) continue;
-      if (period.hours < minHours) continue;
+    periods.forEach((period, i) => {
+      if (period.isBreak) return;
+      if (period.hours < minHours) return;
       // The shift's clock-in decides the day, so a segment after a break past
       // midnight stays on the day the shift started.
       const clockIn = period.clockIn ?? period.startTime;
-      if (clockIn < bounds.start || clockIn > bounds.end) continue;
+      if (clockIn < bounds.start || clockIn > bounds.end) return;
 
       const day = ymdInTimeZone(clockIn, timeZone);
       const snapshot = getEmployeeSnapshotForDate(employee, day);
@@ -135,10 +130,14 @@ export function buildTimePunchShifts(
         hours: Number(period.hours.toFixed(4)),
         cost_cents,
         date: day,
-        clock_in_punch_id: edgeId(START_TYPES, period.startTime),
-        clock_out_punch_id: edgeId(END_TYPES, period.endTime),
+        clock_in_punch_id: touches(periods[i - 1], 'endTime', period.startTime)
+          ? edgeId('break_end', period.startTime)
+          : edgeId('clock_in', period.startTime),
+        clock_out_punch_id: touches(periods[i + 1], 'startTime', period.endTime)
+          ? edgeId('break_start', period.endTime)
+          : edgeId('clock_out', period.endTime),
       });
-    }
+    });
   }
 
   return shifts;

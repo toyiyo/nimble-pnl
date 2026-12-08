@@ -10,21 +10,6 @@ import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Checkbox } from '@/components/ui/checkbox';
 import { format, startOfDay, endOfDay } from 'date-fns';
-import { formatCurrencyFromCents, formatAppliedRuleLabel, ruleAppliesTo, calculateTipSplitByHours, calculateTipSplitByRole, filterTipEligible, calculateTipSplitEven, calculatePercentagePoolAllocations, calculateTipSplitWithGuarantees, type PercentageAllocationResult, type GuaranteedParticipant, type RoleAllocationRule, type TipShare } from '@/utils/tipPooling';
-import { hoursFromPunches, mergeManualHours } from '@/utils/tipHours';
-import { hasTipHours, missingTipParticipants, resolveTipParticipants, type MissingTipParticipant } from '@/utils/tipParticipants';
-import {
-  eligibleSignature,
-  exclusionsSaveBlock,
-  exclusionsToSend,
-  hoursSignature,
-  isTipGridEmployee,
-  leftOutWithReason,
-  reasonedExclusionIds,
-  tipBannerEmployeeIds,
-  type SplitExcluded,
-} from '@/utils/tipExclusions';
-import { shouldHydrateTipSettings, tipSettingsKey, type TipSettingsFields } from '@/utils/tipSettingsSync';
 import { useToast } from '@/hooks/use-toast';
 import { useTipPoolSettings, type TipSource, type ShareMethod, type SplitCadence, type PoolingModel } from '@/hooks/useTipPoolSettings';
 import { useTipContributionPools } from '@/hooks/useTipContributionPools';
@@ -60,6 +45,21 @@ import {
   TipExclusionsErrorAlert,
   TipLeftOutList,
 } from '@/components/tips/TipParticipantNotices';
+import { formatCurrencyFromCents, formatAppliedRuleLabel, ruleAppliesTo, calculateTipSplitByHours, calculateTipSplitByRole, filterTipEligible, calculateTipSplitEven, calculatePercentagePoolAllocations, calculateTipSplitWithGuarantees, type PercentageAllocationResult, type GuaranteedParticipant, type RoleAllocationRule, type TipShare } from '@/utils/tipPooling';
+import { hoursFromPunches, mergeManualHours } from '@/utils/tipHours';
+import { hasTipHours, missingTipParticipants, resolveTipParticipants, type MissingTipParticipant } from '@/utils/tipParticipants';
+import {
+  eligibleSignature,
+  exclusionsSaveBlock,
+  exclusionsToSend,
+  hoursSignature,
+  isTipGridEmployee,
+  leftOutWithReason,
+  reasonedExclusionIds,
+  tipBannerEmployeeIds,
+  type SplitExcluded,
+} from '@/utils/tipExclusions';
+import { shouldHydrateTipSettings, tipSettingsKey, type TipSettingsFields } from '@/utils/tipSettingsSync';
 import { bufferPunchFetchRange } from '@/utils/punchWindow';
 import { Info, Settings, RefreshCw, Clock, DollarSign } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
@@ -219,9 +219,7 @@ export function Tips() {
     setIsResumingDraft(false);   // Allow Effect 2 to repopulate from the new date's punches
     setAutoCalculatedHours({});
     setHoursByEmployee({});
-    setSplitExcluded({});
-    resetExclusionSeed();
-    setResumedSplitId(null);
+    resetSplitExclusions(null);
   };
 
   // Navigate to Daily Entry for a specific day (from Overview timeline click)
@@ -502,13 +500,20 @@ export function Tips() {
     setSplitExcluded,
   });
 
-  // A resumed split and its exclusions belong to one restaurant. Clear them
-  // when the user picks another restaurant.
-  useResetOnChange(restaurantId, () => {
-    setResumedSplitId(null);
+  /**
+   * Start the exclusions of a new split: drop the include state of the last
+   * split, seed again, and point the seed at `nextSplitId` (null: today's
+   * split). A missed step leaks the exclusions of one split into another.
+   */
+  const resetSplitExclusions = (nextSplitId: string | null) => {
     setSplitExcluded({});
     resetExclusionSeed();
-  });
+    setResumedSplitId(nextSplitId);
+  };
+
+  // A resumed split and its exclusions belong to one restaurant. Clear them
+  // when the user picks another restaurant.
+  useResetOnChange(restaurantId, () => resetSplitExclusions(null));
 
   const resolvedParticipants = useMemo(
     () =>
@@ -677,9 +682,7 @@ export function Tips() {
     });
 
     // Load this split's saved exclusions, not the ones of the last split.
-    setSplitExcluded({});
-    resetExclusionSeed();
-    setResumedSplitId(split.id);
+    resetSplitExclusions(split.id);
 
     // Set flag to prevent hours recalculation from overwriting saved hours
     setIsResumingDraft(true);

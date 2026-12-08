@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildTimePunchShifts, openPunchRows, punchesUpTo, rawPunchRows } from '../../supabase/functions/_shared/timePunchShifts';
+import { buildTimePunchShifts, openPunchRows, punchesUpTo, rawPunchRows, withoutOpenShiftSegments } from '../../supabase/functions/_shared/timePunchShifts';
 import { restaurantDayBounds } from '../../supabase/functions/_shared/restaurantDate';
 import type { LaborEmployee as Employee, LaborTimePunch as TimePunch } from '../../supabase/functions/_shared/labor/types';
 
@@ -119,6 +119,33 @@ describe('openPunchRows', () => {
     const open = openPunchRows(employees, punches, BOUNDS, TZ, NOW);
     expect(closed.map((s) => s.clock_in_punch_id)).toEqual(['p1']);
     expect(open.map((s) => s.clock_in_punch_id)).toEqual(['p3']);
+  });
+
+  it('takes the segment before a break of an open shift out of the closed rows, and keeps an earlier shift', () => {
+    // Ana: a closed shift, then an open shift with a closed break. Bo: a
+    // closed shift only. At 10 PM (04:00Z), the open shift has 5.5 h so far.
+    const punches = [
+      punch('a1', 'e1', '2026-12-05T13:00:00Z', 'clock_in'),
+      punch('a2', 'e1', '2026-12-05T17:00:00Z', 'clock_out'),
+      punch('a3', 'e1', '2026-12-05T22:00:00Z', 'clock_in'),
+      punch('a4', 'e1', '2026-12-06T00:00:00Z', 'break_start'),
+      punch('a5', 'e1', '2026-12-06T00:30:00Z', 'break_end'),
+      punch('b1', 'e2', '2026-12-05T14:00:00Z', 'clock_in'),
+      punch('b2', 'e2', '2026-12-05T20:00:00Z', 'clock_out'),
+    ];
+    const built = buildTimePunchShifts(employees, punchesUpTo(punches, NOW), BOUNDS, TZ, 0);
+    // The parser gives a row for the segment a3 to a4.
+    expect(built.map((s) => s.clock_in_punch_id).sort()).toEqual(['a1', 'a3', 'b1']);
+    const open = openPunchRows(employees, punches, BOUNDS, TZ, NOW);
+    expect(open).toEqual([expect.objectContaining({ employee_id: 'e1', hours_so_far: 5.5 })]);
+
+    const closed = withoutOpenShiftSegments(built, open);
+    expect(closed.map((s) => s.clock_in_punch_id).sort()).toEqual(['a1', 'b1']);
+  });
+
+  it('keeps each row when there is no open shift', () => {
+    const rows = [{ employee_id: 'e1', start_time: '2026-12-05T22:00:00.000Z' }];
+    expect(withoutOpenShiftSegments(rows, [])).toEqual(rows);
   });
 });
 

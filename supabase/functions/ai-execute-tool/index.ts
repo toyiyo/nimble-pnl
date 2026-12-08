@@ -21,7 +21,7 @@ import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
   buildConflictIndex, attachConflicts, loadNeighborShifts, loadShiftConflicts, withNeighbors,
 } from '../_shared/shiftConflictFlags.ts';
-import { buildTimePunchShifts, openPunchRows, punchesUpTo, rawPunchRows } from '../_shared/timePunchShifts.ts';
+import { buildTimePunchShifts, openPunchRows, punchesUpTo, rawPunchRows, withoutOpenShiftSegments } from '../_shared/timePunchShifts.ts';
 import { resolveRestaurantTimeZone } from '../_shared/timezone.ts';
 import {
   parseHourlySalesArgs,
@@ -2246,12 +2246,20 @@ async function executeGetTimePunches(
   // after now did not occur yet, so openPunchRows ignores it. The shifts use
   // the same cutoff, so a clock-out saved ahead of time does not show the
   // shift as complete and as open in one response. rawPunchRows keeps it.
+  // A segment before a break of an open shift is in hours_so_far, so it is
+  // not also a completed row. This runs before the count and the limit.
   const now = new Date();
-  const shiftPunches = args.include_open === true ? punchesUpTo(timePunches, now) : timePunches;
-  const shifts = buildTimePunchShifts(employees, shiftPunches, bounds, restaurantTimeZone, minHours);
   const openShifts = args.include_open === true
     ? openPunchRows(employees, timePunches, bounds, restaurantTimeZone, now)
     : undefined;
+  const builtShifts = buildTimePunchShifts(
+    employees,
+    openShifts ? punchesUpTo(timePunches, now) : timePunches,
+    bounds,
+    restaurantTimeZone,
+    minHours,
+  );
+  const shifts = openShifts ? withoutOpenShiftSegments(builtShifts, openShifts) : builtShifts;
   // include_punches: each raw punch with its id, for the punch write tools.
   // The work periods hide the break punches and a double clock-in.
   const rawPunches = args.include_punches === true

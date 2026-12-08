@@ -158,7 +158,9 @@ const HOUR_MS = 3_600_000;
  * `clock_out`, and the last `clock_in` is at most 16 h old and inside
  * `bounds`. This is the rule of `appendOpenShiftClockOuts`
  * (labor/openShiftPunches.ts). The rows of `buildTimePunchShifts` never hold
- * an open shift, so the two lists do not overlap.
+ * an open shift. A segment before a break of an open shift is a completed
+ * row: withoutOpenShiftSegments takes it out, so the two lists do not
+ * overlap.
  */
 export function openPunchRows(
   employees: Employee[],
@@ -232,6 +234,25 @@ export function openPunchRows(
     });
   }
   return rows.sort((a, b) => (a.start_time < b.start_time ? -1 : 1));
+}
+
+/**
+ * The completed rows without the segments of the open shifts. A break in an
+ * open shift closes a segment (clock-in to break start), and
+ * buildTimePunchShifts gives a row for it. hours_so_far of the open row
+ * already counts that time. The open shift starts at the last clock-in of
+ * the employee, so each segment of that employee that starts at or after
+ * it is part of the open shift. The earlier shifts stay.
+ */
+export function withoutOpenShiftSegments<T extends { employee_id: string; start_time: string }>(
+  shifts: T[],
+  openRows: { employee_id: string; start_time: string }[],
+): T[] {
+  const openStart = new Map(openRows.map((o) => [o.employee_id, Date.parse(o.start_time)]));
+  return shifts.filter((s) => {
+    const start = openStart.get(s.employee_id);
+    return start === undefined || Date.parse(s.start_time) < start;
+  });
 }
 
 /** One raw punch, for update_time_punch and delete_time_punch. */

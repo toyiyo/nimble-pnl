@@ -123,7 +123,10 @@ second punch.
 **D9. `get_time_punches` gets `include_open` and `include_punches`.** With
 `include_open: true`, the result adds a separate `open_shifts` list. Each row
 has `open: true` (F15). An open shift counts when its clock-in is inside the
-period and at most 16 h old: the rule of `appendOpenShiftClockOuts`. With
+period and at most 16 h old: the rule of `appendOpenShiftClockOuts`. A punch
+after now did not occur yet, so the open list and the completed list use the
+same cutoff. A segment before a break of an open shift is in `hours_so_far`,
+so it is not also a row of `shifts`. With
 `include_punches: true`, the result adds `punches`: each raw punch with its id,
 so the punch write tools can reach a break punch or a double clock-in.
 

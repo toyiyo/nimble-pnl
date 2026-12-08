@@ -1,8 +1,8 @@
--- mcp_deactivate_employee (20261208160000, 20261208180000): the
+-- mcp_deactivate_employee (20261208160000, 20261208180000, 20261208190100): the
 -- set_employee_status connector tool cancels only the shifts that the preview
 -- showed, and gives PT409 when a preview shift changed after the preview.
 BEGIN;
-SELECT plan(12);
+SELECT plan(13);
 
 SET LOCAL client_min_messages TO WARNING;
 SET LOCAL role TO postgres;
@@ -61,6 +61,14 @@ SELECT ok(
 
 SELECT ok(to_regprocedure('public.mcp_deactivate_employee(uuid,uuid,text,date,uuid[])') IS NULL,
   'the old uuid[] version is gone');
+
+-- The activity lock comes before the shift row locks, in the order of
+-- mcp_swap_shifts, so a swap and a deactivation cannot deadlock.
+SELECT ok(
+  (SELECT strpos(d, 'employee_activity_lock_key') > 0
+      AND strpos(d, 'employee_activity_lock_key') < strpos(d, 's.start_time > now()')
+   FROM (SELECT pg_get_functiondef('public.mcp_deactivate_employee(uuid,uuid,text,date,jsonb)'::regprocedure) AS d) f),
+  'the activity lock comes before the shift locks');
 
 -- The (id, updated_at) pairs of the preview: s1 with its stamp now, and s1
 -- with an old stamp (a shift that changed after the preview).

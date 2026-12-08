@@ -387,6 +387,26 @@ describe('apply_week_template', () => {
     expect(confirm).toMatchObject({ ok: true, data: { inserted_count: 1, skipped_count: 2, deleted_count: 0 } });
   });
 
+  it('says that nothing changed when a merge writes no row', async () => {
+    const fake = setup({
+      rpc: { mcp_apply_week_template: () => ({ data: { inserted_count: 0, skipped_count: 2, deleted_count: 0 }, error: null }) },
+    }, WEEK_SHIFTS);
+    const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07', mode: 'merge' });
+    expect(confirm).toMatchObject({
+      ok: true,
+      data: { changed: false, inserted_count: 0, deleted_count: 0, message: 'Each entry overlaps a shift of the week. Nothing changed.' },
+    });
+  });
+
+  it('keeps changed true when a merge adds a shift', async () => {
+    const fake = setup({
+      rpc: { mcp_apply_week_template: () => ({ data: { inserted_count: 1, skipped_count: 1, deleted_count: 0 }, error: null }) },
+    }, WEEK_SHIFTS);
+    const { confirm } = await previewThenConfirm(fake, 'apply_week_template', { template_id: T1, week_start: '2026-12-07', mode: 'merge' });
+    expect(confirm).toMatchObject({ ok: true, data: { changed: true } });
+    expect((confirm as { data: Record<string, unknown> }).data.message).toBeUndefined();
+  });
+
   it('maps the PT409 of mcp_apply_week_template to STALE_PREVIEW', async () => {
     const fake = setup({
       rpc: { mcp_apply_week_template: () => ({ data: null, error: { code: 'PT409', message: 'The shifts of the week changed after the preview.' } }) },

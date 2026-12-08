@@ -204,6 +204,30 @@ describe('allocate_tips', () => {
     expect(error.code).toBe('INVALID_ARGUMENTS');
   });
 
+  it('refuses a negative total, and does not take its absolute value', async () => {
+    const { ctx, recorded } = setup();
+    const error = await err('allocate_tips', { split_date: DAY, total_amount: -100, preview: true }, ctx);
+    expect(error.code).toBe('INVALID_ARGUMENTS');
+    expect(error.message).toBe('total_amount must be a dollar amount of 0 or more.');
+    expect(recorded.rpcs).toHaveLength(0);
+  });
+
+  it('refuses a null or missing total', async () => {
+    const { ctx } = setup();
+    for (const args of [{ total_amount: null }, {}]) {
+      const error = await err('allocate_tips', { split_date: DAY, ...args, preview: true }, ctx);
+      expect(error.code).toBe('INVALID_ARGUMENTS');
+    }
+  });
+
+  it('refuses a $0 total, as the Tips page saves no $0 split', async () => {
+    const { ctx, recorded } = setup();
+    const error = await err('allocate_tips', { split_date: DAY, total_amount: 0, preview: true }, ctx);
+    expect(error.code).toBe('INVALID_ARGUMENTS');
+    expect(error.message).toBe('total_amount must be more than $0. There are no tips to split.');
+    expect(recorded.rpcs).toHaveLength(0);
+  });
+
   it('refuses a preview in which no employee gets a share of a total above $0', async () => {
     const { ctx, recorded } = setup({ team: [] });
     const error = await err('allocate_tips', { split_date: '2026-12-01', total_amount: 250, preview: true }, ctx);
@@ -611,6 +635,34 @@ describe('tip tool reads', () => {
   it('names employee_ids[i] for a bad id', async () => {
     const error = await err('set_tip_pool_participants', { employee_ids: [E1, 'nope'], preview: true }, setup().ctx);
     expect(error.message).toBe('employee_ids[1] must be a UUID.');
+  });
+
+  it('reads the items and exclusions of the local draft only', async () => {
+    const OTHER = '99999999-9999-4999-8999-999999999999';
+    const FOREIGN = '5a999999-9999-4999-8999-999999999999';
+    const { ctx } = setup({
+      splits: [
+        { id: SPLIT, restaurant_id: RID, split_date: DAY, status: 'draft', total_amount: 5000, updated_at: STAMP },
+        { id: FOREIGN, restaurant_id: OTHER, split_date: DAY, status: 'draft', total_amount: 9000, updated_at: STAMP },
+      ],
+      items: [
+        { tip_split_id: SPLIT, employee_id: E1, amount: 2500, hours_worked: 5 },
+        { tip_split_id: SPLIT, employee_id: E2, amount: 2500, hours_worked: 5 },
+        // A foreign item that would change the hours of Ana.
+        { tip_split_id: FOREIGN, employee_id: E1, amount: 9000, hours_worked: 1 },
+      ],
+      exclusions: [
+        // Foreign exclusions that would leave out Bo: one under the foreign
+        // split, and one with the local split id but another restaurant.
+        { tip_split_id: FOREIGN, restaurant_id: OTHER, employee_id: E2, reason: 'Foreign' },
+        { tip_split_id: SPLIT, restaurant_id: OTHER, employee_id: E2, reason: 'Foreign' },
+      ],
+    });
+    const data = await ok('allocate_tips', { split_date: DAY, total_amount: 120, preview: true }, ctx);
+    expect((data.existing_split as Row).id).toBe(SPLIT);
+    const shares = (data.shares as Row[]).map((s) => [(s.employee as Row).name, s.hours]);
+    expect(shares).toEqual(expect.arrayContaining([['Ana', 5], ['Bo', 5]]));
+    expect(data.excluded).toEqual([]);
   });
 
   it('never reads a split, an item, or an exclusion of another restaurant', async () => {

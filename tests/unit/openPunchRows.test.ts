@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildTimePunchShifts, openPunchRows, rawPunchRows } from '../../supabase/functions/_shared/timePunchShifts';
+import { buildTimePunchShifts, openPunchRows, punchesUpTo, rawPunchRows } from '../../supabase/functions/_shared/timePunchShifts';
 import { restaurantDayBounds } from '../../supabase/functions/_shared/restaurantDate';
 import type { LaborEmployee as Employee, LaborTimePunch as TimePunch } from '../../supabase/functions/_shared/labor/types';
 
@@ -73,6 +73,40 @@ describe('openPunchRows', () => {
       punch('p3', 'e3', '2026-12-05T06:30:00Z', 'clock_in'),
     ];
     expect(openPunchRows(employees, punches, BOUNDS, TZ, NOW)).toEqual([]);
+  });
+
+  it('gives no open row when a clock-out follows the last clock-in, also with a later orphan break start', () => {
+    // 8:00 AM to 4:00 PM in Chicago, then a stray break start at 8:00 PM.
+    const punches = [
+      punch('p1', 'e1', '2026-12-05T14:00:00Z', 'clock_in'),
+      punch('p2', 'e1', '2026-12-05T22:00:00Z', 'clock_out'),
+      punch('p3', 'e1', '2026-12-06T02:00:00Z', 'break_start'),
+    ];
+    expect(openPunchRows(employees, punches, BOUNDS, TZ, NOW)).toEqual([]);
+  });
+
+  it('keeps an open shift whose last punch is a break start after a clock-in', () => {
+    const punches = [
+      punch('p1', 'e1', '2026-12-05T14:00:00Z', 'clock_in'),
+      punch('p2', 'e1', '2026-12-05T22:00:00Z', 'clock_out'),
+      punch('p3', 'e1', '2026-12-06T00:00:00Z', 'clock_in'),
+      punch('p4', 'e1', '2026-12-06T03:00:00Z', 'break_start'),
+    ];
+    const rows = openPunchRows(employees, punches, BOUNDS, TZ, NOW);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ clock_in_punch_id: 'p3', hours_so_far: 3, on_break: true });
+  });
+
+  it('with the punchesUpTo cutoff, a clock-out saved ahead of time gives an open row and no closed shift', () => {
+    const punches = [
+      punch('p1', 'e1', '2026-12-05T22:00:00Z', 'clock_in'),
+      punch('p2', 'e1', '2026-12-06T05:00:00Z', 'clock_out'),
+    ];
+    expect(punchesUpTo(punches, NOW).map((p) => p.id)).toEqual(['p1']);
+    expect(buildTimePunchShifts(employees, punchesUpTo(punches, NOW), BOUNDS, TZ, 0)).toEqual([]);
+    expect(openPunchRows(employees, punches, BOUNDS, TZ, NOW)).toHaveLength(1);
+    // Without the cutoff, the same shift is also a closed shift.
+    expect(buildTimePunchShifts(employees, punches, BOUNDS, TZ, 0)).toHaveLength(1);
   });
 
   it('does not overlap the closed rows of buildTimePunchShifts', () => {

@@ -125,6 +125,16 @@ export function buildTimePunchShifts(
   return shifts;
 }
 
+/**
+ * The punches at or before `now`. A punch after now (a clock-out saved ahead
+ * of time) did not occur yet. openPunchRows uses this cutoff, and a caller
+ * that lists the closed shifts next to the open shifts must use it too, or
+ * one shift shows as closed and as open.
+ */
+export function punchesUpTo<T extends { punch_time: string }>(punches: T[], now: Date): T[] {
+  return punches.filter((p) => new Date(p.punch_time).getTime() <= now.getTime());
+}
+
 /** An open shift: the employee is clocked in now. */
 export interface OpenPunchRow {
   open: true;
@@ -160,7 +170,7 @@ export function openPunchRows(
   const employeesById = new Map(employees.map((e) => [e.id, e]));
   // A punch after now (a clock-out saved ahead of time) did not occur yet,
   // so it does not close the shift. rawPunchRows still lists it.
-  const past = punches.filter((p) => new Date(p.punch_time).getTime() <= now.getTime());
+  const past = punchesUpTo(punches, now);
   const byEmployee = new Map<string, TimePunch[]>();
   for (const punch of past) {
     const list = byEmployee.get(punch.employee_id) ?? [];
@@ -186,6 +196,9 @@ export function openPunchRows(
     if (!last || last.punch_type === 'clock_out') continue;
     const clockInIndex = sorted.map((p) => p.punch_type).lastIndexOf('clock_in');
     if (clockInIndex < 0) continue;
+    // A clock_out after the last clock_in closes that shift. A later punch
+    // (an orphan break_start) does not open it again.
+    if (sorted.slice(clockInIndex + 1).some((p) => p.punch_type === 'clock_out')) continue;
     const clockIn = sorted[clockInIndex];
     const start = new Date(clockIn.punch_time);
     const age = now.getTime() - start.getTime();

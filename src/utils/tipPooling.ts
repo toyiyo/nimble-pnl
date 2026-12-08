@@ -9,7 +9,10 @@ import {
 } from '../../supabase/functions/_shared/labor/tipSplitMath';
 
 // The full-pool math lives in supabase/functions/_shared/labor/tipSplitMath.ts,
-// so the MCP tool allocate_tips gives the same shares as this page.
+// so this page and the MCP tool allocate_tips use the same allocator. The
+// allocator gives an extra cent by the order of the participants. This page
+// sorts by name and the tool sorts by name and id, so two people with the
+// same name and the same hours can get that cent in a different order.
 export * from '../../supabase/functions/_shared/labor/tipSplitMath';
 
 /**

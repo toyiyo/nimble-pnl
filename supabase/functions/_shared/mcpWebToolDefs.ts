@@ -432,7 +432,7 @@ export const TIP_TOOL_DEFINITIONS: ToolDefinition[] = [
       type: 'object',
       properties: {
         split_date: { type: 'string', format: 'date', description: 'The restaurant day, YYYY-MM-DD.' },
-        total_amount: { type: 'number', description: 'The tips to split, in dollars.' },
+        total_amount: { type: 'number', description: 'The tips to split, in dollars. Must be more than $0.' },
         share_method: {
           type: 'string',
           enum: ['hours', 'manual'],

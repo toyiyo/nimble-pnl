@@ -229,6 +229,8 @@ function readIdList(args: Row, key: string): string[] {
 function readAllocate(args: Row): AllocateInput {
   const day = requireDay(args, 'split_date');
   const totalCents = readCents(args.total_amount, 'total_amount');
+  // The Tips page saves a split only for a total above $0 (its review step).
+  if (totalCents === 0) fail('INVALID_ARGUMENTS', 'total_amount must be more than $0. There are no tips to split.');
   const method = args.share_method ?? null;
   if (method !== null && method !== 'hours' && method !== 'manual') {
     fail('INVALID_ARGUMENTS', 'share_method must be hours or manual. Use the Tips page for a role split.');

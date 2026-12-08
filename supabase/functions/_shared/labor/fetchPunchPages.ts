@@ -15,6 +15,9 @@ const MAX_PUNCH_PAGES = 200;
  * The pages use keyset paging on (punch_time, id). Offset paging can skip or
  * repeat a punch when a clock-in is written between two pages. The result is
  * sorted by (punch_time, id).
+ *
+ * `options.employeeIds` limits the read to these employees. The ids go in the
+ * URL, so the caller keeps the list short (about 100 ids).
  */
 export async function fetchPunchPages(
   // deno-lint-ignore no-explicit-any
@@ -23,21 +26,24 @@ export async function fetchPunchPages(
   restaurantId: string,
   startIso: string,
   endIso: string,
+  options: { employeeIds?: readonly string[] } = {},
 ): Promise<LaborTimePunch[]> {
+  const { employeeIds } = options;
   let result;
   try {
     result = await fetchAllRowsKeyset<LaborTimePunch, 'punch_time'>(
-      (after, pageSize) =>
-        keysetPage<LaborTimePunch>(
-          (supabase.from('time_punches') as LoaderQuery)
-            .select('id, employee_id, restaurant_id, punch_time, punch_type')
-            .eq('restaurant_id', restaurantId)
-            .gte('punch_time', startIso)
-            .lte('punch_time', endIso),
+      (after, pageSize) => {
+        let query = (supabase.from('time_punches') as LoaderQuery)
+          .select('id, employee_id, restaurant_id, punch_time, punch_type')
+          .eq('restaurant_id', restaurantId);
+        if (employeeIds) query = query.in('employee_id', [...employeeIds]);
+        return keysetPage<LaborTimePunch>(
+          query.gte('punch_time', startIso).lte('punch_time', endIso),
           'punch_time',
           after,
           pageSize,
-        ),
+        );
+      },
       'punch_time',
       { pageSize: PUNCH_PAGE_SIZE, maxPages: MAX_PUNCH_PAGES },
     );

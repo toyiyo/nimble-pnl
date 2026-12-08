@@ -2612,6 +2612,7 @@ async function executeGetTipSummary(
       tz: restaurantTimeZone,
       eligible_with_hours_not_in_pool: eligibleWithHoursNotInPool,
       ...(gapCheck.error ? { eligible_with_hours_not_in_pool_error: gapCheck.error } : {}),
+      ...(gapCheck.note ? { eligible_with_hours_not_in_pool_note: gapCheck.note } : {}),
     },
     evidence: [
       { table: 'tip_splits', summary: `${allSplits.length} tip splits from ${startDateStr} to ${endDateStr}` },
@@ -2619,7 +2620,7 @@ async function executeGetTipSummary(
         table: 'time_punches',
         summary: eligibleWithHoursNotInPool
           ? `${eligibleWithHoursNotInPool.length} tip-eligible employee-days with hours and no share (${restaurantTimeZone} days)`
-          : `The check for tip-eligible employees with hours and no share failed: ${gapCheck.error}`,
+          : gapCheck.note ?? `The check for tip-eligible employees with hours and no share failed: ${gapCheck.error}`,
       },
     ],
   };

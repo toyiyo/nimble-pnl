@@ -176,4 +176,8 @@ describe('executeGetTipSummary', () => {
     expect(body).toMatch(/eligible_with_hours_not_in_pool: eligibleWithHoursNotInPool/);
     expect(body).toMatch(/eligible_with_hours_not_in_pool_error: gapCheck\.error/);
   });
+
+  it('reports the skip note of a long range next to a null list', () => {
+    expect(body).toMatch(/eligible_with_hours_not_in_pool_note: gapCheck\.note/);
+  });
 });

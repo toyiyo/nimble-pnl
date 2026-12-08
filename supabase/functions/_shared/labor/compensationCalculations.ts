@@ -129,14 +129,12 @@ const HISTORY_STORABLE_TYPES: ReadonlySet<CompensationType> = new Set<Compensati
  *   entries of other types keep the past type changes. When no entry has the
  *   current type, every entry is stale: the change to the current type wrote
  *   no history row, so the current record governs every date.
- * - Current type that history cannot store (daily_rate): no entry can have
- *   the current type, so a type mismatch does not make an entry stale. The
- *   resolver uses plain date order on all entries. The history does not record
- *   the date of the change to daily_rate. Thus the daily rate governs only the
- *   dates before the oldest entry, and an employee with no history. A date on
- *   or after an entry uses that entry, so a past day keeps its past rate.
- *   Limit: a day after the change to daily_rate also uses the newest entry
- *   until history can store a daily_rate row.
+ * - Current type that history cannot store (daily_rate): the history does not
+ *   record the date of the change to daily_rate. An older row of another type
+ *   would then govern every later day, for example a salary that costs money
+ *   on a day with no punches. Thus the current record governs every date.
+ *   Limit: a past day before the change also uses the daily rate, until
+ *   history can store a daily_rate row with its effective date.
  */
 export function resolveCompensationForDate(
   employee: LaborEmployee,
@@ -144,13 +142,12 @@ export function resolveCompensationForDate(
 ): CompensationSnapshot {
   const dateStr = normalizeDateString(targetDate);
   const history = getSortedHistory(employee);
-  let trusted = history;
-  if (HISTORY_STORABLE_TYPES.has(employee.compensation_type)) {
-    const newestCurrent = history.findIndex(
-      h => h.compensation_type === employee.compensation_type
-    );
-    trusted = newestCurrent === -1 ? [] : history.slice(newestCurrent);
-  }
+  // A type that history cannot store has no row of the current type, so
+  // findIndex gives -1 and no row is trusted.
+  const newestCurrent = HISTORY_STORABLE_TYPES.has(employee.compensation_type)
+    ? history.findIndex(h => h.compensation_type === employee.compensation_type)
+    : -1;
+  const trusted = newestCurrent === -1 ? [] : history.slice(newestCurrent);
   const entry = trusted.find(h => h.effective_date <= dateStr);
 
   const snapshot: CompensationSnapshot = {

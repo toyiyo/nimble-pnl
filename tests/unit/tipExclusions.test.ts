@@ -34,21 +34,31 @@ describe('exclusionsToStore', () => {
 describe('exclusionsToSend', () => {
   it('sends nothing when there is no reason and no stored row', () => {
     // The save then does not touch tip_split_exclusions at all.
-    expect(exclusionsToSend({ a: '' }, 0)).toBeUndefined();
+    expect(exclusionsToSend({ a: '' }, 0, true)).toBeUndefined();
   });
 
   it('sends an empty list when stored rows must be deleted', () => {
-    expect(exclusionsToSend({}, 2)).toEqual([]);
+    expect(exclusionsToSend({}, 2, false)).toEqual([]);
   });
 
   it('sends the reasons when there are some', () => {
-    expect(exclusionsToSend({ a: 'trainee' }, 0)).toEqual([{ employee_id: 'a', reason: 'trainee' }]);
+    expect(exclusionsToSend({ a: 'trainee' }, 0, false)).toEqual([{ employee_id: 'a', reason: 'trainee' }]);
   });
 
-  it('sends an empty list when the stored rows are unknown (no split id yet)', () => {
+  it('sends an empty list when the stored rows are unknown and the user changed them', () => {
     // Right after the first save, the page has no split id, but the save
     // updates the split of that date. A "Put back" must delete its stored row.
-    expect(exclusionsToSend({ a: '' }, null)).toEqual([]);
+    expect(exclusionsToSend({ a: '' }, null, true)).toEqual([]);
+  });
+
+  it('sends nothing when the stored rows are unknown and the user changed none', () => {
+    // Another editor can create the split of that date with exclusions.
+    // The page did not load that split, so the save must keep its rows.
+    expect(exclusionsToSend({}, null, false)).toBeUndefined();
+  });
+
+  it('sends the reasons when the stored rows are unknown and the user left someone out', () => {
+    expect(exclusionsToSend({ a: 'trainee' }, null, true)).toEqual([{ employee_id: 'a', reason: 'trainee' }]);
   });
 });
 

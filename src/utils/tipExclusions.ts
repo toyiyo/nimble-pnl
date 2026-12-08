@@ -28,16 +28,21 @@ export function exclusionsToStore(excluded: SplitExcluded): TipSplitExclusionInp
  * tip_split_exclusions table at all.
  *
  * `storedCount` is null when the page knows no split id. The save can still
- * update a split of that date (for example right after the first save), so
- * the stored rows are unknown: send the list, also when it is empty, so a
- * "Put back" deletes the stored row.
+ * update a split of that date, so the stored rows are unknown. Then:
+ * - If the user changed the exclusions in this session (for example a "Put
+ *   back" right after the first save), send the list, also when it is empty.
+ * - If the user changed nothing, send undefined. Another editor can create
+ *   the split of that date with exclusions, and the save must keep them.
  */
 export function exclusionsToSend(
   excluded: SplitExcluded,
   storedCount: number | null,
+  changedInSession: boolean,
 ): TipSplitExclusionInput[] | undefined {
   const rows = exclusionsToStore(excluded);
-  return rows.length === 0 && storedCount === 0 ? undefined : rows;
+  if (rows.length > 0) return rows;
+  if (storedCount === null) return changedInSession ? rows : undefined;
+  return storedCount === 0 ? undefined : rows;
 }
 
 /** People left out with a reason, in employee list order, for the "Left out" list. */

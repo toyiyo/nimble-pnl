@@ -502,6 +502,13 @@ export function Tips() {
   // With no split id, the stored rows are unknown (null): the save then
   // sends the list, so a "Put back" deletes a stored row.
   const storedExclusionCount = exclusionSplitId ? savedExclusions.length : null;
+  // True after the user includes or leaves out a person for this split. With
+  // no split id, only a changed list replaces the stored rows of that date.
+  const [exclusionsChanged, setExclusionsChanged] = useState(false);
+  const noteExclusionChange = (employeeId: string) => {
+    markExclusionTouched(employeeId);
+    setExclusionsChanged(true);
+  };
 
   /**
    * Start the exclusions of a new split: drop the include state of the last
@@ -510,6 +517,7 @@ export function Tips() {
    */
   const resetSplitExclusions = (nextSplitId: string | null) => {
     setSplitExcluded({});
+    setExclusionsChanged(false);
     resetExclusionSeed();
     setResumedSplitId(nextSplitId);
   };
@@ -822,17 +830,17 @@ export function Tips() {
 
   /** Put a person that was left out with a reason back in the split. */
   const handlePutBack = (id: string) => {
-    markExclusionTouched(id);
+    noteExclusionChange(id);
     setSplitExcluded(prev => withoutIds(prev, new Set([id])));
     setShareResetKey(k => k + 1);
   };
 
-  // markExclusionTouched runs only when a change takes effect. A reason
+  // noteExclusionChange runs only when a change takes effect. A reason
   // dialog that the manager cancels changes nothing, so the saved reason of
   // that person still loads.
   const handleToggleParticipant = (emp: { id: string; name: string }, include: boolean) => {
     if (include) {
-      markExclusionTouched(emp.id);
+      noteExclusionChange(emp.id);
       setSplitExcluded(prev => withoutIds(prev, new Set([emp.id])));
       return;
     }
@@ -840,7 +848,7 @@ export function Tips() {
       setPendingExclusion(emp);
       return;
     }
-    markExclusionTouched(emp.id);
+    noteExclusionChange(emp.id);
     setSplitExcluded(prev => ({ ...prev, [emp.id]: '' }));
   };
 
@@ -854,7 +862,7 @@ export function Tips() {
       tip_source: tipSource,
       shares,
       status: 'approved',
-      exclusions: exclusionsToSend(excluded, storedExclusionCount),
+      exclusions: exclusionsToSend(excluded, storedExclusionCount, exclusionsChanged),
     }, {
       onSuccess: async (splitId) => {
         // Save percentage contribution data (server earnings + pool allocations)
@@ -930,7 +938,7 @@ export function Tips() {
       tip_source: tipSource,
       shares,
       status: 'draft',
-      exclusions: exclusionsToSend(excluded, storedExclusionCount),
+      exclusions: exclusionsToSend(excluded, storedExclusionCount, exclusionsChanged),
     }, {
       onSuccess: () => {
         toast({
@@ -1034,7 +1042,7 @@ export function Tips() {
           onCancel={() => setPendingExclusion(null)}
           onConfirm={(reason) => {
             if (pendingExclusion) {
-              markExclusionTouched(pendingExclusion.id);
+              noteExclusionChange(pendingExclusion.id);
               setSplitExcluded(prev => ({ ...prev, [pendingExclusion.id]: reason }));
             }
             setPendingExclusion(null);

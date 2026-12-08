@@ -40,7 +40,7 @@ describe('useSeededExclusions', () => {
     expect(result.current.pending).toBe(false);
     expect(result.current.excluded).toEqual({ trainee: 'trainee shift' });
     // The save sends the stored row again, so the replace keeps it.
-    expect(exclusionsToSend(result.current.excluded, STORED.length)).toEqual([
+    expect(exclusionsToSend(result.current.excluded, STORED.length, false)).toEqual([
       { employee_id: 'trainee', reason: 'trainee shift' },
     ]);
   });

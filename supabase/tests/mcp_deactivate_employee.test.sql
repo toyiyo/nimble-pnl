@@ -1,8 +1,8 @@
--- mcp_deactivate_employee (20261208160000, 20261208180000, 20261208190100): the
--- set_employee_status connector tool cancels only the shifts that the preview
--- showed, and gives PT409 when a preview shift changed after the preview.
+-- mcp_deactivate_employee (20261208160000, 20261208180000, 20261208190100,
+-- 20261208190200): the set_employee_status connector tool cancels only the
+-- shifts that the preview showed, and gives PT409 when a preview shift changed after the preview.
 BEGIN;
-SELECT plan(13);
+SELECT plan(14);
 
 SET LOCAL client_min_messages TO WARNING;
 SET LOCAL role TO postgres;
@@ -69,6 +69,14 @@ SELECT ok(
       AND strpos(d, 'employee_activity_lock_key') < strpos(d, 's.start_time > now()')
    FROM (SELECT pg_get_functiondef('public.mcp_deactivate_employee(uuid,uuid,text,date,jsonb)'::regprocedure) AS d) f),
   'the activity lock comes before the shift locks');
+
+-- The employee row lock is FOR NO KEY UPDATE. A swap holds the activity lock,
+-- and its foreign-key check takes KEY SHARE on the employee row. FOR UPDATE
+-- conflicts with KEY SHARE and gives a deadlock. FOR NO KEY UPDATE does not.
+SELECT ok(
+  (SELECT d ~ 'FROM public\.employees e\s+WHERE e\.id = p_employee_id AND e\.restaurant_id = p_restaurant_id\s+FOR NO KEY UPDATE;'
+   FROM (SELECT pg_get_functiondef('public.mcp_deactivate_employee(uuid,uuid,text,date,jsonb)'::regprocedure) AS d) f),
+  'the employee row lock is FOR NO KEY UPDATE, so the foreign-key check of a swap does not wait for it');
 
 -- The (id, updated_at) pairs of the preview: s1 with its stamp now, and s1
 -- with an old stamp (a shift that changed after the preview).

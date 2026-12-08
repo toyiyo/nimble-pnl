@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { EmployeeDialog } from '@/components/EmployeeDialog';
-import type { EmployeeStatus } from '@/types/scheduling';
+import type { Employee, EmployeeStatus } from '@/types/scheduling';
 
 const updateMock = vi.fn().mockResolvedValue({ id: 'emp-1' });
 const createMock = vi.fn().mockResolvedValue({ id: 'emp-1' });
@@ -90,7 +90,12 @@ vi.mock('@/integrations/supabase/client', () => {
 });
 
 type EmpOverrides = Partial<{ status: EmployeeStatus; is_active: boolean; tip_eligible: boolean | null; position: string }>;
-const makeEmployee = (overrides: EmpOverrides) => ({
+/**
+ * An Employee row as the database returns it. A legacy row can hold a null
+ * tip_eligible, which the Employee type does not allow.
+ */
+type EmployeeRow = Omit<Employee, 'tip_eligible'> & { tip_eligible?: boolean | null };
+const makeEmployee = (overrides: EmpOverrides): EmployeeRow => ({
   id: 'emp-1',
   restaurant_id: 'r1',
   name: 'Alex Valdez',
@@ -105,13 +110,13 @@ const makeEmployee = (overrides: EmpOverrides) => ({
   ...overrides,
 });
 
-function renderEdit(employee: ReturnType<typeof makeEmployee>) {
+function renderEdit(employee: EmployeeRow) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: Infinity } },
   });
   return render(
     <QueryClientProvider client={qc}>
-      <EmployeeDialog open onOpenChange={vi.fn()} restaurantId="r1" employee={employee as any} /> {/* eslint-disable-line @typescript-eslint/no-explicit-any -- the test fixture omits optional Employee fields (e.g. notes, date_of_birth) */}
+      <EmployeeDialog open onOpenChange={vi.fn()} restaurantId="r1" employee={employee as Employee} />
     </QueryClientProvider>,
   );
 }

@@ -36,4 +36,27 @@ describe('omitIdleInactive', () => {
   it('keeps a row whose employee is not in the list', () => {
     expect(omitIdleInactive([], [row('unknown', 0, 0)])).toHaveLength(1);
   });
+
+  it('reads the status when is_active is absent', () => {
+    const out = omitIdleInactive(
+      [
+        { id: 'status-active', status: 'active' },
+        { id: 'status-inactive', status: 'inactive' },
+      ],
+      [row('status-active', 0, 0), row('status-inactive', 0, 0)],
+    );
+    expect(out.map((r) => r.employee_id)).toEqual(['status-active']);
+  });
+
+  it('treats a null status and a null is_active as active', () => {
+    const out = omitIdleInactive(
+      [{ id: 'nulls', status: null, is_active: null }, { id: 'omitted' }],
+      [row('nulls', 0, 0), row('omitted', 0, 0)],
+    );
+    expect(out.map((r) => r.employee_id)).toEqual(['nulls', 'omitted']);
+  });
+
+  it('returns an empty list for empty summaries', () => {
+    expect(omitIdleInactive(employees, [])).toEqual([]);
+  });
 });

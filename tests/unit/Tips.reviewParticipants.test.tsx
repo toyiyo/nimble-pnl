@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -91,6 +91,7 @@ function makeSplits(shareMethod: 'hours' | 'role' | 'manual') {
   ];
 }
 const EMPTY_SPLITS: never[] = [];
+const saveTipSplitSpy = vi.fn();
 
 vi.mock('@/hooks/useTipSplits', () => ({
   MAX_EXCLUSION_REASON_LENGTH: 500,
@@ -102,13 +103,13 @@ vi.mock('@/hooks/useTipSplits', () => ({
       isSuccess: true,
       error: null,
       refetch: vi.fn(),
-      saveTipSplit: vi.fn(),
+      saveTipSplit: saveTipSplitSpy,
       isSaving: false,
     };
   },
 }));
 
-const exclusionsState = { isSuccess: true };
+const exclusionsState: { isSuccess: boolean; error: Error | null } = { isSuccess: true, error: null };
 const EMPTY_EXCLUSIONS: never[] = [];
 
 vi.mock('@/hooks/useTipSplitParticipants', () => ({
@@ -118,7 +119,7 @@ vi.mock('@/hooks/useTipSplitParticipants', () => ({
     previousError: null,
     savedExclusions: EMPTY_EXCLUSIONS,
     isExclusionsSuccess: exclusionsState.isSuccess,
-    exclusionsError: null,
+    exclusionsError: exclusionsState.error,
     refetchExclusions: () => {},
   }),
 }));
@@ -199,6 +200,8 @@ describe('Tips page — review screen participants', () => {
     reviewSpy.mockClear();
     splitState.shareMethod = 'role';
     exclusionsState.isSuccess = true;
+    exclusionsState.error = null;
+    saveTipSplitSpy.mockClear();
   });
 
   it.each(['hours', 'role', 'manual'] as const)(
@@ -231,5 +234,19 @@ describe('Tips page — review screen participants', () => {
     const props = reviewSpy.mock.calls.at(-1)![0];
     expect(props.isSaving).toBe(false);
     expect(props.isSaveBlocked).toBe(false);
+  });
+
+  it('keeps the missing-people prompt open when the saved exclusions fail to load before the confirm', async () => {
+    const user = await openReview();
+    // The exclusions read fails while the prompt is open (for example, a
+    // refetch for a draft that another editor created).
+    exclusionsState.error = new Error('read failed');
+    const props = reviewSpy.mock.calls.at(-1)![0] as { onApprove: (shares: unknown[]) => void };
+    act(() => props.onApprove([]));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.type(screen.getByLabelText('Reason to leave them out'), 'Trainee');
+    await user.click(screen.getByRole('button', { name: 'Exclude anyway' }));
+    expect(saveTipSplitSpy).not.toHaveBeenCalled();
+    expect(dialog).toBeInTheDocument();
   });
 });

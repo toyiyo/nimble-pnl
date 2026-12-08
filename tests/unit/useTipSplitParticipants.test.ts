@@ -1,8 +1,12 @@
+import { createElement, type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { renderHook, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import {
   fetchPreviousSplitEmployeeIds,
   fetchSplitExclusions,
+  useTipSplitParticipants,
 } from '@/hooks/useTipSplitParticipants';
 import { supabase } from '@/integrations/supabase/client';
 
@@ -61,5 +65,85 @@ describe('fetchSplitExclusions', () => {
     await expect(fetchSplitExclusions('split-1')).resolves.toEqual([{ employee_id: 'a', reason: 'Trainee' }]);
     expect(supabase.from).toHaveBeenCalledWith('tip_split_exclusions');
     expect(calls).toContainEqual(['eq', ['tip_split_id', 'split-1']]);
+  });
+});
+
+/** A query builder for each table: the result of `from(table)`. */
+function tableResults(results: Record<string, { data: unknown; error: unknown }>) {
+  const calls: Array<[string, string, unknown[]]> = [];
+  vi.mocked(supabase.from).mockImplementation(((table: string) => {
+    const builder: Record<string, unknown> = {};
+    for (const name of ['select', 'eq', 'lt', 'in', 'order', 'limit']) {
+      builder[name] = vi.fn((...args: unknown[]) => {
+        calls.push([table, name, args]);
+        return builder;
+      });
+    }
+    builder.then = (resolve: (v: unknown) => void) => resolve(results[table]);
+    return builder;
+  }) as unknown as typeof supabase.from);
+  return calls;
+}
+
+function wrapper() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
+}
+
+describe('useTipSplitParticipants', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('reads nothing without a restaurant, a date and a split id', () => {
+    tableResults({});
+    const { result } = renderHook(() => useTipSplitParticipants(null, null, null), { wrapper: wrapper() });
+    expect(supabase.from).not.toHaveBeenCalled();
+    expect(result.current.previousSplitEmployeeIds).toBeNull();
+    expect(result.current.savedExclusions).toEqual([]);
+    expect(result.current.isExclusionsSuccess).toBe(false);
+  });
+
+  it('returns the previous team and the saved exclusions of the split', async () => {
+    const calls = tableResults({
+      tip_splits: { data: [{ id: 's0', items: [{ employee_id: 'a' }] }], error: null },
+      tip_split_exclusions: { data: [{ employee_id: 'b', reason: 'Trainee' }], error: null },
+    });
+    const { result } = renderHook(() => useTipSplitParticipants('rest-1', '2026-12-08', 'split-1'), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.isExclusionsSuccess).toBe(true));
+    await waitFor(() => expect(result.current.isPreviousLoading).toBe(false));
+    expect(result.current.previousSplitEmployeeIds).toEqual(['a']);
+    expect(result.current.savedExclusions).toEqual([{ employee_id: 'b', reason: 'Trainee' }]);
+    expect(result.current.exclusionsError).toBeNull();
+    expect(calls).toContainEqual(['tip_split_exclusions', 'eq', ['tip_split_id', 'split-1']]);
+  });
+
+  it('returns the exclusions error, and no success, when the read fails', async () => {
+    tableResults({
+      tip_splits: { data: [], error: null },
+      tip_split_exclusions: { data: null, error: { message: 'boom' } },
+    });
+    const { result } = renderHook(() => useTipSplitParticipants('rest-1', '2026-12-08', 'split-1'), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.exclusionsError).toEqual({ message: 'boom' }));
+    expect(result.current.isExclusionsSuccess).toBe(false);
+    expect(result.current.savedExclusions).toEqual([]);
+  });
+
+  it('reads the exclusions of the new split when the split id changes', async () => {
+    const calls = tableResults({
+      tip_splits: { data: [], error: null },
+      tip_split_exclusions: { data: [], error: null },
+    });
+    const { result, rerender } = renderHook(
+      ({ splitId }: { splitId: string }) => useTipSplitParticipants('rest-1', '2026-12-08', splitId),
+      { wrapper: wrapper(), initialProps: { splitId: 'split-1' } },
+    );
+    await waitFor(() => expect(result.current.isExclusionsSuccess).toBe(true));
+    rerender({ splitId: 'split-2' });
+    await waitFor(() =>
+      expect(calls).toContainEqual(['tip_split_exclusions', 'eq', ['tip_split_id', 'split-2']]),
+    );
   });
 });

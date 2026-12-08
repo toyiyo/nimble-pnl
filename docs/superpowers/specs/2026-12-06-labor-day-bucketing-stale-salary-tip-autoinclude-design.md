@@ -2,10 +2,10 @@
 
 Date: 2026-12-06. Status: approved scope (Jose). STE-aligned.
 
-Repro restaurant: Wetzel's - Cold Stone - Alamo Ranch, tz `America/Chicago`,
+Repro restaurant: a two-brand restaurant, tz `America/Chicago`,
 pay period 2026-11-23 to 2026-12-06. The production read (`get_labor_costs`,
 2026-12-06) shows `salary.cost` 1200, `salary.employees` 0, Alejandra Perez
-`total_cost_cents` 120000 with 0 hours, Austin Kahrs 14.62 h on 2026-12-03,
+`total_cost_cents` 120000 with 0 hours, one hourly employee 14.62 h on 2026-12-03,
 and 2.99 h on 2026-11-26 (store closed).
 
 Note: no production SQL access was available in this session (the
@@ -210,7 +210,7 @@ existing one-row upsert plus items. No TLA+ model is needed.
   after. Bucket counts match costs.
 - Unit: day bucketing at 17:59 and 18:01 CST, a close past midnight, and a
   punch on the DST change day (2026-03-08, 2026-11-01).
-- Unit: Austin-shaped fixture gives 9.65 h on 12-02 and 11.62 h on 12-03;
+- Unit: hourly-worker fixture gives 9.65 h on 12-02 and 11.62 h on 12-03;
   a 20:10-23:10 CST punch on 11-25 stays on 11-25.
 - Unit: `resolveTipParticipants` cases; `get_tip_summary` missing list.
 - pgTAP: the employees trigger; the `exclusions` column default and check.

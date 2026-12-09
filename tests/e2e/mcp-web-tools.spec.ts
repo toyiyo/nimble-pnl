@@ -4,7 +4,8 @@ import { generateTestUser } from '../helpers/e2e-supabase';
 import { getServiceRoleClient, readEnv } from '../helpers/e2e-service-role';
 
 /**
- * The MCP web tools apply_week_template and get_time_punches through
+ * The MCP web tools apply_week_template, batch_update_shifts and
+ * get_time_punches through
  * `ai-execute-tool` over HTTP on local Supabase. See
  * docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md.
  *
@@ -193,6 +194,54 @@ test.describe('MCP web tools through ai-execute-tool', () => {
       expect(confirm.ok).toBe(true);
       expect(confirm.data).toMatchObject({ changed: false, inserted_count: 0 });
       expect(await shiftCount(seed.restaurantId, employeeId)).toBe(1);
+    } finally {
+      await cleanup(seed);
+    }
+  });
+
+  test('batch_update_shifts: a shift that changes after the preview stops the whole batch, and a new preview confirms', async ({ request }) => {
+    let seed: Seed | undefined;
+    try {
+      seed = await seedOwner('mcp-batch');
+      const employeeId = await seedEmployee(seed.restaurantId, 'Batch Server');
+      const { at } = futureWeek();
+      const { data: shifts, error } = await seed.client
+        .from('shifts')
+        .insert([1, 2].map((day) => ({
+          restaurant_id: seed!.restaurantId, employee_id: employeeId, start_time: at(day, 15), end_time: at(day, 19),
+          position: 'Server', status: 'scheduled', break_duration: 0, is_published: false, locked: false,
+        })))
+        .select('id')
+        .order('start_time');
+      if (error) throw new Error(`shifts insert failed: ${error.message}`);
+      const ids = shifts.map((shift) => shift.id as string);
+      const positions = async () => {
+        const res = await getServiceRoleClient().from('shifts').select('position').in('id', ids).order('start_time');
+        if (res.error) throw res.error;
+        return res.data.map((shift) => shift.position);
+      };
+      const call = toolCaller(request, seed);
+      const args = { changes: ids.map((id) => ({ shift_id: id, position: 'Bartender' })) };
+
+      const preview = await call('batch_update_shifts', { ...args, preview: true });
+      expect(preview.ok).toBe(true);
+      expect(preview.data.count).toBe(2);
+
+      // Another editor changes the second shift after the preview.
+      const edit = await seed.client.from('shifts').update({ notes: 'Edited in the web app' }).eq('id', ids[1]);
+      expect(edit.error).toBeNull();
+
+      const stale = await call('batch_update_shifts', { ...args, confirmed: true, preview_token: preview.data.preview_token });
+      expect(stale.ok).toBe(false);
+      expect(stale.error.code).toBe('STALE_PREVIEW');
+      expect(await positions()).toEqual(['Server', 'Server']);
+
+      const second = await call('batch_update_shifts', { ...args, preview: true });
+      expect(second.ok).toBe(true);
+      const confirm = await call('batch_update_shifts', { ...args, confirmed: true, preview_token: second.data.preview_token });
+      expect(confirm.ok).toBe(true);
+      expect(confirm.data.updated).toBe(2);
+      expect(await positions()).toEqual(['Bartender', 'Bartender']);
     } finally {
       await cleanup(seed);
     }

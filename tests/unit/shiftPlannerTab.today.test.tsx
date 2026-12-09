@@ -76,6 +76,11 @@ vi.mock('@/contexts/RestaurantContext', () => ({
   }),
 }));
 
+// useTimeOffRequests — stub so the render makes no Supabase query
+vi.mock('@/hooks/useTimeOffRequests', () => ({
+  useTimeOffRequests: () => ({ timeOffRequests: [], loading: false, error: null }),
+}));
+
 // usePlannerShiftsIndex — stub
 vi.mock('@/hooks/usePlannerShiftsIndex', () => ({
   usePlannerShiftsIndex: () => ({
@@ -175,18 +180,23 @@ describe('ShiftPlannerTab — Today button', () => {
     vi.useRealTimers();
   });
 
-  it('selects today in the Timeline view when another day of this week is selected', () => {
-    renderTab(DEFAULT_PROPS, '/scheduling?view=timeline&day=2026-07-10');
-
+  function getPressedDay() {
     const dayGroup = screen.getByRole('group', { name: /select day/i });
-    const pressedBefore = within(dayGroup).getByRole('button', { pressed: true });
-    expect(pressedBefore.textContent).toMatch(/Fri/);
+    return within(dayGroup).getByRole('button', { pressed: true }).textContent;
+  }
+
+  it.each([
+    ['another day of this week', '/scheduling?view=timeline&day=2026-07-10', /Fri/],
+    ['no day param', '/scheduling?view=timeline', /Wed/],
+    ['an empty day param', '/scheduling?view=timeline&day=', /Wed/],
+  ])('selects today in the Timeline view when the URL has %s', (_label, url, pressedBefore) => {
+    renderTab(DEFAULT_PROPS, url);
+    expect(getPressedDay()).toMatch(pressedBefore);
 
     fireEvent.click(screen.getByRole('button', { name: /today/i }));
 
     expect(mockGoToToday).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('loc').textContent).toBe('?view=timeline');
-    const pressedAfter = within(dayGroup).getByRole('button', { pressed: true });
-    expect(pressedAfter.textContent).toMatch(/Wed/);
+    expect(getPressedDay()).toMatch(/Wed/);
   });
 });

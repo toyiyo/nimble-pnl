@@ -46,7 +46,7 @@ Claude ──(1) POST /functions/v1/mcp, no token──────────�
 | `get_kpis`, `get_sales_summary`, `get_daily_sales_totals` | read | Revenue, COGS, labor, prime cost. |
 | `get_inventory_status`, `get_inventory_transactions` | read | |
 | `get_recipe_analytics` | read | |
-| `get_labor_costs`, `get_schedule_overview`, `get_hourly_sales` | read | Need `view:scheduling` or `view:payroll`. `get_hourly_sales` gives sales by time of day, with a staff count recommendation per hour. |
+| `get_labor_costs`, `get_schedule_overview`, `get_hourly_sales` | read | Need `view:scheduling` or `view:payroll`. `get_hourly_sales` gives sales by time of day, with a staff count recommendation per hour. The `employee_breakdown` of `get_labor_costs` leaves out an inactive employee with 0 hours and 0 cost. Set `include_inactive: true` to keep all rows. |
 | `get_availability` | read | Needs `view:scheduling` or `view:payroll`. Gives recurring availability and exceptions from today, in restaurant local time, with the time zone and the raw `stored` value. `display_mismatch: true` marks an exception that the app screen shows at a different time (see the follow-up issue in `docs/superpowers/plans/2026-11-28-mcp-availability-followup-issue.md`). |
 | `update_availability`, `add_availability_exception` | **write** | Need `edit:scheduling`. Marked destructive. A call without `confirmed: true` is a preview: it shows the change, the stored value, and the shifts that conflict in the next 28 days. The confirm call must send the `preview_token` from the preview. A changed row since the preview gives `STALE_PREVIEW`. `add_availability_exception` refuses a window that does not read back on a time change day. |
 | `get_financial_intelligence`, `get_bank_transactions`, `get_financial_statement`, `generate_report` | read | Manager or owner. |
@@ -58,6 +58,17 @@ Claude ──(1) POST /functions/v1/mcp, no token──────────�
 | `publish_week` | **write** | Manager or owner. `preview: true` lists the notification candidates and the shifts for each. The preview does not check channels: the send skips an employee with no email address and no app device, and the result names them. `confirmed: true` calls `publish_schedule`. It calls `notify-schedule-published`, the same path as the UI, only when `notify` is true. With `notify: false`, no notifier runs and the changes stay pending. It notifies only employees with a change that has no notification yet. A second publish sends nothing when no eligible notification remains; it can send the changes that a quiet publish left pending, or retry a failed send. Design: `docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md`. |
 | `update_shift`, `delete_shift`, `create_shift` | **write** | Need `edit:scheduling` (else 403). Two steps: see "Shift write tools" below. `notify` is required. Only a published shift sends a notification. |
 | `simulate_schedule_change` | read | Needs `edit:scheduling`. Applies up to 20 changes in memory and gives the conflicts and the labor change. Writes nothing and gives no `preview_token`. |
+| `get_time_punches` | read | Manager or owner. `include_open: true` adds `open_shifts`: the employees who are clocked in now (a clock-in inside the period, at most 16 h old), with the hours so far. `include_punches: true` adds `punches`: each raw punch with its `punch_id`, also break punches and a double clock-in. Each row has a `tz` field. |
+| `list_week_templates`, `get_week_template` | read | Need `view:scheduling`. See "Web-only tools" below. |
+| `update_week_template`, `apply_week_template` | **write** | Need `edit:scheduling`. Two steps. |
+| `list_employees` | read | Owner or manager. Pay fields need `view:pay_rates`; else they are hidden and `pay_hidden` is `true`. |
+| `update_employee`, `set_employee_status` | **write** | Owner or manager. Two steps. A pay change needs `view:pay_rates`. |
+| `create_time_punch`, `update_time_punch`, `delete_time_punch` | **write** | Owner or manager. Two steps. A `reason` is required. Each write adds a row to `time_punch_audit_log`. |
+| `swap_shifts`, `batch_update_shifts` | **write** | Need `edit:scheduling`. Two steps. One atomic write. A batch holds at most 50 changes. |
+| `list_shift_trades` | read | Needs `view:scheduling`. |
+| `approve_shift_trade`, `decline_shift_trade` | **write** | Need `edit:scheduling`. Two steps. The employees get the same notification as in the app. |
+| `set_tip_pool_participants`, `allocate_tips`, `reopen_tip_split` | **write** | Need `edit:tips`. Two steps. See "Tip tools" below. |
+| `get_attendance_exceptions`, `get_coverage_gaps` | read | Owner or manager. See "Attendance reports" below. |
 
 Every tool except `list_restaurants` requires `restaurant_id`. The schema lists
 it in `required`. A call without it fails, also for a user with one restaurant.
@@ -114,6 +125,98 @@ The token binds the arguments and the shift as it was at the preview.
 
 The server instructions in `mcpHandler.ts` tell Claude to send the
 `preview_token` and to preview again on `STALE_PREVIEW`.
+
+### Web-only tools
+
+These tools do the work of web pages that the connector did not have. They
+are MCP-only. The in-app assistant does not offer them. Each group is a pure
+module in `supabase/functions/_shared/`. The router is `mcpWebTools.ts`, and
+the definitions and gates are in `mcpWebToolDefs.ts`. Design:
+`docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md`.
+
+Each write tool uses the two steps of the shift write tools: `preview: true`
+gives a `preview_token`, and `confirmed: true` with the same token and
+arguments writes. A row that changed after the preview gives `STALE_PREVIEW`.
+A token is valid for 15 minutes.
+
+The gates:
+
+- A scheduling write needs `edit:scheduling`, as the web page does.
+- An employee tool, a time punch write, and an attendance report need the
+  owner or manager role. This is the RLS of the employee history write and of
+  the time punch UPDATE and DELETE. It is narrower than the web page: an
+  `operations_manager` can open the Employees page but cannot use these
+  connector tools.
+- A pay field needs `view:pay_rates` to read and to change.
+- A tip write needs `edit:tips`.
+
+A write of more than one row is one transaction in a new SQL function:
+
+| Function | Tool | Security |
+|----------|------|----------|
+| `mcp_update_employee` | `update_employee` | SECURITY INVOKER, role check |
+| `mcp_create_time_punch`, `mcp_update_time_punch`, `mcp_delete_time_punch` | time punch tools | SECURITY DEFINER, restaurant and role check |
+| `mcp_swap_shifts`, `mcp_batch_update_shifts` | `swap_shifts`, `batch_update_shifts` | SECURITY INVOKER, `edit:scheduling` check |
+| `mcp_save_tip_split` | `allocate_tips` | SECURITY INVOKER, `edit:tips` check |
+
+Each SQL function gives `PT409` on a stale row. The tool changes it to
+`STALE_PREVIEW`.
+
+### Tip tools
+
+The participant rule is in `_shared/labor/tipParticipants.ts`. The web Tips
+page uses the same rule.
+
+- `set_tip_pool_participants` sets the saved tip team in
+  `tip_pool_settings.enabled_employee_ids`. Only tip-eligible employees can
+  be in it.
+- `allocate_tips` splits the tips of one restaurant day by hours or by
+  manual amounts. It saves a draft or an approved split.
+- The split math is the math of the Tips page
+  (`_shared/labor/tipSplitMath.ts`, with the shim `src/utils/tipPooling.ts`).
+  The hours method applies the role percentage guarantees of
+  `tip_pool_settings.role_percentages`. Hours have 1 decimal.
+- Only a full pool is supported. A percentage contribution pool gives
+  `TIP_POOL_UNSUPPORTED`, because that split also writes server earnings and
+  pool allocations. The user must use the Tips page.
+- When the call gives no `share_method`, the tool uses `hours` if the saved
+  share method is `hours` or not set. A saved share method `role` or `manual`
+  needs an explicit `share_method`. `amounts` needs `share_method: manual`.
+- When the call gives no `tip_source`, the tool uses the saved value.
+- On a draft split, the typed hours and the stored exclusion reasons of the
+  draft stay, as on the Tips page. The preview lists them. `put_back` removes
+  a stored exclusion. `recompute_hours: true` uses the punch hours.
+- Each tip-eligible employee with hours on the day who gets no share needs an
+  `exclude` entry with a reason. Else the tool gives `TIP_PARTICIPANT_MISSING`
+  with the list. The reason goes into `tip_split_exclusions`.
+- An approved split gives `TIP_SPLIT_APPROVED`. Reopen it first.
+- An archived split gives `TIP_SPLIT_LOCKED`.
+- `reopen_tip_split` changes an approved split back to draft. It never
+  changes an archived split.
+
+### Attendance reports
+
+Both reports read the schedule and the time punches of at most 31 restaurant
+days. Each shift and each punch is on the restaurant day of its start. Times
+are restaurant local time, with a `tz` field.
+
+`get_attendance_exceptions` gives these flags:
+
+| Flag | Rule |
+|------|------|
+| `late_in` | The clock-in is more than 10 min after the scheduled start. |
+| `early_in` | The clock-in is more than 10 min before the scheduled start. |
+| `late_out` | The clock-out is more than 30 min after the scheduled end. |
+| `early_out` | The clock-out is more than 10 min before the scheduled end. |
+| `no_show` | No clock-in, and the start is more than 10 min in the past. |
+| `unscheduled_punch` | A worked shift with no scheduled shift. |
+| `long_day` | More than 10 h worked on one day. |
+| `overtime_week` | More than 40 h worked in the Monday-to-Sunday week. |
+
+`get_coverage_gaps` gives the time spans in which an area had fewer people
+clocked in than on the schedule. The area is the employee `area`. The report
+checks only the past. An employee who is clocked in counts as present until
+now. A gap shorter than `min_minutes` (default 15) is left out.
 
 The connector does not offer `navigate` (UI only) or `get_ai_insights` (it runs
 a paid LLM loop with no time limit; Claude does the same analysis from the data

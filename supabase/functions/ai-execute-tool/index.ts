@@ -21,7 +21,7 @@ import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
   buildConflictIndex, attachConflicts, loadNeighborShifts, loadShiftConflicts, withNeighbors,
 } from '../_shared/shiftConflictFlags.ts';
-import { buildTimePunchShifts } from '../_shared/timePunchShifts.ts';
+import { buildTimePunchShifts, openPunchRows, punchesUpTo, rawPunchRows, withoutOpenShiftSegments } from '../_shared/timePunchShifts.ts';
 import { resolveRestaurantTimeZone } from '../_shared/timezone.ts';
 import {
   parseHourlySalesArgs,
@@ -36,6 +36,7 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { asPagedRows, fetchAllRows } from '../_shared/labor/fetchAllRows.ts';
 import { canUseTool, requiredRoleFor, isCapabilityGatedTool, canUseCapabilityGatedTool, hasEditSchedulingCapability, hasPayRatesCapability, missingRequiredArgs, nonBooleanFlagArgs } from "../_shared/tools-registry.ts";
 import { isMcpOnlyTool, runScheduleWriteTool } from "../_shared/mcpScheduleWriteTools.ts";
+import { isWebTool, runWebTool, webToolGateDenial } from "../_shared/mcpWebTools.ts";
 import { MODELS } from "../_shared/model-router.ts";
 import { 
   fetchInventoryTransactions,
@@ -2108,7 +2109,14 @@ async function executeGetLaborCosts(
   restaurantTimeZone: string,
   restaurantNow: Date
 ): Promise<any> {
-  const { period, start_date, end_date, include_daily_breakdown = true, include_employee_breakdown = false } = args;
+  const {
+    period,
+    start_date,
+    end_date,
+    include_daily_breakdown = true,
+    include_employee_breakdown = false,
+    include_inactive = false,
+  } = args;
 
   const { calculateActualLaborCost, calculateHoursPerEmployee } = await import('../_shared/labor/laborCalculations.ts');
   // Restaurant days, not UTC days: a 20:00 CST clock-in is the same
@@ -2133,11 +2141,15 @@ async function executeGetLaborCosts(
   // Per-employee breakdown is manager/owner-only. Lower roles always get null
   // so the field shape stays stable and the model knows not to ask the user
   // for employee-level data it can't see.
+  // An inactive employee with 0 hours and 0 cost is left out, unless
+  // include_inactive is true (design D13).
   const employeeBreakdown = include_employee_breakdown && canSeeEmployees
-    ? omitIdleInactive(
-        employees,
-        calculateHoursPerEmployee(employees, timePunches, laborWindow.windowStart, laborWindow.windowEnd, restaurantTimeZone),
-      ).map((s) => ({
+    ? (() => {
+        const rows = calculateHoursPerEmployee(
+          employees, timePunches, laborWindow.windowStart, laborWindow.windowEnd, restaurantTimeZone,
+        );
+        return include_inactive === true ? rows : omitIdleInactive(employees, rows);
+      })().map((s) => ({
         employee_id: s.employee_id,
         employee_name: s.employee_name,
         position: s.position,
@@ -2230,7 +2242,29 @@ async function executeGetTimePunches(
     hasPayRatesCapability(restaurantId, supabase),
   ]);
 
-  const shifts = buildTimePunchShifts(employees, timePunches, bounds, restaurantTimeZone, minHours);
+  // include_open: the employees who are clocked in now (design D9). A punch
+  // after now did not occur yet, so openPunchRows ignores it. The shifts use
+  // the same cutoff, so a clock-out saved ahead of time does not show the
+  // shift as complete and as open in one response. rawPunchRows keeps it.
+  // A segment before a break of an open shift is in hours_so_far, so it is
+  // not also a completed row. This runs before the count and the limit.
+  const now = new Date();
+  const openShifts = args.include_open === true
+    ? openPunchRows(employees, timePunches, bounds, restaurantTimeZone, now)
+    : undefined;
+  const builtShifts = buildTimePunchShifts(
+    employees,
+    openShifts ? punchesUpTo(timePunches, now) : timePunches,
+    bounds,
+    restaurantTimeZone,
+    minHours,
+  );
+  const shifts = openShifts ? withoutOpenShiftSegments(builtShifts, openShifts) : builtShifts;
+  // include_punches: each raw punch with its id, for the punch write tools.
+  // The work periods hide the break punches and a double clock-in.
+  const rawPunches = args.include_punches === true
+    ? rawPunchRows(employees, timePunches, bounds, restaurantTimeZone, cappedLimit)
+    : undefined;
 
   // Newest first, then cap.
   shifts.sort((a, b) => (a.start_time < b.start_time ? 1 : -1));
@@ -2247,6 +2281,8 @@ async function executeGetTimePunches(
         employee_id: employee_id || null,
         position: position || null,
         min_hours: minHours,
+        include_open: args.include_open === true,
+        include_punches: args.include_punches === true,
       },
       total_shifts: shifts.length,
       returned_shifts: limited.length,
@@ -2254,6 +2290,10 @@ async function executeGetTimePunches(
       // Without view:pay_rates each cost_cents is a masked $0. Show null.
       shifts: hasPayRates ? limited : redactTimePunchShifts(limited),
       pay_hidden: hasPayRates ? undefined : payHidden(),
+      tz: restaurantTimeZone,
+      open_shifts: openShifts,
+      punches: rawPunches?.rows,
+      punches_has_more: rawPunches?.has_more,
     },
     evidence: [
       {
@@ -3902,6 +3942,10 @@ serve(async (req) => {
           required_capability: 'edit:scheduling',
         });
       }
+    } else if (isWebTool(tool_name)) {
+      // The web-only tools: a capability gate or a role gate (mcpWebToolDefs.ts).
+      const denial = await webToolGateDenial(tool_name, { supabase, restaurantId: restaurant_id, userRole: userRestaurant.role });
+      if (denial) return toolErrorResponse(403, denial);
     } else if (isShiftTemplateTool(tool_name)) {
       // runShiftTemplateTool checks view:scheduling or edit:scheduling itself,
       // before any read. It returns TOOL_PERMISSION_DENIED on a denial.
@@ -3946,6 +3990,15 @@ serve(async (req) => {
     // Execute the appropriate tool
     if (isMcpOnlyTool(tool_name)) {
       result = await runScheduleWriteTool(supabase, { restaurantId: restaurant_id, tz: restaurantTimeZone, now: new Date() }, tool_name, args ?? {});
+    } else if (isWebTool(tool_name)) {
+      result = await runWebTool(tool_name, args ?? {}, {
+        supabase,
+        restaurantId: restaurant_id,
+        tz: restaurantTimeZone,
+        now: new Date(),
+        userRole: userRestaurant.role,
+        userId: user.id,
+      });
     } else switch (tool_name) {
       case 'navigate':
         result = executeNavigate(args);

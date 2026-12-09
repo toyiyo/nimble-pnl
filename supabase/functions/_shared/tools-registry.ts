@@ -7,6 +7,7 @@ import { MIN_REST_HOURS } from './shiftWarnings.ts';
 import { SHIFT_TEMPLATE_TOOL_DEFINITIONS, SHIFT_TEMPLATE_WRITE_TOOLS } from './shiftTemplateToolDefs.ts';
 import { PUBLISH_TOOL_DEFINITIONS, PUBLISH_TOOL_NAMES, PUBLISH_WRITE_TOOL_NAMES } from './publishToolDefinitions.ts';
 import { SCHEDULE_WRITE_TOOL_DEFINITIONS, SCHEDULE_WRITE_TOOL_NAMES } from './mcpScheduleWriteToolDefs.ts';
+import { WEB_WRITE_TOOL_NAMES, webToolsForRole } from './mcpWebToolDefs.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -279,6 +280,11 @@ export function getTools(
             type: 'boolean',
             description: 'Include per-employee cost breakdown (default: false)',
             default: false
+          },
+          include_inactive: {
+            type: 'boolean',
+            description: 'In the employee breakdown, also list inactive employees with 0 hours and 0 cost (default: false)',
+            default: false
           }
         },
         required: ['period']
@@ -491,7 +497,7 @@ export function getTools(
       },
       {
         name: 'get_time_punches',
-        description: `List individual work periods (clock-in/clock-out pairs with computed hours and breaks deducted) for a date range. Shows who worked when, shift by shift. Returns parsed work periods (one row per shift), joined to employee name/position. Manager+owner only. ${PAY_HIDDEN_TOOL_HINT}`,
+        description: `List individual work periods (clock-in/clock-out pairs with computed hours and breaks deducted) for a date range. Shows who worked when, shift by shift. Returns parsed work periods (one row per shift), joined to employee name/position, with the clock-in and clock-out punch ids. Manager+owner only. ${PAY_HIDDEN_TOOL_HINT}`,
         parameters: {
           type: 'object',
           properties: {
@@ -527,6 +533,16 @@ export function getTools(
               type: 'integer',
               description: 'Max rows returned (default 50, max 200)',
               default: 50
+            },
+            include_open: {
+              type: 'boolean',
+              description: 'true: also list in open_shifts each employee who is clocked in now (no clock-out yet), with the hours so far. Only a clock-in inside the period and at most 16 h old counts. For a night shift that started yesterday, use a period that holds yesterday. Default false.',
+              default: false
+            },
+            include_punches: {
+              type: 'boolean',
+              description: 'true: also list in punches each raw punch of the period (newest first, up to limit) with its punch_id, also break punches and a double clock-in. Use these ids for update_time_punch and delete_time_punch. Default false.',
+              default: false
             }
           },
           required: ['period']
@@ -993,6 +1009,9 @@ export function getTools(
   // The shift tools are for every role. The dispatcher gates them on
   // edit:scheduling, so a custom area role with scheduling: manage sees them.
   tools.push(...SCHEDULE_WRITE_TOOL_DEFINITIONS);
+  // The web-only tools (week templates, employees, punches, and more). The
+  // role decides which ones show. The dispatcher checks the gate again.
+  tools.push(...webToolsForRole(userRole));
 
   const visible = tools.filter((tool) => {
     if (options.hasSchedulingOrPayroll === false) {
@@ -1024,6 +1043,8 @@ export const WRITE_TOOLS: readonly string[] = [
   ...SHIFT_TEMPLATE_WRITE_TOOLS,
   ...PUBLISH_WRITE_TOOL_NAMES,
   ...SCHEDULE_WRITE_TOOL_NAMES,
+  // mcpWebToolDefs.ts has no runtime imports, so this spread is safe.
+  ...WEB_WRITE_TOOL_NAMES,
 ];
 
 /**

@@ -6,6 +6,7 @@ import { getModel, getModelFallbackList, getMalformedFallbackModels } from "../_
 import { getTools, hasSchedulingOrPayrollCapability } from "../_shared/tools-registry.ts";
 import type { ToolDefinition } from "../_shared/tools-registry.ts";
 import { isMcpOnlyTool } from "../_shared/mcpScheduleWriteToolDefs.ts";
+import { isWebTool } from "../_shared/mcpWebToolDefs.ts";
 import { resolveRestaurantTimeZone } from "../_shared/timezone.ts";
 import { ymdInTimeZone } from "../_shared/restaurantDate.ts";
 import { logAICall, startStreamingSpan, type AICallMetadata } from "../_shared/braintrust.ts";
@@ -558,8 +559,10 @@ serve(async (req) => {
     const modelConfig = getModel({ routingKey, requiresTools: true });
     
     // Get available tools based on user role
-    // The shift tools are for the connector only (design D4).
-    const tools = getTools(projectRef, userRestaurant.role, { hasSchedulingOrPayroll }).filter((tool) => !isMcpOnlyTool(tool.name));
+    // The shift tools and the web-only tools are for the connector only.
+    const tools = getTools(projectRef, userRestaurant.role, { hasSchedulingOrPayroll }).filter(
+      (tool) => !isMcpOnlyTool(tool.name) && !isWebTool(tool.name),
+    );
 
     // Name get_labor_costs only when the user can call it.
     const laborToolsPrompt = hasSchedulingOrPayroll

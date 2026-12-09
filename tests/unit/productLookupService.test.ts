@@ -25,7 +25,7 @@ function makeOcr(result: OCRResult) {
 const fetchMock = vi.fn<(input: string, init?: RequestInit) => Promise<Response>>();
 const IMAGE = new Blob(['img'], { type: 'image/png' });
 /** A UPCItemDB answer with HTTP 200 and no product. */
-const UPC_NO_ITEMS = { code: 'OK', total: 0, items: [] };
+const UPC_NO_ITEMS = { code: 'OK', total: 0, items: [] as unknown[] };
 
 beforeEach(() => {
   // The singleton also keeps an in-memory cache, so each test uses its own GTIN.

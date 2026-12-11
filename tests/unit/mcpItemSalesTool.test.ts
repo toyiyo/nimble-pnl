@@ -157,6 +157,19 @@ describe('the cursor', () => {
     expect(failCode(() => decodeCursor(frac, a))).toBe('INVALID_ARGUMENTS');
     expect(failCode(() => decodeCursor(btoa('[1]'), a))).toBe('INVALID_ARGUMENTS');
   });
+
+  it('gives INVALID_ARGUMENTS for an offset above the SQL int range (hardening)', () => {
+    // p_offset is a Postgres int. A larger offset fails in SQL with 22003,
+    // which the tool does not map, so the user would get an internal error.
+    const a = parseItemSalesArgs(BASE);
+    const good = JSON.parse(atob(encodeCursor(1, a)));
+    const max = btoa(JSON.stringify({ ...good, o: 2_147_483_647 }));
+    const over = btoa(JSON.stringify({ ...good, o: 2_147_483_648 }));
+    const huge = btoa(JSON.stringify({ ...good, o: 1e300 }));
+    expect(decodeCursor(max, a)).toBe(2_147_483_647);
+    expect(failCode(() => decodeCursor(over, a))).toBe('INVALID_ARGUMENTS');
+    expect(failCode(() => decodeCursor(huge, a))).toBe('INVALID_ARGUMENTS');
+  });
 });
 
 describe('buildItemSalesPage', () => {
@@ -236,6 +249,17 @@ describe('buildItemSalesPage', () => {
     expect(first[4]).toHaveLength(ITEM_SALES_MAX_CELL_CHARS);
     expect(first[6]).toHaveLength(ITEM_SALES_MAX_CELL_CHARS);
     expect(page.page.next_cursor).toBeNull();
+  });
+
+  it('does not cut a surrogate pair when it cuts a long text cell (hardening)', () => {
+    // The cut point falls between the two halves of the emoji. A lone
+    // surrogate is not valid Unicode text.
+    const name = `${'a'.repeat(ITEM_SALES_MAX_CELL_CHARS - 2)}\u{1F354}${'b'.repeat(10)}`;
+    const page = buildItemSalesPage(parseItemSalesArgs(BASE), sqlResult([sqlRow(0, { item_name: name })]));
+    const item = String(page.rows[0][3]);
+    expect(item.length).toBeLessThanOrEqual(ITEM_SALES_MAX_CELL_CHARS);
+    expect(item.endsWith('…')).toBe(true);
+    expect(item.isWellFormed()).toBe(true);
   });
 
   it('keeps a text cell of exactly the cap and keeps null cells', () => {

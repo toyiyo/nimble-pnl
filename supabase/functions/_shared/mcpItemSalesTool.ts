@@ -38,6 +38,12 @@ export const ITEM_SALES_PAGE_CHARS = 38_000;
  * than the page limit. With the cap, each row fits in a page.
  */
 export const ITEM_SALES_MAX_CELL_CHARS = 500;
+/**
+ * The largest offset of a cursor. p_offset of the SQL function is a Postgres
+ * int. A larger value fails in SQL with SQLSTATE 22003, which the tool does
+ * not map to a tool error.
+ */
+const MAX_CURSOR_OFFSET = 2_147_483_647;
 
 export interface ItemSalesArgs {
   start_date: string;
@@ -140,7 +146,7 @@ export function decodeCursor(cursor: unknown, args: HashedArgs): number {
   }
   if (!isPlainObject(parsed)) invalid(bad);
   const { o, h } = parsed;
-  if (typeof o !== 'number' || !Number.isInteger(o) || o < 0) invalid(bad);
+  if (typeof o !== 'number' || !Number.isInteger(o) || o < 0 || o > MAX_CURSOR_OFFSET) invalid(bad);
   if (h !== argsHash(args)) invalid(bad);
   return o;
 }
@@ -175,7 +181,11 @@ function num(value: unknown): number {
 function cell(value: unknown): unknown {
   if (value === undefined) return null;
   if (typeof value !== 'string' || value.length <= ITEM_SALES_MAX_CELL_CHARS) return value;
-  return `${value.slice(0, ITEM_SALES_MAX_CELL_CHARS - 1)}\u2026`;
+  let end = ITEM_SALES_MAX_CELL_CHARS - 1;
+  // Do not keep the first half of a surrogate pair without its second half.
+  const last = value.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--;
+  return `${value.slice(0, end)}\u2026`;
 }
 
 function toColumns(r: Row, withEmployee: boolean): unknown[] {

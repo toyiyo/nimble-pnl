@@ -19,6 +19,8 @@ interface ReceiptStatusBarProps {
   showAutoApproved: boolean;
   onToggleAutoApproved: () => void;
   onReviewItems?: () => void;
+  /** Text for the import button. Defaults to "Import N Items". */
+  importLabel?: string;
 }
 
 export const ReceiptStatusBar: React.FC<ReceiptStatusBarProps> = ({
@@ -35,6 +37,7 @@ export const ReceiptStatusBar: React.FC<ReceiptStatusBarProps> = ({
   showAutoApproved,
   onToggleAutoApproved,
   onReviewItems,
+  importLabel,
 }) => {
   const progressValue = totalCount > 0 ? ((readyCount + skippedCount) / totalCount) * 100 : 0;
   const canImport = needsReviewCount === 0 && readyCount > 0;
@@ -105,7 +108,7 @@ export const ReceiptStatusBar: React.FC<ReceiptStatusBarProps> = ({
             size="default"
           >
             <ShoppingCart className="w-4 h-4" />
-            {isImporting ? 'Importing...' : `Import ${readyCount} Items`}
+            {isImporting ? 'Importing...' : (importLabel ?? `Import ${readyCount} Items`)}
           </Button>
         </div>
       </div>

@@ -23,7 +23,7 @@ import { SearchableSupplierSelector } from '@/components/SearchableSupplierSelec
 import { SearchableAccountSelector } from '@/components/banking/SearchableAccountSelector';
 import { AttachmentRail, AttachmentViewer, type Attachment } from '@/components/attachments';
 import { InvoiceDateNote } from '@/components/pending-outflows/InvoiceDateNote';
-import { ExpenseDateConfirmDialog } from '@/components/pending-outflows/ExpenseDateConfirmDialog';
+import { ExpenseDateConfirmDialog, type SaveOptions } from '@/components/pending-outflows/ExpenseDateConfirmDialog';
 import { useToast } from '@/hooks/use-toast';
 import { useExpenseDateCheck } from '@/hooks/useExpenseDateCheck';
 import type { PendingOutflow, PaymentMethod, UpdatePendingOutflowInput } from '@/types/pending-outflows';
@@ -32,13 +32,6 @@ import { cn, formatCurrency } from '@/lib/utils';
 
 const DATE_INPUT_ID = 'edit-expense-date';
 const DATE_NOTE_ID = 'edit-expense-date-note';
-
-interface SaveOptions {
-  /** True when the user confirmed the date in the dialog. */
-  skipDateCheck?: boolean;
-  /** The date to save in place of formData.issue_date. */
-  issueDateOverride?: string;
-}
 
 interface EditExpenseSheetProps {
   expense: PendingOutflow | null;
@@ -201,6 +194,12 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
       setShowDateConfirm(false);
       onOpenChange(false);
     } catch (error) {
+      // "Use …" also changes the form date. Close the dialog, because its text
+      // shows the old date.
+      if (issueDateOverride) {
+        handleDateChange(issueDateOverride);
+        setShowDateConfirm(false);
+      }
       const errorMessage = error instanceof Error ? error.message : null;
       toast({
         title: 'Error',
@@ -359,7 +358,6 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
                 id={DATE_NOTE_ID}
                 check={dateCheck}
                 date={formData.issue_date || ''}
-                correction={null}
                 onUseSuggestedDate={handleDateChange}
               />
             </div>

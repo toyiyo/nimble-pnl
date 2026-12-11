@@ -178,4 +178,19 @@ describe('EditExpenseSheet invoice date check', () => {
       input: expect.objectContaining({ issue_date: '2026-12-04' }),
     });
   });
+
+  it('puts the suggested date in the form when the save with Use fails', async () => {
+    updateMutateAsyncMock.mockRejectedValueOnce(new Error('Update failed'));
+    render(
+      <EditExpenseSheet expense={makeExpense({ issue_date: '2026-12-01' })} open onOpenChange={vi.fn()} />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2005-12-04' } });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Use Dec 4, 2026' }));
+
+    await waitFor(() => expect(screen.getByLabelText('Date')).toHaveValue('2026-12-04'));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
 });

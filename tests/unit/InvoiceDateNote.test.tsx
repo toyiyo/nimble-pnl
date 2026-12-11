@@ -58,6 +58,14 @@ describe('InvoiceDateNote', () => {
     expect(onUse).toHaveBeenCalledWith('2026-12-03');
   });
 
+  it('uses the singular "year" for a date about 1 year old', () => {
+    const check: ExpenseDateCheck = { level: 'confirm', kind: 'old', ageDays: 400, suggestedDate: null };
+    render(<InvoiceDateNote id="date-note" check={check} date="2025-11-06" />);
+    expect(
+      screen.getByText('This invoice is dated Nov 6, 2025, 1 year ago. Check the year.'),
+    ).toBeInTheDocument();
+  });
+
   it('shows no "Use …" button for a confirm date with no suggestion', () => {
     const check: ExpenseDateCheck = { level: 'confirm', kind: 'future', ageDays: -800, suggestedDate: null };
     render(<InvoiceDateNote id="date-note" check={check} date="2029-02-20" onUseSuggestedDate={vi.fn()} />);

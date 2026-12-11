@@ -14,7 +14,15 @@ import { buttonVariants } from '@/components/ui/button';
 
 import type { ExpenseDateCheck } from '@/lib/invoiceDateCheck';
 
-import { formatInvoiceDate } from '@/lib/formatInvoiceDate';
+import { formatDateOnly } from '@/lib/dateOnly';
+
+/** The options of a save that the date confirm can start. */
+export interface SaveOptions {
+  /** True when the user confirmed the date in the dialog. */
+  skipDateCheck?: boolean;
+  /** The date to save in place of formData.issue_date. */
+  issueDateOverride?: string;
+}
 
 interface ExpenseDateConfirmDialogProps {
   open: boolean;
@@ -45,8 +53,8 @@ export function ExpenseDateConfirmDialog({
   onUseSuggestedDate,
   onKeepDate,
 }: ExpenseDateConfirmDialogProps) {
-  const dated = date ? formatInvoiceDate(date) : '';
-  const when = check.kind === 'future' ? 'in the future' : 'ago';
+  const formattedDate = date ? formatDateOnly(date) : '';
+  const relativePhrase = check.kind === 'future' ? 'in the future' : 'ago';
   const suggestedDate = check.suggestedDate;
 
   const handleUse = (e: MouseEvent<HTMLButtonElement>) => {
@@ -65,7 +73,7 @@ export function ExpenseDateConfirmDialog({
         <AlertDialogHeader>
           <AlertDialogTitle className="text-[17px] font-semibold text-foreground">Check the invoice date</AlertDialogTitle>
           <AlertDialogDescription className="text-[13px] text-muted-foreground">
-            {`This invoice is dated ${dated}. That is more than 1 year ${when}. Is this date correct?`}
+            {`This invoice is dated ${formattedDate}. That is more than 1 year ${relativePhrase}. Is this date correct?`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -75,11 +83,11 @@ export function ExpenseDateConfirmDialog({
             onClick={handleKeep}
             className={buttonVariants({ variant: 'outline' })}
           >
-            {`Keep ${dated}`}
+            {`Keep ${formattedDate}`}
           </AlertDialogAction>
           {suggestedDate && (
             <AlertDialogAction disabled={isPending} onClick={handleUse}>
-              {`Use ${formatInvoiceDate(suggestedDate)}`}
+              {`Use ${formatDateOnly(suggestedDate)}`}
             </AlertDialogAction>
           )}
         </AlertDialogFooter>

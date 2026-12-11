@@ -94,13 +94,14 @@ async function callModel(
   mediaData: string,
   openRouterApiKey: string,
   restaurantId: string,
+  todayIso: string,
 ): Promise<string | null> {
   let retryCount = 0;
 
   while (retryCount < OCR_MAX_RETRIES) {
     const requestBody = buildRequestBody(
       OCR_SYSTEM_PROMPT,
-      buildInvoiceAnalysisPrompt(new Date().toISOString().slice(0, 10)),
+      buildInvoiceAnalysisPrompt(todayIso),
       isPDF,
       mediaData,
     );
@@ -339,7 +340,15 @@ serve(async (req) => {
     }
 
     // OpenRouter tries each model in OCR_MODELS in order within one request.
-    const content = await callModel(isProcessingPDF, pdfBase64Data, openRouterApiKey, uploadInfo.restaurant_id);
+    // One UTC day for the prompt and for the date check, also across a retry.
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const content = await callModel(
+      isProcessingPDF,
+      pdfBase64Data,
+      openRouterApiKey,
+      uploadInfo.restaurant_id,
+      todayIso,
+    );
 
     if (!content) {
       await supabase
@@ -407,7 +416,7 @@ serve(async (req) => {
     const dateResult = postProcessInvoiceDate({
       modelDate: parsedData.invoiceDate,
       raw: parsedData.invoiceDateRaw,
-      today: new Date().toISOString().slice(0, 10),
+      today: todayIso,
       modelConfidence: normalizedConfidence.invoiceDate,
       fallbackDate: extractDateFromFilename(uploadInfo.file_name),
       normalize: (value) => normalizeDate(value),

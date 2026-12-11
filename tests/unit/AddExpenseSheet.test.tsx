@@ -201,6 +201,50 @@ describe('AddExpenseSheet', () => {
       );
     });
 
+    it('keeps the dialog buttons disabled until the invoice upload update ends', async () => {
+      await uploadWith(ocrResult({ invoiceDate: '2005-12-03' }));
+      let finishUpdate: (value: null) => void = () => {};
+      updateInvoiceUploadMock.mockReturnValueOnce(
+        new Promise<null>((resolve) => {
+          finishUpdate = resolve;
+        }),
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /save expense/i }));
+      const dialog = await screen.findByRole('alertdialog');
+      const keep = within(dialog).getByRole('button', { name: 'Keep Dec 3, 2005' });
+      fireEvent.click(keep);
+
+      await waitFor(() => expect(updateInvoiceUploadMock).toHaveBeenCalledTimes(1));
+      expect(keep).toBeDisabled();
+      fireEvent.click(keep);
+      expect(mutateAsyncMock).toHaveBeenCalledTimes(1);
+
+      finishUpdate(null);
+      await waitFor(() => expect(keep).not.toBeDisabled());
+    });
+
+    it('puts the suggested date in the form when the save with Use fails', async () => {
+      await uploadWith(ocrResult({ invoiceDate: '2005-12-03' }));
+      mutateAsyncMock.mockRejectedValueOnce(new Error('Create expense failed'));
+
+      fireEvent.click(screen.getByRole('button', { name: /save expense/i }));
+      const dialog = await screen.findByRole('alertdialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Use Dec 3, 2026' }));
+
+      await waitFor(() => expect(screen.getByLabelText('Invoice date')).toHaveValue('2026-12-03'));
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+
+    it('keeps the OCR date when the restaurant time zone loads later', async () => {
+      const view = await uploadWith(ocrResult({ invoiceDate: '2026-11-20' }));
+      mockRestaurantContext.selectedRestaurant = { restaurant: { timezone: 'America/New_York' } };
+
+      view.rerender(<AddExpenseSheet open onOpenChange={vi.fn()} />);
+
+      expect(screen.getByLabelText('Invoice date')).toHaveValue('2026-11-20');
+    });
+
     it('saves the OCR date when the user clicks Keep in the dialog', async () => {
       await uploadWith(ocrResult({ invoiceDate: '2005-12-03' }));
 

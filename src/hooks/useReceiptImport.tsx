@@ -7,6 +7,7 @@ import { calculateImportedTotal, calculateUnitPrice, resolveLineItemBarcode, res
 import { sha256Hex } from '@/lib/fileHash';
 import { describeStorageError, UPLOAD_ERROR_TOAST_DURATION } from '@/lib/storageError';
 import { uploadBlobBytes } from '@/lib/storageUpload';
+import type { LinkedExpense } from '@/lib/receiptExpense';
 
 // Get Supabase base URL from the client configuration for environment portability
 const getSupabaseUrl = (): string => {
@@ -46,6 +47,9 @@ export interface ReceiptImport {
   processed_by: string | null;
   purchase_date: string | null;
   file_hash: string | null;
+  pending_outflow_id?: string | null;
+  // Embedded expense row. It is null when the receipt has no linked expense.
+  pending_outflow?: LinkedExpense | null;
 }
 
 export type UploadResult =
@@ -116,7 +120,8 @@ const normalizeUnit = (unit: string | null | undefined): string => {
 };
 
 const RECEIPT_IMPORT_COLUMNS =
-  'id, restaurant_id, vendor_name, supplier_id, raw_file_url, file_name, file_size, processed_at, status, total_amount, imported_total, raw_ocr_data, created_at, updated_at, processed_by, purchase_date, file_hash';
+  'id, restaurant_id, vendor_name, supplier_id, raw_file_url, file_name, file_size, processed_at, status, total_amount, imported_total, raw_ocr_data, created_at, updated_at, processed_by, purchase_date, file_hash, pending_outflow_id, ' +
+  'pending_outflow:pending_outflows!pending_outflow_id(id, amount, status)';
 
 export const useReceiptImport = () => {
   const [isUploading, setIsUploading] = useState(false);

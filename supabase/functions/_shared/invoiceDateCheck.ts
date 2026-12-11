@@ -205,3 +205,26 @@ export function checkExpenseDate(date: string, today: string): ExpenseDateCheck 
   if (ageDays < 0) return { level: 'note', kind: 'future', ageDays, suggestedDate: null };
   return { level: 'ok', kind: null, ageDays, suggestedDate: null };
 }
+
+export interface InvoiceFieldConfidence {
+  vendorName: number | null;
+  invoiceNumber: number | null;
+  invoiceDate: number | null;
+  dueDate: number | null;
+  totalAmount: number | null;
+}
+
+// The success body of the process-expense-invoice edge function. The edge
+// function builds its response with this type, and the client hook returns it.
+export interface ProcessExpenseInvoiceResponse {
+  success: true;
+  vendorName: string | null;
+  invoiceNumber: string | null;
+  invoiceDate: string | null;
+  dueDate: string | null;
+  totalAmount: number | null;
+  fieldConfidence: InvoiceFieldConfidence;
+  invoiceDateRaw: string | null;
+  dateCorrection: DateCorrection | null;
+  suggestedInvoiceDate: string | null;
+}

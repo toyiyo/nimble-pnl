@@ -14,6 +14,7 @@ import { SearchableAccountSelector } from '@/components/banking/SearchableAccoun
 import { formatDateInTimezone } from '@/lib/timezone';
 import { useToast } from '@/hooks/use-toast';
 import type { CreatePendingOutflowInput, PaymentMethod } from '@/types/pending-outflows';
+import type { InvoiceFieldConfidence } from '@/lib/invoiceDateCheck';
 import {
   AlertCircle,
   CheckCircle2,
@@ -48,7 +49,7 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
   const [invoiceUploadId, setInvoiceUploadId] = useState<string | null>(null);
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
   const [pendingVendorName, setPendingVendorName] = useState<string>('');
-  const [fieldConfidence, setFieldConfidence] = useState<Record<string, number | null> | null>(null);
+  const [fieldConfidence, setFieldConfidence] = useState<InvoiceFieldConfidence | null>(null);
   const [hasOcrError, setHasOcrError] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
 
@@ -144,7 +145,7 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
     }
   };
 
-  const isLowConfidence = (key: string) => {
+  const isLowConfidence = (key: keyof InvoiceFieldConfidence) => {
     const value = fieldConfidence?.[key];
     return value !== null && value !== undefined && value < CONFIDENCE_THRESHOLD;
   };

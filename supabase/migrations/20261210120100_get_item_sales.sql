@@ -56,6 +56,8 @@ BEGIN
     RAISE EXCEPTION 'get_item_sales: end_date must be on or after start_date'
       USING ERRCODE = '22023';
   END IF;
+  -- 93 is ITEM_SALES_MAX_SPAN_DAYS in
+  -- supabase/functions/_shared/mcpWebToolLimits.ts. Change both together.
   IF p_end_date - p_start_date + 1 > 93 THEN
     RAISE EXCEPTION 'get_item_sales: the date range must be 93 days or less'
       USING ERRCODE = '22023';
@@ -174,6 +176,14 @@ BEGIN
       )
       FROM lines
     ),
+    -- D6: a Focus connection on the daily-report path (api_key IS NULL)
+    -- gives no Focus rows. The tool adds a note when this is true.
+    'daily_report_focus', EXISTS (
+      SELECT 1
+        FROM public.focus_connections fc
+       WHERE fc.restaurant_id = p_restaurant_id
+         AND fc.is_active
+         AND fc.api_key IS NULL),
     'sources', COALESCE(
       (SELECT jsonb_agg(s.source ORDER BY s.source COLLATE "C")
          FROM (SELECT DISTINCT source FROM lines) s),
@@ -210,4 +220,4 @@ GRANT EXECUTE ON FUNCTION public.get_item_sales(uuid, date, date, text[], text, 
 
 COMMENT ON FUNCTION public.get_item_sales(uuid, date, date, text[], text, boolean, boolean, int, int) IS
   'Item sales by day or ISO week, for Focus (items, modifiers, POS login) and other POS (items). '
-  'Needs view:pos_sales. Returns total_rows, totals, sources, and one page of rows.';
+  'Needs view:pos_sales. Returns total_rows, totals, daily_report_focus, sources, and one page of rows.';

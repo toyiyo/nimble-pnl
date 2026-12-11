@@ -251,6 +251,9 @@ commission payouts and for item counts. It is read only. Design:
   `totals.unknown_employee_lines` counts these lines.
 - Other POS: the tool reads items from `unified_sales` only. It gives no
   modifier rows and no employee split. A note in the result says this.
+- Focus daily-report path: an active Focus connection with no `api_key` gives
+  no item lines, so its Focus sales are not in the result. The SQL result has
+  `daily_report_focus = true`, and a note in the result says this.
 
 #### POS login backfill (one time, automatic)
 

@@ -282,4 +282,27 @@ describe('runItemSalesTool', () => {
     const res = await runItemSalesTool('get_other', BASE, makeCtx(vi.fn()));
     expect(res).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } });
   });
+
+  it('adds the D6 note only when a daily-report Focus connection exists', () => {
+    const a = parseItemSalesArgs(BASE);
+    const without = buildItemSalesPage(a, sqlResult([sqlRow(1)])).notes.join(' ');
+    expect(without).not.toMatch(/daily-report/i);
+    const withConn = buildItemSalesPage(a, sqlResult([], { total_rows: 0, daily_report_focus: true })).notes.join(' ');
+    expect(withConn).toMatch(/daily-report/i);
+  });
+
+  it('says that modifier prices are out when include_modifiers is false', () => {
+    const on = buildItemSalesPage(parseItemSalesArgs(BASE), sqlResult([sqlRow(1)])).notes.join(' ');
+    expect(on).toMatch(/own row/i);
+    const off = buildItemSalesPage(parseItemSalesArgs({ ...BASE, include_modifiers: false }), sqlResult([sqlRow(1)])).notes.join(' ');
+    expect(off).not.toMatch(/own row/i);
+    expect(off).toMatch(/not included/i);
+  });
+
+  it('adds a partial week note only for group_by week', () => {
+    const day = buildItemSalesPage(parseItemSalesArgs(BASE), sqlResult([sqlRow(1)])).notes.join(' ');
+    expect(day).not.toMatch(/partial/i);
+    const week = buildItemSalesPage(parseItemSalesArgs({ ...BASE, group_by: 'week' }), sqlResult([sqlRow(1)])).notes.join(' ');
+    expect(week).toMatch(/partial/i);
+  });
 });

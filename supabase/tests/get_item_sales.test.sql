@@ -8,7 +8,7 @@
 -- Range: Monday 2026-11-02 to Sunday 2026-11-08.
 
 BEGIN;
-SELECT plan(38);
+SELECT plan(40);
 
 -- ============================================================================
 -- Fixtures (inserted as superuser)
@@ -242,8 +242,22 @@ SELECT throws_ok($$ SELECT public.get_item_sales('c5000000-0000-0000-0000-000000
   '2026-11-02', '2026-11-08', NULL, 'day', true, true, 0, 1001) $$, '22023', NULL,
   'a limit over 1000 raises 22023');
 
+-- 38-39: daily_report_focus (D6)
+SELECT is((SELECT (public.get_item_sales('c5000000-0000-0000-0000-000000000099',
+  '2026-11-02', '2026-11-08', NULL, 'day', true, true, 0, 10)->>'daily_report_focus')::boolean),
+  false, 'daily_report_focus is false with no daily-report Focus connection');
+
+RESET ROLE;
+INSERT INTO public.focus_connections (restaurant_id, store_id, username, password_encrypted, is_active, api_key)
+VALUES ('c5000000-0000-0000-0000-000000000099', 'S1', 'gis-user', 'enc', true, NULL);
+SET LOCAL ROLE authenticated;
+
+SELECT is((SELECT (public.get_item_sales('c5000000-0000-0000-0000-000000000099',
+  '2026-11-02', '2026-11-08', NULL, 'day', true, true, 0, 10)->>'daily_report_focus')::boolean),
+  true, 'daily_report_focus is true with an active Focus connection that has no api_key');
+
 -- ============================================================================
--- 38: a user without view:pos_sales gets 42501
+-- 40: a user without view:pos_sales gets 42501
 -- ============================================================================
 
 SELECT set_config('request.jwt.claims',

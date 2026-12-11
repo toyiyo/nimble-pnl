@@ -24,7 +24,6 @@ import { daysBetweenYmd } from './restaurantDate.ts';
 type Row = Record<string, unknown>;
 
 export const ITEM_SALES_TOOL_NAME = 'get_item_sales';
-export { ITEM_SALES_MAX_FILTER_CHARS, ITEM_SALES_MAX_FILTERS, ITEM_SALES_MAX_SPAN_DAYS };
 /** The p_limit of each SQL call. */
 export const ITEM_SALES_SQL_LIMIT = 500;
 /**
@@ -57,10 +56,12 @@ export interface ItemSalesSqlResult {
   total_rows?: number;
   totals?: SqlTotals;
   sources?: string[];
+  /** True when an active Focus connection has no api_key (D6). */
+  daily_report_focus?: boolean;
   rows?: Row[];
 }
 
-export interface ItemSalesPage {
+export type ItemSalesPage = {
   window: { start_date: string; end_date: string; group_by: 'day' | 'week' };
   filters: string[];
   columns: string[];
@@ -68,7 +69,7 @@ export interface ItemSalesPage {
   totals: { quantity: number; sales: number; discounts: number; rows: number };
   page: { rows_in_page: number; total_rows: number; next_cursor: string | null };
   notes: string[];
-}
+};
 
 function invalid(message: string): never {
   return fail('INVALID_ARGUMENTS', message);
@@ -88,7 +89,7 @@ function readFilters(value: unknown): string[] {
   });
 }
 
-function readBool(args: Row, key: string): boolean {
+function readBoolDefaultTrue(args: Row, key: string): boolean {
   const v = args[key];
   if (v === undefined || v === null) return true;
   if (typeof v !== 'boolean') invalid(`${key} must be true or false.`);
@@ -150,8 +151,8 @@ export function parseItemSalesArgs(args: Row): ItemSalesArgs {
     end_date,
     item_filter: readFilters(args.item_filter),
     group_by: groupBy,
-    include_modifiers: readBool(args, 'include_modifiers'),
-    include_employee: readBool(args, 'include_employee'),
+    include_modifiers: readBoolDefaultTrue(args, 'include_modifiers'),
+    include_employee: readBoolDefaultTrue(args, 'include_employee'),
   };
   const offset = args.cursor === undefined || args.cursor === null ? 0 : decodeCursor(args.cursor, hashed);
   return { ...hashed, offset };
@@ -167,17 +168,34 @@ function toColumns(r: Row, withEmployee: boolean): unknown[] {
   return [...head, ...emp, num(r.quantity), num(r.sales), num(r.discounts)];
 }
 
-function buildNotes(sources: string[], unknownLines: number, withEmployee: boolean): string[] {
+interface NoteInput {
+  sources: string[];
+  unknownLines: number;
+  args: ItemSalesArgs;
+  dailyReportFocus: boolean;
+}
+
+function buildNotes({ sources, unknownLines, args, dailyReportFocus }: NoteInput): string[] {
   const notes = [
     'Focus sales are gross line prices. Discounts are in a separate column and are negative numbers.',
-    'A modifier has its own row. Its price is not in the row of its parent item.',
+    args.include_modifiers
+      ? 'A modifier has its own row. Its price is not in the row of its parent item.'
+      : 'Modifier rows are not included, so the modifier prices are not in the rows or the totals.',
   ];
+  if (args.group_by === 'week') {
+    notes.push('A week period starts on the Monday of the ISO week. The first and last weeks can be partial.');
+  }
   const other = sources.filter((s) => s !== 'focus');
   if (other.length > 0) {
     notes.push(`These sources have no modifier rows and no employee split: ${other.join(', ')}.`);
   }
-  if (withEmployee && unknownLines > 0) {
+  if (args.include_employee && unknownLines > 0) {
     notes.push(`${unknownLines} Focus lines have an unknown employee (no POS login).`);
+  }
+  if (dailyReportFocus) {
+    notes.push(
+      'This restaurant has a Focus connection on the daily-report path. That path has no item lines, so its Focus sales are not in this result.',
+    );
   }
   notes.push('The rows can move between pages when the sales data changes between calls.');
   return notes;
@@ -219,7 +237,12 @@ export function buildItemSalesPage(args: ItemSalesArgs, result: ItemSalesSqlResu
       total_rows: totalRows,
       next_cursor: rows.length > 0 && nextOffset < totalRows ? encodeCursor(nextOffset, args) : null,
     },
-    notes: buildNotes(Array.isArray(result.sources) ? result.sources : [], num(totals.unknown_employee_lines), withEmployee),
+    notes: buildNotes({
+      sources: Array.isArray(result.sources) ? result.sources : [],
+      unknownLines: num(totals.unknown_employee_lines),
+      args,
+      dailyReportFocus: result.daily_report_focus === true,
+    }),
   };
 }
 
@@ -240,8 +263,8 @@ async function getItemSales(rawArgs: Row, ctx: WebToolContext): Promise<ToolResu
     if (hasMappedSqlstate(error)) failFromRpc(error, 'get_item_sales');
     throw new Error(`get_item_sales failed: ${error.message ?? 'unknown error'}`);
   }
-  const page = buildItemSalesPage(args, (data ?? {}) as ItemSalesSqlResult);
-  return { ok: true, data: page as unknown as Record<string, unknown> };
+  const result: ItemSalesSqlResult = isPlainObject(data) ? data : {};
+  return { ok: true, data: buildItemSalesPage(args, result) };
 }
 
 /** The entry of the item_sales tool group. The dispatcher checks the gate first. */

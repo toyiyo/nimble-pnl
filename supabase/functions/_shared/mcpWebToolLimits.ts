@@ -47,7 +47,10 @@ export const ATTENDANCE_RULES = {
 export const COVERAGE_MIN_MINUTES_DEFAULT = 15;
 export const COVERAGE_MIN_MINUTES_MAX = 240;
 
-/** The longest span of get_item_sales, in days, start and end included. */
+/**
+ * The longest span of get_item_sales, in days, start and end included.
+ * The SQL function public.get_item_sales has the same limit (93). Change both together.
+ */
 export const ITEM_SALES_MAX_SPAN_DAYS = 93;
 /** The maximum number of item_filter entries of get_item_sales, and the maximum length of each. */
 export const ITEM_SALES_MAX_FILTERS = 20;

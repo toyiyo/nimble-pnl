@@ -47,16 +47,25 @@ saves it, and the expense lands in the wrong period of the P&L.
     (`src/components/pending-outflows/EditExpenseSheet.tsx:278`). Its
     `handleSave` checks only vendor and amount
     (`src/components/pending-outflows/EditExpenseSheet.tsx:150`).
-12. `getTodayInTimezone(tz)` gives today as `yyyy-MM-dd` in a time zone
-    (`src/lib/timezone.ts:42`). Other components get the restaurant time
-    zone with `safeTz(selectedRestaurant?.restaurant?.timezone)`
+12. `toBusinessDay(value, tz)` gives the calendar day of an instant in a
+    time zone (`supabase/functions/_shared/labor/restaurantClock.ts:165`,
+    re-exported by `src/lib/restaurantClock.ts`). `safeTz` maps an empty or
+    invalid zone to the default zone
+    (`supabase/functions/_shared/labor/restaurantClock.ts:93`). Other
+    components get the restaurant zone with
+    `safeTz(selectedRestaurant?.restaurant?.timezone)`
     (`src/components/EmployeeDialog.tsx:113`).
 13. `src/lib/dateOnly.ts` re-exports a module from
     `supabase/functions/_shared/labor/` so that the client and the edge
     functions share one copy (`src/lib/dateOnly.ts:1`).
 14. The server stores the whole parsed model response in `raw_ocr_data`
-    (`supabase/functions/process-expense-invoice/index.ts:534` area, the
-    `update` call that writes `raw_ocr_data: parsedData`).
+    (`supabase/functions/process-expense-invoice/index.ts:537`).
+15. `processInvoice` returns the untyped `data` of `supabase.functions.invoke`
+    (`src/hooks/useExpenseInvoiceUpload.tsx:173`), and `AddExpenseSheet`
+    reads `result.*` with no type (`src/components/pending-outflows/AddExpenseSheet.tsx:180`).
+16. Vitest already runs tests that import `supabase/functions/_shared/**`
+    (`vitest.config.ts:21`), and `tsconfig.app.json:3` sets
+    `allowImportingTsExtensions`.
 
 ## Likely root causes
 
@@ -103,6 +112,8 @@ task (option D).
 ### B. Server-side date check
 
 New pure module: `supabase/functions/_shared/invoiceDateCheck.ts`.
+The module has no imports, and it uses no `Deno` or DOM globals. The edge
+function imports `../_shared/invoiceDateCheck.ts` (relative, with `.ts`).
 New client re-export: `src/lib/invoiceDateCheck.ts` (same pattern as
 `src/lib/dateOnly.ts:1`). One copy of the rules serves the server and the
 client.
@@ -121,6 +132,9 @@ Functions:
      host time zone has no effect.
 
 2. `resolveInvoiceDate({ modelDate, raw, today }): ResolvedInvoiceDate`
+   - Input guard: `modelDate` must be a string in strict `YYYY-MM-DD` form
+     with a valid calendar day (integer parse). Any other value counts as
+     null. `raw` counts as null when it is not a string.
    - If `parsePrintedDate(raw)` gives a date, and its month and day match
      `modelDate`, and its year is different: use the parsed year. Set
      `correction = { from: modelDate, to: fixed, raw }`.
@@ -134,8 +148,10 @@ Functions:
    - `ageDays` = whole days from `date` to `today` (date-only math with
      `Date.UTC`).
    - `level`:
-     - `confirm` when `ageDays > 365` (older than 1 year) or
-       `ageDays < -365` (more than 1 year in the future).
+     - `confirm` when `date` is before the same calendar day one year
+       before `today` (Feb 29 maps to Feb 28), or after the same calendar
+       day one year after `today`. Calendar math, not 365 days, so a leap
+       year does not move the limit.
      - `note` when `ageDays > 90` or `ageDays < 0`.
      - `ok` in all other cases.
    - `kind`: `old` or `future` (null for `ok`).
@@ -146,7 +162,12 @@ Functions:
 Changes in `process-expense-invoice/index.ts`:
 
 - Pass `invoiceDateRaw` from the model into `resolveInvoiceDate` before the
-  `normalizeDate` call (`:504`).
+  `normalizeDate` call (`:504`). Then run `normalizeDate` on the resolved
+  date. Keep `dateCorrection` only when the normalized result equals
+  `correction.to`. Example: today 2026-12-11, raw `12/15/26`, model
+  2006-12-15. The fix 2026-12-15 is in the future, so `normalizeDate`
+  gives null. The server then drops `dateCorrection`, and no false note
+  shows.
 - Run `checkExpenseDate` on the result. When `level = confirm`, set the
   `invoiceDate` confidence to `min(model confidence, 0.5)`. The existing
   low-confidence style then shows in the form.
@@ -154,8 +175,14 @@ Changes in `process-expense-invoice/index.ts`:
   `min(model confidence, 0.69)` so that the user looks at the field.
 - Add to the JSON response: `invoiceDateRaw`, `dateCorrection`
   (`{ from, to, raw } | null`), `suggestedInvoiceDate` (`string | null`).
-- Store the same three values in `raw_ocr_data.dateCheck`. No schema
-  change, no migration.
+- Store the same three values in `raw_ocr_data` as
+  `{ ...parsedData, dateCheck }`. The server value comes last, so a
+  `dateCheck` key from the model cannot replace it. No schema change, no
+  migration.
+- Export a `ProcessExpenseInvoiceResponse` interface from the shared module.
+  The edge function builds its response with it. `processInvoice` in
+  `src/hooks/useExpenseInvoiceUpload.tsx` returns
+  `Promise<ProcessExpenseInvoiceResponse | null>`.
 
 `normalizeDate` keeps its current rules.
 
@@ -163,7 +190,10 @@ Changes in `process-expense-invoice/index.ts`:
 
 New shared pieces in `src/components/pending-outflows/`:
 
-1. `InvoiceDateNote.tsx` — shows under the date input.
+1. `InvoiceDateNote.tsx` — shows as a full-width row (`col-span-full`)
+   directly under the date grid. The date cell is one column of a 3-column
+   grid (`src/components/pending-outflows/EditExpenseSheet.tsx:275`), which is
+   too narrow for a note with a button at 375 px.
    - Year correction (Add expense only):
      muted text, `text-[13px] text-muted-foreground`:
      "Year read as 2025 from “12/03/25”."
@@ -173,26 +203,45 @@ New shared pieces in `src/components/pending-outflows/`:
      "This date is in the future. Check the date."
    - `level = confirm`: amber note, "This invoice is dated Dec 3, 2005,
      21 years ago. Check the year." plus a button
-     "Use Dec 3, 2025" when `suggestedDate` exists.
-   - The note uses `role="status"` so that a screen reader reads it.
+     "Use Dec 3, 2026" when `suggestedDate` exists (today 2026-12-11).
+   - A wrapper with `role="status"` stays mounted all the time. Only its
+     content changes, so a screen reader announces the change. The note
+     text changes only when the `level` or `kind` changes, not on each key
+     press.
+   - The date input has `aria-describedby` that points to the note. The
+     Edit date input gets an `id`, and its `<Label>` gets `htmlFor`
+     (`src/components/pending-outflows/EditExpenseSheet.tsx:277`).
    - Amber style follows CLAUDE.md:
-     `bg-amber-500/10 border border-amber-500/20 rounded-lg p-2.5`.
+     `bg-amber-500/10 border border-amber-500/20 rounded-lg p-2.5`, text
+     `text-[13px] text-foreground`, an amber `AlertTriangle` icon with
+     `aria-hidden`. The "Use …" button has `type="button"`.
 
 2. `ExpenseDateConfirmDialog.tsx` — a shadcn `AlertDialog`.
    - Title: "Check the invoice date".
    - Text: "This invoice is dated Dec 3, 2005. That is more than 1 year
      ago. Is this date correct?"
-   - Buttons: "Use Dec 3, 2025" (when a suggestion exists), "Keep
+   - Buttons: "Use Dec 3, 2026" (when a suggestion exists), "Keep
      Dec 3, 2005", "Cancel". "Cancel" closes the dialog and keeps the
      sheet open.
-   - "Use …" changes `issue_date` to the suggestion, then saves.
-     "Keep …" saves with the current date.
-   - One dialog instance per sheet (single dialog pattern).
+   - "Use …" saves with the suggested date and also changes `issue_date`
+     in the form. "Keep …" saves with the current date.
+   - The buttons call `e.preventDefault()`, because `AlertDialogAction`
+     closes the dialog at once (`src/components/ui/alert-dialog.tsx:79`).
+     The dialog closes after the save succeeds. All three buttons are
+     disabled while the save runs.
+   - Radix keeps the first focus on Cancel, so Enter cannot save the old
+     date by accident.
+   - Style: `AlertDialogTitle` `text-[17px] font-semibold`,
+     `AlertDialogDescription` `text-[13px] text-muted-foreground`. "Use …"
+     is the primary button, "Keep …" is the outline button.
+   - One dialog instance per sheet (single dialog pattern). The Edit sheet
+     already puts an AlertDialog inside the Sheet
+     (`src/components/pending-outflows/EditExpenseSheet.tsx:204`).
 
 3. `useExpenseDateCheck(issueDate)` hook in `src/hooks/`.
    - Reads the restaurant time zone with
      `safeTz(selectedRestaurant?.restaurant?.timezone)` and today with
-     `getTodayInTimezone`.
+     `toBusinessDay(new Date(), tz)`. One module owns the zone rule.
    - Returns the `checkExpenseDate` result. Returns `ok` for an empty date.
 
 Changes in `AddExpenseSheet.tsx`:
@@ -200,19 +249,29 @@ Changes in `AddExpenseSheet.tsx`:
 - Show `InvoiceDateNote` under the date input.
 - Keep `dateCorrection` from the OCR result in state. Clear it when the
   user changes the date or resets the sheet.
-- In `handleSave`, after the vendor and amount check: if `level = confirm`,
-  open the dialog and stop. The dialog calls the save again with a
-  `skipDateCheck` flag.
+- Change `handleSave` to `handleSave({ skipDateCheck, issueDateOverride })`.
+  It builds `payload = { ...formData, issue_date: issueDateOverride ??
+  formData.issue_date }` and sends `payload` to `createPendingOutflow` and
+  `updateInvoiceUpload`. This prevents a stale `formData` in the closure
+  from saving the old date
+  (`src/components/pending-outflows/AddExpenseSheet.tsx:222`,
+  `src/components/pending-outflows/AddExpenseSheet.tsx:228`).
+- After the vendor and amount check: if `level = confirm` and not
+  `skipDateCheck`, open the dialog and stop.
 - Change the default `issue_date` to today in the restaurant time zone.
-  Without this change, a new manual entry in a US evening gets a false
-  "future" note.
+  Set it when the sheet opens (an effect on `open`) and in `resetState`,
+  not only in `useState` at mount. At mount the restaurant can be not
+  loaded yet. Without this change, a new manual entry in a US evening
+  gets a false "future" note.
 
 Changes in `EditExpenseSheet.tsx`:
 
-- Show `InvoiceDateNote` under the date input.
-- Open the confirm dialog only when `issue_date` is different from the
-  saved value (`expense.issue_date`). A user who edits the amount of an
-  old expense does not get the dialog again.
+- Show `InvoiceDateNote` and open the confirm dialog only when
+  `issue_date` is different from the saved value (`expense.issue_date`).
+  A user who opens an old expense, or edits its amount, sees no note and
+  no dialog.
+- Use the same `handleSave({ skipDateCheck, issueDateOverride })` shape as
+  Add expense.
 
 The user can always save. No date blocks a save.
 
@@ -223,15 +282,17 @@ Unit (`tests/unit/`):
 - `invoiceDateCheck.test.ts`: `parsePrintedDate` (all formats, 2-digit
   year, day/month swap, invalid text, Feb 29), `resolveInvoiceDate`
   (year fix, null model date, month mismatch keeps the model date),
-  `checkExpenseDate` (boundaries 90/91, 365/366, future, suggestion,
-  leap day). Fixtures are date-only strings, so the process time zone has
+  `checkExpenseDate` (boundaries 90/91 days, the one-year calendar limit,
+  future, suggestion, leap day). `resolveInvoiceDate` also covers a bad
+  `modelDate` (`12/03/2005`, a number) and the future-fix case above. Fixtures are date-only strings, so the process time zone has
   no effect.
 - `processExpenseInvoicePrompt.test.ts`: the prompt has the reference
   date, `invoiceDateRaw`, and the 2-digit year rule.
 - `AddExpenseSheet.test.tsx` (extend): OCR returns 2005 with suggestion →
   note and button show; save opens the dialog; "Use" saves the suggested
   date; "Keep" saves 2005; a recent date saves with no dialog; correction
-  note shows.
+  note shows. The tests check the mutation payload, not only the input
+  value.
 - `EditExpenseSheet` test: an unchanged old date saves with no dialog; a
   changed old date opens the dialog.
 - `useExpenseDateCheck` test: uses the restaurant time zone.

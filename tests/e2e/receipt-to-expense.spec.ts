@@ -1,0 +1,102 @@
+import { test, expect } from '@playwright/test';
+import { generateTestUser, signUpAndCreateRestaurant } from '../helpers/e2e-supabase';
+import { getServiceRoleClient } from '../helpers/e2e-service-role';
+
+const VENDOR = 'E2E Receipt Produce Co';
+const TOTAL = 42.5;
+
+/**
+ * Seed one processed receipt with one mapped line item, as the service role.
+ * The line item points at a new product, so the import has no new product to create.
+ */
+async function seedProcessedReceipt(restaurantId: string): Promise<string> {
+  const supabase = getServiceRoleClient();
+
+  const { data: product, error: productError } = await supabase
+    .from('products')
+    .insert({
+      restaurant_id: restaurantId,
+      sku: `E2E-RCPT-${Date.now()}`,
+      name: 'E2E Receipt Tomatoes',
+    })
+    .select('id')
+    .single();
+  if (productError || !product) {
+    throw new Error(`Failed to seed product: ${productError?.message}`);
+  }
+
+  const today = new Date().toISOString().split('T')[0];
+  const { data: receipt, error: receiptError } = await supabase
+    .from('receipt_imports')
+    .insert({
+      restaurant_id: restaurantId,
+      vendor_name: VENDOR,
+      purchase_date: today,
+      total_amount: TOTAL,
+      status: 'processed',
+      file_name: 'e2e-receipt.jpg',
+    })
+    .select('id')
+    .single();
+  if (receiptError || !receipt) {
+    throw new Error(`Failed to seed receipt: ${receiptError?.message}`);
+  }
+
+  const { error: lineError } = await supabase.from('receipt_line_items').insert({
+    receipt_id: receipt.id,
+    raw_text: 'TOMATOES 5 LB 42.50',
+    parsed_name: 'Tomatoes',
+    parsed_quantity: 5,
+    parsed_unit: 'lb',
+    parsed_price: TOTAL,
+    unit_price: 8.5,
+    line_sequence: 1,
+    mapping_status: 'mapped',
+    matched_product_id: product.id,
+  });
+  if (lineError) {
+    throw new Error(`Failed to seed receipt line item: ${lineError.message}`);
+  }
+
+  return receipt.id;
+}
+
+test.describe('Receipt to expense', () => {
+  test('owner imports a receipt and adds it as an expense', async ({ page }) => {
+    const user = generateTestUser('receipt-expense');
+    const restaurantId = await signUpAndCreateRestaurant(page, user);
+    await seedProcessedReceipt(restaurantId);
+
+    await page.goto('/receipt-import');
+    await page.getByRole('tab', { name: 'Receipt History' }).click();
+
+    const receiptRow = page.getByRole('listitem', { name: new RegExp(`Receipt from ${VENDOR}`) });
+    await expect(receiptRow).toBeVisible({ timeout: 10000 });
+    await receiptRow.click();
+
+    // Turn on the expense step before the import.
+    const addExpense = page.getByLabel('Also add as expense');
+    await expect(addExpense).toBeVisible({ timeout: 10000 });
+    await addExpense.click();
+    await expect(page.getByLabel(/amount/i)).toHaveValue(String(TOTAL));
+
+    await page.getByRole('button', { name: 'Import + add expense' }).click();
+    await expect(page.getByText('Imported and added $42.50 to expenses').first()).toBeVisible({
+      timeout: 10000,
+    });
+
+    // The import returns to the receipt list. Reopen the receipt.
+    await page.getByRole('tab', { name: 'Receipt History' }).click();
+    await expect(receiptRow).toBeVisible({ timeout: 10000 });
+    await receiptRow.click();
+    await expect(page.getByText('Added to expenses · $42.50')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByLabel('Also add as expense')).toHaveCount(0);
+
+    // The expense shows on the Expenses page.
+    await page.getByRole('link', { name: 'View in Expenses' }).click();
+    await expect(page).toHaveURL(/\/expenses/);
+    await expect(page.getByRole('button', { name: `Edit expense for ${VENDOR}` })).toBeVisible({
+      timeout: 10000,
+    });
+  });
+});

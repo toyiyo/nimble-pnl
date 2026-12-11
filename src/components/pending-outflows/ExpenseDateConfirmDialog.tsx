@@ -63,7 +63,7 @@ export function ExpenseDateConfirmDialog({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle className="text-[17px] font-semibold">Check the invoice date</AlertDialogTitle>
+          <AlertDialogTitle className="text-[17px] font-semibold text-foreground">Check the invoice date</AlertDialogTitle>
           <AlertDialogDescription className="text-[13px] text-muted-foreground">
             {`This invoice is dated ${dated}. That is more than 1 year ${when}. Is this date correct?`}
           </AlertDialogDescription>

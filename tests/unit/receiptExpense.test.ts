@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   pickDefaultExpenseCategoryId,
+  hasActiveCogsAccount,
   initialReceiptExpenseDraft,
   validateReceiptExpense,
   hasActiveExpense,
@@ -25,6 +26,23 @@ const draft = (overrides: Partial<ReceiptExpenseDraft> = {}): ReceiptExpenseDraf
   paymentMethod: 'other',
   referenceNumber: '',
   ...overrides,
+});
+
+describe('hasActiveCogsAccount', () => {
+  it('returns true when one active cogs account exists', () => {
+    expect(hasActiveCogsAccount([account({ account_type: 'expense' }), account({})])).toBe(true);
+  });
+
+  it('returns false for inactive or non-cogs accounts', () => {
+    expect(
+      hasActiveCogsAccount([account({ is_active: false }), account({ account_type: 'expense' })]),
+    ).toBe(false);
+  });
+
+  it('returns false for null or empty input', () => {
+    expect(hasActiveCogsAccount(null)).toBe(false);
+    expect(hasActiveCogsAccount([])).toBe(false);
+  });
 });
 
 describe('pickDefaultExpenseCategoryId', () => {

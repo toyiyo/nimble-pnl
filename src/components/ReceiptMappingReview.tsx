@@ -24,11 +24,12 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
 import { format } from 'date-fns';
-import { cn } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 import { buildReceiptReferencePattern } from '@/utils/receiptImportUtils';
 import { parseDateOnly } from '@/lib/dateOnly';
 import {
   expenseErrorMessage,
+  hasActiveCogsAccount,
   hasActiveExpense,
   initialReceiptExpenseDraft,
   parseExpenseAmount,
@@ -37,8 +38,6 @@ import {
   type ReceiptExpenseDraft,
   type ReceiptExpenseErrors,
 } from '@/lib/receiptExpense';
-
-const usdFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 const EMPTY_EXPENSE_DRAFT: ReceiptExpenseDraft = initialReceiptExpenseDraft({ total_amount: null }, null);
 
@@ -189,10 +188,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   const categoryTouchedRef = React.useRef(false);
 
   const defaultCategoryId = useMemo(() => pickDefaultExpenseCategoryId(accounts), [accounts]);
-  const hasCogsAccount = useMemo(
-    () => accounts.some((a) => a.is_active && a.account_type === 'cogs'),
-    [accounts],
-  );
+  const hasCogsAccount = useMemo(() => hasActiveCogsAccount(accounts), [accounts]);
 
   const [bannerDismissed, setBannerDismissed] = useState(false);
 
@@ -616,7 +612,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
     try {
       const amount = await createReceiptExpense();
       setExpenseFormError(null);
-      toast({ title: `Added ${usdFormatter.format(amount)} to expenses` });
+      toast({ title: `Added ${formatCurrency(amount)} to expenses` });
     } catch (error) {
       setExpenseFormError(expenseErrorMessage(error));
     }
@@ -657,7 +653,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
 
       try {
         const amount = await createReceiptExpense();
-        toast({ title: `Imported and added ${usdFormatter.format(amount)} to expenses` });
+        toast({ title: `Imported and added ${formatCurrency(amount)} to expenses` });
         onImportComplete();
       } catch (error) {
         // The import is done. Keep the draft and show the recovery path.

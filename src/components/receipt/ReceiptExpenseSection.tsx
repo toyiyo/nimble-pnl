@@ -12,6 +12,8 @@ import { Loader2 } from 'lucide-react';
 import type { ReceiptExpenseDraft, ReceiptExpenseErrors } from '@/lib/receiptExpense';
 import type { PaymentMethod } from '@/types/pending-outflows';
 
+import { formatCurrency } from '@/lib/utils';
+
 import { format, parseISO } from 'date-fns';
 
 export type ReceiptExpenseSectionMode = 'hidden' | 'linked' | 'before-import' | 'after-import';
@@ -38,10 +40,10 @@ const LABEL_CLASS = 'text-[12px] font-medium text-muted-foreground uppercase tra
 const INPUT_CLASS =
   'h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg focus-visible:ring-1 focus-visible:ring-border';
 const ERROR_CLASS = 'text-[12px] text-destructive';
+const PRIMARY_BUTTON_CLASS =
+  'h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium';
 const AMOUNT_ID = 'receipt-expense-amount';
 const AMOUNT_ERROR_ID = 'receipt-expense-amount-error';
-
-const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 function formatPurchaseDate(value: string | null | undefined): string {
   if (!value) return '—';
@@ -184,7 +186,7 @@ export function ReceiptExpenseSection(props: Readonly<ReceiptExpenseSectionProps
     return (
       <div className="flex items-center justify-between gap-3 rounded-xl border border-border/40 bg-muted/30 px-4 py-3">
         <p className="text-[14px] font-medium text-foreground">
-          Added to expenses · {currency.format(linkedAmount ?? 0)}
+          Added to expenses · {formatCurrency(linkedAmount ?? 0)}
         </p>
         <Link to="/expenses" className="rounded-sm text-[13px] font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border">
           View in Expenses
@@ -223,7 +225,7 @@ export function ReceiptExpenseSection(props: Readonly<ReceiptExpenseSectionProps
             type="button"
             onClick={() => onOpenChange(true)}
             disabled={isPending}
-            className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+            className={PRIMARY_BUTTON_CLASS}
           >
             {isPending ? <PendingLabel text="Saving…" /> : 'Add as expense'}
           </Button>
@@ -243,7 +245,7 @@ export function ReceiptExpenseSection(props: Readonly<ReceiptExpenseSectionProps
                 type="button"
                 onClick={onSave}
                 disabled={isPending}
-                className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+                className={PRIMARY_BUTTON_CLASS}
               >
                 {isPending ? <PendingLabel text="Saving…" /> : 'Save expense'}
               </Button>

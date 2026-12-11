@@ -29,11 +29,23 @@ export interface LinkedExpense {
 const DEFAULT_COGS_ACCOUNT_CODE = '5100';
 const FOOD_COST_SUBTYPE = 'food_cost';
 
+function activeCogsAccounts(
+  accounts: readonly ExpenseCategoryAccount[] | null | undefined,
+): ExpenseCategoryAccount[] {
+  return (accounts ?? []).filter((a) => a.is_active && a.account_type === 'cogs');
+}
+
+export function hasActiveCogsAccount(
+  accounts: readonly ExpenseCategoryAccount[] | null | undefined,
+): boolean {
+  return activeCogsAccounts(accounts).length > 0;
+}
+
 /** Returns the default category: COGS 5100, else the first food_cost COGS account. */
 export function pickDefaultExpenseCategoryId(
   accounts: readonly ExpenseCategoryAccount[] | null | undefined,
 ): string | null {
-  const activeCogs = (accounts ?? []).filter((a) => a.is_active && a.account_type === 'cogs');
+  const activeCogs = activeCogsAccounts(accounts);
   const byCode = activeCogs.find((a) => a.account_code === DEFAULT_COGS_ACCOUNT_CODE);
   if (byCode) return byCode.id;
   return activeCogs.find((a) => a.account_subtype === FOOD_COST_SUBTYPE)?.id ?? null;

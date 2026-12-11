@@ -2,7 +2,7 @@
 // This module has no imports, so Deno and Vitest can both load it.
 
 // The models in fallback order. OpenRouter tries the next model when one fails.
-// openai/gpt-6-luna is not in the list: it read the photo total wrong in 6 of 6 runs.
+// The design doc lists the model test results that set this list.
 export const OCR_MODELS = [
   "google/gemini-3.1-flash-lite",
   "anthropic/claude-haiku-5.5",

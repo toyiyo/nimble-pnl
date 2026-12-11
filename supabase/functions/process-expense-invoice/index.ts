@@ -10,24 +10,12 @@ import {
   postProcessInvoiceDate,
   type ProcessExpenseInvoiceResponse,
 } from "../_shared/invoiceDateCheck.ts";
+import { buildRequestBody, OCR_MODELS } from "../_shared/expenseInvoiceRequest.ts";
 
 interface ExpenseInvoiceProcessRequest {
   invoiceUploadId: string;
   imageData: string; // base64 encoded image OR URL for PDF
   isPDF?: boolean;
-}
-
-type OpenRouterContentPart =
-  | { type: "text"; text: string }
-  | { type: "file"; file: { file_data: string; filename: string } }
-  | { type: "image_url"; image_url: { url: string } };
-
-interface OpenRouterRequestBody {
-  model: string;
-  messages: Array<{ role: string; content: string | OpenRouterContentPart[] }>;
-  max_tokens: number;
-  temperature: number;
-  plugins?: Array<{ id: string; pdf: { engine: string } }>;
 }
 
 interface ParsedInvoiceData {
@@ -40,78 +28,9 @@ interface ParsedInvoiceData {
   fieldConfidence?: Record<string, unknown>;
 }
 
-const MODELS = [
-  {
-    name: "Gemini 2.5 Flash",
-    id: "google/gemini-2.5-flash",
-    systemPrompt: "You are an expert invoice parser. Extract fields precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Llama 4 Maverick",
-    id: "meta-llama/llama-4-maverick",
-    systemPrompt: "You are an expert invoice parser. Extract fields precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Gemma 3 27B",
-    id: "google/gemma-3-27b-it",
-    systemPrompt: "You are an expert invoice parser. Extract fields precisely and return valid JSON only.",
-    maxRetries: 1,
-  },
-];
-
-const MODEL_TOKEN_LIMITS: Record<string, number> = {
-  "google/gemini-2.5-flash": 8192,
-  "meta-llama/llama-4-maverick": 4096,
-  "google/gemma-3-27b-it": 4096,
-};
-
-const DEFAULT_MAX_TOKENS = 4096;
-
-function buildRequestBody(modelId: string, systemPrompt: string, isPDF: boolean, mediaData: string): OpenRouterRequestBody {
-  const requestedMax = 4000;
-  const modelMaxLimit = MODEL_TOKEN_LIMITS[modelId] || DEFAULT_MAX_TOKENS;
-  const clampedMaxTokens = Math.min(requestedMax, modelMaxLimit);
-
-  const requestBody: OpenRouterRequestBody = {
-    model: modelId,
-    messages: [
-      { role: "system", content: systemPrompt },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: buildInvoiceAnalysisPrompt(new Date().toISOString().slice(0, 10)) },
-          isPDF
-            ? {
-                type: "file",
-                file: {
-                  file_data: mediaData,
-                  filename: "invoice.pdf",
-                },
-              }
-            : {
-                type: "image_url",
-                image_url: { url: mediaData },
-              },
-        ],
-      },
-    ],
-    max_tokens: clampedMaxTokens,
-    temperature: 0.1,
-  };
-
-  if (isPDF) {
-    requestBody.plugins = [
-      {
-        id: "file-parser",
-        pdf: { engine: "mistral-ocr" },
-      },
-    ];
-  }
-
-  return requestBody;
-}
+const OCR_SYSTEM_PROMPT = "You are an expert invoice parser. Extract fields precisely and return valid JSON only.";
+const OCR_MAX_RETRIES = 2;
+const OCR_MODEL_LABEL = OCR_MODELS.join(",");
 
 function cleanJsonContent(content: string): string {
   let jsonContent = content.trim();
@@ -171,7 +90,6 @@ function normalizeConfidence(value: unknown): number | null {
 }
 
 async function callModel(
-  modelConfig: (typeof MODELS)[0],
   isPDF: boolean,
   mediaData: string,
   openRouterApiKey: string,
@@ -179,10 +97,15 @@ async function callModel(
 ): Promise<string | null> {
   let retryCount = 0;
 
-  while (retryCount < modelConfig.maxRetries) {
-    const requestBody = buildRequestBody(modelConfig.id, modelConfig.systemPrompt, isPDF, mediaData);
+  while (retryCount < OCR_MAX_RETRIES) {
+    const requestBody = buildRequestBody(
+      OCR_SYSTEM_PROMPT,
+      buildInvoiceAnalysisPrompt(new Date().toISOString().slice(0, 10)),
+      isPDF,
+      mediaData,
+    );
     const metadata: AICallMetadata = {
-      model: modelConfig.id,
+      model: OCR_MODEL_LABEL,
       provider: "openrouter",
       restaurant_id: restaurantId,
       edge_function: "process-expense-invoice",
@@ -219,7 +142,7 @@ async function callModel(
 
         logAICall(
           "process-expense-invoice:success",
-          { model: modelConfig.id, isPDF },
+          { model: responseData?.model ?? OCR_MODEL_LABEL, isPDF },
           { status: "success" },
           { ...metadata, success: true, status_code: 200 },
           tokenUsage,
@@ -230,7 +153,7 @@ async function callModel(
 
       logAICall(
         "process-expense-invoice:error",
-        { model: modelConfig.id },
+        { model: OCR_MODEL_LABEL },
         null,
         {
           ...metadata,
@@ -241,7 +164,7 @@ async function callModel(
         tokenUsage,
       );
 
-      if ((response.status === 429 || response.status >= 500) && retryCount < modelConfig.maxRetries - 1) {
+      if ((response.status === 429 || response.status >= 500) && retryCount < OCR_MAX_RETRIES - 1) {
         await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount + 1) * 1000));
         retryCount++;
         continue;
@@ -251,7 +174,7 @@ async function callModel(
     } catch (error) {
       logAICall(
         "process-expense-invoice:error",
-        { model: modelConfig.id },
+        { model: OCR_MODEL_LABEL },
         null,
         {
           ...metadata,
@@ -262,7 +185,7 @@ async function callModel(
       );
 
       retryCount++;
-      if (retryCount < modelConfig.maxRetries) {
+      if (retryCount < OCR_MAX_RETRIES) {
         await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount) * 1000));
       }
     }
@@ -415,11 +338,8 @@ serve(async (req) => {
       }
     }
 
-    let content: string | null = null;
-    for (const modelConfig of MODELS) {
-      content = await callModel(modelConfig, isProcessingPDF, pdfBase64Data, openRouterApiKey, uploadInfo.restaurant_id);
-      if (content) break;
-    }
+    // OpenRouter tries each model in OCR_MODELS in order within one request.
+    const content = await callModel(isProcessingPDF, pdfBase64Data, openRouterApiKey, uploadInfo.restaurant_id);
 
     if (!content) {
       await supabase

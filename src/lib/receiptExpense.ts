@@ -78,17 +78,20 @@ export function initialReceiptExpenseDraft(
 /** The largest value that fits in pending_outflows.amount, NUMERIC(15,2). */
 export const MAX_EXPENSE_AMOUNT = 9_999_999_999_999.99;
 
-const PLAIN_DECIMAL = /^\d+(\.\d*)?$|^\.\d+$/;
+// Digits with an optional decimal part. Commas are allowed only as thousands separators
+// (groups of 3 digits), so '1,5' and '1.234,56' do not parse to a wrong value.
+const PLAIN_DECIMAL = /^(\d+|\d{1,3}(,\d{3})+)(\.\d*)?$|^\.\d+$/;
 
 /**
- * Parses a user-typed amount. The parse ignores '$', ',' and spaces.
+ * Parses a user-typed amount and rounds it to cents, the same as NUMERIC(15,2).
+ * The parse ignores '$' and spaces, and accepts ',' only as a thousands separator.
  * Returns null for blank text, signs, hex or exponent forms, and other text.
  */
 export function parseExpenseAmount(value: string): number | null {
-  const cleaned = value.replace(/[\s$,]/g, '');
+  const cleaned = value.replace(/[\s$]/g, '');
   if (!PLAIN_DECIMAL.test(cleaned)) return null;
-  const parsed = Number(cleaned);
-  return Number.isFinite(parsed) ? parsed : null;
+  const parsed = Number(cleaned.replace(/,/g, ''));
+  return Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : null;
 }
 
 /** Mirrors the RPC checks: vendor, date, and an amount above zero after rounding to cents. */

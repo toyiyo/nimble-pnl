@@ -29,8 +29,8 @@ export interface ReceiptExpenseSectionProps {
   vendorName: string | null | undefined;
   purchaseDate: string | null | undefined;
   linkedAmount?: number | null;
-  hasCogsAccount: boolean;
-  isPending: boolean;
+  showCogsWarning: boolean;
+  isBusy: boolean;
   onSave: () => void;
 }
 
@@ -64,12 +64,12 @@ function ExpenseFields({
   errors,
   vendorName,
   purchaseDate,
-  hasCogsAccount,
-  isPending,
+  showCogsWarning,
+  isBusy,
 }: Readonly<
   Pick<
     ReceiptExpenseSectionProps,
-    'draft' | 'onDraftChange' | 'errors' | 'vendorName' | 'purchaseDate' | 'hasCogsAccount' | 'isPending'
+    'draft' | 'onDraftChange' | 'errors' | 'vendorName' | 'purchaseDate' | 'showCogsWarning' | 'isBusy'
   >
 >) {
   return (
@@ -101,7 +101,7 @@ function ExpenseFields({
             inputMode="decimal"
             value={draft.amount}
             onChange={(e) => onDraftChange({ amount: e.target.value })}
-            disabled={isPending}
+            disabled={isBusy}
             aria-invalid={errors.amount ? true : undefined}
             aria-describedby={errors.amount ? AMOUNT_ERROR_ID : undefined}
             className={INPUT_CLASS}
@@ -123,10 +123,10 @@ function ExpenseFields({
             onValueChange={(value) => onDraftChange({ categoryId: value })}
             filterByTypes={EXPENSE_CATEGORY_ACCOUNT_TYPES}
             placeholder="Select category"
-            disabled={isPending}
+            disabled={isBusy}
             triggerClassName={INPUT_CLASS}
           />
-          {!hasCogsAccount && (
+          {showCogsWarning && (
             <p className="text-[12px] text-muted-foreground">
               No food cost account. Pick a category or leave blank.
             </p>
@@ -142,7 +142,7 @@ function ExpenseFields({
             onValueChange={(value) => {
               if (isPaymentMethod(value)) onDraftChange({ paymentMethod: value });
             }}
-            disabled={isPending}
+            disabled={isBusy}
           >
             <SelectTrigger id="receipt-expense-payment-method" className={INPUT_CLASS}>
               <SelectValue />
@@ -167,7 +167,7 @@ function ExpenseFields({
             type="text"
             value={draft.referenceNumber}
             onChange={(e) => onDraftChange({ referenceNumber: e.target.value })}
-            disabled={isPending}
+            disabled={isBusy}
             className={INPUT_CLASS}
           />
         </div>
@@ -178,7 +178,7 @@ function ExpenseFields({
 
 /** Presentational section that adds a receipt to expenses. The parent owns all state. */
 export function ReceiptExpenseSection(props: Readonly<ReceiptExpenseSectionProps>) {
-  const { mode, open, onOpenChange, formError, linkedAmount, isPending, onSave } = props;
+  const { mode, open, onOpenChange, formError, linkedAmount, isBusy, onSave } = props;
 
   if (mode === 'hidden') return null;
 
@@ -224,10 +224,10 @@ export function ReceiptExpenseSection(props: Readonly<ReceiptExpenseSectionProps
           <Button
             type="button"
             onClick={() => onOpenChange(true)}
-            disabled={isPending}
+            disabled={isBusy}
             className={PRIMARY_BUTTON_CLASS}
           >
-            {isPending ? <PendingLabel text="Saving…" /> : 'Add as expense'}
+            {isBusy ? <PendingLabel text="Saving…" /> : 'Add as expense'}
           </Button>
         )}
 
@@ -244,10 +244,10 @@ export function ReceiptExpenseSection(props: Readonly<ReceiptExpenseSectionProps
               <Button
                 type="button"
                 onClick={onSave}
-                disabled={isPending}
+                disabled={isBusy}
                 className={PRIMARY_BUTTON_CLASS}
               >
-                {isPending ? <PendingLabel text="Saving…" /> : 'Save expense'}
+                {isBusy ? <PendingLabel text="Saving…" /> : 'Save expense'}
               </Button>
             </div>
           </div>

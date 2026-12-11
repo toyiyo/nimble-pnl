@@ -43,8 +43,8 @@ function renderSection(overrides: Partial<ReceiptExpenseSectionProps> = {}) {
     vendorName: 'Sysco',
     purchaseDate: '2026-12-09',
     linkedAmount: null,
-    hasCogsAccount: true,
-    isPending: false,
+    showCogsWarning: false,
+    isBusy: false,
     onSave: vi.fn(),
     ...overrides,
   };
@@ -110,7 +110,7 @@ describe('ReceiptExpenseSection', () => {
   });
 
   it('shows the no food cost hint when there is no cogs account', () => {
-    renderSection({ open: true, hasCogsAccount: false });
+    renderSection({ open: true, showCogsWarning: true });
     expect(
       screen.getByText('No food cost account. Pick a category or leave blank.'),
     ).toBeInTheDocument();
@@ -164,14 +164,14 @@ describe('ReceiptExpenseSection', () => {
   });
 
   it('disables Save expense with progress text while pending', () => {
-    renderSection({ mode: 'after-import', open: true, isPending: true });
+    renderSection({ mode: 'after-import', open: true, isBusy: true });
     const save = screen.getByRole('button', { name: /Saving/ });
     expect(save).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Save expense' })).not.toBeInTheDocument();
   });
 
   it('disables Add as expense with progress text while pending', () => {
-    renderSection({ mode: 'after-import', open: false, isPending: true });
+    renderSection({ mode: 'after-import', open: false, isBusy: true });
     expect(screen.getByRole('button', { name: /Saving/ })).toBeDisabled();
   });
 });

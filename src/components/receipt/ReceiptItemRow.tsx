@@ -48,6 +48,8 @@ function pluralizeUnit(unit: string | null | undefined, n: number | null): strin
   return `${u}s`;
 }
 
+export type CategoryQuickFill = { label: string; sizeValue: number; sizeUnit: string; packageType?: string };
+
 interface ReceiptItemRowProps {
   item: ReceiptLineItem;
   index: number;
@@ -65,7 +67,7 @@ interface ReceiptItemRowProps {
   onSkuChange: (itemId: string, sku: string) => void;
   onApplySuggestion: (item: ReceiptLineItem, field: 'size' | 'package' | 'all') => void;
   onQuickFill: (itemId: string, quickFill: { sizeValue: number; sizeUnit: string; packageType?: string }) => void;
-  categoryQuickFills: { label: string; sizeValue: number; sizeUnit: string; packageType?: string }[];
+  categoryQuickFills: CategoryQuickFill[];
 }
 
 const ReceiptItemRowInner: React.FC<ReceiptItemRowProps> = ({

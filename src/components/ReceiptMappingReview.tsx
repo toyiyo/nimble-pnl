@@ -14,8 +14,10 @@ import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useChartOfAccounts } from '@/hooks/useChartOfAccounts';
 import { useCreateExpenseFromReceipt } from '@/hooks/useCreateExpenseFromReceipt';
+import { useStableHandlers } from '@/hooks/useStableHandlers';
 import { SearchableSupplierSelector } from '@/components/SearchableSupplierSelector';
 import { ReceiptStatusBar, ReceiptItemRow, ReceiptBatchActions } from '@/components/receipt';
+import type { CategoryQuickFill } from '@/components/receipt/ReceiptItemRow';
 import { ReceiptExpenseSection, type ReceiptExpenseSectionMode } from '@/components/receipt/ReceiptExpenseSection';
 import { ReceiptImagePanel } from '@/components/receipt-import/ReceiptImagePanel';
 import {
@@ -76,8 +78,6 @@ const getItemTier = (item: ReceiptLineItem): ConfidenceTier => {
   // Everything else needs attention
   return 'needs-attention';
 };
-
-type CategoryQuickFill = { label: string; sizeValue: number; sizeUnit: string; packageType?: string };
 
 // Category-based quick-fill options
 const buildCategoryQuickFills = (normalizedCategory: string): CategoryQuickFill[] => {
@@ -145,37 +145,19 @@ const buildCategoryQuickFills = (normalizedCategory: string): CategoryQuickFill[
   return quickFills;
 };
 
+// Keyed by the quick-fill labels, not the raw OCR category, so the cache holds one entry per
+// quick-fill group and does not grow with each new category text.
 const categoryQuickFillsCache = new Map<string, CategoryQuickFill[]>();
 
-/** Returns the same array for the same category, so the memoized rows do not re-render. */
+/** Returns the same array for the same quick-fill group, so the memoized rows do not re-render. */
 const getCategoryQuickFills = (category: string | undefined): CategoryQuickFill[] => {
-  const normalizedCategory = (category || '').toLowerCase();
-  let quickFills = categoryQuickFillsCache.get(normalizedCategory);
-  if (!quickFills) {
-    quickFills = buildCategoryQuickFills(normalizedCategory);
-    categoryQuickFillsCache.set(normalizedCategory, quickFills);
-  }
-  return quickFills;
+  const built = buildCategoryQuickFills((category || '').toLowerCase());
+  const key = built.map(quickFill => quickFill.label).join('|');
+  const cached = categoryQuickFillsCache.get(key);
+  if (cached) return cached;
+  categoryQuickFillsCache.set(key, built);
+  return built;
 };
-
-type RowHandler = (...args: never[]) => void;
-
-/**
- * Returns wrappers with one identity for the life of the component. Each wrapper calls the
- * newest handler. The item rows are memoized, so a keystroke in the expense fields does not
- * re-render every row.
- */
-function useStableHandlers<T extends Record<string, RowHandler>>(handlers: T): T {
-  const latestRef = React.useRef(handlers);
-  latestRef.current = handlers;
-  return useMemo(() => {
-    const stable: Partial<Record<keyof T, RowHandler>> = {};
-    for (const key of Object.keys(latestRef.current) as (keyof T)[]) {
-      stable[key] = (...args: never[]) => latestRef.current[key](...args);
-    }
-    return stable as T;
-  }, []);
-}
 
 export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({ 
   receiptId, 
@@ -221,6 +203,10 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
 
   const defaultCategoryId = useMemo(() => pickDefaultExpenseCategoryId(accounts), [accounts]);
   const hasCogsAccount = useMemo(() => hasActiveCogsAccount(accounts), [accounts]);
+  // Hide the COGS hint while the accounts load, so it does not show for a moment.
+  const showCogsWarning = !accountsLoading && !hasCogsAccount;
+  // The expense fields lock while the expense saves or while the items import.
+  const isExpenseBusy = createExpense.isPending || importing;
 
   const [bannerDismissed, setBannerDismissed] = useState(false);
 
@@ -313,6 +299,8 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
           
           if (response.ok) {
             const blob = await response.blob();
+            // A different receipt opened during the download. Drop this file.
+            if (currentReceiptIdRef.current !== requestedReceiptId) return;
             setFileBlobUrl(URL.createObjectURL(blob));
           }
         }
@@ -321,6 +309,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
       }
     }
     
+    if (currentReceiptIdRef.current !== requestedReceiptId) return;
     setLoading(false);
   };
 
@@ -865,8 +854,8 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
             vendorName={receiptDetails?.vendor_name}
             purchaseDate={receiptDetails?.purchase_date}
             linkedAmount={receiptDetails?.pending_outflow?.amount}
-            hasCogsAccount={hasCogsAccount || accountsLoading}
-            isPending={createExpense.isPending || importing}
+            showCogsWarning={showCogsWarning}
+            isBusy={isExpenseBusy}
             onSave={handleSaveExpense}
           />
 

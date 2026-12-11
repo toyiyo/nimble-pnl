@@ -7,7 +7,7 @@ export function isPaymentMethod(value: string): value is PaymentMethod {
 }
 
 /** Account types that an expense category can use. */
-export const EXPENSE_CATEGORY_ACCOUNT_TYPES = ['expense', 'asset', 'cogs'];
+export const EXPENSE_CATEGORY_ACCOUNT_TYPES: readonly string[] = ['expense', 'asset', 'cogs'];
 
 export interface PendingOutflow {
   id: string;

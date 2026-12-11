@@ -129,6 +129,19 @@ describe('parseExpenseAmount', () => {
     expect(parseExpenseAmount('-5')).toBeNull();
     expect(parseExpenseAmount('+5')).toBeNull();
   });
+
+  it('rejects a comma that is not a thousands separator', () => {
+    expect(parseExpenseAmount('1,5')).toBeNull();
+    expect(parseExpenseAmount('1.234,56')).toBeNull();
+    expect(parseExpenseAmount('1,2,3')).toBeNull();
+    expect(parseExpenseAmount('12,34.56')).toBeNull();
+    expect(parseExpenseAmount('1,234,567.89')).toBe(1234567.89);
+  });
+
+  it('rounds to cents', () => {
+    expect(parseExpenseAmount('12.344')).toBe(12.34);
+    expect(parseExpenseAmount('12.346')).toBe(12.35);
+  });
 });
 
 describe('receiptExpenseAmount', () => {
@@ -166,6 +179,13 @@ describe('validateReceiptExpense', () => {
 
   it('flags an amount above the NUMERIC(15,2) limit', () => {
     expect(validateReceiptExpense(draft({ amount: '10000000000000' }), 'Sysco', '2026-12-01')).toHaveProperty(
+      'amount',
+      'Enter a smaller amount.',
+    );
+  });
+
+  it('flags an amount that rounds above the NUMERIC(15,2) limit', () => {
+    expect(validateReceiptExpense(draft({ amount: '9999999999999.996' }), 'Sysco', '2026-12-01')).toHaveProperty(
       'amount',
       'Enter a smaller amount.',
     );

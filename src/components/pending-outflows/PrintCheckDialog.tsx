@@ -27,6 +27,7 @@ import { useCheckAuditLog } from '@/hooks/useCheckAuditLog';
 import { usePendingOutflowMutations } from '@/hooks/usePendingOutflows';
 
 import type { PendingOutflow } from '@/types/pending-outflows';
+import { EXPENSE_CATEGORY_ACCOUNT_TYPES } from '@/types/pending-outflows';
 import type { CheckSettings } from '@/hooks/useCheckSettings';
 
 import {
@@ -268,7 +269,7 @@ export function PrintCheckDialog({ settings, expense, onOpenChange }: PrintCheck
               triggerId="print-check-category"
               value={selectedCategoryId ?? undefined}
               onValueChange={(v) => setSelectedCategoryId(v || null)}
-              filterByTypes={['expense', 'cogs', 'asset']}
+              filterByTypes={EXPENSE_CATEGORY_ACCOUNT_TYPES}
               placeholder="Pick a chart-of-accounts category"
               triggerAriaLabel="Category for this check"
             />

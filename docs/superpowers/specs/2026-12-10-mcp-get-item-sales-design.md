@@ -322,3 +322,10 @@ SQL function under RLS.
 | Legacy daily-report path | minor | Fixed: §D6 and a note. |
 | Lock on `ALTER TABLE` | minor | Fixed: `lock_timeout`. |
 | Wrong line numbers | minor | Fixed in §3. |
+
+## 9. Decided trade-offs (PR #910 review, decided by the owner on 2026-12-11)
+
+| Finding | Decision | Reason |
+|---------|----------|--------|
+| CodeRabbit 4883406781: every member can read `pos_employee_id` and `pos_employee_name` of `focus_order_items` through REST, without `view:pos_sales`. | Accepted as is. | Members can already read every sale line and its price (F8). No app screen reads this table. `get_item_sales` still checks `view:pos_sales`. |
+| CodeRabbit 4883406766: the owner backfill re-reads old days with the full sync. A Focus check that changed after its day can change stored prices or payments, and the rollup does not run for old days. | Accepted as is. | The initial backfill has the same behavior. A late change to a check that is more than 3 days old is rare. A manual re-sync of the day fixes `unified_sales`. |

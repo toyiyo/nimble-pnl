@@ -186,7 +186,7 @@ export function ReceiptExpenseSection(props: Readonly<ReceiptExpenseSectionProps
         <p className="text-[14px] font-medium text-foreground">
           Added to expenses · {currency.format(linkedAmount ?? 0)}
         </p>
-        <Link to="/expenses" className="text-[13px] font-medium text-foreground underline-offset-4 hover:underline">
+        <Link to="/expenses" className="rounded-sm text-[13px] font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border">
           View in Expenses
         </Link>
       </div>

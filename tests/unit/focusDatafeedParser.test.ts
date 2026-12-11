@@ -83,6 +83,23 @@ describe('parseFocusDatafeed', () => {
     expect(cake!.recordNumber).toBe('214');
   });
 
+  it('reads the POS login (OwnerID, OwnerName) on each line item', () => {
+    const c = parseFocusDatafeed(xml).checks.find((c) => c.checkId === '1')!;
+    const cake = c.items.find((i) => i.name === 'Lg Rnd Custom')!;
+    expect(cake.ownerId).toBe('16');
+    expect(cake.ownerName).toBe('MASKED');
+  });
+
+  it('gives null ownerId and ownerName when the line has no OwnerID', () => {
+    const x =
+      '<DailyData><Checks><Check><CheckRecord><ID>13</ID><Total>5.00</Total></CheckRecord>' +
+      '<Seats><Seat><CheckItemRecord><Key>1</Key><GuestCheckName>Cone</GuestCheckName>' +
+      '<Price>5.00</Price></CheckItemRecord></Seat></Seats></Check></Checks></DailyData>';
+    const item = parseFocusDatafeed(x).checks[0].items[0];
+    expect(item.ownerId).toBeNull();
+    expect(item.ownerName).toBeNull();
+  });
+
   it('flags kitchen-comment lines so the sync can skip them (PII)', () => {
     const c = parseFocusDatafeed(xml).checks.find((c) => c.checkId === '1')!;
     expect(c.items.some((i) => i.isKitchenComment)).toBe(true);

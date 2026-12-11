@@ -334,8 +334,10 @@ const pre = await runAgent(
       '- that the worktree exists and is on branch ' + ctx.branch + ' (git rev-parse --abbrev-ref HEAD).\n' +
       '- create the .env.local symlink in the worktree if missing (link to the main repo .env.local) so tests can read env vars.\n' +
       '- whether SONAR_TOKEN and SONAR_PROJECT_KEY are set.\n' +
-      'Return status=completed only if gh, jq, node, AND coderabbit are available and the worktree is on the right branch. ' +
-      'If a hard dependency (gh/jq/node/coderabbit) is missing, return status=failed naming it. codex and Sonar absence are WARNINGS — note them in reason but still return completed, and set codexAvailable/sonarConfigured accordingly.',
+      'Return status=completed only if gh, jq, and node are available and the worktree is on the right branch. ' +
+      'If a hard dependency (gh/jq/node) is missing, return status=failed naming it. ' +
+      'coderabbit, codex, and Sonar absence are WARNINGS — note them in reason but still return completed, and set codexAvailable/sonarConfigured accordingly. ' +
+      'Phase 7c treats a missing or unauthenticated coderabbit CLI as a skip, so it must not fail Preflight.',
   ),
   { label: 'preflight', phase: 'Preflight', schema: statusSchema({ codexAvailable: { type: 'boolean' }, sonarConfigured: { type: 'boolean' } }) },
 )

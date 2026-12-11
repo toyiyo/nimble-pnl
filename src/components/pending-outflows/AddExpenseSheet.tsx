@@ -11,10 +11,14 @@ import { useSuppliers } from '@/hooks/useSuppliers';
 import { useExpenseInvoiceUpload } from '@/hooks/useExpenseInvoiceUpload';
 import { SearchableSupplierSelector } from '@/components/SearchableSupplierSelector';
 import { SearchableAccountSelector } from '@/components/banking/SearchableAccountSelector';
-import { formatDateInTimezone } from '@/lib/timezone';
+import { InvoiceDateNote } from '@/components/pending-outflows/InvoiceDateNote';
+import { ExpenseDateConfirmDialog } from '@/components/pending-outflows/ExpenseDateConfirmDialog';
 import { useToast } from '@/hooks/use-toast';
+import { useExpenseDateCheck } from '@/hooks/useExpenseDateCheck';
+import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import type { CreatePendingOutflowInput, PaymentMethod } from '@/types/pending-outflows';
-import type { InvoiceFieldConfidence } from '@/lib/invoiceDateCheck';
+import type { DateCorrection, InvoiceFieldConfidence } from '@/lib/invoiceDateCheck';
+import { safeTz, toBusinessDay } from '@/lib/restaurantClock';
 import {
   AlertCircle,
   CheckCircle2,
@@ -34,9 +38,19 @@ interface AddExpenseSheetProps {
 
 const DEFAULT_PAYMENT_METHOD: PaymentMethod = 'other';
 const CONFIDENCE_THRESHOLD = 0.7;
+const DATE_NOTE_ID = 'add-expense-date-note';
+
+interface SaveOptions {
+  /** True when the user confirmed the date in the dialog. */
+  skipDateCheck?: boolean;
+  /** The date to save in place of formData.issue_date. */
+  issueDateOverride?: string;
+}
 
 export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
   const { toast } = useToast();
+  const { selectedRestaurant } = useRestaurantContext();
+  const restaurantTz = safeTz(selectedRestaurant?.restaurant?.timezone);
   const { suppliers, createSupplier } = useSuppliers();
   const { createPendingOutflow } = usePendingOutflowMutations();
   const { uploadInvoice, processInvoice, updateInvoiceUpload, isUploading, isProcessing } =
@@ -52,6 +66,8 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
   const [fieldConfidence, setFieldConfidence] = useState<InvoiceFieldConfidence | null>(null);
   const [hasOcrError, setHasOcrError] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
+  const [dateCorrection, setDateCorrection] = useState<DateCorrection | null>(null);
+  const [showDateConfirm, setShowDateConfirm] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -59,7 +75,7 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
     vendor_name: '',
     payment_method: DEFAULT_PAYMENT_METHOD,
     amount: 0,
-    issue_date: formatDateInTimezone(new Date(), 'UTC', 'yyyy-MM-dd'),
+    issue_date: toBusinessDay(new Date(), restaurantTz),
     category_id: null,
     due_date: null,
     notes: null,
@@ -76,11 +92,13 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
     setFieldConfidence(null);
     setHasOcrError(false);
     setShowCamera(false);
+    setDateCorrection(null);
+    setShowDateConfirm(false);
     setFormData({
       vendor_name: '',
       payment_method: DEFAULT_PAYMENT_METHOD,
       amount: 0,
-      issue_date: formatDateInTimezone(new Date(), 'UTC', 'yyyy-MM-dd'),
+      issue_date: toBusinessDay(new Date(), restaurantTz),
       category_id: null,
       due_date: null,
       notes: null,
@@ -90,13 +108,28 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
       URL.revokeObjectURL(filePreviewUrl);
       setFilePreviewUrl(null);
     }
-  }, [filePreviewUrl]);
+  }, [filePreviewUrl, restaurantTz]);
 
   useEffect(() => {
     if (!open) {
       resetState();
     }
   }, [open, resetState]);
+
+  // At mount the restaurant can be not loaded yet. Set the default date
+  // to today in the restaurant time zone each time the sheet opens.
+  useEffect(() => {
+    if (open) {
+      setFormData((prev) => ({ ...prev, issue_date: toBusinessDay(new Date(), restaurantTz) }));
+    }
+  }, [open, restaurantTz]);
+
+  const dateCheck = useExpenseDateCheck(formData.issue_date);
+
+  const handleDateChange = (value: string) => {
+    setDateCorrection(null);
+    setFormData((prev) => ({ ...prev, issue_date: value }));
+  };
 
   useEffect(() => {
     if (!formData.vendor_name || selectedSupplierId) return;
@@ -179,6 +212,7 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
       }
 
       setFieldConfidence(result.fieldConfidence ?? null);
+      setDateCorrection(result.dateCorrection ?? null);
 
       setFormData((prev) => ({
         ...prev,
@@ -209,7 +243,7 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
     event.target.value = '';
   };
 
-  const handleSave = async () => {
+  const handleSave = async ({ skipDateCheck = false, issueDateOverride }: SaveOptions = {}) => {
     if (!formData.vendor_name || formData.amount <= 0) {
       toast({
         title: 'Missing details',
@@ -219,21 +253,33 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
       return;
     }
 
+    if (dateCheck.level === 'confirm' && !skipDateCheck) {
+      setShowDateConfirm(true);
+      return;
+    }
+
+    // Build the payload here. formData in this closure can hold the old date.
+    const payload: CreatePendingOutflowInput = {
+      ...formData,
+      issue_date: issueDateOverride ?? formData.issue_date,
+    };
+
     try {
-      const created = await createPendingOutflow.mutateAsync(formData);
+      const created = await createPendingOutflow.mutateAsync(payload);
 
       if (invoiceUploadId && created?.id) {
         await updateInvoiceUpload(invoiceUploadId, {
           pending_outflow_id: created.id,
-          vendor_name: formData.vendor_name,
-          invoice_date: formData.issue_date,
-          due_date: formData.due_date,
-          total_amount: formData.amount,
-          invoice_number: formData.reference_number,
+          vendor_name: payload.vendor_name,
+          invoice_date: payload.issue_date,
+          due_date: payload.due_date,
+          total_amount: payload.amount,
+          invoice_number: payload.reference_number,
           status: 'saved',
         });
       }
 
+      setShowDateConfirm(false);
       onOpenChange(false);
     } catch (error) {
       if (process.env.NODE_ENV === 'development') {
@@ -449,8 +495,9 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
                         <Input
                           type="date"
                           aria-label="Invoice date"
+                          aria-describedby={DATE_NOTE_ID}
                           value={formData.issue_date}
-                          onChange={(event) => setFormData((prev) => ({ ...prev, issue_date: event.target.value }))}
+                          onChange={(event) => handleDateChange(event.target.value)}
                           className={cn(isLowConfidence('invoiceDate') && 'border-dashed')}
                         />
                       </div>
@@ -493,6 +540,13 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
                           className={cn(isLowConfidence('totalAmount') && 'border-dashed')}
                         />
                       </div>
+                      <InvoiceDateNote
+                        id={DATE_NOTE_ID}
+                        check={dateCheck}
+                        date={formData.issue_date}
+                        correction={dateCorrection}
+                        onUseSuggestedDate={handleDateChange}
+                      />
                     </div>
 
                     <div className="space-y-2">
@@ -591,7 +645,7 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
                   <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isBusy}>
                     Cancel
                   </Button>
-                  <Button type="button" onClick={handleSave} disabled={isBusy}>
+                  <Button type="button" onClick={() => handleSave()} disabled={isBusy}>
                     {createPendingOutflow.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     Save expense
                   </Button>
@@ -601,6 +655,15 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
           )}
         </div>
       </SheetContent>
+      <ExpenseDateConfirmDialog
+        open={showDateConfirm}
+        onOpenChange={setShowDateConfirm}
+        check={dateCheck}
+        date={formData.issue_date}
+        isPending={createPendingOutflow.isPending}
+        onUseSuggestedDate={(date) => handleSave({ skipDateCheck: true, issueDateOverride: date })}
+        onKeepDate={() => handleSave({ skipDateCheck: true })}
+      />
     </Sheet>
   );
 }

@@ -222,6 +222,73 @@ The connector does not offer `navigate` (UI only) or `get_ai_insights` (it runs
 a paid LLM loop with no time limit; Claude does the same analysis from the data
 tools).
 
+### Item sales
+
+`get_item_sales` gives the sales of each menu item and modifier by restaurant
+day or week. It can split each row by the POS login (the employee). Use it for
+commission payouts and for item counts. It is read only. Design:
+`docs/superpowers/specs/2026-12-10-mcp-get-item-sales-design.md`.
+
+- Gate: `view:pos_sales`. Owner, manager, and chef see the tool. Staff and
+  kiosk do not.
+- Args: `start_date` and `end_date` (required, at most 93 days),
+  `item_filter` (name texts), `group_by` (`day` or `week`, default `day`),
+  `include_modifiers` (default true), `include_employee` (default true), and
+  `cursor`.
+- Code: the pure module `_shared/mcpItemSalesTool.ts` (group `item_sales`).
+  It calls the SQL function `get_item_sales` (SECURITY INVOKER). The SQL
+  function checks `view:pos_sales` first (`42501`) and then the args
+  (`22023`). The tool changes both to a tool error.
+- Pages: the result has compact `columns` and `rows`. `totals` covers all
+  rows of all pages. When `page.next_cursor` is not null, send it as `cursor`
+  with the same args. A cursor with other args gives `INVALID_ARGUMENTS`. The
+  tool never drops a row.
+- Focus: each item line and each modifier line has its own row. Sales are
+  gross line prices. Discounts are separate and negative. The employee is the
+  Focus POS login id and name (`pos_employee_id`, `pos_employee_name` on
+  `focus_order_items`). The tool does not map the login to `employees`. A line
+  with no login shows as an unknown employee, and
+  `totals.unknown_employee_lines` counts these lines.
+- Other POS: the tool reads items from `unified_sales` only. It gives no
+  modifier rows and no employee split. A note in the result says this.
+
+#### POS login backfill (one time, automatic)
+
+The Focus sync writes the POS login on each new line. The old lines have no
+login. The `focus-backfill-sync` cron fills the login on the last 90 days one
+time for each Focus connection. You do not start it by hand.
+
+- Columns on `focus_connections`: `owner_backfill_cursor` (default 0) and
+  `owner_backfill_done` (default false).
+- After its main loop, each tick runs a second loop
+  (`_shared/focusOwnerBackfill.ts`). It reads at most 2 connections with
+  `is_active`, an `api_key`, `initial_sync_done`, and
+  `NOT owner_backfill_done`, oldest `last_sync_time` first.
+- For each connection it re-reads one batch of days from
+  `owner_backfill_cursor`. The upsert fills the login on the existing lines
+  and changes no other value. It does not run the `unified_sales` rollup.
+- When the cursor reaches 90, one more pass re-reads yesterday. This fills a
+  line that an old edge worker wrote with no login during the deploy. Then
+  the loop sets `owner_backfill_done`.
+- The loop writes only `owner_backfill_cursor` and `owner_backfill_done`, with
+  a compare-and-set on the read cursor. It does not change
+  `initial_sync_done`, so the incremental sync does not stop. An error is
+  logged, and the next tick tries the same days.
+- A new connection also gets `owner_backfill_done = false`. After its first
+  backfill ends, the loop re-reads its 90 days one time.
+
+To see the progress, run this read-only query:
+
+```sql
+SELECT restaurant_id, owner_backfill_cursor, owner_backfill_done
+FROM focus_connections
+WHERE is_active
+ORDER BY owner_backfill_done, owner_backfill_cursor;
+```
+
+Until a connection shows `owner_backfill_done = true`, its old days can show
+an unknown employee in `get_item_sales`.
+
 ## Production setup (one time)
 
 Do these steps in order.

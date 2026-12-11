@@ -341,6 +341,34 @@ Findings:
 4. One invoice does not show the 2005 error. A larger sample is still
    necessary to measure that error rate.
 
+### Second sample: a phone photo of a paper receipt
+
+Input: a phone photo, rotated 90 degrees, with a laptop and an email in
+the frame. Printed date `06-28-26 14:03`, total $329.73. The receipt also
+prints "Shellfish Lic# TX 2029" and a card line "06-13-29". Image mode,
+3 runs for each prompt.
+
+| Model | Prompt | Date (2026-06-28) | Total ($329.73) |
+|---|---|---|---|
+| `meta-llama/llama-4-maverick` (production now) | old | 0/3, all `2023-06-28` | 0/3, `829.1` |
+| `meta-llama/llama-4-maverick` | new | 3/3 | 0/3 |
+| `google/gemma-3-27b-it` | old | 0/3, all `2023-08-29` | 0/3 |
+| `google/gemma-3-27b-it` | new | 0/3 (`2026-01-08`, `2026-01-26`) | 0/3 |
+| `google/gemini-3.1-flash-lite` | old / new | 3/3 / 3/3 | 3/3 / 3/3 |
+| `google/gemini-3.5-flash-lite` | old / new | 1/3 / 3/3 | 3/3 / 3/3 |
+| `anthropic/claude-haiku-5.5` | old / new | 3/3 / 3/3 | 3/3 / 2/3 (one null) |
+| `openai/gpt-6-luna` | old / new | 3/3 / 3/3 | 0/3 / 0/3 |
+
+Findings:
+
+5. This sample shows the reported error. The production model read the
+   year as 2023 in 3 of 3 runs with the old prompt. The new prompt read
+   2026 in 3 of 3 runs.
+6. `google/gemini-3.1-flash-lite` was correct on every field in every run
+   on both samples.
+7. `openai/gpt-6-luna` read the photo total wrong in 6 of 6 runs, so it
+   is not in the fallback list.
+
 ## Out of scope
 
 - A change of the OCR model (option D). It needs a test set of real

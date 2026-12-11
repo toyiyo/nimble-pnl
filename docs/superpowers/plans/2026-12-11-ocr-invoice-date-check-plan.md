@@ -115,7 +115,8 @@ explicit paths. Run the tasks in order.
 
 Based on the model test in the design doc:
 - Replace the three models with an OpenRouter `models` array:
-  `["google/gemini-3.1-flash-lite", "anthropic/claude-haiku-5.5", "openai/gpt-6-luna"]`.
+  `["google/gemini-3.1-flash-lite", "anthropic/claude-haiku-5.5", "google/gemini-3.5-flash-lite"]`.
+  `openai/gpt-6-luna` is not in the list: it read the photo total wrong in 6 of 6 runs.
 - Send a PDF as a native `file` part. Delete the `mistral-ocr`
   `file-parser` plugin.
 - Keep the existing per-request timeout and error path.

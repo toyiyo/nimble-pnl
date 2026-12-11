@@ -141,3 +141,67 @@ export function resolveInvoiceDate({ modelDate, raw }: ResolveInvoiceDateInput):
 
   return { date: modelIso, correction: null };
 }
+
+export type ExpenseDateLevel = 'ok' | 'note' | 'confirm';
+export type ExpenseDateKind = 'old' | 'future';
+
+export interface ExpenseDateCheck {
+  level: ExpenseDateLevel;
+  kind: ExpenseDateKind | null;
+  /** Whole days from the date to today. Negative for a future date. Null for an empty or invalid date. */
+  ageDays: number | null;
+  /** Same month and day in the most recent year that is not after today. Only for confirm/old. */
+  suggestedDate: string | null;
+}
+
+const NOTE_AGE_DAYS = 90;
+const MS_PER_DAY = 86_400_000;
+
+type DateParts = { year: number; month: number; day: number };
+
+/** Same month and day in another year. Feb 29 becomes Feb 28 in a non-leap year. */
+function inYear(parts: DateParts, year: number): DateParts {
+  const day = Math.min(parts.day, daysInMonth(year, parts.month));
+  return { year, month: parts.month, day };
+}
+
+function compareParts(a: DateParts, b: DateParts): number {
+  return a.year - b.year || a.month - b.month || a.day - b.day;
+}
+
+function utcDay(parts: DateParts): number {
+  return Date.UTC(parts.year, parts.month - 1, parts.day);
+}
+
+/**
+ * Check the range of an expense date against today (both YYYY-MM-DD).
+ * Confirm when the date is more than one calendar year before or after
+ * today. Note when the date is more than 90 days old or in the future.
+ * An empty or invalid date gives ok.
+ */
+export function checkExpenseDate(date: string, today: string): ExpenseDateCheck {
+  const target = parseModelDate(date);
+  const now = parseModelDate(today);
+  if (!target || !now) return { level: 'ok', kind: null, ageDays: null, suggestedDate: null };
+
+  const ageDays = Math.round((utcDay(now) - utcDay(target)) / MS_PER_DAY);
+  const oneYearBack = inYear(now, now.year - 1);
+  const oneYearAhead = inYear(now, now.year + 1);
+
+  if (compareParts(target, oneYearBack) < 0) {
+    let suggested = inYear(target, now.year);
+    if (compareParts(suggested, now) > 0) suggested = inYear(target, now.year - 1);
+    return {
+      level: 'confirm',
+      kind: 'old',
+      ageDays,
+      suggestedDate: toIso(suggested.year, suggested.month, suggested.day),
+    };
+  }
+  if (compareParts(target, oneYearAhead) > 0) {
+    return { level: 'confirm', kind: 'future', ageDays, suggestedDate: null };
+  }
+  if (ageDays > NOTE_AGE_DAYS) return { level: 'note', kind: 'old', ageDays, suggestedDate: null };
+  if (ageDays < 0) return { level: 'note', kind: 'future', ageDays, suggestedDate: null };
+  return { level: 'ok', kind: null, ageDays, suggestedDate: null };
+}

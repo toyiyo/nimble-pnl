@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePrintedDate, resolveInvoiceDate } from '@/lib/invoiceDateCheck';
+import { checkExpenseDate, parsePrintedDate, resolveInvoiceDate } from '@/lib/invoiceDateCheck';
 
 describe('parsePrintedDate', () => {
   it.each([
@@ -124,5 +124,94 @@ describe('resolveInvoiceDate', () => {
       date: '2026-12-15',
       correction: { from: '2006-12-15', to: '2026-12-15', raw: '12/15/26' },
     });
+  });
+});
+
+describe('checkExpenseDate', () => {
+  const today = '2026-12-11';
+
+  it('returns ok for a date 90 days old', () => {
+    expect(checkExpenseDate('2026-09-12', today)).toEqual({
+      level: 'ok', kind: null, ageDays: 90, suggestedDate: null,
+    });
+  });
+
+  it('returns ok for today', () => {
+    expect(checkExpenseDate(today, today)).toEqual({
+      level: 'ok', kind: null, ageDays: 0, suggestedDate: null,
+    });
+  });
+
+  it('returns note/old for a date 91 days old', () => {
+    expect(checkExpenseDate('2026-09-11', today)).toEqual({
+      level: 'note', kind: 'old', ageDays: 91, suggestedDate: null,
+    });
+  });
+
+  it('returns note for one calendar year minus one day', () => {
+    const result = checkExpenseDate('2025-12-12', today);
+    expect(result.level).toBe('note');
+    expect(result.kind).toBe('old');
+    expect(result.suggestedDate).toBeNull();
+  });
+
+  it('returns note for exactly one calendar year', () => {
+    expect(checkExpenseDate('2025-12-11', today).level).toBe('note');
+  });
+
+  it('returns confirm with a suggestion for one calendar year plus one day', () => {
+    expect(checkExpenseDate('2025-12-10', today)).toEqual({
+      level: 'confirm', kind: 'old', ageDays: 366, suggestedDate: '2026-12-10',
+    });
+  });
+
+  it('suggests the most recent past year for a date many years old', () => {
+    const result = checkExpenseDate('2005-12-15', today);
+    expect(result.level).toBe('confirm');
+    expect(result.kind).toBe('old');
+    expect(result.suggestedDate).toBe('2025-12-15');
+  });
+
+  it('suggests Feb 28 for Feb 29 of a leap year when the target year is not a leap year', () => {
+    const result = checkExpenseDate('2024-02-29', today);
+    expect(result.level).toBe('confirm');
+    expect(result.suggestedDate).toBe('2026-02-28');
+  });
+
+  it('maps today Feb 29 to Feb 28 for the one-year limit', () => {
+    expect(checkExpenseDate('2027-02-28', '2028-02-29').level).toBe('note');
+    expect(checkExpenseDate('2027-02-27', '2028-02-29').level).toBe('confirm');
+  });
+
+  it('does not move the limit in a leap year', () => {
+    expect(checkExpenseDate('2023-03-01', '2024-03-01').level).toBe('note');
+    expect(checkExpenseDate('2023-02-28', '2024-03-01').level).toBe('confirm');
+  });
+
+  it('returns note/future for tomorrow', () => {
+    expect(checkExpenseDate('2026-12-12', today)).toEqual({
+      level: 'note', kind: 'future', ageDays: -1, suggestedDate: null,
+    });
+  });
+
+  it('returns note/future for exactly one calendar year ahead', () => {
+    expect(checkExpenseDate('2027-12-11', today).level).toBe('note');
+  });
+
+  it('returns confirm/future with no suggestion for more than one year ahead', () => {
+    expect(checkExpenseDate('2027-12-12', today)).toEqual({
+      level: 'confirm', kind: 'future', ageDays: -366, suggestedDate: null,
+    });
+  });
+
+  it('returns ok for an empty date', () => {
+    expect(checkExpenseDate('', today)).toEqual({
+      level: 'ok', kind: null, ageDays: null, suggestedDate: null,
+    });
+  });
+
+  it('returns ok for an invalid date', () => {
+    expect(checkExpenseDate('2026-02-30', today).level).toBe('ok');
+    expect(checkExpenseDate('not a date', today).level).toBe('ok');
   });
 });

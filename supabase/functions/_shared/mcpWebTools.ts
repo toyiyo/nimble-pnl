@@ -15,6 +15,7 @@ import { runTimePunchTool } from './mcpTimePunchTools.ts';
 import { runShiftBatchTool } from './mcpShiftBatchTools.ts';
 import { runTipTool } from './mcpTipTools.ts';
 import { runAttendanceReport } from './mcpAttendanceReports.ts';
+import { runItemSalesTool } from './mcpItemSalesTool.ts';
 
 export { isWebTool, gateDenial } from './mcpWebToolDefs.ts';
 
@@ -32,6 +33,7 @@ const RUNNERS: Readonly<Record<WebToolGroup, GroupRunner>> = {
   shift_batch: runShiftBatchTool,
   tip: runTipTool,
   attendance: runAttendanceReport,
+  item_sales: runItemSalesTool,
 };
 
 type GateContext = { supabase: Client; restaurantId: string; userRole: string };

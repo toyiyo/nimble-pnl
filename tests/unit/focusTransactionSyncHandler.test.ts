@@ -304,6 +304,28 @@ describe('processDayTransactions', () => {
     expect(modifier.parent_key).toBe('3');
   });
 
+  it('writes pos_employee_id and pos_employee_name from the line OwnerID and OwnerName (D1)', async () => {
+    const xml = SAMPLE_XML_ONE_CHECK.replace(
+      '<ReportGroupID>10</ReportGroupID><Price>4.99</Price>',
+      '<ReportGroupID>10</ReportGroupID><Price>4.99</Price><OwnerID>16</OwnerID><OwnerName>MASKED</OwnerName>',
+    );
+    const { deps, mocks } = makeDeps({ xml });
+    await processDayTransactions(deps, MOCK_CONFIG, BUSINESS_DATE);
+    const itemsArray = mocks.itemsUpsert.mock.calls[0][0] as Record<string, unknown>[];
+    const scoop = itemsArray.find((r) => r.name === 'Scoop Single');
+    expect(scoop?.pos_employee_id).toBe('16');
+    expect(scoop?.pos_employee_name).toBe('MASKED');
+  });
+
+  it('writes null pos_employee_id and pos_employee_name when the line has no OwnerID (D1)', async () => {
+    const { deps, mocks } = makeDeps({});
+    await processDayTransactions(deps, MOCK_CONFIG, BUSINESS_DATE);
+    const itemsArray = mocks.itemsUpsert.mock.calls[0][0] as Record<string, unknown>[];
+    const modifier = itemsArray.find((r) => r.name === 'Chocolate');
+    expect(modifier).toHaveProperty('pos_employee_id', null);
+    expect(modifier).toHaveProperty('pos_employee_name', null);
+  });
+
   it('uses ON CONFLICT on the correct columns for focus_order_items', async () => {
     const { deps, mocks } = makeDeps({});
     await processDayTransactions(deps, MOCK_CONFIG, BUSINESS_DATE);

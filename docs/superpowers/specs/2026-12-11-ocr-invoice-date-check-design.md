@@ -302,6 +302,45 @@ manual data with a date 3 years ago, save, see the dialog, select
 "Keep", and check the expense in the list. A second case selects "Use"
 and checks the new date. OCR is not called, so the test needs no AI key.
 
+## Model test (2026-12-11)
+
+Input: one real vendor invoice (a scanned PDF, 1 page). Printed date
+`8/05/26`, invoice 5545141, total $1,056.77. The test sends each model the
+old and the new prompt, 2 runs each, in 3 input modes:
+`pdf-mistral-ocr` (what production sends for a PDF now), `pdf-native` (the
+PDF with no parser plugin), and `image` (the page as a PNG). Total cost: $0.11.
+
+Correct results out of 2 runs (new prompt):
+
+| Model | Mode | Date | Total | Invoice # | Cost / call | Time |
+|---|---|---|---|---|---|---|
+| `google/gemini-2.5-flash` | all | HTTP 404 "no longer available" | | | | |
+| `meta-llama/llama-4-maverick` | pdf-mistral-ocr | 2/2 | 0/2 | 2/2 | $0.0030 | 5.6 s |
+| `meta-llama/llama-4-maverick` | image | 2/2 | 2/2 | 2/2 | $0.0009 | 3.8 s |
+| `google/gemma-3-27b-it` | image | 2/2 | 0/2 | 0/2 | $0.0001 | 6.7 s |
+| `anthropic/claude-haiku-5.5` | pdf-native | 2/2 | 2/2 | 2/2 | $0.0008 | 4.0 s |
+| `anthropic/claude-haiku-5.5` | image | 2/2 | 2/2 | 2/2 | $0.0007 | 4.9 s |
+| `openai/gpt-6-luna` | pdf-native | 2/2 | 2/2 | 2/2 | $0.0005 | 4.1 s |
+| `openai/gpt-6-luna` | image | 2/2 | 2/2 | 2/2 | $0.0004 | 4.4 s |
+| `google/gemini-3.1-flash-lite` | pdf-native | 2/2 | 2/2 | 2/2 | $0.0006 | 1.4 s |
+| `google/gemini-3.1-flash-lite` | image | 2/2 | 2/2 | 2/2 | $0.0007 | 6.3 s |
+| `google/gemini-3.5-flash-lite` | pdf-native | 2/2 | 2/2 | 2/2 | $0.0008 | 1.6 s |
+
+Findings:
+
+1. OpenRouter returns HTTP 404 for `google/gemini-2.5-flash`. So every
+   production call now falls to `meta-llama/llama-4-maverick`.
+2. The `mistral-ocr` parser loses the total. In that mode, every model
+   got the total wrong in most runs ($1,021.37, $1,028.67, $1,000.95 or
+   null). It also costs about 4 times more and is slower. With the native
+   PDF, all four new models got every field right.
+3. Date: `google/gemma-3-27b-it` read the image as `2023-08-05` with the
+   old prompt in 2 of 2 runs. With the new prompt it read `2026-08-05`
+   in 2 of 2 runs. All models returned `invoiceDateRaw` = `8/05/26` with
+   the new prompt, so the code-side year check gets its input.
+4. One invoice does not show the 2005 error. A larger sample is still
+   necessary to measure that error rate.
+
 ## Out of scope
 
 - A change of the OCR model (option D). It needs a test set of real

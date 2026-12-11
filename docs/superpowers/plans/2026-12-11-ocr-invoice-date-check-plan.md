@@ -113,11 +113,14 @@ explicit paths. Run the tasks in order.
 
 ## Optional Task 13 — OCR model list (only if the user approves)
 
-- Replace the retired `google/gemini-2.5-flash` first model with an
-  OpenRouter `models` array:
-  `["anthropic/claude-haiku-5.5", "google/gemini-3.1-flash-lite", "openai/gpt-6-luna"]`.
+Based on the model test in the design doc:
+- Replace the three models with an OpenRouter `models` array:
+  `["google/gemini-3.1-flash-lite", "anthropic/claude-haiku-5.5", "openai/gpt-6-luna"]`.
+- Send a PDF as a native `file` part. Delete the `mistral-ocr`
+  `file-parser` plugin.
 - Keep the existing per-request timeout and error path.
-- Test: unit test on `buildRequestBody` for the `models` array.
+- Test: unit test on `buildRequestBody` for the `models` array and for no
+  `plugins` key.
 
 ## Verify
 

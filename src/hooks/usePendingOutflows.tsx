@@ -64,7 +64,7 @@ export function usePendingOutflowMatches(pendingOutflowId?: string, options?: { 
 
 // Both confirmMatch and unlinkMatch change the same pending-outflow /
 // bank-transaction pair, so both must invalidate the same six query keys.
-function invalidatePendingOutflowMatchQueries(queryClient: QueryClient) {
+export function invalidatePendingOutflowMatchQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ['pending-outflows'] });
   queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
   queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });

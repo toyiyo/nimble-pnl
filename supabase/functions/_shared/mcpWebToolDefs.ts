@@ -631,14 +631,14 @@ export function isWebTool(name: string): boolean {
 }
 
 /** The roles that never see a capability-gated web tool: they hold no scheduling and no POS sales capability. */
-const NO_SCHEDULING_ROLES = new Set(['staff', 'kiosk']);
+const NO_CAPABILITY_ROLES = new Set(['staff', 'kiosk']);
 
 /** The web tool definitions that a role can see. The dispatcher checks the gate again. */
 export function webToolsForRole(role: string): ToolDefinition[] {
   return ALL_DEFINITIONS.filter((tool) => {
     const gate = WEB_TOOL_GATES[tool.name];
     if ('roles' in gate) return gate.roles.includes(role);
-    return !NO_SCHEDULING_ROLES.has(role);
+    return !NO_CAPABILITY_ROLES.has(role);
   });
 }
 

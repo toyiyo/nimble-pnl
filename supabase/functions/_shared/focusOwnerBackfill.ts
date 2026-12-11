@@ -20,13 +20,17 @@
  * TLA+ model: specs/tla/focus-owner-backfill/FocusOwnerBackfill.tla.
  */
 
-import { focusApiBaseUrl } from './focusLynkClient.ts';
 import {
   TARGET_DAYS,
   type processBackfillBatch,
   type BackfillBatchDeps,
 } from './focusBackfillBatch.ts';
-import type { TransactionSyncConfig } from './focusTransactionSyncHandler.ts';
+import {
+  BACKFILL_MAX_CONNECTION_MS,
+  BACKFILL_MAX_DAYS_PER_CONNECTION,
+  FOCUS_DEFAULT_TIMEZONE,
+  buildLynkSyncConfig,
+} from './focusLynkSyncConfig.ts';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -35,12 +39,6 @@ export const OWNER_BACKFILL_LIMIT = 2;
 
 /** The loop does not start a connection with less wall time than this. */
 export const OWNER_BACKFILL_MIN_MS = 10_000;
-
-/** Maximum days for each connection in one run. */
-const MAX_DAYS = 5;
-
-/** Maximum wall time for one connection. */
-const MAX_CONNECTION_MS = 50_000;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -163,23 +161,7 @@ async function runOneConnection(
   row: OwnerBackfillRow,
   budgetMs: number,
 ): Promise<boolean> {
-  if (!row.api_key || !row.api_secret_encrypted || !row.store_id) {
-    throw new Error(
-      'Focus POS API credentials are incomplete (missing api_key, api_secret_encrypted, or store_id)',
-    );
-  }
-
-  const apiSecret = await deps.decrypt(row.api_secret_encrypted);
-  const config: TransactionSyncConfig = {
-    restaurantId: row.restaurant_id,
-    storeId: row.store_id,
-    apiKey: row.api_key,
-    apiSecret,
-    baseUrl: focusApiBaseUrl(
-      (row.environment as 'production' | 'sandbox') ?? 'production',
-      deps.sandboxBaseUrl,
-    ),
-  };
+  const config = await buildLynkSyncConfig(row, deps.decrypt, deps.sandboxBaseUrl);
 
   const readCursor = row.owner_backfill_cursor;
   const finalPass = readCursor >= TARGET_DAYS;
@@ -187,10 +169,10 @@ async function runOneConnection(
   // The final pass re-reads only cursor 0 (yesterday).
   const batch = await deps.processBackfillBatch(deps.batchDeps, config, {
     syncCursor: finalPass ? 0 : readCursor,
-    timezone: row.timezone ?? 'America/Chicago',
+    timezone: row.timezone ?? FOCUS_DEFAULT_TIMEZONE,
     now: new Date(deps.now()),
-    budgetMs: Math.min(MAX_CONNECTION_MS, budgetMs),
-    maxDays: finalPass ? 1 : MAX_DAYS,
+    budgetMs: Math.min(BACKFILL_MAX_CONNECTION_MS, budgetMs),
+    maxDays: finalPass ? 1 : BACKFILL_MAX_DAYS_PER_CONNECTION,
     ...(finalPass ? { targetDays: 1 } : {}),
   });
 

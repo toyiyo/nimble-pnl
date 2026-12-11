@@ -53,6 +53,17 @@ describe('ExpenseDateConfirmDialog', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 
+  // QA bug B1: AlertDialogAction adds the default button classes first. The
+  // outline variant has no base text color, so text-primary-foreground stayed
+  // and the Keep label was light text on a light background.
+  it('gives the Keep button a readable text color, not the primary text color', () => {
+    setup();
+    const keep = screen.getByRole('button', { name: 'Keep Dec 3, 2005' });
+    expect(keep).toHaveClass('bg-background', 'text-foreground');
+    expect(keep).not.toHaveClass('text-primary-foreground');
+    expect(keep).not.toHaveClass('bg-primary');
+  });
+
   it('does not show the Use button when no suggestion exists', () => {
     setup({ check: oldNoSuggestion });
     expect(screen.queryByRole('button', { name: /^Use / })).toBeNull();

@@ -15,6 +15,7 @@ import { buttonVariants } from '@/components/ui/button';
 import type { ExpenseDateCheck } from '@/lib/invoiceDateCheck';
 
 import { formatDateOnlySafe } from '@/lib/dateOnly';
+import { cn } from '@/lib/utils';
 
 /** The options of a save that the date confirm can start. */
 export interface SaveOptions {
@@ -81,7 +82,7 @@ export function ExpenseDateConfirmDialog({
           <AlertDialogAction
             disabled={isPending}
             onClick={handleKeep}
-            className={buttonVariants({ variant: 'outline' })}
+            className={cn(buttonVariants({ variant: 'outline' }), 'text-foreground')}
           >
             {`Keep ${formattedDate}`}
           </AlertDialogAction>

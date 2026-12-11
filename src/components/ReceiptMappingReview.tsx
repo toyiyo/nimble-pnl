@@ -28,18 +28,17 @@ import { cn, formatCurrency } from '@/lib/utils';
 import { buildReceiptReferencePattern } from '@/utils/receiptImportUtils';
 import { parseDateOnly } from '@/lib/dateOnly';
 import {
+  EMPTY_RECEIPT_EXPENSE_DRAFT,
   expenseErrorMessage,
   hasActiveCogsAccount,
   hasActiveExpense,
-  initialReceiptExpenseDraft,
   parseExpenseAmount,
+  receiptExpenseAmount,
   pickDefaultExpenseCategoryId,
   validateReceiptExpense,
   type ReceiptExpenseDraft,
   type ReceiptExpenseErrors,
 } from '@/lib/receiptExpense';
-
-const EMPTY_EXPENSE_DRAFT: ReceiptExpenseDraft = initialReceiptExpenseDraft({ total_amount: null }, null);
 
 const normalizeDate = (d: string | null): string | null =>
   d ? String(d).split('T')[0] : null;
@@ -78,11 +77,12 @@ const getItemTier = (item: ReceiptLineItem): ConfidenceTier => {
   return 'needs-attention';
 };
 
+type CategoryQuickFill = { label: string; sizeValue: number; sizeUnit: string; packageType?: string };
+
 // Category-based quick-fill options
-const getCategoryQuickFills = (category: string | undefined) => {
-  const normalizedCategory = (category || '').toLowerCase();
+const buildCategoryQuickFills = (normalizedCategory: string): CategoryQuickFill[] => {
   
-  const quickFills: { label: string; sizeValue: number; sizeUnit: string; packageType?: string }[] = [];
+  const quickFills: CategoryQuickFill[] = [];
   
   if (normalizedCategory.includes('beverage') || normalizedCategory.includes('drink') || normalizedCategory.includes('soda') || normalizedCategory.includes('juice')) {
     quickFills.push(
@@ -145,6 +145,38 @@ const getCategoryQuickFills = (category: string | undefined) => {
   return quickFills;
 };
 
+const categoryQuickFillsCache = new Map<string, CategoryQuickFill[]>();
+
+/** Returns the same array for the same category, so the memoized rows do not re-render. */
+const getCategoryQuickFills = (category: string | undefined): CategoryQuickFill[] => {
+  const normalizedCategory = (category || '').toLowerCase();
+  let quickFills = categoryQuickFillsCache.get(normalizedCategory);
+  if (!quickFills) {
+    quickFills = buildCategoryQuickFills(normalizedCategory);
+    categoryQuickFillsCache.set(normalizedCategory, quickFills);
+  }
+  return quickFills;
+};
+
+type RowHandler = (...args: never[]) => void;
+
+/**
+ * Returns wrappers with one identity for the life of the component. Each wrapper calls the
+ * newest handler. The item rows are memoized, so a keystroke in the expense fields does not
+ * re-render every row.
+ */
+function useStableHandlers<T extends Record<string, RowHandler>>(handlers: T): T {
+  const latestRef = React.useRef(handlers);
+  latestRef.current = handlers;
+  return useMemo(() => {
+    const stable: Partial<Record<keyof T, RowHandler>> = {};
+    for (const key of Object.keys(latestRef.current) as (keyof T)[]) {
+      stable[key] = (...args: never[]) => latestRef.current[key](...args);
+    }
+    return stable as T;
+  }, []);
+}
+
 export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({ 
   receiptId, 
   onImportComplete 
@@ -177,12 +209,12 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   const { toast } = useToast();
   const { hasCapability, isResolved } = usePermissions();
   const canAddExpense = isResolved && hasCapability('edit:pending_outflows');
-  const { accounts } = useChartOfAccounts(canAddExpense ? selectedRestaurant?.restaurant_id ?? null : null);
+  const { accounts, loading: accountsLoading } = useChartOfAccounts(canAddExpense ? selectedRestaurant?.restaurant_id ?? null : null);
   const createExpense = useCreateExpenseFromReceipt();
 
-  // Expense draft. Vendor and date come from receiptDetails, not from the draft.
+  // Vendor and date come from receiptDetails, so the header controls and the expense agree.
   const [addExpense, setAddExpense] = useState(false);
-  const [expenseDraft, setExpenseDraft] = useState<ReceiptExpenseDraft>(EMPTY_EXPENSE_DRAFT);
+  const [expenseDraft, setExpenseDraft] = useState<ReceiptExpenseDraft>(EMPTY_RECEIPT_EXPENSE_DRAFT);
   const [expenseErrors, setExpenseErrors] = useState<ReceiptExpenseErrors>({});
   const [expenseFormError, setExpenseFormError] = useState<string | null>(null);
   const categoryTouchedRef = React.useRef(false);
@@ -217,10 +249,10 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   const isPDF = receiptDetails?.file_name?.toLowerCase().endsWith('.pdf') || false;
   const isImported = receiptDetails?.status === 'imported';
 
-  // Reset the expense draft when the receipt changes. Declared before the load effect.
+  // Declared before the load effect, because loadData writes the amount after this reset.
   useEffect(() => {
     setAddExpense(false);
-    setExpenseDraft(EMPTY_EXPENSE_DRAFT);
+    setExpenseDraft(EMPTY_RECEIPT_EXPENSE_DRAFT);
     setExpenseErrors({});
     setExpenseFormError(null);
     categoryTouchedRef.current = false;
@@ -243,7 +275,12 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
     setBannerDismissed(false);
   }, [receiptId, semanticDup?.id]);
 
+  // loadData ignores a response for a receipt that is no longer open.
+  const currentReceiptIdRef = React.useRef(receiptId);
+  currentReceiptIdRef.current = receiptId;
+
   const loadData = async () => {
+    const requestedReceiptId = receiptId;
     setLoading(true);
     
     if (fileBlobUrl) {
@@ -255,10 +292,11 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
       getReceiptDetails(receiptId),
       getReceiptLineItems(receiptId)
     ]);
+    if (currentReceiptIdRef.current !== requestedReceiptId) return;
     setReceiptDetails(details);
     setLineItems(items);
     if (details) {
-      const { amount } = initialReceiptExpenseDraft(details, null);
+      const amount = receiptExpenseAmount(details);
       setExpenseDraft(prev => ({ ...prev, amount }));
     }
     
@@ -479,6 +517,19 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
     handleItemUpdate(itemId, updates);
   };
 
+  const rowHandlers = useStableHandlers({
+    onMappingChange: handleMappingChange,
+    onQuantityChange: handleQuantityChange,
+    onPriceChange: handlePriceChange,
+    onNameChange: handleNameChange,
+    onPackageTypeChange: handlePackageTypeChange,
+    onSizeValueChange: handleSizeValueChange,
+    onSizeUnitChange: handleSizeUnitChange,
+    onSkuChange: handleSkuChange,
+    onApplySuggestion: handleApplySuggestion,
+    onQuickFill: handleQuickFill,
+  });
+
   const handleSupplierChange = async (supplierIdOrName: string, isNew: boolean) => {
     try {
       const { supabase } = await import('@/integrations/supabase/client');
@@ -511,6 +562,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
 
       setReceiptDetails(prev => prev ? { ...prev, vendor_name: supplierName, supplier_id: supplierId } : null);
       setSelectedSupplierId(supplierId);
+      setExpenseErrors(prev => ({ ...prev, vendor: undefined }));
     } catch (error) {
       console.error('Error updating supplier:', error);
       toast({ title: "Error", description: "Failed to update supplier", variant: "destructive" });
@@ -557,6 +609,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
       }
 
       setReceiptDetails(prev => prev ? { ...prev, purchase_date: dateString } : null);
+      setExpenseErrors(prev => ({ ...prev, date: undefined }));
     } catch (error) {
       console.error('Error updating purchase date:', error);
       toast({ title: "Error", description: "Failed to update purchase date", variant: "destructive" });
@@ -580,6 +633,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   const checkExpenseDraft = (): boolean => {
     const errors = validateReceiptExpense(expenseDraft, receiptDetails?.vendor_name, receiptDetails?.purchase_date);
     setExpenseErrors(errors);
+    setExpenseFormError(null);
     if (Object.keys(errors).length === 0) return true;
     document.getElementById('receipt-expense-section')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
     if (errors.amount) document.getElementById('receipt-expense-amount')?.focus();
@@ -646,6 +700,9 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
 
       const success = await bulkImportLineItems(receiptId);
       if (!success) return;
+      // Mark the receipt as imported now. If the expense step and the refetch both fail,
+      // the import button must not stay enabled, because a second import adds the stock again.
+      setReceiptDetails(prev => prev ? { ...prev, status: 'imported' } : prev);
       if (!importWithExpense) {
         onImportComplete();
         return;
@@ -763,6 +820,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                   suppliers={suppliers}
                   placeholder="Select or create supplier..."
                   showNewIndicator={isNewSupplier}
+                  disabled={importing}
                 />
               )}
             </div>
@@ -779,6 +837,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                 <Button
                   variant="outline"
                   aria-label="Select purchase date"
+                  disabled={importing}
                   className={cn(
                     "w-full justify-start text-left font-normal",
                     !receiptDetails?.purchase_date && "text-muted-foreground"
@@ -806,8 +865,8 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
             vendorName={receiptDetails?.vendor_name}
             purchaseDate={receiptDetails?.purchase_date}
             linkedAmount={receiptDetails?.pending_outflow?.amount}
-            hasCogsAccount={hasCogsAccount}
-            isPending={createExpense.isPending}
+            hasCogsAccount={hasCogsAccount || accountsLoading}
+            isPending={createExpense.isPending || importing}
             onSave={handleSaveExpense}
           />
 
@@ -887,16 +946,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                     linkedCount={getLinkedItemsCount(item)}
                     products={products}
                     isImported={isImported}
-                    onMappingChange={handleMappingChange}
-                    onQuantityChange={handleQuantityChange}
-                    onPriceChange={handlePriceChange}
-                    onNameChange={handleNameChange}
-                    onPackageTypeChange={handlePackageTypeChange}
-                    onSizeValueChange={handleSizeValueChange}
-                    onSizeUnitChange={handleSizeUnitChange}
-                    onSkuChange={handleSkuChange}
-                    onApplySuggestion={handleApplySuggestion}
-                    onQuickFill={handleQuickFill}
+                    {...rowHandlers}
                     categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItemWithCategory).parsed_category)}
                   />
                 ))}
@@ -924,16 +974,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                     linkedCount={getLinkedItemsCount(item)}
                     products={products}
                     isImported={isImported}
-                    onMappingChange={handleMappingChange}
-                    onQuantityChange={handleQuantityChange}
-                    onPriceChange={handlePriceChange}
-                    onNameChange={handleNameChange}
-                    onPackageTypeChange={handlePackageTypeChange}
-                    onSizeValueChange={handleSizeValueChange}
-                    onSizeUnitChange={handleSizeUnitChange}
-                    onSkuChange={handleSkuChange}
-                    onApplySuggestion={handleApplySuggestion}
-                    onQuickFill={handleQuickFill}
+                    {...rowHandlers}
                     categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItemWithCategory).parsed_category)}
                   />
                 ))}
@@ -975,16 +1016,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                       linkedCount={getLinkedItemsCount(item)}
                       products={products}
                       isImported={isImported}
-                      onMappingChange={handleMappingChange}
-                      onQuantityChange={handleQuantityChange}
-                      onPriceChange={handlePriceChange}
-                      onNameChange={handleNameChange}
-                      onPackageTypeChange={handlePackageTypeChange}
-                      onSizeValueChange={handleSizeValueChange}
-                      onSizeUnitChange={handleSizeUnitChange}
-                      onSkuChange={handleSkuChange}
-                      onApplySuggestion={handleApplySuggestion}
-                      onQuickFill={handleQuickFill}
+                      {...rowHandlers}
                       categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItemWithCategory).parsed_category)}
                     />
                   ))}

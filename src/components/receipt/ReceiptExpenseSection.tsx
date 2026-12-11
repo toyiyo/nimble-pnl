@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { format, parseISO } from 'date-fns';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -10,11 +11,9 @@ import { SearchableAccountSelector } from '@/components/banking/SearchableAccoun
 import { Loader2 } from 'lucide-react';
 
 import type { ReceiptExpenseDraft, ReceiptExpenseErrors } from '@/lib/receiptExpense';
-import type { PaymentMethod } from '@/types/pending-outflows';
 
+import { EXPENSE_CATEGORY_ACCOUNT_TYPES, isPaymentMethod } from '@/types/pending-outflows';
 import { formatCurrency } from '@/lib/utils';
-
-import { format, parseISO } from 'date-fns';
 
 export type ReceiptExpenseSectionMode = 'hidden' | 'linked' | 'before-import' | 'after-import';
 
@@ -35,7 +34,6 @@ export interface ReceiptExpenseSectionProps {
   onSave: () => void;
 }
 
-const CATEGORY_FILTER = ['expense', 'asset', 'cogs'];
 const LABEL_CLASS = 'text-[12px] font-medium text-muted-foreground uppercase tracking-wider';
 const INPUT_CLASS =
   'h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg focus-visible:ring-1 focus-visible:ring-border';
@@ -123,7 +121,7 @@ function ExpenseFields({
             triggerId="receipt-expense-category"
             value={draft.categoryId ?? undefined}
             onValueChange={(value) => onDraftChange({ categoryId: value })}
-            filterByTypes={CATEGORY_FILTER}
+            filterByTypes={EXPENSE_CATEGORY_ACCOUNT_TYPES}
             placeholder="Select category"
             disabled={isPending}
             triggerClassName={INPUT_CLASS}
@@ -141,7 +139,9 @@ function ExpenseFields({
           </Label>
           <Select
             value={draft.paymentMethod}
-            onValueChange={(value) => onDraftChange({ paymentMethod: value as PaymentMethod })}
+            onValueChange={(value) => {
+              if (isPaymentMethod(value)) onDraftChange({ paymentMethod: value });
+            }}
             disabled={isPending}
           >
             <SelectTrigger id="receipt-expense-payment-method" className={INPUT_CLASS}>

@@ -218,6 +218,20 @@ describe('ReceiptMappingReview — import and add expense', () => {
     expect(screen.getByRole('button', { name: /save expense/i })).toBeInTheDocument();
   });
 
+  it('marks the receipt imported when the expense and the refetch both fail', async () => {
+    mutateAsync.mockRejectedValue(new Error('network'));
+    renderReview();
+    await turnOnExpense();
+    await waitFor(() => expect(getReceiptDetails).toHaveBeenCalledTimes(1));
+    getReceiptDetails.mockResolvedValue(null);
+
+    fireEvent.click(await screen.findByRole('button', { name: /import \+ add expense/i }));
+
+    expect(await screen.findByRole('button', { name: /save expense/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^import/i })).not.toBeInTheDocument();
+    expect(bulkImportLineItems).toHaveBeenCalledTimes(1);
+  });
+
   it('saves the expense from the recovery path', async () => {
     getReceiptDetails.mockResolvedValue({ ...baseDetails, status: 'imported' });
     mutateAsync.mockResolvedValue('po-1');

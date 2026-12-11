@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { format } from 'date-fns';
 import { generateTestUser, signUpAndCreateRestaurant } from '../helpers/e2e-supabase';
 import { getServiceRoleClient } from '../helpers/e2e-service-role';
 
@@ -25,7 +26,8 @@ async function seedProcessedReceipt(restaurantId: string): Promise<string> {
     throw new Error(`Failed to seed product: ${productError?.message}`);
   }
 
-  const today = new Date().toISOString().split('T')[0];
+  // Use the local date. The UTC date is the next day on a US evening.
+  const today = format(new Date(), 'yyyy-MM-dd');
   const { data: receipt, error: receiptError } = await supabase
     .from('receipt_imports')
     .insert({

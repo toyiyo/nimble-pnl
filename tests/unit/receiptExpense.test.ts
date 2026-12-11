@@ -7,6 +7,7 @@ import {
   hasActiveExpense,
   expenseErrorMessage,
   parseExpenseAmount,
+  receiptExpenseAmount,
   type ExpenseCategoryAccount,
   type ReceiptExpenseDraft,
 } from '@/lib/receiptExpense';
@@ -116,6 +117,25 @@ describe('parseExpenseAmount', () => {
     expect(parseExpenseAmount('12abc')).toBeNull();
     expect(parseExpenseAmount('Infinity')).toBeNull();
   });
+
+  it('ignores a dollar sign and thousands separators', () => {
+    expect(parseExpenseAmount('$42.50')).toBe(42.5);
+    expect(parseExpenseAmount('1,234.56')).toBe(1234.56);
+  });
+
+  it('rejects hex, exponent, and signed forms', () => {
+    expect(parseExpenseAmount('0x10')).toBeNull();
+    expect(parseExpenseAmount('1e3')).toBeNull();
+    expect(parseExpenseAmount('-5')).toBeNull();
+    expect(parseExpenseAmount('+5')).toBeNull();
+  });
+});
+
+describe('receiptExpenseAmount', () => {
+  it('returns the total as text, or blank when the total is missing', () => {
+    expect(receiptExpenseAmount({ total_amount: 42.5 })).toBe('42.5');
+    expect(receiptExpenseAmount({ total_amount: null })).toBe('');
+  });
 });
 
 describe('validateReceiptExpense', () => {
@@ -142,6 +162,13 @@ describe('validateReceiptExpense', () => {
 
   it('flags a text amount', () => {
     expect(validateReceiptExpense(draft({ amount: 'abc' }), 'Sysco', '2026-12-01')).toHaveProperty('amount');
+  });
+
+  it('flags an amount above the NUMERIC(15,2) limit', () => {
+    expect(validateReceiptExpense(draft({ amount: '10000000000000' }), 'Sysco', '2026-12-01')).toHaveProperty(
+      'amount',
+      'Enter a smaller amount.',
+    );
   });
 
   it('flags a negative amount', () => {
@@ -173,6 +200,10 @@ describe('expenseErrorMessage', () => {
     expect(expenseErrorMessage({ code: '42501', message: 'denied' })).toBe(
       'You do not have permission to add expenses.',
     );
+  });
+
+  it('maps a numeric overflow', () => {
+    expect(expenseErrorMessage({ code: '22003', message: 'overflow' })).toBe('The amount is too large.');
   });
 
   it('returns a generic text for other errors', () => {

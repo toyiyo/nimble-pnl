@@ -68,7 +68,7 @@ interface ReceiptItemRowProps {
   categoryQuickFills: { label: string; sizeValue: number; sizeUnit: string; packageType?: string }[];
 }
 
-export const ReceiptItemRow: React.FC<ReceiptItemRowProps> = ({
+const ReceiptItemRowInner: React.FC<ReceiptItemRowProps> = ({
   item,
   index,
   tier,
@@ -524,3 +524,6 @@ export const ReceiptItemRow: React.FC<ReceiptItemRowProps> = ({
     </Collapsible>
   );
 };
+
+/** Memoized: the review screen passes stable handlers, so a row re-renders only when its props change. */
+export const ReceiptItemRow = React.memo(ReceiptItemRowInner);

@@ -1,5 +1,13 @@
 export type PendingOutflowStatus = 'pending' | 'cleared' | 'voided' | 'stale_30' | 'stale_60' | 'stale_90';
-export type PaymentMethod = 'check' | 'ach' | 'other';
+export const PAYMENT_METHODS = ['check', 'ach', 'other'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export function isPaymentMethod(value: string): value is PaymentMethod {
+  return (PAYMENT_METHODS as readonly string[]).includes(value);
+}
+
+/** Account types that an expense category can use. */
+export const EXPENSE_CATEGORY_ACCOUNT_TYPES = ['expense', 'asset', 'cogs'];
 
 export interface PendingOutflow {
   id: string;

@@ -1,0 +1,165 @@
+import { describe, it, expect } from 'vitest';
+import {
+  pickDefaultExpenseCategoryId,
+  initialReceiptExpenseDraft,
+  validateReceiptExpense,
+  hasActiveExpense,
+  expenseErrorMessage,
+  parseExpenseAmount,
+  type ExpenseCategoryAccount,
+  type ReceiptExpenseDraft,
+} from '@/lib/receiptExpense';
+
+const account = (overrides: Partial<ExpenseCategoryAccount>): ExpenseCategoryAccount => ({
+  id: 'acc',
+  account_code: '5000',
+  account_type: 'cogs',
+  account_subtype: null,
+  is_active: true,
+  ...overrides,
+});
+
+const draft = (overrides: Partial<ReceiptExpenseDraft> = {}): ReceiptExpenseDraft => ({
+  amount: '412.80',
+  categoryId: 'cat-1',
+  paymentMethod: 'other',
+  referenceNumber: '',
+  ...overrides,
+});
+
+describe('pickDefaultExpenseCategoryId', () => {
+  it('picks the active cogs account with code 5100', () => {
+    const accounts = [
+      account({ id: 'food', account_code: '5200', account_subtype: 'food_cost' }),
+      account({ id: 'main', account_code: '5100', account_subtype: 'food_cost' }),
+    ];
+    expect(pickDefaultExpenseCategoryId(accounts)).toBe('main');
+  });
+
+  it('falls back to the first active cogs food_cost account', () => {
+    const accounts = [
+      account({ id: 'bev', account_code: '5300', account_subtype: 'beverage_cost' }),
+      account({ id: 'food-a', account_code: '5210', account_subtype: 'food_cost' }),
+      account({ id: 'food-b', account_code: '5220', account_subtype: 'food_cost' }),
+    ];
+    expect(pickDefaultExpenseCategoryId(accounts)).toBe('food-a');
+  });
+
+  it('returns null when no account matches', () => {
+    const accounts = [
+      account({ id: 'exp', account_type: 'expense', account_code: '5100' }),
+      account({ id: 'bev', account_subtype: 'beverage_cost' }),
+    ];
+    expect(pickDefaultExpenseCategoryId(accounts)).toBeNull();
+    expect(pickDefaultExpenseCategoryId([])).toBeNull();
+    expect(pickDefaultExpenseCategoryId(undefined)).toBeNull();
+  });
+
+  it('skips inactive accounts', () => {
+    const accounts = [
+      account({ id: 'old', account_code: '5100', is_active: false }),
+      account({ id: 'old-food', account_subtype: 'food_cost', is_active: false }),
+      account({ id: 'food', account_code: '5250', account_subtype: 'food_cost' }),
+    ];
+    expect(pickDefaultExpenseCategoryId(accounts)).toBe('food');
+  });
+});
+
+describe('initialReceiptExpenseDraft', () => {
+  it('builds the draft from the receipt total', () => {
+    expect(initialReceiptExpenseDraft({ total_amount: 412.8 }, 'cat-1')).toEqual({
+      amount: '412.8',
+      categoryId: 'cat-1',
+      paymentMethod: 'other',
+      referenceNumber: '',
+    });
+  });
+
+  it('uses an empty amount when the total is null', () => {
+    expect(initialReceiptExpenseDraft({ total_amount: null }, null)).toEqual({
+      amount: '',
+      categoryId: null,
+      paymentMethod: 'other',
+      referenceNumber: '',
+    });
+  });
+});
+
+describe('parseExpenseAmount', () => {
+  it('parses a decimal string', () => {
+    expect(parseExpenseAmount('412.80')).toBe(412.8);
+    expect(parseExpenseAmount(' 12 ')).toBe(12);
+  });
+
+  it('returns null for blank or non-numeric text', () => {
+    expect(parseExpenseAmount('')).toBeNull();
+    expect(parseExpenseAmount('   ')).toBeNull();
+    expect(parseExpenseAmount('abc')).toBeNull();
+    expect(parseExpenseAmount('12abc')).toBeNull();
+    expect(parseExpenseAmount('Infinity')).toBeNull();
+  });
+});
+
+describe('validateReceiptExpense', () => {
+  it('returns no errors for a valid draft', () => {
+    expect(validateReceiptExpense(draft(), 'Sysco', '2026-12-01')).toEqual({});
+  });
+
+  it('flags a blank vendor', () => {
+    expect(validateReceiptExpense(draft(), '   ', '2026-12-01')).toHaveProperty('vendor');
+    expect(validateReceiptExpense(draft(), null, '2026-12-01')).toHaveProperty('vendor');
+  });
+
+  it('flags a null date', () => {
+    expect(validateReceiptExpense(draft(), 'Sysco', null)).toHaveProperty('date');
+  });
+
+  it('flags a zero amount', () => {
+    expect(validateReceiptExpense(draft({ amount: '0' }), 'Sysco', '2026-12-01')).toHaveProperty('amount');
+  });
+
+  it('flags an amount that rounds to zero', () => {
+    expect(validateReceiptExpense(draft({ amount: '0.001' }), 'Sysco', '2026-12-01')).toHaveProperty('amount');
+  });
+
+  it('flags a text amount', () => {
+    expect(validateReceiptExpense(draft({ amount: 'abc' }), 'Sysco', '2026-12-01')).toHaveProperty('amount');
+  });
+
+  it('flags a negative amount', () => {
+    expect(validateReceiptExpense(draft({ amount: '-5' }), 'Sysco', '2026-12-01')).toHaveProperty('amount');
+  });
+});
+
+describe('hasActiveExpense', () => {
+  it('is false when there is no linked expense', () => {
+    expect(hasActiveExpense({ pending_outflow: null })).toBe(false);
+    expect(hasActiveExpense({})).toBe(false);
+  });
+
+  it('is true when the linked expense is open', () => {
+    expect(hasActiveExpense({ pending_outflow: { id: 'po', amount: 10, status: 'pending' } })).toBe(true);
+  });
+
+  it('is false when the linked expense is voided', () => {
+    expect(hasActiveExpense({ pending_outflow: { id: 'po', amount: 10, status: 'voided' } })).toBe(false);
+  });
+});
+
+describe('expenseErrorMessage', () => {
+  it('maps a unique violation', () => {
+    expect(expenseErrorMessage({ code: '23505', message: 'dup' })).toBe('This receipt already has an expense.');
+  });
+
+  it('maps a permission error', () => {
+    expect(expenseErrorMessage({ code: '42501', message: 'denied' })).toBe(
+      'You do not have permission to add expenses.',
+    );
+  });
+
+  it('returns a generic text for other errors', () => {
+    const generic = expenseErrorMessage(new Error('boom'));
+    expect(generic).toBe(expenseErrorMessage(null));
+    expect(generic).toMatch(/could not add the expense/i);
+  });
+});

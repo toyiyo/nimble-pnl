@@ -76,3 +76,68 @@ export function parsePrintedDate(raw: string | null): ParsedDate | null {
 
   return null;
 }
+
+export interface DateCorrection {
+  from: string;
+  to: string;
+  raw: string;
+}
+
+export interface ResolvedInvoiceDate {
+  date: string | null;
+  correction: DateCorrection | null;
+}
+
+export interface ResolveInvoiceDateInput {
+  modelDate: unknown;
+  raw: unknown;
+  today: string;
+}
+
+const STRICT_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+function toIso(year: number, month: number, day: number): string {
+  return `${String(year).padStart(4, '0')}-${pad2(month)}-${pad2(day)}`;
+}
+
+/** Strict YYYY-MM-DD with a valid calendar day. Other values give null. */
+function parseModelDate(value: unknown): { year: number; month: number; day: number } | null {
+  if (typeof value !== 'string') return null;
+  const match = STRICT_ISO_RE.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return null;
+  return { year, month, day };
+}
+
+/**
+ * Compare the model date with the printed date text. When month and day
+ * match and only the year differs, use the printed year and return a
+ * correction. When the model date is null, use the printed date. In all
+ * other cases keep the model date. `today` is part of the input contract;
+ * the caller checks the range of the result later.
+ */
+export function resolveInvoiceDate({ modelDate, raw }: ResolveInvoiceDateInput): ResolvedInvoiceDate {
+  const model = parseModelDate(modelDate);
+  const modelIso = model ? (modelDate as string) : null;
+  const rawText = typeof raw === 'string' ? raw : null;
+  const printed = parsePrintedDate(rawText);
+
+  if (!printed) return { date: modelIso, correction: null };
+
+  const printedIso = toIso(printed.year, printed.month, printed.day);
+  if (!model) return { date: printedIso, correction: null };
+
+  const sameMonthDay = model.month === printed.month && model.day === printed.day;
+  if (sameMonthDay && model.year !== printed.year && rawText !== null) {
+    return { date: printedIso, correction: { from: modelIso as string, to: printedIso, raw: rawText } };
+  }
+
+  return { date: modelIso, correction: null };
+}

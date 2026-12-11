@@ -11,8 +11,12 @@ import { useReceiptImport, ReceiptLineItem, ReceiptImport } from '@/hooks/useRec
 import { useProducts } from '@/hooks/useProducts';
 import { useSuppliers } from '@/hooks/useSuppliers';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { usePermissions } from '@/hooks/usePermissions';
+import { useChartOfAccounts } from '@/hooks/useChartOfAccounts';
+import { useCreateExpenseFromReceipt } from '@/hooks/useCreateExpenseFromReceipt';
 import { SearchableSupplierSelector } from '@/components/SearchableSupplierSelector';
 import { ReceiptStatusBar, ReceiptItemRow, ReceiptBatchActions } from '@/components/receipt';
+import { ReceiptExpenseSection, type ReceiptExpenseSectionMode } from '@/components/receipt/ReceiptExpenseSection';
 import { ReceiptImagePanel } from '@/components/receipt-import/ReceiptImagePanel';
 import {
   Package, CalendarIcon,
@@ -23,6 +27,20 @@ import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { buildReceiptReferencePattern } from '@/utils/receiptImportUtils';
 import { parseDateOnly } from '@/lib/dateOnly';
+import {
+  expenseErrorMessage,
+  hasActiveExpense,
+  initialReceiptExpenseDraft,
+  parseExpenseAmount,
+  pickDefaultExpenseCategoryId,
+  validateReceiptExpense,
+  type ReceiptExpenseDraft,
+  type ReceiptExpenseErrors,
+} from '@/lib/receiptExpense';
+
+const usdFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+const EMPTY_EXPENSE_DRAFT: ReceiptExpenseDraft = initialReceiptExpenseDraft({ total_amount: null }, null);
 
 const normalizeDate = (d: string | null): string | null =>
   d ? String(d).split('T')[0] : null;
@@ -158,6 +176,23 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   const { products } = useProducts(selectedRestaurant?.restaurant_id || null);
   const { suppliers, createSupplier } = useSuppliers();
   const { toast } = useToast();
+  const { hasCapability, isResolved } = usePermissions();
+  const canAddExpense = isResolved && hasCapability('edit:pending_outflows');
+  const { accounts } = useChartOfAccounts(canAddExpense ? selectedRestaurant?.restaurant_id ?? null : null);
+  const createExpense = useCreateExpenseFromReceipt();
+
+  // Expense draft. Vendor and date come from receiptDetails, not from the draft.
+  const [addExpense, setAddExpense] = useState(false);
+  const [expenseDraft, setExpenseDraft] = useState<ReceiptExpenseDraft>(EMPTY_EXPENSE_DRAFT);
+  const [expenseErrors, setExpenseErrors] = useState<ReceiptExpenseErrors>({});
+  const [expenseFormError, setExpenseFormError] = useState<string | null>(null);
+  const categoryTouchedRef = React.useRef(false);
+
+  const defaultCategoryId = useMemo(() => pickDefaultExpenseCategoryId(accounts), [accounts]);
+  const hasCogsAccount = useMemo(
+    () => accounts.some((a) => a.is_active && a.account_type === 'cogs'),
+    [accounts],
+  );
 
   const [bannerDismissed, setBannerDismissed] = useState(false);
 
@@ -186,6 +221,21 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   const isPDF = receiptDetails?.file_name?.toLowerCase().endsWith('.pdf') || false;
   const isImported = receiptDetails?.status === 'imported';
 
+  // Reset the expense draft when the receipt changes. Declared before the load effect.
+  useEffect(() => {
+    setAddExpense(false);
+    setExpenseDraft(EMPTY_EXPENSE_DRAFT);
+    setExpenseErrors({});
+    setExpenseFormError(null);
+    categoryTouchedRef.current = false;
+  }, [receiptId]);
+
+  // Set the default category one time, and only if the user did not pick one.
+  useEffect(() => {
+    if (!defaultCategoryId || categoryTouchedRef.current) return;
+    setExpenseDraft(prev => (prev.categoryId ? prev : { ...prev, categoryId: defaultCategoryId }));
+  }, [receiptId, defaultCategoryId]);
+
   // Load data
   useEffect(() => {
     loadData();
@@ -211,6 +261,10 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
     ]);
     setReceiptDetails(details);
     setLineItems(items);
+    if (details) {
+      const { amount } = initialReceiptExpenseDraft(details, null);
+      setExpenseDraft(prev => ({ ...prev, amount }));
+    }
     
     // Fetch receipt file with auth
     if (details?.raw_file_url) {
@@ -513,7 +567,67 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
     }
   };
 
+  const expenseMode: ReceiptExpenseSectionMode = (() => {
+    if (!canAddExpense || !receiptDetails) return 'hidden';
+    if (hasActiveExpense(receiptDetails)) return 'linked';
+    return isImported ? 'after-import' : 'before-import';
+  })();
+  const importWithExpense = addExpense && expenseMode === 'before-import';
+
+  const handleExpenseDraftChange = (patch: Partial<ReceiptExpenseDraft>) => {
+    if ('categoryId' in patch) categoryTouchedRef.current = true;
+    setExpenseDraft(prev => ({ ...prev, ...patch }));
+    if ('amount' in patch) setExpenseErrors(prev => ({ ...prev, amount: undefined }));
+  };
+
+  /** Shows the field errors and returns false when the draft is not valid. */
+  const checkExpenseDraft = (): boolean => {
+    const errors = validateReceiptExpense(expenseDraft, receiptDetails?.vendor_name, receiptDetails?.purchase_date);
+    setExpenseErrors(errors);
+    if (Object.keys(errors).length === 0) return true;
+    document.getElementById('receipt-expense-section')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    if (errors.amount) document.getElementById('receipt-expense-amount')?.focus();
+    return false;
+  };
+
+  /** Creates the expense with the current vendor and date. Returns the amount. */
+  const createReceiptExpense = async (): Promise<number> => {
+    const amount = parseExpenseAmount(expenseDraft.amount) ?? 0;
+    await createExpense.mutateAsync({
+      receiptId,
+      vendorName: receiptDetails?.vendor_name ?? '',
+      amount,
+      issueDate: normalizeDate(receiptDetails?.purchase_date ?? null) ?? '',
+      categoryId: expenseDraft.categoryId,
+      paymentMethod: expenseDraft.paymentMethod,
+      referenceNumber: expenseDraft.referenceNumber,
+    });
+    return amount;
+  };
+
+  /** Refetches only the receipt details. Do not call loadData(): it shows the skeleton. */
+  const refreshReceiptDetails = async () => {
+    const details = await getReceiptDetails(receiptId);
+    if (details) setReceiptDetails(details);
+  };
+
+  const handleSaveExpense = async () => {
+    if (!checkExpenseDraft()) return;
+    try {
+      const amount = await createReceiptExpense();
+      setExpenseFormError(null);
+      toast({ title: `Added ${usdFormatter.format(amount)} to expenses` });
+    } catch (error) {
+      setExpenseFormError(expenseErrorMessage(error));
+    }
+    await refreshReceiptDetails();
+  };
+
   const handleBulkImport = async () => {
+    if (importWithExpense && !checkExpenseDraft()) {
+      toast({ title: "Fix the expense fields before import.", variant: "destructive" });
+      return;
+    }
     setImporting(true);
     try {
       // Wait for any in-flight field edits (e.g. a SKU/Barcode onBlur commit) to land before
@@ -535,8 +649,20 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
       }
 
       const success = await bulkImportLineItems(receiptId);
-      if (success) {
+      if (!success) return;
+      if (!importWithExpense) {
         onImportComplete();
+        return;
+      }
+
+      try {
+        const amount = await createReceiptExpense();
+        toast({ title: `Imported and added ${usdFormatter.format(amount)} to expenses` });
+        onImportComplete();
+      } catch (error) {
+        // The import is done. Keep the draft and show the recovery path.
+        setExpenseFormError(expenseErrorMessage(error));
+        await refreshReceiptDetails();
       }
     } finally {
       setImporting(false);
@@ -619,6 +745,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
           isImporting={importing}
           isImported={isImported}
           onImport={handleBulkImport}
+          importLabel={importWithExpense ? 'Import + add expense' : undefined}
           showAutoApproved={showAutoApproved}
           onToggleAutoApproved={() => setShowAutoApproved(!showAutoApproved)}
           onReviewItems={handleReviewItems}
@@ -671,6 +798,22 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
               </DatePicker>
             </div>
           </div>
+
+          <ReceiptExpenseSection
+            mode={expenseMode}
+            open={addExpense}
+            onOpenChange={setAddExpense}
+            draft={expenseDraft}
+            onDraftChange={handleExpenseDraftChange}
+            errors={expenseErrors}
+            formError={expenseFormError}
+            vendorName={receiptDetails?.vendor_name}
+            purchaseDate={receiptDetails?.purchase_date}
+            linkedAmount={receiptDetails?.pending_outflow?.amount}
+            hasCogsAccount={hasCogsAccount}
+            isPending={createExpense.isPending}
+            onSave={handleSaveExpense}
+          />
 
           {/* Batch Actions */}
           <ReceiptBatchActions

@@ -56,15 +56,15 @@ async function readIssueDate(page: Page, restaurantId: string, vendor: string) {
 async function enterOldExpense(page: Page, vendor: string, oldDate: string) {
   await page.goto('/expenses');
   await expect(page.getByRole('heading', { name: 'Expenses', exact: true })).toBeVisible({ timeout: 10000 });
-  await page.getByRole('button', { name: 'Add expense' }).click();
+  await page.getByRole('button', { name: 'Add expense' }).first().click();
 
   const sheet = page.getByRole('dialog', { name: 'Add expense' });
   await expect(sheet).toBeVisible();
   await sheet.getByRole('button', { name: /enter manually/i }).click();
 
   await sheet.getByRole('combobox').first().click();
-  await page.getByPlaceholder('Search suppliers...').fill(vendor);
-  await page.getByRole('option', { name: vendor }).click();
+  await page.getByPlaceholder('Select or create vendor...').fill(vendor);
+  await page.getByRole('option', { name: vendor, exact: true }).click();
 
   await sheet.getByLabel('Invoice date').fill(oldDate);
   await sheet.getByLabel('Total amount').fill('42.50');

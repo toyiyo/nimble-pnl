@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { checkExpenseDate, parsePrintedDate, resolveInvoiceDate } from '@/lib/invoiceDateCheck';
+import {
+  buildInvoiceAnalysisPrompt,
+  checkExpenseDate,
+  parsePrintedDate,
+  resolveInvoiceDate,
+} from '@/lib/invoiceDateCheck';
 
 describe('parsePrintedDate', () => {
   it.each([
@@ -213,5 +218,47 @@ describe('checkExpenseDate', () => {
   it('returns ok for an invalid date', () => {
     expect(checkExpenseDate('2026-02-30', today).level).toBe('ok');
     expect(checkExpenseDate('not a date', today).level).toBe('ok');
+  });
+});
+
+describe('buildInvoiceAnalysisPrompt', () => {
+  const prompt = buildInvoiceAnalysisPrompt('2026-12-11');
+
+  it('gives the model the reference date', () => {
+    expect(prompt).toContain('REFERENCE DATE: Today is 2026-12-11.');
+    expect(prompt).toContain('Most invoices are dated in the last 90 days.');
+  });
+
+  it('tells the model not to change a printed year to match today', () => {
+    expect(prompt).toContain('Do not change a printed year to match today.');
+  });
+
+  it('asks for invoiceDateRaw as printed, in the fields and the JSON format', () => {
+    expect(prompt).toContain('invoiceDateRaw');
+    expect(prompt).toMatch(/invoiceDateRaw[^\n]*exactly as printed/);
+    expect(prompt).toContain('"invoiceDateRaw": "string or null"');
+  });
+
+  it('states the 2-digit year rule', () => {
+    expect(prompt).toContain('A 2-digit year YY means 20YY.');
+  });
+
+  it('states the month/day rule', () => {
+    expect(prompt).toContain(
+      'For a numeric date, use month/day order (US) unless the first number is greater than 12.',
+    );
+  });
+
+  it('tells the model to ignore other dates and years', () => {
+    expect(prompt).toContain('Use the invoice date or bill date.');
+    expect(prompt).toMatch(/ship date/);
+    expect(prompt).toMatch(/print date/);
+    expect(prompt).toMatch(/'customer since' date/);
+    expect(prompt).toMatch(/'established' year/);
+    expect(prompt).toMatch(/copyright year/);
+  });
+
+  it('puts a different reference date in the prompt for a different day', () => {
+    expect(buildInvoiceAnalysisPrompt('2027-01-02')).toContain('Today is 2027-01-02.');
   });
 });

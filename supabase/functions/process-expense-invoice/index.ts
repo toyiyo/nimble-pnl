@@ -5,6 +5,7 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { logAICall, extractTokenUsage, type AICallMetadata } from "../_shared/braintrust.ts";
 import { normalizeDate, normalizePdfInput } from "../_shared/expenseInvoiceUtils.ts";
 import { toDateOnlyString } from "../_shared/dateOnly.ts";
+import { buildInvoiceAnalysisPrompt } from "../_shared/invoiceDateCheck.ts";
 
 interface ExpenseInvoiceProcessRequest {
   invoiceUploadId: string;
@@ -33,49 +34,6 @@ interface ParsedInvoiceData {
   totalAmount?: number | string | null;
   fieldConfidence?: Record<string, unknown>;
 }
-
-const INVOICE_ANALYSIS_PROMPT = `ANALYSIS TARGET: This document is a vendor invoice/bill that represents an expense.
-
-CRITICAL REQUIREMENTS:
-1. Extract key invoice fields only (no line items needed)
-2. Use ISO dates (YYYY-MM-DD)
-3. Return null for any field that is missing or unclear
-4. Provide per-field confidence scores (0.0-1.0)
-
-FIELDS TO EXTRACT:
-- vendorName (supplier or vendor name)
-- invoiceNumber (invoice/bill number)
-- invoiceDate (date on invoice, bill date, order date)
-- dueDate (payment due date if present)
-- totalAmount (total due, amount payable)
-- currency (3-letter code if visible, otherwise null)
-- taxAmount (tax total if visible, otherwise null)
-
-CONFIDENCE SCORING:
-- 0.90-0.99: Clear and explicit
-- 0.70-0.89: Readable with minor ambiguity
-- 0.50-0.69: Some uncertainty or inferred placement
-- 0.20-0.49: Hard to read or guessed
-
-RESPONSE FORMAT (JSON ONLY - NO EXTRA TEXT):
-{
-  "vendorName": "string or null",
-  "invoiceNumber": "string or null",
-  "invoiceDate": "YYYY-MM-DD or null",
-  "dueDate": "YYYY-MM-DD or null",
-  "totalAmount": numeric or null,
-  "currency": "USD or null",
-  "taxAmount": numeric or null,
-  "fieldConfidence": {
-    "vendorName": 0.0-1.0,
-    "invoiceNumber": 0.0-1.0,
-    "invoiceDate": 0.0-1.0,
-    "dueDate": 0.0-1.0,
-    "totalAmount": 0.0-1.0
-  }
-}
-
-IMPORTANT: Return ONLY valid, complete JSON.`;
 
 const MODELS = [
   {
@@ -118,7 +76,7 @@ function buildRequestBody(modelId: string, systemPrompt: string, isPDF: boolean,
       {
         role: "user",
         content: [
-          { type: "text", text: INVOICE_ANALYSIS_PROMPT },
+          { type: "text", text: buildInvoiceAnalysisPrompt(new Date().toISOString().slice(0, 10)) },
           isPDF
             ? {
                 type: "file",

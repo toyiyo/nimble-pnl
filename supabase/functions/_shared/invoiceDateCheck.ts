@@ -228,3 +228,61 @@ export interface ProcessExpenseInvoiceResponse {
   dateCorrection: DateCorrection | null;
   suggestedInvoiceDate: string | null;
 }
+
+// The OCR prompt for an expense invoice. todayIso is today in UTC
+// (YYYY-MM-DD). The model uses it as a reference date for a faded or
+// 2-digit year. The code checks the year again with invoiceDateRaw.
+export function buildInvoiceAnalysisPrompt(todayIso: string): string {
+  return `ANALYSIS TARGET: This document is a vendor invoice/bill that represents an expense.
+
+REFERENCE DATE: Today is ${todayIso}. The user uploads this invoice today. Most invoices are dated in the last 90 days.
+
+CRITICAL REQUIREMENTS:
+1. Extract key invoice fields only (no line items needed)
+2. Use ISO dates (YYYY-MM-DD)
+3. Return null for any field that is missing or unclear
+4. Provide per-field confidence scores (0.0-1.0)
+
+DATE RULES:
+- Report the date as printed. Do not change a printed year to match today.
+- A 2-digit year YY means 20YY.
+- For a numeric date, use month/day order (US) unless the first number is greater than 12.
+- Use the invoice date or bill date. Do not use a ship date, a print date, a 'customer since' date, an 'established' year, or a copyright year.
+
+FIELDS TO EXTRACT:
+- vendorName (supplier or vendor name)
+- invoiceNumber (invoice/bill number)
+- invoiceDate (date on invoice, bill date, order date)
+- invoiceDateRaw (the invoice date text exactly as printed, for example 12/03/25 or Dec 3, 2025)
+- dueDate (payment due date if present)
+- totalAmount (total due, amount payable)
+- currency (3-letter code if visible, otherwise null)
+- taxAmount (tax total if visible, otherwise null)
+
+CONFIDENCE SCORING:
+- 0.90-0.99: Clear and explicit
+- 0.70-0.89: Readable with minor ambiguity
+- 0.50-0.69: Some uncertainty or inferred placement
+- 0.20-0.49: Hard to read or guessed
+
+RESPONSE FORMAT (JSON ONLY - NO EXTRA TEXT):
+{
+  "vendorName": "string or null",
+  "invoiceNumber": "string or null",
+  "invoiceDate": "YYYY-MM-DD or null",
+  "invoiceDateRaw": "string or null",
+  "dueDate": "YYYY-MM-DD or null",
+  "totalAmount": numeric or null,
+  "currency": "USD or null",
+  "taxAmount": numeric or null,
+  "fieldConfidence": {
+    "vendorName": 0.0-1.0,
+    "invoiceNumber": 0.0-1.0,
+    "invoiceDate": 0.0-1.0,
+    "dueDate": 0.0-1.0,
+    "totalAmount": 0.0-1.0
+  }
+}
+
+IMPORTANT: Return ONLY valid, complete JSON.`;
+}

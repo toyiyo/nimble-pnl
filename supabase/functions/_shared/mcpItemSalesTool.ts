@@ -1,0 +1,251 @@
+/**
+ * The MCP tool get_item_sales: item and modifier sales by day or week, with
+ * the POS login of each line. The tool only reads.
+ * Design: docs/superpowers/specs/2026-12-10-mcp-get-item-sales-design.md D4, D5.
+ *
+ * The SQL function public.get_item_sales does the totals and the pages
+ * (D3). This module checks the args, calls the function with the offset of
+ * the cursor, and cuts the page so that the JSON text stays small.
+ */
+
+import { fail, failFromRpc, hasMappedSqlstate, isRealDay, runHandler, type ToolResult, type WebToolContext } from './mcpWriteFlow.ts';
+
+type Row = Record<string, unknown>;
+
+export const ITEM_SALES_TOOL_NAME = 'get_item_sales';
+/** The longest span of days, start and end included. */
+export const ITEM_SALES_MAX_SPAN_DAYS = 93;
+export const ITEM_SALES_MAX_FILTERS = 20;
+export const ITEM_SALES_MAX_FILTER_CHARS = 100;
+/** The p_limit of each SQL call. */
+export const ITEM_SALES_SQL_LIMIT = 500;
+/**
+ * The JSON text of the rows of one page stays under this many characters.
+ * The rest of the 40,000 limit is for the header, the totals, and the notes.
+ */
+export const ITEM_SALES_PAGE_CHARS = 30_000;
+
+const DAY_MS = 86_400_000;
+
+export interface ItemSalesArgs {
+  start_date: string;
+  end_date: string;
+  item_filter: string[];
+  group_by: 'day' | 'week';
+  include_modifiers: boolean;
+  include_employee: boolean;
+  /** The offset from the cursor. 0 when there is no cursor. */
+  offset: number;
+}
+
+type HashedArgs = Omit<ItemSalesArgs, 'offset'>;
+
+interface SqlTotals {
+  quantity?: number;
+  sales?: number;
+  discounts?: number;
+  unknown_employee_lines?: number;
+}
+
+export interface ItemSalesSqlResult {
+  total_rows?: number;
+  totals?: SqlTotals;
+  sources?: string[];
+  rows?: Row[];
+}
+
+export interface ItemSalesPage {
+  window: { start_date: string; end_date: string; group_by: 'day' | 'week' };
+  filters: string[];
+  columns: string[];
+  rows: unknown[][];
+  totals: { quantity: number; sales: number; discounts: number; rows: number };
+  page: { rows_in_page: number; total_rows: number; next_cursor: string | null };
+  notes: string[];
+}
+
+function invalid(message: string): never {
+  return fail('INVALID_ARGUMENTS', message);
+}
+
+function spanDays(start: string, end: string): number {
+  return Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / DAY_MS) + 1;
+}
+
+function readFilters(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) invalid('item_filter must be an array of text.');
+  if (value.length > ITEM_SALES_MAX_FILTERS) invalid(`item_filter can have at most ${ITEM_SALES_MAX_FILTERS} entries.`);
+  return value.map((f) => {
+    if (typeof f !== 'string') invalid('Each item_filter entry must be text.');
+    const t = f.trim();
+    if (t.length < 1 || t.length > ITEM_SALES_MAX_FILTER_CHARS) {
+      invalid(`Each item_filter entry must have 1 to ${ITEM_SALES_MAX_FILTER_CHARS} characters.`);
+    }
+    return t;
+  });
+}
+
+function readBool(args: Row, key: string): boolean {
+  const v = args[key];
+  if (v === undefined || v === null) return true;
+  if (typeof v !== 'boolean') invalid(`${key} must be true or false.`);
+  return v;
+}
+
+/** The hash of all args except the cursor (FNV-1a, 32 bits, hex). */
+function argsHash(a: HashedArgs): string {
+  const text = JSON.stringify([
+    a.start_date,
+    a.end_date,
+    a.item_filter,
+    a.group_by,
+    a.include_modifiers,
+    a.include_employee,
+  ]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/** The cursor of the next page: base64 JSON `{ o: offset, h: args hash }`. */
+export function encodeCursor(offset: number, args: HashedArgs): string {
+  return btoa(JSON.stringify({ o: offset, h: argsHash(args) }));
+}
+
+/** The offset of a cursor. A bad cursor, or a cursor of other args, gives INVALID_ARGUMENTS. */
+export function decodeCursor(cursor: unknown, args: HashedArgs): number {
+  const bad = 'cursor is not valid for these arguments. Start again without a cursor.';
+  if (typeof cursor !== 'string' || cursor.length === 0) invalid(bad);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(atob(cursor));
+  } catch {
+    invalid(bad);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) invalid(bad);
+  const { o, h } = parsed as { o?: unknown; h?: unknown };
+  if (typeof o !== 'number' || !Number.isInteger(o) || o < 0) invalid(bad);
+  if (h !== argsHash(args)) invalid(bad);
+  return o;
+}
+
+/** Checks the args and sets the defaults. A bad arg gives INVALID_ARGUMENTS. */
+export function parseItemSalesArgs(args: Row): ItemSalesArgs {
+  const { start_date, end_date } = args;
+  if (!isRealDay(start_date) || !isRealDay(end_date)) invalid('start_date and end_date must be real YYYY-MM-DD dates.');
+  if (end_date < start_date) invalid('end_date must be on or after start_date.');
+  if (spanDays(start_date, end_date) > ITEM_SALES_MAX_SPAN_DAYS) {
+    invalid(`The range must be ${ITEM_SALES_MAX_SPAN_DAYS} days or fewer.`);
+  }
+  const groupBy = args.group_by ?? 'day';
+  if (groupBy !== 'day' && groupBy !== 'week') invalid('group_by must be day or week.');
+  const hashed: HashedArgs = {
+    start_date,
+    end_date,
+    item_filter: readFilters(args.item_filter),
+    group_by: groupBy,
+    include_modifiers: readBool(args, 'include_modifiers'),
+    include_employee: readBool(args, 'include_employee'),
+  };
+  const offset = args.cursor === undefined || args.cursor === null ? 0 : decodeCursor(args.cursor, hashed);
+  return { ...hashed, offset };
+}
+
+function num(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : Number(value ?? 0) || 0;
+}
+
+function toColumns(r: Row, withEmployee: boolean): unknown[] {
+  const head = [r.period_start ?? null, r.source ?? null, r.line_type ?? null, r.item_name ?? null, r.parent_item_name ?? null];
+  const emp = withEmployee ? [r.pos_employee_id ?? null, r.pos_employee_name ?? null] : [];
+  return [...head, ...emp, num(r.quantity), num(r.sales), num(r.discounts)];
+}
+
+function buildNotes(sources: string[], unknownLines: number, withEmployee: boolean): string[] {
+  const notes = [
+    'Focus sales are gross line prices. Discounts are in a separate column and are negative numbers.',
+    'A modifier has its own row. Its price is not in the row of its parent item.',
+  ];
+  const other = sources.filter((s) => s !== 'focus');
+  if (other.length > 0) {
+    notes.push(`These sources have no modifier rows and no employee split: ${other.join(', ')}.`);
+  }
+  if (withEmployee && unknownLines > 0) {
+    notes.push(`${unknownLines} Focus lines have an unknown employee (no POS login).`);
+  }
+  notes.push('The rows can move between pages when the sales data changes between calls.');
+  return notes;
+}
+
+/**
+ * The tool output of one SQL page. It adds rows while the JSON text of the
+ * rows stays under ITEM_SALES_PAGE_CHARS. It always adds at least one row,
+ * so each page moves the cursor.
+ */
+export function buildItemSalesPage(args: ItemSalesArgs, result: ItemSalesSqlResult): ItemSalesPage {
+  const withEmployee = args.include_employee;
+  const columns = ['period', 'source', 'type', 'item', 'parent_item'];
+  if (withEmployee) columns.push('employee_id', 'employee_name');
+  columns.push('quantity', 'sales', 'discounts');
+
+  const sqlRows = Array.isArray(result.rows) ? result.rows : [];
+  const rows: unknown[][] = [];
+  let chars = 2; // The two brackets of the array.
+  for (const r of sqlRows) {
+    const row = toColumns(r, withEmployee);
+    const add = JSON.stringify(row).length + (rows.length > 0 ? 1 : 0);
+    if (rows.length > 0 && chars + add >= ITEM_SALES_PAGE_CHARS) break;
+    rows.push(row);
+    chars += add;
+  }
+
+  const totalRows = num(result.total_rows);
+  const nextOffset = args.offset + rows.length;
+  const totals = result.totals ?? {};
+  return {
+    window: { start_date: args.start_date, end_date: args.end_date, group_by: args.group_by },
+    filters: args.item_filter,
+    columns,
+    rows,
+    totals: { quantity: num(totals.quantity), sales: num(totals.sales), discounts: num(totals.discounts), rows: totalRows },
+    page: {
+      rows_in_page: rows.length,
+      total_rows: totalRows,
+      next_cursor: rows.length > 0 && nextOffset < totalRows ? encodeCursor(nextOffset, args) : null,
+    },
+    notes: buildNotes(Array.isArray(result.sources) ? result.sources : [], num(totals.unknown_employee_lines), withEmployee),
+  };
+}
+
+async function getItemSales(rawArgs: Row, ctx: WebToolContext): Promise<ToolResult> {
+  const args = parseItemSalesArgs(rawArgs);
+  const { data, error } = await ctx.supabase.rpc('get_item_sales', {
+    p_restaurant_id: ctx.restaurantId,
+    p_start_date: args.start_date,
+    p_end_date: args.end_date,
+    p_filters: args.item_filter,
+    p_group_by: args.group_by,
+    p_include_modifiers: args.include_modifiers,
+    p_include_employee: args.include_employee,
+    p_offset: args.offset,
+    p_limit: ITEM_SALES_SQL_LIMIT,
+  });
+  if (error) {
+    if (hasMappedSqlstate(error)) failFromRpc(error, 'get_item_sales');
+    throw new Error(`get_item_sales failed: ${error.message ?? 'unknown error'}`);
+  }
+  const page = buildItemSalesPage(args, (data ?? {}) as ItemSalesSqlResult);
+  return { ok: true, data: page as unknown as Record<string, unknown> };
+}
+
+/** The entry of the item_sales tool group. The dispatcher checks the gate first. */
+export function runItemSalesTool(name: string, args: Row, ctx: WebToolContext): Promise<ToolResult> {
+  return runHandler(async () => {
+    if (name !== ITEM_SALES_TOOL_NAME) return fail('INVALID_ARGUMENTS', `${name} is not an item sales tool.`);
+    return getItemSales(args, ctx);
+  });
+}

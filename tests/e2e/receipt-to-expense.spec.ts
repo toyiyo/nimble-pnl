@@ -7,7 +7,7 @@ const TOTAL = 42.5;
 
 /**
  * Seed one processed receipt with one mapped line item, as the service role.
- * The line item points at a new product, so the import has no new product to create.
+ * The line item maps to a seeded product, so the import creates no product.
  */
 async function seedProcessedReceipt(restaurantId: string): Promise<string> {
   const supabase = getServiceRoleClient();
@@ -65,7 +65,7 @@ test.describe('Receipt to expense', () => {
   test('owner imports a receipt and adds it as an expense', async ({ page }) => {
     const user = generateTestUser('receipt-expense');
     const restaurantId = await signUpAndCreateRestaurant(page, user);
-    await seedProcessedReceipt(restaurantId);
+    const receiptId = await seedProcessedReceipt(restaurantId);
 
     await page.goto('/receipt-import');
     await page.getByRole('tab', { name: 'Receipt History' }).click();
@@ -98,5 +98,15 @@ test.describe('Receipt to expense', () => {
     await expect(page.getByRole('button', { name: `Edit expense for ${VENDOR}` })).toBeVisible({
       timeout: 10000,
     });
+
+    // The receipt links to exactly one expense with the receipt total.
+    const { data: linked, error: linkedError } = await getServiceRoleClient()
+      .from('receipt_imports')
+      .select('status, pending_outflow:pending_outflows!pending_outflow_id(amount, vendor_name)')
+      .eq('id', receiptId)
+      .single();
+    if (linkedError) throw linkedError;
+    expect(linked.status).toBe('imported');
+    expect(linked.pending_outflow).toMatchObject({ amount: TOTAL, vendor_name: VENDOR });
   });
 });

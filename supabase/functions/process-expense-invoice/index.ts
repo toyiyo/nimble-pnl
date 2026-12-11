@@ -5,7 +5,11 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { logAICall, extractTokenUsage, type AICallMetadata } from "../_shared/braintrust.ts";
 import { normalizeDate, normalizePdfInput } from "../_shared/expenseInvoiceUtils.ts";
 import { toDateOnlyString } from "../_shared/dateOnly.ts";
-import { buildInvoiceAnalysisPrompt } from "../_shared/invoiceDateCheck.ts";
+import {
+  buildInvoiceAnalysisPrompt,
+  postProcessInvoiceDate,
+  type ProcessExpenseInvoiceResponse,
+} from "../_shared/invoiceDateCheck.ts";
 
 interface ExpenseInvoiceProcessRequest {
   invoiceUploadId: string;
@@ -30,6 +34,7 @@ interface ParsedInvoiceData {
   vendorName?: string | null;
   invoiceNumber?: string | null;
   invoiceDate?: string | null;
+  invoiceDateRaw?: unknown;
   dueDate?: string | null;
   totalAmount?: number | string | null;
   fieldConfidence?: Record<string, unknown>;
@@ -459,12 +464,7 @@ serve(async (req) => {
       typeof parsedData.invoiceNumber === "string" && parsedData.invoiceNumber.trim().length > 0
         ? parsedData.invoiceNumber.trim()
         : null;
-    let invoiceDate = normalizeDate(parsedData.invoiceDate);
     const dueDate = normalizeDate(parsedData.dueDate, true);
-
-    if (!invoiceDate) {
-      invoiceDate = extractDateFromFilename(uploadInfo.file_name);
-    }
 
     const totalAmountRaw = parsedData.totalAmount;
     const parsedAmount =
@@ -484,6 +484,17 @@ serve(async (req) => {
       totalAmount: normalizeConfidence(fieldConfidence.totalAmount),
     };
 
+    const dateResult = postProcessInvoiceDate({
+      modelDate: parsedData.invoiceDate,
+      raw: parsedData.invoiceDateRaw,
+      today: new Date().toISOString().slice(0, 10),
+      modelConfidence: normalizedConfidence.invoiceDate,
+      fallbackDate: extractDateFromFilename(uploadInfo.file_name),
+      normalize: (value) => normalizeDate(value),
+    });
+    const invoiceDate = dateResult.invoiceDate;
+    normalizedConfidence.invoiceDate = dateResult.invoiceDateConfidence;
+
     const { error: updateError } = await supabase
       .from("expense_invoice_uploads")
       .update({
@@ -492,7 +503,7 @@ serve(async (req) => {
         invoice_date: invoiceDate,
         due_date: dueDate,
         total_amount: totalAmount,
-        raw_ocr_data: parsedData,
+        raw_ocr_data: { ...parsedData, dateCheck: dateResult.dateCheck },
         field_confidence: normalizedConfidence,
         status: "processed",
         processed_at: new Date().toISOString(),
@@ -507,16 +518,21 @@ serve(async (req) => {
       });
     }
 
+    const responseBody: ProcessExpenseInvoiceResponse = {
+      success: true,
+      vendorName,
+      invoiceNumber,
+      invoiceDate,
+      dueDate,
+      totalAmount,
+      fieldConfidence: normalizedConfidence,
+      invoiceDateRaw: dateResult.invoiceDateRaw,
+      dateCorrection: dateResult.dateCorrection,
+      suggestedInvoiceDate: dateResult.suggestedInvoiceDate,
+    };
+
     return new Response(
-      JSON.stringify({
-        success: true,
-        vendorName,
-        invoiceNumber,
-        invoiceDate,
-        dueDate,
-        totalAmount,
-        fieldConfidence: normalizedConfidence,
-      }),
+      JSON.stringify(responseBody),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (error) {

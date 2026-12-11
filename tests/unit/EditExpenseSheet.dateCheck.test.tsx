@@ -23,11 +23,14 @@ vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: toastSpy }),
 }));
 
+// A stable array. The sheet effect depends on `suppliers`, so a new array on each render loops.
+const mockSuppliers = vi.hoisted(() => ({
+  suppliers: [{ id: 'sup-1', name: 'Vendor One' }],
+  createSupplier: () => Promise.resolve({ id: 'sup-2', name: 'New' }),
+}));
+
 vi.mock('@/hooks/useSuppliers', () => ({
-  useSuppliers: () => ({
-    suppliers: [{ id: 'sup-1', name: 'Vendor One' }],
-    createSupplier: vi.fn(),
-  }),
+  useSuppliers: () => mockSuppliers,
 }));
 
 vi.mock('@/hooks/usePendingOutflows', () => ({

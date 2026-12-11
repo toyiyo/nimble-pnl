@@ -43,7 +43,8 @@ function makeClient(opts: {
   const rows = opts.rows ?? [ROW_1];
   const limit = vi.fn().mockResolvedValue({ data: rows, error: opts.queryError ?? null });
   const order = vi.fn().mockReturnValue({ limit });
-  const not = vi.fn().mockReturnValue({ order });
+  const neqStatus = vi.fn().mockReturnValue({ order });
+  const not = vi.fn().mockReturnValue({ neq: neqStatus });
   const eqDone = vi.fn().mockReturnValue({ not });
   const eqInitial = vi.fn().mockReturnValue({ eq: eqDone });
   const eqActive = vi.fn().mockReturnValue({ eq: eqInitial });
@@ -61,7 +62,7 @@ function makeClient(opts: {
   const from = vi.fn().mockReturnValue({ select, update });
   return {
     client: { from },
-    m: { from, select, eqActive, eqInitial, eqDone, not, order, limit, update, casEq1, casEq2, casEq3, casSelect },
+    m: { from, select, eqActive, eqInitial, eqDone, not, neqStatus, order, limit, update, casEq1, casEq2, casEq3, casSelect },
   };
 }
 
@@ -105,6 +106,9 @@ describe('runOwnerBackfill', () => {
     expect(client.m.eqInitial).toHaveBeenCalledWith('initial_sync_done', true);
     expect(client.m.eqDone).toHaveBeenCalledWith('owner_backfill_done', false);
     expect(client.m.not).toHaveBeenCalledWith('api_key', 'is', null);
+    // A connection in error keeps an old last_sync_time and makes no progress.
+    // Without this skip, two such rows hold both slots on every tick.
+    expect(client.m.neqStatus).toHaveBeenCalledWith('connection_status', 'error');
     expect(client.m.order).toHaveBeenCalledWith('last_sync_time', {
       ascending: true,
       nullsFirst: true,

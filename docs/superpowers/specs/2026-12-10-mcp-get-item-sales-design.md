@@ -72,7 +72,9 @@ not touch `initial_sync_done`.
 - `focus-backfill-sync` gets a second loop after its main loop. The second
   loop uses the wall time that is left, for at most 2 connections. It reads
   connections with `is_active`, `api_key IS NOT NULL`, `initial_sync_done`,
-  and `NOT owner_backfill_done`, oldest `last_sync_time` first.
+  `NOT owner_backfill_done`, and `connection_status <> 'error'`, oldest
+  `last_sync_time` first. A connection in error makes no progress and keeps an
+  old `last_sync_time`, so without the skip it would hold a slot on each tick.
 - For each connection it calls `processBackfillBatch` with
   `syncCursor = owner_backfill_cursor`. The upsert (F4) fills the login on the
   existing lines. It does not change any other value.

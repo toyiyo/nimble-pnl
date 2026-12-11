@@ -66,11 +66,13 @@ export interface OwnerBackfillServiceClient {
         eq(col: string, val: unknown): {
           eq(col: string, val: unknown): {
             not(col: string, op: string, val: null): {
-              order(col: string, opts: { ascending: boolean; nullsFirst: boolean }): {
-                limit(n: number): Promise<{
-                  data: OwnerBackfillRow[] | null;
-                  error: { message: string } | null;
-                }>;
+              neq(col: string, val: unknown): {
+                order(col: string, opts: { ascending: boolean; nullsFirst: boolean }): {
+                  limit(n: number): Promise<{
+                    data: OwnerBackfillRow[] | null;
+                    error: { message: string } | null;
+                  }>;
+                };
               };
             };
           };
@@ -127,6 +129,9 @@ export async function runOwnerBackfill(
     .eq('initial_sync_done', true)
     .eq('owner_backfill_done', false)
     .not('api_key', 'is', null)
+    // A connection in error keeps an old last_sync_time and makes no progress.
+    // Without this skip, two such rows would hold both slots on every tick.
+    .neq('connection_status', 'error')
     .order('last_sync_time', { ascending: true, nullsFirst: true })
     .limit(OWNER_BACKFILL_LIMIT);
 

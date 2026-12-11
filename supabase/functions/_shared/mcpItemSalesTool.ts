@@ -9,7 +9,17 @@
  */
 
 import { ITEM_SALES_MAX_FILTER_CHARS, ITEM_SALES_MAX_FILTERS, ITEM_SALES_MAX_SPAN_DAYS } from './mcpWebToolLimits.ts';
-import { fail, failFromRpc, hasMappedSqlstate, isRealDay, runHandler, type ToolResult, type WebToolContext } from './mcpWriteFlow.ts';
+import {
+  fail,
+  failFromRpc,
+  hasMappedSqlstate,
+  isPlainObject,
+  isRealDay,
+  runHandler,
+  type ToolResult,
+  type WebToolContext,
+} from './mcpWriteFlow.ts';
+import { daysBetweenYmd } from './restaurantDate.ts';
 
 type Row = Record<string, unknown>;
 
@@ -22,8 +32,6 @@ export const ITEM_SALES_SQL_LIMIT = 500;
  * The rest of the 40,000 limit is for the header, the totals, and the notes.
  */
 export const ITEM_SALES_PAGE_CHARS = 30_000;
-
-const DAY_MS = 86_400_000;
 
 export interface ItemSalesArgs {
   start_date: string;
@@ -64,10 +72,6 @@ export interface ItemSalesPage {
 
 function invalid(message: string): never {
   return fail('INVALID_ARGUMENTS', message);
-}
-
-function spanDays(start: string, end: string): number {
-  return Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / DAY_MS) + 1;
 }
 
 function readFilters(value: unknown): string[] {
@@ -124,8 +128,8 @@ export function decodeCursor(cursor: unknown, args: HashedArgs): number {
   } catch {
     invalid(bad);
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) invalid(bad);
-  const { o, h } = parsed as { o?: unknown; h?: unknown };
+  if (!isPlainObject(parsed)) invalid(bad);
+  const { o, h } = parsed;
   if (typeof o !== 'number' || !Number.isInteger(o) || o < 0) invalid(bad);
   if (h !== argsHash(args)) invalid(bad);
   return o;
@@ -136,7 +140,7 @@ export function parseItemSalesArgs(args: Row): ItemSalesArgs {
   const { start_date, end_date } = args;
   if (!isRealDay(start_date) || !isRealDay(end_date)) invalid('start_date and end_date must be real YYYY-MM-DD dates.');
   if (end_date < start_date) invalid('end_date must be on or after start_date.');
-  if (spanDays(start_date, end_date) > ITEM_SALES_MAX_SPAN_DAYS) {
+  if (daysBetweenYmd(start_date, end_date) + 1 > ITEM_SALES_MAX_SPAN_DAYS) {
     invalid(`The range must be ${ITEM_SALES_MAX_SPAN_DAYS} days or fewer.`);
   }
   const groupBy = args.group_by ?? 'day';

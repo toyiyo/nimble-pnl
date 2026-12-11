@@ -201,20 +201,15 @@ async function runOneConnection(
     );
   }
 
-  let payload: { owner_backfill_cursor: number; owner_backfill_done: boolean };
-  if (finalPass) {
-    if (batch.syncCursor < 1) {
-      if (batch.status === 'error') throw new Error(batch.lastError ?? 'Unknown backfill error');
-      return false;
-    }
-    payload = { owner_backfill_cursor: TARGET_DAYS + 1, owner_backfill_done: true };
-  } else {
-    if (batch.syncCursor <= readCursor) {
-      if (batch.status === 'error') throw new Error(batch.lastError ?? 'Unknown backfill error');
-      return false;
-    }
-    payload = { owner_backfill_cursor: batch.syncCursor, owner_backfill_done: false };
+  // No progress: the final pass did not finish day 0, or the cursor did not move.
+  const moved = finalPass ? batch.syncCursor >= 1 : batch.syncCursor > readCursor;
+  if (!moved) {
+    if (batch.status === 'error') throw new Error(batch.lastError ?? 'Unknown backfill error');
+    return false;
   }
+  const payload = finalPass
+    ? { owner_backfill_cursor: TARGET_DAYS + 1, owner_backfill_done: true }
+    : { owner_backfill_cursor: batch.syncCursor, owner_backfill_done: false };
 
   const { data: casRows, error: casErr } = await deps.serviceClient
     .from('focus_connections')

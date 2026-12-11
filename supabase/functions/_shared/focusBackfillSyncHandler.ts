@@ -20,7 +20,9 @@
  *       e. On batch error: also write connection_status='error' + last_error (§8.3).
  *       f. Per-restaurant exception caught → recorded in errors[], continue.
  *  4. Injectable sleep(2000ms) between restaurants (round-robin fairness).
- *  5. Returns 200 { processed, errors, elapsedMs }.
+ *  5. Second loop (design D2): runOwnerBackfill with the wall time that is
+ *     left. It fills the POS login on old lines. It does not change the main loop.
+ *  6. Returns 200 { processed, errors, elapsedMs, ownerBackfill }.
  *
  * Design references:
  *  - Plan B4; spec §5.3 (focus-backfill-sync) + §8.1 (CAS) + §8.3 (error status).
@@ -38,6 +40,11 @@ import {
   processDayTransactions,
   type TransactionSyncConfig,
 } from './focusTransactionSyncHandler.ts';
+import {
+  runOwnerBackfill,
+  type OwnerBackfillResult,
+  type OwnerBackfillServiceClient,
+} from './focusOwnerBackfill.ts';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -134,6 +141,45 @@ export interface BackfillSyncDeps {
   sleep: (ms: number) => Promise<void>;
   now: () => number;
   sandboxBaseUrl?: string;
+  /**
+   * Second loop (design D2). Gets the wall time that is left, in ms.
+   * Optional: the default runs runOwnerBackfill with the real deps.
+   */
+  ownerBackfill?: (remainingMs: number) => Promise<OwnerBackfillResult>;
+}
+
+/** Run the second loop. A throw becomes an error entry; it never fails the run. */
+async function runSecondLoop(
+  deps: BackfillSyncDeps,
+  startMs: number,
+): Promise<OwnerBackfillResult> {
+  const remainingMs = Math.max(0, BUDGET_MS - (deps.now() - startMs));
+  const ownerBackfill =
+    deps.ownerBackfill ??
+    ((ms: number) =>
+      runOwnerBackfill(
+        {
+          serviceClient: deps.serviceClient as unknown as OwnerBackfillServiceClient,
+          now: deps.now,
+          decrypt: async (ciphertext: string) =>
+            (await getEncryptionService()).decrypt(ciphertext),
+          processBackfillBatch,
+          batchDeps: {
+            supabase: deps.serviceClient as unknown as BackfillBatchDeps['supabase'],
+            fetchDatafeed: realFetchDatafeed,
+            processDayTransactions,
+          },
+          sandboxBaseUrl: deps.sandboxBaseUrl,
+        },
+        { remainingMs: ms },
+      ));
+  try {
+    return await ownerBackfill(remainingMs);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('focus-backfill-sync: owner backfill failed:', message);
+    return { processed: 0, errors: [message] };
+  }
 }
 
 /** Per-run result. */
@@ -191,10 +237,12 @@ export async function handleBackfillSync(
   }
 
   if (!rows || rows.length === 0) {
+    const ownerBackfill = await runSecondLoop(deps, startMs);
     return jsonResponse({
       processed: 0,
       errors: [],
       elapsedMs: deps.now() - startMs,
+      ownerBackfill,
     });
   }
 
@@ -354,6 +402,7 @@ export async function handleBackfillSync(
     }
   }
 
+  const ownerBackfill = await runSecondLoop(deps, startMs);
   result.elapsedMs = deps.now() - startMs;
-  return jsonResponse(result);
+  return jsonResponse({ ...result, ownerBackfill });
 }

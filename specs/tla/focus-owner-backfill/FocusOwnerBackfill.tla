@@ -24,6 +24,15 @@
 (*                                                                         *)
 (* FinalPass = TRUE: when the cursor reaches N, a last step re-reads       *)
 (* day 1 before it sets done. FinalPass = FALSE: done at cursor N.         *)
+(*                                                                         *)
+(* Time: ticks counts the CAS writes that win. Each winning CAS needs its  *)
+(* own 5-minute cron tick, so real time is at least ticks * 5 minutes.     *)
+(* OldWrite stays enabled until ticks = OldLife, so the model keeps an old *)
+(* worker alive at least as long as the real one (OldLife * 5 min is more  *)
+(* than "a few minutes"). The model thus has more old writes than the real *)
+(* system, and DoneMeansFilled holds for the real system too.              *)
+(* ASSUMPTION (not in the code): an old edge worker stops within           *)
+(* OldLife * 5 minutes of the deploy. DoneMeansFilled depends on it.       *)
 (***************************************************************************)
 EXTENDS Naturals
 
@@ -39,6 +48,8 @@ Last == IF FinalPass THEN N + 1 ELSE N
 \* The day that a cursor value re-reads.
 DayOf(c) == IF c < N THEN c + 1 ELSE 1
 
+\* Source: supabase/migrations/20261210120000_focus_item_pos_employee.sql:14-16
+\* (owner_backfill_cursor DEFAULT 0, owner_backfill_done DEFAULT false).
 Init == /\ owner = [d \in Days |-> "missing"]
         /\ cursor = 0
         /\ done = FALSE
@@ -47,6 +58,7 @@ Init == /\ owner = [d \in Days |-> "missing"]
         /\ rc = [w \in Workers |-> 0]
 
 \* The worker query: owner_backfill_done = false.
+\* Source: supabase/functions/_shared/focusOwnerBackfill.ts:122-136 (query), :171 (read cursor).
 Read(w) == /\ pc[w] = "idle"
            /\ ~done
            /\ cursor < Last
@@ -55,12 +67,16 @@ Read(w) == /\ pc[w] = "idle"
            /\ UNCHANGED <<owner, cursor, done, ticks>>
 
 \* processDayTransactions with the new parser: every line of the day gets its login.
+\* Source: supabase/functions/_shared/focusOwnerBackfill.ts:175-182 (processBackfillBatch),
+\* supabase/functions/_shared/focusTransactionSyncHandler.ts:228-236 (upsert with the login).
+\* The code re-reads up to 5 days in one step. The model re-reads 1 day in one step.
 Process(w) == /\ pc[w] = "read"
               /\ owner' = [owner EXCEPT ![DayOf(rc[w])] = "filled"]
               /\ pc' = [pc EXCEPT ![w] = "processed"]
               /\ UNCHANGED <<cursor, done, ticks, rc>>
 
 \* CAS on owner_backfill_cursor. A lost CAS writes nothing.
+\* Source: supabase/functions/_shared/focusOwnerBackfill.ts:197-213.
 Cas(w) == /\ pc[w] = "processed"
           /\ pc' = [pc EXCEPT ![w] = "idle"]
           /\ IF cursor = rc[w]
@@ -71,11 +87,13 @@ Cas(w) == /\ pc[w] = "processed"
           /\ UNCHANGED <<owner, rc>>
 
 \* An old-code worker adds a new line of yesterday with no login.
+\* External assumption: the pre-deploy edge code. It is not in this branch.
 OldWrite == /\ ticks < OldLife
             /\ owner' = [owner EXCEPT ![1] = "missing"]
             /\ UNCHANGED <<cursor, done, ticks, pc, rc>>
 
 \* The new bulk sync re-reads yesterday.
+\* Source: supabase/functions/_shared/focusBulkSyncHandler.ts:288-291.
 BulkYesterday == /\ owner' = [owner EXCEPT ![1] = "filled"]
                  /\ UNCHANGED <<cursor, done, ticks, pc, rc>>
 

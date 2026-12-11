@@ -5,6 +5,7 @@ import {
   decodeCursor,
   buildItemSalesPage,
   runItemSalesTool,
+  ITEM_SALES_MAX_CELL_CHARS,
   ITEM_SALES_PAGE_CHARS,
   ITEM_SALES_SQL_LIMIT,
 } from '../../supabase/functions/_shared/mcpItemSalesTool';
@@ -95,8 +96,28 @@ describe('parseItemSalesArgs', () => {
     ['a bad include_employee', { ...BASE, include_employee: 1 }],
     ['a bad cursor', { ...BASE, cursor: 'not-a-cursor' }],
     ['a cursor that is not text', { ...BASE, cursor: 5 }],
+    ['a null start_date', { start_date: null, end_date: '2026-12-01' }],
+    ['a null end_date', { start_date: '2026-12-01', end_date: null }],
   ])('gives INVALID_ARGUMENTS for %s', (_label, args) => {
     expect(failCode(() => parseItemSalesArgs(args as Record<string, unknown>))).toBe('INVALID_ARGUMENTS');
+  });
+
+  it('uses the defaults when the optional args are null', () => {
+    const a = parseItemSalesArgs({
+      ...BASE,
+      item_filter: null,
+      group_by: null,
+      include_modifiers: null,
+      include_employee: null,
+      cursor: null,
+    });
+    expect(a).toMatchObject({
+      item_filter: [],
+      group_by: 'day',
+      include_modifiers: true,
+      include_employee: true,
+      offset: 0,
+    });
   });
 
   it('accepts a span of exactly 93 days', () => {
@@ -181,6 +202,27 @@ describe('buildItemSalesPage', () => {
     expect(page.page.rows_in_page).toBeGreaterThan(0);
     expect(decodeCursor(page.page.next_cursor as string, a)).toBe(page.page.rows_in_page);
     expect(JSON.stringify(page).length).toBeLessThan(40_000);
+  });
+
+  it('cuts a long text cell so that one row always fits in a page', () => {
+    const huge = 'x'.repeat(41_000);
+    const rows = [sqlRow(0, { item_name: huge, parent_item_name: huge, pos_employee_name: huge }), sqlRow(1)];
+    const page = buildItemSalesPage(parseItemSalesArgs(BASE), sqlResult(rows));
+    expect(page.rows).toHaveLength(2);
+    expect(JSON.stringify(page.rows).length).toBeLessThan(ITEM_SALES_PAGE_CHARS);
+    const [first] = page.rows;
+    expect(first[3]).toHaveLength(ITEM_SALES_MAX_CELL_CHARS);
+    expect(String(first[3]).endsWith('\u2026')).toBe(true);
+    expect(first[4]).toHaveLength(ITEM_SALES_MAX_CELL_CHARS);
+    expect(first[6]).toHaveLength(ITEM_SALES_MAX_CELL_CHARS);
+    expect(page.page.next_cursor).toBeNull();
+  });
+
+  it('keeps a text cell of exactly the cap and keeps null cells', () => {
+    const exact = 'y'.repeat(ITEM_SALES_MAX_CELL_CHARS);
+    const page = buildItemSalesPage(parseItemSalesArgs(BASE), sqlResult([sqlRow(0, { item_name: exact })]));
+    expect(page.rows[0][3]).toBe(exact);
+    expect(page.rows[0][4]).toBeNull();
   });
 
   it('sets next_cursor when the SQL page is full and more rows exist', () => {

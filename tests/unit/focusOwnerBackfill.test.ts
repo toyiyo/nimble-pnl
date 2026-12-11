@@ -36,11 +36,12 @@ const ROW_2 = {
 };
 
 function makeClient(opts: {
-  rows?: unknown[];
+  rows?: unknown[] | null;
   queryError?: { message: string } | null;
   casRowCount?: number;
 } = {}) {
-  const rows = opts.rows ?? [ROW_1];
+  // Keep an explicit null: a successful query can return data = null.
+  const rows = opts.rows === undefined ? [ROW_1] : opts.rows;
   const limit = vi.fn().mockResolvedValue({ data: rows, error: opts.queryError ?? null });
   const order = vi.fn().mockReturnValue({ limit });
   const neqStatus = vi.fn().mockReturnValue({ order });
@@ -241,6 +242,25 @@ describe('runOwnerBackfill', () => {
     const res = await runOwnerBackfill(deps, { remainingMs: OWNER_BACKFILL_MIN_MS - 1 });
     expect(client.m.from).not.toHaveBeenCalled();
     expect(batch).not.toHaveBeenCalled();
+    expect(res).toEqual({ processed: 0, errors: [] });
+  });
+
+  it.each([0, -1])('does not run when the budget is %i ms', async (remainingMs) => {
+    const { deps, client, batch } = makeDeps();
+    const res = await runOwnerBackfill(deps, { remainingMs });
+    expect(client.m.from).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+    expect(res).toEqual({ processed: 0, errors: [] });
+  });
+
+  it.each([
+    ['an empty list', []],
+    ['null', null],
+  ])('processes no row when the query returns %s', async (_label, rows) => {
+    const { deps, client, batch } = makeDeps({ client: makeClient({ rows }) });
+    const res = await runOwnerBackfill(deps, { remainingMs: 60_000 });
+    expect(batch).not.toHaveBeenCalled();
+    expect(client.m.update).not.toHaveBeenCalled();
     expect(res).toEqual({ processed: 0, errors: [] });
   });
 

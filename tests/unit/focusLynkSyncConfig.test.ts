@@ -35,11 +35,18 @@ describe('buildLynkSyncConfig', () => {
     expect(config.baseUrl).toBe('https://sandbox.example.test');
   });
 
-  it.each(['api_key', 'api_secret_encrypted', 'store_id'] as const)(
-    'throws and does not decrypt when %s is missing',
-    async (field) => {
+  it.each([
+    ['api_key', null],
+    ['api_secret_encrypted', null],
+    ['store_id', null],
+    ['api_key', ''],
+    ['api_secret_encrypted', ''],
+    ['store_id', ''],
+  ] as const)(
+    'throws and does not decrypt when %s is %j',
+    async (field, value) => {
       const decrypt = vi.fn();
-      await expect(buildLynkSyncConfig({ ...ROW, [field]: null }, decrypt)).rejects.toThrow(
+      await expect(buildLynkSyncConfig({ ...ROW, [field]: value }, decrypt)).rejects.toThrow(
         /credentials are incomplete/,
       );
       expect(decrypt).not.toHaveBeenCalled();

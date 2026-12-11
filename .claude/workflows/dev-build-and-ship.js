@@ -342,6 +342,8 @@ const pre = await runAgent(
   { label: 'preflight', phase: 'Preflight', schema: statusSchema({ codexAvailable: { type: 'boolean' }, sonarConfigured: { type: 'boolean' } }) },
 )
 { const g = gate(pre, 'Preflight'); if (g.halt) return g.out }
+// Keep the Preflight warnings (for example, a missing coderabbit CLI) in the log.
+if (pre.reason) log(`Preflight warnings: ${pre.reason}`)
 const codexAvailable = !!pre.codexAvailable
 
 // ===========================================================================
@@ -667,7 +669,8 @@ for (let it = 1; it <= 3 && !crClean; it++) {
   )
   const g = gate(cr, 'Review'); if (g.halt) return g.out
   crClean = cr.clean
-  log(`CodeRabbit ${it}/3: ${crClean ? 'clean' : 'fixed findings, re-running'}`)
+  // A skipped review also returns clean=true. Log the reason so a skip does not look like a clean review.
+  log(`CodeRabbit ${it}/3: ${crClean ? 'clean' : 'fixed findings, re-running'}${cr.reason ? ` (${cr.reason})` : ''}`)
   // The 7c prompt promises "the script will escalate" on a still-dirty round 3.
   // It used to just fall through, so the last observed state vanished. A capped
   // loop must report what it saw when the cap is what ended it.

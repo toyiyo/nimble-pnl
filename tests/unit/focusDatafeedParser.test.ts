@@ -100,6 +100,21 @@ describe('parseFocusDatafeed', () => {
     expect(item.ownerName).toBeNull();
   });
 
+  it.each([
+    ['empty', '<OwnerID></OwnerID><OwnerName></OwnerName>', null, null],
+    ['whitespace-only', '<OwnerID>   </OwnerID><OwnerName>  </OwnerName>', null, null],
+    ['zero', '<OwnerID>0</OwnerID><OwnerName>ZERO</OwnerName>', '0', 'ZERO'],
+    ['negative', '<OwnerID>-1</OwnerID><OwnerName>NEG</OwnerName>', '-1', 'NEG'],
+  ])('reads %s owner fields as null or as the exact text', (_label, owner, id, name) => {
+    const x =
+      '<DailyData><Checks><Check><CheckRecord><ID>13</ID><Total>5.00</Total></CheckRecord>' +
+      '<Seats><Seat><CheckItemRecord><Key>1</Key><GuestCheckName>Cone</GuestCheckName>' +
+      `<Price>5.00</Price>${owner}</CheckItemRecord></Seat></Seats></Check></Checks></DailyData>`;
+    const item = parseFocusDatafeed(x).checks[0].items[0];
+    expect(item.ownerId).toBe(id);
+    expect(item.ownerName).toBe(name);
+  });
+
   it('flags kitchen-comment lines so the sync can skip them (PII)', () => {
     const c = parseFocusDatafeed(xml).checks.find((c) => c.checkId === '1')!;
     expect(c.items.some((i) => i.isKitchenComment)).toBe(true);

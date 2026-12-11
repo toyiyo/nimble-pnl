@@ -31,6 +31,12 @@ export const ITEM_SALES_SQL_LIMIT = 500;
  * The rest of the 40,000 limit is for the header, the totals, and the notes.
  */
 export const ITEM_SALES_PAGE_CHARS = 30_000;
+/**
+ * A text cell (item, parent item, employee) keeps at most this many characters.
+ * A POS name has no length limit, so without the cap one row could be larger
+ * than the page limit. With the cap, each row fits in a page.
+ */
+export const ITEM_SALES_MAX_CELL_CHARS = 500;
 
 export interface ItemSalesArgs {
   start_date: string;
@@ -164,9 +170,16 @@ function num(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : Number(value ?? 0) || 0;
 }
 
+/** Cuts a long text to ITEM_SALES_MAX_CELL_CHARS characters. The last character is an ellipsis. */
+function cell(value: unknown): unknown {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || value.length <= ITEM_SALES_MAX_CELL_CHARS) return value;
+  return `${value.slice(0, ITEM_SALES_MAX_CELL_CHARS - 1)}\u2026`;
+}
+
 function toColumns(r: Row, withEmployee: boolean): unknown[] {
-  const head = [r.period_start ?? null, r.source ?? null, r.line_type ?? null, r.item_name ?? null, r.parent_item_name ?? null];
-  const emp = withEmployee ? [r.pos_employee_id ?? null, r.pos_employee_name ?? null] : [];
+  const head = [r.period_start, r.source, r.line_type, r.item_name, r.parent_item_name].map(cell);
+  const emp = withEmployee ? [r.pos_employee_id, r.pos_employee_name].map(cell) : [];
   return [...head, ...emp, num(r.quantity), num(r.sales), num(r.discounts)];
 }
 
@@ -206,7 +219,8 @@ function buildNotes({ sources, unknownLines, args, dailyReportFocus }: NoteInput
 /**
  * The tool output of one SQL page. It adds rows while the JSON text of the
  * rows stays under ITEM_SALES_PAGE_CHARS. It always adds at least one row,
- * so each page moves the cursor.
+ * so each page moves the cursor. The cell cap of toColumns keeps that first
+ * row under the page limit.
  */
 export function buildItemSalesPage(args: ItemSalesArgs, result: ItemSalesSqlResult): ItemSalesPage {
   const withEmployee = args.include_employee;

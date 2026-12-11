@@ -84,3 +84,26 @@ Owner signs up, seeds a receipt with line items through the service-role
 client in the Node process, opens the receipt, turns on the checkbox,
 imports, sees the toast, reopens the receipt and sees "Added to
 expenses", then checks the Expenses page.
+
+## Environment notes (cloud sandbox for this run)
+
+This run works in the repo root on branch `claude/dreamy-mccarthy-4bevwv`.
+There is no separate worktree. Do not create one.
+
+- Local Supabase runs already (`http://127.0.0.1:54321`). `.env.local`
+  points at it. Do not run `npm run db:start` or `npm run db:reset`: they
+  call the latest CLI, which rejects `supabase/config.toml`.
+- Reset the DB with
+  `/tmp/claude-0/s/634426426313/scratchpad/sb-reset.sh`. It uses CLI
+  `supabase@2.75.0`, Docker Hub images, and turns Realtime off for the reset
+  only (no IPv6 here). It restores `supabase/config.toml` after.
+- Run pgTAP with `npm run test:db` after a reset. Baseline: 4621 pass.
+- Generate types with
+  `npx -y supabase@2.75.0 gen types typescript --local`, then keep the
+  header of `src/integrations/supabase/types.ts` the same as before.
+- Edge functions do not run locally (no access to deno.land). This feature
+  uses no edge function.
+- If `docker info` fails, start the daemon:
+  `rm -f /var/run/docker.pid; setsid nohup dockerd >/dev/null 2>&1 </dev/null & disown`.
+- Never stage `supabase/config.toml`, `.env.local`, `package-lock.json`, or
+  `progress.md`.

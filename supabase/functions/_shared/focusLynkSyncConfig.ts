@@ -49,7 +49,7 @@ export async function buildLynkSyncConfig(
     apiKey: row.api_key,
     apiSecret,
     baseUrl: focusApiBaseUrl(
-      (row.environment as 'production' | 'sandbox') ?? 'production',
+      row.environment === 'sandbox' ? 'sandbox' : 'production',
       sandboxBaseUrl,
     ),
   };

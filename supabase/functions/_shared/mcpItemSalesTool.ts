@@ -56,11 +56,13 @@ export interface ItemSalesSqlResult {
   total_rows?: number;
   totals?: SqlTotals;
   sources?: string[];
-  /** True when an active Focus connection has no api_key (D6). */
+  /** True when an active Focus connection has no api_key. */
   daily_report_focus?: boolean;
   rows?: Row[];
 }
 
+// Keep this a type alias, not an interface. A type alias gets an implicit index
+// signature, so getItemSales can return the page as Record<string, unknown>.
 export type ItemSalesPage = {
   window: { start_date: string; end_date: string; group_by: 'day' | 'week' };
   filters: string[];
@@ -263,6 +265,8 @@ async function getItemSales(rawArgs: Row, ctx: WebToolContext): Promise<ToolResu
     if (hasMappedSqlstate(error)) failFromRpc(error, 'get_item_sales');
     throw new Error(`get_item_sales failed: ${error.message ?? 'unknown error'}`);
   }
+  // All fields are optional, so TypeScript does not check their types here.
+  // buildItemSalesPage checks each field at run time.
   const result: ItemSalesSqlResult = isPlainObject(data) ? data : {};
   return { ok: true, data: buildItemSalesPage(args, result) };
 }

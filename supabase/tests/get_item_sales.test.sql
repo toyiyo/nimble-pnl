@@ -242,7 +242,7 @@ SELECT throws_ok($$ SELECT public.get_item_sales('c5000000-0000-0000-0000-000000
   '2026-11-02', '2026-11-08', NULL, 'day', true, true, 0, 1001) $$, '22023', NULL,
   'a limit over 1000 raises 22023');
 
--- 38-39: daily_report_focus (D6)
+-- 38-39: daily_report_focus
 SELECT is((SELECT (public.get_item_sales('c5000000-0000-0000-0000-000000000099',
   '2026-11-02', '2026-11-08', NULL, 'day', true, true, 0, 10)->>'daily_report_focus')::boolean),
   false, 'daily_report_focus is false with no daily-report Focus connection');

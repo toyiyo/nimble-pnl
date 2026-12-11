@@ -176,7 +176,7 @@ BEGIN
       )
       FROM lines
     ),
-    -- D6: a Focus connection on the daily-report path (api_key IS NULL)
+    -- A Focus connection on the daily-report path (api_key IS NULL)
     -- gives no Focus rows. The tool adds a note when this is true.
     'daily_report_focus', EXISTS (
       SELECT 1

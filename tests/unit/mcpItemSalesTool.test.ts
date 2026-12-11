@@ -283,7 +283,7 @@ describe('runItemSalesTool', () => {
     expect(res).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } });
   });
 
-  it('adds the D6 note only when a daily-report Focus connection exists', () => {
+  it('adds the daily-report note only when a daily-report Focus connection exists', () => {
     const a = parseItemSalesArgs(BASE);
     const without = buildItemSalesPage(a, sqlResult([sqlRow(1)])).notes.join(' ');
     expect(without).not.toMatch(/daily-report/i);

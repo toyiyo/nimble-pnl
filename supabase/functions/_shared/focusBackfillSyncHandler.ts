@@ -267,7 +267,6 @@ export async function handleBackfillSync(
     const row = rows[i];
 
     try {
-      // Check the credentials (api_key, api_secret_encrypted, store_id) and decrypt the secret.
       const txConfig = await buildLynkSyncConfig(
         row,
         async (ciphertext) => (await getEncryptionService()).decrypt(ciphertext),

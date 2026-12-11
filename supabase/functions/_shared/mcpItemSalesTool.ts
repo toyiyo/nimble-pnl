@@ -27,10 +27,11 @@ export const ITEM_SALES_TOOL_NAME = 'get_item_sales';
 /** The p_limit of each SQL call. */
 export const ITEM_SALES_SQL_LIMIT = 500;
 /**
- * The JSON text of the rows of one page stays under this many characters.
- * The rest of the 40,000 limit is for the header, the totals, and the notes.
+ * The complete JSON text of one page (header, filters, rows, totals, notes)
+ * stays under this many characters. The rest of the 40,000-character tool
+ * limit (MAX_TOOL_TEXT_CHARS in mcpHandler.ts) is for the response wrapper.
  */
-export const ITEM_SALES_PAGE_CHARS = 30_000;
+export const ITEM_SALES_PAGE_CHARS = 38_000;
 /**
  * A text cell (item, parent item, employee) keeps at most this many characters.
  * A POS name has no length limit, so without the cap one row could be larger
@@ -217,10 +218,12 @@ function buildNotes({ sources, unknownLines, args, dailyReportFocus }: NoteInput
 }
 
 /**
- * The tool output of one SQL page. It adds rows while the JSON text of the
- * rows stays under ITEM_SALES_PAGE_CHARS. It always adds at least one row,
- * so each page moves the cursor. The cell cap of toColumns keeps that first
- * row under the page limit.
+ * The tool output of one SQL page. It measures the page without rows (with
+ * the largest cursor it can have), then adds rows while the whole page JSON
+ * stays under ITEM_SALES_PAGE_CHARS. It always adds at least one row, so
+ * each page moves the cursor. The worst case still fits: 20 filters of 100
+ * escaped characters (12,000) plus one row of capped escaped cells (about
+ * 15,000) plus the header and notes.
  */
 export function buildItemSalesPage(args: ItemSalesArgs, result: ItemSalesSqlResult): ItemSalesPage {
   const withEmployee = args.include_employee;
@@ -228,31 +231,15 @@ export function buildItemSalesPage(args: ItemSalesArgs, result: ItemSalesSqlResu
   if (withEmployee) columns.push('employee_id', 'employee_name');
   columns.push('quantity', 'sales', 'discounts');
 
-  const sqlRows = Array.isArray(result.rows) ? result.rows : [];
-  const rows: unknown[][] = [];
-  let chars = 2; // The two brackets of the array.
-  for (const r of sqlRows) {
-    const row = toColumns(r, withEmployee);
-    const add = JSON.stringify(row).length + (rows.length > 0 ? 1 : 0);
-    if (rows.length > 0 && chars + add >= ITEM_SALES_PAGE_CHARS) break;
-    rows.push(row);
-    chars += add;
-  }
-
   const totalRows = num(result.total_rows);
-  const nextOffset = args.offset + rows.length;
   const totals = result.totals ?? {};
-  return {
+  const page: ItemSalesPage = {
     window: { start_date: args.start_date, end_date: args.end_date, group_by: args.group_by },
     filters: args.item_filter,
     columns,
-    rows,
+    rows: [],
     totals: { quantity: num(totals.quantity), sales: num(totals.sales), discounts: num(totals.discounts), rows: totalRows },
-    page: {
-      rows_in_page: rows.length,
-      total_rows: totalRows,
-      next_cursor: rows.length > 0 && nextOffset < totalRows ? encodeCursor(nextOffset, args) : null,
-    },
+    page: { rows_in_page: 0, total_rows: totalRows, next_cursor: encodeCursor(Math.max(totalRows, args.offset), args) },
     notes: buildNotes({
       sources: Array.isArray(result.sources) ? result.sources : [],
       unknownLines: num(totals.unknown_employee_lines),
@@ -260,6 +247,26 @@ export function buildItemSalesPage(args: ItemSalesArgs, result: ItemSalesSqlResu
       dailyReportFocus: result.daily_report_focus === true,
     }),
   };
+
+  // The page without rows already holds "[]" and the largest cursor, so each
+  // row adds its own JSON text plus one comma, and the rows_in_page digits.
+  let chars = JSON.stringify(page).length + String(ITEM_SALES_SQL_LIMIT).length;
+  const sqlRows = Array.isArray(result.rows) ? result.rows : [];
+  for (const r of sqlRows) {
+    const row = toColumns(r, withEmployee);
+    const add = JSON.stringify(row).length + (page.rows.length > 0 ? 1 : 0);
+    if (page.rows.length > 0 && chars + add >= ITEM_SALES_PAGE_CHARS) break;
+    page.rows.push(row);
+    chars += add;
+  }
+
+  const nextOffset = args.offset + page.rows.length;
+  page.page = {
+    rows_in_page: page.rows.length,
+    total_rows: totalRows,
+    next_cursor: page.rows.length > 0 && nextOffset < totalRows ? encodeCursor(nextOffset, args) : null,
+  };
+  return page;
 }
 
 async function getItemSales(rawArgs: Row, ctx: WebToolContext): Promise<ToolResult> {

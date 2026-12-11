@@ -234,10 +234,12 @@ gives `INVALID_ARGUMENTS`. The SQL `42501` gives `TOOL_PERMISSION_DENIED`.
 - The handler calls the SQL function with `p_offset` from the cursor and
   `p_limit = 500`. The aggregation runs once for each page, in SQL. The span
   cap of 93 days bounds its cost.
-- The handler adds rows to the page while the JSON text stays under 30,000
-  characters. The rest of the 40,000 limit (F16) is for the header, totals,
-  and notes. When it stops before row 500, the next offset is the first row
-  that it did not add.
+- The handler adds rows to the page while the complete page JSON (header,
+  filters, rows, totals, notes) stays under 38,000 characters. The rest of the
+  40,000 limit (F16) is for the response wrapper. When it stops before row
+  500, the next offset is the first row that it did not add. (PR #910 review:
+  the first version counted only the rows, and escaped filters could push a
+  page past 40,000.)
 - `next_cursor` is base64 JSON `{ "o": <offset>, "h": <args hash> }`. The hash
   covers all args except `cursor`. A cursor with another hash, or a bad
   cursor, gives `INVALID_ARGUMENTS`.
@@ -280,7 +282,7 @@ incremental sync (F10) is not changed.
   the cursor and does not write `connection_status`; it uses only the time
   that is left.
 - Vitest: arg checks, filter list, cursor encode and decode, page split under
-  30,000 characters, all rows over all pages, totals, columns without
+  38,000 characters (whole page), all rows over all pages, totals, columns without
   employee, notes, `22023` and `42501` mapping.
 - Vitest: registry and gate (`view:pos_sales`), tool title, tool list for
   staff and kiosk.

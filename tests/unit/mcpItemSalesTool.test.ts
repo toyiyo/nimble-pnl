@@ -193,15 +193,35 @@ describe('buildItemSalesPage', () => {
     expect(page.page.total_rows).toBe(900);
   });
 
-  it('stops under 30,000 characters and points the cursor at the first row it did not add', () => {
+  it('keeps the whole page JSON under ITEM_SALES_PAGE_CHARS and points the cursor at the first row it did not add', () => {
     const rows = Array.from({ length: ITEM_SALES_SQL_LIMIT }, (_, i) => sqlRow(i, { item_name: `Item ${i} ${'x'.repeat(120)}` }));
     const a = parseItemSalesArgs(BASE);
     const page = buildItemSalesPage(a, sqlResult(rows, { total_rows: 2000 }));
-    expect(JSON.stringify(page.rows).length).toBeLessThan(ITEM_SALES_PAGE_CHARS);
+    expect(JSON.stringify(page).length).toBeLessThan(ITEM_SALES_PAGE_CHARS);
     expect(page.page.rows_in_page).toBeLessThan(ITEM_SALES_SQL_LIMIT);
     expect(page.page.rows_in_page).toBeGreaterThan(0);
     expect(decodeCursor(page.page.next_cursor as string, a)).toBe(page.page.rows_in_page);
-    expect(JSON.stringify(page).length).toBeLessThan(40_000);
+  });
+
+  it('counts the filters and the header in the page budget (PR #910 review)', () => {
+    // A control character takes 6 characters in JSON (\u0001). 20 such filters
+    // of 100 characters add 12,000 characters that the old row-only budget missed.
+    const filters = Array.from({ length: 20 }, (_, i) => `${i}`.padEnd(100, '\u0001'));
+    const rows = Array.from({ length: ITEM_SALES_SQL_LIMIT }, (_, i) => sqlRow(i, { item_name: `Item ${i} ${'x'.repeat(120)}` }));
+    const a = parseItemSalesArgs({ ...BASE, item_filter: filters });
+    const page = buildItemSalesPage(a, sqlResult(rows, { total_rows: 2000 }));
+    expect(JSON.stringify(page).length).toBeLessThan(ITEM_SALES_PAGE_CHARS);
+    expect(page.page.rows_in_page).toBeGreaterThan(0);
+    expect(decodeCursor(page.page.next_cursor as string, a)).toBe(page.page.rows_in_page);
+  });
+
+  it('keeps the worst case (max escaped filters, one max escaped row) under the 40,000 tool limit', () => {
+    const filters = Array.from({ length: 20 }, (_, i) => `${i}`.padEnd(100, '\u0001'));
+    const huge = '\u0001'.repeat(5_000);
+    const rows = [sqlRow(0, { item_name: huge, parent_item_name: huge, pos_employee_id: huge, pos_employee_name: huge, source: huge })];
+    const page = buildItemSalesPage(parseItemSalesArgs({ ...BASE, item_filter: filters }), sqlResult(rows, { total_rows: 2 }));
+    expect(page.rows).toHaveLength(1);
+    expect(JSON.stringify(page).length).toBeLessThan(ITEM_SALES_PAGE_CHARS);
   });
 
   it('cuts a long text cell so that one row always fits in a page', () => {
@@ -209,7 +229,7 @@ describe('buildItemSalesPage', () => {
     const rows = [sqlRow(0, { item_name: huge, parent_item_name: huge, pos_employee_name: huge }), sqlRow(1)];
     const page = buildItemSalesPage(parseItemSalesArgs(BASE), sqlResult(rows));
     expect(page.rows).toHaveLength(2);
-    expect(JSON.stringify(page.rows).length).toBeLessThan(ITEM_SALES_PAGE_CHARS);
+    expect(JSON.stringify(page).length).toBeLessThan(ITEM_SALES_PAGE_CHARS);
     const [first] = page.rows;
     expect(first[3]).toHaveLength(ITEM_SALES_MAX_CELL_CHARS);
     expect(String(first[3]).endsWith('\u2026')).toBe(true);

@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { buttonVariants } from '@/components/ui/button';
 
-import type { ExpenseDateCheck } from '../../../supabase/functions/_shared/invoiceDateCheck';
+import type { ExpenseDateCheck } from '@/lib/invoiceDateCheck';
 
 import { formatInvoiceDate } from '@/lib/formatInvoiceDate';
 

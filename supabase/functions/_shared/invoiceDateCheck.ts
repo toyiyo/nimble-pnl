@@ -96,6 +96,8 @@ export interface ResolveInvoiceDateInput {
 
 const STRICT_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+type DateParts = { year: number; month: number; day: number };
+
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
@@ -105,7 +107,7 @@ function toIso(year: number, month: number, day: number): string {
 }
 
 /** Strict YYYY-MM-DD with a valid calendar day. Other values give null. */
-function parseModelDate(value: unknown): { year: number; month: number; day: number } | null {
+function parseModelDate(value: unknown): DateParts | null {
   if (typeof value !== 'string') return null;
   const match = STRICT_ISO_RE.exec(value);
   if (!match) return null;
@@ -156,8 +158,6 @@ export interface ExpenseDateCheck {
 
 const NOTE_AGE_DAYS = 90;
 const MS_PER_DAY = 86_400_000;
-
-type DateParts = { year: number; month: number; day: number };
 
 /** Same month and day in another year. Feb 29 becomes Feb 28 in a non-leap year. */
 function inYear(parts: DateParts, year: number): DateParts {

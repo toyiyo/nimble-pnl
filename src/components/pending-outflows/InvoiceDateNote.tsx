@@ -2,10 +2,7 @@ import { Button } from '@/components/ui/button';
 
 import { AlertTriangle } from 'lucide-react';
 
-import type {
-  DateCorrection,
-  ExpenseDateCheck,
-} from '../../../supabase/functions/_shared/invoiceDateCheck';
+import type { DateCorrection, ExpenseDateCheck } from '@/lib/invoiceDateCheck';
 
 import { formatInvoiceDate } from '@/lib/formatInvoiceDate';
 

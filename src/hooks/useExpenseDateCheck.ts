@@ -1,9 +1,6 @@
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { safeTz, toBusinessDay } from '@/lib/restaurantClock';
-import {
-  checkExpenseDate,
-  type ExpenseDateCheck,
-} from '../../supabase/functions/_shared/invoiceDateCheck';
+import { checkExpenseDate, type ExpenseDateCheck } from '@/lib/invoiceDateCheck';
 
 /**
  * Check an expense date (YYYY-MM-DD) against today in the restaurant time zone.

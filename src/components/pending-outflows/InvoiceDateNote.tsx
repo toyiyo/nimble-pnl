@@ -7,13 +7,7 @@ import type {
   ExpenseDateCheck,
 } from '../../../supabase/functions/_shared/invoiceDateCheck';
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** Format YYYY-MM-DD as "Dec 3, 2005". Uses the integer parts, not new Date(string). */
-function formatInvoiceDate(iso: string): string {
-  const [year, month, day] = iso.split('-').map(Number);
-  return `${MONTHS[month - 1]} ${day}, ${year}`;
-}
+import { formatInvoiceDate } from '@/lib/formatInvoiceDate';
 
 function noteText(check: ExpenseDateCheck, date: string | undefined): string | null {
   const ageDays = check.ageDays ?? 0;

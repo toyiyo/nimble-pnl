@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildInvoiceAnalysisPrompt,
   checkExpenseDate,
   parsePrintedDate,
+  postProcessInvoiceDate,
   resolveInvoiceDate,
 } from '@/lib/invoiceDateCheck';
+import { normalizeDate } from '../../supabase/functions/_shared/expenseInvoiceUtils';
 
 describe('parsePrintedDate', () => {
   it.each([
@@ -260,5 +262,120 @@ describe('buildInvoiceAnalysisPrompt', () => {
 
   it('puts a different reference date in the prompt for a different day', () => {
     expect(buildInvoiceAnalysisPrompt('2027-01-02')).toContain('Today is 2027-01-02.');
+  });
+});
+
+describe('postProcessInvoiceDate', () => {
+  const today = '2026-12-11';
+  const normalize = (value: string | null) => normalizeDate(value);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T15:00:00Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('drops a correction to a future date that normalizeDate rejects', () => {
+    const result = postProcessInvoiceDate({
+      modelDate: '2006-12-15',
+      raw: '12/15/26',
+      today,
+      modelConfidence: 0.95,
+      fallbackDate: null,
+      normalize,
+    });
+    expect(result.invoiceDate).toBeNull();
+    expect(result.dateCorrection).toBeNull();
+    expect(result.suggestedInvoiceDate).toBeNull();
+    expect(result.invoiceDateRaw).toBe('12/15/26');
+    expect(result.dateCheck).toEqual({
+      invoiceDateRaw: '12/15/26',
+      dateCorrection: null,
+      suggestedInvoiceDate: null,
+    });
+  });
+
+  it('keeps a correction that normalizeDate accepts and caps the confidence at 0.69', () => {
+    const result = postProcessInvoiceDate({
+      modelDate: '2006-12-03',
+      raw: '12/03/26',
+      today,
+      modelConfidence: 0.95,
+      fallbackDate: null,
+      normalize,
+    });
+    expect(result.invoiceDate).toBe('2026-12-03');
+    expect(result.dateCorrection).toEqual({ from: '2006-12-03', to: '2026-12-03', raw: '12/03/26' });
+    expect(result.invoiceDateConfidence).toBe(0.69);
+    expect(result.suggestedInvoiceDate).toBeNull();
+  });
+
+  it('caps the confidence at 0.5 and suggests a date for a confirm-level old date', () => {
+    const result = postProcessInvoiceDate({
+      modelDate: '2024-03-10',
+      raw: null,
+      today,
+      modelConfidence: 0.9,
+      fallbackDate: null,
+      normalize,
+    });
+    expect(result.invoiceDate).toBe('2024-03-10');
+    expect(result.dateCorrection).toBeNull();
+    expect(result.invoiceDateConfidence).toBe(0.5);
+    expect(result.suggestedInvoiceDate).toBe('2026-03-10');
+    expect(result.invoiceDateRaw).toBeNull();
+  });
+
+  it('keeps a lower model confidence and a recent date unchanged', () => {
+    const low = postProcessInvoiceDate({
+      modelDate: '2024-03-10',
+      raw: null,
+      today,
+      modelConfidence: 0.3,
+      fallbackDate: null,
+      normalize,
+    });
+    expect(low.invoiceDateConfidence).toBe(0.3);
+
+    const recent = postProcessInvoiceDate({
+      modelDate: '2026-12-01',
+      raw: '12/01/2026',
+      today,
+      modelConfidence: 0.9,
+      fallbackDate: null,
+      normalize,
+    });
+    expect(recent.invoiceDate).toBe('2026-12-01');
+    expect(recent.invoiceDateConfidence).toBe(0.9);
+    expect(recent.dateCorrection).toBeNull();
+  });
+
+  it('uses the fallback date when no date resolves', () => {
+    const result = postProcessInvoiceDate({
+      modelDate: null,
+      raw: null,
+      today,
+      modelConfidence: null,
+      fallbackDate: '2026-11-20',
+      normalize,
+    });
+    expect(result.invoiceDate).toBe('2026-11-20');
+    expect(result.dateCorrection).toBeNull();
+    expect(result.invoiceDateConfidence).toBeNull();
+  });
+
+  it('ignores a raw value that is not a string', () => {
+    const result = postProcessInvoiceDate({
+      modelDate: '2026-12-01',
+      raw: 42,
+      today,
+      modelConfidence: 0.9,
+      fallbackDate: null,
+      normalize,
+    });
+    expect(result.invoiceDateRaw).toBeNull();
+    expect(result.invoiceDate).toBe('2026-12-01');
   });
 });

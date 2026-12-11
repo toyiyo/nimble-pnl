@@ -286,3 +286,73 @@ RESPONSE FORMAT (JSON ONLY - NO EXTRA TEXT):
 
 IMPORTANT: Return ONLY valid, complete JSON.`;
 }
+
+const CONFIRM_CONFIDENCE_CAP = 0.5;
+const CORRECTION_CONFIDENCE_CAP = 0.69;
+
+// The date check values that the edge function stores in raw_ocr_data.
+export interface InvoiceDateCheckRecord {
+  invoiceDateRaw: string | null;
+  dateCorrection: DateCorrection | null;
+  suggestedInvoiceDate: string | null;
+}
+
+export interface PostProcessInvoiceDateInput {
+  modelDate: unknown;
+  raw: unknown;
+  /** Today in UTC, YYYY-MM-DD. */
+  today: string;
+  /** The normalized model confidence for invoiceDate. */
+  modelConfidence: number | null;
+  /** The date to use when no date resolves, for example from the file name. */
+  fallbackDate: string | null;
+  /** The edge function passes normalizeDate. The module keeps no imports. */
+  normalize: (value: string | null) => string | null;
+}
+
+export interface PostProcessInvoiceDateResult extends InvoiceDateCheckRecord {
+  invoiceDate: string | null;
+  invoiceDateConfidence: number | null;
+  dateCheck: InvoiceDateCheckRecord;
+}
+
+function capConfidence(value: number | null, cap: number): number {
+  return value === null ? cap : Math.min(value, cap);
+}
+
+/**
+ * Resolve, normalize and check the OCR invoice date. Drop a year correction
+ * that normalizeDate rejects. Lower the confidence for a correction (0.69)
+ * and for a confirm-level date (0.5).
+ */
+export function postProcessInvoiceDate({
+  modelDate,
+  raw,
+  today,
+  modelConfidence,
+  fallbackDate,
+  normalize,
+}: PostProcessInvoiceDateInput): PostProcessInvoiceDateResult {
+  const invoiceDateRaw = typeof raw === 'string' ? raw : null;
+  const resolved = resolveInvoiceDate({ modelDate, raw: invoiceDateRaw, today });
+  const normalized = normalize(resolved.date);
+  const dateCorrection =
+    resolved.correction && normalized === resolved.correction.to ? resolved.correction : null;
+  const invoiceDate = normalized ?? fallbackDate;
+
+  let invoiceDateConfidence = modelConfidence;
+  let suggestedInvoiceDate: string | null = null;
+  if (invoiceDate) {
+    const check = checkExpenseDate(invoiceDate, today);
+    if (check.level === 'confirm') {
+      invoiceDateConfidence = capConfidence(invoiceDateConfidence, CONFIRM_CONFIDENCE_CAP);
+      suggestedInvoiceDate = check.suggestedDate;
+    }
+  }
+  if (dateCorrection) {
+    invoiceDateConfidence = capConfidence(invoiceDateConfidence, CORRECTION_CONFIDENCE_CAP);
+  }
+
+  const dateCheck: InvoiceDateCheckRecord = { invoiceDateRaw, dateCorrection, suggestedInvoiceDate };
+  return { invoiceDate, invoiceDateConfidence, ...dateCheck, dateCheck };
+}

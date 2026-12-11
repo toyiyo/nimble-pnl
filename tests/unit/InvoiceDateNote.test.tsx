@@ -81,4 +81,11 @@ describe('InvoiceDateNote', () => {
     const icon = container.querySelector('svg');
     expect(icon).toHaveAttribute('aria-hidden', 'true');
   });
+
+  it('does not throw for an interim year such as 0002 while the user types', () => {
+    const check: ExpenseDateCheck = { level: 'confirm', kind: 'old', ageDays: 739000, suggestedDate: '2026-12-03' };
+    render(<InvoiceDateNote id="date-note" check={check} date="0002-12-03" onUseSuggestedDate={vi.fn()} />);
+    expect(screen.getByText(/This invoice is dated 0002-12-03,/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use Dec 3, 2026' })).toBeInTheDocument();
+  });
 });

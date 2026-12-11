@@ -299,8 +299,7 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
       // "Use …" also changes the form date. Close the dialog, because its text
       // shows the old date.
       if (issueDateOverride) {
-        dateTouchedRef.current = true;
-        setFormData((prev) => ({ ...prev, issue_date: issueDateOverride }));
+        handleDateChange(issueDateOverride);
         setShowDateConfirm(false);
       }
       if (process.env.NODE_ENV === 'development') {

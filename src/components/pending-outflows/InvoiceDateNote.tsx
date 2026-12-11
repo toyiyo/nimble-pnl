@@ -4,7 +4,7 @@ import { AlertTriangle } from 'lucide-react';
 
 import type { DateCorrection, ExpenseDateCheck } from '@/lib/invoiceDateCheck';
 
-import { formatDateOnly } from '@/lib/dateOnly';
+import { formatDateOnlySafe } from '@/lib/dateOnly';
 
 const DAYS_PER_MONTH = 30;
 const DAYS_PER_YEAR = 365.25;
@@ -16,7 +16,7 @@ function noteText(check: ExpenseDateCheck, date: string | undefined): string | n
     return `This invoice is ${Math.floor(ageDays / DAYS_PER_MONTH)} months old. Check the date.`;
   }
   if (check.level === 'confirm' && date) {
-    const formattedDate = formatDateOnly(date);
+    const formattedDate = formatDateOnlySafe(date);
     if (check.kind === 'future') {
       return `This invoice is dated ${formattedDate}, more than 1 year in the future. Check the year.`;
     }
@@ -65,7 +65,7 @@ export function InvoiceDateNote({ id, check, date, correction, onUseSuggestedDat
               className="h-8 px-3 rounded-lg text-[13px] font-medium shrink-0"
               onClick={() => onUseSuggestedDate(suggestedDate)}
             >
-              {`Use ${formatDateOnly(suggestedDate)}`}
+              {`Use ${formatDateOnlySafe(suggestedDate)}`}
             </Button>
           )}
         </div>

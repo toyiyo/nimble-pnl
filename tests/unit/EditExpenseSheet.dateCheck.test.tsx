@@ -143,6 +143,17 @@ describe('EditExpenseSheet invoice date check', () => {
     expect(updateMutateAsyncMock).not.toHaveBeenCalled();
   });
 
+  it('does not crash when the user types the year digit by digit', () => {
+    render(
+      <EditExpenseSheet expense={makeExpense({ issue_date: '2026-12-01' })} open onOpenChange={vi.fn()} />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '0002-12-03' } });
+
+    expect(screen.getByText(/dated 0002-12-03,/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Date')).toBeInTheDocument();
+  });
+
   it('saves the changed date when the user clicks Keep in the dialog', async () => {
     const onOpenChange = vi.fn();
     render(

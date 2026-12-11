@@ -92,4 +92,9 @@ describe('ExpenseDateConfirmDialog', () => {
     setup();
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
   });
+
+  it('does not throw for an interim year such as 0020 while the user types', () => {
+    setup({ date: '0020-12-03' });
+    expect(screen.getByRole('button', { name: 'Keep 0020-12-03' })).toBeInTheDocument();
+  });
 });

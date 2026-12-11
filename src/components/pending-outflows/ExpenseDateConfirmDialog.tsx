@@ -14,7 +14,7 @@ import { buttonVariants } from '@/components/ui/button';
 
 import type { ExpenseDateCheck } from '@/lib/invoiceDateCheck';
 
-import { formatDateOnly } from '@/lib/dateOnly';
+import { formatDateOnlySafe } from '@/lib/dateOnly';
 
 /** The options of a save that the date confirm can start. */
 export interface SaveOptions {
@@ -53,7 +53,7 @@ export function ExpenseDateConfirmDialog({
   onUseSuggestedDate,
   onKeepDate,
 }: ExpenseDateConfirmDialogProps) {
-  const formattedDate = date ? formatDateOnly(date) : '';
+  const formattedDate = date ? formatDateOnlySafe(date) : '';
   const relativePhrase = check.kind === 'future' ? 'in the future' : 'ago';
   const suggestedDate = check.suggestedDate;
 
@@ -87,7 +87,7 @@ export function ExpenseDateConfirmDialog({
           </AlertDialogAction>
           {suggestedDate && (
             <AlertDialogAction disabled={isPending} onClick={handleUse}>
-              {`Use ${formatDateOnly(suggestedDate)}`}
+              {`Use ${formatDateOnlySafe(suggestedDate)}`}
             </AlertDialogAction>
           )}
         </AlertDialogFooter>

@@ -8,15 +8,13 @@
  * the cursor, and cuts the page so that the JSON text stays small.
  */
 
+import { ITEM_SALES_MAX_FILTER_CHARS, ITEM_SALES_MAX_FILTERS, ITEM_SALES_MAX_SPAN_DAYS } from './mcpWebToolLimits.ts';
 import { fail, failFromRpc, hasMappedSqlstate, isRealDay, runHandler, type ToolResult, type WebToolContext } from './mcpWriteFlow.ts';
 
 type Row = Record<string, unknown>;
 
 export const ITEM_SALES_TOOL_NAME = 'get_item_sales';
-/** The longest span of days, start and end included. */
-export const ITEM_SALES_MAX_SPAN_DAYS = 93;
-export const ITEM_SALES_MAX_FILTERS = 20;
-export const ITEM_SALES_MAX_FILTER_CHARS = 100;
+export { ITEM_SALES_MAX_FILTER_CHARS, ITEM_SALES_MAX_FILTERS, ITEM_SALES_MAX_SPAN_DAYS };
 /** The p_limit of each SQL call. */
 export const ITEM_SALES_SQL_LIMIT = 500;
 /**

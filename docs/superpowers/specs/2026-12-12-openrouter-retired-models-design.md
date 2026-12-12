@@ -50,9 +50,13 @@ Other call-site facts:
    `{"error":{"message":"'models' array must have 3 items or fewer.","code":400}}`.
    **The limit is 3 models for each request.**
 3. A streamed request returned `"model":"<served id>"` on every SSE chunk.
-4. `max_tokens: 60000` to `google/gemma-3-27b-it` (cap 16384) returned 200.
-   OpenRouter does not reject an over-cap `max_tokens` value.
-5. Docs (`/docs/guides/routing/model-fallbacks.md`): any error triggers the
+4. `max_tokens: 60000` to `google/gemma-3-27b-it` alone returned 200.
+5. **Over-cap `max_tokens` inside an array skips the model.** With
+   `models: ["google/gemini-2.5-flash", "meta-llama/llama-4-maverick", "google/gemma-3-27b-it"]`:
+   `max_tokens: 32000` was served by `google/gemma-3-27b-it` (Llama skipped).
+   `max_tokens: 16000` and `8192` were served by `meta-llama/llama-4-maverick`.
+   So all models in one request must get a `max_tokens` value that each accepts.
+6. Docs (`/docs/guides/routing/model-fallbacks.md`): any error triggers the
    fallback (context length, moderation, rate limit, downtime). Billing uses
    the model that answers.
 
@@ -90,38 +94,53 @@ export const BANK_STATEMENT_MODEL_IDS = [
   'google/gemma-3-27b-it',
 ] as const;
 
-// Split an ordered list into request groups of at most 3. Keep order. Delete duplicates.
-export function chunkModelIds(ids: readonly string[], size = 3): string[][];
+export interface ModelRequestGroup { models: string[]; maxTokens: number }
 
-// Clamp a requested max_tokens with the cap of the group's primary model.
-export function clampMaxTokens(requested: number, groupIds: readonly string[],
-  limits: Record<string, number>, defaultMax: number): number;
+// Split an ordered list into request groups. A group has at most 3 ids, and
+// all ids in a group have the same clamped max_tokens. Keep order. Delete duplicates.
+export function groupModelsForRequests(ids: readonly string[], requested: number,
+  limits: Record<string, number>, defaultMax: number): ModelRequestGroup[];
+
+// The ids still to try after a request. servedId = null means every id in
+// the group failed (HTTP error). Otherwise start after the served id.
+export function nextModelQueue(queue: readonly string[], groupSize: number,
+  servedId: string | null): string[];
+
+// The request-body fields for a group: { models: [...] }. Never `model`.
+export function fallbackModelFields(models: readonly string[]): { models: string[] };
 
 // Read the served model id from a parsed OpenRouter body or SSE chunk.
 export function readServedModel(payload: unknown, fallback: string): string;
 ```
 
-`clampMaxTokens` uses the primary model's cap, not the minimum of the group.
-Reason: evidence 3.4 shows OpenRouter accepts an over-cap value for a fallback
-model. The minimum would cut the receipt output from 32000 to 16384 tokens and
-cause truncation on long receipts.
+Each model keeps its own `max_tokens` value, as today. Evidence 3.5 shows that
+one over-cap value makes OpenRouter skip a model. So a group never mixes caps.
+With the current maps the groups are:
+
+- Receipt (requested 32000): `[gemini-3.5-flash-lite]` 32000,
+  `[llama-4-maverick]` 8192, `[gemma-3-27b-it, gpt-4.1-nano]` 16384.
+- Asset (requested 16000): `[gemini-3.5-flash-lite]` 16000,
+  `[llama-4-maverick]` 8192, `[gemma-3-27b-it, gpt-4.1-nano]` 16000.
+- Bank (requested 8000): `[gemini-3.5-flash-lite]` 8000,
+  `[llama-4-maverick, gemma-3-27b-it]` 4096.
+- Router callers send no per-model cap, so they get groups of 3.
 
 ### 5.2 Document OCR functions (receipt, bank statement, asset document)
 
 These three fall back on HTTP error only. The array replaces the client loop
 one-for-one.
 
-- Replace `MODELS` (one entry for each model) with a list of request groups
-  built from `chunkModelIds(DOCUMENT_OCR_MODEL_IDS)` (or the bank list). The
-  receipt and asset lists give 2 groups: `[gemini-3.5-flash-lite, llama-4-maverick, gemma-3-27b-it]`
-  and `[gpt-4.1-nano]`. The bank list gives 1 group.
-- `buildRequestBody` sends `models: group` and no `model`.
-- The 429 back-off retry stays, now for each group.
+- Replace `MODELS` (one entry for each model) with request groups from
+  `groupModelsForRequests` (5.1).
+- `buildRequestBody` sends `fallbackModelFields(group.models)` and
+  `max_tokens: group.maxTokens`.
+- The 429 back-off retry stays, now for each group, with 2 attempts.
 - The token maps keep their per-function values. Change the key
   `google/gemini-2.5-flash` to `google/gemini-3.5-flash-lite`. Values do not
   change (receipt 32768, bank 8192, asset 32768).
-- Logs: `model` in `AICallMetadata` gets the group primary id. The log input
-  gets `models: group`. The stream parsers do not change.
+- Logs: the request log gets `models: group`. The stream parsers read the
+  served id with `readServedModel` from the first chunk. The success and
+  token logs record that served id, because billing uses it.
 - The system prompt is the same for every model today, so it becomes one
   constant for each function.
 
@@ -130,9 +149,11 @@ one-for-one.
 `_shared/model-router.ts` new `MODELS` order (all live, all support tools):
 
 1. `google/gemini-2.5-flash-lite` (primary, no change)
-2. `google/gemini-3.5-flash-lite` (replaces `gemini-2.5-flash`, `malformedFallback: true`)
+2. `google/gemini-3.5-flash-lite` (replaces `gemini-2.5-flash`: `supportsTools`,
+   `reliableTools`, `malformedFallback: true`, `cost: 2`)
 3. `google/gemini-3-flash-preview` (no change)
-4. `anthropic/claude-haiku-5.5` (replaces `claude-3-haiku`, `malformedFallback: true`)
+4. `anthropic/claude-haiku-5.5` (replaces `claude-3-haiku`: `supportsTools`,
+   `reliableTools`, `malformedFallback: true`, `cost: 3`)
 5. `openai/gpt-4o-mini` (no change)
 6. `meta-llama/llama-4-maverick`, 7. `google/gemma-3-27b-it` (no change)
 
@@ -140,15 +161,19 @@ one-for-one.
 `anthropic/claude-haiku-5.5`.
 
 **`ai-chat-stream`:** `callOpenRouter` takes `models: string[]` and sends the
-`models` field. The connection loop iterates over `chunkModelIds(list)`, with
-the selected model first. `processStream` reads `chunk.model` with
-`readServedModel` and sets `currentModel` to the served id. The
+`models` field. The connection loop sends groups of 3 from the list, with the
+selected model first. On HTTP error it goes on with `nextModelQueue(queue, n, null)`.
+`processStream` reads `chunk.model` with `readServedModel`, sets
+`currentModel` to the served id, and pushes that id into `triedModels`. So the
+MALFORMED layer does not send the served model again. The
 `MALFORMED_FUNCTION_CALL` layer does not change: it sends one model in each
 request, because the array cannot detect bad content.
 
-**`ai-execute-tool` `get_ai_insights`:** iterate over
-`chunkModelIds(MODELS.filter(supportsTools).map(id))`. Send `models: group`.
-On HTTP error or a missing tool call, go to the next group. `model_used`
+**`ai-execute-tool` `get_ai_insights`:** keep a queue of the tool model ids.
+Send the first 3 as `models`. On HTTP error, continue with
+`nextModelQueue(queue, n, null)`. On a missing tool call, continue with
+`nextModelQueue(queue, n, data.model)`, so the ids after the served id are
+still tried. This keeps the per-model content fallback of today. `model_used`
 becomes the display name for `data.model` (fallback: the served id).
 
 ### 5.4 `_shared/schedule-preference-llm.ts`
@@ -162,16 +187,21 @@ lose the timeout fallback. So the client loop stays. Only the id changes:
 ### 5.5 Live check for retired models
 
 - `tests/unit/openrouter-models.test.ts` (always runs, offline): tests
-  `chunkModelIds`, `clampMaxTokens`, `readServedModel`. It also checks that no
+  `groupModelsForRequests`, `nextModelQueue`, `fallbackModelFields`,
+  `readServedModel`. It also checks that no
   list contains a known retired id, and that every list is non-empty.
 - `tests/unit/openrouter-live-models.test.ts` (runs only when
   `OPENROUTER_LIVE_CHECK=1`): for each id in `DOCUMENT_OCR_MODEL_IDS`,
   `BANK_STATEMENT_MODEL_IDS`, router `MODELS`, and `PREFERENCE_MODELS`, call
   `GET https://openrouter.ai/api/v1/models/<id>/endpoints` and expect at least
-  one endpoint. These endpoints are public. They need no key.
+  one endpoint. It also reads `GET /api/v1/models` once. Router ids must list
+  `tools` in `supported_parameters`. OCR ids must accept `image` input. These
+  endpoints are public. They need no key.
 - `package.json`: `"check:openrouter-models": "OPENROUTER_LIVE_CHECK=1 vitest run tests/unit/openrouter-live-models.test.ts"`.
 - `.github/workflows/openrouter-models.yml`: weekly cron and
   `workflow_dispatch`. It runs the npm script. A retired id makes the job fail.
+  GitHub sends the failure e-mail for a scheduled workflow to the user who last
+  changed the cron line. That is the alert channel.
 
 The default `npm run test` stays offline, so CI does not depend on OpenRouter.
 
@@ -188,7 +218,10 @@ The default `npm run test` stays offline, so CI does not depend on OpenRouter.
   on every call, so production already uses the backup models today.
 - **Log field change:** OCR logs record the group primary, not the served
   model. `ai-chat-stream` and `ai-execute-tool` record the served model.
-- **Three-item limit:** `chunkModelIds` enforces it. A unit test covers it.
+- **Three-item limit:** `groupModelsForRequests` enforces it. A unit test covers it.
+- **No request timeout in `ai-chat-stream`:** this is not new
+  (`ai-chat-stream/index.ts:756-761`). A group can wait on up to 3 slow
+  models. Accepted. A separate change can add a signal.
 
 ## 8. Test plan
 

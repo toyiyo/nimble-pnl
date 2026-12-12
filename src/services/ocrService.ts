@@ -1,4 +1,5 @@
 import { createWorker } from 'tesseract.js';
+import type { Page, PSM, Worker as TesseractWorker, Word } from 'tesseract.js';
 
 interface OCRResult {
   text: string;
@@ -11,7 +12,7 @@ interface OCRResult {
 }
 
 class OCRService {
-  private worker: any = null;
+  private worker: TesseractWorker | null = null;
   private isInitialized = false;
 
   async initialize(): Promise<void> {
@@ -31,7 +32,7 @@ class OCRService {
       // Optimize for package text recognition with enhanced settings
       await this.worker.setParameters({
         tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,%-&()[]/$',
-        tessedit_pageseg_mode: '11', // Sparse text - better for scattered text like labels
+        tessedit_pageseg_mode: '11' as PSM, // Sparse text - better for scattered text like labels
         load_system_dawg: '0', // Disable dictionary for better accuracy on brands/product names
         load_freq_dawg: '0', // Disable frequency dictionary
         tessedit_ocr_engine_mode: '1', // LSTM neural net only (most accurate)
@@ -58,7 +59,8 @@ class OCRService {
       
       const result = await this.worker.recognize(processedImageBlob);
       
-      const words = result.data.words?.map((word: any) => ({
+      // tesseract.js 6 `Page` has no `words` field, so this read is always undefined.
+      const words = (result.data as Page & { words?: Word[] }).words?.map((word) => ({
         text: word.text,
         confidence: word.confidence,
         bbox: word.bbox

@@ -1,4 +1,5 @@
 // Common POS system types for unified integration
+import type { Json } from '@/integrations/supabase/types';
 
 export type POSSystemType = 'square' | 'toast' | 'clover' | 'resy' | 'shift4' | 'revel' | 'focus' | 'manual' | 'manual_upload';
 
@@ -15,7 +16,7 @@ export interface UnifiedSaleItem {
   saleDate: string;
   saleTime?: string;
   posCategory?: string;
-  rawData?: any;
+  rawData?: Json;
   syncedAt: string;
   createdAt: string;
   source?: string;
@@ -47,7 +48,7 @@ export interface UnifiedOrder {
   taxAmount?: number;
   status: string;
   items: UnifiedSaleItem[];
-  rawData?: any;
+  rawData?: Json;
 }
 
 export interface POSIntegrationStatus {

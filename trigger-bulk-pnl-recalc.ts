@@ -19,6 +19,13 @@
 const SUPABASE_URL = 'https://ncdujvdgqtaunuyigflp.supabase.co'
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5jZHVqdmRncXRhdW51eWlnZmxwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTc5NjgyMTYsImV4cCI6MjA3MzU0NDIxNn0.mlrSpU6RgiQLzLmYgtwcEBpOgoju9fow-_8xv4KRSZw'
 
+/** One error item in the bulk-recalculate-pnl response. */
+interface RecalcError {
+  restaurant_id: string
+  date: string
+  error: string
+}
+
 async function triggerBulkRecalculation() {
   console.log('🔄 Starting bulk P&L recalculation...')
   
@@ -53,7 +60,7 @@ async function triggerBulkRecalculation() {
       
       if (result.errors && result.errors.length > 0) {
         console.log(`\n⚠️  Errors:`)
-        result.errors.slice(0, 10).forEach((err: any) => {
+        result.errors.slice(0, 10).forEach((err: RecalcError) => {
           console.log(`   - ${err.restaurant_id} on ${err.date}: ${err.error}`)
         })
         if (result.errors.length > 10) {

@@ -44,6 +44,7 @@ import { Switch } from '@/components/ui/switch';
 import { TimePunch } from '@/types/timeTracking';
 import { cn } from '@/lib/utils';
 import { processPunchesForPeriod } from '@/utils/timePunchProcessing';
+import type { WorkSession } from '@/utils/timePunchProcessing';
 import { bufferPunchFetchRange, isWithinWindow, sessionsWithClockInInWindow } from '@/utils/punchWindow';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/use-toast';
@@ -318,7 +319,7 @@ const TimePunchesManager = () => {
   const deletePunch = useDeleteTimePunch();
   const updatePunch = useUpdateTimePunch();
   const createPunch = useCreateTimePunch();
-  const [forceSessionToClose, setForceSessionToClose] = useState<any | null>(null);
+  const [forceSessionToClose, setForceSessionToClose] = useState<WorkSession | null>(null);
   // datetime-local carve-out: this seeds a <input type="datetime-local">, which is
   // inherently the viewer's wall clock, and the value is parsed back with
   // `new Date(forceOutTime)` below -- converting only the seed would desynchronize

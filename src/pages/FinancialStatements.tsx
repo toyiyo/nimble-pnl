@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import type { UserRestaurant } from '@/hooks/useRestaurants';
 import { RestaurantSelector } from '@/components/RestaurantSelector';
 import { MetricIcon } from '@/components/MetricIcon';
 import { FileText, Download, Calendar, RefreshCw, AlertCircle } from 'lucide-react';
@@ -26,7 +27,7 @@ const FinancialStatements = () => {
   const { mutate: calculateOpeningBalance, isPending: isCalculating } = useCalculateOpeningBalance();
   const { check, isChecking, applyAdjustment, isApplying } = useReconciliationCheck(selectedRestaurant?.restaurant_id);
 
-  const handleRestaurantSelect = (restaurant: any) => {
+  const handleRestaurantSelect = (restaurant: UserRestaurant) => {
     setSelectedRestaurant(restaurant);
   };
 

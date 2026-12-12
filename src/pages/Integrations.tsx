@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import type { UserRestaurant } from '@/hooks/useRestaurants';
 import { useSquareIntegration } from '@/hooks/useSquareIntegration';
 import { useCloverIntegration } from '@/hooks/useCloverIntegration';
 import { useShift4Integration } from '@/hooks/useShift4Integration';
@@ -27,7 +28,7 @@ const Integrations = () => {
   const { isConnected: focusConnected } = useFocusConnection(selectedRestaurant?.restaurant_id || null);
   const { isConnected: revelConnected } = useRevelIntegration(selectedRestaurant?.restaurant_id || null);
 
-  const handleRestaurantSelect = (restaurant: any) => {
+  const handleRestaurantSelect = (restaurant: UserRestaurant) => {
     setSelectedRestaurant(restaurant);
   };
 

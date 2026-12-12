@@ -3,6 +3,7 @@ import autoTable from "jspdf-autotable";
 import { format } from "date-fns";
 import Papa from "papaparse";
 import { PurchaseOrderViewModel, PurchaseOrderLine } from "@/types/purchaseOrder";
+import type { JsPdfWithAutoTable } from "@/types/jspdfAutoTable";
 
 /**
  * Format currency for display
@@ -132,7 +133,7 @@ export const exportPurchaseOrderToPDF = (
   });
 
   // Get final Y position after table
-  const finalY = (doc as any).lastAutoTable.finalY + 10;
+  const finalY = (doc as JsPdfWithAutoTable).lastAutoTable.finalY + 10;
 
   // Summary Section
   doc.setFontSize(10);

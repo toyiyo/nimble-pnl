@@ -1,5 +1,6 @@
 import { ColumnMapping } from '@/components/ColumnMappingDialog';
 import { supabase } from '@/integrations/supabase/client';
+import type { Json } from '@/integrations/supabase/types';
 
 export interface MappingTemplate {
   id?: string;
@@ -27,7 +28,7 @@ export async function saveMappingTemplate(
         restaurant_id: restaurantId,
         template_name: templateName,
         csv_headers: csvHeaders,
-        column_mappings: mappings as any, // Cast to Json type
+        column_mappings: mappings as unknown as Json, // ColumnMapping is an interface with no index signature, so TypeScript does not accept it as Json.
         updated_at: new Date().toISOString(),
       }, {
         onConflict: 'restaurant_id,template_name',

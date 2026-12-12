@@ -169,8 +169,11 @@ function compareParts(a: DateParts, b: DateParts): number {
   return a.year - b.year || a.month - b.month || a.day - b.day;
 }
 
+/** UTC midnight of the date. setUTCFullYear keeps a year below 100 (Date.UTC maps 99 to 1999). */
 function utcDay(parts: DateParts): number {
-  return Date.UTC(parts.year, parts.month - 1, parts.day);
+  const day = new Date(0);
+  day.setUTCFullYear(parts.year, parts.month - 1, parts.day);
+  return day.getTime();
 }
 
 /**

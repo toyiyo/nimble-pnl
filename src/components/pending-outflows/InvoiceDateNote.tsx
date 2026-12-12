@@ -7,7 +7,23 @@ import type { DateCorrection, ExpenseDateCheck } from '@/lib/invoiceDateCheck';
 import { formatDateOnlySafe } from '@/lib/dateOnly';
 
 const DAYS_PER_MONTH = 30;
-const DAYS_PER_YEAR = 365.25;
+const MS_PER_DAY = 86_400_000;
+
+/**
+ * Whole calendar years from the date (YYYY-MM-DD) to today. Today is the date
+ * plus ageDays. A 365.25-day year gives 1 for 2024-12-12 to 2026-12-12.
+ */
+function calendarYears(date: string, ageDays: number): number {
+  const [year, month, day] = date.split('-').map(Number);
+  const start = new Date(0);
+  start.setUTCFullYear(year, month - 1, day);
+  const today = new Date(start.getTime() + ageDays * MS_PER_DAY);
+  const beforeAnniversary =
+    today.getUTCMonth() + 1 < month || (today.getUTCMonth() + 1 === month && today.getUTCDate() < day);
+  const years = today.getUTCFullYear() - year - (beforeAnniversary ? 1 : 0);
+  // A confirm/old date is always more than one calendar year back.
+  return Math.max(1, years);
+}
 
 function noteText(check: ExpenseDateCheck, date: string | undefined): string | null {
   const ageDays = check.ageDays ?? 0;
@@ -20,7 +36,7 @@ function noteText(check: ExpenseDateCheck, date: string | undefined): string | n
     if (check.kind === 'future') {
       return `This invoice is dated ${formattedDate}, more than 1 year in the future. Check the year.`;
     }
-    const years = Math.floor(ageDays / DAYS_PER_YEAR);
+    const years = calendarYears(date, ageDays);
     return `This invoice is dated ${formattedDate}, ${years} ${years === 1 ? 'year' : 'years'} ago. Check the year.`;
   }
   return null;
@@ -38,15 +54,15 @@ interface InvoiceDateNoteProps {
 }
 
 /**
- * The date note under the expense date. The role="status" wrapper stays
+ * The date note under the expense date. The <output> wrapper (role status) stays
  * mounted, so a screen reader announces a change of its content.
  */
-export function InvoiceDateNote({ id, check, date, correction, onUseSuggestedDate }: InvoiceDateNoteProps) {
+export function InvoiceDateNote({ id, check, date, correction, onUseSuggestedDate }: Readonly<InvoiceDateNoteProps>) {
   const text = noteText(check, date);
   const suggestedDate = check.level === 'confirm' ? check.suggestedDate : null;
 
   return (
-    <div id={id} role="status" className="col-span-full space-y-2 empty:hidden">
+    <output id={id} className="block col-span-full space-y-2 empty:hidden">
       {correction && (
         <p className="text-[13px] text-muted-foreground">
           {`Year read as ${correction.to.slice(0, 4)} from “${correction.raw}”.`}
@@ -70,6 +86,6 @@ export function InvoiceDateNote({ id, check, date, correction, onUseSuggestedDat
           )}
         </div>
       )}
-    </div>
+    </output>
   );
 }

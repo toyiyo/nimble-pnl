@@ -204,4 +204,39 @@ describe('EditExpenseSheet invoice date check', () => {
     await waitFor(() => expect(screen.getByLabelText('Date')).toHaveValue('2026-12-04'));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
+
+  it('checks the date again on Save after local midnight', async () => {
+    render(
+      <EditExpenseSheet expense={makeExpense({ issue_date: '2026-12-01' })} open onOpenChange={vi.fn()} />,
+    );
+
+    // On 2026-12-10 (restaurant day) this date is exactly one year old: a note, no confirm.
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2025-12-10' } });
+    expect(screen.queryByText(/Check the year/)).not.toBeInTheDocument();
+
+    // The restaurant day changes to 2026-12-11 with no new render.
+    vi.setSystemTime(new Date('2026-12-12T03:00:00Z'));
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+    expect(updateMutateAsyncMock).not.toHaveBeenCalled();
+  });
+
+  it('closes the dialog when the form date resets to a date that needs no confirm', async () => {
+    const { rerender } = render(
+      <EditExpenseSheet expense={makeExpense({ issue_date: '2026-12-01' })} open onOpenChange={vi.fn()} />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2005-12-04' } });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+
+    // A new expense object runs the populate effect, which restores the saved date.
+    rerender(
+      <EditExpenseSheet expense={makeExpense({ issue_date: '2026-12-01' })} open onOpenChange={vi.fn()} />,
+    );
+
+    await waitFor(() => expect(screen.getByLabelText('Date')).toHaveValue('2026-12-01'));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
 });

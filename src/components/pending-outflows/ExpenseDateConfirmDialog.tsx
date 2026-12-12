@@ -53,7 +53,7 @@ export function ExpenseDateConfirmDialog({
   isPending,
   onUseSuggestedDate,
   onKeepDate,
-}: ExpenseDateConfirmDialogProps) {
+}: Readonly<ExpenseDateConfirmDialogProps>) {
   const formattedDate = date ? formatDateOnlySafe(date) : '';
   const relativePhrase = check.kind === 'future' ? 'in the future' : 'ago';
   const suggestedDate = check.suggestedDate;

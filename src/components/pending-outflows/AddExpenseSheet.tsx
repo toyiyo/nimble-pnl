@@ -27,7 +27,7 @@ import { usePendingOutflowMutations } from '@/hooks/usePendingOutflows';
 import { useSuppliers } from '@/hooks/useSuppliers';
 import { useExpenseInvoiceUpload } from '@/hooks/useExpenseInvoiceUpload';
 import { useToast } from '@/hooks/use-toast';
-import { useExpenseDateCheck } from '@/hooks/useExpenseDateCheck';
+import { useExpenseDateCheck, useExpenseDateChecker } from '@/hooks/useExpenseDateCheck';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 
 import type { CreatePendingOutflowInput, PaymentMethod } from '@/types/pending-outflows';
@@ -133,6 +133,7 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
   }, [open, restaurantTz]);
 
   const dateCheck = useExpenseDateCheck(formData.issue_date);
+  const checkDateNow = useExpenseDateChecker();
 
   const handleDateChange = (value: string) => {
     dateTouchedRef.current = true;
@@ -263,7 +264,8 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
       return;
     }
 
-    if (dateCheck.level === 'confirm' && !skipDateCheck) {
+    // Check the date again here. The render value can be from before local midnight.
+    if (!skipDateCheck && checkDateNow(formData.issue_date).level === 'confirm') {
       setShowDateConfirm(true);
       return;
     }
@@ -679,7 +681,7 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
         </div>
       </SheetContent>
       <ExpenseDateConfirmDialog
-        open={showDateConfirm}
+        open={showDateConfirm && dateCheck.level === 'confirm'}
         onOpenChange={setShowDateConfirm}
         check={dateCheck}
         date={formData.issue_date}

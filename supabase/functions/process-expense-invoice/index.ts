@@ -10,7 +10,7 @@ import {
   postProcessInvoiceDate,
   type ProcessExpenseInvoiceResponse,
 } from "../_shared/invoiceDateCheck.ts";
-import { buildRequestBody, OCR_MODELS } from "../_shared/expenseInvoiceRequest.ts";
+import { buildRequestBody, modelsAfter, OCR_MODELS } from "../_shared/expenseInvoiceRequest.ts";
 
 interface ExpenseInvoiceProcessRequest {
   invoiceUploadId: string;
@@ -97,6 +97,7 @@ async function callModel(
   todayIso: string,
 ): Promise<string | null> {
   let retryCount = 0;
+  let models: string[] = [...OCR_MODELS];
 
   while (retryCount < OCR_MAX_RETRIES) {
     const requestBody = buildRequestBody(
@@ -105,6 +106,7 @@ async function callModel(
       isPDF,
       mediaData,
     );
+    requestBody.models = models;
     const metadata: AICallMetadata = {
       model: OCR_MODEL_LABEL,
       provider: "openrouter",
@@ -140,6 +142,23 @@ async function callModel(
 
       if (response.ok) {
         const content = responseData?.choices?.[0]?.message?.content;
+        const hasContent = typeof content === "string" && content.trim() !== "";
+
+        // An empty HTTP 200 does not make OpenRouter try the next model.
+        // Send one more request that starts after the model that answered.
+        const nextModels = modelsAfter(models, responseData?.model);
+        if (!hasContent && nextModels.length > 0 && retryCount < OCR_MAX_RETRIES - 1) {
+          logAICall(
+            "process-expense-invoice:error",
+            { model: responseData?.model ?? OCR_MODEL_LABEL, isPDF },
+            null,
+            { ...metadata, success: false, status_code: 200, error: "Empty content" },
+            tokenUsage,
+          );
+          models = nextModels;
+          retryCount++;
+          continue;
+        }
 
         logAICall(
           "process-expense-invoice:success",
@@ -149,7 +168,7 @@ async function callModel(
           tokenUsage,
         );
 
-        return typeof content === "string" ? content : null;
+        return hasContent ? content : null;
       }
 
       logAICall(

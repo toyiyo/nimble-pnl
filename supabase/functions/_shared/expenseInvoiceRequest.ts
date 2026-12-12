@@ -44,3 +44,11 @@ export function buildRequestBody(
     temperature: 0.1,
   };
 }
+
+// The models to try after a model answers with empty content. OpenRouter does
+// not go to the next model for an empty HTTP 200, so the caller sends a new
+// request with this list. An unknown model name drops the first model.
+export function modelsAfter(current: readonly string[], answeredModel: unknown): string[] {
+  const index = typeof answeredModel === "string" ? current.indexOf(answeredModel) : -1;
+  return current.slice(index >= 0 ? index + 1 : 1);
+}

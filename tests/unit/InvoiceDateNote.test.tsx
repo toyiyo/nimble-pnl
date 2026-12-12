@@ -7,7 +7,7 @@ import type { ExpenseDateCheck } from '../../supabase/functions/_shared/invoiceD
 const ok: ExpenseDateCheck = { level: 'ok', kind: null, ageDays: 0, suggestedDate: null };
 
 describe('InvoiceDateNote', () => {
-  it('keeps an empty role="status" wrapper with the id for an ok date', () => {
+  it('keeps an empty output (role status) wrapper with the id for an ok date', () => {
     render(<InvoiceDateNote id="date-note" check={ok} />);
     const status = screen.getByRole('status');
     expect(status).toHaveAttribute('id', 'date-note');
@@ -63,6 +63,24 @@ describe('InvoiceDateNote', () => {
     render(<InvoiceDateNote id="date-note" check={check} date="2025-11-06" />);
     expect(
       screen.getByText('This invoice is dated Nov 6, 2025, 1 year ago. Check the year.'),
+    ).toBeInTheDocument();
+  });
+
+  it('counts calendar years, not 365.25-day periods', () => {
+    // 2024-12-12 to 2026-12-12 is 730 days and two calendar years.
+    const check: ExpenseDateCheck = { level: 'confirm', kind: 'old', ageDays: 730, suggestedDate: null };
+    render(<InvoiceDateNote id="date-note" check={check} date="2024-12-12" />);
+    expect(
+      screen.getByText('This invoice is dated Dec 12, 2024, 2 years ago. Check the year.'),
+    ).toBeInTheDocument();
+  });
+
+  it('counts 1 year when the anniversary is not yet reached', () => {
+    // 2024-12-13 to 2026-12-12 is 729 days: one full calendar year.
+    const check: ExpenseDateCheck = { level: 'confirm', kind: 'old', ageDays: 729, suggestedDate: null };
+    render(<InvoiceDateNote id="date-note" check={check} date="2024-12-13" />);
+    expect(
+      screen.getByText('This invoice is dated Dec 13, 2024, 1 year ago. Check the year.'),
     ).toBeInTheDocument();
   });
 

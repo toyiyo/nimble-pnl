@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildRequestBody,
+  modelsAfter,
   OCR_MODELS,
 } from '../../supabase/functions/_shared/expenseInvoiceRequest';
 
@@ -58,5 +59,47 @@ describe('buildRequestBody', () => {
     const body = buildRequestBody('system', PROMPT, true, 'data:application/pdf;base64,AAA');
     expect(body.temperature).toBe(0.1);
     expect(body.max_tokens).toBe(4000);
+  });
+});
+
+describe('buildRequestBody with empty strings', () => {
+  it('passes an empty system prompt, user prompt and image data through as is', () => {
+    const body = buildRequestBody('', '', false, '');
+    expect(body.messages[0]).toEqual({ role: 'system', content: '' });
+    expect(body.messages[1].content).toEqual([
+      { type: 'text', text: '' },
+      { type: 'image_url', image_url: { url: '' } },
+    ]);
+  });
+
+  it('passes empty PDF data through as a file part', () => {
+    const body = buildRequestBody('', '', true, '');
+    expect(body.messages[1].content).toContainEqual({
+      type: 'file',
+      file: { file_data: '', filename: 'invoice.pdf' },
+    });
+  });
+});
+
+describe('modelsAfter', () => {
+  it('returns the models after the model that answered', () => {
+    expect(modelsAfter(OCR_MODELS, OCR_MODELS[0])).toEqual([OCR_MODELS[1], OCR_MODELS[2]]);
+    expect(modelsAfter(OCR_MODELS, OCR_MODELS[1])).toEqual([OCR_MODELS[2]]);
+  });
+
+  it('returns an empty list when the last model answered', () => {
+    expect(modelsAfter(OCR_MODELS, OCR_MODELS[2])).toEqual([]);
+  });
+
+  it('drops the first model for an unknown, empty or missing model name', () => {
+    const rest = [OCR_MODELS[1], OCR_MODELS[2]];
+    expect(modelsAfter(OCR_MODELS, 'other/model')).toEqual(rest);
+    expect(modelsAfter(OCR_MODELS, '')).toEqual(rest);
+    expect(modelsAfter(OCR_MODELS, undefined)).toEqual(rest);
+    expect(modelsAfter(OCR_MODELS, null)).toEqual(rest);
+  });
+
+  it('returns an empty list for an empty model list', () => {
+    expect(modelsAfter([], 'any')).toEqual([]);
   });
 });

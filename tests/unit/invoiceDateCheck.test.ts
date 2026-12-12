@@ -27,6 +27,9 @@ describe('parsePrintedDate', () => {
 
   it.each([
     ['13/13/2025'],
+    ['00/03/2025'],
+    ['12/00/2025'],
+    ['0/0/0'],
     ['02/29/2025'],
     ['2025-02-30'],
     ['Feb 30, 2025'],
@@ -91,6 +94,10 @@ describe('resolveInvoiceDate', () => {
     ['2005-02-30'],
     ['2005-12-03T00:00:00Z'],
     [undefined],
+    [0],
+    [-1],
+    ['2005-00-03'],
+    ['2005-12-00'],
   ])('treats a bad model date %j as null', (modelDate) => {
     expect(resolveInvoiceDate({ modelDate, raw: '12/03/25', today })).toEqual({
       date: '2025-12-03',
@@ -102,7 +109,7 @@ describe('resolveInvoiceDate', () => {
     });
   });
 
-  it.each([[42], [{ text: '12/03/25' }], [undefined]])(
+  it.each([[42], [{ text: '12/03/25' }], [undefined], [0], [-1]])(
     'ignores a raw value %j that is not a string',
     (raw) => {
       expect(resolveInvoiceDate({ modelDate: '2005-12-03', raw, today })).toEqual({
@@ -215,6 +222,14 @@ describe('checkExpenseDate', () => {
     expect(checkExpenseDate('', today)).toEqual({
       level: 'ok', kind: null, ageDays: null, suggestedDate: null,
     });
+  });
+
+  it('keeps a year below 100 in the age in days', () => {
+    // Date.UTC maps year 99 to 1999. The age must count from year 99.
+    const result = checkExpenseDate('0099-12-03', today);
+    expect(result.level).toBe('confirm');
+    expect(result.ageDays).toBeGreaterThan(700_000);
+    expect(result.suggestedDate).toBe('2026-12-03');
   });
 
   it('returns ok for an invalid date', () => {

@@ -25,7 +25,7 @@ import { AttachmentRail, AttachmentViewer, type Attachment } from '@/components/
 import { InvoiceDateNote } from '@/components/pending-outflows/InvoiceDateNote';
 import { ExpenseDateConfirmDialog, type SaveOptions } from '@/components/pending-outflows/ExpenseDateConfirmDialog';
 import { useToast } from '@/hooks/use-toast';
-import { useExpenseDateCheck } from '@/hooks/useExpenseDateCheck';
+import { useExpenseDateCheck, useExpenseDateChecker } from '@/hooks/useExpenseDateCheck';
 import type { PendingOutflow, PaymentMethod, UpdatePendingOutflowInput } from '@/types/pending-outflows';
 import { Loader2, Trash2 } from 'lucide-react';
 import { cn, formatCurrency } from '@/lib/utils';
@@ -130,6 +130,7 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
   // Check the date only when the user changes it. An old saved date gets no note.
   const dateChanged = !!expense && !!formData.issue_date && formData.issue_date !== expense.issue_date;
   const dateCheck = useExpenseDateCheck(dateChanged ? formData.issue_date : '');
+  const checkDateNow = useExpenseDateChecker();
 
   const handleDateChange = (value: string) => {
     setFormData((prev) => ({ ...prev, issue_date: value }));
@@ -175,7 +176,8 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
       return;
     }
 
-    if (dateCheck.level === 'confirm' && !skipDateCheck) {
+    // Check the date again here. The render value can be from before local midnight.
+    if (!skipDateCheck && checkDateNow(dateChanged ? formData.issue_date : '').level === 'confirm') {
       setShowDateConfirm(true);
       return;
     }
@@ -475,7 +477,7 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
         />
       </SheetContent>
       <ExpenseDateConfirmDialog
-        open={showDateConfirm}
+        open={showDateConfirm && dateCheck.level === 'confirm'}
         onOpenChange={setShowDateConfirm}
         check={dateCheck}
         date={formData.issue_date || ''}

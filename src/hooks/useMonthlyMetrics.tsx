@@ -585,7 +585,7 @@ export function useMonthlyMetrics(
         // The engine bounds are whole-day tokens: a `dateTo` at local midnight
         // names its last day, and the engine noon rule would drop that day.
         const { wagesCents, actualLaborCents } = calculateActualLaborCostForMonth({
-          employees: typedEmployees as any,
+          employees: typedEmployees,
           timePunches: typedPunches,
           tipsOwedByEmployee,
           monthStart: startOfDay(clampedStart),
@@ -618,7 +618,7 @@ export function useMonthlyMetrics(
       }
 
       // Aggregate actual labor costs from bank transactions
-      bankLabor?.forEach((txn: any) => {
+      bankLabor?.forEach((txn) => {
         const account = txn.chart_of_accounts as { account_subtype?: string } | null;
         if (account?.account_subtype === 'labor') {
           const monthKey = monthKeyFor(txn.transaction_date);
@@ -631,7 +631,7 @@ export function useMonthlyMetrics(
       });
 
       // Aggregate actual labor costs from pending outflows
-      pendingLabor?.forEach((txn: any) => {
+      pendingLabor?.forEach((txn) => {
         const account = txn.chart_account as { account_subtype?: string } | null;
         if (account?.account_subtype === 'labor') {
           const monthKey = monthKeyFor(txn.issue_date);

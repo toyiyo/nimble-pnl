@@ -160,7 +160,7 @@ export function usePnLAnalytics(
       }
 
       // Transform daily data
-      const dailyData: DailyPnLData[] = currentPnL.map((day: any) => ({
+      const dailyData: DailyPnLData[] = currentPnL.map((day) => ({
         date: day.date,
         net_revenue: Number(day.net_revenue) || 0,
         food_cost: Number(day.food_cost) || 0,
@@ -181,7 +181,7 @@ export function usePnLAnalytics(
         prime_cost: acc.prime_cost + day.prime_cost,
       }), { revenue: 0, food_cost: 0, labor_cost: 0, prime_cost: 0 });
 
-      const previousTotals = (previousPnL || []).reduce((acc: any, day: any) => ({
+      const previousTotals = (previousPnL || []).reduce((acc, day) => ({
         revenue: acc.revenue + (Number(day.net_revenue) || 0),
         food_cost: acc.food_cost + (Number(day.food_cost) || 0),
         labor_cost: acc.labor_cost + (Number(day.labor_cost) || 0),
@@ -422,11 +422,11 @@ export function usePnLAnalytics(
         },
       });
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching P&L analytics:', error);
       toast({
         title: 'Error loading P&L analytics',
-        description: error.message,
+        description: (error as Error).message,
         variant: 'destructive',
       });
     } finally {

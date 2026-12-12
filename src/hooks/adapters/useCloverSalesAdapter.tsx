@@ -99,11 +99,11 @@ export const useCloverSalesAdapter = (restaurantId: string | null): POSAdapter =
       });
 
       return data || 0;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error syncing Clover sales:', error);
       toast({
         title: "Sync Error",
-        description: error.message || "Failed to sync Clover sales",
+        description: (error as Error).message || "Failed to sync Clover sales",
         variant: "destructive",
       });
       return 0;

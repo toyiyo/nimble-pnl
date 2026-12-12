@@ -45,31 +45,31 @@ export function useCheckBankAccounts() {
 
   const query = useQuery({
     queryKey: ['check-bank-accounts', restaurantId],
-    queryFn: async () => {
+    queryFn: async (): Promise<CheckBankAccount[]> => {
       if (!restaurantId) throw new Error('No restaurant selected');
       const { data, error } = await supabase
-        .from('check_bank_accounts' as any)
+        .from('check_bank_accounts')
         .select('id, restaurant_id, account_name, bank_name, connected_bank_id, next_check_number, is_default, is_active, routing_number, account_number_last4, print_bank_info, created_at, updated_at')
         .eq('restaurant_id', restaurantId)
         .eq('is_active', true)
         .order('is_default', { ascending: false })
         .order('account_name');
       if (error) throw error;
-      return data as unknown as CheckBankAccount[];
+      return data;
     },
     enabled: !!restaurantId,
     staleTime: 60_000,
   });
 
   const saveAccount = useMutation({
-    mutationFn: async (input: UpsertCheckBankAccountInput) => {
+    mutationFn: async (input: UpsertCheckBankAccountInput): Promise<CheckBankAccount> => {
       if (!restaurantId) throw new Error('No restaurant selected');
       const { id, ...rest } = input;
 
       // When setting as default, unset other defaults first
       if (rest.is_default) {
         const { error: unsetError } = await supabase
-          .from('check_bank_accounts' as any)
+          .from('check_bank_accounts')
           .update({ is_default: false })
           .eq('restaurant_id', restaurantId)
           .eq('is_default', true);
@@ -78,22 +78,22 @@ export function useCheckBankAccounts() {
 
       if (id) {
         const { data, error } = await supabase
-          .from('check_bank_accounts' as any)
+          .from('check_bank_accounts')
           .update(rest)
           .eq('id', id)
           .eq('restaurant_id', restaurantId)
           .select()
           .single();
         if (error) throw error;
-        return data as unknown as CheckBankAccount;
+        return data;
       } else {
         const { data, error } = await supabase
-          .from('check_bank_accounts' as any)
+          .from('check_bank_accounts')
           .insert({ restaurant_id: restaurantId, ...rest })
           .select()
           .single();
         if (error) throw error;
-        return data as unknown as CheckBankAccount;
+        return data;
       }
     },
     onSuccess: () => {
@@ -111,16 +111,16 @@ export function useCheckBankAccounts() {
 
       // Fetch fresh state to check if account is the default
       const { data: deletedAccount } = await supabase
-        .from('check_bank_accounts' as any)
+        .from('check_bank_accounts')
         .select('is_default')
         .eq('id', accountId)
         .eq('restaurant_id', restaurantId)
         .single();
-      const wasDefault = (deletedAccount as any)?.is_default ?? false;
+      const wasDefault = deletedAccount?.is_default ?? false;
 
       // Soft-delete: set is_active=false and clear is_default to avoid unique constraint conflict
       const { error } = await supabase
-        .from('check_bank_accounts' as any)
+        .from('check_bank_accounts')
         .update({ is_active: false, is_default: false })
         .eq('id', accountId)
         .eq('restaurant_id', restaurantId);
@@ -129,7 +129,7 @@ export function useCheckBankAccounts() {
       // Promote another account to default if we just deleted the default
       if (wasDefault) {
         const { data: remaining } = await supabase
-          .from('check_bank_accounts' as any)
+          .from('check_bank_accounts')
           .select('id')
           .eq('restaurant_id', restaurantId)
           .eq('is_active', true)
@@ -137,9 +137,9 @@ export function useCheckBankAccounts() {
           .limit(1);
         if (remaining?.length) {
           const { error: promoteError } = await supabase
-            .from('check_bank_accounts' as any)
+            .from('check_bank_accounts')
             .update({ is_default: true })
-            .eq('id', (remaining as any[])[0].id)
+            .eq('id', remaining[0].id)
             .eq('restaurant_id', restaurantId);
           if (promoteError) throw promoteError;
         }
@@ -156,7 +156,7 @@ export function useCheckBankAccounts() {
 
   const claimCheckNumbers = useMutation({
     mutationFn: async ({ accountId, count }: { accountId: string; count: number }) => {
-      const { data, error } = await (supabase.rpc as any)('claim_check_numbers_for_account', {
+      const { data, error } = await supabase.rpc('claim_check_numbers_for_account', {
         p_account_id: accountId,
         p_count: count,
       });
@@ -171,7 +171,7 @@ export function useCheckBankAccounts() {
 
   const saveAccountSecrets = useMutation({
     mutationFn: async ({ id, routing, account }: { id: string; routing: string; account: string }) => {
-      const { error } = await (supabase.rpc as any)('set_check_bank_account_secrets', {
+      const { error } = await supabase.rpc('set_check_bank_account_secrets', {
         p_id: id,
         p_routing: routing,
         p_account: account,
@@ -185,7 +185,7 @@ export function useCheckBankAccounts() {
 
   const updateAccountRouting = useMutation({
     mutationFn: async ({ id, routing }: { id: string; routing: string }) => {
-      const { error } = await (supabase.rpc as any)('update_check_bank_account_routing', {
+      const { error } = await supabase.rpc('update_check_bank_account_routing', {
         p_id: id,
         p_routing: routing,
       });
@@ -198,7 +198,7 @@ export function useCheckBankAccounts() {
 
   const clearAccountSecrets = useMutation({
     mutationFn: async ({ id }: { id: string }) => {
-      const { error } = await (supabase.rpc as any)('clear_check_bank_account_secrets', {
+      const { error } = await supabase.rpc('clear_check_bank_account_secrets', {
         p_id: id,
       });
       if (error) throw new Error(error.message);
@@ -210,7 +210,7 @@ export function useCheckBankAccounts() {
 
   const fetchAccountSecrets = useCallback(
     async (id: string): Promise<CheckBankAccountSecrets | null> => {
-      const { data, error } = await (supabase.rpc as any)('get_check_bank_account_secrets', { p_id: id });
+      const { data, error } = await supabase.rpc('get_check_bank_account_secrets', { p_id: id });
       if (error) throw new Error(error.message);
       if (!Array.isArray(data) || data.length === 0) return null;
       const { routing_number, account_number } = data[0] as CheckBankAccountSecrets;
@@ -232,14 +232,14 @@ export function useCheckBankAccounts() {
     (async () => {
       try {
         const { data: connectedBanks } = await supabase
-          .from('connected_banks' as any)
+          .from('connected_banks')
           .select('id, institution_name')
           .eq('restaurant_id', restaurantId)
           .eq('status', 'connected');
 
         if (!connectedBanks?.length || cancelled) return;
 
-        for (const [i, bank] of (connectedBanks as any[]).entries()) {
+        for (const [i, bank] of connectedBanks.entries()) {
           if (cancelled) return;
           await saveAccount.mutateAsync({
             account_name: bank.institution_name,

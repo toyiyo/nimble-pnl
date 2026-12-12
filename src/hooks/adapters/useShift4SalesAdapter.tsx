@@ -20,14 +20,14 @@ export const useShift4SalesAdapter = (restaurantId: string | null): POSAdapter =
     const checkConnection = async () => {
       try {
         const result = await supabase
-          .from('shift4_connections' as any)
+          .from('shift4_connections')
           .select('id, connected_at, last_sync_at')
           .eq('restaurant_id', restaurantId)
           .maybeSingle();
 
         if (result.error) throw result.error;
 
-        const data = result.data as any;
+        const data = result.data;
         if (data) {
           setIsConnected(true);
           setConnectionId(data.id);
@@ -90,8 +90,8 @@ export const useShift4SalesAdapter = (restaurantId: string | null): POSAdapter =
       rawData: item.raw_data,
       syncedAt: item.synced_at,
       createdAt: item.created_at,
-      item_type: (item.item_type || 'sale') as 'comp' | 'discount' | 'other' | 'sale' | 'service_charge' | 'tax' | 'tip',
-      adjustment_type: (item.adjustment_type || undefined) as 'discount' | 'fee' | 'service_charge' | 'tax' | 'tip' | undefined,
+      item_type: (item.item_type || 'sale') as UnifiedSaleItem['item_type'],
+      adjustment_type: (item.adjustment_type || undefined) as UnifiedSaleItem['adjustment_type'],
     }));
   }, []);
 
@@ -132,11 +132,11 @@ export const useShift4SalesAdapter = (restaurantId: string | null): POSAdapter =
       }
 
       return totalSynced;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error syncing Shift4 sales:', error);
       toast({
         title: "Sync Error",
-        description: error.message || "Failed to sync Shift4 sales",
+        description: (error as Error).message || "Failed to sync Shift4 sales",
         variant: "destructive",
       });
       return 0;

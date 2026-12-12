@@ -8,9 +8,10 @@ import {
   CostType,
   EntryType 
 } from '@/types/operatingCosts';
+import type { Tables, TablesUpdate } from '@/integrations/supabase/types';
 
 // Map database row to domain model
-function mapRowToCost(row: any): OperatingCost {
+function mapRowToCost(row: Tables<'restaurant_operating_costs'>): OperatingCost {
   return {
     id: row.id,
     restaurantId: row.restaurant_id,
@@ -100,7 +101,7 @@ export function useOperatingCosts(restaurantId: string | null) {
   // Update an existing operating cost
   const updateMutation = useMutation({
     mutationFn: async ({ id, ...updates }: Partial<OperatingCostInput> & { id: string }) => {
-      const updateData: Record<string, any> = {};
+      const updateData: TablesUpdate<'restaurant_operating_costs'> = {};
       
       if (updates.name !== undefined) updateData.name = updates.name;
       if (updates.costType !== undefined) updateData.cost_type = updates.costType;

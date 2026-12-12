@@ -4,18 +4,7 @@ import {
   generateTestUser,
   exposeSupabaseHelpers,
 } from '../helpers/e2e-supabase';
-
-type EmployeeSeed = {
-  name: string;
-  email: string;
-  position: string;
-  status: string;
-};
-
-type WindowWithHelpers = Window & {
-  __getRestaurantId?: (userId?: string) => Promise<string | null> | string | null;
-  __insertEmployees?: (rows: EmployeeSeed[], restaurantId: string) => Promise<unknown>;
-};
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 /**
  * E2E coverage for accountless-employee detection in the invite flows
@@ -47,7 +36,7 @@ test.describe('accountless employee invite detection', () => {
     await signUpAndCreateRestaurant(page, owner);
 
     const restaurantId = await page.evaluate<string | null>(async () => {
-      const fn = (window as WindowWithHelpers).__getRestaurantId;
+      const fn = (window as unknown as E2EHelperWindow).__getRestaurantId;
       return fn ? await fn() : null;
     });
     expect(restaurantId).toBeTruthy();
@@ -56,7 +45,7 @@ test.describe('accountless employee invite detection', () => {
     const employeeEmail = generateTestUser('acct-chef').email;
     await page.evaluate(
       async ({ email, restId }) => {
-        const insert = (window as WindowWithHelpers).__insertEmployees;
+        const insert = (window as unknown as E2EHelperWindow).__insertEmployees;
         if (!insert) throw new Error('__insertEmployees helper not exposed');
         await insert(
           [{ name: 'Dana Prep', email, position: 'Chef', status: 'active' }],
@@ -133,9 +122,8 @@ test('the employee dialog invites into a custom role, and says so', async ({ pag
 
   await page.evaluate(
     async ({ roleName, roleDescription }) => {
-      // `any`: both are test-only globals attached by exposeSupabaseHelpers, no typed surface.
-      const supabase = (window as any).__supabase;
-      const restaurantId = await (window as any).__getRestaurantId();
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
+      const restaurantId = await (window as unknown as E2EHelperWindow).__getRestaurantId();
 
       const { data: role, error: roleError } = await supabase
         .from('roles')

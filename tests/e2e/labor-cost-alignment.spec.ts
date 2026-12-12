@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { randomUUID } from 'crypto';
 import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 const formatDate = (date: Date) => {
   const year = date.getFullYear();
@@ -25,7 +26,7 @@ test.describe('Labor cost alignment across Payroll and Dashboard', () => {
     await exposeSupabaseHelpers(page);
 
     const restaurantId = await page.evaluate(async () => {
-      const fn = (window as any).__getRestaurantId;
+      const fn = (window as unknown as E2EHelperWindow).__getRestaurantId;
       return fn ? await fn() : null;
     });
     expect(restaurantId).toBeTruthy();
@@ -65,8 +66,8 @@ test.describe('Labor cost alignment across Payroll and Dashboard', () => {
         clockIn,
         clockOut,
       }) => {
-        const insertEmployees = (window as any).__insertEmployees;
-        const insertTimePunches = (window as any).__insertTimePunches;
+        const insertEmployees = (window as unknown as E2EHelperWindow).__insertEmployees;
+        const insertTimePunches = (window as unknown as E2EHelperWindow).__insertTimePunches;
         if (!insertEmployees || !insertTimePunches) throw new Error('Supabase helpers not available');
 
         await insertEmployees(

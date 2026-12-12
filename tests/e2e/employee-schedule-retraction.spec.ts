@@ -39,8 +39,7 @@ async function setRestaurantTimezone(page: Page, restaurantId: string, timezone:
 /** The owner is also the employee, so one session can both publish and read the result. */
 async function seedSelfAsEmployeeWithShift(page: Page, restaurantId: string): Promise<void> {
   await page.evaluate(async ({ restId }) => {
-    // `window` has no type declarations for the test-only Supabase client exposeSupabaseHelpers attaches.
-    const supabase = (window as any).__supabase;
+    const supabase = (window as unknown as E2EHelperWindow).__supabase;
     const { data: { user } } = await supabase.auth.getUser();
     if (!user?.id) throw new Error('No authenticated user found');
 
@@ -131,8 +130,7 @@ test.describe('Employee schedule publish states', () => {
     await signUpAndCreateRestaurant(page, testUser);
     await exposeSupabaseHelpers(page);
 
-    // `window` has no type declarations for the test-only helpers exposeSupabaseHelpers attaches.
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
     expect(restaurantId).toBeTruthy();
 
     await setRestaurantTimezone(page, restaurantId, 'America/New_York');

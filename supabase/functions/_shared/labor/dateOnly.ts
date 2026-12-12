@@ -102,6 +102,20 @@ export function formatDateOnly(value: string, pattern = 'MMM d, yyyy'): string {
 }
 
 /**
+ * Like formatDateOnly, but it does not throw. It returns `value` unchanged
+ * when `value` is not a valid calendar day. A date input sends interim values
+ * such as `0002-12-03` while the user types a year, and render code must not
+ * throw on them.
+ */
+export function formatDateOnlySafe(value: string, pattern = 'MMM d, yyyy'): string {
+  try {
+    return formatDateOnly(value, pattern);
+  } catch {
+    return value;
+  }
+}
+
+/**
  * Convert a YYYY-MM-DD calendar-day string into an inclusive upper bound for
  * a `timestamptz` column filter. A bare 'yyyy-MM-dd' bound on `.lte()` reads
  * as midnight and drops the whole final day, so callers filtering a

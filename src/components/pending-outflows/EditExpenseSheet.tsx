@@ -22,10 +22,16 @@ import { useAttachments } from '@/hooks/useAttachments';
 import { SearchableSupplierSelector } from '@/components/SearchableSupplierSelector';
 import { SearchableAccountSelector } from '@/components/banking/SearchableAccountSelector';
 import { AttachmentRail, AttachmentViewer, type Attachment } from '@/components/attachments';
+import { InvoiceDateNote } from '@/components/pending-outflows/InvoiceDateNote';
+import { ExpenseDateConfirmDialog, type SaveOptions } from '@/components/pending-outflows/ExpenseDateConfirmDialog';
 import { useToast } from '@/hooks/use-toast';
+import { useExpenseDateCheck, useExpenseDateChecker } from '@/hooks/useExpenseDateCheck';
 import type { PendingOutflow, PaymentMethod, UpdatePendingOutflowInput } from '@/types/pending-outflows';
 import { Loader2, Trash2 } from 'lucide-react';
 import { cn, formatCurrency } from '@/lib/utils';
+
+const DATE_INPUT_ID = 'edit-expense-date';
+const DATE_NOTE_ID = 'edit-expense-date-note';
 
 interface EditExpenseSheetProps {
   expense: PendingOutflow | null;
@@ -55,6 +61,7 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
   const [viewerAttachment, setViewerAttachment] = useState<Attachment | null>(null);
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
   const [pendingVendorName, setPendingVendorName] = useState<string>('');
+  const [showDateConfirm, setShowDateConfirm] = useState(false);
   const [formData, setFormData] = useState<UpdatePendingOutflowInput>({
     vendor_name: '',
     payment_method: 'other',
@@ -100,6 +107,7 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
 
   const resetState = useCallback(() => {
     setSelectedSupplierId('');
+    setShowDateConfirm(false);
     setPendingVendorName('');
     setFormData({
       vendor_name: '',
@@ -118,6 +126,15 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
       resetState();
     }
   }, [open, resetState]);
+
+  // Check the date only when the user changes it. An old saved date gets no note.
+  const dateChanged = !!expense && !!formData.issue_date && formData.issue_date !== expense.issue_date;
+  const dateCheck = useExpenseDateCheck(dateChanged ? formData.issue_date : '');
+  const checkDateNow = useExpenseDateChecker();
+
+  const handleDateChange = (value: string) => {
+    setFormData((prev) => ({ ...prev, issue_date: value }));
+  };
 
   const handleSupplierChange = async (value: string, createNew?: boolean) => {
     setSelectedSupplierId(value);
@@ -147,7 +164,7 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = async ({ skipDateCheck = false, issueDateOverride }: SaveOptions = {}) => {
     if (!expense) return;
 
     if (!formData.vendor_name || formData.amount <= 0) {
@@ -159,13 +176,32 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
       return;
     }
 
+    // Check the date again here. The render value can be from before local midnight.
+    if (!skipDateCheck && checkDateNow(dateChanged ? formData.issue_date : '').level === 'confirm') {
+      setShowDateConfirm(true);
+      return;
+    }
+
+    // Build the payload here. formData in this closure can hold the old date.
+    const payload: UpdatePendingOutflowInput = {
+      ...formData,
+      issue_date: issueDateOverride ?? formData.issue_date,
+    };
+
     try {
       await updatePendingOutflow.mutateAsync({
         id: expense.id,
-        input: formData,
+        input: payload,
       });
+      setShowDateConfirm(false);
       onOpenChange(false);
     } catch (error) {
+      // "Use …" also changes the form date. Close the dialog, because its text
+      // shows the old date.
+      if (issueDateOverride) {
+        handleDateChange(issueDateOverride);
+        setShowDateConfirm(false);
+      }
       const errorMessage = error instanceof Error ? error.message : null;
       toast({
         title: 'Error',
@@ -274,13 +310,13 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
             {/* Date, Due Date, Payment Method */}
             <div className="grid grid-cols-3 gap-4">
               <div className="space-y-2">
-                <Label className="text-sm text-muted-foreground">Date</Label>
+                <Label htmlFor={DATE_INPUT_ID} className="text-sm text-muted-foreground">Date</Label>
                 <Input
+                  id={DATE_INPUT_ID}
                   type="date"
+                  aria-describedby={DATE_NOTE_ID}
                   value={formData.issue_date || ''}
-                  onChange={(e) =>
-                    setFormData((prev) => ({ ...prev, issue_date: e.target.value }))
-                  }
+                  onChange={(e) => handleDateChange(e.target.value)}
                 />
               </div>
 
@@ -319,6 +355,13 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
                   </SelectContent>
                 </Select>
               </div>
+
+              <InvoiceDateNote
+                id={DATE_NOTE_ID}
+                check={dateCheck}
+                date={formData.issue_date || ''}
+                onUseSuggestedDate={handleDateChange}
+              />
             </div>
 
             {/* Total Amount */}
@@ -411,7 +454,7 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
             >
               Cancel
             </Button>
-            <Button type="button" onClick={handleSave} disabled={isBusy}>
+            <Button type="button" onClick={() => handleSave()} disabled={isBusy}>
               {updatePendingOutflow.isPending && (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               )}
@@ -433,6 +476,15 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
           }] : []}
         />
       </SheetContent>
+      <ExpenseDateConfirmDialog
+        open={showDateConfirm && dateCheck.level === 'confirm'}
+        onOpenChange={setShowDateConfirm}
+        check={dateCheck}
+        date={formData.issue_date || ''}
+        isPending={updatePendingOutflow.isPending}
+        onUseSuggestedDate={(date) => handleSave({ skipDateCheck: true, issueDateOverride: date })}
+        onKeepDate={() => handleSave({ skipDateCheck: true })}
+      />
     </Sheet>
   );
 }

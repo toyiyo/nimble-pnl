@@ -9,6 +9,12 @@ import {
   fallbackModelFields,
   readServedModel,
 } from '../../supabase/functions/_shared/openrouter-models';
+import {
+  MODELS as ROUTER_MODELS,
+  getModel,
+  getMalformedFallbackModels,
+} from '../../supabase/functions/_shared/model-router';
+import { PREFERENCE_MODELS } from '../../supabase/functions/_shared/schedule-preference-llm';
 
 const RECEIPT_LIMITS: Record<string, number> = {
   'google/gemini-3.5-flash-lite': 32768,
@@ -166,5 +172,30 @@ describe('model id lists', () => {
         'anthropic/claude-3-haiku',
       ]),
     );
+  });
+});
+
+describe('router and preference model ids', () => {
+  it('router MODELS contains no retired id', () => {
+    const ids = ROUTER_MODELS.map((m) => m.id);
+    for (const retired of RETIRED_OPENROUTER_MODEL_IDS) {
+      expect(ids).not.toContain(retired);
+    }
+  });
+
+  it('PREFERENCE_MODELS contains no retired id', () => {
+    const ids = PREFERENCE_MODELS.map((m) => m.id);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const retired of RETIRED_OPENROUTER_MODEL_IDS) {
+      expect(ids).not.toContain(retired);
+    }
+  });
+
+  it('getMalformedFallbackModels includes anthropic/claude-haiku-5.5', () => {
+    expect(getMalformedFallbackModels()).toContain('anthropic/claude-haiku-5.5');
+  });
+
+  it('narrative routing selects anthropic/claude-haiku-5.5', () => {
+    expect(getModel({ routingKey: 'narrative' }).model).toBe('anthropic/claude-haiku-5.5');
   });
 });

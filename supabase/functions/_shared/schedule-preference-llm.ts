@@ -69,7 +69,7 @@ export interface PreferenceModelConfig {
 }
 
 export const PREFERENCE_MODELS: PreferenceModelConfig[] = [
-  { id: 'google/gemini-2.5-flash', perCallTimeoutMs: 25_000 },
+  { id: 'google/gemini-3.5-flash-lite', perCallTimeoutMs: 25_000 },
   { id: 'google/gemini-2.5-flash-lite', perCallTimeoutMs: 25_000 },
 ];
 

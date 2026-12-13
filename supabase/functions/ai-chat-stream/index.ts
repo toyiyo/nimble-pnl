@@ -10,6 +10,12 @@ import { isWebTool } from "../_shared/mcpWebToolDefs.ts";
 import { resolveRestaurantTimeZone } from "../_shared/timezone.ts";
 import { ymdInTimeZone } from "../_shared/restaurantDate.ts";
 import { logAICall, startStreamingSpan, type AICallMetadata } from "../_shared/braintrust.ts";
+import {
+  OPENROUTER_MAX_MODELS_PER_REQUEST,
+  fallbackModelFields,
+  nextModelQueue,
+  readServedModel,
+} from "../_shared/openrouter-models.ts";
 
 const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY') || '';
 const MAX_PROMPT_TOKENS = 100000;
@@ -82,12 +88,14 @@ interface ChatRequest {
  * Call OpenRouter API with streaming
  */
 async function callOpenRouter(
-  model: string,
+  models: string[],
   messages: ChatMessage[],
   tools: ToolDefinition[],
   restaurantId: string,
   signal?: AbortSignal
 ): Promise<ReadableStream> {
+  // OpenRouter tries the ids in order. The served id comes in each chunk.
+  const model = models.join(',');
   const metadata: AICallMetadata = {
     model: model,
     provider: 'openrouter',
@@ -108,7 +116,7 @@ async function callOpenRouter(
       'X-Title': 'EasyShiftHQ AI Assistant',
     },
     body: JSON.stringify({
-      model,
+      ...fallbackModelFields(models),
       messages: messages.map(m => ({
         role: m.role,
         content: m.content,
@@ -273,9 +281,19 @@ function createSSEStream(
         // Clear state at the start of each attempt to prevent partial data from previous attempts
         toolCalls = [];
         fullContent = '';
+        let servedModelKnown = false;
 
         try {
           for await (const chunk of parseSSEStream(currentStream, currentModel)) {
+            // The first chunk names the model that OpenRouter served.
+            if (!servedModelKnown) {
+              currentModel = readServedModel(chunk, currentModel);
+              servedModelKnown = true;
+              if (!triedModels.includes(currentModel)) {
+                triedModels.push(currentModel);
+              }
+            }
+
             const delta = chunk.choices?.[0]?.delta;
 
             if (!delta) continue;
@@ -383,7 +401,7 @@ function createSSEStream(
             console.log(`[OpenRouter] Retrying with MALFORMED fallback: ${fallbackModel}`);
 
             try {
-              currentStream = await callOpenRouter(fallbackModel, messages, tools, restaurantId);
+              currentStream = await callOpenRouter([fallbackModel], messages, tools, restaurantId);
               currentModel = fallbackModel;
               success = await processStream();
 
@@ -731,57 +749,49 @@ ${laborToolsPrompt}
       selectedModel = modelList[0];
     }
 
-    // Try models in order until one succeeds
+    // Send the models in groups of 3, with the selected model first.
+    // OpenRouter tries each id in a group in order.
     let openRouterStream: ReadableStream | null = null;
-    let lastError: Error | null = null;
+    let queue = [selectedModel, ...modelList.filter((m) => m !== selectedModel)];
     const attemptedModels: string[] = [];
 
-    for (const model of modelList) {
-      // Start with the selected model if it's in the list
-      const currentModel = attemptedModels.length === 0 && modelList.includes(selectedModel) 
-        ? selectedModel 
-        : model;
-      
-      // Skip if already attempted
-      if (attemptedModels.includes(currentModel)) {
-        continue;
-      }
+    while (queue.length > 0) {
+      const group = queue.slice(0, OPENROUTER_MAX_MODELS_PER_REQUEST);
+      const groupLabel = group.join(', ');
+      attemptedModels.push(...group);
 
-      attemptedModels.push(currentModel);
-      
-    try {
-        console.log(`[OpenRouter] Attempting model: ${currentModel} (${attemptedModels.length}/${modelList.length})`);
+      try {
+        console.log(`[OpenRouter] Attempting models: ${groupLabel} (${attemptedModels.length}/${modelList.length})`);
         const startTime = Date.now();
-        
+
         openRouterStream = await callOpenRouter(
-          currentModel,
+          group,
           messagesWithSystem,
           tools,
           projectRef
         );
-        
+
         const connectionTime = Date.now() - startTime;
-        console.log(`[OpenRouter] Successfully connected with model: ${currentModel} in ${connectionTime}ms`);
+        console.log(`[OpenRouter] Successfully connected with models: ${groupLabel} in ${connectionTime}ms`);
         break; // Success! Exit the loop
       } catch (error) {
-        lastError = error as Error;
         const errorMessage = error instanceof Error ? error.message : String(error);
-        
+
         // Check if this is a moderation error or other retryable error
         const isModeration = errorMessage.includes('MODERATION_ERROR') || errorMessage.includes('moderation') || errorMessage.includes('flagged');
         const is403 = errorMessage.includes('403');
         const is5xx = errorMessage.includes('500') || errorMessage.includes('502') || errorMessage.includes('503');
-        
+
         if (isModeration || is403) {
-          console.log(`[OpenRouter] Model ${currentModel} hit moderation/403 error, trying next model...`);
+          console.log(`[OpenRouter] Models ${groupLabel} hit moderation/403 error, trying next group...`);
         } else if (is5xx) {
-          console.error(`[OpenRouter] Model ${currentModel} hit server error (${errorMessage}), trying next model...`);
+          console.error(`[OpenRouter] Models ${groupLabel} hit server error (${errorMessage}), trying next group...`);
         } else {
-          console.error(`[OpenRouter] Model ${currentModel} failed:`, errorMessage);
+          console.error(`[OpenRouter] Models ${groupLabel} failed:`, errorMessage);
         }
-        
-        // Continue to next model in the list
-        continue;
+
+        // Every id in the group failed. Continue with the next ids.
+        queue = nextModelQueue(queue, group.length, null);
       }
     }
 
@@ -796,7 +806,8 @@ ${laborToolsPrompt}
 
     // Create SSE response stream
     const messageId = `msg_${Date.now()}`;
-    const selectedModelName = attemptedModels[attemptedModels.length - 1]; // Last attempted is the successful one
+    // The first id of the group that connected. processStream changes it to the served id.
+    const selectedModelName = queue[0];
     const sseStream = createSSEStream(
       openRouterStream,
       messageId,

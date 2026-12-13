@@ -21,6 +21,10 @@ interface ListedModel {
   architecture?: { input_modalities?: string[] };
 }
 
+interface EndpointsResponse {
+  data?: { endpoints?: unknown[] } | null;
+}
+
 async function getJson(path: string): Promise<unknown> {
   const res = await fetch(`${API}${path}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!res.ok) throw new Error(`GET ${path} returned HTTP ${res.status}`);
@@ -28,22 +32,14 @@ async function getJson(path: string): Promise<unknown> {
 }
 
 // The number of provider endpoints that serve the model. A retired id has 0.
-async function endpointCount(id: string): Promise<number> {
-  const body = (await getJson(`/models/${id}/endpoints`)) as {
-    data?: { endpoints?: unknown[] } | null;
-  };
-  return body.data?.endpoints?.length ?? 0;
-}
-
-// For the retired-id control only. OpenRouter can delete a slug fully and return 404.
-// A deleted slug has no live endpoint, so count 404 as 0 and do not fail the job.
-async function retiredEndpointCount(id: string): Promise<number> {
-  const res = await fetch(`${API}/models/${id}/endpoints`, {
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (res.status === 404) return 0;
-  if (!res.ok) throw new Error(`GET /models/${id}/endpoints returned HTTP ${res.status}`);
-  const body = (await res.json()) as { data?: { endpoints?: unknown[] } | null };
+// OpenRouter can delete a slug fully and return 404. Set notFoundAsZero only for
+// the retired-id control: a deleted slug has no live endpoint, so 404 counts as 0.
+async function endpointCount(id: string, { notFoundAsZero = false } = {}): Promise<number> {
+  const path = `/models/${id}/endpoints`;
+  const res = await fetch(`${API}${path}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (notFoundAsZero && res.status === 404) return 0;
+  if (!res.ok) throw new Error(`GET ${path} returned HTTP ${res.status}`);
+  const body = (await res.json()) as EndpointsResponse;
   return body.data?.endpoints?.length ?? 0;
 }
 
@@ -78,8 +74,9 @@ describe.skipIf(!LIVE)('OpenRouter live model check', () => {
     expect(listed.get(id)?.architecture?.input_modalities ?? []).toContain('image');
   });
 
-  // This control proves that the check can see a retired id.
+  // This control checks that each retired id has no live endpoint.
+  // A 404 also counts as retired, so this control does not prove the endpoints parse.
   it.each([...RETIRED_OPENROUTER_MODEL_IDS])('retired id %s has no live endpoint', async (id) => {
-    expect(await retiredEndpointCount(id)).toBe(0);
+    expect(await endpointCount(id, { notFoundAsZero: true })).toBe(0);
   }, TIMEOUT_MS + 5_000);
 });

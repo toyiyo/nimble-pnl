@@ -11,7 +11,9 @@ function readSource(name: string): string {
 
 function expectNoRetiredIds(source: string): void {
   for (const retired of RETIRED_OPENROUTER_MODEL_IDS) {
-    expect(source).not.toMatch(new RegExp(`["'\`]${retired.replace(/[./-]/g, '\\$&')}["'\`]`));
+    for (const quote of ['"', "'", '`']) {
+      expect(source).not.toContain(`${quote}${retired}${quote}`);
+    }
   }
 }
 

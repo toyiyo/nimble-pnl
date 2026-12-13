@@ -16,7 +16,9 @@ describe.each(OCR_FUNCTIONS)('%s OpenRouter request shape', (name) => {
 
   it('contains no retired model id', () => {
     for (const retired of RETIRED_OPENROUTER_MODEL_IDS) {
-      expect(source).not.toMatch(new RegExp(`["'\`]${retired.replace(/[./-]/g, '\\$&')}["'\`]`));
+      for (const quote of ['"', "'", '`']) {
+        expect(source).not.toContain(`${quote}${retired}${quote}`);
+      }
     }
   });
 

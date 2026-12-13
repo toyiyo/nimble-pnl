@@ -5,6 +5,7 @@ import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { describeStorageError, UPLOAD_ERROR_TOAST_DURATION } from '@/lib/storageError';
 import type { Json } from '@/integrations/supabase/types';
 import { uploadBlobBytes } from '@/lib/storageUpload';
+import type { ProcessExpenseInvoiceResponse } from '@/lib/invoiceDateCheck';
 
 export interface ExpenseInvoiceUpload {
   id: string;
@@ -115,7 +116,10 @@ export const useExpenseInvoiceUpload = () => {
     }
   };
 
-  const processInvoice = async (invoiceUploadId: string, file: File) => {
+  const processInvoice = async (
+    invoiceUploadId: string,
+    file: File,
+  ): Promise<ProcessExpenseInvoiceResponse | null> => {
     if (!selectedRestaurant?.restaurant_id) {
       toast({
         title: 'Error',
@@ -188,7 +192,7 @@ export const useExpenseInvoiceUpload = () => {
           throw error;
         }
 
-        return data;
+        return data as ProcessExpenseInvoiceResponse;
       } catch (error: any) {
         if (timeoutId !== undefined) {
           clearTimeout(timeoutId);

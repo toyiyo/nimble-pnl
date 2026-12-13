@@ -8,6 +8,7 @@ import {
   nextModelQueue,
   fallbackModelFields,
   readServedModel,
+  formatModelGroup,
 } from '../../supabase/functions/_shared/openrouter-models';
 import {
   MODELS as ROUTER_MODELS,
@@ -150,6 +151,13 @@ describe('readServedModel', () => {
     expect(readServedModel({}, 'fb')).toBe('fb');
     expect(readServedModel({ model: 42 }, 'fb')).toBe('fb');
     expect(readServedModel({ model: '' }, 'fb')).toBe('fb');
+  });
+});
+
+describe('formatModelGroup', () => {
+  it('joins the ids in brackets', () => {
+    expect(formatModelGroup(['a/x', 'b/y'])).toBe('[a/x, b/y]');
+    expect(formatModelGroup(['a/x'])).toBe('[a/x]');
   });
 });
 

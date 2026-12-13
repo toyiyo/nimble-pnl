@@ -13,6 +13,7 @@ import {
 import {
   BANK_STATEMENT_MODEL_IDS,
   fallbackModelFields,
+  formatModelGroup,
   groupModelsForRequests,
   readServedModel,
   type ModelRequestGroup,
@@ -251,7 +252,7 @@ const MAX_FILE_SIZE_BYTES = MAX_BANK_STATEMENT_BYTES;
 const MAX_FILE_SIZE_MB = MAX_FILE_SIZE_BYTES / (1024 * 1024);
 
 function buildRequestBody(group: ModelRequestGroup, pdfData: string) {
-  console.log(`📊 Token limit for [${group.models.join(", ")}]: ${group.maxTokens}`);
+  console.log(`📊 Token limit for ${formatModelGroup(group.models)}: ${group.maxTokens}`);
 
   return {
     ...fallbackModelFields(group.models),
@@ -416,7 +417,7 @@ async function callModelGroup(
   restaurantId?: string,
 ): Promise<ModelCallResult | null> {
   const primary = group.models[0];
-  const label = `[${group.models.join(", ")}]`;
+  const label = formatModelGroup(group.models);
   let retryCount = 0;
 
   while (retryCount < MAX_ATTEMPTS_PER_GROUP) {
@@ -601,12 +602,12 @@ serve(async (req) => {
     const pdfBase64Data = download.dataUrl;
     console.log(`✅ PDF loaded from storage: ${(download.byteLength / (1024 * 1024)).toFixed(2)}MB in ${Date.now() - startTime}ms`);
 
-    console.log(`🏦 Processing bank statement with model groups: ${MODEL_GROUPS.map((g) => `[${g.models.join(", ")}]`).join(" -> ")}`);
+    console.log(`🏦 Processing bank statement with model groups: ${MODEL_GROUPS.map((g) => formatModelGroup(g.models)).join(" -> ")}`);
 
     let finalResult: ModelCallResult | undefined;
 
     for (const group of MODEL_GROUPS) {
-      console.log(`🚀 Trying [${group.models.join(", ")}]...`);
+      console.log(`🚀 Trying ${formatModelGroup(group.models)}...`);
 
       const result = await callModelGroup(group, pdfBase64Data, openRouterApiKey, restaurantId);
 
@@ -615,7 +616,7 @@ serve(async (req) => {
         break;
       }
 
-      console.log(`⚠️ [${group.models.join(", ")}] failed, trying next group...`);
+      console.log(`⚠️ ${formatModelGroup(group.models)} failed, trying next group...`);
     }
 
     if (!finalResult) {

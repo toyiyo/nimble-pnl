@@ -19,6 +19,7 @@ import {
 import {
   DOCUMENT_OCR_MODEL_IDS,
   fallbackModelFields,
+  formatModelGroup,
   groupModelsForRequests,
   readServedModel,
   type ModelRequestGroup,
@@ -339,7 +340,7 @@ const MODEL_GROUPS: ModelRequestGroup[] = groupModelsForRequests(
 
 // Helper function to build consistent request bodies
 function buildRequestBody(group: ModelRequestGroup, isPDF: boolean, mediaData: string): OpenRouterRequestBody {
-  console.log(`📊 Token limit for [${group.models.join(", ")}]: ${group.maxTokens}`);
+  console.log(`📊 Token limit for ${formatModelGroup(group.models)}: ${group.maxTokens}`);
 
   const requestBody: OpenRouterRequestBody = {
     ...fallbackModelFields(group.models),
@@ -529,7 +530,7 @@ async function callModelGroup(
   restaurantId?: string,
 ): Promise<ModelCallResult | null> {
   const primary = group.models[0];
-  const label = `[${group.models.join(", ")}]`;
+  const label = formatModelGroup(group.models);
   let retryCount = 0;
 
   while (retryCount < MAX_ATTEMPTS_PER_GROUP) {
@@ -691,14 +692,14 @@ serve(async (req) => {
       return jsonResponse({ error: "Unsupported document source" }, 400);
     }
 
-    console.log(`🧾 Processing receipt with model groups: ${MODEL_GROUPS.map((g) => `[${g.models.join(", ")}]`).join(" -> ")}`);
+    console.log(`🧾 Processing receipt with model groups: ${MODEL_GROUPS.map((g) => formatModelGroup(g.models)).join(" -> ")}`);
     console.log("📸 Document type:", isProcessingPDF ? "PDF" : "Base64 image", "size:", mediaData.length, "characters");
 
     let finalResult: ModelCallResult | undefined;
 
     // Try the request groups in order
     for (const group of MODEL_GROUPS) {
-      console.log(`🚀 Trying [${group.models.join(", ")}]...`);
+      console.log(`🚀 Trying ${formatModelGroup(group.models)}...`);
 
       const result = await callModelGroup(group, isProcessingPDF, mediaData, openRouterApiKey, restaurantId);
 
@@ -707,7 +708,7 @@ serve(async (req) => {
         break;
       }
 
-      console.log(`⚠️ [${group.models.join(", ")}] failed, trying next group...`);
+      console.log(`⚠️ ${formatModelGroup(group.models)} failed, trying next group...`);
     }
 
     // If all models failed

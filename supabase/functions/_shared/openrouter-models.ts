@@ -94,3 +94,8 @@ export function readServedModel(payload: unknown, fallback: string): string {
   }
   return fallback;
 }
+
+// A log label for a request group, for example "[a, b]".
+export function formatModelGroup(models: readonly string[]): string {
+  return `[${models.join(', ')}]`;
+}

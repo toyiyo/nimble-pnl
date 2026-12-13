@@ -6,6 +6,7 @@ import { logAICall } from "../_shared/braintrust.ts";
 import {
   DOCUMENT_OCR_MODEL_IDS,
   fallbackModelFields,
+  formatModelGroup,
   groupModelsForRequests,
   readServedModel,
   type ModelRequestGroup,
@@ -363,7 +364,7 @@ interface CallModelOptions {
 // Call one request group with retries. OpenRouter falls back inside the group.
 async function callModelGroup(options: CallModelOptions): Promise<Response | null> {
   const { group, isPDF, mediaData, textContent, fileName, openRouterApiKey, restaurantId } = options;
-  const label = `[${group.models.join(", ")}]`;
+  const label = formatModelGroup(group.models);
   let retryCount = 0;
 
   while (retryCount < MAX_ATTEMPTS_PER_GROUP) {
@@ -586,7 +587,7 @@ serve(async (req) => {
     let finalGroup: ModelRequestGroup | undefined;
 
     for (const group of MODEL_GROUPS) {
-      console.log(`🚀 Trying [${group.models.join(", ")}]...`);
+      console.log(`🚀 Trying ${formatModelGroup(group.models)}...`);
       const response = await callModelGroup({
         group,
         isPDF: isProcessingPDF,
@@ -602,7 +603,7 @@ serve(async (req) => {
         finalGroup = group;
         break;
       }
-      console.log(`⚠️ [${group.models.join(", ")}] failed, trying next...`);
+      console.log(`⚠️ ${formatModelGroup(group.models)} failed, trying next...`);
     }
 
     if (!finalResponse || !finalGroup) {

@@ -164,6 +164,22 @@ const getCategoryQuickFills = (category: string | undefined): CategoryQuickFill[
   return built;
 };
 
+/** Downloads the receipt file with the user's token. Returns null on any failure. */
+async function fetchReceiptFileBlob(url: string): Promise<Blob | null> {
+  try {
+    const { supabase } = await import('@/integrations/supabase/client');
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) return null;
+    const response = await fetch(url, {
+      headers: { 'Authorization': `Bearer ${session.access_token}` },
+    });
+    return response.ok ? await response.blob() : null;
+  } catch (error) {
+    console.error('Error fetching receipt file:', error);
+    return null;
+  }
+}
+
 export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({ 
   receiptId, 
   onImportComplete 
@@ -295,25 +311,10 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
     
     // Fetch receipt file with auth
     if (details?.raw_file_url) {
-      try {
-        const { supabase } = await import('@/integrations/supabase/client');
-        const { data: { session } } = await supabase.auth.getSession();
-        
-        if (session?.access_token) {
-          const response = await fetch(details.raw_file_url, {
-            headers: { 'Authorization': `Bearer ${session.access_token}` },
-          });
-          
-          if (response.ok) {
-            const blob = await response.blob();
-            // A different receipt opened during the download. Drop this file.
-            if (currentReceiptIdRef.current !== requestedReceiptId) return;
-            setFileBlobUrl(URL.createObjectURL(blob));
-          }
-        }
-      } catch (error) {
-        console.error('Error fetching receipt file:', error);
-      }
+      const blob = await fetchReceiptFileBlob(details.raw_file_url);
+      // A different receipt opened during the download. Drop this file.
+      if (currentReceiptIdRef.current !== requestedReceiptId) return;
+      if (blob) setFileBlobUrl(URL.createObjectURL(blob));
     }
     
     if (currentReceiptIdRef.current !== requestedReceiptId) return;

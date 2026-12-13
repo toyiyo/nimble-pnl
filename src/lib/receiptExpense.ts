@@ -80,7 +80,18 @@ export const MAX_EXPENSE_AMOUNT = 9_999_999_999_999.99;
 
 // Digits with an optional decimal part. Commas are allowed only as thousands separators
 // (groups of 3 digits), so '1,5' and '1.234,56' do not parse to a wrong value.
-const PLAIN_DECIMAL = /^(\d+|\d{1,3}(,\d{3})+)(\.\d*)?$|^\.\d+$/;
+const PLAIN_INTEGER = /^\d+$/;
+const GROUPED_INTEGER = /^\d{1,3}(,\d{3})+$/;
+const FRACTION_DIGITS = /^\d*$/;
+
+function isPlainDecimal(text: string): boolean {
+  const [intText, fracText, ...rest] = text.split('.');
+  if (rest.length > 0) return false;
+  if (fracText !== undefined && !FRACTION_DIGITS.test(fracText)) return false;
+  // '.5' is valid, but '.' and '' are not.
+  if (intText === '') return Boolean(fracText);
+  return PLAIN_INTEGER.test(intText) || GROUPED_INTEGER.test(intText);
+}
 
 /**
  * Parses a user-typed amount and rounds it to cents, the same as NUMERIC(15,2).
@@ -89,7 +100,7 @@ const PLAIN_DECIMAL = /^(\d+|\d{1,3}(,\d{3})+)(\.\d*)?$|^\.\d+$/;
  */
 export function parseExpenseAmount(value: string): number | null {
   const cleaned = value.replace(/[\s$]/g, '');
-  if (!PLAIN_DECIMAL.test(cleaned)) return null;
+  if (!isPlainDecimal(cleaned)) return null;
   // Round the decimal text, not a binary float: 1.005 * 100 is 100.49999 in floating point.
   const [intText, fracText = ''] = cleaned.replace(/,/g, '').split('.');
   const digits = `${fracText}000`;

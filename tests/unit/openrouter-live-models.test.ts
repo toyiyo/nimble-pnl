@@ -35,6 +35,18 @@ async function endpointCount(id: string): Promise<number> {
   return body.data?.endpoints?.length ?? 0;
 }
 
+// For the retired-id control only. OpenRouter can delete a slug fully and return 404.
+// A deleted slug has no live endpoint, so count 404 as 0 and do not fail the job.
+async function retiredEndpointCount(id: string): Promise<number> {
+  const res = await fetch(`${API}/models/${id}/endpoints`, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (res.status === 404) return 0;
+  if (!res.ok) throw new Error(`GET /models/${id}/endpoints returned HTTP ${res.status}`);
+  const body = (await res.json()) as { data?: { endpoints?: unknown[] } | null };
+  return body.data?.endpoints?.length ?? 0;
+}
+
 const routerIds = ROUTER_MODELS.map((m) => m.id);
 const preferenceIds = PREFERENCE_MODELS.map((m) => m.id);
 const allIds = [
@@ -68,6 +80,6 @@ describe.skipIf(!LIVE)('OpenRouter live model check', () => {
 
   // This control proves that the check can see a retired id.
   it.each([...RETIRED_OPENROUTER_MODEL_IDS])('retired id %s has no live endpoint', async (id) => {
-    expect(await endpointCount(id)).toBe(0);
+    expect(await retiredEndpointCount(id)).toBe(0);
   }, TIMEOUT_MS + 5_000);
 });

@@ -13,6 +13,7 @@ import { logAICall, startStreamingSpan, type AICallMetadata } from "../_shared/b
 import {
   OPENROUTER_MAX_MODELS_PER_REQUEST,
   fallbackModelFields,
+  formatModelGroup,
   nextModelQueue,
   readServedModel,
 } from "../_shared/openrouter-models.ts";
@@ -757,7 +758,7 @@ ${laborToolsPrompt}
 
     while (queue.length > 0) {
       const group = queue.slice(0, OPENROUTER_MAX_MODELS_PER_REQUEST);
-      const groupLabel = group.join(', ');
+      const groupLabel = formatModelGroup(group);
       attemptedModels.push(...group);
 
       try {

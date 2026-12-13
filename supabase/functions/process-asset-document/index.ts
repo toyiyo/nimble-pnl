@@ -582,7 +582,7 @@ serve(async (req) => {
       }
     }
 
-    // Try models in order
+    // Try each request group in order. OpenRouter tries the models inside one group.
     let finalResponse: Response | undefined;
     let finalGroup: ModelRequestGroup | undefined;
 

@@ -41,6 +41,7 @@ import { MODELS } from "../_shared/model-router.ts";
 import {
   OPENROUTER_MAX_MODELS_PER_REQUEST,
   fallbackModelFields,
+  formatModelGroup,
   nextModelQueue,
   readServedModel,
 } from "../_shared/openrouter-models.ts";
@@ -1608,7 +1609,7 @@ Provide insights in the following format. Be specific with numbers and actionabl
 
   while (queue.length > 0) {
     const group = queue.slice(0, OPENROUTER_MAX_MODELS_PER_REQUEST);
-    const groupLabel = group.join(', ');
+    const groupLabel = formatModelGroup(group);
     // null = every id in the group failed. Otherwise the id that OpenRouter served.
     let servedId: string | null = null;
     attempt += 1;

@@ -111,4 +111,27 @@ test.describe('Receipt to expense', () => {
     expect(linked.status).toBe('imported');
     expect(linked.pending_outflow).toMatchObject({ amount: TOTAL, vendor_name: VENDOR });
   });
+
+  test('the import button fits at a 390px width with the expense label', async ({ page }) => {
+    const user = generateTestUser('receipt-expense-mobile');
+    const restaurantId = await signUpAndCreateRestaurant(page, user);
+    await seedProcessedReceipt(restaurantId);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/receipt-import');
+    await page.getByRole('tab', { name: 'Receipt History' }).click();
+    const receiptRow = page.getByRole('listitem', { name: new RegExp(`Receipt from ${VENDOR}`) });
+    await expect(receiptRow).toBeVisible({ timeout: 10000 });
+    await receiptRow.click();
+
+    await page.getByLabel('Also add as expense').click();
+    const importButton = page.getByRole('button', { name: 'Import + add expense' });
+    await expect(importButton).toBeVisible();
+
+    // The full button is on screen. A clipped button hides the end of the label.
+    const box = await importButton.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  });
 });

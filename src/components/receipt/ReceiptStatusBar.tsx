@@ -72,9 +72,9 @@ export const ReceiptStatusBar: React.FC<ReceiptStatusBarProps> = ({
 
   return (
     <div className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm border-b px-6 py-4 space-y-3">
-      {/* Header row */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
+      {/* Header row. It wraps on a narrow screen, so the import button stays on screen. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-4">
           <div>
             <span className="font-semibold text-lg">{vendorName || 'Receipt'}</span>
             {purchaseDate && (
@@ -86,7 +86,7 @@ export const ReceiptStatusBar: React.FC<ReceiptStatusBarProps> = ({
           </div>
         </div>
         
-        <div className="flex items-center gap-3">
+        <div className="ml-auto flex items-center gap-3">
           <Button
             variant="ghost"
             size="sm"

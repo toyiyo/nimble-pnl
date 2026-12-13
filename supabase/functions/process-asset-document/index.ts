@@ -3,6 +3,13 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { logAICall } from "../_shared/braintrust.ts";
+import {
+  DOCUMENT_OCR_MODEL_IDS,
+  fallbackModelFields,
+  groupModelsForRequests,
+  readServedModel,
+  type ModelRequestGroup,
+} from "../_shared/openrouter-models.ts";
 
 interface AssetDocumentRequest {
   documentId: string;
@@ -188,37 +195,9 @@ CRITICAL RULES:
 - Match category as closely as possible; use "Other" only as last resort
 - Always include quantity (default 1) and unitCost for every item`;
 
-// Model configurations (same as process-receipt for consistency)
-const MODELS = [
-  {
-    name: "Gemini 2.5 Flash",
-    id: "google/gemini-2.5-flash",
-    systemPrompt: "You are an expert document parser for restaurant equipment purchases. Extract asset details precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Llama 4 Maverick",
-    id: "meta-llama/llama-4-maverick",
-    systemPrompt: "You are an expert document parser for restaurant equipment purchases. Extract asset details precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Gemma 3 27B",
-    id: "google/gemma-3-27b-it",
-    systemPrompt: "You are an expert document parser for restaurant equipment purchases. Extract asset details precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "GPT-4.1 Nano",
-    id: "openai/gpt-4.1-nano",
-    systemPrompt: "You are an expert document parser for restaurant equipment purchases. Extract asset details precisely and return valid JSON only.",
-    maxRetries: 1,
-  }
-];
-
 // Model token limits
 const MODEL_TOKEN_LIMITS: Record<string, number> = {
-  "google/gemini-2.5-flash": 32768,
+  "google/gemini-3.5-flash-lite": 32768,
   "meta-llama/llama-4-maverick": 8192,
   "google/gemma-3-27b-it": 16384,
   "openai/gpt-4.1-nano": 16384,
@@ -226,9 +205,25 @@ const MODEL_TOKEN_LIMITS: Record<string, number> = {
 
 const DEFAULT_MAX_TOKENS = 8192;
 
+// Requested max tokens. Each group clamps it to the provider limits.
+const REQUESTED_MAX_TOKENS = 16000;
+
+// The system prompt is the same for every model.
+const SYSTEM_PROMPT = "You are an expert document parser for restaurant equipment purchases. Extract asset details precisely and return valid JSON only.";
+
+// Attempts for each group. Only HTTP 429 causes a second attempt.
+const MAX_ATTEMPTS_PER_GROUP = 2;
+
+// Request groups in priority order. OpenRouter tries the ids of a group in order.
+const MODEL_GROUPS: ModelRequestGroup[] = groupModelsForRequests(
+  DOCUMENT_OCR_MODEL_IDS,
+  REQUESTED_MAX_TOKENS,
+  MODEL_TOKEN_LIMITS,
+  DEFAULT_MAX_TOKENS,
+);
+
 interface BuildRequestOptions {
-  modelId: string;
-  systemPrompt: string;
+  group: ModelRequestGroup;
   isPDF: boolean;
   mediaData?: string;
   textContent?: string;
@@ -236,20 +231,18 @@ interface BuildRequestOptions {
 }
 
 function buildRequestBody(options: BuildRequestOptions): Record<string, unknown> {
-  const { modelId, systemPrompt, isPDF, mediaData, textContent, fileName } = options;
-  const modelMaxLimit = MODEL_TOKEN_LIMITS[modelId] || DEFAULT_MAX_TOKENS;
-  const clampedMaxTokens = Math.min(16000, modelMaxLimit);
+  const { group, isPDF, mediaData, textContent, fileName } = options;
 
   // Text-based extraction (CSV, XML, etc.)
   if (textContent) {
     const prompt = `${TEXT_EXTRACTION_PROMPT}\n\n--- FILE: ${fileName || 'data.txt'} ---\n${textContent}\n--- END FILE ---`;
     return {
-      model: modelId,
+      ...fallbackModelFields(group.models),
       messages: [
-        { role: "system", content: systemPrompt },
+        { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: prompt },
       ],
-      max_tokens: clampedMaxTokens,
+      max_tokens: group.maxTokens,
       temperature: 0.1,
       stream: true,
     };
@@ -257,9 +250,9 @@ function buildRequestBody(options: BuildRequestOptions): Record<string, unknown>
 
   // Image/PDF-based extraction
   const requestBody: Record<string, unknown> = {
-    model: modelId,
+    ...fallbackModelFields(group.models),
     messages: [
-      { role: "system", content: systemPrompt },
+      { role: "system", content: SYSTEM_PROMPT },
       {
         role: "user",
         content: [
@@ -270,7 +263,7 @@ function buildRequestBody(options: BuildRequestOptions): Record<string, unknown>
         ],
       },
     ],
-    max_tokens: clampedMaxTokens,
+    max_tokens: group.maxTokens,
     temperature: 0.1,
     stream: true,
   };
@@ -284,13 +277,18 @@ function buildRequestBody(options: BuildRequestOptions): Record<string, unknown>
   return requestBody;
 }
 
-async function processStreamedResponse(response: Response): Promise<string> {
+// fallbackModel is the group primary. The served model comes from the first chunk.
+async function processStreamedResponse(
+  response: Response,
+  fallbackModel: string,
+): Promise<{ content: string; servedModel: string }> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error('Response body is not readable');
 
   const decoder = new TextDecoder();
   let buffer = '';
   let completeContent = '';
+  let servedModel: string | null = null;
 
   try {
     while (true) {
@@ -314,6 +312,8 @@ async function processStreamedResponse(response: Response): Promise<string> {
 
           try {
             const parsed = JSON.parse(data);
+            // Read the served model from the first chunk
+            if (servedModel === null) servedModel = readServedModel(parsed, fallbackModel);
             if (parsed.error) throw new Error(parsed.error.message || 'Stream error');
             const content = parsed.choices?.[0]?.delta?.content;
             if (content) completeContent += content;
@@ -323,7 +323,7 @@ async function processStreamedResponse(response: Response): Promise<string> {
         }
       }
     }
-    return completeContent;
+    return { content: completeContent, servedModel: servedModel ?? fallbackModel };
   } finally {
     reader.cancel();
   }
@@ -351,7 +351,7 @@ function repairTruncatedJSON(jsonContent: string): string {
 }
 
 interface CallModelOptions {
-  modelConfig: typeof MODELS[0];
+  group: ModelRequestGroup;
   isPDF: boolean;
   mediaData?: string;
   textContent?: string;
@@ -360,17 +360,18 @@ interface CallModelOptions {
   restaurantId: string;
 }
 
-async function callModel(options: CallModelOptions): Promise<Response | null> {
-  const { modelConfig, isPDF, mediaData, textContent, fileName, openRouterApiKey, restaurantId } = options;
+// Call one request group with retries. OpenRouter falls back inside the group.
+async function callModelGroup(options: CallModelOptions): Promise<Response | null> {
+  const { group, isPDF, mediaData, textContent, fileName, openRouterApiKey, restaurantId } = options;
+  const label = `[${group.models.join(", ")}]`;
   let retryCount = 0;
 
-  while (retryCount < modelConfig.maxRetries) {
+  while (retryCount < MAX_ATTEMPTS_PER_GROUP) {
     try {
-      console.log(`🔄 ${modelConfig.name} attempt ${retryCount + 1}/${modelConfig.maxRetries}...`);
+      console.log(`🔄 ${label} attempt ${retryCount + 1}/${MAX_ATTEMPTS_PER_GROUP}...`);
 
       const requestBody = buildRequestBody({
-        modelId: modelConfig.id,
-        systemPrompt: modelConfig.systemPrompt,
+        group,
         isPDF,
         mediaData,
         textContent,
@@ -389,30 +390,24 @@ async function callModel(options: CallModelOptions): Promise<Response | null> {
       });
 
       if (response.ok) {
-        console.log(`✅ ${modelConfig.name} succeeded`);
-        logAICall(
-          'process-asset-document:success',
-          { model: modelConfig.id, isPDF },
-          { status: 'success' },
-          { model: modelConfig.id, provider: "openrouter", restaurant_id: restaurantId, edge_function: 'process-asset-document', success: true, status_code: 200, stream: false, attempt: retryCount + 1 },
-          null
-        );
+        console.log(`✅ ${label} responded`);
+        // The success log comes after the stream, with the served model.
         return response;
       }
 
-      if (response.status === 429 && retryCount < modelConfig.maxRetries - 1) {
-        console.log(`🔄 ${modelConfig.name} rate limited, waiting...`);
+      if (response.status === 429 && retryCount < MAX_ATTEMPTS_PER_GROUP - 1) {
+        console.log(`🔄 ${label} rate limited, waiting...`);
         await new Promise(r => setTimeout(r, Math.pow(2, retryCount + 1) * 1000));
         retryCount++;
       } else {
         const errorText = await response.text();
-        console.error(`❌ ${modelConfig.name} failed:`, response.status, errorText);
+        console.error(`❌ ${label} failed:`, response.status, errorText);
         break;
       }
     } catch (error) {
-      console.error(`❌ ${modelConfig.name} error:`, error);
+      console.error(`❌ ${label} error:`, error);
       retryCount++;
-      if (retryCount < modelConfig.maxRetries) {
+      if (retryCount < MAX_ATTEMPTS_PER_GROUP) {
         await new Promise(r => setTimeout(r, Math.pow(2, retryCount) * 1000));
       }
     }
@@ -588,11 +583,12 @@ serve(async (req) => {
 
     // Try models in order
     let finalResponse: Response | undefined;
+    let finalGroup: ModelRequestGroup | undefined;
 
-    for (const modelConfig of MODELS) {
-      console.log(`🚀 Trying ${modelConfig.name}...`);
-      const response = await callModel({
-        modelConfig,
+    for (const group of MODEL_GROUPS) {
+      console.log(`🚀 Trying [${group.models.join(", ")}]...`);
+      const response = await callModelGroup({
+        group,
         isPDF: isProcessingPDF,
         mediaData: isTextExtraction ? undefined : pdfBase64Data,
         textContent: isTextExtraction ? textContent : undefined,
@@ -603,12 +599,13 @@ serve(async (req) => {
 
       if (response) {
         finalResponse = response;
+        finalGroup = group;
         break;
       }
-      console.log(`⚠️ ${modelConfig.name} failed, trying next...`);
+      console.log(`⚠️ [${group.models.join(", ")}] failed, trying next...`);
     }
 
-    if (!finalResponse || !finalResponse.ok) {
+    if (!finalResponse || !finalGroup) {
       return new Response(
         JSON.stringify({ success: false, error: "All AI models failed. Please try again later." }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 }
@@ -616,7 +613,16 @@ serve(async (req) => {
     }
 
     // Process streaming response
-    const content = await processStreamedResponse(finalResponse);
+    const { content, servedModel } = await processStreamedResponse(finalResponse, finalGroup.models[0]);
+
+    // Log the success with the served model, because billing uses it
+    logAICall(
+      'process-asset-document:success',
+      { model: servedModel, isPDF: isProcessingPDF },
+      { status: 'success' },
+      { model: servedModel, provider: "openrouter", restaurant_id: restaurantId, edge_function: 'process-asset-document', success: true, status_code: 200, stream: true, attempt: 1 },
+      null
+    );
 
     if (!content || content.trim().length === 0) {
       return new Response(

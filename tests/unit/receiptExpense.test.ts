@@ -142,6 +142,16 @@ describe('parseExpenseAmount', () => {
     expect(parseExpenseAmount('12.344')).toBe(12.34);
     expect(parseExpenseAmount('12.346')).toBe(12.35);
   });
+
+  it('rounds a half cent up, the same as NUMERIC round()', () => {
+    expect(parseExpenseAmount('1.005')).toBe(1.01);
+    expect(parseExpenseAmount('4.015')).toBe(4.02);
+    expect(parseExpenseAmount('1.125')).toBe(1.13);
+    expect(parseExpenseAmount('0.995')).toBe(1);
+    expect(parseExpenseAmount('.005')).toBe(0.01);
+    expect(parseExpenseAmount('0.004')).toBe(0);
+    expect(parseExpenseAmount('7.')).toBe(7);
+  });
 });
 
 describe('receiptExpenseAmount', () => {

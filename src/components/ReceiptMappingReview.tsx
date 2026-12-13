@@ -18,7 +18,12 @@ import { useStableHandlers } from '@/hooks/useStableHandlers';
 import { SearchableSupplierSelector } from '@/components/SearchableSupplierSelector';
 import { ReceiptStatusBar, ReceiptItemRow, ReceiptBatchActions } from '@/components/receipt';
 import type { CategoryQuickFill } from '@/components/receipt/ReceiptItemRow';
-import { ReceiptExpenseSection, type ReceiptExpenseSectionMode } from '@/components/receipt/ReceiptExpenseSection';
+import {
+  DATE_ERROR_ID,
+  ReceiptExpenseSection,
+  VENDOR_ERROR_ID,
+  type ReceiptExpenseSectionMode,
+} from '@/components/receipt/ReceiptExpenseSection';
 import { ReceiptImagePanel } from '@/components/receipt-import/ReceiptImagePanel';
 import {
   Package, CalendarIcon,
@@ -234,6 +239,8 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
 
   const isPDF = receiptDetails?.file_name?.toLowerCase().endsWith('.pdf') || false;
   const isImported = receiptDetails?.status === 'imported';
+  // After import the vendor is read-only. A blank vendor stays editable, because an expense needs one.
+  const isVendorLocked = isImported && Boolean(receiptDetails?.vendor_name?.trim());
 
   // Declared before the load effect, because loadData writes the amount after this reset.
   useEffect(() => {
@@ -632,7 +639,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   /** Creates the expense with the current vendor and date. Returns the amount. */
   const createReceiptExpense = async (): Promise<number> => {
     const amount = parseExpenseAmount(expenseDraft.amount) ?? 0;
-    await createExpense.mutateAsync({
+    const expenseId = await createExpense.mutateAsync({
       receiptId,
       vendorName: receiptDetails?.vendor_name ?? '',
       amount,
@@ -641,13 +648,24 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
       paymentMethod: expenseDraft.paymentMethod,
       referenceNumber: expenseDraft.referenceNumber,
     });
+    // Keep the new link in local state. If the refetch fails, the form must not offer a second save.
+    setReceiptDetails(prev =>
+      prev ? { ...prev, pending_outflow: { id: expenseId, amount, status: 'pending' } } : prev,
+    );
     return amount;
   };
 
-  /** Refetches only the receipt details. Do not call loadData(): it shows the skeleton. */
+  /**
+   * Refetches only the receipt details. Do not call loadData(): it shows the skeleton.
+   * A local 'imported' status stays: the status write can fail after the stock import succeeds,
+   * and a second import adds the stock again.
+   */
   const refreshReceiptDetails = async () => {
     const details = await getReceiptDetails(receiptId);
-    if (details) setReceiptDetails(details);
+    if (!details) return;
+    setReceiptDetails(prev =>
+      prev?.status === 'imported' ? { ...details, status: 'imported' } : details,
+    );
   };
 
   const handleSaveExpense = async () => {
@@ -798,9 +816,9 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-muted/30 rounded-lg">
             <div className="space-y-2">
               <label className="text-sm font-medium text-muted-foreground">Vendor</label>
-              {isImported ? (
+              {isVendorLocked ? (
                 <div className="h-10 flex items-center px-3 text-[14px] bg-muted/30 border border-border/40 rounded-lg text-muted-foreground">
-                  {receiptDetails?.vendor_name || 'Unknown vendor'}
+                  {receiptDetails?.vendor_name}
                 </div>
               ) : (
                 <SearchableSupplierSelector
@@ -809,7 +827,9 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                   suppliers={suppliers}
                   placeholder="Select or create supplier..."
                   showNewIndicator={isNewSupplier}
-                  disabled={importing}
+                  disabled={isExpenseBusy}
+                  ariaInvalid={Boolean(expenseErrors.vendor)}
+                  ariaDescribedBy={expenseErrors.vendor ? VENDOR_ERROR_ID : undefined}
                 />
               )}
             </div>
@@ -826,6 +846,8 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                 <Button
                   variant="outline"
                   aria-label="Select purchase date"
+                  aria-invalid={expenseErrors.date ? true : undefined}
+                  aria-describedby={expenseErrors.date ? DATE_ERROR_ID : undefined}
                   disabled={importing}
                   className={cn(
                     "w-full justify-start text-left font-normal",

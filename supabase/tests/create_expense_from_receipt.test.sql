@@ -7,6 +7,7 @@
 -- The tests check:
 -- - the column receipt_imports.pending_outflow_id and its FK (ON DELETE SET NULL),
 -- - the same-restaurant trigger on that column,
+-- - the trigger that stops a move of a linked outflow to another restaurant,
 -- - the RPC public.create_expense_from_receipt and its grants.
 --
 -- The RPC is SECURITY INVOKER. Run it as the real `authenticated` role with
@@ -16,7 +17,7 @@
 -- ============================================================================
 BEGIN;
 
-SELECT plan(31);
+SELECT plan(35);
 
 -- ----------------------------------------------------------------------------
 -- Fixtures. The ids use the prefix `f5100000-` so that they do not collide
@@ -294,6 +295,24 @@ SELECT throws_ok(
   'an amount of 0.001 raises 22023'
 );
 
+SELECT throws_ok(
+  $$ SELECT public.create_expense_from_receipt(
+       'f5100000-0000-0000-0000-0000000000d5', 'Sysco', 'NaN'::numeric,
+       DATE '2026-12-10', NULL, 'other', NULL) $$,
+  '22023',
+  NULL,
+  'an amount of NaN raises 22023'
+);
+
+SELECT throws_ok(
+  $$ SELECT public.create_expense_from_receipt(
+       'f5100000-0000-0000-0000-0000000000d5', 'Sysco', 'Infinity'::numeric,
+       DATE '2026-12-10', NULL, 'other', NULL) $$,
+  '22023',
+  NULL,
+  'an amount of Infinity raises 22023'
+);
+
 -- ============================================================================
 -- 26. A direct UPDATE of the link to an outflow of another restaurant
 -- raises 23503.
@@ -365,6 +384,36 @@ SELECT is(
       AND confrelid = 'public.pending_outflows'::regclass),
   'n',
   'the FK to pending_outflows is ON DELETE SET NULL'
+);
+
+-- ============================================================================
+-- A move of a linked outflow to another restaurant raises 23503. Run as
+-- postgres: RLS would stop the move before the trigger runs.
+-- ============================================================================
+INSERT INTO public.pending_outflows
+  (id, restaurant_id, vendor_name, payment_method, amount, issue_date)
+VALUES
+  ('f5100000-0000-0000-0000-0000000000f2', 'f5100000-0000-0000-0000-0000000000a1',
+   'Vendor A', 'other', 30.00, DATE '2026-12-01');
+
+UPDATE public.receipt_imports
+   SET pending_outflow_id = 'f5100000-0000-0000-0000-0000000000f2'
+ WHERE id = 'f5100000-0000-0000-0000-0000000000d5';
+
+SELECT throws_ok(
+  $$ UPDATE public.pending_outflows
+        SET restaurant_id = 'f5100000-0000-0000-0000-0000000000b1'
+      WHERE id = 'f5100000-0000-0000-0000-0000000000f2' $$,
+  '23503',
+  NULL,
+  'a move of a linked outflow to another restaurant raises 23503'
+);
+
+SELECT lives_ok(
+  $$ UPDATE public.pending_outflows
+        SET restaurant_id = 'f5100000-0000-0000-0000-0000000000a1'
+      WHERE id = 'f5100000-0000-0000-0000-0000000000f1' $$,
+  'a move of an outflow that no receipt links works'
 );
 
 SELECT * FROM finish();

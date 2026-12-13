@@ -43,4 +43,27 @@ describe('useStableHandlers', () => {
     expect(onA).toHaveBeenCalledTimes(1);
     expect(onB).toHaveBeenCalledTimes(1);
   });
+
+  it('returns an empty object for an empty handler map', () => {
+    const { result, rerender } = renderHook(() => useStableHandlers({}));
+    const first = result.current;
+
+    rerender();
+
+    expect(first).toEqual({});
+    expect(result.current).toBe(first);
+  });
+
+  it('passes zero and negative numbers through unchanged', () => {
+    const onValue = vi.fn();
+    const { result } = renderHook(() =>
+      useStableHandlers({ onValue: (value: number) => onValue(value) }),
+    );
+
+    result.current.onValue(0);
+    result.current.onValue(-3.5);
+
+    expect(onValue).toHaveBeenNthCalledWith(1, 0);
+    expect(onValue).toHaveBeenNthCalledWith(2, -3.5);
+  });
 });

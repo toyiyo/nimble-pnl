@@ -247,4 +247,68 @@ describe('ReceiptMappingReview — import and add expense', () => {
     );
     expect(onImportComplete).not.toHaveBeenCalled();
   });
+
+  it('keeps the imported state when the refetch returns the old status', async () => {
+    // The status write failed after the stock import, so the server still has the old status.
+    mutateAsync.mockRejectedValue(new Error('network'));
+    renderReview();
+    await turnOnExpense();
+    await waitFor(() => expect(getReceiptDetails).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(await screen.findByRole('button', { name: /import \+ add expense/i }));
+
+    expect(await screen.findByRole('button', { name: /save expense/i })).toBeInTheDocument();
+    await waitFor(() => expect(getReceiptDetails).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('button', { name: /^import/i })).not.toBeInTheDocument();
+    expect(bulkImportLineItems).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the new expense link when the refetch after a save fails', async () => {
+    getReceiptDetails.mockResolvedValue({ ...baseDetails, status: 'imported' });
+    mutateAsync.mockResolvedValue('po-1');
+    renderReview();
+
+    fireEvent.click(await screen.findByRole('button', { name: /add as expense/i }));
+    getReceiptDetails.mockResolvedValue(null);
+    fireEvent.click(await screen.findByRole('button', { name: /save expense/i }));
+
+    expect(await screen.findByText('Added to expenses · $29.96')).toBeInTheDocument();
+    await waitFor(() => expect(getReceiptDetails).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('button', { name: /save expense/i })).not.toBeInTheDocument();
+  });
+
+  it('lets the user pick a vendor after import when the vendor is blank', async () => {
+    getReceiptDetails.mockResolvedValue({ ...baseDetails, status: 'imported', vendor_name: null });
+    renderReview();
+
+    fireEvent.click(await screen.findByRole('button', { name: /add as expense/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /save expense/i }));
+
+    const vendor = (await screen.findByText('Select or create supplier...')).closest('button');
+    expect(await screen.findByText('Enter a vendor name.')).toBeInTheDocument();
+    expect(vendor).toHaveAttribute('aria-invalid', 'true');
+    expect(vendor).toHaveAttribute('aria-describedby', 'receipt-expense-vendor-error');
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('keeps the vendor read-only after import when the vendor is set', async () => {
+    getReceiptDetails.mockResolvedValue({ ...baseDetails, status: 'imported' });
+    renderReview();
+
+    expect(await screen.findByRole('button', { name: /add as expense/i })).toBeInTheDocument();
+    expect(screen.queryByText('Select or create supplier...')).not.toBeInTheDocument();
+  });
+
+  it('links the date error to the purchase date control', async () => {
+    getReceiptDetails.mockResolvedValue({ ...baseDetails, status: 'imported', purchase_date: null });
+    renderReview();
+
+    fireEvent.click(await screen.findByRole('button', { name: /add as expense/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /save expense/i }));
+
+    expect(await screen.findByText('Enter a purchase date.')).toBeInTheDocument();
+    const dateButton = screen.getByRole('button', { name: /select purchase date/i });
+    expect(dateButton).toHaveAttribute('aria-invalid', 'true');
+    expect(dateButton).toHaveAttribute('aria-describedby', 'receipt-expense-date-error');
+  });
 });

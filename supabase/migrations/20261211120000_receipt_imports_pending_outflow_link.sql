@@ -5,7 +5,8 @@
 --    the user made from it. A delete of the expense clears the link. This
 --    copies expense_invoice_uploads.pending_outflow_id
 --    (20260115000000_add_expense_invoice_uploads.sql).
--- 2. A trigger rejects a link to an outflow of another restaurant.
+-- 2. A trigger rejects a link to an outflow of another restaurant. A second
+--    trigger rejects a move of a linked outflow to another restaurant.
 -- 3. The RPC create_expense_from_receipt inserts one pending_outflows row and
 --    links the receipt in one transaction.
 --
@@ -62,6 +63,43 @@ EXECUTE FUNCTION public.assert_receipt_import_pending_outflow_same_restaurant();
 COMMENT ON FUNCTION public.assert_receipt_import_pending_outflow_same_restaurant() IS
   'Asserts receipt_imports.pending_outflow_id and restaurant_id refer to the same restaurant. Raises ERRCODE 23503 on mismatch.';
 
+-- The trigger above runs only on receipt_imports. A change of
+-- pending_outflows.restaurant_id does not run it, so this trigger rejects a
+-- move of an outflow that a receipt of the old restaurant links.
+CREATE OR REPLACE FUNCTION public.assert_linked_pending_outflow_keeps_restaurant()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF NEW.restaurant_id IS DISTINCT FROM OLD.restaurant_id AND EXISTS (
+    SELECT 1
+      FROM public.receipt_imports
+     WHERE pending_outflow_id = OLD.id
+       AND restaurant_id IS DISTINCT FROM NEW.restaurant_id
+  ) THEN
+    RAISE EXCEPTION
+      'pending_outflows % is linked to a receipt import of restaurant %',
+      OLD.id, OLD.restaurant_id
+      USING ERRCODE = 'foreign_key_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.assert_linked_pending_outflow_keeps_restaurant()
+  FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS pending_outflows_linked_receipt_same_restaurant ON public.pending_outflows;
+CREATE TRIGGER pending_outflows_linked_receipt_same_restaurant
+BEFORE UPDATE OF restaurant_id ON public.pending_outflows
+FOR EACH ROW
+EXECUTE FUNCTION public.assert_linked_pending_outflow_keeps_restaurant();
+
+COMMENT ON FUNCTION public.assert_linked_pending_outflow_keeps_restaurant() IS
+  'Rejects a change of pending_outflows.restaurant_id when a receipt import of another restaurant links the outflow. Raises ERRCODE 23503.';
+
 -- ----------------------------------------------------------------------------
 -- RPC: create one expense from a receipt and link it.
 --
@@ -103,7 +141,10 @@ BEGIN
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
 
-  IF p_amount IS NULL OR round(p_amount, 2) <= 0 THEN
+  -- NaN and Infinity pass a range check and NUMERIC(15,2) stores them. Reject them first.
+  IF p_amount IS NULL
+     OR p_amount IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+     OR round(p_amount, 2) <= 0 THEN
     RAISE EXCEPTION 'amount must be greater than 0'
       USING ERRCODE = 'invalid_parameter_value';
   END IF;

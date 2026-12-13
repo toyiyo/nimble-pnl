@@ -72,6 +72,11 @@ describe('ReceiptExpenseSection', () => {
     expect(screen.queryByLabelText('Amount')).not.toBeInTheDocument();
   });
 
+  it('disables the checkbox while the import runs', () => {
+    renderSection({ mode: 'before-import', open: true, isBusy: true });
+    expect(screen.getByRole('checkbox', { name: 'Also add as expense' })).toBeDisabled();
+  });
+
   it('binds the checkbox to its label and hides fields while off', () => {
     const { props } = renderSection({ mode: 'before-import', open: false });
     const checkbox = screen.getByRole('checkbox', { name: 'Also add as expense' });

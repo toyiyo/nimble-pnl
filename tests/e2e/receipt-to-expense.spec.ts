@@ -70,32 +70,32 @@ test.describe('Receipt to expense', () => {
     const receiptId = await seedProcessedReceipt(restaurantId);
 
     await page.goto('/receipt-import');
-    await page.getByRole('tab', { name: 'Receipt History' }).click();
+    await page.getByRole('tab', { name: /receipt history/i }).click();
 
     const receiptRow = page.getByRole('listitem', { name: new RegExp(`Receipt from ${VENDOR}`) });
     await expect(receiptRow).toBeVisible({ timeout: 10000 });
     await receiptRow.click();
 
     // Turn on the expense step before the import.
-    const addExpense = page.getByLabel('Also add as expense');
+    const addExpense = page.getByLabel(/also add as expense/i);
     await expect(addExpense).toBeVisible({ timeout: 10000 });
     await addExpense.click();
     await expect(page.getByLabel(/amount/i)).toHaveValue(String(TOTAL));
 
-    await page.getByRole('button', { name: 'Import + add expense' }).click();
+    await page.getByRole('button', { name: /import \+ add expense/i }).click();
     await expect(page.getByText('Imported and added $42.50 to expenses').first()).toBeVisible({
       timeout: 10000,
     });
 
     // The import returns to the receipt list. Reopen the receipt.
-    await page.getByRole('tab', { name: 'Receipt History' }).click();
+    await page.getByRole('tab', { name: /receipt history/i }).click();
     await expect(receiptRow).toBeVisible({ timeout: 10000 });
     await receiptRow.click();
     await expect(page.getByText('Added to expenses · $42.50')).toBeVisible({ timeout: 10000 });
-    await expect(page.getByLabel('Also add as expense')).toHaveCount(0);
+    await expect(page.getByLabel(/also add as expense/i)).toHaveCount(0);
 
     // The expense shows on the Expenses page.
-    await page.getByRole('link', { name: 'View in Expenses' }).click();
+    await page.getByRole('link', { name: /view in expenses/i }).click();
     await expect(page).toHaveURL(/\/expenses/);
     await expect(page.getByRole('button', { name: `Edit expense for ${VENDOR}` })).toBeVisible({
       timeout: 10000,
@@ -119,13 +119,13 @@ test.describe('Receipt to expense', () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/receipt-import');
-    await page.getByRole('tab', { name: 'Receipt History' }).click();
+    await page.getByRole('tab', { name: /receipt history/i }).click();
     const receiptRow = page.getByRole('listitem', { name: new RegExp(`Receipt from ${VENDOR}`) });
     await expect(receiptRow).toBeVisible({ timeout: 10000 });
     await receiptRow.click();
 
-    await page.getByLabel('Also add as expense').click();
-    const importButton = page.getByRole('button', { name: 'Import + add expense' });
+    await page.getByLabel(/also add as expense/i).click();
+    const importButton = page.getByRole('button', { name: /import \+ add expense/i });
     await expect(importButton).toBeVisible();
 
     // The full button is on screen. A clipped button hides the end of the label.

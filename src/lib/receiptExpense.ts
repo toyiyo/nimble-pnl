@@ -90,8 +90,12 @@ const PLAIN_DECIMAL = /^(\d+|\d{1,3}(,\d{3})+)(\.\d*)?$|^\.\d+$/;
 export function parseExpenseAmount(value: string): number | null {
   const cleaned = value.replace(/[\s$]/g, '');
   if (!PLAIN_DECIMAL.test(cleaned)) return null;
-  const parsed = Number(cleaned.replace(/,/g, ''));
-  return Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : null;
+  // Round the decimal text, not a binary float: 1.005 * 100 is 100.49999 in floating point.
+  const [intText, fracText = ''] = cleaned.replace(/,/g, '').split('.');
+  const digits = `${fracText}000`;
+  const roundUp = digits[2] >= '5' ? 1 : 0;
+  const cents = Number(intText || '0') * 100 + Number(digits.slice(0, 2)) + roundUp;
+  return Number.isFinite(cents) ? cents / 100 : null;
 }
 
 /** Mirrors the RPC checks: vendor, date, and an amount above zero after rounding to cents. */

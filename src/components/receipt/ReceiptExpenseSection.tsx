@@ -42,6 +42,9 @@ const PRIMARY_BUTTON_CLASS =
   'h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium';
 const AMOUNT_ID = 'receipt-expense-amount';
 const AMOUNT_ERROR_ID = 'receipt-expense-amount-error';
+/** The vendor and date controls are in the parent. It links them to these error IDs. */
+export const VENDOR_ERROR_ID = 'receipt-expense-vendor-error';
+export const DATE_ERROR_ID = 'receipt-expense-date-error';
 
 function formatPurchaseDate(value: string | null | undefined): string {
   if (!value) return '—';
@@ -79,12 +82,12 @@ function ExpenseFields({
           Vendor: {vendorName?.trim() || '—'} · Date: {formatPurchaseDate(purchaseDate)} (change above)
         </p>
         {errors.vendor && (
-          <p id="receipt-expense-vendor-error" role="alert" className={ERROR_CLASS}>
+          <p id={VENDOR_ERROR_ID} role="alert" className={ERROR_CLASS}>
             {errors.vendor}
           </p>
         )}
         {errors.date && (
-          <p id="receipt-expense-date-error" role="alert" className={ERROR_CLASS}>
+          <p id={DATE_ERROR_ID} role="alert" className={ERROR_CLASS}>
             {errors.date}
           </p>
         )}
@@ -213,6 +216,7 @@ export function ReceiptExpenseSection(props: Readonly<ReceiptExpenseSectionProps
               id="receipt-add-expense"
               checked={open}
               onCheckedChange={(checked) => onOpenChange(checked === true)}
+              disabled={isBusy}
             />
             <Label htmlFor="receipt-add-expense" className="text-[14px] font-medium text-foreground">
               Also add as expense

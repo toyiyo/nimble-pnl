@@ -140,7 +140,7 @@ CREATE INDEX idx_sales_goals_restaurant ON public.sales_goals (restaurant_id)
   and keeps the RPC simple. Inactive goals do not show.
 - An `updated_at` trigger uses the repo trigger function
   `public.update_updated_at_column()`
-  (`supabase/migrations/20260116001000_unify_prep_run_deductions.sql:348`
+  (`supabase/migrations/20251115165031_3275bc7c-bc33-4b20-b42c-fd1a9c022d07.sql:348`
   is one definition; the plan task uses the live one).
 
 ### 5.2 RLS

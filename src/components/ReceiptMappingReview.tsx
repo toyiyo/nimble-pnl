@@ -639,6 +639,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
 
   /** Creates the expense with the current vendor and date. Returns the amount. */
   const createReceiptExpense = async (): Promise<number> => {
+    const requestedReceiptId = receiptId;
     const amount = parseExpenseAmount(expenseDraft.amount) ?? 0;
     const expenseId = await createExpense.mutateAsync({
       receiptId,
@@ -649,6 +650,8 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
       paymentMethod: expenseDraft.paymentMethod,
       referenceNumber: expenseDraft.referenceNumber,
     });
+    // Another receipt opened during the save. Do not put this expense on it.
+    if (currentReceiptIdRef.current !== requestedReceiptId) return amount;
     // Keep the new link in local state. If the refetch fails, the form must not offer a second save.
     setReceiptDetails(prev =>
       prev ? { ...prev, pending_outflow: { id: expenseId, amount, status: 'pending' } } : prev,
@@ -662,8 +665,9 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
    * and a second import adds the stock again.
    */
   const refreshReceiptDetails = async () => {
-    const details = await getReceiptDetails(receiptId);
-    if (!details) return;
+    const requestedReceiptId = receiptId;
+    const details = await getReceiptDetails(requestedReceiptId);
+    if (!details || currentReceiptIdRef.current !== requestedReceiptId) return;
     setReceiptDetails(prev =>
       prev?.status === 'imported' ? { ...details, status: 'imported' } : details,
     );

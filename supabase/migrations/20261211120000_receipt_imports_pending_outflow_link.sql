@@ -25,7 +25,10 @@ COMMENT ON COLUMN public.receipt_imports.pending_outflow_id IS
 -- Same-restaurant guard. The FK only checks that the outflow exists. A direct
 -- API write with an outflow id of another restaurant passes the FK. The
 -- function is SECURITY DEFINER so that RLS on pending_outflows does not hide
--- the outflow from the check.
+-- the outflow from the check. FOR SHARE locks the outflow row until commit.
+-- A concurrent move of the outflow to another restaurant then waits, and its
+-- trigger below sees the committed link. A move that commits first makes this
+-- check read the new restaurant_id and fail.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.assert_receipt_import_pending_outflow_same_restaurant()
 RETURNS TRIGGER
@@ -38,7 +41,8 @@ BEGIN
     PERFORM 1
       FROM public.pending_outflows
      WHERE id = NEW.pending_outflow_id
-       AND restaurant_id = NEW.restaurant_id;
+       AND restaurant_id = NEW.restaurant_id
+       FOR SHARE;
 
     IF NOT FOUND THEN
       RAISE EXCEPTION

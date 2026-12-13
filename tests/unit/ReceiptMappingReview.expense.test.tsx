@@ -277,6 +277,35 @@ describe('ReceiptMappingReview — import and add expense', () => {
     expect(screen.queryByRole('button', { name: /save expense/i })).not.toBeInTheDocument();
   });
 
+  it('does not put a saved expense on a different receipt that opened during the save', async () => {
+    getReceiptDetails.mockResolvedValue({ ...baseDetails, status: 'imported' });
+    let finishSave: (id: string) => void = () => {};
+    mutateAsync.mockImplementation(() => new Promise<string>((resolve) => { finishSave = resolve; }));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (id: string) => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ReceiptMappingReview receiptId={id} onImportComplete={onImportComplete} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view('r-1'));
+
+    fireEvent.click(await screen.findByRole('button', { name: /add as expense/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /save expense/i }));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+
+    // Receipt r-2 opens in the same review while r-1's save runs.
+    getReceiptDetails.mockResolvedValue({ ...baseDetails, id: 'r-2', status: 'imported', total_amount: 12 });
+    rerender(view('r-2'));
+    await waitFor(() => expect(getReceiptDetails).toHaveBeenCalledWith('r-2'));
+    getReceiptDetails.mockResolvedValue(null);
+    finishSave('po-1');
+
+    await waitFor(() => expect(toastSpy).toHaveBeenCalled());
+    expect(screen.queryByText(/added to expenses ·/i)).not.toBeInTheDocument();
+  });
+
   it('lets the user pick a vendor after import when the vendor is blank', async () => {
     getReceiptDetails.mockResolvedValue({ ...baseDetails, status: 'imported', vendor_name: null });
     renderReview();

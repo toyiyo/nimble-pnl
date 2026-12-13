@@ -650,12 +650,13 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
       paymentMethod: expenseDraft.paymentMethod,
       referenceNumber: expenseDraft.referenceNumber,
     });
-    // Another receipt opened during the save. Do not put this expense on it.
-    if (currentReceiptIdRef.current !== requestedReceiptId) return amount;
     // Keep the new link in local state. If the refetch fails, the form must not offer a second save.
-    setReceiptDetails(prev =>
-      prev ? { ...prev, pending_outflow: { id: expenseId, amount, status: 'pending' } } : prev,
-    );
+    // Skip it when another receipt opened during the save: this expense does not belong to it.
+    if (currentReceiptIdRef.current === requestedReceiptId) {
+      setReceiptDetails(prev =>
+        prev ? { ...prev, pending_outflow: { id: expenseId, amount, status: 'pending' } } : prev,
+      );
+    }
     return amount;
   };
 

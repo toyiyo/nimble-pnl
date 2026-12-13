@@ -86,7 +86,8 @@ export const ReceiptStatusBar: React.FC<ReceiptStatusBarProps> = ({
           </div>
         </div>
         
-        <div className="ml-auto flex items-center gap-3">
+        {/* The buttons also wrap. With a wide font, the two buttons do not fit on one line at 390px. */}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
           <Button
             variant="ghost"
             size="sm"

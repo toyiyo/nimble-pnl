@@ -358,12 +358,11 @@ interface CallModelOptions {
   textContent?: string;
   fileName?: string;
   openRouterApiKey: string;
-  restaurantId: string;
 }
 
 // Call one request group with retries. OpenRouter falls back inside the group.
 async function callModelGroup(options: CallModelOptions): Promise<Response | null> {
-  const { group, isPDF, mediaData, textContent, fileName, openRouterApiKey, restaurantId } = options;
+  const { group, isPDF, mediaData, textContent, fileName, openRouterApiKey } = options;
   const label = formatModelGroup(group.models);
   let retryCount = 0;
 
@@ -595,7 +594,6 @@ serve(async (req) => {
         textContent: isTextExtraction ? textContent : undefined,
         fileName,
         openRouterApiKey,
-        restaurantId,
       });
 
       if (response) {

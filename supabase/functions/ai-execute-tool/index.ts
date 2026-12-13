@@ -38,6 +38,12 @@ import { canUseTool, requiredRoleFor, isCapabilityGatedTool, canUseCapabilityGat
 import { isMcpOnlyTool, runScheduleWriteTool } from "../_shared/mcpScheduleWriteTools.ts";
 import { isWebTool, runWebTool, webToolGateDenial } from "../_shared/mcpWebTools.ts";
 import { MODELS } from "../_shared/model-router.ts";
+import {
+  OPENROUTER_MAX_MODELS_PER_REQUEST,
+  fallbackModelFields,
+  nextModelQueue,
+  readServedModel,
+} from "../_shared/openrouter-models.ts";
 import { 
   fetchInventoryTransactions,
   calculateTransactionsSummary,
@@ -1595,25 +1601,32 @@ Focus Area: ${focus_area}
 
 Provide insights in the following format. Be specific with numbers and actionable recommendations.`;
 
-  // Try models in order (free first, then paid)
+  // Try models in order (free first, then paid). Send groups of 3 as `models`.
   let lastError: Error | null = null;
-  
-  for (const model of MODELS.filter(m => m.supportsTools)) {
+  let queue = MODELS.filter(m => m.supportsTools).map(m => m.id);
+  let attempt = 0;
+
+  while (queue.length > 0) {
+    const group = queue.slice(0, OPENROUTER_MAX_MODELS_PER_REQUEST);
+    const groupLabel = group.join(', ');
+    // null = every id in the group failed. Otherwise the id that OpenRouter served.
+    let servedId: string | null = null;
+    attempt += 1;
     try {
-      console.log(`Trying model: ${model.name} (${model.id})`);
-      
+      console.log(`Trying models: ${groupLabel}`);
+
       const metadata: AICallMetadata = {
-        model: model.id,
+        model: groupLabel,
         provider: 'openrouter',
         restaurant_id: restaurantId,
         edge_function: 'ai-execute-tool:get_ai_insights',
         temperature: 0.7,
         max_tokens: 2000,
         stream: false,
-        attempt: MODELS.indexOf(model) + 1,
+        attempt,
         success: false,
       };
-      
+
       const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -1623,7 +1636,7 @@ Provide insights in the following format. Be specific with numbers and actionabl
           'X-Title': 'EasyShiftHQ AI Insights',
         },
         body: JSON.stringify({
-          model: model.id,
+          ...fallbackModelFields(group),
           messages: [
             {
               role: 'system',
@@ -1676,7 +1689,7 @@ Provide insights in the following format. Be specific with numbers and actionabl
         // Log error
         logAICall(
           'ai-execute-tool:get_ai_insights:error',
-          { model: model.id, focus_area },
+          { model: groupLabel, focus_area },
           null,
           { ...metadata, success: false, status_code: response.status, error: errorText },
           null
@@ -1686,11 +1699,11 @@ Provide insights in the following format. Be specific with numbers and actionabl
         try {
           const errorData = JSON.parse(errorText);
           if (errorData.error) {
-            errorMessage = `Model ${model.name} failed: ${errorData.error.message || errorText}`;
+            errorMessage = `Models ${groupLabel} failed: ${errorData.error.message || errorText}`;
             
             // Check for moderation errors (403)
             if (errorData.error.code === 403 || response.status === 403) {
-              console.log(`[OpenRouter AI Insights] Moderation error on model ${model.name}:`, errorData.error.message);
+              console.log(`[OpenRouter AI Insights] Moderation error on models ${groupLabel}:`, errorData.error.message);
               throw new Error(`MODERATION_ERROR: ${errorMessage}`);
             }
           }
@@ -1708,7 +1721,9 @@ Provide insights in the following format. Be specific with numbers and actionabl
 
       const data = await response.json();
       const tokenUsage = extractTokenUsage(data);
-      
+      servedId = readServedModel(data, group[0]);
+      const servedName = MODELS.find(m => m.id === servedId)?.name ?? servedId;
+
       if (data.choices?.[0]?.message?.tool_calls?.[0]) {
         const toolCall = data.choices[0].message.tool_calls[0];
         const insights = JSON.parse(toolCall.function.arguments);
@@ -1716,9 +1731,9 @@ Provide insights in the following format. Be specific with numbers and actionabl
         // Log successful insights generation
         logAICall(
           'ai-execute-tool:get_ai_insights:success',
-          { model: model.id, focus_area, data_points: Object.keys(dataContext).length },
+          { model: servedId, focus_area, data_points: Object.keys(dataContext).length },
           { insights_count: insights.insights?.length || 0 },
-          { ...metadata, success: true, status_code: 200 },
+          { ...metadata, model: servedId, success: true, status_code: 200 },
           tokenUsage
         );
         
@@ -1727,7 +1742,7 @@ Provide insights in the following format. Be specific with numbers and actionabl
           data: {
             focus_area,
             insights: insights.insights,
-            model_used: model.name,
+            model_used: servedName,
             data_points_analyzed: Object.keys(dataContext).length,
           },
           evidence: [
@@ -1737,7 +1752,7 @@ Provide insights in the following format. Be specific with numbers and actionabl
         };
       }
 
-      throw new Error('No tool call in response');
+      throw new Error(`No tool call in response from ${servedId}`);
 
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -1745,13 +1760,14 @@ Provide insights in the following format. Be specific with numbers and actionabl
       const is403 = errorMessage.includes('403');
       
       if (isModeration || is403) {
-        console.log(`[OpenRouter AI Insights] Model ${model.name} hit moderation/403 error, trying next model...`);
+        console.log(`[OpenRouter AI Insights] Models ${groupLabel} hit moderation/403 error, trying next group...`);
       } else {
-        console.error(`[OpenRouter AI Insights] Model ${model.name} failed:`, errorMessage);
+        console.error(`[OpenRouter AI Insights] Models ${groupLabel} failed:`, errorMessage);
       }
-      
+
       lastError = error instanceof Error ? error : new Error(String(error));
-      // Continue to next model
+      // HTTP error: drop the group. Missing tool call: try the ids after the served id.
+      queue = nextModelQueue(queue, group.length, servedId);
     }
   }
 

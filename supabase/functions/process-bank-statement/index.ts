@@ -10,6 +10,13 @@ import {
   isAllowedStorageUrl,
   MAX_BANK_STATEMENT_BYTES,
 } from "../_shared/documentProcessingAuth.ts";
+import {
+  BANK_STATEMENT_MODEL_IDS,
+  fallbackModelFields,
+  groupModelsForRequests,
+  readServedModel,
+  type ModelRequestGroup,
+} from "../_shared/openrouter-models.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -214,53 +221,44 @@ IMPORTANT:
 - **USE NULL for missing/unclear fields** - DO NOT skip transactions just because amount is missing
 - The user will review all transactions and can fix/skip problematic ones`;
 
-// Model configurations (same as receipt processing)
-const MODELS = [
-  {
-    name: "Gemini 2.5 Flash",
-    id: "google/gemini-2.5-flash",
-    systemPrompt: "You are an expert bank statement parser. Extract transaction data precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Llama 4 Maverick",
-    id: "meta-llama/llama-4-maverick",
-    systemPrompt: "You are an expert bank statement parser. Extract transaction data precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Gemma 3 27B",
-    id: "google/gemma-3-27b-it",
-    systemPrompt: "You are an expert bank statement parser. Extract transaction data precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-];
-
 const MODEL_TOKEN_LIMITS: Record<string, number> = {
-  "google/gemini-2.5-flash": 8192,
+  "google/gemini-3.5-flash-lite": 8192,
   "meta-llama/llama-4-maverick": 4096,
   "google/gemma-3-27b-it": 4096,
 };
 
 const DEFAULT_MAX_TOKENS = 4096;
 
+// Requested max tokens for large statements. Each group clamps it to the provider limits.
+const REQUESTED_MAX_TOKENS = 8000;
+
+// The system prompt is the same for every model.
+const SYSTEM_PROMPT = "You are an expert bank statement parser. Extract transaction data precisely and return valid JSON only.";
+
+// Attempts for each group. Only HTTP 429 causes a second attempt.
+const MAX_ATTEMPTS_PER_GROUP = 2;
+
+// Request groups in priority order. OpenRouter tries the ids of a group in order.
+const MODEL_GROUPS: ModelRequestGroup[] = groupModelsForRequests(
+  BANK_STATEMENT_MODEL_IDS,
+  REQUESTED_MAX_TOKENS,
+  MODEL_TOKEN_LIMITS,
+  DEFAULT_MAX_TOKENS,
+);
+
 // File size limits to prevent resource exhaustion
 const MAX_FILE_SIZE_BYTES = MAX_BANK_STATEMENT_BYTES;
 const MAX_FILE_SIZE_MB = MAX_FILE_SIZE_BYTES / (1024 * 1024);
 
-function buildRequestBody(modelId: string, systemPrompt: string, pdfData: string, isBase64: boolean = false) {
-  const requestedMax = 8000; // Increased from 2500 to 8000 for large statements
-  const modelMaxLimit = MODEL_TOKEN_LIMITS[modelId] || DEFAULT_MAX_TOKENS;
-  const clampedMaxTokens = Math.min(requestedMax, modelMaxLimit);
-  
-  console.log(`📊 Token limit for ${modelId}: ${clampedMaxTokens} (model max: ${modelMaxLimit})`);
+function buildRequestBody(group: ModelRequestGroup, pdfData: string) {
+  console.log(`📊 Token limit for [${group.models.join(", ")}]: ${group.maxTokens}`);
 
   return {
-    model: modelId,
+    ...fallbackModelFields(group.models),
     messages: [
       {
         role: "system",
-        content: systemPrompt,
+        content: SYSTEM_PROMPT,
       },
       {
         role: "user",
@@ -279,7 +277,8 @@ function buildRequestBody(modelId: string, systemPrompt: string, pdfData: string
         ],
       },
     ],
-    max_tokens: clampedMaxTokens,
+    // Max tokens: the same clamped value for every id in the group
+    max_tokens: group.maxTokens,
     temperature: 0.1,
     stream: true,
     plugins: [
@@ -293,7 +292,11 @@ function buildRequestBody(modelId: string, systemPrompt: string, pdfData: string
   };
 }
 
-async function processStreamedResponse(response: Response): Promise<string> {
+// fallbackModel is the group primary. The served model comes from the first chunk.
+async function processStreamedResponse(
+  response: Response,
+  fallbackModel: string,
+): Promise<{ content: string; servedModel: string }> {
   const reader = response.body?.getReader();
   if (!reader) {
     throw new Error('Response body is not readable');
@@ -303,6 +306,7 @@ async function processStreamedResponse(response: Response): Promise<string> {
   let buffer = '';
   let completeContent = '';
   let isComplete = false;
+  let servedModel: string | null = null;
   const MAX_CONTENT_SIZE = 500000; // Increased to 500KB for large bank statements
   const CHUNK_PROCESS_INTERVAL = 50; // Process chunks more frequently
   let chunkCount = 0;
@@ -342,6 +346,11 @@ async function processStreamedResponse(response: Response): Promise<string> {
           try {
             const parsed = JSON.parse(data);
 
+            // Read the served model from the first chunk
+            if (servedModel === null) {
+              servedModel = readServedModel(parsed, fallbackModel);
+            }
+
             if (parsed.error) {
               throw new Error(`Stream error: ${parsed.error.message || 'Unknown error'}`);
             }
@@ -380,7 +389,7 @@ async function processStreamedResponse(response: Response): Promise<string> {
     }
 
     console.log(`✅ Stream completed. Total content length: ${completeContent.length} bytes from ${chunkCount} chunks`);
-    return completeContent;
+    return { content: completeContent, servedModel: servedModel ?? fallbackModel };
     
   } catch (error) {
     console.error('❌ Error processing stream:', error);
@@ -394,23 +403,30 @@ async function processStreamedResponse(response: Response): Promise<string> {
   }
 }
 
-async function callModel(
-  modelConfig: (typeof MODELS)[0],
+interface ModelCallResult {
+  response: Response;
+  metadata: AICallMetadata;
+}
+
+// Call one request group with retries. OpenRouter falls back inside the group.
+async function callModelGroup(
+  group: ModelRequestGroup,
   pdfData: string,
   openRouterApiKey: string,
   restaurantId?: string,
-  isBase64: boolean = false,
-): Promise<{ response: Response; modelConfig: typeof MODELS[0] } | null> {
+): Promise<ModelCallResult | null> {
+  const primary = group.models[0];
+  const label = `[${group.models.join(", ")}]`;
   let retryCount = 0;
 
-  while (retryCount < modelConfig.maxRetries) {
+  while (retryCount < MAX_ATTEMPTS_PER_GROUP) {
     try {
-      console.log(`🔄 ${modelConfig.name} attempt ${retryCount + 1}/${modelConfig.maxRetries}...`);
+      console.log(`🔄 ${label} attempt ${retryCount + 1}/${MAX_ATTEMPTS_PER_GROUP}...`);
 
-      const requestBody = buildRequestBody(modelConfig.id, modelConfig.systemPrompt, pdfData, isBase64);
+      const requestBody = buildRequestBody(group, pdfData);
 
       const metadata: AICallMetadata = {
-        model: modelConfig.id,
+        model: primary,
         provider: 'openrouter',
         restaurant_id: restaurantId,
         edge_function: 'process-bank-statement',
@@ -433,60 +449,47 @@ async function callModel(
       });
 
       if (response.ok) {
-        console.log(`✅ ${modelConfig.name} succeeded`);
-        
-        // Log successful bank statement processing
-        logAICall(
-          'process-bank-statement:success',
-          { 
-            model: modelConfig.id, 
-            pdfSource: isBase64 ? 'base64' : 'url',
-            pdfSizeApprox: Math.round(pdfData.length / 1024) + 'KB'
-          },
-          { status: 'success' },
-          { ...metadata, success: true, status_code: 200 },
-          null // Token usage will be tracked via streaming
-        );
-        
-        return { response, modelConfig };
+        console.log(`✅ ${label} responded`);
+        // The success log comes after the stream, with the served model.
+        return { response, metadata };
       }
 
-      if (response.status === 429 && retryCount < modelConfig.maxRetries - 1) {
-        console.log(`🔄 ${modelConfig.name} rate limited, waiting before retry...`);
-        
+      if (response.status === 429 && retryCount < MAX_ATTEMPTS_PER_GROUP - 1) {
+        console.log(`🔄 ${label} rate limited, waiting before retry...`);
+
         logAICall(
           'process-bank-statement:rate_limit',
-          { model: modelConfig.id },
+          { models: group.models },
           null,
           { ...metadata, success: false, status_code: 429, error: 'Rate limited' },
           null
         );
-        
+
         await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount + 1) * 1000));
         retryCount++;
       } else {
         const errorText = await response.text();
-        console.error(`❌ ${modelConfig.name} failed:`, response.status, errorText);
-        
+        console.error(`❌ ${label} failed:`, response.status, errorText);
+
         logAICall(
           'process-bank-statement:error',
-          { model: modelConfig.id },
+          { models: group.models },
           null,
           { ...metadata, success: false, status_code: response.status, error: errorText },
           null
         );
-        
+
         break;
       }
     } catch (error) {
-      console.error(`❌ ${modelConfig.name} error:`, error);
-      
+      console.error(`❌ ${label} error:`, error);
+
       logAICall(
         'process-bank-statement:exception',
-        { model: modelConfig.id },
+        { models: group.models },
         null,
-        { 
-          model: modelConfig.id,
+        {
+          model: primary,
           provider: 'openrouter',
           restaurant_id: restaurantId,
           edge_function: 'process-bank-statement',
@@ -497,9 +500,9 @@ async function callModel(
         },
         null
       );
-      
+
       retryCount++;
-      if (retryCount < modelConfig.maxRetries) {
+      if (retryCount < MAX_ATTEMPTS_PER_GROUP) {
         await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount) * 1000));
       }
     }
@@ -598,26 +601,24 @@ serve(async (req) => {
     const pdfBase64Data = download.dataUrl;
     console.log(`✅ PDF loaded from storage: ${(download.byteLength / (1024 * 1024)).toFixed(2)}MB in ${Date.now() - startTime}ms`);
 
-    console.log("🏦 Processing bank statement with multi-model fallback...");
+    console.log(`🏦 Processing bank statement with model groups: ${MODEL_GROUPS.map((g) => `[${g.models.join(", ")}]`).join(" -> ")}`);
 
-    let finalResponse: Response | undefined;
-    let usedModelConfig: typeof MODELS[0] | undefined;
+    let finalResult: ModelCallResult | undefined;
 
-    for (const modelConfig of MODELS) {
-      console.log(`🚀 Trying ${modelConfig.name}...`);
+    for (const group of MODEL_GROUPS) {
+      console.log(`🚀 Trying [${group.models.join(", ")}]...`);
 
-      const result = await callModel(modelConfig, pdfBase64Data, openRouterApiKey, restaurantId, true);
+      const result = await callModelGroup(group, pdfBase64Data, openRouterApiKey, restaurantId);
 
       if (result) {
-        finalResponse = result.response;
-        usedModelConfig = result.modelConfig;
+        finalResult = result;
         break;
       }
 
-      console.log(`⚠️ ${modelConfig.name} failed, trying next model...`);
+      console.log(`⚠️ [${group.models.join(", ")}] failed, trying next group...`);
     }
 
-    if (!finalResponse || !finalResponse.ok || !usedModelConfig) {
+    if (!finalResult) {
       console.error("❌ All models failed");
       
       // Update statement with error
@@ -640,7 +641,23 @@ serve(async (req) => {
       );
     }
 
-    const content = await processStreamedResponse(finalResponse);
+    const { content, servedModel } = await processStreamedResponse(
+      finalResult.response,
+      finalResult.metadata.model,
+    );
+
+    // Log the success with the served model, because billing uses it
+    logAICall(
+      'process-bank-statement:success',
+      {
+        model: servedModel,
+        pdfSource: 'base64',
+        pdfSizeApprox: Math.round(pdfBase64Data.length / 1024) + 'KB'
+      },
+      { status: 'success' },
+      { ...finalResult.metadata, model: servedModel, success: true, status_code: 200 },
+      null // Token usage will be tracked via streaming
+    );
 
     if (!content || content.trim().length === 0) {
       console.error("Empty content from streamed response");
@@ -743,7 +760,7 @@ serve(async (req) => {
       logAICall(
         'process-bank-statement:parse_success',
         {
-          model: usedModelConfig.id,
+          model: servedModel,
           promptSummary: 'Bank statement OCR extraction',
           pdfSizeKB: Math.round(pdfBase64Data.length / 1024),
           responseSizeBytes: content.length,
@@ -766,7 +783,7 @@ serve(async (req) => {
           validationWarnings: validationResult.warnings.slice(0, 5), // Log first 5 warnings
         },
         {
-          model: usedModelConfig.id,
+          model: servedModel,
           provider: 'openrouter',
           restaurant_id: restaurantId,
           edge_function: 'process-bank-statement',
@@ -784,13 +801,13 @@ serve(async (req) => {
       logAICall(
         'process-bank-statement:parse_error',
         {
-          model: usedModelConfig?.id || 'unknown',
+          model: servedModel,
           responseSizeBytes: content.length,
           contentPreview: content.substring(0, 500),
         },
         null,
         {
-          model: usedModelConfig?.id || 'unknown',
+          model: servedModel,
           provider: 'openrouter',
           restaurant_id: restaurantId,
           edge_function: 'process-bank-statement',

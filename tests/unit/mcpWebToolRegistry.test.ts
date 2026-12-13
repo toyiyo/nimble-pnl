@@ -189,3 +189,64 @@ describe('wiring', () => {
     expect(read('supabase/functions/ai-chat-stream/index.ts')).toMatch(/!isWebTool\(tool\.name\)/);
   });
 });
+
+describe('get_item_sales (design D4)', () => {
+  const ctx = (supabase: ReturnType<typeof makeFakeSupabase>['supabase'], userRole: string) => ({
+    supabase,
+    restaurantId: RID,
+    userRole,
+  });
+
+  it('is a read-only web tool with the view:pos_sales gate', () => {
+    expect(isWebTool('get_item_sales')).toBe(true);
+    expect(WEB_TOOL_GATES.get_item_sales).toEqual({ capability: 'view:pos_sales' });
+    expect(WEB_WRITE_TOOL_NAMES).not.toContain('get_item_sales');
+    expect(gateDenial('get_item_sales')).toEqual({ required_capability: 'view:pos_sales' });
+  });
+
+  it.each(['owner', 'manager', 'chef'])('offers the tool to %s', (role) => {
+    expect(names(role)).toContain('get_item_sales');
+  });
+
+  it.each(['staff', 'kiosk'])('does not offer the tool to %s', (role) => {
+    expect(names(role)).not.toContain('get_item_sales');
+  });
+
+  it('gives the tool the title "Get item sales" and a read-only hint', () => {
+    const tool = buildMcpTools(['owner']).find((t) => t.name === 'get_item_sales');
+    expect(tool?.annotations).toMatchObject({ title: 'Get item sales', readOnlyHint: true });
+  });
+
+  it('requires start_date and end_date', () => {
+    expect(missingRequiredArgs('get_item_sales', {})).toEqual(['start_date', 'end_date']);
+  });
+
+  it('denies a caller without view:pos_sales', async () => {
+    const { supabase } = makeFakeSupabase({ caps: { 'view:scheduling': true } });
+    expect(await canUseWebTool('get_item_sales', ctx(supabase, 'owner'))).toBe(false);
+    expect(await webToolGateDenial('get_item_sales', ctx(supabase, 'owner'))).toEqual({
+      code: 'TOOL_PERMISSION_DENIED',
+      message: "You don't have permission to use get_item_sales.",
+      tool: 'get_item_sales',
+      required_capability: 'view:pos_sales',
+    });
+  });
+
+  it('allows a caller with view:pos_sales', async () => {
+    const { supabase } = makeFakeSupabase({ caps: { 'view:pos_sales': true } });
+    expect(await canUseWebTool('get_item_sales', ctx(supabase, 'chef'))).toBe(true);
+  });
+
+  it('sends the call to the item_sales runner', async () => {
+    const { supabase, recorded } = makeFakeSupabase({
+      rpc: { get_item_sales: () => ({ data: { rows: [], total_rows: 0, totals: {}, sources: [] }, error: null }) },
+    });
+    const res = await runWebTool(
+      'get_item_sales',
+      { start_date: '2026-12-01', end_date: '2026-12-07' },
+      { ...ctx(supabase, 'owner'), tz: 'America/Chicago', now: new Date('2026-12-08T18:00:00Z'), userId: 'user-1' },
+    );
+    expect(res.ok).toBe(true);
+    expect(recorded.rpcs.map((r) => r.name)).toContain('get_item_sales');
+  });
+});

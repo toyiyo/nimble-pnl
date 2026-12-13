@@ -3243,6 +3243,8 @@ export type Database = {
           last_sync_time: string | null
           mid: string | null
           next_attempt_at: string | null
+          owner_backfill_cursor: number
+          owner_backfill_done: boolean
           password_encrypted: string | null
           report_base_url: string | null
           report_path: string | null
@@ -3273,6 +3275,8 @@ export type Database = {
           last_sync_time?: string | null
           mid?: string | null
           next_attempt_at?: string | null
+          owner_backfill_cursor?: number
+          owner_backfill_done?: boolean
           password_encrypted?: string | null
           report_base_url?: string | null
           report_path?: string | null
@@ -3303,6 +3307,8 @@ export type Database = {
           last_sync_time?: string | null
           mid?: string | null
           next_attempt_at?: string | null
+          owner_backfill_cursor?: number
+          owner_backfill_done?: boolean
           password_encrypted?: string | null
           report_base_url?: string | null
           report_path?: string | null
@@ -3435,6 +3441,8 @@ export type Database = {
           item_key: string
           name: string | null
           parent_key: string | null
+          pos_employee_id: string | null
+          pos_employee_name: string | null
           price: number | null
           record_number: string | null
           report_group_id: string | null
@@ -3452,6 +3460,8 @@ export type Database = {
           item_key: string
           name?: string | null
           parent_key?: string | null
+          pos_employee_id?: string | null
+          pos_employee_name?: string | null
           price?: number | null
           record_number?: string | null
           report_group_id?: string | null
@@ -3469,6 +3479,8 @@ export type Database = {
           item_key?: string
           name?: string | null
           parent_key?: string | null
+          pos_employee_id?: string | null
+          pos_employee_name?: string | null
           price?: number | null
           record_number?: string | null
           report_group_id?: string | null

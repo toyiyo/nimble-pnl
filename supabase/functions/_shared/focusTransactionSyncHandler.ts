@@ -225,6 +225,8 @@ async function upsertItems(
       parent_key: item.parentKey,
       is_modifier: item.isModifier,
       discount_amount: item.discountAmount,
+      pos_employee_id: item.ownerId,
+      pos_employee_name: item.ownerName,
     }));
 
   if (rows.length === 0) return;

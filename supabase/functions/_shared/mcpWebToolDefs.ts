@@ -14,6 +14,9 @@ import {
   COVERAGE_MIN_MINUTES_DEFAULT,
   COVERAGE_MIN_MINUTES_MAX,
   DAY_NAMES,
+  ITEM_SALES_MAX_FILTER_CHARS,
+  ITEM_SALES_MAX_FILTERS,
+  ITEM_SALES_MAX_SPAN_DAYS,
   MAX_BATCH_CHANGES,
   MAX_TEXT,
   PUNCH_TYPES,
@@ -25,12 +28,13 @@ import {
 
 /** A capability gate (`user_has_capability`) or a role gate (`user_restaurants.role`). */
 export type WebToolGate =
-  | { capability: 'view:scheduling' | 'edit:scheduling' | 'edit:tips' }
+  | { capability: 'view:scheduling' | 'edit:scheduling' | 'edit:tips' | 'view:pos_sales' }
   | { roles: readonly string[] };
 
 const VIEW_SCHEDULING: WebToolGate = { capability: 'view:scheduling' };
 const EDIT_SCHEDULING: WebToolGate = { capability: 'edit:scheduling' };
 const EDIT_TIPS: WebToolGate = { capability: 'edit:tips' };
+const VIEW_POS_SALES: WebToolGate = { capability: 'view:pos_sales' };
 /** The roles of the `time_punches` UPDATE and DELETE policies, and of the history INSERT policy. */
 const OWNER_MANAGER: WebToolGate = { roles: ['owner', 'manager'] };
 
@@ -530,7 +534,40 @@ export const REPORT_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
 ];
 
+export const ITEM_SALES_TOOL_DEFINITIONS: ToolDefinition[] = [
+  {
+    name: 'get_item_sales',
+    description:
+      'Get the sales of each menu item and modifier by day or week, with the POS login (employee) of each line. ' +
+      'The result has compact columns and rows. totals covers all rows of all pages. When page.next_cursor is ' +
+      'not null, more rows exist: send it as cursor with the same args for the next page. Focus sales are gross ' +
+      'line prices, and discounts are separate and negative. A modifier has its own row. A POS other than Focus ' +
+      `has no modifier and no employee split. Dates are restaurant days. Max ${ITEM_SALES_MAX_SPAN_DAYS} days. Read only.`,
+    parameters: {
+      type: 'object',
+      properties: {
+        start_date: { type: 'string', format: 'date', description: 'The first restaurant day, YYYY-MM-DD.' },
+        end_date: { type: 'string', format: 'date', description: 'The last restaurant day, YYYY-MM-DD. Not before start_date.' },
+        item_filter: {
+          type: 'array',
+          items: { type: 'string' },
+          maxItems: ITEM_SALES_MAX_FILTERS,
+          description:
+            `Only items or modifiers whose name contains one of these texts. Max ${ITEM_SALES_MAX_FILTERS} entries, ` +
+            `each 1 to ${ITEM_SALES_MAX_FILTER_CHARS} characters. Default: all items.`,
+        },
+        group_by: { type: 'string', enum: ['day', 'week'], description: 'The period of each row. Default day.' },
+        include_modifiers: { type: 'boolean', description: 'Add the modifier rows. Default true.' },
+        include_employee: { type: 'boolean', description: 'Split the rows by POS login. Default true.' },
+        cursor: { type: 'string', description: 'The page.next_cursor of the last page.' },
+      },
+      required: ['start_date', 'end_date'],
+    },
+  },
+];
+
 const ALL_DEFINITIONS: ToolDefinition[] = [
+  ...ITEM_SALES_TOOL_DEFINITIONS,
   ...REPORT_TOOL_DEFINITIONS,
   ...TIP_TOOL_DEFINITIONS,
   ...WEEK_TEMPLATE_TOOL_DEFINITIONS,
@@ -540,7 +577,7 @@ const ALL_DEFINITIONS: ToolDefinition[] = [
 ];
 
 /** The tool modules. mcpWebTools.ts maps each group to the runner of its module. */
-export type WebToolGroup = 'week_template' | 'employee' | 'time_punch' | 'shift_batch' | 'tip' | 'attendance';
+export type WebToolGroup = 'week_template' | 'employee' | 'time_punch' | 'shift_batch' | 'tip' | 'attendance' | 'item_sales';
 
 /** The one table of the web tools: the gate and the module of each tool. */
 export const WEB_TOOLS: Readonly<Record<string, { gate: WebToolGate; group: WebToolGroup }>> = {
@@ -564,6 +601,7 @@ export const WEB_TOOLS: Readonly<Record<string, { gate: WebToolGate; group: WebT
   reopen_tip_split: { gate: EDIT_TIPS, group: 'tip' },
   get_attendance_exceptions: { gate: OWNER_MANAGER, group: 'attendance' },
   get_coverage_gaps: { gate: OWNER_MANAGER, group: 'attendance' },
+  get_item_sales: { gate: VIEW_POS_SALES, group: 'item_sales' },
 };
 
 export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = Object.fromEntries(
@@ -592,15 +630,15 @@ export function isWebTool(name: string): boolean {
   return Object.prototype.hasOwnProperty.call(WEB_TOOL_GATES, name);
 }
 
-/** The roles that never see a capability-gated web tool: they hold no scheduling capability. */
-const NO_SCHEDULING_ROLES = new Set(['staff', 'kiosk']);
+/** The roles that never see a capability-gated web tool: they hold no scheduling and no POS sales capability. */
+const NO_CAPABILITY_ROLES = new Set(['staff', 'kiosk']);
 
 /** The web tool definitions that a role can see. The dispatcher checks the gate again. */
 export function webToolsForRole(role: string): ToolDefinition[] {
   return ALL_DEFINITIONS.filter((tool) => {
     const gate = WEB_TOOL_GATES[tool.name];
     if ('roles' in gate) return gate.roles.includes(role);
-    return !NO_SCHEDULING_ROLES.has(role);
+    return !NO_CAPABILITY_ROLES.has(role);
   });
 }
 

@@ -1,0 +1,35 @@
+name: OpenRouter Model Check
+
+# OpenRouter retires model ids without notice. A retired id makes every AI call
+# that uses it fail. This job calls the public OpenRouter API and fails when a
+# configured id has no live endpoint. GitHub sends the failure e-mail for a
+# scheduled run to the user who last changed the cron line.
+on:
+  schedule:
+    - cron: '17 14 * * 1'  # Monday 14:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check OpenRouter model ids
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check the model ids against OpenRouter
+        run: npm run check:openrouter-models

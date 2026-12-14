@@ -59,7 +59,7 @@ export function useHourExceptionMutations(restaurantId: string | null | undefine
   const { toast } = useToast();
 
   const onSuccess = (title: string) => () => {
-    queryClient.invalidateQueries({ queryKey: ['hour-exceptions', restaurantId] });
+    void queryClient.invalidateQueries({ queryKey: ['hour-exceptions', restaurantId] });
     toast({ title });
   };
 

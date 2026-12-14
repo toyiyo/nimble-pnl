@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -57,7 +58,7 @@ export function PayoutCheckStep({ restaurantId, timeZone, rules, canEdit }: Read
     });
   };
 
-  let body;
+  let body: ReactNode;
   if (preview.isLoading || employeesLoading) {
     body = (
       <div className="space-y-3" aria-busy="true" aria-label="Loading the payout preview">

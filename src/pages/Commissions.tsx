@@ -7,6 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { CommissionSetup } from '@/components/commissions/CommissionSetup';
 import { ItemsTab } from '@/components/commissions/ItemsTab';
 import { PayoutsTab } from '@/components/commissions/PayoutsTab';
+import { PeopleTab } from '@/components/commissions/PeopleTab';
 
 import { AlertCircle, ArrowLeft, BadgeDollarSign } from 'lucide-react';
 
@@ -162,7 +163,6 @@ const Commissions = () => {
               ))}
             </TabsList>
           </div>
-          {/* The People tab content comes in a later task. */}
           <TabsContent value="payouts" className="mt-0">
             <PayoutsTab
               restaurantId={dataRestaurantId}
@@ -181,7 +181,9 @@ const Commissions = () => {
               canEdit={canEdit}
             />
           </TabsContent>
-          <TabsContent value="people" className="mt-0" />
+          <TabsContent value="people" className="mt-0">
+            <PeopleTab restaurantId={dataRestaurantId} today={today} canEdit={canEdit} />
+          </TabsContent>
         </Tabs>
       </div>
     );

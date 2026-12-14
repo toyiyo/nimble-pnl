@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { CommissionSetup } from '@/components/commissions/CommissionSetup';
+import { ItemsTab } from '@/components/commissions/ItemsTab';
 import { PayoutsTab } from '@/components/commissions/PayoutsTab';
 
 import { AlertCircle, ArrowLeft, BadgeDollarSign } from 'lucide-react';
@@ -14,6 +15,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { useCommissionLines, useCommissionRules } from '@/hooks/useCommissions';
 
 import { toDateOnlyString } from '@/lib/dateOnly';
+import { toBusinessDay } from '@/lib/restaurantClock';
 import {
   parseCommissionsTab,
   resolveCommissionsView,
@@ -73,6 +75,8 @@ const Commissions = () => {
   const start = toDateOnlyString(period.start);
   const end = toDateOnlyString(period.end);
   const payrollHref = `/payroll?${payrollPeriodToParams(period).toString()}`;
+  // The rule dialog dates default to the restaurant business date of today (D9).
+  const today = toBusinessDay(new Date(), selectedRestaurant?.restaurant?.timezone ?? '');
 
   const handleTabChange = (value: string) => {
     setSearchParams(
@@ -158,7 +162,7 @@ const Commissions = () => {
               ))}
             </TabsList>
           </div>
-          {/* The Items and People tab contents come in later tasks. */}
+          {/* The People tab content comes in a later task. */}
           <TabsContent value="payouts" className="mt-0">
             <PayoutsTab
               restaurantId={dataRestaurantId}
@@ -168,7 +172,15 @@ const Commissions = () => {
               onMatchNames={() => handleTabChange('people')}
             />
           </TabsContent>
-          <TabsContent value="items" className="mt-0" />
+          <TabsContent value="items" className="mt-0">
+            <ItemsTab
+              restaurantId={dataRestaurantId}
+              rules={rulesQuery.data ?? []}
+              periodLines={linesQuery.data?.lines}
+              today={today}
+              canEdit={canEdit}
+            />
+          </TabsContent>
           <TabsContent value="people" className="mt-0" />
         </Tabs>
       </div>

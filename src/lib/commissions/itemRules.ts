@@ -96,11 +96,12 @@ export function recentSalesRange(today: string): { start: string; end: string } 
   return { start: addDaysToDateStr(today, -(RECENT_SALES_DAYS - 1)), end: today };
 }
 
+const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
+
 /** The rate as text, for example "$2.00 per item" or "5% of sale". */
 export function formatRuleRate(type: EditableRateType, rate: number): string {
   if (type === 'flat') {
-    const money = rate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return `$${money} per item`;
+    return `${USD.format(rate)} per item`;
   }
   return `${rate}% of sale`;
 }

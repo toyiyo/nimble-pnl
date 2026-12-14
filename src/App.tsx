@@ -67,6 +67,8 @@ import AvailableShiftsPage from "./pages/AvailableShiftsPage";
 import PrepRecipesEnhanced from "./pages/PrepRecipesEnhanced";
 import TimePunchesManager from "./pages/TimePunchesManager";
 import Payroll from "./pages/Payroll";
+import Commissions from "./pages/Commissions";
+import { FeatureGate } from "@/components/subscription";
 import Labor from "./pages/Labor";
 import Expenses from "./pages/Expenses";
 import PrintChecks from "./pages/PrintChecks";
@@ -405,6 +407,7 @@ const App = () => (
           <Route path="/kiosk" element={<ProtectedRoute allowStaff={true} noChrome={true}><KioskMode /></ProtectedRoute>} />
           <Route path="/time-punches" element={<ProtectedRoute><TimePunchesManager /></ProtectedRoute>} />
           <Route path="/payroll" element={<ProtectedRoute><Payroll /></ProtectedRoute>} />
+          <Route path="/payroll/commissions" element={<ProtectedRoute><FeatureGate featureKey="payroll"><Commissions /></FeatureGate></ProtectedRoute>} />
           <Route path="/labor" element={<ProtectedRoute><Labor /></ProtectedRoute>} />
           <Route path="/tips" element={<ProtectedRoute><Tips /></ProtectedRoute>} />
           <Route path="/employee/tips" element={<ProtectedRoute allowStaff={true}><EmployeeTips /></ProtectedRoute>} />

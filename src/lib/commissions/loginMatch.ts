@@ -1,0 +1,104 @@
+// D9 setup step 2: match POS logins to employees.
+// The row state comes from the saved link (D4), the D6 suggestion and the unsaved draft.
+
+import type { PosLinkInput, PosLogin } from '@/hooks/useCommissions';
+
+import { suggestEmployeeForLogin, type SuggestableEmployee } from './suggestEmployee';
+
+/** The `effective_from` of the first link version. It covers all past sales (D2, U9). */
+export const FIRST_LINK_VERSION = '-infinity';
+
+/** The changes that the manager makes on a row before "Confirm". */
+export interface LoginDraft {
+  employeeId?: string | null;
+  earnsCommission?: boolean;
+}
+
+export interface LoginMatchRow {
+  login: PosLogin;
+  name: string;
+  /** The D6 suggestion. Only a login with no link version gets one. */
+  suggestedEmployeeId: string | null;
+  employeeId: string | null;
+  earnsCommission: boolean;
+  /** True when the row shows the same values as the saved link version. */
+  isSaved: boolean;
+  /** True when the row shows its suggestion and nothing saved it yet. */
+  showSuggested: boolean;
+  canConfirm: boolean;
+}
+
+export interface EmployeeOption {
+  id: string;
+  label: string;
+}
+
+/** The POS name, or "Focus #id" when the POS sent no name. */
+export function loginDisplayName(login: PosLogin): string {
+  const name = login.pos_employee_name?.trim();
+  return name || `Focus #${login.pos_employee_id}`;
+}
+
+export function resolveLoginRow(
+  login: PosLogin,
+  employees: readonly SuggestableEmployee[],
+  draft: LoginDraft = {},
+): LoginMatchRow {
+  const hasLink = login.effective_from != null;
+  const savedEarns = login.earns_commission ?? true;
+  const suggestedEmployeeId = hasLink
+    ? null
+    : (suggestEmployeeForLogin(login.pos_employee_name ?? '', employees)?.id ?? null);
+
+  const baseEmployeeId = hasLink ? login.employee_id : suggestedEmployeeId;
+  const employeeId = draft.employeeId === undefined ? baseEmployeeId : draft.employeeId;
+  const earnsCommission = draft.earnsCommission ?? savedEarns;
+
+  const isSaved = hasLink && employeeId === login.employee_id && earnsCommission === savedEarns;
+  // A login with no link and no employee has nothing to save, unless the switch excludes it.
+  const hasValue = hasLink || employeeId !== null || !earnsCommission;
+
+  return {
+    login,
+    name: loginDisplayName(login),
+    suggestedEmployeeId,
+    employeeId,
+    earnsCommission,
+    isSaved,
+    showSuggested: !isSaved && suggestedEmployeeId !== null && employeeId === suggestedEmployeeId,
+    canConfirm: !isSaved && hasValue,
+  };
+}
+
+/**
+ * The link version that "Confirm" saves (D2).
+ * A login with no link gets the first version. A login with a link replaces its current version.
+ */
+export function linkInputForRow(row: LoginMatchRow): PosLinkInput {
+  return {
+    pos_employee_id: row.login.pos_employee_id,
+    pos_employee_name: row.login.pos_employee_name,
+    employee_id: row.employeeId,
+    earns_commission: row.earnsCommission,
+    effective_from: row.login.effective_from ?? FIRST_LINK_VERSION,
+  };
+}
+
+/** The rows that "Confirm all suggestions" saves. */
+export function confirmAllTargets(rows: readonly LoginMatchRow[]): LoginMatchRow[] {
+  return rows.filter((row) => row.showSuggested);
+}
+
+/** The active employees, plus the linked employee with "(inactive)" when that employee is inactive. */
+export function employeeOptionsForLogin(
+  employees: readonly SuggestableEmployee[],
+  linkedEmployeeId: string | null,
+): EmployeeOption[] {
+  const options: EmployeeOption[] = [];
+  let inactive: EmployeeOption | null = null;
+  for (const employee of employees) {
+    if (employee.is_active) options.push({ id: employee.id, label: employee.name });
+    else if (employee.id === linkedEmployeeId) inactive = { id: employee.id, label: `${employee.name} (inactive)` };
+  }
+  return inactive ? [...options, inactive] : options;
+}

@@ -171,7 +171,7 @@ SELECT is((SELECT v->'totals' FROM r),
 -- 9: one line for each (business_date, pos_employee_id, item_key)
 SELECT is((SELECT count(*)::int FROM l), 9, 'nine groups have a line');
 
--- 10-12: flat amount, discount signs, full comp, negative price, modifiers
+-- 10-11: flat amount, discount signs, full comp, negative price, modifiers
 SELECT is((SELECT x FROM l
             WHERE x->>'business_date' = '2026-12-01' AND x->>'pos_employee_id' = 'E1'
               AND x->>'item_name' = 'Sm Rnd Custom'),
@@ -191,7 +191,7 @@ SELECT is((SELECT x FROM l
     "item_name": "Lg Rnd Custom", "quantity": 2, "net_sales": 70.00, "commission_cents": 700}'::jsonb,
   'percent: 10% of the net sum');
 
--- 13-16: lines that are out
+-- 13-17: lines that are out
 SELECT is((SELECT count(*)::int FROM l WHERE x->>'business_date' = '2026-12-02'), 0,
   'a voided check is out');
 SELECT is((SELECT count(*)::int FROM l WHERE x->>'item_name' = 'Dispatch Fee'), 0,
@@ -308,9 +308,9 @@ SELECT is((SELECT jsonb_build_object('c', v->'focus_connected', 'f', v->'focus_i
 SELECT throws_ok($$ SELECT public.get_commission_lines('e8000000-0000-0000-0000-000000000001',
   '2026-12-07', '2026-12-01') $$, '22023', NULL, 'p_end before p_start gives 22023');
 SELECT throws_ok($$ SELECT public.get_commission_lines('e8000000-0000-0000-0000-000000000001',
-  '2026-09-01', '2026-12-02') $$, '22023', NULL, 'a span of 93 + 1 days gives 22023');
+  '2026-09-01', '2026-12-03') $$, '22023', NULL, 'a span of 93 + 1 days gives 22023');
 SELECT lives_ok($$ SELECT public.get_commission_lines('e8000000-0000-0000-0000-000000000001',
-  '2026-09-01', '2026-12-01') $$, 'a span of 93 days is accepted');
+  '2026-09-01', '2026-12-02') $$, 'a span of 93 days is accepted');
 
 -- ---------------------------------------------------------------------------
 -- 38-48: p_preview_rules limits

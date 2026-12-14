@@ -307,3 +307,62 @@ $$;
 
 REVOKE ALL ON FUNCTION public.get_sales_goal_progress(uuid, int) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_sales_goal_progress(uuid, int) TO authenticated;
+
+-- ----------------------------------------------------------------------------
+-- 6. get_sales_goal_item_options (design section 7.2).
+-- The item list for the goal form: units per (item_name, pos_system) in the
+-- last 90 local days (today - 89 to today). The WHERE clause repeats the
+-- predicate of idx_unified_sales_goal_units with the same text, so the
+-- planner can use that partial index (design section 5.3).
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.get_sales_goal_item_options(p_restaurant_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_today  date;
+  v_result jsonb;
+BEGIN
+  IF NOT public.user_has_capability(p_restaurant_id, 'manage:goals') THEN
+    RAISE EXCEPTION 'Access denied to goals of restaurant %', p_restaurant_id
+      USING ERRCODE = '42501';
+  END IF;
+
+  v_today := public._sales_goal_local_today(p_restaurant_id);
+
+  WITH opts AS (
+    SELECT us.item_name, us.pos_system, SUM(COALESCE(us.quantity, 0)) AS units
+      FROM public.unified_sales us
+     WHERE us.restaurant_id = p_restaurant_id
+       AND us.sale_date BETWEEN v_today - 89 AND v_today
+       AND us.adjustment_type IS NULL
+       AND us.parent_sale_id IS NULL
+       AND COALESCE(us.item_type, 'sale') = 'sale'
+     GROUP BY us.item_name, us.pos_system
+     ORDER BY units DESC, us.item_name
+     LIMIT 2000
+  )
+  SELECT jsonb_build_object(
+           'items', COALESCE(
+             (SELECT jsonb_agg(jsonb_build_object(
+                       'item_name', o.item_name,
+                       'pos_system', o.pos_system,
+                       'units', o.units)
+                     ORDER BY o.units DESC, o.item_name)
+                FROM opts o),
+             '[]'::jsonb),
+           'pos_systems', COALESCE(
+             (SELECT jsonb_agg(DISTINCT o.pos_system ORDER BY o.pos_system)
+                FROM opts o),
+             '[]'::jsonb))
+    INTO v_result;
+
+  RETURN v_result;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_sales_goal_item_options(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_sales_goal_item_options(uuid) TO authenticated;

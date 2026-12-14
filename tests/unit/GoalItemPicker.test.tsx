@@ -163,6 +163,13 @@ describe('GoalItemPicker — selection', () => {
     expect(screen.getByRole('button', { name: 'Remove Old Special' })).toBeInTheDocument();
   });
 
+  it('does not show the no-sales note on a chip while the options load', () => {
+    render(<Harness rows={undefined} isLoading initial={['House Burger']} />);
+
+    const chips = screen.getByRole('list', { name: 'Selected items' });
+    expect(within(chips).getByRole('listitem')).not.toHaveTextContent('No sales in 90 days');
+  });
+
   it('lists a saved item with no sales as an option with the note', async () => {
     render(<Harness initial={['Old Special']} />);
     await openPicker();

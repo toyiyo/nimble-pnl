@@ -4,11 +4,12 @@
 -- Coverage for 20261213120100_sales_goals.sql.
 -- Part A: the table CHECKs, the sales_goals_guard trigger, and RLS.
 -- Part B: get_sales_goal_progress and _sales_goal_local_today.
+-- Part C: get_sales_goal_item_options.
 -- Design: docs/superpowers/specs/2026-12-13-sales-goals-design.md
 -- sections 5.1, 5.2, 7.1, 8.2, and 11.
 -- ============================================================================
 BEGIN;
-SELECT plan(98);
+SELECT plan(114);
 
 -- ----------------------------------------------------------------------------
 -- Fixture: restaurant A with a legacy owner, manager, chef, and staff.
@@ -879,6 +880,160 @@ SELECT is(
   (SELECT (v ->> 'today')::date FROM sg_res WHERE k = 'tz_kiri'),
   (now() AT TIME ZONE 'Pacific/Kiritimati')::date,
   'a valid restaurant time zone sets today'
+);
+
+-- ============================================================================
+-- Part C: get_sales_goal_item_options (design section 7.2).
+-- It reuses the Part B sales of restaurant A and adds rows at the edges of
+-- the 90-day window. Expected units per (item_name, pos_system):
+--   square Old In 20 (day -89), revel Pie 13, square Burger 10,
+--   square Apple 6, revel Cake 6, square Fries 5, toast Burger 2,
+--   square Water 0. Not returned: clover Old Out (day -90), shift4 Future
+--   (day +1), and the adjustment, tip, and split child rows of Part B.
+-- ============================================================================
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+
+INSERT INTO public.unified_sales
+  (id, restaurant_id, pos_system, external_order_id, external_item_id, item_name,
+   quantity, unit_price, total_price, sale_date, item_type, adjustment_type, parent_sale_id, is_split)
+VALUES
+  ('5a1e0000-0000-0000-0000-00000000f001', '5a1e0000-0000-0000-0000-0000000000a1', 'square', 'sg-o21', 'sg-l21', 'Old In',  20, 1, 20, public.sg_today() - 89, 'sale', NULL, NULL, false),
+  ('5a1e0000-0000-0000-0000-00000000f002', '5a1e0000-0000-0000-0000-0000000000a1', 'clover', 'sg-o22', 'sg-l22', 'Old Out', 30, 1, 30, public.sg_today() - 90, 'sale', NULL, NULL, false),
+  ('5a1e0000-0000-0000-0000-00000000f003', '5a1e0000-0000-0000-0000-0000000000a1', 'shift4', 'sg-o23', 'sg-l23', 'Future',  40, 1, 40, public.sg_today() + 1,  'sale', NULL, NULL, false),
+  ('5a1e0000-0000-0000-0000-00000000f004', '5a1e0000-0000-0000-0000-0000000000b1', 'clover', 'sg-o24', 'sg-l24', 'Burger',  99, 1, 99, public.sg_today(),      'sale', NULL, NULL, false),
+  ('5a1e0000-0000-0000-0000-00000000f005', '5a1e0000-0000-0000-0000-0000000000a1', 'square', 'sg-o25', 'sg-l25', 'Apple',   6,  1, 6,  public.sg_today(),      'sale', NULL, NULL, false);
+
+-- ----------------------------------------------------------------------------
+-- 13. Function shape and privileges.
+-- ----------------------------------------------------------------------------
+SELECT has_function('public', 'get_sales_goal_item_options', ARRAY['uuid'],
+  'get_sales_goal_item_options(uuid) exists');
+
+SELECT ok(
+  NOT has_function_privilege('anon', 'public.get_sales_goal_item_options(uuid)', 'EXECUTE'),
+  'anon has no EXECUTE on get_sales_goal_item_options'
+);
+
+SELECT ok(
+  has_function_privilege('authenticated', 'public.get_sales_goal_item_options(uuid)', 'EXECUTE'),
+  'authenticated has EXECUTE on get_sales_goal_item_options'
+);
+
+-- ----------------------------------------------------------------------------
+-- 14. The calls. The check is manage:goals.
+-- ----------------------------------------------------------------------------
+SET LOCAL ROLE authenticated;
+
+-- Chef A has view:goals but not manage:goals.
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000003","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.get_sales_goal_item_options('5a1e0000-0000-0000-0000-0000000000a1')$$,
+  '42501', NULL, 'chef A cannot read the item options'
+);
+
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000004","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.get_sales_goal_item_options('5a1e0000-0000-0000-0000-0000000000a1')$$,
+  '42501', NULL, 'staff A cannot read the item options'
+);
+
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000005","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.get_sales_goal_item_options('5a1e0000-0000-0000-0000-0000000000a1')$$,
+  '42501', NULL, 'owner B cannot read the item options of restaurant A'
+);
+INSERT INTO sg_res VALUES ('opt_b', public.get_sales_goal_item_options('5a1e0000-0000-0000-0000-0000000000b1'));
+
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000002","role":"authenticated"}', true);
+INSERT INTO sg_res VALUES ('opt_mgr', public.get_sales_goal_item_options('5a1e0000-0000-0000-0000-0000000000a1'));
+
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+INSERT INTO sg_res VALUES ('opt_own', public.get_sales_goal_item_options('5a1e0000-0000-0000-0000-0000000000a1'));
+
+-- Restaurant B with no sales: the empty result.
+RESET ROLE;
+DELETE FROM public.unified_sales WHERE id = '5a1e0000-0000-0000-0000-00000000f004';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000005","role":"authenticated"}', true);
+INSERT INTO sg_res VALUES ('opt_empty', public.get_sales_goal_item_options('5a1e0000-0000-0000-0000-0000000000b1'));
+
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+
+-- ----------------------------------------------------------------------------
+-- 15. Result content.
+-- ----------------------------------------------------------------------------
+SELECT is(
+  (SELECT array_agg((i ->> 'item_name') || '|' || (i ->> 'pos_system') || '|' || ((i ->> 'units')::numeric)::text
+                    ORDER BY ord)
+     FROM sg_res r, jsonb_array_elements(r.v -> 'items') WITH ORDINALITY AS e(i, ord)
+    WHERE r.k = 'opt_mgr'),
+  ARRAY['Old In|square|20', 'Pie|revel|13', 'Burger|square|10', 'Apple|square|6',
+        'Cake|revel|6', 'Fries|square|5', 'Burger|toast|2', 'Water|square|0'],
+  'manager A gets the items sorted by units DESC, then item_name'
+);
+
+SELECT ok(
+  EXISTS (SELECT 1 FROM sg_res r, jsonb_array_elements(r.v -> 'items') i
+           WHERE r.k = 'opt_mgr' AND i ->> 'item_name' = 'Old In'),
+  'day -89 is in the 90-day window'
+);
+
+SELECT ok(
+  NOT EXISTS (SELECT 1 FROM sg_res r, jsonb_array_elements(r.v -> 'items') i
+               WHERE r.k = 'opt_mgr' AND i ->> 'item_name' = 'Old Out'),
+  'day -90 is not in the 90-day window'
+);
+
+SELECT ok(
+  NOT EXISTS (SELECT 1 FROM sg_res r, jsonb_array_elements(r.v -> 'items') i
+               WHERE r.k = 'opt_mgr' AND i ->> 'item_name' = 'Future'),
+  'a sale after today is not returned'
+);
+
+SELECT is(
+  (SELECT (i ->> 'units')::numeric FROM sg_res r, jsonb_array_elements(r.v -> 'items') i
+    WHERE r.k = 'opt_mgr' AND i ->> 'item_name' = 'Burger' AND i ->> 'pos_system' = 'square'),
+  10::numeric,
+  'square Burger is 10: adjustment, tip, and split child rows do not count'
+);
+
+SELECT is(
+  (SELECT (i ->> 'units')::numeric FROM sg_res r, jsonb_array_elements(r.v -> 'items') i
+    WHERE r.k = 'opt_mgr' AND i ->> 'item_name' = 'Water'),
+  0::numeric,
+  'a NULL quantity counts as 0'
+);
+
+SELECT is(
+  (SELECT v -> 'pos_systems' FROM sg_res WHERE k = 'opt_mgr'),
+  '["revel", "square", "toast"]'::jsonb,
+  'pos_systems is the sorted distinct list from the same rows'
+);
+
+SELECT is(
+  (SELECT v FROM sg_res WHERE k = 'opt_own'),
+  (SELECT v FROM sg_res WHERE k = 'opt_mgr'),
+  'owner A gets the same result as manager A'
+);
+
+SELECT is(
+  (SELECT v FROM sg_res WHERE k = 'opt_b'),
+  '{"items": [{"item_name": "Burger", "pos_system": "clover", "units": 99}], "pos_systems": ["clover"]}'::jsonb,
+  'owner B gets only the sales of restaurant B'
+);
+
+SELECT is(
+  (SELECT v FROM sg_res WHERE k = 'opt_empty'),
+  '{"items": [], "pos_systems": []}'::jsonb,
+  'a restaurant with no sales returns empty arrays'
 );
 
 SELECT * FROM finish();

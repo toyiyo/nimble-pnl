@@ -8,6 +8,8 @@
  *   overnight buffer to them. The DATE columns take the day strings.
  * - Engine period arguments are day tokens (`dayStart` / `dayEnd`).
  * - Every read pages with `fetchAllRowsKeyset` on `(order key, id)`.
+ * - The admin load reads commission lines with `get_commission_lines` (D7).
+ *   A self-scoped load does not.
  */
 import type { PagedResult } from './fetchAllRows.ts';
 import {
@@ -23,6 +25,7 @@ import {
 import {
   calculatePayrollPeriod,
   shouldIncludeEmployeeInPayroll,
+  type CommissionDay,
   type ManualPayment,
   type PayrollPeriod,
 } from './payrollCalculations.ts';
@@ -33,13 +36,25 @@ import {
   type TipSplitItem,
 } from './tipAggregation.ts';
 import { bufferPunchFetchRange } from './punchWindow.ts';
-import { businessDayRangeToInstants } from './restaurantClock.ts';
+import { addDaysToDateStr, businessDayRangeToInstants } from './restaurantClock.ts';
 import { assertDayRange, dayTokens } from './dateOnly.ts';
 import { OWED_TIP_SPLIT_STATUSES } from './tipsFetch.ts';
 import type { LaborEmployee, LaborQueryClient, LaborTimePunch } from './types.ts';
 
 /** The most tip split ids in one `.in()` filter, so the URL stays short. */
 export const TIP_SPLIT_ID_CHUNK = 100;
+
+/** The most days in one `get_commission_lines` call. The RPC rejects more. */
+export const COMMISSION_WINDOW_DAYS = 93;
+
+/**
+ * The client of the payroll loader: the labor client plus `rpc()` for
+ * `get_commission_lines`. The result is `unknown` for the same reason as
+ * `from()` (see `LaborQueryClient`).
+ */
+export interface PayrollQueryClient extends LaborQueryClient {
+  rpc(fn: string, args?: Record<string, unknown>): unknown;
+}
 
 export interface PayrollPeriodInput {
   restaurantId: string;
@@ -110,6 +125,98 @@ interface OvertimeAdjustmentRow {
   reason: string | null;
 }
 
+interface CommissionLineRow {
+  business_date: string;
+  employee_id: string | null;
+  status: 'paid' | 'unmatched' | 'excluded' | 'unknown_login';
+  item_name: string;
+  quantity: number;
+  commission_cents: number;
+}
+
+interface CommissionLinesResult {
+  enabled?: boolean;
+  lines?: CommissionLineRow[];
+}
+
+interface RpcResponse {
+  data: CommissionLinesResult | null;
+  error: { code?: string; message?: string } | null;
+}
+
+interface PaidCommissions {
+  perEmployee: Map<string, CommissionDay[]>;
+  /** True when one window says the restaurant has commission rules. */
+  enabled: boolean;
+}
+
+/**
+ * Split `[startDay, endDay]` into windows of `maxDays` days or less, in
+ * order, with no gap and no overlap.
+ */
+export function splitDayRange(startDay: string, endDay: string, maxDays: number): Array<[string, string]> {
+  const windows: Array<[string, string]> = [];
+  let windowStart = startDay;
+  while (windowStart <= endDay) {
+    const lastDay = addDaysToDateStr(windowStart, maxDays - 1);
+    const windowEnd = lastDay < endDay ? lastDay : endDay;
+    windows.push([windowStart, windowEnd]);
+    windowStart = addDaysToDateStr(windowEnd, 1);
+  }
+  return windows;
+}
+
+/**
+ * The `paid` commission lines of the period, grouped by employee (D7).
+ *
+ * Only `42501` (no `view:payroll`) gives an empty map. Any other error
+ * throws, so the Payroll page shows its error state and never exports 0.00.
+ */
+async function loadPaidCommissions(
+  client: PayrollQueryClient,
+  restaurantId: string,
+  startDay: string,
+  endDay: string,
+): Promise<PaidCommissions> {
+  const responses = (await Promise.all(
+    splitDayRange(startDay, endDay, COMMISSION_WINDOW_DAYS).map(([windowStart, windowEnd]) =>
+      client.rpc('get_commission_lines', {
+        p_restaurant_id: restaurantId,
+        p_start: windowStart,
+        p_end: windowEnd,
+      }),
+    ),
+  )) as RpcResponse[];
+
+  const perEmployee = new Map<string, CommissionDay[]>();
+  if (responses.some((response) => response.error?.code === '42501')) {
+    return { perEmployee, enabled: false };
+  }
+  const failed = responses.find((response) => response.error);
+  if (failed?.error) {
+    const { code, message } = failed.error;
+    throw new Error(`get_commission_lines failed${code ? ` (${code})` : ''}: ${message ?? 'unknown error'}`);
+  }
+
+  let enabled = false;
+  responses.forEach(({ data }) => {
+    if (data?.enabled) enabled = true;
+    (data?.lines ?? []).forEach((line) => {
+      if (line.status !== 'paid' || !line.employee_id) return;
+      const day: CommissionDay = {
+        date: line.business_date,
+        cents: line.commission_cents,
+        itemName: line.item_name,
+        quantity: line.quantity,
+      };
+      const list = perEmployee.get(line.employee_id);
+      if (list) list.push(day);
+      else perEmployee.set(line.employee_id, [day]);
+    });
+  });
+  return { perEmployee, enabled };
+}
+
 /** A numeric DB value as a number, or `null` for a SQL NULL (or a missing key). */
 function toNumberOrNull(value: number | string | null | undefined): number | null {
   return value === null || value === undefined ? null : Number(value);
@@ -124,7 +231,7 @@ function toNumberOrNull(value: number | string | null | undefined): number | nul
  * every employee.
  */
 export async function loadPayrollPeriod(
-  client: LaborQueryClient,
+  client: PayrollQueryClient,
   input: PayrollPeriodInput,
 ): Promise<PayrollPeriodResult> {
   const { restaurantId, startDay, endDay, timeZone, employees } = input;
@@ -150,7 +257,7 @@ export async function loadPayrollPeriod(
   // Engine period arguments (day tokens).
   const { dayStart, dayEnd } = dayTokens(startDay, endDay);
 
-  const [punchesRead, splitsRead, perJobRead, employeeTipsRead, payoutsRead, otRulesRead, otAdjustmentsRead] =
+  const [punchesRead, splitsRead, perJobRead, employeeTipsRead, payoutsRead, otRulesRead, otAdjustmentsRead, commissions] =
     await Promise.all([
       fetchAllKeyset<TimePunchRow, 'punch_time'>(
         () =>
@@ -225,6 +332,11 @@ export async function loadPayrollPeriod(
         console.error('Error fetching overtime adjustments:', error);
         return { rows: [], capped: false };
       }),
+      // Commission lines (D7). A self-scoped load skips the RPC: staff see
+      // the note from `restaurant_has_commissions` instead (U8).
+      employeeId !== undefined
+        ? Promise.resolve<PaidCommissions>({ perEmployee: new Map(), enabled: false })
+        : loadPaidCommissions(client, restaurantId, startDay, endDay),
     ]);
 
   // Tip split items of those splits, in chunks of ids. An empty `.in()`
@@ -309,9 +421,12 @@ export async function loadPayrollPeriod(
   }));
 
   // An inactive employee is in payroll only through the week of the
-  // deactivation.
-  const eligibleEmployees = employees.filter((employee) =>
-    shouldIncludeEmployeeInPayroll(employee, dayStart, timeZone),
+  // deactivation, or when the period pays the employee a commission (F21).
+  const commissionsPerEmployee = commissions.perEmployee;
+  const eligibleEmployees = employees.filter(
+    (employee) =>
+      shouldIncludeEmployeeInPayroll(employee, dayStart, timeZone) ||
+      (commissionsPerEmployee.get(employee.id) ?? []).some((day) => day.cents > 0),
   );
 
   const period = calculatePayrollPeriod(
@@ -325,7 +440,10 @@ export async function loadPayrollPeriod(
     tipPayoutsPerEmployee,
     overtimeRules,
     overtimeAdjustments,
+    commissionsPerEmployee,
   );
+  // The restaurant has commissions on even when no line in the period is paid.
+  if (commissions.enabled) period.commissionsEnabled = true;
 
   const capped =
     punchesRead.capped ||

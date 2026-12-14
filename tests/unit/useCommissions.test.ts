@@ -1,0 +1,351 @@
+import React, { ReactNode } from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { renderHook, waitFor, act } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+const mockSupabase = vi.hoisted(() => ({
+  from: vi.fn(),
+  rpc: vi.fn(),
+}));
+
+vi.mock('@/integrations/supabase/client', () => ({
+  supabase: mockSupabase,
+}));
+
+import {
+  commissionKeys,
+  useCommissionRules,
+  usePosLogins,
+  useCommissionLines,
+  useCommissionPreview,
+  useCommissionItemCandidates,
+  useSaveCommissionRules,
+  useSavePosLink,
+  useRestaurantHasCommissions,
+} from '@/hooks/useCommissions';
+
+const RID = 'rest-1';
+
+function createClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+}
+
+function wrapperFor(client: QueryClient) {
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return React.createElement(QueryClientProvider, { client }, children);
+  };
+}
+
+function rulesStub(data: unknown, error: unknown = null) {
+  const order2 = vi.fn(async () => ({ data, error }));
+  const order1 = vi.fn(() => ({ order: order2 }));
+  const eq = vi.fn(() => ({ order: order1 }));
+  const select = vi.fn(() => ({ eq }));
+  return { stub: { select }, select, eq };
+}
+
+function upsertStub(error: unknown = null) {
+  const upsert = vi.fn(async () => ({ error }));
+  return { stub: { upsert }, upsert };
+}
+
+describe('commissionKeys', () => {
+  it('puts every key under the commissions root for the restaurant', () => {
+    expect(commissionKeys.all(RID)).toEqual(['commissions', RID]);
+    expect(commissionKeys.rules(RID)).toEqual(['commissions', RID, 'rules']);
+    expect(commissionKeys.logins(RID, '2026-11-14', ['A'])).toEqual([
+      'commissions', RID, 'logins', '2026-11-14', ['A'],
+    ]);
+    expect(commissionKeys.logins(RID, '2026-11-14')).toEqual([
+      'commissions', RID, 'logins', '2026-11-14', null,
+    ]);
+    expect(commissionKeys.lines(RID, '2026-12-01', '2026-12-07')).toEqual([
+      'commissions', RID, 'lines', '2026-12-01', '2026-12-07',
+    ]);
+    expect(commissionKeys.candidates(RID, '2026-11-14', 'rnd')).toEqual([
+      'commissions', RID, 'candidates', '2026-11-14', 'rnd',
+    ]);
+    expect(commissionKeys.enabled(RID)).toEqual(['commissions', RID, 'enabled']);
+  });
+
+  it('uses a stable JSON of the rules in the preview key', () => {
+    const a = commissionKeys.preview(RID, '2026-11-30', '2026-12-06', [
+      { item_name: 'X', rate_type: 'flat', rate: 3 },
+    ]);
+    const b = commissionKeys.preview(RID, '2026-11-30', '2026-12-06', [
+      { rate: 3, rate_type: 'flat', item_name: 'X' },
+    ]);
+    expect(a.slice(0, 5)).toEqual(['commissions', RID, 'preview', '2026-11-30', '2026-12-06']);
+    expect(a).toEqual(b);
+  });
+});
+
+describe('useCommissionRules', () => {
+  beforeEach(() => {
+    mockSupabase.from.mockReset();
+    mockSupabase.rpc.mockReset();
+  });
+
+  it('does not fetch without a restaurant', async () => {
+    const client = createClient();
+    const { result } = renderHook(() => useCommissionRules(undefined), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+    expect(mockSupabase.from).not.toHaveBeenCalled();
+  });
+
+  it('reads commission_rules for the restaurant', async () => {
+    const rows = [{ id: 'r1', item_name: 'Sm Rnd Custom', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' }];
+    const { stub, eq } = rulesStub(rows);
+    mockSupabase.from.mockReturnValue(stub);
+    const client = createClient();
+    const { result } = renderHook(() => useCommissionRules(RID), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.data).toEqual(rows));
+    expect(mockSupabase.from).toHaveBeenCalledWith('commission_rules');
+    expect(eq).toHaveBeenCalledWith('restaurant_id', RID);
+    expect(client.getQueryState(['commissions', RID, 'rules'])).toBeDefined();
+  });
+
+  it('throws the read error', async () => {
+    const { stub } = rulesStub(null, { message: 'boom' });
+    mockSupabase.from.mockReturnValue(stub);
+    const client = createClient();
+    const { result } = renderHook(() => useCommissionRules(RID), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+});
+
+describe('RPC read hooks', () => {
+  beforeEach(() => {
+    mockSupabase.from.mockReset();
+    mockSupabase.rpc.mockReset();
+    mockSupabase.rpc.mockResolvedValue({ data: { ok: true }, error: null });
+  });
+
+  it('usePosLogins calls list_pos_logins with the item names', async () => {
+    const client = createClient();
+    const { result } = renderHook(() => usePosLogins(RID, '2026-11-14', ['Sm Rnd Custom']), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('list_pos_logins', {
+      p_restaurant_id: RID,
+      p_since: '2026-11-14',
+      p_item_names: ['Sm Rnd Custom'],
+    });
+  });
+
+  it('usePosLogins omits p_item_names when none are given', async () => {
+    const client = createClient();
+    const { result } = renderHook(() => usePosLogins(RID, '2026-11-14'), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('list_pos_logins', {
+      p_restaurant_id: RID,
+      p_since: '2026-11-14',
+    });
+  });
+
+  it('useCommissionLines calls get_commission_lines without preview rules', async () => {
+    const client = createClient();
+    const { result } = renderHook(() => useCommissionLines(RID, '2026-12-01', '2026-12-07'), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('get_commission_lines', {
+      p_restaurant_id: RID,
+      p_start: '2026-12-01',
+      p_end: '2026-12-07',
+    });
+  });
+
+  it('useCommissionPreview does not run when step 3 is closed', async () => {
+    const client = createClient();
+    const rules = [{ item_name: 'X', rate_type: 'flat' as const, rate: 3 }];
+    const { result } = renderHook(
+      () => useCommissionPreview(RID, '2026-11-30', '2026-12-06', rules, false),
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+    expect(mockSupabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('useCommissionPreview sends the rules as p_preview_rules when open', async () => {
+    const client = createClient();
+    const rules = [{ item_name: 'X', rate_type: 'flat' as const, rate: 3 }];
+    const { result } = renderHook(
+      () => useCommissionPreview(RID, '2026-11-30', '2026-12-06', rules, true),
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('get_commission_lines', {
+      p_restaurant_id: RID,
+      p_start: '2026-11-30',
+      p_end: '2026-12-06',
+      p_preview_rules: rules,
+    });
+  });
+
+  it('useCommissionPreview does not run with no rules', async () => {
+    const client = createClient();
+    const { result } = renderHook(
+      () => useCommissionPreview(RID, '2026-11-30', '2026-12-06', [], true),
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+    expect(mockSupabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('useCommissionItemCandidates does not run without edit rights', async () => {
+    const client = createClient();
+    const { result } = renderHook(
+      () => useCommissionItemCandidates(RID, '2026-11-14', '', false),
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+    expect(mockSupabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('useCommissionItemCandidates sends a null search for an empty string', async () => {
+    const client = createClient();
+    const { result } = renderHook(
+      () => useCommissionItemCandidates(RID, '2026-11-14', '  ', true),
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('list_commission_item_candidates', {
+      p_restaurant_id: RID,
+      p_since: '2026-11-14',
+      p_search: null,
+    });
+  });
+
+  it('useCommissionItemCandidates sends the trimmed search', async () => {
+    const client = createClient();
+    const { result } = renderHook(
+      () => useCommissionItemCandidates(RID, '2026-11-14', ' rnd ', true),
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('list_commission_item_candidates', {
+      p_restaurant_id: RID,
+      p_since: '2026-11-14',
+      p_search: 'rnd',
+    });
+  });
+
+  it('useRestaurantHasCommissions calls restaurant_has_commissions', async () => {
+    mockSupabase.rpc.mockResolvedValue({ data: true, error: null });
+    const client = createClient();
+    const { result } = renderHook(() => useRestaurantHasCommissions(RID), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.data).toBe(true));
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('restaurant_has_commissions', {
+      p_restaurant_id: RID,
+    });
+  });
+
+  it('throws the RPC error', async () => {
+    mockSupabase.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'no' } });
+    const client = createClient();
+    const { result } = renderHook(() => useCommissionLines(RID, '2026-12-01', '2026-12-07'), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+});
+
+describe('save hooks', () => {
+  beforeEach(() => {
+    mockSupabase.from.mockReset();
+    mockSupabase.rpc.mockReset();
+  });
+
+  it('useSaveCommissionRules sends one bulk upsert and invalidates both prefixes', async () => {
+    const { stub, upsert } = upsertStub();
+    mockSupabase.from.mockReturnValue(stub);
+    const client = createClient();
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useSaveCommissionRules(RID), {
+      wrapper: wrapperFor(client),
+    });
+    await act(async () => {
+      await result.current.mutateAsync([
+        { item_name: 'Sm Rnd Custom', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' },
+        { item_name: 'Lg Rnd Custom', rate_type: 'percent', rate: 5, effective_from: '2026-12-07' },
+      ]);
+    });
+    expect(mockSupabase.from).toHaveBeenCalledWith('commission_rules');
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(upsert).toHaveBeenCalledWith(
+      [
+        { restaurant_id: RID, item_name: 'Sm Rnd Custom', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' },
+        { restaurant_id: RID, item_name: 'Lg Rnd Custom', rate_type: 'percent', rate: 5, effective_from: '2026-12-07' },
+      ],
+      { onConflict: 'restaurant_id,item_key,effective_from' },
+    );
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['commissions', RID] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['payroll', RID] });
+  });
+
+  it('useSaveCommissionRules throws the write error and does not invalidate', async () => {
+    const { stub } = upsertStub({ message: 'denied' });
+    mockSupabase.from.mockReturnValue(stub);
+    const client = createClient();
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useSaveCommissionRules(RID), {
+      wrapper: wrapperFor(client),
+    });
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync([
+          { item_name: 'X', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' },
+        ]),
+      ).rejects.toBeTruthy();
+    });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('useSavePosLink upserts one focus link version and invalidates both prefixes', async () => {
+    const { stub, upsert } = upsertStub();
+    mockSupabase.from.mockReturnValue(stub);
+    const client = createClient();
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useSavePosLink(RID), {
+      wrapper: wrapperFor(client),
+    });
+    await act(async () => {
+      await result.current.mutateAsync({
+        pos_employee_id: '17',
+        pos_employee_name: 'ANA',
+        employee_id: 'emp-1',
+        earns_commission: true,
+        effective_from: '-infinity',
+      });
+    });
+    expect(mockSupabase.from).toHaveBeenCalledWith('pos_employee_links');
+    expect(upsert).toHaveBeenCalledWith(
+      {
+        restaurant_id: RID,
+        pos_system: 'focus',
+        pos_employee_id: '17',
+        pos_employee_name: 'ANA',
+        employee_id: 'emp-1',
+        earns_commission: true,
+        effective_from: '-infinity',
+      },
+      { onConflict: 'restaurant_id,pos_system,pos_employee_id,effective_from' },
+    );
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['commissions', RID] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['payroll', RID] });
+  });
+});

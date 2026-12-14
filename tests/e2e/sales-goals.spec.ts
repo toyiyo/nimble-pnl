@@ -123,7 +123,10 @@ test.describe('Sales goals', () => {
     await expect(dialog).not.toBeVisible();
 
     // Progress matches the seed: 5 + 3 = 8 units on all POS.
-    const card = page.getByRole('heading', { name: 'Burger push' }).locator('xpath=ancestor::*[.//*[@role="progressbar"]][1]');
+    // The page has one goal, so the grid holds only this card.
+    const card = page.getByTestId('goals-grid');
+    await expect(card.getByRole('heading', { name: 'Burger push' })).toBeVisible({ timeout: 15000 });
+    await expect(card.getByText('All POS')).toBeVisible();
     await expect(card.getByText('8 / 20 units')).toBeVisible({ timeout: 15000 });
     await expect(card.getByRole('progressbar', { name: 'Burger push' })).toHaveAttribute(
       'aria-valuetext',

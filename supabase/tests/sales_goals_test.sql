@@ -132,7 +132,7 @@ SELECT lives_ok(
 SELECT lives_ok(
   format($$INSERT INTO public.sales_goals (restaurant_id, name, item_names, pos_system, target_type, target_value, period)
     VALUES ('5a1e0000-0000-0000-0000-0000000000a1', %L,
-            (SELECT array_agg('Item ' || g) FROM generate_series(1, 50) g), 'some_new_pos', 1000000, 'week')$$,
+            (SELECT array_agg('Item ' || g) FROM generate_series(1, 50) g), 'some_new_pos', 'units', 1000000, 'week')$$,
     repeat('y', 80)),
   'a name of 80 characters, 50 items, and any pos_system text are accepted'
 );

@@ -121,7 +121,9 @@ export function GoalFormDialog({ open, onOpenChange, restaurantId, goal, onClose
     setConflict(false);
     try {
       await saveGoal.mutateAsync({
-        ...(isEdit ? { id: current.goalId, loadedUpdatedAt: current.loadedUpdatedAt } : {}),
+        // Both are undefined for a create.
+        id: current.goalId,
+        loadedUpdatedAt: current.loadedUpdatedAt,
         name: values.name.trim(),
         item_names: values.itemNames,
         pos_system: posSystem,

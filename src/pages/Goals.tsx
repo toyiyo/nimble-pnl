@@ -58,16 +58,15 @@ export default function Goals() {
   const formOpener = useRef<HTMLElement | null>(null);
   const archiveOpener = useRef<HTMLElement | null>(null);
 
-  function openCreate(event: MouseEvent<HTMLButtonElement>) {
-    formOpener.current = event.currentTarget;
-    setEditingGoal(null);
-    setFormOpen(true);
-  }
-
-  function openEdit(goal: SalesGoalProgress, trigger: HTMLButtonElement | null) {
+  /** Opens the form dialog. A null goal means a create. */
+  function openForm(goal: SalesGoalProgress | null, trigger: HTMLElement | null) {
     formOpener.current = trigger;
     setEditingGoal(goal);
     setFormOpen(true);
+  }
+
+  function openCreate(event: MouseEvent<HTMLButtonElement>) {
+    openForm(null, event.currentTarget);
   }
 
   function openArchive(goal: SalesGoalProgress, trigger: HTMLButtonElement | null) {
@@ -144,7 +143,7 @@ export default function Goals() {
             key={goal.id}
             goal={goal}
             canManage={canManage}
-            onEdit={openEdit}
+            onEdit={openForm}
             onArchive={openArchive}
           />
         ))}

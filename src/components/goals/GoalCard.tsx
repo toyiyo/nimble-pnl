@@ -42,22 +42,25 @@ function goalPercent(goal: SalesGoalProgress, period: SalesGoalPeriodProgress): 
   return (actual / goal.target_value) * 100;
 }
 
+/** "412 of 1,000" or "8.0% of 15%". */
+function actualOfTarget(goal: SalesGoalProgress, period: SalesGoalPeriodProgress): string {
+  if (goal.target_type === 'percent') {
+    return `${formatShare(period.share_pct)} of ${formatNumber(goal.target_value)}%`;
+  }
+  return `${formatNumber(period.units)} of ${formatNumber(goal.target_value)}`;
+}
+
 /** "412 of 1,000 units" or "8.0% of 15% of units". */
 function progressValueText(goal: SalesGoalProgress, period: SalesGoalPeriodProgress): string {
-  if (goal.target_type === 'percent') {
-    return `${formatShare(period.share_pct)} of ${formatNumber(goal.target_value)}% of units`;
-  }
-  return `${formatNumber(period.units)} of ${formatNumber(goal.target_value)} units`;
+  const unitSuffix = goal.target_type === 'percent' ? 'of units' : 'units';
+  return `${actualOfTarget(goal, period)} ${unitSuffix}`;
 }
 
 /** "November 2026: 980 of 1,000, missed". */
 function historyText(goal: SalesGoalProgress, period: SalesGoalPeriodProgress): string {
   const label = periodLabel(goal.period, period.start, period.end);
   const result = period.met ? 'met' : 'missed';
-  if (goal.target_type === 'percent') {
-    return `${label}: ${formatShare(period.share_pct)} of ${formatNumber(goal.target_value)}%, ${result}`;
-  }
-  return `${label}: ${formatNumber(period.units)} of ${formatNumber(goal.target_value)}, ${result}`;
+  return `${label}: ${actualOfTarget(goal, period)}, ${result}`;
 }
 
 const badgeClass = 'text-[11px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground';

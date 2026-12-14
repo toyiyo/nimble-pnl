@@ -183,12 +183,13 @@ export function GoalItemPicker({
     if (!next) setQuery('');
   };
 
-  const toggle = (name: string) => {
-    onChange(selected.has(name) ? value.filter((item) => item !== name) : [...value, name]);
-  };
-
   const remove = (name: string) => {
     onChange(value.filter((item) => item !== name));
+  };
+
+  const toggle = (name: string) => {
+    if (selected.has(name)) remove(name);
+    else onChange([...value, name]);
   };
 
   return (

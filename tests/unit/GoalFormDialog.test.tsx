@@ -82,7 +82,8 @@ function save() {
 
 function fillCreateForm() {
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: '  Waffle bowls  ' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Pick Waffle bowl' }));
+  // The form label names the picker trigger.
+  fireEvent.click(screen.getByRole('button', { name: 'Items' }));
   fireEvent.click(screen.getByRole('radio', { name: 'Number of units' }));
   fireEvent.change(screen.getByLabelText('Target'), { target: { value: '500' } });
   fireEvent.click(screen.getByRole('radio', { name: 'Each week' }));

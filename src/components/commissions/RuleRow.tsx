@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useId } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,7 +31,8 @@ export const RuleRow = memo(function RuleRow({
   onBlur,
   onRemove,
 }: Readonly<RuleRowProps>) {
-  const baseId = `rule-${row.item_name.replace(/[^a-zA-Z0-9]+/g, '-')}`;
+  // useId keeps the ids unique. Two item names can differ only in punctuation.
+  const baseId = `rule-${useId()}`;
   const typeId = `${baseId}-type`;
   const rateId = `${baseId}-rate`;
   const errorId = `${baseId}-error`;
@@ -62,6 +63,7 @@ export const RuleRow = memo(function RuleRow({
         <div className="space-y-1.5">
           <Label htmlFor={typeId} className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider">
             Type
+            <span className="sr-only">, rate type for {row.item_name}</span>
           </Label>
           <Select
             value={row.rate_type}
@@ -79,6 +81,7 @@ export const RuleRow = memo(function RuleRow({
         <div className="space-y-1.5">
           <Label htmlFor={rateId} className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider">
             {isFlat ? 'Amount' : 'Percent'}
+            <span className="sr-only">, rate for {row.item_name}</span>
           </Label>
           <div className="relative w-[140px]">
             {isFlat && (

@@ -37,7 +37,12 @@ export function PayoutCheckStep({ restaurantId, timeZone, rules, canEdit }: Read
   // The dates are fixed when the step opens, so the preview key does not change at midnight.
   const [dates] = useState(() => commissionSetupDates(new Date(), timeZone));
   const preview = useCommissionPreview(restaurantId, dates.previewStart, dates.previewEnd, rules, true);
-  const { employees, loading: employeesLoading, error: employeesError } = useEmployees(restaurantId ?? null, {
+  const {
+    employees,
+    loading: employeesLoading,
+    error: employeesError,
+    refetch: refetchEmployees,
+  } = useEmployees(restaurantId ?? null, {
     status: 'all',
   });
   const saveRules = useSaveCommissionRules(restaurantId);
@@ -73,7 +78,10 @@ export function PayoutCheckStep({ restaurantId, timeZone, rules, canEdit }: Read
         <Button
           type="button"
           variant="ghost"
-          onClick={() => void preview.refetch()}
+          onClick={() => {
+            void preview.refetch();
+            void refetchEmployees();
+          }}
           className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
         >
           Try again

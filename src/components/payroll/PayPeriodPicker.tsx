@@ -68,12 +68,12 @@ export function PayPeriodPicker({ period, onChange }: PayPeriodPickerProps) {
     <div className="flex items-center gap-4 flex-wrap">
       <div className="flex items-center gap-2">
         <Calendar className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-        <Label htmlFor={presetId} className="font-medium">
+        <Label htmlFor={presetId} className="text-[14px] font-medium text-foreground">
           Pay Period:
         </Label>
       </div>
       <Select value={period.preset} onValueChange={handlePresetChange}>
-        <SelectTrigger id={presetId} className="w-[200px]">
+        <SelectTrigger id={presetId} className="h-10 w-[200px] text-[14px] bg-muted/30 border-border/40 rounded-lg">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -123,7 +123,7 @@ export function PayPeriodPicker({ period, onChange }: PayPeriodPickerProps) {
         >
           ← Previous
         </Button>
-        <Badge variant="outline" className="px-3">
+        <Badge variant="outline" className="px-3 tabular-nums">
           {format(period.start, 'MMM d')} - {format(period.end, 'MMM d, yyyy')}
         </Badge>
         <Button

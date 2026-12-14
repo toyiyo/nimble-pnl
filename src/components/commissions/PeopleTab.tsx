@@ -112,7 +112,12 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
   const { toast } = useToast();
   const since = recentSalesRange(today).start;
   const logins = usePosLogins(restaurantId, since);
-  const { employees, loading: employeesLoading, error: employeesError } = useEmployees(restaurantId ?? null, {
+  const {
+    employees,
+    loading: employeesLoading,
+    error: employeesError,
+    refetch: refetchEmployees,
+  } = useEmployees(restaurantId ?? null, {
     status: 'all',
   });
   const saveLink = useSavePosLink(restaurantId);
@@ -221,7 +226,10 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
         <Button
           type="button"
           variant="ghost"
-          onClick={() => void logins.refetch()}
+          onClick={() => {
+            void logins.refetch();
+            void refetchEmployees();
+          }}
           className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
         >
           Try again

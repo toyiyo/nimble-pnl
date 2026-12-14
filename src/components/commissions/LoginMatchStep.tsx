@@ -34,7 +34,12 @@ interface LoginMatchStepProps {
 export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Readonly<LoginMatchStepProps>) {
   const { toast } = useToast();
   const logins = usePosLogins(restaurantId, since, itemNames);
-  const { employees, loading: employeesLoading, error: employeesError } = useEmployees(restaurantId ?? null, {
+  const {
+    employees,
+    loading: employeesLoading,
+    error: employeesError,
+    refetch: refetchEmployees,
+  } = useEmployees(restaurantId ?? null, {
     status: 'all',
   });
   const saveLink = useSavePosLink(restaurantId);
@@ -124,7 +129,10 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
         <Button
           type="button"
           variant="ghost"
-          onClick={() => void logins.refetch()}
+          onClick={() => {
+            void logins.refetch();
+            void refetchEmployees();
+          }}
           className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
         >
           Try again

@@ -56,8 +56,8 @@ export function CommissionPopover({
             {commissionItems.map((item) => (
               <tr key={item.itemName} className="border-t border-border/40">
                 <td className="px-4 py-2 text-foreground">{item.itemName}</td>
-                <td className="px-2 py-2 text-right text-muted-foreground">{item.quantity}</td>
-                <td className="px-4 py-2 text-right text-foreground">{formatCurrency(item.cents)}</td>
+                <td className="px-2 py-2 text-right tabular-nums text-muted-foreground">{item.quantity}</td>
+                <td className="px-4 py-2 text-right tabular-nums text-foreground">{formatCurrency(item.cents)}</td>
               </tr>
             ))}
           </tbody>
@@ -65,7 +65,7 @@ export function CommissionPopover({
         {commissionOtPremium > 0 && (
           <div className="flex items-center justify-between px-4 py-2 border-t border-border/40 text-[13px]">
             <span className="text-muted-foreground">OT premium (in OT Pay)</span>
-            <span className="text-foreground">{formatCurrency(commissionOtPremium)}</span>
+            <span className="tabular-nums text-foreground">{formatCurrency(commissionOtPremium)}</span>
           </div>
         )}
         <div className="px-4 py-3 border-t border-border/40">

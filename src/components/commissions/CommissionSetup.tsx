@@ -45,45 +45,50 @@ interface StepProps {
 /** One numbered step. A done step folds to a summary line that opens again. */
 function Step({ step, title, active, done, summary, onOpen, headingRef, children }: Readonly<StepProps>) {
   const headingId = `commission-setup-step-${step}`;
+  const sectionId = `${headingId}-section`;
   return (
-    <section aria-labelledby={headingId} className="px-6 py-5 border-b border-border/40 last:border-b-0">
-      <div className="flex items-start gap-3">
-        <span
-          aria-hidden="true"
-          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold ${
-            active ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground'
-          }`}
-        >
-          {step}
-        </span>
-        <div className="min-w-0 flex-1 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2
-              id={headingId}
-              ref={headingRef}
-              tabIndex={-1}
-              className={`text-[15px] font-semibold outline-none ${active ? 'text-foreground' : 'text-muted-foreground'}`}
-            >
-              <span className="sr-only">Step {step}: </span>
-              {title}
-            </h2>
-            {done && !active && onOpen && (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={onOpen}
-                aria-label={`Change step ${step}: ${title}`}
-                className="h-8 px-3 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
+    <li aria-current={active ? 'step' : undefined} className="border-b border-border/40 last:border-b-0">
+      <section id={sectionId} aria-labelledby={headingId} className="px-6 py-5">
+        <div className="flex items-start gap-3">
+          <span
+            aria-hidden="true"
+            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold ${
+              active ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground'
+            }`}
+          >
+            {step}
+          </span>
+          <div className="min-w-0 flex-1 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2
+                id={headingId}
+                ref={headingRef}
+                tabIndex={-1}
+                className={`text-[15px] font-semibold outline-none ${active ? 'text-foreground' : 'text-muted-foreground'}`}
               >
-                Change
-              </Button>
-            )}
+                <span className="sr-only">Step {step}: </span>
+                {title}
+              </h2>
+              {done && !active && onOpen && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={onOpen}
+                  aria-expanded={false}
+                  aria-controls={sectionId}
+                  aria-label={`Change step ${step}: ${title}`}
+                  className="h-8 px-3 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
+                >
+                  Change
+                </Button>
+              )}
+            </div>
+            {done && !active && summary && <p className="text-[13px] text-muted-foreground">{summary}</p>}
+            {active && children}
           </div>
-          {done && !active && summary && <p className="text-[13px] text-muted-foreground">{summary}</p>}
-          {active && children}
         </div>
-      </div>
-    </section>
+      </section>
+    </li>
   );
 }
 
@@ -150,88 +155,90 @@ export function CommissionSetup({ restaurantId, timeZone, canEdit }: Readonly<Co
 
   return (
     <div aria-label="Set up commissions" role="region" data-testid="commissions-setup" className="rounded-xl border border-border/40 bg-background">
-      <Step
-        step={1}
-        title="Pick the items"
-        active={step === 1}
-        done={maxStep > 1}
-        summary={step1Summary}
-        onOpen={() => openStep(1)}
-        headingRef={(el) => {
-          headingRefs.current[1] = el;
-        }}
-      >
-        <form onSubmit={handleStep1Submit} noValidate className="space-y-4">
-          <ItemCombobox
-            restaurantId={restaurantId}
-            since={since}
-            canEdit={canEdit}
-            pickedKeys={pickedKeys}
-            onPick={handlePick}
-          />
-          {rows.length === 0 ? (
-            <p className="text-[13px] text-muted-foreground">Add the items that pay a commission.</p>
-          ) : (
-            <div className="space-y-3">
-              {rows.map((row, i) => (
-                <RuleRow
-                  key={commissionItemKey(row.item_name)}
-                  row={row}
-                  soldCount={row.sold}
-                  error={check.errors[i]}
-                  showError={row.touched}
-                  onChange={handleChange}
-                  onBlur={handleBlur}
-                  onRemove={handleRemove}
-                />
-              ))}
+      <ol className="list-none">
+        <Step
+          step={1}
+          title="Pick the items"
+          active={step === 1}
+          done={maxStep > 1}
+          summary={step1Summary}
+          onOpen={() => openStep(1)}
+          headingRef={(el) => {
+            headingRefs.current[1] = el;
+          }}
+        >
+          <form onSubmit={handleStep1Submit} noValidate className="space-y-4">
+            <ItemCombobox
+              restaurantId={restaurantId}
+              since={since}
+              canEdit={canEdit}
+              pickedKeys={pickedKeys}
+              onPick={handlePick}
+            />
+            {rows.length === 0 ? (
+              <p className="text-[13px] text-muted-foreground">Add the items that pay a commission.</p>
+            ) : (
+              <div className="space-y-3">
+                {rows.map((row, i) => (
+                  <RuleRow
+                    key={commissionItemKey(row.item_name)}
+                    row={row}
+                    soldCount={row.sold}
+                    error={check.errors[i]}
+                    showError={row.touched}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    onRemove={handleRemove}
+                  />
+                ))}
+              </div>
+            )}
+            <div className="flex justify-end">
+              <Button
+                type="submit"
+                disabled={!check.canContinue}
+                className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+              >
+                Next
+              </Button>
             </div>
-          )}
-          <div className="flex justify-end">
-            <Button
-              type="submit"
-              disabled={!check.canContinue}
-              className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
-            >
-              Next
-            </Button>
-          </div>
-        </form>
-      </Step>
-      <Step
-        step={2}
-        title="Match POS names to employees"
-        active={step === 2}
-        done={maxStep > 2}
-        summary="Matches save when you confirm them."
-        onOpen={() => openStep(2)}
-        headingRef={(el) => {
-          headingRefs.current[2] = el;
-        }}
-      >
-        <form onSubmit={handleStep2Submit} noValidate className="space-y-4">
-          <LoginMatchStep restaurantId={restaurantId} since={since} itemNames={itemNames} canEdit={canEdit} />
-          <div className="flex justify-end">
-            <Button
-              type="submit"
-              className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
-            >
-              Next
-            </Button>
-          </div>
-        </form>
-      </Step>
-      <Step
-        step={3}
-        title="Check the payout"
-        active={step === 3}
-        done={false}
-        headingRef={(el) => {
-          headingRefs.current[3] = el;
-        }}
-      >
-        <PayoutCheckStep restaurantId={restaurantId} timeZone={timeZone} rules={check.rules} canEdit={canEdit} />
-      </Step>
+          </form>
+        </Step>
+        <Step
+          step={2}
+          title="Match POS names to employees"
+          active={step === 2}
+          done={maxStep > 2}
+          summary="Matches save when you confirm them."
+          onOpen={() => openStep(2)}
+          headingRef={(el) => {
+            headingRefs.current[2] = el;
+          }}
+        >
+          <form onSubmit={handleStep2Submit} noValidate className="space-y-4">
+            <LoginMatchStep restaurantId={restaurantId} since={since} itemNames={itemNames} canEdit={canEdit} />
+            <div className="flex justify-end">
+              <Button
+                type="submit"
+                className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+              >
+                Next
+              </Button>
+            </div>
+          </form>
+        </Step>
+        <Step
+          step={3}
+          title="Check the payout"
+          active={step === 3}
+          done={false}
+          headingRef={(el) => {
+            headingRefs.current[3] = el;
+          }}
+        >
+          <PayoutCheckStep restaurantId={restaurantId} timeZone={timeZone} rules={check.rules} canEdit={canEdit} />
+        </Step>
+      </ol>
     </div>
   );
 }

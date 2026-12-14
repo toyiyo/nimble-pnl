@@ -5,6 +5,7 @@ import type { PosLogin } from '@/hooks/useCommissions';
 import {
   FIRST_LINK_VERSION,
   confirmAllTargets,
+  employeeOptionsByLogin,
   employeeOptionsForLogin,
   linkInputForRow,
   loginDisplayName,
@@ -159,5 +160,28 @@ describe('employeeOptionsForLogin', () => {
     expect(options.map((o) => o.id)).toEqual(['e-ana', 'e-mike1', 'e-mike2', 'e-old']);
     expect(options[3]).toEqual({ id: 'e-old', label: 'Olga Ortiz (inactive)' });
     expect(options[0]).toEqual({ id: 'e-ana', label: 'Ana Ruiz' });
+  });
+});
+
+describe('employeeOptionsByLogin', () => {
+  it('shares one active list between rows with no inactive link', () => {
+    const rows = [
+      resolveLoginRow(login({ pos_employee_id: '17' }), employees),
+      resolveLoginRow(login({ pos_employee_id: '18', pos_employee_name: 'ZED' }), employees),
+    ];
+    const byLogin = employeeOptionsByLogin(employees, rows);
+    expect(byLogin.get('17')).toBe(byLogin.get('18'));
+    expect(byLogin.get('17')?.map((o) => o.id)).toEqual(['e-ana', 'e-mike1', 'e-mike2']);
+  });
+
+  it('gives a row linked to an inactive employee its own list with that employee', () => {
+    const linked = resolveLoginRow(
+      login({ pos_employee_id: '20', employee_id: 'e-old', earns_commission: true, effective_from: FIRST_LINK_VERSION }),
+      employees,
+    );
+    const open = resolveLoginRow(login({ pos_employee_id: '17' }), employees);
+    const byLogin = employeeOptionsByLogin(employees, [linked, open]);
+    expect(byLogin.get('20')).not.toBe(byLogin.get('17'));
+    expect(byLogin.get('20')?.at(-1)).toEqual({ id: 'e-old', label: 'Olga Ortiz (inactive)' });
   });
 });

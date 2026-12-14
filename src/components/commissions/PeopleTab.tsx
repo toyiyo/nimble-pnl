@@ -15,7 +15,7 @@ import type { PosLinkInput } from '@/hooks/useCommissions';
 
 import { recentSalesRange } from '@/lib/commissions/itemRules';
 import {
-  employeeOptionsForLogin,
+  employeeOptionsByLogin,
   resolveLoginRow,
   type EmployeeOption,
   type LoginDraft,
@@ -24,6 +24,7 @@ import {
 import { planPeopleChange, sortPeopleRows, type PendingLinkChange } from '@/lib/commissions/peopleTab';
 
 import { EmployeeCombobox } from './EmployeeCombobox';
+import { LoadErrorRetry } from './LoadErrorRetry';
 import { LinkChangeDialog } from './LinkChangeDialog';
 
 interface PeopleTabProps {
@@ -136,16 +137,7 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
       ),
     [logins.data, employees, drafts],
   );
-  // One stable options array per row, so the memo rows do not render again for no change.
-  const optionsByLogin = useMemo(() => {
-    const active = employeeOptionsForLogin(employees, null);
-    return new Map(
-      rows.map((row) => {
-        const linked = employeeOptionsForLogin(employees, row.employeeId);
-        return [row.login.pos_employee_id, linked.length === active.length ? active : linked];
-      }),
-    );
-  }, [employees, rows]);
+  const optionsByLogin = useMemo(() => employeeOptionsByLogin(employees, rows), [employees, rows]);
 
   const setDraft = useCallback((posId: string, draft: LoginDraft | null) => {
     setDrafts((prev) => {
@@ -221,20 +213,13 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
 
   if (logins.error || employeesError) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted-foreground">
-        <p role="alert">The POS names could not load.</p>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => {
-            void logins.refetch();
-            void refetchEmployees();
-          }}
-          className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
-        >
-          Try again
-        </Button>
-      </div>
+      <LoadErrorRetry
+        message="The POS names could not load."
+        onRetry={() => {
+          void logins.refetch();
+          void refetchEmployees();
+        }}
+      />
     );
   }
 

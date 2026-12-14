@@ -17,6 +17,8 @@ import {
 import { summarizeCommissionPreview } from '@/lib/commissions/commissionPreview';
 import { formatCurrency } from '@/utils/payrollCalculations';
 
+import { LoadErrorRetry } from './LoadErrorRetry';
+
 interface PayoutCheckStepProps {
   restaurantId: string | undefined;
   timeZone: string | null | undefined;
@@ -73,20 +75,13 @@ export function PayoutCheckStep({ restaurantId, timeZone, rules, canEdit }: Read
     );
   } else if (preview.error || employeesError) {
     body = (
-      <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted-foreground">
-        <p role="alert">The payout preview could not load.</p>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => {
-            void preview.refetch();
-            void refetchEmployees();
-          }}
-          className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
-        >
-          Try again
-        </Button>
-      </div>
+      <LoadErrorRetry
+        message="The payout preview could not load."
+        onRetry={() => {
+          void preview.refetch();
+          void refetchEmployees();
+        }}
+      />
     );
   } else {
     body = (

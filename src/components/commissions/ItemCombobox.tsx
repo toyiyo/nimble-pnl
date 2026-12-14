@@ -43,13 +43,15 @@ export function ItemCombobox({
   const modal = useInsideScrollLock();
   const { data, isLoading, error } = useCommissionItemCandidates(restaurantId, since, term, canEdit && open);
 
-  const candidates = (data ?? []).filter((c) => !pickedKeys.has(commissionItemKey(c.item_name)));
+  const sold = data ?? [];
+  const candidates = sold.filter((c) => !pickedKeys.has(commissionItemKey(c.item_name)));
+  const noSearch = term.trim() === '';
 
   let emptyText = 'No sold items match.';
   if (isLoading) emptyText = 'Loading items…';
   else if (error) emptyText = 'The items could not load. Close and try again.';
-  else if (term.trim() === '' && (data ?? []).length > 0) emptyText = 'All sold items are in the list.';
-  else if (term.trim() === '') emptyText = 'No items sold in the last 30 days.';
+  else if (noSearch && sold.length > 0) emptyText = 'All sold items are in the list.';
+  else if (noSearch) emptyText = 'No items sold in the last 30 days.';
 
   const handleSelect = (candidate: CommissionItemCandidate) => {
     onPick(candidate);

@@ -3,6 +3,7 @@
  */
 import type { CommissionLine, CommissionRateType, CommissionRule, CommissionRuleInput } from '@/hooks/useCommissions';
 
+import { DATE_ONLY_RE } from '@/lib/dateOnly';
 import { addDaysToDateStr } from '@/lib/restaurantClock';
 
 import { commissionItemKey, validateRate, type EditableRateType } from './ruleValidation';
@@ -142,11 +143,9 @@ export interface RuleDialogErrors {
 
 export type RuleDialogSave = { ok: true; rule: CommissionRuleInput } | { ok: false; errors: RuleDialogErrors };
 
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
-
 /** True for a real calendar date in the form YYYY-MM-DD. */
 export function isDateOnly(value: string): boolean {
-  if (!DATE_ONLY.test(value)) return false;
+  if (!DATE_ONLY_RE.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }

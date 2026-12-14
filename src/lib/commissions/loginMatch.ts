@@ -102,3 +102,20 @@ export function employeeOptionsForLogin(
   }
   return inactive ? [...options, inactive] : options;
 }
+
+/**
+ * The employee options of each row, by POS employee id.
+ * Rows with no inactive linked employee share one array, so memo rows do not render again.
+ */
+export function employeeOptionsByLogin(
+  employees: readonly SuggestableEmployee[],
+  rows: readonly LoginMatchRow[],
+): Map<string, EmployeeOption[]> {
+  const active = employeeOptionsForLogin(employees, null);
+  return new Map(
+    rows.map((row) => {
+      const linked = employeeOptionsForLogin(employees, row.employeeId);
+      return [row.login.pos_employee_id, linked.length === active.length ? active : linked];
+    }),
+  );
+}

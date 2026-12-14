@@ -15,6 +15,8 @@ import {
 import { formatCurrency } from '@/utils/payrollCalculations';
 import { cn } from '@/lib/utils';
 
+import { LoadErrorRetry } from './LoadErrorRetry';
+
 interface PayoutsTabProps {
   restaurantId: string | undefined;
   /** The page period from the URL (D9, F32). */
@@ -171,17 +173,7 @@ export function PayoutsTab({ restaurantId, period, onPeriodChange, data, onMatch
     );
   } else if (error) {
     content = (
-      <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted-foreground">
-        <p role="alert">The employee names could not load.</p>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => void refetch()}
-          className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
-        >
-          Try again
-        </Button>
-      </div>
+      <LoadErrorRetry message="The employee names could not load." onRetry={() => void refetch()} />
     );
   } else {
     content = (

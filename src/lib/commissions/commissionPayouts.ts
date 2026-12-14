@@ -51,7 +51,12 @@ const GROUPS: ReadonlyArray<Pick<PayoutGroup, 'status' | 'label' | 'description'
   { status: 'unknown_login', label: 'Seller not known', description: 'Your POS sent no seller for these sales.' },
 ];
 
-const UNKNOWN_EMPLOYEE = 'Unknown employee';
+export const UNKNOWN_EMPLOYEE = 'Unknown employee';
+
+/** The count of distinct POS names with unmatched lines, for the no-match banner. */
+export function countUnmatchedNames(lines: readonly CommissionLine[]): number {
+  return new Set(lines.filter((l) => l.status === 'unmatched' && l.pos_employee_id).map((l) => l.pos_employee_id)).size;
+}
 
 function toCents(dollars: number): number {
   return Math.round(dollars * 100);
@@ -130,10 +135,6 @@ export function buildCommissionPayouts(
     groups.push({ ...group, cents: groupRows.reduce((sum, r) => sum + r.cents, 0), rows: groupRows });
   }
 
-  const unmatchedIds = new Set(
-    result.lines.filter((l) => l.status === 'unmatched' && l.pos_employee_id).map((l) => l.pos_employee_id),
-  );
-
   return {
     rows,
     groups,
@@ -142,7 +143,7 @@ export function buildCommissionPayouts(
       netSalesCents: rows.reduce((sum, r) => sum + r.netSalesCents, 0),
       cents: result.totals.paid_cents,
     },
-    unmatchedNames: unmatchedIds.size,
+    unmatchedNames: countUnmatchedNames(result.lines),
     unmatchedCents: result.totals.unmatched_cents,
   };
 }

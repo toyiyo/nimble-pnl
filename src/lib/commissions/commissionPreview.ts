@@ -1,5 +1,7 @@
 import type { CommissionLinesResult } from '@/hooks/useCommissions';
 
+import { countUnmatchedNames, UNKNOWN_EMPLOYEE } from './commissionPayouts';
+
 /** One employee row of the step 3 preview (D9). */
 export interface PreviewPerson {
   employeeId: string;
@@ -24,20 +26,17 @@ export function summarizeCommissionPreview(
   if (!result) return { totalCents: 0, people: [], unmatchedNames: 0, unmatchedCents: 0 };
 
   const byEmployee = new Map<string, PreviewPerson>();
-  const unmatchedIds = new Set<string>();
   for (const line of result.lines) {
     if (line.status === 'paid' && line.employee_id) {
       const person = byEmployee.get(line.employee_id) ?? {
         employeeId: line.employee_id,
-        name: employeeNames.get(line.employee_id) ?? 'Unknown employee',
+        name: employeeNames.get(line.employee_id) ?? UNKNOWN_EMPLOYEE,
         items: 0,
         cents: 0,
       };
       person.items += line.quantity;
       person.cents += line.commission_cents;
       byEmployee.set(line.employee_id, person);
-    } else if (line.status === 'unmatched' && line.pos_employee_id) {
-      unmatchedIds.add(line.pos_employee_id);
     }
   }
 
@@ -45,7 +44,7 @@ export function summarizeCommissionPreview(
   return {
     totalCents: result.totals.paid_cents,
     people,
-    unmatchedNames: unmatchedIds.size,
+    unmatchedNames: countUnmatchedNames(result.lines),
     unmatchedCents: result.totals.unmatched_cents,
   };
 }

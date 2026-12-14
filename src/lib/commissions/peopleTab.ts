@@ -49,17 +49,8 @@ export function planPeopleChange(
   if (login.effective_from == null) {
     return row.canConfirm ? { kind: 'save', link: linkInputForRow(row) } : { kind: 'draft' };
   }
-  return {
-    kind: 'ask',
-    change: {
-      pos_employee_id: login.pos_employee_id,
-      pos_employee_name: login.pos_employee_name,
-      employee_id: row.employeeId,
-      earns_commission: row.earnsCommission,
-      name: row.name,
-      currentFrom: login.effective_from,
-    },
-  };
+  const { effective_from, ...link } = linkInputForRow(row);
+  return { kind: 'ask', change: { ...link, name: row.name, currentFrom: login.effective_from } };
 }
 
 /**
@@ -76,11 +67,6 @@ export function validateStartsOn(value: string, currentFrom: string): string | n
 
 /** The link version that the "Starts on" dialog saves. */
 export function buildLinkChange(change: PendingLinkChange, startsOn: string): PosLinkInput {
-  return {
-    pos_employee_id: change.pos_employee_id,
-    pos_employee_name: change.pos_employee_name,
-    employee_id: change.employee_id,
-    earns_commission: change.earns_commission,
-    effective_from: startsOn,
-  };
+  const { name, currentFrom, ...link } = change;
+  return { ...link, effective_from: startsOn };
 }

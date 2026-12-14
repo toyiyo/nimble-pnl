@@ -99,12 +99,13 @@ const Commissions = () => {
   const rulesQuery = useCommissionRules(dataRestaurantId);
   const linesQuery = useCommissionLines(dataRestaurantId, start, end);
 
+  const loadError = rulesQuery.error ?? linesQuery.error;
   const view = resolveCommissionsView({
     permissionsResolved: isResolved,
     canView,
     canEdit,
     isLoading: !restaurantId || rulesQuery.isLoading || linesQuery.isLoading,
-    error: rulesQuery.error ?? linesQuery.error,
+    error: loadError,
     focusConnected: linesQuery.data?.focus_connected ?? false,
     focusItemFeed: linesQuery.data?.focus_item_feed ?? false,
     hasRules: (rulesQuery.data?.length ?? 0) > 0,
@@ -115,10 +116,7 @@ const Commissions = () => {
     void linesQuery.refetch();
   };
 
-  const errorText = (() => {
-    const err = rulesQuery.error ?? linesQuery.error;
-    return err instanceof Error ? err.message : 'The commissions could not load.';
-  })();
+  const errorText = loadError instanceof Error ? loadError.message : 'The commissions could not load.';
 
   let body: ReactNode;
   if (view === 'loading') {

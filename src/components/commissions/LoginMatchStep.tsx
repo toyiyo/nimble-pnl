@@ -9,7 +9,7 @@ import { useToast } from '@/hooks/use-toast';
 
 import {
   confirmAllTargets,
-  employeeOptionsForLogin,
+  employeeOptionsByLogin,
   linkInputForRow,
   resolveLoginRow,
   type LoginDraft,
@@ -17,6 +17,7 @@ import {
 } from '@/lib/commissions/loginMatch';
 
 import { LoginMatchRow } from './LoginMatchRow';
+import { LoadErrorRetry } from './LoadErrorRetry';
 
 interface LoginMatchStepProps {
   restaurantId: string | undefined;
@@ -51,16 +52,7 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
     [logins.data, employees, drafts],
   );
   const suggestedRows = useMemo(() => confirmAllTargets(rows), [rows]);
-  // One stable options array per row, so the memo rows do not render again for no change.
-  const optionsByLogin = useMemo(() => {
-    const active = employeeOptionsForLogin(employees, null);
-    return new Map(
-      rows.map((row) => {
-        const linked = employeeOptionsForLogin(employees, row.employeeId);
-        return [row.login.pos_employee_id, linked.length === active.length ? active : linked];
-      }),
-    );
-  }, [employees, rows]);
+  const optionsByLogin = useMemo(() => employeeOptionsByLogin(employees, rows), [employees, rows]);
 
   const updateDraft = useCallback((posId: string, change: LoginDraft) => {
     setDrafts((prev) => ({ ...prev, [posId]: { ...prev[posId], ...change } }));
@@ -124,20 +116,13 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
 
   if (logins.error || employeesError) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted-foreground">
-        <p role="alert">The POS names could not load.</p>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => {
-            void logins.refetch();
-            void refetchEmployees();
-          }}
-          className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
-        >
-          Try again
-        </Button>
-      </div>
+      <LoadErrorRetry
+        message="The POS names could not load."
+        onRetry={() => {
+          void logins.refetch();
+          void refetchEmployees();
+        }}
+      />
     );
   }
 

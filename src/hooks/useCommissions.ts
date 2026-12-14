@@ -83,21 +83,24 @@ export interface CommissionItemCandidate {
   net_sales: number;
 }
 
-const STALE_TIME = 30000;
+/** The freshness options of every commission read (CLAUDE.md: short staleTime). */
+const FRESH_QUERY = { staleTime: 30000, refetchOnWindowFocus: true } as const;
 
 /** All commission query keys sit under `['commissions', restaurantId]` (D9). */
+const allKey = (restaurantId: string | undefined) => ['commissions', restaurantId] as const;
+
 export const commissionKeys = {
-  all: (restaurantId: string | undefined) => ['commissions', restaurantId] as const,
-  rules: (restaurantId: string | undefined) => ['commissions', restaurantId, 'rules'] as const,
+  all: allKey,
+  rules: (restaurantId: string | undefined) => [...allKey(restaurantId), 'rules'] as const,
   logins: (restaurantId: string | undefined, since: string, itemNames?: string[]) =>
-    ['commissions', restaurantId, 'logins', since, itemNames ?? null] as const,
+    [...allKey(restaurantId), 'logins', since, itemNames ?? null] as const,
   lines: (restaurantId: string | undefined, start: string, end: string) =>
-    ['commissions', restaurantId, 'lines', start, end] as const,
+    [...allKey(restaurantId), 'lines', start, end] as const,
   preview: (restaurantId: string | undefined, start: string, end: string, rules: PreviewRule[]) =>
-    ['commissions', restaurantId, 'preview', start, end, stableStringify(rules)] as const,
+    [...allKey(restaurantId), 'preview', start, end, stableStringify(rules)] as const,
   candidates: (restaurantId: string | undefined, since: string, search: string) =>
-    ['commissions', restaurantId, 'candidates', since, search] as const,
-  enabled: (restaurantId: string | undefined) => ['commissions', restaurantId, 'enabled'] as const,
+    [...allKey(restaurantId), 'candidates', since, search] as const,
+  enabled: (restaurantId: string | undefined) => [...allKey(restaurantId), 'enabled'] as const,
 };
 
 async function callRpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
@@ -126,8 +129,7 @@ export function useCommissionRules(restaurantId: string | undefined) {
       return (data ?? []) as CommissionRule[];
     },
     enabled: !!restaurantId,
-    staleTime: STALE_TIME,
-    refetchOnWindowFocus: true,
+    ...FRESH_QUERY,
   });
 }
 
@@ -145,8 +147,7 @@ export function usePosLogins(
         ...(itemNames ? { p_item_names: itemNames } : {}),
       }),
     enabled: !!restaurantId && !!since,
-    staleTime: STALE_TIME,
-    refetchOnWindowFocus: true,
+    ...FRESH_QUERY,
   });
 }
 
@@ -160,8 +161,7 @@ export function useCommissionLines(restaurantId: string | undefined, start: stri
         p_end: end,
       }),
     enabled: !!restaurantId && !!start && !!end,
-    staleTime: STALE_TIME,
-    refetchOnWindowFocus: true,
+    ...FRESH_QUERY,
   });
 }
 
@@ -183,8 +183,7 @@ export function useCommissionPreview(
         p_preview_rules: rules as unknown as Json,
       }),
     enabled: open && !!restaurantId && !!start && !!end && rules.length > 0,
-    staleTime: STALE_TIME,
-    refetchOnWindowFocus: true,
+    ...FRESH_QUERY,
   });
 }
 
@@ -205,8 +204,7 @@ export function useCommissionItemCandidates(
         p_search: term === '' ? null : term,
       }),
     enabled: canEdit && !!restaurantId && !!since,
-    staleTime: STALE_TIME,
-    refetchOnWindowFocus: true,
+    ...FRESH_QUERY,
   });
 }
 
@@ -217,8 +215,7 @@ export function useRestaurantHasCommissions(restaurantId: string | undefined) {
     queryFn: () =>
       callRpc<boolean>('restaurant_has_commissions', { p_restaurant_id: restaurantId }),
     enabled: !!restaurantId,
-    staleTime: STALE_TIME,
-    refetchOnWindowFocus: true,
+    ...FRESH_QUERY,
   });
 }
 

@@ -3,11 +3,12 @@
 --
 -- Coverage for 20261213120100_sales_goals.sql.
 -- Part A: the table CHECKs, the sales_goals_guard trigger, and RLS.
+-- Part B: get_sales_goal_progress and _sales_goal_local_today.
 -- Design: docs/superpowers/specs/2026-12-13-sales-goals-design.md
--- sections 5.1, 5.2, 8.2, and 11.
+-- sections 5.1, 5.2, 7.1, 8.2, and 11.
 -- ============================================================================
 BEGIN;
-SELECT plan(46);
+SELECT plan(98);
 
 -- ----------------------------------------------------------------------------
 -- Fixture: restaurant A with a legacy owner, manager, chef, and staff.
@@ -426,6 +427,459 @@ SELECT throws_ok(
 );
 
 RESET ROLE;
+
+-- ============================================================================
+-- Part B: get_sales_goal_progress (design section 7.1).
+-- Dates are relative to the restaurant "today" in America/Chicago:
+--   sg_today() = today, sg_week() = the Monday of this ISO week,
+--   sg_month() = the first day of this month.
+-- ============================================================================
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+
+CREATE FUNCTION public.sg_today() RETURNS date
+LANGUAGE sql STABLE AS $$ SELECT (now() AT TIME ZONE 'America/Chicago')::date $$;
+CREATE FUNCTION public.sg_week() RETURNS date
+LANGUAGE sql STABLE AS $$ SELECT date_trunc('week', public.sg_today()::timestamp)::date $$;
+CREATE FUNCTION public.sg_month() RETURNS date
+LANGUAGE sql STABLE AS $$ SELECT date_trunc('month', public.sg_today()::timestamp)::date $$;
+
+-- The RPC results. Each call stores its result under a key.
+CREATE TEMP TABLE sg_res (k text PRIMARY KEY, v jsonb);
+GRANT ALL ON sg_res TO authenticated;
+
+CREATE FUNCTION public.sg_goal(p_key text, p_name text) RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+  SELECT g FROM sg_res r, jsonb_array_elements(r.v -> 'goals') g
+   WHERE r.k = p_key AND g ->> 'name' = p_name
+$$;
+
+-- Start Part B with no goals in restaurants A and B.
+DELETE FROM public.sales_goals
+ WHERE restaurant_id IN ('5a1e0000-0000-0000-0000-0000000000a1', '5a1e0000-0000-0000-0000-0000000000b1');
+UPDATE public.restaurants SET timezone = 'America/Chicago'
+ WHERE id = '5a1e0000-0000-0000-0000-0000000000a1';
+
+-- Goals of restaurant A. created_at sets the output order.
+INSERT INTO public.sales_goals
+  (id, restaurant_id, name, item_names, pos_system, target_type, target_value, period, is_active, created_at)
+VALUES
+  ('5a1e0000-0000-0000-0000-00000000d001', '5a1e0000-0000-0000-0000-0000000000a1', 'Burger units',      ARRAY['Burger'],          NULL,     'units',   5,     'week',  true,  now() - interval '10 minutes'),
+  ('5a1e0000-0000-0000-0000-00000000d002', '5a1e0000-0000-0000-0000-0000000000a1', 'Burger units high', ARRAY['Burger'],          NULL,     'units',   5.01,  'week',  true,  now() - interval '9 minutes'),
+  ('5a1e0000-0000-0000-0000-00000000d003', '5a1e0000-0000-0000-0000-0000000000a1', 'Burger share',      ARRAY['Burger'],          'square', 'percent', 37.5,  'week',  true,  now() - interval '8 minutes'),
+  ('5a1e0000-0000-0000-0000-00000000d004', '5a1e0000-0000-0000-0000-0000000000a1', 'Burger share high', ARRAY['Burger'],          'square', 'percent', 37.51, 'week',  true,  now() - interval '7 minutes'),
+  ('5a1e0000-0000-0000-0000-00000000d005', '5a1e0000-0000-0000-0000-0000000000a1', 'Combo',             ARRAY['Burger', 'Fries'], NULL,     'units',   10,    'week',  true,  now() - interval '6 minutes'),
+  ('5a1e0000-0000-0000-0000-00000000d006', '5a1e0000-0000-0000-0000-0000000000a1', 'Toast burger',      ARRAY['Burger'],          'toast',  'units',   3,     'week',  true,  now() - interval '5 minutes'),
+  ('5a1e0000-0000-0000-0000-00000000d007', '5a1e0000-0000-0000-0000-0000000000a1', 'Water',             ARRAY['Water'],           NULL,     'units',   1,     'week',  true,  now() - interval '4 minutes'),
+  ('5a1e0000-0000-0000-0000-00000000d008', '5a1e0000-0000-0000-0000-0000000000a1', 'Clover share',      ARRAY['Burger'],          'clover', 'percent', 10,    'week',  true,  now() - interval '3 minutes'),
+  ('5a1e0000-0000-0000-0000-00000000d009', '5a1e0000-0000-0000-0000-0000000000a1', 'Pie month',         ARRAY['Pie'],             'revel',  'units',   4,     'month', true,  now() - interval '2 minutes'),
+  ('5a1e0000-0000-0000-0000-00000000d010', '5a1e0000-0000-0000-0000-0000000000a1', 'Archived',          ARRAY['Burger'],          NULL,     'units',   1,     'week',  false, now() - interval '1 minute');
+
+-- quantity is NOT NULL today. Drop the constraint in this transaction only,
+-- so the test proves that SUM(COALESCE(quantity, 0)) gives 0 for NULL rows.
+ALTER TABLE public.unified_sales ALTER COLUMN quantity DROP NOT NULL;
+
+-- Sales of restaurant A.
+-- Week goals use Burger, Fries, and Water on square and toast.
+-- The month goal uses Pie and Cake on revel only, so the two sets do not mix.
+INSERT INTO public.unified_sales
+  (id, restaurant_id, pos_system, external_order_id, external_item_id, item_name,
+   quantity, unit_price, total_price, sale_date, item_type, adjustment_type, parent_sale_id, is_split)
+VALUES
+  -- This week (Monday): square Burger 3 (a split base row: it counts).
+  ('5a1e0000-0000-0000-0000-00000000e001', '5a1e0000-0000-0000-0000-0000000000a1', 'square', 'sg-o1', 'sg-l1',  'Burger', 3,    10, 30, public.sg_week(),     'sale',     NULL,       NULL, true),
+  ('5a1e0000-0000-0000-0000-00000000e002', '5a1e0000-0000-0000-0000-0000000000a1', 'toast',  'sg-o2', 'sg-l2',  'Burger', 2,    10, 20, public.sg_week(),     'sale',     NULL,       NULL, false),
+  ('5a1e0000-0000-0000-0000-00000000e003', '5a1e0000-0000-0000-0000-0000000000a1', 'square', 'sg-o3', 'sg-l3',  'Fries',  4,    3,  12, public.sg_week(),     'sale',     NULL,       NULL, false),
+  -- NULL item_type: counted.
+  ('5a1e0000-0000-0000-0000-00000000e004', '5a1e0000-0000-0000-0000-0000000000a1', 'square', 'sg-o4', 'sg-l4',  'Fries',  1,    3,  3,  public.sg_week(),     NULL,       NULL,       NULL, false),
+  -- NULL quantity: counted as 0.
+  ('5a1e0000-0000-0000-0000-00000000e005', '5a1e0000-0000-0000-0000-0000000000a1', 'square', 'sg-o5', 'sg-l5',  'Water',  NULL, 1,  1,  public.sg_week(),     'sale',     NULL,       NULL, false),
+  ('5a1e0000-0000-0000-0000-00000000e006', '5a1e0000-0000-0000-0000-0000000000a1', 'square', 'sg-o6', 'sg-l6',  'Water',  NULL, 1,  1,  public.sg_week(),     'sale',     NULL,       NULL, false),
+  -- Adjustment row: not counted.
+  ('5a1e0000-0000-0000-0000-00000000e008', '5a1e0000-0000-0000-0000-0000000000a1', 'square', 'sg-o8', 'sg-l8',  'Burger', 50,   1,  50, public.sg_week(),     'sale',     'discount', NULL, false),
+  -- tip row: not counted.
+  ('5a1e0000-0000-0000-0000-00000000e009', '5a1e0000-0000-0000-0000-0000000000a1', 'square', 'sg-o9', 'sg-l9',  'Burger', 70,   1,  70, public.sg_week(),     'tip',      NULL,       NULL, false),
+  -- Last week (Sunday): square Burger 7. ISO week: it is in the previous week.
+  ('5a1e0000-0000-0000-0000-00000000e010', '5a1e0000-0000-0000-0000-0000000000a1', 'square', 'sg-o10', 'sg-l10', 'Burger', 7,   10, 70, public.sg_week() - 1, 'sale',     NULL,       NULL, false),
+  -- Month rows on revel: first day of this month, and the last day of last month.
+  ('5a1e0000-0000-0000-0000-00000000e011', '5a1e0000-0000-0000-0000-0000000000a1', 'revel',  'sg-o11', 'sg-l11', 'Pie',    4,   5,  20, public.sg_month(),     'sale',     NULL,       NULL, false),
+  ('5a1e0000-0000-0000-0000-00000000e012', '5a1e0000-0000-0000-0000-0000000000a1', 'revel',  'sg-o12', 'sg-l12', 'Cake',   6,   5,  30, public.sg_month(),     'sale',     NULL,       NULL, false),
+  ('5a1e0000-0000-0000-0000-00000000e013', '5a1e0000-0000-0000-0000-0000000000a1', 'revel',  'sg-o13', 'sg-l13', 'Pie',    9,   5,  45, public.sg_month() - 1, 'sale',     NULL,       NULL, false);
+
+-- Split child of e001: not counted.
+INSERT INTO public.unified_sales
+  (id, restaurant_id, pos_system, external_order_id, external_item_id, item_name,
+   quantity, unit_price, total_price, sale_date, item_type, adjustment_type, parent_sale_id, is_split)
+VALUES
+  ('5a1e0000-0000-0000-0000-00000000e007', '5a1e0000-0000-0000-0000-0000000000a1', 'square', 'sg-o1', 'sg-l1-a', 'Burger', 100, 1, 100, public.sg_week(), 'sale', NULL,
+   '5a1e0000-0000-0000-0000-00000000e001', false);
+
+-- ----------------------------------------------------------------------------
+-- 6. Function shape and privileges.
+-- ----------------------------------------------------------------------------
+SELECT has_function('public', 'get_sales_goal_progress', ARRAY['uuid', 'integer'],
+  'get_sales_goal_progress(uuid, integer) exists');
+
+SELECT ok(
+  NOT has_function_privilege('anon', 'public.get_sales_goal_progress(uuid, integer)', 'EXECUTE'),
+  'anon has no EXECUTE on get_sales_goal_progress'
+);
+
+SELECT ok(
+  has_function_privilege('authenticated', 'public.get_sales_goal_progress(uuid, integer)', 'EXECUTE'),
+  'authenticated has EXECUTE on get_sales_goal_progress'
+);
+
+SELECT ok(
+  NOT has_function_privilege('authenticated', 'public._sales_goal_local_today(uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public._sales_goal_local_today(uuid)', 'EXECUTE'),
+  'authenticated and anon have no EXECUTE on _sales_goal_local_today'
+);
+
+-- ----------------------------------------------------------------------------
+-- 7. The calls.
+-- ----------------------------------------------------------------------------
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+
+INSERT INTO sg_res VALUES ('p6', public.get_sales_goal_progress('5a1e0000-0000-0000-0000-0000000000a1'));
+INSERT INTO sg_res VALUES ('p3', public.get_sales_goal_progress('5a1e0000-0000-0000-0000-0000000000a1', 3));
+
+SELECT throws_ok(
+  $$SELECT public.get_sales_goal_progress('5a1e0000-0000-0000-0000-0000000000b1')$$,
+  '42501', NULL, 'owner A cannot read the progress of restaurant B'
+);
+
+SELECT throws_ok(
+  $$SELECT public.get_sales_goal_progress('5a1e0000-0000-0000-0000-0000000000a1', 0)$$,
+  '22023', NULL, 'p_periods 0 raises 22023'
+);
+
+SELECT throws_ok(
+  $$SELECT public.get_sales_goal_progress('5a1e0000-0000-0000-0000-0000000000a1', 13)$$,
+  '22023', NULL, 'p_periods 13 raises 22023'
+);
+
+-- Chef A can read (view:goals).
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000003","role":"authenticated"}', true);
+INSERT INTO sg_res VALUES ('chef', public.get_sales_goal_progress('5a1e0000-0000-0000-0000-0000000000a1'));
+
+-- Staff A cannot read.
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000004","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.get_sales_goal_progress('5a1e0000-0000-0000-0000-0000000000a1')$$,
+  '42501', NULL, 'staff A cannot read goal progress'
+);
+
+-- Owner B: restaurant B has no goals.
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000005","role":"authenticated"}', true);
+INSERT INTO sg_res VALUES ('empty', public.get_sales_goal_progress('5a1e0000-0000-0000-0000-0000000000b1'));
+
+-- Time zone fallback: '' and an invalid zone use America/Chicago.
+RESET ROLE;
+UPDATE public.restaurants SET timezone = '' WHERE id = '5a1e0000-0000-0000-0000-0000000000a1';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+INSERT INTO sg_res VALUES ('tz_empty', public.get_sales_goal_progress('5a1e0000-0000-0000-0000-0000000000a1', 1));
+
+RESET ROLE;
+UPDATE public.restaurants SET timezone = 'Not/AZone' WHERE id = '5a1e0000-0000-0000-0000-0000000000a1';
+SET LOCAL ROLE authenticated;
+INSERT INTO sg_res VALUES ('tz_bad', public.get_sales_goal_progress('5a1e0000-0000-0000-0000-0000000000a1', 1));
+
+RESET ROLE;
+UPDATE public.restaurants SET timezone = 'Pacific/Kiritimati' WHERE id = '5a1e0000-0000-0000-0000-0000000000a1';
+SET LOCAL ROLE authenticated;
+INSERT INTO sg_res VALUES ('tz_kiri', public.get_sales_goal_progress('5a1e0000-0000-0000-0000-0000000000a1', 1));
+
+RESET ROLE;
+UPDATE public.restaurants SET timezone = 'America/Chicago' WHERE id = '5a1e0000-0000-0000-0000-0000000000a1';
+
+-- ----------------------------------------------------------------------------
+-- 8. Result shape.
+-- ----------------------------------------------------------------------------
+SELECT is(
+  (SELECT (v ->> 'today')::date FROM sg_res WHERE k = 'p6'),
+  public.sg_today(),
+  'today is the restaurant local date'
+);
+
+SELECT is(
+  (SELECT array_agg(g ->> 'name' ORDER BY ord) FROM sg_res r,
+     jsonb_array_elements(r.v -> 'goals') WITH ORDINALITY AS e(g, ord) WHERE r.k = 'p6'),
+  ARRAY['Burger units', 'Burger units high', 'Burger share', 'Burger share high', 'Combo',
+        'Toast burger', 'Water', 'Clover share', 'Pie month'],
+  'active goals only, sorted by created_at; the archived goal is not returned'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM sg_res r, jsonb_array_elements(r.v -> 'goals') g
+    WHERE r.k = 'p6' AND (g ->> 'updated_at') IS NOT NULL AND (g ->> 'id') IS NOT NULL),
+  9,
+  'each goal has id and updated_at'
+);
+
+SELECT is(
+  (SELECT (g ->> 'updated_at')::timestamptz FROM sg_res r, jsonb_array_elements(r.v -> 'goals') g
+    WHERE r.k = 'p6' AND g ->> 'id' = '5a1e0000-0000-0000-0000-00000000d001'),
+  (SELECT updated_at FROM public.sales_goals WHERE id = '5a1e0000-0000-0000-0000-00000000d001'),
+  'updated_at is the exact stored value'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM sg_res r, jsonb_array_elements(r.v -> 'goals') g
+    WHERE r.k = 'p6' AND jsonb_array_length(g -> 'periods') = 6),
+  9,
+  'the default p_periods gives 6 periods for each goal'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM sg_res r, jsonb_array_elements(r.v -> 'goals') g
+    WHERE r.k = 'p3' AND jsonb_array_length(g -> 'periods') = 3),
+  9,
+  'p_periods 3 gives 3 periods for each goal'
+);
+
+SELECT ok(
+  (public.sg_goal('p6', 'Burger units') -> 'periods' -> 0 ->> 'is_current')::boolean
+  AND NOT (public.sg_goal('p6', 'Burger units') -> 'periods' -> 1 ->> 'is_current')::boolean,
+  'periods[0] is the current period; periods[1] is not'
+);
+
+-- ----------------------------------------------------------------------------
+-- 9. Week math.
+-- ----------------------------------------------------------------------------
+SELECT is(
+  (public.sg_goal('p6', 'Burger units') -> 'periods' -> 0 ->> 'start')::date,
+  public.sg_week(),
+  'a week period starts on Monday'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Burger units') -> 'periods' -> 0 ->> 'end')::date,
+  public.sg_week() + 6,
+  'a week period ends on Sunday'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Burger units') -> 'periods' -> 1 ->> 'start')::date,
+  public.sg_week() - 7,
+  'periods[1] is the previous week'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Burger units') -> 'periods' -> 0 ->> 'units')::numeric,
+  5::numeric,
+  'units goal: 3 square + 2 toast; the split child, adjustment, and tip rows do not count'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Burger units') -> 'periods' -> 1 ->> 'units')::numeric,
+  7::numeric,
+  'the Sunday sale counts in the previous ISO week, not the current one'
+);
+
+SELECT ok(
+  (public.sg_goal('p6', 'Burger units') -> 'periods' -> 0 ->> 'met')::boolean,
+  'units goal: units = target gives met = true'
+);
+
+SELECT ok(
+  NOT (public.sg_goal('p6', 'Burger units high') -> 'periods' -> 0 ->> 'met')::boolean,
+  'units goal: units 5 and target 5.01 gives met = false'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Burger units') -> 'periods' -> 0 ->> 'target_units')::numeric,
+  5::numeric,
+  'units goal: target_units is target_value'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Burger units') -> 'periods' -> 0 ->> 'days_elapsed')::int,
+  public.sg_today() - public.sg_week(),
+  'days_elapsed counts the days before today'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Burger units') -> 'periods' -> 0 ->> 'days_total')::int,
+  7,
+  'a week has days_total 7'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Burger units') -> 'periods' -> 0 ->> 'expected_units')::numeric,
+  round(5 * (public.sg_today() - public.sg_week())::numeric / 7, 1),
+  'expected_units = target_value * days_elapsed / days_total'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Combo') -> 'periods' -> 0 ->> 'units')::numeric,
+  10::numeric,
+  'two items in one goal: Burger 5 + Fries 5 (the NULL item_type row counts)'
+);
+
+SELECT ok(
+  (public.sg_goal('p6', 'Combo') -> 'periods' -> 0 ->> 'met')::boolean,
+  'two items in one goal: met = true at 10 of 10'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Toast burger') -> 'periods' -> 0 ->> 'units')::numeric,
+  2::numeric,
+  'POS scope: only toast rows count'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Toast burger') -> 'periods' -> 0 ->> 'total_units')::numeric,
+  2::numeric,
+  'POS scope: total_units counts only toast rows'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Water') -> 'periods' -> 0 ->> 'units')::numeric,
+  0::numeric,
+  'all-NULL quantity gives 0 units'
+);
+
+-- ----------------------------------------------------------------------------
+-- 10. Percent math.
+-- ----------------------------------------------------------------------------
+SELECT is(
+  (public.sg_goal('p6', 'Burger share') -> 'periods' -> 0 ->> 'units')::numeric,
+  3::numeric,
+  'percent goal: square Burger units are 3'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Burger share') -> 'periods' -> 0 ->> 'total_units')::numeric,
+  8::numeric,
+  'percent goal: square total_units are 8 (3 + 4 + 1 + NULL + NULL)'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Burger share') -> 'periods' -> 0 ->> 'share_pct')::numeric,
+  37.5::numeric,
+  'percent goal: share_pct is 37.5'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Burger share') -> 'periods' -> 0 ->> 'target_units')::numeric,
+  3::numeric,
+  'percent goal: target_units = ceil(total_units * target_value / 100)'
+);
+
+SELECT ok(
+  (public.sg_goal('p6', 'Burger share') -> 'periods' -> 0 ->> 'met')::boolean,
+  'percent goal: 37.5 percent of 37.5 gives met = true'
+);
+
+SELECT ok(
+  NOT (public.sg_goal('p6', 'Burger share high') -> 'periods' -> 0 ->> 'met')::boolean,
+  'percent goal: 37.5 percent of 37.51 gives met = false'
+);
+
+SELECT ok(
+  NOT (public.sg_goal('p6', 'Clover share') -> 'periods' -> 0 ->> 'met')::boolean
+  AND (public.sg_goal('p6', 'Clover share') -> 'periods' -> 0 ->> 'total_units')::numeric = 0
+  AND (public.sg_goal('p6', 'Clover share') -> 'periods' -> 0 -> 'share_pct') = 'null'::jsonb,
+  'percent goal with no sales: total_units 0, share_pct null, met = false'
+);
+
+-- ----------------------------------------------------------------------------
+-- 11. Month math.
+-- ----------------------------------------------------------------------------
+SELECT is(
+  (public.sg_goal('p6', 'Pie month') -> 'periods' -> 0 ->> 'start')::date,
+  public.sg_month(),
+  'a month period starts on the first day'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Pie month') -> 'periods' -> 0 ->> 'end')::date,
+  (public.sg_month() + interval '1 month' - interval '1 day')::date,
+  'a month period ends on the last day'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Pie month') -> 'periods' -> 0 ->> 'days_total')::int,
+  ((public.sg_month() + interval '1 month')::date - public.sg_month()),
+  'days_total is the day count of the month'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Pie month') -> 'periods' -> 0 ->> 'days_elapsed')::int,
+  public.sg_today() - public.sg_month(),
+  'month days_elapsed counts the days before today'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Pie month') -> 'periods' -> 0 ->> 'units')::numeric,
+  4::numeric,
+  'month boundary: the first day counts in the current month'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Pie month') -> 'periods' -> 0 ->> 'total_units')::numeric,
+  10::numeric,
+  'month total_units: revel Pie 4 + Cake 6'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Pie month') -> 'periods' -> 1 ->> 'start')::date,
+  (public.sg_month() - interval '1 month')::date,
+  'periods[1] is the previous month'
+);
+
+SELECT is(
+  (public.sg_goal('p6', 'Pie month') -> 'periods' -> 1 ->> 'units')::numeric,
+  9::numeric,
+  'month boundary: the last day of last month counts in the previous month'
+);
+
+-- ----------------------------------------------------------------------------
+-- 12. Roles, empty list, and time zone.
+-- ----------------------------------------------------------------------------
+SELECT is(
+  (SELECT jsonb_array_length(v -> 'goals') FROM sg_res WHERE k = 'chef'),
+  9,
+  'chef A can read goal progress'
+);
+
+SELECT is(
+  (SELECT v -> 'goals' FROM sg_res WHERE k = 'empty'),
+  '[]'::jsonb,
+  'a restaurant with no active goals returns goals: []'
+);
+
+SELECT is(
+  (SELECT (v ->> 'today')::date FROM sg_res WHERE k = 'empty'),
+  public.sg_today(),
+  'the empty result also has today'
+);
+
+SELECT is(
+  (SELECT (v ->> 'today')::date FROM sg_res WHERE k = 'tz_empty'),
+  public.sg_today(),
+  'time zone '''' falls back to America/Chicago'
+);
+
+SELECT is(
+  (SELECT (v ->> 'today')::date FROM sg_res WHERE k = 'tz_bad'),
+  public.sg_today(),
+  'time zone Not/AZone falls back to America/Chicago'
+);
+
+SELECT is(
+  (SELECT (v ->> 'today')::date FROM sg_res WHERE k = 'tz_kiri'),
+  (now() AT TIME ZONE 'Pacific/Kiritimati')::date,
+  'a valid restaurant time zone sets today'
+);
 
 SELECT * FROM finish();
 ROLLBACK;

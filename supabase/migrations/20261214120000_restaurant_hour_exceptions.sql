@@ -105,3 +105,77 @@ DROP POLICY IF EXISTS "Scheduling editors can delete hour exceptions"
 CREATE POLICY "Scheduling editors can delete hour exceptions"
   ON public.restaurant_hour_exceptions FOR DELETE TO authenticated
   USING (public.user_has_capability(restaurant_id, 'edit:scheduling'));
+
+-- ----------------------------------------------------------------------------
+-- Helper: hour_exception_shift_flag
+-- Returns 'closed', 'after_early_close', 'before_late_open', or NULL for one
+-- shift. The day is the restaurant-local date of p_start, the same rule as
+-- the schedule grid (toBusinessDay). The zone falls back to America/Chicago
+-- for a NULL, blank, or invalid value, the same as safeTz.
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.hour_exception_shift_flag(
+  p_restaurant_id uuid,
+  p_start timestamptz,
+  p_end timestamptz
+)
+RETURNS text
+LANGUAGE plpgsql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $$
+DECLARE
+  v_tz text;
+  v_day date;
+  v_kind text;
+  v_open time;
+  v_close time;
+BEGIN
+  IF p_restaurant_id IS NULL OR p_start IS NULL OR p_end IS NULL
+     OR p_end <= p_start THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT NULLIF(r.timezone, '') INTO v_tz
+  FROM public.restaurants r
+  WHERE r.id = p_restaurant_id;
+  v_tz := COALESCE(v_tz, 'America/Chicago');
+
+  BEGIN
+    v_day := (p_start AT TIME ZONE v_tz)::date;
+  EXCEPTION WHEN invalid_parameter_value THEN
+    v_tz := 'America/Chicago';
+    v_day := (p_start AT TIME ZONE v_tz)::date;
+  END;
+
+  SELECT e.kind, e.open_time, e.close_time
+    INTO v_kind, v_open, v_close
+  FROM public.restaurant_hour_exceptions e
+  WHERE e.restaurant_id = p_restaurant_id
+    AND e.exception_date = v_day;
+
+  IF v_kind IS NULL THEN
+    RETURN NULL;
+  ELSIF v_kind = 'closed' THEN
+    RETURN 'closed';
+  ELSIF v_kind = 'early_close'
+        AND p_end > ((v_day + v_close) AT TIME ZONE v_tz) THEN
+    RETURN 'after_early_close';
+  ELSIF v_kind = 'late_open'
+        AND p_start < ((v_day + v_open) AT TIME ZONE v_tz) THEN
+    RETURN 'before_late_open';
+  END IF;
+
+  RETURN NULL;
+END;
+$$;
+
+COMMENT ON FUNCTION public.hour_exception_shift_flag(uuid, timestamptz, timestamptz) IS
+  'Returns closed, after_early_close, before_late_open, or NULL for one shift. '
+  'SECURITY INVOKER: RLS on restaurant_hour_exceptions applies, so a caller '
+  'without view:scheduling gets NULL. WARNING: a SECURITY DEFINER caller skips '
+  'RLS. Such a caller must check user_has_capability(p_restaurant_id, ...) '
+  'before it calls this function.';
+
+REVOKE ALL ON FUNCTION public.hour_exception_shift_flag(uuid, timestamptz, timestamptz) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.hour_exception_shift_flag(uuid, timestamptz, timestamptz) TO authenticated;

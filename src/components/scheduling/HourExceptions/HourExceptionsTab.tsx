@@ -27,6 +27,10 @@ const KIND_BADGE_TEXT: Record<HourExceptionKind, string> = {
 const PRIMARY_BUTTON =
   'h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium';
 
+function focusedElement(): HTMLElement | null {
+  return document.activeElement instanceof HTMLElement ? document.activeElement : null;
+}
+
 export interface HourExceptionsTabProps {
   restaurantId: string;
   /** True when the user has `edit:scheduling`. RLS stays the real gate. */
@@ -42,6 +46,8 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
   const [deleting, setDeleting] = useState<HourException | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  // The button that opened a dialog. The dialogs have no Radix trigger, so focus returns here by hand.
+  const openerRef = useRef<HTMLElement | null>(null);
 
   const visible = useMemo(
     () => (showPast ? exceptions : exceptions.filter((ex) => ex.exception_date >= today)),
@@ -49,17 +55,36 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
   );
 
   const openAdd = useCallback(() => {
+    openerRef.current = focusedElement();
     setEditing(null);
     setDialogOpen(true);
   }, []);
 
   const openEdit = useCallback((ex: HourException) => {
+    openerRef.current = focusedElement();
     setEditing(ex);
     setDialogOpen(true);
   }, []);
 
   const focusAfterDelete = useCallback(() => {
     (addButtonRef.current ?? headingRef.current)?.focus();
+  }, []);
+
+  const restoreFocus = useCallback(
+    (event: Event) => {
+      event.preventDefault();
+      const opener = openerRef.current;
+      openerRef.current = null;
+      // The empty-state Add button is gone after the first add. Then use the fallback.
+      if (opener?.isConnected) opener.focus();
+      else focusAfterDelete();
+    },
+    [focusAfterDelete],
+  );
+
+  const openDelete = useCallback((ex: HourException) => {
+    openerRef.current = focusedElement();
+    setDeleting(ex);
   }, []);
 
   const addButton = (withRef: boolean) => (
@@ -147,7 +172,7 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
                     variant="ghost"
                     size="icon"
                     aria-label={`Delete ${shortDate}`}
-                    onClick={() => setDeleting(ex)}
+                    onClick={() => openDelete(ex)}
                     className="h-8 w-8 rounded-lg text-destructive hover:text-destructive/80"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -201,6 +226,7 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
             restaurantId={restaurantId}
             exception={editing}
             defaultDate={today}
+            onCloseAutoFocus={restoreFocus}
           />
           <DeleteHourExceptionDialog
             open={deleting !== null}
@@ -210,6 +236,7 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
             restaurantId={restaurantId}
             exception={deleting}
             onDeleted={focusAfterDelete}
+            onCloseAutoFocus={restoreFocus}
           />
         </>
       )}

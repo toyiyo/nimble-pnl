@@ -51,6 +51,8 @@ export interface HourExceptionDialogProps {
   exception: HourException | null;
   /** Restaurant-local today (`YYYY-MM-DD`). The default date for a new exception. */
   defaultDate: string;
+  /** Called when the dialog closes, to move focus back to the opener. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 function initialForm(exception: HourException | null, defaultDate: string): HourExceptionForm {
@@ -75,6 +77,7 @@ export function HourExceptionDialog({
   restaurantId,
   exception,
   defaultDate,
+  onCloseAutoFocus,
 }: Readonly<HourExceptionDialogProps>) {
   const { create, update } = useHourExceptionMutations(restaurantId);
   const [form, setForm] = useState<HourExceptionForm>(() => initialForm(exception, defaultDate));
@@ -82,15 +85,18 @@ export function HourExceptionDialog({
   // A double-click submits twice before `isPending` re-renders. This ref
   // blocks the second submit until the first mutation settles.
   const submittingRef = useRef(false);
+  // Read the default date through a ref. A clock change at midnight must not reset an open draft.
+  const defaultDateRef = useRef(defaultDate);
+  defaultDateRef.current = defaultDate;
 
   // Reset the form each time the dialog opens or the target row changes.
   useEffect(() => {
     if (open) {
-      setForm(initialForm(exception, defaultDate));
+      setForm(initialForm(exception, defaultDateRef.current));
       setTouched({});
       submittingRef.current = false;
     }
-  }, [open, exception, defaultDate]);
+  }, [open, exception]);
 
   const errors = useMemo(() => validateHourExceptionForm(form), [form]);
   const isValid = Object.keys(errors).length === 0;
@@ -102,6 +108,12 @@ export function HourExceptionDialog({
   const change = (field: Field, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
     setTouched((prev) => ({ ...prev, [field]: true }));
+  };
+
+  // Keep the dialog open while a save is pending. The save result then always belongs to this session.
+  const handleOpenChange = (next: boolean) => {
+    if (!next && (pending || submittingRef.current)) return;
+    onOpenChange(next);
   };
 
   const errorFor = (field: Field) => (touched[field] ? errors[field] : undefined);
@@ -128,8 +140,11 @@ export function HourExceptionDialog({
   const labelError = errorFor('label');
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        className="max-w-lg max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader className="px-6 pt-6 pb-4 border-b border-border/40">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-xl bg-muted/50 flex items-center justify-center">
@@ -242,7 +257,8 @@ export function HourExceptionDialog({
             <Button
               type="button"
               variant="ghost"
-              onClick={() => onOpenChange(false)}
+              onClick={() => handleOpenChange(false)}
+              disabled={pending}
               className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
             >
               Cancel

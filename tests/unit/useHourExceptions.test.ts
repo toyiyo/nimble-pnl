@@ -13,6 +13,8 @@ const mockState = vi.hoisted(() => {
   const state = {
     calls: [] as Array<{ method: string; args: unknown[] }>,
     result: { data: [], error: null } as { data: unknown; error: unknown },
+    // When not empty, each await takes the next result from this queue.
+    queue: [] as Array<{ data: unknown; error: unknown }>,
   };
   return state;
 });
@@ -26,15 +28,16 @@ const mockSupabase = vi.hoisted(() => {
         mockState.calls.push({ method, args });
         return builder;
       };
-    for (const method of ['select', 'insert', 'update', 'delete', 'eq', 'gte', 'lte', 'order']) {
+    const next = () => mockState.queue.shift() ?? mockState.result;
+    for (const method of ['select', 'insert', 'update', 'delete', 'eq', 'gte', 'lte', 'order', 'range']) {
       builder[method] = record(method);
     }
     builder.single = (...args: unknown[]) => {
       mockState.calls.push({ method: 'single', args });
-      return Promise.resolve(mockState.result);
+      return Promise.resolve(next());
     };
     builder.then = (resolve: (r: unknown) => unknown, reject: (e: unknown) => unknown) =>
-      Promise.resolve(mockState.result).then(resolve, reject);
+      Promise.resolve(next()).then(resolve, reject);
     return builder;
   };
   return {
@@ -96,13 +99,18 @@ const row = {
 
 // ---- Import after mocks ----
 
-import { useHourExceptions, useHourExceptionMutations } from '@/hooks/useHourExceptions';
+import {
+  HOUR_EXCEPTION_PAGE_SIZE,
+  useHourExceptions,
+  useHourExceptionMutations,
+} from '@/hooks/useHourExceptions';
 import { HOUR_EXCEPTION_DUPLICATE_ERROR, HOUR_EXCEPTION_GENERIC_ERROR } from '@/lib/hourExceptions';
 
 describe('useHourExceptions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockState.calls = [];
+    mockState.queue = [];
     setResult({ data: [row], error: null });
   });
 
@@ -131,6 +139,7 @@ describe('useHourExceptions', () => {
     expect(callsOf('gte')).toEqual([]);
     expect(callsOf('lte')).toEqual([]);
     expect(callsOf('order')[0][0]).toBe('exception_date');
+    expect(callsOf('range')).toEqual([[0, HOUR_EXCEPTION_PAGE_SIZE - 1]]);
     expect(result.current.exceptions).toEqual([row]);
     expect(
       queryClient.getQueryData(['hour-exceptions', restaurantId, 'all', 'all']),
@@ -153,6 +162,30 @@ describe('useHourExceptions', () => {
     ).toEqual([row]);
   });
 
+  it('reads the next page when a page is full', async () => {
+    const fullPage = Array.from({ length: HOUR_EXCEPTION_PAGE_SIZE }, (_, i) => ({
+      ...row,
+      id: `past-${i}`,
+      exception_date: '2020-01-01',
+    }));
+    const newest = { ...row, id: 'today' };
+    mockState.queue = [
+      { data: fullPage, error: null },
+      { data: [newest], error: null },
+    ];
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(() => useHourExceptions(restaurantId), { wrapper: Wrapper });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(callsOf('range')).toEqual([
+      [0, HOUR_EXCEPTION_PAGE_SIZE - 1],
+      [HOUR_EXCEPTION_PAGE_SIZE, 2 * HOUR_EXCEPTION_PAGE_SIZE - 1],
+    ]);
+    expect(result.current.exceptions).toHaveLength(HOUR_EXCEPTION_PAGE_SIZE + 1);
+    expect(result.current.exceptions.at(-1)).toEqual(newest);
+  });
+
   it('returns the error when the query fails', async () => {
     setResult({ data: null, error: { message: 'boom', code: 'XX000' } });
     const { Wrapper } = createWrapper();
@@ -167,6 +200,7 @@ describe('useHourExceptionMutations', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockState.calls = [];
+    mockState.queue = [];
     setResult({ data: row, error: null });
   });
 
@@ -234,7 +268,7 @@ describe('useHourExceptionMutations', () => {
   });
 
   it('remove deletes by id and restaurant', async () => {
-    setResult({ data: null, error: null });
+    setResult({ data: [{ id: 'ex1' }], error: null });
     const { Wrapper, invalidateSpy } = createWrapper();
     const { result } = renderHook(() => useHourExceptionMutations(restaurantId), {
       wrapper: Wrapper,
@@ -245,6 +279,7 @@ describe('useHourExceptionMutations', () => {
     });
 
     expect(callsOf('delete')).toHaveLength(1);
+    expect(callsOf('select')).toEqual([['id']]);
     expect(callsOf('eq')).toEqual(
       expect.arrayContaining([
         ['id', 'ex1'],
@@ -253,6 +288,26 @@ describe('useHourExceptionMutations', () => {
     );
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['hour-exceptions', restaurantId] });
     expect(mockToast).toHaveBeenCalledTimes(1);
+  });
+
+  it('remove fails when RLS lets the delete affect no row', async () => {
+    setResult({ data: [], error: null });
+    const { Wrapper, invalidateSpy } = createWrapper();
+    const { result } = renderHook(() => useHourExceptionMutations(restaurantId), {
+      wrapper: Wrapper,
+    });
+
+    await act(async () => {
+      await expect(result.current.remove.mutateAsync('ex1')).rejects.toBeTruthy();
+    });
+
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: 'destructive',
+        description: HOUR_EXCEPTION_GENERIC_ERROR,
+      }),
+    );
   });
 
   it('shows the duplicate text on a 23505 error', async () => {

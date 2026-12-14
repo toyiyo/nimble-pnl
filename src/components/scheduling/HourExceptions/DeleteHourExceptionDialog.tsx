@@ -23,6 +23,8 @@ export interface DeleteHourExceptionDialogProps {
   exception: HourException | null;
   /** Called after the dialog closes on a successful delete, to move focus. */
   onDeleted?: () => void;
+  /** Called when the dialog closes without a delete, to move focus back to the opener. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 export function DeleteHourExceptionDialog({
@@ -31,6 +33,7 @@ export function DeleteHourExceptionDialog({
   restaurantId,
   exception,
   onDeleted,
+  onCloseAutoFocus,
 }: Readonly<DeleteHourExceptionDialogProps>) {
   const { remove } = useHourExceptionMutations(restaurantId);
   const deletedRef = useRef(false);
@@ -48,8 +51,14 @@ export function DeleteHourExceptionDialog({
     });
   };
 
+  // Keep the dialog open while a delete is pending. The delete result then always belongs to this session.
+  const handleOpenChange = (next: boolean) => {
+    if (!next && remove.isPending) return;
+    onOpenChange(next);
+  };
+
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent
         className="border-border/40"
         onCloseAutoFocus={(event) => {
@@ -58,7 +67,9 @@ export function DeleteHourExceptionDialog({
             deletedRef.current = false;
             event.preventDefault();
             onDeleted?.();
+            return;
           }
+          onCloseAutoFocus?.(event);
         }}
       >
         <AlertDialogHeader>
@@ -70,7 +81,10 @@ export function DeleteHourExceptionDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel className="h-9 px-4 rounded-lg text-[13px] font-medium">
+          <AlertDialogCancel
+            disabled={remove.isPending}
+            className="h-9 px-4 rounded-lg text-[13px] font-medium"
+          >
             Cancel
           </AlertDialogCancel>
           <AlertDialogAction

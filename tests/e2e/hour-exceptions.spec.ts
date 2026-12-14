@@ -51,6 +51,15 @@ async function setupOwner(page: Page, prefix: string) {
   );
 }
 
+// On Thursday to Sunday the target Wednesday is in the past. The list hides
+// past rows by default, so turn on "Show past" each time the tab opens.
+async function showPastRows(page: Page) {
+  const toggle = page.getByRole('switch', { name: 'Show past' });
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+}
+
 async function openHoursTab(page: Page) {
   await page.goto('/scheduling?tab=hours');
   await expect(page.getByRole('tab', { name: 'Hours', exact: true })).toHaveAttribute(
@@ -58,6 +67,12 @@ async function openHoursTab(page: Page) {
     'active',
     { timeout: 15000 },
   );
+  await showPastRows(page);
+}
+
+async function switchToHoursTab(page: Page) {
+  await page.getByRole('tab', { name: 'Hours', exact: true }).click();
+  await showPastRows(page);
 }
 
 async function addClosedException(page: Page, label: string) {
@@ -99,7 +114,7 @@ test.describe('Restaurant hour exceptions', () => {
     await expect(gridHeaderPill(page, 'Closed')).toHaveCount(1, { timeout: 10000 });
 
     // Edit the exception to "Closes early" at 15:00.
-    await page.getByRole('tab', { name: 'Hours', exact: true }).click();
+    await switchToHoursTab(page);
     await page.getByRole('button', { name: `Edit ${TARGET_SHORT}` }).click();
     const editDialog = page.getByRole('dialog', { name: 'Edit exception' });
     await expect(editDialog).toBeVisible();
@@ -115,7 +130,7 @@ test.describe('Restaurant hour exceptions', () => {
     await expect(gridHeaderPill(page, 'Closed')).toHaveCount(0);
 
     // Delete the exception. The pill goes away.
-    await page.getByRole('tab', { name: 'Hours', exact: true }).click();
+    await switchToHoursTab(page);
     await page.getByRole('button', { name: `Delete ${TARGET_SHORT}` }).click();
     const confirm = page.getByRole('alertdialog', { name: 'Delete exception?' });
     await expect(confirm).toBeVisible();

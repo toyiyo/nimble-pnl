@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import type { HourException } from '@/lib/hourExceptions';
@@ -20,8 +20,10 @@ vi.mock('@/hooks/useHourExceptions', () => ({
   }),
 }));
 
+const clock = vi.hoisted(() => ({ today: '2026-12-14' }));
+
 vi.mock('@/hooks/useRestaurantClock', () => ({
-  useRestaurantClock: () => ({ today: '2026-12-14' }),
+  useRestaurantClock: () => ({ today: clock.today }),
 }));
 
 import { HourExceptionsTab } from '@/components/scheduling/HourExceptions';
@@ -67,6 +69,7 @@ function setList(overrides: Partial<{ exceptions: HourException[]; loading: bool
 describe('HourExceptionsTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clock.today = '2026-12-14';
     setList({});
   });
 
@@ -193,5 +196,52 @@ describe('HourExceptionsTab', () => {
     expect(within(dialog).getByText(/Fri, Dec 25, 2026/)).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     expect(removeMutate).toHaveBeenCalledWith('xmas', expect.any(Object));
+  });
+
+  it('keeps an open draft when restaurant-local today changes', async () => {
+    const { rerender } = render(<HourExceptionsTab restaurantId="r1" canManage />);
+    await userEvent.click(screen.getAllByRole('button', { name: /add exception/i })[0]);
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Label (optional)'), 'Staff party');
+    clock.today = '2026-12-15';
+    rerender(<HourExceptionsTab restaurantId="r1" canManage />);
+    expect(within(dialog).getByLabelText('Label (optional)')).toHaveValue('Staff party');
+    expect(within(dialog).getByLabelText('Date')).toHaveValue('2026-12-14');
+  });
+
+  it('keeps the dialog open while a save is pending', async () => {
+    render(<HourExceptionsTab restaurantId="r1" canManage />);
+    await userEvent.click(screen.getAllByRole('button', { name: /add exception/i })[0]);
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await userEvent.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    const options = createMutate.mock.calls[0][1] as { onSettled?: () => void };
+    options.onSettled?.();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('returns focus to the Edit button when the edit dialog closes', async () => {
+    setList({ exceptions: ROWS });
+    render(<HourExceptionsTab restaurantId="r1" canManage />);
+    const editButton = screen.getByRole('button', { name: 'Edit Thu, Dec 31' });
+    await userEvent.click(editButton);
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(editButton).toHaveFocus());
+  });
+
+  it('returns focus to the Delete button when the user cancels a delete', async () => {
+    setList({ exceptions: ROWS });
+    render(<HourExceptionsTab restaurantId="r1" canManage />);
+    const deleteButton = screen.getByRole('button', { name: 'Delete Fri, Dec 25' });
+    await userEvent.click(deleteButton);
+    const dialog = await screen.findByRole('alertdialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(deleteButton).toHaveFocus());
   });
 });

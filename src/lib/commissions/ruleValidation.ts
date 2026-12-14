@@ -15,6 +15,12 @@ export const RATE_LIMITS: Record<EditableRateType, number> = {
   percent: 100,
 };
 
+/** The labels of the type select (D9 step 1). */
+export const RATE_TYPE_LABELS: Record<EditableRateType, string> = {
+  flat: '$ per item',
+  percent: '% of sale',
+};
+
 /** A flat rate is money, so it has cents. `rate` is numeric(10,3). */
 const MAX_DECIMALS: Record<EditableRateType, number> = {
   flat: 2,
@@ -30,6 +36,11 @@ const LIMIT_ERRORS: Record<EditableRateType, string> = {
 const PLAIN_NUMBER = /^(\d+(\.\d*)?|\.\d+)$/;
 
 export type RateCheck = { ok: true; rate: number } | { ok: false; error: string };
+
+/** The error of a check, or `null` for a valid rate. */
+function checkError(check: RateCheck): string | null {
+  return 'error' in check ? check.error : null;
+}
 
 /** Checks the text of one rate input. */
 export function validateRate(type: EditableRateType, raw: string): RateCheck {
@@ -67,12 +78,12 @@ export interface SetupRulesCheck {
 /** Checks all rows of setup step 1. */
 export function validateSetupRules(rows: SetupRuleRow[]): SetupRulesCheck {
   const checks = rows.map((row) => validateRate(row.rate_type, row.rate));
-  const errors = checks.map((check) => (check.ok ? null : check.error));
+  const errors = checks.map(checkError);
   const canContinue = rows.length > 0 && errors.every((error) => error === null);
   const rules: PreviewRule[] = canContinue
     ? rows.flatMap((row, i) => {
         const check = checks[i];
-        return check.ok ? [{ item_name: row.item_name, rate_type: row.rate_type, rate: check.rate }] : [];
+        return 'rate' in check ? [{ item_name: row.item_name, rate_type: row.rate_type, rate: check.rate }] : [];
       })
     : [];
   return { canContinue, errors, rules };

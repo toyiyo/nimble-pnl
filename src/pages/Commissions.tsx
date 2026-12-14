@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { CommissionSetup } from '@/components/commissions/CommissionSetup';
 
 import { AlertCircle, ArrowLeft, BadgeDollarSign } from 'lucide-react';
 
@@ -129,8 +130,7 @@ const Commissions = () => {
       </div>
     );
   } else if (view === 'setup') {
-    // The 3-step setup comes in a later task.
-    body = <section aria-label="Set up commissions" data-testid="commissions-setup" />;
+    body = <CommissionSetup restaurantId={dataRestaurantId} canEdit={canEdit} />;
   } else if (view === 'tabs' || view === 'tabs-read-only') {
     body = (
       <div className="space-y-4">

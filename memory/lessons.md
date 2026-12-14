@@ -3872,3 +3872,25 @@
 ### [2026-12-02] TLC needs Java on PATH on this Mac
 - **Mistake:** `tlc.sh` failed with "Unable to locate a Java Runtime". The system `java` stub has no JDK.
 - **Rule:** Put `/opt/homebrew/opt/openjdk/bin` first on PATH before `tlc.sh`.
+
+## Category: Development Workflow (hour exceptions, PR #915)
+
+### [2026-12-14] Cloud Supabase recipe: three more details (confirms "Cloud Sessions")
+- **Mistake:** After a container restart, `dockerd` failed with "timeout waiting for containerd to start". ECR pulls returned 403. The realtime image failed with `:eafnosupport` (no IPv6).
+- **Correction:** Start `containerd &`, then `dockerd --containerd=/run/containerd/containerd.sock`. Pull each image from `mirror.gcr.io/supabase/...` and tag it with the `public.ecr.aws/...` name. For CLI 2.65.5 (the CI version), rebuild the realtime image with `socket_opts: [:inet]` in `runtime.exs`. The edge-runtime image also pulls from the mirror, but the runtime still needs `deno.land`, which the proxy blocks.
+- **Rule:** In a cloud session, use `mirror.gcr.io` for Supabase images. When only edge-function E2E specs cannot run, and the branch does not change them, name them in the PR body and make the CI E2E job their gate. Do not skip them.
+
+### [2026-12-14] A new migration must sort after the newest migration on main
+- **Mistake:** The design used `20261128130000`, the date of the design. Main already had later migrations, so the file would apply out of order.
+- **Correction:** I changed it to `20261214120000` after the merge of `origin/main`.
+- **Rule:** Run `ls supabase/migrations | tail -1` on the merged branch before you name a migration. Use a timestamp after that file.
+
+### [2026-12-14] A column-level UPDATE grant needs a REVOKE first
+- **Mistake:** `GRANT UPDATE (col, ...) TO authenticated` alone did not limit updates. Supabase default privileges give `authenticated` ALL on a new table.
+- **Correction:** The migration runs `REVOKE ALL ... FROM authenticated` before the table and column grants. A pgTAP case checks that an UPDATE of `restaurant_id` fails with 42501.
+- **Rule:** For a column-level grant on a new table, revoke ALL from `anon` and `authenticated` first. Add a pgTAP case for a column that is not granted.
+
+### [2026-12-14] A dialog Save button must block a second submit (QA bug B1)
+- **Mistake:** QA found that a fast second click on Save in the hour exception dialog sent a second insert. The unit tests did not click two times.
+- **Correction:** Commit `5b18221` disables Save while the mutation is pending.
+- **Rule:** For each create dialog, disable the submit while `isPending` is true. Add a unit test that clicks two times.

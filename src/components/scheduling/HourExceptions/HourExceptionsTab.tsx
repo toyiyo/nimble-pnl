@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, type MouseEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -27,10 +27,6 @@ const KIND_BADGE_TEXT: Record<HourExceptionKind, string> = {
 const PRIMARY_BUTTON =
   'h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium';
 
-function focusedElement(): HTMLElement | null {
-  return document.activeElement instanceof HTMLElement ? document.activeElement : null;
-}
-
 export interface HourExceptionsTabProps {
   restaurantId: string;
   /** True when the user has `edit:scheduling`. RLS stays the real gate. */
@@ -54,14 +50,15 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
     [exceptions, showPast, today],
   );
 
-  const openAdd = useCallback(() => {
-    openerRef.current = focusedElement();
+  // Use the clicked button, not document.activeElement. Safari on macOS does not focus a button on click.
+  const openAdd = useCallback((event: MouseEvent<HTMLElement>) => {
+    openerRef.current = event.currentTarget;
     setEditing(null);
     setDialogOpen(true);
   }, []);
 
-  const openEdit = useCallback((ex: HourException) => {
-    openerRef.current = focusedElement();
+  const openEdit = useCallback((ex: HourException, event: MouseEvent<HTMLElement>) => {
+    openerRef.current = event.currentTarget;
     setEditing(ex);
     setDialogOpen(true);
   }, []);
@@ -82,8 +79,8 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
     [focusAfterDelete],
   );
 
-  const openDelete = useCallback((ex: HourException) => {
-    openerRef.current = focusedElement();
+  const openDelete = useCallback((ex: HourException, event: MouseEvent<HTMLElement>) => {
+    openerRef.current = event.currentTarget;
     setDeleting(ex);
   }, []);
 
@@ -163,7 +160,7 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
                     variant="ghost"
                     size="icon"
                     aria-label={`Edit ${shortDate}`}
-                    onClick={() => openEdit(ex)}
+                    onClick={(event) => openEdit(ex, event)}
                     className="h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground"
                   >
                     <Pencil className="h-4 w-4" aria-hidden="true" />
@@ -172,7 +169,7 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
                     variant="ghost"
                     size="icon"
                     aria-label={`Delete ${shortDate}`}
-                    onClick={() => openDelete(ex)}
+                    onClick={(event) => openDelete(ex, event)}
                     className="h-8 w-8 rounded-lg text-destructive hover:text-destructive/80"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />

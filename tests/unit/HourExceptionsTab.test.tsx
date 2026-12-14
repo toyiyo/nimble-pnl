@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import type { HourException } from '@/lib/hourExceptions';
@@ -239,6 +239,31 @@ describe('HourExceptionsTab', () => {
     render(<HourExceptionsTab restaurantId="r1" canManage />);
     const deleteButton = screen.getByRole('button', { name: 'Delete Fri, Dec 25' });
     await userEvent.click(deleteButton);
+    const dialog = await screen.findByRole('alertdialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(deleteButton).toHaveFocus());
+  });
+
+  it('returns focus to the clicked button when a click does not focus it (Safari)', async () => {
+    setList({ exceptions: ROWS });
+    render(<HourExceptionsTab restaurantId="r1" canManage />);
+    const editButton = screen.getByRole('button', { name: 'Edit Thu, Dec 31' });
+    // fireEvent.click does not move focus, as in Safari on macOS.
+    fireEvent.click(editButton);
+    expect(editButton).not.toHaveFocus();
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(editButton).toHaveFocus());
+  });
+
+  it('returns focus to the Delete button when a click does not focus it (Safari)', async () => {
+    setList({ exceptions: ROWS });
+    render(<HourExceptionsTab restaurantId="r1" canManage />);
+    const deleteButton = screen.getByRole('button', { name: 'Delete Fri, Dec 25' });
+    fireEvent.click(deleteButton);
+    expect(deleteButton).not.toHaveFocus();
     const dialog = await screen.findByRole('alertdialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());

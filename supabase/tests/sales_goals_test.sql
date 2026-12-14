@@ -9,7 +9,7 @@
 -- sections 5.1, 5.2, 7.1, 8.2, and 11.
 -- ============================================================================
 BEGIN;
-SELECT plan(114);
+SELECT plan(117);
 
 -- ----------------------------------------------------------------------------
 -- Fixture: restaurant A with a legacy owner, manager, chef, and staff.
@@ -1034,6 +1034,31 @@ SELECT is(
   (SELECT v FROM sg_res WHERE k = 'opt_empty'),
   '{"items": [], "pos_systems": []}'::jsonb,
   'a restaurant with no sales returns empty arrays'
+);
+
+-- ============================================================
+-- Part D: the partial covering index (design 5.3, task 5)
+-- ============================================================
+
+SELECT ok(
+  to_regclass('public.idx_unified_sales_goal_units') IS NOT NULL,
+  'idx_unified_sales_goal_units exists'
+);
+
+SELECT ok(
+  (SELECT i.indisvalid AND i.indisready
+     FROM pg_index i
+    WHERE i.indexrelid = to_regclass('public.idx_unified_sales_goal_units')),
+  'idx_unified_sales_goal_units is valid and ready'
+);
+
+SELECT is(
+  pg_get_indexdef(to_regclass('public.idx_unified_sales_goal_units')),
+  'CREATE INDEX idx_unified_sales_goal_units ON public.unified_sales '
+  'USING btree (restaurant_id, sale_date) INCLUDE (pos_system, item_name, quantity) '
+  'WHERE ((adjustment_type IS NULL) AND (parent_sale_id IS NULL) '
+  'AND (COALESCE(item_type, ''sale''::text) = ''sale''::text))',
+  'idx_unified_sales_goal_units has the expected keys, INCLUDE list and predicate'
 );
 
 SELECT * FROM finish();

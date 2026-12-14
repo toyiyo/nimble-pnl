@@ -10,6 +10,7 @@ import { toDateOnlyString } from '@/lib/dateOnly';
 import { commissionItemKey, validateSetupRules, type SetupRuleRow } from '@/lib/commissions/ruleValidation';
 
 import { ItemCombobox } from './ItemCombobox';
+import { LoginMatchStep } from './LoginMatchStep';
 import { RuleRow } from './RuleRow';
 
 /** The days of sales that the item search and step 2 read (D9). */
@@ -83,7 +84,7 @@ function Step({ step, title, active, done, summary, onOpen, headingRef, children
   );
 }
 
-/** The first-visit setup (D9). Step 1 picks the items and their rates. */
+/** The first-visit setup (D9). Step 1 picks the items and their rates. Step 2 matches the POS names. */
 export function CommissionSetup({ restaurantId, canEdit }: Readonly<CommissionSetupProps>) {
   const [step, setStep] = useState<SetupStep>(1);
   const [maxStep, setMaxStep] = useState<SetupStep>(1);
@@ -128,6 +129,14 @@ export function CommissionSetup({ restaurantId, canEdit }: Readonly<CommissionSe
       return;
     }
     openStep(2);
+  };
+
+  const itemNames = useMemo(() => rows.map((r) => r.item_name), [rows]);
+
+  // Next is always enabled. A POS name with no match is not an error (D9).
+  const handleStep2Submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    openStep(3);
   };
 
   const step1Summary =
@@ -188,10 +197,24 @@ export function CommissionSetup({ restaurantId, canEdit }: Readonly<CommissionSe
         title="Match POS names to employees"
         active={step === 2}
         done={maxStep > 2}
+        summary="Matches save when you confirm them."
+        onOpen={() => openStep(2)}
         headingRef={(el) => {
           headingRefs.current[2] = el;
         }}
-      />
+      >
+        <form onSubmit={handleStep2Submit} noValidate className="space-y-4">
+          <LoginMatchStep restaurantId={restaurantId} since={since} itemNames={itemNames} canEdit={canEdit} />
+          <div className="flex justify-end">
+            <Button
+              type="submit"
+              className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+            >
+              Next
+            </Button>
+          </div>
+        </form>
+      </Step>
       <Step
         step={3}
         title="Check the payout"

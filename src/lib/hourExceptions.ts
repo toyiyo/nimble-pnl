@@ -47,7 +47,7 @@ export const HOUR_EXCEPTION_GENERIC_ERROR =
 
 const WALL_CLOCK_PATTERN = /^(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/;
 
-function parseWallClock(value: string | null | undefined): { hours: number; minutes: number } | null {
+function parseTimeOfDay(value: string | null | undefined): { hours: number; minutes: number } | null {
   if (!value) return null;
   const match = WALL_CLOCK_PATTERN.exec(value);
   if (!match) return null;
@@ -59,7 +59,7 @@ function parseWallClock(value: string | null | undefined): { hours: number; minu
 
 /** '15:00:00' -> '3:00 PM'. Returns '' for a missing or bad value. */
 export function formatWallClock(value: string | null | undefined): string {
-  const parsed = parseWallClock(value);
+  const parsed = parseTimeOfDay(value);
   if (!parsed) return '';
   const period = parsed.hours < 12 ? 'AM' : 'PM';
   const hour12 = parsed.hours % 12 === 0 ? 12 : parsed.hours % 12;
@@ -68,7 +68,7 @@ export function formatWallClock(value: string | null | undefined): string {
 
 /** '15:00:00' -> '15:00' for a native time input. Returns '' for a missing or bad value. */
 export function toTimeInputValue(value: string | null | undefined): string {
-  const parsed = parseWallClock(value);
+  const parsed = parseTimeOfDay(value);
   if (!parsed) return '';
   return `${String(parsed.hours).padStart(2, '0')}:${String(parsed.minutes).padStart(2, '0')}`;
 }

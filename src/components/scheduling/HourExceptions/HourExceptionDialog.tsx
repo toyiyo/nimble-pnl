@@ -23,7 +23,7 @@ import { Store } from 'lucide-react';
 
 import { useHourExceptionMutations } from '@/hooks/useHourExceptions';
 
-import type { HourException, HourExceptionForm, HourExceptionKind } from '@/lib/hourExceptions';
+import type { HourException, HourExceptionForm, HourExceptionFormErrors, HourExceptionKind } from '@/lib/hourExceptions';
 import {
   HOUR_EXCEPTION_LABEL_MAX,
   kindNeedsTime,
@@ -41,7 +41,7 @@ const KIND_OPTIONS: ReadonlyArray<{ value: HourExceptionKind; label: string }> =
   { value: 'late_open', label: 'Opens late' },
 ];
 
-type Field = 'date' | 'time' | 'label';
+type Field = keyof HourExceptionFormErrors;
 
 export interface HourExceptionDialogProps {
   open: boolean;

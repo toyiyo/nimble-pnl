@@ -113,3 +113,9 @@ export function stepPayrollPeriod(period: PayrollPeriod, direction: -1 | 1): Pay
   }
   return { preset: 'custom', ...weekOf(addWeeks(period.start, direction)) };
 }
+
+/** Link to the Commissions page Payouts tab for the same pay period (D8). */
+export function commissionsPageHref(period: PayrollPeriod): string {
+  const params = payrollPeriodToParams(period, new URLSearchParams({ tab: 'payouts' }));
+  return `/payroll/commissions?${params.toString()}`;
+}

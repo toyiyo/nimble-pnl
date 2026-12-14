@@ -163,3 +163,26 @@ export function computePayrollTotals(rows: EmployeePayroll[]): PayrollTotals {
     totalPay: acc.totalPay + r.totalPay,
   }), { regularHours: 0, overtimeHours: 0, regularPay: 0, overtimePay: 0, commissionPay: 0, totalTips: 0, tipsPaidOut: 0, tipsOwed: 0, totalPay: 0 });
 }
+
+/** Number of Payroll table columns without the Commission column. */
+export const PAYROLL_BASE_COLUMN_COUNT = 13;
+
+/**
+ * True when the Payroll table shows the Commission column (D8):
+ * `commissionsEnabled` is true, or one employee has a commission that is not 0.
+ */
+export function showCommissionColumn(
+  period:
+    | { commissionsEnabled?: boolean; employees: ReadonlyArray<Pick<EmployeePayroll, 'commissionPay'>> }
+    | null
+    | undefined,
+): boolean {
+  if (!period) return false;
+  if (period.commissionsEnabled) return true;
+  return period.employees.some((r) => r.commissionPay !== 0);
+}
+
+/** Number of visible Payroll table columns, for a full-width `colSpan`. */
+export function payrollColumnCount(showCommission: boolean): number {
+  return PAYROLL_BASE_COLUMN_COUNT + (showCommission ? 1 : 0);
+}

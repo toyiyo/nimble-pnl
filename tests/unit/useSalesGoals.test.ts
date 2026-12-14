@@ -19,6 +19,7 @@ vi.mock('@/hooks/usePermissions', () => ({
 }));
 
 import {
+  GOAL_ARCHIVE_FAILED_MESSAGE,
   GoalConflictError,
   salesGoalProgressKey,
   salesGoalItemOptionsKey,
@@ -46,11 +47,10 @@ function wrapperFor(client: QueryClient) {
   };
 }
 
-/** insert(row).select('id') */
+/** insert(row), with no select: the create does not read the new row. */
 function makeInsertChain(resolved: { data: unknown; error: unknown }) {
-  const select = vi.fn().mockResolvedValue(resolved);
-  const insert = vi.fn(() => ({ select }));
-  return { insert, select };
+  const insert = vi.fn().mockResolvedValue(resolved);
+  return { insert };
 }
 
 /** update(row).eq().eq().eq().select('id') */
@@ -153,9 +153,15 @@ describe('useSalesGoalProgress', () => {
     try {
       // 04:59:30 UTC is 23:59:30 on 2026-12-14 in New York.
       vi.setSystemTime(new Date('2026-12-15T04:59:30Z'));
-      rpcMock.mockResolvedValue({ data: { today: '2026-12-14', goals: [] }, error: null });
+      const oldDay: SalesGoalProgressData = { today: '2026-12-14', goals: [goalA] };
+      let resolveNewDay: (value: unknown) => void = () => undefined;
+      rpcMock
+        .mockResolvedValueOnce({ data: oldDay, error: null })
+        .mockReturnValueOnce(new Promise((resolve) => (resolveNewDay = resolve)));
       const client = createClient();
-      renderHook(() => useSalesGoalProgress(RESTAURANT, TZ), { wrapper: wrapperFor(client) });
+      const { result } = renderHook(() => useSalesGoalProgress(RESTAURANT, TZ), {
+        wrapper: wrapperFor(client),
+      });
       await waitFor(() =>
         expect(client.getQueryData(salesGoalProgressKey(RESTAURANT, '2026-12-14'))).toBeDefined(),
       );
@@ -166,13 +172,59 @@ describe('useSalesGoalProgress', () => {
         window.dispatchEvent(new Event('focus'));
       });
 
+      // The old grid stays while the new date loads: no skeleton flash.
+      await waitFor(() => expect(rpcMock).toHaveBeenCalledTimes(2));
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.isPlaceholderData).toBe(true);
+      expect(result.current.data).toEqual(oldDay);
+
+      await act(async () => {
+        resolveNewDay({ data: { today: '2026-12-15', goals: [] }, error: null });
+      });
       await waitFor(() =>
         expect(client.getQueryData(salesGoalProgressKey(RESTAURANT, '2026-12-15'))).toBeDefined(),
       );
-      expect(rpcMock).toHaveBeenCalledTimes(2);
+      expect(result.current.isPlaceholderData).toBe(false);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('does not show the old restaurant goals while a new restaurant loads', async () => {
+    rpcMock
+      .mockResolvedValueOnce({ data: { today: '2026-12-14', goals: [goalA] }, error: null })
+      .mockReturnValueOnce(new Promise(() => undefined));
+    const client = createClient();
+    const { result, rerender } = renderHook(
+      ({ restaurantId }) => useSalesGoalProgress(restaurantId, TZ),
+      { wrapper: wrapperFor(client), initialProps: { restaurantId: RESTAURANT } },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    rerender({ restaurantId: 'rest-2' });
+
+    await waitFor(() => expect(rpcMock).toHaveBeenCalledTimes(2));
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.isLoading).toBe(true);
+  });
+
+  it('fetches again each minute while the server date is before the key date', async () => {
+    const client = createClient();
+    const today = getTodayInTimezone(TZ);
+    rpcMock.mockResolvedValue({ data: { today: '2000-01-01', goals: [] }, error: null });
+    renderHook(() => useSalesGoalProgress(RESTAURANT, TZ), { wrapper: wrapperFor(client) });
+    const key = salesGoalProgressKey(RESTAURANT, today);
+    await waitFor(() => expect(client.getQueryData(key)).toBeDefined());
+
+    const query = client.getQueryCache().find({ queryKey: key });
+    const interval = query?.options.refetchInterval;
+    expect(typeof interval).toBe('function');
+    const evaluate = interval as (q: NonNullable<typeof query>) => number | false;
+    expect(evaluate(query!)).toBe(60_000);
+
+    query!.setData({ today, goals: [] });
+    expect(evaluate(query!)).toBe(false);
+    client.clear();
   });
 
   it('is disabled without view:goals', async () => {
@@ -257,7 +309,7 @@ describe('useSalesGoalItemOptions', () => {
 
 describe('useSaveSalesGoal', () => {
   it('create inserts explicit columns, without is_active or created_by', async () => {
-    const chain = makeInsertChain({ data: [{ id: 'new-1' }], error: null });
+    const chain = makeInsertChain({ data: null, error: null });
     fromMock.mockReturnValue({ insert: chain.insert });
     const client = createClient();
 
@@ -281,7 +333,6 @@ describe('useSaveSalesGoal', () => {
     const row = (chain.insert.mock.calls[0] as unknown[])[0] as Record<string, unknown>;
     expect(row).not.toHaveProperty('is_active');
     expect(row).not.toHaveProperty('created_by');
-    expect(chain.select).toHaveBeenCalledWith('id');
   });
 
   it('edit updates explicit columns and guards on id, is_active and the loaded updated_at', async () => {
@@ -357,7 +408,7 @@ describe('useSaveSalesGoal', () => {
   });
 
   it('success invalidates the progress prefix', async () => {
-    const chain = makeInsertChain({ data: [{ id: 'new-1' }], error: null });
+    const chain = makeInsertChain({ data: null, error: null });
     fromMock.mockReturnValue({ insert: chain.insert });
     const client = createClient();
     const invalidate = vi.spyOn(client, 'invalidateQueries');
@@ -370,6 +421,24 @@ describe('useSaveSalesGoal', () => {
     });
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sales-goal-progress', RESTAURANT] });
+  });
+
+  it('ends the save without a wait for the progress refetch', async () => {
+    const chain = makeInsertChain({ data: null, error: null });
+    fromMock.mockReturnValue({ insert: chain.insert });
+    const client = createClient();
+    // The refetch never ends, as on a network that hangs.
+    vi.spyOn(client, 'invalidateQueries').mockReturnValue(new Promise<void>(() => undefined));
+
+    const { result } = renderHook(() => useSaveSalesGoal(RESTAURANT), {
+      wrapper: wrapperFor(client),
+    });
+    await act(async () => {
+      await result.current.mutateAsync(input);
+    });
+
+    await waitFor(() => expect(result.current.isPending).toBe(false));
+    expect(result.current.isSuccess).toBe(true);
   });
 });
 
@@ -406,6 +475,7 @@ describe('useArchiveSalesGoal', () => {
     });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
+    expect((result.current.error as Error).message).toBe(GOAL_ARCHIVE_FAILED_MESSAGE);
     expect(client.getQueryData<SalesGoalProgressData>(key)?.goals).toHaveLength(1);
   });
 

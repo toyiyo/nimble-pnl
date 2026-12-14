@@ -11,7 +11,8 @@ import type {
 } from '@/lib/salesGoals';
 
 import { supabase } from '@/integrations/supabase/client';
-import { resolveGoalTimeZone } from '@/lib/salesGoals';
+import { keepDataUnlessRestaurantChanged } from '@/lib/react-query-config';
+import { safeTz } from '@/lib/restaurantClock';
 
 // Data hooks for the item sales goals page (design section 8.2).
 
@@ -49,6 +50,9 @@ export interface SaveSalesGoalInput {
 export const GOAL_CONFLICT_MESSAGE =
   'Someone changed or archived this goal. Close and open it again to see the latest version.';
 
+export const GOAL_ARCHIVE_FAILED_MESSAGE =
+  'The app could not archive the goal. Reload the page and try again.';
+
 /** The edit guard matched zero rows: another user changed or archived the goal. */
 export class GoalConflictError extends Error {
   constructor() {
@@ -73,13 +77,16 @@ function progressPrefix(restaurantId: string | null | undefined) {
  * Goal progress for the restaurant. The key holds the restaurant-local date.
  * useTodayInTimezone checks the date each minute and on focus, so the key
  * changes at local midnight on an idle page too (design 8.2).
+ * The old grid stays on screen while the new date loads. It does not stay
+ * when the restaurant changes.
  */
 export function useSalesGoalProgress(
   restaurantId: string | null | undefined,
   timeZone: string | null | undefined,
 ) {
   const { hasCapability } = usePermissions();
-  const today = useTodayInTimezone(resolveGoalTimeZone(timeZone));
+  // safeTz uses the same America/Chicago fallback as public._sales_goal_local_today.
+  const today = useTodayInTimezone(safeTz(timeZone));
 
   return useQuery({
     queryKey: salesGoalProgressKey(restaurantId, today),
@@ -94,6 +101,14 @@ export function useSalesGoalProgress(
     enabled: !!restaurantId && hasCapability('view:goals'),
     staleTime: STALE_TIME,
     refetchOnWindowFocus: true,
+    placeholderData: keepDataUnlessRestaurantChanged<SalesGoalProgressData>(restaurantId ?? null),
+    // The RPC reads the server clock. If the client clock is ahead, the first
+    // fetch after midnight can still return the old day. Fetch again each
+    // minute until the server date reaches the key date.
+    refetchInterval: (query) => {
+      const serverToday = query.state.data?.today;
+      return serverToday !== undefined && serverToday < today ? STALE_TIME : false;
+    },
   });
 }
 
@@ -136,8 +151,7 @@ export function useSaveSalesGoal(restaurantId: string | null | undefined) {
       if (!input.id) {
         const { error } = await supabase
           .from('sales_goals')
-          .insert({ restaurant_id: restaurantId as string, ...columns })
-          .select('id');
+          .insert({ restaurant_id: restaurantId as string, ...columns });
         if (error) throw error;
         return;
       }
@@ -153,7 +167,11 @@ export function useSaveSalesGoal(restaurantId: string | null | undefined) {
       if (error) throw error;
       if (!data?.length) throw new GoalConflictError();
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: progressPrefix(restaurantId) }),
+    // Do not return the promise: the dialog stays locked until the mutation
+    // ends, and a slow refetch must not keep it locked.
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: progressPrefix(restaurantId) });
+    },
   });
 }
 
@@ -172,7 +190,7 @@ export function useArchiveSalesGoal(restaurantId: string | null | undefined) {
         .eq('id', goalId)
         .select('id');
       if (error) throw error;
-      if (!data?.length) throw new Error('The goal was not archived. Reload the page and try again.');
+      if (!data?.length) throw new Error(GOAL_ARCHIVE_FAILED_MESSAGE);
       return goalId;
     },
     onSuccess: (goalId) => {

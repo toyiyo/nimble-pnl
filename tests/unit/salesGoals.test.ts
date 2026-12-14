@@ -8,7 +8,6 @@ import {
   mergeItemOptions,
   filterItemOptions,
   periodLabel,
-  resolveGoalTimeZone,
   type SalesGoalProgress,
   type SalesGoalPeriodProgress,
   type GoalFormValues,
@@ -364,22 +363,5 @@ describe('periodLabel', () => {
 
   it('shows a month as the month name and year', () => {
     expect(periodLabel('month', '2026-11-01', '2026-11-30')).toBe('November 2026');
-  });
-});
-
-describe('resolveGoalTimeZone', () => {
-  it('keeps a valid zone', () => {
-    expect(resolveGoalTimeZone('America/Los_Angeles')).toBe('America/Los_Angeles');
-    expect(resolveGoalTimeZone('Asia/Tokyo')).toBe('Asia/Tokyo');
-  });
-
-  it('falls back to America/Chicago for an empty or missing zone', () => {
-    expect(resolveGoalTimeZone('')).toBe('America/Chicago');
-    expect(resolveGoalTimeZone(null)).toBe('America/Chicago');
-    expect(resolveGoalTimeZone(undefined)).toBe('America/Chicago');
-  });
-
-  it('falls back to America/Chicago for an invalid zone', () => {
-    expect(resolveGoalTimeZone('Not/AZone')).toBe('America/Chicago');
   });
 });

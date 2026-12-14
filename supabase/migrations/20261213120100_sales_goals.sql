@@ -192,7 +192,7 @@ BEGIN
           FROM goals gl
       ) f
   ),
-  -- One scan. An item that is in no goal folds into one NULL item row for
+  -- One scan. An item that is in no goal goes into one NULL item row for
   -- each day and POS: total_units still counts it, and no goal item can
   -- match NULL. So the hash stays small on a large menu, and the totals
   -- stay correct for every goal (design 7.1 step 8).
@@ -209,7 +209,9 @@ BEGIN
        AND COALESCE(us.item_type, 'sale') = 'sale'
      GROUP BY us.sale_date, us.pos_system, gis.item_name
   ),
-  -- Each branch reads only the days of its own period kind.
+  -- The scan starts at the earlier of week_start and month_start. Each
+  -- branch filters on its own start, so it does not group days that no
+  -- period of its kind uses.
   buckets AS (
     SELECT 'week'::text AS period,
            date_trunc('week', r.sale_date::timestamp)::date AS period_start,
@@ -247,7 +249,6 @@ BEGIN
               END AS period_start
      ) ps
   ),
-  -- A hash join on item_name, not a per-row ANY filter.
   unit_sums AS (
     SELECT p.goal_id, p.period_start, SUM(b.units) AS units
       FROM periods p

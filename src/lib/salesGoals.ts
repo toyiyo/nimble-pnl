@@ -72,7 +72,6 @@ const GOAL_ITEMS_MAX = 50;
 // target_value is numeric(12,2): 10 whole digits and 2 decimals.
 const GOAL_UNITS_MAX = 9_999_999_999;
 const ITEM_OPTIONS_LIMIT = 100;
-const FALLBACK_TIMEZONE = 'America/Chicago';
 
 const POS_LABELS: Record<string, string> = {
   focus: 'Focus',
@@ -100,7 +99,9 @@ export function formatShare(sharePct: number | null): string {
 
 /**
  * Label for a POS value on the goals page (design 8.8). Null means all POS.
- * An unknown value shows as is. It differs from posLabel in posColors.ts.
+ * An unknown value shows as is. It differs from posLabel in posColors.ts,
+ * which shows 'Other': here the user must see the raw value to match it to
+ * the item rows of that POS.
  */
 export function goalPosLabel(posSystem: string | null): string {
   if (posSystem === null) return 'All POS';
@@ -242,18 +243,4 @@ export function filterItemOptions(
 export function periodLabel(period: GoalPeriod, start: string, end: string): string {
   if (period === 'month') return formatDateOnly(start, 'MMMM yyyy');
   return `${formatDateOnly(start, 'MMM d')} – ${formatDateOnly(end, 'MMM d')}`;
-}
-
-/**
- * The restaurant time zone. It uses the same fallback as
- * public._sales_goal_local_today: America/Chicago for an empty or invalid zone.
- */
-export function resolveGoalTimeZone(timeZone: string | null | undefined): string {
-  if (!timeZone) return FALLBACK_TIMEZONE;
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone });
-    return timeZone;
-  } catch {
-    return FALLBACK_TIMEZONE;
-  }
 }

@@ -1,5 +1,6 @@
-import { addWeeks, endOfDay, endOfWeek, format, startOfDay, startOfWeek, subWeeks } from 'date-fns';
+import { addWeeks, endOfDay, endOfWeek, startOfDay, startOfWeek, subWeeks } from 'date-fns';
 import { WEEK_STARTS_ON } from '@/lib/dateConfig';
+import { parseDateOnly, toDateOnlyString } from '@/lib/dateOnly';
 import { orderCustomRange, stepCustomRange } from '@/utils/payrollCustomRange';
 
 /**
@@ -17,7 +18,6 @@ export interface PayrollPeriod {
 }
 
 const PRESETS: readonly PayrollRangePreset[] = ['current_week', 'last_week', 'last_2_weeks', 'custom'];
-const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const weekOf = (day: Date) => ({
   start: startOfWeek(day, { weekStartsOn: WEEK_STARTS_ON }),
@@ -44,16 +44,14 @@ export function payrollPresetRange(
 }
 
 /** Read a `YYYY-MM-DD` value as local midnight. Return null for a bad value. */
-function parseDateOnly(value: string | null): Date | null {
-  const match = value ? DATE_PATTERN.exec(value) : null;
-  if (!match) return null;
-  const [year, month, day] = match.slice(1).map(Number);
-  const date = new Date(year, month - 1, day);
-  // `new Date` moves a day that does not exist (2026-02-30) into the next month.
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+function readDay(value: string | null): Date | null {
+  if (!value) return null;
+  try {
+    // parseDateOnly throws for a bad format and for a day that does not exist.
+    return parseDateOnly(value);
+  } catch {
     return null;
   }
-  return date;
 }
 
 /**
@@ -70,8 +68,8 @@ export function parsePayrollPeriodParams(
   const preset = PRESETS.find((p) => p === period);
 
   if (preset === 'custom') {
-    const start = parseDateOnly(params.get('start'));
-    const end = parseDateOnly(params.get('end'));
+    const start = readDay(params.get('start'));
+    const end = readDay(params.get('end'));
     if (start && end) {
       const ordered = orderCustomRange(startOfDay(start), endOfDay(end));
       return { preset, ...ordered };
@@ -94,8 +92,8 @@ export function payrollPeriodToParams(
   const params = new URLSearchParams(base);
   params.set('period', period.preset);
   if (period.preset === 'custom') {
-    params.set('start', format(period.start, 'yyyy-MM-dd'));
-    params.set('end', format(period.end, 'yyyy-MM-dd'));
+    params.set('start', toDateOnlyString(period.start));
+    params.set('end', toDateOnlyString(period.end));
   } else {
     params.delete('start');
     params.delete('end');

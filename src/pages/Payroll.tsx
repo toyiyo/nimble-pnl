@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -19,7 +20,7 @@ import {
   formatHours,
   EmployeePayroll,
 } from '@/utils/payrollCalculations';
-import { orderCustomRange, stepCustomRange } from '@/utils/payrollCustomRange';
+import { parsePayrollPeriodParams, payrollPeriodToParams, type PayrollPeriod } from '@/utils/payrollPeriodParams';
 import { sortPayrollRows, groupPayrollRows, computePayrollTotals, regularPayDisplayValue, type PayrollSortKey, type SortDirection, type PayrollGroupMode } from '@/utils/payrollTableView';
 import { isPerJobContractor } from '@/utils/compensationCalculations';
 import {
@@ -35,10 +36,10 @@ import { EmployeeAuditDetail } from '@/components/payroll/EmployeeAuditDetail';
 import { RecordShiftClockDialog } from '@/components/payroll/RecordShiftClockDialog';
 import { AdjustOvertimeDialog } from '@/components/payroll/AdjustOvertimeDialog';
 import { PayrollExportMenu } from '@/components/payroll/PayrollExportMenu';
+import { PayPeriodPicker } from '@/components/payroll/PayPeriodPicker';
 import {
   DollarSign,
   Clock,
-  Calendar,
   RefreshCw,
   TrendingUp,
   Users,
@@ -51,8 +52,7 @@ import {
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
-import { format, startOfWeek, endOfWeek, subWeeks, addWeeks, endOfDay } from 'date-fns';
-import { WEEK_STARTS_ON } from '@/lib/dateConfig';
+import { format } from 'date-fns';
 import {
   Table,
   TableBody,
@@ -68,8 +68,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-
-type PayPeriodType = 'current_week' | 'last_week' | 'last_2_weeks' | 'custom';
 
 /** Total number of columns in the payroll table (used for group-section colSpan). */
 const PAYROLL_COLUMN_COUNT = 13;
@@ -172,43 +170,13 @@ const Payroll = () => {
   const { selectedRestaurant } = useRestaurantContext();
   const restaurantId = selectedRestaurant?.restaurant_id || null;
 
-  const [periodType, setPeriodType] = useState<PayPeriodType>('current_week');
-  const [customStartDate, setCustomStartDate] = useState<Date>(
-    startOfWeek(new Date(), { weekStartsOn: WEEK_STARTS_ON })
-  );
-  const [customEndDate, setCustomEndDate] = useState<Date>(
-    endOfWeek(new Date(), { weekStartsOn: WEEK_STARTS_ON })
-  );
-
-  // Calculate date range based on period type
-  const getDateRange = () => {
-    const today = new Date();
-    switch (periodType) {
-      case 'current_week':
-        return {
-          start: startOfWeek(today, { weekStartsOn: WEEK_STARTS_ON }),
-          end: endOfWeek(today, { weekStartsOn: WEEK_STARTS_ON }),
-        };
-      case 'last_week': {
-        const lastWeek = subWeeks(today, 1);
-        return {
-          start: startOfWeek(lastWeek, { weekStartsOn: WEEK_STARTS_ON }),
-          end: endOfWeek(lastWeek, { weekStartsOn: WEEK_STARTS_ON }),
-        };
-      }
-      case 'last_2_weeks': {
-        const lastWeek = subWeeks(today, 1);
-        return {
-          start: startOfWeek(subWeeks(lastWeek, 1), { weekStartsOn: WEEK_STARTS_ON }),
-          end: endOfWeek(lastWeek, { weekStartsOn: WEEK_STARTS_ON }),
-        };
-      }
-      case 'custom':
-        return orderCustomRange(customStartDate, customEndDate);
-    }
+  // The period is in the URL, so Payroll and Commissions share it (F32).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const period = parsePayrollPeriodParams(searchParams);
+  const { start, end } = period;
+  const handlePeriodChange = (next: PayrollPeriod) => {
+    setSearchParams((prev) => payrollPeriodToParams(next, prev), { replace: true });
   };
-
-  const { start, end } = getDateRange();
   const { 
     payrollPeriod, 
     loading, 
@@ -647,34 +615,6 @@ const Payroll = () => {
     </TableRow>
   );
 
-  const handlePreviousPeriod = () => {
-    if (periodType === 'custom') {
-      const stepped = stepCustomRange(start, end, -1);
-      setCustomStartDate(stepped.start);
-      setCustomEndDate(stepped.end);
-    } else {
-      // Move to previous week
-      const newDate = subWeeks(start, 1);
-      setCustomStartDate(startOfWeek(newDate, { weekStartsOn: WEEK_STARTS_ON }));
-      setCustomEndDate(endOfWeek(newDate, { weekStartsOn: WEEK_STARTS_ON }));
-      setPeriodType('custom');
-    }
-  };
-
-  const handleNextPeriod = () => {
-    if (periodType === 'custom') {
-      const stepped = stepCustomRange(start, end, 1);
-      setCustomStartDate(stepped.start);
-      setCustomEndDate(stepped.end);
-    } else {
-      // Move to next week
-      const newDate = addWeeks(start, 1);
-      setCustomStartDate(startOfWeek(newDate, { weekStartsOn: WEEK_STARTS_ON }));
-      setCustomEndDate(endOfWeek(newDate, { weekStartsOn: WEEK_STARTS_ON }));
-      setPeriodType('custom');
-    }
-  };
-
   if (!selectedRestaurant) {
     return (
       <div className="p-6">
@@ -716,62 +656,7 @@ const Payroll = () => {
       {/* Period Selector */}
       <Card>
         <CardContent className="pt-6">
-          <div className="flex items-center gap-4 flex-wrap">
-            <div className="flex items-center gap-2">
-              <Calendar className="h-5 w-5 text-muted-foreground" />
-              <span className="font-medium">Pay Period:</span>
-            </div>
-            <Select
-              value={periodType}
-              onValueChange={(value) => setPeriodType(value as PayPeriodType)}
-            >
-              <SelectTrigger className="w-[200px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="current_week">Current Week</SelectItem>
-                <SelectItem value="last_week">Last Week</SelectItem>
-                <SelectItem value="last_2_weeks">Last 2 Weeks</SelectItem>
-                <SelectItem value="custom">Custom Range</SelectItem>
-              </SelectContent>
-            </Select>
-
-            {periodType === 'custom' && (
-              <>
-                <input
-                  type="date"
-                  value={format(customStartDate, 'yyyy-MM-dd')}
-                  onChange={(e) => {
-                    const [year, month, day] = e.target.value.split('-').map(Number);
-                    setCustomStartDate(new Date(year, month - 1, day));
-                  }}
-                  className="px-3 py-2 border rounded-md"
-                />
-                <span>to</span>
-                <input
-                  type="date"
-                  value={format(customEndDate, 'yyyy-MM-dd')}
-                  onChange={(e) => {
-                    const [year, month, day] = e.target.value.split('-').map(Number);
-                    setCustomEndDate(endOfDay(new Date(year, month - 1, day)));
-                  }}
-                  className="px-3 py-2 border rounded-md"
-                />
-              </>
-            )}
-
-            <div className="flex items-center gap-2">
-              <Button onClick={handlePreviousPeriod} variant="outline" size="sm">
-                ← Previous
-              </Button>
-              <Badge variant="outline" className="px-3">
-                {format(start, 'MMM d')} - {format(end, 'MMM d, yyyy')}
-              </Badge>
-              <Button onClick={handleNextPeriod} variant="outline" size="sm">
-                Next →
-              </Button>
-            </div>
-          </div>
+          <PayPeriodPicker period={period} onChange={handlePeriodChange} />
         </CardContent>
       </Card>
 

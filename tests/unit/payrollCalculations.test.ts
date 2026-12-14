@@ -1181,8 +1181,10 @@ describe('commission in employee pay (D7)', () => {
     { date: '2024-01-08', cents: 2000, itemName: 'Wine', quantity: 1 },
   ];
 
-  const start = new Date('2024-01-01T12:00:00Z');
-  const end = new Date('2024-01-14T12:00:00Z');
+  // The period dates are calendar-day tokens. Build them from local fields, so
+  // the host time zone does not move the day (see weekStart above).
+  const start = new Date(2024, 0, 1);
+  const end = new Date(2024, 0, 14);
 
   function pay(emp: Employee, days?: CommissionDay[]) {
     const args = [emp, punches, 0, 'UTC', start, end, [], 0, undefined, [], true] as const;

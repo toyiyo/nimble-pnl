@@ -2465,36 +2465,42 @@ export type Database = {
           created_at: string | null
           day_of_week: number
           employee_id: string
-          end_time: string
+          end_time: string | null
+          end_time_local: string | null
           id: string
           is_available: boolean
           notes: string | null
           restaurant_id: string
-          start_time: string
+          start_time: string | null
+          start_time_local: string | null
           updated_at: string | null
         }
         Insert: {
           created_at?: string | null
           day_of_week: number
           employee_id: string
-          end_time: string
+          end_time?: string | null
+          end_time_local?: string | null
           id?: string
           is_available?: boolean
           notes?: string | null
           restaurant_id: string
-          start_time: string
+          start_time?: string | null
+          start_time_local?: string | null
           updated_at?: string | null
         }
         Update: {
           created_at?: string | null
           day_of_week?: number
           employee_id?: string
-          end_time?: string
+          end_time?: string | null
+          end_time_local?: string | null
           id?: string
           is_available?: boolean
           notes?: string | null
           restaurant_id?: string
-          start_time?: string
+          start_time?: string | null
+          start_time_local?: string | null
           updated_at?: string | null
         }
         Relationships: [
@@ -3237,6 +3243,8 @@ export type Database = {
           last_sync_time: string | null
           mid: string | null
           next_attempt_at: string | null
+          owner_backfill_cursor: number
+          owner_backfill_done: boolean
           password_encrypted: string | null
           report_base_url: string | null
           report_path: string | null
@@ -3267,6 +3275,8 @@ export type Database = {
           last_sync_time?: string | null
           mid?: string | null
           next_attempt_at?: string | null
+          owner_backfill_cursor?: number
+          owner_backfill_done?: boolean
           password_encrypted?: string | null
           report_base_url?: string | null
           report_path?: string | null
@@ -3297,6 +3307,8 @@ export type Database = {
           last_sync_time?: string | null
           mid?: string | null
           next_attempt_at?: string | null
+          owner_backfill_cursor?: number
+          owner_backfill_done?: boolean
           password_encrypted?: string | null
           report_base_url?: string | null
           report_path?: string | null
@@ -3429,6 +3441,8 @@ export type Database = {
           item_key: string
           name: string | null
           parent_key: string | null
+          pos_employee_id: string | null
+          pos_employee_name: string | null
           price: number | null
           record_number: string | null
           report_group_id: string | null
@@ -3446,6 +3460,8 @@ export type Database = {
           item_key: string
           name?: string | null
           parent_key?: string | null
+          pos_employee_id?: string | null
+          pos_employee_name?: string | null
           price?: number | null
           record_number?: string | null
           report_group_id?: string | null
@@ -3463,6 +3479,8 @@ export type Database = {
           item_key?: string
           name?: string | null
           parent_key?: string | null
+          pos_employee_id?: string | null
+          pos_employee_name?: string | null
           price?: number | null
           record_number?: string | null
           report_group_id?: string | null
@@ -6878,14 +6896,17 @@ export type Database = {
           cascade_batch_id: string | null
           change_type: string
           changed_at: string
-          changed_by: string
+          changed_by: string | null
           created_at: string | null
           employee_id: string | null
           id: string
           notified_at: string | null
           reason: string | null
           restaurant_id: string
+          shift_date_after: string | null
+          shift_date_before: string | null
           shift_id: string | null
+          tracked: boolean
         }
         Insert: {
           after_data?: Json | null
@@ -6893,14 +6914,17 @@ export type Database = {
           cascade_batch_id?: string | null
           change_type: string
           changed_at?: string
-          changed_by: string
+          changed_by?: string | null
           created_at?: string | null
           employee_id?: string | null
           id?: string
           notified_at?: string | null
           reason?: string | null
           restaurant_id: string
+          shift_date_after?: string | null
+          shift_date_before?: string | null
           shift_id?: string | null
+          tracked?: boolean
         }
         Update: {
           after_data?: Json | null
@@ -6908,14 +6932,17 @@ export type Database = {
           cascade_batch_id?: string | null
           change_type?: string
           changed_at?: string
-          changed_by?: string
+          changed_by?: string | null
           created_at?: string | null
           employee_id?: string | null
           id?: string
           notified_at?: string | null
           reason?: string | null
           restaurant_id?: string
+          shift_date_after?: string | null
+          shift_date_before?: string | null
           shift_id?: string | null
+          tracked?: boolean
         }
         Relationships: [
           {
@@ -6948,6 +6975,140 @@ export type Database = {
           },
           {
             foreignKeyName: "schedule_change_logs_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      schedule_notification_changes: {
+        Row: {
+          change_log_id: string
+          employee_id: string
+          notification_id: string
+          restaurant_id: string
+        }
+        Insert: {
+          change_log_id: string
+          employee_id: string
+          notification_id: string
+          restaurant_id: string
+        }
+        Update: {
+          change_log_id?: string
+          employee_id?: string
+          notification_id?: string
+          restaurant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schedule_notification_changes_change_log_id_fkey"
+            columns: ["change_log_id"]
+            isOneToOne: false
+            referencedRelation: "schedule_change_logs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notification_changes_notification_id_fkey"
+            columns: ["notification_id"]
+            isOneToOne: false
+            referencedRelation: "schedule_notifications"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notification_changes_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      schedule_notifications: {
+        Row: {
+          attempts: number
+          channels: string[]
+          claimed_at: string
+          created_at: string
+          employee_id: string | null
+          id: string
+          last_error: string | null
+          publication_id: string | null
+          restaurant_id: string
+          sent_at: string | null
+          source: string
+          status: string
+          uncertain: boolean
+        }
+        Insert: {
+          attempts?: number
+          channels?: string[]
+          claimed_at?: string
+          created_at?: string
+          employee_id?: string | null
+          id?: string
+          last_error?: string | null
+          publication_id?: string | null
+          restaurant_id: string
+          sent_at?: string | null
+          source: string
+          status?: string
+          uncertain?: boolean
+        }
+        Update: {
+          attempts?: number
+          channels?: string[]
+          claimed_at?: string
+          created_at?: string
+          employee_id?: string | null
+          id?: string
+          last_error?: string | null
+          publication_id?: string | null
+          restaurant_id?: string
+          sent_at?: string | null
+          source?: string
+          status?: string
+          uncertain?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schedule_notifications_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notifications_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notifications_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notifications_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notifications_publication_id_fkey"
+            columns: ["publication_id"]
+            isOneToOne: false
+            referencedRelation: "schedule_publications"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notifications_restaurant_id_fkey"
             columns: ["restaurant_id"]
             isOneToOne: false
             referencedRelation: "restaurants"
@@ -9616,6 +9777,79 @@ export type Database = {
           },
         ]
       }
+      tip_split_exclusions: {
+        Row: {
+          created_at: string
+          employee_id: string
+          excluded_by: string | null
+          id: string
+          reason: string
+          restaurant_id: string
+          tip_split_id: string
+        }
+        Insert: {
+          created_at?: string
+          employee_id: string
+          excluded_by?: string | null
+          id?: string
+          reason: string
+          restaurant_id: string
+          tip_split_id: string
+        }
+        Update: {
+          created_at?: string
+          employee_id?: string
+          excluded_by?: string | null
+          id?: string
+          reason?: string
+          restaurant_id?: string
+          tip_split_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_tip_split_id_fkey"
+            columns: ["tip_split_id"]
+            isOneToOne: false
+            referencedRelation: "tip_splits"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tip_split_items: {
         Row: {
           amount: number
@@ -11155,7 +11389,9 @@ export type Database = {
         }
         Returns: {
           available_end: string
+          available_end_local: string
           available_start: string
+          available_start_local: string
           conflict_type: string
           has_conflict: boolean
           message: string
@@ -11271,6 +11507,23 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      claim_schedule_notifications: {
+        Args: {
+          p_change_log_id?: string | null
+          p_from: string | null
+          p_publication_id?: string | null
+          p_restaurant_id: string
+          p_source: string
+          p_to: string | null
+        }
+        Returns: {
+          attempt: number
+          change_log_ids: string[]
+          employee_id: string
+          notification_id: string
+          reclaimed: boolean
+        }[]
       }
       claim_shift_trade_reminder: {
         Args: { p_stage: string; p_trade_id: string }
@@ -12011,6 +12264,53 @@ export type Database = {
         }
         Returns: Json
       }
+      get_schedule_pending_notifications: {
+        Args: {
+          p_from?: string | null
+          p_limit?: number | null
+          p_restaurant_id: string
+          p_to?: string | null
+        }
+        Returns: {
+          change_log_id: string
+          change_type: string
+          changed_at: string
+          changed_by: string | null
+          employee_id: string
+          employee_name: string
+          notification_id: string | null
+          shift_after: Json | null
+          shift_before: Json | null
+          shift_date: string
+          shift_id: string | null
+          state: string
+        }[]
+      }
+      get_schedule_week_change_log: {
+        Args: {
+          p_from: string
+          p_limit?: number | null
+          p_restaurant_id: string
+          p_to: string
+        }
+        Returns: {
+          change_log_id: string
+          change_type: string
+          changed_at: string
+          changed_by: string | null
+          changed_by_name: string | null
+          employee_id: string | null
+          employee_name: string | null
+          notifications: Json
+          notified_at: string | null
+          pending_employees: Json
+          reason: string | null
+          shift_after: Json | null
+          shift_before: Json | null
+          shift_id: string | null
+          tracked: boolean
+        }[]
+      }
       get_shift_conflicts: {
         Args: { p_end: string; p_restaurant_id: string; p_start: string }
         Returns: {
@@ -12297,6 +12597,17 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      mark_schedule_notification: {
+        Args: {
+          p_attempt?: number | null
+          p_channels?: string[]
+          p_error?: string | null
+          p_id: string
+          p_status: string
+          p_uncertain?: boolean
+        }
+        Returns: boolean
+      }
       mark_stale_pending_outflows: { Args: never; Returns: undefined }
       matches_bank_transaction_rule: {
         Args: { p_rule_id: string; p_transaction: Json }
@@ -12575,6 +12886,34 @@ export type Database = {
         Args: { p_name: string; p_restaurant_id: string; p_shifts: Json }
         Returns: Json
       }
+      schedule_change_recipients: {
+        Args: {
+          p_change_log_ids?: string[] | null
+          p_from: string | null
+          p_restaurant_id: string
+          p_to: string | null
+        }
+        Returns: {
+          change_log_id: string
+          employee_id: string
+          shift_date: string
+        }[]
+      }
+      schedule_notification_state: {
+        Args: {
+          p_attempts: number
+          p_claimed_at: string
+          p_created_at: string
+          p_status: string
+          p_uncertain: boolean
+        }
+        Returns: string
+      }
+      schedule_restaurant_tz: {
+        Args: { p_restaurant_id: string }
+        Returns: string
+      }
+      schedule_shift_summary: { Args: { p_data: Json }; Returns: Json }
       search_pos_items: {
         Args: { p_limit?: number; p_restaurant_id: string; p_search?: string }
         Returns: {

@@ -7,6 +7,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { useBankStatementImport } from '@/hooks/useBankStatementImport';
 import { useToast } from '@/hooks/use-toast';
+import type { TablesInsert } from '@/integrations/supabase/types';
 import {
   suggestBankColumnMappings,
   detectAccountInfoFromCSV,
@@ -88,7 +89,7 @@ export const BankCSVUpload: React.FC<BankCSVUploadProps> = ({
       .eq('restaurant_id', selectedRestaurant.restaurant_id)
       .eq('status', 'connected');
 
-    const banks = (data ?? []) as any as ConnectedBankWithBalances[];
+    const banks = (data ?? []) as ConnectedBankWithBalances[];
     setConnectedBanksWithBalances(banks);
     setConnectedBanks(banks.map((b) => ({ id: b.id, institution_name: b.institution_name, status: b.status })));
   };
@@ -355,17 +356,7 @@ export const BankCSVUpload: React.FC<BankCSVUploadProps> = ({
           bankId = newBank.id;
 
           // Create balance row with mask/type if available
-          // Supabase types don't include optional columns; typed payload ensures correctness
-          const balanceInsert: {
-            connected_bank_id: string;
-            account_name: string;
-            current_balance: number;
-            currency: string;
-            as_of_date: string;
-            is_active: boolean;
-            account_mask?: string;
-            account_type?: string;
-          } = {
+          const balanceInsert: TablesInsert<'bank_account_balances'> = {
             connected_bank_id: bankId,
             account_name: assignment.newBankName,
             current_balance: 0,
@@ -375,7 +366,7 @@ export const BankCSVUpload: React.FC<BankCSVUploadProps> = ({
           };
           if (accountInfo.accountMask) balanceInsert.account_mask = accountInfo.accountMask;
           if (accountInfo.accountType) balanceInsert.account_type = accountInfo.accountType;
-          const { error: balanceError } = await supabase.from('bank_account_balances').insert(balanceInsert as any);
+          const { error: balanceError } = await supabase.from('bank_account_balances').insert(balanceInsert);
           if (balanceError && import.meta.env.DEV) {
             console.error('Failed to create balance record:', balanceError);
           }

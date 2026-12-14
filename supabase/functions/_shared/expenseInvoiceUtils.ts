@@ -1,7 +1,7 @@
 const PDF_DATA_URL_PREFIX = 'data:application/pdf;base64,';
 const PDF_REMOTE_URL_PATTERN = /^https?:\/\//i;
 
-export function normalizeDate(dateString: string | undefined, allowFuture = false): string | null {
+export function normalizeDate(dateString: string | null | undefined, allowFuture = false): string | null {
   if (!dateString) return null;
   try {
     const date = new Date(dateString);

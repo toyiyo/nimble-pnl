@@ -42,6 +42,7 @@ import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { describeStorageError, UPLOAD_ERROR_TOAST_DURATION } from '@/lib/storageError';
 import { useProductSuppliers } from '@/hooks/useProductSuppliers';
 import { useSuppliers } from '@/hooks/useSuppliers';
+import type { ProductSupplier } from '@/hooks/useProductSuppliers';
 import { SearchableSupplierSelector } from '@/components/SearchableSupplierSelector';
 import {
   Table,
@@ -83,12 +84,19 @@ const updateSchema = z.object({
 
 type UpdateFormData = z.infer<typeof updateSchema>;
 
+interface EnhancedProductSuggestions {
+  description?: string;
+  brand?: string;
+  category?: string;
+  [key: string]: unknown;
+}
+
 interface ProductUpdateDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   product: Product;
   onUpdate: (updates: Partial<Product>, quantityToAdd: number) => Promise<void>;
-  onEnhance?: (product: Product) => Promise<any>;
+  onEnhance?: (product: Product) => Promise<unknown>;
 }
 
 const CATEGORIES = [
@@ -122,7 +130,7 @@ const ProductUpdateContent: React.FC<ProductUpdateDialogProps> = ({
   const { suppliers: allSuppliers, createSupplier } = useSuppliers();
   const { suppliers: productSuppliers, loading: suppliersLoading, setPreferredSupplier, removeSupplier, fetchSuppliers } = useProductSuppliers(product.id, restaurantId);
   const [isEnhancing, setIsEnhancing] = useState(false);
-  const [enhancedData, setEnhancedData] = useState<any>(null);
+  const [enhancedData, setEnhancedData] = useState<EnhancedProductSuggestions | null>(null);
   const [uploading, setUploading] = useState(false);
   const [imageUrl, setImageUrl] = useState<string>('');
   const [adjustmentMode, setAdjustmentMode] = useState<'add' | 'set_exact'>('add');
@@ -144,7 +152,7 @@ const ProductUpdateContent: React.FC<ProductUpdateDialogProps> = ({
   const [newSupplier, setNewSupplier] = useState({ supplier_id: '', cost: 0, supplier_sku: '' });
   const [isNewSupplier, setIsNewSupplier] = useState(false);
   const [savingSupplier, setSavingSupplier] = useState(false);
-  const [priceUpdateDialog, setPriceUpdateDialog] = useState<{ open: boolean; supplier: any; price: string }>({
+  const [priceUpdateDialog, setPriceUpdateDialog] = useState<{ open: boolean; supplier: ProductSupplier | null; price: string }>({
     open: false,
     supplier: null,
     price: '',
@@ -234,11 +242,11 @@ const ProductUpdateContent: React.FC<ProductUpdateDialogProps> = ({
       };
       
       const enhanced = await onEnhance(formBasedProduct);
-      setEnhancedData(enhanced);
+      setEnhancedData(enhanced as EnhancedProductSuggestions);
       
       // Show enhanced data for user to review and apply
       if (enhanced) {
-        setEnhancedData(enhanced);
+        setEnhancedData(enhanced as EnhancedProductSuggestions);
         toast({
           title: "Product enhanced",
           description: "Found additional product information - review and apply changes below",
@@ -295,9 +303,9 @@ const ProductUpdateContent: React.FC<ProductUpdateDialogProps> = ({
     }
   };
 
-  const applyEnhancedField = (field: string, value: any) => {
-    form.setValue(field as any, value);
-    setEnhancedData((prev: any) => ({
+  const applyEnhancedField = (field: 'description' | 'brand' | 'category', value: string) => {
+    form.setValue(field, value);
+    setEnhancedData((prev) => ({
       ...prev,
       [field]: undefined // Remove applied field from suggestions
     }));
@@ -1027,9 +1035,9 @@ const ProductUpdateContent: React.FC<ProductUpdateDialogProps> = ({
                               setIsNewSupplier(false);
                               setShowAddSupplier(false);
                               fetchSuppliers();
-                            } catch (error: any) {
+                            } catch (error: unknown) {
                               console.error('Error adding supplier:', error);
-                              const errorMessage = error?.message || 'Failed to add supplier';
+                              const errorMessage = (error as Error)?.message || 'Failed to add supplier';
                               toast({
                                 title: 'Error',
                                 description: errorMessage,

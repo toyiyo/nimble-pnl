@@ -1,7 +1,7 @@
 ---
 title: "Sign In or Create Your EasyShiftHQ Account"
 category: "getting-started"
-summary: "Create a new EasyShiftHQ account or sign back in using email/password or Google, and start your 14-day Growth trial."
+summary: "Create a new EasyShiftHQ account or sign back in using email/password or Google, and start your first month free (30 days) on the Growth plan."
 audience: ["owner", "manager", "chef", "staff"]
 order: 10
 keywords: ["sign in", "login", "sign up", "register", "Google", "account", "password", "trial"]
@@ -51,7 +51,7 @@ If you have forgotten your password, click **Forgot password?** (shown to the ri
 
 ## Dismiss the Welcome modal and start your free trial
 
-The first time you sign in, a **Welcome to EasyShiftHQ** dialog appears. It confirms that you are starting with **Pro features FREE for 14 days** — no credit card is required to begin.
+The first time you sign in, a **Welcome to EasyShiftHQ** dialog appears. It confirms that you are starting with **Growth features included, with your first month free** — no credit card is required to begin.
 
 The modal shows the three available plans so you can see what each one includes after your trial ends. When you are ready to continue:
 
@@ -74,7 +74,7 @@ You will be returned to the sign-in page. If the sidebar is collapsed to icons o
 
 - **Bookmark the sign-in page.** Go directly to `/auth` whenever you need to sign in.
 - **Use Google if you already have a Google Workspace account** — it avoids managing a separate password.
-- **Your trial starts immediately** after your first sign-in. You have 14 days of full Pro access before needing to choose a plan.
+- **Your trial starts immediately** after your first sign-in. You have a free month (30 days) of full Growth access before you need to choose a plan.
 - **Only one email per account.** If you receive a team invitation, use the same email address you registered with so your access is linked correctly.
 
 ## Troubleshooting
@@ -97,13 +97,13 @@ The modal only appears once. You can still review plan details and upgrade at an
 ## Frequently asked questions
 
 **Do I need a credit card to sign up?**
-No. Your 14-day Growth trial starts the moment you create your account, with no payment information required upfront.
+No. Your 30-day Growth trial starts the moment you create your account, with no payment information required upfront.
 
 **Can I use both Google and email/password to sign in?**
 If you created your account with Google, continue using Google to sign in. If you registered with an email and password, use those credentials. Mixing the two methods for the same account is not supported.
 
 **How long is the free trial?**
-Your trial gives you full Pro features for 14 days. After that, you can choose the plan that fits your restaurant — Starter, Growth, or Pro.
+Your first month is free (30 days), with full Growth features. After that, you can choose the plan that fits your restaurant — Starter, Growth, or Pro.
 
 **Can I change my plan after the trial ends?**
 Yes. The Welcome modal confirms "You can change your plan anytime in Settings." See [Choose or Change Your Subscription Plan](/help/subscription-plans) for step-by-step instructions.

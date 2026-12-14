@@ -49,6 +49,45 @@ export function ymdInTimeZone(instant: Date, timeZone: string): string {
   return `${w.getUTCFullYear()}-${m}-${d}`;
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * The ISO 8601 wall clock of `instant` in `timeZone`, with the offset of that
+ * instant. Example: '2026-12-05T23:00:00Z' in America/Chicago gives
+ * '2026-12-05T17:00:00-06:00'. The offset follows DST for each instant.
+ */
+export function localIso(instant: string | Date, timeZone: string): string {
+  const at = new Date(instant);
+  const tz = safeTz(timeZone);
+  const offsetMin = Math.round(tzOffsetMs(at, tz) / 60_000);
+  const w = new Date(at.getTime() + offsetMin * 60_000);
+  const sign = offsetMin < 0 ? '-' : '+';
+  const abs = Math.abs(offsetMin);
+  return `${w.getUTCFullYear()}-${pad2(w.getUTCMonth() + 1)}-${pad2(w.getUTCDate())}` +
+    `T${pad2(w.getUTCHours())}:${pad2(w.getUTCMinutes())}:${pad2(w.getUTCSeconds())}` +
+    `${sign}${pad2(Math.floor(abs / 60))}:${pad2(abs % 60)}`;
+}
+
+/**
+ * The local wall-clock times of a shift and its IANA zone. `tz` is the zone
+ * that the times use, so an invalid zone shows the fallback zone.
+ */
+export function localTimeFields(startIso: string, endIso: string, timeZone: string): {
+  start_time_local: string;
+  end_time_local: string;
+  tz: string;
+} {
+  const tz = safeTz(timeZone);
+  return { start_time_local: localIso(startIso, tz), end_time_local: localIso(endIso, tz), tz };
+}
+
+/** The local 'HH:MM:SS' time of `instant` in `timeZone`. */
+export function localHms(instant: string | Date, timeZone: string): string {
+  return localIso(instant, timeZone).slice(11, 19);
+}
+
 /**
  * Move a local-field Date by `days` days. A fractional part moves the time of
  * day too (1.5 = 1 day and 12 hours).
@@ -139,36 +178,6 @@ export function restaurantDayBounds(
   return { start, end };
 }
 
-/**
- * "Now" for the labor paths of the AI tools.
- *
- * The labor paths keep the server clock. laborCalculations.ts puts each punch
- * into a day by runtime-local (UTC) fields, so a restaurant-day window would
- * drop the evening clock-ins. See
- * docs/superpowers/specs/2026-09-24-ai-chat-restaurant-today-design.md.
- */
-export function laborServerNow(): Date {
-  return new Date();
-}
-
-/**
- * Return why labor figures must be omitted when the labor window (server
- * clock) and the sales window (restaurant clock) are different days.
- * Return undefined when the two windows agree.
- */
-export function laborWindowMismatchReason(
-  sales: Pick<DateRange, 'startDateStr' | 'endDateStr'>,
-  labor: Pick<DateRange, 'startDateStr' | 'endDateStr'>,
-): string | undefined {
-  if (sales.startDateStr === labor.startDateStr && sales.endDateStr === labor.endDateStr) {
-    return undefined;
-  }
-  return (
-    'Labor cost, prime cost, and profitability figures are omitted for this period. ' +
-    "The labor calculation uses UTC days, and the UTC date is not the restaurant's local date now."
-  );
-}
-
 export interface DateRange {
   startDate: Date;
   endDate: Date;
@@ -197,8 +206,7 @@ export const toLocalYMD = (d: Date): string => {
  * Calculate the date range for a period string.
  *
  * `now` sets "today". For restaurant days, pass
- * `restaurantWallClock(new Date(), timeZone)`. The labor paths pass
- * `laborServerNow()`. The start and end Dates are wall-clock Dates: use
+ * `restaurantWallClock(new Date(), timeZone)`. The start and end Dates are wall-clock Dates: use
  * startDateStr / endDateStr for day filters.
  */
 export function calculateDateRange(

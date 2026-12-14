@@ -17,6 +17,13 @@ interface RecipeEnhanceRequest {
   }>;
 }
 
+/** An ingredient in the AI response. RECIPE_ANALYSIS_PROMPT asks for these fields. */
+interface SuggestedIngredient {
+  ingredientName: string;
+  quantity: number;
+  unit: string;
+}
+
 // Shared analysis prompt for all models
 const RECIPE_ANALYSIS_PROMPT = (itemName: string, itemDescription: string, availableIngredients: string, validUnits: string[]) => `You are a professional chef and recipe expert. Based on the menu item "${itemName}"${itemDescription ? ` with description: "${itemDescription}"` : ''}, create a realistic recipe using only ingredients from the available inventory list below.
 
@@ -78,7 +85,7 @@ function buildRecipeRequestBody(
   modelId: string,
   systemPrompt: string,
   prompt: string
-): any {
+) {
   return {
     model: modelId,
     messages: [
@@ -243,7 +250,7 @@ serve(async (req) => {
       if (recipeData.ingredients && Array.isArray(recipeData.ingredients)) {
         const validUnits = ['oz', 'ml', 'cup', 'tbsp', 'tsp', 'lb', 'kg', 'g', 'bottle', 'can', 'bag', 'box', 'piece', 'serving'];
         
-        recipeData.ingredients = recipeData.ingredients.map((ingredient: any) => ({
+        recipeData.ingredients = recipeData.ingredients.map((ingredient: SuggestedIngredient) => ({
           ...ingredient,
           unit: validUnits.includes(ingredient.unit) ? ingredient.unit : 'piece'
         }));
@@ -260,11 +267,11 @@ serve(async (req) => {
       throw new Error('Failed to parse recipe data from AI response');
     }
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error in grok-recipe-enhance function:', error);
     return new Response(JSON.stringify({ 
       success: false,
-      error: error.message 
+      error: (error as Error).message 
     }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

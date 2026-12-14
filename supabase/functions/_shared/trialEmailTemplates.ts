@@ -52,8 +52,8 @@ interface Copy {
 function copyFor(type: EmailType, variant: Variant): Copy {
   if (type === 'halfway' && variant === 'not_activated') {
     return {
-      subject: 'You\'re halfway through your EasyShiftHQ trial — let\'s connect your POS',
-      intro: 'You started your trial 7 days ago — that\'s halfway through.',
+      subject: 'About two weeks left in your EasyShiftHQ trial — let\'s connect your POS',
+      intro: 'You have about two weeks left in your free trial.',
       body: [
         'I noticed you haven\'t connected a POS yet. Without one, you\'re missing the part of EasyShiftHQ that actually moves the needle: real-time sales pulled into a P&L you can read in 30 seconds.',
         'It takes about 2 minutes to connect (Square, Toast, Clover, or Shift4). Want me to walk you through it? Just reply to this email.',
@@ -63,8 +63,8 @@ function copyFor(type: EmailType, variant: Variant): Copy {
   }
   if (type === 'halfway' && variant === 'activated') {
     return {
-      subject: 'You\'re halfway through your EasyShiftHQ trial',
-      intro: 'You\'re 7 days into your trial and your POS is connected — nice.',
+      subject: 'About two weeks left in your EasyShiftHQ trial',
+      intro: 'You have about two weeks left in your free trial, and your POS is connected — nice.',
       body: [
         'You\'re seeing real numbers now. The next things most operators turn on are payroll sync and inventory tracking — both compound the value of the data you\'re already pulling in.',
         'If you\'ve got questions about which features are worth your time, reply directly. I read every one.',
@@ -119,7 +119,7 @@ function copyFor(type: EmailType, variant: Variant): Copy {
   if (type === 'expired' && variant === 'not_activated') {
     return {
       subject: 'Your EasyShiftHQ trial just ended — want me to restart it?',
-      intro: 'Your 14-day trial ended yesterday.',
+      intro: 'Your free trial has ended.',
       body: [
         'I noticed you never connected a POS, so the trial probably didn\'t show you the value EasyShiftHQ is supposed to bring. That\'s on me to fix.',
         'If you want to give it another shot, reply to this email and I\'ll reactivate the trial after we get a POS hooked up. No subscription required to try again.',
@@ -130,7 +130,7 @@ function copyFor(type: EmailType, variant: Variant): Copy {
   // expired × activated
   return {
     subject: 'Your EasyShiftHQ trial just ended — pick a plan to unlock your data',
-    intro: 'Your 14-day trial ended yesterday.',
+    intro: 'Your free trial has ended.',
     body: [
       'Your POS is still connected and the data is still there — just paywalled now. Subscribe and you pick up exactly where you left off.',
       'If you\'re holding off on a question (pricing, features, plan tier), reply to this email and I\'ll get back to you the same day.',

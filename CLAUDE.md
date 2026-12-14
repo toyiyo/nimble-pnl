@@ -48,7 +48,7 @@ npm run functions:serve        # Serve edge functions locally
 npm run build                  # Production build
 npm run build:dev              # Development build
 npm run typecheck              # TypeScript type check (tsc --noEmit)
-npm run lint                   # ESLint
+npm run lint                   # ESLint (no-explicit-any ratchet: see docs/LINT.md)
 
 # Testing
 npm run test                   # Vitest (single run)
@@ -480,4 +480,5 @@ className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-amber-500
 - `docs/ARCHITECTURE.md` - Full architecture guide
 - `docs/INTEGRATIONS.md` - Integration patterns
 - `docs/UNIT_CONVERSIONS.md` - Unit conversion system
+- `docs/LINT.md` - Lint ratchet for `no-explicit-any`, and the type rules
 - `.github/copilot-instructions.md` - Extended coding guidelines

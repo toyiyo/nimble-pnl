@@ -5,7 +5,9 @@ import { PostHogProvider } from 'posthog-js/react';
 import type { CaptureResult } from 'posthog-js';
 import { initFaro } from './lib/faro';
 import { setupDeepLinkAuth } from './utils/capacitorAuth';
+import { Capacitor } from '@capacitor/core';
 import { isUnactionableScriptError } from './lib/errorTrackingFilter';
+import { isAnalyticsHostAllowed } from './lib/analytics';
 
 // Initialize Grafana Faro for frontend observability (must be first)
 initFaro();
@@ -30,8 +32,18 @@ const posthogOptions = POSTHOG_HOST ? {
     (isUnactionableScriptError(event) ? null : event),
 } : null;
 
+// Preview builds, localhost and other non-production hosts must not send
+// events to the production PostHog project. Their signups and trials count
+// as real ones. Without the provider, posthog-js does not start and
+// posthog.capture sends nothing.
+const isAnalyticsHost = isAnalyticsHostAllowed({
+  hostname: window.location.hostname,
+  isNativeApp: Capacitor.isNativePlatform(),
+  forceEnable: import.meta.env.VITE_PUBLIC_POSTHOG_FORCE_ENABLE,
+});
+
 // Check if PostHog is properly configured
-const isPostHogConfigured = !!(POSTHOG_KEY && posthogOptions);
+const isPostHogConfigured = !!(POSTHOG_KEY && posthogOptions && isAnalyticsHost);
 
 // Log warning if PostHog env vars are missing
 if (!POSTHOG_KEY) {
@@ -39,6 +51,9 @@ if (!POSTHOG_KEY) {
 }
 if (!POSTHOG_HOST) {
   console.warn('PostHog host is not configured. Analytics will be disabled.');
+}
+if (!isAnalyticsHost) {
+  console.info(`PostHog is disabled on host ${window.location.hostname}. Set VITE_PUBLIC_POSTHOG_FORCE_ENABLE=true to send events.`);
 }
 
 // Conditionally wrap app with PostHogProvider

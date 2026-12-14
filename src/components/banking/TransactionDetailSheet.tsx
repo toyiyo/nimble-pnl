@@ -310,7 +310,7 @@ export function TransactionDetailSheet({
                   Split Breakdown
                 </div>
                 <div className="space-y-2">
-                  {splits.map((split: any, index: number) => (
+                  {splits.map((split, index: number) => (
                     <div 
                       key={split.id} 
                       className="flex items-center justify-between p-3 bg-muted/50 rounded-md border"

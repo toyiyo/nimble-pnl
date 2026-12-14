@@ -71,6 +71,7 @@ interface BluetoothCharacteristicProperties {
 interface ImportMetaEnv {
   readonly VITE_FARO_ENABLE_LOCAL?: string;
   readonly VITE_FARO_DISABLED?: string;
+  readonly VITE_PUBLIC_POSTHOG_FORCE_ENABLE?: string;
 }
 
 interface ImportMeta {

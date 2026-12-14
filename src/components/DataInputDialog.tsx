@@ -196,7 +196,7 @@ export function DataInputDialog({ restaurantId, onDataUpdated, className }: Data
       });
 
       onDataUpdated?.();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Sales submit error:', error);
       // Error will be handled by the useDailyPnL hook
     } finally {

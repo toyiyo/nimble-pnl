@@ -23,6 +23,14 @@ vi.mock('@/hooks/use-toast', () => ({
   }),
 }));
 
+/** update().eq('id').eq('status').select('id') */
+function reopenChain(result: { data: unknown; error: unknown }) {
+  const select = vi.fn().mockResolvedValue(result);
+  const eqStatus = vi.fn().mockReturnValue({ select });
+  const eqId = vi.fn().mockReturnValue({ eq: eqStatus });
+  return { eq: eqId, _eqStatus: eqStatus, _select: select };
+}
+
 describe('useTipSplits - reopenSplit', () => {
   let queryClient: QueryClient;
 
@@ -48,9 +56,7 @@ describe('useTipSplits - reopenSplit', () => {
     });
 
     // Mock successful update
-    const updateMock = vi.fn().mockReturnValue({
-      eq: vi.fn().mockResolvedValue({ error: null }),
-    });
+    const updateMock = vi.fn().mockReturnValue(reopenChain({ data: [{ id: 'split-456' }], error: null }));
 
     vi.mocked(supabase.from).mockReturnValue({
       update: updateMock,
@@ -97,11 +103,9 @@ describe('useTipSplits - reopenSplit', () => {
       error: null,
     });
 
-    const updateMock = vi.fn().mockReturnValue({
-      eq: vi.fn().mockResolvedValue({ 
-        error: { message: 'Database error', code: 'DB_ERROR' } 
-      }),
-    });
+    const updateMock = vi.fn().mockReturnValue(
+      reopenChain({ data: null, error: { message: 'Database error', code: 'DB_ERROR' } }),
+    );
 
     vi.mocked(supabase.from).mockReturnValue({
       update: updateMock,
@@ -124,9 +128,7 @@ describe('useTipSplits - reopenSplit', () => {
       error: null,
     });
 
-    const updateMock = vi.fn().mockReturnValue({
-      eq: vi.fn().mockResolvedValue({ error: null }),
-    });
+    const updateMock = vi.fn().mockReturnValue(reopenChain({ data: [{ id: 'split-456' }], error: null }));
 
     vi.mocked(supabase.from).mockReturnValue({
       update: updateMock,
@@ -149,9 +151,7 @@ describe('useTipSplits - reopenSplit', () => {
       error: null,
     });
 
-    const updateMock = vi.fn().mockReturnValue({
-      eq: vi.fn().mockResolvedValue({ error: null }),
-    });
+    const updateMock = vi.fn().mockReturnValue(reopenChain({ data: [{ id: 'split-456' }], error: null }));
 
     vi.mocked(supabase.from).mockReturnValue({
       update: updateMock,
@@ -167,5 +167,30 @@ describe('useTipSplits - reopenSplit', () => {
     await waitFor(() => {
       expect(result.current.isReopening).toBe(false);
     });
+  });
+
+  it('reopens only an approved split, never an archived one', async () => {
+    vi.mocked(supabase.auth.getUser).mockResolvedValue({
+      data: { user: { id: 'user-123' } as User },
+      error: null,
+    });
+    const chain = reopenChain({ data: [], error: null });
+    vi.mocked(supabase.from).mockReturnValue({
+      update: vi.fn().mockReturnValue(chain),
+    } as unknown as ReturnType<typeof supabase.from>);
+    const invalidateQueriesSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    const { result } = renderHook(() => useTipSplits('restaurant-123'), { wrapper });
+    result.current.reopenSplit('split-archived');
+
+    await waitFor(() => {
+      expect(chain._select).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(result.current.isReopening).toBe(false);
+    });
+    expect(chain._eqStatus).toHaveBeenCalledWith('status', 'approved');
+    // Zero rows changed: the reopen fails and nothing is invalidated.
+    expect(invalidateQueriesSpy).not.toHaveBeenCalled();
   });
 });

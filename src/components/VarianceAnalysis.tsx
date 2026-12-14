@@ -136,11 +136,11 @@ export const VarianceAnalysis: React.FC<VarianceAnalysisProps> = ({ restaurantId
 
       setVarianceData(varianceItems);
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching variance data:', error);
       toast({
         title: "Error loading variance analysis",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     } finally {

@@ -58,8 +58,8 @@ serve(async (req) => {
     let res: Response;
     try {
       res = await revelFetch(conn.revel_instance, apiKey, apiSecret, '/resources/Order/?limit=1');
-    } catch (e: any) {
-      const reason = e?.name === 'AbortError' ? 'request timed out (15s)' : (e?.message || 'network error');
+    } catch (e: unknown) {
+      const reason = (e as Error)?.name === 'AbortError' ? 'request timed out (15s)' : ((e as Error)?.message || 'network error');
       return json({ success: false, error: `Could not reach https://${conn.revel_instance}.revelup.com (${reason})` });
     }
     if (!res.ok) {
@@ -68,7 +68,7 @@ serve(async (req) => {
     }
 
     return json({ success: true, instance: conn.revel_instance });
-  } catch (error: any) {
-    return json({ success: false, error: error.message }, 200);
+  } catch (error: unknown) {
+    return json({ success: false, error: (error as Error).message }, 200);
   }
 });

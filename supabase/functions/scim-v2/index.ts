@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.208.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -48,6 +49,35 @@ interface ScimGroup {
   };
 }
 
+interface ScimUserRow {
+  scim_id: string;
+  external_id: string | null;
+  user_name: string;
+  email: string;
+  given_name: string | null;
+  family_name: string | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+interface ScimGroupMemberRow {
+  scim_users: {
+    scim_id: string;
+    user_name: string;
+    email: string;
+  };
+}
+
+interface ScimGroupRow {
+  scim_id: string;
+  display_name: string;
+  external_id: string | null;
+  created_at: string;
+  updated_at: string;
+  scim_group_members: ScimGroupMemberRow[] | null;
+}
+
 const scimError = (status: number, scimType: string, detail: string) => {
   return new Response(
     JSON.stringify({
@@ -66,7 +96,7 @@ const scimError = (status: number, scimType: string, detail: string) => {
   );
 };
 
-const getRestaurantFromToken = async (supabase: any, token: string): Promise<string | null> => {
+const getRestaurantFromToken = async (supabase: SupabaseClient, token: string): Promise<string | null> => {
   // Extract restaurant ID from SCIM token format: scim_{restaurant_id_prefix}_{token}
   const tokenParts = token.split('_');
   if (tokenParts.length < 3 || !token.startsWith('scim_')) {
@@ -350,13 +380,13 @@ const handler = async (req: Request): Promise<Response> => {
 
     return scimError(405, 'invalidMethod', `Method ${req.method} not supported for /${scimPath}`);
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('SCIM Error:', error);
-    return scimError(500, 'internalError', error.message);
+    return scimError(500, 'internalError', (error as Error).message);
   }
 };
 
-const handleUsers = async (req: Request, supabase: any, restaurantId: string): Promise<Response> => {
+const handleUsers = async (req: Request, supabase: SupabaseClient, restaurantId: string): Promise<Response> => {
   if (req.method === 'GET') {
     // List users with pagination and filtering
     const url = new URL(req.url);
@@ -385,7 +415,7 @@ const handleUsers = async (req: Request, supabase: any, restaurantId: string): P
       return scimError(500, 'internalError', 'Failed to fetch users');
     }
 
-    const scimUsers = users.map((user: any) => ({
+    const scimUsers = users.map((user: ScimUserRow) => ({
       schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
       id: user.scim_id,
       externalId: user.external_id,
@@ -502,16 +532,16 @@ const handleUsers = async (req: Request, supabase: any, restaurantId: string): P
           ...corsHeaders 
         }
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error in user creation:', error);
-      return scimError(500, 'internalError', error.message);
+      return scimError(500, 'internalError', (error as Error).message);
     }
   }
 
   return scimError(405, 'invalidMethod', `Method ${req.method} not supported`);
 };
 
-const handleUserById = async (req: Request, supabase: any, restaurantId: string, userId: string): Promise<Response> => {
+const handleUserById = async (req: Request, supabase: SupabaseClient, restaurantId: string, userId: string): Promise<Response> => {
   if (req.method === 'GET') {
     const { data: user, error } = await supabase
       .from('scim_users')
@@ -624,7 +654,7 @@ const handleUserById = async (req: Request, supabase: any, restaurantId: string,
   return scimError(405, 'invalidMethod', `Method ${req.method} not supported`);
 };
 
-const handleGroups = async (req: Request, supabase: any, restaurantId: string): Promise<Response> => {
+const handleGroups = async (req: Request, supabase: SupabaseClient, restaurantId: string): Promise<Response> => {
   if (req.method === 'GET') {
     const { data: groups, error } = await supabase
       .from('scim_groups')
@@ -640,12 +670,12 @@ const handleGroups = async (req: Request, supabase: any, restaurantId: string): 
       return scimError(500, 'internalError', 'Failed to fetch groups');
     }
 
-    const scimGroups = groups.map((group: any) => ({
+    const scimGroups = groups.map((group: ScimGroupRow) => ({
       schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"],
       id: group.scim_id,
       displayName: group.display_name,
       externalId: group.external_id,
-      members: group.scim_group_members?.map((member: any) => ({
+      members: group.scim_group_members?.map((member: ScimGroupMemberRow) => ({
         value: member.scim_users.scim_id,
         display: member.scim_users.user_name
       })) || [],
@@ -723,7 +753,7 @@ const handleGroups = async (req: Request, supabase: any, restaurantId: string): 
   return scimError(405, 'invalidMethod', `Method ${req.method} not supported`);
 };
 
-const handleGroupById = async (req: Request, supabase: any, restaurantId: string, groupId: string): Promise<Response> => {
+const handleGroupById = async (req: Request, supabase: SupabaseClient, restaurantId: string, groupId: string): Promise<Response> => {
   if (req.method === 'GET') {
     const { data: group, error } = await supabase
       .from('scim_groups')
@@ -746,7 +776,7 @@ const handleGroupById = async (req: Request, supabase: any, restaurantId: string
       id: group.scim_id,
       displayName: group.display_name,
       externalId: group.external_id,
-      members: group.scim_group_members?.map((member: any) => ({
+      members: group.scim_group_members?.map((member: ScimGroupMemberRow) => ({
         value: member.scim_users.scim_id,
         display: member.scim_users.user_name
       })) || [],

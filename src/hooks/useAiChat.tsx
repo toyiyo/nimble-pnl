@@ -222,9 +222,10 @@ function parseToolArguments(json: string): Record<string, unknown> | null {
 }
 
 /**
- * Gives a key for the arguments of a write call, with preview and confirmed
- * left out. Object keys and arrays of plain values are sorted, so the same
- * request in another order gives the same key.
+ * Gives a key for the arguments of a write call, with preview, confirmed,
+ * and preview_token left out. Only the confirm carries preview_token.
+ * Object keys and arrays of plain values are sorted, so the same request in
+ * another order gives the same key.
  */
 export function writePayloadKey(args: Record<string, unknown>): string {
   const canonical = (value: unknown): unknown => {
@@ -244,7 +245,9 @@ export function writePayloadKey(args: Record<string, unknown>): string {
     return value;
   };
   const payload = Object.fromEntries(
-    Object.entries(args).filter(([key]) => key !== 'preview' && key !== 'confirmed')
+    Object.entries(args).filter(
+      ([key]) => key !== 'preview' && key !== 'confirmed' && key !== 'preview_token'
+    )
   );
   return JSON.stringify(canonical(payload));
 }

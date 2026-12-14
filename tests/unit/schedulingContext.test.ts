@@ -71,6 +71,78 @@ describe('buildRoster', () => {
   });
 });
 
+describe('buildRoster weekly_hours', () => {
+  const CHI = 'America/Chicago';
+  // Tuesday 2026-12-01 to Monday 2026-12-14: weeks of 11-30 (partial), 12-07 (full), 12-14 (partial).
+  const p = { start: '2026-12-01', end: '2026-12-14' };
+  const s = (id: string, start: string, end: string, extra: Record<string, unknown> = {}) =>
+    shift(id, 'a', { start_time: start, end_time: end, break_duration: 0, ...extra });
+
+  it('lists every Monday week that touches the period, with 0 hours too', () => {
+    const [r] = buildRoster([emp('a')], [], new Map(), p, CHI);
+    expect(r.weekly_hours.map((w) => [w.week_start, w.scheduled_hours, w.partial_week])).toEqual([
+      ['2026-11-30', 0, true],
+      ['2026-12-07', 0, false],
+      ['2026-12-14', 0, true],
+    ]);
+  });
+
+  it('puts the hours in the week of the local start date', () => {
+    // Sunday 2026-12-13 23:00 CST = Monday 05:00Z. It belongs to the week of 12-07.
+    const [r] = buildRoster([emp('a')], [s('s1', '2026-12-14T05:00:00Z', '2026-12-14T09:00:00Z')], new Map(), p, CHI);
+    expect(r.weekly_hours.find((w) => w.week_start === '2026-12-07')!.scheduled_hours).toBe(4);
+    expect(r.weekly_hours.find((w) => w.week_start === '2026-12-14')!.scheduled_hours).toBe(0);
+  });
+
+  it('follows the scheduled_hours rule: no cancelled shifts, breaks subtracted', () => {
+    const shifts = [
+      s('s1', '2026-12-08T15:00:00Z', '2026-12-08T23:00:00Z', { break_duration: 30 }),
+      s('s2', '2026-12-09T15:00:00Z', '2026-12-09T23:00:00Z', { status: 'cancelled' }),
+    ];
+    const [r] = buildRoster([emp('a')], shifts, new Map(), p, CHI);
+    expect(r.weekly_hours.find((w) => w.week_start === '2026-12-07')!.scheduled_hours).toBe(7.5);
+    expect(r.scheduled_hours).toBe(7.5);
+  });
+
+  it('flags a full week over max_weekly_hours', () => {
+    const days = ['07', '08', '09', '10', '11', '12'];
+    const shifts = days.map((d, i) => s(`s${i}`, `2026-12-${d}T14:00:00Z`, `2026-12-${d}T22:00:00Z`));
+    const [r] = buildRoster([emp('a')], shifts, new Map(), p, CHI);
+    const full = r.weekly_hours.find((w) => w.week_start === '2026-12-07')!;
+    expect(r.max_weekly_hours).toBe(40);
+    expect(full).toMatchObject({ scheduled_hours: 48, over_max_weekly_hours: true });
+  });
+
+  it('uses the age cap of each week, not the age at the period start', () => {
+    // Born 2010-12-09: 15 on 2026-12-07 (cap 18), 16 on 2026-12-14 (cap 40).
+    const p2 = { start: '2026-12-07', end: '2026-12-20' };
+    const days = ['14', '15', '16', '17', '18'];
+    const shifts = days.map((d, i) => s(`s${i}`, `2026-12-${d}T14:00:00Z`, `2026-12-${d}T20:00:00Z`));
+    const [r] = buildRoster([emp('a', { date_of_birth: '2010-12-09' })], shifts, new Map(), p2, CHI);
+    expect(r.max_weekly_hours).toBe(18);
+    const adultWeek = r.weekly_hours.find((w) => w.week_start === '2026-12-14')!;
+    expect(adultWeek).toMatchObject({ scheduled_hours: 30, over_max_weekly_hours: false });
+  });
+
+  it('gives over_max_weekly_hours null when the shift list is cut', () => {
+    const [r] = buildRoster([emp('a')], [], new Map(), p, CHI, { shiftsTruncated: true });
+    expect(r.weekly_hours.every((w) => w.over_max_weekly_hours === null)).toBe(true);
+  });
+
+  it('keeps over_max_weekly_hours true on a cut list when the known hours are already over', () => {
+    const days = ['07', '08', '09', '10', '11', '12'];
+    const shifts = days.map((d, i) => s(`s${i}`, `2026-12-${d}T14:00:00Z`, `2026-12-${d}T22:00:00Z`));
+    const [r] = buildRoster([emp('a')], shifts, new Map(), p, CHI, { shiftsTruncated: true });
+    expect(r.weekly_hours.find((w) => w.week_start === '2026-12-07')!.over_max_weekly_hours).toBe(true);
+  });
+
+  it('gives over_max_weekly_hours null on a partial week, and false on a full week under the cap', () => {
+    const [r] = buildRoster([emp('a')], [s('s1', '2026-12-08T15:00:00Z', '2026-12-08T23:00:00Z')], new Map(), p, CHI);
+    expect(r.weekly_hours.find((w) => w.week_start === '2026-11-30')!.over_max_weekly_hours).toBeNull();
+    expect(r.weekly_hours.find((w) => w.week_start === '2026-12-07')!.over_max_weekly_hours).toBe(false);
+  });
+});
+
 describe('buildAvailability', () => {
   it('lists a recurring row once and keeps period exceptions only', () => {
     const out = buildAvailability(
@@ -243,6 +315,68 @@ describe('buildCoverage', () => {
   });
 });
 
+describe('buildCoverage with shifts that have no template id', () => {
+  // A December week in Chicago made by "apply week template": no shift_template_id.
+  // 2026-12-07 is a Monday. 17:00-23:00 CST = 23:00Z-05:00Z next day.
+  const CHI = 'America/Chicago';
+  const week = { start: '2026-12-07', end: '2026-12-13' };
+  const dinner = {
+    id: 'dinner', name: 'Dinner', days: [1, 2, 3, 4, 5], start_time: '17:00:00', end_time: '23:00:00',
+    capacity: 2, position: 'Server', area: null, is_active: true,
+  };
+  const legacy = (id: string, emp: string, day: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    employee_id: emp,
+    start_time: `${day}T23:00:00Z`,
+    end_time: `${addDay(day)}T05:00:00Z`,
+    break_duration: 0,
+    status: 'scheduled',
+    position: 'Server',
+    shift_template_id: null,
+    ...extra,
+  });
+  function addDay(d: string): string {
+    const x = new Date(`${d}T00:00:00Z`);
+    x.setUTCDate(x.getUTCDate() + 1);
+    return x.toISOString().slice(0, 10);
+  }
+  const days = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11'];
+  const full = days.flatMap((d, i) => [legacy(`a${i}`, 'a', d), legacy(`b${i}`, 'b', d)]);
+
+  it('counts legacy shifts that match on local time, position and day', () => {
+    const c = buildCoverage([dinner], full, null, {}, week, CHI);
+    expect(c.open_spots).toHaveLength(5);
+    for (const o of c.open_spots) expect(o).toMatchObject({ capacity: 2, assigned: 2, open: 0 });
+    expect(c.total_open_spots).toBe(0);
+  });
+
+  it('counts one employee once in a slot', () => {
+    const twice = [legacy('x1', 'a', '2026-12-07'), legacy('x2', 'a', '2026-12-07')];
+    const c = buildCoverage([dinner], twice, null, {}, week, CHI);
+    expect(c.open_spots.find((o) => o.date === '2026-12-07')).toMatchObject({ assigned: 1, open: 1 });
+  });
+
+  it('uses the area from the employee join, also for an employee not in the roster', () => {
+    const bar = { ...dinner, id: 'bar', area: 'Bar' };
+    const patio = { ...dinner, id: 'patio', area: 'Patio' };
+    const s = [legacy('p1', 'gone', '2026-12-07', { employee: { area: 'Patio', position: 'Server' } })];
+    const c = buildCoverage([bar, patio], s, null, {}, week, CHI);
+    const mon = (id: string) => c.open_spots.find((o) => o.template_id === id && o.date === '2026-12-07')!;
+    expect(mon('patio').assigned).toBe(1);
+    expect(mon('bar').assigned).toBe(0);
+  });
+
+  it('fills one slot at most with each shift, and open is capacity minus assigned', () => {
+    const twin = { ...dinner, id: 'twin' };
+    const c = buildCoverage([dinner, twin], full, null, {}, week, CHI);
+    const assignedSum = c.open_spots.reduce((n, o) => n + o.assigned, 0);
+    expect(assignedSum).toBeLessThanOrEqual(full.length);
+    expect(assignedSum).toBe(full.length);
+    for (const o of c.open_spots) expect(o.open).toBe(Math.max(0, o.capacity - o.assigned));
+    expect(c.open_spots.filter((o) => o.template_id === 'twin').every((o) => o.assigned === 0)).toBe(true);
+  });
+});
+
 describe('buildPending', () => {
   it('keeps hidden markers and labels the time-off scope', () => {
     const hidden = { hidden: true as const, reason: 'needs edit:scheduling' };
@@ -267,7 +401,12 @@ describe('buildConflictList', () => {
     ]);
     const out = buildConflictList([shift('s1', 'a')], idx, 'UTC');
     expect(out).toEqual([
-      { shift_id: 's1', employee_id: 'a', date: '2026-10-05', type: 'time_off', rule: 'grid', source: 'request', status: 'approved', message: 'off' },
+      {
+        shift_id: 's1', employee_id: 'a', date: '2026-10-05',
+        start_time_local: '2026-10-05T16:00:00+00:00', end_time_local: '2026-10-06T00:00:00+00:00', tz: 'UTC',
+        type: 'time_off', rule: 'grid', source: 'request', status: 'approved', message: 'off',
+        position_mismatch: false,
+      },
     ]);
   });
 
@@ -280,6 +419,38 @@ describe('buildConflictList', () => {
     const [e] = buildConflictList([shift('s1', 'a')], idx, 'UTC');
     expect(e.rule).toBe('editor');
     expect(e).not.toHaveProperty('source');
+  });
+});
+
+describe('buildConflictList local time and position flags', () => {
+  const idx = new Map([['s1', [{ type: 'overlap' as const, rule: 'editor' as const, message: 'overlap' }]]]);
+  const s = shift('s1', 'a', {
+    start_time: '2026-12-05T23:00:00Z',
+    end_time: '2026-12-06T05:00:00Z',
+    position: 'Bartender',
+    employee: { area: null, position: 'Server' },
+  });
+
+  it('adds the local times and the tz', () => {
+    const [e] = buildConflictList([s], idx, 'America/Chicago');
+    expect(e).toMatchObject({
+      date: '2026-12-05',
+      start_time_local: '2026-12-05T17:00:00-06:00',
+      end_time_local: '2026-12-05T23:00:00-06:00',
+      tz: 'America/Chicago',
+    });
+  });
+
+  it('flags a position mismatch with both values', () => {
+    const [e] = buildConflictList([s], idx, 'America/Chicago');
+    expect(e).toMatchObject({ position_mismatch: true, shift_position: 'Bartender', employee_position: 'Server' });
+  });
+
+  it('gives position_mismatch false and no values when the positions agree', () => {
+    const same = { ...s, position: 'server' };
+    const [e] = buildConflictList([same], idx, 'America/Chicago');
+    expect(e.position_mismatch).toBe(false);
+    expect(e).not.toHaveProperty('employee_position');
   });
 });
 
@@ -337,6 +508,18 @@ describe('fitToLimit', () => {
     expect(text.length).toBeLessThan(20_000);
     expect(out.omitted_sections).toContain('roster (partial)');
     expect((out.roster as unknown[]).length).toBeGreaterThan(0);
+  });
+  it('deletes the weekly hours before it deletes coverage', () => {
+    const p = { start: '2026-10-05', end: '2026-11-04' };
+    const roster = buildRoster(Array.from({ length: 40 }, (_, i) => emp(`e${i}`)), [], new Map(), p);
+    const coverage = { open_spots: [{ template_id: 't1', date: '2026-10-05', capacity: 2, assigned: 2, open: 0 }] };
+    const base = { roster, availability: [], time_off: [], conflicts: [], coverage, publish_state: [] };
+    const withoutWeeks = JSON.stringify({ ...base, roster: roster.map(({ weekly_hours: _w, ...r }) => r) }).length;
+    const out = fitToLimit(base, withoutWeeks + 200);
+    expect(out).toHaveProperty('coverage');
+    expect(out.omitted_sections).toContain('roster.weekly_hours');
+    expect((out.roster as Record<string, unknown>[])[0]).not.toHaveProperty('weekly_hours');
+    expect(out.roster as unknown[]).toHaveLength(40);
   });
   it('does not set truncated when nothing is deleted', () => {
     const out = fitToLimit({ roster: [], availability: [], time_off: [], conflicts: [] }, 40_000);

@@ -10,6 +10,13 @@ interface WebhookSetupRequest {
   restaurantId: string;
 }
 
+/** The fields of a Clover webhook that the setup reads. */
+interface CloverWebhook {
+  id: string;
+  url: string;
+  eventTypes?: string[];
+}
+
 Deno.serve(async (req) => {
   // Handle CORS preflight requests
   if (req.method === 'OPTIONS') {
@@ -86,7 +93,7 @@ Deno.serve(async (req) => {
     console.log('Existing webhooks:', webhooksData);
 
     // Check if webhook already exists for our URL
-    const existingWebhook = webhooksData.elements?.find((webhook: any) => 
+    const existingWebhook = webhooksData.elements?.find((webhook: CloverWebhook) => 
       webhook.url === webhookUrl
     );
 
@@ -175,12 +182,12 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Clover webhook setup error:', error);
     console.error('Error details:', {
-      message: error.message,
-      stack: error.stack,
-      name: error.name
+      message: (error as Error).message,
+      stack: (error as Error).stack,
+      name: (error as Error).name
     });
     
     return new Response(JSON.stringify({

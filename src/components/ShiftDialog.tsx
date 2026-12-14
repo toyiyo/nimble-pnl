@@ -13,6 +13,7 @@ import { useEmployees } from '@/hooks/useEmployees';
 import { useCheckConflicts } from '@/hooks/useConflictDetection';
 import { format, getDay } from 'date-fns';
 import { formatLocalDateInTz, formatLocalHHMMInTz, wallClockToInstant } from '@/lib/shiftInterval';
+import { updatedChangeLogKey, type ChangeLogKeyResult } from '@/lib/scheduling/changeLogKey';
 import { CustomRecurrenceDialog } from '@/components/CustomRecurrenceDialog';
 import { getRecurrencePresetsForDate, getRecurrenceDescription } from '@/utils/recurrenceUtils';
 import { AlertTriangle, Repeat } from 'lucide-react';
@@ -23,7 +24,7 @@ interface ShiftDialogProps {
   onOpenChange: (open: boolean) => void;
   shift?: Shift & { _editScope?: RecurringActionScope };
   restaurantId: string;
-  timezone?: string; // Restaurant timezone for formatting availability times
+  timezone?: string;
   defaultDate?: Date;
   defaultEmployee?: DefaultEmployee;
   /**
@@ -230,25 +231,33 @@ export function ShiftDialog({ open, onOpenChange, shift, restaurantId, timezone 
         // looks up the change-log row right after `run` resolves, and that
         // row only exists once this UPDATE (and its trigger) have committed.
         run: async ({ allowPublished }) => {
+          // Return the exact change-log key. The guard then notifies about
+          // this write, not a later write by the same user. The series RPC
+          // paths return no key, so the guard uses its time-window fallback.
+          let changeLogKey: ChangeLogKeyResult;
           // If we have an edit scope (from recurring action dialog), use series update
           if (editScope && editScope !== 'this') {
-            await updateShiftSeries.mutateAsync({
+            const seriesOutcome = await updateShiftSeries.mutateAsync({
               shift,
               scope: editScope,
               updates: shiftData,
               restaurantId,
               allowPublished,
             });
+            changeLogKey = seriesOutcome.changeLogKey;
           } else {
-            await updateShift.mutateAsync({ id: shift.id, ...shiftData, allowPublished });
+            const saved = await updateShift.mutateAsync({ id: shift.id, ...shiftData, allowPublished });
+            changeLogKey = updatedChangeLogKey(saved?.updated_at);
           }
           onOpenChange(false);
           resetForm();
+          return { changeLogKey };
         },
       });
     } else {
       // A new shift always starts as an unlocked draft.
-      createShift.mutate({ ...shiftData, is_published: false, locked: false } as any, {
+      // The literal has no `source` field, so it needs the cast. The DB default 'manual' sets it.
+      createShift.mutate({ ...shiftData, is_published: false, locked: false } as Parameters<typeof createShift.mutate>[0], {
         onSuccess: () => {
           onOpenChange(false);
           resetForm();
@@ -443,7 +452,7 @@ export function ShiftDialog({ open, onOpenChange, shift, restaurantId, timezone 
                   return (
                     <div key={conflictKey} className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20">
                       <AlertTriangle className="h-3.5 w-3.5 text-amber-500 mt-0.5 shrink-0" />
-                      <p className="text-[13px] text-foreground">{formatConflictLine(conflict, timezone)}</p>
+                      <p className="text-[13px] text-foreground">{formatConflictLine(conflict)}</p>
                     </div>
                   );
                 })}

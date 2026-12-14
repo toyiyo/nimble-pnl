@@ -5,9 +5,23 @@ import { Badge } from '@/components/ui/badge';
 import { Scan, X, Zap } from 'lucide-react';
 
 // Type declaration for native BarcodeDetector API
+interface DetectedBarcode {
+  rawValue: string;
+  format: string;
+}
+
+interface BarcodeDetectorInstance {
+  detect(source: HTMLVideoElement): Promise<DetectedBarcode[]>;
+}
+
+interface BarcodeDetectorConstructor {
+  new (options?: { formats?: string[] }): BarcodeDetectorInstance;
+  getSupportedFormats(): Promise<string[]>;
+}
+
 declare global {
   interface Window {
-    BarcodeDetector: any;
+    BarcodeDetector?: BarcodeDetectorConstructor;
   }
 }
 
@@ -28,7 +42,7 @@ export const NativeBarcodeScanner = ({
 }: NativeBarcodeScannerProps) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const detectorRef = useRef<any>(null);
+  const detectorRef = useRef<BarcodeDetectorInstance | null>(null);
   const isDetectorReady = useRef<boolean>(false);
   const animationFrameRef = useRef<number | null>(null);
   const lastScanRef = useRef<{ value: string; time: number } | null>(null);
@@ -47,11 +61,8 @@ export const NativeBarcodeScanner = ({
   useEffect(() => {
     const initDetector = async () => {
       try {
-        // BarcodeDetector is a draft API not yet in TS lib — cast is required
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const formats = await (window as any /* BarcodeDetector not in TS lib */).BarcodeDetector.getSupportedFormats();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        detectorRef.current = new (window as any /* BarcodeDetector not in TS lib */).BarcodeDetector({ formats });
+        const formats = await window.BarcodeDetector.getSupportedFormats();
+        detectorRef.current = new window.BarcodeDetector({ formats });
         isDetectorReady.current = true;
         // Initialization-race fix: if active=true arrived before init completed,
         // the active effect would have found isDetectorReady=false and done nothing.

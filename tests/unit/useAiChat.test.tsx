@@ -17,6 +17,7 @@ import {
   TOOL_TIMEOUT_MS,
   ROUND_IDLE_TIMEOUT_MS,
   readSseEvents,
+  writePayloadKey,
 } from '@/hooks/useAiChat';
 
 // ---------------------------------------------------------------------------
@@ -1180,5 +1181,20 @@ describe('readSseEvents', () => {
     await collect([': ping\n', 'data: {"type":', '"message_end"}\n\n'], onChunk);
     // Three data chunks and the final done read.
     expect(onChunk).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('writePayloadKey', () => {
+  it('gives the same key for a preview and a confirm that carries preview_token', () => {
+    const base = { restaurant_id: 'r1', employee_id: 'e1', day: 'friday', start: '10:00', end: '18:00' };
+    const preview = writePayloadKey({ ...base, preview: true });
+    const confirm = writePayloadKey({ ...base, confirmed: true, preview_token: 'tok-1' });
+    expect(confirm).toBe(preview);
+  });
+
+  it('gives a different key when a write argument changes', () => {
+    const base = { restaurant_id: 'r1', employee_id: 'e1', day: 'friday', start: '10:00', end: '18:00' };
+    expect(writePayloadKey({ ...base, end: '19:00', confirmed: true, preview_token: 't' }))
+      .not.toBe(writePayloadKey({ ...base, preview: true }));
   });
 });

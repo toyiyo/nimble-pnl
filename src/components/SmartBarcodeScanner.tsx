@@ -47,7 +47,7 @@ export function SmartBarcodeScanner({
 
       try {
         if ('BarcodeDetector' in window) {
-          const formats = await (window as any).BarcodeDetector.getSupportedFormats();
+          const formats = await window.BarcodeDetector.getSupportedFormats();
           if (formats && formats.length > 0) {
             setScannerType('native');
             return;

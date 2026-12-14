@@ -62,6 +62,7 @@ const MCP_TOOL_TITLES: Readonly<Record<string, string>> = {
   get_inventory_transactions: 'Get inventory transactions',
   get_labor_costs: 'Get labor costs',
   get_hourly_sales: 'Get hourly sales',
+  get_item_sales: 'Get item sales',
   get_schedule_overview: 'Get schedule overview',
   get_scheduling_context: 'Get scheduling context',
   get_daily_sales_totals: 'Get daily sales totals',
@@ -102,7 +103,9 @@ const INSTRUCTIONS =
   'get_hourly_sales for sales by time of day. Call get_scheduling_context ' +
   'before you propose or change a schedule. Time off and availability ' +
   'conflicts show on the schedule grid. Overlap and short-rest flags are ' +
-  'editor rules: the grid does not show them.';
+  'editor rules: the grid does not show them. For a shift change, send the ' +
+  'preview_token of the preview in the confirm, and on STALE_PREVIEW show a ' +
+  'new preview.';
 
 export interface Membership {
   restaurant_id: string;
@@ -146,7 +149,7 @@ export interface McpTool {
 const RESTAURANT_ID_PROPERTY = {
   type: 'string',
   description:
-    'The restaurant id from list_restaurants. You can omit it when the user has only one restaurant.',
+    'The restaurant id from list_restaurants. Required for every tool except list_restaurants.',
 };
 
 const LIST_RESTAURANTS_TOOL: McpTool = {
@@ -173,7 +176,8 @@ function toMcpTool(tool: ToolDefinition): McpTool {
     inputSchema: {
       type: 'object',
       properties: { restaurant_id: RESTAURANT_ID_PROPERTY, ...tool.parameters.properties },
-      ...(tool.parameters.required ? { required: tool.parameters.required } : {}),
+      // Every data tool takes restaurant_id. No call falls back to a restaurant that the caller did not name.
+      required: [...new Set(['restaurant_id', ...(tool.parameters.required ?? [])])],
     },
     annotations: write
       ? { title, readOnlyHint: false, destructiveHint: true, openWorldHint: false }
@@ -292,6 +296,19 @@ function forwardErrorMessage(body: unknown, status: number): string {
   return `The tool failed (HTTP ${status}).`;
 }
 
+/**
+ * The tool error text for Claude. It keeps the error code (for example
+ * STALE_PREVIEW), because the server instructions tell Claude to act on it.
+ */
+function forwardErrorText(body: unknown, status: number): string {
+  const message = forwardErrorMessage(body, status);
+  if (body && typeof body === 'object' && 'error' in body) {
+    const error = (body as { error?: { code?: unknown } }).error;
+    if (error && typeof error.code === 'string' && error.code) return `${error.code}: ${message}`;
+  }
+  return message;
+}
+
 async function callTool(
   name: string,
   args: Record<string, unknown>,
@@ -311,20 +328,16 @@ async function callTool(
     return toolText(`Unknown tool: ${name}. Call tools/list to see the available tools.`, true);
   }
 
-  const { restaurant_id: requestedId, ...toolArgs } = args;
-  if (requestedId !== undefined && requestedId !== null && (typeof requestedId !== 'string' || requestedId.length === 0)) {
-    return toolText('restaurant_id must be a string id from list_restaurants.', true);
-  }
-  let restaurantId: string;
-  if (typeof requestedId === 'string') {
-    restaurantId = requestedId;
-  } else if (memberships.length === 1) {
-    restaurantId = memberships[0].restaurant_id;
-  } else {
+  const { restaurant_id: restaurantId, ...toolArgs } = args;
+  // The caller must name the restaurant, also a user with one restaurant.
+  if (restaurantId === undefined || restaurantId === null) {
     return toolText(
-      'restaurant_id is required because you can access more than one restaurant. Call list_restaurants to get the ids.',
+      'restaurant_id is required for every tool except list_restaurants. Call list_restaurants to get the ids.',
       true,
     );
+  }
+  if (typeof restaurantId !== 'string' || restaurantId.length === 0) {
+    return toolText('restaurant_id must be a string id from list_restaurants.', true);
   }
 
   if (!memberships.some((m) => m.restaurant_id === restaurantId)) {
@@ -361,7 +374,7 @@ async function callTool(
 
   const body = response.body as { ok?: unknown; data?: unknown } | null;
   if (response.status >= 400 || !body || body.ok !== true) {
-    return toolText(forwardErrorMessage(response.body, response.status), true);
+    return toolText(forwardErrorText(response.body, response.status), true);
   }
   return toolText(body.data ?? null);
 }

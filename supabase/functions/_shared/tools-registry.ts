@@ -1,6 +1,13 @@
 // Tools Registry - Defines available tools for the AI agent
 
 import { PAY_HIDDEN_TOOL_HINT } from './payHidden.ts';
+import { AVAILABILITY_TOOL_DEFINITIONS, AVAILABILITY_WRITE_TOOLS } from './mcpAvailabilityTools.ts';
+import { MAX_CONSECUTIVE_DAYS } from './schedule-validator.ts';
+import { MIN_REST_HOURS } from './shiftWarnings.ts';
+import { SHIFT_TEMPLATE_TOOL_DEFINITIONS, SHIFT_TEMPLATE_WRITE_TOOLS } from './shiftTemplateToolDefs.ts';
+import { PUBLISH_TOOL_DEFINITIONS, PUBLISH_TOOL_NAMES, PUBLISH_WRITE_TOOL_NAMES } from './publishToolDefinitions.ts';
+import { SCHEDULE_WRITE_TOOL_DEFINITIONS, SCHEDULE_WRITE_TOOL_NAMES } from './mcpScheduleWriteToolDefs.ts';
+import { WEB_WRITE_TOOL_NAMES, webToolsForRole } from './mcpWebToolDefs.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -19,12 +26,14 @@ export interface ToolDefinition {
  * @param options.hasSchedulingOrPayroll Result of hasSchedulingOrPayrollCapability.
  *   When it is false, getTools omits the capability-gated tools, because the
  *   dispatcher denies them. When it is undefined, the capability has no effect.
+ * @param options.hasEditScheduling Result of hasEditSchedulingCapability.
+ *   When it is false, getTools omits the availability write tools.
  * @returns Array of tool definitions
  */
 export function getTools(
   restaurantId: string,
   userRole: string = 'viewer',
-  options: { hasSchedulingOrPayroll?: boolean } = {}
+  options: { hasSchedulingOrPayroll?: boolean; hasEditScheduling?: boolean } = {}
 ): ToolDefinition[] {
   const tools: ToolDefinition[] = [
     // Navigation tools - available to all users
@@ -271,6 +280,11 @@ export function getTools(
             type: 'boolean',
             description: 'Include per-employee cost breakdown (default: false)',
             default: false
+          },
+          include_inactive: {
+            type: 'boolean',
+            description: 'In the employee breakdown, also list inactive employees with 0 hours and 0 cost (default: false)',
+            default: false
           }
         },
         required: ['period']
@@ -280,7 +294,7 @@ export function getTools(
     // Schedule overview - available to all users
     {
       name: 'get_schedule_overview',
-      description: `Get overview of scheduled shifts and projected labor costs. Shows upcoming shifts and estimated labor cost based on scheduled hours. Each shift lists its conflicts: time off and availability (shown on the schedule grid), and overlap and short rest (checked in the shift editor). ${PAY_HIDDEN_TOOL_HINT}`,
+      description: `Get overview of scheduled shifts and projected labor costs. Shows upcoming shifts and estimated labor cost based on scheduled hours. Each shift lists its conflicts: time off and availability (shown on the schedule grid), and overlap and short rest (checked in the shift editor). A long period can return truncated: true; follow truncation_hint. To see later days, call again with period 'custom', start_date = next_start_date and the same end_date. next_start_date gives later days only: the shifts of partial_day that are not shown cannot be paged. ${PAY_HIDDEN_TOOL_HINT}`,
       parameters: {
         type: 'object',
         properties: {
@@ -326,6 +340,53 @@ export function getTools(
             description: 'Last day of the period (YYYY-MM-DD). The period is 31 days at most.'
           }
         }
+      }
+    },
+
+    {
+      name: 'find_coverage',
+      description:
+        'Find the employees who can work one shift slot, ranked. Use it for "who can cover this shift" and "who could use extra hours". ' +
+        'It uses the same rules as the shift editor and the schedule grid. ' +
+        'An employee with an overlapping shift, approved time off, or an availability conflict goes to "excluded" with the reason. ' +
+        `Other employees go to "candidates" with flags: short rest (less than ${MIN_REST_HOURS} h), pending time off, over the weekly hour cap, or more than ${MAX_CONSECUTIVE_DAYS} days in a row in the restaurant week. ` +
+        'Rank order: 1) position and area match (both, then position only, then area only); 2) fewer flags; 3) more hours left before max_weekly_hours; 4) fewer days in a row; 5) name. ' +
+        'Each candidate shows hours this week, hours left before and after the slot, days in a row (this count crosses the week edge), availability and time off. ' +
+        'The slot hours include any break. ' +
+        'All dates and times are restaurant local time, and the tz field names the zone. ' +
+        'If the text is too long, messages_omitted, excluded_cut or candidates_cut is true and the totals stay.',
+      parameters: {
+        type: 'object',
+        properties: {
+          date: {
+            type: 'string',
+            format: 'date',
+            description: 'Day the slot starts (YYYY-MM-DD, restaurant local).'
+          },
+          start: {
+            type: 'string',
+            description: 'Start time, HH:MM, 24-hour clock, restaurant local.'
+          },
+          end: {
+            type: 'string',
+            description: 'End time, HH:MM, restaurant local. An end before the start means the slot ends the next day. End must not equal start.'
+          },
+          position: {
+            type: 'string',
+            description: 'Position to match, for example "Server". It ranks; it does not filter.'
+          },
+          area: {
+            type: 'string',
+            description: 'Area to match, for example "FOH". It ranks; it does not filter.'
+          },
+          limit: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 100,
+            description: 'Maximum number of candidates to return. Default 25.'
+          }
+        },
+        required: ['date', 'start', 'end']
       }
     },
 
@@ -436,7 +497,7 @@ export function getTools(
       },
       {
         name: 'get_time_punches',
-        description: `List individual work periods (clock-in/clock-out pairs with computed hours and breaks deducted) for a date range. Shows who worked when, shift by shift. Returns parsed work periods (one row per shift), joined to employee name/position. Manager+owner only. ${PAY_HIDDEN_TOOL_HINT}`,
+        description: `List individual work periods (clock-in/clock-out pairs with computed hours and breaks deducted) for a date range. Shows who worked when, shift by shift. Returns parsed work periods (one row per shift), joined to employee name/position, with the clock-in and clock-out punch ids. Manager+owner only. ${PAY_HIDDEN_TOOL_HINT}`,
         parameters: {
           type: 'object',
           properties: {
@@ -472,6 +533,16 @@ export function getTools(
               type: 'integer',
               description: 'Max rows returned (default 50, max 200)',
               default: 50
+            },
+            include_open: {
+              type: 'boolean',
+              description: 'true: also list in open_shifts each employee who is clocked in now (no clock-out yet), with the hours so far. Only a clock-in inside the period and at most 16 h old counts. For a night shift that started yesterday, use a period that holds yesterday. Default false.',
+              default: false
+            },
+            include_punches: {
+              type: 'boolean',
+              description: 'true: also list in punches each raw punch of the period (newest first, up to limit) with its punch_id, also break punches and a double clock-in. Use these ids for update_time_punch and delete_time_punch. Default false.',
+              default: false
             }
           },
           required: ['period']
@@ -509,7 +580,7 @@ export function getTools(
       },
       {
         name: 'get_tip_summary',
-        description: 'Get tip pooling summary including daily splits, employee tip earnings, and dispute tracking. Shows approved, draft, and archived tip splits.',
+        description: 'Get tip pooling summary including daily splits, employee tip earnings, and dispute tracking. Shows approved, draft, and archived tip splits. eligible_with_hours_not_in_pool lists each tip-eligible employee with hours on a split day (restaurant time zone, field tz) who got no share and has no exclusion reason. It is null, with eligible_with_hours_not_in_pool_note, when the splits cover more than 62 days.',
         parameters: {
           type: 'object',
           properties: {
@@ -897,7 +968,8 @@ export function getTools(
           },
           required: ['rule_name', 'pattern_type', 'pattern_value', 'category_id']
         }
-      }
+      },
+      ...PUBLISH_TOOL_DEFINITIONS
     );
   }
 
@@ -920,15 +992,34 @@ export function getTools(
     });
   }
 
+  // Shift template tools. staff and kiosk never hold edit:scheduling, so the
+  // tools only add noise for them. The module checks the capability.
+  if (userRole !== 'staff' && userRole !== 'kiosk') {
+    tools.push(...SHIFT_TEMPLATE_TOOL_DEFINITIONS);
+  }
+
   // get_kpis exposes P&L-equivalent data (revenue, COGS, labor, prime cost,
   // margins). collaborator_operations_manager is explicitly excluded from
   // financial_intelligence/the P&L dashboard, so don't offer this tool to
   // the model for that role — canUseTool() denies it anyway, but omitting it
   // here avoids the AI assistant suggesting a tool call that will just be
   // rejected as TOOL_PERMISSION_DENIED.
-  const visible = options.hasSchedulingOrPayroll === false
-    ? tools.filter((tool) => !isCapabilityGatedTool(tool.name))
-    : tools;
+  // The availability tools have their own gate (canUseAvailabilityTool).
+  tools.push(...AVAILABILITY_TOOL_DEFINITIONS);
+  // The shift tools are for every role. The dispatcher gates them on
+  // edit:scheduling, so a custom area role with scheduling: manage sees them.
+  tools.push(...SCHEDULE_WRITE_TOOL_DEFINITIONS);
+  // The web-only tools (week templates, employees, punches, and more). The
+  // role decides which ones show. The dispatcher checks the gate again.
+  tools.push(...webToolsForRole(userRole));
+
+  const visible = tools.filter((tool) => {
+    if (options.hasSchedulingOrPayroll === false) {
+      if (isCapabilityGatedTool(tool.name) || tool.name === 'get_availability') return false;
+    }
+    if (options.hasEditScheduling === false && AVAILABILITY_WRITE_TOOLS.includes(tool.name)) return false;
+    return true;
+  });
 
   if (userRole === 'collaborator_operations_manager') {
     return visible.filter((tool) => tool.name !== 'get_kpis');
@@ -945,6 +1036,15 @@ export const WRITE_TOOLS: readonly string[] = [
   'batch_categorize_transactions',
   'batch_categorize_pos_sales',
   'create_categorization_rule',
+  // Literal names: mcpAvailabilityTools.ts imports this file, so a spread
+  // of AVAILABILITY_WRITE_TOOLS here can run before that module is ready.
+  'update_availability',
+  'add_availability_exception',
+  ...SHIFT_TEMPLATE_WRITE_TOOLS,
+  ...PUBLISH_WRITE_TOOL_NAMES,
+  ...SCHEDULE_WRITE_TOOL_NAMES,
+  // mcpWebToolDefs.ts has no runtime imports, so this spread is safe.
+  ...WEB_WRITE_TOOL_NAMES,
 ];
 
 /**
@@ -1000,7 +1100,8 @@ export function canUseTool(toolName: string, userRole: string): boolean {
     'list_categories',                  // Chart of accounts lookup - manager+
     'batch_categorize_transactions',    // Action: categorize bank txns - manager+
     'batch_categorize_pos_sales',       // Action: categorize POS sales - manager+
-    'create_categorization_rule'        // Action: create rules - manager+
+    'create_categorization_rule',       // Action: create rules - manager+
+    ...PUBLISH_TOOL_NAMES               // Publish and notification tools - manager+
   ];
 
   if (managerOwnerTools.includes(toolName)) {
@@ -1082,7 +1183,7 @@ export function requiredRoleFor(toolName: string): 'staff' | 'manager' | 'owner'
  * dispatcher gate must match that RLS predicate instead of a second,
  * independently-maintained role list.
  */
-export const CAPABILITY_GATED_TOOLS = ['get_labor_costs', 'get_schedule_overview', 'get_hourly_sales', 'get_scheduling_context'] as const;
+export const CAPABILITY_GATED_TOOLS = ['get_labor_costs', 'get_schedule_overview', 'get_hourly_sales', 'get_scheduling_context', 'find_coverage'] as const;
 
 type CapabilityRpcResult = { data: boolean | null; error: unknown };
 
@@ -1163,60 +1264,55 @@ export async function hasSchedulingOrPayrollCapability(
  * the view returns NULL pay, so the labor engine computes $0 for every
  * masked employee. The labor tools use this check to omit cost figures
  * instead of reporting a masked $0 as a real total. Fails closed and logs an
- * RPC failure, as hasSchedulingOrPayrollCapability does.
+ * RPC failure through hasCapability.
  */
 export async function hasPayRatesCapability(
   restaurantId: string,
   supabase: CapabilityCheckClient
 ): Promise<boolean> {
-  const result = await callCapabilityRpc(supabase, restaurantId, 'view:pay_rates');
-
-  if (result.error) {
-    console.error('hasPayRatesCapability: view:pay_rates RPC failed', {
-      restaurantId,
-      error: result.error,
-    });
-  }
-
-  return Boolean(result.data);
+  return hasCapability(restaurantId, supabase, 'view:pay_rates');
 }
 
 /**
- * Resolves view:pos_sales for the calling user. Fails closed and logs an RPC failure, as hasPayRatesCapability does.
+ * Resolves view:pos_sales for the calling user. Fails closed and logs an RPC failure through hasCapability.
  */
 export async function hasPosSalesCapability(
   restaurantId: string,
   supabase: CapabilityCheckClient
 ): Promise<boolean> {
-  const result = await callCapabilityRpc(supabase, restaurantId, 'view:pos_sales');
-
-  if (result.error) {
-    console.error('hasPosSalesCapability: view:pos_sales RPC failed', {
-      restaurantId,
-      error: result.error,
-    });
-  }
-
-  return Boolean(result.data);
+  return hasCapability(restaurantId, supabase, 'view:pos_sales');
 }
 
 /**
- * Resolves edit:scheduling for the calling user. Fails closed and logs an RPC failure, as hasPayRatesCapability does.
+ * Resolves edit:scheduling for the calling user. Fails closed and logs an RPC failure through hasCapability.
  */
 export async function hasEditSchedulingCapability(
   restaurantId: string,
   supabase: CapabilityCheckClient
 ): Promise<boolean> {
-  const result = await callCapabilityRpc(supabase, restaurantId, 'edit:scheduling');
+  return hasCapability(restaurantId, supabase, 'edit:scheduling');
+}
+
+/**
+ * Resolves one named capability for the calling user. Fails closed: an RPC error gives false,
+ * also when `data` is true. Only `data === true` without an error grants access. Logs an RPC failure.
+ */
+export async function hasCapability(
+  restaurantId: string,
+  supabase: CapabilityCheckClient,
+  capability: string
+): Promise<boolean> {
+  const result = await callCapabilityRpc(supabase, restaurantId, capability);
 
   if (result.error) {
-    console.error('hasEditSchedulingCapability: edit:scheduling RPC failed', {
+    console.error(`hasCapability: ${capability} RPC failed`, {
       restaurantId,
       error: result.error,
     });
+    return false;
   }
 
-  return Boolean(result.data);
+  return result.data === true;
 }
 
 /**

@@ -8,6 +8,7 @@ import { SearchableAccountSelector } from "@/components/banking/SearchableAccoun
 import { TransactionDetailSheet } from "./TransactionDetailSheet";
 import { BankAccountInfo } from "./BankAccountInfo";
 import { TransactionBadges } from "./TransactionBadges";
+import type { BankTransaction } from "@/hooks/useBankTransactions";
 
 interface Transaction {
   id: string;
@@ -133,7 +134,7 @@ export function TransactionCard({
       </Card>
       
       <TransactionDetailSheet
-        transaction={transaction as any}
+        transaction={transaction as BankTransaction}
         isOpen={isDetailOpen}
         onClose={() => setIsDetailOpen(false)}
       />

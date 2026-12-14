@@ -29,8 +29,8 @@ export function WelcomeModal({ open, onClose }: WelcomeModalProps) {
               variant="secondary"
               className="px-4 py-2 text-base bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200 border-emerald-200"
             >
-              <Clock className="mr-2 h-4 w-4" />
-              You're starting with Growth features FREE for 14 days
+              <Clock className="mr-2 h-4 w-4 shrink-0" />
+              Your first month is free
             </Badge>
           </div>
 
@@ -39,7 +39,7 @@ export function WelcomeModal({ open, onClose }: WelcomeModalProps) {
               Welcome to EasyShiftHQ
             </DialogTitle>
             <DialogDescription className="text-base mt-2">
-              After your trial, choose the plan that fits your restaurant. No credit card required to start.
+              Growth features are included. After your first month, choose the plan that fits your restaurant. No credit card required to start.
             </DialogDescription>
           </div>
         </DialogHeader>

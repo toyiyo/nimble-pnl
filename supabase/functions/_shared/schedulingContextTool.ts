@@ -23,6 +23,8 @@ import {
   buildTimeOff,
   fitToLimit,
   localDate,
+  mondayOfYmd,
+  periodWeeks,
   NEEDS_EDIT_SCHEDULING,
   type EmployeeRow,
   type ExceptionRow,
@@ -51,17 +53,15 @@ const SHIFT_PAGE = 1000;
 const SHIFT_PAGE_MAX = 10;
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
+// The employee join gives the area for the coverage match and the position for
+// position_mismatch. It also holds inactive employees, the same as the planner UI.
 const SHIFT_COLUMNS =
-  "id, employee_id, start_time, end_time, break_duration, position, status, is_published, shift_template_id";
-
-function mondayOf(ymd: string): string {
-  const dow = new Date(`${ymd}T00:00:00Z`).getUTCDay();
-  return addDaysToDateStr(ymd, -((dow + 6) % 7));
-}
+  "id, employee_id, start_time, end_time, break_duration, position, status, is_published, shift_template_id, " +
+  "employee:employees(area, position)";
 
 /** The current restaurant week, Monday to Sunday, in the restaurant time zone. */
 export function restaurantWeek(now: Date, tz: string): Period {
-  const start = mondayOf(ymdInTimeZone(now, tz));
+  const start = mondayOfYmd(ymdInTimeZone(now, tz));
   return { start, end: addDaysToDateStr(start, 6) };
 }
 
@@ -99,12 +99,6 @@ function resolvePeriod(
   ) + 1;
   if (days > MAX_DAYS) return { error: `The period must be ${MAX_DAYS} days or less.` };
   return { start, end };
-}
-
-function weeksIn(period: Period): string[] {
-  const weeks: string[] = [];
-  for (let w = mondayOf(period.start); w <= period.end; w = addDaysToDateStr(w, 7)) weeks.push(w);
-  return weeks;
 }
 
 function must<T>(res: { data: T | null; error: { message: string } | null }, label: string): T {
@@ -151,7 +145,7 @@ export async function runGetSchedulingContext(
   const bounds = restaurantDayBounds(period.start, period.end, tz);
   const startIso = bounds.start.toISOString();
   const endIso = bounds.end.toISOString();
-  const weeks = weeksIn(period);
+  const weeks = periodWeeks(period);
 
   const [payRates, posSales, canEdit] = await Promise.all([
     hasPayRatesCapability(restaurantId, supabase),
@@ -199,8 +193,9 @@ export async function runGetSchedulingContext(
       .in("status", ["approved", "pending"]).limit(CAPS.time_off),
     table("time_off_requests", "employee_id, start_date, end_date, status, reason")
       .eq("status", "pending").limit(CAPS.pending_time_off),
-    table("shift_templates", "id, name, days, start_time, end_time, capacity, position, is_active")
-      .eq("is_active", true),
+    // A fixed order: the coverage match gives a tie to the first template.
+    table("shift_templates", "id, name, days, start_time, end_time, capacity, position, area, is_active")
+      .eq("is_active", true).order("start_time", { ascending: true }).order("id", { ascending: true }),
     settingsP,
     table("schedule_publications", "week_start_date, published_at").in("week_start_date", weeks),
     canEdit
@@ -243,7 +238,7 @@ export async function runGetSchedulingContext(
   const liveByWeek = new Map<string, ShiftRow[]>();
   for (const s of shifts) {
     if (s.status === "cancelled") continue;
-    const w = mondayOf(localDate(s.start_time, tz));
+    const w = mondayOfYmd(localDate(s.start_time, tz));
     const list = liveByWeek.get(w);
     if (list) list.push(s);
     else liveByWeek.set(w, [s]);
@@ -264,7 +259,8 @@ export async function runGetSchedulingContext(
 
   const ctx = {
     period: { start: period.start, end: period.end, timezone: tz },
-    roster: buildRoster(employees, shifts, new Set(recurring.map((r) => r.employee_id)), period),
+    roster: buildRoster(employees, shifts, new Set(recurring.map((r) => r.employee_id)), period, tz,
+      { shiftsTruncated: shiftsRes.truncated }),
     availability: buildAvailability(employees, recurring, exceptions, tz, period),
     conflicts: buildConflictList(shifts, conflictIndex, tz),
     conflicted_shift_count: conflictedShiftCount,

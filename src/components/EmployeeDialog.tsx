@@ -42,13 +42,14 @@ import { deriveDefaultAvailability } from '@/lib/availabilityDefaults';
 import { useShiftTemplates } from '@/hooks/useShiftTemplates';
 import { useBulkSetAvailability } from '@/hooks/useBulkSetAvailability';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
-import { convertAvailabilityWindowsToUtc } from '@/lib/availabilityTimeUtils';
+import { toAvailabilityWindows } from '@/lib/availabilityTimeUtils';
 import { isActiveForStatus } from '@/utils/employeeFilters';
 import { useRestaurantMembers, findMemberByEmail } from '@/hooks/useRestaurantMembers';
 import { EmployeeAppAccessRow } from '@/components/employees/EmployeeAppAccessRow';
 import type { RoleWithGrants } from '@/hooks/useRoles';
 import { ROLE_METADATA } from '@/lib/permissions/definitions';
 import { CUSTOM_ROLE } from '@/lib/permissions/invitations';
+import { defaultTipEligibleForPosition } from '@/utils/tipParticipants';
 
 interface EmployeeDialogProps {
   open: boolean;
@@ -131,6 +132,10 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
     selectedRestaurant?.restaurant_id === restaurantId ? selectedRestaurant.role : null;
   const [phone, setPhone] = useState('');
   const [position, setPosition] = useState('Server');
+  // "Shares in tips". For a new employee it follows the position until the
+  // user sets it by hand.
+  const [tipEligible, setTipEligible] = useState(true);
+  const [tipEligibleTouched, setTipEligibleTouched] = useState(false);
   const [area, setArea] = useState('');
   const [employmentType, setEmploymentType] = useState<EmploymentType>('full_time');
   const [dateOfBirth, setDateOfBirth] = useState('');
@@ -270,6 +275,8 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
       setEmail(employee.email || '');
       setPhone(employee.phone || '');
       setPosition(employee.position);
+      setTipEligible(employee.tip_eligible ?? true);
+      setTipEligibleTouched(true);
       setArea(employee.area || '');
       setEmploymentType(employee.employment_type || 'full_time');
       setDateOfBirth(employee.date_of_birth || '');
@@ -323,6 +330,8 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
     setLinkToExisting(false);
     setPhone('');
     setPosition('Server');
+    setTipEligible(defaultTipEligibleForPosition('Server'));
+    setTipEligibleTouched(false);
     setArea('');
     setEmploymentType('full_time');
     setDateOfBirth('');
@@ -464,11 +473,11 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
           payload: historyPayload,
           effectiveDate: historyEffectiveDate,
         });
-      } catch (historyError: any) {
+      } catch (historyError: unknown) {
         console.error('Error recording compensation history:', historyError);
         toast({
           title: 'Compensation history not saved',
-          description: historyError?.message || 'Please retry saving the new rate.',
+          description: (historyError as Error)?.message || 'Please retry saving the new rate.',
           variant: 'destructive',
         });
         setPendingCompChange({
@@ -486,7 +495,7 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
           await bulkSetAvailability.mutateAsync({
             restaurantId,
             employeeIds: [newEmployee.id],
-            availability: convertAvailabilityWindowsToUtc(availabilityGrid, restaurantTimezone),
+            availability: toAvailabilityWindows(availabilityGrid),
           });
         } catch {
           toast({
@@ -695,6 +704,7 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
       email: email || undefined,
       phone: phone || undefined,
       position,
+      tip_eligible: tipEligible,
       area: area.trim() || null,
       employment_type: employmentType,
       // See resolveDateOfBirthForSubmit for the undefined-vs-null rule.
@@ -709,9 +719,12 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
       compensation_type: compensationType,
       is_exempt: isExempt,
       hourly_rate: hourlyRateInCents,
-      salary_amount: salaryAmountInCents,
-      pay_period_type: compensationType === 'salary' ? payPeriodType : undefined,
-      allocate_daily: compensationType === 'salary' ? allocateDaily : undefined,
+      // A type other than salary sends null for the salary fields, so a save
+      // also clears an old stale value (Bug 1). The DB trigger
+      // clear_stale_salary_fields does the same on a type change.
+      salary_amount: compensationType === 'salary' ? salaryAmountInCents : null,
+      pay_period_type: compensationType === 'salary' ? payPeriodType : null,
+      allocate_daily: compensationType === 'salary' ? allocateDaily : null,
       contractor_payment_amount: contractorAmountInCents,
       contractor_payment_interval: compensationType === 'contractor' ? contractorPaymentInterval : undefined,
       daily_rate_amount: dailyRateAmountInCents,
@@ -791,11 +804,11 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
       setIsEffectiveDateModalOpen(false);
       onOpenChange(false);
       resetForm();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error applying compensation change', error);
       toast({
         title: 'Unable to save new rate',
-        description: error?.message || 'Please try again.',
+        description: (error as Error)?.message || 'Please try again.',
         variant: 'destructive',
       });
     } finally {
@@ -840,8 +853,31 @@ export const EmployeeDialog = ({ open, onOpenChange, employee, restaurantId }: E
                 <PositionCombobox
                   restaurantId={restaurantId}
                   value={position}
-                  onValueChange={setPosition}
+                  onValueChange={(next) => {
+                    setPosition(next);
+                    if (!tipEligibleTouched) setTipEligible(defaultTipEligibleForPosition(next));
+                  }}
                   placeholder="Select or type a position..."
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border border-border/40 bg-muted/30 p-3">
+                <div className="space-y-0.5">
+                  <Label htmlFor="tipEligible" className="text-[14px] font-medium text-foreground cursor-pointer">
+                    Shares in tips
+                  </Label>
+                  <p className="text-[13px] text-muted-foreground">
+                    Tip splits add this person on each day they have hours.
+                  </p>
+                </div>
+                <Switch
+                  id="tipEligible"
+                  checked={tipEligible}
+                  onCheckedChange={(checked) => {
+                    setTipEligible(checked);
+                    setTipEligibleTouched(true);
+                  }}
+                  className="data-[state=checked]:bg-foreground"
                 />
               </div>
 

@@ -13,6 +13,13 @@ import {
   type CapabilityCheckClient,
 } from '../../supabase/functions/_shared/tools-registry';
 import { PAY_HIDDEN_TOOL_HINT } from '../../supabase/functions/_shared/payHidden';
+import {
+  SCHEDULE_WRITE_TOOL_DEFINITIONS,
+  SCHEDULE_WRITE_TOOL_NAMES,
+  isMcpOnlyTool,
+  isScheduleWriteTool,
+} from '../../supabase/functions/_shared/mcpScheduleWriteTools';
+import { isWebTool } from '../../supabase/functions/_shared/mcpWebToolDefs';
 
 type RpcResult = { data: boolean | null; error: unknown };
 
@@ -207,9 +214,9 @@ describe('tools-registry: get_labor_costs / get_schedule_overview are capability
   // view:payroll` (see the self-scoped-employee-data migration), so the
   // dispatcher must gate the tools on the same capability rather than a
   // second hard-coded role list that could drift from RLS.
-  it('lists exactly the four labor and schedule tools as capability-gated', () => {
+  it('lists exactly the five labor and schedule tools as capability-gated', () => {
     expect([...CAPABILITY_GATED_TOOLS].sort()).toEqual(
-      ['get_hourly_sales', 'get_labor_costs', 'get_schedule_overview', 'get_scheduling_context'].sort(),
+      ['find_coverage', 'get_hourly_sales', 'get_labor_costs', 'get_schedule_overview', 'get_scheduling_context'].sort(),
     );
   });
 
@@ -563,7 +570,10 @@ describe('tools-registry: every dispatcher case has a registry entry', () => {
     const src = readFileSync(resolve(__dirname, '../../supabase/functions/ai-execute-tool/index.ts'), 'utf8');
     const switchBody = src.slice(src.indexOf('switch (tool_name) {'));
     const cases = [...switchBody.matchAll(/^\s+case '([a-z_]+)':/gm)].map((m) => m[1]);
-    const registered = getTools('rest-1', 'owner').map((t) => t.name);
+    // The schedule tools and the web tools use one dispatch line before the switch.
+    const registered = getTools('rest-1', 'owner')
+      .map((t) => t.name)
+      .filter((name) => !isMcpOnlyTool(name) && !isWebTool(name));
     expect(cases.length).toBeGreaterThan(20);
     expect([...cases].sort()).toEqual([...registered].sort());
   });
@@ -613,4 +623,93 @@ describe('tools-registry: list_categories', () => {
       expect(text).toContain('list_categories');
     },
   );
+});
+
+describe('tools-registry: get_schedule_overview tells the model how to page a cut result', () => {
+  it('names truncated: true and the custom-period call in the description', () => {
+    const tool = getTools('rest-1', 'owner', { hasSchedulingOrPayroll: true })
+      .find((t) => t.name === 'get_schedule_overview');
+    expect(tool).toBeDefined();
+    expect(tool!.description).toContain('truncated: true');
+    expect(tool!.description).toContain("period 'custom', start_date = next_start_date and the same end_date");
+    expect(tool!.description).toContain('truncation_hint');
+    // next_start_date does not page the shifts of a partial day that are not shown.
+    expect(tool!.description).toContain('next_start_date gives later days only');
+  });
+});
+
+describe('tools-registry: publish and notification tools', () => {
+  const names = ['publish_week', 'get_week_change_log', 'get_pending_notifications'];
+
+  it.each(names)('lists %s for owner and manager, not for staff or chef', (name) => {
+    expect(getTools('r1', 'owner').some((t) => t.name === name)).toBe(true);
+    expect(getTools('r1', 'manager').some((t) => t.name === name)).toBe(true);
+    expect(getTools('r1', 'staff').some((t) => t.name === name)).toBe(false);
+    expect(getTools('r1', 'chef').some((t) => t.name === name)).toBe(false);
+  });
+
+  it.each(names)('gates %s on manager', (name) => {
+    expect(requiredRoleFor(name)).toBe('manager');
+    expect(canUseTool(name, 'staff')).toBe(false);
+    expect(canUseTool(name, 'collaborator_operations_manager')).toBe(false);
+  });
+
+  it('marks publish_week, and only publish_week, as a write tool', () => {
+    expect(WRITE_TOOLS).toContain('publish_week');
+    expect(WRITE_TOOLS).not.toContain('get_week_change_log');
+    expect(WRITE_TOOLS).not.toContain('get_pending_notifications');
+  });
+
+  it('requires week_start for publish_week and get_week_change_log only', () => {
+    expect(missingRequiredArgs('publish_week', {})).toEqual(['week_start']);
+    expect(missingRequiredArgs('get_week_change_log', {})).toEqual(['week_start']);
+    expect(missingRequiredArgs('get_pending_notifications', {})).toEqual([]);
+  });
+
+  it('rejects a non-boolean confirmed flag for publish_week', () => {
+    expect(nonBooleanFlagArgs({ week_start: '2030-01-07', confirmed: 'true' })).toEqual(['confirmed']);
+  });
+});
+
+describe('tools-registry: MCP shift write tools (T10)', () => {
+  const ALL_FOUR = ['update_shift', 'delete_shift', 'create_shift', 'simulate_schedule_change'];
+
+  it('lists the 3 writes in SCHEDULE_WRITE_TOOL_NAMES and WRITE_TOOLS, but not simulate', () => {
+    expect([...SCHEDULE_WRITE_TOOL_NAMES].sort()).toEqual(['create_shift', 'delete_shift', 'update_shift']);
+    for (const name of SCHEDULE_WRITE_TOOL_NAMES) expect(WRITE_TOOLS).toContain(name);
+    expect(WRITE_TOOLS).not.toContain('simulate_schedule_change');
+  });
+
+  it('has 4 definitions', () => {
+    expect(SCHEDULE_WRITE_TOOL_DEFINITIONS.map((t) => t.name).sort()).toEqual([...ALL_FOUR].sort());
+  });
+
+  it.each(ALL_ROLES)('getTools offers the 4 tools to %s (the dispatcher gates edit:scheduling)', (role) => {
+    const names = getTools('', role).map((t) => t.name);
+    for (const name of ALL_FOUR) expect(names).toContain(name);
+  });
+
+  it('getTools offers the 4 tools to a manager', () => {
+    const names = getTools('', 'manager').map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(ALL_FOUR));
+  });
+
+  it('isScheduleWriteTool is true for the 3 writes only; isMcpOnlyTool covers all 4', () => {
+    expect(isScheduleWriteTool('update_shift')).toBe(true);
+    expect(isScheduleWriteTool('simulate_schedule_change')).toBe(false);
+    expect(isScheduleWriteTool('get_kpis')).toBe(false);
+    for (const name of ALL_FOUR) expect(isMcpOnlyTool(name)).toBe(true);
+    expect(isMcpOnlyTool('get_kpis')).toBe(false);
+  });
+
+  it('missingRequiredArgs accepts notify: false and asks for the contract fields', () => {
+    expect(missingRequiredArgs('update_shift', { shift_id: 's1', notify: false })).toEqual([]);
+    expect(missingRequiredArgs('delete_shift', {})).toEqual(['shift_id', 'notify']);
+    expect(missingRequiredArgs('create_shift', { notify: true }).sort()).toEqual(['employee_id', 'end', 'position', 'start']);
+    expect(missingRequiredArgs('simulate_schedule_change', { changes: [] })).toEqual(['changes']);
+  });
+
+  it('canUseTool denies the 4 tools: the dispatcher gates them on edit:scheduling first', () => {
+    for (const name of ALL_FOUR) expect(canUseTool(name, 'owner')).toBe(false);
+  });
 });

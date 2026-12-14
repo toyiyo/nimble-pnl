@@ -35,7 +35,7 @@ import { safeTz } from '@/lib/restaurantClock';
 import { formatDayLabel, formatLocalDateInTz } from '@/lib/shiftInterval';
 
 import { cn } from '@/lib/utils';
-import { hiddenParam, plannerAreaParam, viewParam } from '@/lib/schedulingUrlParams';
+import { dayParam, hiddenParam, plannerAreaParam, viewParam } from '@/lib/schedulingUrlParams';
 import { getTemplateAreas, UNASSIGNED } from '@/lib/templateAreaGrouping';
 import { computeAllocationStatuses, type AllocationStatus } from '@/lib/shiftAllocation';
 
@@ -184,6 +184,14 @@ export function ShiftPlannerTab({
     tz: restaurantTimezone,
   });
 
+  // "Today" moves to the current week and deletes the timeline's `day` param.
+  // With no `day`, the timeline selects today when today is in the week.
+  const [, setTimelineDay] = useSearchParamState(dayParam);
+  const handleToday = useCallback(() => {
+    goToToday();
+    setTimelineDay(dayParam.fallback);
+  }, [goToToday, setTimelineDay]);
+
   const renderGridDayFooter = useMemo(() => {
     if (!dailyLaborPercent) return undefined;
     return (day: string) => (
@@ -259,8 +267,9 @@ export function ShiftPlannerTab({
         exceptions,
         weekStart,
         employees.map((e) => e.id),
+        restaurantTimezone,
       ),
-    [availability, exceptions, weekStart, employees],
+    [availability, exceptions, weekStart, employees, restaurantTimezone],
   );
 
   // Read-time conflict index (time-off + availability) for the persistent
@@ -866,7 +875,7 @@ export function ShiftPlannerTab({
         totalHours={totalHours}
         onPrevWeek={goToPrevWeek}
         onNextWeek={goToNextWeek}
-        onToday={goToToday}
+        onToday={handleToday}
         onExport={handleExport}
         onGenerate={() => setGenerateDialogOpen(true)}
         isGenerating={generateSchedule.isPending}
@@ -1167,7 +1176,6 @@ export function ShiftPlannerTab({
       <AvailabilityConflictDialog
         open={conflictDialogData !== null}
         data={conflictDialogData}
-        timezone={restaurantTimezone}
         onConfirm={handleConflictConfirm}
         onCancel={handleConflictCancel}
       />

@@ -54,7 +54,7 @@ function buildOCRRequestBody(
   modelId: string,
   systemPrompt: string,
   imageData: string
-): any {
+) {
   return {
     model: modelId,
     messages: [

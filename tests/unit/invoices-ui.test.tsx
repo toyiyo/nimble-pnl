@@ -3,9 +3,15 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import Invoices from "@/pages/Invoices";
+import type { Invoice } from "@/hooks/useInvoices";
+
+// A partial invoice for the list fixtures. The nested customer is partial too.
+type MockInvoice = Partial<Omit<Invoice, "customers">> & {
+  customers?: Partial<Invoice["customers"]>;
+};
 
 const navigateMock = vi.fn();
-let mockInvoices: any[] = [];
+let mockInvoices: MockInvoice[] = [];
 let mockRole = "owner";
 
 vi.mock("react-router-dom", async () => {

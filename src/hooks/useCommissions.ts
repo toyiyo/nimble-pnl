@@ -4,6 +4,7 @@ import type { Database, Json } from '@/integrations/supabase/types';
 
 import { mergeCommissionLinesResults } from '@/lib/commissions/mergeCommissionLines';
 import { stableStringify } from '@/utils/tipSettingsSync';
+import { asPagedRows, fetchAllRows } from '@/utils/fetchAllRows';
 
 import { fetchCommissionWindows } from '../../supabase/functions/_shared/labor/payrollPeriod';
 
@@ -155,14 +156,27 @@ export function useCommissionRules(restaurantId: string | undefined) {
   return useQuery({
     queryKey: commissionKeys.rules(restaurantId),
     queryFn: async (): Promise<CommissionRule[]> => {
-      const { data, error } = await supabase
-        .from('commission_rules')
-        .select('id, item_name, item_key, rate_type, rate, effective_from')
-        .eq('restaurant_id', requireRestaurantId(restaurantId))
-        .order('item_name', { ascending: true })
-        .order('effective_from', { ascending: false });
-      if (error) throw error;
-      return (data ?? []) as CommissionRule[];
+      const id = requireRestaurantId(restaurantId);
+      // PostgREST returns at most 1,000 rows for one request. Each rate change
+      // adds a version, so read all pages. The `id` order makes each page
+      // boundary deterministic.
+      const { rows, capped } = await fetchAllRows<CommissionRule>((from, to) =>
+        asPagedRows<CommissionRule>(
+          supabase
+            .from('commission_rules')
+            .select('id, item_name, item_key, rate_type, rate, effective_from')
+            .eq('restaurant_id', id)
+            .order('item_name', { ascending: true })
+            .order('effective_from', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, to),
+        ),
+      );
+      // A capped list drops rules that get_commission_lines still pays.
+      if (capped) {
+        throw new Error('The commission rule list is incomplete: the query hit the page cap.');
+      }
+      return rows;
     },
     enabled: !!restaurantId,
     ...FRESH_QUERY,

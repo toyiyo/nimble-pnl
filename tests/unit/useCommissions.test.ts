@@ -39,12 +39,19 @@ function wrapperFor(client: QueryClient) {
   };
 }
 
-function rulesStub(data: unknown, error: unknown = null) {
-  const order2 = vi.fn(async () => ({ data, error }));
+/**
+ * A `commission_rules` read stub. Each call of `range` returns the next page.
+ * One `data` value gives one page.
+ */
+function rulesStub(data: unknown, error: unknown = null, pages?: unknown[][]) {
+  const queue = pages ? [...pages] : [data as unknown[]];
+  const range = vi.fn(async () => ({ data: error ? null : (queue.shift() ?? []), error }));
+  const order3 = vi.fn(() => ({ range }));
+  const order2 = vi.fn(() => ({ order: order3 }));
   const order1 = vi.fn(() => ({ order: order2 }));
   const eq = vi.fn(() => ({ order: order1 }));
   const select = vi.fn(() => ({ eq }));
-  return { stub: { select }, select, eq };
+  return { stub: { select }, select, eq, order3, range };
 }
 
 function upsertStub(error: unknown = null) {
@@ -110,6 +117,41 @@ describe('useCommissionRules', () => {
     expect(mockSupabase.from).toHaveBeenCalledWith('commission_rules');
     expect(eq).toHaveBeenCalledWith('restaurant_id', RID);
     expect(client.getQueryState(['commissions', RID, 'rules'])).toBeDefined();
+  });
+
+  it('reads every page of the rule history (more than 1,000 rows)', async () => {
+    const row = (i: number) => ({
+      id: `r${i}`,
+      item_name: `Item ${String(i).padStart(4, '0')}`,
+      item_key: null,
+      rate_type: 'flat',
+      rate: 1,
+      effective_from: '2026-12-07',
+    });
+    const page1 = Array.from({ length: 1000 }, (_, i) => row(i));
+    const page2 = [row(1000), row(1001)];
+    const { stub, order3, range } = rulesStub(null, null, [page1, page2]);
+    mockSupabase.from.mockReturnValue(stub);
+    const client = createClient();
+    const { result } = renderHook(() => useCommissionRules(RID), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.data).toHaveLength(1002));
+    expect(result.current.data?.[1001].id).toBe('r1001');
+    expect(order3).toHaveBeenCalledWith('id', { ascending: true });
+    expect(range).toHaveBeenNthCalledWith(1, 0, 999);
+    expect(range).toHaveBeenNthCalledWith(2, 1000, 1999);
+  });
+
+  it('throws when the rule history hits the page cap', async () => {
+    const full = Array.from({ length: 1000 }, (_, i) => ({ id: `r${i}` }));
+    const { stub } = rulesStub(null, null, Array.from({ length: 20 }, () => full));
+    mockSupabase.from.mockReturnValue(stub);
+    const client = createClient();
+    const { result } = renderHook(() => useCommissionRules(RID), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
   });
 
   it('throws the read error', async () => {

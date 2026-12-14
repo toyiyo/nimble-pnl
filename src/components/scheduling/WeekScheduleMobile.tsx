@@ -1,4 +1,4 @@
-import { format, isToday as isDateToday } from 'date-fns';
+import { format } from 'date-fns';
 import { Edit, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -6,6 +6,7 @@ import { formatLocalDate } from '@/lib/shiftInterval';
 import { useSearchParamState } from '@/hooks/useSearchParamState';
 import { dayParam } from '@/lib/schedulingUrlParams';
 import { pickDefaultMobileDay } from '@/lib/scheduleMobile';
+import { describeHourException, type HourException } from '@/lib/hourExceptions';
 import { type WeekAvailabilitySummary } from '@/lib/effectiveAvailability';
 import type { EmployeeWeekTimeOff } from '@/lib/scheduleTimeOff';
 import { SchedulingTimeOffCellContent } from '@/pages/SchedulingTimeOffCellContent';
@@ -28,6 +29,10 @@ export interface WeekScheduleMobileProps {
   onEditShift: (shift: Shift) => void;
   onDeleteShift: (shift: Shift) => void;
   onToggleSelectShift: (shiftId: string) => void;
+  /** Hour exceptions for the week, keyed by local day key (YYYY-MM-DD). */
+  exceptionsByDay: Map<string, HourException>;
+  /** Today in the restaurant time zone (YYYY-MM-DD). Drives the today dot. */
+  restaurantToday: string;
 }
 
 function initialsFor(name: string): string {
@@ -38,15 +43,26 @@ interface DayPickerStripProps {
   weekDays: Date[];
   selectedDayIndex: number;
   onSelect: (index: number) => void;
+  exceptionsByDay: Map<string, HourException>;
+  restaurantToday: string;
 }
 
-function DayPickerStrip({ weekDays, selectedDayIndex, onSelect }: Readonly<DayPickerStripProps>) {
+function DayPickerStrip({
+  weekDays,
+  selectedDayIndex,
+  onSelect,
+  exceptionsByDay,
+  restaurantToday,
+}: Readonly<DayPickerStripProps>) {
   return (
     <div className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm border-b border-border/40 px-2 py-2">
       <div className="flex gap-1.5 overflow-x-auto">
         {weekDays.map((day, index) => {
-          const dayIsToday = isDateToday(day);
+          const dayKey = formatLocalDate(day);
+          const dayIsToday = dayKey === restaurantToday;
+          const exception = exceptionsByDay.get(dayKey);
           const isSelected = index === selectedDayIndex;
+          const dayLabel = format(day, 'EEE d');
           return (
             <button
               key={day.toISOString()}
@@ -54,7 +70,7 @@ function DayPickerStrip({ weekDays, selectedDayIndex, onSelect }: Readonly<DayPi
               onClick={() => onSelect(index)}
               aria-pressed={isSelected}
               aria-current={dayIsToday ? 'date' : undefined}
-              aria-label={format(day, 'EEE d')}
+              aria-label={exception ? `${dayLabel}, ${describeHourException(exception)}` : dayLabel}
               className={cn(
                 'flex flex-col items-center justify-center min-h-11 min-w-[44px] px-2 py-1 rounded-lg text-xs font-medium shrink-0 transition-colors',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -64,12 +80,45 @@ function DayPickerStrip({ weekDays, selectedDayIndex, onSelect }: Readonly<DayPi
               <span>{format(day, 'EEE')}</span>
               <span className="text-sm font-semibold">{format(day, 'd')}</span>
               {dayIsToday && (
-                <span aria-hidden="true" className="h-1 w-1 rounded-full bg-primary mt-0.5" />
+                <span
+                  aria-hidden="true"
+                  data-testid="mobile-today-dot"
+                  className="h-1 w-1 rounded-full bg-primary mt-0.5"
+                />
+              )}
+              {exception && (
+                <span
+                  aria-hidden="true"
+                  data-testid="mobile-exception-bar"
+                  className={cn(
+                    'h-0.5 w-3 rounded-full mt-0.5',
+                    exception.kind === 'closed' ? 'bg-destructive-strong' : 'bg-warning-strong',
+                  )}
+                />
               )}
             </button>
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function SelectedDayException({ exception }: Readonly<{ exception: HourException }>) {
+  const label = exception.label?.trim();
+  return (
+    <div data-testid="mobile-day-exception" className="flex items-center gap-2 min-w-0">
+      <span
+        className={cn(
+          'inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-medium shrink-0',
+          exception.kind === 'closed'
+            ? 'bg-destructive/10 text-destructive-strong'
+            : 'bg-warning/10 text-warning-strong',
+        )}
+      >
+        {describeHourException(exception)}
+      </span>
+      {label && <span className="text-[13px] text-muted-foreground truncate">{label}</span>}
     </div>
   );
 }
@@ -255,6 +304,8 @@ export function WeekScheduleMobile({
   onEditShift,
   onDeleteShift,
   onToggleSelectShift,
+  exceptionsByDay,
+  restaurantToday,
 }: Readonly<WeekScheduleMobileProps>) {
   const [dayParamValue, setDayParam] = useSearchParamState(dayParam);
   const paramIndex = dayParamValue
@@ -274,6 +325,7 @@ export function WeekScheduleMobile({
   }
 
   const selectedDayKey = formatLocalDate(selectedDay);
+  const selectedDayException = exceptionsByDay.get(selectedDayKey);
 
   return (
     <div data-testid="week-schedule-mobile" className="md:hidden">
@@ -281,8 +333,11 @@ export function WeekScheduleMobile({
         weekDays={weekDays}
         selectedDayIndex={selectedDayIndex}
         onSelect={setSelectedDayIndex}
+        exceptionsByDay={exceptionsByDay}
+        restaurantToday={restaurantToday}
       />
       <div className="p-3 space-y-3">
+        {selectedDayException && <SelectedDayException exception={selectedDayException} />}
         {employees.length === 0 ? (
           <p className="text-center py-10 text-sm text-muted-foreground">
             No team members to show.

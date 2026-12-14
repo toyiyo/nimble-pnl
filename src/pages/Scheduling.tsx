@@ -1699,6 +1699,8 @@ const Scheduling = () => {
               onEditShift={handleEditShift}
               onDeleteShift={handleDeleteShift}
               onToggleSelectShift={toggleShiftSelection}
+              exceptionsByDay={hourExceptionsByDay}
+              restaurantToday={restaurantToday}
             />
             </>
           )}

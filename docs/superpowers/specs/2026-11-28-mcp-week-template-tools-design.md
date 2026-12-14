@@ -1,230 +1,221 @@
-# MCP week template tools: design
+# Week template apply: follow-up to PR #908 (design, revision 2)
 
-Date: 2026-11-28. Branch: `claude/zen-ramanujan-yv5jhi`. Status: waiting for approval.
+Date: 2026-12-14. Branch: `claude/zen-ramanujan-yv5jhi`.
+Revision 1 (2026-11-28) planned the tools from zero. PR #908 shipped them on
+2026-12-08. This revision closes only the gaps that #908 left.
 
-## Problem
+## 1. What #908 shipped (cited)
 
-A manager does not apply a week template over a week, because the manager
-cannot see which manual edits the apply loses. The MCP connector has no week
-template tools. The app applies a template with no preview.
+- Four MCP tools in `supabase/functions/_shared/mcpWeekTemplateTools.ts`:
+  `list_week_templates`, `get_week_template` (`:380`),
+  `update_week_template` (`:395`), `apply_week_template`.
+- The apply preview reads the shifts near the week (`:460`), hashes them
+  (`:472`), and plans in TypeScript with `planApply` (`:490`). The confirm
+  calls `mcp_apply_week_template` (`:624`).
+- `mcp_apply_week_template`
+  (`supabase/migrations/20261208190000_mcp_apply_week_template_overlap_read.sql`)
+  takes a lock for each restaurant (`:67`) and the employee activity locks
+  (`:73`). It locks the read range `FOR UPDATE` (`:100`), compares the
+  (id, updated_at) set with the preview (`:115`), checks the template
+  `updated_at` (`:88`), and compares the insert count with the preview
+  (`:196`).
+- The Week Templates tab still calls `apply_schedule_plan_template`
+  (`src/hooks/useSchedulePlanTemplates.ts:146`). That function takes no lock
+  and checks no expected state
+  (`supabase/migrations/20261006120000_editable_week_templates.sql:250`).
 
-## Current behavior (cited)
+## 2. Gaps
 
-- Templates live in `schedule_plan_templates` as one JSONB array of shifts
-  (`supabase/migrations/20260328100000_schedule_plan_templates.sql:4`). Each
-  shift has `day_offset` (0 = Monday), `start_time`, `end_time` as
-  restaurant-local wall clocks, `break_duration`, `position`, `employee_id`,
-  `employee_name`, `notes` (`src/types/scheduling.ts:319`). The shifts have no
-  stable id.
-- `update_schedule_plan_template` writes the full array with a compare-and-set
-  on `updated_at`
-  (`supabase/migrations/20261006120000_editable_week_templates.sql:186`). It
-  calls `validate_schedule_plan_template_shifts`.
-- `apply_schedule_plan_template` takes instants that the **client** computes
-  (`supabase/migrations/20261006120000_editable_week_templates.sql:250`). The
-  wall-clock to instant step runs only in the browser:
-  `buildShiftsFromTemplate` (`src/lib/schedulePlanTemplates.ts:111`) and
-  `templateWeekBounds` (`src/lib/schedulePlanTemplates.ts:161`), called from
-  `src/hooks/useSchedulePlanTemplates.ts:135` and `:143`.
-- `replace` deletes every unlocked shift in the week
-  (`20261006120000_editable_week_templates.sql:283`), then inserts every
-  template shift for active employees (`:309`). An equal shift is deleted and
-  inserted again, so a second apply is not a no-op. `merge` inserts only when
-  the employee has no overlapping shift (`:310`).
-- New shifts get `status = 'scheduled'`, `is_published = false` (`:302`).
-- The `log_shift_changes` trigger writes a `schedule_change_logs` row when a
-  published shift is updated or deleted
-  (`supabase/migrations/20251123000000_schedule_publishing.sql:166`). The app
-  then calls `notify-shift-changed` with `{ changeLogId }`
-  (`src/hooks/usePublishedShiftGuard.tsx:193`).
-  `deriveShiftChangeRecipients` gives the recipients of one log row
-  (`supabase/functions/_shared/shiftChangedNotification.ts:68`).
-- `shifts.updated_at` has a BEFORE UPDATE trigger
-  (`supabase/migrations/20251114100000_create_scheduling_tables.sql:276`).
-  `shifts.source` exists, default `'manual'`
-  (`supabase/migrations/20260411000000_add_shift_source_column.sql:2`).
-- No table records an apply. No table holds holidays or opening-hour
-  exceptions (a search of `supabase/migrations` for holiday, special_hours,
-  closure, business_hours, operating_hours finds none).
-- `create_shift_trade_for_employee` lets an `edit:scheduling` caller post a
-  draft (unpublished) shift for trade
-  (`supabase/migrations/20260821120000_trade_approval_area_grant.sql:181`).
-- SQL `timestamp AT TIME ZONE tz` and the shared `parseWallClock` resolve a
-  DST gap and a DST repeat the same way: the smaller UTC offset wins
-  (`supabase/functions/_shared/labor/restaurantClock.ts:380`, comment above
-  it; pinned by `supabase/tests/wall_clock_parity.sql`).
-- The MCP lists `WRITE_TOOLS` as destructive
-  (`supabase/functions/_shared/mcpHandler.ts:33`,
-  `supabase/functions/_shared/tools-registry.ts:944`). The dispatcher gates
-  `CAPABILITY_GATED_TOOLS` on view:scheduling or view:payroll
-  (`tools-registry.ts:1085`, `ai-execute-tool/index.ts:3830`).
+| # | Gap | Evidence |
+|---|---|---|
+| G1 | Five copies of the apply rules. | Time math: `src/lib/schedulePlanTemplates.ts:111` and `mcpWeekTemplateTools.ts:124`. Plan: `planApply` (`:490`). SQL: `apply_schedule_plan_template` and `mcp_apply_week_template`. |
+| G2 | `replace` is not idempotent. It deletes every unlocked shift and inserts every entry again. | `mcpWeekTemplateTools.ts:500`. TLA+ `OldReplace` breaks `Idempotent`. |
+| G3 | The preview shows creates and deletes only. No "changed" list. | `planApply` returns `create`, `deleted`, `skipped`, `keptLocked`. |
+| G4 | No flags for lost manual edits: time-off covers, edits after the last apply, deleted days. Holiday hours are not tracked. | No apply record exists. No holiday table exists. |
+| G5 | No notify list on a published week. | The preview has no recipients. |
+| G6 | No time-off option. | `planApply` skips inactive employees only. |
+| G7 | The mode name is `merge`, not `fill_gaps`. | `readMode` (`:516`). |
+| G8 | `get_week_template` gives a flat list with no hours per employee or per day. | `getWeekTemplate` (`:380`). |
+| G9 | No TLA+ spec for the week apply. | `specs/tla/` has no such spec. |
 
-## Decisions from the user (2026-11-28)
+## 3. Design: one planner, one executor
 
-1. Holiday hours: return `holiday_hours: "not_tracked"`. A separate session
-   adds holiday and opening-hour exceptions (suggested task queued).
-2. Notifications: after the commit, send through `notify-shift-changed`, one
-   call per new change-log row. No new notification code.
-3. Time off: the caller picks `time_off: "skip"` (default) or `"trade"`.
-   `trade` adds the shift and posts it for trade with
-   `create_shift_trade_for_employee`, so coworkers can pick it up.
-4. App UI: the Week Templates apply dialog uses the new SQL path. It shows a
-   summary of the dry run, then confirms with the token.
+The simplest design that closes all gaps has two parts.
 
-## Approach
+1. **Planner** (`supabase/functions/_shared/weekTemplatePlan.ts`, new, pure,
+   no Deno imports). It loads the week and returns the dry run. The app
+   imports it with the same pattern as `src/lib/restaurantClock.ts:3`. The
+   MCP imports it directly. It replaces the time math of
+   `src/lib/schedulePlanTemplates.ts` and `mcpWeekTemplateTools.ts`, and
+   `planApply`.
+2. **Executor** (`apply_week_template_plan`, new SQL, `SECURITY INVOKER`).
+   It has **no plan logic**. It checks that the state did not change, then
+   runs the dry-run operations exactly as listed.
 
-Move the apply logic to SQL. The app and the MCP call the same two RPCs.
-The old `apply_schedule_plan_template` stays for one release so open browser
-tabs with an old bundle still work. It gets a `-- DEPRECATED` comment.
+The confirm cannot compute a different plan from the dry run, because no
+second plan exists. This is the main simplification over revision 1 and
+over #908.
 
-### SQL (one migration, `20261128120000_week_template_apply_diff.sql`)
+### 3.1 Planner rules
 
-1. **`schedule_template_applications`** (new table): `id`, `restaurant_id`,
-   `template_id`, `week_start date`, `mode`, `applied_at`, `applied_by`,
-   `shift_ids uuid[]` (rows added or changed by the apply). RLS: SELECT with
-   `view:scheduling`. No write policies; only the definer RPC writes. Index
-   `(restaurant_id, week_start, applied_at DESC)`.
-2. **`week_template_plan(p_restaurant_id, p_template_id, p_week_start, p_mode,
-   p_time_off)`** (internal, `STABLE`, revoked from `authenticated`). It
-   returns the plan as JSONB. One copy of the logic:
-   - Instants: `((p_week_start + day_offset) + start_time) AT TIME ZONE tz`.
-     The end rolls to the next day when `end_time <= start_time`. The week is
-     `[monday 00:00, next monday 00:00)` in `restaurants.timezone`.
-   - Slot = (employee, local day). Existing shifts in the slot are matched to
-     template shifts in start order. Per slot, for `replace`:
-     an equal shift (start, end, break, position, notes) is kept (no-op);
-     an unequal unlocked shift is **changed in place** (same id);
-     extra unlocked shifts are deleted; a locked shift is never touched, and a
-     template shift that meets a locked shift is skipped with reason `locked`;
-     an empty slot gets an add.
-   - `fill_gaps`: add only when the employee has no overlapping shift. Never a
-     change or a delete. This keeps the old `merge` overlap rule.
-   - Inactive employees: skip with reason `inactive` (as today).
-   - Approved time off on the slot day: `skip` gives reason `time_off`;
-     `trade` gives an add with `post_for_trade: true`.
-   - A DST step that gives `end <= start`: skip with reason `dst_no_length`.
-3. **`preview_week_template_apply(...)`** (`edit:scheduling`, read only).
-   It returns:
-   - `add[]`, `delete[]`, `change[]` (with before and after), `skip[]`.
-   - `flags[]`, for each `delete` or `change` row:
-     `time_off_cover` (the shift is on a day where a template employee has
-     approved time off), `edited_after_apply` (`created_at` or `updated_at` is
-     later than the last `schedule_template_applications.applied_at` for the
-     week), `deleted_day` (the last apply added shifts on a day that now has
-     no shifts, and this apply adds them again). With no earlier apply, the
-     last two flags cannot fire; the result says `last_apply: null`.
-   - `holiday_hours: "not_tracked"`.
-   - `published: boolean` and `notify[]`: the employees whose published shift
-     the apply deletes or changes (the trigger then logs it). Added shifts are
-     unpublished, so they send no notification.
-   - `week_token`: `md5` of the template `updated_at`, the week shift rows
-     (id, updated_at, start, end, employee, position, locked, status,
-     is_published), and the approved time off of the week.
-4. **`apply_week_template(..., p_expected_token)`** (`edit:scheduling`):
-   1. `pg_advisory_xact_lock` on (restaurant, week). Template `FOR SHARE`.
-      Week shift rows `FOR UPDATE`.
-   2. Compute the token. If it differs from `p_expected_token`, RAISE
-      `Week changed after the dry run. Run the dry run again.` Nothing commits.
-   3. Compute the plan with `week_template_plan` (the same call the preview
-      makes). Delete and update by id. Insert the adds with
-      `source = 'week_template'`. For `post_for_trade` rows, call
-      `create_shift_trade_for_employee`.
-   4. Post-check: the week id set must equal (snapshot − deleted) ∪ inserted,
-      and the time-off fingerprint must not change. Else RAISE (rollback).
-      Reason: an INSERT by another session is not blocked by the row locks
-      under READ COMMITTED (TLA+ `NoPostCheck` finds this).
-   5. Insert the `schedule_template_applications` row. Return the counts and
-      the new `schedule_change_logs` ids.
+- Slot = (employee, local day). Instants come from the restaurant `tz`
+  through the shared `parseWallClock` (Postgres-equal DST rules).
+- `replace`, per slot: an equal shift (start, end, break, position, notes)
+  stays (no operation). An unequal unlocked shift is **changed in place**
+  (same id). Extra unlocked shifts are deleted. A locked shift is never
+  touched. An entry that meets a locked shift is skipped (`locked`). An
+  empty slot gets an insert.
+- `fill_gaps`: insert only when the employee has no overlapping shift
+  (#908 merge rule). No change, no delete. `merge` stays as an alias.
+- Skips: `employee_inactive`, `locked`, `overlaps_existing_shift`,
+  `time_off` (with `time_off: "skip"`), `dst_no_length`.
+- `time_off: "trade"`: the insert goes in with `post_for_trade: true`.
+- Flags, on the shifts that the apply deletes or changes:
+  - `edited_after_apply`: `created_at` or `updated_at` is later than the
+    last apply of this week.
+  - `time_off_cover`: the shift is on a day where a template employee has
+    approved time off.
+  - `deleted_day`, on an insert: the last apply wrote this slot, and the
+    slot is empty now.
+  - With no earlier apply, `last_apply` is `null` and the first and third
+    flags cannot fire.
+- `holiday_hours: "not_tracked"`. A separate session adds the exceptions.
+- `notify[]`: the employees whose **published** shift the apply deletes or
+  changes. Inserts are drafts and notify nobody.
+- `expected`: the (id, updated_at) set of the read range, the
+  (id, updated_at) set of approved time off in the week, and the active
+  employee ids of the plan.
 
-### MCP (`supabase/functions/_shared/mcpWeekTemplateTools.ts`, new)
+### 3.2 Executor steps (`apply_week_template_plan`)
 
-Every tool takes `restaurant_id`. The dispatcher already checks membership.
+1. Check `edit:scheduling`. `SET lock_timeout = '5s'`.
+2. Take the restaurant lock and the employee activity locks (the #908 keys
+   and order). Lock the read range `FOR UPDATE`.
+3. Compare the state with `expected` (shifts, time off, active employees).
+   A difference raises `PT409`.
+4. Check the operations: each delete or change id is in `expected`,
+   starts in the week, and is not locked. Each insert starts in the week,
+   and its employee is in the restaurant and active. Else `22023`.
+5. DELETE by id, UPDATE by id, INSERT (`source = 'week_template'`).
+   Call `create_shift_trade_for_employee` for each `post_for_trade` row.
+6. Post-check: the id set of the read range must be
+   (expected − deleted) ∪ inserted. Approved time off must still match.
+   Else `PT409`. The transaction rolls back.
+7. Insert a `schedule_template_applications` row (new table: restaurant,
+   template, `week_start`, mode, `applied_at = now()`, `applied_by`,
+   `slots text[]`). RLS: SELECT with `view:scheduling`. No write policy.
 
-- **`get_week_template(restaurant_id, id)`**: view:scheduling. Returns
-  `{ tz, template: {id, name, version}, employees: [{employee_id, name,
-  total_hours, days: [{day: "Mon", shifts: [{shift_key, start, end,
-  break_minutes, position, notes, hours}]}]}], total_hours }`. Times are
-  local `HH:MM` with the restaurant `tz`. Hours = span − break, overnight
-  wraps. `shift_key` = `day_offset:employee_id:start_time`.
-- **`update_week_template(restaurant_id, id, add[], remove[], modify[],
-  preview | confirmed, version)`**: edit:scheduling. `remove` and `modify`
-  use `shift_key`. A key that matches 0 or 2+ shifts is an error. Preview
-  returns the before and after per employee and the `version`. Confirm
-  rebuilds the array from the current template and calls the existing
-  `update_schedule_plan_template` with `p_expected_updated_at = version`, so
-  a stale preview fails there. No new SQL.
-- **`apply_week_template(restaurant_id, id, week_start, mode, time_off,
-  dry_run, confirm_token)`**: edit:scheduling. `dry_run` defaults to `true`
-  and calls the preview RPC. `dry_run: false` requires `confirm_token` and
-  calls the apply RPC. After the commit, the tool calls
-  `notify-shift-changed` once per returned change-log id (at most 10 at a
-  time) and reports sent and failed counts.
+### 3.3 Notifications
 
-Registration only in `tools-registry.ts` (definitions, `WRITE_TOOLS`,
-role list) and `aiWriteTools.ts` (`WRITE_TOOL_NAMES`). The
-`ai-execute-tool/index.ts` switch gets three `case` lines that call the new
-file.
+The `log_shift_changes` trigger writes a pending change log for each
+published shift that the apply deletes or changes. `publish_week` then
+sends one message per employee through the notification ledger. This is
+the rule of the other bulk write, `batch_update_shifts`
+(`supabase/functions/_shared/mcpShiftBatchTools.ts:67`).
 
-### App UI
+This differs from the answer of 2026-11-28 ("send through
+`notify-shift-changed` after the commit"). At that time the ledger and the
+bulk rule did not exist. One call per change log would send an employee one
+message per changed shift. The dry run and the confirm both show the
+`notify[]` list and the note "publish_week sends them".
 
-`useSchedulePlanTemplates.applyTemplate` calls `preview_week_template_apply`,
-then `apply_week_template` with the token. `ApplyWeekTemplateDialog` shows the
-counts (add, change, delete, skip) and the flag count before the user clicks
-Apply. The mode label `merge` becomes "Fill gaps" and maps to `fill_gaps`.
+### 3.4 Surfaces
 
-## TLA+ check
+- **MCP** (`mcpWeekTemplateTools.ts`): `apply_week_template` gets
+  `time_off` and the `fill_gaps` mode. Its preview returns
+  `add`, `change`, `delete`, `skip`, `flags`, `notify`, `holiday_hours`,
+  `last_apply`. Its confirm sends the dry-run operations and `expected` to
+  the executor. `get_week_template` adds `by_employee` (days, local times,
+  hours) and `total_hours`, and keeps `entries` for `update_week_template`.
+- **App**: `useSchedulePlanTemplates.applyTemplate` calls the planner, and
+  `ApplyWeekTemplateDialog` shows the counts and flags. Then it calls the
+  executor. The mode label "Merge" becomes "Fill gaps".
+- **Old functions**: `apply_schedule_plan_template` and
+  `mcp_apply_week_template` stay for one release (open browser tabs, edge
+  deploy order). Both get a `DEPRECATED` comment. A follow-up deletes them.
+
+## 4. TLA+ check
 
 Spec: `specs/tla/week-template-apply/WeekTemplateApply.tla`. Actors: the
-manager (DryRun, Check, Commit), other editors (insert, update, delete),
-template edits, and time-off approvals. Check and Commit are separate actions,
-so an INSERT can run between them.
+manager (DryRun, Check, Commit), shift inserts, updates, deletes,
+publishes, template edits, time-off approvals, and deactivations. Check and
+Commit are separate actions, so a concurrent INSERT can commit between
+them.
 
 | Invariant | Bad outcome it rejects |
 |---|---|
-| `NoStaleCommit` | A commit where the week, template, or time off changed after the dry run |
-| `DryRunEqualsResult` | The committed week differs from the dry-run diff applied to the dry-run week |
-| `FillGapsKeepsRows` | `fill_gaps` changes or deletes an existing row |
+| `NoStaleCommit` | A commit after the week, the time off, or the active set changed after the dry run |
+| `DryRunEqualsResult` | A committed week that differs from the dry-run operations applied to the dry-run week |
+| `FillGapsKeepsRows` | `fill_gaps` changes or deletes a row |
 | `DeletesOnlyListed` | A deleted id that the dry run did not list |
+| `LostEditsFlagged` | A hand-edited shift is deleted or changed with no flag, or a flag on a shift that is not lost |
+| `NotifyListExact` | The employees with a pending notification differ from the dry-run list |
 | `Idempotent` | A second apply with the same input has a non-empty plan |
 
-Bounds: 2 slots, 2 values, 2 edits, 2 applies, 3 start weeks, all templates.
+The model also shows that the template version does not need to be in the
+expected state: the executor never reads the template.
+
+Result of `.claude/skills/run-tla/tlc.sh all specs/tla/week-template-apply`:
 
 ```text
-OK    WeekTemplateApply: pass (expected pass; 251100 distinct states found)
-OK    WeekTemplateApply_FillOverwrites: violation (expected violation)   -> FillGapsKeepsRows
-OK    WeekTemplateApply_NoPostCheck: violation (expected violation)      -> DryRunEqualsResult
-OK    WeekTemplateApply_NoToken: violation (expected violation)          -> NoStaleCommit
-OK    WeekTemplateApply_NoTokenDeletes: violation (expected violation)   -> DeletesOnlyListed
-OK    WeekTemplateApply_OldReplace: violation (expected violation)       -> Idempotent
----- 6/6 configs matched their EXPECT
+OK    WeekTemplateApply: pass (expected pass; 497717 distinct states found)
+OK    WeekTemplateApply_FillOverwrites: violation (expected violation)     -> FillGapsKeepsRows
+OK    WeekTemplateApply_FlagsSkipChanges: violation (expected violation)   -> LostEditsFlagged
+OK    WeekTemplateApply_NoPostCheck: violation (expected violation)        -> DryRunEqualsResult
+OK    WeekTemplateApply_NoToken: violation (expected violation)            -> NoStaleCommit
+OK    WeekTemplateApply_NoTokenLostEdit: violation (expected violation)    -> LostEditsFlagged
+OK    WeekTemplateApply_NotifySkipChanges: violation (expected violation)  -> NotifyListExact
+OK    WeekTemplateApply_OldReplace: violation (expected violation)         -> Idempotent
+---- 8/8 configs matched their EXPECT
 ```
 
-`OldReplace` is today's delete-all and insert-all `replace`. It fails
-`Idempotent` from the first state. The diff-based `replace` fixes this.
+Bounds: 2 slots, 2 values, 2 edits, 2 applies, 4 start weeks, every
+template. A run with 3 edits and 3 applies also passes (19,583,082 distinct
+states, 7 minutes). That config is not in the repo, because the skill limits
+a default config to 2 minutes.
 
-## Tests
+**Limit of the method.** TLC checks every behavior inside the bounds. It is
+not a proof for every size. `DeletesOnlyListed` holds by construction (the
+executor deletes listed ids only), so no counterfactual config exists for
+it. A TLAPS proof for unbounded sizes is possible as a separate task.
 
-- pgTAP `supabase/tests/<next>_week_template_apply.test.sql`: token mismatch
-  raises; equal rows are no-ops; second apply is empty; `fill_gaps` keeps
-  rows; locked rows kept; time off skip and trade; flags; post-check raise;
-  DST gap and repeat parity; tenant isolation; role denial.
-- Unit `tests/unit/mcpWeekTemplateTools.test.ts`: grouping and hours,
-  `shift_key` edits, preview/confirm flags, `dry_run` and token rules, role
-  denial, notification fan-out.
-- E2E: extend `tests/e2e/week-templates.spec.ts` for the dialog summary and
-  apply.
+## 5. Well-Architected review
 
-## Decided trade-offs
+| Pillar | Design choice |
+|---|---|
+| Reliability | One transaction. Lock timeout 5 s. Stale state gives `PT409` and nothing commits. The retry is a new dry run. `replace` is idempotent (TLA+). |
+| Security | `SECURITY INVOKER`, so RLS applies. `edit:scheduling` in the executor and in the tool. The executor accepts only ids from `expected` and inserts in the week for active employees of the restaurant. A caller can do no more than the shift RLS already allows. No service-role key. |
+| Cost optimization | One read and one RPC for each apply. No call per shift. No new edge function. |
+| Operational excellence | One planner and one executor, in place of five copies. TLA+ configs run in CI. pgTAP and unit tests. Stable error codes (`PT409`, `22023`, `42501`, `P0002`). Clear deprecation path for the two old functions. |
+| Performance efficiency | One keyset read of the week (the #908 loader). Set-based SQL. Plan size is bounded by the 500-entry template limit. |
 
-- `replace` changes behavior: equal shifts keep their ids, and unequal shifts
-  are changed in place. Published shifts that do not change send no
-  notification. This is the fix for idempotency, not a regression.
-- A concurrent INSERT into the week makes the confirm fail. The user runs the
-  dry run again. This is rare and safe.
-- `update_week_template` preview checks shape in TypeScript. The server
-  validator is authoritative at confirm time.
+## 6. Tests
 
-## Out of scope
+- pgTAP `supabase/tests/apply_week_template_plan.test.sql`: `PT409` for a
+  shift, time-off, or active-set change; an op id not in `expected` gives
+  `22023`; a locked id is refused; equal rows stay; change keeps the id;
+  post-check `PT409` for an insert after the check; the apply record; trade
+  rows; tenant isolation; role denial.
+- Unit `tests/unit/weekTemplatePlan.test.ts`: slot pairing, idempotency,
+  `fill_gaps` keeps rows, each skip reason, each flag, `notify[]`, DST gap
+  and repeat, `merge` alias.
+- Unit `tests/unit/mcpWeekTemplateTools.test.ts`: preview shape, confirm
+  arguments, `by_employee` hours.
+- E2E `tests/e2e/week-templates.spec.ts`: the dialog shows the summary, the
+  apply writes, a second apply changes nothing.
 
-Holiday and opening-hour exceptions (separate session). The shift write
-tools and the notification preview (another session).
+## 7. Decided trade-offs
+
+- `replace` changes behavior in the app and the MCP: equal shifts keep
+  their ids, and unequal shifts change in place. This is the idempotency
+  fix.
+- A concurrent INSERT into the read range makes the confirm fail. The user
+  runs the dry run again. This is rare and safe.
+- The executor trusts the operations only as far as RLS and the checks in
+  step 4 allow. It does not check that they match the template, because
+  the dry run that the user approved is the source of truth.
+
+## 8. Out of scope
+
+Holiday and opening-hour exceptions (separate session). The deletion of
+the two deprecated functions (next release).

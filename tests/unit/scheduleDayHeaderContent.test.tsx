@@ -12,9 +12,9 @@ import { render, screen } from '@testing-library/react';
 import {
   ScheduleDayHeaderContent,
   TODAY_HEADER_CAP_RULE_CLASS,
-  hourExceptionHeaderAriaText,
 } from '@/pages/SchedulingDayHeaderContent';
 import { parseDateOnly } from '@/lib/dateOnly';
+import { hourExceptionHeaderAriaText } from '@/lib/hourExceptions';
 
 // `day` is a calendar day (case (a) — see tz-sweep-common.md), the same as the
 // `weekDays` array `Scheduling.tsx` builds via `eachDayOfInterval`: a Date

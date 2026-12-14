@@ -18,7 +18,7 @@ import { useShifts, useDeleteShift, useDeleteShiftSeries, useUpdateShiftSeries, 
 import { useShiftTrades } from '@/hooks/useShiftTrades';
 import { useTimeOffRequests } from '@/hooks/useTimeOffRequests';
 import { TimeOffTabBadge } from './SchedulingTimeOffTabBadge';
-import { ScheduleDayHeaderContent, TODAY_HEADER_CAP_RULE_CLASS, hourExceptionHeaderAriaText } from './SchedulingDayHeaderContent';
+import { ScheduleDayHeaderContent, TODAY_HEADER_CAP_RULE_CLASS } from './SchedulingDayHeaderContent';
 import { SchedulingTimeOffCellContent } from './SchedulingTimeOffCellContent';
 import { WeeklyAvailabilityChip } from './SchedulingWeeklyAvailabilityChip';
 import { ShiftCard } from './SchedulingShiftCard';
@@ -95,6 +95,7 @@ import { capacityFloor } from '@/lib/shiftCoverage';
 import { distinctAssignedCount } from '@/lib/shiftFill';
 import type { ShiftTemplate } from '@/types/scheduling';
 import type { HourException } from '@/lib/hourExceptions';
+import { hourExceptionHeaderAriaText } from '@/lib/hourExceptions';
 import { RecurringShiftActionDialog, RecurringActionType } from '@/components/scheduling/RecurringShiftActionDialog';
 import { isRecurringShift, RecurringActionScope } from '@/utils/recurringShiftHelpers';
 import { BulkActionBar } from '@/components/bulk-edit/BulkActionBar';

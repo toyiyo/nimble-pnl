@@ -110,17 +110,11 @@ vi.mock('@/pages/SchedulingTimeOffTabBadge', () => ({
   TimeOffTabBadge: () => null,
 }));
 
-vi.mock('@/pages/SchedulingDayHeaderContent', async () => {
-  const actual = await vi.importActual<typeof import('@/pages/SchedulingDayHeaderContent')>(
-    '@/pages/SchedulingDayHeaderContent',
-  );
-  return {
-    ScheduleDayHeaderContent: ({ exception }: { exception?: { kind: string } }) =>
-      exception ? <span data-testid="header-exception">{exception.kind}</span> : null,
-    TODAY_HEADER_CAP_RULE_CLASS: '',
-    hourExceptionHeaderAriaText: actual.hourExceptionHeaderAriaText,
-  };
-});
+vi.mock('@/pages/SchedulingDayHeaderContent', () => ({
+  ScheduleDayHeaderContent: ({ exception }: { exception?: { kind: string } }) =>
+    exception ? <span data-testid="header-exception">{exception.kind}</span> : null,
+  TODAY_HEADER_CAP_RULE_CLASS: '',
+}));
 
 vi.mock('@/pages/SchedulingTimeOffCellContent', () => ({
   SchedulingTimeOffCellContent: () => null,
@@ -595,6 +589,18 @@ describe('Scheduling page — hour exceptions in the grid', () => {
     render(<Scheduling />);
     expect(screen.getByTestId('cell-2026-08-18')).toHaveAttribute('data-closed', 'true');
     expect(screen.getByTestId('cell-2026-08-19')).toHaveAttribute('data-closed', 'false');
+  });
+
+  it('adds the exception text and label to the selection-mode header button', () => {
+    hourExceptionsRef.current = { exceptions: [closedException], error: null };
+    render(<Scheduling />);
+    fireEvent.click(screen.getByRole('button', { name: 'Enter selection mode' }));
+    expect(
+      screen.getByRole('button', { name: /^Select all shifts for Tuesday, August 18\. Closed, Staff party\./ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /^Select all shifts for Wednesday, August 19\.( |$)/ }),
+    ).toBeInTheDocument();
   });
 
   it('shows "Hours did not load." when the query fails', () => {

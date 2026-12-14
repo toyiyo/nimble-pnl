@@ -130,3 +130,16 @@ export function hourExceptionErrorMessage(error: unknown): string {
   }
   return HOUR_EXCEPTION_GENERIC_ERROR;
 }
+
+type ExceptionAriaFields = Pick<HourException, 'kind' | 'open_time' | 'close_time' | 'label'>;
+
+/**
+ * Text to add to the selection-mode header button `aria-label`.
+ * Example: " Closed, Christmas." Returns '' when there is no exception.
+ */
+export function hourExceptionHeaderAriaText(exception: Readonly<ExceptionAriaFields> | undefined): string {
+  if (!exception) return '';
+  const label = exception.label?.trim();
+  const text = describeHourException(exception);
+  return label ? ` ${text}, ${label}.` : ` ${text}.`;
+}

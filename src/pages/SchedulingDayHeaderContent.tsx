@@ -6,7 +6,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 
 import type { HourException } from '@/lib/hourExceptions';
 
-import { describeHourException } from '@/lib/hourExceptions';
+import { describeHourException, hourExceptionToneClass } from '@/lib/hourExceptions';
 import { cn } from '@/lib/utils';
 
 /**
@@ -42,9 +42,7 @@ function HourExceptionPill({ exception, focusable }: Readonly<HourExceptionPillP
       className={cn(
         'inline-flex items-center justify-center mt-1.5 px-1.5 py-0.5 rounded-md text-[11px] font-medium',
         'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-        exception.kind === 'closed'
-          ? 'bg-destructive/10 text-destructive-strong'
-          : 'bg-warning/10 text-warning-strong'
+        hourExceptionToneClass(exception.kind)
       )}
     >
       {describeHourException(exception)}

@@ -26,6 +26,7 @@ import { useHourExceptionMutations } from '@/hooks/useHourExceptions';
 import type { HourException, HourExceptionForm, HourExceptionKind } from '@/lib/hourExceptions';
 import {
   HOUR_EXCEPTION_LABEL_MAX,
+  kindNeedsTime,
   toTimeInputValue,
   validateHourExceptionForm,
 } from '@/lib/hourExceptions';
@@ -54,12 +55,12 @@ export interface HourExceptionDialogProps {
 
 function initialForm(exception: HourException | null, defaultDate: string): HourExceptionForm {
   if (!exception) return { date: defaultDate, kind: 'closed', time: '', label: '' };
-  const time =
-    exception.kind === 'early_close'
-      ? toTimeInputValue(exception.close_time)
-      : exception.kind === 'late_open'
-        ? toTimeInputValue(exception.open_time)
-        : '';
+  let time = '';
+  if (kindNeedsTime(exception.kind)) {
+    time = toTimeInputValue(
+      exception.kind === 'early_close' ? exception.close_time : exception.open_time,
+    );
+  }
   return {
     date: exception.exception_date,
     kind: exception.kind,
@@ -91,7 +92,7 @@ export function HourExceptionDialog({
   const isValid = Object.keys(errors).length === 0;
   const isEdit = exception !== null;
   const pending = isEdit ? update.isPending : create.isPending;
-  const needsTime = form.kind === 'early_close' || form.kind === 'late_open';
+  const needsTime = kindNeedsTime(form.kind);
   const timeLabel = form.kind === 'early_close' ? 'Close time' : 'Open time';
 
   const change = (field: Field, value: string) => {

@@ -6,7 +6,7 @@ import { formatLocalDate } from '@/lib/shiftInterval';
 import { useSearchParamState } from '@/hooks/useSearchParamState';
 import { dayParam } from '@/lib/schedulingUrlParams';
 import { pickDefaultMobileDay } from '@/lib/scheduleMobile';
-import { describeHourException, type HourException } from '@/lib/hourExceptions';
+import { describeHourException, hourExceptionToneClass, type HourException } from '@/lib/hourExceptions';
 import { type WeekAvailabilitySummary } from '@/lib/effectiveAvailability';
 import type { EmployeeWeekTimeOff } from '@/lib/scheduleTimeOff';
 import { SchedulingTimeOffCellContent } from '@/pages/SchedulingTimeOffCellContent';
@@ -111,9 +111,7 @@ function SelectedDayException({ exception }: Readonly<{ exception: HourException
       <span
         className={cn(
           'inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-medium shrink-0',
-          exception.kind === 'closed'
-            ? 'bg-destructive/10 text-destructive-strong'
-            : 'bg-warning/10 text-warning-strong',
+          hourExceptionToneClass(exception.kind),
         )}
       >
         {describeHourException(exception)}

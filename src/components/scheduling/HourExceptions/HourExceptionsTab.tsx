@@ -11,17 +11,17 @@ import { useHourExceptions } from '@/hooks/useHourExceptions';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 
 import type { HourException, HourExceptionKind } from '@/lib/hourExceptions';
-import { describeHourException } from '@/lib/hourExceptions';
+import { describeHourException, hourExceptionToneClass } from '@/lib/hourExceptions';
 import { formatDateOnly } from '@/lib/dateOnly';
 import { cn } from '@/lib/utils';
 
 import { DeleteHourExceptionDialog } from './DeleteHourExceptionDialog';
 import { HourExceptionDialog } from './HourExceptionDialog';
 
-const KIND_BADGE: Record<HourExceptionKind, { text: string; className: string }> = {
-  closed: { text: 'Closed', className: 'bg-destructive/10 text-destructive-strong' },
-  early_close: { text: 'Closes early', className: 'bg-warning/10 text-warning-strong' },
-  late_open: { text: 'Opens late', className: 'bg-warning/10 text-warning-strong' },
+const KIND_BADGE_TEXT: Record<HourExceptionKind, string> = {
+  closed: 'Closed',
+  early_close: 'Closes early',
+  late_open: 'Opens late',
 };
 
 const PRIMARY_BUTTON =
@@ -112,7 +112,6 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
     body = (
       <ul className="space-y-2">
         {visible.map((ex) => {
-          const badge = KIND_BADGE[ex.kind];
           const shortDate = formatDateOnly(ex.exception_date, 'EEE, MMM d');
           return (
             <li
@@ -124,8 +123,8 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
                   <span className="text-[14px] font-medium text-foreground">
                     {formatDateOnly(ex.exception_date, 'EEE, MMM d, yyyy')}
                   </span>
-                  <span className={cn('text-[11px] px-1.5 py-0.5 rounded-md', badge.className)}>
-                    {badge.text}
+                  <span className={cn('text-[11px] px-1.5 py-0.5 rounded-md', hourExceptionToneClass(ex.kind))}>
+                    {KIND_BADGE_TEXT[ex.kind]}
                   </span>
                 </div>
                 {ex.kind !== 'closed' && (

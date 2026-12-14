@@ -86,8 +86,16 @@ export function describeHourException(
   }
 }
 
-function kindNeedsTime(kind: HourExceptionKind): boolean {
+/** True for the kinds that carry a time (`early_close`, `late_open`). */
+export function kindNeedsTime(kind: HourExceptionKind): boolean {
   return kind === 'early_close' || kind === 'late_open';
+}
+
+/** Badge colors for a kind: red for `closed`, amber for a changed time. */
+export function hourExceptionToneClass(kind: HourExceptionKind): string {
+  return kind === 'closed'
+    ? 'bg-destructive/10 text-destructive-strong'
+    : 'bg-warning/10 text-warning-strong';
 }
 
 export function validateHourExceptionForm(

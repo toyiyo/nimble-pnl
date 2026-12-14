@@ -57,3 +57,37 @@ describe('DroppableDayCell today highlight', () => {
     expect(td.className).not.toMatch(/shadow-\[inset_1px_0_0_hsl\(var\(--primary\)/);
   });
 });
+
+// Closed-day tint. Design: docs/superpowers/specs/2026-11-28-restaurant-hour-exceptions-design.md
+describe('DroppableDayCell closed-day tint', () => {
+  const renderClosed = (isToday: boolean, isClosed: boolean) => {
+    const { getByRole } = render(
+      <DndContext>
+        <table>
+          <tbody>
+            <tr>
+              <DroppableDayCell employeeId="e1" day="2026-07-19" isToday={isToday} isHighlighted={false} isClosed={isClosed}>
+                <div>shift</div>
+              </DroppableDayCell>
+            </tr>
+          </tbody>
+        </table>
+      </DndContext>
+    );
+    return getByRole('cell');
+  };
+
+  it('tints a closed day that is not today', () => {
+    expect(renderClosed(false, true)).toHaveClass('bg-muted/40');
+  });
+
+  it('does not tint a closed day that is today (the today tint wins)', () => {
+    const td = renderClosed(true, true);
+    expect(td).not.toHaveClass('bg-muted/40');
+    expect(td).toHaveClass('bg-primary/[0.06]');
+  });
+
+  it('does not tint an open day', () => {
+    expect(renderClosed(false, false)).not.toHaveClass('bg-muted/40');
+  });
+});

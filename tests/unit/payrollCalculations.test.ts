@@ -713,6 +713,60 @@ describe('payrollCalculations - Additional Coverage', () => {
     });
   });
 
+  describe('exportPayrollToCSV — Commission column (D8)', () => {
+    function buildPeriod(commissionDays: CommissionDay[]) {
+      const commissions = new Map<string, CommissionDay[]>();
+      if (commissionDays.length > 0) commissions.set('emp-1', commissionDays);
+      return calculatePayrollPeriod(
+        new Date('2024-01-01'),
+        new Date('2024-01-07'),
+        [createEmployee({ id: 'emp-1', name: 'Alice' }), createEmployee({ id: 'emp-2', name: 'Bob' })],
+        new Map(),
+        new Map(),
+        'UTC',
+        new Map(),
+        new Map(),
+        undefined,
+        [],
+        commissions,
+      );
+    }
+
+    function commissionCells(csv: string) {
+      const lines = csv.split('\n');
+      const idx = lines[0].split(',').indexOf('Commission');
+      return {
+        idx,
+        alice: lines[1].split(',')[idx],
+        bob: lines[2].split(',')[idx],
+        total: lines[lines.length - 1].split(',')[idx],
+      };
+    }
+
+    it('puts a Commission header after Double-Time Pay and before Gross Pay', () => {
+      const headers = exportPayrollToCSV(buildPeriod([])).split('\n')[0].split(',');
+      const idx = headers.indexOf('Commission');
+      expect(idx).toBe(headers.indexOf('Double-Time Pay') + 1);
+      expect(headers[idx + 1]).toBe('Gross Pay');
+    });
+
+    it('leaves the Commission cells blank when commissions are not enabled', () => {
+      const cells = commissionCells(exportPayrollToCSV(buildPeriod([])));
+      expect(cells.alice).toBe('');
+      expect(cells.bob).toBe('');
+      expect(cells.total).toBe('');
+    });
+
+    it('shows 0.00 for an employee with no commission when commissions are enabled', () => {
+      const cells = commissionCells(exportPayrollToCSV(buildPeriod([
+        { date: '2024-01-02', cents: 4275, itemName: 'Wine', quantity: 3 },
+      ])));
+      expect(cells.alice).toBe('$42.75');
+      expect(cells.bob).toBe('$0.00');
+      expect(cells.total).toBe('$42.75');
+    });
+  });
+
   describe('exportPayrollToCSV with tip columns', () => {
     it('should include Tips Earned, Tips Paid, and Tips Owed headers', () => {
       const employees: Employee[] = [

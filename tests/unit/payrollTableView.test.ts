@@ -21,6 +21,7 @@ function row(overrides: Partial<EmployeePayroll>): EmployeePayroll {
     regularPay: 0, overtimePay: 0, salaryPay: 0, contractorPay: 0, dailyRatePay: 0,
     manualPayments: [], manualPaymentsTotal: 0,
     grossPay: 0, totalTips: 0, tipsPaidOut: 0, tipsOwed: 0, totalPay: 0,
+    commissionPay: 0, commissionOtPremium: 0, commissionItems: [],
     ...overrides,
   };
 }
@@ -82,6 +83,25 @@ describe('sortPayrollRows', () => {
     const snapshot = rows.map(r => r.employeeName);
     sortPayrollRows(rows, 'name', 'asc');
     expect(rows.map(r => r.employeeName)).toEqual(snapshot);
+  });
+});
+
+describe('sortPayrollRows — commissionPay (D8)', () => {
+  it('sorts by commissionPay numerically in both directions', () => {
+    const rows = [
+      row({ employeeName: 'a', commissionPay: 1500 }),
+      row({ employeeName: 'b', commissionPay: 200 }),
+      row({ employeeName: 'c', commissionPay: 0 }),
+    ];
+    expect(sortPayrollRows(rows, 'commissionPay', 'asc').map(r => r.employeeName)).toEqual(['c', 'b', 'a']);
+    expect(sortPayrollRows(rows, 'commissionPay', 'desc').map(r => r.employeeName)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('computePayrollTotals — commissionPay (D8)', () => {
+  it('sums commissionPay across rows', () => {
+    const rows = [row({ commissionPay: 1250 }), row({ commissionPay: 0 }), row({ commissionPay: 375 })];
+    expect(computePayrollTotals(rows).commissionPay).toBe(1625);
   });
 });
 
@@ -154,6 +174,7 @@ describe('computePayrollTotals', () => {
       overtimeHours: 0,
       regularPay: 0,
       overtimePay: 0,
+      commissionPay: 0,
       totalTips: 0,
       tipsPaidOut: 0,
       tipsOwed: 0,

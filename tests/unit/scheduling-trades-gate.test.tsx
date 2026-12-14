@@ -37,6 +37,21 @@ vi.mock('@/components/scheduling/WeekTemplates/WeekTemplatesTab', () => ({
   ),
 }));
 
+vi.mock('@/components/scheduling/HourExceptions', () => ({
+  HourExceptionsTab: ({ canManage }: { canManage: boolean }) => (
+    <div data-testid="hours-tab" data-can-manage={String(canManage)} />
+  ),
+}));
+
+vi.mock('@/hooks/useHourExceptions', () => ({
+  useHourExceptions: () => ({ exceptions: [], loading: false, error: null, refetch: vi.fn() }),
+  useHourExceptionMutations: () => ({
+    create: { mutate: vi.fn(), isPending: false },
+    update: { mutate: vi.fn(), isPending: false },
+    remove: { mutate: vi.fn(), isPending: false },
+  }),
+}));
+
 vi.mock('@/contexts/RestaurantContext', () => ({
   useRestaurantContext: () => ({
     selectedRestaurant: {
@@ -423,6 +438,19 @@ describe('Scheduling page — tab in the URL', () => {
   beforeEach(() => {
     hasCapabilityMock.mockReset();
     isResolvedMock = true;
+  });
+
+  it('shows the Hours tab to a user with only view:scheduling, without edit controls', () => {
+    hasCapabilityMock.mockImplementation((cap: string) => cap === 'view:scheduling');
+    render(null, '/scheduling?tab=hours');
+    expect(screen.getByRole('tab', { name: 'Hours' })).toHaveAttribute('data-state', 'active');
+    expect(screen.getByTestId('hours-tab')).toHaveAttribute('data-can-manage', 'false');
+  });
+
+  it('passes canManage to the Hours tab with edit:scheduling', () => {
+    hasCapabilityMock.mockImplementation((cap: string) => cap === 'edit:scheduling');
+    render(null, '/scheduling?tab=hours');
+    expect(screen.getByTestId('hours-tab')).toHaveAttribute('data-can-manage', 'true');
   });
 
   it('opens the tab named in the URL', () => {

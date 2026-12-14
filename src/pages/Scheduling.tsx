@@ -63,6 +63,7 @@ import { ShiftPlannerTab } from '@/components/scheduling/ShiftPlanner';
 import { ShiftImportSheet } from '@/components/scheduling/ShiftImportSheet';
 import { CopyWeekDialog } from '@/components/scheduling/ShiftPlanner/CopyWeekDialog';
 import { WeekTemplatesTab } from '@/components/scheduling/WeekTemplates/WeekTemplatesTab';
+import { HourExceptionsTab } from '@/components/scheduling/HourExceptions';
 import { AvailabilityConflictDialog } from '@/components/scheduling/ShiftPlanner/AvailabilityConflictDialog';
 import { TeamAvailabilityGrid } from '@/components/scheduling/TeamAvailabilityGrid';
 import { DeleteAvailabilityDialog } from '@/components/scheduling/DeleteAvailabilityDialog';
@@ -135,6 +136,7 @@ import {
   Pencil,
   Volume2,
   CalendarOff,
+  Store,
 } from 'lucide-react';
 import { format, endOfWeek, addWeeks, subWeeks, eachDayOfInterval } from 'date-fns';
 import { toDateOnlyString } from '@/lib/dateOnly';
@@ -986,7 +988,7 @@ const Scheduling = () => {
         activationMode="manual"
         className="space-y-4"
       >
-        <TabsList className="bg-muted/50 p-1 h-auto gap-1">
+        <TabsList className="bg-muted/50 p-1 h-auto gap-1 max-w-full overflow-x-auto">
           <TabsTrigger
             value="schedule"
             className="data-[state=active]:bg-background data-[state=active]:shadow-sm px-4 py-2.5 gap-2"
@@ -1041,6 +1043,14 @@ const Scheduling = () => {
               <span className="hidden sm:inline">Week Templates</span>
             </TabsTrigger>
           )}
+          <TabsTrigger
+            value="hours"
+            aria-label="Hours"
+            className="data-[state=active]:bg-background data-[state=active]:shadow-sm px-4 py-2.5 gap-2"
+          >
+            <Store className="h-4 w-4" />
+            <span className="hidden sm:inline">Hours</span>
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="schedule">
@@ -1850,6 +1860,17 @@ const Scheduling = () => {
             )}
           </TabsContent>
         )}
+
+        <TabsContent value="hours">
+          {restaurantId && (
+            <HourExceptionsTab
+              // A restaurant switch remounts the tab, so no dialog state stays.
+              key={restaurantId}
+              restaurantId={restaurantId}
+              canManage={canManageSchedule}
+            />
+          )}
+        </TabsContent>
       </Tabs>
 
       <AlertDialog open={discardOpen}

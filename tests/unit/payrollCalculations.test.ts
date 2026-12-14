@@ -1160,6 +1160,18 @@ describe('commission in employee pay (D7)', () => {
     expect(result.commissionItems).toHaveLength(2);
   });
 
+  it('pays a commission in a week with no hours and gives it no premium', () => {
+    const lateDays: CommissionDay[] = [
+      ...commissionDays,
+      { date: '2024-01-15', cents: 1000, itemName: 'Wine', quantity: 1 },
+    ];
+    const result = pay(employee(), lateDays);
+
+    expect(result.commissionPay).toBe(8000);
+    expect(result.commissionOtPremium).toBe(500);
+    expect(result.grossPay).toBe(72000 + 22500 + 500 + 8000);
+  });
+
   it('gives no premium to an exempt hourly employee', () => {
     const result = pay(employee({ is_exempt: true }), commissionDays);
     const base = pay(employee({ is_exempt: true }));

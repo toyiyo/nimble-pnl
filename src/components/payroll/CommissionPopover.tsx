@@ -1,8 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ArrowRight } from 'lucide-react';
-import type { CommissionItem } from '@/utils/payrollCalculations';
-import { formatCurrency } from '@/utils/payrollCalculations';
+import { formatCurrency, type CommissionItem } from '@/utils/payrollCalculations';
 
 interface CommissionPopoverProps {
   employeeName: string;

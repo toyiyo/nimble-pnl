@@ -168,6 +168,9 @@ CREATE INDEX idx_sales_goals_restaurant ON public.sales_goals (restaurant_id)
   - On UPDATE: `NEW.restaurant_id := OLD.restaurant_id`,
     `NEW.created_by := OLD.created_by`, `NEW.created_at := OLD.created_at`,
     `NEW.updated_at := now()`.
+  - One exception: `created_by` can become NULL when the author is no
+    longer in `auth.users`. The FK action `ON DELETE SET NULL` is an UPDATE.
+    The trigger is SECURITY DEFINER so that it can read `auth.users`.
   This replaces the generic `update_updated_at_column()` trigger.
 
 ### 5.2 RLS

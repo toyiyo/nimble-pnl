@@ -9,7 +9,7 @@
 -- sections 5.1, 5.2, 7.1, 8.2, and 11.
 -- ============================================================================
 BEGIN;
-SELECT plan(118);
+SELECT plan(121);
 
 -- ----------------------------------------------------------------------------
 -- Fixture: restaurant A with a legacy owner, manager, chef, and staff.
@@ -437,6 +437,59 @@ SELECT throws_ok(
 
 RESET ROLE;
 
+-- ----------------------------------------------------------------------------
+-- 4b. Author delete. The FK action ON DELETE SET NULL clears created_by.
+--     A client cannot clear created_by while the author exists.
+-- ----------------------------------------------------------------------------
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+
+UPDATE public.sales_goals SET created_by = NULL
+ WHERE id = '5a1e0000-0000-0000-0000-00000000c001';
+
+SELECT is(
+  (SELECT created_by FROM public.sales_goals WHERE id = '5a1e0000-0000-0000-0000-00000000c001'),
+  '5a1e0000-0000-0000-0000-000000000001'::uuid,
+  'a client cannot clear created_by while the author exists'
+);
+
+RESET ROLE;
+
+INSERT INTO auth.users (id, email) VALUES
+  ('5a1e0000-0000-0000-0000-000000000006', 'sales-goals-gone-author@example.com')
+ON CONFLICT (id) DO NOTHING;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"5a1e0000-0000-0000-0000-000000000006","role":"authenticated"}', true);
+
+INSERT INTO public.sales_goals (id, restaurant_id, name, item_names, target_type, target_value, period, is_active)
+VALUES
+  ('5a1e0000-0000-0000-0000-00000000c0a1', '5a1e0000-0000-0000-0000-0000000000a1',
+   'Gone author active', ARRAY['Soup'], 'units', 5, 'week', true),
+  ('5a1e0000-0000-0000-0000-00000000c0a2', '5a1e0000-0000-0000-0000-0000000000a1',
+   'Gone author archived', ARRAY['Soup'], 'units', 5, 'week', false);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.sales_goals
+    WHERE created_by = '5a1e0000-0000-0000-0000-000000000006'),
+  2,
+  'author delete fixture: two goals have the author'
+);
+
+DELETE FROM auth.users WHERE id = '5a1e0000-0000-0000-0000-000000000006';
+
+SELECT is(
+  (SELECT count(*)::int FROM public.sales_goals
+    WHERE id IN ('5a1e0000-0000-0000-0000-00000000c0a1', '5a1e0000-0000-0000-0000-00000000c0a2')
+      AND created_by IS NULL),
+  2,
+  'an author delete sets created_by to NULL on active and archived goals'
+);
+
+DELETE FROM public.sales_goals
+ WHERE id IN ('5a1e0000-0000-0000-0000-00000000c0a1', '5a1e0000-0000-0000-0000-00000000c0a2');
+SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
+
 -- ============================================================================
 -- Part B: get_sales_goal_progress (design section 7.1).
 -- Dates are relative to the restaurant "today" in America/Chicago:
@@ -444,7 +497,7 @@ RESET ROLE;
 --   sg_month() = the first day of this month.
 -- ============================================================================
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '', true);
+SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 
 CREATE FUNCTION public.sg_today() RETURNS date
 LANGUAGE sql STABLE AS $$ SELECT (now() AT TIME ZONE 'America/Chicago')::date $$;
@@ -903,7 +956,7 @@ SELECT is(
 --   (day +1), and the adjustment, tip, and split child rows of Part B.
 -- ============================================================================
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '', true);
+SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 
 INSERT INTO public.unified_sales
   (id, restaurant_id, pos_system, external_order_id, external_item_id, item_name,
@@ -976,7 +1029,7 @@ SELECT set_config('request.jwt.claims',
 INSERT INTO sg_res VALUES ('opt_empty', public.get_sales_goal_item_options('5a1e0000-0000-0000-0000-0000000000b1'));
 
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '', true);
+SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 
 -- ----------------------------------------------------------------------------
 -- 15. Result content.

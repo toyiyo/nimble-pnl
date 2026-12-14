@@ -42,10 +42,15 @@ COMMENT ON TABLE public.sales_goals IS
 --    UPDATE: restaurant_id, created_by, created_at do not change, and
 --    updated_at moves on every update (an archive too), so the version
 --    check in the save WHERE clause works.
+--    One exception: created_by can become NULL when the author is no longer
+--    in auth.users. The FK action ON DELETE SET NULL is an UPDATE, so
+--    without this exception the trigger puts back the deleted user id.
+--    SECURITY DEFINER lets the trigger read auth.users for a client UPDATE.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.sales_goals_guard()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = ''
 AS $$
 BEGIN
@@ -56,7 +61,12 @@ BEGIN
     NEW.updated_at := now();
   ELSE
     NEW.restaurant_id := OLD.restaurant_id;
-    NEW.created_by    := OLD.created_by;
+    -- Keep the author, unless the FK action clears a deleted author.
+    IF NEW.created_by IS DISTINCT FROM OLD.created_by
+       AND NOT (NEW.created_by IS NULL
+                AND NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = OLD.created_by)) THEN
+      NEW.created_by := OLD.created_by;
+    END IF;
     NEW.created_at    := OLD.created_at;
     NEW.updated_at    := now();
   END IF;

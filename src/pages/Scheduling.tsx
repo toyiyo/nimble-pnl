@@ -1001,7 +1001,7 @@ const Scheduling = () => {
         activationMode="manual"
         className="space-y-4"
       >
-        <TabsList className="bg-muted/50 p-1 h-auto gap-1 max-w-full overflow-x-auto">
+        <TabsList className="relative bg-muted/50 p-1 h-auto gap-1 max-w-full overflow-x-auto">
           <TabsTrigger
             value="schedule"
             className="data-[state=active]:bg-background data-[state=active]:shadow-sm px-4 py-2.5 gap-2"

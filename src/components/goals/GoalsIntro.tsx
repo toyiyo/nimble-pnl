@@ -1,3 +1,5 @@
+import type { MouseEvent } from 'react';
+
 import { Button } from '@/components/ui/button';
 
 import { Goal, Plus } from 'lucide-react';
@@ -10,7 +12,8 @@ const POINTS = [
 
 interface GoalsIntroProps {
   canManage: boolean;
-  onCreate: () => void;
+  /** Gets the click event, so the page can send focus back to the button. */
+  onCreate: (event: MouseEvent<HTMLButtonElement>) => void;
 }
 
 /** First-use state of the Goals page (design 8.3, state 5). */

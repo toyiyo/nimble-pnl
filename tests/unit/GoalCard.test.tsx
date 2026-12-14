@@ -186,7 +186,7 @@ describe('GoalCard', () => {
     const trigger = screen.getByRole('button', { name: 'Actions for Waffle bowls' });
     fireEvent.keyDown(trigger, { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }));
-    expect(onEdit).toHaveBeenCalledWith(goal);
+    expect(onEdit).toHaveBeenCalledWith(goal, trigger);
 
     fireEvent.keyDown(trigger, { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Archive' }));

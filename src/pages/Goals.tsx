@@ -1,23 +1,43 @@
+import { useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
+
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { Goal, Lock, Plus } from 'lucide-react';
 
 import { GoalCard } from '@/components/goals/GoalCard';
+import { GoalFormDialog } from '@/components/goals/GoalFormDialog';
 import { GoalsIntro } from '@/components/goals/GoalsIntro';
 import { PageHeader } from '@/components/PageHeader';
 
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { usePermissions } from '@/hooks/usePermissions';
-import { useSalesGoalProgress } from '@/hooks/useSalesGoals';
+import { useToast } from '@/hooks/use-toast';
+import { useArchiveSalesGoal, useSalesGoalProgress } from '@/hooks/useSalesGoals';
+
+import type { SalesGoalProgress } from '@/lib/salesGoals';
 
 const SKELETON_CARDS = ['a', 'b', 'c', 'd'];
 
-// The form dialog and the archive dialog come in a later task.
-// Until then, these handlers do nothing.
-function openCreate() {}
-function openEdit() {}
-function openArchive() {}
+/** Sends focus back to the element that opened a dialog (design 8.5, 8.7). */
+function focusOpener(opener: { current: HTMLElement | null }) {
+  return (event: Event) => {
+    if (!opener.current?.isConnected) return;
+    event.preventDefault();
+    opener.current.focus();
+  };
+}
 
 export default function Goals() {
   const { selectedRestaurant } = useRestaurantContext();
@@ -27,6 +47,49 @@ export default function Goals() {
     restaurantId,
     selectedRestaurant?.restaurant?.timezone,
   );
+
+  const { toast } = useToast();
+  const archiveGoal = useArchiveSalesGoal(restaurantId);
+
+  // One form dialog and one archive dialog for the whole page.
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingGoal, setEditingGoal] = useState<SalesGoalProgress | null>(null);
+  const [archivingGoal, setArchivingGoal] = useState<SalesGoalProgress | null>(null);
+  const formOpener = useRef<HTMLElement | null>(null);
+  const archiveOpener = useRef<HTMLElement | null>(null);
+
+  function openCreate(event: MouseEvent<HTMLButtonElement>) {
+    formOpener.current = event.currentTarget;
+    setEditingGoal(null);
+    setFormOpen(true);
+  }
+
+  function openEdit(goal: SalesGoalProgress, trigger: HTMLButtonElement | null) {
+    formOpener.current = trigger;
+    setEditingGoal(goal);
+    setFormOpen(true);
+  }
+
+  function openArchive(goal: SalesGoalProgress, trigger: HTMLButtonElement | null) {
+    archiveOpener.current = trigger;
+    setArchivingGoal(goal);
+  }
+
+  async function confirmArchive() {
+    if (!archivingGoal) return;
+    try {
+      await archiveGoal.mutateAsync(archivingGoal.id);
+      toast({ title: 'Goal archived' });
+    } catch (archiveError) {
+      toast({
+        title: 'Could not archive the goal',
+        description: archiveError instanceof Error ? archiveError.message : undefined,
+        variant: 'destructive',
+      });
+    } finally {
+      setArchivingGoal(null);
+    }
+  }
 
   const canView = hasCapability('view:goals');
   const canManage = hasCapability('manage:goals');
@@ -108,6 +171,40 @@ export default function Goals() {
         }
       />
       {renderBody()}
+
+      {canManage && (
+        <GoalFormDialog
+          open={formOpen}
+          onOpenChange={setFormOpen}
+          restaurantId={restaurantId}
+          goal={editingGoal}
+          onCloseAutoFocus={focusOpener(formOpener)}
+        />
+      )}
+
+      <AlertDialog open={archivingGoal !== null} onOpenChange={(open) => !open && setArchivingGoal(null)}>
+        <AlertDialogContent onCloseAutoFocus={focusOpener(archiveOpener)}>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[17px] font-semibold text-foreground">Archive goal?</AlertDialogTitle>
+            <AlertDialogDescription className="text-[13px] text-muted-foreground">
+              {`"${archivingGoal?.name ?? ''}" leaves the Goals page. Its sales data does not change.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-9 px-4 rounded-lg text-[13px] font-medium">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={archiveGoal.isPending}
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmArchive();
+              }}
+              className="h-9 px-4 rounded-lg bg-destructive text-destructive-foreground hover:bg-destructive/90 text-[13px] font-medium"
+            >
+              Archive
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

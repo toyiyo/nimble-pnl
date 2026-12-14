@@ -30,8 +30,8 @@ const HISTORY_LIMIT = 5;
 interface GoalCardProps {
   goal: SalesGoalProgress;
   canManage: boolean;
-  onEdit: (goal: SalesGoalProgress) => void;
-  /** The trigger element lets the page send focus back to it (design 8.7). */
+  /** The trigger element lets the page send focus back to it (design 8.5, 8.7). */
+  onEdit: (goal: SalesGoalProgress, trigger: HTMLButtonElement | null) => void;
   onArchive: (goal: SalesGoalProgress, trigger: HTMLButtonElement | null) => void;
 }
 
@@ -94,7 +94,7 @@ export function GoalCard({ goal, canManage, onEdit, onArchive }: GoalCardProps) 
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => onEdit(goal)}>
+              <DropdownMenuItem onSelect={() => onEdit(goal, triggerRef.current)}>
                 <Pencil className="mr-2 h-4 w-4" aria-hidden="true" />
                 Edit
               </DropdownMenuItem>

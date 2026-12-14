@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import Goals from '@/pages/Goals';
 
@@ -9,6 +9,9 @@ const mockHasCapability = vi.fn();
 const mockPermissions = { isResolved: true, hasCapability: mockHasCapability };
 const mockProgress = vi.fn();
 const mockRefetch = vi.fn();
+const mockArchiveAsync = vi.fn();
+const mockArchive = { mutateAsync: mockArchiveAsync, isPending: false };
+const mockToast = vi.fn();
 
 vi.mock('@/hooks/usePermissions', () => ({
   usePermissions: () => mockPermissions,
@@ -25,11 +28,57 @@ vi.mock('@/contexts/RestaurantContext', () => ({
 
 vi.mock('@/hooks/useSalesGoals', () => ({
   useSalesGoalProgress: (...args: unknown[]) => mockProgress(...args),
+  useArchiveSalesGoal: () => mockArchive,
 }));
+
+vi.mock('@/hooks/use-toast', () => ({
+  useToast: () => ({ toast: mockToast }),
+}));
+
+interface CardStubProps {
+  goal: SalesGoalProgress;
+  onEdit: (goal: SalesGoalProgress, trigger: HTMLButtonElement | null) => void;
+  onArchive: (goal: SalesGoalProgress, trigger: HTMLButtonElement | null) => void;
+}
 
 // The card has its own tests. A stub keeps this file on the page states.
 vi.mock('@/components/goals/GoalCard', () => ({
-  GoalCard: ({ goal }: { goal: SalesGoalProgress }) => <article aria-label={goal.name}>{goal.name}</article>,
+  GoalCard: ({ goal, onEdit, onArchive }: CardStubProps) => (
+    <article aria-label={goal.name}>
+      {goal.name}
+      <button type="button" onClick={(event) => onEdit(goal, event.currentTarget)}>
+        Edit {goal.name}
+      </button>
+      <button type="button" onClick={(event) => onArchive(goal, event.currentTarget)}>
+        Archive {goal.name}
+      </button>
+    </article>
+  ),
+}));
+
+interface DialogStubProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  goal: SalesGoalProgress | null;
+  onCloseAutoFocus?: (event: Event) => void;
+}
+
+// The dialog has its own tests. The stub acts like Radix on close.
+vi.mock('@/components/goals/GoalFormDialog', () => ({
+  GoalFormDialog: ({ open, onOpenChange, goal, onCloseAutoFocus }: DialogStubProps) =>
+    open ? (
+      <div role="dialog" aria-label={goal ? `Edit form for ${goal.name}` : 'Create form'}>
+        <button
+          type="button"
+          onClick={() => {
+            onOpenChange(false);
+            onCloseAutoFocus?.(new Event('focusout', { cancelable: true }));
+          }}
+        >
+          Close form
+        </button>
+      </div>
+    ) : null,
 }));
 
 function goal(id: string, name: string): SalesGoalProgress {
@@ -152,5 +201,90 @@ describe('Goals page', () => {
     setQuery({ goals: [goal('g1', 'Waffle bowls')] });
     render(<Goals />);
     expect(screen.queryByRole('button', { name: /new goal/i })).not.toBeInTheDocument();
+  });
+
+  it('opens one create dialog from the header and sends focus back on close', () => {
+    setCapabilities(MANAGER);
+    setQuery({ goals: [goal('g1', 'Waffle bowls')] });
+    render(<Goals />);
+
+    const opener = screen.getByRole('button', { name: /new goal/i });
+    fireEvent.click(opener);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('dialog', { name: 'Create form' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close form' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
+  it('opens the create dialog from the intro', () => {
+    setCapabilities(MANAGER);
+    setQuery({ goals: [] });
+    render(<Goals />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create your first goal' }));
+    expect(screen.getByRole('dialog', { name: 'Create form' })).toBeInTheDocument();
+  });
+
+  it('opens the edit dialog for a goal and sends focus back to its trigger', () => {
+    setCapabilities(MANAGER);
+    setQuery({ goals: [goal('g1', 'Waffle bowls'), goal('g2', 'Shakes')] });
+    render(<Goals />);
+
+    const trigger = screen.getByRole('button', { name: 'Edit Shakes' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('dialog', { name: 'Edit form for Shakes' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close form' }));
+    expect(trigger).toHaveFocus();
+  });
+
+  it('archives a goal after the confirm and sends focus back to the trigger', async () => {
+    mockArchiveAsync.mockResolvedValue('g1');
+    setCapabilities(MANAGER);
+    setQuery({ goals: [goal('g1', 'Waffle bowls')] });
+    render(<Goals />);
+
+    const trigger = screen.getByRole('button', { name: 'Archive Waffle bowls' });
+    fireEvent.click(trigger);
+    const alert = await screen.findByRole('alertdialog');
+    expect(alert).toHaveTextContent('Waffle bowls');
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Archive' }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(mockArchiveAsync).toHaveBeenCalledWith('g1');
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Goal archived' }));
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('does not archive on Cancel', async () => {
+    setCapabilities(MANAGER);
+    setQuery({ goals: [goal('g1', 'Waffle bowls')] });
+    render(<Goals />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archive Waffle bowls' }));
+    const alert = await screen.findByRole('alertdialog');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(mockArchiveAsync).not.toHaveBeenCalled();
+  });
+
+  it('shows an error toast when the archive fails', async () => {
+    mockArchiveAsync.mockRejectedValue(new Error('network down'));
+    setCapabilities(MANAGER);
+    setQuery({ goals: [goal('g1', 'Waffle bowls')] });
+    render(<Goals />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archive Waffle bowls' }));
+    const alert = await screen.findByRole('alertdialog');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Archive' }));
+
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Could not archive the goal', variant: 'destructive' }),
+      ),
+    );
   });
 });

@@ -144,7 +144,8 @@ export type RuleDialogSave = { ok: true; rule: CommissionRuleInput } | { ok: fal
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
-function isDateOnly(value: string): boolean {
+/** True for a real calendar date in the form YYYY-MM-DD. */
+export function isDateOnly(value: string): boolean {
   if (!DATE_ONLY.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;

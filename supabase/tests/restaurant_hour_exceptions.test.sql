@@ -13,7 +13,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(52);
+SELECT plan(72);
 
 -- ============================================================================
 -- Setup (as postgres, RLS does not apply)
@@ -467,6 +467,221 @@ SELECT is(
       OR (id = '7e000000-0000-0000-0000-000000000201' AND restaurant_id = '7e000000-0000-0000-0000-000000000002')),
   3,
   'the denied writes did not delete or move a seed row'
+);
+
+-- ============================================================================
+-- Helper hour_exception_shift_flag (assertions 53-72)
+-- ============================================================================
+-- Setup as postgres. R1 is America/Chicago. R3 is America/Los_Angeles.
+-- R4 has a NULL zone. R5 has an invalid zone. R6 (Chicago) holds the DST row.
+-- Dates are relative to current_date. The DST date is the second Sunday of
+-- March next year, which is always in the future.
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+
+UPDATE restaurants SET timezone = 'America/Chicago' WHERE id = '7e000000-0000-0000-0000-000000000001';
+
+INSERT INTO restaurants (id, name, timezone) VALUES
+  ('7e000000-0000-0000-0000-000000000003', 'Hour Exceptions R3 LA', 'America/Los_Angeles'),
+  ('7e000000-0000-0000-0000-000000000004', 'Hour Exceptions R4 null tz', NULL),
+  ('7e000000-0000-0000-0000-000000000005', 'Hour Exceptions R5 bad tz', 'Not/AZone'),
+  ('7e000000-0000-0000-0000-000000000006', 'Hour Exceptions R6 DST', 'America/Chicago')
+ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, timezone = EXCLUDED.timezone;
+
+INSERT INTO user_restaurants (user_id, restaurant_id, role, role_id) VALUES
+  ('7e000000-0000-0000-0000-000000000011', '7e000000-0000-0000-0000-000000000003', 'owner', NULL),
+  ('7e000000-0000-0000-0000-000000000011', '7e000000-0000-0000-0000-000000000004', 'owner', NULL),
+  ('7e000000-0000-0000-0000-000000000011', '7e000000-0000-0000-0000-000000000005', 'owner', NULL),
+  ('7e000000-0000-0000-0000-000000000011', '7e000000-0000-0000-0000-000000000006', 'owner', NULL)
+ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role, role_id = EXCLUDED.role_id;
+
+CREATE TEMP TABLE rhe_dst ON COMMIT DROP AS
+SELECT (d + ((7 - extract(dow FROM d)::int) % 7) + 7)::date AS dst_date
+FROM (SELECT make_date(extract(year FROM current_date)::int + 1, 3, 1) AS d) s;
+GRANT SELECT ON rhe_dst TO authenticated;
+
+INSERT INTO restaurant_hour_exceptions (restaurant_id, exception_date, kind, open_time, close_time) VALUES
+  ('7e000000-0000-0000-0000-000000000001', current_date + 40, 'closed', NULL, NULL),
+  ('7e000000-0000-0000-0000-000000000001', current_date + 41, 'early_close', NULL, '15:00'),
+  ('7e000000-0000-0000-0000-000000000001', current_date + 42, 'late_open', '14:00', NULL),
+  ('7e000000-0000-0000-0000-000000000002', current_date + 44, 'closed', NULL, NULL),
+  ('7e000000-0000-0000-0000-000000000003', current_date + 45, 'closed', NULL, NULL),
+  ('7e000000-0000-0000-0000-000000000004', current_date + 46, 'late_open', '14:00', NULL),
+  ('7e000000-0000-0000-0000-000000000005', current_date + 46, 'late_open', '14:00', NULL),
+  ('7e000000-0000-0000-0000-000000000006', (SELECT dst_date FROM rhe_dst), 'early_close', NULL, '15:00');
+
+-- Owner of R1-R6 (authenticated, RLS applies).
+SELECT set_config('request.jwt.claims', '{"sub":"7e000000-0000-0000-0000-000000000011","role":"authenticated"}', true);
+SET LOCAL role authenticated;
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 40 + time '10:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 40 + time '14:00') AT TIME ZONE 'America/Chicago'),
+  'closed',
+  'helper: a shift on a closed day returns closed'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 41 + time '10:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 41 + time '16:00') AT TIME ZONE 'America/Chicago'),
+  'after_early_close',
+  'helper: early close, the shift ends after the close time'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 41 + time '10:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 41 + time '15:00') AT TIME ZONE 'America/Chicago'),
+  NULL,
+  'helper: early close, the shift ends at the close time'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 41 + time '16:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 41 + time '18:00') AT TIME ZONE 'America/Chicago'),
+  'after_early_close',
+  'helper: early close, the shift starts after the close time'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 42 + time '13:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 42 + time '18:00') AT TIME ZONE 'America/Chicago'),
+  'before_late_open',
+  'helper: late open, the shift starts before the open time'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 42 + time '14:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 42 + time '18:00') AT TIME ZONE 'America/Chicago'),
+  NULL,
+  'helper: late open, the shift starts at the open time'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 43 + time '10:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 43 + time '14:00') AT TIME ZONE 'America/Chicago'),
+  NULL,
+  'helper: a day with no row returns NULL'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 40 + time '14:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 40 + time '10:00') AT TIME ZONE 'America/Chicago'),
+  NULL,
+  'helper: p_end before p_start returns NULL'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 40 + time '10:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 40 + time '10:00') AT TIME ZONE 'America/Chicago'),
+  NULL,
+  'helper: p_end equal to p_start returns NULL'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    NULL,
+    (current_date + 40 + time '14:00') AT TIME ZONE 'America/Chicago'),
+  NULL,
+  'helper: a NULL input returns NULL'
+);
+
+SELECT is(
+  ((current_date + 45 + time '18:00') AT TIME ZONE 'America/Los_Angeles' AT TIME ZONE 'UTC')::date,
+  current_date + 46,
+  'fixture: the Los Angeles evening shift starts on the next UTC day'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000003',
+    (current_date + 45 + time '18:00') AT TIME ZONE 'America/Los_Angeles',
+    (current_date + 45 + time '23:00') AT TIME ZONE 'America/Los_Angeles'),
+  'closed',
+  'helper: America/Los_Angeles evening shift uses the restaurant day, not the UTC day'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000004',
+    (current_date + 46 + time '13:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 46 + time '18:00') AT TIME ZONE 'America/Chicago'),
+  'before_late_open',
+  'helper: a NULL zone falls back to America/Chicago'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000005',
+    (current_date + 46 + time '13:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 46 + time '18:00') AT TIME ZONE 'America/Chicago'),
+  'before_late_open',
+  'helper: an invalid zone (Not/AZone) falls back to America/Chicago'
+);
+
+-- DST: on the spring transition day, 15:00 CDT is 20:00 UTC (not 21:00 UTC).
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000006',
+    ((SELECT dst_date FROM rhe_dst) + time '18:00') AT TIME ZONE 'UTC',
+    ((SELECT dst_date FROM rhe_dst) + time '20:00') AT TIME ZONE 'UTC'),
+  NULL,
+  'helper: DST transition day, a shift that ends at 15:00 CDT is not flagged'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000006',
+    ((SELECT dst_date FROM rhe_dst) + time '18:00') AT TIME ZONE 'UTC',
+    ((SELECT dst_date FROM rhe_dst) + time '20:30') AT TIME ZONE 'UTC'),
+  'after_early_close',
+  'helper: DST transition day, a shift that ends at 15:30 CDT is flagged'
+);
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 44 + time '10:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 44 + time '14:00') AT TIME ZONE 'America/Chicago'),
+  NULL,
+  'helper: a row of a different restaurant does not leak'
+);
+
+-- Staff of R1: no view:scheduling, RLS hides the row.
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '{"sub":"7e000000-0000-0000-0000-000000000015","role":"authenticated"}', true);
+SET LOCAL role authenticated;
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 40 + time '10:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 40 + time '14:00') AT TIME ZONE 'America/Chicago'),
+  NULL,
+  'helper: a staff caller gets NULL'
+);
+
+-- Custom role at scheduling view: reads the row.
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '{"sub":"7e000000-0000-0000-0000-000000000018","role":"authenticated"}', true);
+SET LOCAL role authenticated;
+
+SELECT is(
+  hour_exception_shift_flag('7e000000-0000-0000-0000-000000000001',
+    (current_date + 40 + time '10:00') AT TIME ZONE 'America/Chicago',
+    (current_date + 40 + time '14:00') AT TIME ZONE 'America/Chicago'),
+  'closed',
+  'helper: a custom role at scheduling view gets closed'
+);
+
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+
+SELECT ok(
+  NOT has_function_privilege('anon', 'public.hour_exception_shift_flag(uuid, timestamptz, timestamptz)', 'EXECUTE')
+  AND has_function_privilege('authenticated', 'public.hour_exception_shift_flag(uuid, timestamptz, timestamptz)', 'EXECUTE'),
+  'helper: authenticated can execute, anon cannot'
 );
 
 SELECT * FROM finish();

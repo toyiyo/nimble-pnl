@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -20,8 +20,8 @@ import {
   formatHours,
   EmployeePayroll,
 } from '@/utils/payrollCalculations';
-import { parsePayrollPeriodParams, payrollPeriodToParams, type PayrollPeriod } from '@/utils/payrollPeriodParams';
-import { sortPayrollRows, groupPayrollRows, computePayrollTotals, regularPayDisplayValue, type PayrollSortKey, type SortDirection, type PayrollGroupMode } from '@/utils/payrollTableView';
+import { commissionsPageHref, parsePayrollPeriodParams, payrollPeriodToParams, type PayrollPeriod } from '@/utils/payrollPeriodParams';
+import { sortPayrollRows, groupPayrollRows, computePayrollTotals, regularPayDisplayValue, showCommissionColumn, payrollColumnCount, type PayrollSortKey, type SortDirection, type PayrollGroupMode } from '@/utils/payrollTableView';
 import { isPerJobContractor } from '@/utils/compensationCalculations';
 import {
   rollupAuditRowsByEmployee,
@@ -37,6 +37,7 @@ import { RecordShiftClockDialog } from '@/components/payroll/RecordShiftClockDia
 import { AdjustOvertimeDialog } from '@/components/payroll/AdjustOvertimeDialog';
 import { PayrollExportMenu } from '@/components/payroll/PayrollExportMenu';
 import { PayPeriodPicker } from '@/components/payroll/PayPeriodPicker';
+import { CommissionPopover } from '@/components/payroll/CommissionPopover';
 import {
   DollarSign,
   Clock,
@@ -51,6 +52,7 @@ import {
   ChevronUp,
   ChevronDown,
   ChevronRight,
+  Percent,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import {
@@ -68,9 +70,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-
-/** Total number of columns in the payroll table (used for group-section colSpan). */
-const PAYROLL_COLUMN_COUNT = 13;
 
 const SORT_LABELS: Record<PayrollSortKey, string> = {
   name: 'Employee', position: 'Position', area: 'Area', rate: 'Rate',
@@ -187,7 +186,12 @@ const Payroll = () => {
     adjustOvertime,
     isAdjustingOvertime,
   } = usePayroll(restaurantId, start, end);
-  
+
+  // D8: the Commission column shows after OT Pay. The colSpan follows the visible columns.
+  const showCommission = showCommissionColumn(payrollPeriod);
+  const columnCount = payrollColumnCount(showCommission);
+  const commissionsHref = commissionsPageHref(period);
+
   const { employees } = useEmployees(restaurantId);
 
   // Schedule-vs-clock audit state
@@ -434,6 +438,17 @@ const Payroll = () => {
       <TableCell className="text-right">
         {employee.overtimePay > 0 ? formatCurrency(employee.overtimePay) : '-'}
       </TableCell>
+      {showCommission && (
+        <TableCell className="text-right">
+          <CommissionPopover
+            employeeName={employee.employeeName}
+            commissionPay={employee.commissionPay}
+            commissionOtPremium={employee.commissionOtPremium}
+            commissionItems={employee.commissionItems}
+            commissionsHref={commissionsHref}
+          />
+        </TableCell>
+      )}
       <TableCell className="text-right">
         {employee.totalTips > 0 ? formatCurrency(employee.totalTips) : '-'}
       </TableCell>
@@ -478,7 +493,7 @@ const Payroll = () => {
     </TableRow>
     {rollup && hasAuditRows && isAuditExpanded && (
       <TableRow>
-        <TableCell colSpan={PAYROLL_COLUMN_COUNT}>
+        <TableCell colSpan={columnCount}>
           <EmployeeAuditDetail
             rows={rollup.rows}
             employeeName={employee.employeeName}
@@ -607,6 +622,7 @@ const Payroll = () => {
       <TableCell className="text-right">{formatHours(totals.overtimeHours)}</TableCell>
       <TableCell className="text-right">{formatCurrency(totals.regularPay)}</TableCell>
       <TableCell className="text-right">{formatCurrency(totals.overtimePay)}</TableCell>
+      {showCommission && <TableCell className="text-right">{formatCurrency(totals.commissionPay)}</TableCell>}
       <TableCell className="text-right">{formatCurrency(totals.totalTips)}</TableCell>
       <TableCell className="text-right">{formatCurrency(totals.tipsPaidOut)}</TableCell>
       <TableCell className="text-right">{formatCurrency(totals.tipsOwed)}</TableCell>
@@ -633,7 +649,7 @@ const Payroll = () => {
       {/* Header */}
       <Card className="bg-gradient-to-br from-primary/5 via-accent/5 to-transparent border-primary/10">
         <CardHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-3">
               <DollarSign className="h-8 w-8 text-primary" />
               <div>
@@ -645,10 +661,18 @@ const Payroll = () => {
                 </CardDescription>
               </div>
             </div>
-            <Button onClick={() => refetch()} variant="outline" size="sm">
-              <RefreshCw className="h-4 w-4 mr-2" />
-              Refresh
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link to={commissionsHref}>
+                  <Percent className="h-4 w-4 mr-2" aria-hidden="true" />
+                  Commissions
+                </Link>
+              </Button>
+              <Button onClick={() => refetch()} variant="outline" size="sm">
+                <RefreshCw className="h-4 w-4 mr-2" />
+                Refresh
+              </Button>
+            </div>
           </div>
         </CardHeader>
       </Card>
@@ -817,6 +841,9 @@ const Payroll = () => {
                     <SortableHeader columnKey="overtimeHours" label="OT Hrs" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                     <SortableHeader columnKey="regularPay" label="Regular Pay" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                     <SortableHeader columnKey="overtimePay" label="OT Pay" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
+                    {showCommission && (
+                      <SortableHeader columnKey="commissionPay" label="Commission" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
+                    )}
                     <SortableHeader columnKey="totalTips" label="Tips Earned" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                     <SortableHeader columnKey="tipsPaidOut" label="Tips Paid" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                     <SortableHeader columnKey="tipsOwed" label="Tips Owed" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
@@ -833,7 +860,7 @@ const Payroll = () => {
                     <TableBody key={group.key}>
                       {isGrouped && (
                         <TableRow className="bg-muted/30">
-                          <TableHead colSpan={PAYROLL_COLUMN_COUNT} scope="colgroup" className="py-2">
+                          <TableHead colSpan={columnCount} scope="colgroup" className="py-2">
                             <button
                               type="button"
                               onClick={() => { if (!appliedAuditFilter) toggleGroup(group.key); }}

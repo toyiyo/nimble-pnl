@@ -20,12 +20,14 @@ const {
   employeesRef,
   useHourExceptionsSpy,
   hourExceptionsRef,
+  weekScheduleMobileSpy,
 } = vi.hoisted(() => ({
   useDailyLaborPercentSpy: vi.fn(),
   useScheduledLaborCostsSpy: vi.fn(),
   shiftsRef: { current: [] as Array<{ id: string; status: string }> },
   employeesRef: { current: [] as Array<Record<string, unknown>> },
   useHourExceptionsSpy: vi.fn(),
+  weekScheduleMobileSpy: vi.fn(),
   hourExceptionsRef: {
     current: { exceptions: [] as Array<Record<string, unknown>>, error: null as Error | null },
   },
@@ -139,7 +141,10 @@ vi.mock('@/components/schedule/TradeRequestDialog', () => ({
 }));
 
 vi.mock('@/components/scheduling/WeekScheduleMobile', () => ({
-  WeekScheduleMobile: () => null,
+  WeekScheduleMobile: (props: unknown) => {
+    weekScheduleMobileSpy(props);
+    return null;
+  },
 }));
 
 vi.mock('@/hooks/useSchedulePublish', () => ({
@@ -607,6 +612,19 @@ describe('Scheduling page — hour exceptions in the grid', () => {
     hourExceptionsRef.current = { exceptions: [], error: new Error('boom') };
     render(<Scheduling />);
     expect(screen.getByText('Hours did not load.')).toBeInTheDocument();
+  });
+
+  it('passes the exceptions and the restaurant today to the mobile view', () => {
+    hourExceptionsRef.current = { exceptions: [closedException], error: null };
+    weekScheduleMobileSpy.mockClear();
+    render(<Scheduling />);
+    const props = weekScheduleMobileSpy.mock.lastCall?.[0] as {
+      exceptionsByDay: Map<string, unknown>;
+      restaurantToday: string;
+    };
+    expect(props.restaurantToday).toBe('2026-08-20');
+    expect(props.exceptionsByDay.get('2026-08-18')).toBe(closedException);
+    expect(props.exceptionsByDay.size).toBe(1);
   });
 
   it('shows no notice when the query works', () => {

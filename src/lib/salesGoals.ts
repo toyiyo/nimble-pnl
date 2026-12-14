@@ -91,7 +91,8 @@ export function formatNumber(value: number): string {
   return numberFormat.format(value);
 }
 
-function formatShare(sharePct: number | null): string {
+/** Formats a share of units with 1 decimal: "8.0%". Null shows as 0.0%. */
+export function formatShare(sharePct: number | null): string {
   return `${(sharePct ?? 0).toFixed(1)}%`;
 }
 

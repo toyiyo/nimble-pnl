@@ -68,7 +68,7 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
       onClick={openAdd}
       className={PRIMARY_BUTTON}
     >
-      <Plus className="h-4 w-4 mr-1.5" />
+      <Plus className="h-4 w-4 mr-1.5" aria-hidden="true" />
       Add exception
     </Button>
   );
@@ -98,7 +98,7 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
   } else if (visible.length === 0) {
     body = (
       <div className="flex flex-col items-center gap-3 p-8 rounded-xl border border-border/40 bg-muted/30 text-center">
-        <Store className="h-6 w-6 text-muted-foreground" />
+        <Store className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
         <p className="text-[14px] font-medium text-foreground">
           {showPast ? 'No hour exceptions' : 'No upcoming hour exceptions'}
         </p>
@@ -142,7 +142,7 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
                     onClick={() => openEdit(ex)}
                     className="h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground"
                   >
-                    <Pencil className="h-4 w-4" />
+                    <Pencil className="h-4 w-4" aria-hidden="true" />
                   </Button>
                   <Button
                     variant="ghost"
@@ -151,7 +151,7 @@ export function HourExceptionsTab({ restaurantId, canManage }: Readonly<HourExce
                     onClick={() => setDeleting(ex)}
                     className="h-8 w-8 rounded-lg text-destructive hover:text-destructive/80"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </Button>
                 </div>
               )}

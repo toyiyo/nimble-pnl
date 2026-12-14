@@ -122,7 +122,7 @@ export function HourExceptionDialog({
         <DialogHeader className="px-6 pt-6 pb-4 border-b border-border/40">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-xl bg-muted/50 flex items-center justify-center">
-              <Store className="h-5 w-5 text-foreground" />
+              <Store className="h-5 w-5 text-foreground" aria-hidden="true" />
             </div>
             <div>
               <DialogTitle className="text-[17px] font-semibold text-foreground">

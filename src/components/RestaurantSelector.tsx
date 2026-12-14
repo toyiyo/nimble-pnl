@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { UserRestaurant } from '@/hooks/useRestaurants';
+import type { useRestaurants } from '@/hooks/useRestaurants';
 import { TimezoneSelector } from '@/components/TimezoneSelector';
 
 interface RestaurantSelectorProps {
@@ -15,7 +16,7 @@ interface RestaurantSelectorProps {
   restaurants: UserRestaurant[];
   loading: boolean;
   canCreateRestaurant: boolean;
-  createRestaurant: (data: { name: string; address?: string; phone?: string; cuisine_type?: string; timezone?: string }) => Promise<any>;
+  createRestaurant: ReturnType<typeof useRestaurants>['createRestaurant'];
 }
 
 export function RestaurantSelector({ 

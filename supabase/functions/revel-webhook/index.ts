@@ -107,10 +107,10 @@ serve(async (req) => {
 
     await logSecurityEvent(supabase, 'REVEL_WEBHOOK_PROCESSED', undefined, connection.restaurant_id, { eventType, eventId });
     return ack();
-  } catch (error: any) {
+  } catch (error: unknown) {
     // 500 => Revel will retry per its backoff schedule (spec: 60/300/900/900).
-    await logSecurityEvent(supabase, 'REVEL_WEBHOOK_ERROR', undefined, undefined, { message: error?.message });
-    return new Response(JSON.stringify({ error: error.message }), {
+    await logSecurityEvent(supabase, 'REVEL_WEBHOOK_ERROR', undefined, undefined, { message: (error as Error)?.message });
+    return new Response(JSON.stringify({ error: (error as Error).message }), {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }

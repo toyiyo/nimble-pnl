@@ -6,8 +6,12 @@ import {
   type RawExceptionAvail,
   type RawRecurringAvail,
 } from "./availability-tz.ts";
+import { addDaysToDateStr } from "./labor/restaurantClock.ts";
 import { computeHourBudget } from "./schedule-prompt-builder.ts";
 import type { ShiftConflict } from "./shiftConflictFlags.ts";
+import { localTimeFields } from "./restaurantDate.ts";
+import { positionFields, type PositionFields } from "./shiftRowFields.ts";
+import { slotKeyForShift } from "./templateShiftMatch.ts";
 
 export interface Hidden {
   hidden: true;
@@ -45,6 +49,8 @@ export interface ShiftRow {
   position?: string | null;
   shift_template_id?: string | null;
   is_published?: boolean | null;
+  /** The employee join on the shift query. It also holds inactive employees. */
+  employee?: { area?: string | null; position?: string | null } | null;
 }
 
 export interface RosterEntry {
@@ -59,10 +65,46 @@ export interface RosterEntry {
   missing_availability: boolean;
   max_weekly_hours: number;
   max_weekly_hours_note: "stored, not enforced";
+  /** Scheduled hours per restaurant week (Monday to Sunday), next to max_weekly_hours. */
+  weekly_hours: WeeklyHours[];
+}
+
+export interface WeeklyHours {
+  /** The Monday of the week, YYYY-MM-DD in the restaurant zone. */
+  week_start: string;
+  scheduled_hours: number;
+  /** True when the period does not hold all 7 days of the week. */
+  partial_week: boolean;
+  /** Null on a partial week (the tool loads only the days of the period) or when the shift list is cut. */
+  over_max_weekly_hours: boolean | null;
 }
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+/** The Monday of the week that holds `ymd`. */
+export function mondayOfYmd(ymd: string): string {
+  const dow = new Date(`${ymd}T00:00:00Z`).getUTCDay();
+  return addDaysToDateStr(ymd, -((dow + 6) % 7));
+}
+
+/** The Mondays of the weeks that touch the period. */
+export function periodWeeks(period: Period): string[] {
+  const weeks: string[] = [];
+  for (let w = mondayOfYmd(period.start); w <= period.end; w = addDaysToDateStr(w, 7)) weeks.push(w);
+  return weeks;
+}
+
+/**
+ * over_max_weekly_hours for one week. Null when the data cannot tell: a partial
+ * week, or a cut shift list under the cap. More shifts can only add hours, so a
+ * cut list still shows a known overage.
+ */
+function overMax(hours: number, cap: number, partialWeek: boolean, shiftsTruncated: boolean): boolean | null {
+  if (partialWeek) return null;
+  if (hours > cap) return true;
+  return shiftsTruncated ? null : false;
 }
 
 export function buildRoster(
@@ -70,16 +112,27 @@ export function buildRoster(
   shifts: ShiftRow[],
   recurringByEmployee: { has(id: string): boolean },
   period: Period,
+  tz = "UTC",
+  /** True when the shift fetch hit its cap: the hours can be too low. */
+  opts: { shiftsTruncated?: boolean } = {},
 ): RosterEntry[] {
   const hours = new Map<string, number>();
   const counts = new Map<string, number>();
+  // employee_id|week_start -> hours. A shift goes to the week of its local start date.
+  const weekHours = new Map<string, number>();
   for (const s of shifts) {
     if (s.status === "cancelled") continue;
     const ms = new Date(s.end_time).getTime() - new Date(s.start_time).getTime();
     const h = Math.max(0, ms / 3_600_000 - (s.break_duration ?? 0) / 60);
     hours.set(s.employee_id, (hours.get(s.employee_id) ?? 0) + h);
     counts.set(s.employee_id, (counts.get(s.employee_id) ?? 0) + 1);
+    const wk = `${s.employee_id}|${mondayOfYmd(localDate(s.start_time, tz))}`;
+    weekHours.set(wk, (weekHours.get(wk) ?? 0) + h);
   }
+  const weeks = periodWeeks(period).map((w) => ({
+    week_start: w,
+    partial: w < period.start || addDaysToDateStr(w, 6) > period.end,
+  }));
   return employees
     .filter((e) => e.status === "active")
     .map((e) => {
@@ -100,6 +153,17 @@ export function buildRoster(
         missing_availability: !recurringByEmployee.has(e.id),
         max_weekly_hours: budget.max_weekly_hours,
         max_weekly_hours_note: "stored, not enforced" as const,
+        weekly_hours: weeks.map(({ week_start, partial }) => {
+          const h = round2(weekHours.get(`${e.id}|${week_start}`) ?? 0);
+          // The age cap can change inside the period, so use the cap of this week.
+          const cap = computeHourBudget(e.date_of_birth, week_start, e.is_minor === true).max_weekly_hours;
+          return {
+            week_start,
+            scheduled_hours: h,
+            partial_week: partial,
+            over_max_weekly_hours: overMax(h, cap, partial, opts.shiftsTruncated === true),
+          };
+        }),
       };
     });
 }
@@ -248,16 +312,20 @@ export function buildAvailability(
   });
 }
 
-export interface ConflictListEntry {
+export type ConflictListEntry = {
   shift_id: string;
   employee_id: string;
   date: string;
+  /** Wall clock in the restaurant zone, with the offset. */
+  start_time_local: string;
+  end_time_local: string;
+  tz: string;
   type: ShiftConflict["type"];
   rule: ShiftConflict["rule"];
   source?: string;
   status?: string;
   message: string;
-}
+} & PositionFields;
 
 // The cache lives for one isolate. It clears when full, so memory stays bounded.
 const LOCAL_DATE_CACHE_MAX = 10_000;
@@ -278,7 +346,7 @@ export function localDate(iso: string, tz: string): string {
 }
 
 export function buildConflictList(
-  shifts: Pick<ShiftRow, "id" | "employee_id" | "start_time">[],
+  shifts: Pick<ShiftRow, "id" | "employee_id" | "start_time" | "end_time" | "position" | "employee">[],
   index: Map<string, ShiftConflict[]>,
   tz: string,
 ): ConflictListEntry[] {
@@ -289,9 +357,11 @@ export function buildConflictList(
         shift_id: s.id,
         employee_id: s.employee_id,
         date: localDate(s.start_time, tz),
+        ...localTimeFields(s.start_time, s.end_time, tz),
         type: c.type,
         rule: c.rule,
         message: c.message,
+        ...positionFields(s.position, s.employee?.position),
       };
       if (c.source) e.source = c.source;
       if (c.status) e.status = c.status;
@@ -338,6 +408,7 @@ export interface TemplateRow {
   end_time: string;
   capacity: number;
   position?: string | null;
+  area?: string | null;
   is_active: boolean;
 }
 export interface StaffingSettingsRow {
@@ -404,10 +475,13 @@ export function buildCoverage(
 ): Coverage {
   const active = templates.filter((t) => t.is_active);
   const dates = datesBetween(period.start, period.end);
+  // The planner UI rule (templateShiftMatch.ts): a linked shift uses its template,
+  // a shift with no template id matches on local time, position, day and area.
+  // Each shift gets one key, so one shift fills one slot only.
   const assigned = new Map<string, Set<string>>();
   for (const s of shifts) {
-    if (s.status === "cancelled" || !s.shift_template_id) continue;
-    const key = `${s.shift_template_id}|${localDate(s.start_time, tz)}`;
+    const key = slotKeyForShift(s, templates, s.employee?.area ?? null, tz);
+    if (!key) continue;
     if (!assigned.has(key)) assigned.set(key, new Set());
     assigned.get(key)!.add(s.employee_id);
   }
@@ -489,6 +563,8 @@ export function buildPublishState(
 export const DROPPABLE_SECTIONS = [
   "labor.staffing_suggestions",
   "publish_state",
+  // The weekly hours go before coverage, so they cannot push coverage out.
+  "roster.weekly_hours",
   "coverage",
   "pending",
   // Last resorts. The roster stays, so Claude can still name each employee.
@@ -526,6 +602,15 @@ export function fitToLimit(
     if (name === "labor.staffing_suggestions") {
       if (!out.labor || !("staffing_suggestions" in out.labor)) continue;
       delete out.labor.staffing_suggestions;
+    } else if (name === "roster.weekly_hours") {
+      if (!Array.isArray(out.roster)) continue;
+      const rows = out.roster as Record<string, unknown>[];
+      if (!rows.some((r) => r && typeof r === "object" && "weekly_hours" in r)) continue;
+      out.roster = rows.map((r) => {
+        if (!r || typeof r !== "object" || !("weekly_hours" in r)) return r;
+        const { weekly_hours: _weeks, ...rest } = r;
+        return rest;
+      });
     } else {
       if (!(name in out)) continue;
       delete out[name];

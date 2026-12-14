@@ -1256,7 +1256,7 @@ EasyShiftHQ uses **Stripe Billing** for subscription management with three tiers
 - **Growth** ($199/mo): Advanced operations & automation
 - **Pro** ($299/mo): Full suite with AI
 
-New signups get a **14-day Growth trial**. Volume discounts apply for multi-location restaurants.
+New signups get a **first month free (30-day Growth trial)**. Volume discounts apply for multi-location restaurants.
 
 ### Subscription Tiers & Features
 

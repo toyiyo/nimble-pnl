@@ -1,6 +1,6 @@
 -- Tests for subscription system functions introduced in 20260129000000_add_subscription_system.sql
 
--- 1) create_restaurant_with_owner sets up 14-day Growth trial
+-- 1) create_restaurant_with_owner sets up 30-day Growth trial
 BEGIN;
 SELECT plan(5);
 
@@ -25,8 +25,8 @@ SELECT is(
 );
 
 SELECT ok(
-  (SELECT trial_ends_at > now() + interval '13 days' AND trial_ends_at < now() + interval '15 days' FROM restaurants WHERE name = 'Trial Restaurant'),
-  'Trial ends in approximately 14 days'
+  (SELECT trial_ends_at > now() + interval '29 days' AND trial_ends_at < now() + interval '31 days' FROM restaurants WHERE name = 'Trial Restaurant'),
+  'Trial ends in approximately 30 days'
 );
 
 SELECT ok(

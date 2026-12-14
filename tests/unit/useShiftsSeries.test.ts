@@ -285,6 +285,54 @@ describe('useDeleteShiftSeries', () => {
     });
   });
 
+  describe('Scope: this — change-log key', () => {
+    it('returns the exact change-log key from the deleted row updated_at', async () => {
+      const deleteSelect = vi.fn().mockResolvedValue({
+        data: [{ id: 'target-shift', updated_at: '2026-11-28T10:00:00.111111+00:00' }],
+        error: null,
+      });
+      mockSupabase.from.mockImplementation(() => ({
+        delete: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({ select: deleteSelect }),
+          }),
+        }),
+      }));
+
+      const { Wrapper } = createWrapper();
+      const { result } = renderHook(() => useDeleteShiftSeries(), { wrapper: Wrapper });
+      await waitFor(() => expect(result.current.mutateAsync).toBeDefined());
+
+      const outcome = await result.current.mutateAsync({
+        shift: createMockShift({ id: 'target-shift' }),
+        scope: 'this',
+        restaurantId: 'rest-123',
+      });
+
+      expect(deleteSelect).toHaveBeenCalledWith('id, updated_at');
+      expect(outcome.changeLogKey).toEqual({
+        changeType: 'deleted',
+        priorUpdatedAt: '2026-11-28T10:00:00.111111+00:00',
+      });
+    });
+
+    it('returns no change-log key for an RPC scope', async () => {
+      setupMockForScope('all', 0, 3);
+
+      const { Wrapper } = createWrapper();
+      const { result } = renderHook(() => useDeleteShiftSeries(), { wrapper: Wrapper });
+      await waitFor(() => expect(result.current.mutateAsync).toBeDefined());
+
+      const outcome = await result.current.mutateAsync({
+        shift: createMockShift({ id: 'target-shift' }),
+        scope: 'all',
+        restaurantId: 'rest-123',
+      });
+
+      expect(outcome.changeLogKey).toBeUndefined();
+    });
+  });
+
   describe('Scope: following', () => {
     it('should delete following shifts and report locked count', async () => {
       setupMockForScope('following', 2, 3);
@@ -473,6 +521,37 @@ describe('useUpdateShiftSeries', () => {
           title: 'Shifts updated',
         })
       );
+    });
+
+    it('returns the exact change-log key from the updated row for scope "this"', async () => {
+      mockSupabase.from.mockImplementation(() => ({
+        update: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              select: vi.fn().mockResolvedValue({
+                data: [{ id: 'target-shift', updated_at: '2026-11-28T10:00:00.111111+00:00' }],
+                error: null,
+              }),
+            }),
+          }),
+        }),
+      }));
+
+      const { Wrapper } = createWrapper();
+      const { result } = renderHook(() => useUpdateShiftSeries(), { wrapper: Wrapper });
+      await waitFor(() => expect(result.current.mutateAsync).toBeDefined());
+
+      const response = await result.current.mutateAsync({
+        shift: createMockShift({ id: 'target-shift', locked: false }),
+        scope: 'this',
+        updates: { position: 'Cook' },
+        restaurantId: 'rest-123',
+      });
+
+      expect(response.changeLogKey).toEqual({
+        changeType: 'updated',
+        updatedAt: '2026-11-28T10:00:00.111111+00:00',
+      });
     });
 
     it('should throw error when trying to update locked shift with scope "this"', async () => {

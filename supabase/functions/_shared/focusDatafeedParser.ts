@@ -49,6 +49,10 @@ export interface FocusItem {
   /** Online-order comment line (customer PII) — not a sale item. */
   isKitchenComment: boolean;
   discountAmount: number;
+  /** POS login that rang the line (CheckItemRecord/OwnerID). */
+  ownerId: string | null;
+  /** Display name of that POS login (CheckItemRecord/OwnerName). */
+  ownerName: string | null;
 }
 
 export interface FocusCheck {
@@ -134,6 +138,8 @@ function parseItem(cir: any): FocusItem {
     isModifier: cir.FlagsSub === 'Y',
     isKitchenComment: cir.FlagsKitchenComment === 'Y',
     discountAmount: num(cir.DiscountAmount),
+    ownerId: str(cir.OwnerID),
+    ownerName: str(cir.OwnerName),
   };
 }
 

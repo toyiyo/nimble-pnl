@@ -422,7 +422,7 @@ export function DetailedPnLBreakdown({ restaurantId, days = 30, dateFrom, dateTo
     ];
 
     // Escape CSV cells to prevent formula injection and handle special characters
-    const escapeCSV = (cell: any) => {
+    const escapeCSV = (cell: unknown) => {
       const s = String(cell ?? '');
       // Prevent formula injection by prefixing with single quote if starts with =, +, -, @
       const prefixed = /^[=+\-@]/.test(s) ? "'" + s : s;

@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import posthog from 'posthog-js';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useToast } from './use-toast';
 import { createDefaultChartOfAccounts } from '@/lib/chartOfAccountsUtils';
+import { recordTrialStarted } from '@/lib/analytics';
 import type { Role } from '@/lib/permissions/types';
 import type { AreaKey, AreaLevel, SensitiveFlag } from '@/lib/permissions/areas';
 
@@ -191,6 +193,10 @@ export function useRestaurants() {
   }) => {
     if (!user) return null;
 
+    // Unknown (null) when the list did not load. A failed load must not
+    // report a first restaurant for a user who has restaurants.
+    const isFirstRestaurant = query.isSuccess ? query.data.length === 0 : null;
+
     try {
       const { data, error } = await supabase.rpc('create_restaurant_with_owner', {
         restaurant_name: restaurantData.name,
@@ -221,6 +227,20 @@ export function useRestaurants() {
 
       // Refresh the list
       await invalidate();
+
+      // The RPC starts a trial on the new restaurant row. Read the plan from
+      // the refetched row. recordTrialStarted never throws.
+      const created = queryClient
+        .getQueryData<UserRestaurant[]>(['restaurants', user.id])
+        ?.find((row) => row.restaurant_id === data)?.restaurant;
+      recordTrialStarted({
+        posthog,
+        restaurantId: data,
+        plan: created?.subscription_tier ?? null,
+        trialEndsAt: created?.trial_ends_at ?? null,
+        isFirstRestaurant,
+      });
+
       return data;
     } catch (error: any) {
       toast({

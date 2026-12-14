@@ -1,4 +1,4 @@
-import { test, expect, type Route } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import { generateTestUser, signUpAndCreateRestaurant } from '../helpers/e2e-supabase';
 
 /**
@@ -62,6 +62,22 @@ function answerFor(call: number): string {
   ]);
 }
 
+/**
+ * Closes the onboarding drawer if it opens. The drawer opens again after each
+ * page reload and covers the chat panel, so the send button cannot get a click.
+ */
+async function closeOnboardingDrawer(page: Page): Promise<void> {
+  const onboardingDrawer = page.getByRole('dialog').filter({ hasText: /getting started/i });
+  const drawerOpen = await onboardingDrawer
+    .waitFor({ state: 'visible', timeout: 4000 })
+    .then(() => true)
+    .catch(() => false);
+  if (drawerOpen) {
+    await onboardingDrawer.getByRole('button', { name: /close/i }).click();
+    await expect(onboardingDrawer).toBeHidden();
+  }
+}
+
 test.describe('AI chat', () => {
   test('runs a 2-round turn, shows the navigate button, and reloads the saved conversation', async ({ page }) => {
     const streamBodies: Array<{ messages: StreamMessage[] }> = [];
@@ -100,7 +116,11 @@ test.describe('AI chat', () => {
     await signUpAndCreateRestaurant(page, user);
     // The sign-up helper sets the tier to Pro after the page loads the trial state.
     // A trial gives Growth, so reload to read the Pro tier before the chat opens.
+    // The helper closes the onboarding drawer only if it opens within 4s. Set the
+    // dismissed flag, or the drawer can open after the reload and cover the chat.
+    await page.evaluate(() => localStorage.setItem('onboarding_drawer_dismissed', 'true'));
     await page.reload();
+    await closeOnboardingDrawer(page);
 
     await page.getByRole('button', { name: 'Open Chef Assistant' }).click();
     const input = page.getByRole('textbox', { name: 'Chat message input' });
@@ -138,16 +158,7 @@ test.describe('AI chat', () => {
     await page.reload();
     await expect(page.getByText(ANSWER)).toBeVisible({ timeout: 20000 });
 
-    // The onboarding drawer opens again after the reload. Close it, as the signup helper does.
-    const onboardingDrawer = page.getByRole('dialog').filter({ hasText: /getting started/i });
-    const drawerOpen = await onboardingDrawer
-      .waitFor({ state: 'visible', timeout: 4000 })
-      .then(() => true)
-      .catch(() => false);
-    if (drawerOpen) {
-      await onboardingDrawer.getByRole('button', { name: /close/i }).click();
-      await expect(onboardingDrawer).toBeHidden();
-    }
+    await closeOnboardingDrawer(page);
     await expect(page.getByRole('button', { name: 'Go to POS Sales' })).toBeVisible();
     await expect(page.getByText('Processing...')).toHaveCount(0);
 

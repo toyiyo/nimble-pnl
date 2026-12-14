@@ -48,8 +48,8 @@ export const Shift4ConnectDialog = ({ open, onOpenChange, onConnect, isLoading }
       setEnvironment('production');
       setEmail('');
       setPassword('');
-    } catch (err: any) {
-      setError(err.message || 'Failed to connect to Shift4');
+    } catch (err: unknown) {
+      setError((err as Error).message || 'Failed to connect to Shift4');
     }
   };
 

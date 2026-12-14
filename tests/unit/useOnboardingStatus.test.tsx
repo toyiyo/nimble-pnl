@@ -5,6 +5,7 @@ import { useOnboardingStatus } from '@/hooks/useOnboardingStatus';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import React from 'react';
+import type { UserRestaurant } from '@/hooks/useRestaurants';
 
 type MockTableState = number | { count?: number; error?: unknown };
 type ChainableMock = Promise<{ count?: number; error?: unknown; data: [] }> & {
@@ -49,7 +50,7 @@ vi.mock('@/integrations/supabase/client', () => ({
 }));
 
 // Mock Restaurant Context - make it mutable so we can change it in tests
-let mockSelectedRestaurant: any = {
+let mockSelectedRestaurant: Pick<UserRestaurant, 'id' | 'restaurant_id' | 'user_id' | 'role'> | null = {
   id: 'test-restaurant-id',
   restaurant_id: 'test-restaurant-id', // Assuming mapping
   user_id: 'user-id',

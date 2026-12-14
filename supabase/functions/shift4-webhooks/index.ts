@@ -10,7 +10,14 @@ interface Shift4WebhookPayload {
   id: string; // Event ID
   type: string; // Event type (e.g., "CHARGE_SUCCEEDED")
   created: number; // Unix timestamp
-  data?: any; // May contain partial data - DO NOT TRUST
+  data?: unknown; // May contain partial data - DO NOT TRUST
+}
+
+interface Shift4Event {
+  id: string;
+  type: string;
+  created?: number;
+  data?: { id?: string };
 }
 
 /**
@@ -22,7 +29,7 @@ async function fetchEventFromShift4(
   secretKey: string,
   environment: string,
   eventId: string
-): Promise<any> {
+): Promise<Shift4Event> {
   // Shift4 uses the same base URL for both test and production environments
   const baseUrl = 'https://api.shift4.com';
 
@@ -185,9 +192,9 @@ Deno.serve(async (req) => {
         processedSuccessfully = true;
         break; // Event verified and processed, no need to try other connections
 
-      } catch (connectionError: any) {
+      } catch (connectionError: unknown) {
         // This connection couldn't verify the event, try the next one
-        console.log(`Connection ${connection.id} failed to verify event:`, connectionError.message);
+        console.log(`Connection ${connection.id} failed to verify event:`, (connectionError as Error).message);
         continue;
       }
     }
@@ -207,14 +214,14 @@ Deno.serve(async (req) => {
       }
     );
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error processing Shift4 webhook:', error);
     
     // Still return 200 to prevent Shift4 from retrying
     return new Response(
       JSON.stringify({ 
         message: 'Webhook received but processing failed',
-        error: error.message 
+        error: (error as Error).message 
       }),
       {
         status: 200,

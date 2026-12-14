@@ -30,7 +30,7 @@ export const RecipeProfitabilityChart: React.FC<RecipeProfitabilityChartProps> =
     return '#ef4444'; // Red for low margin (<50%)
   };
 
-  const formatTooltip = (value: any, name: string, props: any) => {
+  const formatTooltip = (value: number, name: string, props: unknown) => {
     if (name === 'margin') {
       return [`${value.toFixed(1)}%`, 'Profit Margin'];
     }

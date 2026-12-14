@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { corsHeaders } from "../_shared/cors.ts";
 
 interface CloverWebhookPayload {
@@ -19,7 +20,7 @@ interface CloverWebhookPayload {
  * Helper function to trigger daily sync and P&L aggregation for a given event
  */
 async function triggerDailySyncAndAggregate(params: {
-  supabase: any;
+  supabase: SupabaseClient;
   restaurantId: string;
   timestamp: number;
   objectId: string;

@@ -55,7 +55,56 @@ CONFIDENCE LEVELS:
 
 Response format: JSON with categorizations array`;
 
-function buildUserPrompt(chartOfAccounts: any[], sales: any[], examples: any[]) {
+interface ChartAccount {
+  id: string;
+  account_code: string;
+  account_name: string;
+  account_type: string;
+  account_subtype: string | null;
+}
+
+interface UncategorizedSale {
+  id: string;
+  item_name: string;
+  pos_category: string | null;
+  pos_system: string;
+  quantity: number;
+  total_price: number | null;
+  sale_date: string;
+}
+
+/** A categorized sale with its account (the many-to-one join returns one object). */
+interface ExampleSaleRow {
+  item_name: string;
+  pos_category: string | null;
+  total_price: number | null;
+  item_type: string | null;
+  chart_of_accounts: {
+    account_code: string;
+    account_name: string;
+    account_type: string;
+  } | null;
+}
+
+interface CategorizationExample {
+  item_name: string;
+  pos_category: string | null;
+  total_price: number | null;
+  item_type: string;
+  account_code: string | undefined;
+  account_name: string | undefined;
+  account_type: string | undefined;
+}
+
+interface SaleCategorization {
+  sale_id?: string;
+  account_code: string;
+  item_type?: string;
+  confidence: string;
+  reasoning: string;
+}
+
+function buildUserPrompt(chartOfAccounts: ChartAccount[], sales: UncategorizedSale[], examples: CategorizationExample[]) {
   const relevantAccounts = chartOfAccounts.filter(
     acc => acc.account_type === 'revenue' || acc.account_type === 'liability'
   );
@@ -106,10 +155,10 @@ Categorize each sale with:
 }
 
 function buildCategorizationRequestBody(
-  chartOfAccounts: any[],
-  sales: any[],
-  examples: any[]
-): any {
+  chartOfAccounts: ChartAccount[],
+  sales: UncategorizedSale[],
+  examples: CategorizationExample[]
+) {
   return {
     messages: [
       { role: "system", content: SYSTEM_PROMPT },
@@ -316,7 +365,7 @@ serve(async (req) => {
     }
 
     // Format examples for the prompt
-    const examples = (exampleSales || []).map((ex: any) => ({
+    const examples = ((exampleSales || []) as unknown as ExampleSaleRow[]).map((ex): CategorizationExample => ({
       item_name: ex.item_name,
       pos_category: ex.pos_category,
       total_price: ex.total_price,
@@ -324,13 +373,13 @@ serve(async (req) => {
       account_code: ex.chart_of_accounts?.account_code,
       account_name: ex.chart_of_accounts?.account_name,
       account_type: ex.chart_of_accounts?.account_type
-    })).filter((ex: any) => ex.account_code); // Only include examples with valid account info
+    })).filter((ex) => ex.account_code); // Only include examples with valid account info
 
     console.log(`📚 Using ${examples.length} example categorizations to improve AI accuracy`);
 
     const requestBody = buildCategorizationRequestBody(chartOfAccounts, sales, examples);
     console.log(`🎯 Categorizing ${sales.length} POS sales with streaming...`);
-    const aiResult = await callAIWithFallbackStreaming<{ categorizations: any[] }>(
+    const aiResult = await callAIWithFallbackStreaming<{ categorizations: SaleCategorization[] }>(
       requestBody,
       OPENROUTER_API_KEY,
       'ai-categorize-pos-sales',

@@ -2,6 +2,7 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { RecipeDialog } from "@/components/RecipeDialog";
+import type { Recipe } from "@/hooks/useRecipes";
 
 vi.mock("@/hooks/useRecipes", () => ({
   useRecipes: () => ({
@@ -42,7 +43,7 @@ describe("RecipeDialog create variation", () => {
           is_active: true,
           created_at: "2024-01-01T00:00:00Z",
           updated_at: "2024-01-01T00:00:00Z",
-        } as any}
+        } as Recipe}
         onCreateFromBase={onCreateFromBase}
       />
     );

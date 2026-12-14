@@ -4,8 +4,8 @@ import { queryClientConfig } from '@/lib/react-query-config';
 describe('queryClientConfig', () => {
   // Cast the functions to the correct types for testing purposes
   // The types in TanStack Query can be complex, so we cast to the signature we expect
-  const retryFn = queryClientConfig.defaultOptions?.queries?.retry as (failureCount: number, error: any) => boolean;
-  const retryDelayFn = queryClientConfig.defaultOptions?.queries?.retryDelay as (attemptIndex: number, error: any) => number;
+  const retryFn = queryClientConfig.defaultOptions?.queries?.retry as (failureCount: number, error: unknown) => boolean;
+  const retryDelayFn = queryClientConfig.defaultOptions?.queries?.retryDelay as (attemptIndex: number, error: unknown) => number;
 
   describe('retry logic', () => {
     it('should be defined', () => {

@@ -196,7 +196,7 @@ export const TransactionFiltersSheet = ({ restaurantId, filters, onFiltersChange
                   <SelectContent>
                     <SelectItem value="all">All accounts</SelectItem>
                     {bankAccounts?.map((bank) => 
-                      bank.bank_account_balances?.map((account: any) => (
+                      bank.bank_account_balances?.map((account) => (
                         <SelectItem key={account.id} value={account.id}>
                           {bank.institution_name} {account.account_mask ? `••••${account.account_mask}` : ''}
                         </SelectItem>

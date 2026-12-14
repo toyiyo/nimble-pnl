@@ -39,7 +39,7 @@ export const ExpenseAlertsWidget = ({ startDate, endDate }: ExpenseAlertsWidgetP
     setDismissedAlerts(prev => new Set(prev).add(alertId));
   };
 
-  const handleCtaClick = (route: string, filters?: Record<string, any>) => {
+  const handleCtaClick = (route: string, filters?: Record<string, unknown>) => {
     if (filters) {
       navigate(route, { state: filters });
     } else {

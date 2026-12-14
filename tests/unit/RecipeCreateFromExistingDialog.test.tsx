@@ -2,6 +2,8 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { RecipeCreateFromExistingDialog } from "@/components/RecipeCreateFromExistingDialog";
+import type { Recipe } from "@/hooks/useRecipes";
+import type { Product } from "@/hooks/useProducts";
 
 const recipes = [
   {
@@ -44,8 +46,8 @@ describe("RecipeCreateFromExistingDialog", () => {
       <RecipeCreateFromExistingDialog
         isOpen={true}
         onClose={vi.fn()}
-        recipes={recipes as any}
-        products={products as any}
+        recipes={recipes as Recipe[]}
+        products={products as Product[]}
         fetchRecipeIngredients={fetchRecipeIngredients}
         onConfirm={onConfirm}
       />
@@ -71,8 +73,8 @@ describe("RecipeCreateFromExistingDialog", () => {
       <RecipeCreateFromExistingDialog
         isOpen={true}
         onClose={vi.fn()}
-        recipes={recipes as any}
-        products={products as any}
+        recipes={recipes as Recipe[]}
+        products={products as Product[]}
         fetchRecipeIngredients={fetchRecipeIngredients}
         onConfirm={vi.fn()}
       />

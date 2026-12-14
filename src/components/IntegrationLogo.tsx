@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import * as SimpleIcons from 'simple-icons';
+import type { SimpleIcon } from 'simple-icons';
 
 interface IntegrationLogoProps {
   integrationId: string;
@@ -20,7 +21,7 @@ const imageLogoMap: Record<string, string> = {
 };
 
 // SVG icon-based logos from simple-icons
-const logoMap: Record<string, { icon: any; color: string }> = {
+const logoMap: Record<string, { icon: SimpleIcon; color: string }> = {
   'square-pos': { icon: SimpleIcons.siSquare, color: '#000000' },
   'quickbooks': { icon: SimpleIcons.siQuickbooks, color: '#2CA01C' },
   'sysco': { icon: SimpleIcons.siWebmoney, color: '#0072CE' },

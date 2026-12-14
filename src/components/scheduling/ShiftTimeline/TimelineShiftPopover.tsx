@@ -95,7 +95,7 @@ interface TimelineShiftPopoverProps {
     endIso: string;
     businessDate: string;
     allowPublished?: boolean;
-  }) => Promise<boolean>;
+  }) => Promise<UpdateTimeOutcome>;
   /**
    * Validate a full-field edit (time + employee + break + notes); returns
    * pending issues instead of throwing. Used by the edit-mode popover's Save
@@ -398,7 +398,7 @@ export function TimelineShiftPopover({
           if (outcome.updated) {
             onSaved?.(activeShift);
             handleClose();
-            return;
+            return { changeLogKey: outcome.changeLogKey };
           }
 
           if (outcome.pendingConflicts?.length || outcome.pendingWarnings?.length) {
@@ -455,6 +455,7 @@ export function TimelineShiftPopover({
             employeeName: pendingIssues.employeeName,
             secondEmployeeName: pendingIssues.secondEmployeeName,
             startedAt,
+            changeLogKey: outcome.changeLogKey,
           });
         }
       }
@@ -626,7 +627,6 @@ export function TimelineShiftPopover({
       <AvailabilityConflictDialog
         open={conflictDialogOpen}
         data={conflictDialogData}
-        timezone={tz}
         onConfirm={handleConfirmConflicts}
         onCancel={handleCancelConflicts}
       />
@@ -876,7 +876,6 @@ function TimelineCreateDialog({
       <AvailabilityConflictDialog
         open={conflictDialogOpen}
         data={conflictDialogData}
-        timezone={tz}
         onConfirm={handleConfirmConflicts}
         onCancel={handleCancelConflicts}
       />

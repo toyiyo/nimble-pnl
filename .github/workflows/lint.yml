@@ -1,0 +1,78 @@
+name: Lint
+
+# Run `npm run lint` on each PR, and on each push to `main`, `develop` or
+# `feature/**` (docs/LINT.md).
+#
+# `eslint-suppressions.json` holds the `no-explicit-any` errors that were on
+# `main` when the ratchet started. A new `any` fails here. The lint slices
+# delete the entries, one directory at a time. The final PR deletes the file.
+
+on:
+  push:
+    branches: [main, develop, 'feature/**']
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eslint:
+    name: ESLint
+    runs-on: ubuntu-latest
+    # About 15 seconds for `npm ci` and 45 seconds for ESLint. The limit stops
+    # a job that does not end.
+    timeout-minutes: 10
+
+    steps:
+      # A `pull_request` run checks out the merge commit. Depth 2 also fetches
+      # its first parent, the base branch tip, which the ratchet steps read.
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      # A PR can lower a count in eslint-suppressions.json or delete an entry.
+      # It cannot raise a count, add an entry, or suppress a second rule. A git
+      # rename with the same count passes.
+      - name: Check the suppressions ratchet
+        if: github.event_name == 'pull_request'
+        run: node dev-tools/check-lint-suppressions.mjs --base HEAD^1
+
+      # docs/LINT.md lets a developer write a disable comment with a reason.
+      # Thus this step only prints a warning.
+      - name: Warn about new no-explicit-any disable comments
+        if: github.event_name == 'pull_request'
+        run: |
+          git -c core.quotePath=false diff --unified=0 HEAD^1 HEAD -- '*.ts' '*.tsx' '*.mts' '*.cts' | awk '
+            # Read a file name only in the header of a file diff. An added
+            # code line can also start with "+++ b/".
+            /^diff --git / { header = 1; file = ""; next }
+            header && /^\+\+\+ / {
+              if ($0 ~ /^\+\+\+ b\//) { file = substr($0, 7); sub(/\t$/, "", file) }
+              header = 0
+              next
+            }
+            /^@@/ { header = 0; next }
+            /^\+/ && /eslint-disable/ && /no-explicit-any/ {
+              if (file != "") printf "::warning file=%s::A new eslint-disable for no-explicit-any. Prefer a real type (docs/LINT.md).\n", file
+              else print "::warning::A new eslint-disable for no-explicit-any. Prefer a real type (docs/LINT.md)."
+            }'

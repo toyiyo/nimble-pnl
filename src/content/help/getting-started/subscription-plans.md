@@ -18,7 +18,7 @@ Only users with the **Owner** role can see the **Subscription** tab in Settings.
 
 ## View your subscription status
 
-At the top of the Subscription tab, a status card shows your current plan, billing period, and how many days remain in your trial or billing cycle. During the 14-day Growth trial, a trial banner also appears at the very top of the Settings page as a reminder. When the trial ends, the banner changes to say that the trial expired. Choose a plan in the Subscription tab to continue.
+At the top of the Subscription tab, a status card shows your current plan, billing period, and how many days remain in your trial or billing cycle. During the first month free (30 days) on the Growth plan, a trial banner also appears at the very top of the Settings page as a reminder. When the trial ends, the banner changes to say that the trial expired. Choose a plan in the Subscription tab to continue.
 
 1. In the left sidebar, click **Settings** (or navigate to `/settings`).
 2. Click the **Subscription** tab.
@@ -74,12 +74,12 @@ The discount is calculated per location and shown on each plan card after it is 
 
 The first time you sign in to a new EasyShiftHQ account, a **Welcome to EasyShiftHQ** dialog appears. It includes:
 
-- A banner confirming **"You're starting with Pro features FREE for 14 days"**
+- A banner confirming **"Your first month is free"**
 - A side-by-side comparison of Starter, Growth, and Pro pricing
 - The note **"No credit card required to start"**
 - A **Get Started** button to close the dialog and enter the app
 
-The Pro plan card in this dialog is highlighted with a **Your Free Trial** badge so you can see which features you have access to during the trial period. You can expand each plan card to see the full feature list by clicking **See all [N] features**.
+The Growth plan card in this dialog is highlighted with a **Your Free Trial** badge so you can see which features you have access to during the trial period. You can expand each plan card to see the full feature list by clicking **See all [N] features**.
 
 When you are ready, click **Get Started** to dismiss the modal. The note at the bottom confirms "You can change your plan anytime in Settings."
 
@@ -87,7 +87,7 @@ When you are ready, click **Get Started** to dismiss the modal. The note at the 
 
 - **Annual billing saves 17%.** If you plan to use EasyShiftHQ long term, switching to annual billing on the Subscription tab is the easiest way to reduce your cost.
 - **Volume discounts stack on top of the annual discount.** If you manage multiple locations and choose annual billing, both savings apply.
-- **Your trial includes full Pro access.** Take advantage of the 14 days to explore AI Assistant, Bank Account Connections, Payroll Reports, and other Pro features before deciding which tier fits your needs.
+- **Your free month includes full Growth access.** Use the 30 days to explore the Growth features before you decide which tier fits your needs.
 - **Only owners see the Subscription tab.** If you cannot find it, check your role with your account owner — see [Roles and What Each One Can Access](/help/roles-and-permissions).
 
 ## Troubleshooting
@@ -107,9 +107,9 @@ Make sure you are signed in as an owner. If you are the owner and the button sti
 ## Frequently asked questions
 
 **Do I need a credit card to start the trial?**
-No. Your 14-day Growth trial begins automatically when you create your account. The Welcome modal confirms "No credit card required to start." You only need to enter payment information when you select a paid plan through the Subscription tab.
+No. Your 30-day Growth trial begins automatically when you create your account. The Welcome modal confirms "No credit card required to start." You only need to enter payment information when you select a paid plan through the Subscription tab.
 
-**What happens when my 14-day trial ends?**
+**What happens when my free month ends?**
 After the trial period, you will need to choose a plan to continue using EasyShiftHQ. Go to Settings > Subscription tab and select the tier that fits your restaurant. Until you choose a plan, access to paid features may be restricted.
 
 **Can I switch plans after I have subscribed?**

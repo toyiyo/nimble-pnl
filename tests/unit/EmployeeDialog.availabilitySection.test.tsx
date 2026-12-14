@@ -60,9 +60,23 @@ vi.mock('@/contexts/RestaurantContext', () => ({
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'caller-1' } }) }));
 
 vi.mock('@/integrations/supabase/client', () => {
+  type ChainResult<T> = Promise<{ data: T; error: null }>;
+  interface QueryChain {
+    select: () => QueryChain;
+    eq: () => QueryChain;
+    not: () => QueryChain;
+    order: () => ChainResult<unknown[]>;
+    is: () => QueryChain;
+    single: () => ChainResult<null>;
+    upsert: () => ChainResult<null>;
+    insert: () => QueryChain;
+    update: () => QueryChain;
+    then: (resolve: (v: { data: unknown[]; error: null }) => unknown) => Promise<unknown>;
+    catch: (reject: (e: unknown) => unknown) => Promise<unknown>;
+  }
   // Build a chainable supabase query mock that resolves at any terminal call.
-  function makeChain(): any {
-    const chain: any = {};
+  function makeChain(): QueryChain {
+    const chain = {} as QueryChain;
     chain.select = () => makeChain();
     chain.eq = () => makeChain();
     chain.not = () => makeChain();
@@ -73,9 +87,9 @@ vi.mock('@/integrations/supabase/client', () => {
     chain.insert = () => makeChain();
     chain.update = () => makeChain();
     // Make chain thenable so `await supabase.from(...).select(...).eq(...)` works
-    chain.then = (resolve: (v: { data: any[]; error: null }) => any) =>
+    chain.then = (resolve: (v: { data: unknown[]; error: null }) => unknown) =>
       Promise.resolve({ data: [], error: null }).then(resolve);
-    chain.catch = (reject: (e: unknown) => any) =>
+    chain.catch = (reject: (e: unknown) => unknown) =>
       Promise.resolve({ data: [], error: null }).catch(reject);
     return chain;
   }
@@ -146,6 +160,37 @@ describe('EmployeeDialog — default availability section (create mode)', () => 
     expect(bulkMutateMock.mock.calls[0][0].employeeIds).toEqual(['new-emp-1']);
     expect(bulkMutateMock.mock.calls[0][0].restaurantId).toBe('r1');
     expect(bulkMutateMock.mock.calls[0][0].availability).toHaveLength(7);
+  });
+
+  it.each([
+    ['July', new Date(2026, 6, 15)],
+    ['December', new Date(2026, 11, 16)],
+  ])('sends the grid as local windows with no conversion in %s', async (_m, now) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now);
+    try {
+      renderDialog();
+      await userEvent.type(screen.getByLabelText(/name/i), 'New Hire');
+      await userEvent.type(screen.getByLabelText(/hourly rate/i), '15');
+      await userEvent.click(screen.getByRole('button', { name: /add employee/i }));
+      await waitFor(() => expect(bulkMutateMock).toHaveBeenCalled());
+      const rows = bulkMutateMock.mock.calls[0][0].availability;
+      for (const r of rows) {
+        expect(r.start_time_local).toMatch(/^\d{2}:\d{2}/);
+        expect(r.end_time_local).toMatch(/^\d{2}:\d{2}/);
+        expect('start_time' in r).toBe(false);
+        expect('end_time' in r).toBe(false);
+      }
+      // Same local times in July and December: no DST shift.
+      // Exact local values in every month: no DST shift.
+      expect(rows).toHaveLength(7);
+      for (const r of rows) {
+        expect(r.start_time_local).toBe('09:00:00');
+        expect(r.end_time_local).toBe('17:00:00');
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('with "Set later", does NOT call bulk RPC after insert', async () => {

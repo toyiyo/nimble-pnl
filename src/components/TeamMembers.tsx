@@ -77,7 +77,7 @@ export const TeamMembers = ({ restaurantId, userRole }: TeamMembersProps) => {
       })) || [];
 
       setMembers(membersWithProfiles);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error",
         description: "Failed to load team members",
@@ -103,7 +103,7 @@ export const TeamMembers = ({ restaurantId, userRole }: TeamMembersProps) => {
       });
 
       fetchTeamMembers();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error",
         description: "Failed to remove member",

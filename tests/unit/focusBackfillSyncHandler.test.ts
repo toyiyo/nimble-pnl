@@ -172,18 +172,28 @@ function makeRequest(opts: { authHeader?: string | null } = {}): Request {
 function makeDeps(opts: {
   serviceClientOpts?: Parameters<typeof makeServiceClientMock>[0];
   nowFn?: () => number;
-} = {}): { deps: BackfillSyncDeps; mocks: ReturnType<typeof makeServiceClientMock>['mocks']; sleepMock: ReturnType<typeof makeSleepMock> } {
+  ownerBackfill?: ReturnType<typeof vi.fn>;
+} = {}): {
+  deps: BackfillSyncDeps;
+  mocks: ReturnType<typeof makeServiceClientMock>['mocks'];
+  sleepMock: ReturnType<typeof makeSleepMock>;
+  ownerBackfillMock: ReturnType<typeof vi.fn>;
+} {
   const { client: serviceClient, mocks } = makeServiceClientMock(opts.serviceClientOpts ?? {});
   const sleepMock = makeSleepMock();
+  const ownerBackfillMock =
+    opts.ownerBackfill ?? vi.fn().mockResolvedValue({ processed: 0, errors: [] });
 
   return {
     deps: {
       serviceClient: serviceClient as BackfillSyncDeps['serviceClient'],
       sleep: sleepMock,
       now: opts.nowFn ?? makeClock(Date.now()),
+      ownerBackfill: ownerBackfillMock as unknown as BackfillSyncDeps['ownerBackfill'],
     },
     mocks,
     sleepMock,
+    ownerBackfillMock,
   };
 }
 
@@ -607,5 +617,87 @@ describe('handleBackfillSync', () => {
     expect(updateArg.connection_status).toBe('connected');
     expect(updateArg.last_error).toBeNull();
     expect(updateArg.last_error_at).toBeNull();
+  });
+
+  // ── Second loop: owner backfill (design D2) ───────────────────────────────────
+
+  describe('owner backfill (second loop, D2)', () => {
+    it('runs after the main loop with the wall time that is left', async () => {
+      const { deps, ownerBackfillMock, mocks } = makeDeps({
+        serviceClientOpts: { connections: [MOCK_LYNK_BACKFILLING] },
+        nowFn: makeClock(1_000_000, 0),
+      });
+      await handleBackfillSync(makeRequest(), deps);
+
+      expect(ownerBackfillMock).toHaveBeenCalledTimes(1);
+      expect(ownerBackfillMock).toHaveBeenCalledWith(80_000);
+      // The main loop CAS runs before the owner loop.
+      expect(mocks.casSelectMock.mock.invocationCallOrder[0]).toBeLessThan(
+        ownerBackfillMock.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('runs when no connection is still in its first backfill', async () => {
+      const { deps, ownerBackfillMock } = makeDeps({
+        serviceClientOpts: { connections: [] },
+        nowFn: makeClock(1_000_000, 0),
+      });
+      const res = await handleBackfillSync(makeRequest(), deps);
+      const body = await res.json();
+
+      expect(ownerBackfillMock).toHaveBeenCalledWith(80_000);
+      expect(body.processed).toBe(0);
+      expect(body.errors).toEqual([]);
+    });
+
+    it('passes 0 ms when the main loop used all the time', async () => {
+      const { deps, ownerBackfillMock } = makeDeps({
+        serviceClientOpts: { connections: [MOCK_LYNK_BACKFILLING] },
+        nowFn: makeClock(1_000_000, 100_000),
+      });
+      await handleBackfillSync(makeRequest(), deps);
+      expect(ownerBackfillMock).toHaveBeenCalledWith(0);
+    });
+
+    it('does not change the main loop result and adds the owner result', async () => {
+      const ownerBackfill = vi.fn().mockResolvedValue({ processed: 2, errors: ['r: x'] });
+      const { deps, mocks } = makeDeps({
+        serviceClientOpts: { connections: [MOCK_LYNK_BACKFILLING] },
+        nowFn: makeClock(1_000_000, 0),
+        ownerBackfill,
+      });
+      const res = await handleBackfillSync(makeRequest(), deps);
+      const body = await res.json();
+
+      expect(body.processed).toBe(1);
+      expect(body.errors).toEqual([]);
+      expect(body.ownerBackfill).toEqual({ processed: 2, errors: ['r: x'] });
+      // The main loop writes exactly one CAS update, as before.
+      expect(mocks.updateMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('an owner backfill throw does not fail the main result', async () => {
+      const ownerBackfill = vi.fn().mockRejectedValue(new Error('owner boom'));
+      const { deps } = makeDeps({
+        serviceClientOpts: { connections: [MOCK_LYNK_BACKFILLING] },
+        nowFn: makeClock(1_000_000, 0),
+        ownerBackfill,
+      });
+      const res = await handleBackfillSync(makeRequest(), deps);
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.processed).toBe(1);
+      expect(body.ownerBackfill.errors[0]).toContain('owner boom');
+    });
+
+    it('does not run when the connection query fails', async () => {
+      const { deps, ownerBackfillMock } = makeDeps({
+        serviceClientOpts: { queryError: { message: 'db down' } },
+      });
+      const res = await handleBackfillSync(makeRequest(), deps);
+      expect(res.status).toBe(500);
+      expect(ownerBackfillMock).not.toHaveBeenCalled();
+    });
   });
 });

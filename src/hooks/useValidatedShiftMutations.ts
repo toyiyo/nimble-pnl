@@ -26,6 +26,7 @@ import {
 import { buildShiftPayload, buildShiftInsert, type ShiftCreateInput } from '@/hooks/useShiftPlanner';
 
 import type { Shift, ConflictCheck } from '@/types/scheduling';
+import { updatedChangeLogKey, type ChangeLogKeyResult } from '@/lib/scheduling/changeLogKey';
 import type { ValidationIssue } from '@/lib/shiftValidator';
 
 /**
@@ -95,6 +96,11 @@ export interface CreateAtTimeOutcome {
 
 export interface UpdateTimeOutcome {
   updated: boolean;
+  /**
+   * The exact key of the change-log row this UPDATE created. Set when
+   * `updated` is true. Pass it to the published-shift guard.
+   */
+  changeLogKey?: ChangeLogKeyResult;
   pendingConflicts?: ConflictCheck[];
   pendingWarnings?: ValidationIssue[];
 }
@@ -138,7 +144,7 @@ export interface UseValidatedShiftMutationsReturn {
   validateAndCreateAtTime: (input: CreateAtTimeInput) => Promise<CreateAtTimeOutcome>;
   forceCreateAtTime: (input: CreateAtTimeInput) => Promise<boolean>;
   validateAndUpdateTime: (input: UpdateTimeInput) => Promise<UpdateTimeOutcome>;
-  forceUpdateTime: (input: UpdateTimeInput) => Promise<boolean>;
+  forceUpdateTime: (input: UpdateTimeInput) => Promise<UpdateTimeOutcome>;
   validateAndUpdateShift: (input: UpdateShiftInput) => Promise<UpdateShiftOutcome>;
   forceUpdateShift: (input: UpdateShiftInput) => Promise<UpdateShiftOutcome>;
   validateAndReassign: (input: ReassignInput) => Promise<ReassignOutcome>;
@@ -389,7 +395,7 @@ export function useValidatedShiftMutations(
           return { updated: false, pendingConflicts: conflicts, pendingWarnings: warnings };
         }
 
-        await updateShift.mutateAsync({
+        const saved = await updateShift.mutateAsync({
           id: input.shift.id,
           restaurant_id: restaurantId,
           start_time: interval.startAt.toISOString(),
@@ -398,7 +404,7 @@ export function useValidatedShiftMutations(
         });
 
         setValidationResult(null);
-        return { updated: true };
+        return { updated: true, changeLogKey: updatedChangeLogKey(saved?.updated_at) };
       } catch (err) {
         setValidationResult(errorToValidationResult(err, 'Invalid shift time'));
         return { updated: false };
@@ -408,8 +414,8 @@ export function useValidatedShiftMutations(
   );
 
   const forceUpdateTime = useCallback(
-    async (input: UpdateTimeInput): Promise<boolean> => {
-      if (!restaurantId) return false;
+    async (input: UpdateTimeInput): Promise<UpdateTimeOutcome> => {
+      if (!restaurantId) return { updated: false };
 
       try {
         assertNotLockedClient(input.shift, input.allowPublished);
@@ -420,7 +426,7 @@ export function useValidatedShiftMutations(
           input.businessDate,
         );
 
-        await updateShift.mutateAsync({
+        const saved = await updateShift.mutateAsync({
           id: input.shift.id,
           restaurant_id: restaurantId,
           start_time: interval.startAt.toISOString(),
@@ -429,10 +435,10 @@ export function useValidatedShiftMutations(
         });
 
         setValidationResult(null);
-        return true;
+        return { updated: true, changeLogKey: updatedChangeLogKey(saved?.updated_at) };
       } catch (err) {
         setValidationResult(errorToValidationResult(err, 'Failed to update shift'));
-        return false;
+        return { updated: false };
       }
     },
     [restaurantId, updateShift],
@@ -474,7 +480,7 @@ export function useValidatedShiftMutations(
           return { updated: false, pendingConflicts: conflicts, pendingWarnings: warnings };
         }
 
-        await updateShift.mutateAsync({
+        const saved = await updateShift.mutateAsync({
           id: input.shift.id,
           restaurant_id: restaurantId,
           start_time: interval.startAt.toISOString(),
@@ -486,7 +492,7 @@ export function useValidatedShiftMutations(
         });
 
         setValidationResult(null);
-        return { updated: true };
+        return { updated: true, changeLogKey: updatedChangeLogKey(saved?.updated_at) };
       } catch (err) {
         setValidationResult(errorToValidationResult(err, 'Invalid shift'));
         return { updated: false };
@@ -508,7 +514,7 @@ export function useValidatedShiftMutations(
           input.businessDate,
         );
 
-        await updateShift.mutateAsync({
+        const saved = await updateShift.mutateAsync({
           id: input.shift.id,
           restaurant_id: restaurantId,
           start_time: interval.startAt.toISOString(),
@@ -520,7 +526,7 @@ export function useValidatedShiftMutations(
         });
 
         setValidationResult(null);
-        return { updated: true };
+        return { updated: true, changeLogKey: updatedChangeLogKey(saved?.updated_at) };
       } catch (err) {
         setValidationResult(errorToValidationResult(err, 'Failed to update shift'));
         return { updated: false };

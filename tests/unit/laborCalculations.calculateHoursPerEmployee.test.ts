@@ -203,7 +203,10 @@ describe('calculateHoursPerEmployee', () => {
       expect(contractor.total_cost_cents).toBeLessThan(80000);
 
       // Invariant: per-employee totals sum back to the aggregate by comp type.
-      const { breakdown } = calculateActualLaborCost(employees, punches, start, end, 'UTC');
+      // calculateActualLaborCost takes day tokens (local midnight), not instants.
+      const { breakdown } = calculateActualLaborCost(
+        employees, punches, new Date(2026, 4, 14), new Date(2026, 4, 20, 23, 59, 59), 'UTC',
+      );
       const hourlyTotalCents = summaries
         .filter((s) => s.compensation_type === 'hourly')
         .reduce((sum, s) => sum + s.total_cost_cents, 0);
@@ -414,6 +417,50 @@ describe('calculateHoursPerEmployee', () => {
         'UTC',
       );
       expect(row.total_cost_cents).toBe(Math.round(breakdown.daily_rate.cost * 100));
+    });
+
+    it('charges the next day for a segment after a midnight break when only that day is asked', () => {
+      // In 11-25 23:00, break 23:30-00:30, out 01:30 (UTC). The segment after
+      // the break keeps the 11-25 clock-in, but it touches 11-26, so 11-26
+      // is a daily_rate day. The hours stay on 11-25, outside the range.
+      const dailyRateEmployee: Employee = {
+        id: 'emp-daily',
+        restaurant_id: 'r1',
+        name: 'Daily Dave',
+        position: 'Line Cook',
+        status: 'active',
+        is_active: true,
+        compensation_type: 'daily_rate',
+        hourly_rate: 0,
+        daily_rate_amount: 15000, // $150/day
+        is_exempt: true,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      } as Employee;
+
+      const punches: TimePunch[] = [
+        punch('emp-daily', '2026-11-25T23:00:00Z', 'clock_in'),
+        punch('emp-daily', '2026-11-25T23:30:00Z', 'break_start'),
+        punch('emp-daily', '2026-11-26T00:30:00Z', 'break_end'),
+        punch('emp-daily', '2026-11-26T01:30:00Z', 'clock_out'),
+      ];
+
+      const start = new Date('2026-11-26T00:00:00Z');
+      const end = new Date('2026-11-26T23:59:59.999Z');
+
+      const [row] = calculateHoursPerEmployee([dailyRateEmployee], punches, start, end, 'UTC');
+      // calculateActualLaborCost reads day tokens (local midnight fields), not
+      // instants, so the result does not depend on the host time zone.
+      const { breakdown } = calculateActualLaborCost(
+        [dailyRateEmployee], punches, new Date(2026, 10, 26), new Date(2026, 10, 26, 23, 59, 59), 'UTC',
+      );
+
+      expect(breakdown.daily_rate.cost).toBe(150);
+      expect(row.total_cost_cents).toBe(15000);
+      expect(row.days_worked).toBe(1);
+      // The shift belongs to 11-25, so no hours fall in the 11-26 range.
+      expect(row.total_hours).toBe(0);
+      expect(row.hours_per_day).toEqual({});
     });
   });
 });

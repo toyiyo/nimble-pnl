@@ -57,9 +57,9 @@ export interface Employee {
   hourly_rate: number; // In cents (used when compensation_type = 'hourly')
   
   // Salaried employees
-  salary_amount?: number; // In cents (per-period amount)
-  pay_period_type?: PayPeriodType; // How often they're paid
-  allocate_daily?: boolean; // Whether to spread salary across days for Daily P&L
+  salary_amount?: number | null; // In cents (per-period amount)
+  pay_period_type?: PayPeriodType | null; // How often they're paid
+  allocate_daily?: boolean | null; // Whether to spread salary across days for Daily P&L
   
   // Contractors
   contractor_payment_amount?: number; // In cents (per-interval payment)
@@ -183,8 +183,10 @@ export interface EmployeeAvailability {
   restaurant_id: string;
   employee_id: string;
   day_of_week: number; // 0 = Sunday, 6 = Saturday
-  start_time: string; // TIME format (HH:MM:SS)
-  end_time: string; // TIME format (HH:MM:SS)
+  start_time: string; // legacy UTC; use the _local fields
+  end_time: string; // legacy UTC; use the _local fields
+  start_time_local: string | null; // TIME format (HH:MM:SS), restaurant local time
+  end_time_local: string | null; // TIME format (HH:MM:SS), restaurant local time
   is_available: boolean;
   notes?: string;
   created_at: string;
@@ -212,8 +214,10 @@ export interface ConflictCheck {
   start_date?: string;
   end_date?: string;
   status?: string;
-  available_start?: string; // TIME format (HH:MM:SS), stored as UTC in database
-  available_end?: string;   // TIME format (HH:MM:SS), stored as UTC in database
+  available_start?: string; // legacy UTC; use the _local fields
+  available_end?: string; // legacy UTC; use the _local fields
+  available_start_local?: string | null; // TIME format (HH:MM:SS), restaurant local time
+  available_end_local?: string | null; // TIME format (HH:MM:SS), restaurant local time
 }
 
 export interface NotificationSettings {
@@ -228,7 +232,7 @@ export interface NotificationSettings {
   updated_at: string;
 }
 
-export type ChangeType = 'created' | 'updated' | 'deleted' | 'unpublished';
+export type ChangeType = 'created' | 'published' | 'updated' | 'deleted' | 'unpublished';
 
 export interface ScheduleChangeLog {
   id: string;
@@ -236,7 +240,8 @@ export interface ScheduleChangeLog {
   shift_id: string | null;
   employee_id: string | null;
   change_type: ChangeType;
-  changed_by: string;
+  /** Null for a service-role (system) write, for example the Sling sync. */
+  changed_by: string | null;
   changed_at: string;
   reason: string | null;
   before_data: any;

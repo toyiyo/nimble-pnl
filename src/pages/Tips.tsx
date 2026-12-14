@@ -8,14 +8,15 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Checkbox } from '@/components/ui/checkbox';
 import { format, startOfDay, endOfDay } from 'date-fns';
-import { formatCurrencyFromCents, formatAppliedRuleLabel, ruleAppliesTo, calculateTipSplitByHours, calculateTipSplitByRole, filterTipEligible, calculateTipSplitEven, calculatePercentagePoolAllocations, calculateTipSplitWithGuarantees, type PercentageAllocationResult, type GuaranteedParticipant, type RoleAllocationRule, type TipShare } from '@/utils/tipPooling';
-import { hoursFromPunches, mergeManualHours } from '@/utils/tipHours';
-import { shouldHydrateTipSettings, tipSettingsKey, type TipSettingsFields } from '@/utils/tipSettingsSync';
 import { useToast } from '@/hooks/use-toast';
 import { useTipPoolSettings, type TipSource, type ShareMethod, type SplitCadence, type PoolingModel } from '@/hooks/useTipPoolSettings';
 import { useTipContributionPools } from '@/hooks/useTipContributionPools';
 import { useTipSplits, type TipSplitWithItems } from '@/hooks/useTipSplits';
+import { useTipSplitParticipants } from '@/hooks/useTipSplitParticipants';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
+import { useSeededExclusions } from '@/hooks/useSeededExclusions';
 import { useTipPayouts, type CreatePayoutsInput } from '@/hooks/useTipPayouts';
 import { usePOSTipsForDate } from '@/hooks/usePOSTips';
 import { useAutoSaveTipSettings } from '@/hooks/useAutoSaveTipSettings';
@@ -36,6 +37,29 @@ import { TipPayoutSheet } from '@/components/tips/TipPayoutSheet';
 import { LockPeriodDialog } from '@/components/tips/LockPeriodDialog';
 import { TipPoolSettingsDialog } from '@/components/tips/TipPoolSettingsDialog';
 import { TipDistribution } from '@/components/tips/TipDistribution';
+import {
+  MissingTipParticipantsDialog,
+  NewlyAddedBadge,
+  TipAutoAddedBanner,
+  TipExclusionReasonDialog,
+  TipExclusionsErrorAlert,
+  TipLeftOutList,
+} from '@/components/tips/TipParticipantNotices';
+import { formatCurrencyFromCents, formatAppliedRuleLabel, ruleAppliesTo, calculateTipSplitByHours, calculateTipSplitByRole, filterTipEligible, calculateTipSplitEven, calculatePercentagePoolAllocations, calculateTipSplitWithGuarantees, type PercentageAllocationResult, type GuaranteedParticipant, type RoleAllocationRule, type TipShare } from '@/utils/tipPooling';
+import { hoursFromPunches, mergeManualHours } from '@/utils/tipHours';
+import { hasTipHours, missingTipParticipants, resolveTipParticipants, type MissingTipParticipant } from '@/utils/tipParticipants';
+import {
+  eligibleSignature,
+  exclusionsSaveBlock,
+  exclusionsToSend,
+  hoursSignature,
+  isTipGridEmployee,
+  leftOutWithReason,
+  reasonedExclusionIds,
+  tipBannerEmployeeIds,
+  type SplitExcluded,
+} from '@/utils/tipExclusions';
+import { shouldHydrateTipSettings, tipSettingsKey, type TipSettingsFields } from '@/utils/tipSettingsSync';
 import { bufferPunchFetchRange } from '@/utils/punchWindow';
 import { Info, Settings, RefreshCw, Clock, DollarSign } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
@@ -48,6 +72,8 @@ const defaultWeights: Record<string, number> = {
 };
 
 type ViewMode = 'overview' | 'daily' | 'distribution';
+
+type ShareRow = { employeeId: string; name: string; amountCents: number };
 
 export function Tips() {
   // ============ Context Hooks ============
@@ -121,7 +147,14 @@ export function Tips() {
   const { punches } = useTimePunches(restaurantId, undefined, punchFetchStart, punchFetchEnd);
 
   // Query for Daily Entry mode - single day
-  const { saveTipSplit, isSaving, splits: dailySplits } = useTipSplits(restaurantId, today, today);
+  const {
+    saveTipSplit,
+    isSaving,
+    splits: dailySplits,
+    isSuccess: dailySplitsLoaded,
+    error: dailySplitsError,
+    refetch: refetchDailySplits,
+  } = useTipSplits(restaurantId, today, today);
 
   // Query for Overview mode - full period range
   const {
@@ -186,6 +219,7 @@ export function Tips() {
     setIsResumingDraft(false);   // Allow Effect 2 to repopulate from the new date's punches
     setAutoCalculatedHours({});
     setHoursByEmployee({});
+    resetSplitExclusions(null);
   };
 
   // Navigate to Daily Entry for a specific day (from Overview timeline click)
@@ -265,6 +299,23 @@ export function Tips() {
     settings?.role_percentages || {},
   );
   const [selectedEmployees, setSelectedEmployees] = useState<Set<string>>(new Set());
+  // Per-split include state. It is separate from selectedEmployees, which is
+  // the saved team list and autosaves to tip_pool_settings.
+  const [splitExcluded, setSplitExcluded] = useState<SplitExcluded>({});
+  const [resumedSplitId, setResumedSplitId] = useState<string | null>(null);
+  const [pendingExclusion, setPendingExclusion] = useState<{ id: string; name: string } | null>(null);
+  const [missingPrompt, setMissingPrompt] = useState<{
+    status: 'approved' | 'draft';
+    shares: ShareRow[];
+    missing: MissingTipParticipant[];
+    /** The hours when the prompt opened. The shares belong to these hours. */
+    hoursKey: string;
+    /** The tip-eligible people when the prompt opened. */
+    eligibleKey: string;
+  } | null>(null);
+  // Bumped by "Add them". It is the review screen key, so the screen mounts
+  // again and drops any hand edit that set a person to $0.
+  const [shareResetKey, setShareResetKey] = useState(0);
   const [showReview, setShowReview] = useState(false);
   const [serverEntryOpen, setServerEntryOpen] = useState(false);
   const [percentageResult, setPercentageResult] = useState<PercentageAllocationResult | null>(null);
@@ -371,8 +422,18 @@ export function Tips() {
       setSelectedEmployees(new Set(eligibleEmployees.map(e => e.id)));
     }
     
-    // Skip recalculation if resuming a draft - preserve saved hours
+    // Resuming a saved split: keep its saved hours, and fill punch hours only
+    // for eligible employees with no saved item, so a reopened split picks
+    // up a person who was missed.
     if (isResumingDraft) {
+      const fromPunches = hoursFromPunches(eligibleEmployees.map(emp => emp.id), punches, todayStart, todayEnd);
+      setHoursByEmployee(prev => {
+        const missing = Object.keys(fromPunches).filter(id => !(id in prev));
+        if (missing.length === 0) return prev;
+        const next = { ...prev };
+        missing.forEach(id => { next[id] = fromPunches[id]; });
+        return next;
+      });
       return;
     }
     
@@ -406,9 +467,109 @@ export function Tips() {
     shift: 'Per shift',
   };
 
+  const numericHours = useMemo(() => {
+    const out: Record<string, number> = {};
+    Object.entries(hoursByEmployee).forEach(([id, value]) => {
+      out[id] = Number.parseFloat(value || '0') || 0;
+    });
+    return out;
+  }, [hoursByEmployee]);
+
+  const exclusionSplitId = resumedSplitId ?? currentDaySplitId;
+  const {
+    previousSplitEmployeeIds,
+    isPreviousLoading,
+    previousError,
+    savedExclusions,
+    isExclusionsSuccess,
+    exclusionsError,
+    refetchExclusions,
+  } = useTipSplitParticipants(restaurantId, today, exclusionSplitId);
+
+  // Seed the stored exclusions once per saved split (resume or reload). A
+  // save before the seed would delete the stored reasons.
+  const {
+    pending: exclusionsPending,
+    resetSeed: resetExclusionSeed,
+    markTouched: markExclusionTouched,
+  } = useSeededExclusions({
+    splitId: exclusionSplitId,
+    isSuccess: isExclusionsSuccess,
+    error: exclusionsError,
+    savedExclusions,
+    setSplitExcluded,
+  });
+  // With no split id, the stored rows are unknown (null): the save then
+  // sends the list, so a "Put back" deletes a stored row.
+  const storedExclusionCount = exclusionSplitId ? savedExclusions.length : null;
+  // True after the user includes or leaves out a person for this split. With
+  // no split id, only a changed list replaces the stored rows of that date.
+  const [exclusionsChanged, setExclusionsChanged] = useState(false);
+  const noteExclusionChange = (employeeId: string) => {
+    markExclusionTouched(employeeId);
+    setExclusionsChanged(true);
+  };
+
+  /**
+   * Start the exclusions of a new split: drop the include state of the last
+   * split, seed again, and point the seed at `nextSplitId` (null: today's
+   * split). A missed step leaks the exclusions of one split into another.
+   */
+  const resetSplitExclusions = (nextSplitId: string | null) => {
+    setSplitExcluded({});
+    setExclusionsChanged(false);
+    resetExclusionSeed();
+    setResumedSplitId(nextSplitId);
+  };
+
+  // A resumed split and its exclusions belong to one restaurant. Clear them
+  // when the user picks another restaurant.
+  useResetOnChange(restaurantId, () => resetSplitExclusions(null));
+
+  const resolvedParticipants = useMemo(
+    () =>
+      resolveTipParticipants({
+        employees: eligibleEmployees,
+        savedTeamIds: Array.from(selectedEmployees),
+        hoursByEmployee: numericHours,
+        excludedIds: Object.keys(splitExcluded),
+        // The badge waits for the previous split. On error, no badge.
+        previousSplitEmployeeIds: isPreviousLoading || previousError ? null : previousSplitEmployeeIds,
+      }),
+    [eligibleEmployees, selectedEmployees, numericHours, splitExcluded, isPreviousLoading, previousError, previousSplitEmployeeIds],
+  );
+
   const participants = useMemo(() => {
-    return eligibleEmployees.filter(e => selectedEmployees.has(e.id));
-  }, [eligibleEmployees, selectedEmployees]);
+    const selected = new Set(resolvedParticipants.selectedIds);
+    return eligibleEmployees.filter(e => selected.has(e.id));
+  }, [eligibleEmployees, resolvedParticipants]);
+
+  // The hours grid: everyone in the split, the saved team, and everyone left
+  // out (shown muted, so they can be put back).
+  const hoursGridEmployees = useMemo(() => {
+    const ctx = {
+      selectedIds: new Set(resolvedParticipants.selectedIds),
+      savedTeamIds: selectedEmployees,
+      excluded: splitExcluded,
+      hoursByEmployee: numericHours,
+    };
+    return eligibleEmployees.filter(e => isTipGridEmployee(e.id, ctx));
+  }, [eligibleEmployees, resolvedParticipants, selectedEmployees, splitExcluded, numericHours]);
+
+  const newlyAddedIds = useMemo(() => new Set(resolvedParticipants.newlyAddedIds), [resolvedParticipants]);
+  // On a previous-split read error, the banner names everyone the system
+  // added, with no badges.
+  const bannerNames = useMemo(() => {
+    const ids = new Set(tipBannerEmployeeIds(resolvedParticipants, !!previousError));
+    return eligibleEmployees.filter(e => ids.has(e.id)).map(e => e.name);
+  }, [eligibleEmployees, resolvedParticipants, previousError]);
+
+  // People left out with a reason. The review screen lists them with a
+  // "Put back" button, for each share method.
+  const leftOutPeople = useMemo(
+    () => leftOutWithReason(splitExcluded, eligibleEmployees),
+    [splitExcluded, eligibleEmployees],
+  );
 
   const totalTipsCents = tipAmount || 0;
 
@@ -528,10 +689,11 @@ export function Tips() {
     // Populate hours from items
     const hours: Record<string, string> = {};
     split.items?.forEach(item => {
-      if (item.hours_worked) {
-        hours[item.employee_id] = item.hours_worked.toString();
-      }
+      hours[item.employee_id] = (item.hours_worked ?? 0).toString();
     });
+
+    // Load this split's saved exclusions, not the ones of the last split.
+    resetSplitExclusions(split.id);
 
     // Set flag to prevent hours recalculation from overwriting saved hours
     setIsResumingDraft(true);
@@ -540,7 +702,157 @@ export function Tips() {
     setShowReview(true);
   };
 
-  const handleApprove = (shares: Array<{ employeeId: string; name: string; amountCents: number }>) => {
+  /** Eligible people with hours, no share and no reason. */
+  const missingFor = (shares: ShareRow[], excluded: SplitExcluded): MissingTipParticipant[] =>
+    missingTipParticipants({
+      employees: eligibleEmployees,
+      hoursByEmployee: numericHours,
+      shareCentsByEmployee: Object.fromEntries(shares.map(s => [s.employeeId, s.amountCents])),
+      excludedIds: reasonedExclusionIds(excluded),
+    });
+
+  /**
+   * A save stops when an eligible employee with hours gets $0 and has no
+   * reason. The percentage contribution model pays from server earnings, so
+   * it has no such check.
+   */
+  // The lookup of today's split is still in flight. An error is not pending:
+  // the save then stops with a retry, so the buttons stay on.
+  const splitLookupPending = !!restaurantId && !dailySplitsLoaded && !dailySplitsError;
+
+  /**
+   * True when the saved exclusions of the split are loaded. Otherwise show a
+   * toast (and a retry on an error), and return false: a save now would
+   * delete the stored reasons.
+   */
+  const exclusionsReady = (): boolean => {
+    const block = exclusionsSaveBlock({
+      exclusionsError,
+      exclusionsPending,
+      splitLookupError: dailySplitsError,
+      splitLookupPending,
+    });
+    if (block === 'error') {
+      toast({
+        title: 'Could not load the saved exclusions',
+        description: 'Try again before you save, so the stored reasons are kept.',
+        variant: 'destructive',
+      });
+      if (dailySplitsError) void refetchDailySplits();
+      if (exclusionsError) void refetchExclusions();
+      return false;
+    }
+    if (block === 'pending') {
+      toast({
+        title: 'Loading the saved exclusions',
+        description: 'Try again in a moment.',
+      });
+      return false;
+    }
+    return true;
+  };
+
+  const requestSave = (status: 'approved' | 'draft', shares: ShareRow[]) => {
+    if (!exclusionsReady()) return;
+    if (poolingModel === 'full_pool') {
+      const missing = missingFor(shares, splitExcluded);
+      if (missing.length > 0) {
+        setMissingPrompt({
+          status,
+          shares,
+          missing,
+          hoursKey: hoursSignature(numericHours),
+          eligibleKey: eligibleSignature(eligibleEmployees),
+        });
+        return;
+      }
+    }
+    saveSplit(status, shares, splitExcluded);
+  };
+
+  const saveSplit = (status: 'approved' | 'draft', shares: ShareRow[], excluded: SplitExcluded) => {
+    if (status === 'approved') saveApproved(shares, excluded);
+    else saveDraft(shares, excluded);
+  };
+
+  const withoutIds = (prev: SplitExcluded, ids: Set<string>): SplitExcluded =>
+    Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(id)));
+
+  const handleApprove = (shares: ShareRow[]) => requestSave('approved', shares);
+  const handleSaveDraft = (shares: ShareRow[]) => requestSave('draft', shares);
+
+  const handleAddMissing = () => {
+    if (!missingPrompt) return;
+    const ids = new Set(missingPrompt.missing.map(m => m.id));
+    setSplitExcluded(prev => withoutIds(prev, ids));
+    setShareResetKey(k => k + 1);
+    setMissingPrompt(null);
+    toast({
+      title: 'Added to tips',
+      description: 'The shares are calculated again. Review them, then save.',
+    });
+  };
+
+  const handleExcludeMissing = (reason: string) => {
+    if (!missingPrompt) return;
+    // A refetch while the prompt was open can point at a new split whose
+    // exclusions are not loaded. Keep the prompt open until they load: the
+    // next click then builds the list from the loaded reasons.
+    if (!exclusionsReady()) return;
+    const next: SplitExcluded = { ...splitExcluded };
+    missingPrompt.missing.forEach(m => { next[m.id] = reason; });
+    setSplitExcluded(next);
+    const { status, shares, hoursKey, eligibleKey } = missingPrompt;
+    // A data refresh while the prompt was open changed the hours or the
+    // eligible people. The shares of the prompt are then old: calculate them
+    // again before a save.
+    if (
+      hoursSignature(numericHours) !== hoursKey ||
+      eligibleSignature(eligibleEmployees) !== eligibleKey
+    ) {
+      setShareResetKey(k => k + 1);
+      setMissingPrompt(null);
+      toast({
+        title: 'The hours or the team changed',
+        description: 'The shares are calculated again. Review them, then save.',
+      });
+      return;
+    }
+    // Check again with the new reasons.
+    const stillMissing = missingFor(shares, next);
+    if (stillMissing.length > 0) {
+      setMissingPrompt({ status, shares, missing: stillMissing, hoursKey, eligibleKey });
+      return;
+    }
+    setMissingPrompt(null);
+    saveSplit(status, shares, next);
+  };
+
+  /** Put a person that was left out with a reason back in the split. */
+  const handlePutBack = (id: string) => {
+    noteExclusionChange(id);
+    setSplitExcluded(prev => withoutIds(prev, new Set([id])));
+    setShareResetKey(k => k + 1);
+  };
+
+  // noteExclusionChange runs only when a change takes effect. A reason
+  // dialog that the manager cancels changes nothing, so the saved reason of
+  // that person still loads.
+  const handleToggleParticipant = (emp: { id: string; name: string }, include: boolean) => {
+    if (include) {
+      noteExclusionChange(emp.id);
+      setSplitExcluded(prev => withoutIds(prev, new Set([emp.id])));
+      return;
+    }
+    if (hasTipHours(numericHours, emp.id)) {
+      setPendingExclusion(emp);
+      return;
+    }
+    noteExclusionChange(emp.id);
+    setSplitExcluded(prev => ({ ...prev, [emp.id]: '' }));
+  };
+
+  const saveApproved = (shares: ShareRow[], excluded: SplitExcluded) => {
     if (!restaurantId) return;
 
     saveTipSplit({
@@ -550,6 +862,7 @@ export function Tips() {
       tip_source: tipSource,
       shares,
       status: 'approved',
+      exclusions: exclusionsToSend(excluded, storedExclusionCount, exclusionsChanged),
     }, {
       onSuccess: async (splitId) => {
         // Save percentage contribution data (server earnings + pool allocations)
@@ -602,6 +915,7 @@ export function Tips() {
         setShowReview(false);
         setIsResumingDraft(false);
         setPercentageResult(null);
+        setResumedSplitId(null);
       },
       onError: (error) => {
         console.error('Error approving tips:', error);
@@ -614,7 +928,7 @@ export function Tips() {
     });
   };
 
-  const handleSaveDraft = (shares: Array<{ employeeId: string; name: string; amountCents: number }>) => {
+  const saveDraft = (shares: ShareRow[], excluded: SplitExcluded) => {
     if (!restaurantId) return;
 
     saveTipSplit({
@@ -624,6 +938,7 @@ export function Tips() {
       tip_source: tipSource,
       shares,
       status: 'draft',
+      exclusions: exclusionsToSend(excluded, storedExclusionCount, exclusionsChanged),
     }, {
       onSuccess: () => {
         toast({
@@ -717,15 +1032,44 @@ export function Tips() {
           </Card>
         )}
 
-        {/* Hours worked — skip for percentage contribution (hours are handled per-pool) */}
-        {!isPercentageContribution && shareMethod === 'hours' && (
+        {exclusionsError && <TipExclusionsErrorAlert onRetry={() => refetchExclusions()} />}
+
+        {!isPercentageContribution && <TipAutoAddedBanner names={bannerNames} />}
+        {!isPercentageContribution && <TipLeftOutList people={leftOutPeople} onPutBack={handlePutBack} />}
+
+        <TipExclusionReasonDialog
+          employeeName={pendingExclusion?.name ?? null}
+          onCancel={() => setPendingExclusion(null)}
+          onConfirm={(reason) => {
+            if (pendingExclusion) {
+              noteExclusionChange(pendingExclusion.id);
+              setSplitExcluded(prev => ({ ...prev, [pendingExclusion.id]: reason }));
+            }
+            setPendingExclusion(null);
+          }}
+        />
+
+        <MissingTipParticipantsDialog
+          missing={missingPrompt?.missing ?? null}
+          onAddThem={handleAddMissing}
+          onExcludeAnyway={handleExcludeMissing}
+          onCancel={() => setMissingPrompt(null)}
+        />
+
+        {/* Hours worked and the include checkboxes, for every share method:
+            auto-include uses the hours for each method, so a manager must be
+            able to leave out an auto-added person. Skip for percentage
+            contribution (hours are handled per-pool). */}
+        {!isPercentageContribution && (
           <Card>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle>Hours worked</CardTitle>
+                  <CardTitle>{shareMethod === 'hours' ? 'Hours worked' : 'Who gets tips'}</CardTitle>
                   <CardDescription>
-                    Hours auto-calculated from time punches. You can manually override any value.
+                    {shareMethod === 'hours'
+                      ? 'Hours auto-calculated from time punches. You can manually override any value.'
+                      : 'People with hours are added. Clear a box to leave a person out, with a reason.'}
                   </CardDescription>
                 </div>
                 <Button
@@ -733,7 +1077,7 @@ export function Tips() {
                   size="sm"
                   onClick={() => {
                     const fromPunches = hoursFromPunches(
-                      participants.map(emp => emp.id),
+                      eligibleEmployees.map(emp => emp.id),
                       punches,
                       todayStart,
                       todayEnd,
@@ -741,7 +1085,7 @@ export function Tips() {
                     const calculatedHours: Record<string, string> = {};
                     const autoFlags: Record<string, boolean> = {};
 
-                    participants.forEach(emp => {
+                    eligibleEmployees.forEach(emp => {
                       const hasPunches = emp.id in fromPunches;
                       calculatedHours[emp.id] = hasPunches ? fromPunches[emp.id] : '0';
                       autoFlags[emp.id] = hasPunches;
@@ -765,31 +1109,43 @@ export function Tips() {
                 {`Pool ${formatCurrencyFromCents(totalTipsCents)} · ${participants.length} ${participants.length === 1 ? 'person' : 'people'}`}
               </p>
               <div className="grid md:grid-cols-2 gap-3">
-                {participants.map(emp => {
+                {hoursGridEmployees.map(emp => {
                   const isAutoCalculated = autoCalculatedHours[emp.id];
                   const employeePunches = punches?.filter(p => p.employee_id === emp.id) || [];
                   const hasPunches = employeePunches.length > 0;
+                  const isIncluded = !(emp.id in splitExcluded);
 
                   return (
-                    <div key={emp.id} className="space-y-1">
+                    <div key={emp.id} className={`space-y-1 ${isIncluded ? '' : 'opacity-60'}`}>
                       <div className="flex items-center justify-between gap-2">
-                        <Label htmlFor={`hours-${emp.id}`} className="flex items-center gap-1.5 min-w-0">
-                          <span className="truncate">{emp.name}</span>
-                          {isAutoCalculated && hasPunches && (
-                            <Clock className="h-3 w-3 text-muted-foreground shrink-0" aria-label="Auto-calculated from time punches" />
-                          )}
-                          {(() => {
-                            const rule = emp.position ? rolePercentages[emp.position] : undefined;
-                            const hours = Number.parseFloat(hoursByEmployee[emp.id] || '0') || 0;
-                            if (!rule || !appliesRule(rule, hours)) return null;
-                            return (
-                              <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground shrink-0">
-                                {formatAppliedRuleLabel(rule)}
-                              </span>
-                            );
-                          })()}
-                        </Label>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Checkbox
+                            checked={isIncluded}
+                            onCheckedChange={(checked) => handleToggleParticipant(emp, checked === true)}
+                            aria-label={`Include ${emp.name} in tips`}
+                          />
+                          <Label htmlFor={`hours-${emp.id}`} className="flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{emp.name}</span>
+                            {isIncluded && newlyAddedIds.has(emp.id) && <NewlyAddedBadge />}
+                            {isAutoCalculated && hasPunches && (
+                              <Clock className="h-3 w-3 text-muted-foreground shrink-0" aria-label="Auto-calculated from time punches" />
+                            )}
+                            {(() => {
+                              const rule = emp.position ? rolePercentages[emp.position] : undefined;
+                              const hours = numericHours[emp.id] ?? 0;
+                              if (!rule || !appliesRule(rule, hours)) return null;
+                              return (
+                                <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground shrink-0">
+                                  {formatAppliedRuleLabel(rule)}
+                                </span>
+                              );
+                            })()}
+                          </Label>
+                        </div>
                         <div className="flex items-center gap-2 shrink-0">
+                          {!isIncluded && (
+                            <span className="text-[13px] text-muted-foreground">Left out</span>
+                          )}
                           {!hasPunches && (
                             <span className="text-xs text-muted-foreground">No punches</span>
                           )}
@@ -847,6 +1203,7 @@ export function Tips() {
         )}
 
         <TipReviewScreen
+          key={shareResetKey}
           totalTipsCents={totalTipsCents}
           initialShares={isPercentageContribution && percentageResult ? percentageResult.splitItems : previewShares}
           shareMethod={shareMethod}
@@ -857,7 +1214,8 @@ export function Tips() {
           redistributedLeftoverCents={isPercentageContribution ? 0 : guaranteedResult.redistributedLeftoverCents}
           onApprove={handleApprove}
           onSaveDraft={handleSaveDraft}
-          isLoading={isSaving}
+          isSaving={isSaving}
+          isSaveBlocked={exclusionsPending || splitLookupPending}
         />
       </div>
     );

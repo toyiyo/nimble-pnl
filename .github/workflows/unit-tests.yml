@@ -16,10 +16,10 @@ jobs:
   test:
     name: Unit Tests
     runs-on: ubuntu-latest
-    # ~7m45s on a warm runner now that the Sonar scan and the timezone matrix
-    # each have their own job. The cap is a hang detector, not a performance
-    # budget — leave room for the suite (665 files, 8197 tests) to keep growing.
-    timeout-minutes: 15
+    # The job takes about 11.5 min on main (1039 files, 12600 tests), and up to
+    # 15 min on a slow runner. The cap is a hang detector, not a performance
+    # budget. Keep room for the suite to grow.
+    timeout-minutes: 25
 
     steps:
       - name: Checkout code

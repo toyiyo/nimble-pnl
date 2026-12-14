@@ -17,13 +17,17 @@ vi.mock('@/hooks/usePermissions', () => ({
   usePermissions: () => mockPermissions,
 }));
 
+const SELECTED_RESTAURANT = {
+  restaurant_id: 'rest-1',
+  restaurant: { id: 'rest-1', name: 'Test Diner', timezone: 'America/Chicago' },
+};
+const mockRestaurantContext: { selectedRestaurant: typeof SELECTED_RESTAURANT | null; loading: boolean } = {
+  selectedRestaurant: SELECTED_RESTAURANT,
+  loading: false,
+};
+
 vi.mock('@/contexts/RestaurantContext', () => ({
-  useRestaurantContext: () => ({
-    selectedRestaurant: {
-      restaurant_id: 'rest-1',
-      restaurant: { id: 'rest-1', name: 'Test Diner', timezone: 'America/Chicago' },
-    },
-  }),
+  useRestaurantContext: () => mockRestaurantContext,
 }));
 
 vi.mock('@/hooks/useSalesGoals', () => ({
@@ -115,6 +119,30 @@ describe('Goals page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockPermissions.isResolved = true;
+    mockRestaurantContext.selectedRestaurant = SELECTED_RESTAURANT;
+    mockRestaurantContext.loading = false;
+  });
+
+  // QA bug QA-1: an owner with two restaurants and no selection saw the no-access state.
+  it('asks the user to select a restaurant when none is selected', () => {
+    mockRestaurantContext.selectedRestaurant = null;
+    setCapabilities([]);
+    setQuery({});
+    render(<Goals />);
+
+    expect(screen.getByText('Select a restaurant to see goals.')).toBeInTheDocument();
+    expect(screen.queryByText('You do not have access to goals')).not.toBeInTheDocument();
+  });
+
+  it('shows a skeleton while the restaurants load', () => {
+    mockRestaurantContext.selectedRestaurant = null;
+    mockRestaurantContext.loading = true;
+    setCapabilities([]);
+    setQuery({});
+    render(<Goals />);
+
+    expect(screen.getByTestId('goals-permissions-skeleton')).toBeInTheDocument();
+    expect(screen.queryByText('You do not have access to goals')).not.toBeInTheDocument();
   });
 
   it('shows a skeleton before the permissions resolve', () => {

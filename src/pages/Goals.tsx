@@ -40,7 +40,7 @@ function focusOpener(opener: { current: HTMLElement | null }) {
 }
 
 export default function Goals() {
-  const { selectedRestaurant } = useRestaurantContext();
+  const { selectedRestaurant, loading: restaurantLoading } = useRestaurantContext();
   const { isResolved, hasCapability } = usePermissions();
   const restaurantId = selectedRestaurant?.restaurant_id;
   const { data, isLoading, error, refetch } = useSalesGoalProgress(
@@ -96,8 +96,12 @@ export default function Goals() {
   const showNewGoal = isResolved && canManage && goals.length > 0;
 
   function renderBody() {
-    if (!isResolved) {
+    // With no restaurant, no capability can resolve. Do not show the no-access state.
+    if (!isResolved || (!selectedRestaurant && restaurantLoading)) {
       return <Skeleton data-testid="goals-permissions-skeleton" className="h-40 w-full rounded-xl" />;
+    }
+    if (!selectedRestaurant) {
+      return <p className="text-[14px] text-muted-foreground">Select a restaurant to see goals.</p>;
     }
     if (!canView) {
       return (

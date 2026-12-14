@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { CommissionSetup } from '@/components/commissions/CommissionSetup';
+import { PayoutsTab } from '@/components/commissions/PayoutsTab';
 
 import { AlertCircle, ArrowLeft, BadgeDollarSign } from 'lucide-react';
 
@@ -19,7 +20,7 @@ import {
   type CommissionsTab,
   type CommissionsView,
 } from '@/lib/commissions/commissionsPageState';
-import { parsePayrollPeriodParams, payrollPeriodToParams } from '@/utils/payrollPeriodParams';
+import { parsePayrollPeriodParams, payrollPeriodToParams, type PayrollPeriod } from '@/utils/payrollPeriodParams';
 
 const TAB_LABELS: Record<CommissionsTab, string> = {
   payouts: 'Payouts',
@@ -82,6 +83,10 @@ const Commissions = () => {
       },
       { replace: true },
     );
+  };
+
+  const handlePeriodChange = (next: PayrollPeriod) => {
+    setSearchParams((prev) => payrollPeriodToParams(next, prev), { replace: true });
   };
 
   // No read runs without view rights.
@@ -153,8 +158,16 @@ const Commissions = () => {
               ))}
             </TabsList>
           </div>
-          {/* The tab contents come in later tasks. */}
-          <TabsContent value="payouts" className="mt-0" />
+          {/* The Items and People tab contents come in later tasks. */}
+          <TabsContent value="payouts" className="mt-0">
+            <PayoutsTab
+              restaurantId={dataRestaurantId}
+              period={period}
+              onPeriodChange={handlePeriodChange}
+              data={linesQuery.data}
+              onMatchNames={() => handleTabChange('people')}
+            />
+          </TabsContent>
           <TabsContent value="items" className="mt-0" />
           <TabsContent value="people" className="mt-0" />
         </Tabs>

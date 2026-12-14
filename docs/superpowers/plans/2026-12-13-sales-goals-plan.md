@@ -21,6 +21,13 @@ Migration files (prefix generated 2026-12-13, later than
 | `20261213120200_idx_unified_sales_goal_units.sql` | `CREATE INDEX CONCURRENTLY` only (`-- supabase: no-transaction`) |
 | `20261213120300_assert_idx_unified_sales_goal_units_valid.sql` | `indisvalid` check |
 
+## TLA+ (done before the build, at the user's request)
+
+`specs/tla/sales-goals/SalesGoals.tla` and 4 configs. Result: 4/4 configs
+matched their EXPECT (design section 11). Commit them with the design change.
+Run `.claude/skills/run-tla/tlc.sh all specs/tla/sales-goals` again if a task
+changes the save or the read shape.
+
 ## Database
 
 ### Task 1 — `goals` area and capabilities
@@ -51,7 +58,9 @@ Migration files (prefix generated 2026-12-13, later than
 1. Write `supabase/tests/sales_goals_test.sql` part A (RED): CHECKs (name,
    item list, NULL item, target range, percent max 100, period), guard
    trigger (`created_by = auth.uid()` on insert; `restaurant_id`,
-   `created_by`, `created_at` unchanged on update; `updated_at` moves), RLS
+   `created_by`, `created_at` unchanged on update; `updated_at` moves on
+   every update, an archive too, so the version check of design 8.2 works;
+   an UPDATE with a stale `updated_at` in WHERE changes 0 rows), RLS
    (owner and manager insert and update, chef select only, staff nothing,
    other restaurant nothing, no DELETE for anyone, anon nothing).
 2. Write the table part of `20261213120100_sales_goals.sql`.
@@ -69,7 +78,7 @@ Migration files (prefix generated 2026-12-13, later than
    `met` exact comparison, percent goal with no sales gives `met = false`,
    `days_elapsed` counts days before today, archived goal not returned,
    empty list returns `goals: []`, another restaurant raises `42501`,
-   chef can read, `p_periods` 0 and 13 raise `22023`, time zone `''` and
+   chef can read, each goal has `updated_at`, `p_periods` 0 and 13 raise `22023`, time zone `''` and
    `'Not/AZone'` fall back, anon has no EXECUTE.
 2. Write `_sales_goal_local_today` and the RPC (design 7.1), set-based.
 3. Run the test file. Green.
@@ -130,7 +139,9 @@ Migration files (prefix generated 2026-12-13, later than
 
 1. Write `tests/unit/useSalesGoals.test.ts` (RED): query keys (with
    `today`), `enabled` false without capability or restaurant, RPC args,
-   save sends explicit columns for insert and update, save invalidates the
+   save sends explicit columns for insert and update (no `is_active`), the
+   edit update filters on `id`, `is_active = true` and the loaded
+   `updated_at`, zero rows throws `GoalConflictError`, save invalidates the
    progress prefix, archive sets `is_active = false`, removes the goal from
    the cache, and invalidates; errors reach the hook result.
 2. Write the hooks.
@@ -179,6 +190,8 @@ Migration files (prefix generated 2026-12-13, later than
    payload, edit pre-fills once and keeps the draft when the `goal` prop
    object changes, POS select hidden with one POS and shown for a scoped
    goal, stored POS kept, ToggleGroup ignores `''`, validation messages,
+   `GoalConflictError` keeps the dialog open with the draft and shows the
+   conflict message,
    Save disabled while pending, toasts on success and error.
 2. Write the dialog. Wire the page: one dialog, one archive `AlertDialog`,
    focus back to the opener.

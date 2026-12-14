@@ -260,7 +260,10 @@ the two RPC owners (revoked from PUBLIC, anon, authenticated).
 
 Check: `view:goals`. `p_periods` must be 1 to 12, else `22023`.
 
-Steps (one SQL statement after the checks, set-based, no per-goal loop):
+Steps (one SQL statement after the checks, set-based, no per-goal loop).
+Steps 3-8 must stay in ONE statement: the goal rows, the scan window, units,
+and total_units all come from one snapshot (section 11). Do not put the
+window or the goal list in a PL/pgSQL variable from an earlier statement:
 
 1. `v_today := public._sales_goal_local_today(p_restaurant_id)`.
 2. If the restaurant has no active goals, return
@@ -299,7 +302,8 @@ Output shape:
 {
   "today": "2026-12-13",
   "goals": [{
-    "id": "...", "name": "Waffle bowls", "item_names": ["Waffle Bowl"],
+    "id": "...", "updated_at": "2026-12-10T15:04:05.123456+00:00",
+    "name": "Waffle bowls", "item_names": ["Waffle Bowl"],
     "pos_system": null, "target_type": "units", "target_value": 1000,
     "period": "month",
     "periods": [{
@@ -358,8 +362,18 @@ distinct list from the same rows.
 - Item options key: `['sales-goal-item-options', restaurantId]`, enabled only
   while the dialog is open and the user has `manage:goals`.
   `staleTime: 60_000`.
-- Save: `insert` or `update` on `sales_goals` with explicit columns. On
-  success, invalidate `['sales-goal-progress', restaurantId]`.
+- Save, create: `insert` with explicit columns (no `is_active`, no
+  `created_by`).
+- Save, edit: one `update` with explicit columns (no `is_active`) and three
+  guards in the WHERE clause (section 11):
+  `.eq('id', id).eq('is_active', true).eq('updated_at', loadedUpdatedAt)`,
+  then `.select('id')`. `loadedUpdatedAt` is the `updated_at` string that the
+  dialog loaded when it opened. The progress RPC returns `updated_at` for each
+  goal for this reason.
+  - Zero rows back: the hook throws `GoalConflictError`. The dialog stays
+    open with the draft and shows "Someone changed or archived this goal.
+    Close and open it again to see the latest version." It does not write.
+- On success, invalidate `['sales-goal-progress', restaurantId]`.
 - Archive: `update({ is_active: false })`. On success, remove the goal from
   the cached progress data at once, then invalidate.
 
@@ -503,9 +517,40 @@ Existing tests to change:
 
 ## 11. TLA+ check
 
-The design has no concurrent writers, no cron, no cursor, no watermark, no
-lock, and no multi-step state machine. It is a read RPC plus a simple CRUD
-table. No `run-tla` trigger matches, so no model.
+The user asked for a TLA+ check of the plan. The model covers the parts with
+more than one actor: two managers who edit and archive the same goal, a POS
+sync that commits `unified_sales` rows, and the progress read. Period math and
+progress math have one actor, so pgTAP tests cover them (section 10).
+
+- Spec: `specs/tla/sales-goals/SalesGoals.tla`.
+- Invariants:
+  - `NoLostUpdate`: a save never writes over a version its dialog did not
+    load.
+  - `NoEditOfArchived`: a save never changes an archived goal.
+  - `ReadConsistent`: in one read result, `units <= total_units`, and a
+    month goal never gets a week-sized scan window.
+- Guards in the design (each is a flag in the model):
+  - `VersionCheck`: the edit UPDATE has `updated_at = <loaded value>`
+    (section 8.2). The guard trigger moves `updated_at` on every UPDATE, an
+    archive too (section 5.1).
+  - `ActiveFilter`: the edit UPDATE has `is_active = true` (section 8.2).
+  - `SingleStatement`: steps 3-8 of the read are one statement (section 7.1).
+
+Result of `.claude/skills/run-tla/tlc.sh all specs/tla/sales-goals`:
+
+```text
+OK    SalesGoals: pass (expected pass; 2777 distinct states found)
+OK    SalesGoals_NoSaveGuards: violation (expected violation; 73 distinct states found)
+OK    SalesGoals_NoVersionCheck: violation (expected violation; 201 distinct states found)
+OK    SalesGoals_SplitRead: violation (expected violation; 1388 distinct states found)
+---- 4/4 configs matched their EXPECT
+```
+
+What the check changed: the first version of this design had a plain
+`update` with explicit columns (no version check). That is the
+`SalesGoals_NoVersionCheck` config. TLC found a lost update: managers A and B
+open the same goal, A saves, then B saves and writes over A's change with no
+warning. Section 8.2 now has the version check and the active filter.
 
 ## 12. Out of scope
 

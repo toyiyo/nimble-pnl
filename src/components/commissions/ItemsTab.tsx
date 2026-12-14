@@ -45,12 +45,7 @@ function soldText(sold: number | null): string {
 export function ItemsTab({ restaurantId, rules, periodLines, today, canEdit }: Readonly<ItemsTabProps>) {
   const [target, setTarget] = useState<RuleDialogTarget | null>(null);
   const recent = useMemo(() => recentSalesRange(today), [today]);
-  // The 30-day sold count uses the rules with no date limit (D3 preview). So
-  // a rule that starts today or later still sees the sales before its start.
-  const recentRules = useMemo(
-    () => recentSalesPreviewRules(buildItemRuleRows(rules, today, undefined, undefined)),
-    [rules, today],
-  );
+  const recentRules = useMemo(() => recentSalesPreviewRules(buildItemRuleRows(rules, today)), [rules, today]);
   const recentQuery = useCommissionPreview(restaurantId, recent.start, recent.end, recentRules);
 
   const rows = useMemo(

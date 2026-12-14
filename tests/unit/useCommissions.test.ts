@@ -22,6 +22,7 @@ import {
   useSaveCommissionRules,
   useSavePosLink,
   useRestaurantHasCommissions,
+  PREVIEW_RULES_MAX,
 } from '@/hooks/useCommissions';
 
 const RID = 'rest-1';
@@ -224,6 +225,7 @@ describe('RPC read hooks', () => {
   });
 
   it('useCommissionPreview sends the rules as p_preview_rules', async () => {
+    mockSupabase.rpc.mockResolvedValue({ data: linesResult(), error: null });
     const client = createClient();
     const rules = [{ item_name: 'X', rate_type: 'flat' as const, rate: 3 }];
     const { result } = renderHook(
@@ -237,6 +239,27 @@ describe('RPC read hooks', () => {
       p_end: '2026-12-06',
       p_preview_rules: rules,
     });
+  });
+
+  it('useCommissionPreview sends more than PREVIEW_RULES_MAX rules in groups and merges them', async () => {
+    mockSupabase.rpc.mockResolvedValue({ data: linesResult([LINE], 100), error: null });
+    const client = createClient();
+    const rules = Array.from({ length: PREVIEW_RULES_MAX + 1 }, (_, i) => ({
+      item_name: `Item ${i}`,
+      rate_type: 'flat' as const,
+      rate: 1,
+    }));
+    const { result } = renderHook(
+      () => useCommissionPreview(RID, '2026-11-30', '2026-12-06', rules),
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const sent = mockSupabase.rpc.mock.calls.map(
+      (call) => (call[1] as { p_preview_rules: unknown[] }).p_preview_rules.length,
+    );
+    expect(sent).toEqual([PREVIEW_RULES_MAX, 1]);
+    expect(result.current.data?.lines).toHaveLength(2);
+    expect(result.current.data?.totals.paid_cents).toBe(200);
   });
 
   it('useCommissionPreview does not run with no rules', async () => {
@@ -368,13 +391,15 @@ describe('save hooks', () => {
       wrapper: wrapperFor(client),
     });
     await act(async () => {
-      await result.current.mutateAsync({
-        pos_employee_id: '17',
-        pos_employee_name: 'ANA',
-        employee_id: 'emp-1',
-        earns_commission: true,
-        effective_from: '-infinity',
-      });
+      await result.current.mutateAsync([
+        {
+          pos_employee_id: '17',
+          pos_employee_name: 'ANA',
+          employee_id: 'emp-1',
+          earns_commission: true,
+          effective_from: '-infinity',
+        },
+      ]);
     });
     expect(mockSupabase.from).toHaveBeenCalledWith('pos_employee_links');
     expect(upsert).toHaveBeenCalledWith(
@@ -415,6 +440,10 @@ describe('save hooks', () => {
     });
     expect(upsert).toHaveBeenCalledTimes(1);
     expect((upsert.mock.calls[0] as unknown[])[0]).toHaveLength(3);
-    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['commissions', RID] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['payroll', RID] });
+    // One upsert refreshes the commission reads one time, not one time for each link.
+    const commissionCalls = spy.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === 'commissions');
+    expect(commissionCalls).toHaveLength(1);
   });
 });

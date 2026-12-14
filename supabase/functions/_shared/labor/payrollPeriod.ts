@@ -185,8 +185,11 @@ export interface CommissionWindowResponse {
  * - The first window runs alone. When it has an error, or it shows that the
  *   restaurant has no rules (`enabled: false`), the other windows do not run,
  *   because their result is the same.
- * - The other windows run `COMMISSION_WINDOW_CONCURRENCY` at a time. The
- *   function stops at the first batch with an error.
+ * - The other windows run in a pool of `COMMISSION_WINDOW_CONCURRENCY`
+ *   calls. When one call ends, the next window starts, so a slow window does
+ *   not hold the others. After a response with an error, no new window
+ *   starts. The calls that run already finish.
+ * - The responses that came back are in window order.
  */
 export async function fetchCommissionWindows<R extends CommissionWindowResponse>(
   startDay: string,
@@ -196,16 +199,27 @@ export async function fetchCommissionWindows<R extends CommissionWindowResponse>
   const [first, ...rest] = splitDayRange(startDay, endDay, COMMISSION_WINDOW_DAYS);
   if (!first) return [];
   const firstResponse = await fetchWindow(first[0], first[1]);
+  if (firstResponse.error || !firstResponse.data?.enabled) return [firstResponse];
+
+  const restResponses: Array<R | undefined> = new Array(rest.length);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < rest.length) {
+      const index = next;
+      next += 1;
+      const [windowStart, windowEnd] = rest[index];
+      const response = await fetchWindow(windowStart, windowEnd);
+      restResponses[index] = response;
+      if (response.error) failed = true;
+    }
+  };
+  const workerCount = Math.min(COMMISSION_WINDOW_CONCURRENCY, rest.length);
+  await Promise.all(Array.from({ length: workerCount }, worker));
+
   const responses: R[] = [firstResponse];
-  if (firstResponse.error || !firstResponse.data?.enabled) return responses;
-  for (let index = 0; index < rest.length; index += COMMISSION_WINDOW_CONCURRENCY) {
-    const batch = await Promise.all(
-      rest
-        .slice(index, index + COMMISSION_WINDOW_CONCURRENCY)
-        .map(([windowStart, windowEnd]) => fetchWindow(windowStart, windowEnd)),
-    );
-    responses.push(...batch);
-    if (batch.some((response) => response.error)) break;
+  for (const response of restResponses) {
+    if (response) responses.push(response);
   }
   return responses;
 }

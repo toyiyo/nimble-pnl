@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import type { PosLogin } from '@/hooks/useCommissions';
 
@@ -10,6 +10,7 @@ import {
   linkInputForRow,
   loginDisplayName,
   resolveLoginRow,
+  saveInOneBatchOrEach,
 } from '@/lib/commissions/loginMatch';
 
 const employees = [
@@ -183,5 +184,30 @@ describe('employeeOptionsByLogin', () => {
     const byLogin = employeeOptionsByLogin(employees, [linked, open]);
     expect(byLogin.get('20')).not.toBe(byLogin.get('17'));
     expect(byLogin.get('20')?.at(-1)).toEqual({ id: 'e-old', label: 'Olga Ortiz (inactive)' });
+  });
+});
+
+describe('saveInOneBatchOrEach', () => {
+  it('saves all items in one call when the call works', async () => {
+    const save = vi.fn(async () => undefined);
+    await expect(saveInOneBatchOrEach(['a', 'b', 'c'], save)).resolves.toEqual(['a', 'b', 'c']);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(['a', 'b', 'c']);
+  });
+
+  it('saves each item by itself when the batch fails, so one bad item does not stop the others', async () => {
+    const save = vi.fn(async (batch: string[]) => {
+      if (batch.includes('bad')) throw new Error('reject');
+    });
+    await expect(saveInOneBatchOrEach(['a', 'bad', 'c'], save)).resolves.toEqual(['a', 'c']);
+    expect(save.mock.calls.map(([batch]) => batch)).toEqual([['a', 'bad', 'c'], ['a'], ['bad'], ['c']]);
+  });
+
+  it('does not save a single item a second time when it fails', async () => {
+    const save = vi.fn(async () => {
+      throw new Error('reject');
+    });
+    await expect(saveInOneBatchOrEach(['a'], save)).resolves.toEqual([]);
+    expect(save).toHaveBeenCalledTimes(1);
   });
 });

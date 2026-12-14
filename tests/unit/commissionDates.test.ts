@@ -3,11 +3,19 @@ import { describe, expect, it } from 'vitest';
 import {
   buildTurnOnRules,
   commissionSetupDates,
+  commissionSetupSince,
   formatPreviewRange,
   formatStartLine,
 } from '@/lib/commissions/commissionDates';
 
 // 2026-12-14 is a Monday. WEEK_STARTS_ON is 1 (Monday).
+describe('commissionSetupSince', () => {
+  it('gives the first of the last 30 business days in the restaurant zone', () => {
+    // Mon 2026-12-14 03:30 UTC is Sun 2026-12-13 21:30 in Chicago.
+    expect(commissionSetupSince(new Date('2026-12-14T03:30:00Z'), 'America/Chicago')).toBe('2026-11-14');
+  });
+});
+
 describe('commissionSetupDates', () => {
   it('gives the last full week and the current week start in the restaurant zone', () => {
     // Wed 2026-12-09 18:00 UTC is Wed 12:00 in Chicago.

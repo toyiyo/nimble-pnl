@@ -3,6 +3,8 @@ import type { CommissionRuleInput, PreviewRule } from '@/hooks/useCommissions';
 import { formatDateOnly } from '@/lib/dateOnly';
 import { addDaysToDateStr, toBusinessDay, weekStartDateStr } from '@/lib/restaurantClock';
 
+import { recentSalesRange } from './itemRules';
+
 /** The dates of setup step 3 (D9). All dates are restaurant business dates. */
 export interface CommissionSetupDates {
   /** The first day of the last full week. */
@@ -25,6 +27,14 @@ export function commissionSetupDates(now: Date, timeZone: string | null | undefi
     previewEnd: addDaysToDateStr(startDate, -1),
     startDate,
   };
+}
+
+/**
+ * The first business date of the setup item search and POS name list (D5, D4):
+ * the same 30 business days as the Items and People tabs.
+ */
+export function commissionSetupSince(now: Date, timeZone: string | null | undefined): string {
+  return recentSalesRange(toBusinessDay(now, timeZone ?? '')).start;
 }
 
 /** The preview week as text, for example "Nov 30 – Dec 6". */

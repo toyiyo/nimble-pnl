@@ -7,6 +7,7 @@ import {
   buildRuleDialogSave,
   formatRuleRate,
   isBackdated,
+  laterVersionDate,
   recentSalesPreviewRules,
   recentSalesRange,
   ruleDialogDefaults,
@@ -46,8 +47,6 @@ describe('buildItemRuleRows', () => {
         rule({ item_name: 'Sm Rnd Custom', effective_from: '2026-11-01', rate: 2 }),
       ],
       TODAY,
-      undefined,
-      undefined,
     );
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
@@ -65,8 +64,6 @@ describe('buildItemRuleRows', () => {
         rule({ item_name: 'Cake', effective_from: '2026-11-01' }),
       ],
       TODAY,
-      undefined,
-      undefined,
     );
     expect(rows).toEqual([]);
   });
@@ -78,8 +75,6 @@ describe('buildItemRuleRows', () => {
         rule({ item_name: 'Cake', effective_from: '2026-11-01', rate: 4 }),
       ],
       TODAY,
-      undefined,
-      undefined,
     );
     expect(rows[0]).toMatchObject({ rate: 4, effectiveFrom: '2026-11-01' });
   });
@@ -88,8 +83,6 @@ describe('buildItemRuleRows', () => {
     const rows = buildItemRuleRows(
       [rule({ item_name: 'Pie', effective_from: '2026-12-21', rate_type: 'percent', rate: 5 })],
       TODAY,
-      undefined,
-      undefined,
     );
     expect(rows[0]).toMatchObject({ rateType: 'percent', rate: 5, effectiveFrom: '2026-12-21' });
   });
@@ -98,8 +91,6 @@ describe('buildItemRuleRows', () => {
     const rows = buildItemRuleRows(
       [rule({ item_name: 'Pie', effective_from: '2026-12-01' }), rule({ item_name: 'cake', effective_from: '2026-12-01' })],
       TODAY,
-      undefined,
-      undefined,
     );
     expect(rows.map((r) => r.itemName)).toEqual(['cake', 'Pie']);
   });
@@ -109,13 +100,12 @@ describe('buildItemRuleRows', () => {
       [rule({ item_name: 'Sm Rnd Custom', effective_from: '2026-12-01' })],
       TODAY,
       [line('sm  rnd custom', 2), line('Sm Rnd Custom', 3), line('Other', 9)],
-      undefined,
     );
     expect(rows[0].soldThisPeriod).toBe(5);
   });
 
   it('shows a sold count of null while the period lines load', () => {
-    const rows = buildItemRuleRows([rule({ item_name: 'Pie', effective_from: '2026-12-01' })], TODAY, undefined, undefined);
+    const rows = buildItemRuleRows([rule({ item_name: 'Pie', effective_from: '2026-12-01' })], TODAY);
     expect(rows[0].soldThisPeriod).toBeNull();
   });
 
@@ -137,14 +127,12 @@ describe('buildItemRuleRows', () => {
         rule({ item_name: 'Cake', effective_from: '2026-12-21', rate: 5 }),
       ],
       TODAY,
-      undefined,
-      undefined,
     );
     expect(rows[0]).toMatchObject({ effectiveFrom: '2026-11-01', latestEffectiveFrom: '2026-12-21' });
   });
 
   it('does not flag a rule while the 30-day lines load', () => {
-    const rows = buildItemRuleRows([rule({ item_name: 'Pie', effective_from: '2026-10-01' })], TODAY, [], undefined);
+    const rows = buildItemRuleRows([rule({ item_name: 'Pie', effective_from: '2026-10-01' })], TODAY, []);
     expect(rows[0].noRecentSales).toBe(false);
   });
 });
@@ -213,16 +201,22 @@ describe('ruleDialogDefaults', () => {
     });
   });
 
-  it('starts a stop on the latest version date when that date is after today', () => {
+  it('starts a change on today when a later version exists (D9)', () => {
     const later = { ...row, latestEffectiveFrom: '2026-12-21' };
-    expect(ruleDialogDefaults({ mode: 'stop', row: later }, TODAY).date).toBe('2026-12-21');
+    expect(ruleDialogDefaults({ mode: 'change', row: later }, TODAY)).toEqual({
+      itemName: 'Pie',
+      rateType: 'percent',
+      rate: '5',
+      date: TODAY,
+    });
+    expect(ruleDialogDefaults({ mode: 'stop', row: later }, TODAY).date).toBe(TODAY);
   });
 });
 
 describe('buildRuleDialogSave', () => {
   it('saves a valid new rule', () => {
     expect(
-      buildRuleDialogSave({ itemName: 'Pie', rateType: 'flat', rate: '2.50', date: '2026-12-14' }, new Set()),
+      buildRuleDialogSave({ itemName: 'Pie', rateType: 'flat', rate: '2.50', date: '2026-12-14' }),
     ).toEqual({
       ok: true,
       rule: { item_name: 'Pie', rate_type: 'flat', rate: 2.5, effective_from: '2026-12-14' },
@@ -230,51 +224,58 @@ describe('buildRuleDialogSave', () => {
   });
 
   it('saves a stop as the type off with a rate of 0', () => {
-    expect(buildRuleDialogSave({ itemName: 'Pie', rateType: 'off', rate: '', date: '2026-12-20' }, new Set())).toEqual({
+    expect(buildRuleDialogSave({ itemName: 'Pie', rateType: 'off', rate: '', date: '2026-12-20' })).toEqual({
       ok: true,
       rule: { item_name: 'Pie', rate_type: 'off', rate: 0, effective_from: '2026-12-20' },
     });
   });
 
   it('needs an item', () => {
-    const result = buildRuleDialogSave({ itemName: ' ', rateType: 'flat', rate: '2', date: TODAY }, new Set());
+    const result = buildRuleDialogSave({ itemName: ' ', rateType: 'flat', rate: '2', date: TODAY });
     expect(result).toEqual({ ok: false, errors: { item: 'Pick an item.' } });
   });
 
   it('rejects an add of an item that has a current rule', () => {
-    const result = buildRuleDialogSave({ itemName: 'PIE', rateType: 'flat', rate: '2', date: TODAY }, new Set(['pie']));
+    const result = buildRuleDialogSave({ itemName: 'PIE', rateType: 'flat', rate: '2', date: TODAY }, { blockedKeys: new Set(['pie']) });
     expect(result).toEqual({ ok: false, errors: { item: 'This item has a rule. Use "Change rate".' } });
   });
 
   it('shows the rate error', () => {
-    const result = buildRuleDialogSave({ itemName: 'Pie', rateType: 'percent', rate: '101', date: TODAY }, new Set());
+    const result = buildRuleDialogSave({ itemName: 'Pie', rateType: 'percent', rate: '101', date: TODAY });
     expect(result).toEqual({ ok: false, errors: { rate: 'Enter 100% or less.' } });
   });
 
-  it('rejects a date before the latest version of the item', () => {
-    const result = buildRuleDialogSave(
-      { itemName: 'Pie', rateType: 'off', rate: '', date: '2026-12-14' },
-      new Set(),
-      '2026-12-21',
-    );
+  it('saves a stop before a scheduled later version', () => {
+    const result = buildRuleDialogSave({ itemName: 'Pie', rateType: 'off', rate: '', date: '2026-12-14' });
     expect(result).toEqual({
-      ok: false,
-      errors: { date: 'Pick Dec 21, 2026 or later. A later change starts on that date.' },
+      ok: true,
+      rule: { item_name: 'Pie', rate_type: 'off', rate: 0, effective_from: '2026-12-14' },
     });
   });
 
-  it('accepts the date of the latest version, which replaces that version', () => {
-    const result = buildRuleDialogSave(
-      { itemName: 'Pie', rateType: 'off', rate: '', date: '2026-12-21' },
-      new Set(),
-      '2026-12-21',
-    );
-    expect(result).toMatchObject({ ok: true, rule: { effective_from: '2026-12-21' } });
+  it('does not block an item when no blocked keys are sent', () => {
+    const result = buildRuleDialogSave({ itemName: 'PIE', rateType: 'flat', rate: '2', date: TODAY });
+    expect(result).toMatchObject({ ok: true });
   });
 
   it('needs a valid date', () => {
-    const result = buildRuleDialogSave({ itemName: 'Pie', rateType: 'flat', rate: '2', date: '2026-13-01' }, new Set());
+    const result = buildRuleDialogSave({ itemName: 'Pie', rateType: 'flat', rate: '2', date: '2026-13-01' });
     expect(result).toEqual({ ok: false, errors: { date: 'Enter a date.' } });
+  });
+});
+
+describe('laterVersionDate', () => {
+  it('gives the later version date when the chosen date is before it', () => {
+    expect(laterVersionDate('2026-12-14', '2026-12-21')).toBe('2026-12-21');
+  });
+
+  it('gives null for the same date or a later date', () => {
+    expect(laterVersionDate('2026-12-21', '2026-12-21')).toBeNull();
+    expect(laterVersionDate('2026-12-22', '2026-12-21')).toBeNull();
+  });
+
+  it('gives null for a date that is not complete', () => {
+    expect(laterVersionDate('', '2026-12-21')).toBeNull();
   });
 });
 
@@ -283,8 +284,6 @@ describe('recentSalesPreviewRules', () => {
     const rows = buildItemRuleRows(
       [rule({ item_name: 'Pie', effective_from: '2026-12-21', rate_type: 'percent', rate: 5 })],
       TODAY,
-      undefined,
-      undefined,
     );
     expect(recentSalesPreviewRules(rows)).toEqual([{ item_name: 'Pie', rate_type: 'percent', rate: 5 }]);
   });

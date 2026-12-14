@@ -5,8 +5,7 @@ import { Button } from '@/components/ui/button';
 
 import type { CommissionItemCandidate } from '@/hooks/useCommissions';
 
-import { recentSalesRange } from '@/lib/commissions/itemRules';
-import { toBusinessDay } from '@/lib/restaurantClock';
+import { commissionSetupSince } from '@/lib/commissions/commissionDates';
 import { commissionItemKey, validateSetupRules, type SetupRuleRow } from '@/lib/commissions/ruleValidation';
 
 import { ItemCombobox } from './ItemCombobox';
@@ -99,8 +98,7 @@ export function CommissionSetup({ restaurantId, timeZone, canEdit }: Readonly<Co
   const [rows, setRows] = useState<PickedRow[]>([]);
   const headingRefs = useRef<Partial<Record<SetupStep, HTMLHeadingElement | null>>>({});
 
-  // The same 30 business days as the Items and People tabs.
-  const since = useMemo(() => recentSalesRange(toBusinessDay(new Date(), timeZone ?? '')).start, [timeZone]);
+  const since = useMemo(() => commissionSetupSince(new Date(), timeZone), [timeZone]);
   const check = useMemo(() => validateSetupRules(rows), [rows]);
   const pickedKeys = useMemo(() => new Set(rows.map((r) => commissionItemKey(r.item_name))), [rows]);
 

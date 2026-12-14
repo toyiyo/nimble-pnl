@@ -44,7 +44,7 @@ export function resolveLoginRow(
   employees: readonly SuggestableEmployee[],
   draft: LoginDraft = {},
 ): LoginMatchRow {
-  const hasLink = (login.effective_from ?? null) !== null;
+  const hasLink = login.effective_from !== null;
   const savedEarns = login.earns_commission ?? true;
   const suggestedEmployeeId = hasLink
     ? null
@@ -118,4 +118,32 @@ export function employeeOptionsByLogin(
       return [row.login.pos_employee_id, linked.length === active.length ? active : linked];
     }),
   );
+}
+
+/**
+ * Saves the items in one call, and gives back the items that saved. The call
+ * is all or nothing, so when it fails, each item saves by itself, one after
+ * the other. Then one bad item does not stop the others.
+ */
+export async function saveInOneBatchOrEach<T>(
+  items: readonly T[],
+  save: (batch: T[]) => Promise<unknown>,
+): Promise<T[]> {
+  try {
+    await save([...items]);
+    return [...items];
+  } catch {
+    // Fall through: save each item by itself.
+  }
+  if (items.length === 1) return [];
+  const saved: T[] = [];
+  for (const item of items) {
+    try {
+      await save([item]);
+      saved.push(item);
+    } catch {
+      // The caller counts the items that did not save.
+    }
+  }
+  return saved;
 }

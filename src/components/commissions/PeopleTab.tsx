@@ -162,7 +162,7 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
       const posId = link.pos_employee_id;
       setSaving(posId, true);
       try {
-        await saveLink.mutateAsync(link);
+        await saveLink.mutateAsync([link]);
         toast({ title: 'Match saved' });
         return true;
       } catch (error) {

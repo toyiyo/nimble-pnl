@@ -221,7 +221,7 @@ export function PayoutsTab({ restaurantId, period, onPeriodChange, data, onMatch
       <PayPeriodPicker period={period} onChange={onPeriodChange} />
 
       {payouts.unmatchedCents > 0 && (
-        <div className="flex flex-col gap-3 rounded-lg border border-amber-500/20 bg-amber-500/10 p-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 rounded-lg border border-warning/20 bg-warning/10 p-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0 text-warning-strong" aria-hidden="true" />
             <p className="text-[13px] text-foreground">

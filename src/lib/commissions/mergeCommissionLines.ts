@@ -19,7 +19,8 @@ export function mergeCommissionLinesResults(results: readonly CommissionLinesRes
   };
   for (const result of results) {
     if (result.enabled) merged.enabled = true;
-    merged.lines.push(...result.lines);
+    // A loop, not push(...lines): a very large window can pass the argument limit.
+    for (const line of result.lines) merged.lines.push(line);
     merged.totals.paid_cents += result.totals.paid_cents;
     merged.totals.unmatched_cents += result.totals.unmatched_cents;
     merged.totals.excluded_cents += result.totals.excluded_cents;

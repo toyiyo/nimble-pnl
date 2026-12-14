@@ -9,7 +9,7 @@ import type {
   PreviewRule,
 } from '@/hooks/useCommissions';
 
-import { DATE_ONLY_RE, formatDateOnly } from '@/lib/dateOnly';
+import { DATE_ONLY_RE } from '@/lib/dateOnly';
 import { addDaysToDateStr } from '@/lib/restaurantClock';
 import { formatCurrency } from '@/utils/payrollCalculations';
 
@@ -27,7 +27,7 @@ export interface ItemRuleRow {
   effectiveFrom: string;
   /**
    * The latest `effective_from` of all versions of the item, a future one
-   * included. A change from an earlier date has no effect after this date.
+   * included. A change from an earlier date stops at this date.
    */
   latestEffectiveFrom: string;
   /** The count sold in the page period. `null` while the lines load. */
@@ -73,8 +73,8 @@ function quantityByKey(lines: readonly CommissionLine[]): Map<string, number> {
 export function buildItemRuleRows(
   rules: readonly CommissionRule[],
   today: string,
-  periodLines: readonly CommissionLine[] | undefined,
-  recentLines: readonly CommissionLine[] | undefined,
+  periodLines?: readonly CommissionLine[],
+  recentLines?: readonly CommissionLine[],
 ): ItemRuleRow[] {
   const versionsByKey = new Map<string, CommissionRule[]>();
   for (const rule of rules) {
@@ -149,18 +149,22 @@ export interface RuleDialogForm {
   date: string;
 }
 
-/**
- * The first values of the dialog. The date is the business date of today, or
- * the latest version date of the item when that date is later.
- */
+/** The first values of the dialog. The date is the business date of today (D9). */
 export function ruleDialogDefaults(target: RuleDialogTarget, today: string): RuleDialogForm {
   if (target.mode === 'add') return { itemName: '', rateType: 'flat', rate: '', date: today };
-  const latest = target.row.latestEffectiveFrom;
-  const date = latest > today ? latest : today;
   if (target.mode === 'change') {
-    return { itemName: target.row.itemName, rateType: target.row.rateType, rate: String(target.row.rate), date };
+    return { itemName: target.row.itemName, rateType: target.row.rateType, rate: String(target.row.rate), date: today };
   }
-  return { itemName: target.row.itemName, rateType: 'off', rate: '', date };
+  return { itemName: target.row.itemName, rateType: 'off', rate: '', date: today };
+}
+
+/**
+ * The date of a later version of the item, when the chosen date is before it.
+ * The new version stops on that date, so the dialog shows a warning. The save
+ * is allowed: a version between two versions is valid (D1).
+ */
+export function laterVersionDate(date: string, latestEffectiveFrom: string): string | null {
+  return isDateOnly(date) && date < latestEffectiveFrom ? latestEffectiveFrom : null;
 }
 
 export interface RuleDialogErrors {
@@ -178,22 +182,17 @@ export function isDateOnly(value: string): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-/**
- * Checks the dialog and builds the one rule version to save.
- * `blockedKeys` holds the keys of items with a current rule. Pass it only for "Add item".
- * `notBefore` is the latest version date of the item ("Change rate", "Stop paying").
- * A version from an earlier date would stop at that later version, so the
- * dialog does not allow it. The same date replaces that version.
- */
-export function buildRuleDialogSave(
-  form: RuleDialogForm,
-  blockedKeys: ReadonlySet<string>,
-  notBefore?: string,
-): RuleDialogSave {
+export interface RuleDialogSaveOptions {
+  /** The keys of items with a current rule. Send it only for "Add item". */
+  blockedKeys?: ReadonlySet<string>;
+}
+
+/** Checks the dialog and builds the one rule version to save. */
+export function buildRuleDialogSave(form: RuleDialogForm, options: RuleDialogSaveOptions = {}): RuleDialogSave {
   const errors: RuleDialogErrors = {};
   const itemName = form.itemName.trim();
   if (itemName === '') errors.item = 'Pick an item.';
-  else if (blockedKeys.has(commissionItemKey(itemName))) errors.item = 'This item has a rule. Use "Change rate".';
+  else if (options.blockedKeys?.has(commissionItemKey(itemName))) errors.item = 'This item has a rule. Use "Change rate".';
 
   let rate = 0;
   if (form.rateType !== 'off') {
@@ -203,9 +202,6 @@ export function buildRuleDialogSave(
   }
 
   if (!isDateOnly(form.date)) errors.date = 'Enter a date.';
-  else if (notBefore && form.date < notBefore) {
-    errors.date = `Pick ${formatDateOnly(notBefore, 'MMM d, yyyy')} or later. A later change starts on that date.`;
-  }
 
   if (errors.item || errors.rate || errors.date) return { ok: false, errors };
   return {

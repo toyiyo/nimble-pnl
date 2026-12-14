@@ -18,9 +18,11 @@ import { AlertTriangle, BadgeDollarSign } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useSaveCommissionRules } from '@/hooks/useCommissions';
 
+import { formatDateOnly } from '@/lib/dateOnly';
 import {
   buildRuleDialogSave,
   isBackdated,
+  laterVersionDate,
   ruleDialogDefaults,
   type RuleDialogErrors,
   type RuleDialogForm,
@@ -45,6 +47,7 @@ interface RuleDialogProps {
 
 const LABEL_CLASS = 'text-[12px] font-medium text-muted-foreground uppercase tracking-wider';
 const FIELD_CLASS = 'h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg';
+const WARNING_PANEL_CLASS = 'flex items-center gap-2 p-2.5 rounded-lg bg-warning/10 border border-warning/20';
 
 const TITLES: Record<RuleDialogTarget['mode'], string> = {
   add: 'Add item',
@@ -95,6 +98,7 @@ export function RuleDialog({
   const isStop = mode === 'stop';
   const dateLabel = isStop ? 'Stops on' : 'Starts on';
   const backdated = isBackdated(form.date, today);
+  const laterDate = mode === 'add' ? null : laterVersionDate(form.date, target.row.latestEffectiveFrom);
   const itemName = mode === 'add' ? form.itemName : target.row.itemName;
   const descriptions: Record<RuleDialogTarget['mode'], string> = {
     add: 'Pick a sold item and its commission.',
@@ -102,7 +106,11 @@ export function RuleDialog({
     stop: `No commission for ${itemName} from this date.`,
   };
   const description = descriptions[mode];
-  const dateDescribedBy = [errors.date && 'rule-dialog-date-error', backdated && 'rule-dialog-backdate']
+  const dateDescribedBy = [
+    errors.date && 'rule-dialog-date-error',
+    backdated && 'rule-dialog-backdate',
+    laterDate && 'rule-dialog-later-version',
+  ]
     .filter(Boolean)
     .join(' ');
 
@@ -110,10 +118,8 @@ export function RuleDialog({
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const result =
-      target.mode === 'add'
-        ? buildRuleDialogSave(form, ruleKeys)
-        : buildRuleDialogSave(form, new Set(), target.row.latestEffectiveFrom);
+    // Only "Add item" blocks an item that has a current rule.
+    const result = buildRuleDialogSave(form, mode === 'add' ? { blockedKeys: ruleKeys } : {});
     if ('errors' in result) {
       setErrors(result.errors);
       return;
@@ -224,12 +230,17 @@ export function RuleDialog({
               />
               <FieldError id="rule-dialog-date-error" text={errors.date} />
               {backdated && (
-                <div
-                  id="rule-dialog-backdate"
-                  className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20"
-                >
+                <div id="rule-dialog-backdate" className={WARNING_PANEL_CLASS}>
                   <AlertTriangle className="h-4 w-4 shrink-0 text-warning-strong" aria-hidden="true" />
                   <p className="text-[13px] text-foreground">This changes commission for sales already made.</p>
+                </div>
+              )}
+              {laterDate && (
+                <div id="rule-dialog-later-version" className={WARNING_PANEL_CLASS}>
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-warning-strong" aria-hidden="true" />
+                  <p className="text-[13px] text-foreground">
+                    A later change on {formatDateOnly(laterDate, 'MMM d, yyyy')} still applies.
+                  </p>
                 </div>
               )}
             </div>

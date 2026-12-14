@@ -12,6 +12,7 @@ import {
   employeeOptionsByLogin,
   linkInputForRow,
   resolveLoginRow,
+  saveInOneBatchOrEach,
   type LoginDraft,
   type LoginMatchRow as LoginMatchRowState,
 } from '@/lib/commissions/loginMatch';
@@ -78,30 +79,44 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
     });
   }, []);
 
+  const saveRows = useCallback(
+    async (targets: LoginMatchRowState[]): Promise<string[]> => {
+      const saved = await saveInOneBatchOrEach(targets, (batch) =>
+        saveLink.mutateAsync(batch.map(linkInputForRow)),
+      );
+      return saved.map((r) => r.login.pos_employee_id);
+    },
+    [saveLink],
+  );
+
   const confirmRows = useCallback(
     async (targets: LoginMatchRowState[]) => {
       const ids = targets.map((r) => r.login.pos_employee_id);
       setSaving(ids, true);
+      let saved: string[] = [];
       try {
-        // One upsert for all rows, so the reads refresh one time only.
-        await saveLink.mutateAsync(targets.map(linkInputForRow));
-        // The saved link is now the source of the row. Drop its draft.
-        setDrafts((prev) => {
-          const next = { ...prev };
-          for (const id of ids) delete next[id];
-          return next;
-        });
-      } catch {
-        toast({
-          title: ids.length === 1 ? 'A match did not save' : `${ids.length} matches did not save`,
-          description: 'Check your connection and try again.',
-          variant: 'destructive',
-        });
+        saved = await saveRows(targets);
       } finally {
         setSaving(ids, false);
       }
+      // A saved link is now the source of its row. Drop its draft.
+      if (saved.length > 0) {
+        setDrafts((prev) => {
+          const next = { ...prev };
+          for (const id of saved) delete next[id];
+          return next;
+        });
+      }
+      const failed = ids.length - saved.length;
+      if (failed > 0) {
+        toast({
+          title: failed === 1 ? 'A match did not save' : `${failed} matches did not save`,
+          description: 'Check your connection and try again.',
+          variant: 'destructive',
+        });
+      }
     },
-    [saveLink, setSaving, toast],
+    [saveRows, setSaving, toast],
   );
 
   const handleConfirm = useCallback((row: LoginMatchRowState) => void confirmRows([row]), [confirmRows]);

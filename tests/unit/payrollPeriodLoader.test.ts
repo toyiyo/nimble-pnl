@@ -498,7 +498,42 @@ describe('fetchCommissionWindows', () => {
     expect(responses[0].error).toEqual({ code: '57014' });
   });
 
-  it('stops at the first batch with an error', async () => {
+  it('starts the next window when one call ends, while a slow call still runs', async () => {
+    const started: string[] = [];
+    let releaseSlow: () => void = () => {};
+    const slow = new Promise<void>((resolve) => {
+      releaseSlow = resolve;
+    });
+    // 2026-01-01..2026-12-31 is 4 windows: the first, then 3 in the pool.
+    const fetchWindow = vi.fn(async (start: string) => {
+      started.push(start);
+      if (started.length === 2) await slow;
+      if (started.length === 4) releaseSlow();
+      return enabledResponse;
+    });
+    const responses = await fetchCommissionWindows('2026-01-01', '2026-12-31', fetchWindow);
+
+    expect(fetchWindow).toHaveBeenCalledTimes(4);
+    expect(responses).toHaveLength(4);
+  });
+
+  it('gives the responses in window order when the calls end out of order', async () => {
+    const fetchWindow = vi.fn(async (start: string) => {
+      // The second window is the slowest.
+      if (start === '2026-04-04') await new Promise((resolve) => setTimeout(resolve, 5));
+      return { data: { enabled: true, start }, error: null };
+    });
+    const responses = await fetchCommissionWindows('2026-01-01', '2026-12-31', fetchWindow);
+
+    expect(responses.map((response) => response.data.start)).toEqual([
+      '2026-01-01',
+      '2026-04-04',
+      '2026-07-06',
+      '2026-10-07',
+    ]);
+  });
+
+  it('starts no new window after an error', async () => {
     let call = 0;
     const fetchWindow = vi.fn(async () => {
       call += 1;

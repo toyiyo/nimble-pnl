@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
-import type { Json } from '@/integrations/supabase/types';
+import type { Database, Json } from '@/integrations/supabase/types';
 
 import { mergeCommissionLinesResults } from '@/lib/commissions/mergeCommissionLines';
 import { stableStringify } from '@/utils/tipSettingsSync';
@@ -107,6 +107,18 @@ export const commissionKeys = {
   enabled: (restaurantId: string | undefined) => [...allKey(restaurantId), 'enabled'] as const,
 };
 
+/** The most rules that one `get_commission_lines` preview call accepts (D3). */
+export const PREVIEW_RULES_MAX = 500;
+
+/**
+ * The restaurant id of a query. Each query has `enabled: !!restaurantId`, so
+ * this throws only when that guard changes.
+ */
+function requireRestaurantId(restaurantId: string | undefined): string {
+  if (!restaurantId) throw new Error('No restaurant selected');
+  return restaurantId;
+}
+
 /**
  * The `data` of an RPC call, or the error thrown. The generated types return
  * the jsonb result as `Json`, so the caller gives its shape.
@@ -116,6 +128,29 @@ function rpcData<T>({ data, error }: { data: unknown; error: unknown }): T {
   return data as T;
 }
 
+type CommissionLinesArgs = Database['public']['Functions']['get_commission_lines']['Args'];
+
+interface CommissionLinesResponse {
+  data: CommissionLinesResult | null;
+  error: unknown;
+}
+
+/**
+ * The one typed call of `get_commission_lines` for the hooks. The generated
+ * type of its jsonb result is `Json`, so the shape is set here only.
+ */
+async function callCommissionLines(args: CommissionLinesArgs): Promise<CommissionLinesResponse> {
+  const { data, error } = await supabase.rpc('get_commission_lines', args);
+  return { data: (data ?? null) as unknown as CommissionLinesResult | null, error };
+}
+
+/** The result of one `get_commission_lines` call, or the error thrown. */
+function commissionLinesData({ data, error }: CommissionLinesResponse): CommissionLinesResult {
+  if (error) throw error;
+  if (!data) throw new Error('get_commission_lines returned no result');
+  return data;
+}
+
 export function useCommissionRules(restaurantId: string | undefined) {
   return useQuery({
     queryKey: commissionKeys.rules(restaurantId),
@@ -123,7 +158,7 @@ export function useCommissionRules(restaurantId: string | undefined) {
       const { data, error } = await supabase
         .from('commission_rules')
         .select('id, item_name, item_key, rate_type, rate, effective_from')
-        .eq('restaurant_id', restaurantId as string)
+        .eq('restaurant_id', requireRestaurantId(restaurantId))
         .order('item_name', { ascending: true })
         .order('effective_from', { ascending: false });
       if (error) throw error;
@@ -144,7 +179,7 @@ export function usePosLogins(
     queryFn: async () =>
       rpcData<PosLogin[]>(
         await supabase.rpc('list_pos_logins', {
-          p_restaurant_id: restaurantId as string,
+          p_restaurant_id: requireRestaurantId(restaurantId),
           p_since: since,
           ...(itemNames ? { p_item_names: itemNames } : {}),
         }),
@@ -162,16 +197,11 @@ export function useCommissionLines(restaurantId: string | undefined, start: stri
   return useQuery({
     queryKey: commissionKeys.lines(restaurantId, start, end),
     queryFn: async (): Promise<CommissionLinesResult> => {
+      const id = requireRestaurantId(restaurantId);
       const responses = await fetchCommissionWindows(start, end, (windowStart, windowEnd) =>
-        supabase.rpc('get_commission_lines', {
-          p_restaurant_id: restaurantId as string,
-          p_start: windowStart,
-          p_end: windowEnd,
-        }) as PromiseLike<{ data: CommissionLinesResult | null; error: unknown }>,
+        callCommissionLines({ p_restaurant_id: id, p_start: windowStart, p_end: windowEnd }),
       );
-      return mergeCommissionLinesResults(
-        responses.map((response) => rpcData<CommissionLinesResult>(response)),
-      );
+      return mergeCommissionLinesResults(responses.map(commissionLinesData));
     },
     enabled: !!restaurantId && !!start && !!end,
     ...FRESH_QUERY,
@@ -181,7 +211,8 @@ export function useCommissionLines(restaurantId: string | undefined, start: stri
 /**
  * The lines of `[start, end]` for the given rules, with no rule date limit
  * (D3 preview). Step 3 mounts it only when it is open (D9). The range must be
- * 93 days or less.
+ * 93 days or less. More than `PREVIEW_RULES_MAX` rules are sent in groups,
+ * one call after the other, and the results are merged.
  */
 export function useCommissionPreview(
   restaurantId: string | undefined,
@@ -191,15 +222,21 @@ export function useCommissionPreview(
 ) {
   return useQuery({
     queryKey: commissionKeys.preview(restaurantId, start, end, rules),
-    queryFn: async () =>
-      rpcData<CommissionLinesResult>(
-        await supabase.rpc('get_commission_lines', {
-          p_restaurant_id: restaurantId as string,
+    queryFn: async (): Promise<CommissionLinesResult> => {
+      const id = requireRestaurantId(restaurantId);
+      const results: CommissionLinesResult[] = [];
+      for (let index = 0; index < rules.length; index += PREVIEW_RULES_MAX) {
+        const group = rules.slice(index, index + PREVIEW_RULES_MAX);
+        const response = await callCommissionLines({
+          p_restaurant_id: id,
           p_start: start,
           p_end: end,
-          p_preview_rules: rules as unknown as Json,
-        }),
-      ),
+          p_preview_rules: group as unknown as Json,
+        });
+        results.push(commissionLinesData(response));
+      }
+      return mergeCommissionLinesResults(results);
+    },
     enabled: !!restaurantId && !!start && !!end && rules.length > 0,
     ...FRESH_QUERY,
   });
@@ -218,7 +255,7 @@ export function useCommissionItemCandidates(
     queryFn: async () =>
       rpcData<CommissionItemCandidate[]>(
         await supabase.rpc('list_commission_item_candidates', {
-          p_restaurant_id: restaurantId as string,
+          p_restaurant_id: requireRestaurantId(restaurantId),
           p_since: since,
           // An omitted search is NULL in SQL: no filter.
           ...(term === '' ? {} : { p_search: term }),
@@ -235,7 +272,7 @@ export function useRestaurantHasCommissions(restaurantId: string | undefined) {
     queryKey: commissionKeys.enabled(restaurantId),
     queryFn: async () =>
       rpcData<boolean>(
-        await supabase.rpc('restaurant_has_commissions', { p_restaurant_id: restaurantId as string }),
+        await supabase.rpc('restaurant_has_commissions', { p_restaurant_id: requireRestaurantId(restaurantId) }),
       ),
     enabled: !!restaurantId,
     ...FRESH_QUERY,
@@ -276,15 +313,15 @@ export function useSaveCommissionRules(restaurantId: string | undefined) {
 }
 
 /**
- * Saves one link version of a POS login (D2), or many in one upsert call.
- * "Confirm all suggestions" sends many, so the reads refresh one time only.
+ * Saves link versions of POS logins (D2) in one upsert call. A People row
+ * sends one link. "Confirm all suggestions" sends many, so the reads refresh
+ * one time only.
  */
 export function useSavePosLink(restaurantId: string | undefined) {
   const invalidate = useInvalidateCommissionData(restaurantId);
   return useMutation({
-    mutationFn: async (input: PosLinkInput | readonly PosLinkInput[]) => {
+    mutationFn: async (links: readonly PosLinkInput[]) => {
       if (!restaurantId) throw new Error('No restaurant selected');
-      const links: readonly PosLinkInput[] = Array.isArray(input) ? input : [input as PosLinkInput];
       const rows = links.map((link) => ({
         restaurant_id: restaurantId,
         pos_system: 'focus',

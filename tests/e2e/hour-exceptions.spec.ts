@@ -1,6 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
 import { format } from 'date-fns';
-import { signUpAndCreateRestaurant, generateTestUser } from '../helpers/e2e-supabase';
+import {
+  signUpAndCreateRestaurant,
+  generateTestUser,
+  exposeSupabaseHelpers,
+  type E2EHelperWindow,
+} from '../helpers/e2e-supabase';
 
 // Use the Wednesday of the current week. The schedule grid opens on the
 // current week, and a mid-week day stays in that week in most time zones.
@@ -19,6 +24,33 @@ const TARGET_KEY = format(TARGET_DAY, 'yyyy-MM-dd');
 const TARGET_SHORT = format(TARGET_DAY, 'EEE, MMM d');
 const TARGET_MOBILE_DAY = format(TARGET_DAY, 'EEE d');
 
+// The schedule grid shows its day headers only when the restaurant has an employee.
+async function setupOwner(page: Page, prefix: string) {
+  await signUpAndCreateRestaurant(page, generateTestUser(prefix));
+  await exposeSupabaseHelpers(page);
+  const restaurantId = await page.evaluate(() =>
+    (window as unknown as E2EHelperWindow).__getRestaurantId(),
+  );
+  expect(restaurantId).toBeTruthy();
+  await page.evaluate(
+    ({ emps, restId }) =>
+      (window as unknown as E2EHelperWindow).__insertEmployees(emps, restId as string),
+    {
+      emps: [
+        {
+          name: 'Maria Rodriguez',
+          position: 'Server',
+          status: 'active',
+          is_active: true,
+          compensation_type: 'hourly',
+          hourly_rate: 1500,
+        },
+      ],
+      restId: restaurantId,
+    },
+  );
+}
+
 async function openHoursTab(page: Page) {
   await page.goto('/scheduling?tab=hours');
   await expect(page.getByRole('tab', { name: 'Hours', exact: true })).toHaveAttribute(
@@ -29,7 +61,8 @@ async function openHoursTab(page: Page) {
 }
 
 async function addClosedException(page: Page, label: string) {
-  await page.getByRole('button', { name: 'Add exception' }).click();
+  // The empty state also has an "Add exception" button. Use the header button.
+  await page.getByRole('button', { name: 'Add exception' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Add exception' });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('Date').fill(TARGET_KEY);
@@ -41,16 +74,22 @@ async function addClosedException(page: Page, label: string) {
   await expect(page.getByRole('button', { name: `Edit ${TARGET_SHORT}` })).toBeVisible();
 }
 
-// The desktop grid header cell for the target day. The header text holds
-// the pill text ("Closed", "Closes 3:00 PM").
+// The desktop grid header cell for the target day, for example "Wed Dec 16".
+// The pill text ("Closed", "Closes 3:00 PM") is inside that cell.
+const TARGET_HEADER = new RegExp(`^${format(TARGET_DAY, 'EEE MMM d')}\\b`);
+
 function gridHeaderPill(page: Page, text: string) {
-  return page.getByRole('table').getByRole('columnheader').getByText(text, { exact: true });
+  return page
+    .getByRole('table')
+    .locator('thead')
+    .getByRole('cell', { name: TARGET_HEADER })
+    .getByText(text, { exact: true });
 }
 
 test.describe('Restaurant hour exceptions', () => {
   test('an owner adds, edits, and deletes an hour exception', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await signUpAndCreateRestaurant(page, generateTestUser('hours'));
+    await setupOwner(page, 'hours');
 
     await openHoursTab(page);
     await addClosedException(page, 'Staff party');
@@ -93,7 +132,7 @@ test.describe('Restaurant hour exceptions', () => {
   test('the tab bar and the mobile day bar work at 390px', async ({ page }) => {
     // The signup flow needs a wide viewport.
     await page.setViewportSize({ width: 1280, height: 800 });
-    await signUpAndCreateRestaurant(page, generateTestUser('hours-m'));
+    await setupOwner(page, 'hours-m');
     await openHoursTab(page);
     await addClosedException(page, 'Christmas');
 

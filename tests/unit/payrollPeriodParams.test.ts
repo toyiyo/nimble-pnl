@@ -4,6 +4,7 @@ import {
   parsePayrollPeriodParams,
   payrollPeriodToParams,
   payrollPresetRange,
+  stepPayrollPeriod,
   type PayrollRangePreset,
 } from '@/utils/payrollPeriodParams';
 
@@ -151,5 +152,33 @@ describe('payrollPeriodToParams', () => {
     expect(back.preset).toBe('custom');
     expect(back.start.getTime()).toBe(state.start.getTime());
     expect(back.end.getTime()).toBe(state.end.getTime());
+  });
+});
+
+describe('stepPayrollPeriod', () => {
+  it('moves a preset to the week before its start, as a custom range', () => {
+    const range = payrollPresetRange('current_week', TODAY);
+    const p = stepPayrollPeriod({ preset: 'current_week', ...range }, -1);
+    expect(p.preset).toBe('custom');
+    expect(ymdTime(p.start)).toBe('2026-12-07 00:00:00.000');
+    expect(ymdTime(p.end)).toBe('2026-12-13 23:59:59.999');
+  });
+
+  it('moves a preset to the week after its start, as a custom range', () => {
+    const range = payrollPresetRange('last_2_weeks', TODAY);
+    const p = stepPayrollPeriod({ preset: 'last_2_weeks', ...range }, 1);
+    expect(p.preset).toBe('custom');
+    expect(ymd(p.start)).toBe('2026-12-07');
+    expect(ymd(p.end)).toBe('2026-12-13');
+  });
+
+  it('moves a custom range by its own number of days', () => {
+    const p = stepPayrollPeriod(
+      { preset: 'custom', start: new Date(2026, 10, 3), end: new Date(2026, 10, 16, 23, 59, 59, 999) },
+      1,
+    );
+    expect(p.preset).toBe('custom');
+    expect(ymdTime(p.start)).toBe('2026-11-17 00:00:00.000');
+    expect(ymdTime(p.end)).toBe('2026-11-30 23:59:59.999');
   });
 });

@@ -1,6 +1,6 @@
-import { endOfDay, endOfWeek, format, startOfDay, startOfWeek, subWeeks } from 'date-fns';
+import { addWeeks, endOfDay, endOfWeek, format, startOfDay, startOfWeek, subWeeks } from 'date-fns';
 import { WEEK_STARTS_ON } from '@/lib/dateConfig';
-import { orderCustomRange } from '@/utils/payrollCustomRange';
+import { orderCustomRange, stepCustomRange } from '@/utils/payrollCustomRange';
 
 /**
  * The pay period presets of the Payroll and Commissions pages.
@@ -101,4 +101,17 @@ export function payrollPeriodToParams(
     params.delete('end');
   }
   return params;
+}
+
+/**
+ * Move the pay period one step back (`-1`) or forward (`1`).
+ *
+ * A custom range moves by its own number of days. A preset moves to the week
+ * before or after the week of its start. The result is a custom range.
+ */
+export function stepPayrollPeriod(period: PayrollPeriod, direction: -1 | 1): PayrollPeriod {
+  if (period.preset === 'custom') {
+    return { preset: 'custom', ...stepCustomRange(period.start, period.end, direction) };
+  }
+  return { preset: 'custom', ...weekOf(addWeeks(period.start, direction)) };
 }

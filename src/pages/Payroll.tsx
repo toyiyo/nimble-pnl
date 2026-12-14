@@ -77,7 +77,7 @@ const PAYROLL_COLUMN_COUNT = 13;
 const SORT_LABELS: Record<PayrollSortKey, string> = {
   name: 'Employee', position: 'Position', area: 'Area', rate: 'Rate',
   regularHours: 'Regular Hours', overtimeHours: 'Overtime Hours',
-  regularPay: 'Regular Pay', overtimePay: 'Overtime Pay',
+  regularPay: 'Regular Pay', overtimePay: 'Overtime Pay', commissionPay: 'Commission',
   totalTips: 'Tips Earned', tipsPaidOut: 'Tips Paid', tipsOwed: 'Tips Owed', totalPay: 'Total Pay',
 };
 

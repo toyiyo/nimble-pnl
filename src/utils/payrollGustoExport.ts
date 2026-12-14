@@ -80,7 +80,8 @@ export function buildGustoCSV(period: PayrollPeriod): string {
       '', // missed_break_hours — not tracked
       '', // owners_draw — not tracked
       '', // bonus — not tracked
-      '', // commission — not tracked
+      // commission: blank when commissions are off, so Gusto keeps its value (D8).
+      period.commissionsEnabled ? formatGustoMoney(ep.commissionPay) : '',
       formatGustoMoney(ep.tipsOwed),
       formatGustoMoney(ep.tipsPaidOut),
       '', // correction_payment — not tracked

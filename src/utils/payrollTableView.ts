@@ -3,7 +3,7 @@ import type { EmployeePayroll } from '@/utils/payrollCalculations';
 export type PayrollSortKey =
   | 'name' | 'position' | 'area' | 'rate'
   | 'regularHours' | 'overtimeHours' | 'regularPay' | 'overtimePay'
-  | 'totalTips' | 'tipsPaidOut' | 'tipsOwed' | 'totalPay';
+  | 'commissionPay' | 'totalTips' | 'tipsPaidOut' | 'tipsOwed' | 'totalPay';
 
 export type SortDirection = 'asc' | 'desc';
 
@@ -37,6 +37,7 @@ const NUMBER_ACCESSORS: Partial<Record<PayrollSortKey, (r: EmployeePayroll) => n
   overtimeHours: (r) => r.overtimeHours,
   regularPay: regularPayDisplayValue,
   overtimePay: (r) => r.overtimePay,
+  commissionPay: (r) => r.commissionPay,
   totalTips: (r) => r.totalTips,
   tipsPaidOut: (r) => r.tipsPaidOut,
   tipsOwed: (r) => r.tipsOwed,
@@ -129,6 +130,8 @@ export interface PayrollTotals {
   /** Σ(regularPay + salaryPay + contractorPay + manualPaymentsTotal) — matches Payroll.tsx grand-total formula */
   regularPay: number;
   overtimePay: number;
+  /** Σ(commissionPay), in cents (D8) */
+  commissionPay: number;
   totalTips: number;
   tipsPaidOut: number;
   tipsOwed: number;
@@ -143,6 +146,7 @@ export interface PayrollTotals {
  *
  * regularPay = Σ(regularPay + salaryPay + contractorPay + manualPaymentsTotal)
  * overtimePay = Σ(overtimePay)
+ * commissionPay = Σ(commissionPay)
  * totalPay = Σ(totalPay)  [= Σ(grossPay + tipsOwed) per employee]
  * Hours and tips are straight sums.
  */
@@ -152,9 +156,10 @@ export function computePayrollTotals(rows: EmployeePayroll[]): PayrollTotals {
     overtimeHours: acc.overtimeHours + r.overtimeHours,
     regularPay: acc.regularPay + r.regularPay + r.salaryPay + r.contractorPay + r.manualPaymentsTotal,
     overtimePay: acc.overtimePay + r.overtimePay,
+    commissionPay: acc.commissionPay + r.commissionPay,
     totalTips: acc.totalTips + r.totalTips,
     tipsPaidOut: acc.tipsPaidOut + r.tipsPaidOut,
     tipsOwed: acc.tipsOwed + r.tipsOwed,
     totalPay: acc.totalPay + r.totalPay,
-  }), { regularHours: 0, overtimeHours: 0, regularPay: 0, overtimePay: 0, totalTips: 0, tipsPaidOut: 0, tipsOwed: 0, totalPay: 0 });
+  }), { regularHours: 0, overtimeHours: 0, regularPay: 0, overtimePay: 0, commissionPay: 0, totalTips: 0, tipsPaidOut: 0, tipsOwed: 0, totalPay: 0 });
 }

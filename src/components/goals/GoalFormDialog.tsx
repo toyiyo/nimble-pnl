@@ -230,12 +230,11 @@ export function GoalFormDialog({ open, onOpenChange, restaurantId, goal, onClose
             )}
 
             <div className="space-y-2">
-              <p className={LABEL_CLASS}>
-                Goal type
-              </p>
+              <p className={LABEL_CLASS}>Goal type</p>
               <ToggleGroup
                 type="single"
                 aria-label="Goal type"
+                aria-describedby={errors.targetType ? 'goal-type-error' : undefined}
                 value={values.targetType}
                 onValueChange={(value) => {
                   // A click on the pressed item sends ''. Keep the value.
@@ -278,6 +277,7 @@ export function GoalFormDialog({ open, onOpenChange, restaurantId, goal, onClose
               <ToggleGroup
                 type="single"
                 aria-label="Period"
+                aria-describedby={errors.period ? 'goal-period-error' : undefined}
                 value={values.period}
                 onValueChange={(value) => {
                   if (value) setValues({ period: value as GoalPeriod });

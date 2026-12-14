@@ -74,7 +74,7 @@ export function GoalCard({ goal, canManage, onEdit, onArchive }: GoalCardProps) 
     <div className="flex flex-col gap-4 p-4 rounded-xl border border-border/40 bg-background">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1.5">
-          <h3 className="text-[14px] font-medium text-foreground truncate">{goal.name}</h3>
+          <h2 className="text-[14px] font-medium text-foreground truncate">{goal.name}</h2>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className={badgeClass}>{posLabel(goal.pos_system)}</span>
             <span className={badgeClass}>{goal.period === 'week' ? 'Weekly' : 'Monthly'}</span>

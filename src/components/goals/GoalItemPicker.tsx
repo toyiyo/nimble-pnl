@@ -79,7 +79,12 @@ function PickerBody({
     return (
       <div role="alert" className="py-6 px-4 text-center space-y-2">
         <p className="text-[13px] text-muted-foreground">Could not load items.</p>
-        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onRetry}
+          className="h-8 px-3 rounded-lg text-[13px] font-medium"
+        >
           Retry
         </Button>
       </div>

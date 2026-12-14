@@ -1,0 +1,163 @@
+import { describe, it, expect } from 'vitest';
+
+import type { PosLogin } from '@/hooks/useCommissions';
+
+import {
+  FIRST_LINK_VERSION,
+  confirmAllTargets,
+  employeeOptionsForLogin,
+  linkInputForRow,
+  loginDisplayName,
+  resolveLoginRow,
+} from '@/lib/commissions/loginMatch';
+
+const employees = [
+  { id: 'e-ana', name: 'Ana Ruiz', is_active: true },
+  { id: 'e-mike1', name: 'Mike Lee', is_active: true },
+  { id: 'e-mike2', name: 'Mike Stone', is_active: true },
+  { id: 'e-old', name: 'Olga Ortiz', is_active: false },
+];
+
+function login(overrides: Partial<PosLogin> = {}): PosLogin {
+  return {
+    pos_employee_id: '17',
+    pos_employee_name: 'ANA',
+    line_count: 12,
+    last_sale_date: '2026-12-10',
+    employee_id: null,
+    earns_commission: null,
+    effective_from: null,
+    ...overrides,
+  };
+}
+
+describe('loginDisplayName', () => {
+  it('uses the POS name', () => {
+    expect(loginDisplayName(login())).toBe('ANA');
+  });
+
+  it('falls back to the Focus login id when the POS sent no name', () => {
+    expect(loginDisplayName(login({ pos_employee_name: null }))).toBe('Focus #17');
+    expect(loginDisplayName(login({ pos_employee_name: '  ' }))).toBe('Focus #17');
+  });
+});
+
+describe('resolveLoginRow: a login with no link', () => {
+  it('selects the suggestion and marks the row as not saved', () => {
+    const row = resolveLoginRow(login(), employees);
+    expect(row.suggestedEmployeeId).toBe('e-ana');
+    expect(row.employeeId).toBe('e-ana');
+    expect(row.earnsCommission).toBe(true);
+    expect(row.isSaved).toBe(false);
+    expect(row.showSuggested).toBe(true);
+    expect(row.canConfirm).toBe(true);
+  });
+
+  it('has no suggestion when two employees match', () => {
+    const row = resolveLoginRow(login({ pos_employee_id: '4', pos_employee_name: 'MIKE' }), employees);
+    expect(row.suggestedEmployeeId).toBeNull();
+    expect(row.employeeId).toBeNull();
+    expect(row.showSuggested).toBe(false);
+    expect(row.canConfirm).toBe(false);
+  });
+
+  it('uses the draft employee in place of the suggestion', () => {
+    const row = resolveLoginRow(login(), employees, { employeeId: 'e-mike1' });
+    expect(row.employeeId).toBe('e-mike1');
+    expect(row.showSuggested).toBe(false);
+    expect(row.canConfirm).toBe(true);
+  });
+
+  it('lets the manager confirm an excluded login with no employee', () => {
+    const row = resolveLoginRow(login({ pos_employee_name: 'MIKE' }), employees, { earnsCommission: false });
+    expect(row.employeeId).toBeNull();
+    expect(row.earnsCommission).toBe(false);
+    expect(row.canConfirm).toBe(true);
+  });
+});
+
+describe('resolveLoginRow: a login with a saved link', () => {
+  const saved = login({ employee_id: 'e-ana', earns_commission: true, effective_from: '-infinity' });
+
+  it('shows the saved employee and no suggestion', () => {
+    const row = resolveLoginRow(saved, employees);
+    expect(row.employeeId).toBe('e-ana');
+    expect(row.suggestedEmployeeId).toBeNull();
+    expect(row.isSaved).toBe(true);
+    expect(row.showSuggested).toBe(false);
+    expect(row.canConfirm).toBe(false);
+  });
+
+  it('is not saved after the switch changes', () => {
+    const row = resolveLoginRow(saved, employees, { earnsCommission: false });
+    expect(row.earnsCommission).toBe(false);
+    expect(row.isSaved).toBe(false);
+    expect(row.canConfirm).toBe(true);
+  });
+
+  it('keeps a saved unmatch (employee_id NULL)', () => {
+    const row = resolveLoginRow(
+      login({ employee_id: null, earns_commission: true, effective_from: '-infinity' }),
+      employees,
+    );
+    expect(row.employeeId).toBeNull();
+    expect(row.isSaved).toBe(true);
+  });
+
+  it('treats a NULL earns_commission as true', () => {
+    const row = resolveLoginRow(login({ employee_id: 'e-ana', effective_from: '-infinity' }), employees);
+    expect(row.earnsCommission).toBe(true);
+    expect(row.isSaved).toBe(true);
+  });
+});
+
+describe('linkInputForRow', () => {
+  it('writes the first version (-infinity) for a login with no link (D2, U9)', () => {
+    const row = resolveLoginRow(login(), employees);
+    expect(linkInputForRow(row)).toEqual({
+      pos_employee_id: '17',
+      pos_employee_name: 'ANA',
+      employee_id: 'e-ana',
+      earns_commission: true,
+      effective_from: FIRST_LINK_VERSION,
+    });
+    expect(FIRST_LINK_VERSION).toBe('-infinity');
+  });
+
+  it('replaces the current version of a login that has a link', () => {
+    const row = resolveLoginRow(
+      login({ employee_id: 'e-ana', earns_commission: true, effective_from: '2026-12-07' }),
+      employees,
+      { employeeId: 'e-mike1' },
+    );
+    expect(linkInputForRow(row)).toMatchObject({ employee_id: 'e-mike1', effective_from: '2026-12-07' });
+  });
+});
+
+describe('confirmAllTargets', () => {
+  it('returns each unsaved row that still shows its suggestion', () => {
+    const rows = [
+      resolveLoginRow(login(), employees),
+      resolveLoginRow(login({ pos_employee_id: '4', pos_employee_name: 'MIKE' }), employees),
+      resolveLoginRow(login({ pos_employee_id: '9', pos_employee_name: 'Mike Lee' }), employees, { employeeId: 'e-ana' }),
+      resolveLoginRow(
+        login({ pos_employee_id: '5', pos_employee_name: 'ANA', employee_id: 'e-ana', earns_commission: true, effective_from: '-infinity' }),
+        employees,
+      ),
+    ];
+    expect(confirmAllTargets(rows).map((r) => r.login.pos_employee_id)).toEqual(['17']);
+  });
+});
+
+describe('employeeOptionsForLogin', () => {
+  it('lists the active employees', () => {
+    expect(employeeOptionsForLogin(employees, null).map((o) => o.id)).toEqual(['e-ana', 'e-mike1', 'e-mike2']);
+  });
+
+  it('adds a linked inactive employee with "(inactive)"', () => {
+    const options = employeeOptionsForLogin(employees, 'e-old');
+    expect(options.map((o) => o.id)).toEqual(['e-ana', 'e-mike1', 'e-mike2', 'e-old']);
+    expect(options[3]).toEqual({ id: 'e-old', label: 'Olga Ortiz (inactive)' });
+    expect(options[0]).toEqual({ id: 'e-ana', label: 'Ana Ruiz' });
+  });
+});

@@ -9,6 +9,7 @@ import {
   exportPayrollToCSV,
   escapeCsvCell,
   MAX_SHIFT_GAP_HOURS,
+  type CommissionDay,
   type ManualPayment,
   type WorkPeriod,
 } from '@/utils/payrollCalculations';
@@ -1078,5 +1079,140 @@ describe('calculateEmployeePay — OT banding for break-after-midnight overnight
     );
     expect(pay.regularHours).toBeCloseTo(4, 5);
     expect(pay.overtimeHours).toBeCloseTo(1.5, 5);
+  });
+});
+
+describe('commission in employee pay (D7)', () => {
+  function punch(type: 'clock_in' | 'clock_out', time: string): TimePunch {
+    return {
+      id: `punch-${type}-${time}`,
+      restaurant_id: 'rest-1',
+      employee_id: 'emp-1',
+      punch_type: type,
+      punch_time: time,
+      created_at: time,
+      updated_at: time,
+    };
+  }
+
+  function employee(overrides: Partial<Employee> = {}): Employee {
+    return {
+      id: 'emp-1',
+      restaurant_id: 'rest-1',
+      name: 'Test Employee',
+      position: 'Server',
+      status: 'active',
+      compensation_type: 'hourly',
+      hourly_rate: 1500,
+      created_at: '2024-01-01T00:00:00Z',
+      updated_at: '2024-01-01T00:00:00Z',
+      ...overrides,
+    };
+  }
+
+  // Week 1 (Mon 2024-01-01 to Fri 2024-01-05): 5 x 10h = 50h, so 10h weekly OT.
+  // Week 2 (Mon 2024-01-08): 8h, no OT.
+  const punches: TimePunch[] = [
+    ...['01', '02', '03', '04', '05'].flatMap((d) => [
+      punch('clock_in', `2024-01-${d}T08:00:00Z`),
+      punch('clock_out', `2024-01-${d}T18:00:00Z`),
+    ]),
+    punch('clock_in', '2024-01-08T09:00:00Z'),
+    punch('clock_out', '2024-01-08T17:00:00Z'),
+  ];
+
+  const commissionDays: CommissionDay[] = [
+    { date: '2024-01-02', cents: 3000, itemName: 'Wine', quantity: 2 },
+    { date: '2024-01-04', cents: 2000, itemName: 'Dessert', quantity: 1 },
+    { date: '2024-01-08', cents: 2000, itemName: 'Wine', quantity: 1 },
+  ];
+
+  const start = new Date('2024-01-01T12:00:00Z');
+  const end = new Date('2024-01-14T12:00:00Z');
+
+  function pay(emp: Employee, days?: CommissionDay[]) {
+    const args = [emp, punches, 0, 'UTC', start, end, [], 0, undefined, [], true] as const;
+    return days === undefined ? calculateEmployeePay(...args) : calculateEmployeePay(...args, days);
+  }
+
+  it('pays the commission in full and adds the OT premium per week', () => {
+    const result = pay(employee(), commissionDays);
+
+    expect(result.commissionPay).toBe(7000);
+    // Week 1: rate = 5000 / 50h = 100 cents/h. Premium = 100 * 10h * 0.5 = 500.
+    // Week 2: no OT hours, so no premium.
+    expect(result.commissionOtPremium).toBe(500);
+    expect(result.regularPay).toBe(40 * 1500 + 8 * 1500);
+    expect(result.overtimePay).toBe(10 * 1500 * 1.5 + 500);
+    expect(result.grossPay).toBe(72000 + 22500 + 500 + 7000);
+    expect(result.totalPay).toBe(result.grossPay);
+  });
+
+  it('groups the commission days by item name', () => {
+    const result = pay(employee(), commissionDays);
+
+    expect(result.commissionItems).toEqual(
+      expect.arrayContaining([
+        { itemName: 'Wine', quantity: 3, cents: 5000 },
+        { itemName: 'Dessert', quantity: 1, cents: 2000 },
+      ])
+    );
+    expect(result.commissionItems).toHaveLength(2);
+  });
+
+  it('gives no premium to an exempt hourly employee', () => {
+    const result = pay(employee({ is_exempt: true }), commissionDays);
+    const base = pay(employee({ is_exempt: true }));
+
+    expect(result.commissionPay).toBe(7000);
+    expect(result.commissionOtPremium).toBe(0);
+    expect(result.overtimePay).toBe(base.overtimePay);
+    expect(result.grossPay).toBe(base.grossPay + 7000);
+  });
+
+  it('gives no premium to a salary employee but adds the commission to gross', () => {
+    const salaried = employee({
+      compensation_type: 'salary',
+      salary_amount: 200000,
+      pay_period_type: 'bi-weekly',
+    });
+    const result = pay(salaried, commissionDays);
+    const base = pay(salaried);
+
+    expect(result.commissionPay).toBe(7000);
+    expect(result.commissionOtPremium).toBe(0);
+    expect(result.salaryPay).toBe(base.salaryPay);
+    expect(result.grossPay).toBe(base.grossPay + 7000);
+  });
+
+  it('gives an old caller (no commission argument) the same result as before', () => {
+    const withoutArg = pay(employee());
+    const withEmpty = pay(employee(), []);
+
+    expect(withoutArg).toEqual(withEmpty);
+    expect(withoutArg.commissionPay).toBe(0);
+    expect(withoutArg.commissionOtPremium).toBe(0);
+    expect(withoutArg.commissionItems).toEqual([]);
+    expect(withoutArg.overtimePay).toBe(22500);
+    expect(withoutArg.grossPay).toBe(72000 + 22500);
+  });
+
+  it('sums the commission in the period and sets commissionsEnabled', () => {
+    const employees = [employee(), employee({ id: 'emp-2', name: 'Other' })];
+    const punchMap = new Map<string, TimePunch[]>([['emp-1', punches]]);
+    const commissions = new Map<string, CommissionDay[]>([['emp-1', commissionDays]]);
+
+    const withCommission = calculatePayrollPeriod(
+      start, end, employees, punchMap, new Map(), 'UTC',
+      new Map(), new Map(), undefined, [], commissions
+    );
+    const without = calculatePayrollPeriod(start, end, employees, punchMap, new Map(), 'UTC');
+
+    expect(withCommission.totalCommission).toBe(7000);
+    expect(withCommission.commissionsEnabled).toBe(true);
+    expect(withCommission.totalGrossPay).toBe(without.totalGrossPay + 7000 + 500);
+    expect(without.totalCommission).toBe(0);
+    expect(without.commissionsEnabled).toBe(false);
+    expect(without.employees[1].commissionPay).toBe(0);
   });
 });

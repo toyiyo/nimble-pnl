@@ -45,11 +45,11 @@ export const HOUR_EXCEPTION_DUPLICATE_ERROR =
 export const HOUR_EXCEPTION_GENERIC_ERROR =
   'The hour exception was not saved. Try again.';
 
-const WALL_CLOCK_PATTERN = /^(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/;
+const TIME_OF_DAY_PATTERN = /^(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/;
 
 function parseTimeOfDay(value: string | null | undefined): { hours: number; minutes: number } | null {
   if (!value) return null;
-  const match = WALL_CLOCK_PATTERN.exec(value);
+  const match = TIME_OF_DAY_PATTERN.exec(value);
   if (!match) return null;
   const hours = Number(match[1]);
   const minutes = Number(match[2]);

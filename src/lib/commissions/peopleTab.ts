@@ -12,8 +12,8 @@ import type { SuggestableEmployee } from './suggestEmployee';
 /** The POS names with no saved match first, then by name. The input array does not change. */
 export function sortPeopleRows(rows: readonly LoginMatchRow[]): LoginMatchRow[] {
   return [...rows].sort((a, b) => {
-    const aMatched = a.login.employee_id != null ? 1 : 0;
-    const bMatched = b.login.employee_id != null ? 1 : 0;
+    const aMatched = (a.login.employee_id ?? null) === null ? 0 : 1;
+    const bMatched = (b.login.employee_id ?? null) === null ? 0 : 1;
     if (aMatched !== bMatched) return aMatched - bMatched;
     return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
   });
@@ -46,11 +46,12 @@ export function planPeopleChange(
 ): PeopleChangePlan {
   const row = resolveLoginRow(login, employees, draft);
   if (row.isSaved) return { kind: 'none' };
-  if (login.effective_from == null) {
+  const currentFrom = login.effective_from ?? null;
+  if (currentFrom === null) {
     return row.canConfirm ? { kind: 'save', link: linkInputForRow(row) } : { kind: 'draft' };
   }
   const { effective_from, ...link } = linkInputForRow(row);
-  return { kind: 'ask', change: { ...link, name: row.name, currentFrom: login.effective_from } };
+  return { kind: 'ask', change: { ...link, name: row.name, currentFrom } };
 }
 
 /**

@@ -38,7 +38,7 @@ export function PayoutCheckStep({ restaurantId, timeZone, rules, canEdit }: Read
   const { toast } = useToast();
   // The dates are fixed when the step opens, so the preview key does not change at midnight.
   const [dates] = useState(() => commissionSetupDates(new Date(), timeZone));
-  const preview = useCommissionPreview(restaurantId, dates.previewStart, dates.previewEnd, rules, true);
+  const preview = useCommissionPreview(restaurantId, dates.previewStart, dates.previewEnd, rules);
   const {
     employees,
     loading: employeesLoading,

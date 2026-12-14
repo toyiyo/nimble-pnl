@@ -7,6 +7,7 @@ import {
   buildRuleDialogSave,
   formatRuleRate,
   isBackdated,
+  recentSalesPreviewRules,
   recentSalesRange,
   ruleDialogDefaults,
 } from '@/lib/commissions/itemRules';
@@ -129,6 +130,19 @@ describe('buildItemRuleRows', () => {
     expect(rows.find((r) => r.itemName === 'Cake')?.noRecentSales).toBe(false);
   });
 
+  it('keeps the latest version date of the item, a future one included', () => {
+    const rows = buildItemRuleRows(
+      [
+        rule({ item_name: 'Cake', effective_from: '2026-11-01', rate: 4 }),
+        rule({ item_name: 'Cake', effective_from: '2026-12-21', rate: 5 }),
+      ],
+      TODAY,
+      undefined,
+      undefined,
+    );
+    expect(rows[0]).toMatchObject({ effectiveFrom: '2026-11-01', latestEffectiveFrom: '2026-12-21' });
+  });
+
   it('does not flag a rule while the 30-day lines load', () => {
     const rows = buildItemRuleRows([rule({ item_name: 'Pie', effective_from: '2026-10-01' })], TODAY, [], undefined);
     expect(rows[0].noRecentSales).toBe(false);
@@ -167,6 +181,7 @@ describe('ruleDialogDefaults', () => {
     rateType: 'percent' as const,
     rate: 5,
     effectiveFrom: '2026-12-01',
+    latestEffectiveFrom: '2026-12-01',
     soldThisPeriod: 0,
     noRecentSales: false,
   };
@@ -196,6 +211,11 @@ describe('ruleDialogDefaults', () => {
       rate: '',
       date: TODAY,
     });
+  });
+
+  it('starts a stop on the latest version date when that date is after today', () => {
+    const later = { ...row, latestEffectiveFrom: '2026-12-21' };
+    expect(ruleDialogDefaults({ mode: 'stop', row: later }, TODAY).date).toBe('2026-12-21');
   });
 });
 
@@ -231,8 +251,41 @@ describe('buildRuleDialogSave', () => {
     expect(result).toEqual({ ok: false, errors: { rate: 'Enter 100% or less.' } });
   });
 
+  it('rejects a date before the latest version of the item', () => {
+    const result = buildRuleDialogSave(
+      { itemName: 'Pie', rateType: 'off', rate: '', date: '2026-12-14' },
+      new Set(),
+      '2026-12-21',
+    );
+    expect(result).toEqual({
+      ok: false,
+      errors: { date: 'Pick Dec 21, 2026 or later. A later change starts on that date.' },
+    });
+  });
+
+  it('accepts the date of the latest version, which replaces that version', () => {
+    const result = buildRuleDialogSave(
+      { itemName: 'Pie', rateType: 'off', rate: '', date: '2026-12-21' },
+      new Set(),
+      '2026-12-21',
+    );
+    expect(result).toMatchObject({ ok: true, rule: { effective_from: '2026-12-21' } });
+  });
+
   it('needs a valid date', () => {
     const result = buildRuleDialogSave({ itemName: 'Pie', rateType: 'flat', rate: '2', date: '2026-13-01' }, new Set());
     expect(result).toEqual({ ok: false, errors: { date: 'Enter a date.' } });
+  });
+});
+
+describe('recentSalesPreviewRules', () => {
+  it('sends each row rule with no date', () => {
+    const rows = buildItemRuleRows(
+      [rule({ item_name: 'Pie', effective_from: '2026-12-21', rate_type: 'percent', rate: 5 })],
+      TODAY,
+      undefined,
+      undefined,
+    );
+    expect(recentSalesPreviewRules(rows)).toEqual([{ item_name: 'Pie', rate_type: 'percent', rate: 5 }]);
   });
 });

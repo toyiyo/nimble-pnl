@@ -48,6 +48,12 @@ export const TIP_SPLIT_ID_CHUNK = 100;
 export const COMMISSION_WINDOW_DAYS = 93;
 
 /**
+ * The most `get_commission_lines` windows in flight at one time. A very long
+ * custom range (F28) then cannot send hundreds of calls in parallel.
+ */
+export const COMMISSION_WINDOW_CONCURRENCY = 2;
+
+/**
  * The client of the payroll loader: the labor client plus `rpc()` for
  * `get_commission_lines`. The result is `unknown` for the same reason as
  * `from()` (see `LaborQueryClient`).
@@ -166,6 +172,44 @@ export function splitDayRange(startDay: string, endDay: string, maxDays: number)
   return windows;
 }
 
+/** One `get_commission_lines` response, as `fetchCommissionWindows` needs it. */
+export interface CommissionWindowResponse {
+  data: { enabled?: boolean } | null;
+  error: unknown;
+}
+
+/**
+ * Call `fetchWindow` for each window of `[startDay, endDay]` (93 days or
+ * less) and give back the responses in window order.
+ *
+ * - The first window runs alone. When it has an error, or it shows that the
+ *   restaurant has no rules (`enabled: false`), the other windows do not run,
+ *   because their result is the same.
+ * - The other windows run `COMMISSION_WINDOW_CONCURRENCY` at a time. The
+ *   function stops at the first batch with an error.
+ */
+export async function fetchCommissionWindows<R extends CommissionWindowResponse>(
+  startDay: string,
+  endDay: string,
+  fetchWindow: (windowStart: string, windowEnd: string) => PromiseLike<R>,
+): Promise<R[]> {
+  const [first, ...rest] = splitDayRange(startDay, endDay, COMMISSION_WINDOW_DAYS);
+  if (!first) return [];
+  const firstResponse = await fetchWindow(first[0], first[1]);
+  const responses: R[] = [firstResponse];
+  if (firstResponse.error || !firstResponse.data?.enabled) return responses;
+  for (let index = 0; index < rest.length; index += COMMISSION_WINDOW_CONCURRENCY) {
+    const batch = await Promise.all(
+      rest
+        .slice(index, index + COMMISSION_WINDOW_CONCURRENCY)
+        .map(([windowStart, windowEnd]) => fetchWindow(windowStart, windowEnd)),
+    );
+    responses.push(...batch);
+    if (batch.some((response) => response.error)) break;
+  }
+  return responses;
+}
+
 /**
  * The `paid` commission lines of the period, grouped by employee (D7).
  *
@@ -178,15 +222,16 @@ async function loadPaidCommissions(
   startDay: string,
   endDay: string,
 ): Promise<PaidCommissions> {
-  const responses = (await Promise.all(
-    splitDayRange(startDay, endDay, COMMISSION_WINDOW_DAYS).map(([windowStart, windowEnd]) =>
+  const responses = await fetchCommissionWindows(
+    startDay,
+    endDay,
+    (windowStart, windowEnd) =>
       client.rpc('get_commission_lines', {
         p_restaurant_id: restaurantId,
         p_start: windowStart,
         p_end: windowEnd,
-      }),
-    ),
-  )) as RpcResponse[];
+      }) as PromiseLike<RpcResponse>,
+  );
 
   const perEmployee = new Map<string, CommissionDay[]>();
   if (responses.some((response) => response.error?.code === '42501')) {

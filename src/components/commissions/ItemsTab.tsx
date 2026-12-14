@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 
 import { AlertTriangle, Plus } from 'lucide-react';
 
-import { useCommissionLines } from '@/hooks/useCommissions';
+import { useCommissionPreview } from '@/hooks/useCommissions';
 
 import type { CommissionLine, CommissionRule } from '@/hooks/useCommissions';
 
@@ -12,11 +12,13 @@ import { formatDateOnly } from '@/lib/dateOnly';
 import {
   buildItemRuleRows,
   formatRuleRate,
+  recentSalesPreviewRules,
   recentSalesRange,
   type ItemRuleRow,
   type RuleDialogTarget,
 } from '@/lib/commissions/itemRules';
 
+import { LoadErrorRetry } from './LoadErrorRetry';
 import { RuleDialog } from './RuleDialog';
 
 interface ItemsTabProps {
@@ -43,7 +45,13 @@ function soldText(sold: number | null): string {
 export function ItemsTab({ restaurantId, rules, periodLines, today, canEdit }: Readonly<ItemsTabProps>) {
   const [target, setTarget] = useState<RuleDialogTarget | null>(null);
   const recent = useMemo(() => recentSalesRange(today), [today]);
-  const recentQuery = useCommissionLines(restaurantId, recent.start, recent.end);
+  // The 30-day sold count uses the rules with no date limit (D3 preview). So
+  // a rule that starts today or later still sees the sales before its start.
+  const recentRules = useMemo(
+    () => recentSalesPreviewRules(buildItemRuleRows(rules, today, undefined, undefined)),
+    [rules, today],
+  );
+  const recentQuery = useCommissionPreview(restaurantId, recent.start, recent.end, recentRules);
 
   const rows = useMemo(
     () => buildItemRuleRows(rules, today, periodLines, recentQuery.data?.lines),
@@ -67,6 +75,13 @@ export function ItemsTab({ restaurantId, rules, periodLines, today, canEdit }: R
         )}
       </div>
 
+      {recentQuery.error && (
+        <LoadErrorRetry
+          message="The 30-day sales check could not load."
+          onRetry={() => void recentQuery.refetch()}
+        />
+      )}
+
       {rows.length === 0 ? (
         <div className="rounded-xl border border-border/40 bg-muted/30 p-6">
           <p className="text-[14px] text-foreground">No items pay a commission now.</p>
@@ -86,7 +101,7 @@ export function ItemsTab({ restaurantId, rules, periodLines, today, canEdit }: R
                 </p>
                 {row.noRecentSales && (
                   <p className="flex items-center gap-1.5 text-[13px] text-foreground">
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-warning-strong" aria-hidden="true" />
                     No sales in 30 days. Check the item name in your POS.
                   </p>
                 )}

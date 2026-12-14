@@ -119,7 +119,9 @@ export interface PayrollPeriod {
   totalTipsPaidOut: number; // In cents
   totalTipsOwed: number; // In cents
   totalCommission: number; // In cents
-  commissionsEnabled: boolean; // True when at least one employee has commission days
+  // True when an employee has commission days. The admin payroll load also
+  // sets it when the restaurant has commission rules (get_commission_lines).
+  commissionsEnabled: boolean;
 }
 
 /**
@@ -527,7 +529,7 @@ export function calculateEmployeePay(
   // punches by the restaurant-local week of the shift clock-in before the
   // call, and it gives that week as day tokens. It needs no second filter.
   attributeToWindow: boolean = false,
-  // Commission days for this employee (D7). Old callers pass nothing.
+  // Commission days for this employee (D7).
   commissionDays: CommissionDay[] = []
 ): EmployeePayroll {
   const compensationType = employee.compensation_type || 'hourly';
@@ -815,7 +817,7 @@ export function calculatePayrollPeriod(
   tipPayoutsPerEmployee: Map<string, number> = new Map(),
   overtimeRules?: OTRules,
   overtimeAdjustments: OvertimeAdjustment[] = [],
-  // Commission days per employee id (D7). Old callers pass nothing.
+  // Commission days per employee id (D7).
   commissionsPerEmployee: Map<string, CommissionDay[]> = new Map()
 ): PayrollPeriod {
   const employeePayrolls = employees.map(employee => {

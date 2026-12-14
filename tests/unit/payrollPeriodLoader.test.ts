@@ -6,7 +6,12 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-import { loadPayrollPeriod, TIP_SPLIT_ID_CHUNK } from '../../supabase/functions/_shared/labor/payrollPeriod';
+import {
+  COMMISSION_WINDOW_CONCURRENCY,
+  fetchCommissionWindows,
+  loadPayrollPeriod,
+  TIP_SPLIT_ID_CHUNK,
+} from '../../supabase/functions/_shared/labor/payrollPeriod';
 import type { LaborEmployee } from '../../supabase/functions/_shared/labor/types';
 import { filterValue, makeLaborStubClient, type Row } from './helpers/laborStubClient';
 
@@ -452,5 +457,56 @@ describe('loadPayrollPeriod commissions (D7)', () => {
     expect(client.rpcCalls).toHaveLength(0);
     expect(period.employees[0].commissionPay).toBe(0);
     expect(period.commissionsEnabled).toBe(false);
+  });
+});
+
+describe('fetchCommissionWindows', () => {
+  const enabledResponse = { data: { enabled: true }, error: null };
+
+  it('runs at most COMMISSION_WINDOW_CONCURRENCY windows at one time for a long range', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const calls: string[] = [];
+    const responses = await fetchCommissionWindows('1990-01-01', '2026-12-31', async (start) => {
+      calls.push(start);
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      inFlight -= 1;
+      return enabledResponse;
+    });
+
+    expect(calls.length).toBeGreaterThan(100);
+    expect(responses).toHaveLength(calls.length);
+    expect(maxInFlight).toBeLessThanOrEqual(COMMISSION_WINDOW_CONCURRENCY);
+    expect(calls[0]).toBe('1990-01-01');
+  });
+
+  it('stops after the first window when the restaurant has no rules', async () => {
+    const fetchWindow = vi.fn(async () => ({ data: { enabled: false }, error: null }));
+    const responses = await fetchCommissionWindows('2026-01-01', '2026-12-31', fetchWindow);
+
+    expect(fetchWindow).toHaveBeenCalledTimes(1);
+    expect(responses).toHaveLength(1);
+  });
+
+  it('stops after the first window with an error', async () => {
+    const fetchWindow = vi.fn(async () => ({ data: null, error: { code: '57014' } }));
+    const responses = await fetchCommissionWindows('2026-01-01', '2026-12-31', fetchWindow);
+
+    expect(fetchWindow).toHaveBeenCalledTimes(1);
+    expect(responses[0].error).toEqual({ code: '57014' });
+  });
+
+  it('stops at the first batch with an error', async () => {
+    let call = 0;
+    const fetchWindow = vi.fn(async () => {
+      call += 1;
+      return call === 2 ? { data: null, error: { code: '57014' } } : enabledResponse;
+    });
+    const responses = await fetchCommissionWindows('2020-01-01', '2026-12-31', fetchWindow);
+
+    expect(fetchWindow).toHaveBeenCalledTimes(1 + COMMISSION_WINDOW_CONCURRENCY);
+    expect(responses.some((response) => response.error)).toBe(true);
   });
 });

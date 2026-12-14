@@ -122,6 +122,28 @@ describe('useCommissionRules', () => {
   });
 });
 
+const LINE = {
+  business_date: '2026-12-01',
+  pos_employee_id: '17',
+  pos_employee_name: 'ANA',
+  employee_id: 'e1',
+  status: 'paid' as const,
+  item_name: 'Sm Rnd Custom',
+  quantity: 1,
+  net_sales: 10,
+  commission_cents: 100,
+};
+
+function linesResult(lines: (typeof LINE)[] = [], paidCents = 0) {
+  return {
+    enabled: true,
+    focus_connected: true,
+    focus_item_feed: true,
+    lines,
+    totals: { paid_cents: paidCents, unmatched_cents: 0, excluded_cents: 0, unknown_login_cents: 0 },
+  };
+}
+
 describe('RPC read hooks', () => {
   beforeEach(() => {
     mockSupabase.from.mockReset();
@@ -155,6 +177,7 @@ describe('RPC read hooks', () => {
   });
 
   it('useCommissionLines calls get_commission_lines without preview rules', async () => {
+    mockSupabase.rpc.mockResolvedValue({ data: linesResult(), error: null });
     const client = createClient();
     const { result } = renderHook(() => useCommissionLines(RID, '2026-12-01', '2026-12-07'), {
       wrapper: wrapperFor(client),
@@ -171,7 +194,7 @@ describe('RPC read hooks', () => {
     const thisValues: unknown[] = [];
     mockSupabase.rpc.mockImplementation(function (this: unknown) {
       thisValues.push(this);
-      return Promise.resolve({ data: { ok: true }, error: null });
+      return Promise.resolve({ data: linesResult(), error: null });
     });
     const client = createClient();
     const { result } = renderHook(() => useCommissionLines(RID, '2026-12-01', '2026-12-07'), {
@@ -181,22 +204,30 @@ describe('RPC read hooks', () => {
     expect(thisValues).toEqual([mockSupabase]);
   });
 
-  it('useCommissionPreview does not run when step 3 is closed', async () => {
-    const client = createClient();
-    const rules = [{ item_name: 'X', rate_type: 'flat' as const, rate: 3 }];
-    const { result } = renderHook(
-      () => useCommissionPreview(RID, '2026-11-30', '2026-12-06', rules, false),
-      { wrapper: wrapperFor(client) },
+  it('useCommissionLines splits a range of more than 93 days and merges the windows (F28)', async () => {
+    mockSupabase.rpc.mockImplementation((_fn: string, args: { p_start: string }) =>
+      Promise.resolve({
+        data: linesResult([{ ...LINE, business_date: args.p_start }], 100),
+        error: null,
+      }),
     );
-    await waitFor(() => expect(result.current.isFetching).toBe(false));
-    expect(mockSupabase.rpc).not.toHaveBeenCalled();
+    const client = createClient();
+    const { result } = renderHook(() => useCommissionLines(RID, '2026-01-01', '2026-04-30'), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const starts = mockSupabase.rpc.mock.calls.map((call) => (call[1] as { p_start: string }).p_start);
+    expect(starts).toEqual(['2026-01-01', '2026-04-04']);
+    expect(result.current.data?.lines.map((line) => line.business_date)).toEqual(['2026-01-01', '2026-04-04']);
+    expect(result.current.data?.totals.paid_cents).toBe(200);
+    expect(result.current.data?.enabled).toBe(true);
   });
 
-  it('useCommissionPreview sends the rules as p_preview_rules when open', async () => {
+  it('useCommissionPreview sends the rules as p_preview_rules', async () => {
     const client = createClient();
     const rules = [{ item_name: 'X', rate_type: 'flat' as const, rate: 3 }];
     const { result } = renderHook(
-      () => useCommissionPreview(RID, '2026-11-30', '2026-12-06', rules, true),
+      () => useCommissionPreview(RID, '2026-11-30', '2026-12-06', rules),
       { wrapper: wrapperFor(client) },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -211,7 +242,7 @@ describe('RPC read hooks', () => {
   it('useCommissionPreview does not run with no rules', async () => {
     const client = createClient();
     const { result } = renderHook(
-      () => useCommissionPreview(RID, '2026-11-30', '2026-12-06', [], true),
+      () => useCommissionPreview(RID, '2026-11-30', '2026-12-06', []),
       { wrapper: wrapperFor(client) },
     );
     await waitFor(() => expect(result.current.isFetching).toBe(false));
@@ -228,7 +259,7 @@ describe('RPC read hooks', () => {
     expect(mockSupabase.rpc).not.toHaveBeenCalled();
   });
 
-  it('useCommissionItemCandidates sends a null search for an empty string', async () => {
+  it('useCommissionItemCandidates omits the search for an empty string (NULL in SQL)', async () => {
     const client = createClient();
     const { result } = renderHook(
       () => useCommissionItemCandidates(RID, '2026-11-14', '  ', true),
@@ -238,7 +269,6 @@ describe('RPC read hooks', () => {
     expect(mockSupabase.rpc).toHaveBeenCalledWith('list_commission_item_candidates', {
       p_restaurant_id: RID,
       p_since: '2026-11-14',
-      p_search: null,
     });
   });
 
@@ -348,18 +378,43 @@ describe('save hooks', () => {
     });
     expect(mockSupabase.from).toHaveBeenCalledWith('pos_employee_links');
     expect(upsert).toHaveBeenCalledWith(
-      {
-        restaurant_id: RID,
-        pos_system: 'focus',
-        pos_employee_id: '17',
-        pos_employee_name: 'ANA',
-        employee_id: 'emp-1',
-        earns_commission: true,
-        effective_from: '-infinity',
-      },
+      [
+        {
+          restaurant_id: RID,
+          pos_system: 'focus',
+          pos_employee_id: '17',
+          pos_employee_name: 'ANA',
+          employee_id: 'emp-1',
+          earns_commission: true,
+          effective_from: '-infinity',
+        },
+      ],
       { onConflict: 'restaurant_id,pos_system,pos_employee_id,effective_from' },
     );
     expect(spy).toHaveBeenCalledWith({ queryKey: ['commissions', RID] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ['payroll', RID] });
+  });
+
+  it('useSavePosLink saves many links in one upsert and invalidates one time', async () => {
+    const { stub, upsert } = upsertStub();
+    mockSupabase.from.mockReturnValue(stub);
+    const client = createClient();
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useSavePosLink(RID), {
+      wrapper: wrapperFor(client),
+    });
+    const link = (id: string) => ({
+      pos_employee_id: id,
+      pos_employee_name: `N${id}`,
+      employee_id: `emp-${id}`,
+      earns_commission: true,
+      effective_from: '-infinity',
+    });
+    await act(async () => {
+      await result.current.mutateAsync([link('1'), link('2'), link('3')]);
+    });
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect((upsert.mock.calls[0] as unknown[])[0]).toHaveLength(3);
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 });

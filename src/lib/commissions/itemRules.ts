@@ -1,10 +1,17 @@
 /**
  * The rows of the Items tab and the state of the single rule dialog (D9).
  */
-import type { CommissionLine, CommissionRateType, CommissionRule, CommissionRuleInput } from '@/hooks/useCommissions';
+import type {
+  CommissionLine,
+  CommissionRateType,
+  CommissionRule,
+  CommissionRuleInput,
+  PreviewRule,
+} from '@/hooks/useCommissions';
 
-import { DATE_ONLY_RE } from '@/lib/dateOnly';
+import { DATE_ONLY_RE, formatDateOnly } from '@/lib/dateOnly';
 import { addDaysToDateStr } from '@/lib/restaurantClock';
+import { formatCurrency } from '@/utils/payrollCalculations';
 
 import { commissionItemKey, validateRate, type EditableRateType } from './ruleValidation';
 
@@ -18,6 +25,11 @@ export interface ItemRuleRow {
   rateType: EditableRateType;
   rate: number;
   effectiveFrom: string;
+  /**
+   * The latest `effective_from` of all versions of the item, a future one
+   * included. A change from an earlier date has no effect after this date.
+   */
+  latestEffectiveFrom: string;
   /** The count sold in the page period. `null` while the lines load. */
   soldThisPeriod: number | null;
   /** True when the 30-day lines show no sale of the item. */
@@ -85,6 +97,10 @@ export function buildItemRuleRows(
       rateType: version.rate_type,
       rate: Number(version.rate),
       effectiveFrom: version.effective_from,
+      latestEffectiveFrom: versions.reduce(
+        (latest, v) => (v.effective_from > latest ? v.effective_from : latest),
+        version.effective_from,
+      ),
       soldThisPeriod: periodSold ? (periodSold.get(itemKey) ?? 0) : null,
       noRecentSales: recentSold ? (recentSold.get(itemKey) ?? 0) <= 0 : false,
     });
@@ -92,17 +108,24 @@ export function buildItemRuleRows(
   return rows.sort((a, b) => a.itemName.localeCompare(b.itemName, undefined, { sensitivity: 'base' }));
 }
 
+/**
+ * The rules of the rows, for the 30-day sold count. The preview of
+ * `get_commission_lines` has no rule date limit (D3), so a rule that starts
+ * today or later still counts the sales before its start.
+ */
+export function recentSalesPreviewRules(rows: readonly ItemRuleRow[]): PreviewRule[] {
+  return rows.map((row) => ({ item_name: row.itemName, rate_type: row.rateType, rate: row.rate }));
+}
+
 /** The 30 business days that end today, for the "No sales" warning. */
 export function recentSalesRange(today: string): { start: string; end: string } {
   return { start: addDaysToDateStr(today, -(RECENT_SALES_DAYS - 1)), end: today };
 }
 
-const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
-
 /** The rate as text, for example "$2.00 per item" or "5% of sale". */
 export function formatRuleRate(type: EditableRateType, rate: number): string {
   if (type === 'flat') {
-    return `${USD.format(rate)} per item`;
+    return `${formatCurrency(Math.round(rate * 100))} per item`;
   }
   return `${rate}% of sale`;
 }
@@ -126,13 +149,18 @@ export interface RuleDialogForm {
   date: string;
 }
 
-/** The first values of the dialog. The date is the business date of today. */
+/**
+ * The first values of the dialog. The date is the business date of today, or
+ * the latest version date of the item when that date is later.
+ */
 export function ruleDialogDefaults(target: RuleDialogTarget, today: string): RuleDialogForm {
   if (target.mode === 'add') return { itemName: '', rateType: 'flat', rate: '', date: today };
+  const latest = target.row.latestEffectiveFrom;
+  const date = latest > today ? latest : today;
   if (target.mode === 'change') {
-    return { itemName: target.row.itemName, rateType: target.row.rateType, rate: String(target.row.rate), date: today };
+    return { itemName: target.row.itemName, rateType: target.row.rateType, rate: String(target.row.rate), date };
   }
-  return { itemName: target.row.itemName, rateType: 'off', rate: '', date: today };
+  return { itemName: target.row.itemName, rateType: 'off', rate: '', date };
 }
 
 export interface RuleDialogErrors {
@@ -153,8 +181,15 @@ export function isDateOnly(value: string): boolean {
 /**
  * Checks the dialog and builds the one rule version to save.
  * `blockedKeys` holds the keys of items with a current rule. Pass it only for "Add item".
+ * `notBefore` is the latest version date of the item ("Change rate", "Stop paying").
+ * A version from an earlier date would stop at that later version, so the
+ * dialog does not allow it. The same date replaces that version.
  */
-export function buildRuleDialogSave(form: RuleDialogForm, blockedKeys: ReadonlySet<string>): RuleDialogSave {
+export function buildRuleDialogSave(
+  form: RuleDialogForm,
+  blockedKeys: ReadonlySet<string>,
+  notBefore?: string,
+): RuleDialogSave {
   const errors: RuleDialogErrors = {};
   const itemName = form.itemName.trim();
   if (itemName === '') errors.item = 'Pick an item.';
@@ -168,6 +203,9 @@ export function buildRuleDialogSave(form: RuleDialogForm, blockedKeys: ReadonlyS
   }
 
   if (!isDateOnly(form.date)) errors.date = 'Enter a date.';
+  else if (notBefore && form.date < notBefore) {
+    errors.date = `Pick ${formatDateOnly(notBefore, 'MMM d, yyyy')} or later. A later change starts on that date.`;
+  }
 
   if (errors.item || errors.rate || errors.date) return { ok: false, errors };
   return {

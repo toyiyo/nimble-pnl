@@ -44,7 +44,7 @@ export function resolveLoginRow(
   employees: readonly SuggestableEmployee[],
   draft: LoginDraft = {},
 ): LoginMatchRow {
-  const hasLink = login.effective_from != null;
+  const hasLink = (login.effective_from ?? null) !== null;
   const savedEarns = login.earns_commission ?? true;
   const suggestedEmployeeId = hasLink
     ? null

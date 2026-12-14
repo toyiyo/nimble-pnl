@@ -110,7 +110,10 @@ export function RuleDialog({
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const result = buildRuleDialogSave(form, mode === 'add' ? ruleKeys : new Set());
+    const result =
+      target.mode === 'add'
+        ? buildRuleDialogSave(form, ruleKeys)
+        : buildRuleDialogSave(form, new Set(), target.row.latestEffectiveFrom);
     if ('errors' in result) {
       setErrors(result.errors);
       return;
@@ -225,7 +228,7 @@ export function RuleDialog({
                   id="rule-dialog-backdate"
                   className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20"
                 >
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-warning-strong" aria-hidden="true" />
                   <p className="text-[13px] text-foreground">This changes commission for sales already made.</p>
                 </div>
               )}

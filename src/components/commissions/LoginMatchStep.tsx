@@ -82,22 +82,23 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
     async (targets: LoginMatchRowState[]) => {
       const ids = targets.map((r) => r.login.pos_employee_id);
       setSaving(ids, true);
-      const results = await Promise.allSettled(targets.map((row) => saveLink.mutateAsync(linkInputForRow(row))));
-      setSaving(ids, false);
-      const savedIds = ids.filter((_, i) => results[i].status === 'fulfilled');
-      // The saved link is now the source of the row. Drop its draft.
-      setDrafts((prev) => {
-        const next = { ...prev };
-        for (const id of savedIds) delete next[id];
-        return next;
-      });
-      const failed = results.length - savedIds.length;
-      if (failed > 0) {
+      try {
+        // One upsert for all rows, so the reads refresh one time only.
+        await saveLink.mutateAsync(targets.map(linkInputForRow));
+        // The saved link is now the source of the row. Drop its draft.
+        setDrafts((prev) => {
+          const next = { ...prev };
+          for (const id of ids) delete next[id];
+          return next;
+        });
+      } catch {
         toast({
-          title: failed === 1 ? 'A match did not save' : `${failed} matches did not save`,
+          title: ids.length === 1 ? 'A match did not save' : `${ids.length} matches did not save`,
           description: 'Check your connection and try again.',
           variant: 'destructive',
         });
+      } finally {
+        setSaving(ids, false);
       }
     },
     [saveLink, setSaving, toast],

@@ -282,3 +282,175 @@ describe('loadPayrollPeriod', () => {
     expect(period.endDate.getDate()).toBe(22);
   });
 });
+
+// Commission lines (D7). The admin load reads them with `get_commission_lines`.
+interface LineInput {
+  date: string;
+  employeeId: string | null;
+  status: 'paid' | 'unmatched' | 'excluded' | 'unknown_login';
+  cents: number;
+  item?: string;
+  quantity?: number;
+}
+
+function commissionLine(line: LineInput) {
+  return {
+    business_date: line.date,
+    pos_employee_id: '17',
+    pos_employee_name: 'ANA',
+    employee_id: line.employeeId,
+    status: line.status,
+    item_name: line.item ?? 'Sm Rnd Custom',
+    quantity: line.quantity ?? 1,
+    net_sales: 10,
+    commission_cents: line.cents,
+  };
+}
+
+function commissionResult(lines: LineInput[], enabled = true) {
+  return {
+    data: {
+      enabled,
+      focus_connected: true,
+      focus_item_feed: true,
+      lines: lines.map(commissionLine),
+      totals: { paid_cents: 0, unmatched_cents: 0, excluded_cents: 0, unknown_login_cents: 0 },
+    },
+    error: null,
+  };
+}
+
+/** Days from `start` to `end`, both included. */
+function spanDays(start: string, end: string): number {
+  return (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000 + 1;
+}
+
+describe('loadPayrollPeriod commissions (D7)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('calls get_commission_lines for the period and pays only paid lines, grouped by employee', async () => {
+    const client = makeLaborStubClient(
+      {},
+      {
+        rpc: () =>
+          commissionResult([
+            { date: '2026-03-03', employeeId: 'e1', status: 'paid', cents: 1200, item: 'Sm Rnd Custom', quantity: 4 },
+            { date: '2026-03-04', employeeId: 'e1', status: 'paid', cents: 300, item: 'Lg Rnd', quantity: 1 },
+            { date: '2026-03-04', employeeId: 'e2', status: 'paid', cents: 500 },
+            { date: '2026-03-05', employeeId: 'e2', status: 'excluded', cents: 700 },
+            { date: '2026-03-05', employeeId: null, status: 'unmatched', cents: 900 },
+            { date: '2026-03-05', employeeId: null, status: 'unknown_login', cents: 1100 },
+          ]),
+      },
+    );
+    const { period } = await loadPayrollPeriod(client, { ...week, employees: [hourly('e1'), hourly('e2')] });
+
+    expect(client.rpcCalls).toEqual([
+      { fn: 'get_commission_lines', args: { p_restaurant_id: REST, p_start: '2026-03-02', p_end: '2026-03-08' } },
+    ]);
+    const e1 = period.employees.find((e) => e.employeeId === 'e1');
+    const e2 = period.employees.find((e) => e.employeeId === 'e2');
+    expect(e1?.commissionPay).toBe(1500);
+    expect(e1?.commissionItems).toEqual(
+      expect.arrayContaining([
+        { itemName: 'Sm Rnd Custom', quantity: 4, cents: 1200 },
+        { itemName: 'Lg Rnd', quantity: 1, cents: 300 },
+      ]),
+    );
+    expect(e2?.commissionPay).toBe(500);
+    expect(period.totalCommission).toBe(2000);
+    expect(period.commissionsEnabled).toBe(true);
+  });
+
+  it('splits a 120-day range into windows of 93 days or less and merges the lines', async () => {
+    const client = makeLaborStubClient(
+      {},
+      {
+        rpc: ({ args }) =>
+          commissionResult([{ date: String(args?.p_start), employeeId: 'e1', status: 'paid', cents: 100 }]),
+      },
+    );
+    const { period } = await loadPayrollPeriod(client, {
+      restaurantId: REST,
+      startDay: '2026-01-01',
+      endDay: '2026-04-30',
+      timeZone: CHICAGO,
+      employees: [hourly('e1')],
+    });
+
+    const windows = client.rpcCalls.map((call) => [String(call.args?.p_start), String(call.args?.p_end)]);
+    expect(windows.length).toBe(2);
+    expect(windows[0][0]).toBe('2026-01-01');
+    expect(windows[windows.length - 1][1]).toBe('2026-04-30');
+    let covered = 0;
+    windows.forEach(([start, end], index) => {
+      expect(spanDays(start, end)).toBeLessThanOrEqual(93);
+      expect(spanDays(start, end)).toBeGreaterThan(0);
+      if (index > 0) expect(spanDays(windows[index - 1][1], start)).toBe(2); // the next day, no gap
+      covered += spanDays(start, end);
+    });
+    expect(covered).toBe(120);
+    expect(period.employees[0].commissionPay).toBe(200);
+  });
+
+  it('keeps an inactive employee with commission and drops one without', async () => {
+    const gone = (id: string): LaborEmployee => ({
+      ...hourly(id),
+      status: 'inactive',
+      is_active: false,
+      deactivated_at: '2026-01-10T18:00:00Z',
+    });
+    const client = makeLaborStubClient(
+      {},
+      { rpc: () => commissionResult([{ date: '2026-03-03', employeeId: 'old1', status: 'paid', cents: 800 }]) },
+    );
+    const { period } = await loadPayrollPeriod(client, { ...week, employees: [gone('old1'), gone('old2')] });
+
+    expect(period.employees.map((e) => e.employeeId)).toEqual(['old1']);
+    expect(period.employees[0].commissionPay).toBe(800);
+  });
+
+  it('gives an empty commission map on 42501', async () => {
+    const client = makeLaborStubClient(
+      {},
+      { rpc: () => ({ data: null, error: { code: '42501', message: 'permission denied' } }) },
+    );
+    const { period } = await loadPayrollPeriod(client, { ...week, employees: [hourly('e1')] });
+
+    expect(period.employees[0].commissionPay).toBe(0);
+    expect(period.totalCommission).toBe(0);
+    expect(period.commissionsEnabled).toBe(false);
+  });
+
+  it.each([
+    ['22023', { code: '22023', message: 'range too long' }],
+    ['PGRST202', { code: 'PGRST202', message: 'function not found' }],
+    ['a timeout', { code: '57014', message: 'canceling statement due to statement timeout' }],
+    ['a network error', { message: 'TypeError: Failed to fetch' }],
+  ])('throws on %s', async (_label, error) => {
+    const client = makeLaborStubClient({}, { rpc: () => ({ data: null, error }) });
+    await expect(loadPayrollPeriod(client, { ...week, employees: [hourly('e1')] })).rejects.toBeTruthy();
+  });
+
+  it('sets commissionsEnabled from the RPC when no line is paid', async () => {
+    const client = makeLaborStubClient({}, { rpc: () => commissionResult([], true) });
+    const { period } = await loadPayrollPeriod(client, { ...week, employees: [hourly('e1')] });
+
+    expect(period.commissionsEnabled).toBe(true);
+    expect(period.totalCommission).toBe(0);
+  });
+
+  it('skips the RPC on a self-scoped load', async () => {
+    const client = makeLaborStubClient(
+      {},
+      { rpc: () => commissionResult([{ date: '2026-03-03', employeeId: 'e1', status: 'paid', cents: 800 }]) },
+    );
+    const { period } = await loadPayrollPeriod(client, { ...week, employees: [hourly('e1')], employeeId: 'e1' });
+
+    expect(client.rpcCalls).toHaveLength(0);
+    expect(period.employees[0].commissionPay).toBe(0);
+    expect(period.commissionsEnabled).toBe(false);
+  });
+});

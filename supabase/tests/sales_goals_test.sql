@@ -9,7 +9,7 @@
 -- sections 5.1, 5.2, 7.1, 8.2, and 11.
 -- ============================================================================
 BEGIN;
-SELECT plan(117);
+SELECT plan(118);
 
 -- ----------------------------------------------------------------------------
 -- Fixture: restaurant A with a legacy owner, manager, chef, and staff.
@@ -144,15 +144,17 @@ SELECT lives_ok(
 -- ----------------------------------------------------------------------------
 SET LOCAL ROLE authenticated;
 
--- Owner A creates a goal and tries to forge created_by.
+-- Owner A creates a goal and tries to forge created_by and the timestamps.
 SELECT set_config('request.jwt.claims',
   '{"sub":"5a1e0000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 
 SELECT lives_ok(
-  $$INSERT INTO public.sales_goals (id, restaurant_id, name, item_names, target_type, target_value, period, created_by)
+  $$INSERT INTO public.sales_goals (id, restaurant_id, name, item_names, target_type, target_value, period, created_by,
+                                    created_at, updated_at)
     VALUES ('5a1e0000-0000-0000-0000-00000000c001', '5a1e0000-0000-0000-0000-0000000000a1',
             'Wings', ARRAY['Wings 6pc', 'Wings 12pc'], 'units', 40, 'week',
-            '5a1e0000-0000-0000-0000-000000000005')$$,
+            '5a1e0000-0000-0000-0000-000000000005',
+            '2020-01-01 00:00:00+00', '2020-01-01 00:00:00+00')$$,
   'owner A inserts a goal'
 );
 
@@ -160,6 +162,12 @@ SELECT is(
   (SELECT created_by FROM public.sales_goals WHERE id = '5a1e0000-0000-0000-0000-00000000c001'),
   '5a1e0000-0000-0000-0000-000000000001'::uuid,
   'insert: created_by is auth.uid(), not the value the client sent'
+);
+
+SELECT ok(
+  (SELECT created_at = now() AND updated_at = now()
+     FROM public.sales_goals WHERE id = '5a1e0000-0000-0000-0000-00000000c001'),
+  'insert: created_at and updated_at are now(), not the values the client sent'
 );
 
 -- Owner A tries to move the goal and rewrite its history.
@@ -461,7 +469,9 @@ DELETE FROM public.sales_goals
 UPDATE public.restaurants SET timezone = 'America/Chicago'
  WHERE id = '5a1e0000-0000-0000-0000-0000000000a1';
 
--- Goals of restaurant A. created_at sets the output order.
+-- Goals of restaurant A. created_at sets the output order. The guard trigger
+-- sets created_at to now() on INSERT, so it is off for this fixture.
+ALTER TABLE public.sales_goals DISABLE TRIGGER sales_goals_guard;
 INSERT INTO public.sales_goals
   (id, restaurant_id, name, item_names, pos_system, target_type, target_value, period, is_active, created_at)
 VALUES
@@ -469,12 +479,13 @@ VALUES
   ('5a1e0000-0000-0000-0000-00000000d002', '5a1e0000-0000-0000-0000-0000000000a1', 'Burger units high', ARRAY['Burger'],          NULL,     'units',   5.01,  'week',  true,  now() - interval '9 minutes'),
   ('5a1e0000-0000-0000-0000-00000000d003', '5a1e0000-0000-0000-0000-0000000000a1', 'Burger share',      ARRAY['Burger'],          'square', 'percent', 37.5,  'week',  true,  now() - interval '8 minutes'),
   ('5a1e0000-0000-0000-0000-00000000d004', '5a1e0000-0000-0000-0000-0000000000a1', 'Burger share high', ARRAY['Burger'],          'square', 'percent', 37.51, 'week',  true,  now() - interval '7 minutes'),
-  ('5a1e0000-0000-0000-0000-00000000d005', '5a1e0000-0000-0000-0000-0000000000a1', 'Combo',             ARRAY['Burger', 'Fries'], NULL,     'units',   10,    'week',  true,  now() - interval '6 minutes'),
+  ('5a1e0000-0000-0000-0000-00000000d005', '5a1e0000-0000-0000-0000-0000000000a1', 'Combo',             ARRAY['Burger', 'Fries', 'Burger'], NULL,     'units',   10,    'week',  true,  now() - interval '6 minutes'),
   ('5a1e0000-0000-0000-0000-00000000d006', '5a1e0000-0000-0000-0000-0000000000a1', 'Toast burger',      ARRAY['Burger'],          'toast',  'units',   3,     'week',  true,  now() - interval '5 minutes'),
   ('5a1e0000-0000-0000-0000-00000000d007', '5a1e0000-0000-0000-0000-0000000000a1', 'Water',             ARRAY['Water'],           NULL,     'units',   1,     'week',  true,  now() - interval '4 minutes'),
   ('5a1e0000-0000-0000-0000-00000000d008', '5a1e0000-0000-0000-0000-0000000000a1', 'Clover share',      ARRAY['Burger'],          'clover', 'percent', 10,    'week',  true,  now() - interval '3 minutes'),
   ('5a1e0000-0000-0000-0000-00000000d009', '5a1e0000-0000-0000-0000-0000000000a1', 'Pie month',         ARRAY['Pie'],             'revel',  'units',   4,     'month', true,  now() - interval '2 minutes'),
   ('5a1e0000-0000-0000-0000-00000000d010', '5a1e0000-0000-0000-0000-0000000000a1', 'Archived',          ARRAY['Burger'],          NULL,     'units',   1,     'week',  false, now() - interval '1 minute');
+ALTER TABLE public.sales_goals ENABLE TRIGGER sales_goals_guard;
 
 -- quantity is NOT NULL today. Drop the constraint in this transaction only,
 -- so the test proves that SUM(COALESCE(quantity, 0)) gives 0 for NULL rows.
@@ -722,7 +733,7 @@ SELECT is(
 SELECT is(
   (public.sg_goal('p6', 'Combo') -> 'periods' -> 0 ->> 'units')::numeric,
   10::numeric,
-  'two items in one goal: Burger 5 + Fries 5 (the NULL item_type row counts)'
+  'two items in one goal: Burger 5 + Fries 5 (the NULL item_type row counts; the repeated Burger counts one time)'
 );
 
 SELECT ok(

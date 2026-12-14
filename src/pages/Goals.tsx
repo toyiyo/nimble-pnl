@@ -116,7 +116,8 @@ export default function Goals() {
         </div>
       );
     }
-    if (error) {
+    // A failed background refetch keeps the good data on screen.
+    if (error && !data) {
       return (
         <div
           role="alert"

@@ -29,7 +29,7 @@ import {
   type SalesGoalProgressData,
   type SaveSalesGoalInput,
 } from '@/hooks/useSalesGoals';
-import { restaurantToday } from '@/lib/salesGoals';
+import { getTodayInTimezone } from '@/lib/timezone';
 
 const RESTAURANT = 'rest-1';
 const TZ = 'America/New_York';
@@ -67,11 +67,12 @@ function makeGuardedUpdateChain(resolved: { data: unknown; error: unknown }) {
   return { update, select, eqCalls, eq: builder.eq as ReturnType<typeof vi.fn> };
 }
 
-/** update(row).eq('id', id) */
+/** update(row).eq('id', id).select('id') */
 function makeArchiveChain(resolved: { data: unknown; error: unknown }) {
-  const eq = vi.fn().mockResolvedValue(resolved);
+  const select = vi.fn().mockResolvedValue(resolved);
+  const eq = vi.fn(() => ({ select }));
   const update = vi.fn(() => ({ eq }));
-  return { update, eq };
+  return { update, eq, select };
 }
 
 const goalA = {
@@ -131,8 +132,47 @@ describe('useSalesGoalProgress', () => {
       p_periods: 6,
     });
     expect(result.current.data).toEqual(payload);
-    const today = restaurantToday(TZ);
+    const today = getTodayInTimezone(TZ);
     expect(client.getQueryData(salesGoalProgressKey(RESTAURANT, today))).toEqual(payload);
+  });
+
+  it('uses the America/Chicago date in the key for an invalid zone', async () => {
+    rpcMock.mockResolvedValue({ data: { today: '2026-12-14', goals: [] }, error: null });
+    const client = createClient();
+    const { result } = renderHook(() => useSalesGoalProgress(RESTAURANT, 'Not/AZone'), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const today = getTodayInTimezone('America/Chicago');
+    expect(client.getQueryData(salesGoalProgressKey(RESTAURANT, today))).toBeDefined();
+  });
+
+  it('moves the key to the new local date at midnight on an idle page', async () => {
+    // Fake only Date: waitFor needs the real timers.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // 04:59:30 UTC is 23:59:30 on 2026-12-14 in New York.
+      vi.setSystemTime(new Date('2026-12-15T04:59:30Z'));
+      rpcMock.mockResolvedValue({ data: { today: '2026-12-14', goals: [] }, error: null });
+      const client = createClient();
+      renderHook(() => useSalesGoalProgress(RESTAURANT, TZ), { wrapper: wrapperFor(client) });
+      await waitFor(() =>
+        expect(client.getQueryData(salesGoalProgressKey(RESTAURANT, '2026-12-14'))).toBeDefined(),
+      );
+
+      // One minute later the tab gets focus. useTodayInTimezone reads the new date.
+      vi.setSystemTime(new Date('2026-12-15T05:00:30Z'));
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+
+      await waitFor(() =>
+        expect(client.getQueryData(salesGoalProgressKey(RESTAURANT, '2026-12-15'))).toBeDefined(),
+      );
+      expect(rpcMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is disabled without view:goals', async () => {
@@ -335,7 +375,7 @@ describe('useSaveSalesGoal', () => {
 
 describe('useArchiveSalesGoal', () => {
   it('sets is_active = false on the goal id', async () => {
-    const chain = makeArchiveChain({ data: null, error: null });
+    const chain = makeArchiveChain({ data: [{ id: 'goal-a' }], error: null });
     fromMock.mockReturnValue({ update: chain.update });
 
     const { result } = renderHook(() => useArchiveSalesGoal(RESTAURANT), {
@@ -348,10 +388,29 @@ describe('useArchiveSalesGoal', () => {
     expect(fromMock).toHaveBeenCalledWith('sales_goals');
     expect(chain.update).toHaveBeenCalledWith({ is_active: false });
     expect(chain.eq).toHaveBeenCalledWith('id', 'goal-a');
+    expect(chain.select).toHaveBeenCalledWith('id');
+  });
+
+  it('zero rows back is an error and keeps the cache', async () => {
+    const chain = makeArchiveChain({ data: [], error: null });
+    fromMock.mockReturnValue({ update: chain.update });
+    const client = createClient();
+    const key = salesGoalProgressKey(RESTAURANT, '2026-12-14');
+    client.setQueryData<SalesGoalProgressData>(key, { today: '2026-12-14', goals: [goalA] });
+
+    const { result } = renderHook(() => useArchiveSalesGoal(RESTAURANT), {
+      wrapper: wrapperFor(client),
+    });
+    await act(async () => {
+      await result.current.mutateAsync('goal-a').catch(() => undefined);
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(client.getQueryData<SalesGoalProgressData>(key)?.goals).toHaveLength(1);
   });
 
   it('removes the goal from the cached progress, then invalidates', async () => {
-    const chain = makeArchiveChain({ data: null, error: null });
+    const chain = makeArchiveChain({ data: [{ id: 'goal-a' }], error: null });
     fromMock.mockReturnValue({ update: chain.update });
     const client = createClient();
     const key = salesGoalProgressKey(RESTAURANT, '2026-12-14');

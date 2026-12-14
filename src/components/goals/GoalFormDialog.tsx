@@ -19,11 +19,16 @@ import { Goal } from 'lucide-react';
 
 import { GoalItemPicker } from '@/components/goals/GoalItemPicker';
 import { useToast } from '@/hooks/use-toast';
-import { GoalConflictError, useSalesGoalItemOptions, useSaveSalesGoal } from '@/hooks/useSalesGoals';
+import {
+  GOAL_CONFLICT_MESSAGE,
+  GoalConflictError,
+  useSalesGoalItemOptions,
+  useSaveSalesGoal,
+} from '@/hooks/useSalesGoals';
 
 import type { GoalFormValues, GoalPeriod, GoalTargetType, SalesGoalProgress } from '@/lib/salesGoals';
 
-import { GOAL_NAME_MAX, posLabel, validateGoalForm } from '@/lib/salesGoals';
+import { GOAL_NAME_MAX, goalPosLabel, validateGoalForm } from '@/lib/salesGoals';
 
 // Create and edit form for one sales goal (design section 8.5).
 
@@ -105,6 +110,13 @@ export function GoalFormDialog({ open, onOpenChange, restaurantId, goal, onClose
   const posChoices = posSystem !== null && !posSystems.includes(posSystem) ? [...posSystems, posSystem] : posSystems;
   const isEdit = current.goalId !== undefined;
 
+  // Do not close while a save runs. Its result belongs to this form, and a
+  // reopened dialog must not get its toast, close, or conflict banner.
+  function handleOpenChange(next: boolean) {
+    if (!next && saveGoal.isPending) return;
+    onOpenChange(next);
+  }
+
   function setValues(patch: Partial<GoalFormValues>) {
     setForm((prev) => (prev ? { ...prev, values: { ...prev.values, ...patch } } : prev));
   }
@@ -147,7 +159,7 @@ export function GoalFormDialog({ open, onOpenChange, restaurantId, goal, onClose
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         onCloseAutoFocus={onCloseAutoFocus}
         className="flex flex-col max-w-lg max-h-[90vh] p-0 gap-0 border-border/40"
@@ -172,7 +184,7 @@ export function GoalFormDialog({ open, onOpenChange, restaurantId, goal, onClose
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 space-y-5">
             {conflict && (
               <div role="alert" className="p-3 rounded-lg border border-destructive/40 bg-destructive/10">
-                <p className="text-[13px] text-foreground">{new GoalConflictError().message}</p>
+                <p className="text-[13px] text-foreground">{GOAL_CONFLICT_MESSAGE}</p>
               </div>
             )}
 
@@ -220,10 +232,10 @@ export function GoalFormDialog({ open, onOpenChange, restaurantId, goal, onClose
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={ALL_POS}>{posLabel(null)}</SelectItem>
+                    <SelectItem value={ALL_POS}>{goalPosLabel(null)}</SelectItem>
                     {posChoices.map((value) => (
                       <SelectItem key={value} value={value}>
-                        {posLabel(value)}
+                        {goalPosLabel(value)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -301,7 +313,8 @@ export function GoalFormDialog({ open, onOpenChange, restaurantId, goal, onClose
             <Button
               type="button"
               variant="ghost"
-              onClick={() => onOpenChange(false)}
+              disabled={saveGoal.isPending}
+              onClick={() => handleOpenChange(false)}
               className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
             >
               Cancel

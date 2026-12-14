@@ -20,8 +20,8 @@ import type { ItemOption, ItemOptionRow } from '@/lib/salesGoals';
 import {
   filterItemOptions,
   formatNumber,
+  goalPosLabel,
   mergeItemOptions,
-  posLabel,
 } from '@/lib/salesGoals';
 import { cn } from '@/lib/utils';
 
@@ -115,7 +115,8 @@ function PickerBody({
             return (
               <CommandItem
                 key={option.name}
-                value={option.name}
+                // cmdk trims the value. The encoded name keeps "Latte" and "Latte " apart.
+                value={encodeURIComponent(option.name)}
                 onSelect={() => onToggle(option.name)}
                 className="cursor-pointer gap-2"
               >
@@ -137,7 +138,7 @@ function PickerBody({
                     key={pos}
                     className="text-[11px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground"
                   >
-                    {posLabel(pos)}
+                    {goalPosLabel(pos)}
                   </span>
                 ))}
               </CommandItem>
@@ -213,7 +214,8 @@ export function GoalItemPicker({
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-[--radix-popover-trigger-width] min-w-[280px] p-0" align="start">
-          <Command shouldFilter={false}>
+          {/* cmdk links the input to this label with aria-labelledby. */}
+          <Command shouldFilter={false} label="Search items">
             <CommandInput placeholder="Search items..." value={query} onValueChange={setQuery} />
             <CommandList className="max-h-72 overflow-y-auto">
               <PickerBody

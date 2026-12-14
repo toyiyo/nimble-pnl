@@ -308,6 +308,16 @@ describe('GoalFormDialog', () => {
     expect(screen.getByRole('button', { name: /Sav/ })).toBeDisabled();
   });
 
+  it('does not close on Cancel or Escape while the request runs', () => {
+    mockSave.isPending = true;
+    const { onOpenChange } = renderDialog({ goal: goal() });
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancel).toBeDisabled();
+    fireEvent.click(cancel);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
   it('calls onOpenChange(false) on Cancel', () => {
     const { onOpenChange } = renderDialog();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

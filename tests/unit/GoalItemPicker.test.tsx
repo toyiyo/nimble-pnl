@@ -77,6 +77,29 @@ describe('GoalItemPicker — options', () => {
     expect(options[0]).toHaveTextContent('Garden Salad');
   });
 
+  it('gives the search input an accessible name', async () => {
+    render(<Harness />);
+    await openPicker();
+    expect(screen.getByRole('combobox', { name: 'Search items' })).toBeInTheDocument();
+  });
+
+  it('keeps names that differ only in edge spaces apart for the keyboard', async () => {
+    const onChange = vi.fn();
+    render(
+      <Harness
+        rows={[
+          { item_name: 'Latte', pos_system: 'toast', units: 9 },
+          { item_name: 'Latte ', pos_system: 'toast', units: 3 },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const user = await openPicker();
+    await user.click(screen.getByPlaceholderText('Search items...'));
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(onChange).toHaveBeenLastCalledWith(['Latte ']);
+  });
+
   it('shows "No items match" when the search matches nothing', async () => {
     render(<Harness />);
     const user = await openPicker();

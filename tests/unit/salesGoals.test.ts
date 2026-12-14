@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  posLabel,
+  goalPosLabel,
   paceStatus,
   formatGoalHeadline,
   formatSecondaryLine,
@@ -8,7 +8,7 @@ import {
   mergeItemOptions,
   filterItemOptions,
   periodLabel,
-  restaurantToday,
+  resolveGoalTimeZone,
   type SalesGoalProgress,
   type SalesGoalPeriodProgress,
   type GoalFormValues,
@@ -55,25 +55,25 @@ function percentGoal(periodOverrides: Partial<SalesGoalPeriodProgress> = {}): Sa
   });
 }
 
-describe('posLabel', () => {
+describe('goalPosLabel', () => {
   it('maps each known POS value to its label', () => {
-    expect(posLabel('focus')).toBe('Focus');
-    expect(posLabel('shift4')).toBe('Shift4');
-    expect(posLabel('toast')).toBe('Toast');
-    expect(posLabel('square')).toBe('Square');
-    expect(posLabel('clover')).toBe('Clover');
-    expect(posLabel('revel')).toBe('Revel');
-    expect(posLabel('resy')).toBe('Resy');
-    expect(posLabel('manual')).toBe('Manual');
-    expect(posLabel('manual_upload')).toBe('Upload');
+    expect(goalPosLabel('focus')).toBe('Focus');
+    expect(goalPosLabel('shift4')).toBe('Shift4');
+    expect(goalPosLabel('toast')).toBe('Toast');
+    expect(goalPosLabel('square')).toBe('Square');
+    expect(goalPosLabel('clover')).toBe('Clover');
+    expect(goalPosLabel('revel')).toBe('Revel');
+    expect(goalPosLabel('resy')).toBe('Resy');
+    expect(goalPosLabel('manual')).toBe('Manual');
+    expect(goalPosLabel('manual_upload')).toBe('Upload');
   });
 
   it('shows an unknown value as is', () => {
-    expect(posLabel('lightspeed')).toBe('lightspeed');
+    expect(goalPosLabel('lightspeed')).toBe('lightspeed');
   });
 
   it('shows "All POS" for null', () => {
-    expect(posLabel(null)).toBe('All POS');
+    expect(goalPosLabel(null)).toBe('All POS');
   });
 });
 
@@ -243,6 +243,20 @@ describe('validateGoalForm', () => {
     );
   });
 
+  it('limits a units goal to the numeric(12,2) range', () => {
+    expect(validateGoalForm({ ...valid, targetValue: '9999999999' }).target).toBeUndefined();
+    expect(validateGoalForm({ ...valid, targetValue: '10000000000' }).target).toBe(
+      'Enter 9,999,999,999 or less.',
+    );
+  });
+
+  it('limits a percent goal to 2 decimals', () => {
+    const pct = { ...valid, targetType: 'percent' as const };
+    expect(validateGoalForm({ ...pct, targetValue: '12.34' }).target).toBeUndefined();
+    expect(validateGoalForm({ ...pct, targetValue: '0.29' }).target).toBeUndefined();
+    expect(validateGoalForm({ ...pct, targetValue: '12.345' }).target).toBe('Use 2 decimals or fewer.');
+  });
+
   it('does not check the target range without a goal type', () => {
     expect(validateGoalForm({ ...valid, targetType: '', targetValue: '2.5' }).target).toBeUndefined();
   });
@@ -353,28 +367,19 @@ describe('periodLabel', () => {
   });
 });
 
-describe('restaurantToday', () => {
-  // 2026-12-14 03:30 UTC is still 2026-12-13 in Chicago and Los Angeles.
-  const now = new Date('2026-12-14T03:30:00Z');
-
-  it('returns the local date in the time zone', () => {
-    expect(restaurantToday('America/Los_Angeles', now)).toBe('2026-12-13');
-    expect(restaurantToday('Asia/Tokyo', now)).toBe('2026-12-14');
+describe('resolveGoalTimeZone', () => {
+  it('keeps a valid zone', () => {
+    expect(resolveGoalTimeZone('America/Los_Angeles')).toBe('America/Los_Angeles');
+    expect(resolveGoalTimeZone('Asia/Tokyo')).toBe('Asia/Tokyo');
   });
 
   it('falls back to America/Chicago for an empty or missing zone', () => {
-    expect(restaurantToday('', now)).toBe('2026-12-13');
-    expect(restaurantToday(null, now)).toBe('2026-12-13');
-    expect(restaurantToday(undefined, now)).toBe('2026-12-13');
+    expect(resolveGoalTimeZone('')).toBe('America/Chicago');
+    expect(resolveGoalTimeZone(null)).toBe('America/Chicago');
+    expect(resolveGoalTimeZone(undefined)).toBe('America/Chicago');
   });
 
   it('falls back to America/Chicago for an invalid zone', () => {
-    expect(restaurantToday('Not/AZone', now)).toBe('2026-12-13');
-    // 05:30 UTC is 2026-12-13 in Chicago but 2026-12-14 in UTC.
-    expect(restaurantToday('Not/AZone', new Date('2026-12-14T05:30:00Z'))).toBe('2026-12-13');
-  });
-
-  it('uses the current time by default', () => {
-    expect(restaurantToday('UTC')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(resolveGoalTimeZone('Not/AZone')).toBe('America/Chicago');
   });
 });

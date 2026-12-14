@@ -19,9 +19,9 @@ import {
   formatNumber,
   formatSecondaryLine,
   formatShare,
+  goalPosLabel,
   paceStatus,
   periodLabel,
-  posLabel,
 } from '@/lib/salesGoals';
 import { cn } from '@/lib/utils';
 
@@ -79,7 +79,7 @@ export function GoalCard({ goal, canManage, onEdit, onArchive }: GoalCardProps) 
         <div className="min-w-0 space-y-1.5">
           <h2 className="text-[14px] font-medium text-foreground truncate">{goal.name}</h2>
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className={badgeClass}>{posLabel(goal.pos_system)}</span>
+            <span className={badgeClass}>{goalPosLabel(goal.pos_system)}</span>
             <span className={badgeClass}>{goal.period === 'week' ? 'Weekly' : 'Monthly'}</span>
           </div>
         </div>

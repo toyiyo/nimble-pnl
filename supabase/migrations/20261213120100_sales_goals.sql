@@ -38,7 +38,7 @@ COMMENT ON TABLE public.sales_goals IS
 
 -- ----------------------------------------------------------------------------
 -- 2. Guard trigger. It replaces the generic update_updated_at_column().
---    INSERT: created_by is the caller.
+--    INSERT: created_by is the caller. created_at and updated_at are now().
 --    UPDATE: restaurant_id, created_by, created_at do not change, and
 --    updated_at moves on every update (an archive too), so the version
 --    check in the save WHERE clause works.
@@ -50,7 +50,10 @@ SET search_path = ''
 AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
+    -- The client cannot set the author or the timestamps.
     NEW.created_by := auth.uid();
+    NEW.created_at := now();
+    NEW.updated_at := now();
   ELSE
     NEW.restaurant_id := OLD.restaurant_id;
     NEW.created_by    := OLD.created_by;
@@ -165,36 +168,55 @@ BEGIN
      WHERE g.restaurant_id = p_restaurant_id
        AND g.is_active
   ),
-  win AS (
-    SELECT COALESCE(bool_or(gl.period = 'week'), false)  AS has_week,
-           COALESCE(bool_or(gl.period = 'month'), false) AS has_month,
-           LEAST(
-             CASE WHEN bool_or(gl.period = 'week')
-                  THEN date_trunc('week', v_today::timestamp)::date - 7 * (p_periods - 1) END,
-             CASE WHEN bool_or(gl.period = 'month')
-                  THEN (date_trunc('month', v_today::timestamp)
-                        - make_interval(months => p_periods - 1))::date END
-           ) AS start_date
+  -- One row per goal and item. DISTINCT keeps the ANY semantics when an
+  -- array holds a name two times.
+  goal_items AS (
+    SELECT DISTINCT gl.id AS goal_id, n.item_name
       FROM goals gl
+     CROSS JOIN LATERAL unnest(gl.item_names) AS n(item_name)
   ),
+  goal_item_set AS (
+    SELECT DISTINCT gi.item_name FROM goal_items gi
+  ),
+  -- The earliest period start for each period kind, and the scan start.
+  win AS (
+    SELECT f.has_week, f.has_month, f.week_start, f.month_start,
+           LEAST(CASE WHEN f.has_week  THEN f.week_start  END,
+                 CASE WHEN f.has_month THEN f.month_start END) AS start_date
+      FROM (
+        SELECT COALESCE(bool_or(gl.period = 'week'), false)  AS has_week,
+               COALESCE(bool_or(gl.period = 'month'), false) AS has_month,
+               date_trunc('week', v_today::timestamp)::date - 7 * (p_periods - 1) AS week_start,
+               (date_trunc('month', v_today::timestamp)
+                 - make_interval(months => p_periods - 1))::date AS month_start
+          FROM goals gl
+      ) f
+  ),
+  -- One scan. An item that is in no goal folds into one NULL item row for
+  -- each day and POS: total_units still counts it, and no goal item can
+  -- match NULL. So the hash stays small on a large menu, and the totals
+  -- stay correct for every goal (design 7.1 step 8).
   sale_rows AS (
-    SELECT us.sale_date, us.pos_system, us.item_name,
+    SELECT us.sale_date, us.pos_system, gis.item_name,
            SUM(COALESCE(us.quantity, 0)) AS units
       FROM public.unified_sales us
+      LEFT JOIN goal_item_set gis ON gis.item_name = us.item_name
      WHERE us.restaurant_id = p_restaurant_id
        AND us.sale_date >= (SELECT w.start_date FROM win w)
        AND us.sale_date <= v_today
        AND us.adjustment_type IS NULL
        AND us.parent_sale_id IS NULL
        AND COALESCE(us.item_type, 'sale') = 'sale'
-     GROUP BY us.sale_date, us.pos_system, us.item_name
+     GROUP BY us.sale_date, us.pos_system, gis.item_name
   ),
+  -- Each branch reads only the days of its own period kind.
   buckets AS (
     SELECT 'week'::text AS period,
            date_trunc('week', r.sale_date::timestamp)::date AS period_start,
            r.pos_system, r.item_name, SUM(r.units) AS units
       FROM sale_rows r
      WHERE (SELECT w.has_week FROM win w)
+       AND r.sale_date >= (SELECT w.week_start FROM win w)
      GROUP BY 2, r.pos_system, r.item_name
     UNION ALL
     SELECT 'month'::text,
@@ -202,6 +224,7 @@ BEGIN
            r.pos_system, r.item_name, SUM(r.units)
       FROM sale_rows r
      WHERE (SELECT w.has_month FROM win w)
+       AND r.sale_date >= (SELECT w.month_start FROM win w)
      GROUP BY 2, r.pos_system, r.item_name
   ),
   totals AS (
@@ -224,14 +247,16 @@ BEGIN
               END AS period_start
      ) ps
   ),
+  -- A hash join on item_name, not a per-row ANY filter.
   unit_sums AS (
     SELECT p.goal_id, p.period_start, SUM(b.units) AS units
       FROM periods p
       JOIN goals gl ON gl.id = p.goal_id
+      JOIN goal_items gi ON gi.goal_id = p.goal_id
       JOIN buckets b
         ON b.period = gl.period
        AND b.period_start = p.period_start
-       AND b.item_name = ANY (gl.item_names)
+       AND b.item_name = gi.item_name
        AND (gl.pos_system IS NULL OR b.pos_system = gl.pos_system)
      GROUP BY p.goal_id, p.period_start
   ),

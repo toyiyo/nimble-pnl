@@ -157,6 +157,14 @@ describe('Goals page', () => {
     expect(mockRefetch).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the goal grid when a background refetch fails', () => {
+    setCapabilities(CHEF);
+    setQuery({ goals: [goal('g1', 'Waffle bowls')], error: new Error('network') });
+    render(<Goals />);
+    expect(screen.getByTestId('goals-grid')).toBeInTheDocument();
+    expect(screen.queryByText(/could not load goals/i)).not.toBeInTheDocument();
+  });
+
   it('shows the intro with a create button for a manager', () => {
     setCapabilities(MANAGER);
     setQuery({ goals: [] });

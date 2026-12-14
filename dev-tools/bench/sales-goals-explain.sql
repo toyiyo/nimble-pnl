@@ -6,7 +6,9 @@
 --     < dev-tools/bench/sales-goals-explain.sql
 --
 -- The script seeds one restaurant with 1,500 sale rows each day for 365 days
--- (547,500 rows), 3 POS values, and 3 monthly goals (one percent goal). About
+-- (547,500 rows), 400 item names, 3 POS values, and 3 monthly goals (one
+-- percent goal). A small menu hides the cost of the sale_rows hash, so keep
+-- 300 or more names. About
 -- 10% of the rows fail the goal predicate (tax adjustments and tip rows).
 -- It commits the seed and runs VACUUM ANALYZE, so the visibility map is set
 -- and an index-only scan can skip the heap. The last step deletes the seed.
@@ -22,8 +24,11 @@
 -- idx_unified_sales_goal_units.
 --
 -- Reference result (2026-12-14, local PG 17.6, 4 CPU, work_mem 4MB, warm
--- cache, median of 7 runs): 6 periods 128 ms, 12 periods 222 ms, item
--- options 39 ms. The HashAggregate of sale_rows takes about 70% of the time.
+-- cache, median of 5 runs, 400 item names): 6 periods 112 ms, 12 periods
+-- 236 ms. The earlier statement grouped every item name and gave 428 ms and
+-- 964 ms with a hash spill to disk. Other goal sets on the same seed:
+-- 1 weekly + 1 monthly goal of 30 items: 145 ms (6) and 352 ms (12).
+-- 20 mixed goals that hold all 400 names: 411 ms (6) and 897 ms (12).
 -- The run-to-run spread on a shared machine is about 1.7x.
 
 \set bench_rid '\'b5a1e500-0000-4000-8000-00000000be0c\''
@@ -40,7 +45,7 @@ BEGIN;
 INSERT INTO public.restaurants (id, name, timezone)
 VALUES (:bench_rid, 'Bench restaurant (sales goals)', 'America/Chicago');
 
--- 1,500 rows each day. 60 items, 3 POS values. Row n % 20 = 0 is a tax
+-- 1,500 rows each day. 400 items, 3 POS values. Row n % 20 = 0 is a tax
 -- adjustment and row n % 20 = 1 is a tip row: both fail the goal predicate.
 INSERT INTO public.unified_sales
   (restaurant_id, pos_system, external_order_id, item_name, quantity,
@@ -48,7 +53,7 @@ INSERT INTO public.unified_sales
 SELECT :bench_rid,
        (ARRAY['toast', 'square', 'clover'])[1 + (n % 3)],
        'bench-' || d || '-' || n,
-       'Item ' || lpad(((n * 7) % 60)::text, 2, '0'),
+       'Item ' || lpad(((n * 7) % 400)::text, 3, '0'),
        1 + (n % 4),
        CURRENT_DATE - d,
        CASE WHEN n % 20 = 0 THEN 'tax' END,
@@ -59,9 +64,9 @@ SELECT :bench_rid,
 INSERT INTO public.sales_goals
   (restaurant_id, name, item_names, pos_system, target_type, target_value, period)
 VALUES
-  (:bench_rid, 'Burgers', ARRAY['Item 01', 'Item 02', 'Item 03'], NULL,    'units',   5000, 'month'),
-  (:bench_rid, 'Toast drinks', ARRAY['Item 10', 'Item 11'],       'toast', 'units',   2000, 'month'),
-  (:bench_rid, 'Dessert share', ARRAY['Item 20', 'Item 21', 'Item 22', 'Item 23'], NULL, 'percent', 8, 'month');
+  (:bench_rid, 'Burgers', ARRAY['Item 001', 'Item 002', 'Item 003'], NULL,    'units',   5000, 'month'),
+  (:bench_rid, 'Toast drinks', ARRAY['Item 010', 'Item 011'],       'toast', 'units',   2000, 'month'),
+  (:bench_rid, 'Dessert share', ARRAY['Item 020', 'Item 021', 'Item 022', 'Item 023'], NULL, 'percent', 8, 'month');
 COMMIT;
 SET session_replication_role = DEFAULT;
 
@@ -79,36 +84,55 @@ PREPARE goal_progress(uuid, int, date) AS
      WHERE g.restaurant_id = $1
        AND g.is_active
   ),
-  win AS (
-    SELECT COALESCE(bool_or(gl.period = 'week'), false)  AS has_week,
-           COALESCE(bool_or(gl.period = 'month'), false) AS has_month,
-           LEAST(
-             CASE WHEN bool_or(gl.period = 'week')
-                  THEN date_trunc('week', $3::timestamp)::date - 7 * ($2 - 1) END,
-             CASE WHEN bool_or(gl.period = 'month')
-                  THEN (date_trunc('month', $3::timestamp)
-                        - make_interval(months => $2 - 1))::date END
-           ) AS start_date
+  -- One row per goal and item. DISTINCT keeps the ANY semantics when an
+  -- array holds a name two times.
+  goal_items AS (
+    SELECT DISTINCT gl.id AS goal_id, n.item_name
       FROM goals gl
+     CROSS JOIN LATERAL unnest(gl.item_names) AS n(item_name)
   ),
+  goal_item_set AS (
+    SELECT DISTINCT gi.item_name FROM goal_items gi
+  ),
+  -- The earliest period start for each period kind, and the scan start.
+  win AS (
+    SELECT f.has_week, f.has_month, f.week_start, f.month_start,
+           LEAST(CASE WHEN f.has_week  THEN f.week_start  END,
+                 CASE WHEN f.has_month THEN f.month_start END) AS start_date
+      FROM (
+        SELECT COALESCE(bool_or(gl.period = 'week'), false)  AS has_week,
+               COALESCE(bool_or(gl.period = 'month'), false) AS has_month,
+               date_trunc('week', $3::timestamp)::date - 7 * ($2 - 1) AS week_start,
+               (date_trunc('month', $3::timestamp)
+                 - make_interval(months => $2 - 1))::date AS month_start
+          FROM goals gl
+      ) f
+  ),
+  -- One scan. An item that is in no goal folds into one NULL item row for
+  -- each day and POS: total_units still counts it, and no goal item can
+  -- match NULL. So the hash stays small on a large menu, and the totals
+  -- stay correct for every goal (design 7.1 step 8).
   sale_rows AS (
-    SELECT us.sale_date, us.pos_system, us.item_name,
+    SELECT us.sale_date, us.pos_system, gis.item_name,
            SUM(COALESCE(us.quantity, 0)) AS units
       FROM public.unified_sales us
+      LEFT JOIN goal_item_set gis ON gis.item_name = us.item_name
      WHERE us.restaurant_id = $1
        AND us.sale_date >= (SELECT w.start_date FROM win w)
        AND us.sale_date <= $3
        AND us.adjustment_type IS NULL
        AND us.parent_sale_id IS NULL
        AND COALESCE(us.item_type, 'sale') = 'sale'
-     GROUP BY us.sale_date, us.pos_system, us.item_name
+     GROUP BY us.sale_date, us.pos_system, gis.item_name
   ),
+  -- Each branch reads only the days of its own period kind.
   buckets AS (
     SELECT 'week'::text AS period,
            date_trunc('week', r.sale_date::timestamp)::date AS period_start,
            r.pos_system, r.item_name, SUM(r.units) AS units
       FROM sale_rows r
      WHERE (SELECT w.has_week FROM win w)
+       AND r.sale_date >= (SELECT w.week_start FROM win w)
      GROUP BY 2, r.pos_system, r.item_name
     UNION ALL
     SELECT 'month'::text,
@@ -116,6 +140,7 @@ PREPARE goal_progress(uuid, int, date) AS
            r.pos_system, r.item_name, SUM(r.units)
       FROM sale_rows r
      WHERE (SELECT w.has_month FROM win w)
+       AND r.sale_date >= (SELECT w.month_start FROM win w)
      GROUP BY 2, r.pos_system, r.item_name
   ),
   totals AS (
@@ -138,14 +163,16 @@ PREPARE goal_progress(uuid, int, date) AS
               END AS period_start
      ) ps
   ),
+  -- A hash join on item_name, not a per-row ANY filter.
   unit_sums AS (
     SELECT p.goal_id, p.period_start, SUM(b.units) AS units
       FROM periods p
       JOIN goals gl ON gl.id = p.goal_id
+      JOIN goal_items gi ON gi.goal_id = p.goal_id
       JOIN buckets b
         ON b.period = gl.period
        AND b.period_start = p.period_start
-       AND b.item_name = ANY (gl.item_names)
+       AND b.item_name = gi.item_name
        AND (gl.pos_system IS NULL OR b.pos_system = gl.pos_system)
      GROUP BY p.goal_id, p.period_start
   ),

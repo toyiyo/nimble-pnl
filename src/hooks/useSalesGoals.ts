@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { usePermissions } from '@/hooks/usePermissions';
+import { useTodayInTimezone } from '@/hooks/useTodayInTimezone';
 
 import type {
   GoalPeriod,
@@ -10,7 +11,7 @@ import type {
 } from '@/lib/salesGoals';
 
 import { supabase } from '@/integrations/supabase/client';
-import { restaurantToday } from '@/lib/salesGoals';
+import { resolveGoalTimeZone } from '@/lib/salesGoals';
 
 // Data hooks for the item sales goals page (design section 8.2).
 
@@ -26,7 +27,7 @@ export interface SalesGoalProgressData {
 }
 
 /** The get_sales_goal_item_options result (design 7.2). */
-export interface SalesGoalItemOptionsData {
+interface SalesGoalItemOptionsData {
   items: ItemOptionRow[];
   pos_systems: string[];
 }
@@ -45,10 +46,13 @@ export interface SaveSalesGoalInput {
   loadedUpdatedAt?: string;
 }
 
+export const GOAL_CONFLICT_MESSAGE =
+  'Someone changed or archived this goal. Close and open it again to see the latest version.';
+
 /** The edit guard matched zero rows: another user changed or archived the goal. */
 export class GoalConflictError extends Error {
   constructor() {
-    super('Someone changed or archived this goal. Close and open it again to see the latest version.');
+    super(GOAL_CONFLICT_MESSAGE);
     this.name = 'GoalConflictError';
   }
 }
@@ -66,15 +70,16 @@ function progressPrefix(restaurantId: string | null | undefined) {
 }
 
 /**
- * Goal progress for the restaurant. The key holds the restaurant-local date,
- * so the cache entry changes at local midnight.
+ * Goal progress for the restaurant. The key holds the restaurant-local date.
+ * useTodayInTimezone checks the date each minute and on focus, so the key
+ * changes at local midnight on an idle page too (design 8.2).
  */
 export function useSalesGoalProgress(
   restaurantId: string | null | undefined,
   timeZone: string | null | undefined,
 ) {
   const { hasCapability } = usePermissions();
-  const today = restaurantToday(timeZone);
+  const today = useTodayInTimezone(resolveGoalTimeZone(timeZone));
 
   return useQuery({
     queryKey: salesGoalProgressKey(restaurantId, today),
@@ -118,7 +123,7 @@ export function useSaveSalesGoal(restaurantId: string | null | undefined) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (input: SaveSalesGoalInput): Promise<string> => {
+    mutationFn: async (input: SaveSalesGoalInput): Promise<void> => {
       const columns = {
         name: input.name,
         item_names: input.item_names,
@@ -129,12 +134,12 @@ export function useSaveSalesGoal(restaurantId: string | null | undefined) {
       };
 
       if (!input.id) {
-        const { data, error } = await supabase
+        const { error } = await supabase
           .from('sales_goals')
           .insert({ restaurant_id: restaurantId as string, ...columns })
           .select('id');
         if (error) throw error;
-        return data?.[0]?.id ?? '';
+        return;
       }
 
       if (!input.loadedUpdatedAt) throw new GoalConflictError();
@@ -147,23 +152,27 @@ export function useSaveSalesGoal(restaurantId: string | null | undefined) {
         .select('id');
       if (error) throw error;
       if (!data?.length) throw new GoalConflictError();
-      return input.id;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: progressPrefix(restaurantId) }),
   });
 }
 
-/** Archive a goal: is_active = false. The goal leaves the cache at once. */
+/**
+ * Archive a goal: is_active = false. The goal leaves the cache at once.
+ * Zero rows back (RLS refused the row, or the row is gone) is an error.
+ */
 export function useArchiveSalesGoal(restaurantId: string | null | undefined) {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (goalId: string): Promise<string> => {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('sales_goals')
         .update({ is_active: false })
-        .eq('id', goalId);
+        .eq('id', goalId)
+        .select('id');
       if (error) throw error;
+      if (!data?.length) throw new Error('The goal was not archived. Reload the page and try again.');
       return goalId;
     },
     onSuccess: (goalId) => {

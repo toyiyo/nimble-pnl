@@ -132,7 +132,7 @@ export function useHourExceptionMutations(restaurantId: string | null | undefine
         .select('id');
       if (error) throw error;
       // RLS can filter the row out. Then DELETE affects 0 rows and returns no error.
-      if (!data || data.length !== 1) throw new Error('The hour exception was not deleted');
+      if (data?.length !== 1) throw new Error('The hour exception was not deleted');
     },
     onSuccess: onSuccess('Hour exception deleted'),
     onError,

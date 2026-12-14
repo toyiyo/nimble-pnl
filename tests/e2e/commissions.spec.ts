@@ -155,7 +155,8 @@ test.describe('POS item commissions', () => {
 
     // ---- Payroll: the Commission column and the popover ----
     await page.goto(payrollUrl(dates.startDate, weekEnd));
-    await expect(page.getByRole('columnheader', { name: /Commission/ })).toBeVisible({ timeout: 15000 });
+    // The sortable header is a button inside the header cell.
+    await expect(page.getByRole('button', { name: 'Commission', exact: true })).toBeVisible({ timeout: 15000 });
 
     const mariaRow = page.getByRole('row').filter({ hasText: MARIA });
     const benRow = page.getByRole('row').filter({ hasText: BEN });
@@ -165,8 +166,7 @@ test.describe('POS item commissions', () => {
     await mariaRow.getByRole('button', { name: `Commission details for ${MARIA}` }).click();
     const popoverRow = page.getByRole('row').filter({ hasText: ITEM });
     await expect(popoverRow).toBeVisible();
-    await expect(popoverRow).toContainText('1');
-    await expect(popoverRow).toContainText('$5.00');
+    await expect(popoverRow.getByRole('cell')).toHaveText([ITEM, '1', '$5.00']);
     await page.keyboard.press('Escape');
 
     // ---- People tab: re-match Ben's POS name to Maria from this week ----

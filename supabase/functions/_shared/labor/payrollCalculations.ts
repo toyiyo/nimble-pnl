@@ -60,6 +60,21 @@ export interface ManualPayment {
   description?: string;
 }
 
+/** One day of commission for one item (D7). `cents` is the commission amount. */
+export interface CommissionDay {
+  date: string; // 'YYYY-MM-DD' business day
+  cents: number;
+  itemName: string;
+  quantity: number;
+}
+
+/** Commission summed by item name, for the Payroll popover (D8). */
+export interface CommissionItem {
+  itemName: string;
+  quantity: number;
+  cents: number;
+}
+
 export interface EmployeePayroll {
   employeeId: string;
   employeeName: string;
@@ -86,6 +101,9 @@ export interface EmployeePayroll {
   tipsPaidOut: number; // In cents - tips already paid out as cash
   tipsOwed: number; // In cents - tips still owed, max(0, totalTips - tipsPaidOut)
   totalPay: number; // In cents (grossPay + tipsOwed)
+  commissionPay: number; // In cents. Paid in full and included in grossPay.
+  commissionOtPremium: number; // In cents. Commission part of overtimePay plus doubleTimePay.
+  commissionItems: CommissionItem[]; // Commission grouped by item name
   incompleteShifts?: IncompleteShift[]; // Anomalies that need manager attention
 }
 
@@ -100,6 +118,8 @@ export interface PayrollPeriod {
   totalTips: number; // In cents
   totalTipsPaidOut: number; // In cents
   totalTipsOwed: number; // In cents
+  totalCommission: number; // In cents
+  commissionsEnabled: boolean; // True when at least one employee has commission days
 }
 
 /**
@@ -506,7 +526,9 @@ export function calculateEmployeePay(
   // calculateActualLaborCostForRange leaves this false. It groups the
   // punches by the restaurant-local week of the shift clock-in before the
   // call, and it gives that week as day tokens. It needs no second filter.
-  attributeToWindow: boolean = false
+  attributeToWindow: boolean = false,
+  // Commission days for this employee (D7). Old callers pass nothing.
+  commissionDays: CommissionDay[] = []
 ): EmployeePayroll {
   const compensationType = employee.compensation_type || 'hourly';
 
@@ -522,7 +544,11 @@ export function calculateEmployeePay(
   let contractorPay = 0;
   let dailyRatePay = 0;
   let daysWorked = 0;
+  let commissionOtPremium = 0;
   const allIncompleteShifts: IncompleteShift[] = [];
+
+  const commissionPay = commissionDays.reduce((sum, d) => sum + d.cents, 0);
+  const commissionItems = groupCommissionByItem(commissionDays);
 
   // Calculate based on compensation type
   if (compensationType === 'hourly') {
@@ -578,7 +604,15 @@ export function calculateEmployeePay(
 
     const totalPeriodHours = Array.from(hoursByDate.values()).reduce((sum, h) => sum + h, 0);
 
-    for (const weekDailyHours of hoursByWeek.values()) {
+    // Group the commission by the same week key as the hours (D7). A week
+    // with commission but no hours gets no premium.
+    const commissionByWeek = new Map<string, number>();
+    for (const day of commissionDays) {
+      const weekKey = weekStartDateStr(day.date);
+      commissionByWeek.set(weekKey, (commissionByWeek.get(weekKey) ?? 0) + day.cents);
+    }
+
+    for (const [weekKey, weekDailyHours] of hoursByWeek) {
       // Filter adjustments to only those whose punchDate falls within this week's dates
       const weekDates = new Set(Object.keys(weekDailyHours));
       const weekAdjustments = employeeAdjustments.filter(a => weekDates.has(a.punchDate));
@@ -596,6 +630,7 @@ export function calculateEmployeePay(
         hourlyRateCents: employee.hourly_rate,
         totalTipsCents: weekTips,
         adjustments: weekAdjustments,
+        commissionCents: commissionByWeek.get(weekKey) ?? 0,
       });
 
       totalRegularHours += otHours.regularHours;
@@ -607,6 +642,7 @@ export function calculateEmployeePay(
       regularPay += otPay.regularPay;
       overtimePay += otPay.overtimePay;
       doubleTimePay += otPay.doubleTimePay;
+      commissionOtPremium += otPay.commissionOtPremium;
     }
 
     allIncompleteShifts.push(...parsed.incompleteShifts);
@@ -652,7 +688,7 @@ export function calculateEmployeePay(
   // Calculate manual payments total
   const manualPaymentsTotal = manualPayments.reduce((sum, p) => sum + p.amount, 0);
 
-  const grossPay = regularPay + overtimePay + doubleTimePay + salaryPay + contractorPay + dailyRatePay + manualPaymentsTotal;
+  const grossPay = regularPay + overtimePay + doubleTimePay + salaryPay + contractorPay + dailyRatePay + manualPaymentsTotal + commissionPay;
   const tipsOwed = Math.max(0, tips - tipsPaidOut);
   const totalPay = grossPay + tipsOwed;
 
@@ -682,8 +718,25 @@ export function calculateEmployeePay(
     tipsPaidOut,
     tipsOwed,
     totalPay,
+    commissionPay,
+    commissionOtPremium,
+    commissionItems,
     incompleteShifts: allIncompleteShifts.length > 0 ? allIncompleteShifts : undefined,
   };
+}
+
+/**
+ * Sum commission days by item name, in first-seen order.
+ */
+function groupCommissionByItem(days: CommissionDay[]): CommissionItem[] {
+  const byItem = new Map<string, CommissionItem>();
+  for (const day of days) {
+    const item = byItem.get(day.itemName) ?? { itemName: day.itemName, quantity: 0, cents: 0 };
+    item.quantity += day.quantity;
+    item.cents += day.cents;
+    byItem.set(day.itemName, item);
+  }
+  return Array.from(byItem.values());
 }
 
 /**
@@ -761,7 +814,9 @@ export function calculatePayrollPeriod(
   manualPaymentsPerEmployee: Map<string, ManualPayment[]> = new Map(),
   tipPayoutsPerEmployee: Map<string, number> = new Map(),
   overtimeRules?: OTRules,
-  overtimeAdjustments: OvertimeAdjustment[] = []
+  overtimeAdjustments: OvertimeAdjustment[] = [],
+  // Commission days per employee id (D7). Old callers pass nothing.
+  commissionsPerEmployee: Map<string, CommissionDay[]> = new Map()
 ): PayrollPeriod {
   const employeePayrolls = employees.map(employee => {
     const punches = punchesPerEmployee.get(employee.id) || [];
@@ -769,7 +824,8 @@ export function calculatePayrollPeriod(
     const manualPayments = manualPaymentsPerEmployee.get(employee.id) || [];
     const tipsPaidOut = tipPayoutsPerEmployee.get(employee.id) || 0;
     // Pass period dates for salary/contractor calculations
-    return calculateEmployeePay(employee, punches, tips, timezone, startDate, endDate, manualPayments, tipsPaidOut, overtimeRules, overtimeAdjustments, true);
+    const commissionDays = commissionsPerEmployee.get(employee.id) || [];
+    return calculateEmployeePay(employee, punches, tips, timezone, startDate, endDate, manualPayments, tipsPaidOut, overtimeRules, overtimeAdjustments, true, commissionDays);
   });
 
   const totalRegularHours = employeePayrolls.reduce((sum, ep) => sum + ep.regularHours, 0);
@@ -779,6 +835,8 @@ export function calculatePayrollPeriod(
   const totalTips = employeePayrolls.reduce((sum, ep) => sum + ep.totalTips, 0);
   const totalTipsPaidOut = employeePayrolls.reduce((sum, ep) => sum + ep.tipsPaidOut, 0);
   const totalTipsOwed = employeePayrolls.reduce((sum, ep) => sum + ep.tipsOwed, 0);
+  const totalCommission = employeePayrolls.reduce((sum, ep) => sum + ep.commissionPay, 0);
+  const commissionsEnabled = Array.from(commissionsPerEmployee.values()).some(days => days.length > 0);
 
   return {
     startDate,
@@ -791,6 +849,8 @@ export function calculatePayrollPeriod(
     totalTips,
     totalTipsPaidOut,
     totalTipsOwed,
+    totalCommission,
+    commissionsEnabled,
   };
 }
 

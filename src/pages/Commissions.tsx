@@ -130,7 +130,11 @@ const Commissions = () => {
       </div>
     );
   } else if (view === 'setup') {
-    body = <CommissionSetup restaurantId={dataRestaurantId} canEdit={canEdit} />;
+    body = <CommissionSetup
+        restaurantId={dataRestaurantId}
+        timeZone={selectedRestaurant?.restaurant?.timezone}
+        canEdit={canEdit}
+      />;
   } else if (view === 'tabs' || view === 'tabs-read-only') {
     body = (
       <div className="space-y-4">

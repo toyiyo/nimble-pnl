@@ -11,6 +11,7 @@ import { commissionItemKey, validateSetupRules, type SetupRuleRow } from '@/lib/
 
 import { ItemCombobox } from './ItemCombobox';
 import { LoginMatchStep } from './LoginMatchStep';
+import { PayoutCheckStep } from './PayoutCheckStep';
 import { RuleRow } from './RuleRow';
 
 /** The days of sales that the item search and step 2 read (D9). */
@@ -25,6 +26,8 @@ interface PickedRow extends SetupRuleRow {
 
 interface CommissionSetupProps {
   restaurantId: string | undefined;
+  /** The restaurant IANA time zone. Step 3 dates use it (D9). */
+  timeZone: string | null | undefined;
   canEdit: boolean;
 }
 
@@ -84,8 +87,11 @@ function Step({ step, title, active, done, summary, onOpen, headingRef, children
   );
 }
 
-/** The first-visit setup (D9). Step 1 picks the items and their rates. Step 2 matches the POS names. */
-export function CommissionSetup({ restaurantId, canEdit }: Readonly<CommissionSetupProps>) {
+/**
+ * The first-visit setup (D9). Step 1 picks the items and their rates. Step 2 matches the POS names.
+ * Step 3 previews the payout and turns commissions on.
+ */
+export function CommissionSetup({ restaurantId, timeZone, canEdit }: Readonly<CommissionSetupProps>) {
   const [step, setStep] = useState<SetupStep>(1);
   const [maxStep, setMaxStep] = useState<SetupStep>(1);
   const [rows, setRows] = useState<PickedRow[]>([]);
@@ -143,7 +149,7 @@ export function CommissionSetup({ restaurantId, canEdit }: Readonly<CommissionSe
     rows.length === 1 ? `1 item: ${rows[0].item_name}` : `${rows.length} items: ${rows.map((r) => r.item_name).join(', ')}`;
 
   return (
-    <div aria-label="Set up commissions" role="region" data-testid="commissions-setup" className="rounded-xl border border-border/40 bg-background overflow-hidden">
+    <div aria-label="Set up commissions" role="region" data-testid="commissions-setup" className="rounded-xl border border-border/40 bg-background">
       <Step
         step={1}
         title="Pick the items"
@@ -223,7 +229,9 @@ export function CommissionSetup({ restaurantId, canEdit }: Readonly<CommissionSe
         headingRef={(el) => {
           headingRefs.current[3] = el;
         }}
-      />
+      >
+        <PayoutCheckStep restaurantId={restaurantId} timeZone={timeZone} rules={check.rules} canEdit={canEdit} />
+      </Step>
     </div>
   );
 }

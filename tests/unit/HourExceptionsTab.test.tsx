@@ -164,6 +164,27 @@ describe('HourExceptionsTab', () => {
     );
   });
 
+  // QA bug B1: a double-click on Save sent two inserts. The second insert got
+  // the 23505 duplicate error, and the dialog stayed open with an error toast.
+  it('sends one create when the user double-clicks Save', async () => {
+    render(<HourExceptionsTab restaurantId="r1" canManage />);
+    await userEvent.click(screen.getAllByRole('button', { name: /add exception/i })[0]);
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.dblClick(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(createMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows a new create after the first create fails', async () => {
+    render(<HourExceptionsTab restaurantId="r1" canManage />);
+    await userEvent.click(screen.getAllByRole('button', { name: /add exception/i })[0]);
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    const options = createMutate.mock.calls[0][1] as { onSettled?: () => void };
+    options.onSettled?.();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(createMutate).toHaveBeenCalledTimes(2);
+  });
+
   it('asks for confirmation before a delete and names the date', async () => {
     setList({ exceptions: ROWS });
     render(<HourExceptionsTab restaurantId="r1" canManage />);

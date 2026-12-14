@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Dialog,
@@ -79,12 +79,16 @@ export function HourExceptionDialog({
   const { create, update } = useHourExceptionMutations(restaurantId);
   const [form, setForm] = useState<HourExceptionForm>(() => initialForm(exception, defaultDate));
   const [touched, setTouched] = useState<Partial<Record<Field, boolean>>>({});
+  // A double-click submits twice before `isPending` re-renders. This ref
+  // blocks the second submit until the first mutation settles.
+  const submittingRef = useRef(false);
 
   // Reset the form each time the dialog opens or the target row changes.
   useEffect(() => {
     if (open) {
       setForm(initialForm(exception, defaultDate));
       setTouched({});
+      submittingRef.current = false;
     }
   }, [open, exception, defaultDate]);
 
@@ -104,8 +108,14 @@ export function HourExceptionDialog({
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!isValid || pending) return;
-    const options = { onSuccess: () => onOpenChange(false) };
+    if (!isValid || pending || submittingRef.current) return;
+    submittingRef.current = true;
+    const options = {
+      onSuccess: () => onOpenChange(false),
+      onSettled: () => {
+        submittingRef.current = false;
+      },
+    };
     if (exception) {
       update.mutate({ id: exception.id, form }, options);
     } else {

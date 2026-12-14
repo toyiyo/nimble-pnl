@@ -12,6 +12,7 @@ import { render, screen } from '@testing-library/react';
 import {
   ScheduleDayHeaderContent,
   TODAY_HEADER_CAP_RULE_CLASS,
+  hourExceptionHeaderAriaText,
 } from '@/pages/SchedulingDayHeaderContent';
 import { parseDateOnly } from '@/lib/dateOnly';
 
@@ -74,5 +75,96 @@ describe('ScheduleDayHeaderContent footer', () => {
   it('renders no footer by default', () => {
     render(<ScheduleDayHeaderContent day={OTHER_DAY} isToday={false} />);
     expect(screen.queryByText(/Labor/)).not.toBeInTheDocument();
+  });
+});
+
+// Hour exception pill. Design: docs/superpowers/specs/2026-11-28-restaurant-hour-exceptions-design.md
+describe('ScheduleDayHeaderContent hour exception pill', () => {
+  const base = {
+    id: 'ex-1',
+    restaurant_id: 'r-1',
+    exception_date: '2026-07-14',
+    open_time: null,
+    close_time: null,
+    label: null,
+    created_by: null,
+    created_at: '2026-07-01T00:00:00Z',
+    updated_at: '2026-07-01T00:00:00Z',
+  };
+
+  it('shows no pill when there is no exception', () => {
+    render(<ScheduleDayHeaderContent day={OTHER_DAY} isToday={false} />);
+    expect(screen.queryByText('Closed')).not.toBeInTheDocument();
+  });
+
+  it('shows a destructive "Closed" pill for a closed day', () => {
+    render(
+      <ScheduleDayHeaderContent day={OTHER_DAY} isToday={false} exception={{ ...base, kind: 'closed' }} />,
+    );
+    const pill = screen.getByText('Closed');
+    expect(pill).toHaveClass('bg-destructive/10', 'text-destructive-strong');
+  });
+
+  it('shows a warning "Closes 3:00 PM" pill for an early close', () => {
+    render(
+      <ScheduleDayHeaderContent
+        day={OTHER_DAY}
+        isToday={false}
+        exception={{ ...base, kind: 'early_close', close_time: '15:00:00' }}
+      />,
+    );
+    expect(screen.getByText('Closes 3:00 PM')).toHaveClass('bg-warning/10', 'text-warning-strong');
+  });
+
+  it('shows a warning "Opens 2:00 PM" pill for a late open', () => {
+    render(
+      <ScheduleDayHeaderContent
+        day={OTHER_DAY}
+        isToday={false}
+        exception={{ ...base, kind: 'late_open', open_time: '14:00:00' }}
+      />,
+    );
+    expect(screen.getByText('Opens 2:00 PM')).toHaveClass('bg-warning/10', 'text-warning-strong');
+  });
+
+  it('makes the pill focusable outside selection mode', () => {
+    render(
+      <ScheduleDayHeaderContent
+        day={OTHER_DAY}
+        isToday={false}
+        exception={{ ...base, kind: 'closed', label: 'Christmas' }}
+      />,
+    );
+    expect(screen.getByText('Closed')).toHaveAttribute('tabindex', '0');
+  });
+
+  it('does not make the pill focusable in selection mode', () => {
+    render(
+      <ScheduleDayHeaderContent
+        day={OTHER_DAY}
+        isToday={false}
+        emphasize
+        exception={{ ...base, kind: 'closed', label: 'Christmas' }}
+      />,
+    );
+    expect(screen.getByText('Closed')).not.toHaveAttribute('tabindex');
+  });
+});
+
+describe('hourExceptionHeaderAriaText', () => {
+  it('adds the exception text and the label', () => {
+    expect(
+      hourExceptionHeaderAriaText({ kind: 'closed', open_time: null, close_time: null, label: 'Christmas' }),
+    ).toBe(' Closed, Christmas.');
+  });
+
+  it('adds only the exception text when there is no label', () => {
+    expect(
+      hourExceptionHeaderAriaText({ kind: 'early_close', open_time: null, close_time: '15:00:00', label: null }),
+    ).toBe(' Closes 3:00 PM.');
+  });
+
+  it('returns an empty string when there is no exception', () => {
+    expect(hourExceptionHeaderAriaText(undefined)).toBe('');
   });
 });

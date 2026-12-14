@@ -102,7 +102,8 @@ export const commissionKeys = {
 
 async function callRpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
   // The generated RPC union does not accept a dynamic name, so cast once here.
-  const rpc = supabase.rpc as unknown as (
+  // Bind the method: supabase.rpc reads `this.rest`, so a bare call fails.
+  const rpc = supabase.rpc.bind(supabase) as unknown as (
     name: string,
     params: Record<string, unknown>,
   ) => Promise<{ data: unknown; error: unknown }>;

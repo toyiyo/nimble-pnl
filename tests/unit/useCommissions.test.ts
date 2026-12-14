@@ -167,6 +167,20 @@ describe('RPC read hooks', () => {
     });
   });
 
+  it('calls rpc with the supabase client as this (the real client reads this.rest)', async () => {
+    const thisValues: unknown[] = [];
+    mockSupabase.rpc.mockImplementation(function (this: unknown) {
+      thisValues.push(this);
+      return Promise.resolve({ data: { ok: true }, error: null });
+    });
+    const client = createClient();
+    const { result } = renderHook(() => useCommissionLines(RID, '2026-12-01', '2026-12-07'), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(thisValues).toEqual([mockSupabase]);
+  });
+
   it('useCommissionPreview does not run when step 3 is closed', async () => {
     const client = createClient();
     const rules = [{ item_name: 'X', rate_type: 'flat' as const, rate: 3 }];

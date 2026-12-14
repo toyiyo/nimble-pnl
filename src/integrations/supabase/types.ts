@@ -6889,6 +6889,59 @@ export type Database = {
           },
         ]
       }
+      sales_goals: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          is_active: boolean
+          item_names: string[]
+          name: string
+          period: string
+          pos_system: string | null
+          restaurant_id: string
+          target_type: string
+          target_value: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          item_names: string[]
+          name: string
+          period: string
+          pos_system?: string | null
+          restaurant_id: string
+          target_type: string
+          target_value: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          item_names?: string[]
+          name?: string
+          period?: string
+          pos_system?: string | null
+          restaurant_id?: string
+          target_type?: string
+          target_value?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sales_goals_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       schedule_change_logs: {
         Row: {
           after_data: Json | null
@@ -11068,6 +11121,10 @@ export type Database = {
         Args: { rc: Database["public"]["Tables"]["revel_connections"]["Row"] }
         Returns: boolean
       }
+      _sales_goal_local_today: {
+        Args: { p_restaurant_id: string }
+        Returns: string
+      }
       _sync_focus_to_unified_sales_impl: {
         Args: {
           p_end_date: string
@@ -12254,6 +12311,14 @@ export type Database = {
           item_count: number
           revenue: number
         }[]
+      }
+      get_sales_goal_item_options: {
+        Args: { p_restaurant_id: string }
+        Returns: Json
+      }
+      get_sales_goal_progress: {
+        Args: { p_periods?: number; p_restaurant_id: string }
+        Returns: Json
       }
       get_sales_trends: {
         Args: {

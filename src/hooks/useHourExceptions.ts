@@ -21,7 +21,7 @@ export function useHourExceptions(
   fromDate?: string,
   toDate?: string,
 ) {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['hour-exceptions', restaurantId, fromDate ?? 'all', toDate ?? 'all'],
     queryFn: async () => {
       let query = supabase
@@ -44,6 +44,7 @@ export function useHourExceptions(
     exceptions: data ?? NO_EXCEPTIONS,
     loading: isLoading,
     error,
+    refetch,
   };
 }
 

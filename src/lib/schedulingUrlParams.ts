@@ -1,6 +1,6 @@
 import type { GroupByMode } from '@/lib/scheduleGrouping';
 
-/** The six tabs of the Scheduling page. */
+/** The seven tabs of the Scheduling page. */
 export const SCHEDULING_TABS = [
   'schedule',
   'timeoff',
@@ -8,6 +8,7 @@ export const SCHEDULING_TABS = [
   'trades',
   'planner',
   'templates',
+  'hours',
 ] as const;
 export type SchedulingTab = (typeof SCHEDULING_TABS)[number];
 

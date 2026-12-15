@@ -144,11 +144,14 @@ INSERT INTO test_area_capability_at_level (area_key, level, capability) VALUES
   ('integrations', 'manage', 'manage:integrations'),
   ('reviews', 'view', 'view:reviews'),
   ('reviews', 'manage', 'view:reviews'),
-  ('reviews', 'manage', 'manage:reviews');
+  ('reviews', 'manage', 'manage:reviews'),
+  ('goals', 'view', 'view:goals'),
+  ('goals', 'manage', 'view:goals'),
+  ('goals', 'manage', 'manage:goals');
 
 -- ----------------------------------------------------------------------------
 -- Fixture 2: expected ROLE_CAPABILITIES per role, keyed by display name
--- (233 rows across 9 roles; Kiosk deliberately contributes zero rows since
+-- (240 rows across 9 roles; Kiosk deliberately contributes zero rows since
 -- ROLE_CAPABILITIES.kiosk = []).
 -- ----------------------------------------------------------------------------
 CREATE TEMP TABLE test_expected_capabilities (
@@ -213,6 +216,8 @@ INSERT INTO test_expected_capabilities (role_name, capability) VALUES
   ('Owner', 'manage:collaborators'),
   ('Owner', 'view:reviews'),
   ('Owner', 'manage:reviews'),
+  ('Owner', 'view:goals'),
+  ('Owner', 'manage:goals'),
   ('Owner', 'view:pay_rates'),
   ('Owner', 'view:employee_pii'),
   ('Manager', 'view:dashboard'),
@@ -268,6 +273,8 @@ INSERT INTO test_expected_capabilities (role_name, capability) VALUES
   ('Manager', 'manage:collaborators'),
   ('Manager', 'view:reviews'),
   ('Manager', 'manage:reviews'),
+  ('Manager', 'view:goals'),
+  ('Manager', 'manage:goals'),
   ('Manager', 'view:pay_rates'),
   ('Manager', 'view:employee_pii'),
   ('Operations Manager', 'view:dashboard'),
@@ -305,6 +312,8 @@ INSERT INTO test_expected_capabilities (role_name, capability) VALUES
   ('Operations Manager', 'view:settings'),
   ('Operations Manager', 'view:reviews'),
   ('Operations Manager', 'manage:reviews'),
+  ('Operations Manager', 'view:goals'),
+  ('Operations Manager', 'manage:goals'),
   ('Operations Manager', 'view:pay_rates'),
   ('Operations Manager', 'view:employee_pii'),
   ('Chef', 'view:dashboard'),
@@ -328,6 +337,7 @@ INSERT INTO test_expected_capabilities (role_name, capability) VALUES
   ('Chef', 'view:scheduling'),
   ('Chef', 'view:settings'),
   ('Chef', 'view:reviews'),
+  ('Chef', 'view:goals'),
   ('Employee (self-service)', 'view:settings'),
   ('Accountant', 'view:transactions'),
   ('Accountant', 'edit:transactions'),

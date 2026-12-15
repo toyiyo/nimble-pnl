@@ -178,7 +178,7 @@ vi.mock('@/integrations/supabase/client', () => ({
   },
 }));
 
-// Imported AFTER the mocks above so Tips.tsx picks up the mocked modules.
+// Import Tips after the mocks. Tips.tsx then uses the mocked modules.
 import { Tips } from '../../src/pages/Tips';
 
 const HANA_EDIT = { name: 'Edit tip amount for Hana Host' };
@@ -186,7 +186,7 @@ const BO_EDIT = { name: 'Edit tip amount for Bo Busser' };
 const hanaButton = () => screen.getByRole('button', HANA_EDIT);
 const boButton = () => screen.getByRole('button', BO_EDIT);
 
-function renderTips(queryClient: QueryClient) {
+function tipsPage(queryClient: QueryClient) {
   return (
     <QueryClientProvider client={queryClient}>
       <Tips />
@@ -202,7 +202,7 @@ describe('Tips page — hand edit on the review screen', () => {
   it('keeps a hand edit when the page renders again with a new punch array of equal values', async () => {
     const user = userEvent.setup();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const { rerender } = render(renderTips(queryClient));
+    const { rerender } = render(tipsPage(queryClient));
     await user.click(screen.getByRole('button', { name: 'Daily Entry' }));
     await user.click(screen.getByRole('button', { name: 'Resume test draft' }));
     expect(await screen.findByRole('button', HANA_EDIT)).toHaveTextContent('$50.00');
@@ -217,7 +217,7 @@ describe('Tips page — hand edit on the review screen', () => {
 
     // A refetch gives a new array with equal values.
     punchState.punches = [];
-    rerender(renderTips(queryClient));
+    rerender(tipsPage(queryClient));
 
     expect(hanaButton()).toHaveTextContent('$0.00');
     expect(boButton()).toHaveTextContent('$100.00');

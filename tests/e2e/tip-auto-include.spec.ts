@@ -146,8 +146,12 @@ test.describe('Tip auto-include', () => {
 
     await openReview(page);
 
+    // Wait for the final shares. The banner needs the hours of Bob from the punches.
+    // A reload before that point can delete the hand edit.
+    await expect(
+      page.getByText('1 person worked this period and was added to tips: Bob Newhire. Review before saving.'),
+    ).toBeVisible({ timeout: 10000 });
     const bobEdit = page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' });
-    // Wait for the final shares. A hand edit before that point can be lost.
     await expect(bobEdit).toHaveText('$50.00');
     await bobEdit.click();
     const amountInput = page.locator('input[type="number"][max="100"]');

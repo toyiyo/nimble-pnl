@@ -2,7 +2,7 @@
 
 Date: 2026-12-15
 Status: approved by the user in chat ("yes, fix the tip bug in a separate PR").
-Phase 2.5 review: folded in (section 8).
+Phase 2.5 review: the findings and decisions are in section 8.
 
 ## 1. Problem
 
@@ -60,7 +60,7 @@ in percentage mode uses `previewShares`. The screen fix covers both.
 (`src/pages/Tips.tsx:1206`). The screen mounts again and drops the hand
 edit on purpose. The fix must keep this behavior.
 
-A related bug is fixed before. Lesson `[2026-06-04]` in
+An earlier change fixed a related bug. Lesson `[2026-06-04]` in
 `memory/lessons.md:609` protects typed hours. It does not protect a hand
 edit of an amount on the review screen.
 

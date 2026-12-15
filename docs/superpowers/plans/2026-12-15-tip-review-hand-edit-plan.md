@@ -96,4 +96,4 @@ Files: `tests/e2e/tip-auto-include.spec.ts`.
 
 Covered by `tests/e2e/tip-auto-include.spec.ts:143`. It edits Bob to $0,
 clicks Approve, and expects the "Add them" dialog. The unit and page tests
-pin the rerender order, which Playwright cannot force at one exact moment.
+check the rerender order, which Playwright cannot force at one exact moment.

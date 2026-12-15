@@ -12,7 +12,7 @@ function makeShares(samCents: number, alexCents: number): TipShare[] {
   ];
 }
 
-function makeProps(initialShares: TipShare[], onApprove = vi.fn()) {
+function makeProps(initialShares: TipShare[], onApprove = vi.fn<(shares: TipShare[]) => void>()) {
   return {
     totalTipsCents: 10000,
     initialShares,
@@ -22,12 +22,13 @@ function makeProps(initialShares: TipShare[], onApprove = vi.fn()) {
   };
 }
 
-const samButton = () => screen.getByRole('button', { name: 'Edit tip amount for Server Sam' });
-const alexButton = () => screen.getByRole('button', { name: 'Edit tip amount for Server Alex' });
+const editButton = (name: string) => screen.getByRole('button', { name: `Edit tip amount for ${name}` });
+const samButton = () => editButton('Server Sam');
+const alexButton = () => editButton('Server Alex');
 
 /** Set the tip of one employee to a dollar value and close the input with Enter. */
 async function handEdit(user: ReturnType<typeof userEvent.setup>, name: string, dollars: string) {
-  await user.click(screen.getByRole('button', { name: `Edit tip amount for ${name}` }));
+  await user.click(editButton(name));
   const input = screen.getByRole('spinbutton');
   await user.clear(input);
   await user.type(input, `${dollars}{Enter}`);
@@ -49,7 +50,7 @@ describe('TipReviewScreen hand edit', () => {
 
   it('approves the hand-edited amounts after a rerender with equal values', async () => {
     const user = userEvent.setup();
-    const onApprove = vi.fn();
+    const onApprove = vi.fn<(shares: TipShare[]) => void>();
     const { rerender } = render(<TipReviewScreen {...makeProps(makeShares(5000, 5000), onApprove)} />);
 
     await handEdit(user, 'Server Sam', '0');
@@ -57,7 +58,7 @@ describe('TipReviewScreen hand edit', () => {
     await user.click(screen.getByRole('button', { name: 'Approve tips' }));
 
     expect(onApprove).toHaveBeenCalledTimes(1);
-    const approved = onApprove.mock.calls[0][0] as TipShare[];
+    const approved = onApprove.mock.calls[0][0];
     // rebalanceAllocations can change the order, so match each amount to its employee.
     const byEmployee = Object.fromEntries(approved.map((s) => [s.employeeId, s.amountCents]));
     expect(byEmployee).toEqual({ '1': 0, '2': 10000 });

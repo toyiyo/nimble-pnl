@@ -58,7 +58,9 @@ describe('TipReviewScreen hand edit', () => {
 
     expect(onApprove).toHaveBeenCalledTimes(1);
     const approved = onApprove.mock.calls[0][0] as TipShare[];
-    expect(approved.map((s) => s.amountCents)).toEqual([0, 10000]);
+    // rebalanceAllocations can change the order, so match each amount to its employee.
+    const byEmployee = Object.fromEntries(approved.map((s) => [s.employeeId, s.amountCents]));
+    expect(byEmployee).toEqual({ '1': 0, '2': 10000 });
   });
 
   it('shows the new amounts when the parent sends different values', async () => {

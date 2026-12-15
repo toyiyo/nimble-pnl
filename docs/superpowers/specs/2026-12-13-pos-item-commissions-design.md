@@ -208,6 +208,23 @@ commissions pays one index probe on each payroll load.
 The plan in Phase 3 gets `EXPLAIN (ANALYZE, BUFFERS)` output for the largest
 Focus restaurant, for 14 days and 93 days.
 
+**Local measurement (revision 3, 2026-12-15).** The production MCP was not
+available, so a synthetic restaurant was seeded in the local database (rolled
+back after): 600 checks a day, 5 item lines a check, 93 days, 279,000 lines,
+200 item names, 20 logins. The call used 25 preview rules, so no early exit.
+Times are warm, as the `authenticated` role (statement timeout 8 s):
+
+| Range | Time | Lines out |
+|---|---|---|
+| 14 days | 0.25 s | 3,657 |
+| 93 days | 1.6 s | 24,160 |
+
+`commission_item_key` is not inlined (it has `SET search_path`). Over the 93
+days it costs 262 ms, against 120 ms for the same expression inline. The gain
+is at most about 10-15 %, so the function stays. Run
+`docs/superpowers/plans/2026-12-13-pos-item-commissions-query-cost.sql` on
+production before a large restaurant turns commissions on.
+
 **Amount.**
 - `net = GREATEST(foi.price - abs(foi.discount_amount), 0)` (U2, F4).
 - `flat`: `rate` times the count of lines with `net > 0`. A full comp is not a

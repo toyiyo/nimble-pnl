@@ -122,6 +122,9 @@ export interface PayrollPeriod {
   // True when an employee has commission days. The admin payroll load also
   // sets it when the restaurant has commission rules (get_commission_lines).
   commissionsEnabled: boolean;
+  // In cents. Commission on sales with no employee match (unmatched or unknown
+  // POS login). Payroll does not pay it. Only the admin load sets it.
+  unpaidCommissionCents?: number;
 }
 
 /**

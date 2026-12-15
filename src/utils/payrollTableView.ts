@@ -1,4 +1,4 @@
-import type { EmployeePayroll } from '@/utils/payrollCalculations';
+import { formatCurrency, type EmployeePayroll } from '@/utils/payrollCalculations';
 
 export type PayrollSortKey =
   | 'name' | 'position' | 'area' | 'rate'
@@ -180,6 +180,18 @@ export function showCommissionColumn(
   if (!period) return false;
   if (period.commissionsEnabled) return true;
   return period.employees.some((r) => r.commissionPay !== 0);
+}
+
+/**
+ * The Payroll warning for commission that no employee gets (well-architected
+ * R2): sales with no employee match. Null when there is nothing to show.
+ */
+export function unpaidCommissionNotice(
+  period: { commissionsEnabled?: boolean; unpaidCommissionCents?: number } | null | undefined,
+): string | null {
+  const cents = period?.unpaidCommissionCents ?? 0;
+  if (!period?.commissionsEnabled || cents <= 0) return null;
+  return `${formatCurrency(cents)} of commission is not paid: some POS sales have no employee match. Payroll and the Gusto file leave it out.`;
 }
 
 /** Number of visible Payroll table columns, for a full-width `colSpan`. */

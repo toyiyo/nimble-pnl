@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   showCommissionColumn,
+  unpaidCommissionNotice,
   payrollColumnCount,
   PAYROLL_BASE_COLUMN_COUNT,
 } from '@/utils/payrollTableView';
@@ -66,5 +67,20 @@ describe('commissionsPageHref', () => {
       end: new Date(2026, 11, 13),
     });
     expect(href).toBe('/payroll/commissions?tab=payouts&period=custom&start=2026-12-01&end=2026-12-13');
+  });
+});
+
+describe('unpaidCommissionNotice (well-architected R2)', () => {
+  it('names the unpaid amount when commissions are on', () => {
+    expect(unpaidCommissionNotice({ commissionsEnabled: true, unpaidCommissionCents: 1250 })).toBe(
+      '$12.50 of commission is not paid: some POS sales have no employee match. Payroll and the Gusto file leave it out.',
+    );
+  });
+
+  it('is null when nothing is unpaid, the value is missing, or commissions are off', () => {
+    expect(unpaidCommissionNotice({ commissionsEnabled: true, unpaidCommissionCents: 0 })).toBeNull();
+    expect(unpaidCommissionNotice({ commissionsEnabled: true })).toBeNull();
+    expect(unpaidCommissionNotice({ commissionsEnabled: false, unpaidCommissionCents: 500 })).toBeNull();
+    expect(unpaidCommissionNotice(null)).toBeNull();
   });
 });

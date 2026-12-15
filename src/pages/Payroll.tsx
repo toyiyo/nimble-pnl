@@ -21,7 +21,7 @@ import {
   EmployeePayroll,
 } from '@/utils/payrollCalculations';
 import { commissionsPageHref, parsePayrollPeriodParams, payrollPeriodToParams, type PayrollPeriod } from '@/utils/payrollPeriodParams';
-import { sortPayrollRows, groupPayrollRows, computePayrollTotals, regularPayDisplayValue, showCommissionColumn, payrollColumnCount, type PayrollSortKey, type SortDirection, type PayrollGroupMode } from '@/utils/payrollTableView';
+import { sortPayrollRows, groupPayrollRows, computePayrollTotals, regularPayDisplayValue, showCommissionColumn, unpaidCommissionNotice, payrollColumnCount, type PayrollSortKey, type SortDirection, type PayrollGroupMode } from '@/utils/payrollTableView';
 import { isPerJobContractor } from '@/utils/compensationCalculations';
 import {
   rollupAuditRowsByEmployee,
@@ -191,6 +191,7 @@ const Payroll = () => {
   const showCommission = showCommissionColumn(payrollPeriod);
   const columnCount = payrollColumnCount(showCommission);
   const commissionsHref = commissionsPageHref(period);
+  const unpaidCommission = unpaidCommissionNotice(payrollPeriod);
 
   const { employees } = useEmployees(restaurantId);
 
@@ -774,6 +775,22 @@ const Payroll = () => {
             <p className="text-destructive">Error loading payroll: {error.message}</p>
           </CardContent>
         </Card>
+      )}
+
+      {/* Commission that no employee gets: POS sales with no employee match */}
+      {unpaidCommission && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-warning/10 border border-warning/20"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-warning-strong" aria-hidden="true" />
+            <p className="text-[13px] text-foreground">{unpaidCommission}</p>
+          </div>
+          <Button asChild variant="outline" size="sm" className="h-8 text-[13px]">
+            <Link to={commissionsHref}>Match POS names</Link>
+          </Button>
+        </div>
       )}
 
       {/* Payroll Table */}

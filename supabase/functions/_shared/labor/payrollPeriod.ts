@@ -143,6 +143,7 @@ interface CommissionLineRow {
 interface CommissionLinesResult {
   enabled?: boolean;
   lines?: CommissionLineRow[];
+  totals?: { unmatched_cents?: number; unknown_login_cents?: number };
 }
 
 interface RpcResponse {
@@ -154,6 +155,8 @@ interface PaidCommissions {
   perEmployee: Map<string, CommissionDay[]>;
   /** True when one window says the restaurant has commission rules. */
   enabled: boolean;
+  /** Cents of the `unmatched` and `unknown_login` lines: earned, not paid. */
+  unpaidCents: number;
 }
 
 /**
@@ -259,7 +262,7 @@ async function loadPaidCommissions(
 
   const perEmployee = new Map<string, CommissionDay[]>();
   if (responses.some((response) => NO_COMMISSION_CODES.has(response.error?.code ?? ''))) {
-    return { perEmployee, enabled: false };
+    return { perEmployee, enabled: false, unpaidCents: 0 };
   }
   const failed = responses.find((response) => response.error);
   if (failed?.error) {
@@ -268,8 +271,10 @@ async function loadPaidCommissions(
   }
 
   let enabled = false;
+  let unpaidCents = 0;
   responses.forEach(({ data }) => {
     if (data?.enabled) enabled = true;
+    unpaidCents += Number(data?.totals?.unmatched_cents ?? 0) + Number(data?.totals?.unknown_login_cents ?? 0);
     (data?.lines ?? []).forEach((line) => {
       if (line.status !== 'paid' || !line.employee_id) return;
       const day: CommissionDay = {
@@ -283,7 +288,7 @@ async function loadPaidCommissions(
       else perEmployee.set(line.employee_id, [day]);
     });
   });
-  return { perEmployee, enabled };
+  return { perEmployee, enabled, unpaidCents };
 }
 
 /** A numeric DB value as a number, or `null` for a SQL NULL (or a missing key). */
@@ -404,7 +409,7 @@ export async function loadPayrollPeriod(
       // Commission lines (D7). A self-scoped load skips the RPC: staff see
       // the note from `restaurant_has_commissions` instead (U8).
       employeeId !== undefined
-        ? Promise.resolve<PaidCommissions>({ perEmployee: new Map(), enabled: false })
+        ? Promise.resolve<PaidCommissions>({ perEmployee: new Map(), enabled: false, unpaidCents: 0 })
         : loadPaidCommissions(client, restaurantId, startDay, endDay),
     ]);
 
@@ -513,6 +518,7 @@ export async function loadPayrollPeriod(
   );
   // The restaurant has commissions on even when no line in the period is paid.
   if (commissions.enabled) period.commissionsEnabled = true;
+  period.unpaidCommissionCents = commissions.unpaidCents;
 
   const capped =
     punchesRead.capped ||

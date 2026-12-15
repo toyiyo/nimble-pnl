@@ -312,14 +312,19 @@ function commissionLine(line: LineInput) {
   };
 }
 
-function commissionResult(lines: LineInput[], enabled = true) {
+function commissionResult(lines: LineInput[], enabled = true, unpaid = { unmatched: 0, unknownLogin: 0 }) {
   return {
     data: {
       enabled,
       focus_connected: true,
       focus_item_feed: true,
       lines: lines.map(commissionLine),
-      totals: { paid_cents: 0, unmatched_cents: 0, excluded_cents: 0, unknown_login_cents: 0 },
+      totals: {
+        paid_cents: 0,
+        unmatched_cents: unpaid.unmatched,
+        excluded_cents: 0,
+        unknown_login_cents: unpaid.unknownLogin,
+      },
     },
     error: null,
   };
@@ -436,6 +441,20 @@ describe('loadPayrollPeriod commissions (D7)', () => {
   ])('throws on %s', async (_label, error) => {
     const client = makeLaborStubClient({}, { rpc: () => ({ data: null, error }) });
     await expect(loadPayrollPeriod(client, { ...week, employees: [hourly('e1')] })).rejects.toBeTruthy();
+  });
+
+  it('sums the unmatched and unknown-login cents of every window into unpaidCommissionCents', async () => {
+    const client = makeLaborStubClient({}, { rpc: () => commissionResult([], true, { unmatched: 700, unknownLogin: 50 }) });
+    const { period } = await loadPayrollPeriod(client, {
+      restaurantId: REST,
+      startDay: '2026-01-01',
+      endDay: '2026-04-30',
+      timeZone: CHICAGO,
+      employees: [hourly('e1')],
+    });
+
+    expect(client.rpcCalls.length).toBe(2);
+    expect(period.unpaidCommissionCents).toBe(1500);
   });
 
   it('sets commissionsEnabled from the RPC when no line is paid', async () => {

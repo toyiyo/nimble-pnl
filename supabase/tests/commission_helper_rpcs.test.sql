@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Tests for the commission helper RPCs (design D4, D5, D7 staff path)
--- Migration: 20261213120200_commission_helper_rpcs.sql
+-- Migration: 20261215120200_commission_helper_rpcs.sql
 --
 -- - list_pos_logins (D4): view:payroll.
 -- - list_commission_item_candidates (D5): edit:payroll.

@@ -47,6 +47,7 @@ import Unsubscribe from "./pages/Unsubscribe";
 // silently defeat the isolation.
 const ReviewPage = lazy(() => import("./pages/ReviewPage"));
 const ReturningGuests = lazy(() => import("./pages/ReturningGuests"));
+const Goals = lazy(() => import("./pages/Goals"));
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
 import Transactions from "./pages/Transactions";
 import ChartOfAccounts from "./pages/ChartOfAccounts";
@@ -390,6 +391,23 @@ const App = () => (
           <Route path="/recipes" element={<ProtectedRoute><Recipes /></ProtectedRoute>} />
           <Route path="/prep-recipes" element={<ProtectedRoute><PrepRecipesEnhanced /></ProtectedRoute>} />
           <Route path="/pos-sales" element={<ProtectedRoute><POSSales /></ProtectedRoute>} />
+          <Route
+            path="/goals"
+            element={
+              <ProtectedRoute>
+                <Suspense
+                  fallback={
+                    <div className="p-6 max-w-6xl mx-auto space-y-4">
+                      <Skeleton className="h-10 w-64 rounded-lg" />
+                      <Skeleton className="h-40 rounded-xl" />
+                    </div>
+                  }
+                >
+                  <Goals />
+                </Suspense>
+              </ProtectedRoute>
+            }
+          />
           <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
           <Route path="/inventory" element={<ProtectedRoute><Inventory /></ProtectedRoute>} />
           <Route path="/inventory-audit" element={<ProtectedRoute><InventoryAudit /></ProtectedRoute>} />

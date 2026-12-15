@@ -5,6 +5,12 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { logAICall, extractTokenUsage, type AICallMetadata } from "../_shared/braintrust.ts";
 import { normalizeDate, normalizePdfInput } from "../_shared/expenseInvoiceUtils.ts";
 import { toDateOnlyString } from "../_shared/dateOnly.ts";
+import {
+  buildInvoiceAnalysisPrompt,
+  postProcessInvoiceDate,
+  type ProcessExpenseInvoiceResponse,
+} from "../_shared/invoiceDateCheck.ts";
+import { buildRequestBody, modelsAfter, OCR_MODELS } from "../_shared/expenseInvoiceRequest.ts";
 
 interface ExpenseInvoiceProcessRequest {
   invoiceUploadId: string;
@@ -12,143 +18,19 @@ interface ExpenseInvoiceProcessRequest {
   isPDF?: boolean;
 }
 
-type OpenRouterContentPart =
-  | { type: "text"; text: string }
-  | { type: "file"; file: { file_data: string; filename: string } }
-  | { type: "image_url"; image_url: { url: string } };
-
-interface OpenRouterRequestBody {
-  model: string;
-  messages: Array<{ role: string; content: string | OpenRouterContentPart[] }>;
-  max_tokens: number;
-  temperature: number;
-  plugins?: Array<{ id: string; pdf: { engine: string } }>;
-}
-
 interface ParsedInvoiceData {
   vendorName?: string | null;
   invoiceNumber?: string | null;
   invoiceDate?: string | null;
+  invoiceDateRaw?: unknown;
   dueDate?: string | null;
   totalAmount?: number | string | null;
   fieldConfidence?: Record<string, unknown>;
 }
 
-const INVOICE_ANALYSIS_PROMPT = `ANALYSIS TARGET: This document is a vendor invoice/bill that represents an expense.
-
-CRITICAL REQUIREMENTS:
-1. Extract key invoice fields only (no line items needed)
-2. Use ISO dates (YYYY-MM-DD)
-3. Return null for any field that is missing or unclear
-4. Provide per-field confidence scores (0.0-1.0)
-
-FIELDS TO EXTRACT:
-- vendorName (supplier or vendor name)
-- invoiceNumber (invoice/bill number)
-- invoiceDate (date on invoice, bill date, order date)
-- dueDate (payment due date if present)
-- totalAmount (total due, amount payable)
-- currency (3-letter code if visible, otherwise null)
-- taxAmount (tax total if visible, otherwise null)
-
-CONFIDENCE SCORING:
-- 0.90-0.99: Clear and explicit
-- 0.70-0.89: Readable with minor ambiguity
-- 0.50-0.69: Some uncertainty or inferred placement
-- 0.20-0.49: Hard to read or guessed
-
-RESPONSE FORMAT (JSON ONLY - NO EXTRA TEXT):
-{
-  "vendorName": "string or null",
-  "invoiceNumber": "string or null",
-  "invoiceDate": "YYYY-MM-DD or null",
-  "dueDate": "YYYY-MM-DD or null",
-  "totalAmount": numeric or null,
-  "currency": "USD or null",
-  "taxAmount": numeric or null,
-  "fieldConfidence": {
-    "vendorName": 0.0-1.0,
-    "invoiceNumber": 0.0-1.0,
-    "invoiceDate": 0.0-1.0,
-    "dueDate": 0.0-1.0,
-    "totalAmount": 0.0-1.0
-  }
-}
-
-IMPORTANT: Return ONLY valid, complete JSON.`;
-
-const MODELS = [
-  {
-    name: "Gemini 2.5 Flash",
-    id: "google/gemini-2.5-flash",
-    systemPrompt: "You are an expert invoice parser. Extract fields precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Llama 4 Maverick",
-    id: "meta-llama/llama-4-maverick",
-    systemPrompt: "You are an expert invoice parser. Extract fields precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Gemma 3 27B",
-    id: "google/gemma-3-27b-it",
-    systemPrompt: "You are an expert invoice parser. Extract fields precisely and return valid JSON only.",
-    maxRetries: 1,
-  },
-];
-
-const MODEL_TOKEN_LIMITS: Record<string, number> = {
-  "google/gemini-2.5-flash": 8192,
-  "meta-llama/llama-4-maverick": 4096,
-  "google/gemma-3-27b-it": 4096,
-};
-
-const DEFAULT_MAX_TOKENS = 4096;
-
-function buildRequestBody(modelId: string, systemPrompt: string, isPDF: boolean, mediaData: string): OpenRouterRequestBody {
-  const requestedMax = 4000;
-  const modelMaxLimit = MODEL_TOKEN_LIMITS[modelId] || DEFAULT_MAX_TOKENS;
-  const clampedMaxTokens = Math.min(requestedMax, modelMaxLimit);
-
-  const requestBody: OpenRouterRequestBody = {
-    model: modelId,
-    messages: [
-      { role: "system", content: systemPrompt },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: INVOICE_ANALYSIS_PROMPT },
-          isPDF
-            ? {
-                type: "file",
-                file: {
-                  file_data: mediaData,
-                  filename: "invoice.pdf",
-                },
-              }
-            : {
-                type: "image_url",
-                image_url: { url: mediaData },
-              },
-        ],
-      },
-    ],
-    max_tokens: clampedMaxTokens,
-    temperature: 0.1,
-  };
-
-  if (isPDF) {
-    requestBody.plugins = [
-      {
-        id: "file-parser",
-        pdf: { engine: "mistral-ocr" },
-      },
-    ];
-  }
-
-  return requestBody;
-}
+const OCR_SYSTEM_PROMPT = "You are an expert invoice parser. Extract fields precisely and return valid JSON only.";
+const OCR_MAX_RETRIES = 2;
+const OCR_MODEL_LABEL = OCR_MODELS.join(",");
 
 function cleanJsonContent(content: string): string {
   let jsonContent = content.trim();
@@ -208,18 +90,25 @@ function normalizeConfidence(value: unknown): number | null {
 }
 
 async function callModel(
-  modelConfig: (typeof MODELS)[0],
   isPDF: boolean,
   mediaData: string,
   openRouterApiKey: string,
   restaurantId: string,
+  todayIso: string,
 ): Promise<string | null> {
   let retryCount = 0;
+  let models: string[] = [...OCR_MODELS];
 
-  while (retryCount < modelConfig.maxRetries) {
-    const requestBody = buildRequestBody(modelConfig.id, modelConfig.systemPrompt, isPDF, mediaData);
+  while (retryCount < OCR_MAX_RETRIES) {
+    const requestBody = buildRequestBody(
+      OCR_SYSTEM_PROMPT,
+      buildInvoiceAnalysisPrompt(todayIso),
+      isPDF,
+      mediaData,
+    );
+    requestBody.models = models;
     const metadata: AICallMetadata = {
-      model: modelConfig.id,
+      model: OCR_MODEL_LABEL,
       provider: "openrouter",
       restaurant_id: restaurantId,
       edge_function: "process-expense-invoice",
@@ -253,21 +142,38 @@ async function callModel(
 
       if (response.ok) {
         const content = responseData?.choices?.[0]?.message?.content;
+        const hasContent = typeof content === "string" && content.trim() !== "";
+
+        // An empty HTTP 200 does not make OpenRouter try the next model.
+        // Send one more request that starts after the model that answered.
+        const nextModels = modelsAfter(models, responseData?.model);
+        if (!hasContent && nextModels.length > 0 && retryCount < OCR_MAX_RETRIES - 1) {
+          logAICall(
+            "process-expense-invoice:error",
+            { model: responseData?.model ?? OCR_MODEL_LABEL, isPDF },
+            null,
+            { ...metadata, success: false, status_code: 200, error: "Empty content" },
+            tokenUsage,
+          );
+          models = nextModels;
+          retryCount++;
+          continue;
+        }
 
         logAICall(
           "process-expense-invoice:success",
-          { model: modelConfig.id, isPDF },
+          { model: responseData?.model ?? OCR_MODEL_LABEL, isPDF },
           { status: "success" },
           { ...metadata, success: true, status_code: 200 },
           tokenUsage,
         );
 
-        return typeof content === "string" ? content : null;
+        return hasContent ? content : null;
       }
 
       logAICall(
         "process-expense-invoice:error",
-        { model: modelConfig.id },
+        { model: OCR_MODEL_LABEL },
         null,
         {
           ...metadata,
@@ -278,7 +184,7 @@ async function callModel(
         tokenUsage,
       );
 
-      if ((response.status === 429 || response.status >= 500) && retryCount < modelConfig.maxRetries - 1) {
+      if ((response.status === 429 || response.status >= 500) && retryCount < OCR_MAX_RETRIES - 1) {
         await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount + 1) * 1000));
         retryCount++;
         continue;
@@ -288,7 +194,7 @@ async function callModel(
     } catch (error) {
       logAICall(
         "process-expense-invoice:error",
-        { model: modelConfig.id },
+        { model: OCR_MODEL_LABEL },
         null,
         {
           ...metadata,
@@ -299,7 +205,7 @@ async function callModel(
       );
 
       retryCount++;
-      if (retryCount < modelConfig.maxRetries) {
+      if (retryCount < OCR_MAX_RETRIES) {
         await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount) * 1000));
       }
     }
@@ -452,11 +358,16 @@ serve(async (req) => {
       }
     }
 
-    let content: string | null = null;
-    for (const modelConfig of MODELS) {
-      content = await callModel(modelConfig, isProcessingPDF, pdfBase64Data, openRouterApiKey, uploadInfo.restaurant_id);
-      if (content) break;
-    }
+    // OpenRouter tries each model in OCR_MODELS in order within one request.
+    // One UTC day for the prompt and for the date check, also across a retry.
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const content = await callModel(
+      isProcessingPDF,
+      pdfBase64Data,
+      openRouterApiKey,
+      uploadInfo.restaurant_id,
+      todayIso,
+    );
 
     if (!content) {
       await supabase
@@ -501,12 +412,7 @@ serve(async (req) => {
       typeof parsedData.invoiceNumber === "string" && parsedData.invoiceNumber.trim().length > 0
         ? parsedData.invoiceNumber.trim()
         : null;
-    let invoiceDate = normalizeDate(parsedData.invoiceDate);
     const dueDate = normalizeDate(parsedData.dueDate, true);
-
-    if (!invoiceDate) {
-      invoiceDate = extractDateFromFilename(uploadInfo.file_name);
-    }
 
     const totalAmountRaw = parsedData.totalAmount;
     const parsedAmount =
@@ -526,6 +432,17 @@ serve(async (req) => {
       totalAmount: normalizeConfidence(fieldConfidence.totalAmount),
     };
 
+    const dateResult = postProcessInvoiceDate({
+      modelDate: parsedData.invoiceDate,
+      raw: parsedData.invoiceDateRaw,
+      today: todayIso,
+      modelConfidence: normalizedConfidence.invoiceDate,
+      fallbackDate: extractDateFromFilename(uploadInfo.file_name),
+      normalize: (value) => normalizeDate(value),
+    });
+    const invoiceDate = dateResult.invoiceDate;
+    normalizedConfidence.invoiceDate = dateResult.invoiceDateConfidence;
+
     const { error: updateError } = await supabase
       .from("expense_invoice_uploads")
       .update({
@@ -534,7 +451,7 @@ serve(async (req) => {
         invoice_date: invoiceDate,
         due_date: dueDate,
         total_amount: totalAmount,
-        raw_ocr_data: parsedData,
+        raw_ocr_data: { ...parsedData, dateCheck: dateResult.dateCheck },
         field_confidence: normalizedConfidence,
         status: "processed",
         processed_at: new Date().toISOString(),
@@ -549,16 +466,21 @@ serve(async (req) => {
       });
     }
 
+    const responseBody: ProcessExpenseInvoiceResponse = {
+      success: true,
+      vendorName,
+      invoiceNumber,
+      invoiceDate,
+      dueDate,
+      totalAmount,
+      fieldConfidence: normalizedConfidence,
+      invoiceDateRaw: dateResult.invoiceDateRaw,
+      dateCorrection: dateResult.dateCorrection,
+      suggestedInvoiceDate: dateResult.suggestedInvoiceDate,
+    };
+
     return new Response(
-      JSON.stringify({
-        success: true,
-        vendorName,
-        invoiceNumber,
-        invoiceDate,
-        dueDate,
-        totalAmount,
-        fieldConfidence: normalizedConfidence,
-      }),
+      JSON.stringify(responseBody),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (error) {

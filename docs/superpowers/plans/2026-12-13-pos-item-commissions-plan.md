@@ -9,7 +9,7 @@ paths. Run the tasks in this order.
 
 ## Task 1. Migration 1: tables (D1, D2)
 
-- File: `supabase/migrations/20261213120000_commissions_tables.sql`.
+- File: `supabase/migrations/20261215120000_commissions_tables.sql`.
 - `public.commission_item_key(text)`: IMMUTABLE SQL, `regexp_replace(lower(btrim($1)), '\s+', ' ', 'g')`.
 - `commission_rules`: columns, CHECKs, generated `item_key`, UNIQUE
   `(restaurant_id, item_key, effective_from)`.
@@ -29,7 +29,7 @@ paths. Run the tasks in this order.
 
 ## Task 2. Migration 2: `get_commission_lines` (D3)
 
-- File: `supabase/migrations/20261213120100_get_commission_lines.sql`.
+- File: `supabase/migrations/20261215120100_get_commission_lines.sql`.
 - The checks, the early exit, the query plan of D3 (rule and link ranges with
   `lead()`, semi-join, group before join), the amount rules, the four
   statuses, `focus_connected`, `focus_item_feed`, the totals.
@@ -40,7 +40,7 @@ paths. Run the tasks in this order.
 
 ## Task 3. Migration 3: helper RPCs (D4, D5, D7 staff path)
 
-- File: `supabase/migrations/20261213120200_commission_helper_rpcs.sql`.
+- File: `supabase/migrations/20261215120200_commission_helper_rpcs.sql`.
 - `list_pos_logins(p_restaurant_id, p_since, p_item_names)`.
 - `list_commission_item_candidates(p_restaurant_id, p_since, p_search)` with
   escapes, at most 50 names.

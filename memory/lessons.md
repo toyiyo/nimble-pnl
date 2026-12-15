@@ -3882,3 +3882,27 @@
 - **Correction:** The main session accepted the 7 specs as an environment limit. It started `dev-continue-verify-and-ship.js` with `args.priorState` that names each accepted spec and line. That run passed Verify, QA, Ship and CI. All 4 CI E2E shards passed, so the 7 specs were good.
 - **Rule:** When local Supabase runs without `edge-runtime`, expect every E2E spec that calls `/functions/v1/*` to fail. Accept them only by exact spec and line, and only when the branch does not change them or their code. Any other failure stays a real failure. CI is the check for them.
 - **Also confirmed:** The [2026-11-28] cloud-container entry above (realtime `:eafnosupport`, rebuild with `[:inet]`, exclude `edge-runtime`) fixed local Supabase again. Search the lessons file for `cloud\|remote container` in Phase 0, before you start Supabase.
+
+---
+
+## Category: Development Workflow (item sales goals, PR #917)
+
+### [2026-12-14] TLA+ found a lost update in a plain edit dialog
+- **Mistake:** The first design saved an edit with `.update(...).eq('id', id)` only. TLC (`specs/tla/sales-goals`) found two paths. A later save of an old copy overwrote a newer save. A save after an archive changed an archived goal.
+- **Correction:** The save also filters on `.eq('is_active', true).eq('updated_at', loadedUpdatedAt)` and asks for `.select('id')`. Zero rows back throws `GoalConflictError`, and the dialog keeps the draft. Two counterfactual configs prove that each filter is necessary.
+- **Rule:** When two managers can edit one row from a dialog, model the open, save and archive steps in TLA+. Guard the update with a version column and check the returned row count.
+
+### [2026-12-14] A guard trigger that pins a column also blocks ON DELETE SET NULL
+- **Mistake:** The `sales_goals_guard` BEFORE UPDATE trigger set `NEW.created_by := OLD.created_by`. The FK action `ON DELETE SET NULL` runs as an UPDATE, so the trigger put back the id of the deleted user. Codex found it on the PR.
+- **Correction:** Commit 0227a41 lets `created_by` become NULL when the old author no longer exists in `auth.users`. A pgTAP test deletes the author.
+- **Rule:** When a trigger keeps a column from changing, and that column has an FK with `ON DELETE SET NULL`, allow the NULL change when the parent row is gone. Test a delete of the parent row.
+
+### [2026-12-14] Cloud container: local Supabase, edge runtime and Playwright setup
+- **Mistake:** Each tool failed on its first run in this container. `npx supabase` 3.x rejected the inbucket config. Realtime failed with `:eafnosupport` (no IPv6). The edge runtime did not trust the proxy CA. Playwright 1.56 wanted browser build 1194, but `/opt/pw-browsers` has 1243.
+- **Correction:** Start `dockerd` by hand. Use `npx -y supabase@2.65.5`. Set `[realtime] enabled = false` with `git update-index --skip-worktree supabase/config.toml` (never commit it). Build a local edge-runtime image with the CA and `DENO_TLS_CA_STORE=mozilla,system`. Point `PLAYWRIGHT_BROWSERS_PATH` at a folder of symlinks named for build 1194.
+- **Rule:** In Phase 0 of a cloud session, do these steps before Verify. Run `db reset` after a bench, because a bench plus `VACUUM ANALYZE` can change a plan that another pgTAP test pins.
+
+### [2026-12-14] Two tip E2E tests are flaky on main
+- **Mistake:** Full E2E runs failed one time each on `tip-auto-include.spec.ts:143` and `tips-complete-flow.spec.ts:91`. Both also fail on origin/main. The branch changes no tip file.
+- **Correction:** None in PR #917 (operator decision). Root causes: `Tips.tsx` `mergeManualHours` makes a new `hoursByEmployee` object on each run, so `TipReviewScreen.tsx` resets hand-edited shares. `TOAST_LIMIT = 1` lets "Settings saved" replace "Draft saved".
+- **Rule:** Before you call an E2E failure a flake, run it on origin/main. The first cause is a product bug: a hand edit of a tip can disappear. Fix it in its own PR.

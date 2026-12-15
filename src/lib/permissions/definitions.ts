@@ -81,6 +81,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'manage:collaborators',
     'view:reviews',
     'manage:reviews',
+    'view:goals',
+    'manage:goals',
     // Sensitive-data flags. These five roles hold view:employees, so the
     // Employees page and the Payroll page are already open to them. Without
     // the flags, 20260806110000 masks pay and contact data for every user.
@@ -143,6 +145,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'manage:collaborators',
     'view:reviews',
     'manage:reviews',
+    'view:goals',
+    'manage:goals',
     // Sensitive-data flags. These five roles hold view:employees, so the
     // Employees page and the Payroll page are already open to them. Without
     // the flags, 20260806110000 masks pay and contact data for every user.
@@ -187,6 +191,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'view:settings',
     'view:reviews',
     'manage:reviews',
+    'view:goals',
+    'manage:goals',
     // Sensitive-data flags. These five roles hold view:employees, so the
     // Employees page and the Payroll page are already open to them. Without
     // the flags, 20260806110000 masks pay and contact data for every user.
@@ -217,6 +223,7 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'view:scheduling',
     'view:settings',
     'view:reviews',
+    'view:goals',
   ],
 
   staff: [

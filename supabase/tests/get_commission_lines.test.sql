@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Tests for public.get_commission_lines (design D3, tests in design §6)
--- Migration: 20261213120100_get_commission_lines.sql
+-- Migration: 20261215120100_get_commission_lines.sql
 --
 -- The calls run as the `authenticated` role with JWT claims, so RLS and the
 -- capability check apply as in production.

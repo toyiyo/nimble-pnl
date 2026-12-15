@@ -1,5 +1,5 @@
 -- ============================================================================
--- Tests for 20261213120000_commissions_tables.sql
+-- Tests for 20261215120000_commissions_tables.sql
 --
 -- 1. public.commission_item_key: the match key for an item name.
 -- 2. commission_rules: columns, CHECKs, generated item_key, RLS, the

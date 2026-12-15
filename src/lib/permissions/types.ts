@@ -119,6 +119,10 @@ export type Capability =
   | 'view:reviews'
   | 'manage:reviews'
 
+  // Goals (item sales targets and progress)
+  | 'view:goals'
+  | 'manage:goals'
+
   // Sensitive-data flags (roles-and-areas design). Cross-cutting switches
   // that apply *inside* whatever areas a role already holds, resolved from
   // `role_flags` rather than from an area+level grant — see

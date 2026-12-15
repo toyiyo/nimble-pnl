@@ -136,6 +136,7 @@ export function ItemsTab({ restaurantId, rules, periodLines, today, canEdit }: R
           since={recent.start}
           canEdit={canEdit}
           ruleKeys={ruleKeys}
+          rules={rules}
           onClose={() => setTarget(null)}
         />
       )}

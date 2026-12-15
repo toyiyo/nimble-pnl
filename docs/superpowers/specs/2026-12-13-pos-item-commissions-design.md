@@ -548,10 +548,51 @@ root key: `['commissions', restaurantId, part, ...]`, with `part` in
 
 ## 5. TLA+
 
-TLA+: not applicable (no concurrent writers). Each write is one statement
-(D1 and D2 upserts, one bulk upsert on "Turn on"). The calculation only reads.
-No cron, cursor, watermark, or retry is in the design
-(`.claude/skills/run-tla/SKILL.md:18-30`).
+Revision 3 (2026-12-15). The first text said "not applicable (no concurrent
+writers)". That was wrong. A save is a read-then-write across two requests: the
+page reads the versions, and the manager saves later. Two managers are two
+writers (`.claude/skills/run-tla/SKILL.md`, trigger "A read-then-write across
+two statements or two requests").
+
+**Spec:** `specs/tla/commission-version-writes/CommissionVersionWrites.tla`.
+One model covers both `commission_rules` and `pos_employee_links`, because both
+keep one row for each (key, `effective_from`).
+
+**Invariant `NoBlindOverwrite`:** a save never replaces a version that its
+writer did not see.
+
+**Result of the first save (one upsert with `ON CONFLICT DO UPDATE`):**
+violation (`CommissionVersionWrites_BlindUpsert.cfg`). Trace:
+
+1. Managers A and B open the page. Neither sees a version on the date.
+2. A saves "x".
+3. B saves "y" on the same date. The upsert replaces A's version. B never saw
+   it, and no message shows.
+
+**Fix (compare-and-swap, `src/lib/commissions/versionGuard.ts`):**
+
+- No version seen on the date: `INSERT ... ON CONFLICT DO NOTHING`. No row
+  back means another manager saved first.
+- A version seen on the date: `UPDATE ... WHERE` the row still has the seen
+  values (rule: `id`, `rate_type`, `rate`; link: `employee_id`,
+  `earns_commission`). No row back means a conflict.
+- A conflict throws `CommissionSaveConflictError`. The reads refresh, and the
+  toast says "Another manager changed ... Check them and save again."
+
+Each guarded write is one statement. Postgres re-checks the `WHERE` on the
+newest row version after a row-lock wait, so each save is one atomic step.
+
+**TLC (tla2tools 1.7.4), `tlc.sh all specs/tla`:**
+
+```text
+OK    CommissionVersionWrites: pass (expected pass; 2536 distinct states found)
+OK    CommissionVersionWrites_BlindUpsert: violation (expected violation; 40-70 distinct states, TLC stops at the first error)
+```
+
+**Not modelled:** the export of a pay period. No payroll table has a closed
+period or an export record, so a later sync, void, back-dated rule or new match
+changes a period that was exported. That is true for hours too. It is a
+follow-up (well-architected review R1), not a race in this design.
 
 ## 6. Tests
 

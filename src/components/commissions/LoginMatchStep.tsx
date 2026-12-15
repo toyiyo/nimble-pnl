@@ -17,6 +17,8 @@ import {
   type LoginMatchRow as LoginMatchRowState,
 } from '@/lib/commissions/loginMatch';
 
+import { CommissionSaveConflictError } from '@/lib/commissions/versionGuard';
+
 import { LoginMatchRow } from './LoginMatchRow';
 import { LoadErrorRetry } from './LoadErrorRetry';
 
@@ -82,11 +84,11 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
   const saveRows = useCallback(
     async (targets: LoginMatchRowState[]): Promise<string[]> => {
       const saved = await saveInOneBatchOrEach(targets, (batch) =>
-        saveLink.mutateAsync(batch.map(linkInputForRow)),
+        saveLink.mutateAsync({ links: batch.map(linkInputForRow), known: logins.data ?? [] }),
       );
       return saved.map((r) => r.login.pos_employee_id);
     },
-    [saveLink],
+    [saveLink, logins.data],
   );
 
   const confirmRows = useCallback(
@@ -94,8 +96,15 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
       const ids = targets.map((r) => r.login.pos_employee_id);
       setSaving(ids, true);
       let saved: string[] = [];
+      let conflict: CommissionSaveConflictError | null = null;
       try {
         saved = await saveRows(targets);
+      } catch (error) {
+        // Another manager saved some of these matches first. The others saved.
+        if (!(error instanceof CommissionSaveConflictError)) throw error;
+        conflict = error;
+        const conflicted = new Set(error.keys);
+        saved = ids.filter((id) => !conflicted.has(id));
       } finally {
         setSaving(ids, false);
       }
@@ -108,7 +117,9 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
         });
       }
       const failed = ids.length - saved.length;
-      if (failed > 0) {
+      if (conflict) {
+        toast({ title: 'Some matches did not save', description: conflict.message, variant: 'destructive' });
+      } else if (failed > 0) {
         toast({
           title: failed === 1 ? 'A match did not save' : `${failed} matches did not save`,
           description: 'Check your connection and try again.',

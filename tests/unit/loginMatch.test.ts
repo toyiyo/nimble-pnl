@@ -12,6 +12,7 @@ import {
   resolveLoginRow,
   saveInOneBatchOrEach,
 } from '@/lib/commissions/loginMatch';
+import { CommissionSaveConflictError } from '@/lib/commissions/versionGuard';
 
 const employees = [
   { id: 'e-ana', name: 'Ana Ruiz', is_active: true },
@@ -201,6 +202,14 @@ describe('saveInOneBatchOrEach', () => {
     });
     await expect(saveInOneBatchOrEach(['a', 'bad', 'c'], save)).resolves.toEqual(['a', 'c']);
     expect(save.mock.calls.map(([batch]) => batch)).toEqual([['a', 'bad', 'c'], ['a'], ['bad'], ['c']]);
+  });
+
+  it('gives a conflict to the caller and does not save each item again', async () => {
+    const save = vi.fn(async () => {
+      throw new CommissionSaveConflictError(['b'], ['B']);
+    });
+    await expect(saveInOneBatchOrEach(['a', 'b', 'c'], save)).rejects.toBeInstanceOf(CommissionSaveConflictError);
+    expect(save).toHaveBeenCalledTimes(1);
   });
 
   it('does not save a single item a second time when it fails', async () => {

@@ -15,6 +15,7 @@ import {
   formatStartLine,
 } from '@/lib/commissions/commissionDates';
 import { summarizeCommissionPreview } from '@/lib/commissions/commissionPreview';
+import { CommissionSaveConflictError } from '@/lib/commissions/versionGuard';
 import { formatCurrency } from '@/utils/payrollCalculations';
 
 import { LoadErrorRetry } from './LoadErrorRetry';
@@ -54,12 +55,14 @@ export function PayoutCheckStep({ restaurantId, timeZone, rules, canEdit }: Read
   const range = formatPreviewRange(dates.previewStart, dates.previewEnd);
 
   const handleTurnOn = () => {
-    saveRules.mutate(buildTurnOnRules(rules, dates.startDate), {
+    // Setup shows only when no rule exists, so every rule is a new version.
+    saveRules.mutate({ rules: buildTurnOnRules(rules, dates.startDate), known: [] }, {
       onSuccess: () => toast({ title: 'Commissions are on' }),
-      onError: () =>
+      onError: (error) =>
         toast({
           title: 'Commissions did not turn on',
-          description: 'Check your connection and try again.',
+          description:
+            error instanceof CommissionSaveConflictError ? error.message : 'Check your connection and try again.',
           variant: 'destructive',
         }),
     });

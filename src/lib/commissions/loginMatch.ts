@@ -4,6 +4,7 @@
 import type { PosLinkInput, PosLogin } from '@/hooks/useCommissions';
 
 import { suggestEmployeeForLogin, type SuggestableEmployee } from './suggestEmployee';
+import { CommissionSaveConflictError } from './versionGuard';
 
 /** The `effective_from` of the first link version. It covers all past sales (D2, U9). */
 export const FIRST_LINK_VERSION = '-infinity';
@@ -124,6 +125,9 @@ export function employeeOptionsByLogin(
  * Saves the items in one call, and gives back the items that saved. The call
  * is all or nothing, so when it fails, each item saves by itself, one after
  * the other. Then one bad item does not stop the others.
+ *
+ * A `CommissionSaveConflictError` from the batch goes to the caller. The other
+ * items of the batch saved, so a second save of each would give false conflicts.
  */
 export async function saveInOneBatchOrEach<T>(
   items: readonly T[],
@@ -132,7 +136,8 @@ export async function saveInOneBatchOrEach<T>(
   try {
     await save([...items]);
     return [...items];
-  } catch {
+  } catch (error) {
+    if (error instanceof CommissionSaveConflictError) throw error;
     // Fall through: save each item by itself.
   }
   if (items.length === 1) return [];

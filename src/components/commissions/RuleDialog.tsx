@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AlertTriangle, BadgeDollarSign } from 'lucide-react';
 
 import { useToast } from '@/hooks/use-toast';
-import { useSaveCommissionRules } from '@/hooks/useCommissions';
+import { useSaveCommissionRules, type CommissionRule } from '@/hooks/useCommissions';
 
 import { formatDateOnly } from '@/lib/dateOnly';
 import {
@@ -42,6 +42,8 @@ interface RuleDialogProps {
   canEdit: boolean;
   /** The keys of items with a current rule. "Add item" hides and blocks them. */
   ruleKeys: ReadonlySet<string>;
+  /** All rule versions that the page shows. The save guard compares with them. */
+  rules: readonly CommissionRule[];
   onClose: () => void;
 }
 
@@ -87,6 +89,7 @@ export function RuleDialog({
   since,
   canEdit,
   ruleKeys,
+  rules,
   onClose,
 }: Readonly<RuleDialogProps>) {
   const [form, setForm] = useState<RuleDialogForm>(() => ruleDialogDefaults(target, today));
@@ -125,7 +128,7 @@ export function RuleDialog({
       return;
     }
     setErrors({});
-    save.mutate([result.rule], {
+    save.mutate({ rules: [result.rule], known: rules }, {
       onSuccess: () => {
         toast({ title: TOASTS[mode] });
         onClose();

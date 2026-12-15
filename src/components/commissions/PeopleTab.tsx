@@ -162,7 +162,7 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
       const posId = link.pos_employee_id;
       setSaving(posId, true);
       try {
-        await saveLink.mutateAsync([link]);
+        await saveLink.mutateAsync({ links: [link], known: logins.data ?? [] });
         toast({ title: 'Match saved' });
         return true;
       } catch (error) {
@@ -178,7 +178,7 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
         setSaving(posId, false);
       }
     },
-    [saveLink, setDraft, setSaving, toast],
+    [saveLink, logins.data, setDraft, setSaving, toast],
   );
 
   const handleChange = useCallback(

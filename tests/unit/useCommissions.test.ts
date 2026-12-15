@@ -24,6 +24,7 @@ import {
   useRestaurantHasCommissions,
   PREVIEW_RULES_MAX,
 } from '@/hooks/useCommissions';
+import { CommissionSaveConflictError } from '@/lib/commissions/versionGuard';
 
 const RID = 'rest-1';
 
@@ -54,9 +55,30 @@ function rulesStub(data: unknown, error: unknown = null, pages?: unknown[][]) {
   return { stub: { select }, select, eq, order3, range };
 }
 
-function upsertStub(error: unknown = null) {
-  const upsert = vi.fn(async () => ({ error }));
-  return { stub: { upsert }, upsert };
+/**
+ * A write stub for the guarded saves. `upsert` and `update` start the chain,
+ * `eq` and `is` add filters, and `select` returns the rows that the write
+ * changed: `inserted` after an upsert, `updated` after an update.
+ */
+function writeStub(opts: { inserted?: unknown[]; updated?: unknown[]; error?: unknown }) {
+  let mode: 'insert' | 'update' = 'insert';
+  const chain = {
+    upsert: vi.fn((..._args: unknown[]) => {
+      mode = 'insert';
+      return chain;
+    }),
+    update: vi.fn((..._args: unknown[]) => {
+      mode = 'update';
+      return chain;
+    }),
+    eq: vi.fn((..._args: unknown[]) => chain),
+    is: vi.fn((..._args: unknown[]) => chain),
+    select: vi.fn(async (..._args: unknown[]) => {
+      if (opts.error) return { data: null, error: opts.error };
+      return { data: (mode === 'insert' ? opts.inserted : opts.updated) ?? [], error: null };
+    }),
+  };
+  return chain;
 }
 
 describe('commissionKeys', () => {
@@ -379,72 +401,161 @@ describe('save hooks', () => {
     mockSupabase.rpc.mockReset();
   });
 
-  it('useSaveCommissionRules sends one bulk upsert and invalidates both prefixes', async () => {
-    const { stub, upsert } = upsertStub();
-    mockSupabase.from.mockReturnValue(stub);
+  it('useSaveCommissionRules inserts new versions with ON CONFLICT DO NOTHING and invalidates both prefixes', async () => {
+    const chain = writeStub({ inserted: [
+      { item_name: 'Sm Rnd Custom', effective_from: '2026-12-07' },
+      { item_name: 'Lg Rnd Custom', effective_from: '2026-12-07' },
+    ] });
+    mockSupabase.from.mockReturnValue(chain);
     const client = createClient();
     const spy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useSaveCommissionRules(RID), {
       wrapper: wrapperFor(client),
     });
     await act(async () => {
-      await result.current.mutateAsync([
-        { item_name: 'Sm Rnd Custom', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' },
-        { item_name: 'Lg Rnd Custom', rate_type: 'percent', rate: 5, effective_from: '2026-12-07' },
-      ]);
+      await result.current.mutateAsync({
+        rules: [
+          { item_name: 'Sm Rnd Custom', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' },
+          { item_name: 'Lg Rnd Custom', rate_type: 'percent', rate: 5, effective_from: '2026-12-07' },
+        ],
+        known: [],
+      });
     });
     expect(mockSupabase.from).toHaveBeenCalledWith('commission_rules');
-    expect(upsert).toHaveBeenCalledTimes(1);
-    expect(upsert).toHaveBeenCalledWith(
+    expect(chain.upsert).toHaveBeenCalledTimes(1);
+    expect(chain.upsert).toHaveBeenCalledWith(
       [
         { restaurant_id: RID, item_name: 'Sm Rnd Custom', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' },
         { restaurant_id: RID, item_name: 'Lg Rnd Custom', rate_type: 'percent', rate: 5, effective_from: '2026-12-07' },
       ],
-      { onConflict: 'restaurant_id,item_key,effective_from' },
+      { onConflict: 'restaurant_id,item_key,effective_from', ignoreDuplicates: true },
     );
+    expect(chain.select).toHaveBeenCalledWith('item_name, effective_from');
+    expect(chain.update).not.toHaveBeenCalled();
     expect(spy).toHaveBeenCalledWith({ queryKey: ['commissions', RID] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ['payroll', RID] });
   });
 
-  it('useSaveCommissionRules throws the write error and does not invalidate', async () => {
-    const { stub } = upsertStub({ message: 'denied' });
-    mockSupabase.from.mockReturnValue(stub);
+  it('useSaveCommissionRules reports a conflict when another manager saved the same date first', async () => {
+    const chain = writeStub({ inserted: [{ item_name: 'Sm Rnd Custom', effective_from: '2026-12-07' }] });
+    mockSupabase.from.mockReturnValue(chain);
     const client = createClient();
     const spy = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useSaveCommissionRules(RID), {
+      wrapper: wrapperFor(client),
+    });
+    let caught: unknown;
+    await act(async () => {
+      try {
+        await result.current.mutateAsync({
+          rules: [
+            { item_name: 'Sm Rnd Custom', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' },
+            { item_name: 'Lg Rnd Custom', rate_type: 'flat', rate: 4, effective_from: '2026-12-07' },
+          ],
+          known: [],
+        });
+      } catch (error) {
+        caught = error;
+      }
+    });
+    expect(caught).toBeInstanceOf(CommissionSaveConflictError);
+    expect((caught as CommissionSaveConflictError).keys).toEqual(['Lg Rnd Custom']);
+    // The page reads the latest versions, so the manager sees the other change.
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['commissions', RID] });
+  });
+
+  it('useSaveCommissionRules replaces a seen version only when it still has the seen rate', async () => {
+    const chain = writeStub({ updated: [{ id: 'r-1' }] });
+    mockSupabase.from.mockReturnValue(chain);
+    const client = createClient();
+    const { result } = renderHook(() => useSaveCommissionRules(RID), {
+      wrapper: wrapperFor(client),
+    });
+    await act(async () => {
+      await result.current.mutateAsync({
+        rules: [{ item_name: 'Sm Rnd Custom', rate_type: 'flat', rate: 4, effective_from: '2026-12-07' }],
+        known: [
+          { id: 'r-1', item_name: 'Sm Rnd Custom', item_key: 'sm rnd custom', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' },
+        ],
+      });
+    });
+    expect(chain.upsert).not.toHaveBeenCalled();
+    expect(chain.update).toHaveBeenCalledWith({ rate_type: 'flat', rate: 4 });
+    expect(chain.eq.mock.calls).toEqual([
+      ['restaurant_id', RID],
+      ['id', 'r-1'],
+      ['rate_type', 'flat'],
+      ['rate', 3],
+    ]);
+    expect(chain.select).toHaveBeenCalledWith('id');
+  });
+
+  it('useSaveCommissionRules reports a conflict when the seen version changed', async () => {
+    const chain = writeStub({ updated: [] });
+    mockSupabase.from.mockReturnValue(chain);
+    const client = createClient();
     const { result } = renderHook(() => useSaveCommissionRules(RID), {
       wrapper: wrapperFor(client),
     });
     await act(async () => {
       await expect(
-        result.current.mutateAsync([
-          { item_name: 'X', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' },
-        ]),
-      ).rejects.toBeTruthy();
+        result.current.mutateAsync({
+          rules: [{ item_name: 'Sm Rnd Custom', rate_type: 'flat', rate: 4, effective_from: '2026-12-07' }],
+          known: [
+            { id: 'r-1', item_name: 'Sm Rnd Custom', item_key: 'sm rnd custom', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' },
+          ],
+        }),
+      ).rejects.toBeInstanceOf(CommissionSaveConflictError);
     });
+  });
+
+  it('useSaveCommissionRules throws the write error and does not invalidate', async () => {
+    const chain = writeStub({ error: { message: 'denied' } });
+    mockSupabase.from.mockReturnValue(chain);
+    const client = createClient();
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useSaveCommissionRules(RID), {
+      wrapper: wrapperFor(client),
+    });
+    let caught: unknown;
+    await act(async () => {
+      try {
+        await result.current.mutateAsync({
+          rules: [{ item_name: 'X', rate_type: 'flat', rate: 3, effective_from: '2026-12-07' }],
+          known: [],
+        });
+      } catch (error) {
+        caught = error;
+      }
+    });
+    expect(caught).toEqual({ message: 'denied' });
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it('useSavePosLink upserts one focus link version and invalidates both prefixes', async () => {
-    const { stub, upsert } = upsertStub();
-    mockSupabase.from.mockReturnValue(stub);
+  it('useSavePosLink inserts a first focus link version and invalidates both prefixes', async () => {
+    const chain = writeStub({ inserted: [{ pos_employee_id: '17' }] });
+    mockSupabase.from.mockReturnValue(chain);
     const client = createClient();
     const spy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useSavePosLink(RID), {
       wrapper: wrapperFor(client),
     });
     await act(async () => {
-      await result.current.mutateAsync([
-        {
-          pos_employee_id: '17',
-          pos_employee_name: 'ANA',
-          employee_id: 'emp-1',
-          earns_commission: true,
-          effective_from: '-infinity',
-        },
-      ]);
+      await result.current.mutateAsync({
+        links: [
+          {
+            pos_employee_id: '17',
+            pos_employee_name: 'ANA',
+            employee_id: 'emp-1',
+            earns_commission: true,
+            effective_from: '-infinity',
+          },
+        ],
+        known: [],
+      });
     });
     expect(mockSupabase.from).toHaveBeenCalledWith('pos_employee_links');
-    expect(upsert).toHaveBeenCalledWith(
+    expect(chain.upsert).toHaveBeenCalledWith(
       [
         {
           restaurant_id: RID,
@@ -456,15 +567,79 @@ describe('save hooks', () => {
           effective_from: '-infinity',
         },
       ],
-      { onConflict: 'restaurant_id,pos_system,pos_employee_id,effective_from' },
+      { onConflict: 'restaurant_id,pos_system,pos_employee_id,effective_from', ignoreDuplicates: true },
     );
+    expect(chain.select).toHaveBeenCalledWith('pos_employee_id');
     expect(spy).toHaveBeenCalledWith({ queryKey: ['commissions', RID] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ['payroll', RID] });
   });
 
+  it('useSavePosLink names the POS login when another manager matched it first', async () => {
+    const chain = writeStub({ inserted: [] });
+    mockSupabase.from.mockReturnValue(chain);
+    const client = createClient();
+    const { result } = renderHook(() => useSavePosLink(RID), {
+      wrapper: wrapperFor(client),
+    });
+    let caught: unknown;
+    await act(async () => {
+      try {
+        await result.current.mutateAsync({
+          links: [
+            { pos_employee_id: '17', pos_employee_name: 'ANA', employee_id: 'emp-2', earns_commission: true, effective_from: '-infinity' },
+          ],
+          known: [],
+        });
+      } catch (error) {
+        caught = error;
+      }
+    });
+    expect(caught).toBeInstanceOf(CommissionSaveConflictError);
+    expect((caught as CommissionSaveConflictError).keys).toEqual(['17']);
+    expect((caught as Error).message).toContain('ANA');
+  });
+
+  it('useSavePosLink replaces the seen version only when it still has the seen match', async () => {
+    const chain = writeStub({ updated: [{ pos_employee_id: '17' }] });
+    mockSupabase.from.mockReturnValue(chain);
+    const client = createClient();
+    const { result } = renderHook(() => useSavePosLink(RID), {
+      wrapper: wrapperFor(client),
+    });
+    await act(async () => {
+      await result.current.mutateAsync({
+        links: [
+          { pos_employee_id: '17', pos_employee_name: 'ANA', employee_id: 'emp-2', earns_commission: true, effective_from: '-infinity' },
+        ],
+        known: [
+          {
+            pos_employee_id: '17',
+            pos_employee_name: 'ANA',
+            line_count: 3,
+            last_sale_date: '2026-12-10',
+            employee_id: null,
+            earns_commission: true,
+            effective_from: '-infinity',
+          },
+        ],
+      });
+    });
+    expect(chain.upsert).not.toHaveBeenCalled();
+    expect(chain.update).toHaveBeenCalledWith({ pos_employee_name: 'ANA', employee_id: 'emp-2', earns_commission: true });
+    expect(chain.eq.mock.calls).toEqual([
+      ['restaurant_id', RID],
+      ['pos_system', 'focus'],
+      ['pos_employee_id', '17'],
+      ['effective_from', '-infinity'],
+      ['earns_commission', true],
+    ]);
+    expect(chain.is).toHaveBeenCalledWith('employee_id', null);
+    expect(chain.select).toHaveBeenCalledWith('pos_employee_id');
+  });
+
   it('useSavePosLink saves many links in one upsert and invalidates one time', async () => {
-    const { stub, upsert } = upsertStub();
-    mockSupabase.from.mockReturnValue(stub);
+    const chain = writeStub({ inserted: [{ pos_employee_id: '1' }, { pos_employee_id: '2' }, { pos_employee_id: '3' }] });
+    mockSupabase.from.mockReturnValue(chain);
     const client = createClient();
     const spy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useSavePosLink(RID), {
@@ -478,10 +653,10 @@ describe('save hooks', () => {
       effective_from: '-infinity',
     });
     await act(async () => {
-      await result.current.mutateAsync([link('1'), link('2'), link('3')]);
+      await result.current.mutateAsync({ links: [link('1'), link('2'), link('3')], known: [] });
     });
-    expect(upsert).toHaveBeenCalledTimes(1);
-    expect((upsert.mock.calls[0] as unknown[])[0]).toHaveLength(3);
+    expect(chain.upsert).toHaveBeenCalledTimes(1);
+    expect((chain.upsert.mock.calls[0] as unknown[])[0]).toHaveLength(3);
     expect(spy).toHaveBeenCalledWith({ queryKey: ['commissions', RID] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ['payroll', RID] });
     // One upsert refreshes the commission reads one time, not one time for each link.

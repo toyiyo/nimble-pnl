@@ -3,6 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { Database, Json } from '@/integrations/supabase/types';
 
 import { mergeCommissionLinesResults } from '@/lib/commissions/mergeCommissionLines';
+import { CommissionSaveConflictError, seenLinkVersion, seenRuleVersion } from '@/lib/commissions/versionGuard';
 import { stableStringify } from '@/utils/tipSettingsSync';
 import { asPagedRows, fetchAllRows } from '@/utils/fetchAllRows';
 
@@ -304,52 +305,143 @@ function useInvalidateCommissionData(restaurantId: string | undefined) {
   };
 }
 
-/** Saves all rules in one upsert call (D9 "Turn on commissions"). */
-export function useSaveCommissionRules(restaurantId: string | undefined) {
+/** A rule save: the versions to save and the versions that the page showed. */
+export interface SaveCommissionRulesInput {
+  rules: readonly CommissionRuleInput[];
+  known: readonly CommissionRule[];
+}
+
+/** A link save: the versions to save and the POS logins that the page showed. */
+export interface SavePosLinksInput {
+  links: readonly PosLinkInput[];
+  known: readonly PosLogin[];
+}
+
+const RULE_CONFLICT_TARGET = 'restaurant_id,item_key,effective_from';
+const LINK_CONFLICT_TARGET = 'restaurant_id,pos_system,pos_employee_id,effective_from';
+
+/**
+ * Invalidates after a save, and after a conflict too: the conflict toast says
+ * that the page shows the latest values, so the reads must refresh.
+ */
+function useSaveCallbacks(restaurantId: string | undefined) {
   const invalidate = useInvalidateCommissionData(restaurantId);
-  return useMutation({
-    mutationFn: async (rules: CommissionRuleInput[]) => {
-      if (!restaurantId) throw new Error('No restaurant selected');
-      const rows = rules.map((rule) => ({
-        restaurant_id: restaurantId,
-        item_name: rule.item_name,
-        rate_type: rule.rate_type,
-        rate: rule.rate,
-        effective_from: rule.effective_from,
-      }));
-      const { error } = await supabase
-        .from('commission_rules')
-        .upsert(rows, { onConflict: 'restaurant_id,item_key,effective_from' });
-      if (error) throw error;
-    },
+  return {
     onSuccess: invalidate,
+    onError: (error: unknown) => (error instanceof CommissionSaveConflictError ? invalidate() : undefined),
+  };
+}
+
+/**
+ * Saves rule versions with the compare-and-swap guard (versionGuard.ts).
+ * New versions go in one insert call ("Turn on commissions" sends all of them).
+ */
+export function useSaveCommissionRules(restaurantId: string | undefined) {
+  const callbacks = useSaveCallbacks(restaurantId);
+  return useMutation({
+    mutationFn: async ({ rules, known }: SaveCommissionRulesInput) => {
+      const rid = requireRestaurantId(restaurantId);
+      const conflicts: string[] = [];
+      const inserts = rules.filter((rule) => !seenRuleVersion(rule, known));
+      if (inserts.length > 0) {
+        const { data, error } = await supabase
+          .from('commission_rules')
+          .upsert(
+            inserts.map((rule) => ({
+              restaurant_id: rid,
+              item_name: rule.item_name,
+              rate_type: rule.rate_type,
+              rate: rule.rate,
+              effective_from: rule.effective_from,
+            })),
+            { onConflict: RULE_CONFLICT_TARGET, ignoreDuplicates: true },
+          )
+          .select('item_name, effective_from');
+        if (error) throw error;
+        const saved = new Set((data ?? []).map((row) => `${row.item_name}|${row.effective_from}`));
+        for (const rule of inserts) {
+          if (!saved.has(`${rule.item_name}|${rule.effective_from}`)) conflicts.push(rule.item_name);
+        }
+      }
+      for (const rule of rules) {
+        const seen = seenRuleVersion(rule, known);
+        if (!seen) continue;
+        const { data, error } = await supabase
+          .from('commission_rules')
+          .update({ rate_type: rule.rate_type, rate: rule.rate })
+          .eq('restaurant_id', rid)
+          .eq('id', seen.id)
+          .eq('rate_type', seen.rate_type)
+          .eq('rate', seen.rate)
+          .select('id');
+        if (error) throw error;
+        if (!data?.length) conflicts.push(rule.item_name);
+      }
+      if (conflicts.length > 0) throw new CommissionSaveConflictError(conflicts, conflicts);
+    },
+    ...callbacks,
   });
 }
 
 /**
- * Saves link versions of POS logins (D2) in one upsert call. A People row
- * sends one link. "Confirm all suggestions" sends many, so the reads refresh
- * one time only.
+ * Saves link versions of POS logins (D2) with the compare-and-swap guard.
+ * New versions go in one insert call. "Confirm all suggestions" sends many,
+ * so the reads refresh one time only.
  */
 export function useSavePosLink(restaurantId: string | undefined) {
-  const invalidate = useInvalidateCommissionData(restaurantId);
+  const callbacks = useSaveCallbacks(restaurantId);
   return useMutation({
-    mutationFn: async (links: readonly PosLinkInput[]) => {
-      if (!restaurantId) throw new Error('No restaurant selected');
-      const rows = links.map((link) => ({
-        restaurant_id: restaurantId,
-        pos_system: 'focus',
-        pos_employee_id: link.pos_employee_id,
-        pos_employee_name: link.pos_employee_name,
-        employee_id: link.employee_id,
-        earns_commission: link.earns_commission,
-        effective_from: link.effective_from,
-      }));
-      const { error } = await supabase
-        .from('pos_employee_links')
-        .upsert(rows, { onConflict: 'restaurant_id,pos_system,pos_employee_id,effective_from' });
-      if (error) throw error;
+    mutationFn: async ({ links, known }: SavePosLinksInput) => {
+      const rid = requireRestaurantId(restaurantId);
+      const conflicts: PosLinkInput[] = [];
+      const inserts = links.filter((link) => !seenLinkVersion(link, known));
+      if (inserts.length > 0) {
+        const { data, error } = await supabase
+          .from('pos_employee_links')
+          .upsert(
+            inserts.map((link) => ({
+              restaurant_id: rid,
+              pos_system: 'focus',
+              pos_employee_id: link.pos_employee_id,
+              pos_employee_name: link.pos_employee_name,
+              employee_id: link.employee_id,
+              earns_commission: link.earns_commission,
+              effective_from: link.effective_from,
+            })),
+            { onConflict: LINK_CONFLICT_TARGET, ignoreDuplicates: true },
+          )
+          .select('pos_employee_id');
+        if (error) throw error;
+        const saved = new Set((data ?? []).map((row) => row.pos_employee_id));
+        conflicts.push(...inserts.filter((link) => !saved.has(link.pos_employee_id)));
+      }
+      for (const link of links) {
+        const seen = seenLinkVersion(link, known);
+        if (!seen) continue;
+        let query = supabase
+          .from('pos_employee_links')
+          .update({
+            pos_employee_name: link.pos_employee_name,
+            employee_id: link.employee_id,
+            earns_commission: link.earns_commission,
+          })
+          .eq('restaurant_id', rid)
+          .eq('pos_system', 'focus')
+          .eq('pos_employee_id', link.pos_employee_id)
+          .eq('effective_from', link.effective_from)
+          .eq('earns_commission', seen.earns_commission);
+        query = seen.employee_id === null ? query.is('employee_id', null) : query.eq('employee_id', seen.employee_id);
+        const { data, error } = await query.select('pos_employee_id');
+        if (error) throw error;
+        if (!data?.length) conflicts.push(link);
+      }
+      if (conflicts.length > 0) {
+        throw new CommissionSaveConflictError(
+          conflicts.map((link) => link.pos_employee_id),
+          conflicts.map((link) => link.pos_employee_name ?? link.pos_employee_id),
+        );
+      }
     },
-    onSuccess: invalidate,
+    ...callbacks,
   });
 }

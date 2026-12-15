@@ -179,7 +179,7 @@ vi.mock('@/integrations/supabase/client', () => ({
 }));
 
 // Import Tips after the mocks. Tips.tsx then uses the mocked modules.
-import { Tips } from '../../src/pages/Tips';
+import { Tips } from '@/pages/Tips';
 
 const HANA_EDIT = { name: 'Edit tip amount for Hana Host' };
 const BO_EDIT = { name: 'Edit tip amount for Bo Busser' };

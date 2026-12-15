@@ -91,6 +91,22 @@ describe('TipReviewScreen hand edit', () => {
     expect(samButton()).toHaveTextContent('$100.00');
   });
 
+  it('shows no rows for an empty share array and the new amounts after a refill', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<TipReviewScreen {...makeProps(makeShares(5000, 5000))} />);
+
+    await handEdit(user, 'Server Sam', '0');
+    rerender(<TipReviewScreen {...makeProps([])} />);
+
+    expect(screen.queryByRole('button', { name: /^Edit tip amount for / })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve tips' })).toBeDisabled();
+
+    rerender(<TipReviewScreen {...makeProps(makeShares(3000, 7000))} />);
+
+    expect(samButton()).toHaveTextContent('$30.00');
+    expect(alexButton()).toHaveTextContent('$70.00');
+  });
+
   it('shows the original amounts when the parent remounts with a new key', async () => {
     const user = userEvent.setup();
     const { rerender } = render(

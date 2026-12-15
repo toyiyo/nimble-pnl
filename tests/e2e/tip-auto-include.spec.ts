@@ -11,7 +11,10 @@ import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } fr
  */
 
 // The banner copy comes from src/utils/tipParticipantText.ts.
-const BOB_ADDED_BANNER = '1 person worked this period and was added to tips: Bob Newhire. Review before saving.';
+const BOB_ADDED_BANNER = /added to tips: Bob Newhire\. Review before saving/i;
+
+/** The banner has role="status" (src/components/tips/TipParticipantNotices.tsx). */
+const bobAddedBanner = (page: Page) => page.getByRole('status').filter({ hasText: BOB_ADDED_BANNER });
 
 interface Seeded {
   restaurantId: string;
@@ -94,7 +97,7 @@ test.describe('Tip auto-include', () => {
 
     // Banner and badge: Bob is new since the previous split, Alice is not.
     await expect(
-      page.getByText(BOB_ADDED_BANNER),
+      bobAddedBanner(page),
     ).toBeVisible({ timeout: 10000 });
     await expect(page.getByText('New - added automatically')).toHaveCount(1);
 
@@ -152,7 +155,7 @@ test.describe('Tip auto-include', () => {
     // Wait for the final shares. The banner needs the hours of Bob from the punches.
     // A reset of the shares before that point can delete the hand edit.
     await expect(
-      page.getByText(BOB_ADDED_BANNER),
+      bobAddedBanner(page),
     ).toBeVisible({ timeout: 10000 });
     const bobEdit = page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' });
     await expect(bobEdit).toHaveText('$50.00');

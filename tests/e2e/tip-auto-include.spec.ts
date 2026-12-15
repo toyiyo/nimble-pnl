@@ -146,9 +146,10 @@ test.describe('Tip auto-include', () => {
 
     await openReview(page);
 
+    const bobEdit = page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' });
     // Wait for the final shares. A hand edit before that point can be lost.
-    await expect(page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' })).toHaveText('$50.00');
-    await page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' }).click();
+    await expect(bobEdit).toHaveText('$50.00');
+    await bobEdit.click();
     const amountInput = page.locator('input[type="number"][max="100"]');
     await amountInput.fill('0');
     await amountInput.press('Enter');
@@ -158,6 +159,6 @@ test.describe('Tip auto-include', () => {
     await expect(page.getByRole('alertdialog')).toBeHidden();
 
     // The hand edit is dropped: Bob is back at $50.00.
-    await expect(page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' })).toHaveText('$50.00');
+    await expect(bobEdit).toHaveText('$50.00');
   });
 });

@@ -77,55 +77,47 @@ vi.mock('@/hooks/useTipContributionPools', () => ({
   }),
 }));
 
-const splitState = { shareMethod: 'role' as 'hours' | 'role' | 'manual' };
-const dailySplitsByMethod = {
-  hours: makeSplits('hours'),
-  role: makeSplits('role'),
-  manual: makeSplits('manual'),
-};
-function makeSplits(shareMethod: 'hours' | 'role' | 'manual') {
-  return [
-    {
-      id: DAILY_SPLIT_ID,
-      restaurant_id: 'restaurant-1',
-      split_date: '2026-12-08',
-      total_amount: 10000,
-      status: 'draft',
-      share_method: shareMethod,
-      tip_source: 'manual',
-      notes: null,
-      created_by: null,
-      approved_by: null,
-      approved_at: null,
-      created_at: '2026-12-08T00:00:00Z',
-      updated_at: '2026-12-08T00:00:00Z',
-      items: [
-        { id: 'item-1', tip_split_id: DAILY_SPLIT_ID, employee_id: 'emp-host', amount: 5000, hours_worked: 6 },
-        { id: 'item-2', tip_split_id: DAILY_SPLIT_ID, employee_id: 'emp-busser', amount: 5000, hours_worked: 6 },
-      ],
-    },
-  ];
-}
+// Stable (module-level) references, like EMPLOYEES above.
+const DAILY_SPLITS = [
+  {
+    id: DAILY_SPLIT_ID,
+    restaurant_id: 'restaurant-1',
+    split_date: '2026-12-08',
+    total_amount: 10000,
+    status: 'draft',
+    share_method: 'role',
+    tip_source: 'manual',
+    notes: null,
+    created_by: null,
+    approved_by: null,
+    approved_at: null,
+    created_at: '2026-12-08T00:00:00Z',
+    updated_at: '2026-12-08T00:00:00Z',
+    items: [
+      { id: 'item-1', tip_split_id: DAILY_SPLIT_ID, employee_id: 'emp-host', amount: 5000, hours_worked: 6 },
+      { id: 'item-2', tip_split_id: DAILY_SPLIT_ID, employee_id: 'emp-busser', amount: 5000, hours_worked: 6 },
+    ],
+  },
+];
 const EMPTY_SPLITS: never[] = [];
-const saveTipSplitSpy = vi.fn();
+const saveTipSplit = vi.fn();
 
 vi.mock('@/hooks/useTipSplits', () => ({
   MAX_EXCLUSION_REASON_LENGTH: 500,
   useTipSplits: (_restaurantId: string | null, startDate?: string, endDate?: string) => {
     const isDailyCall = !!startDate && startDate === endDate;
     return {
-      splits: isDailyCall ? dailySplitsByMethod[splitState.shareMethod] : EMPTY_SPLITS,
+      splits: isDailyCall ? DAILY_SPLITS : EMPTY_SPLITS,
       isLoading: false,
       isSuccess: true,
       error: null,
       refetch: vi.fn(),
-      saveTipSplit: saveTipSplitSpy,
+      saveTipSplit,
       isSaving: false,
     };
   },
 }));
 
-const exclusionsState: { isSuccess: boolean; error: Error | null } = { isSuccess: true, error: null };
 const EMPTY_EXCLUSIONS: never[] = [];
 
 vi.mock('@/hooks/useTipSplitParticipants', () => ({
@@ -134,8 +126,8 @@ vi.mock('@/hooks/useTipSplitParticipants', () => ({
     isPreviousLoading: false,
     previousError: null,
     savedExclusions: EMPTY_EXCLUSIONS,
-    isExclusionsSuccess: exclusionsState.isSuccess,
-    exclusionsError: exclusionsState.error,
+    isExclusionsSuccess: true,
+    exclusionsError: null,
     refetchExclusions: () => {},
   }),
 }));
@@ -204,11 +196,7 @@ function renderTips(queryClient: QueryClient) {
 
 describe('Tips page — hand edit on the review screen', () => {
   beforeEach(() => {
-    splitState.shareMethod = 'role';
-    exclusionsState.isSuccess = true;
-    exclusionsState.error = null;
     punchState.punches = [];
-    saveTipSplitSpy.mockClear();
   });
 
   it('keeps a hand edit when the page renders again with a new punch array of equal values', async () => {

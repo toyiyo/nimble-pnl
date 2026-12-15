@@ -367,6 +367,16 @@ missing (`PGRST202`) and the admin payroll load throws.
   `commissionsEnabled` is true. Blank when false (F29, F30).
 - The export sends hours and the commission, not our OT dollars. So Gusto does
   its own OT math and nothing is paid two times.
+  - Evidence (revision 3): Gusto's help article "Regular Rate of Pay (RRP)"
+    (https://support.gusto.com/article/241120125852903/Regular-Rate-of-Pay-RRP)
+    lists commissions among the earnings that count toward the overtime
+    regular rate. It also says that Gusto recalculates the regular rate of an
+    earlier workweek when such an earning is added after that payroll ran.
+    Source: a web search on 2026-12-15. This session could not load the page
+    itself (the host is not on the network allowlist).
+  - Check before launch: run one Gusto payroll with an hourly employee who
+    has overtime and a `commission` amount. Confirm that the paystub shows a
+    higher overtime rate. Then compare with the app's `commissionOtPremium`.
 
 ### D9. UI
 

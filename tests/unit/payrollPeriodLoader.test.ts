@@ -417,11 +417,11 @@ describe('loadPayrollPeriod commissions (D7)', () => {
     expect(period.employees[0].commissionPay).toBe(800);
   });
 
-  it('gives an empty commission map on 42501', async () => {
-    const client = makeLaborStubClient(
-      {},
-      { rpc: () => ({ data: null, error: { code: '42501', message: 'permission denied' } }) },
-    );
+  it.each([
+    ['42501', { code: '42501', message: 'permission denied' }],
+    ['PGRST202 (function not deployed yet)', { code: 'PGRST202', message: 'function not found' }],
+  ])('gives an empty commission map on %s', async (_label, error) => {
+    const client = makeLaborStubClient({}, { rpc: () => ({ data: null, error }) });
     const { period } = await loadPayrollPeriod(client, { ...week, employees: [hourly('e1')] });
 
     expect(period.employees[0].commissionPay).toBe(0);
@@ -431,7 +431,6 @@ describe('loadPayrollPeriod commissions (D7)', () => {
 
   it.each([
     ['22023', { code: '22023', message: 'range too long' }],
-    ['PGRST202', { code: 'PGRST202', message: 'function not found' }],
     ['a timeout', { code: '57014', message: 'canceling statement due to statement timeout' }],
     ['a network error', { message: 'TypeError: Failed to fetch' }],
   ])('throws on %s', async (_label, error) => {

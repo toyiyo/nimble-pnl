@@ -225,10 +225,20 @@ export async function fetchCommissionWindows<R extends CommissionWindowResponse>
 }
 
 /**
+ * The error codes that mean "no commissions for this load":
+ * - `42501`: the user has no `view:payroll`.
+ * - `PGRST202`: the function is not deployed yet. The tables and the function
+ *   ship in the same release, so no restaurant can have a rule without it.
+ *   This keeps Payroll up when the frontend deploys before the migrations.
+ */
+const NO_COMMISSION_CODES = new Set(['42501', 'PGRST202']);
+
+/**
  * The `paid` commission lines of the period, grouped by employee (D7).
  *
- * Only `42501` (no `view:payroll`) gives an empty map. Any other error
- * throws, so the Payroll page shows its error state and never exports 0.00.
+ * A code in NO_COMMISSION_CODES gives an empty map with `enabled: false`, so
+ * the Gusto cell stays blank. Any other error throws, so the Payroll page
+ * shows its error state and never exports 0.00.
  */
 async function loadPaidCommissions(
   client: PayrollQueryClient,
@@ -248,7 +258,7 @@ async function loadPaidCommissions(
   );
 
   const perEmployee = new Map<string, CommissionDay[]>();
-  if (responses.some((response) => response.error?.code === '42501')) {
+  if (responses.some((response) => NO_COMMISSION_CODES.has(response.error?.code ?? ''))) {
     return { perEmployee, enabled: false };
   }
   const failed = responses.find((response) => response.error);

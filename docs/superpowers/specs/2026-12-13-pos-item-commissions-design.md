@@ -329,9 +329,11 @@ In `loadPayrollPeriod` (F20):
   - Split the range into windows of 93 days or less, and merge the results.
     So a long custom range (F28) works.
   - Keep only `paid` lines. Group them by `employee_id`.
-- **Errors.** Only `error.code === '42501'` gives an empty map. Any other
-  error (timeout, `22023`, network, `PGRST202`) throws, and the Payroll error
-  state shows. A failed read never writes `0.00` to Gusto.
+- **Errors.** `42501` and `PGRST202` give an empty map with `enabled: false`.
+  `PGRST202` means the function is not deployed yet, so no rule can exist
+  (revision 3: this keeps Payroll up if the frontend deploys first). Any other
+  error (timeout, `22023`, network) throws, and the Payroll error state shows.
+  A failed read never writes `0.00` to Gusto.
 - An employee with `commissionPay > 0` is in payroll even when
   `shouldIncludeEmployeeInPayroll` is false (F21). This works because the
   employee list is read with `status: 'all'` (F18).
@@ -654,7 +656,7 @@ follow-up (well-architected review R1), not a race in this design.
 | Discount sign | D3 uses `abs()`. |
 | `sources` meaning | D3 returns `focus_connected`, `focus_item_feed`. |
 | 93-day span vs long custom range | D7 splits the range. |
-| Error handling | D7: only `42501` gives an empty map. |
+| Error handling | D7: only `42501` and `PGRST202` give an empty map. |
 | Premium vs `excludeTipsFromOtRate` | D7 states the premium ignores it. |
 | RPC cost | D3 early exit and query plan. |
 | Key column edits | D1, D2 update trigger. |

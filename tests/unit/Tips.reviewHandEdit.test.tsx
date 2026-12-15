@@ -189,8 +189,10 @@ vi.mock('@/integrations/supabase/client', () => ({
 // Imported AFTER the mocks above so Tips.tsx picks up the mocked modules.
 import { Tips } from '../../src/pages/Tips';
 
-const hanaButton = () => screen.getByRole('button', { name: 'Edit tip amount for Hana Host' });
-const boButton = () => screen.getByRole('button', { name: 'Edit tip amount for Bo Busser' });
+const HANA_EDIT = { name: 'Edit tip amount for Hana Host' };
+const BO_EDIT = { name: 'Edit tip amount for Bo Busser' };
+const hanaButton = () => screen.getByRole('button', HANA_EDIT);
+const boButton = () => screen.getByRole('button', BO_EDIT);
 
 function renderTips(queryClient: QueryClient) {
   return (
@@ -215,7 +217,8 @@ describe('Tips page — hand edit on the review screen', () => {
     const { rerender } = render(renderTips(queryClient));
     await user.click(screen.getByRole('button', { name: 'Daily Entry' }));
     await user.click(screen.getByRole('button', { name: 'Resume test draft' }));
-    expect(await screen.findByRole('button', { name: 'Edit tip amount for Hana Host' })).toHaveTextContent('$50.00');
+    expect(await screen.findByRole('button', HANA_EDIT)).toHaveTextContent('$50.00');
+    expect(boButton()).toHaveTextContent('$50.00');
 
     await user.click(hanaButton());
     // The amount input has no label. The page also shows hours inputs, so find it by its value.

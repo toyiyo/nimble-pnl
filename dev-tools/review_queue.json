@@ -126559,6 +126559,701 @@
       "status": "open",
       "created_at": "2026-09-30T20:17:39.046Z",
       "updated_at": "2026-09-30T20:17:39.046Z"
+    },
+    {
+      "source": "github-comment",
+      "origin_ref": {
+        "pr": "917",
+        "comment_id": 4912615430,
+        "file": "supabase/migrations/20261213120100_sales_goals.sql",
+        "line": 59
+      },
+      "title": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Allow author cleanup when the referenced auth user is deleted**",
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Allow author cleanup when the referenced auth user is deleted**\n\nWhen an auth user who created a goal is deleted, the `created_by REFERENCES auth.users(id) ON DELETE SET NULL` constraint attempts to clear the author through an UPDATE. This BEFORE UPDATE trigger also runs for that referential action and restores the deleted user's ID, defeating the foreign-key cleanup and potentially leaving a dangling author reference. Archived goals are affected too. Allow the referential-action update to clear `created_by` while retaining the protection against client-authored changes, and add a test that deletes a goal's author.\n\nUseful? React with 👍 / 👎.\n\n<!-- codex-code-review-finding:v1 -->",
+      "severity": "info",
+      "id": "492969012134153b51954cd62fba300f048f1f4c",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.634Z",
+      "updated_at": "2026-12-14T12:17:35.634Z",
+      "tests_to_run": []
+    },
+    {
+      "source": "github-comment",
+      "origin_ref": {
+        "pr": "917",
+        "comment_id": 7697987580
+      },
+      "title": "<!-- codex-pull-request-review-summary -->",
+      "body": "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"ff0e178f8319f9c63ff92dfe65f3dc7f2e8127e3\",\"has_any_findings\":true,\"has_unresolved_findings\":true,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n\nThis comment shows the latest Codex review activity on this pull request.\n\n| Review | Status | Commit | Review trigger |\n| --- | --- | --- | --- |\n| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-12-14T11:59:50.391049Z\">2026-12-14T11:59:50.391049Z</relative-time> | `ff0e178` | PR opened |\n\n\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n- Open a pull request for review\n- Mark a draft as ready\n- Comment \"@codex review\" or \"@codex security review\".\n\nCodex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.\n\n</details>\n\n</details>",
+      "severity": "info",
+      "id": "a725377d3520b9bfc7b215451caf69faafce7e93",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.636Z",
+      "updated_at": "2026-12-14T12:17:35.636Z",
+      "tests_to_run": []
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/App.tsx",
+        "line": 205
+      },
+      "title": "react-refresh/only-export-components in App.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/App.tsx"
+      ],
+      "id": "10fb901a1b59db51e3b07471c287a1efc7d9445d",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.691Z",
+      "updated_at": "2026-12-14T12:17:35.691Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/Html5QrcodeScanner.tsx",
+        "line": 111
+      },
+      "title": "react-hooks/exhaustive-deps in Html5QrcodeScanner.tsx",
+      "body": "React Hook useEffect has a missing dependency: 'startScanning'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/Html5QrcodeScanner.tsx"
+      ],
+      "id": "c4cbf245fc5007be06f9184de8ad382509a99450",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.692Z",
+      "updated_at": "2026-12-14T12:17:35.692Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/NativeBarcodeScanner.tsx",
+        "line": 90
+      },
+      "title": "react-hooks/exhaustive-deps in NativeBarcodeScanner.tsx",
+      "body": "React Hook useEffect has missing dependencies: 'onError' and 'startScanning'. Either include them or remove the dependency array. If 'onError' changes too often, find the parent component that defines it and wrap that definition in useCallback.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/NativeBarcodeScanner.tsx"
+      ],
+      "id": "7ebacedfafe447567e5a6258dd2efdfe5fc53b1b",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.692Z",
+      "updated_at": "2026-12-14T12:17:35.692Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/NativeBarcodeScanner.tsx",
+        "line": 116
+      },
+      "title": "react-hooks/exhaustive-deps in NativeBarcodeScanner.tsx",
+      "body": "React Hook useEffect has missing dependencies: 'scanLoop' and 'startScanning'. Either include them or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/NativeBarcodeScanner.tsx"
+      ],
+      "id": "76712601b6d610ae7726c2dcd54bb866c1cb2f71",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.692Z",
+      "updated_at": "2026-12-14T12:17:35.692Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/POSSaleDialog.tsx",
+        "line": 199
+      },
+      "title": "react-hooks/exhaustive-deps in POSSaleDialog.tsx",
+      "body": "React Hook useMemo has a missing dependency: 'form'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/POSSaleDialog.tsx"
+      ],
+      "id": "e04861f2f4f6c00bcb56fc69ff7b1597ce647749",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.693Z",
+      "updated_at": "2026-12-14T12:17:35.693Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/POSSaleDialog.tsx",
+        "line": 199
+      },
+      "title": "react-hooks/exhaustive-deps in POSSaleDialog.tsx",
+      "body": "React Hook useMemo has a complex expression in the dependency array. Extract it to a separate variable so it can be statically checked.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/POSSaleDialog.tsx"
+      ],
+      "id": "4cc8a7ab5fbc118ef8b7d6c2ab2f0e3dd9f0bbee",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.693Z",
+      "updated_at": "2026-12-14T12:17:35.693Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/POSSaleDialog.tsx",
+        "line": 223
+      },
+      "title": "react-hooks/exhaustive-deps in POSSaleDialog.tsx",
+      "body": "React Hook useMemo has a missing dependency: 'form'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/POSSaleDialog.tsx"
+      ],
+      "id": "78b6bdcb9992d783211b130b2bb1de1b909a1eb4",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.693Z",
+      "updated_at": "2026-12-14T12:17:35.693Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/POSSaleDialog.tsx",
+        "line": 224
+      },
+      "title": "react-hooks/exhaustive-deps in POSSaleDialog.tsx",
+      "body": "React Hook useMemo has a complex expression in the dependency array. Extract it to a separate variable so it can be statically checked.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/POSSaleDialog.tsx"
+      ],
+      "id": "ec2d69c3aa1fbf8655d10840418e455d75d5b8c7",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.693Z",
+      "updated_at": "2026-12-14T12:17:35.693Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/POSSaleDialog.tsx",
+        "line": 225
+      },
+      "title": "react-hooks/exhaustive-deps in POSSaleDialog.tsx",
+      "body": "React Hook useMemo has a complex expression in the dependency array. Extract it to a separate variable so it can be statically checked.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/POSSaleDialog.tsx"
+      ],
+      "id": "7f6a4ee68fbd3c3aa1564b2831dd0e5f2fb848a4",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.693Z",
+      "updated_at": "2026-12-14T12:17:35.693Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/POSSaleDialog.tsx",
+        "line": 226
+      },
+      "title": "react-hooks/exhaustive-deps in POSSaleDialog.tsx",
+      "body": "React Hook useMemo has a complex expression in the dependency array. Extract it to a separate variable so it can be statically checked.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/POSSaleDialog.tsx"
+      ],
+      "id": "357cb0f2b1adc84e4cd93031b7da735eafb7c90d",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.694Z",
+      "updated_at": "2026-12-14T12:17:35.694Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/POSSaleDialog.tsx",
+        "line": 227
+      },
+      "title": "react-hooks/exhaustive-deps in POSSaleDialog.tsx",
+      "body": "React Hook useMemo has a complex expression in the dependency array. Extract it to a separate variable so it can be statically checked.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/POSSaleDialog.tsx"
+      ],
+      "id": "162479013b20da8655ad2fe60b32db0be1bea6b5",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.694Z",
+      "updated_at": "2026-12-14T12:17:35.694Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/POSSaleDialog.tsx",
+        "line": 228
+      },
+      "title": "react-hooks/exhaustive-deps in POSSaleDialog.tsx",
+      "body": "React Hook useMemo has a complex expression in the dependency array. Extract it to a separate variable so it can be statically checked.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/POSSaleDialog.tsx"
+      ],
+      "id": "95cdda1fa1b557b6de41a8197f7f5f835c202e00",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.694Z",
+      "updated_at": "2026-12-14T12:17:35.694Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/POSSaleDialog.tsx",
+        "line": 229
+      },
+      "title": "react-hooks/exhaustive-deps in POSSaleDialog.tsx",
+      "body": "React Hook useMemo has a complex expression in the dependency array. Extract it to a separate variable so it can be statically checked.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/POSSaleDialog.tsx"
+      ],
+      "id": "98be43bb48466a9a5d8b00154aff85e26e5ee1a9",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.694Z",
+      "updated_at": "2026-12-14T12:17:35.694Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/ProductDialog.tsx",
+        "line": 257
+      },
+      "title": "react-hooks/exhaustive-deps in ProductDialog.tsx",
+      "body": "React Hook React.useEffect has a missing dependency: 'form'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/ProductDialog.tsx"
+      ],
+      "id": "5057f247cd064f37bf65b10596819f08068d9f26",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.694Z",
+      "updated_at": "2026-12-14T12:17:35.694Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/ProductUpdateDialog.tsx",
+        "line": 230
+      },
+      "title": "react-hooks/exhaustive-deps in ProductUpdateDialog.tsx",
+      "body": "React Hook useEffect has a missing dependency: 'form'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/ProductUpdateDialog.tsx"
+      ],
+      "id": "5fda939aad300a404596fa6633a1c3bd2bc2a505",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.695Z",
+      "updated_at": "2026-12-14T12:17:35.695Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/ReceiptMappingReview.tsx",
+        "line": 192
+      },
+      "title": "react-hooks/exhaustive-deps in ReceiptMappingReview.tsx",
+      "body": "React Hook useEffect has a missing dependency: 'loadData'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/ReceiptMappingReview.tsx"
+      ],
+      "id": "c5166b6ee361af6c71792f1b1d0b3a68d99f2818",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.695Z",
+      "updated_at": "2026-12-14T12:17:35.695Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/ReconciliationItemDetail.tsx",
+        "line": 70
+      },
+      "title": "react-hooks/exhaustive-deps in ReconciliationItemDetail.tsx",
+      "body": "React Hook useEffect has a missing dependency: 'fetchTransactionHistory'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/ReconciliationItemDetail.tsx"
+      ],
+      "id": "a65fc218d45dc1b289e7f7be4a3cd2d3ad390b19",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.696Z",
+      "updated_at": "2026-12-14T12:17:35.696Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/ReconciliationReport.tsx",
+        "line": 25
+      },
+      "title": "react-hooks/exhaustive-deps in ReconciliationReport.tsx",
+      "body": "React Hook useEffect has a missing dependency: 'loadDetail'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/ReconciliationReport.tsx"
+      ],
+      "id": "75ffff9d742fd23ae6e73c25a19a9404f69caba4",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.696Z",
+      "updated_at": "2026-12-14T12:17:35.696Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/ReconciliationSession.tsx",
+        "line": 86
+      },
+      "title": "react-hooks/exhaustive-deps in ReconciliationSession.tsx",
+      "body": "React Hook useEffect has a missing dependency: 'inputValues'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/ReconciliationSession.tsx"
+      ],
+      "id": "e7106f1733175a6ecd31dac4721015032f1ca268",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.696Z",
+      "updated_at": "2026-12-14T12:17:35.696Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/attachments/AttachmentViewer.tsx",
+        "line": 89
+      },
+      "title": "react-hooks/exhaustive-deps in AttachmentViewer.tsx",
+      "body": "React Hook useEffect has a missing dependency: 'attachment'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/attachments/AttachmentViewer.tsx"
+      ],
+      "id": "aa6f21f7b5b18aa5338471cba1ac3d9394e77c5b",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.697Z",
+      "updated_at": "2026-12-14T12:17:35.697Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/attachments/AttachmentViewer.tsx",
+        "line": 106
+      },
+      "title": "react-hooks/exhaustive-deps in AttachmentViewer.tsx",
+      "body": "React Hook useEffect has a missing dependency: 'pdfBlobUrl'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/attachments/AttachmentViewer.tsx"
+      ],
+      "id": "b476899ae211012cef46dfb8e0158cb95c002ba2",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.697Z",
+      "updated_at": "2026-12-14T12:17:35.697Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/dashboard/LaborPnlCard.tsx",
+        "line": 40
+      },
+      "title": "react-refresh/only-export-components in LaborPnlCard.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/dashboard/LaborPnlCard.tsx"
+      ],
+      "id": "e4bc0b12bb2aea90247ed601e230e35fdd46aee2",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.698Z",
+      "updated_at": "2026-12-14T12:17:35.698Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/pos-sales/SalesByDayChart.tsx",
+        "line": 61
+      },
+      "title": "react-refresh/only-export-components in SalesByDayChart.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/pos-sales/SalesByDayChart.tsx"
+      ],
+      "id": "a4390fa34a5a9497abb9a6471d39bee94d642033",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.700Z",
+      "updated_at": "2026-12-14T12:17:35.700Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/pos-sales/SalesByDayChart.tsx",
+        "line": 75
+      },
+      "title": "react-refresh/only-export-components in SalesByDayChart.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/pos-sales/SalesByDayChart.tsx"
+      ],
+      "id": "57ea4cf6befab11cf036621d65372bbd66596e9c",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.700Z",
+      "updated_at": "2026-12-14T12:17:35.700Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/pos-sales/SalesByDayChart.tsx",
+        "line": 79
+      },
+      "title": "react-refresh/only-export-components in SalesByDayChart.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/pos-sales/SalesByDayChart.tsx"
+      ],
+      "id": "14111d12fe9f4f0c3516a181f8daadd444438d3f",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.700Z",
+      "updated_at": "2026-12-14T12:17:35.700Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/pos-sales/SalesByDayChart.tsx",
+        "line": 90
+      },
+      "title": "react-refresh/only-export-components in SalesByDayChart.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/pos-sales/SalesByDayChart.tsx"
+      ],
+      "id": "c01433540e23cb3b2c7cbdc0d1fce2eaddaa717d",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.700Z",
+      "updated_at": "2026-12-14T12:17:35.700Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/scheduling/DeleteAvailabilityDialog.tsx",
+        "line": 28
+      },
+      "title": "react-refresh/only-export-components in DeleteAvailabilityDialog.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/scheduling/DeleteAvailabilityDialog.tsx"
+      ],
+      "id": "41af6b58e4f58941a7c50b7ca942c067f647cfb8",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.702Z",
+      "updated_at": "2026-12-14T12:17:35.702Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/scheduling/ShiftTimeline/ShiftTimelineTab.tsx",
+        "line": 215
+      },
+      "title": "react-refresh/only-export-components in ShiftTimelineTab.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/scheduling/ShiftTimeline/ShiftTimelineTab.tsx"
+      ],
+      "id": "22b67a1bfd703a2885ef0477cecd863d2cb6177f",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.704Z",
+      "updated_at": "2026-12-14T12:17:35.704Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/scheduling/ShiftTimeline/ShiftTimelineTab.tsx",
+        "line": 230
+      },
+      "title": "react-refresh/only-export-components in ShiftTimelineTab.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/scheduling/ShiftTimeline/ShiftTimelineTab.tsx"
+      ],
+      "id": "44fc3aacb424cf0ec06ffa33f4285915e62aaa91",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.704Z",
+      "updated_at": "2026-12-14T12:17:35.704Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/components/scheduling/ShiftTimeline/ShiftTimelineTab.tsx",
+        "line": 246
+      },
+      "title": "react-refresh/only-export-components in ShiftTimelineTab.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/components/scheduling/ShiftTimeline/ShiftTimelineTab.tsx"
+      ],
+      "id": "163962fb0d22ab53e183b3178957aebb3e74b426",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.705Z",
+      "updated_at": "2026-12-14T12:17:35.705Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/hooks/useFinancialSettings.tsx",
+        "line": 148
+      },
+      "title": "react-hooks/exhaustive-deps in useFinancialSettings.tsx",
+      "body": "React Hook useEffect has a missing dependency: 'fetchSettings'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/hooks/useFinancialSettings.tsx"
+      ],
+      "id": "4e887775d9f5cfcaac1fa04b5e663430fad9e0ad",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.707Z",
+      "updated_at": "2026-12-14T12:17:35.707Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/pages/Index.tsx",
+        "line": 431
+      },
+      "title": "react-hooks/exhaustive-deps in Index.tsx",
+      "body": "The 'monthlyData' logical expression could make the dependencies of useEffect Hook (at line 517) change on every render. To fix this, wrap the initialization of 'monthlyData' in its own useMemo() Hook.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/pages/Index.tsx"
+      ],
+      "id": "f972e46a862cc7a06881d76b280a4544334163c3",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.708Z",
+      "updated_at": "2026-12-14T12:17:35.708Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/pages/Inventory.tsx",
+        "line": 107
+      },
+      "title": "react-hooks/exhaustive-deps in Inventory.tsx",
+      "body": "React Hook useEffect has a missing dependency: 'handleCreateManually'. Either include it or remove the dependency array.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/pages/Inventory.tsx"
+      ],
+      "id": "19e2776164d26dda9d277450312381e6b3f06798",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.709Z",
+      "updated_at": "2026-12-14T12:17:35.709Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/pages/POSSales.tsx",
+        "line": 101
+      },
+      "title": "react-refresh/only-export-components in POSSales.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/pages/POSSales.tsx"
+      ],
+      "id": "16c5ae55a649bd249c419a57e5b2324243dc5925",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.709Z",
+      "updated_at": "2026-12-14T12:17:35.709Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/pages/Scheduling.tsx",
+        "line": 153
+      },
+      "title": "react-refresh/only-export-components in Scheduling.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/pages/Scheduling.tsx"
+      ],
+      "id": "608e92bbffd255dc4c9ed55e2096010cd5e48ef2",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.710Z",
+      "updated_at": "2026-12-14T12:17:35.710Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/pages/Scheduling.tsx",
+        "line": 154
+      },
+      "title": "react-refresh/only-export-components in Scheduling.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/pages/Scheduling.tsx"
+      ],
+      "id": "89c0faf54be97e17a3ebd5ca249365334ec8acc1",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.710Z",
+      "updated_at": "2026-12-14T12:17:35.710Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/pages/Scheduling.tsx",
+        "line": 158
+      },
+      "title": "react-refresh/only-export-components in Scheduling.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/pages/Scheduling.tsx"
+      ],
+      "id": "604fc494e9a84bd29800b73703bc42c2bcf962b8",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.710Z",
+      "updated_at": "2026-12-14T12:17:35.710Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/pages/Scheduling.tsx",
+        "line": 189
+      },
+      "title": "react-refresh/only-export-components in Scheduling.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/pages/Scheduling.tsx"
+      ],
+      "id": "e8b5bf9963dc8f7ef0c21d9ed9da3d8a5c32ebcc",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.711Z",
+      "updated_at": "2026-12-14T12:17:35.711Z"
+    },
+    {
+      "source": "problems",
+      "origin_ref": {
+        "file": "src/pages/Scheduling.tsx",
+        "line": 229
+      },
+      "title": "react-refresh/only-export-components in Scheduling.tsx",
+      "body": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.",
+      "severity": "minor",
+      "tests_to_run": [
+        "npm run lint -- /home/user/nimble-pnl/src/pages/Scheduling.tsx"
+      ],
+      "id": "2de4db65fda9d58bb5da982c0d6dc861fd009455",
+      "status": "open",
+      "created_at": "2026-12-14T12:17:35.711Z",
+      "updated_at": "2026-12-14T12:17:35.711Z"
     }
   ]
 }

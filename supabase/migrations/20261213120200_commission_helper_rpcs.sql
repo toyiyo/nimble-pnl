@@ -46,6 +46,12 @@ BEGIN
       USING ERRCODE = '22023';
   END IF;
 
+  -- The same limit as p_preview_rules of get_commission_lines.
+  IF COALESCE(cardinality(p_item_names), 0) > 500 THEN
+    RAISE EXCEPTION 'list_pos_logins: at most 500 item names'
+      USING ERRCODE = '22023';
+  END IF;
+
   WITH item_keys AS (
     SELECT DISTINCT public.commission_item_key(n) AS item_key
       FROM unnest(p_item_names) n
@@ -168,6 +174,12 @@ BEGIN
       USING ERRCODE = '22023';
   END IF;
 
+  -- An item name has at most 200 characters (commission_rules CHECK).
+  IF length(p_search) > 200 THEN
+    RAISE EXCEPTION 'list_commission_item_candidates: p_search has at most 200 characters'
+      USING ERRCODE = '22023';
+  END IF;
+
   -- p_search is a plain substring. Escape \ first, then % and _.
   IF p_search IS NOT NULL AND btrim(p_search) <> '' THEN
     v_pattern := '%' || replace(replace(replace(p_search,
@@ -243,7 +255,7 @@ RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
   SELECT EXISTS (
            SELECT 1 FROM public.user_restaurants ur

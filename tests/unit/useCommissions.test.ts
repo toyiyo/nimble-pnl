@@ -23,6 +23,7 @@ import {
   useSavePosLink,
   useRestaurantHasCommissions,
   PREVIEW_RULES_MAX,
+  retryCommissionQuery,
 } from '@/hooks/useCommissions';
 import { CommissionSaveConflictError } from '@/lib/commissions/versionGuard';
 
@@ -30,7 +31,8 @@ const RID = 'rest-1';
 
 function createClient() {
   return new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    // The commission reads set their own retry rule, so retries run at once here.
+    defaultOptions: { queries: { retry: false, retryDelay: 0 }, mutations: { retry: false } },
   });
 }
 
@@ -80,6 +82,21 @@ function writeStub(opts: { inserted?: unknown[]; updated?: unknown[]; error?: un
   };
   return chain;
 }
+
+describe('retryCommissionQuery', () => {
+  it('does not retry a bad argument, a missing capability or a timeout', () => {
+    expect(retryCommissionQuery(0, { code: '22023' })).toBe(false);
+    expect(retryCommissionQuery(0, { code: '42501' })).toBe(false);
+    expect(retryCommissionQuery(0, { code: '57014' })).toBe(false);
+  });
+
+  it('retries other errors up to 3 times, as the app default', () => {
+    expect(retryCommissionQuery(0, new Error('Failed to fetch'))).toBe(true);
+    expect(retryCommissionQuery(2, { code: '08006' })).toBe(true);
+    expect(retryCommissionQuery(3, { code: '08006' })).toBe(false);
+    expect(retryCommissionQuery(0, null)).toBe(true);
+  });
+});
 
 describe('commissionKeys', () => {
   it('puts every key under the commissions root for the restaurant', () => {
@@ -174,6 +191,7 @@ describe('useCommissionRules', () => {
       wrapper: wrapperFor(client),
     });
     await waitFor(() => expect(result.current.isError).toBe(true));
+    expect((result.current.error as { code?: string }).code).toBe('RULES_PAGE_CAP');
   });
 
   it('throws the read error', async () => {

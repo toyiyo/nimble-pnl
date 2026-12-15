@@ -62,8 +62,8 @@ CREATE TABLE IF NOT EXISTS public.pos_employee_links (
   restaurant_id UUID NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
   -- Extend this CHECK for a new POS.
   pos_system TEXT NOT NULL CHECK (pos_system IN ('focus')),
-  pos_employee_id TEXT NOT NULL,
-  pos_employee_name TEXT,
+  pos_employee_id TEXT NOT NULL CHECK (length(pos_employee_id) BETWEEN 1 AND 100),
+  pos_employee_name TEXT CHECK (length(pos_employee_name) <= 200),
   employee_id UUID REFERENCES public.employees(id) ON DELETE SET NULL,
   earns_commission BOOLEAN NOT NULL DEFAULT true,
   effective_from DATE NOT NULL,

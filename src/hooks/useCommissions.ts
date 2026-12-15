@@ -90,7 +90,25 @@ export interface CommissionItemCandidate {
 }
 
 /** The freshness options of every commission read (CLAUDE.md: short staleTime). */
-const FRESH_QUERY = { staleTime: 30000, refetchOnWindowFocus: true } as const;
+/** The code of the error when the rule history fills every page that fetchAllRows reads. */
+const RULES_PAGE_CAP = 'RULES_PAGE_CAP';
+
+/**
+ * Errors that a retry cannot change: a bad argument (22023), no capability
+ * (42501), a statement timeout (57014), and a full rule history
+ * (RULES_PAGE_CAP). A retry of a timeout runs the full calculation again, so
+ * the error shows at once.
+ */
+const NO_RETRY_CODES = new Set(['22023', '42501', '57014', RULES_PAGE_CAP]);
+
+/** The retry rule of the commission reads: the app default, less NO_RETRY_CODES. */
+export function retryCommissionQuery(failureCount: number, error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && NO_RETRY_CODES.has(code)) return false;
+  return failureCount < 3;
+}
+
+const FRESH_QUERY = { staleTime: 30000, refetchOnWindowFocus: true, retry: retryCommissionQuery } as const;
 
 /** All commission query keys sit under `['commissions', restaurantId]` (D9). */
 const allKey = (restaurantId: string | undefined) => ['commissions', restaurantId] as const;
@@ -175,7 +193,9 @@ export function useCommissionRules(restaurantId: string | undefined) {
       );
       // A capped list drops rules that get_commission_lines still pays.
       if (capped) {
-        throw new Error('The commission rule list is incomplete: the query hit the page cap.');
+        throw Object.assign(new Error('The commission rule list is incomplete: the query hit the page cap.'), {
+          code: RULES_PAGE_CAP,
+        });
       }
       return rows;
     },

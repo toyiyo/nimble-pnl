@@ -9,7 +9,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(59);
+SELECT plan(61);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures
@@ -185,6 +185,14 @@ SELECT throws_ok(
   $$INSERT INTO pos_employee_links (restaurant_id, pos_system, pos_employee_id, effective_from)
     VALUES ('e7000000-0000-0000-0000-000000000001', 'toast', '42', '-infinity')$$,
   '23514', NULL, 'a pos_system other than focus fails the CHECK');
+SELECT throws_ok(
+  $$INSERT INTO pos_employee_links (restaurant_id, pos_system, pos_employee_id, effective_from)
+    VALUES ('e7000000-0000-0000-0000-000000000001', 'focus', repeat('9', 101), '-infinity')$$,
+  '23514', NULL, 'a pos_employee_id over 100 characters fails the CHECK');
+SELECT throws_ok(
+  $$INSERT INTO pos_employee_links (restaurant_id, pos_system, pos_employee_id, pos_employee_name, effective_from)
+    VALUES ('e7000000-0000-0000-0000-000000000001', 'focus', '42', repeat('N', 201), '-infinity')$$,
+  '23514', NULL, 'a pos_employee_name over 200 characters fails the CHECK');
 
 -- ---------------------------------------------------------------------------
 -- 4. commission_rules as an owner

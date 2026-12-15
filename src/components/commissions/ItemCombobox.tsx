@@ -77,7 +77,7 @@ export function ItemCombobox({
       </PopoverTrigger>
       <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
         <Command shouldFilter={false}>
-          <CommandInput placeholder="Search sold items…" value={search} onValueChange={setSearch} aria-label="Search sold items" />
+          <CommandInput placeholder="Search sold items…" value={search} onValueChange={setSearch} maxLength={200} aria-label="Search sold items" />
           <CommandList>
             <CommandEmpty>{emptyText}</CommandEmpty>
             {candidates.length > 0 && (

@@ -15,7 +15,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(44);
+SELECT plan(46);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (inserted as superuser)
@@ -134,8 +134,8 @@ SELECT is((SELECT p.prosecdef::text || '/' || p.provolatile::text || '/' ||
                   COALESCE(array_to_string(p.proconfig, ','), '')
              FROM pg_proc p
             WHERE p.oid = 'public.restaurant_has_commissions(uuid)'::regprocedure),
-  'true/s/search_path=public',
-  'restaurant_has_commissions is STABLE SECURITY DEFINER with search_path = public');
+  'true/s/search_path=""',
+  'restaurant_has_commissions is STABLE SECURITY DEFINER with an empty search_path');
 
 -- ---------------------------------------------------------------------------
 -- 13-24: list_pos_logins as the owner, no item filter
@@ -266,6 +266,12 @@ SELECT is((public.list_commission_item_candidates(
 -- ---------------------------------------------------------------------------
 SELECT throws_ok($$ SELECT public.list_pos_logins('e9000000-0000-0000-0000-000000000001', NULL) $$,
   '22023', NULL, 'list_pos_logins rejects a NULL p_since');
+SELECT throws_ok($$ SELECT public.list_pos_logins('e9000000-0000-0000-0000-000000000001', '2026-11-15',
+                     ARRAY(SELECT 'Item ' || g FROM generate_series(1, 501) g)) $$,
+  '22023', NULL, 'list_pos_logins rejects more than 500 item names');
+SELECT throws_ok($$ SELECT public.list_commission_item_candidates('e9000000-0000-0000-0000-000000000001', '2026-11-15',
+                     repeat('x', 201)) $$,
+  '22023', NULL, 'list_commission_item_candidates rejects a search over 200 characters');
 
 -- The accountant has view:payroll but not edit:payroll.
 SELECT set_config('request.jwt.claims',

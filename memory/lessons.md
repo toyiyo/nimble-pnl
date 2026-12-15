@@ -3896,3 +3896,21 @@
 - **Mistake:** Full E2E runs failed one time each on `tip-auto-include.spec.ts:143` and `tips-complete-flow.spec.ts:91`. Both also fail on origin/main. The branch changes no tip file.
 - **Correction:** None in PR #917 (operator decision). Root causes: `Tips.tsx` `mergeManualHours` makes a new `hoursByEmployee` object on each run, so `TipReviewScreen.tsx` resets hand-edited shares. `TOAST_LIMIT = 1` lets "Settings saved" replace "Draft saved".
 - **Rule:** Before you call an E2E failure a flake, run it on origin/main. The first cause is a product bug: a hand edit of a tip can disappear. Fix it in its own PR.
+- **Update [2026-12-15]:** PR #918 fixes the first cause (the hand edit). The `TOAST_LIMIT = 1` cause of `tips-complete-flow.spec.ts:91` stays open.
+
+## Category: Development Workflow (tip review hand edit, PR #918)
+
+### [2026-12-15] Fix a reset-on-identity bug in the child, not in each parent path
+- **Mistake:** The first design fixed `mergeManualHours` in `Tips.tsx` so that it keeps the object identity. The Phase 2.5 frontend reviewer found 3 more page paths that make a new `previewShares` array with equal values. The parent fix alone did not stop the bug.
+- **Correction:** `TipReviewScreen.tsx` now keys the reset on `JSON.stringify(initialShares)` and adjusts state during render. It deletes the `useEffect(..., [initialShares])`. No parent file changes.
+- **Rule:** When a child resets local state from a prop array, key the reset on the values, not on the identity. Before you fix the parent, count every path that can make a new array.
+
+### [2026-12-15] An E2E wait on a value that a fallback also gives does not prove final state
+- **Mistake:** The plan added a wait for `$50.00` before the hand edit in `tip-auto-include.spec.ts`. The sound-logic reviewer found that the even-split fallback also shows `$50.00` before the punches load. The hours then change, and the edit resets.
+- **Correction:** Commit a722c34 waits for the auto-include banner. The banner needs the punch hours, so it shows only after the final shares.
+- **Rule:** Wait on a signal that only the final data can make. Check that no fallback or default path shows the same value first.
+
+### [2026-12-15] Cloud sessions: the triage audit and `gh pr checks` need GraphQL
+- **Mistake:** `node dev-tools/pr-triage.js audit` and `gh pr checks` fail with HTTP 403 in a cloud session. GraphQL is not available there, and `--repo` does not help.
+- **Correction:** Read CI with `gh api repos/<owner>/<repo>/commits/<sha>/check-runs`. Read thread state with `gh api .../pulls/<n>/ccr/review_threads`. The workflow agent ran the audit logic with a REST transport and got 0 unanswered.
+- **Rule:** In a cloud session, use the REST routes for Phase 9. Do not report the audit exit 2 as a triage failure.

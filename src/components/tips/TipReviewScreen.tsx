@@ -55,6 +55,7 @@ export function TipReviewScreen({
   // Reset the local shares only when the share values change, for example after an hours change.
   // The key holds the values and not the array identity. The parent can send a new array with
   // equal values on each render. A reset on identity deletes the hand edit of the manager.
+  // The memo saves the stringify step only when the parent sends the same array reference.
   const valueKey = useMemo(() => JSON.stringify(initialShares), [initialShares]);
   const [syncedKey, setSyncedKey] = useState(valueKey);
   if (valueKey !== syncedKey) {

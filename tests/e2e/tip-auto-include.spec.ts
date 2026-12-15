@@ -10,6 +10,9 @@ import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } fr
  *   them or gives a reason. The reason is stored in tip_split_exclusions.
  */
 
+// The banner copy comes from src/utils/tipParticipantText.ts.
+const BOB_ADDED_BANNER = '1 person worked this period and was added to tips: Bob Newhire. Review before saving.';
+
 interface Seeded {
   restaurantId: string;
   aliceId: string;
@@ -91,7 +94,7 @@ test.describe('Tip auto-include', () => {
 
     // Banner and badge: Bob is new since the previous split, Alice is not.
     await expect(
-      page.getByText('1 person worked this period and was added to tips: Bob Newhire. Review before saving.'),
+      page.getByText(BOB_ADDED_BANNER),
     ).toBeVisible({ timeout: 10000 });
     await expect(page.getByText('New - added automatically')).toHaveCount(1);
 
@@ -147,9 +150,9 @@ test.describe('Tip auto-include', () => {
     await openReview(page);
 
     // Wait for the final shares. The banner needs the hours of Bob from the punches.
-    // A reload before that point can delete the hand edit.
+    // A reset of the shares before that point can delete the hand edit.
     await expect(
-      page.getByText('1 person worked this period and was added to tips: Bob Newhire. Review before saving.'),
+      page.getByText(BOB_ADDED_BANNER),
     ).toBeVisible({ timeout: 10000 });
     const bobEdit = page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' });
     await expect(bobEdit).toHaveText('$50.00');

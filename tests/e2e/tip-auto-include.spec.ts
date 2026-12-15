@@ -146,6 +146,8 @@ test.describe('Tip auto-include', () => {
 
     await openReview(page);
 
+    // Wait for the final shares. A hand edit before that point can be lost.
+    await expect(page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' })).toHaveText('$50.00');
     await page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' }).click();
     const amountInput = page.locator('input[type="number"][max="100"]');
     await amountInput.fill('0');

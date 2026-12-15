@@ -269,15 +269,21 @@ foi.pos_employee_id)` on `business_date`.
 
 ### D4. RPC `list_pos_logins`
 
-`public.list_pos_logins(p_restaurant_id uuid, p_since date, p_item_names text[] DEFAULT NULL) RETURNS jsonb`
+`public.list_pos_logins(p_restaurant_id uuid, p_since date, p_item_names text[] DEFAULT NULL, p_today date DEFAULT NULL) RETURNS jsonb`
 
 - Same security as D3, with `view:payroll`.
 - One entry for each distinct `pos_employee_id` on Focus item lines since
   `p_since`, plus each login with a link version. With `p_item_names`, only
   logins that sold one of those items.
 - Each entry: `pos_employee_id`, the latest `pos_employee_name`,
-  `line_count`, `last_sale_date`, and the current link version
-  (`employee_id`, `earns_commission`, `effective_from`).
+  `line_count`, `last_sale_date`, the link version in effect on `p_today`
+  (`employee_id`, `earns_commission`, `effective_from`), and `next_change`:
+  the first version after `p_today`, or null.
+- `p_today` is the restaurant business date. With no `p_today`, the function
+  uses `now()` in the restaurant time zone.
+- A scheduled version does not replace the active one on the People tab.
+  Payroll uses the version of each sale date, so the tab shows the same
+  match as Payroll. The save guard (TLA+ section) knows both versions.
 
 ### D5. RPC `list_commission_item_candidates`
 
@@ -286,6 +292,8 @@ foi.pos_employee_id)` on `business_date`.
 - Same security as D3, with `edit:payroll`.
 - Distinct Focus item-line names since `p_since` (filter of D3), with
   `quantity` and `net_sales`. Highest quantity first. At most 50 names.
+- Only names that a rule can use: 1 to 200 characters after trim. A line with
+  no name is not a candidate.
 - `p_search` is a plain substring. The function escapes `\`, `%`, `_`.
 
 ### D6. Name suggestion (client, pure function)
@@ -527,8 +535,12 @@ tab is in the URL: `?tab=payouts|items|people`.
    - A rule with no sales in 30 days shows: "No sales in 30 days. Check the
      item name in your POS."
 3. **People**
-   - One row for each POS name (D4, 30 days): name and id, the employee
-     combobox, the suggestion, and the switch.
+   - One row for each POS name (D4): name and id, the employee
+     combobox, the suggestion, and the switch. The window is 30 days, or the
+     page pay period when it starts earlier. Then the "Match POS names" link
+     from Payroll shows each name with an unpaid line of that period.
+   - A row with a scheduled change shows it: "Changes to Bea Lopez on
+     Dec 20, 2026."
    - POS names with no match are at the top.
    - The first save of a name saves at once. A later change opens a small
      dialog: "Starts on" (default today). Text: "Sales before this date keep
@@ -610,6 +622,20 @@ violation (`CommissionVersionWrites_BlindUpsert.cfg`). Trace:
 
 Each guarded write is one statement. Postgres re-checks the `WHERE` on the
 newest row version after a row-lock wait, so each save is one atomic step.
+
+**The seen versions are the versions at the start of the edit.** In the model,
+the writer picks the value after its last read. The UI must keep that
+property. A background refetch during an edit changes the page data, but the
+draft keeps the old value. So the guard does not use the live page data:
+
+- `RuleDialog` keeps the rule versions from the time the dialog opens.
+- The People "Starts on" dialog keeps the login as the row showed it.
+- A setup draft keeps the login from its first change (`LoginDraft.seen`).
+- After a conflict, the dialog closes or the draft goes away. The row shows
+  the latest values, and the manager checks them before a new edit.
+
+A link has two shown versions: the one in effect today and the scheduled one
+(`next_change`, D4). A save on the date of either one is a guarded update.
 
 **TLC (tla2tools 1.7.4), `tlc.sh all specs/tla`:**
 

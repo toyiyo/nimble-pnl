@@ -29,6 +29,7 @@ import {
   type RuleDialogTarget,
 } from '@/lib/commissions/itemRules';
 import { RATE_TYPE_LABELS, type EditableRateType } from '@/lib/commissions/ruleValidation';
+import { CommissionSaveConflictError } from '@/lib/commissions/versionGuard';
 
 import { ItemCombobox } from './ItemCombobox';
 
@@ -93,6 +94,9 @@ export function RuleDialog({
   onClose,
 }: Readonly<RuleDialogProps>) {
   const [form, setForm] = useState<RuleDialogForm>(() => ruleDialogDefaults(target, today));
+  // The versions as the dialog opened. The save guard compares with them, so
+  // a refetch while the dialog is open does not hide a change by another manager.
+  const [known] = useState(() => rules);
   const [errors, setErrors] = useState<RuleDialogErrors>({});
   const save = useSaveCommissionRules(restaurantId);
   const { toast } = useToast();
@@ -128,7 +132,7 @@ export function RuleDialog({
       return;
     }
     setErrors({});
-    save.mutate({ rules: [result.rule], known: rules }, {
+    save.mutate({ rules: [result.rule], known }, {
       onSuccess: () => {
         toast({ title: TOASTS[mode] });
         onClose();
@@ -139,6 +143,9 @@ export function RuleDialog({
           description: error instanceof Error ? error.message : 'Try again.',
           variant: 'destructive',
         });
+        // After a conflict, the page shows the latest versions. The manager
+        // checks them and opens the dialog again.
+        if (error instanceof CommissionSaveConflictError) onClose();
       },
     });
   };

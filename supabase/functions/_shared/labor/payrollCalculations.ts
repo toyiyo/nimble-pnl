@@ -881,6 +881,15 @@ export function escapeCsvCell(value: string | null | undefined): string {
 }
 
 /**
+ * A money cell of the payroll CSV. "$1,000.00" has a comma, so the cell is in
+ * quotes. A smaller amount stays as it is.
+ */
+function csvMoney(cents: number): string {
+  const text = formatCurrency(cents);
+  return text.includes(',') ? `"${text}"` : text;
+}
+
+/**
  * Export payroll to CSV format
  */
 export function exportPayrollToCSV(payrollPeriod: PayrollPeriod): string {
@@ -909,22 +918,22 @@ export function exportPayrollToCSV(payrollPeriod: PayrollPeriod): string {
     escapeCsvCell(ep.employeeName),
     escapeCsvCell(ep.position),
     escapeCsvCell(ep.area),
-    formatCurrency(ep.hourlyRate),
+    csvMoney(ep.hourlyRate),
     formatHours(ep.regularHours),
     formatHours(ep.overtimeHours),
     formatHours(ep.doubleTimeHours),
     formatHours(ep.dailyOvertimeHours),
     formatHours(ep.weeklyOvertimeHours),
-    formatCurrency(ep.regularPay),
-    formatCurrency(ep.overtimePay),
-    formatCurrency(ep.doubleTimePay),
+    csvMoney(ep.regularPay),
+    csvMoney(ep.overtimePay),
+    csvMoney(ep.doubleTimePay),
     // Blank when commissions are off for the period (D8).
-    payrollPeriod.commissionsEnabled ? formatCurrency(ep.commissionPay) : '',
-    formatCurrency(ep.grossPay),
-    formatCurrency(ep.totalTips),
-    formatCurrency(ep.tipsPaidOut),
-    formatCurrency(ep.tipsOwed),
-    formatCurrency(ep.totalPay),
+    payrollPeriod.commissionsEnabled ? csvMoney(ep.commissionPay) : '',
+    csvMoney(ep.grossPay),
+    csvMoney(ep.totalTips),
+    csvMoney(ep.tipsPaidOut),
+    csvMoney(ep.tipsOwed),
+    csvMoney(ep.totalPay),
   ].join(','));
 
   const totalRegularPay = payrollPeriod.employees.reduce((sum, ep) => sum + ep.regularPay, 0);
@@ -943,15 +952,15 @@ export function exportPayrollToCSV(payrollPeriod: PayrollPeriod): string {
     formatHours(payrollPeriod.totalDoubleTimeHours),
     formatHours(totalDailyOtHours),
     formatHours(totalWeeklyOtHours),
-    formatCurrency(totalRegularPay),
-    formatCurrency(totalOvertimePay),
-    formatCurrency(totalDoubleTimePay),
-    payrollPeriod.commissionsEnabled ? formatCurrency(payrollPeriod.totalCommission) : '',
-    formatCurrency(payrollPeriod.totalGrossPay),
-    formatCurrency(payrollPeriod.totalTips),
-    formatCurrency(payrollPeriod.totalTipsPaidOut),
-    formatCurrency(payrollPeriod.totalTipsOwed),
-    formatCurrency(payrollPeriod.totalGrossPay + payrollPeriod.totalTipsOwed),
+    csvMoney(totalRegularPay),
+    csvMoney(totalOvertimePay),
+    csvMoney(totalDoubleTimePay),
+    payrollPeriod.commissionsEnabled ? csvMoney(payrollPeriod.totalCommission) : '',
+    csvMoney(payrollPeriod.totalGrossPay),
+    csvMoney(payrollPeriod.totalTips),
+    csvMoney(payrollPeriod.totalTipsPaidOut),
+    csvMoney(payrollPeriod.totalTipsOwed),
+    csvMoney(payrollPeriod.totalGrossPay + payrollPeriod.totalTipsOwed),
   ].join(',');
 
   return [headers, ...rows, '', totalRow].join('\n');

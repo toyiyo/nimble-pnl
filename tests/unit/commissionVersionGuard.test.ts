@@ -60,6 +60,17 @@ describe('seenLinkVersion', () => {
     });
   });
 
+  it('returns the scheduled version when the save replaces it on its date', () => {
+    const logins = [
+      login({ next_change: { employee_id: 'emp-2', earns_commission: false, effective_from: '2026-12-20' } }),
+    ];
+    expect(seenLinkVersion({ pos_employee_id: '17', effective_from: '2026-12-20' }, logins)).toEqual({
+      employee_id: 'emp-2',
+      earns_commission: false,
+    });
+    expect(seenLinkVersion({ pos_employee_id: '17', effective_from: '2026-12-16' }, logins)).toBeNull();
+  });
+
   it('returns null for a new date, an unknown login, or a login with no version', () => {
     expect(seenLinkVersion({ pos_employee_id: '17', effective_from: '2026-12-14' }, [login({})])).toBeNull();
     expect(seenLinkVersion({ pos_employee_id: '99', effective_from: '-infinity' }, [login({})])).toBeNull();

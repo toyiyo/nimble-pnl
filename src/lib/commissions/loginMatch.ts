@@ -4,7 +4,7 @@
 import type { PosLinkInput, PosLogin } from '@/hooks/useCommissions';
 
 import { suggestEmployeeForLogin, type SuggestableEmployee } from './suggestEmployee';
-import { CommissionSaveConflictError } from './versionGuard';
+import { CommissionSaveConflictError, mergeConflicts } from './versionGuard';
 
 /** The `effective_from` of the first link version. It covers all past sales (D2, U9). */
 export const FIRST_LINK_VERSION = '-infinity';
@@ -13,6 +13,23 @@ export const FIRST_LINK_VERSION = '-infinity';
 export interface LoginDraft {
   employeeId?: string | null;
   earnsCommission?: boolean;
+  /**
+   * The login as the page showed it when the edit started. The save guard
+   * compares with it, so a refetch during the edit does not hide a change by
+   * another manager.
+   */
+  seen?: PosLogin;
+}
+
+/**
+ * The login versions that a save of these rows saw: the draft snapshot, or
+ * the shown login for a row with no draft.
+ */
+export function knownLogins(
+  rows: readonly LoginMatchRow[],
+  drafts: Readonly<Record<string, LoginDraft | undefined>>,
+): PosLogin[] {
+  return rows.map((row) => drafts[row.login.pos_employee_id]?.seen ?? row.login);
 }
 
 export interface LoginMatchRow {
@@ -121,34 +138,48 @@ export function employeeOptionsByLogin(
   );
 }
 
+/** The items that saved, and the conflict of the items that another manager changed first. */
+export interface BatchSaveResult<T> {
+  saved: T[];
+  conflict: CommissionSaveConflictError | null;
+}
+
 /**
  * Saves the items in one call, and gives back the items that saved. The call
  * is all or nothing, so when it fails, each item saves by itself, one after
  * the other. Then one bad item does not stop the others.
  *
- * A `CommissionSaveConflictError` from the batch goes to the caller. The other
- * items of the batch saved, so a second save of each would give false conflicts.
+ * A conflict is not a failure of the call: the other items of the call saved.
+ * So a conflict of the batch does not save each item again, which would give
+ * false conflicts. The conflicts of the one-by-one saves merge into one error.
+ * `keyOf` gives the key that `CommissionSaveConflictError.keys` uses.
  */
 export async function saveInOneBatchOrEach<T>(
   items: readonly T[],
   save: (batch: T[]) => Promise<unknown>,
-): Promise<T[]> {
+  keyOf: (item: T) => string,
+): Promise<BatchSaveResult<T>> {
   try {
     await save([...items]);
-    return [...items];
+    return { saved: [...items], conflict: null };
   } catch (error) {
-    if (error instanceof CommissionSaveConflictError) throw error;
+    if (error instanceof CommissionSaveConflictError) {
+      const conflicted = new Set(error.keys);
+      return { saved: items.filter((item) => !conflicted.has(keyOf(item))), conflict: error };
+    }
     // Fall through: save each item by itself.
   }
-  if (items.length === 1) return [];
+  if (items.length === 1) return { saved: [], conflict: null };
   const saved: T[] = [];
+  const conflicts: CommissionSaveConflictError[] = [];
   for (const item of items) {
     try {
       await save([item]);
       saved.push(item);
-    } catch {
-      // The caller counts the items that did not save.
+    } catch (error) {
+      // The caller counts the other items that did not save.
+      if (error instanceof CommissionSaveConflictError) conflicts.push(error);
     }
   }
-  return saved;
+  return { saved, conflict: mergeConflicts(conflicts) };
 }

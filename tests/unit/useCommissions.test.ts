@@ -247,6 +247,19 @@ describe('RPC read hooks', () => {
     });
   });
 
+  it('usePosLogins sends p_today when the page gives the restaurant date', async () => {
+    const client = createClient();
+    const { result } = renderHook(() => usePosLogins(RID, '2026-11-14', undefined, '2026-12-15'), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('list_pos_logins', {
+      p_restaurant_id: RID,
+      p_since: '2026-11-14',
+      p_today: '2026-12-15',
+    });
+  });
+
   it('usePosLogins omits p_item_names when none are given', async () => {
     const client = createClient();
     const { result } = renderHook(() => usePosLogins(RID, '2026-11-14'), {

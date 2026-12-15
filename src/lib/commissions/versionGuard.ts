@@ -37,12 +37,24 @@ function conflictMessage(names: readonly string[]): string {
  */
 export class CommissionSaveConflictError extends Error {
   readonly keys: string[];
+  readonly names: string[];
 
   constructor(keys: string[], names: string[]) {
     super(conflictMessage(names));
     this.name = 'CommissionSaveConflictError';
     this.keys = keys;
+    this.names = names;
   }
+}
+
+/** One error for the conflicts of several saves, or null with none. */
+export function mergeConflicts(errors: readonly CommissionSaveConflictError[]): CommissionSaveConflictError | null {
+  if (errors.length === 0) return null;
+  if (errors.length === 1) return errors[0];
+  return new CommissionSaveConflictError(
+    errors.flatMap((e) => e.keys),
+    errors.flatMap((e) => e.names),
+  );
 }
 
 /** The known version of the item on the save date, or null. */
@@ -57,12 +69,22 @@ export function seenRuleVersion(
   return match ? { id: match.id, rate_type: match.rate_type, rate: Number(match.rate) } : null;
 }
 
-/** The shown version of the login when the save replaces it on its date, or null. */
+/**
+ * The shown version of the login when the save replaces it on its date, or
+ * null. The shown versions are the one in effect today and the scheduled one.
+ */
 export function seenLinkVersion(
   link: Pick<PosLinkInput, 'pos_employee_id' | 'effective_from'>,
   known: readonly PosLogin[],
 ): SeenLink | null {
   const login = known.find((l) => l.pos_employee_id === link.pos_employee_id);
-  if (!login || login.effective_from === null || login.effective_from !== link.effective_from) return null;
-  return { employee_id: login.employee_id, earns_commission: login.earns_commission ?? true };
+  if (!login || login.effective_from === null) return null;
+  if (login.effective_from === link.effective_from) {
+    return { employee_id: login.employee_id, earns_commission: login.earns_commission ?? true };
+  }
+  const next = login.next_change;
+  if (next && next.effective_from === link.effective_from) {
+    return { employee_id: next.employee_id, earns_commission: next.earns_commission };
+  }
+  return null;
 }

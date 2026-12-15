@@ -5,7 +5,10 @@ import type { PosLogin } from '@/hooks/useCommissions';
 import { resolveLoginRow } from '@/lib/commissions/loginMatch';
 import {
   buildLinkChange,
+  peopleSalesSince,
   planPeopleChange,
+  salesWindowLabel,
+  scheduledChangeText,
   sortPeopleRows,
   validateStartsOn,
 } from '@/lib/commissions/peopleTab';
@@ -136,5 +139,43 @@ describe('buildLinkChange', () => {
       earns_commission: true,
       effective_from: TODAY,
     });
+  });
+});
+
+describe('scheduledChangeText', () => {
+  const employeeNames = new Map(employees.map((e) => [e.id, e.name]));
+
+  it('is null with no scheduled change', () => {
+    expect(scheduledChangeText(linked, employeeNames)).toBeNull();
+    expect(scheduledChangeText({ ...linked, next_change: null }, employeeNames)).toBeNull();
+  });
+
+  it('names the employee and the start date of the scheduled change', () => {
+    const scheduled = {
+      ...linked,
+      next_change: { employee_id: 'e2', earns_commission: true, effective_from: '2026-12-20' },
+    };
+    expect(scheduledChangeText(scheduled, employeeNames)).toBe('Changes to Ben Ortiz on Dec 20, 2026.');
+  });
+
+  it('says when the scheduled change stops the commission or removes the employee', () => {
+    const stop = { ...linked, next_change: { employee_id: 'e2', earns_commission: false, effective_from: '2026-12-20' } };
+    expect(scheduledChangeText(stop, employeeNames)).toBe('No commission from Dec 20, 2026.');
+    const none = { ...linked, next_change: { employee_id: null, earns_commission: true, effective_from: '2026-12-20' } };
+    expect(scheduledChangeText(none, employeeNames)).toBe('No employee match from Dec 20, 2026.');
+  });
+});
+
+describe('peopleSalesSince and salesWindowLabel', () => {
+  it('uses the last 30 days when the pay period starts inside them', () => {
+    const since = peopleSalesSince(TODAY, '2026-12-07');
+    expect(since).toBe('2026-11-15');
+    expect(salesWindowLabel(since, TODAY)).toBe('in 30 days');
+  });
+
+  it('starts at an older pay period, so its POS names can get a match', () => {
+    const since = peopleSalesSince(TODAY, '2026-10-01');
+    expect(since).toBe('2026-10-01');
+    expect(salesWindowLabel(since, TODAY)).toBe('since Oct 1, 2026');
   });
 });

@@ -10,6 +10,7 @@ import {
   linkInputForRow,
   loginDisplayName,
   resolveLoginRow,
+  knownLogins,
   saveInOneBatchOrEach,
 } from '@/lib/commissions/loginMatch';
 import { CommissionSaveConflictError } from '@/lib/commissions/versionGuard';
@@ -189,9 +190,14 @@ describe('employeeOptionsByLogin', () => {
 });
 
 describe('saveInOneBatchOrEach', () => {
+  const keyOf = (item: string) => item;
+
   it('saves all items in one call when the call works', async () => {
     const save = vi.fn(async () => undefined);
-    await expect(saveInOneBatchOrEach(['a', 'b', 'c'], save)).resolves.toEqual(['a', 'b', 'c']);
+    await expect(saveInOneBatchOrEach(['a', 'b', 'c'], save, keyOf)).resolves.toEqual({
+      saved: ['a', 'b', 'c'],
+      conflict: null,
+    });
     expect(save).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenCalledWith(['a', 'b', 'c']);
   });
@@ -200,23 +206,55 @@ describe('saveInOneBatchOrEach', () => {
     const save = vi.fn(async (batch: string[]) => {
       if (batch.includes('bad')) throw new Error('reject');
     });
-    await expect(saveInOneBatchOrEach(['a', 'bad', 'c'], save)).resolves.toEqual(['a', 'c']);
+    await expect(saveInOneBatchOrEach(['a', 'bad', 'c'], save, keyOf)).resolves.toEqual({
+      saved: ['a', 'c'],
+      conflict: null,
+    });
     expect(save.mock.calls.map(([batch]) => batch)).toEqual([['a', 'bad', 'c'], ['a'], ['bad'], ['c']]);
   });
 
-  it('gives a conflict to the caller and does not save each item again', async () => {
+  it('gives a batch conflict with the other items as saved, and does not save each item again', async () => {
+    const conflict = new CommissionSaveConflictError(['b'], ['B']);
     const save = vi.fn(async () => {
-      throw new CommissionSaveConflictError(['b'], ['B']);
+      throw conflict;
     });
-    await expect(saveInOneBatchOrEach(['a', 'b', 'c'], save)).rejects.toBeInstanceOf(CommissionSaveConflictError);
+    await expect(saveInOneBatchOrEach(['a', 'b', 'c'], save, keyOf)).resolves.toEqual({
+      saved: ['a', 'c'],
+      conflict,
+    });
     expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the conflicts of the one-by-one saves after a batch failure', async () => {
+    const save = vi.fn(async (batch: string[]) => {
+      if (batch.length > 1) throw new Error('network');
+      if (batch[0] === 'b') throw new CommissionSaveConflictError(['b'], ['B']);
+      if (batch[0] === 'd') throw new CommissionSaveConflictError(['d'], ['D']);
+    });
+    const result = await saveInOneBatchOrEach(['a', 'b', 'c', 'd'], save, keyOf);
+    expect(result.saved).toEqual(['a', 'c']);
+    expect(result.conflict).toBeInstanceOf(CommissionSaveConflictError);
+    expect(result.conflict?.keys).toEqual(['b', 'd']);
+    expect(result.conflict?.message).toContain('changed B, D.');
   });
 
   it('does not save a single item a second time when it fails', async () => {
     const save = vi.fn(async () => {
       throw new Error('reject');
     });
-    await expect(saveInOneBatchOrEach(['a'], save)).resolves.toEqual([]);
+    await expect(saveInOneBatchOrEach(['a'], save, keyOf)).resolves.toEqual({ saved: [], conflict: null });
     expect(save).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('knownLogins', () => {
+  it('uses the draft snapshot, so a refetch during the edit does not change what the save guard saw', () => {
+    const seen = login({ pos_employee_id: '17' });
+    // After a refetch, another manager's link shows on the row.
+    const refetched = login({ pos_employee_id: '17', employee_id: 'e-mike1', earns_commission: true, effective_from: '-infinity' });
+    const other = login({ pos_employee_id: '20', pos_employee_name: 'OLGA' });
+    const rows = [resolveLoginRow(refetched, employees), resolveLoginRow(other, employees)];
+    expect(knownLogins(rows, { '17': { employeeId: 'e-ana', seen } })).toEqual([seen, other]);
   });
 });

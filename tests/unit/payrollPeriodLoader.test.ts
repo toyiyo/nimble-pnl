@@ -422,6 +422,27 @@ describe('loadPayrollPeriod commissions (D7)', () => {
     expect(period.employees[0].commissionPay).toBe(800);
   });
 
+  it('pays only the commission to an inactive employee that the commission keeps in payroll', async () => {
+    // No termination_date: the salary helper would pay the whole period.
+    const goneSalaried: LaborEmployee = {
+      ...salaried('old1'),
+      status: 'inactive',
+      is_active: false,
+      deactivated_at: '2026-01-10T18:00:00Z',
+      termination_date: null,
+    };
+    const client = makeLaborStubClient(
+      {},
+      { rpc: () => commissionResult([{ date: '2026-03-03', employeeId: 'old1', status: 'paid', cents: 800 }]) },
+    );
+    const { period } = await loadPayrollPeriod(client, { ...week, employees: [goneSalaried] });
+
+    expect(period.employees).toHaveLength(1);
+    expect(period.employees[0].salaryPay).toBe(0);
+    expect(period.employees[0].commissionPay).toBe(800);
+    expect(period.employees[0].grossPay).toBe(800);
+  });
+
   it.each([
     ['42501', { code: '42501', message: 'permission denied' }],
     ['PGRST202 (function not deployed yet)', { code: 'PGRST202', message: 'function not found' }],

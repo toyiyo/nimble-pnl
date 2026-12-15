@@ -297,6 +297,17 @@ function toNumberOrNull(value: number | string | null | undefined): number | nul
 }
 
 /**
+ * The employee with a termination date before the period start, so the salary
+ * and the recurring contractor pay of the period are zero. An earlier
+ * termination date stays.
+ */
+function withoutRecurringPay(employee: LaborEmployee, startDay: string): LaborEmployee {
+  const dayBefore = addDaysToDateStr(startDay, -1);
+  const current = employee.termination_date?.slice(0, 10);
+  return { ...employee, termination_date: current && current < dayBefore ? current : dayBefore };
+}
+
+/**
  * Payroll of a pay period of whole restaurant days.
  *
  * Throws on `employeeId: null`, on `employeeId: ''` and on a whitespace-only
@@ -496,12 +507,25 @@ export async function loadPayrollPeriod(
 
   // An inactive employee is in payroll only through the week of the
   // deactivation, or when the period pays the employee a commission (F21).
+  // The commission does not bring back other pay: that employee gets only
+  // the commission.
   const commissionsPerEmployee = commissions.perEmployee;
-  const eligibleEmployees = employees.filter(
-    (employee) =>
-      shouldIncludeEmployeeInPayroll(employee, dayStart, timeZone) ||
-      (commissionsPerEmployee.get(employee.id) ?? []).some((day) => day.cents > 0),
-  );
+  const commissionOnlyIds = new Set<string>();
+  const eligibleEmployees: LaborEmployee[] = [];
+  for (const employee of employees) {
+    if (shouldIncludeEmployeeInPayroll(employee, dayStart, timeZone)) {
+      eligibleEmployees.push(employee);
+    } else if ((commissionsPerEmployee.get(employee.id) ?? []).some((day) => day.cents > 0)) {
+      commissionOnlyIds.add(employee.id);
+      eligibleEmployees.push(withoutRecurringPay(employee, startDay));
+    }
+  }
+  for (const id of commissionOnlyIds) {
+    punchesPerEmployee.delete(id);
+    tipsPerEmployee.delete(id);
+    manualPaymentsPerEmployee.delete(id);
+    tipPayoutsPerEmployee.delete(id);
+  }
 
   const period = calculatePayrollPeriod(
     dayStart,
@@ -513,7 +537,7 @@ export async function loadPayrollPeriod(
     manualPaymentsPerEmployee,
     tipPayoutsPerEmployee,
     overtimeRules,
-    overtimeAdjustments,
+    overtimeAdjustments.filter((adj) => !commissionOnlyIds.has(adj.employeeId)),
     commissionsPerEmployee,
   );
   // The restaurant has commissions on even when no line in the period is paid.

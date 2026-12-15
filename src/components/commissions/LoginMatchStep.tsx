@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -10,14 +10,13 @@ import { useToast } from '@/hooks/use-toast';
 import {
   confirmAllTargets,
   employeeOptionsByLogin,
+  knownLogins,
   linkInputForRow,
   resolveLoginRow,
   saveInOneBatchOrEach,
   type LoginDraft,
   type LoginMatchRow as LoginMatchRowState,
 } from '@/lib/commissions/loginMatch';
-
-import { CommissionSaveConflictError } from '@/lib/commissions/versionGuard';
 
 import { LoginMatchRow } from './LoginMatchRow';
 import { LoadErrorRetry } from './LoadErrorRetry';
@@ -57,9 +56,28 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
   const suggestedRows = useMemo(() => confirmAllTargets(rows), [rows]);
   const optionsByLogin = useMemo(() => employeeOptionsByLogin(employees, rows), [employees, rows]);
 
-  const updateDraft = useCallback((posId: string, change: LoginDraft) => {
-    setDrafts((prev) => ({ ...prev, [posId]: { ...prev[posId], ...change } }));
-  }, []);
+  // The save reads the drafts from a ref, so the row callbacks stay the same
+  // when a draft changes.
+  const draftsRef = useRef(drafts);
+  useEffect(() => {
+    draftsRef.current = drafts;
+  }, [drafts]);
+
+  const loginsById = useMemo(
+    () => new Map((logins.data ?? []).map((login) => [login.pos_employee_id, login])),
+    [logins.data],
+  );
+
+  // The first change of a row keeps the login as shown (`seen`) for the save guard.
+  const updateDraft = useCallback(
+    (posId: string, change: LoginDraft) => {
+      setDrafts((prev) => {
+        const seen = prev[posId]?.seen ?? loginsById.get(posId);
+        return { ...prev, [posId]: { ...prev[posId], ...change, seen } };
+      });
+    },
+    [loginsById],
+  );
 
   const handleEmployeeChange = useCallback(
     (posId: string, employeeId: string | null) => updateDraft(posId, { employeeId }),
@@ -81,38 +99,25 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
     });
   }, []);
 
-  const saveRows = useCallback(
-    async (targets: LoginMatchRowState[]): Promise<string[]> => {
-      const saved = await saveInOneBatchOrEach(targets, (batch) =>
-        saveLink.mutateAsync({ links: batch.map(linkInputForRow), known: logins.data ?? [] }),
-      );
-      return saved.map((r) => r.login.pos_employee_id);
-    },
-    [saveLink, logins.data],
-  );
-
   const confirmRows = useCallback(
     async (targets: LoginMatchRowState[]) => {
       const ids = targets.map((r) => r.login.pos_employee_id);
+      const known = knownLogins(targets, draftsRef.current);
       setSaving(ids, true);
-      let saved: string[] = [];
-      let conflict: CommissionSaveConflictError | null = null;
-      try {
-        saved = await saveRows(targets);
-      } catch (error) {
-        // Another manager saved some of these matches first. The others saved.
-        if (!(error instanceof CommissionSaveConflictError)) throw error;
-        conflict = error;
-        const conflicted = new Set(error.keys);
-        saved = ids.filter((id) => !conflicted.has(id));
-      } finally {
-        setSaving(ids, false);
-      }
-      // A saved link is now the source of its row. Drop its draft.
-      if (saved.length > 0) {
+      const result = await saveInOneBatchOrEach(
+        targets,
+        (batch) => saveLink.mutateAsync({ links: batch.map(linkInputForRow), known }),
+        (row) => row.login.pos_employee_id,
+      ).finally(() => setSaving(ids, false));
+      const { conflict } = result;
+      const saved = result.saved.map((r) => r.login.pos_employee_id);
+      // A saved link is now the source of its row. A row that another manager
+      // changed first shows the latest values, so the manager checks it again.
+      const done = [...saved, ...(conflict?.keys ?? [])];
+      if (done.length > 0) {
         setDrafts((prev) => {
           const next = { ...prev };
-          for (const id of saved) delete next[id];
+          for (const id of done) delete next[id];
           return next;
         });
       }
@@ -127,7 +132,7 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
         });
       }
     },
-    [saveRows, setSaving, toast],
+    [saveLink, setSaving, toast],
   );
 
   const handleConfirm = useCallback((row: LoginMatchRowState) => void confirmRows([row]), [confirmRows]);

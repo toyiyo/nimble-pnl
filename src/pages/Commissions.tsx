@@ -180,7 +180,7 @@ const Commissions = () => {
             />
           </TabsContent>
           <TabsContent value="people" className="mt-0">
-            <PeopleTab restaurantId={dataRestaurantId} today={today} canEdit={canEdit} />
+            <PeopleTab restaurantId={dataRestaurantId} today={today} periodStart={start} canEdit={canEdit} />
           </TabsContent>
         </Tabs>
       </div>
@@ -211,7 +211,8 @@ const Commissions = () => {
         </div>
       </header>
 
-      {body}
+      {/* A new restaurant mounts a new body, so no draft of the last restaurant stays. */}
+      <div key={dataRestaurantId ?? 'none'}>{body}</div>
     </div>
   );
 };

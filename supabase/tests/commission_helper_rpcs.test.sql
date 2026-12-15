@@ -15,7 +15,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(46);
+SELECT plan(49);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (inserted as superuser)
@@ -91,6 +91,10 @@ VALUES
   -- E4 (DEE): no link. 100% Juice x1. Full comp of Wings (net 0).
   ('e9000000-0000-0000-0000-000000000001', '2026-12-01', 'C1', 'i5', '100% Juice', 4.00, NULL, false, 0, 'E4', 'DEE'),
   ('e9000000-0000-0000-0000-000000000001', '2026-12-01', 'C1', 'i6', 'Wings', 10.00, NULL, false, -10, 'E4', 'DEE'),
+  -- No name, and a name longer than 200 characters: no rule can use them,
+  -- so they are not candidates.
+  ('e9000000-0000-0000-0000-000000000001', '2026-12-01', 'C1', 'n1', NULL, 3.00, NULL, false, 0, NULL, NULL),
+  ('e9000000-0000-0000-0000-000000000001', '2026-12-01', 'C1', 'n2', repeat('L', 201), 3.00, NULL, false, 0, NULL, NULL),
   -- No login: not a POS login entry, but the item counts.
   ('e9000000-0000-0000-0000-000000000001', '2026-12-01', 'C1', 'i7', 'Hot_Dog', 5.00, NULL, false, 0, NULL, NULL),
   -- Voided check: out.
@@ -104,16 +108,16 @@ VALUES
 -- ---------------------------------------------------------------------------
 -- 1-12: function shape and grants
 -- ---------------------------------------------------------------------------
-SELECT has_function('public', 'list_pos_logins', ARRAY['uuid', 'date', 'text[]'],
+SELECT has_function('public', 'list_pos_logins', ARRAY['uuid', 'date', 'text[]', 'date'],
   'list_pos_logins exists with the D4 signature');
 SELECT has_function('public', 'list_commission_item_candidates', ARRAY['uuid', 'date', 'text'],
   'list_commission_item_candidates exists with the D5 signature');
 SELECT has_function('public', 'restaurant_has_commissions', ARRAY['uuid'],
   'restaurant_has_commissions exists with the D7 signature');
 
-SELECT ok(NOT has_function_privilege('anon', 'public.list_pos_logins(uuid, date, text[])', 'EXECUTE'),
+SELECT ok(NOT has_function_privilege('anon', 'public.list_pos_logins(uuid, date, text[], date)', 'EXECUTE'),
   'anon cannot execute list_pos_logins');
-SELECT ok(has_function_privilege('authenticated', 'public.list_pos_logins(uuid, date, text[])', 'EXECUTE'),
+SELECT ok(has_function_privilege('authenticated', 'public.list_pos_logins(uuid, date, text[], date)', 'EXECUTE'),
   'authenticated can execute list_pos_logins');
 SELECT ok(NOT has_function_privilege('anon', 'public.list_commission_item_candidates(uuid, date, text)', 'EXECUTE'),
   'anon cannot execute list_commission_item_candidates');
@@ -125,7 +129,7 @@ SELECT ok(has_function_privilege('authenticated', 'public.restaurant_has_commiss
   'authenticated can execute restaurant_has_commissions');
 
 SELECT is((SELECT p.prosecdef FROM pg_proc p
-            WHERE p.oid = 'public.list_pos_logins(uuid, date, text[])'::regprocedure),
+            WHERE p.oid = 'public.list_pos_logins(uuid, date, text[], date)'::regprocedure),
   false, 'list_pos_logins is SECURITY INVOKER');
 SELECT is((SELECT p.prosecdef FROM pg_proc p
             WHERE p.oid = 'public.list_commission_item_candidates(uuid, date, text)'::regprocedure),
@@ -148,7 +152,12 @@ SELECT set_config('request.jwt.claims',
   '{"sub":"e9000000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
 
 INSERT INTO r
-SELECT 'all', public.list_pos_logins('e9000000-0000-0000-0000-000000000001', '2026-11-15');
+SELECT 'all', public.list_pos_logins('e9000000-0000-0000-0000-000000000001', '2026-11-15',
+                                     NULL, '2026-12-10');
+-- On 2026-12-01, the E1 change to Bea (2026-12-04) is scheduled.
+INSERT INTO r
+SELECT 'before', public.list_pos_logins('e9000000-0000-0000-0000-000000000001', '2026-11-15',
+                                        NULL, '2026-12-01');
 
 SELECT is((SELECT jsonb_typeof(v) FROM r WHERE k = 'all'), 'array',
   'list_pos_logins returns a jsonb array');
@@ -169,7 +178,16 @@ SELECT is((SELECT x->>'last_sale_date' FROM lg WHERE x->>'pos_employee_id' = 'E1
 SELECT is((SELECT jsonb_build_object('e', x->'employee_id', 'c', x->'earns_commission', 'f', x->'effective_from')
              FROM lg WHERE x->>'pos_employee_id' = 'E1'),
   '{"e": "e9000000-0000-0000-0000-000000000011", "c": true, "f": "2026-12-04"}'::jsonb,
-  'E1 shows the latest link version');
+  'E1 shows the link version in effect on p_today');
+SELECT is((SELECT jsonb_build_object('e', x->'employee_id', 'f', x->'effective_from', 'n', x->'next_change')
+             FROM r, jsonb_array_elements(r.v) x
+            WHERE r.k = 'before' AND x->>'pos_employee_id' = 'E1'),
+  '{"e": "e9000000-0000-0000-0000-000000000010", "f": "-infinity",
+    "n": {"employee_id": "e9000000-0000-0000-0000-000000000011", "earns_commission": true,
+          "effective_from": "2026-12-04"}}'::jsonb,
+  'before a scheduled version, E1 shows the active version and the scheduled one as next_change');
+SELECT is((SELECT x->'next_change' FROM lg WHERE x->>'pos_employee_id' = 'E1'), 'null'::jsonb,
+  'after the scheduled version starts, next_change is null');
 SELECT is((SELECT jsonb_build_object('e', x->'employee_id', 'c', x->'earns_commission')
              FROM lg WHERE x->>'pos_employee_id' = 'E3'),
   '{"e": null, "c": false}'::jsonb,
@@ -189,7 +207,7 @@ SELECT is((SELECT jsonb_build_object('n', x->'pos_employee_name', 'l', x->'line_
 SELECT is(public.list_pos_logins('e9000000-0000-0000-0000-000000000002', '2026-11-15'),
   '[{"pos_employee_id": "X1", "pos_employee_name": "XAN", "line_count": 1,
      "last_sale_date": "2026-12-01", "employee_id": null, "earns_commission": null,
-     "effective_from": null}]'::jsonb,
+     "effective_from": null, "next_change": null}]'::jsonb,
   'R2 shows only its own login (restaurant isolation)');
 
 -- ---------------------------------------------------------------------------
@@ -225,6 +243,13 @@ SELECT is(public.list_commission_item_candidates('e9000000-0000-0000-0000-000000
     {"item_name": "Back\\slash",   "quantity": 1, "net_sales": 1.00},
     {"item_name": "Hot_Dog",       "quantity": 1, "net_sales": 5.00}]'::jsonb,
   'candidates: one entry for each item key, D3 filter, highest quantity first');
+SELECT ok(NOT EXISTS (
+            SELECT 1
+              FROM jsonb_array_elements(public.list_commission_item_candidates(
+                     'e9000000-0000-0000-0000-000000000001', '2026-11-15')) x
+             WHERE jsonb_typeof(x->'item_name') <> 'string'
+                OR length(x->>'item_name') > 200),
+  'candidates leave out a line with no name and a name of more than 200 characters');
 SELECT is((SELECT jsonb_agg(x->'item_name')
              FROM jsonb_array_elements(public.list_commission_item_candidates(
                     'e9000000-0000-0000-0000-000000000001', '2026-11-15', 'rnd')) x),
@@ -312,7 +337,7 @@ SELECT ok(NOT EXISTS (
   SELECT 1 FROM pg_proc p
    WHERE p.proname IN ('list_pos_logins', 'list_commission_item_candidates', 'restaurant_has_commissions')
      AND p.pronamespace = 'public'::regnamespace
-     AND p.oid NOT IN ('public.list_pos_logins(uuid, date, text[])'::regprocedure,
+     AND p.oid NOT IN ('public.list_pos_logins(uuid, date, text[], date)'::regprocedure,
                        'public.list_commission_item_candidates(uuid, date, text)'::regprocedure,
                        'public.restaurant_has_commissions(uuid)'::regprocedure)),
   'no other overload of the helper RPCs exists');

@@ -765,6 +765,20 @@ describe('payrollCalculations - Additional Coverage', () => {
       expect(cells.bob).toBe('$0.00');
       expect(cells.total).toBe('$42.75');
     });
+
+    it('quotes a money cell of $1,000.00 or more, so each row keeps one field per header', () => {
+      const csv = exportPayrollToCSV(buildPeriod([
+        { date: '2024-01-02', cents: 100000, itemName: 'Cake', quantity: 250 },
+      ]));
+      const lines = csv.split('\n');
+      // A comma outside quotes starts a new field.
+      const fieldCount = (line: string) => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).length;
+      const headerCount = fieldCount(lines[0]);
+      expect(fieldCount(lines[1])).toBe(headerCount);
+      expect(fieldCount(lines[lines.length - 1])).toBe(headerCount);
+      expect(lines[1]).toContain('"$1,000.00"');
+      expect(lines[lines.length - 1]).toContain('"$1,000.00"');
+    });
   });
 
   describe('exportPayrollToCSV with tip columns', () => {

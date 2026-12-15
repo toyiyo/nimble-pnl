@@ -72,6 +72,17 @@ export interface CommissionLinesResult {
 }
 
 /** One entry of `list_pos_logins` (D4). */
+/** A link version of a POS login (D2). */
+export interface PosLinkVersion {
+  employee_id: string | null;
+  earns_commission: boolean;
+  effective_from: string;
+}
+
+/**
+ * One entry of `list_pos_logins` (D4). `employee_id`, `earns_commission` and
+ * `effective_from` are the link version in effect today, or null with no link.
+ */
 export interface PosLogin {
   pos_employee_id: string;
   pos_employee_name: string | null;
@@ -80,6 +91,8 @@ export interface PosLogin {
   employee_id: string | null;
   earns_commission: boolean | null;
   effective_from: string | null;
+  /** The first version that starts after today. Null or missing: no scheduled change. */
+  next_change?: PosLinkVersion | null;
 }
 
 /** One entry of `list_commission_item_candidates` (D5). */
@@ -204,19 +217,25 @@ export function useCommissionRules(restaurantId: string | undefined) {
   });
 }
 
+/**
+ * The POS logins (D4). `today` is the restaurant business date that picks the
+ * link version in effect. With no `today`, the RPC uses the restaurant time zone.
+ */
 export function usePosLogins(
   restaurantId: string | undefined,
   since: string,
   itemNames?: string[],
+  today?: string,
 ) {
   return useQuery({
-    queryKey: commissionKeys.logins(restaurantId, since, itemNames),
+    queryKey: [...commissionKeys.logins(restaurantId, since, itemNames), today ?? null],
     queryFn: async () =>
       rpcData<PosLogin[]>(
         await supabase.rpc('list_pos_logins', {
           p_restaurant_id: requireRestaurantId(restaurantId),
           p_since: since,
           ...(itemNames ? { p_item_names: itemNames } : {}),
+          ...(today ? { p_today: today } : {}),
         }),
       ),
     enabled: !!restaurantId && !!since,

@@ -5,7 +5,7 @@ import type { PosLinkInput, PosLogin } from '@/hooks/useCommissions';
 
 import { formatDateOnly } from '@/lib/dateOnly';
 
-import { isDateOnly } from './itemRules';
+import { isDateOnly, recentSalesRange } from './itemRules';
 import { FIRST_LINK_VERSION, linkInputForRow, resolveLoginRow, type LoginDraft, type LoginMatchRow } from './loginMatch';
 import type { SuggestableEmployee } from './suggestEmployee';
 
@@ -64,6 +64,38 @@ export function validateStartsOn(value: string, currentFrom: string): string | n
     return `Pick ${formatDateOnly(currentFrom, 'MMM d, yyyy')} or later. The current setting starts on that date.`;
   }
   return null;
+}
+
+/**
+ * The first sale date of the People tab: 30 days back, or the start of the
+ * page pay period when it is earlier. Then each POS name with an unpaid line
+ * in that period has a row, and the manager can match it.
+ */
+export function peopleSalesSince(today: string, periodStart: string): string {
+  const recent = recentSalesRange(today).start;
+  return periodStart < recent ? periodStart : recent;
+}
+
+/** "in 30 days", or "since Oct 1, 2026" for an earlier start. */
+export function salesWindowLabel(since: string, today: string): string {
+  return since === recentSalesRange(today).start ? 'in 30 days' : `since ${formatDateOnly(since, 'MMM d, yyyy')}`;
+}
+
+/**
+ * The text for a scheduled link version, or null with none. `employeeNames`
+ * maps an employee id to the name.
+ */
+export function scheduledChangeText(
+  login: PosLogin,
+  employeeNames: ReadonlyMap<string, string>,
+): string | null {
+  const next = login.next_change;
+  if (!next) return null;
+  const date = formatDateOnly(next.effective_from, 'MMM d, yyyy');
+  if (!next.earns_commission) return `No commission from ${date}.`;
+  if (next.employee_id === null) return `No employee match from ${date}.`;
+  const name = employeeNames.get(next.employee_id) ?? 'another employee';
+  return `Changes to ${name} on ${date}.`;
 }
 
 /** The link version that the "Starts on" dialog saves. */

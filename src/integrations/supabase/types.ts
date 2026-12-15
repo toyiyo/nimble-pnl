@@ -12746,6 +12746,7 @@ export type Database = {
           p_item_names?: string[]
           p_restaurant_id: string
           p_since: string
+          p_today?: string
         }
         Returns: Json
       }

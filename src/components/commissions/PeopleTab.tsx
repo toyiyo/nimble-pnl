@@ -11,9 +11,8 @@ import { useEmployees } from '@/hooks/useEmployees';
 import { usePosLogins, useSavePosLink } from '@/hooks/useCommissions';
 import { useToast } from '@/hooks/use-toast';
 
-import type { PosLinkInput } from '@/hooks/useCommissions';
+import type { PosLinkInput, PosLogin } from '@/hooks/useCommissions';
 
-import { recentSalesRange } from '@/lib/commissions/itemRules';
 import {
   employeeOptionsByLogin,
   resolveLoginRow,
@@ -21,7 +20,16 @@ import {
   type LoginDraft,
   type LoginMatchRow,
 } from '@/lib/commissions/loginMatch';
-import { planPeopleChange, sortPeopleRows, type PendingLinkChange } from '@/lib/commissions/peopleTab';
+import {
+  peopleSalesSince,
+  planPeopleChange,
+  salesWindowLabel,
+  scheduledChangeText,
+  sortPeopleRows,
+  type PendingLinkChange,
+} from '@/lib/commissions/peopleTab';
+
+import { CommissionSaveConflictError } from '@/lib/commissions/versionGuard';
 
 import { EmployeeCombobox } from './EmployeeCombobox';
 import { LoadErrorRetry } from './LoadErrorRetry';
@@ -31,11 +39,17 @@ interface PeopleTabProps {
   restaurantId: string | undefined;
   /** The restaurant business date of today. */
   today: string;
+  /** The first day of the page pay period. An earlier period widens the sales window. */
+  periodStart: string;
   canEdit: boolean;
 }
 
 interface PeopleRowProps {
   row: LoginMatchRow;
+  /** "in 30 days" or "since Oct 1, 2026". */
+  windowLabel: string;
+  /** The scheduled change of the link, or null. */
+  scheduled: string | null;
   options: readonly EmployeeOption[];
   saving: boolean;
   canEdit: boolean;
@@ -43,7 +57,15 @@ interface PeopleRowProps {
 }
 
 /** One POS name on the People tab: the employee, the suggestion and the switch (D9). */
-const PeopleRow = memo(function PeopleRow({ row, options, saving, canEdit, onChange }: Readonly<PeopleRowProps>) {
+const PeopleRow = memo(function PeopleRow({
+  row,
+  windowLabel,
+  scheduled,
+  options,
+  saving,
+  canEdit,
+  onChange,
+}: Readonly<PeopleRowProps>) {
   const posId = row.login.pos_employee_id;
   const baseId = `people-${posId.replace(/[^a-zA-Z0-9]+/g, '-')}`;
   const switchId = `${baseId}-earns`;
@@ -57,8 +79,9 @@ const PeopleRow = memo(function PeopleRow({ row, options, saving, canEdit, onCha
           {row.name} <span className="text-[13px] font-normal text-muted-foreground">· Focus #{posId}</span>
         </p>
         <p className="text-[13px] text-muted-foreground">
-          {sold} {sold === 1 ? 'sale' : 'sales'} in 30 days
+          {sold} {sold === 1 ? 'sale' : 'sales'} {windowLabel}
         </p>
+        {scheduled && <p className="text-[13px] text-muted-foreground">{scheduled}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <div className="w-full sm:w-[220px]">
@@ -106,13 +129,15 @@ const PeopleRow = memo(function PeopleRow({ row, options, saving, canEdit, onCha
 });
 
 /**
- * The People tab (D9, U9): one row for each POS name of the last 30 days.
- * The first save of a name saves at once. A later change asks for "Starts on".
+ * The People tab (D9, U9): one row for each POS name with a sale in the last
+ * 30 days or in the page pay period. The first save of a name saves at once.
+ * A later change asks for "Starts on".
  */
-export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabProps>) {
+export function PeopleTab({ restaurantId, today, periodStart, canEdit }: Readonly<PeopleTabProps>) {
   const { toast } = useToast();
-  const since = recentSalesRange(today).start;
-  const logins = usePosLogins(restaurantId, since);
+  const since = peopleSalesSince(today, periodStart);
+  const windowLabel = salesWindowLabel(since, today);
+  const logins = usePosLogins(restaurantId, since, undefined, today);
   const {
     employees,
     loading: employeesLoading,
@@ -124,7 +149,8 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
   const saveLink = useSavePosLink(restaurantId);
   const [drafts, setDrafts] = useState<Record<string, LoginDraft>>({});
   const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(new Set());
-  const [pending, setPending] = useState<PendingLinkChange | null>(null);
+  // The dialog change and the login as shown when the change started (save guard).
+  const [pending, setPending] = useState<{ change: PendingLinkChange; seen: PosLogin } | null>(null);
 
   const loginsById = useMemo(
     () => new Map((logins.data ?? []).map((login) => [login.pos_employee_id, login])),
@@ -138,6 +164,10 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
     [logins.data, employees, drafts],
   );
   const optionsByLogin = useMemo(() => employeeOptionsByLogin(employees, rows), [employees, rows]);
+  const scheduledByLogin = useMemo(() => {
+    const names = new Map(employees.map((employee) => [employee.id, employee.name]));
+    return new Map((logins.data ?? []).map((login) => [login.pos_employee_id, scheduledChangeText(login, names)]));
+  }, [employees, logins.data]);
 
   const setDraft = useCallback((posId: string, draft: LoginDraft | null) => {
     setDrafts((prev) => {
@@ -158,27 +188,27 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
   }, []);
 
   const save = useCallback(
-    async (link: PosLinkInput) => {
+    async (link: PosLinkInput, seen: PosLogin) => {
       const posId = link.pos_employee_id;
       setSaving(posId, true);
       try {
-        await saveLink.mutateAsync({ links: [link], known: logins.data ?? [] });
+        await saveLink.mutateAsync({ links: [link], known: [seen] });
         toast({ title: 'Match saved' });
-        return true;
+        return 'saved';
       } catch (error) {
         toast({
           title: 'The match was not saved',
           description: error instanceof Error ? error.message : 'Try again.',
           variant: 'destructive',
         });
-        return false;
+        return error instanceof CommissionSaveConflictError ? 'conflict' : 'failed';
       } finally {
         // The saved link (or the old one after an error) is now the source of the row.
         setDraft(posId, null);
         setSaving(posId, false);
       }
     },
-    [saveLink, logins.data, setDraft, setSaving, toast],
+    [saveLink, setDraft, setSaving, toast],
   );
 
   const handleChange = useCallback(
@@ -189,15 +219,18 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
       const plan = planPeopleChange(login, employees, draft);
       if (plan.kind === 'none') setDraft(posId, null);
       else if (plan.kind === 'draft') setDraft(posId, draft);
-      else if (plan.kind === 'save') void save(plan.link);
-      else setPending(plan.change);
+      else if (plan.kind === 'save') void save(plan.link, login);
+      else setPending({ change: plan.change, seen: login });
     },
     [loginsById, drafts, employees, setDraft, save],
   );
 
   const handleDialogSave = useCallback(
-    async (link: PosLinkInput) => {
-      if (await save(link)) setPending(null);
+    async (link: PosLinkInput, seen: PosLogin) => {
+      // After a conflict, the dialog closes too: the row shows the latest
+      // values, and the manager checks them. After another error, the
+      // dialog stays open for a new try.
+      if ((await save(link, seen)) !== 'failed') setPending(null);
     },
     [save],
   );
@@ -224,7 +257,7 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
   }
 
   if (rows.length === 0) {
-    return <p className="text-[13px] text-muted-foreground">No POS names sold items in the last 30 days.</p>;
+    return <p className="text-[13px] text-muted-foreground">No POS names sold items {windowLabel}.</p>;
   }
 
   return (
@@ -237,6 +270,8 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
           <PeopleRow
             key={row.login.pos_employee_id}
             row={row}
+            windowLabel={windowLabel}
+            scheduled={scheduledByLogin.get(row.login.pos_employee_id) ?? null}
             options={optionsByLogin.get(row.login.pos_employee_id) ?? []}
             saving={savingIds.has(row.login.pos_employee_id)}
             canEdit={canEdit}
@@ -246,11 +281,11 @@ export function PeopleTab({ restaurantId, today, canEdit }: Readonly<PeopleTabPr
       </div>
       {pending && (
         <LinkChangeDialog
-          key={pending.pos_employee_id}
-          change={pending}
+          key={pending.change.pos_employee_id}
+          change={pending.change}
           today={today}
-          saving={savingIds.has(pending.pos_employee_id)}
-          onSave={(link) => void handleDialogSave(link)}
+          saving={savingIds.has(pending.change.pos_employee_id)}
+          onSave={(link) => void handleDialogSave(link, pending.seen)}
           onClose={() => setPending(null)}
         />
       )}

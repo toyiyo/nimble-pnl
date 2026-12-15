@@ -25,7 +25,8 @@
 CREATE OR REPLACE FUNCTION public.list_pos_logins(
   p_restaurant_id uuid,
   p_since         date,
-  p_item_names    text[] DEFAULT NULL
+  p_item_names    text[] DEFAULT NULL,
+  p_today         date   DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -34,6 +35,8 @@ SECURITY INVOKER
 SET search_path = public
 AS $$
 DECLARE
+  v_today  date := p_today;
+  v_tz     text;
   v_result jsonb;
 BEGIN
   IF NOT COALESCE(public.user_has_capability(p_restaurant_id, 'view:payroll'), false) THEN
@@ -50,6 +53,16 @@ BEGIN
   IF COALESCE(cardinality(p_item_names), 0) > 500 THEN
     RAISE EXCEPTION 'list_pos_logins: at most 500 item names'
       USING ERRCODE = '22023';
+  END IF;
+
+  -- With no p_today, today is the business date in the restaurant time zone.
+  IF v_today IS NULL THEN
+    SELECT r.timezone INTO v_tz FROM public.restaurants r WHERE r.id = p_restaurant_id;
+    BEGIN
+      v_today := (now() AT TIME ZONE COALESCE(NULLIF(v_tz, ''), 'America/Chicago'))::date;
+    EXCEPTION WHEN invalid_parameter_value THEN
+      v_today := (now() AT TIME ZONE 'America/Chicago')::date;
+    END;
   END IF;
 
   WITH item_keys AS (
@@ -91,9 +104,10 @@ BEGIN
       FROM lines l
      GROUP BY l.pos_employee_id
   ),
-  latest_link AS (
-    -- The current link version is the latest one. The client compares
-    -- effective_from with the restaurant business date of today.
+  active_link AS (
+    -- The version that is in effect today: the latest one that starts on or
+    -- before today. The first version starts on -infinity, so each login
+    -- with a version has one.
     SELECT DISTINCT ON (pel.pos_employee_id)
            pel.pos_employee_id,
            pel.pos_employee_name,
@@ -103,7 +117,33 @@ BEGIN
       FROM public.pos_employee_links pel
      WHERE pel.restaurant_id = p_restaurant_id
        AND pel.pos_system = 'focus'
+       AND pel.effective_from <= v_today
      ORDER BY pel.pos_employee_id, pel.effective_from DESC
+  ),
+  next_link AS (
+    -- The first scheduled version: it starts after today.
+    SELECT DISTINCT ON (pel.pos_employee_id)
+           pel.pos_employee_id,
+           jsonb_build_object(
+             'employee_id',      pel.employee_id,
+             'earns_commission', pel.earns_commission,
+             'effective_from',   pel.effective_from) AS next_change
+      FROM public.pos_employee_links pel
+     WHERE pel.restaurant_id = p_restaurant_id
+       AND pel.pos_system = 'focus'
+       AND pel.effective_from > v_today
+     ORDER BY pel.pos_employee_id, pel.effective_from
+  ),
+  latest_link AS (
+    SELECT a.pos_employee_id,
+           a.pos_employee_name,
+           a.employee_id,
+           a.earns_commission,
+           a.effective_from,
+           n.next_change
+      FROM active_link a
+      LEFT JOIN next_link n
+        ON n.pos_employee_id = a.pos_employee_id
   ),
   entries AS (
     -- Each login with a sale, plus each login with a link version. With
@@ -114,7 +154,8 @@ BEGIN
            s.last_sale_date,
            k.employee_id,
            k.earns_commission,
-           k.effective_from
+           k.effective_from,
+           k.next_change
       FROM sales s
       FULL JOIN latest_link k
         ON k.pos_employee_id = s.pos_employee_id
@@ -129,7 +170,8 @@ BEGIN
                'last_sale_date',    e.last_sale_date,
                'employee_id',       e.employee_id,
                'earns_commission',  e.earns_commission,
-               'effective_from',    e.effective_from)
+               'effective_from',    e.effective_from,
+               'next_change',       e.next_change)
              ORDER BY e.line_count DESC, e.pos_employee_id COLLATE "C"),
            '[]'::jsonb)
     INTO v_result
@@ -139,12 +181,12 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.list_pos_logins(uuid, date, text[]) IS
-  'Focus POS logins since p_since: each login with a sold item line, plus each login with a link version. Each entry has the latest POS name, line_count, last_sale_date, and the latest link version. With p_item_names, only logins that sold one of those items, and line_count counts those lines. Needs view:payroll.';
+COMMENT ON FUNCTION public.list_pos_logins(uuid, date, text[], date) IS
+  'Focus POS logins since p_since: each login with a sold item line, plus each login with a link version. Each entry has the latest POS name, line_count, last_sale_date, the link version in effect on p_today (default: the restaurant business date of today), and next_change, the first version after that date or null. With p_item_names, only logins that sold one of those items, and line_count counts those lines. Needs view:payroll.';
 
-REVOKE ALL ON FUNCTION public.list_pos_logins(uuid, date, text[]) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.list_pos_logins(uuid, date, text[]) FROM anon;
-GRANT EXECUTE ON FUNCTION public.list_pos_logins(uuid, date, text[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.list_pos_logins(uuid, date, text[], date) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.list_pos_logins(uuid, date, text[], date) FROM anon;
+GRANT EXECUTE ON FUNCTION public.list_pos_logins(uuid, date, text[], date) TO authenticated;
 
 -- ----------------------------------------------------------------------------
 -- D5. list_commission_item_candidates
@@ -197,6 +239,9 @@ BEGIN
        AND fo.focus_check_id = foi.focus_check_id
      WHERE foi.restaurant_id = p_restaurant_id
        AND foi.business_date >= p_since
+       -- Only a name that a rule can use (commission_rules CHECK: 1 to 200
+       -- characters after btrim). A line with no name has no item.
+       AND length(btrim(foi.name)) BETWEEN 1 AND 200
        AND (v_pattern IS NULL OR foi.name ILIKE v_pattern ESCAPE '\')
        AND NOT fo.is_voided
        AND NOT public._focus_is_fee_item(foi.name)

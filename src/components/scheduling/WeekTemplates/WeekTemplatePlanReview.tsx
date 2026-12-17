@@ -2,10 +2,11 @@ import { AlertTriangle, Info } from 'lucide-react';
 
 import type { FlagView, SkipReason, WeekPlan } from '@/lib/schedulePlanTemplates';
 
-import { formatLocalTimeInTz } from '@/lib/shiftInterval';
+import { planChangeCount } from '@/hooks/useWeekTemplatePlan';
+import { formatLocalHHMMInTz } from '@/lib/shiftInterval';
 
 /** The maximum rows in one disclosure. So no list needs virtualization. */
-export const REVIEW_LIST_LIMIT = 10;
+const REVIEW_LIST_LIMIT = 10;
 const NOTIFY_NAME_LIMIT = 5;
 
 const SKIP_TEXT: Record<SkipReason, string> = {
@@ -28,19 +29,19 @@ function plural(n: number, word: string): string {
   return `${n} ${n === 1 ? word : `${word}s`}`;
 }
 
-/** The number of operations the apply writes. */
-export function planChangeCount(plan: WeekPlan): number {
-  return plan.operations.insert.length + plan.operations.change.length + plan.operations.delete.length;
-}
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+/** A restaurant-local `YYYY-MM-DD` as "Mon, Dec 21". The date has no zone, so UTC math is exact. */
 function formatDay(day: string): string {
   const [y, m, d] = day.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  const weekday = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return `${weekday}, ${MONTHS[m - 1]} ${d}`;
 }
 
 function rowText(row: FlagView, tz: string): string {
-  const start = formatLocalTimeInTz(row.start_time, tz);
-  const end = formatLocalTimeInTz(row.end_time, tz);
+  const start = formatLocalHHMMInTz(row.start_time, tz);
+  const end = formatLocalHHMMInTz(row.end_time, tz);
   return `${row.employee_name}, ${formatDay(row.day)}, ${start}–${end}`;
 }
 

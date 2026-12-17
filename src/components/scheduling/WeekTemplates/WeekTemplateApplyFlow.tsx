@@ -7,6 +7,7 @@ import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 import { getMondayOfWeek } from '@/hooks/useShiftPlanner';
 import {
+  planChangeCount,
   templatePlanErrorMessage,
   useApplyTemplatePlan,
   useWeekTemplatePlan,
@@ -16,7 +17,7 @@ import {
 import type { SchedulePlanTemplate, TemplateMergeMode, TemplateTimeOffMode } from '@/types/scheduling';
 
 import { TemplateApplyFields } from '@/components/scheduling/TemplateApplyFields';
-import { WeekTemplatePlanReview, planChangeCount } from '@/components/scheduling/WeekTemplates/WeekTemplatePlanReview';
+import { WeekTemplatePlanReview } from '@/components/scheduling/WeekTemplates/WeekTemplatePlanReview';
 import { isPastWeek } from '@/lib/schedulePlanTemplates';
 import { formatLocalDate } from '@/lib/shiftInterval';
 

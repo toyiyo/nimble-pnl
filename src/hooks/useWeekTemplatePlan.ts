@@ -42,6 +42,11 @@ export function templatePlanErrorMessage(error: unknown): string {
   return err?.message || 'The template could not be applied. Try again.';
 }
 
+/** The number of operations the apply writes. */
+export function planChangeCount(plan: WeekPlan): number {
+  return plan.operations.insert.length + plan.operations.change.length + plan.operations.delete.length;
+}
+
 export function isStalePlanError(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'PT409';
 }

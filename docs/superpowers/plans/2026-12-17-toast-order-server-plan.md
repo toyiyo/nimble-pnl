@@ -18,7 +18,7 @@
 - Toast employee name visibility: `user_has_capability(restaurant_id,'view:pos_sales') OR user_has_capability(restaurant_id,'view:payroll')`.
 - `display_name` is NULL or a non-empty trimmed string. Never `''`.
 - Name sync status values: `'ok'`, `'no_access'`, `'error'`. Retry after 24 h for `ok` and `no_access`, after 1 h for `error`. HTTP timeout 5 s.
-- Toast commission line: `net = GREATEST(total_price - abs(COALESCE(discount_amount,0)), 0)`, `quantity = toi.quantity`, exclude `toi.is_voided` and `tor.order_voided`.
+- Toast commission line: `net = GREATEST(total_price, 0)` (total_price is already net of discounts), `quantity = toi.quantity`, exclude `toi.is_voided` and `tor.order_voided`.
 - UI: semantic tokens only. Badge class `text-[11px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground`.
 - Stage files by explicit path. Never `git add -A`.
 - Regenerate types after the schema tasks (`/sync-types`): `src/integrations/supabase/types.ts`, `src/types/supabase.ts`.
@@ -124,7 +124,7 @@
   - `get_commission_lines`, one restaurant with Focus and Toast:
     - Focus login `'17'` and Toast server `'17'` linked to two different employees → two rows, each to its own employee.
     - Toast item `quantity=3`, flat rule rate 4 → commission 12.
-    - Toast item `total_price=20`, `discount_amount=-5`, percent rule 10 → commission 1.50.
+    - Toast item `total_price=15`, `discount_amount=5`, percent rule 10 → commission 1.50.
     - Toast line on an order with `raw_json.voided=true` → no row. Line with `is_voided=true` → no row.
     - Toast line on an order with no server → status `'online'`, commission 0, `unknown_login_cents` unchanged.
     - `toast_connected = true` when an active `toast_connections` row exists.

@@ -180,7 +180,7 @@ LEFT JOIN public.toast_employees te
     - `pos_employee_id` = `tor.server_guid`. `pos_employee_name` = `te.display_name`.
     - Filters: `NOT toi.is_voided`, `NOT tor.order_voided` (F19, P6),
       `toi.total_price > 0`.
-    - `net` = `GREATEST(toi.total_price - abs(COALESCE(toi.discount_amount, 0)), 0)`.
+    - `net` = `GREATEST(toi.total_price, 0)`. Toast `total_price` is already net of discounts (`toastOrderProcessor.ts:154`). Do not subtract `discount_amount` again.
     - `quantity` = `toi.quantity` (P8). The Focus branch keeps 1 for each row.
   - `groups` uses `sum(quantity) FILTER (WHERE net > 0)` for both POS systems.
   - A Toast line with no server gets the new status `online`. It earns no

@@ -277,7 +277,7 @@ BEGIN
     SELECT public.commission_item_key(toi.item_name),
            btrim(toi.item_name),
            toi.quantity,
-           GREATEST(toi.total_price - abs(COALESCE(toi.discount_amount, 0)), 0)
+           GREATEST(toi.total_price, 0)  -- Toast total_price is already net of discounts
       FROM public.toast_order_items toi
       JOIN public.toast_orders tor
         ON tor.restaurant_id    = toi.restaurant_id

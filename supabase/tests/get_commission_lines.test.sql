@@ -395,8 +395,8 @@ INSERT INTO public.toast_order_items
   (restaurant_id, toast_order_id, toast_order_guid, toast_item_guid, item_name, quantity, total_price, is_voided, discount_amount) VALUES
   -- Quantity 3, flat 4: 12.
   ('e8000000-0000-0000-0000-000000000003', 'e8000000-0000-0000-0000-0000000000d1', 'T1', 'g1', 'Pie',  3, 30.00, false, 0),
-  -- Net 15, percent 10: 1.50.
-  ('e8000000-0000-0000-0000-000000000003', 'e8000000-0000-0000-0000-0000000000d1', 'T1', 'g2', 'Cake', 1, 20.00, false, -5),
+  -- Toast stores total_price net of the discount: net 15, percent 10: 1.50.
+  ('e8000000-0000-0000-0000-000000000003', 'e8000000-0000-0000-0000-0000000000d1', 'T1', 'g2', 'Cake', 1, 15.00, false, 5),
   -- Voided item: out.
   ('e8000000-0000-0000-0000-000000000003', 'e8000000-0000-0000-0000-0000000000d1', 'T1', 'g3', 'Tart', 1, 10.00, true, 0),
   -- Voided order: out.

@@ -45,7 +45,7 @@ export interface PosLinkInput {
   effective_from: string;
 }
 
-export type CommissionLineStatus = 'paid' | 'unmatched' | 'excluded' | 'unknown_login';
+export type CommissionLineStatus = 'paid' | 'unmatched' | 'excluded' | 'unknown_login' | 'online';
 
 export interface CommissionLine {
   business_date: string;

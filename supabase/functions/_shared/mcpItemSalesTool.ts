@@ -223,13 +223,19 @@ function buildNotes({ sources, unknownLines, unnamedLines, employeesSyncStatus, 
     notes.push(`These sources have no modifier rows and no employee split: ${noEmployee.join(', ')}.`);
   }
   if (hasToast) notes.push('Toast has no modifier rows.');
+  const hasFocus = sources.includes('focus');
   const focusUnknown = hasToast ? 0 : unknownLines;
   if (args.include_employee && hasToast) {
     notes.push('Toast gives one server for each order. Every line on the order gets that server.');
     if (unnamedLines > 0) {
       notes.push(`${unnamedLines} Toast lines have a server with no name. The employee_id is the Toast GUID.`);
     }
-    if (unknownLines > 0) notes.push(`${unknownLines} Toast lines have no server (online orders).`);
+    if (unknownLines > 0 && hasFocus) {
+      // The SQL total does not split Focus and Toast lines. Name both causes.
+      notes.push(`${unknownLines} lines have no employee (Focus: no POS login. Toast: no server, online orders).`);
+    } else if (unknownLines > 0) {
+      notes.push(`${unknownLines} Toast lines have no server (online orders).`);
+    }
     if (employeesSyncStatus === 'no_access') {
       notes.push('Toast employee names are not available. Add the labor.employees:read scope to the Toast credentials.');
     }

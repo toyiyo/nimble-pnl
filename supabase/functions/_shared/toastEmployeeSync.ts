@@ -13,8 +13,8 @@ const RETRY_AFTER_MS: Record<ToastEmployeeSyncStatus, number> = {
 };
 
 // Minimal client type. The edge functions import SupabaseClient from esm.sh.
-// deno-lint-ignore no-explicit-any
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+// deno-lint-ignore no-explicit-any
 type SupabaseLike = { from: (table: string) => any };
 
 interface ToastEmployee {
@@ -89,16 +89,18 @@ export async function syncToastEmployees(args: {
       console.error(`Toast employees fetch failed: HTTP ${res.status}`);
     } else {
       const body = await res.json();
-      const employees: ToastEmployee[] = Array.isArray(body) ? body : [];
-      const rows = employees
-        .filter((e) => e.guid)
-        .map((e) => ({
-          restaurant_id: args.restaurantId,
-          toast_employee_guid: e.guid as string,
-          display_name: toastDisplayName(e),
-          deleted: e.deleted === true,
-          synced_at: now.toISOString(),
-        }));
+      if (!Array.isArray(body)) throw new Error('Toast employees response is not an array');
+      const employees: ToastEmployee[] = body;
+      // One row for each guid. A repeated guid makes the upsert fail.
+      const byGuid = new Map<string, ToastEmployee>();
+      for (const e of employees) if (e.guid) byGuid.set(e.guid, e);
+      const rows = [...byGuid.values()].map((e) => ({
+        restaurant_id: args.restaurantId,
+        toast_employee_guid: e.guid as string,
+        display_name: toastDisplayName(e),
+        deleted: e.deleted === true,
+        synced_at: now.toISOString(),
+      }));
       if (rows.length > 0) {
         const { error } = await args.supabase
           .from('toast_employees')
@@ -125,4 +127,30 @@ export async function syncToastEmployees(args: {
   }
 
   return count === undefined ? { skipped: false, status } : { skipped: false, status, count };
+}
+
+export interface ToastEmployeeConnection {
+  id: string;
+  restaurant_id: string;
+  toast_restaurant_guid: string;
+  employees_synced_at?: string | null;
+  employees_sync_status?: ToastEmployeeSyncStatus | null;
+}
+
+// Call site helper. Both sync functions pass the connection and the token.
+export function syncToastEmployeesForConnection(args: {
+  supabase: SupabaseLike;
+  connection: ToastEmployeeConnection;
+  accessToken: string;
+}): ReturnType<typeof syncToastEmployees> {
+  const { supabase, connection, accessToken } = args;
+  return syncToastEmployees({
+    supabase,
+    connectionId: connection.id,
+    restaurantId: connection.restaurant_id,
+    toastRestaurantGuid: connection.toast_restaurant_guid,
+    accessToken,
+    syncedAt: connection.employees_synced_at ?? null,
+    status: connection.employees_sync_status ?? null,
+  });
 }

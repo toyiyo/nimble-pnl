@@ -3,7 +3,7 @@ import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-
 import { getEncryptionService, EncryptionService } from "../_shared/encryption.ts";
 import { logSecurityEvent } from "../_shared/securityEvents.ts";
 import { processOrder } from "../_shared/toastOrderProcessor.ts";
-import { syncToastEmployees, ToastEmployeeSyncStatus } from "../_shared/toastEmployeeSync.ts";
+import { syncToastEmployeesForConnection, ToastEmployeeSyncStatus } from "../_shared/toastEmployeeSync.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -453,15 +453,7 @@ serve(async (req) => {
     const accessToken = await getValidAccessToken(connection, encryption, serviceSupabase);
 
     // Employee sync never throws, so a plain await cannot stop the order sync.
-    await syncToastEmployees({
-      supabase: serviceSupabase,
-      connectionId: connection.id,
-      restaurantId: connection.restaurant_id,
-      toastRestaurantGuid: connection.toast_restaurant_guid,
-      accessToken,
-      syncedAt: connection.employees_synced_at ?? null,
-      status: connection.employees_sync_status ?? null
-    });
+    await syncToastEmployeesForConnection({ supabase: serviceSupabase, connection, accessToken });
 
     const ctx: SyncContext = { connection, encryption, serviceSupabase, accessToken };
 

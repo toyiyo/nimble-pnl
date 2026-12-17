@@ -7,6 +7,6 @@ ALTER TABLE public.toast_orders
     GENERATED ALWAYS AS (NULLIF(raw_json->'server'->>'guid', '')) STORED,
   ADD COLUMN IF NOT EXISTS order_voided boolean
     GENERATED ALWAYS AS (
-      COALESCE((raw_json->>'voided')::boolean, false)
-      OR COALESCE((raw_json->>'deleted')::boolean, false)) STORED;
+      COALESCE(raw_json->>'voided' = 'true', false)
+      OR COALESCE(raw_json->>'deleted' = 'true', false)) STORED;
 COMMIT;

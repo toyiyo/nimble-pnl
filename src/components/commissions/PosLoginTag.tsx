@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils';
 import { loginKey, posLoginTag, type PosLoginIdentity } from '@/lib/commissions/loginKey';
 
 interface PosLoginTagProps {
@@ -12,7 +13,7 @@ export function PosLoginTag({ login, showBadge }: Readonly<PosLoginTagProps>) {
   return (
     <>
       <span
-        className={`text-[13px] font-normal text-muted-foreground${isToast ? ' font-mono' : ''}`}
+        className={cn('text-[13px] font-normal text-muted-foreground', isToast && 'font-mono')}
         title={isToast ? login.pos_employee_id : undefined}
         data-login-key={loginKey(login)}
       >

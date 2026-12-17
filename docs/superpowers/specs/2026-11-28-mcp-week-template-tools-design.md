@@ -1,4 +1,4 @@
-# Week template apply: follow-up to PR #908 (design, revision 3)
+# Week template apply: follow-up to PR #908 (design, revision 4)
 
 Date: 2026-12-14. Branch: `claude/zen-ramanujan-yv5jhi`.
 Revision 1 (2026-11-28) planned the tools from zero. PR #908 shipped them on
@@ -101,12 +101,12 @@ over #908.
   `dst_no_length`.
 - `time_off: "trade"`: the insert goes in with `post_for_trade: true`.
 - Flags, on the shifts that the apply deletes or changes:
-  - `edited_after_apply`: `created_at` or `updated_at` is strictly later
-    than `applied_at` of the last apply of this week. The rows that an
-    apply writes get `updated_at = now()` from
-    `update_scheduling_updated_at` (`create_scheduling_tables.sql:265`), and
-    the apply record uses `now()` too, never `clock_timestamp()`. So they
-    are equal, not later.
+  - `edited_after_apply` (revision 4): the last apply record has no
+    entry for the shift id, or the entry tuple (start_time, end_time,
+    break_duration, position, notes) is different from the shift now
+    (`IS DISTINCT FROM` semantics). The flag does not use `updated_at`.
+    A publish, an unpublish, a lock change or a status write changes
+    `updated_at` but is not a lost hand edit.
   - `time_off_cover`: the shift is on a day where a template employee has
     approved time off.
   - `deleted_day`, on an insert: the last apply wrote this slot, and the
@@ -154,7 +154,13 @@ half-open interval `[start, end)`, with
 `start = p_week_start::timestamp AT TIME ZONE tz` and
 `end = (p_week_start + 7)::timestamp AT TIME ZONE tz`. A shift is "in the
 week" when `start <= start_time < end`. The read range is the #908 overlap
-range: the week ± 1 day. Time off is in the week when
+range: the week ± 1 day, with `end_time >= start - 1 day` and
+`start_time <= end + 1 day`. Revision 4 adds a lower bound:
+`start_time >= start - 2 days` (the read start minus 24 hours). So the
+`(restaurant_id, start_time)` index bounds the scan. The planner loader
+and the executor use the same three predicates, so `expected` and the
+post-check read the same rows. A shift longer than 24 hours that starts
+before the bound is not seen (see §7). Time off is in the week when
 `start_date <= p_week_start + 6 AND end_date >= p_week_start`.
 
 Steps:
@@ -206,7 +212,8 @@ CREATE TABLE schedule_template_applications (
   mode          text NOT NULL CHECK (mode IN ('replace', 'fill_gaps')),
   applied_at    timestamptz NOT NULL DEFAULT now(),
   applied_by    uuid REFERENCES auth.users ON DELETE SET NULL,
-  slots         text[] NOT NULL
+  slots         text[] NOT NULL,
+  written       jsonb NOT NULL   -- revision 4
 );
 CREATE INDEX ON schedule_template_applications
   (restaurant_id, week_start, applied_at DESC);
@@ -415,6 +422,18 @@ it. A TLAPS proof for unbounded sizes is possible as a separate task.
   matches the template."; one Copy Week case.
 
 ## 7. Decided trade-offs
+
+- Revision 4 (user decision, 2026-12-17): the read range has a lower
+  bound of 24 hours before the read start. A shift longer than 24 hours
+  that starts before the bound is not in the read range. The apply does
+  not see it and does not touch it. Such a shift is not a real
+  restaurant shift.
+- Revision 4 (user decision, 2026-12-17): `written` holds one entry for
+  each live shift in the week that the apply inserts, changes or keeps
+  equal: `{id, start_time, end_time, break_duration, position, notes}`.
+  The `edited_after_apply` flag compares with these entries. The TLA+
+  model already has these semantics: `edited` turns TRUE on a value
+  change, and a publish does not change it.
 
 - `replace` changes behavior in the app and the MCP: equal shifts keep
   their ids, and unequal shifts change in place. This is the idempotency

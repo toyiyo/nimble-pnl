@@ -14,18 +14,24 @@ import { format } from 'date-fns';
 import type { Shift, TemplateShiftSnapshot } from '@/types/scheduling';
 import type { BulkShiftInsert } from '@/lib/copyWeekShifts';
 
-import {
-  addDaysToDateStr,
-  daysBetweenDateStrs,
-  firstInstantOfDay,
-  isValidTimezone,
-  toBusinessDay,
-} from '@/lib/restaurantClock';
-import { formatLocalDate, requireTz, wallClockToInstant } from '@/lib/shiftInterval';
+import { daysBetweenDateStrs, isValidTimezone, toBusinessDay } from '@/lib/restaurantClock';
+import { formatLocalDate, requireTz } from '@/lib/shiftInterval';
 import { getWeekEnd } from '@/hooks/useShiftPlanner';
+import {
+  buildTemplateEntry,
+  templateWeekBounds as sharedTemplateWeekBounds,
+} from '../../supabase/functions/_shared/weekTemplatePlan';
+
+// The template time math lives in the shared planner, so the app and the MCP
+// use one copy. Same import pattern as `restaurantClock.ts`.
+export {
+  buildTemplateEntry,
+  compareTimestamps,
+  templateWeekBounds as templateWeekBoundsForMonday,
+} from '../../supabase/functions/_shared/weekTemplatePlan';
+export type { TemplateEntryInstants } from '../../supabase/functions/_shared/weekTemplatePlan';
 
 const DAYS_PER_WEEK = 7;
-const TIME_RE = /^(\d{2}):(\d{2})(?::(\d{2}))?$/;
 const INVALID_TIME_MESSAGE = 'This template has an invalid shift time.';
 
 /** Throw `INVALID_DATE` when `tz` is missing or is not a known IANA zone. */
@@ -34,18 +40,6 @@ function requireValidTz(tz: string | null | undefined): asserts tz is string {
   if (!isValidTimezone(tz)) {
     throw new TypeError('INVALID_DATE');
   }
-}
-
-/** Parse a stored `HH:MM:SS` (or legacy `HH:MM`) wall clock. */
-function parseTime(time: string): { hhmm: string; seconds: number; sortKey: string } {
-  const match = TIME_RE.exec(time);
-  if (!match) throw new Error(INVALID_TIME_MESSAGE);
-
-  const [, hh, mm, ss = '00'] = match;
-  if (Number(hh) > 23 || Number(mm) > 59 || Number(ss) > 59) {
-    throw new Error(INVALID_TIME_MESSAGE);
-  }
-  return { hhmm: `${hh}:${mm}`, seconds: Number(ss), sortKey: `${hh}:${mm}:${ss}` };
 }
 
 // One `HH:MM:SS` formatter per zone. `formatLocalTimeInTz` and date-fns-tz
@@ -69,17 +63,6 @@ function formatWallClock(iso: string, tz: string): string {
   }
   const parts = Object.fromEntries(dtf.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
   return `${parts.hour}:${parts.minute}:${parts.second}`;
-}
-
-function isValidDayOffset(snap: TemplateShiftSnapshot): boolean {
-  return Number.isInteger(snap.day_offset) && snap.day_offset >= 0 && snap.day_offset < DAYS_PER_WEEK;
-}
-
-/** Resolve a restaurant-local wall clock to an instant, keeping the seconds. */
-function toInstant(dateStr: string, time: { hhmm: string; seconds: number }, tz: string): Date {
-  // The UTC offset is constant inside one minute, so adding the seconds after
-  // the DST resolution is exact.
-  return new Date(wallClockToInstant(dateStr, time.hhmm, tz).getTime() + time.seconds * 1000);
 }
 
 export function buildTemplateSnapshot(
@@ -117,38 +100,30 @@ export function buildShiftsFromTemplate(
   requireValidTz(tz);
   const mondayStr = formatLocalDate(targetMonday);
 
-  // Skip offsets outside Monday-Sunday (templates saved before the server
-  // validator). They would land outside the target week.
-  return snapshots.filter(isValidDayOffset).map((snap) => {
-    const dateStr = addDaysToDateStr(mondayStr, snap.day_offset);
-    const start = parseTime(snap.start_time);
-    const end = parseTime(snap.end_time);
-
-    // Decide "overnight" from the wall clocks, not from the instants: on a
-    // DST day the instants can reorder (see the check below).
-    const endDateStr = end.sortKey <= start.sortKey ? addDaysToDateStr(dateStr, 1) : dateStr;
-
-    const newStart = toInstant(dateStr, start, tz);
-    const newEnd = toInstant(endDateStr, end, tz);
-
+  // `bad_day`: an offset outside Monday-Sunday (templates saved before the
+  // server validator). Skip it, because it lands outside the target week.
+  return snapshots.flatMap((snap) => {
+    const entry = buildTemplateEntry(snap, mondayStr, tz);
+    if (entry.kind === 'bad_day') return [];
+    if (entry.kind === 'invalid_time') throw new Error(INVALID_TIME_MESSAGE);
     // Example: 02:30-03:00 on a spring-forward day. 02:30 does not exist and
     // resolves after 03:00. The `shifts` table rejects `end_time <= start_time`.
-    if (newEnd <= newStart) {
-      throw new Error(`A template shift has no length on ${dateStr} after the DST change.`);
+    if (entry.kind === 'dst_no_length') {
+      throw new Error(`A template shift has no length on ${entry.day} after the DST change.`);
     }
 
-    return {
+    return [{
       restaurant_id: restaurantId,
       employee_id: snap.employee_id,
-      start_time: newStart.toISOString(),
-      end_time: newEnd.toISOString(),
+      start_time: entry.start_time,
+      end_time: entry.end_time,
       break_duration: snap.break_duration,
       position: snap.position,
       notes: snap.notes,
       status: 'scheduled' as const,
       is_published: false,
       locked: false,
-    };
+    }];
   });
 }
 
@@ -160,13 +135,7 @@ export function buildShiftsFromTemplate(
  */
 export function templateWeekBounds(targetMonday: Date, tz: string): { start: string; end: string } {
   requireValidTz(tz);
-  const mondayStr = formatLocalDate(targetMonday);
-  const nextMondayStr = addDaysToDateStr(mondayStr, DAYS_PER_WEEK);
-
-  return {
-    start: firstInstantOfDay(mondayStr, tz).toISOString(),
-    end: new Date(firstInstantOfDay(nextMondayStr, tz).getTime() - 1).toISOString(),
-  };
+  return sharedTemplateWeekBounds(formatLocalDate(targetMonday), tz);
 }
 
 /** 'Oct 5 – Oct 11'. The dates are local calendar days (week picker values). */

@@ -539,7 +539,9 @@ export type WeekPlanLoadErrorCode = 'NOT_FOUND' | 'CAPPED' | 'QUERY';
 export class WeekPlanLoadError extends Error {
   readonly code: WeekPlanLoadErrorCode;
   constructor(code: WeekPlanLoadErrorCode, message: string, options?: { cause?: unknown }) {
-    super(message, options);
+    // The app compiles with lib ES2020, which has no `ErrorOptions`. Set `cause` here.
+    super(message);
+    if (options) Object.assign(this, { cause: options.cause });
     this.name = 'WeekPlanLoadError';
     this.code = code;
   }

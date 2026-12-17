@@ -71,4 +71,20 @@ describe('WeekTemplatePlanReview', () => {
       screen.getByText('2 employees get a message when you publish: Alice, Bob. They see the new times now.'),
     ).toBeInTheDocument();
   });
+
+  it('uses the singular verb for one employee to notify (QA bug B2)', () => {
+    const plan = basePlan();
+    plan.notify = [{ employee_id: 'e-1', employee_name: 'Alice' }];
+    render(<WeekTemplatePlanReview plan={plan} tz="America/Chicago" />);
+    expect(
+      screen.getByText('1 employee gets a message when you publish: Alice. They see the new times now.'),
+    ).toBeInTheDocument();
+  });
+
+  it('uses the singular verb for one deleted day (QA bug B2)', () => {
+    const plan = basePlan();
+    plan.flags.deleted_day = [{ ...FLAG }];
+    render(<WeekTemplatePlanReview plan={plan} tz="America/Chicago" />);
+    expect(screen.getByText('1 shift deleted by hand after the last apply comes back.')).toBeInTheDocument();
+  });
 });

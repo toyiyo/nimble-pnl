@@ -22,7 +22,7 @@ const SKIP_TEXT: Record<SkipReason, string> = {
 const FLAG_TEXT: Record<keyof WeekPlan['flags'], (n: number) => string> = {
   edited_after_apply: (n) => `${plural(n, 'shift')} changed by hand after the last apply.`,
   time_off_cover: (n) => `${plural(n, 'shift')} on a day with approved time off.`,
-  deleted_day: (n) => `${plural(n, 'shift')} deleted by hand after the last apply come back.`,
+  deleted_day: (n) => `${plural(n, 'shift')} deleted by hand after the last apply ${n === 1 ? 'comes' : 'come'} back.`,
 };
 
 function plural(n: number, word: string): string {
@@ -152,7 +152,7 @@ export function WeekTemplatePlanReview({ plan, tz }: Readonly<WeekTemplatePlanRe
         {plan.notify.length > 0 && (
           <ReviewLine
             icon="info"
-            text={`${plural(plan.notify.length, 'employee')} get a message when you publish: ${notifyNames.join(', ')}${
+            text={`${plural(plan.notify.length, 'employee')} ${plan.notify.length === 1 ? 'gets' : 'get'} a message when you publish: ${notifyNames.join(', ')}${
               notifyMore > 0 ? ` and ${notifyMore} more` : ''
             }. They see the new times now.`}
           />

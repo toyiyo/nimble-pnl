@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { supabase } from '@/integrations/supabase/client';
 
+import type { Json } from '@/integrations/supabase/types';
 import type { TemplateMergeMode, TemplateTimeOffMode } from '@/types/scheduling';
 import type { WeekPlan } from '@/lib/schedulePlanTemplates';
 
@@ -93,18 +94,16 @@ export function useApplyTemplatePlan(restaurantId: string | null) {
       templateId: string; mondayISO: string; plan: WeekPlan;
     }): Promise<ApplyWeekTemplatePlanResult> => {
       if (!restaurantId) throw new Error('No restaurant selected');
-      // The generated types do not have this RPC yet.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data, error } = await (supabase.rpc as any)('apply_week_template_plan', {
+      const { data, error } = await supabase.rpc('apply_week_template_plan', {
         p_restaurant_id: restaurantId,
         p_template_id: templateId,
         p_week_start: mondayISO,
         p_mode: plan.mode,
-        p_operations: plan.operations,
-        p_expected: plan.expected,
+        p_operations: plan.operations as unknown as Json,
+        p_expected: plan.expected as unknown as Json,
       });
       if (error) throw error;
-      return data as ApplyWeekTemplatePlanResult;
+      return data as unknown as ApplyWeekTemplatePlanResult;
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['shifts', restaurantId] });

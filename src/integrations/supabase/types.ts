@@ -7154,6 +7154,54 @@ export type Database = {
           },
         ]
       }
+      schedule_template_applications: {
+        Row: {
+          applied_at: string
+          applied_by: string | null
+          id: string
+          mode: string
+          restaurant_id: string
+          slots: string[]
+          template_id: string | null
+          week_start: string
+        }
+        Insert: {
+          applied_at?: string
+          applied_by?: string | null
+          id?: string
+          mode: string
+          restaurant_id: string
+          slots: string[]
+          template_id?: string | null
+          week_start: string
+        }
+        Update: {
+          applied_at?: string
+          applied_by?: string | null
+          id?: string
+          mode?: string
+          restaurant_id?: string
+          slots?: string[]
+          template_id?: string | null
+          week_start?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schedule_template_applications_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_template_applications_template_id_fkey"
+            columns: ["template_id"]
+            isOneToOne: false
+            referencedRelation: "schedule_plan_templates"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       schedule_publications: {
         Row: {
           created_at: string | null
@@ -11175,6 +11223,25 @@ export type Database = {
           p_target_start: string
         }
         Returns: Json
+      }
+      apply_week_template_plan: {
+        Args: {
+          p_expected: Json
+          p_mode: string
+          p_operations: Json
+          p_restaurant_id: string
+          p_template_id: string
+          p_week_start: string
+        }
+        Returns: Json
+      }
+      apply_week_template_plan_time_off_changed: {
+        Args: {
+          p_expected: Json
+          p_restaurant_id: string
+          p_week_start: string
+        }
+        Returns: boolean
       }
       approve_open_shift_claim: {
         Args: { p_claim_id: string; p_reviewer_note?: string }

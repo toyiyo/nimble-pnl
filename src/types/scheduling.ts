@@ -370,12 +370,6 @@ export type TemplateMergeMode = 'replace' | 'fill_gaps';
 /** What a template apply does on a day with approved time off. */
 export type TemplateTimeOffMode = 'skip' | 'trade';
 
-export interface ApplyTemplateResult {
-  inserted_count: number;
-  skipped_count: number;
-  deleted_count: number;
-}
-
 export interface OpenShiftClaim {
   id: string;
   restaurant_id: string;

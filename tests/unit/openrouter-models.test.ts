@@ -16,23 +16,22 @@ import {
   getMalformedFallbackModels,
 } from '../../supabase/functions/_shared/model-router';
 import { PREFERENCE_MODELS } from '../../supabase/functions/_shared/schedule-preference-llm';
+// The real limits from the edge functions. A local copy could drift from production.
+import {
+  ASSET_DEFAULT_MAX_TOKENS,
+  ASSET_REQUESTED_MAX_TOKENS,
+  BANK_DEFAULT_MAX_TOKENS,
+  BANK_MODEL_TOKEN_LIMITS,
+  BANK_REQUESTED_MAX_TOKENS,
+  DOCUMENT_MODEL_TOKEN_LIMITS,
+  RECEIPT_DEFAULT_MAX_TOKENS,
+  RECEIPT_REQUESTED_MAX_TOKENS,
+} from '../../supabase/functions/_shared/openrouter-ocr';
 
-const RECEIPT_LIMITS: Record<string, number> = {
-  'google/gemini-3.5-flash-lite': 32768,
-  'meta-llama/llama-4-maverick': 8192,
-  'google/gemma-3-27b-it': 16384,
-  'openai/gpt-4.1-nano': 16384,
-};
-const ASSET_LIMITS: Record<string, number> = { ...RECEIPT_LIMITS };
-const BANK_LIMITS: Record<string, number> = {
-  'google/gemini-3.5-flash-lite': 8192,
-  'meta-llama/llama-4-maverick': 4096,
-  'google/gemma-3-27b-it': 4096,
-};
 
 describe('groupModelsForRequests', () => {
   it('builds the receipt groups from design 5.1', () => {
-    expect(groupModelsForRequests(DOCUMENT_OCR_MODEL_IDS, 32000, RECEIPT_LIMITS, 8192)).toEqual([
+    expect(groupModelsForRequests(DOCUMENT_OCR_MODEL_IDS, RECEIPT_REQUESTED_MAX_TOKENS, DOCUMENT_MODEL_TOKEN_LIMITS, RECEIPT_DEFAULT_MAX_TOKENS)).toEqual([
       { models: ['google/gemini-3.5-flash-lite'], maxTokens: 32000 },
       { models: ['meta-llama/llama-4-maverick'], maxTokens: 8192 },
       { models: ['google/gemma-3-27b-it', 'openai/gpt-4.1-nano'], maxTokens: 16384 },
@@ -40,7 +39,7 @@ describe('groupModelsForRequests', () => {
   });
 
   it('builds the asset groups from design 5.1', () => {
-    expect(groupModelsForRequests(DOCUMENT_OCR_MODEL_IDS, 16000, ASSET_LIMITS, 8192)).toEqual([
+    expect(groupModelsForRequests(DOCUMENT_OCR_MODEL_IDS, ASSET_REQUESTED_MAX_TOKENS, DOCUMENT_MODEL_TOKEN_LIMITS, ASSET_DEFAULT_MAX_TOKENS)).toEqual([
       { models: ['google/gemini-3.5-flash-lite'], maxTokens: 16000 },
       { models: ['meta-llama/llama-4-maverick'], maxTokens: 8192 },
       { models: ['google/gemma-3-27b-it', 'openai/gpt-4.1-nano'], maxTokens: 16000 },
@@ -48,7 +47,7 @@ describe('groupModelsForRequests', () => {
   });
 
   it('builds the bank groups from design 5.1', () => {
-    expect(groupModelsForRequests(BANK_STATEMENT_MODEL_IDS, 8000, BANK_LIMITS, 8192)).toEqual([
+    expect(groupModelsForRequests(BANK_STATEMENT_MODEL_IDS, BANK_REQUESTED_MAX_TOKENS, BANK_MODEL_TOKEN_LIMITS, BANK_DEFAULT_MAX_TOKENS)).toEqual([
       { models: ['google/gemini-3.5-flash-lite'], maxTokens: 8000 },
       { models: ['meta-llama/llama-4-maverick', 'google/gemma-3-27b-it'], maxTokens: 4096 },
     ]);

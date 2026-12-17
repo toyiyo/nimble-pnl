@@ -3,14 +3,20 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { logAICall } from "../_shared/braintrust.ts";
+import { formatModelGroup } from "../_shared/openrouter-models.ts";
 import {
-  DOCUMENT_OCR_MODEL_IDS,
-  fallbackModelFields,
-  formatModelGroup,
-  groupModelsForRequests,
-  readServedModel,
-  type ModelRequestGroup,
-} from "../_shared/openrouter-models.ts";
+  ASSET_MODEL_GROUPS,
+  buildOcrRequestBody,
+  callModelGroup,
+  ocrFailureLog,
+  ocrLogMetadata,
+  OpenRouterStreamError,
+  openRouterHeaders,
+  readOpenRouterStream,
+  runModelGroups,
+  type OcrAttachment,
+  type OcrLogContext,
+} from "../_shared/openrouter-ocr.ts";
 
 interface AssetDocumentRequest {
   documentId: string;
@@ -196,139 +202,10 @@ CRITICAL RULES:
 - Match category as closely as possible; use "Other" only as last resort
 - Always include quantity (default 1) and unitCost for every item`;
 
-// Model token limits
-const MODEL_TOKEN_LIMITS: Record<string, number> = {
-  "google/gemini-3.5-flash-lite": 32768,
-  "meta-llama/llama-4-maverick": 8192,
-  "google/gemma-3-27b-it": 16384,
-  "openai/gpt-4.1-nano": 16384,
-};
-
-const DEFAULT_MAX_TOKENS = 8192;
-
-// Requested max tokens. Each group clamps it to the provider limits.
-const REQUESTED_MAX_TOKENS = 16000;
-
 // The system prompt is the same for every model.
 const SYSTEM_PROMPT = "You are an expert document parser for restaurant equipment purchases. Extract asset details precisely and return valid JSON only.";
 
-// Attempts for each group. Only HTTP 429 causes a second attempt.
-const MAX_ATTEMPTS_PER_GROUP = 2;
-
-// Request groups in priority order. OpenRouter tries the ids of a group in order.
-const MODEL_GROUPS: ModelRequestGroup[] = groupModelsForRequests(
-  DOCUMENT_OCR_MODEL_IDS,
-  REQUESTED_MAX_TOKENS,
-  MODEL_TOKEN_LIMITS,
-  DEFAULT_MAX_TOKENS,
-);
-
-interface BuildRequestOptions {
-  group: ModelRequestGroup;
-  isPDF: boolean;
-  mediaData?: string;
-  textContent?: string;
-  fileName?: string;
-}
-
-function buildRequestBody(options: BuildRequestOptions): Record<string, unknown> {
-  const { group, isPDF, mediaData, textContent, fileName } = options;
-
-  // Text-based extraction (CSV, XML, etc.)
-  if (textContent) {
-    const prompt = `${TEXT_EXTRACTION_PROMPT}\n\n--- FILE: ${fileName || 'data.txt'} ---\n${textContent}\n--- END FILE ---`;
-    return {
-      ...fallbackModelFields(group.models),
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: prompt },
-      ],
-      max_tokens: group.maxTokens,
-      temperature: 0.1,
-      stream: true,
-    };
-  }
-
-  // Image/PDF-based extraction
-  const requestBody: Record<string, unknown> = {
-    ...fallbackModelFields(group.models),
-    messages: [
-      { role: "system", content: SYSTEM_PROMPT },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: ASSET_EXTRACTION_PROMPT },
-          isPDF
-            ? { type: "file", file: { file_data: mediaData, filename: "document.pdf" } }
-            : { type: "image_url", image_url: { url: mediaData } },
-        ],
-      },
-    ],
-    max_tokens: group.maxTokens,
-    temperature: 0.1,
-    stream: true,
-  };
-
-  if (isPDF) {
-    requestBody.plugins = [
-      { id: "file-parser", pdf: { engine: "mistral-ocr" } },
-    ];
-  }
-
-  return requestBody;
-}
-
-// fallbackModel is the group primary. The served model comes from the first chunk.
-async function processStreamedResponse(
-  response: Response,
-  fallbackModel: string,
-): Promise<{ content: string; servedModel: string }> {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('Response body is not readable');
-
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let completeContent = '';
-  let servedModel: string | null = null;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-
-      while (true) {
-        const lineEnd = buffer.indexOf('\n');
-        if (lineEnd === -1) break;
-
-        const line = buffer.slice(0, lineEnd).trim();
-        buffer = buffer.slice(lineEnd + 1);
-
-        if (!line || line.startsWith(':')) continue;
-
-        if (line.startsWith('data: ')) {
-          const data = line.slice(6);
-          if (data === '[DONE]') break;
-
-          try {
-            const parsed = JSON.parse(data);
-            // Read the served model from the first chunk
-            if (servedModel === null) servedModel = readServedModel(parsed, fallbackModel);
-            if (parsed.error) throw new Error(parsed.error.message || 'Stream error');
-            const content = parsed.choices?.[0]?.delta?.content;
-            if (content) completeContent += content;
-          } catch (e) {
-            if (!(e instanceof SyntaxError)) throw e;
-          }
-        }
-      }
-    }
-    return { content: completeContent, servedModel: servedModel ?? fallbackModel };
-  } finally {
-    reader.cancel();
-  }
-}
+const EDGE_FUNCTION = "process-asset-document";
 
 function repairTruncatedJSON(jsonContent: string): string {
   let repaired = jsonContent.trim();
@@ -349,71 +226,6 @@ function repairTruncatedJSON(jsonContent: string): string {
   }
 
   return repaired;
-}
-
-interface CallModelOptions {
-  group: ModelRequestGroup;
-  isPDF: boolean;
-  mediaData?: string;
-  textContent?: string;
-  fileName?: string;
-  openRouterApiKey: string;
-}
-
-// Call one request group with retries. OpenRouter falls back inside the group.
-async function callModelGroup(options: CallModelOptions): Promise<Response | null> {
-  const { group, isPDF, mediaData, textContent, fileName, openRouterApiKey } = options;
-  const label = formatModelGroup(group.models);
-  let retryCount = 0;
-
-  while (retryCount < MAX_ATTEMPTS_PER_GROUP) {
-    try {
-      console.log(`🔄 ${label} attempt ${retryCount + 1}/${MAX_ATTEMPTS_PER_GROUP}...`);
-
-      const requestBody = buildRequestBody({
-        group,
-        isPDF,
-        mediaData,
-        textContent,
-        fileName,
-      });
-
-      const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${openRouterApiKey}`,
-          "HTTP-Referer": "https://app.easyshifthq.com",
-          "X-Title": "EasyShiftHQ Asset Import",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(requestBody),
-      });
-
-      if (response.ok) {
-        console.log(`✅ ${label} responded`);
-        // The success log comes after the stream, with the served model.
-        return response;
-      }
-
-      if (response.status === 429 && retryCount < MAX_ATTEMPTS_PER_GROUP - 1) {
-        console.log(`🔄 ${label} rate limited, waiting...`);
-        await new Promise(r => setTimeout(r, Math.pow(2, retryCount + 1) * 1000));
-        retryCount++;
-      } else {
-        const errorText = await response.text();
-        console.error(`❌ ${label} failed:`, response.status, errorText);
-        break;
-      }
-    } catch (error) {
-      console.error(`❌ ${label} error:`, error);
-      retryCount++;
-      if (retryCount < MAX_ATTEMPTS_PER_GROUP) {
-        await new Promise(r => setTimeout(r, Math.pow(2, retryCount) * 1000));
-      }
-    }
-  }
-
-  return null;
 }
 
 serve(async (req) => {
@@ -581,45 +393,67 @@ serve(async (req) => {
       }
     }
 
-    // Try each request group in order. OpenRouter tries the models inside one group.
-    let finalResponse: Response | undefined;
-    let finalGroup: ModelRequestGroup | undefined;
+    const logContext: OcrLogContext = { edgeFunction: EDGE_FUNCTION, restaurantId };
 
-    for (const group of MODEL_GROUPS) {
-      console.log(`🚀 Trying ${formatModelGroup(group.models)}...`);
-      const response = await callModelGroup({
-        group,
-        isPDF: isProcessingPDF,
-        mediaData: isTextExtraction ? undefined : pdfBase64Data,
-        textContent: isTextExtraction ? textContent : undefined,
-        fileName,
-        openRouterApiKey,
-      });
-
-      if (response) {
-        finalResponse = response;
-        finalGroup = group;
-        break;
-      }
-      console.log(`⚠️ ${formatModelGroup(group.models)} failed, trying next...`);
+    // Text files go in the prompt. A PDF or an image goes as an attachment.
+    let userText = ASSET_EXTRACTION_PROMPT;
+    let attachment: OcrAttachment | undefined;
+    if (isTextExtraction) {
+      userText = `${TEXT_EXTRACTION_PROMPT}\n\n--- FILE: ${fileName || 'data.txt'} ---\n${textContent}\n--- END FILE ---`;
+    } else if (isProcessingPDF) {
+      attachment = { kind: "pdf", data: pdfBase64Data!, filename: "document.pdf" };
+    } else {
+      attachment = { kind: "image", url: pdfBase64Data! };
     }
 
-    if (!finalResponse || !finalGroup) {
+    // Try the request groups in order. OpenRouter tries the ids of a group in order.
+    const finalResult = await runModelGroups(ASSET_MODEL_GROUPS, (group) => {
+      console.log(`🚀 Trying ${formatModelGroup(group.models)} (max_tokens ${group.maxTokens})...`);
+      return callModelGroup({
+        group,
+        body: buildOcrRequestBody({ group, systemPrompt: SYSTEM_PROMPT, userText, attachment }),
+        headers: openRouterHeaders(openRouterApiKey, "EasyShiftHQ Asset Import"),
+        onFailure: (event) => {
+          console.error(`❌ ${formatModelGroup(event.group.models)} attempt ${event.attempt}: ${event.kind}`, event.status ?? "", event.error);
+          const { spanName, metadata } = ocrFailureLog(event, logContext);
+          logAICall(spanName, { models: event.group.models }, null, metadata, null);
+        },
+      });
+    });
+
+    if (!finalResult) {
       return new Response(
         JSON.stringify({ success: false, error: "All AI models failed. Please try again later." }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 }
       );
     }
 
-    // Process streaming response
-    const { content, servedModel } = await processStreamedResponse(finalResponse, finalGroup.models[0]);
+    // Read the stream. A failure here gets its own log, then goes to the outer catch.
+    let content: string;
+    let servedModel: string | null;
+    try {
+      ({ content, servedModel } = await readOpenRouterStream(finalResult.response));
+    } catch (error) {
+      const streamServedModel = error instanceof OpenRouterStreamError ? error.servedModel : null;
+      logAICall(
+        `${EDGE_FUNCTION}:error`,
+        { models: finalResult.group.models },
+        null,
+        {
+          ...ocrLogMetadata(finalResult, streamServedModel, logContext),
+          error: error instanceof Error ? error.message : String(error),
+        },
+        null,
+      );
+      throw error;
+    }
 
     // Log the success with the served model, because billing uses it
     logAICall(
-      'process-asset-document:success',
-      { model: servedModel, isPDF: isProcessingPDF },
+      `${EDGE_FUNCTION}:success`,
+      { model: servedModel ?? finalResult.group.models[0], isPDF: isProcessingPDF },
       { status: 'success' },
-      { model: servedModel, provider: "openrouter", restaurant_id: restaurantId, edge_function: 'process-asset-document', success: true, status_code: 200, stream: true, attempt: 1 },
+      { ...ocrLogMetadata(finalResult, servedModel, logContext), success: true, status_code: 200 },
       null
     );
 

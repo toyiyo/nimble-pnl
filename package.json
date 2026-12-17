@@ -31,7 +31,7 @@
     "functions:serve": "npx supabase functions serve --env-file .env.local",
     "env:setup": "ln -sf ../../.env.local supabase/functions/.env",
     "test:all": "npm run test && npm run test:db && npm run test:e2e",
-    "check:openrouter-models": "OPENROUTER_LIVE_CHECK=1 vitest run tests/unit/openrouter-live-models.test.ts",
+    "check:openrouter-models": "OPENROUTER_LIVE_CHECK=1 vitest run --config vitest.live.config.ts",
     "test:tz": "TZ=America/Chicago vitest run && TZ=Pacific/Auckland vitest run && TZ=UTC vitest run",
     "recalc:pnl": "tsx trigger-bulk-pnl-recalc.ts"
   },

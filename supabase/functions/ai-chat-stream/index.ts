@@ -11,12 +11,17 @@ import { resolveRestaurantTimeZone } from "../_shared/timezone.ts";
 import { ymdInTimeZone } from "../_shared/restaurantDate.ts";
 import { logAICall, startStreamingSpan, type AICallMetadata } from "../_shared/braintrust.ts";
 import {
-  OPENROUTER_MAX_MODELS_PER_REQUEST,
   fallbackModelFields,
   formatModelGroup,
-  nextModelQueue,
   readServedModel,
+  servedModelFromChunk,
 } from "../_shared/openrouter-models.ts";
+import {
+  fetchOpenRouter,
+  OpenRouterHttpError,
+  openRouterHttpError,
+  runModelQueue,
+} from "../_shared/openrouter-queue.ts";
 
 const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY') || '';
 const MAX_PROMPT_TOKENS = 100000;
@@ -96,7 +101,7 @@ async function callOpenRouter(
   signal?: AbortSignal
 ): Promise<ReadableStream> {
   // OpenRouter tries the ids in order. The served id comes in each chunk.
-  const model = models.join(',');
+  const model = formatModelGroup(models);
   const metadata: AICallMetadata = {
     model: model,
     provider: 'openrouter',
@@ -108,7 +113,8 @@ async function callOpenRouter(
     success: false,
   };
 
-  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  // A network failure becomes an OpenRouterTransportError. The queue sends the group again.
+  const response = await fetchOpenRouter('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
@@ -141,46 +147,18 @@ async function callOpenRouter(
   });
 
   if (!response.ok) {
-    const errorText = await response.text();
-    let errorMessage = `OpenRouter API error`;
-    
-    // Parse error to check if it's a moderation error
-    try {
-      const errorData = JSON.parse(errorText);
-      if (errorData.error) {
-        errorMessage = `Model ${model} failed: ${errorData.error.message || 'Unknown error'}`;
-        
-        // Check for moderation errors (403)
-        if (errorData.error.code === 403 || response.status === 403) {
-          console.log(`[OpenRouter] Moderation error on model ${model}:`, errorData.error.message);
-          
-          // Log moderation error
-          logAICall(
-            'ai-chat-stream:moderation_error',
-            messages,
-            { error: errorData.error.message },
-            { ...metadata, success: false, status_code: 403, error: errorData.error.message },
-            null
-          );
-          
-          throw new Error(`MODERATION_ERROR: ${errorMessage}`);
-        }
-      }
-    } catch (parseError) {
-      // If parsing fails, use the raw error text
-      console.error('[OpenRouter] Failed to parse error response:', parseError);
+    const error = await openRouterHttpError(response, model);
+    if (error.isModeration) {
+      console.log(`[OpenRouter] Moderation error on models ${model}:`, error.message);
     }
-    
-    // Log general error
     logAICall(
-      'ai-chat-stream:error',
+      error.isModeration ? 'ai-chat-stream:moderation_error' : 'ai-chat-stream:error',
       messages,
-      { error: errorMessage },
-      { ...metadata, success: false, status_code: response.status, error: errorMessage },
+      { error: error.message },
+      { ...metadata, success: false, status_code: error.status, error: error.message },
       null
     );
-    
-    throw new Error(errorMessage);
+    throw error;
   }
 
   // Don't log here - will log after stream completes with actual content
@@ -221,16 +199,18 @@ async function* parseSSEStream(stream: ReadableStream, model: string): AsyncGene
               || chunk.error?.code;
 
             if (finishReason === 'MALFORMED_FUNCTION_CALL') {
-              console.error(`[OpenRouter] ${model} returned MALFORMED_FUNCTION_CALL - will retry with fallback model`);
-              throw new MalformedFunctionCallError(model);
+              const servedModel = servedModelFromChunk(chunk) ?? model;
+              console.error(`[OpenRouter] ${servedModel} returned MALFORMED_FUNCTION_CALL - will retry with fallback model`);
+              throw new MalformedFunctionCallError(servedModel);
             }
 
             // Also check for error objects that indicate malformed calls
             if (chunk.error?.message?.includes('MALFORMED_FUNCTION_CALL') ||
                 chunk.error?.message?.includes('malformed function call') ||
                 chunk.error?.type === 'MALFORMED_FUNCTION_CALL') {
-              console.error(`[OpenRouter] ${model} error contains MALFORMED_FUNCTION_CALL - will retry with fallback model`);
-              throw new MalformedFunctionCallError(model);
+              const servedModel = servedModelFromChunk(chunk) ?? model;
+              console.error(`[OpenRouter] ${servedModel} error contains MALFORMED_FUNCTION_CALL - will retry with fallback model`);
+              throw new MalformedFunctionCallError(servedModel);
             }
 
             yield chunk;
@@ -282,17 +262,14 @@ function createSSEStream(
         // Clear state at the start of each attempt to prevent partial data from previous attempts
         toolCalls = [];
         fullContent = '';
-        let servedModelKnown = false;
 
         try {
           for await (const chunk of parseSSEStream(currentStream, currentModel)) {
-            // The first chunk names the model that OpenRouter served.
-            if (!servedModelKnown) {
-              currentModel = readServedModel(chunk, currentModel);
-              servedModelKnown = true;
-              if (!triedModels.includes(currentModel)) {
-                triedModels.push(currentModel);
-              }
+            // A chunk can name the model that OpenRouter served. Read it from each chunk,
+            // because the first chunk does not always have the field.
+            currentModel = readServedModel(chunk, currentModel);
+            if (!triedModels.includes(currentModel)) {
+              triedModels.push(currentModel);
             }
 
             const delta = chunk.choices?.[0]?.delta;
@@ -379,6 +356,11 @@ function createSSEStream(
           return true; // Success
         } catch (error) {
           if (error instanceof MalformedFunctionCallError) {
+            // The error names the served model. Do not send that model again.
+            currentModel = error.model;
+            if (!triedModels.includes(error.model)) {
+              triedModels.push(error.model);
+            }
             return false; // Signal to try fallback
           }
           throw error; // Re-throw other errors
@@ -751,54 +733,34 @@ ${laborToolsPrompt}
     }
 
     // Send the models in groups of 3, with the selected model first.
-    // OpenRouter tries each id in a group in order.
-    let openRouterStream: ReadableStream | null = null;
-    let queue = [selectedModel, ...modelList.filter((m) => m !== selectedModel)];
-    const attemptedModels: string[] = [];
-
-    while (queue.length > 0) {
-      const group = queue.slice(0, OPENROUTER_MAX_MODELS_PER_REQUEST);
-      const groupLabel = formatModelGroup(group);
-      attemptedModels.push(...group);
-
-      try {
-        console.log(`[OpenRouter] Attempting models: ${groupLabel} (${attemptedModels.length}/${modelList.length})`);
+    // OpenRouter tries each id in a group in order. A network failure sends
+    // the same group again, so no untried model is lost.
+    const queueResult = await runModelQueue({
+      models: [selectedModel, ...modelList.filter((m) => m !== selectedModel)],
+      run: async ({ group, attempt }) => {
+        const groupLabel = formatModelGroup(group);
+        console.log(`[OpenRouter] Attempting models: ${groupLabel} (request ${attempt})`);
         const startTime = Date.now();
-
-        openRouterStream = await callOpenRouter(
-          group,
-          messagesWithSystem,
-          tools,
-          projectRef
-        );
-
-        const connectionTime = Date.now() - startTime;
-        console.log(`[OpenRouter] Successfully connected with models: ${groupLabel} in ${connectionTime}ms`);
-        break; // Success! Exit the loop
-      } catch (error) {
+        const stream = await callOpenRouter(group, messagesWithSystem, tools, projectRef);
+        console.log(`[OpenRouter] Successfully connected with models: ${groupLabel} in ${Date.now() - startTime}ms`);
+        return stream;
+      },
+      onGroupError: ({ group }, error, willRetry) => {
+        const groupLabel = formatModelGroup(group);
         const errorMessage = error instanceof Error ? error.message : String(error);
-
-        // Check if this is a moderation error or other retryable error
-        const isModeration = errorMessage.includes('MODERATION_ERROR') || errorMessage.includes('moderation') || errorMessage.includes('flagged');
-        const is403 = errorMessage.includes('403');
-        const is5xx = errorMessage.includes('500') || errorMessage.includes('502') || errorMessage.includes('503');
-
-        if (isModeration || is403) {
+        if (willRetry) {
+          console.error(`[OpenRouter] Models ${groupLabel} had a network failure (${errorMessage}), sending the same group again...`);
+        } else if (error instanceof OpenRouterHttpError && error.isModeration) {
           console.log(`[OpenRouter] Models ${groupLabel} hit moderation/403 error, trying next group...`);
-        } else if (is5xx) {
-          console.error(`[OpenRouter] Models ${groupLabel} hit server error (${errorMessage}), trying next group...`);
         } else {
-          console.error(`[OpenRouter] Models ${groupLabel} failed:`, errorMessage);
+          console.error(`[OpenRouter] Models ${groupLabel} failed (${errorMessage}), trying next group...`);
         }
-
-        // Every id in the group failed. Continue with the next ids.
-        queue = nextModelQueue(queue, group.length, null);
-      }
-    }
+      },
+    });
 
     // If all models failed, throw provider error
-    if (!openRouterStream) {
-      console.error(`[OpenRouter] All models failed. Attempted: ${attemptedModels.join(', ')}`);
+    if (!queueResult.ok) {
+      console.error(`[OpenRouter] All models failed. Attempted: ${queueResult.sentModels.join(', ')}`);
       throw new HttpError(
         502,
         'AI service temporarily unavailable. Please try again.'
@@ -808,9 +770,9 @@ ${laborToolsPrompt}
     // Create SSE response stream
     const messageId = `msg_${Date.now()}`;
     // The first id of the group that connected. processStream changes it to the served id.
-    const selectedModelName = queue[0];
+    const selectedModelName = queueResult.group[0];
     const sseStream = createSSEStream(
-      openRouterStream,
+      queueResult.value,
       messageId,
       selectedModelName,
       messagesWithSystem,

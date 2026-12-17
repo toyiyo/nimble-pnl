@@ -86,13 +86,19 @@ export function fallbackModelFields(models: readonly string[]): { models: string
   return { models: [...models] };
 }
 
-// Read the served model id from a parsed OpenRouter body or SSE chunk.
-export function readServedModel(payload: unknown, fallback: string): string {
+// The served model id in a parsed OpenRouter body or SSE chunk, or null when
+// the payload has no non-empty string `model` field.
+export function servedModelFromChunk(payload: unknown): string | null {
   if (typeof payload === 'object' && payload !== null) {
     const model = (payload as { model?: unknown }).model;
     if (typeof model === 'string' && model.length > 0) return model;
   }
-  return fallback;
+  return null;
+}
+
+// Read the served model id from a parsed OpenRouter body or SSE chunk.
+export function readServedModel(payload: unknown, fallback: string): string {
+  return servedModelFromChunk(payload) ?? fallback;
 }
 
 // A log label for a request group, for example "[a, b]".

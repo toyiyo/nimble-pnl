@@ -31,5 +31,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Each request gets one retry in the test. If the full run still fails,
+      # wait 60 seconds and run it one more time before the job fails.
       - name: Check the model ids against OpenRouter
-        run: npm run check:openrouter-models
+        run: npm run check:openrouter-models || (sleep 60 && npm run check:openrouter-models)

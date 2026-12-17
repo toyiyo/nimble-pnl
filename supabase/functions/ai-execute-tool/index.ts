@@ -38,13 +38,15 @@ import { canUseTool, requiredRoleFor, isCapabilityGatedTool, canUseCapabilityGat
 import { isMcpOnlyTool, runScheduleWriteTool } from "../_shared/mcpScheduleWriteTools.ts";
 import { isWebTool, runWebTool, webToolGateDenial } from "../_shared/mcpWebTools.ts";
 import { MODELS } from "../_shared/model-router.ts";
+import { fallbackModelFields, formatModelGroup } from "../_shared/openrouter-models.ts";
 import {
-  OPENROUTER_MAX_MODELS_PER_REQUEST,
-  fallbackModelFields,
-  formatModelGroup,
-  nextModelQueue,
-  readServedModel,
-} from "../_shared/openrouter-models.ts";
+  fetchOpenRouter,
+  OpenRouterHttpError,
+  OpenRouterServedModelError,
+  openRouterHttpError,
+  readFirstToolCall,
+  runModelQueue,
+} from "../_shared/openrouter-queue.ts";
 import { 
   fetchInventoryTransactions,
   calculateTransactionsSummary,
@@ -1602,33 +1604,56 @@ Focus Area: ${focus_area}
 
 Provide insights in the following format. Be specific with numbers and actionable recommendations.`;
 
-  // Try models in order (free first, then paid). Send groups of 3 as `models`.
-  let lastError: Error | null = null;
-  let queue = MODELS.filter(m => m.supportsTools).map(m => m.id);
-  let attempt = 0;
+  const insightsTool = {
+    type: 'function',
+    function: {
+      name: 'provide_insights',
+      description: 'Provide actionable business insights',
+      parameters: {
+        type: 'object',
+        properties: {
+          insights: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                category: { type: 'string', description: 'Category of the insight' },
+                insight: { type: 'string', description: 'The specific insight or finding' },
+                impact: { type: 'string', enum: ['high', 'medium', 'low'], description: 'Expected impact level' },
+                action: { type: 'string', description: 'Specific action to take' },
+                estimated_savings: { type: 'number', description: 'Estimated monthly savings in dollars (optional)' },
+              },
+              required: ['category', 'insight', 'impact', 'action'],
+            },
+          },
+        },
+        required: ['insights'],
+      },
+    },
+  };
 
-  while (queue.length > 0) {
-    const group = queue.slice(0, OPENROUTER_MAX_MODELS_PER_REQUEST);
-    const groupLabel = formatModelGroup(group);
-    // null = every id in the group failed. Otherwise the id that OpenRouter served.
-    let servedId: string | null = null;
-    attempt += 1;
-    try {
+  const baseMetadata: AICallMetadata = {
+    model: '',
+    provider: 'openrouter',
+    restaurant_id: restaurantId,
+    edge_function: 'ai-execute-tool:get_ai_insights',
+    temperature: 0.7,
+    max_tokens: 2000,
+    stream: false,
+    attempt: 0,
+    success: false,
+  };
+
+  // Try models in order (free first, then paid). Send groups of 3 as `models`.
+  // A network failure sends the same group again. A missing tool call
+  // continues with the ids after the served id.
+  const result = await runModelQueue({
+    models: MODELS.filter(m => m.supportsTools).map(m => m.id),
+    run: async ({ group, attempt }) => {
+      const groupLabel = formatModelGroup(group);
       console.log(`Trying models: ${groupLabel}`);
 
-      const metadata: AICallMetadata = {
-        model: groupLabel,
-        provider: 'openrouter',
-        restaurant_id: restaurantId,
-        edge_function: 'ai-execute-tool:get_ai_insights',
-        temperature: 0.7,
-        max_tokens: 2000,
-        stream: false,
-        attempt,
-        success: false,
-      };
-
-      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      const response = await fetchOpenRouter('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
@@ -1648,35 +1673,7 @@ Provide insights in the following format. Be specific with numbers and actionabl
               content: prompt,
             },
           ],
-          tools: [
-            {
-              type: 'function',
-              function: {
-                name: 'provide_insights',
-                description: 'Provide actionable business insights',
-                parameters: {
-                  type: 'object',
-                  properties: {
-                    insights: {
-                      type: 'array',
-                      items: {
-                        type: 'object',
-                        properties: {
-                          category: { type: 'string', description: 'Category of the insight' },
-                          insight: { type: 'string', description: 'The specific insight or finding' },
-                          impact: { type: 'string', enum: ['high', 'medium', 'low'], description: 'Expected impact level' },
-                          action: { type: 'string', description: 'Specific action to take' },
-                          estimated_savings: { type: 'number', description: 'Estimated monthly savings in dollars (optional)' },
-                        },
-                        required: ['category', 'insight', 'impact', 'action'],
-                      },
-                    },
-                  },
-                  required: ['insights'],
-                },
-              },
-            },
-          ],
+          tools: [insightsTool],
           tool_choice: { type: 'function', function: { name: 'provide_insights' } },
           temperature: 0.7,
           max_tokens: 2000,
@@ -1684,96 +1681,74 @@ Provide insights in the following format. Be specific with numbers and actionabl
       });
 
       if (!response.ok) {
-        const errorText = await response.text();
-        let errorMessage = `OpenRouter API error (${response.status}): ${errorText}`;
-        
-        // Log error
-        logAICall(
-          'ai-execute-tool:get_ai_insights:error',
-          { model: groupLabel, focus_area },
-          null,
-          { ...metadata, success: false, status_code: response.status, error: errorText },
-          null
-        );
-        
-        // Parse error to check if it's a moderation error
-        try {
-          const errorData = JSON.parse(errorText);
-          if (errorData.error) {
-            errorMessage = `Models ${groupLabel} failed: ${errorData.error.message || errorText}`;
-            
-            // Check for moderation errors (403)
-            if (errorData.error.code === 403 || response.status === 403) {
-              console.log(`[OpenRouter AI Insights] Moderation error on models ${groupLabel}:`, errorData.error.message);
-              throw new Error(`MODERATION_ERROR: ${errorMessage}`);
-            }
-          }
-        } catch (parseError) {
-          // If parsing fails, use the raw error text
-          if (!(parseError instanceof Error && parseError.message.includes('MODERATION_ERROR'))) {
-            console.error('[OpenRouter AI Insights] Failed to parse error response:', parseError);
-          } else {
-            throw parseError; // Re-throw moderation errors
-          }
-        }
-        
-        throw new Error(errorMessage);
+        throw await openRouterHttpError(response, groupLabel);
       }
 
       const data = await response.json();
-      const tokenUsage = extractTokenUsage(data);
-      servedId = readServedModel(data, group[0]);
-      const servedName = MODELS.find(m => m.id === servedId)?.name ?? servedId;
-
-      if (data.choices?.[0]?.message?.tool_calls?.[0]) {
-        const toolCall = data.choices[0].message.tool_calls[0];
-        const insights = JSON.parse(toolCall.function.arguments);
-        
-        // Log successful insights generation
-        logAICall(
-          'ai-execute-tool:get_ai_insights:success',
-          { model: servedId, focus_area, data_points: Object.keys(dataContext).length },
-          { insights_count: insights.insights?.length || 0 },
-          { ...metadata, model: servedId, success: true, status_code: 200 },
-          tokenUsage
-        );
-        
-        return {
-          ok: true,
-          data: {
-            focus_area,
-            insights: insights.insights,
-            model_used: servedName,
-            data_points_analyzed: Object.keys(dataContext).length,
-          },
-          evidence: [
-            { table: 'unified_sales', summary: `Monthly sales data for ${focus_area} analysis` },
-            { table: 'products', summary: `Inventory and recipe data for insight generation` },
-          ],
-        };
+      const { servedModel, toolCall } = readFirstToolCall(data, group[0]);
+      let insights: { insights?: unknown[] };
+      try {
+        insights = JSON.parse(toolCall.function.arguments);
+      } catch {
+        throw new OpenRouterServedModelError(`Invalid tool arguments from ${servedModel}`, servedModel);
       }
 
-      throw new Error(`No tool call in response from ${servedId}`);
+      // Log successful insights generation
+      logAICall(
+        'ai-execute-tool:get_ai_insights:success',
+        { model: servedModel, focus_area, data_points: Object.keys(dataContext).length },
+        { insights_count: insights.insights?.length || 0 },
+        { ...baseMetadata, model: servedModel, attempt, success: true, status_code: 200 },
+        extractTokenUsage(data)
+      );
 
-    } catch (error) {
+      return { servedModel, insights };
+    },
+    onGroupError: ({ group, attempt }, error, willRetry) => {
+      const groupLabel = formatModelGroup(group);
       const errorMessage = error instanceof Error ? error.message : String(error);
-      const isModeration = errorMessage.includes('MODERATION_ERROR') || errorMessage.includes('moderation') || errorMessage.includes('flagged');
-      const is403 = errorMessage.includes('403');
-      
-      if (isModeration || is403) {
+      if (error instanceof OpenRouterHttpError && error.isModeration) {
         console.log(`[OpenRouter AI Insights] Models ${groupLabel} hit moderation/403 error, trying next group...`);
       } else {
-        console.error(`[OpenRouter AI Insights] Models ${groupLabel} failed:`, errorMessage);
+        console.error(`[OpenRouter AI Insights] Models ${groupLabel} failed${willRetry ? ' (sending again)' : ''}:`, errorMessage);
       }
+      const servedModel = error instanceof OpenRouterServedModelError ? error.servedModel : null;
+      logAICall(
+        'ai-execute-tool:get_ai_insights:error',
+        { model: servedModel ?? groupLabel, focus_area },
+        null,
+        {
+          ...baseMetadata,
+          model: servedModel ?? groupLabel,
+          attempt,
+          status_code: error instanceof OpenRouterHttpError ? error.status : undefined,
+          error: errorMessage,
+        },
+        null
+      );
+    },
+  });
 
-      lastError = error instanceof Error ? error : new Error(String(error));
-      // HTTP error: drop the group. Missing tool call: try the ids after the served id.
-      queue = nextModelQueue(queue, group.length, servedId);
-    }
+  if (result.ok) {
+    const { servedModel, insights } = result.value;
+    return {
+      ok: true,
+      data: {
+        focus_area,
+        insights: insights.insights,
+        model_used: MODELS.find(m => m.id === servedModel)?.name ?? servedModel,
+        data_points_analyzed: Object.keys(dataContext).length,
+      },
+      evidence: [
+        { table: 'unified_sales', summary: `Monthly sales data for ${focus_area} analysis` },
+        { table: 'products', summary: `Inventory and recipe data for insight generation` },
+      ],
+    };
   }
 
   // All models failed
-  throw new Error(`All AI models failed. Last error: ${lastError?.message || 'Unknown error'}`);
+  const lastErrorMessage = result.lastError instanceof Error ? result.lastError.message : 'Unknown error';
+  throw new Error(`All AI models failed. Last error: ${lastErrorMessage}`);
 }
 
 /**

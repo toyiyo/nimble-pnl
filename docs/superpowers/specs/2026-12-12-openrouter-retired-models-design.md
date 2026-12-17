@@ -135,12 +135,19 @@ one-for-one.
 - `buildRequestBody` sends `fallbackModelFields(group.models)` and
   `max_tokens: group.maxTokens`.
 - The 429 back-off retry stays, now for each group, with 2 attempts.
+  The old loop gave the last model (`gpt-4.1-nano`) 1 attempt. Now it is in
+  the last group, so it gets 2 attempts, as every other group does.
+- The request body, the stream reader, the group loop, the token maps, and
+  the groups are in `_shared/openrouter-ocr.ts`. The three functions import
+  them. `tests/unit/openrouter-ocr.test.ts` tests them.
 - The token maps keep their per-function values. Change the key
   `google/gemini-2.5-flash` to `google/gemini-3.5-flash-lite`. Values do not
   change (receipt 32768, bank 8192, asset 32768).
-- Logs: the request log gets `models: group`. The stream parsers read the
-  served id with `readServedModel` from the first chunk. The success and
-  token logs record that served id, because billing uses it.
+- Logs: the request log gets `models: group`. The stream reader reads the
+  served id with `readServedModel` from each chunk, so the last chunk wins.
+  The success and token logs record that served id, because billing uses it.
+  The error and rate-limit logs record the group as `[a, b]` and the real
+  attempt number.
 - The system prompt is the same for every model today, so it becomes one
   constant for each function.
 
@@ -160,20 +167,27 @@ one-for-one.
 `routingKey: 'narrative'` finds the first id with `claude`. It now selects
 `anthropic/claude-haiku-5.5`.
 
+Both callers use `runModelQueue` from `_shared/openrouter-queue.ts`. It sends
+groups of 3. A network error (no HTTP response) sends the same group one more
+time. An HTTP error moves to the next group. A bad body from a served model
+moves to the ids after that served id. `tests/unit/openrouter-queue.test.ts`
+tests these steps.
+
 **`ai-chat-stream`:** `callOpenRouter` takes `models: string[]` and sends the
-`models` field. The connection loop sends groups of 3 from the list, with the
-selected model first. On HTTP error it goes on with `nextModelQueue(queue, n, null)`.
+`models` field. The connection loop uses `runModelQueue`, with the selected
+model first. The SSE stream starts with the first id of the group that
+connected.
 `processStream` reads `chunk.model` with `readServedModel`, sets
-`currentModel` to the served id, and pushes that id into `triedModels`. So the
-MALFORMED layer does not send the served model again. The
+`currentModel` to the served id, and pushes that id into `triedModels`. A
+`MALFORMED_FUNCTION_CALL` error names the served model of its chunk, and that
+id also goes into `triedModels`. So the MALFORMED layer does not send the
+served model again. The
 `MALFORMED_FUNCTION_CALL` layer does not change: it sends one model in each
 request, because the array cannot detect bad content.
 
-**`ai-execute-tool` `get_ai_insights`:** keep a queue of the tool model ids.
-Send the first 3 as `models`. On HTTP error, continue with
-`nextModelQueue(queue, n, null)`. On a missing tool call, continue with
-`nextModelQueue(queue, n, data.model)`, so the ids after the served id are
-still tried. This keeps the per-model content fallback of today. `model_used`
+**`ai-execute-tool` `get_ai_insights`:** `runModelQueue` over the tool model
+ids. On a missing tool call or bad tool arguments, it continues after the
+served id, so the ids after the served id are still tried. This keeps the per-model content fallback of today. `model_used`
 becomes the display name for `data.model` (fallback: the served id).
 
 ### 5.4 `_shared/schedule-preference-llm.ts`
@@ -190,16 +204,22 @@ lose the timeout fallback. So the client loop stays. Only the id changes:
   `groupModelsForRequests`, `nextModelQueue`, `fallbackModelFields`,
   `readServedModel`. It also checks that no
   list contains a known retired id, and that every list is non-empty.
-- `tests/unit/openrouter-live-models.test.ts` (runs only when
-  `OPENROUTER_LIVE_CHECK=1`): for each id in `DOCUMENT_OCR_MODEL_IDS`,
+- `tests/live/openrouter-live-models.test.ts` (runs only when
+  `OPENROUTER_LIVE_CHECK=1`, with `vitest.live.config.ts`; the main Vitest
+  config does not collect `tests/live`): for each id in `DOCUMENT_OCR_MODEL_IDS`,
   `BANK_STATEMENT_MODEL_IDS`, router `MODELS`, and `PREFERENCE_MODELS`, call
   `GET https://openrouter.ai/api/v1/models/<id>/endpoints` and expect at least
   one endpoint. It also reads `GET /api/v1/models` once. Router ids must list
-  `tools` in `supported_parameters`. OCR ids must accept `image` input. These
-  endpoints are public. They need no key.
-- `package.json`: `"check:openrouter-models": "OPENROUTER_LIVE_CHECK=1 vitest run tests/unit/openrouter-live-models.test.ts"`.
+  `tools` in `supported_parameters`. OCR and bank ids must accept `image`
+  input. These endpoints are public. They need no key. Each request gets one
+  retry after a network error or an HTTP 5xx.
+- `tests/unit/openrouter-chat-functions.test.ts` (offline) reads every file in
+  `supabase/functions` and fails on a quoted retired id. The allowlist has one
+  entry, `process-expense-invoice`, with a TODO (section 6).
+- `package.json`: `"check:openrouter-models": "OPENROUTER_LIVE_CHECK=1 vitest run --config vitest.live.config.ts"`.
 - `.github/workflows/openrouter-models.yml`: weekly cron and
-  `workflow_dispatch`. It runs the npm script. A retired id makes the job fail.
+  `workflow_dispatch`. It runs the npm script. If the run fails, the job waits
+  60 seconds and runs it one more time. A retired id makes the job fail.
   GitHub sends the failure e-mail for a scheduled workflow to the user who last
   changed the cron line. That is the alert channel.
 
@@ -216,8 +236,9 @@ The default `npm run test` stays offline, so CI does not depend on OpenRouter.
 - **Prompt or output change:** `gemini-3.5-flash-lite` can format JSON in a
   different way. The JSON repair and parse code stays. The old primary failed
   on every call, so production already uses the backup models today.
-- **Log field change:** OCR logs record the group primary, not the served
-  model. `ai-chat-stream` and `ai-execute-tool` record the served model.
+- **Log field change:** success and token logs record the served model in
+  all five functions. Error logs record the group as `[a, b]`, because no
+  model served the request.
 - **Three-item limit:** `groupModelsForRequests` enforces it. A unit test covers it.
 - **No request timeout in `ai-chat-stream`:** this is not new
   (`ai-chat-stream/index.ts:756-761`). A group can wait on up to 3 slow

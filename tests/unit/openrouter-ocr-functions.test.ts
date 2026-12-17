@@ -4,8 +4,14 @@ import { resolve } from 'node:path';
 import { RETIRED_OPENROUTER_MODEL_IDS } from '../../supabase/functions/_shared/openrouter-models';
 
 // Source checks for the document OCR edge functions. They run in Deno, so
-// Vitest cannot import them. These checks read the source text.
+// Vitest cannot import them. These checks read the source text. The behavior
+// tests for the shared code are in openrouter-ocr.test.ts.
 const OCR_FUNCTIONS = ['process-receipt', 'process-bank-statement', 'process-asset-document'];
+const GROUPS_BY_FUNCTION: Record<string, string> = {
+  'process-receipt': 'RECEIPT_MODEL_GROUPS',
+  'process-bank-statement': 'BANK_MODEL_GROUPS',
+  'process-asset-document': 'ASSET_MODEL_GROUPS',
+};
 
 function readSource(name: string): string {
   return readFileSync(resolve(__dirname, `../../supabase/functions/${name}/index.ts`), 'utf8');
@@ -22,22 +28,24 @@ describe.each(OCR_FUNCTIONS)('%s OpenRouter request shape', (name) => {
     }
   });
 
-  it('builds request groups with the shared helpers', () => {
-    expect(source).toContain('../_shared/openrouter-models.ts');
-    expect(source).toContain('groupModelsForRequests(');
-    expect(source).toContain('fallbackModelFields(');
-    expect(source).toContain('max_tokens: group.maxTokens');
+  it('uses the shared OCR module for the request, the stream, and the group loop', () => {
+    expect(source).toContain('../_shared/openrouter-ocr.ts');
+    for (const helper of ['buildOcrRequestBody(', 'callModelGroup(', 'runModelGroups(', 'readOpenRouterStream(']) {
+      expect(source).toContain(helper);
+    }
   });
 
-  it('reads the served model from the stream', () => {
-    expect(source).toContain('readServedModel(');
+  it('uses its own production model groups', () => {
+    expect(source).toContain(`${GROUPS_BY_FUNCTION[name]},`);
   });
 
-  it('does not send a single `model` field', () => {
-    expect(source).not.toMatch(/^\s*model:\s*modelId,?\s*$/m);
+  it('logs with the shared helpers (served model and real attempt)', () => {
+    expect(source).toContain('ocrLogMetadata(');
+    expect(source).toContain('ocrFailureLog(');
   });
 
-  it('keys the token map on google/gemini-3.5-flash-lite', () => {
-    expect(source).toMatch(/["']google\/gemini-3\.5-flash-lite["']:\s*\d+/);
+  it('keeps no local copy of the stream reader or the group loop', () => {
+    expect(source).not.toMatch(/async function (processStreamedResponse|callModelGroup)\(/);
+    expect(source).not.toMatch(/const MODEL_GROUPS\b/);
   });
 });

@@ -1,7 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { logAICall, extractTokenUsage, type AICallMetadata } from "../_shared/braintrust.ts";
+import { logAICall } from "../_shared/braintrust.ts";
 import {
   authorizeDocumentRequest,
   BANK_STATEMENT_PROCESS_ROLES,
@@ -10,14 +10,19 @@ import {
   isAllowedStorageUrl,
   MAX_BANK_STATEMENT_BYTES,
 } from "../_shared/documentProcessingAuth.ts";
+import { formatModelGroup } from "../_shared/openrouter-models.ts";
 import {
-  BANK_STATEMENT_MODEL_IDS,
-  fallbackModelFields,
-  formatModelGroup,
-  groupModelsForRequests,
-  readServedModel,
-  type ModelRequestGroup,
-} from "../_shared/openrouter-models.ts";
+  BANK_MODEL_GROUPS,
+  buildOcrRequestBody,
+  callModelGroup,
+  ocrFailureLog,
+  ocrLogMetadata,
+  OpenRouterStreamError,
+  openRouterHeaders,
+  readOpenRouterStream,
+  runModelGroups,
+  type OcrLogContext,
+} from "../_shared/openrouter-ocr.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -222,295 +227,17 @@ IMPORTANT:
 - **USE NULL for missing/unclear fields** - DO NOT skip transactions just because amount is missing
 - The user will review all transactions and can fix/skip problematic ones`;
 
-const MODEL_TOKEN_LIMITS: Record<string, number> = {
-  "google/gemini-3.5-flash-lite": 8192,
-  "meta-llama/llama-4-maverick": 4096,
-  "google/gemma-3-27b-it": 4096,
-};
-
-const DEFAULT_MAX_TOKENS = 4096;
-
-// Requested max tokens for large statements. Each group clamps it to the provider limits.
-const REQUESTED_MAX_TOKENS = 8000;
-
 // The system prompt is the same for every model.
 const SYSTEM_PROMPT = "You are an expert bank statement parser. Extract transaction data precisely and return valid JSON only.";
 
-// Attempts for each group. Only HTTP 429 causes a second attempt.
-const MAX_ATTEMPTS_PER_GROUP = 2;
+const EDGE_FUNCTION = "process-bank-statement";
 
-// Request groups in priority order. OpenRouter tries the ids of a group in order.
-const MODEL_GROUPS: ModelRequestGroup[] = groupModelsForRequests(
-  BANK_STATEMENT_MODEL_IDS,
-  REQUESTED_MAX_TOKENS,
-  MODEL_TOKEN_LIMITS,
-  DEFAULT_MAX_TOKENS,
-);
+// Limit for the streamed content, to prevent memory overflow on large statements.
+const MAX_CONTENT_SIZE = 500000;
 
 // File size limits to prevent resource exhaustion
 const MAX_FILE_SIZE_BYTES = MAX_BANK_STATEMENT_BYTES;
 const MAX_FILE_SIZE_MB = MAX_FILE_SIZE_BYTES / (1024 * 1024);
-
-function buildRequestBody(group: ModelRequestGroup, pdfData: string) {
-  console.log(`📊 Token limit for ${formatModelGroup(group.models)}: ${group.maxTokens}`);
-
-  return {
-    ...fallbackModelFields(group.models),
-    messages: [
-      {
-        role: "system",
-        content: SYSTEM_PROMPT,
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "text",
-            text: BANK_STATEMENT_ANALYSIS_PROMPT,
-          },
-          {
-            type: "file",
-            file: {
-              file_data: pdfData,
-              filename: "bank_statement.pdf",
-            },
-          },
-        ],
-      },
-    ],
-    // Max tokens: the same clamped value for every id in the group
-    max_tokens: group.maxTokens,
-    temperature: 0.1,
-    stream: true,
-    plugins: [
-      {
-        id: "file-parser",
-        pdf: {
-          engine: "mistral-ocr",
-        },
-      },
-    ],
-  };
-}
-
-// fallbackModel is the group primary. The served model comes from the first chunk.
-async function processStreamedResponse(
-  response: Response,
-  fallbackModel: string,
-): Promise<{ content: string; servedModel: string }> {
-  const reader = response.body?.getReader();
-  if (!reader) {
-    throw new Error('Response body is not readable');
-  }
-
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let completeContent = '';
-  let isComplete = false;
-  let servedModel: string | null = null;
-  const MAX_CONTENT_SIZE = 500000; // Increased to 500KB for large bank statements
-  const CHUNK_PROCESS_INTERVAL = 50; // Process chunks more frequently
-  let chunkCount = 0;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      chunkCount++;
-
-      // Process buffer more frequently to avoid accumulation
-      if (chunkCount % CHUNK_PROCESS_INTERVAL === 0 && buffer.length > 10000) {
-        console.log(`⚙️ Processing large buffer (${buffer.length} bytes) at chunk ${chunkCount}`);
-      }
-
-      while (true) {
-        const lineEnd = buffer.indexOf('\n');
-        if (lineEnd === -1) break;
-
-        const line = buffer.slice(0, lineEnd).trim();
-        buffer = buffer.slice(lineEnd + 1);
-
-        if (!line || line.startsWith(':')) {
-          continue;
-        }
-
-        if (line.startsWith('data: ')) {
-          const data = line.slice(6);
-          
-          if (data === '[DONE]') {
-            isComplete = true;
-            break;
-          }
-
-          try {
-            const parsed = JSON.parse(data);
-
-            // Read the served model from the first chunk
-            if (servedModel === null) {
-              servedModel = readServedModel(parsed, fallbackModel);
-            }
-
-            if (parsed.error) {
-              throw new Error(`Stream error: ${parsed.error.message || 'Unknown error'}`);
-            }
-
-            const content = parsed.choices?.[0]?.delta?.content;
-            if (content) {
-              // Safety check: prevent memory overflow
-              if (completeContent.length + content.length > MAX_CONTENT_SIZE) {
-                console.warn('⚠️ Content size limit reached, truncating response');
-                console.warn(`⚠️ Accumulated ${completeContent.length} bytes before truncation`);
-                await reader.cancel();
-                break;
-              }
-              completeContent += content;
-            }
-
-            if (parsed.choices?.[0]?.finish_reason === 'error') {
-              throw new Error('Stream terminated with error');
-            }
-          } catch (e) {
-            if (e instanceof SyntaxError) {
-              continue;
-            }
-            throw e;
-          }
-        }
-      }
-
-      if (isComplete) break;
-      
-      // Periodically clear buffer if it's getting too large but we haven't processed everything
-      if (buffer.length > 100000) {
-        console.warn(`⚠️ Buffer size exceeded 100KB, clearing to prevent memory issues`);
-        buffer = '';
-      }
-    }
-
-    console.log(`✅ Stream completed. Total content length: ${completeContent.length} bytes from ${chunkCount} chunks`);
-    return { content: completeContent, servedModel: servedModel ?? fallbackModel };
-    
-  } catch (error) {
-    console.error('❌ Error processing stream:', error);
-    throw error;
-  } finally {
-    try {
-      await reader.cancel();
-    } catch (e) {
-      // Ignore cancel errors
-    }
-  }
-}
-
-interface ModelCallResult {
-  response: Response;
-  metadata: AICallMetadata;
-}
-
-// Call one request group with retries. OpenRouter falls back inside the group.
-async function callModelGroup(
-  group: ModelRequestGroup,
-  pdfData: string,
-  openRouterApiKey: string,
-  restaurantId?: string,
-): Promise<ModelCallResult | null> {
-  const primary = group.models[0];
-  const label = formatModelGroup(group.models);
-  let retryCount = 0;
-
-  while (retryCount < MAX_ATTEMPTS_PER_GROUP) {
-    try {
-      console.log(`🔄 ${label} attempt ${retryCount + 1}/${MAX_ATTEMPTS_PER_GROUP}...`);
-
-      const requestBody = buildRequestBody(group, pdfData);
-
-      const metadata: AICallMetadata = {
-        model: primary,
-        provider: 'openrouter',
-        restaurant_id: restaurantId,
-        edge_function: 'process-bank-statement',
-        temperature: requestBody.temperature,
-        max_tokens: requestBody.max_tokens,
-        stream: requestBody.stream || false,
-        attempt: retryCount + 1,
-        success: false,
-      };
-
-      const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${openRouterApiKey}`,
-          "HTTP-Referer": "https://app.easyshifthq.com",
-          "X-Title": "EasyShiftHQ Bank Statement Parser",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(requestBody),
-      });
-
-      if (response.ok) {
-        console.log(`✅ ${label} responded`);
-        // The success log comes after the stream, with the served model.
-        return { response, metadata };
-      }
-
-      if (response.status === 429 && retryCount < MAX_ATTEMPTS_PER_GROUP - 1) {
-        console.log(`🔄 ${label} rate limited, waiting before retry...`);
-
-        logAICall(
-          'process-bank-statement:rate_limit',
-          { models: group.models },
-          null,
-          { ...metadata, success: false, status_code: 429, error: 'Rate limited' },
-          null
-        );
-
-        await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount + 1) * 1000));
-        retryCount++;
-      } else {
-        const errorText = await response.text();
-        console.error(`❌ ${label} failed:`, response.status, errorText);
-
-        logAICall(
-          'process-bank-statement:error',
-          { models: group.models },
-          null,
-          { ...metadata, success: false, status_code: response.status, error: errorText },
-          null
-        );
-
-        break;
-      }
-    } catch (error) {
-      console.error(`❌ ${label} error:`, error);
-
-      logAICall(
-        'process-bank-statement:exception',
-        { models: group.models },
-        null,
-        {
-          model: primary,
-          provider: 'openrouter',
-          restaurant_id: restaurantId,
-          edge_function: 'process-bank-statement',
-          stream: false,
-          attempt: retryCount + 1,
-          success: false,
-          error: error instanceof Error ? error.message : String(error)
-        },
-        null
-      );
-
-      retryCount++;
-      if (retryCount < MAX_ATTEMPTS_PER_GROUP) {
-        await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount) * 1000));
-      }
-    }
-  }
-
-  return null;
-}
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -602,22 +329,29 @@ serve(async (req) => {
     const pdfBase64Data = download.dataUrl;
     console.log(`✅ PDF loaded from storage: ${(download.byteLength / (1024 * 1024)).toFixed(2)}MB in ${Date.now() - startTime}ms`);
 
-    console.log(`🏦 Processing bank statement with model groups: ${MODEL_GROUPS.map((g) => formatModelGroup(g.models)).join(" -> ")}`);
+    console.log(`🏦 Processing bank statement with model groups: ${BANK_MODEL_GROUPS.map((g) => formatModelGroup(g.models)).join(" -> ")}`);
 
-    let finalResult: ModelCallResult | undefined;
+    const logContext: OcrLogContext = { edgeFunction: EDGE_FUNCTION, restaurantId };
 
-    for (const group of MODEL_GROUPS) {
-      console.log(`🚀 Trying ${formatModelGroup(group.models)}...`);
-
-      const result = await callModelGroup(group, pdfBase64Data, openRouterApiKey, restaurantId);
-
-      if (result) {
-        finalResult = result;
-        break;
-      }
-
-      console.log(`⚠️ ${formatModelGroup(group.models)} failed, trying next group...`);
-    }
+    // Try the request groups in order. OpenRouter tries the ids of a group in order.
+    const finalResult = await runModelGroups(BANK_MODEL_GROUPS, (group) => {
+      console.log(`🚀 Trying ${formatModelGroup(group.models)} (max_tokens ${group.maxTokens})...`);
+      return callModelGroup({
+        group,
+        body: buildOcrRequestBody({
+          group,
+          systemPrompt: SYSTEM_PROMPT,
+          userText: BANK_STATEMENT_ANALYSIS_PROMPT,
+          attachment: { kind: "pdf", data: pdfBase64Data, filename: "bank_statement.pdf" },
+        }),
+        headers: openRouterHeaders(openRouterApiKey, "EasyShiftHQ Bank Statement Parser"),
+        onFailure: (event) => {
+          console.error(`❌ ${formatModelGroup(event.group.models)} attempt ${event.attempt}: ${event.kind}`, event.status ?? "", event.error);
+          const { spanName, metadata } = ocrFailureLog(event, logContext);
+          logAICall(spanName, { models: event.group.models }, null, metadata, null);
+        },
+      });
+    });
 
     if (!finalResult) {
       console.error("❌ All models failed");
@@ -642,21 +376,42 @@ serve(async (req) => {
       );
     }
 
-    const { content, servedModel } = await processStreamedResponse(
-      finalResult.response,
-      finalResult.metadata.model,
-    );
+    // Read the stream. A failure here gets its own log, then goes to the outer catch.
+    let content: string;
+    let servedModel: string | null;
+    try {
+      const stream = await readOpenRouterStream(finalResult.response, { maxContentLength: MAX_CONTENT_SIZE });
+      ({ content, servedModel } = stream);
+      if (stream.truncated) {
+        console.warn(`⚠️ Content size limit reached. Kept ${content.length} characters.`);
+      }
+    } catch (error) {
+      const streamServedModel = error instanceof OpenRouterStreamError ? error.servedModel : null;
+      logAICall(
+        `${EDGE_FUNCTION}:error`,
+        { models: finalResult.group.models },
+        null,
+        {
+          ...ocrLogMetadata(finalResult, streamServedModel, logContext),
+          error: error instanceof Error ? error.message : String(error),
+        },
+        null,
+      );
+      throw error;
+    }
+    console.log(`✅ Stream completed. Total content length: ${content.length}`);
+    const modelUsed = servedModel ?? finalResult.group.models[0];
 
     // Log the success with the served model, because billing uses it
     logAICall(
-      'process-bank-statement:success',
+      `${EDGE_FUNCTION}:success`,
       {
-        model: servedModel,
+        model: modelUsed,
         pdfSource: 'base64',
         pdfSizeApprox: Math.round(pdfBase64Data.length / 1024) + 'KB'
       },
       { status: 'success' },
-      { ...finalResult.metadata, model: servedModel, success: true, status_code: 200 },
+      { ...ocrLogMetadata(finalResult, servedModel, logContext), success: true, status_code: 200 },
       null // Token usage will be tracked via streaming
     );
 
@@ -761,7 +516,7 @@ serve(async (req) => {
       logAICall(
         'process-bank-statement:parse_success',
         {
-          model: servedModel,
+          model: modelUsed,
           promptSummary: 'Bank statement OCR extraction',
           pdfSizeKB: Math.round(pdfBase64Data.length / 1024),
           responseSizeBytes: content.length,
@@ -784,12 +539,12 @@ serve(async (req) => {
           validationWarnings: validationResult.warnings.slice(0, 5), // Log first 5 warnings
         },
         {
-          model: servedModel,
+          model: modelUsed,
           provider: 'openrouter',
           restaurant_id: restaurantId,
           edge_function: 'process-bank-statement',
           stream: true,
-          attempt: 1,
+          attempt: finalResult.attempt,
           success: true,
         },
         null // Token usage not available in streaming
@@ -802,18 +557,18 @@ serve(async (req) => {
       logAICall(
         'process-bank-statement:parse_error',
         {
-          model: servedModel,
+          model: modelUsed,
           responseSizeBytes: content.length,
           contentPreview: content.substring(0, 500),
         },
         null,
         {
-          model: servedModel,
+          model: modelUsed,
           provider: 'openrouter',
           restaurant_id: restaurantId,
           edge_function: 'process-bank-statement',
           stream: true,
-          attempt: 1,
+          attempt: finalResult.attempt,
           success: false,
           error: parseError instanceof Error ? parseError.message : String(parseError),
         },

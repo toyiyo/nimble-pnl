@@ -2,7 +2,7 @@ import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
-import { logAICall, extractTokenUsage, type AICallMetadata } from "../_shared/braintrust.ts";
+import { logAICall } from "../_shared/braintrust.ts";
 import { normalizePrices, hasValidPriceData, normalizeConfidenceScore } from "../_shared/priceNormalization.ts";
 import { toDateOnlyString } from "../_shared/dateOnly.ts";
 import {
@@ -16,14 +16,19 @@ import {
   RECEIPT_INLINE_MIME_PREFIXES,
   RECEIPT_PROCESS_ROLES,
 } from "../_shared/documentProcessingAuth.ts";
+import { formatModelGroup } from "../_shared/openrouter-models.ts";
 import {
-  DOCUMENT_OCR_MODEL_IDS,
-  fallbackModelFields,
-  formatModelGroup,
-  groupModelsForRequests,
-  readServedModel,
-  type ModelRequestGroup,
-} from "../_shared/openrouter-models.ts";
+  buildOcrRequestBody,
+  callModelGroup,
+  ocrFailureLog,
+  ocrLogMetadata,
+  OpenRouterStreamError,
+  openRouterHeaders,
+  readOpenRouterStream,
+  RECEIPT_MODEL_GROUPS,
+  runModelGroups,
+  type OcrLogContext,
+} from "../_shared/openrouter-ocr.ts";
 
 interface ReceiptProcessRequest {
   receiptId: string;
@@ -58,20 +63,6 @@ interface ParsedLineItem {
   lineTotal?: number;          // Line extension total
   parsedPrice?: number;        // DEPRECATED: Keep for backward compatibility
   confidenceScore: number;
-}
-
-type OpenRouterContentPart =
-  | { type: "text"; text: string }
-  | { type: "file"; file: { file_data: string; filename: string } }
-  | { type: "image_url"; image_url: { url: string } };
-
-interface OpenRouterRequestBody {
-  models: string[];
-  messages: Array<{ role: string; content: string | OpenRouterContentPart[] }>;
-  max_tokens: number;
-  temperature: number;
-  stream?: boolean;
-  plugins?: Array<{ id: string; pdf: { engine: string } }>;
 }
 
 // Helper function to parse and validate purchase date from receipt
@@ -310,89 +301,10 @@ RESPONSE FORMAT (JSON ONLY - NO EXTRA TEXT):
 
 CRITICAL: Return ONLY valid, complete JSON. Ensure all arrays are properly closed.`;
 
-// Model token limits per provider (to prevent exceeding hard caps)
-const MODEL_TOKEN_LIMITS: Record<string, number> = {
-  "google/gemini-3.5-flash-lite": 32768,   // Gemini supports high token counts
-  "meta-llama/llama-4-maverick": 8192,     // Llama 4 Maverick
-  "google/gemma-3-27b-it": 16384,          // Gemma 3 27B
-  "openai/gpt-4.1-nano": 16384,            // OpenAI standard limit
-};
-
-// Default max tokens for unknown models
-const DEFAULT_MAX_TOKENS = 8192;
-
-// Requested max tokens. Each group clamps it to the provider limits.
-const REQUESTED_MAX_TOKENS = 32000;
-
 // The system prompt is the same for every model.
 const SYSTEM_PROMPT = "You are an expert receipt parser. Extract itemized data precisely and return valid JSON only.";
 
-// Attempts for each group. Only HTTP 429 causes a second attempt.
-const MAX_ATTEMPTS_PER_GROUP = 2;
-
-// Request groups in priority order. OpenRouter tries the ids of a group in order.
-const MODEL_GROUPS: ModelRequestGroup[] = groupModelsForRequests(
-  DOCUMENT_OCR_MODEL_IDS,
-  REQUESTED_MAX_TOKENS,
-  MODEL_TOKEN_LIMITS,
-  DEFAULT_MAX_TOKENS,
-);
-
-// Helper function to build consistent request bodies
-function buildRequestBody(group: ModelRequestGroup, isPDF: boolean, mediaData: string): OpenRouterRequestBody {
-  console.log(`📊 Token limit for ${formatModelGroup(group.models)}: ${group.maxTokens}`);
-
-  const requestBody: OpenRouterRequestBody = {
-    ...fallbackModelFields(group.models),
-    messages: [
-      {
-        role: "system",
-        content: SYSTEM_PROMPT,
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "text",
-            text: RECEIPT_ANALYSIS_PROMPT,
-          },
-          isPDF
-            ? {
-                type: "file",
-                file: {
-                  file_data: mediaData,
-                  filename: "receipt.pdf",
-                },
-              }
-            : {
-                type: "image_url",
-                image_url: {
-                  url: mediaData,
-                },
-              },
-        ],
-      },
-    ],
-    // Max tokens: the same clamped value for every id in the group
-    max_tokens: group.maxTokens,
-    temperature: 0.1, // Lower temperature for more consistent JSON output
-    stream: true, // Enable streaming to handle large receipts without truncation
-  };
-
-  // Add PDF parsing plugin if processing PDF
-  if (isPDF) {
-    requestBody.plugins = [
-      {
-        id: "file-parser",
-        pdf: {
-          engine: "mistral-ocr", // Better for complex/scanned receipts
-        },
-      },
-    ];
-  }
-
-  return requestBody;
-}
+const EDGE_FUNCTION = "process-receipt";
 
 // Helper function to detect and repair truncated JSON
 function repairTruncatedJSON(jsonContent: string): string {
@@ -420,210 +332,6 @@ function repairTruncatedJSON(jsonContent: string): string {
   }
 
   return repaired;
-}
-
-// Process SSE streaming response and return complete content
-// fallbackModel is the group primary. The served model comes from the first chunk.
-async function processStreamedResponse(
-  response: Response,
-  fallbackModel: string,
-): Promise<{ content: string; servedModel: string }> {
-  const reader = response.body?.getReader();
-  if (!reader) {
-    throw new Error('Response body is not readable');
-  }
-
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let completeContent = '';
-  let isComplete = false;
-  let servedModel: string | null = null;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      // Append new chunk to buffer
-      buffer += decoder.decode(value, { stream: true });
-
-      // Process complete lines from buffer
-      while (true) {
-        const lineEnd = buffer.indexOf('\n');
-        if (lineEnd === -1) break;
-
-        const line = buffer.slice(0, lineEnd).trim();
-        buffer = buffer.slice(lineEnd + 1);
-
-        // Skip empty lines and comments
-        if (!line || line.startsWith(':')) {
-          continue;
-        }
-
-        if (line.startsWith('data: ')) {
-          const data = line.slice(6);
-          
-          // Stream complete signal
-          if (data === '[DONE]') {
-            isComplete = true;
-            break;
-          }
-
-          try {
-            const parsed = JSON.parse(data);
-
-            // Read the served model from the first chunk
-            if (servedModel === null) {
-              servedModel = readServedModel(parsed, fallbackModel);
-            }
-
-            // Check for mid-stream error
-            if (parsed.error) {
-              throw new Error(`Stream error: ${parsed.error.message || 'Unknown error'}`);
-            }
-
-            // Accumulate content from delta
-            const content = parsed.choices?.[0]?.delta?.content;
-            if (content) {
-              completeContent += content;
-            }
-
-            // Check for error finish reason
-            if (parsed.choices?.[0]?.finish_reason === 'error') {
-              throw new Error('Stream terminated with error');
-            }
-          } catch (e) {
-            // Skip invalid JSON lines (could be comments)
-            if (e instanceof SyntaxError) {
-              continue;
-            }
-            throw e;
-          }
-        }
-      }
-
-      if (isComplete) break;
-    }
-
-    console.log(`✅ Stream completed. Total content length: ${completeContent.length}`);
-    return { content: completeContent, servedModel: servedModel ?? fallbackModel };
-    
-  } catch (error) {
-    console.error('❌ Error processing stream:', error);
-    throw error;
-  } finally {
-    reader.cancel();
-  }
-}
-
-interface ModelCallResult {
-  response: Response;
-  metadata: AICallMetadata;
-}
-
-// Call one request group with retries. OpenRouter falls back inside the group.
-async function callModelGroup(
-  group: ModelRequestGroup,
-  isPDF: boolean,
-  mediaData: string,
-  openRouterApiKey: string,
-  restaurantId?: string,
-): Promise<ModelCallResult | null> {
-  const primary = group.models[0];
-  const label = formatModelGroup(group.models);
-  let retryCount = 0;
-
-  while (retryCount < MAX_ATTEMPTS_PER_GROUP) {
-    try {
-      console.log(`🔄 ${label} attempt ${retryCount + 1}/${MAX_ATTEMPTS_PER_GROUP}...`);
-
-      const requestBody = buildRequestBody(group, isPDF, mediaData);
-
-      const metadata: AICallMetadata = {
-        model: primary,
-        provider: "openrouter",
-        restaurant_id: restaurantId,
-        edge_function: 'process-receipt',
-        temperature: requestBody.temperature,
-        max_tokens: requestBody.max_tokens,
-        stream: requestBody.stream || false,
-        attempt: retryCount + 1,
-        success: false,
-      };
-
-      const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${openRouterApiKey}`,
-          "HTTP-Referer": "https://app.easyshifthq.com",
-          "X-Title": "EasyShiftHQ Receipt Parser",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(requestBody),
-      });
-
-      if (response.ok) {
-        console.log(`✅ ${label} responded`);
-        // The success log comes after the stream, with the served model.
-        return { response, metadata };
-      }
-
-      // Handle rate limiting with exponential backoff
-      if (response.status === 429 && retryCount < MAX_ATTEMPTS_PER_GROUP - 1) {
-        console.log(`🔄 ${label} rate limited, waiting before retry...`);
-
-        logAICall(
-          'process-receipt:rate_limit',
-          { models: group.models },
-          null,
-          { ...metadata, success: false, status_code: 429, error: 'Rate limited' },
-          null
-        );
-
-        await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount + 1) * 1000));
-        retryCount++;
-      } else {
-        const errorText = await response.text();
-        console.error(`❌ ${label} failed:`, response.status, errorText);
-
-        logAICall(
-          'process-receipt:error',
-          { models: group.models },
-          null,
-          { ...metadata, success: false, status_code: response.status, error: errorText },
-          null
-        );
-
-        break;
-      }
-    } catch (error) {
-      console.error(`❌ ${label} error:`, error);
-
-      logAICall(
-        'process-receipt:error',
-        { models: group.models },
-        null,
-        {
-          model: primary,
-          provider: "openrouter",
-          restaurant_id: restaurantId,
-          edge_function: 'process-receipt',
-          stream: false,
-          attempt: retryCount + 1,
-          success: false,
-          error: error instanceof Error ? error.message : String(error)
-        },
-        null
-      );
-
-      retryCount++;
-      if (retryCount < MAX_ATTEMPTS_PER_GROUP) {
-        await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount) * 1000));
-      }
-    }
-  }
-
-  return null;
 }
 
 serve(async (req) => {
@@ -692,24 +400,33 @@ serve(async (req) => {
       return jsonResponse({ error: "Unsupported document source" }, 400);
     }
 
-    console.log(`🧾 Processing receipt with model groups: ${MODEL_GROUPS.map((g) => formatModelGroup(g.models)).join(" -> ")}`);
+    console.log(`🧾 Processing receipt with model groups: ${RECEIPT_MODEL_GROUPS.map((g) => formatModelGroup(g.models)).join(" -> ")}`);
     console.log("📸 Document type:", isProcessingPDF ? "PDF" : "Base64 image", "size:", mediaData.length, "characters");
 
-    let finalResult: ModelCallResult | undefined;
+    const logContext: OcrLogContext = { edgeFunction: EDGE_FUNCTION, restaurantId };
+    const attachment = isProcessingPDF
+      ? { kind: "pdf" as const, data: mediaData, filename: "receipt.pdf" }
+      : { kind: "image" as const, url: mediaData };
 
-    // Try the request groups in order
-    for (const group of MODEL_GROUPS) {
-      console.log(`🚀 Trying ${formatModelGroup(group.models)}...`);
-
-      const result = await callModelGroup(group, isProcessingPDF, mediaData, openRouterApiKey, restaurantId);
-
-      if (result) {
-        finalResult = result;
-        break;
-      }
-
-      console.log(`⚠️ ${formatModelGroup(group.models)} failed, trying next group...`);
-    }
+    // Try the request groups in order. OpenRouter tries the ids of a group in order.
+    const finalResult = await runModelGroups(RECEIPT_MODEL_GROUPS, (group) => {
+      console.log(`🚀 Trying ${formatModelGroup(group.models)} (max_tokens ${group.maxTokens})...`);
+      return callModelGroup({
+        group,
+        body: buildOcrRequestBody({
+          group,
+          systemPrompt: SYSTEM_PROMPT,
+          userText: RECEIPT_ANALYSIS_PROMPT,
+          attachment,
+        }),
+        headers: openRouterHeaders(openRouterApiKey, "EasyShiftHQ Receipt Parser"),
+        onFailure: (event) => {
+          console.error(`❌ ${formatModelGroup(event.group.models)} attempt ${event.attempt}: ${event.kind}`, event.status ?? "", event.error);
+          const { spanName, metadata } = ocrFailureLog(event, logContext);
+          logAICall(spanName, { models: event.group.models }, null, metadata, null);
+        },
+      });
+    });
 
     // If all models failed
     if (!finalResult) {
@@ -727,18 +444,33 @@ serve(async (req) => {
       );
     }
 
-    // Process the streaming response
-    const { content, servedModel } = await processStreamedResponse(
-      finalResult.response,
-      finalResult.metadata.model,
-    );
+    // Read the stream. A failure here gets its own log, then goes to the outer catch.
+    let content: string;
+    let servedModel: string | null;
+    try {
+      ({ content, servedModel } = await readOpenRouterStream(finalResult.response));
+    } catch (error) {
+      const streamServedModel = error instanceof OpenRouterStreamError ? error.servedModel : null;
+      logAICall(
+        `${EDGE_FUNCTION}:error`,
+        { models: finalResult.group.models },
+        null,
+        {
+          ...ocrLogMetadata(finalResult, streamServedModel, logContext),
+          error: error instanceof Error ? error.message : String(error),
+        },
+        null,
+      );
+      throw error;
+    }
+    console.log(`✅ Stream completed. Total content length: ${content.length}`);
 
     // Log the success with the served model, because billing uses it
     logAICall(
-      'process-receipt:success',
-      { model: servedModel, isPDF: isProcessingPDF },
+      `${EDGE_FUNCTION}:success`,
+      { model: servedModel ?? finalResult.group.models[0], isPDF: isProcessingPDF },
       { status: 'success' },
-      { ...finalResult.metadata, model: servedModel, success: true, status_code: 200 },
+      { ...ocrLogMetadata(finalResult, servedModel, logContext), success: true, status_code: 200 },
       null // Token usage will be tracked via streaming
     );
 

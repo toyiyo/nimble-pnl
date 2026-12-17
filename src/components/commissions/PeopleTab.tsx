@@ -7,6 +7,7 @@ import { Switch } from '@/components/ui/switch';
 
 import { Check } from 'lucide-react';
 
+import { useToastConnection } from '@/hooks/useToastConnection';
 import { useEmployees } from '@/hooks/useEmployees';
 import { usePosLogins, useSavePosLink } from '@/hooks/useCommissions';
 import { useToast } from '@/hooks/use-toast';
@@ -132,6 +133,14 @@ const PeopleRow = memo(function PeopleRow({
   );
 });
 
+function ToastNoAccessNote() {
+  return (
+    <p className="text-[13px] text-muted-foreground">
+      Toast does not send employee names. Add the labor.employees:read scope to your Toast API credentials, or link each server by hand.
+    </p>
+  );
+}
+
 /**
  * The People tab (D9, U9): one row for each POS name with a sale in the last
  * 30 days or in the page pay period. The first save of a name saves at once.
@@ -151,6 +160,8 @@ export function PeopleTab({ restaurantId, today, periodStart, canEdit }: Readonl
     status: 'all',
   });
   const saveLink = useSavePosLink(restaurantId);
+  const { isConnected: toastConnected, connection: toastConnection } = useToastConnection(restaurantId ?? null);
+  const toastNoAccess = toastConnection?.employees_sync_status === 'no_access';
   const [drafts, setDrafts] = useState<Record<string, LoginDraft>>({});
   const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(new Set());
   // The dialog change and the login as shown when the change started (save guard).
@@ -262,11 +273,19 @@ export function PeopleTab({ restaurantId, today, periodStart, canEdit }: Readonl
   }
 
   if (rows.length === 0) {
-    return <p className="text-[13px] text-muted-foreground">No POS names sold items {windowLabel}.</p>;
+    return (
+      <div className="space-y-3">
+        {toastNoAccess && <ToastNoAccessNote />}
+        <p className="text-[13px] text-muted-foreground">
+          {toastConnected ? 'No Toast sales with a server yet.' : `No POS names sold items ${windowLabel}.`}
+        </p>
+      </div>
+    );
   }
 
   return (
     <div className="space-y-4">
+      {toastNoAccess && <ToastNoAccessNote />}
       <p className="text-[13px] text-muted-foreground">
         Match each POS name to an employee. Turn off the switch for a person who does not earn commission.
       </p>

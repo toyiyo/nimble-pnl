@@ -22,6 +22,7 @@ type ToastConnection = {
   webhook_active: boolean;
   last_sync_time: string | null;
   initial_sync_done: boolean;
+  employees_sync_status: string | null;
   is_active: boolean;
   connection_status: string;
   last_error: string | null;

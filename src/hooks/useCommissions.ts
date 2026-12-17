@@ -65,6 +65,8 @@ export interface CommissionLinesResult {
   enabled: boolean;
   focus_connected: boolean;
   focus_item_feed: boolean;
+  /** True when the restaurant has an active Toast connection. */
+  toast_connected: boolean;
   lines: CommissionLine[];
   totals: {
     paid_cents: number;

@@ -107,6 +107,7 @@ const Commissions = () => {
     isLoading: !restaurantId || rulesQuery.isLoading || linesQuery.isLoading,
     error: loadError,
     focusConnected: linesQuery.data?.focus_connected ?? false,
+    toastConnected: linesQuery.data?.toast_connected ?? false,
     focusItemFeed: linesQuery.data?.focus_item_feed ?? false,
     hasRules: (rulesQuery.data?.length ?? 0) > 0,
   });

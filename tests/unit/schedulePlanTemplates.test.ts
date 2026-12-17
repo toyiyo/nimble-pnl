@@ -1,11 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
+  buildTemplateEntry,
   buildTemplateSnapshot,
   buildShiftsFromTemplate,
+  compareTimestamps,
   formatWeekRange,
   isPastWeek,
   templateWeekBounds,
+  templateWeekBoundsForMonday,
 } from '@/lib/schedulePlanTemplates';
+import * as sharedPlan from '../../supabase/functions/_shared/weekTemplatePlan';
 import { formatLocalTimeInTz, wallClockToInstant } from '@/lib/shiftInterval';
 import type { Shift, TemplateShiftSnapshot } from '@/types/scheduling';
 
@@ -421,5 +425,39 @@ describe('formatWeekRange and isPastWeek', () => {
     expect(isPastWeek(new Date(2026, 8, 28), today)).toBe(true);
     expect(isPastWeek(new Date(2026, 9, 5), today)).toBe(false);
     expect(isPastWeek(null, today)).toBe(false);
+  });
+});
+
+// T7: the app uses the time math of the shared planner. There is one copy.
+describe('shared time math', () => {
+  it('re-exports the planner time math', () => {
+    expect(buildTemplateEntry).toBe(sharedPlan.buildTemplateEntry);
+    expect(templateWeekBoundsForMonday).toBe(sharedPlan.templateWeekBounds);
+    expect(compareTimestamps).toBe(sharedPlan.compareTimestamps);
+  });
+
+  it('builds the same instants as the planner on DST weeks', () => {
+    const cases: Array<[Date, string, number, string, string]> = [
+      [new Date(2026, 2, 2), '2026-03-02', 6, '02:30:00', '10:00:00'],
+      [new Date(2026, 9, 26), '2026-10-26', 5, '22:00:00', '02:00:00'],
+      [new Date(2026, 9, 26), '2026-10-26', 6, '01:30:00', '03:00:00'],
+    ];
+    for (const [monday, mondayStr, day_offset, start_time, end_time] of cases) {
+      const snap = {
+        day_offset, start_time, end_time, break_duration: 0, position: 'Server',
+        employee_id: 'emp-1', employee_name: 'A', notes: null,
+      } as TemplateShiftSnapshot;
+      const [shift] = buildShiftsFromTemplate([snap], monday, 'rest-1', CHICAGO);
+      const entry = sharedPlan.buildTemplateEntry(snap, mondayStr, CHICAGO);
+      expect(entry.kind).toBe('ok');
+      if (entry.kind !== 'ok') continue;
+      expect([shift.start_time, shift.end_time]).toEqual([entry.start_time, entry.end_time]);
+    }
+  });
+
+  it('uses the planner week bounds', () => {
+    expect(templateWeekBounds(new Date(2026, 9, 26), CHICAGO)).toEqual(
+      sharedPlan.templateWeekBounds('2026-10-26', CHICAGO),
+    );
   });
 });

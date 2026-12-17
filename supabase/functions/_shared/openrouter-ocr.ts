@@ -180,7 +180,7 @@ export async function readOpenRouterStream(
       buffer += decoder.decode(value, { stream: true });
 
       let lineEnd = buffer.indexOf('\n');
-      while (lineEnd !== -1 && !finished) {
+      while (lineEnd !== -1) {
         const line = buffer.slice(0, lineEnd).trim();
         buffer = buffer.slice(lineEnd + 1);
         lineEnd = buffer.indexOf('\n');

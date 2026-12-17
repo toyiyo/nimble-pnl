@@ -144,7 +144,8 @@ one-for-one.
   `google/gemini-2.5-flash` to `google/gemini-3.5-flash-lite`. Values do not
   change (receipt 32768, bank 8192, asset 32768).
 - Logs: the request log gets `models: group`. The stream reader reads the
-  served id with `readServedModel` from each chunk, so the last chunk wins.
+  served id with `servedModelFromChunk`. The first chunk that names a model
+  sets it. A chunk with no `model` field does not set it.
   The success and token logs record that served id, because billing uses it.
   The error and rate-limit logs record the group as `[a, b]` and the real
   attempt number.

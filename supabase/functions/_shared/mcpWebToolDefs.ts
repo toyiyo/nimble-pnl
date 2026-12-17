@@ -143,7 +143,16 @@ export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
           format: 'date',
           description: 'A day (YYYY-MM-DD) in the target week. The week starts on Monday. A past week is refused.',
         },
-        mode: { type: 'string', enum: ['replace', 'merge'], description: 'How to treat the shifts of the week. Default replace.' },
+        mode: {
+          type: 'string',
+          enum: ['replace', 'fill_gaps', 'merge'],
+          description: 'replace makes the week match the template. Locked shifts stay. fill_gaps adds template shifts only where the employee has no shift. merge is an alias of fill_gaps. Default replace.',
+        },
+        time_off: {
+          type: 'string',
+          enum: ['skip', 'trade'],
+          description: 'skip leaves out a day with approved time off. trade adds the shift and posts it for trade. Default skip.',
+        },
         ...FLOW_PROPERTIES,
       },
       required: ['template_id', 'week_start'],

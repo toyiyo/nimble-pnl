@@ -3,6 +3,7 @@ import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-
 import { getEncryptionService, EncryptionService } from "../_shared/encryption.ts";
 import { logSecurityEvent } from "../_shared/securityEvents.ts";
 import { processOrder } from "../_shared/toastOrderProcessor.ts";
+import { syncToastEmployees, ToastEmployeeSyncStatus } from "../_shared/toastEmployeeSync.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -26,6 +27,8 @@ interface ToastConnection {
   token_expires_at?: string;
   toast_restaurant_guid: string;
   initial_sync_done?: boolean;
+  employees_synced_at?: string | null;
+  employees_sync_status?: ToastEmployeeSyncStatus | null;
 }
 
 interface SyncResults {
@@ -268,6 +271,17 @@ async function processConnection(
     console.log(`Processing restaurant: ${connection.toast_restaurant_guid}`);
 
     const accessToken = await getValidAccessToken(connection, encryption, supabase);
+
+    // Employee sync never throws, so a plain await cannot stop the order sync.
+    await syncToastEmployees({
+      supabase,
+      connectionId: connection.id,
+      restaurantId: connection.restaurant_id,
+      toastRestaurantGuid: connection.toast_restaurant_guid,
+      accessToken,
+      syncedAt: connection.employees_synced_at ?? null,
+      status: connection.employees_sync_status ?? null
+    });
 
     // Determine sync window
     const syncHoursBack = connection.initial_sync_done ? 25 : 72;

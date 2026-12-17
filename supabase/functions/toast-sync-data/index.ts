@@ -3,6 +3,7 @@ import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-
 import { getEncryptionService, EncryptionService } from "../_shared/encryption.ts";
 import { logSecurityEvent } from "../_shared/securityEvents.ts";
 import { processOrder } from "../_shared/toastOrderProcessor.ts";
+import { syncToastEmployees, ToastEmployeeSyncStatus } from "../_shared/toastEmployeeSync.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -32,6 +33,8 @@ interface ToastConnection {
   initial_sync_done?: boolean;
   sync_cursor?: number;
   sync_page?: number;  // Page cursor within current sync_cursor day
+  employees_synced_at?: string | null;
+  employees_sync_status?: ToastEmployeeSyncStatus | null;
 }
 
 interface SyncContext {
@@ -448,6 +451,17 @@ serve(async (req) => {
 
     const encryption = await getEncryptionService();
     const accessToken = await getValidAccessToken(connection, encryption, serviceSupabase);
+
+    // Employee sync never throws, so a plain await cannot stop the order sync.
+    await syncToastEmployees({
+      supabase: serviceSupabase,
+      connectionId: connection.id,
+      restaurantId: connection.restaurant_id,
+      toastRestaurantGuid: connection.toast_restaurant_guid,
+      accessToken,
+      syncedAt: connection.employees_synced_at ?? null,
+      status: connection.employees_sync_status ?? null
+    });
 
     const ctx: SyncContext = { connection, encryption, serviceSupabase, accessToken };
 

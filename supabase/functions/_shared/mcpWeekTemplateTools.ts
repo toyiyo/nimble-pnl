@@ -175,6 +175,51 @@ function entryView(snap: TemplateSnapshot, index: number, employees: Map<string,
   };
 }
 
+/** Minutes after midnight of a stored time, or null when it is not valid. */
+function clockMinutes(time: string): number | null {
+  const match = STORED_TIME_RE.exec(time);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+const roundHours = (hours: number): number => Math.round(hours * 100) / 100;
+
+/**
+ * The paid hours of one entry: the span minus the break. An end at or before
+ * the start goes to the next day, as the apply does. An invalid time gives null.
+ */
+function entryHours(snap: TemplateSnapshot): number | null {
+  const start = clockMinutes(snap.start_time);
+  const end = clockMinutes(snap.end_time);
+  if (start === null || end === null) return null;
+  const span = end > start ? end - start : end + 24 * 60 - start;
+  return roundHours(Math.max(0, span - (snap.break_duration ?? 0)) / 60);
+}
+
+type EntryView = ReturnType<typeof entryView>;
+
+/** The entries grouped by employee, in first-seen order, with the days sorted by day and start. */
+function byEmployeeView(snaps: TemplateSnapshot[], entries: EntryView[]) {
+  const groups = new Map<string, { employee_id: string; employee_name: string; employee_active: boolean; hours: number; days: Record<string, unknown>[]; keys: number[][] }>();
+  entries.forEach((e, i) => {
+    let group = groups.get(e.employee_id);
+    if (!group) {
+      group = { employee_id: e.employee_id, employee_name: e.employee_name, employee_active: e.employee_active, hours: 0, days: [], keys: [] };
+      groups.set(e.employee_id, group);
+    }
+    const hours = entryHours(snaps[i]);
+    group.hours += hours ?? 0;
+    group.days.push({
+      index: e.index, day: e.day, start: e.start, end: e.end, overnight: e.overnight,
+      break_minutes: e.break_minutes, position: e.position, hours,
+    });
+    group.keys.push([e.day === null ? 7 : snaps[i].day_offset, clockMinutes(snaps[i].start_time) ?? 0, e.index]);
+  });
+  return [...groups.values()].map(({ keys, days, hours, ...rest }) => {
+    const order = days.map((_, i) => i).sort((a, b) => keys[a][0] - keys[b][0] || keys[a][1] - keys[b][1] || keys[a][2] - keys[b][2]);
+    return { ...rest, hours: roundHours(hours), days: order.map((i) => days[i]) };
+  });
+}
+
 type EntryPatch = Partial<Omit<TemplateSnapshot, 'employee_name'>>;
 
 /** Checks the fields of one entry input. `full` requires the fields of a new entry. */
@@ -345,6 +390,8 @@ async function listWeekTemplates(ctx: WebToolContext): Promise<ToolResult> {
 async function getWeekTemplate(args: Record<string, unknown>, ctx: WebToolContext): Promise<ToolResult> {
   const template = await loadTemplate(ctx.supabase, ctx.restaurantId, requireId(args, 'template_id'));
   const employees = await loadEmployeeMap(ctx.supabase, ctx.restaurantId, template.shifts.map((s) => s.employee_id));
+  const entries = template.shifts.map((s, i) => entryView(s, i, employees));
+  const byEmployee = byEmployeeView(template.shifts, entries);
   return {
     ok: true,
     data: {
@@ -352,7 +399,9 @@ async function getWeekTemplate(args: Record<string, unknown>, ctx: WebToolContex
       id: template.id,
       name: template.name,
       updated_at: template.updated_at,
-      entries: template.shifts.map((s, i) => entryView(s, i, employees)),
+      entries,
+      by_employee: byEmployee,
+      total_hours: roundHours(byEmployee.reduce((sum, g) => sum + g.hours, 0)),
     },
   };
 }

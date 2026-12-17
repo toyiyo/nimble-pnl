@@ -378,8 +378,8 @@ SELECT is(
 );
 
 SET LOCAL request.jwt.claims = '{"sub":"e7000000-0000-0000-0000-0000000000a3","role":"authenticated"}';
-SELECT is((SELECT count(*) FROM pos_employee_links), 1::bigint,
-  'an accountant can read POS employee links');
+SELECT is((SELECT count(*) FROM pos_employee_links), 2::bigint,
+  'an accountant can read POS employee links (the focus link and the toast link)');
 
 SET LOCAL request.jwt.claims = '{"sub":"e7000000-0000-0000-0000-0000000000a4","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM pos_employee_links), 0::bigint,

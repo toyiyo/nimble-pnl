@@ -261,7 +261,7 @@ SELECT is((SELECT (v->>'enabled')::boolean FROM r), true,
 -- ---------------------------------------------------------------------------
 SELECT is(public.get_commission_lines('e8000000-0000-0000-0000-000000000002',
   '2026-12-01', '2026-12-07'),
-  '{"enabled": false, "focus_connected": false, "focus_item_feed": false, "lines": [],
+  '{"enabled": false, "focus_connected": false, "focus_item_feed": false, "toast_connected": false, "lines": [],
     "totals": {"paid_cents": 0, "unmatched_cents": 0, "excluded_cents": 0, "unknown_login_cents": 0}}'::jsonb,
   'early exit: no rule gives the empty result');
 
@@ -274,7 +274,7 @@ SELECT public.get_commission_lines('e8000000-0000-0000-0000-000000000002',
 SELECT is((SELECT (v->>'enabled')::boolean FROM r), false,
   'preview: enabled is false with no rule row');
 SELECT is((SELECT x - 'business_date' FROM l),
-  '{"pos_employee_id": "X1", "pos_employee_name": "XAN", "employee_id": null,
+  '{"pos_system": "focus", "pos_employee_id": "X1", "pos_employee_name": "XAN", "employee_id": null,
     "status": "unmatched", "item_name": "Pizza", "quantity": 1, "net_sales": 10.00,
     "commission_cents": 100}'::jsonb,
   'preview: no early exit, the lines are calculated');

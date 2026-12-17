@@ -13,7 +13,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(50);
+SELECT plan(60);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (inserted as superuser)
@@ -175,7 +175,7 @@ SELECT is((SELECT count(*)::int FROM l), 9, 'nine groups have a line');
 SELECT is((SELECT x FROM l
             WHERE x->>'business_date' = '2026-12-01' AND x->>'pos_employee_id' = 'E1'
               AND x->>'item_name' = 'Sm Rnd Custom'),
-  '{"business_date": "2026-12-01", "pos_employee_id": "E1", "pos_employee_name": "ANA",
+  '{"business_date": "2026-12-01", "pos_system": "focus", "pos_employee_id": "E1", "pos_employee_name": "ANA",
     "employee_id": "e8000000-0000-0000-0000-000000000010", "status": "paid",
     "item_name": "Sm Rnd Custom", "quantity": 2, "net_sales": 65.98, "commission_cents": 600}'::jsonb,
   'flat: both discount signs give net 32.99, a full comp pays 0, a return and modifiers are out');
@@ -186,7 +186,7 @@ SELECT is((SELECT count(*)::int FROM l WHERE x->>'item_name' = 'Sm Rnd Custom'
 -- 12: percent amount
 SELECT is((SELECT x FROM l
             WHERE x->>'business_date' = '2026-12-01' AND x->>'item_name' = 'Lg Rnd Custom'),
-  '{"business_date": "2026-12-01", "pos_employee_id": "E1", "pos_employee_name": "ANA",
+  '{"business_date": "2026-12-01", "pos_system": "focus", "pos_employee_id": "E1", "pos_employee_name": "ANA",
     "employee_id": "e8000000-0000-0000-0000-000000000010", "status": "paid",
     "item_name": "Lg Rnd Custom", "quantity": 2, "net_sales": 70.00, "commission_cents": 700}'::jsonb,
   'percent: 10% of the net sum');
@@ -206,7 +206,7 @@ SELECT is((SELECT count(*)::int FROM l WHERE x->>'business_date' = '2026-12-08')
 -- 18-19: rate version by date, link version by date (U9)
 SELECT is((SELECT x FROM l
             WHERE x->>'business_date' = '2026-12-04' AND x->>'item_name' = 'Lg Rnd Custom'),
-  '{"business_date": "2026-12-04", "pos_employee_id": "E1", "pos_employee_name": "ANA",
+  '{"business_date": "2026-12-04", "pos_system": "focus", "pos_employee_id": "E1", "pos_employee_name": "ANA",
     "employee_id": "e8000000-0000-0000-0000-000000000011", "status": "paid",
     "item_name": "Lg Rnd Custom", "quantity": 1, "net_sales": 50.00, "commission_cents": 500}'::jsonb,
   'the flat version from 2026-12-04 applies, and the E1 link version from 2026-12-04 pays Bea');
@@ -353,6 +353,85 @@ SELECT throws_ok($$ SELECT public.get_commission_lines('e8000000-0000-0000-0000-
   '2026-12-01', '2026-12-07',
   '[{"item_name": "Wings", "rate_type": "flat", "rate": 1}, {"item_name": " wings ", "rate_type": "flat", "rate": 2}]') $$,
   '22023', NULL, 'preview: two entries with the same item key give 22023');
+
+-- ---------------------------------------------------------------------------
+-- Toast as a second POS. Restaurant R3 has Focus and Toast.
+-- ---------------------------------------------------------------------------
+RESET ROLE;
+INSERT INTO public.restaurants (id, name) VALUES
+  ('e8000000-0000-0000-0000-000000000003', 'Commission Lines Toast')
+ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name;
+INSERT INTO public.user_restaurants (user_id, restaurant_id, role) VALUES
+  ('e8000000-0000-0000-0000-0000000000a1', 'e8000000-0000-0000-0000-000000000003', 'owner')
+ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role;
+INSERT INTO public.employees (id, restaurant_id, name, position, status, compensation_type, hourly_rate)
+VALUES
+  ('e8000000-0000-0000-0000-000000000023', 'e8000000-0000-0000-0000-000000000003', 'Dana Focus', 'Server', 'active', 'hourly', 1000),
+  ('e8000000-0000-0000-0000-000000000024', 'e8000000-0000-0000-0000-000000000003', 'Eli Toast',  'Server', 'active', 'hourly', 1000);
+INSERT INTO public.commission_rules (restaurant_id, item_name, rate_type, rate, effective_from) VALUES
+  ('e8000000-0000-0000-0000-000000000003', 'Pie',  'flat',    4,  '2026-01-01'),
+  ('e8000000-0000-0000-0000-000000000003', 'Cake', 'percent', 10, '2026-01-01'),
+  ('e8000000-0000-0000-0000-000000000003', 'Tart', 'flat',    1,  '2026-01-01');
+INSERT INTO public.pos_employee_links
+  (restaurant_id, pos_system, pos_employee_id, pos_employee_name, employee_id, earns_commission, effective_from)
+VALUES
+  ('e8000000-0000-0000-0000-000000000003', 'focus', '17', 'FOCUS 17', 'e8000000-0000-0000-0000-000000000023', true, '-infinity'),
+  ('e8000000-0000-0000-0000-000000000003', 'toast', '17', 'Toast 17', 'e8000000-0000-0000-0000-000000000024', true, '-infinity');
+INSERT INTO public.focus_orders (restaurant_id, business_date, focus_check_id, is_voided) VALUES
+  ('e8000000-0000-0000-0000-000000000003', '2026-12-01', 'F1', false);
+INSERT INTO public.focus_order_items
+  (restaurant_id, business_date, focus_check_id, item_key, name, price,
+   parent_key, is_modifier, discount_amount, pos_employee_id, pos_employee_name)
+VALUES
+  ('e8000000-0000-0000-0000-000000000003', '2026-12-01', 'F1', 'i1', 'Pie', 10.00, NULL, false, 0, '17', 'FOCUS 17');
+INSERT INTO public.toast_employees (restaurant_id, toast_employee_guid, display_name) VALUES
+  ('e8000000-0000-0000-0000-000000000003', '17', 'Toast Seventeen');
+INSERT INTO public.toast_orders
+  (id, restaurant_id, toast_order_guid, toast_restaurant_guid, order_date, raw_json) VALUES
+  ('e8000000-0000-0000-0000-0000000000d1', 'e8000000-0000-0000-0000-000000000003', 'T1', 'tr', '2026-12-01', '{"server": {"guid": "17"}}'),
+  ('e8000000-0000-0000-0000-0000000000d2', 'e8000000-0000-0000-0000-000000000003', 'T2', 'tr', '2026-12-01', '{"server": {"guid": "17"}, "voided": true}'),
+  ('e8000000-0000-0000-0000-0000000000d3', 'e8000000-0000-0000-0000-000000000003', 'T3', 'tr', '2026-12-01', '{}');
+INSERT INTO public.toast_order_items
+  (restaurant_id, toast_order_id, toast_order_guid, toast_item_guid, item_name, quantity, total_price, is_voided, discount_amount) VALUES
+  -- Quantity 3, flat 4: 12.
+  ('e8000000-0000-0000-0000-000000000003', 'e8000000-0000-0000-0000-0000000000d1', 'T1', 'g1', 'Pie',  3, 30.00, false, 0),
+  -- Net 15, percent 10: 1.50.
+  ('e8000000-0000-0000-0000-000000000003', 'e8000000-0000-0000-0000-0000000000d1', 'T1', 'g2', 'Cake', 1, 20.00, false, -5),
+  -- Voided item: out.
+  ('e8000000-0000-0000-0000-000000000003', 'e8000000-0000-0000-0000-0000000000d1', 'T1', 'g3', 'Tart', 1, 10.00, true, 0),
+  -- Voided order: out.
+  ('e8000000-0000-0000-0000-000000000003', 'e8000000-0000-0000-0000-0000000000d2', 'T2', 'g1', 'Tart', 1, 10.00, false, 0),
+  -- Order with no server: online, earns 0.
+  ('e8000000-0000-0000-0000-000000000003', 'e8000000-0000-0000-0000-0000000000d3', 'T3', 'g1', 'Pie',  1, 10.00, false, 0);
+INSERT INTO public.toast_connections
+  (restaurant_id, client_id, client_secret_encrypted, toast_restaurant_guid, is_active)
+VALUES ('e8000000-0000-0000-0000-000000000003', 'cid', 'enc', 'tr', true);
+
+SET LOCAL ROLE authenticated;
+CREATE TEMP TABLE r3 (v jsonb);
+GRANT ALL ON r3 TO authenticated;
+INSERT INTO r3 SELECT public.get_commission_lines('e8000000-0000-0000-0000-000000000003', '2026-12-01', '2026-12-07');
+CREATE TEMP VIEW l3 AS SELECT x FROM r3, jsonb_array_elements(r3.v->'lines') x;
+
+SELECT is((SELECT (v->>'toast_connected')::boolean FROM r3), true, 'toast_connected is true with an active Toast connection');
+SELECT is((SELECT (v->>'toast_connected')::boolean FROM r), false, 'toast_connected is false with no Toast connection');
+SELECT is((SELECT count(*)::int FROM l3 WHERE x->>'item_name' = 'Pie' AND x->>'pos_employee_id' = '17'), 2,
+  'Focus 17 and Toast 17 give two Pie rows');
+SELECT is((SELECT x->>'employee_id' FROM l3 WHERE x->>'pos_system' = 'focus'),
+  'e8000000-0000-0000-0000-000000000023', 'the Focus row goes to its own employee');
+SELECT is((SELECT x->>'employee_id' FROM l3 WHERE x->>'pos_system' = 'toast' AND x->>'item_name' = 'Pie' AND x->>'pos_employee_id' = '17'),
+  'e8000000-0000-0000-0000-000000000024', 'the Toast row goes to its own employee');
+SELECT is((SELECT (x->>'commission_cents')::int FROM l3 WHERE x->>'pos_system' = 'toast' AND x->>'item_name' = 'Pie' AND x->>'pos_employee_id' = '17'),
+  1200, 'a Toast item with quantity 3 and a flat rate of 4 earns 12');
+SELECT is((SELECT (x->>'commission_cents')::int FROM l3 WHERE x->>'item_name' = 'Cake'),
+  150, 'a Toast item with a discount and a percent rule earns 1.50');
+SELECT is((SELECT count(*)::int FROM l3 WHERE x->>'item_name' = 'Tart'), 0,
+  'a voided Toast item and an item on a voided order give no row');
+SELECT is((SELECT jsonb_build_object('s', x->'status', 'c', x->'commission_cents')
+             FROM l3 WHERE x->>'pos_system' = 'toast' AND x->'pos_employee_id' = 'null'::jsonb),
+  '{"s": "online", "c": 0}'::jsonb, 'a Toast line with no server has status online and earns 0');
+SELECT is((SELECT v->'totals'->>'unknown_login_cents' FROM r3), '0',
+  'an online line is not in unknown_login_cents');
 
 -- ---------------------------------------------------------------------------
 -- 49-50: 42501 (checked before the span rule)

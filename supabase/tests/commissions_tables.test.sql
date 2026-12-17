@@ -9,7 +9,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(61);
+SELECT plan(62);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures
@@ -183,8 +183,12 @@ SELECT throws_ok(
   '23514', NULL, 'an item_name over 200 characters fails the CHECK');
 SELECT throws_ok(
   $$INSERT INTO pos_employee_links (restaurant_id, pos_system, pos_employee_id, effective_from)
-    VALUES ('e7000000-0000-0000-0000-000000000001', 'toast', '42', '-infinity')$$,
-  '23514', NULL, 'a pos_system other than focus fails the CHECK');
+    VALUES ('e7000000-0000-0000-0000-000000000001', 'square', '42', '-infinity')$$,
+  '23514', NULL, 'a pos_system other than focus or toast fails the CHECK');
+SELECT lives_ok(
+  $$INSERT INTO pos_employee_links (restaurant_id, pos_system, pos_employee_id, effective_from)
+    VALUES ('e7000000-0000-0000-0000-000000000001', 'toast', 'toast-guid-1', '-infinity')$$,
+  'a pos_system of toast is allowed');
 SELECT throws_ok(
   $$INSERT INTO pos_employee_links (restaurant_id, pos_system, pos_employee_id, effective_from)
     VALUES ('e7000000-0000-0000-0000-000000000001', 'focus', repeat('9', 101), '-infinity')$$,

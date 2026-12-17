@@ -136,6 +136,52 @@ describe('list_week_templates and get_week_template', () => {
     expect((res.data.entries as Row[]).map((e) => e.overnight)).toEqual([true, false]);
   });
 
+  it('groups the entries by employee with the days, the local times, and the hours', async () => {
+    const res = await call(setup(), 'get_week_template', { template_id: T1 });
+    if (!res.ok) throw new Error('read failed');
+    expect(res.data.by_employee).toEqual([
+      {
+        employee_id: E1, employee_name: 'Ann', employee_active: true, hours: 7.5,
+        days: [{ index: 0, day: 'mon', start: '09:00', end: '17:00', overnight: false, break_minutes: 30, position: 'Server', hours: 7.5 }],
+      },
+      {
+        employee_id: E2, employee_name: 'Bob', employee_active: true, hours: 4,
+        days: [{ index: 1, day: 'fri', start: '22:00', end: '02:00', overnight: true, break_minutes: 0, position: 'Cook', hours: 4 }],
+      },
+      {
+        employee_id: E3, employee_name: 'Cal', employee_active: false, hours: 4,
+        days: [{ index: 2, day: 'wed', start: '10:00', end: '14:00', overnight: false, break_minutes: 0, position: 'Host', hours: 4 }],
+      },
+    ]);
+    expect(res.data.total_hours).toBe(15.5);
+    expect(res.data.entries).toHaveLength(3);
+  });
+
+  it('sorts the days of one employee by day and start, and sums the hours', async () => {
+    const snaps = [
+      { ...SNAPS[0], day_offset: 3, start_time: '16:00:00', end_time: '20:15:00', break_duration: 0 },
+      { ...SNAPS[0], day_offset: 1, start_time: '23:00:00', end_time: '07:00:00', break_duration: 45 },
+      { ...SNAPS[0], day_offset: 1, start_time: '08:00:00', end_time: '08:00:00', break_duration: 0 },
+    ];
+    const fake = setup({
+      tables: {
+        schedule_plan_templates: [{ id: T1, restaurant_id: RID, name: 'One', shifts: snaps, shift_count: 3, created_at: '2026-11-01T00:00:00Z', updated_at: STAMP }],
+      },
+    });
+    const res = await call(fake, 'get_week_template', { template_id: T1 });
+    if (!res.ok) throw new Error('read failed');
+    const groups = res.data.by_employee as Row[];
+    expect(groups).toHaveLength(1);
+    const days = groups[0].days as Row[];
+    expect(days.map((d) => [d.index, d.day, d.start, d.hours])).toEqual([
+      [2, 'tue', '08:00', 24],
+      [1, 'tue', '23:00', 7.25],
+      [0, 'thu', '16:00', 4.25],
+    ]);
+    expect(groups[0].hours).toBe(35.5);
+    expect(res.data.total_hours).toBe(35.5);
+  });
+
   it('gives NOT_FOUND for a template of another restaurant', async () => {
     const res = await call(setup(), 'get_week_template', { template_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
     expect(res).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });

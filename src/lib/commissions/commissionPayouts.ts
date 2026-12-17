@@ -1,5 +1,7 @@
 import type { CommissionLine, CommissionLinesResult } from '@/hooks/useCommissions';
 
+import { loginKey, posLoginTag } from './loginKey';
+
 /** One item inside a payout row. Money is in cents. */
 export interface PayoutItem {
   itemName: string;
@@ -55,7 +57,11 @@ export const UNKNOWN_EMPLOYEE = 'Unknown employee';
 
 /** The count of distinct POS names with unmatched lines, for the no-match banner. */
 export function countUnmatchedNames(lines: readonly CommissionLine[]): number {
-  return new Set(lines.filter((l) => l.status === 'unmatched' && l.pos_employee_id).map((l) => l.pos_employee_id)).size;
+  return new Set(
+      lines
+        .filter((l) => l.status === 'unmatched' && l.pos_employee_id)
+        .map((l) => loginKey({ pos_system: l.pos_system, pos_employee_id: l.pos_employee_id as string })),
+    ).size;
 }
 
 function toCents(dollars: number): number {
@@ -64,18 +70,22 @@ function toCents(dollars: number): number {
 
 function posLabel(line: CommissionLine): string {
   const name = line.pos_employee_name?.trim() || 'POS name';
-  return line.pos_employee_id ? `${name} · Focus #${line.pos_employee_id}` : name;
+  return line.pos_employee_id ? `${name} · ${posLoginTag({ pos_system: line.pos_system, pos_employee_id: line.pos_employee_id })}` : name;
+}
+
+function posRowKey(line: CommissionLine): string {
+  return `pos:${line.pos_employee_id ? loginKey({ pos_system: line.pos_system, pos_employee_id: line.pos_employee_id }) : ''}`;
 }
 
 /** The row key and the row name of a line. Paid rows group by employee, other rows by POS login. */
 function rowIdentity(line: CommissionLine, employeeNames: ReadonlyMap<string, string>): { key: string; name: string } {
   if (line.status === 'paid') {
-    const key = line.employee_id ?? `pos:${line.pos_employee_id ?? ''}`;
+    const key = line.employee_id ?? posRowKey(line);
     return { key, name: (line.employee_id && employeeNames.get(line.employee_id)) || UNKNOWN_EMPLOYEE };
   }
   if (line.status === 'unknown_login') return { key: 'unknown_login', name: 'No seller' };
   const employeeName = line.employee_id ? employeeNames.get(line.employee_id) : undefined;
-  return { key: `pos:${line.pos_employee_id ?? ''}`, name: employeeName ?? posLabel(line) };
+  return { key: posRowKey(line), name: employeeName ?? posLabel(line) };
 }
 
 function byPayout<T extends { cents: number }>(nameOf: (value: T) => string) {

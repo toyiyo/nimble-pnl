@@ -13,6 +13,7 @@ import { useToast } from '@/hooks/use-toast';
 
 import type { PosLinkInput, PosLogin } from '@/hooks/useCommissions';
 
+import { hasBothPos, loginKey, posLoginTag } from '@/lib/commissions/loginKey';
 import {
   employeeOptionsByLogin,
   resolveLoginRow,
@@ -33,6 +34,7 @@ import { CommissionSaveConflictError } from '@/lib/commissions/versionGuard';
 
 import { EmployeeCombobox } from './EmployeeCombobox';
 import { LoadErrorRetry } from './LoadErrorRetry';
+import { PosLoginTag } from './PosLoginTag';
 import { LinkChangeDialog } from './LinkChangeDialog';
 
 interface PeopleTabProps {
@@ -53,7 +55,8 @@ interface PeopleRowProps {
   options: readonly EmployeeOption[];
   saving: boolean;
   canEdit: boolean;
-  onChange: (posEmployeeId: string, change: LoginDraft) => void;
+  showPosBadge: boolean;
+  onChange: (key: string, change: LoginDraft) => void;
 }
 
 /** One POS name on the People tab: the employee, the suggestion and the switch (D9). */
@@ -64,10 +67,11 @@ const PeopleRow = memo(function PeopleRow({
   options,
   saving,
   canEdit,
+  showPosBadge,
   onChange,
 }: Readonly<PeopleRowProps>) {
-  const posId = row.login.pos_employee_id;
-  const baseId = `people-${posId.replace(/[^a-zA-Z0-9]+/g, '-')}`;
+  const key = loginKey(row.login);
+  const baseId = `people-${key.replace(/[^a-zA-Z0-9]+/g, '-')}`;
   const switchId = `${baseId}-earns`;
   const disabled = !canEdit || saving;
   const sold = row.login.line_count;
@@ -76,7 +80,7 @@ const PeopleRow = memo(function PeopleRow({
     <div className="flex flex-col gap-3 p-4 rounded-xl border border-border/40 bg-background sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         <p className="text-[14px] font-medium text-foreground">
-          {row.name} <span className="text-[13px] font-normal text-muted-foreground">· Focus #{posId}</span>
+          {row.name} <PosLoginTag login={row.login} showBadge={showPosBadge} />
         </p>
         <p className="text-[13px] text-muted-foreground">
           {sold} {sold === 1 ? 'sale' : 'sales'} {windowLabel}
@@ -89,9 +93,9 @@ const PeopleRow = memo(function PeopleRow({
             id={`${baseId}-employee`}
             options={options}
             value={row.employeeId}
-            onChange={(employeeId) => onChange(posId, { employeeId })}
+            onChange={(employeeId) => onChange(key, { employeeId })}
             disabled={disabled}
-            ariaLabel={`Employee for ${row.name}`}
+            ariaLabel={`Employee for ${row.name} (${posLoginTag(row.login)})`}
           />
         </div>
         {row.showSuggested && (
@@ -101,7 +105,7 @@ const PeopleRow = memo(function PeopleRow({
               type="button"
               variant="outline"
               size="icon"
-              onClick={() => onChange(posId, {})}
+              onClick={() => onChange(key, {})}
               disabled={disabled}
               aria-label={`Confirm match for ${row.name}`}
               className="h-9 w-9 rounded-lg"
@@ -114,7 +118,7 @@ const PeopleRow = memo(function PeopleRow({
           <Switch
             id={switchId}
             checked={row.earnsCommission}
-            onCheckedChange={(checked) => onChange(posId, { earnsCommission: checked })}
+            onCheckedChange={(checked) => onChange(key, { earnsCommission: checked })}
             disabled={disabled}
             className="data-[state=checked]:bg-foreground"
           />
@@ -153,20 +157,21 @@ export function PeopleTab({ restaurantId, today, periodStart, canEdit }: Readonl
   const [pending, setPending] = useState<{ change: PendingLinkChange; seen: PosLogin } | null>(null);
 
   const loginsById = useMemo(
-    () => new Map((logins.data ?? []).map((login) => [login.pos_employee_id, login])),
+    () => new Map((logins.data ?? []).map((login) => [loginKey(login), login])),
     [logins.data],
   );
   const rows = useMemo(
     () =>
       sortPeopleRows(
-        (logins.data ?? []).map((login) => resolveLoginRow(login, employees, drafts[login.pos_employee_id])),
+        (logins.data ?? []).map((login) => resolveLoginRow(login, employees, drafts[loginKey(login)])),
       ),
     [logins.data, employees, drafts],
   );
   const optionsByLogin = useMemo(() => employeeOptionsByLogin(employees, rows), [employees, rows]);
+  const showPosBadge = useMemo(() => hasBothPos(logins.data ?? []), [logins.data]);
   const scheduledByLogin = useMemo(() => {
     const names = new Map(employees.map((employee) => [employee.id, employee.name]));
-    return new Map((logins.data ?? []).map((login) => [login.pos_employee_id, scheduledChangeText(login, names)]));
+    return new Map((logins.data ?? []).map((login) => [loginKey(login), scheduledChangeText(login, names)]));
   }, [employees, logins.data]);
 
   const setDraft = useCallback((posId: string, draft: LoginDraft | null) => {
@@ -189,7 +194,7 @@ export function PeopleTab({ restaurantId, today, periodStart, canEdit }: Readonl
 
   const save = useCallback(
     async (link: PosLinkInput, seen: PosLogin) => {
-      const posId = link.pos_employee_id;
+      const posId = loginKey(link);
       setSaving(posId, true);
       try {
         await saveLink.mutateAsync({ links: [link], known: [seen] });
@@ -268,23 +273,24 @@ export function PeopleTab({ restaurantId, today, periodStart, canEdit }: Readonl
       <div className="space-y-3">
         {rows.map((row) => (
           <PeopleRow
-            key={row.login.pos_employee_id}
+            key={loginKey(row.login)}
             row={row}
             windowLabel={windowLabel}
-            scheduled={scheduledByLogin.get(row.login.pos_employee_id) ?? null}
-            options={optionsByLogin.get(row.login.pos_employee_id) ?? []}
-            saving={savingIds.has(row.login.pos_employee_id)}
+            scheduled={scheduledByLogin.get(loginKey(row.login)) ?? null}
+            options={optionsByLogin.get(loginKey(row.login)) ?? []}
+            saving={savingIds.has(loginKey(row.login))}
             canEdit={canEdit}
+            showPosBadge={showPosBadge}
             onChange={handleChange}
           />
         ))}
       </div>
       {pending && (
         <LinkChangeDialog
-          key={pending.change.pos_employee_id}
+          key={loginKey(pending.change)}
           change={pending.change}
           today={today}
-          saving={savingIds.has(pending.change.pos_employee_id)}
+          saving={savingIds.has(loginKey(pending.change))}
           onSave={(link) => void handleDialogSave(link, pending.seen)}
           onClose={() => setPending(null)}
         />

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { useEmployees } from '@/hooks/useEmployees';
+import { hasBothPos, loginKey } from '@/lib/commissions/loginKey';
 import { usePosLogins, useSavePosLink } from '@/hooks/useCommissions';
 import { useToast } from '@/hooks/use-toast';
 
@@ -50,9 +51,10 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
   const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(new Set());
 
   const rows = useMemo(
-    () => (logins.data ?? []).map((login) => resolveLoginRow(login, employees, drafts[login.pos_employee_id])),
+    () => (logins.data ?? []).map((login) => resolveLoginRow(login, employees, drafts[loginKey(login)])),
     [logins.data, employees, drafts],
   );
+  const showPosBadge = useMemo(() => hasBothPos(logins.data ?? []), [logins.data]);
   const suggestedRows = useMemo(() => confirmAllTargets(rows), [rows]);
   const optionsByLogin = useMemo(() => employeeOptionsByLogin(employees, rows), [employees, rows]);
 
@@ -64,7 +66,7 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
   }, [drafts]);
 
   const loginsById = useMemo(
-    () => new Map((logins.data ?? []).map((login) => [login.pos_employee_id, login])),
+    () => new Map((logins.data ?? []).map((login) => [loginKey(login), login])),
     [logins.data],
   );
 
@@ -101,16 +103,16 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
 
   const confirmRows = useCallback(
     async (targets: LoginMatchRowState[]) => {
-      const ids = targets.map((r) => r.login.pos_employee_id);
+      const ids = targets.map((r) => loginKey(r.login));
       const known = knownLogins(targets, draftsRef.current);
       setSaving(ids, true);
       const result = await saveInOneBatchOrEach(
         targets,
         (batch) => saveLink.mutateAsync({ links: batch.map(linkInputForRow), known }),
-        (row) => row.login.pos_employee_id,
+        (row) => loginKey(row.login),
       ).finally(() => setSaving(ids, false));
       const { conflict } = result;
-      const saved = result.saved.map((r) => r.login.pos_employee_id);
+      const saved = result.saved.map((r) => loginKey(r.login));
       // A saved link is now the source of its row. A row that another manager
       // changed first shows the latest values, so the manager checks it again.
       const done = [...saved, ...(conflict?.keys ?? [])];
@@ -181,11 +183,12 @@ export function LoginMatchStep({ restaurantId, since, itemNames, canEdit }: Read
       <div className="space-y-3">
         {rows.map((row) => (
           <LoginMatchRow
-            key={row.login.pos_employee_id}
+            key={loginKey(row.login)}
             row={row}
-            options={optionsByLogin.get(row.login.pos_employee_id) ?? []}
-            saving={savingIds.has(row.login.pos_employee_id)}
+            options={optionsByLogin.get(loginKey(row.login)) ?? []}
+            saving={savingIds.has(loginKey(row.login))}
             canEdit={canEdit}
+            showPosBadge={showPosBadge}
             onEmployeeChange={handleEmployeeChange}
             onEarnsChange={handleEarnsChange}
             onConfirm={handleConfirm}

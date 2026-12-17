@@ -8,15 +8,19 @@ import { Check } from 'lucide-react';
 
 import type { EmployeeOption, LoginMatchRow as LoginMatchRowState } from '@/lib/commissions/loginMatch';
 
+import { loginKey, posLoginTag } from '@/lib/commissions/loginKey';
+
 import { EmployeeCombobox } from './EmployeeCombobox';
+import { PosLoginTag } from './PosLoginTag';
 
 interface LoginMatchRowProps {
   row: LoginMatchRowState;
   options: readonly EmployeeOption[];
   saving: boolean;
   canEdit: boolean;
-  onEmployeeChange: (posEmployeeId: string, employeeId: string | null) => void;
-  onEarnsChange: (posEmployeeId: string, earns: boolean) => void;
+  showPosBadge: boolean;
+  onEmployeeChange: (key: string, employeeId: string | null) => void;
+  onEarnsChange: (key: string, earns: boolean) => void;
   onConfirm: (row: LoginMatchRowState) => void;
 }
 
@@ -26,18 +30,23 @@ export const LoginMatchRow = memo(function LoginMatchRow({
   options,
   saving,
   canEdit,
+  showPosBadge,
   onEmployeeChange,
   onEarnsChange,
   onConfirm,
 }: Readonly<LoginMatchRowProps>) {
-  const posId = row.login.pos_employee_id;
-  const baseId = `login-${posId.replace(/[^a-zA-Z0-9]+/g, '-')}`;
+  const key = loginKey(row.login);
+  const baseId = `login-${key.replace(/[^a-zA-Z0-9]+/g, '-')}`;
   const switchId = `${baseId}-earns`;
 
   return (
     <div className="space-y-3 p-4 rounded-xl border border-border/40 bg-background">
       <p className="text-[14px] font-medium text-foreground">
-        {row.name} <span className="text-[13px] font-normal text-muted-foreground">· Focus #{posId}</span>
+        {row.name} <PosLoginTag login={row.login} showBadge={showPosBadge} />
+      </p>
+      <p className="text-[13px] text-muted-foreground">
+        {row.login.line_count} {row.login.line_count === 1 ? 'sale' : 'sales'}
+        {row.login.last_sale_date ? `, last on ${row.login.last_sale_date}` : ''}
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-[200px] flex-1">
@@ -45,9 +54,9 @@ export const LoginMatchRow = memo(function LoginMatchRow({
             id={`${baseId}-employee`}
             options={options}
             value={row.employeeId}
-            onChange={(employeeId) => onEmployeeChange(posId, employeeId)}
+            onChange={(employeeId) => onEmployeeChange(key, employeeId)}
             disabled={!canEdit || saving}
-            ariaLabel={`Employee for ${row.name}`}
+            ariaLabel={`Employee for ${row.name} (${posLoginTag(row.login)})`}
           />
         </div>
         {row.showSuggested && (
@@ -78,7 +87,7 @@ export const LoginMatchRow = memo(function LoginMatchRow({
         <Switch
           id={switchId}
           checked={row.earnsCommission}
-          onCheckedChange={(checked) => onEarnsChange(posId, checked)}
+          onCheckedChange={(checked) => onEarnsChange(key, checked)}
           disabled={!canEdit || saving}
           className="data-[state=checked]:bg-foreground"
         />

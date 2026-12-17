@@ -2,7 +2,7 @@
 -- Test: restaurant_hour_exceptions table, constraints, grants, and RLS
 --
 -- Design: docs/superpowers/specs/2026-11-28-restaurant-hour-exceptions-design.md
--- Migration under test: supabase/migrations/20261214120000_restaurant_hour_exceptions.sql
+-- Migration under test: supabase/migrations/20261217120000_restaurant_hour_exceptions.sql
 --
 -- Fixture namespace: UUIDs that start with 7e000000-...
 -- Dates are relative to current_date (lesson 2026-04-21).

@@ -417,4 +417,116 @@ describe('overtimeCalculations', () => {
       expect(result.pay.overtimePay).toBe(12 * 1500 * 1.5);
     });
   });
+
+  describe('commission OT premium (D7)', () => {
+    const fiveNineHourDays = {
+      '2026-03-02': 9, '2026-03-03': 9, '2026-03-04': 9, '2026-03-05': 9, '2026-03-06': 9,
+    };
+
+    it('adds the weekly OT premium to overtimePay', () => {
+      // 45 h, $450 commission -> $10.00/h commission rate. 5 OT h x 0.5 x 1000 = 2500.
+      const result = calculateEmployeeOvertime({
+        dailyHours: fiveNineHourDays,
+        isExempt: false,
+        hourlyRateCents: 1500,
+        totalTipsCents: 0,
+        adjustments: [],
+        commissionCents: 45000,
+      });
+      expect(result.hours.weeklyOvertimeHours).toBe(5);
+      expect(result.pay.regularPay).toBe(60000);
+      expect(result.pay.commissionOtPremium).toBe(2500);
+      expect(result.pay.overtimePay).toBe(11250 + 2500);
+      expect(result.pay.doubleTimePay).toBe(0);
+      expect(result.pay.totalGrossPay).toBe(60000 + 11250 + 2500);
+    });
+
+    it('adds the daily OT premium to overtimePay', () => {
+      const hours: OvertimeResult = { regularHours: 40, weeklyOvertimeHours: 0, dailyOvertimeHours: 5, doubleTimeHours: 0 };
+      const result = calculateOvertimePay(hours, 2000, 0, DEFAULT_OVERTIME_RULES, 45000);
+      expect(result.commissionOtPremium).toBe(2500);
+      expect(result.overtimePay).toBe(15000 + 2500);
+      expect(result.doubleTimePay).toBe(0);
+    });
+
+    it('rounds the weekly and daily OT parts once, as one sum', () => {
+      // Rate = 10000 / 45 = 222.22/h. (2 x 0.5 + 3 x 0.5) x 222.22 = 555.56 -> 556.
+      const hours: OvertimeResult = { regularHours: 40, weeklyOvertimeHours: 2, dailyOvertimeHours: 3, doubleTimeHours: 0 };
+      const result = calculateOvertimePay(hours, 1500, 0, DEFAULT_OVERTIME_RULES, 10000);
+      expect(result.commissionOtPremium).toBe(556);
+      expect(result.overtimePay).toBe(2 * 1500 * 1.5 + 3 * 1500 * 1.5 + 556);
+    });
+
+    it('adds the double-time premium to doubleTimePay', () => {
+      // 14 h, $140 commission -> $10.00/h. OT: 4 x 0.5 x 1000 = 2000. DT: 2 x 1.0 x 1000 = 2000.
+      const hours: OvertimeResult = { regularHours: 8, weeklyOvertimeHours: 0, dailyOvertimeHours: 4, doubleTimeHours: 2 };
+      const rules: OvertimeRules = { ...DEFAULT_OVERTIME_RULES, dailyThresholdHours: 8, dailyDoubleThresholdHours: 12 };
+      const result = calculateOvertimePay(hours, 1500, 0, rules, 14000);
+      expect(result.overtimePay).toBe(9000 + 2000);
+      expect(result.doubleTimePay).toBe(6000 + 2000);
+      expect(result.commissionOtPremium).toBe(4000);
+      expect(result.totalGrossPay).toBe(12000 + 11000 + 8000);
+    });
+
+    it('gives no premium to an exempt employee', () => {
+      const result = calculateEmployeeOvertime({
+        dailyHours: { ...fiveNineHourDays, '2026-03-07': 5 },
+        isExempt: true,
+        hourlyRateCents: 1500,
+        totalTipsCents: 0,
+        adjustments: [],
+        commissionCents: 50000,
+      });
+      expect(result.pay.commissionOtPremium).toBe(0);
+      expect(result.pay.overtimePay).toBe(0);
+      expect(result.pay.doubleTimePay).toBe(0);
+      expect(result.pay.totalGrossPay).toBe(50 * 1500);
+    });
+
+    it('gives no premium and no NaN when there are zero hours', () => {
+      const hours: OvertimeResult = { regularHours: 0, weeklyOvertimeHours: 0, dailyOvertimeHours: 0, doubleTimeHours: 0 };
+      const result = calculateOvertimePay(hours, 1500, 0, DEFAULT_OVERTIME_RULES, 10000);
+      expect(result.commissionOtPremium).toBe(0);
+      expect(result.overtimePay).toBe(0);
+      expect(result.doubleTimePay).toBe(0);
+      expect(result.totalGrossPay).toBe(0);
+    });
+
+    it('applies the premium when excludeTipsFromOtRate is true', () => {
+      const hours: OvertimeResult = { regularHours: 40, weeklyOvertimeHours: 5, dailyOvertimeHours: 0, doubleTimeHours: 0 };
+      const rules: OvertimeRules = { ...DEFAULT_OVERTIME_RULES, excludeTipsFromOtRate: true };
+      const result = calculateOvertimePay(hours, 1500, 45000, rules, 45000);
+      expect(result.commissionOtPremium).toBe(2500);
+      expect(result.overtimePay).toBe(11250 + 2500);
+    });
+
+    it('keeps the premium apart from the tip rate when excludeTipsFromOtRate is false', () => {
+      // Tips raise the OT base rate to 2500/h. The premium uses the commission rate only.
+      const hours: OvertimeResult = { regularHours: 40, weeklyOvertimeHours: 5, dailyOvertimeHours: 0, doubleTimeHours: 0 };
+      const rules: OvertimeRules = { ...DEFAULT_OVERTIME_RULES, excludeTipsFromOtRate: false };
+      const result = calculateOvertimePay(hours, 1500, 45000, rules, 45000);
+      expect(result.commissionOtPremium).toBe(2500);
+      expect(result.overtimePay).toBe(5 * 2500 * 1.5 + 2500);
+    });
+
+    it('changes nothing when commissionCents is 0 or omitted', () => {
+      const hours: OvertimeResult = { regularHours: 8, weeklyOvertimeHours: 3, dailyOvertimeHours: 4, doubleTimeHours: 2 };
+      const rules: OvertimeRules = { ...DEFAULT_OVERTIME_RULES, excludeTipsFromOtRate: false };
+      const omitted = calculateOvertimePay(hours, 1500, 9000, rules);
+      const zero = calculateOvertimePay(hours, 1500, 9000, rules, 0);
+      expect(zero).toEqual(omitted);
+      expect(omitted.commissionOtPremium).toBe(0);
+
+      const viaEmployee = calculateEmployeeOvertime({
+        dailyHours: fiveNineHourDays,
+        isExempt: false,
+        hourlyRateCents: 1500,
+        totalTipsCents: 0,
+        adjustments: [],
+      });
+      expect(viaEmployee.pay.commissionOtPremium).toBe(0);
+      expect(viaEmployee.pay.overtimePay).toBe(11250);
+      expect(viaEmployee.pay.totalGrossPay).toBe(71250);
+    });
+  });
 });

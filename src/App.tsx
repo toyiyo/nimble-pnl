@@ -47,6 +47,7 @@ import Unsubscribe from "./pages/Unsubscribe";
 // silently defeat the isolation.
 const ReviewPage = lazy(() => import("./pages/ReviewPage"));
 const ReturningGuests = lazy(() => import("./pages/ReturningGuests"));
+const Goals = lazy(() => import("./pages/Goals"));
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
 import Transactions from "./pages/Transactions";
 import ChartOfAccounts from "./pages/ChartOfAccounts";
@@ -68,6 +69,8 @@ import PrepRecipesEnhanced from "./pages/PrepRecipesEnhanced";
 import TimePunchesManager from "./pages/TimePunchesManager";
 import Payroll from "./pages/Payroll";
 import Labor from "./pages/Labor";
+import Commissions from "./pages/Commissions";
+import { FeatureGate } from "@/components/subscription";
 import Expenses from "./pages/Expenses";
 import PrintChecks from "./pages/PrintChecks";
 import PurchaseOrders from "./pages/PurchaseOrders";
@@ -388,6 +391,23 @@ const App = () => (
           <Route path="/recipes" element={<ProtectedRoute><Recipes /></ProtectedRoute>} />
           <Route path="/prep-recipes" element={<ProtectedRoute><PrepRecipesEnhanced /></ProtectedRoute>} />
           <Route path="/pos-sales" element={<ProtectedRoute><POSSales /></ProtectedRoute>} />
+          <Route
+            path="/goals"
+            element={
+              <ProtectedRoute>
+                <Suspense
+                  fallback={
+                    <div className="p-6 max-w-6xl mx-auto space-y-4">
+                      <Skeleton className="h-10 w-64 rounded-lg" />
+                      <Skeleton className="h-40 rounded-xl" />
+                    </div>
+                  }
+                >
+                  <Goals />
+                </Suspense>
+              </ProtectedRoute>
+            }
+          />
           <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
           <Route path="/inventory" element={<ProtectedRoute><Inventory /></ProtectedRoute>} />
           <Route path="/inventory-audit" element={<ProtectedRoute><InventoryAudit /></ProtectedRoute>} />
@@ -405,6 +425,7 @@ const App = () => (
           <Route path="/kiosk" element={<ProtectedRoute allowStaff={true} noChrome={true}><KioskMode /></ProtectedRoute>} />
           <Route path="/time-punches" element={<ProtectedRoute><TimePunchesManager /></ProtectedRoute>} />
           <Route path="/payroll" element={<ProtectedRoute><Payroll /></ProtectedRoute>} />
+          <Route path="/payroll/commissions" element={<ProtectedRoute><FeatureGate featureKey="payroll"><Commissions /></FeatureGate></ProtectedRoute>} />
           <Route path="/labor" element={<ProtectedRoute><Labor /></ProtectedRoute>} />
           <Route path="/tips" element={<ProtectedRoute><Tips /></ProtectedRoute>} />
           <Route path="/employee/tips" element={<ProtectedRoute allowStaff={true}><EmployeeTips /></ProtectedRoute>} />

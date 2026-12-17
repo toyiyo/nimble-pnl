@@ -12,8 +12,9 @@
  * helpers port `src/lib/schedulePlanTemplates.ts` to the edge code.
  */
 
-import { addDaysToDateStr, firstInstantOfDay, parseWallClock, toBusinessDay, weekStartDateStr } from './labor/restaurantClock.ts';
+import { addDaysToDateStr, toBusinessDay, weekStartDateStr } from './labor/restaurantClock.ts';
 import { fetchAllKeyset, fromTable } from './labor/loaderQuery.ts';
+import { buildTemplateEntry, templateWeekBounds, type TemplateSnapshot } from './weekTemplatePlan.ts';
 import { canonicalArgsHash } from './mcpShiftTemplateTools.ts';
 import {
   diffConflicts,
@@ -57,17 +58,8 @@ const TEMPLATE_COLUMNS = 'id, name, shifts, shift_count, created_at, updated_at'
 const SHIFT_COLUMNS = 'id, employee_id, start_time, end_time, break_duration, status, locked, position, updated_at';
 const DAY_MS = 86_400_000;
 
-/** One element of `schedule_plan_templates.shifts`. */
-export interface TemplateSnapshot {
-  day_offset: number;
-  start_time: string;
-  end_time: string;
-  break_duration: number;
-  position: string;
-  employee_id: string;
-  employee_name: string;
-  notes: string | null;
-}
+export type { TemplateSnapshot };
+export { templateWeekBounds };
 
 interface TemplateRow {
   id: string;
@@ -93,15 +85,6 @@ export interface TemplateShiftInsert {
 // Time helpers (port of src/lib/schedulePlanTemplates.ts)
 // ---------------------------------------------------------------------------
 
-function parseStoredTime(time: string): { hhmm: string; seconds: number; sortKey: string } {
-  const match = STORED_TIME_RE.exec(time);
-  if (!match || Number(match[1]) > 23 || Number(match[2]) > 59 || Number(match[3] ?? 0) > 59) {
-    fail('INVALID_ARGUMENTS', 'This template has an invalid shift time.');
-  }
-  const [, hh, mm, ss = '00'] = match;
-  return { hhmm: `${hh}:${mm}`, seconds: Number(ss), sortKey: `${hh}:${mm}:${ss}` };
-}
-
 /** The HH:MM:SS key of a stored time, or the raw text when it is not valid. A read must not fail on it. */
 function clockKey(time: string): string {
   const match = STORED_TIME_RE.exec(time);
@@ -112,45 +95,29 @@ function isValidDayOffset(snap: TemplateSnapshot): boolean {
   return Number.isInteger(snap.day_offset) && snap.day_offset >= 0 && snap.day_offset < DAYS_PER_WEEK;
 }
 
-function toInstant(day: string, time: { hhmm: string; seconds: number }, tz: string): Date {
-  return new Date(Date.parse(parseWallClock(`${day}T${time.hhmm}`, tz)) + time.seconds * 1000);
-}
-
 /**
  * The shifts of a template in the week that starts on `monday`, in `tz`. An
  * entry with a bad `day_offset` is skipped. An end at or before the start ends
- * on the next day. The same rules as `buildShiftsFromTemplate` in the web app.
+ * on the next day. The time math is in `weekTemplatePlan.ts`.
  */
 export function buildShiftsFromTemplate(snapshots: TemplateSnapshot[], monday: string, tz: string): TemplateShiftInsert[] {
   const out: TemplateShiftInsert[] = [];
   snapshots.forEach((snap, index) => {
-    if (!isValidDayOffset(snap)) return;
-    const day = addDaysToDateStr(monday, snap.day_offset);
-    const start = parseStoredTime(snap.start_time);
-    const end = parseStoredTime(snap.end_time);
-    const endDay = end.sortKey <= start.sortKey ? addDaysToDateStr(day, 1) : day;
-    const newStart = toInstant(day, start, tz);
-    const newEnd = toInstant(endDay, end, tz);
-    if (newEnd <= newStart) fail('INVALID_ARGUMENTS', `A template shift has no length on ${day} after the DST change.`);
+    const entry = buildTemplateEntry(snap, monday, tz);
+    if (entry.kind === 'bad_day') return;
+    if (entry.kind === 'invalid_time') fail('INVALID_ARGUMENTS', 'This template has an invalid shift time.');
+    if (entry.kind === 'dst_no_length') fail('INVALID_ARGUMENTS', `A template shift has no length on ${entry.day} after the DST change.`);
     out.push({
       index,
       employee_id: snap.employee_id,
-      start_time: newStart.toISOString(),
-      end_time: newEnd.toISOString(),
+      start_time: entry.start_time,
+      end_time: entry.end_time,
       break_duration: snap.break_duration,
       position: snap.position,
       notes: snap.notes ?? null,
     });
   });
   return out;
-}
-
-/** The restaurant week of `monday`: the first instant of Monday to the last ms before the next Monday. */
-export function templateWeekBounds(monday: string, tz: string): { start: string; end: string } {
-  return {
-    start: firstInstantOfDay(monday, tz).toISOString(),
-    end: new Date(firstInstantOfDay(addDaysToDateStr(monday, DAYS_PER_WEEK), tz).getTime() - 1).toISOString(),
-  };
 }
 
 // ---------------------------------------------------------------------------

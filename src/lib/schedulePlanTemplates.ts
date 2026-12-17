@@ -27,9 +27,17 @@ import {
 export {
   buildTemplateEntry,
   compareTimestamps,
+  loadWeekPlanInput,
+  planWeek,
   templateWeekBounds as templateWeekBoundsForMonday,
+  WeekPlanLoadError,
 } from '../../supabase/functions/_shared/weekTemplatePlan';
-export type { TemplateEntryInstants } from '../../supabase/functions/_shared/weekTemplatePlan';
+export type {
+  FlagView,
+  SkipReason,
+  TemplateEntryInstants,
+  WeekPlan,
+} from '../../supabase/functions/_shared/weekTemplatePlan';
 
 const DAYS_PER_WEEK = 7;
 const INVALID_TIME_MESSAGE = 'This template has an invalid shift time.';

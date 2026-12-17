@@ -26,13 +26,23 @@ CREATE POLICY "Users with view:scheduling read apply records"
 
 -- The executor is SECURITY INVOKER, so it needs this policy. A direct
 -- insert can write a false record. Only a user who can edit every shift can
--- do this, and the record changes only two planner flags (design 7).
+-- do this, and the record changes only two planner flags (design 7). The
+-- template must be a template of the same restaurant: no cross-tenant
+-- reference.
 CREATE POLICY "Users with edit:scheduling insert own apply records"
   ON public.schedule_template_applications
   FOR INSERT
   WITH CHECK (
     public.user_has_capability(restaurant_id, 'edit:scheduling')
     AND applied_by = auth.uid()
+    AND (
+      template_id IS NULL
+      OR EXISTS (
+        SELECT 1 FROM public.schedule_plan_templates t
+        WHERE t.id = template_id
+          AND t.restaurant_id = schedule_template_applications.restaurant_id
+      )
+    )
   );
 
 -- The record is append-only.

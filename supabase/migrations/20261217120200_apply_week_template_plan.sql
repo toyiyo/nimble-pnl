@@ -127,8 +127,10 @@ BEGIN
   FROM public.restaurants r WHERE r.id = p_restaurant_id;
   v_week_start := p_week_start::timestamp AT TIME ZONE v_tz;
   v_week_end   := (p_week_start + 7)::timestamp AT TIME ZONE v_tz;
-  v_read_start := v_week_start - interval '1 day';
-  v_read_end   := v_week_end + interval '1 day';
+  -- Use 24 hours, not 1 day: the loader adds a fixed 24 h, and '1 day'
+  -- follows the session TimeZone across a DST change.
+  v_read_start := v_week_start - interval '24 hours';
+  v_read_end   := v_week_end + interval '24 hours';
 
   v_delete_ids := ARRAY(SELECT jsonb_array_elements_text(v_deletes)::uuid);
   v_change_ids := ARRAY(SELECT (c->>'id')::uuid FROM jsonb_array_elements(v_changes) c);
@@ -136,17 +138,19 @@ BEGIN
 
   -- Step 2: the locks. The same keys and order as mcp_apply_week_template:
   -- the restaurant lock, then the employee activity locks in id order, then
-  -- the shift rows of the read range.
+  -- the shift rows of the read range. Lock only the employees of this
+  -- restaurant, so a caller cannot hold the locks of another tenant. A
+  -- foreign id fails later with 22023 or PT409.
   PERFORM pg_advisory_xact_lock(
     hashtextextended('mcp_apply_week_template:' || p_restaurant_id::text, 0));
   PERFORM pg_advisory_xact_lock(public.employee_activity_lock_key(x.employee_id))
   FROM (
-    SELECT DISTINCT employee_id FROM (
+    SELECT DISTINCT u.employee_id FROM (
       SELECT (i->>'employee_id')::uuid AS employee_id FROM jsonb_array_elements(v_inserts) i
       UNION
       SELECT (e->>'id')::uuid FROM jsonb_array_elements(v_exp_employees) e
     ) u
-    WHERE employee_id IS NOT NULL
+    JOIN public.employees emp ON emp.id = u.employee_id AND emp.restaurant_id = p_restaurant_id
     ORDER BY 1
   ) x;
   PERFORM 1 FROM public.shifts s
@@ -239,7 +243,7 @@ BEGIN
     CROSS JOIN LATERAL (SELECT
       CASE WHEN c ? 'start_time' THEN (c->>'start_time')::timestamptz ELSE s.start_time END AS start_time,
       CASE WHEN c ? 'end_time' THEN (c->>'end_time')::timestamptz ELSE s.end_time END AS end_time,
-      CASE WHEN c ? 'break_duration' THEN (c->>'break_duration')::int ELSE s.break_duration END AS break_duration
+      CASE WHEN c ? 'break_duration' THEN coalesce((c->>'break_duration')::int, 0) ELSE s.break_duration END AS break_duration
     ) n
     WHERE n.start_time < v_week_start OR n.start_time >= v_week_end
        OR n.end_time <= n.start_time
@@ -275,7 +279,7 @@ BEGIN
   UPDATE public.shifts s SET
     start_time     = CASE WHEN c ? 'start_time' THEN (c->>'start_time')::timestamptz ELSE s.start_time END,
     end_time       = CASE WHEN c ? 'end_time' THEN (c->>'end_time')::timestamptz ELSE s.end_time END,
-    break_duration = CASE WHEN c ? 'break_duration' THEN (c->>'break_duration')::int ELSE s.break_duration END,
+    break_duration = CASE WHEN c ? 'break_duration' THEN coalesce((c->>'break_duration')::int, 0) ELSE s.break_duration END,
     position       = CASE WHEN c ? 'position' THEN c->>'position' ELSE s.position END,
     notes          = CASE WHEN c ? 'notes' THEN c->>'notes' ELSE s.notes END
   FROM jsonb_array_elements(v_changes) c

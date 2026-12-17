@@ -16,6 +16,7 @@ import { Copy, AlertTriangle, Save, Trash2, Layers } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useSchedulePlanTemplates, MAX_SCHEDULE_PLAN_TEMPLATES } from '@/hooks/useSchedulePlanTemplates';
 import { getMondayOfWeek, getWeekEnd } from '@/hooks/useShiftPlanner';
+import { useBlockCloseWhile } from '@/hooks/useBlockCloseWhile';
 
 import type { Shift, SchedulePlanTemplate } from '@/types/scheduling';
 
@@ -146,9 +147,11 @@ export function CopyWeekDialog({
     onConfirm(targetMonday);
   }, [targetMonday, onConfirm]);
 
+  // The dialog does not close while a template apply runs.
+  const closeGuard = useBlockCloseWhile(applyBusy);
+
   const handleOpenChange = useCallback((nextOpen: boolean) => {
-    // The dialog does not close while a template apply runs.
-    if (!nextOpen && applyBusy) return;
+    if (closeGuard.blocksClose(nextOpen)) return;
     if (!nextOpen) {
       setSelectedDate(undefined);
       setTargetShiftCount(null);
@@ -159,7 +162,7 @@ export function CopyWeekDialog({
       setTemplateName('');
     }
     onOpenChange(nextOpen);
-  }, [onOpenChange, applyBusy]);
+  }, [onOpenChange, closeGuard]);
 
   // --- Save template ---
   const handleSaveTemplate = useCallback(() => {
@@ -206,8 +209,7 @@ export function CopyWeekDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className="max-w-md max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40"
-        onEscapeKeyDown={(e) => applyBusy && e.preventDefault()}
-        onInteractOutside={(e) => applyBusy && e.preventDefault()}
+        {...closeGuard.contentProps}
       >
         {/* Header */}
         <DialogHeader className="sticky top-0 z-10 bg-background px-6 pt-6 pb-4 border-b border-border/40">

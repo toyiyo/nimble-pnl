@@ -1,10 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
-import {
-  buildShiftsFromTemplate,
-  runWeekTemplateTool,
-  templateWeekBounds,
-} from '../../supabase/functions/_shared/mcpWeekTemplateTools';
+import { runWeekTemplateTool } from '../../supabase/functions/_shared/mcpWeekTemplateTools';
+import { buildTemplateEntry, templateWeekBounds } from '../../supabase/functions/_shared/weekTemplatePlan';
 import { TEMPLATE_MAX_ENTRIES } from '../../supabase/functions/_shared/mcpWebToolLimits';
 import type { WebToolContext } from '../../supabase/functions/_shared/mcpWriteFlow';
 import { makeFakeSupabase, type FakeOptions, type Row } from './helpers/fakeMcpSupabase';
@@ -72,18 +69,27 @@ async function previewThenConfirm(fake: ReturnType<typeof setup>, name: string, 
   return { preview, confirm };
 }
 
+/** The instants of each entry in the week of `monday`. Throws when an entry has no instants. */
+function buildAll(snaps: typeof SNAPS, monday: string): Array<{ start_time: string; end_time: string }> {
+  return snaps.map((snap) => {
+    const entry = buildTemplateEntry(snap, monday, TZ);
+    if (entry.kind !== 'ok') throw new Error(entry.kind);
+    return entry;
+  });
+}
+
 describe('week template time helpers', () => {
   it('builds the instants in the restaurant zone, with an overnight end on the next day', () => {
-    const out = buildShiftsFromTemplate(SNAPS, '2026-12-07', TZ);
-    expect(out.map((s) => [s.employee_id, s.start_time, s.end_time])).toEqual([
+    const out = buildAll(SNAPS, '2026-12-07');
+    expect(out.map((s, i) => [SNAPS[i].employee_id, s.start_time, s.end_time])).toEqual([
       [E1, '2026-12-07T15:00:00.000Z', '2026-12-07T23:00:00.000Z'],
       [E2, '2026-12-12T04:00:00.000Z', '2026-12-12T08:00:00.000Z'],
       [E3, '2026-12-09T16:00:00.000Z', '2026-12-09T20:00:00.000Z'],
     ]);
   });
 
-  it('skips a day_offset outside 0..6', () => {
-    expect(buildShiftsFromTemplate([{ ...SNAPS[0], day_offset: 7 }], '2026-12-07', TZ)).toEqual([]);
+  it('gives bad_day for a day_offset outside 0..6', () => {
+    expect(buildTemplateEntry({ ...SNAPS[0], day_offset: 7 }, '2026-12-07', TZ)).toEqual({ kind: 'bad_day' });
   });
 
   it('gives the week bounds from Monday 00:00 to the last ms before the next Monday, in the zone', () => {
@@ -130,7 +136,7 @@ describe('list_week_templates and get_week_template', () => {
     });
     const res = await call(fake, 'get_week_template', { template_id: T1 });
     if (!res.ok) throw new Error('read failed');
-    const built = buildShiftsFromTemplate(snaps, '2026-12-07', TZ);
+    const built = buildAll(snaps, '2026-12-07');
     const nextDay = built.map((b) => b.end_time.slice(0, 10) !== b.start_time.slice(0, 10) || Date.parse(b.end_time) - Date.parse(b.start_time) >= 86_400_000);
     expect((res.data.entries as Row[]).map((e) => e.overnight)).toEqual(nextDay);
     expect((res.data.entries as Row[]).map((e) => e.overnight)).toEqual([true, false]);
@@ -366,6 +372,16 @@ describe('apply_week_template', () => {
       skip: (res.data.skip as Row[]).length,
     });
     expect(fake.recorded.rpcs.filter((r) => r.name !== 'user_has_capability')).toEqual([]);
+  });
+
+  it('gives INVALID_ARGUMENTS for a template with an invalid stored time', async () => {
+    const fake = setup({
+      tables: {
+        schedule_plan_templates: [{ id: T1, restaurant_id: RID, name: 'Bad', shifts: [{ ...SNAPS[0], end_time: 'x' }], shift_count: 1, created_at: '2026-11-01T00:00:00Z', updated_at: STAMP }],
+      },
+    });
+    const res = await call(fake, 'apply_week_template', { ...ARGS, preview: true });
+    expect(res).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'This template has an invalid shift time.' } });
   });
 
   it('takes merge as an alias of fill_gaps and deletes nothing', async () => {

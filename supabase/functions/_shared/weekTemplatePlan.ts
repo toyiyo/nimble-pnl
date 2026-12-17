@@ -15,8 +15,8 @@
 import { chunk, fetchAllKeyset, fromTable } from './labor/loaderQuery.ts';
 import { addDaysToDateStr, firstInstantOfDay, parseWallClock, toBusinessDay } from './labor/restaurantClock.ts';
 
-const DAYS_PER_WEEK = 7;
-const STORED_TIME_RE = /^(\d{2}):(\d{2})(?::(\d{2}))?$/;
+export const DAYS_PER_WEEK = 7;
+export const STORED_TIME_RE = /^(\d{2}):(\d{2})(?::(\d{2}))?$/;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -34,7 +34,7 @@ export interface TemplateSnapshot {
   notes: string | null;
 }
 
-/** One `shifts` row of the read range. `updated_at` and `created_at` are raw server strings. */
+/** One `shifts` row of the read range. `updated_at` and `created_at` are raw server strings, or null on a legacy row. */
 export interface PlanShift {
   id: string;
   employee_id: string;
@@ -46,8 +46,8 @@ export interface PlanShift {
   status: string;
   locked: boolean;
   is_published: boolean;
-  created_at: string;
-  updated_at: string;
+  created_at: string | null;
+  updated_at: string | null;
 }
 
 /** One approved time-off request. The dates are restaurant-local and inclusive. */
@@ -262,6 +262,11 @@ export function compareTimestamps(a: string, b: string): -1 | 0 | 1 {
   return 0;
 }
 
+/** True when `value` is strictly later than `than`. A null stamp (a legacy row) is not later. */
+function isLaterThan(value: string | null, than: string): boolean {
+  return value != null && compareTimestamps(value, than) > 0;
+}
+
 function timestampParts(value: string): { ms: number; micros: number } {
   const match = TS_RE.exec(value.trim());
   if (!match) {
@@ -358,7 +363,7 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
     templateEmployeeIds.add(snap.employee_id);
     const built = buildTemplateEntry(snap, monday, tz);
     if (built.kind === 'bad_day') return;
-    if (built.kind === 'invalid_time') throw new Error('This template has an invalid shift time.');
+    if (built.kind === 'invalid_time') throw new WeekPlanLoadError('INVALID_TEMPLATE', 'This template has an invalid shift time.');
     const skipAs = (reason: SkipReason, shiftId?: string) =>
       skip.push({ index, employee_id: snap.employee_id, employee_name: nameOf(snap.employee_id) || snap.employee_name, day: built.day, reason, ...(shiftId ? { shift_id: shiftId } : {}) });
     if (!employees.get(snap.employee_id)?.is_active) return skipAs('employee_inactive');
@@ -373,7 +378,8 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
         day: built.day,
         start_time: built.start_time,
         end_time: built.end_time,
-        break_duration: snap.break_duration,
+        // A legacy entry can have a null break. The executor inserts 0, so plan with 0.
+        break_duration: snap.break_duration ?? 0,
         position: snap.position,
         notes: snap.notes ?? null,
       },
@@ -448,7 +454,7 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
   const lost = [...deletes, ...changes.map((c) => c.shift)].sort(byStartThenId);
   const last = input.lastApply;
   const editedAfterApply = last
-    ? lost.filter((s) => compareTimestamps(s.created_at, last.applied_at) > 0 || compareTimestamps(s.updated_at, last.applied_at) > 0)
+    ? lost.filter((s) => isLaterThan(s.created_at, last.applied_at) || isLaterThan(s.updated_at, last.applied_at))
     : [];
   const timeOffCover = lost.filter((s) => hasTimeOff(s.employee_id, shiftDay.get(s.id) as string));
   const lastSlots = new Set(last?.slots ?? []);
@@ -538,9 +544,13 @@ type WeekPlanClient = Parameters<typeof fromTable>[0];
 /** The input of `planWeek` that the database gives. The caller adds the mode and the time off rule. */
 export type WeekPlanLoad = Omit<WeekPlanInput, 'mode' | 'timeOff'>;
 
-export type WeekPlanLoadErrorCode = 'NOT_FOUND' | 'CAPPED' | 'QUERY';
+export type WeekPlanLoadErrorCode = 'NOT_FOUND' | 'CAPPED' | 'QUERY' | 'INVALID_TEMPLATE';
 
-/** A failure of `loadWeekPlanInput`. `CAPPED` means that a read is not complete. */
+/**
+ * A failure of `loadWeekPlanInput` or `planWeek`. `CAPPED` means that a read
+ * is not complete. `INVALID_TEMPLATE` means that a template entry has an
+ * invalid stored time.
+ */
 export class WeekPlanLoadError extends Error {
   readonly code: WeekPlanLoadErrorCode;
   constructor(code: WeekPlanLoadErrorCode, message: string, options?: { cause?: unknown }) {

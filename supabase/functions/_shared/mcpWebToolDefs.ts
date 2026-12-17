@@ -132,7 +132,7 @@ export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
     description:
       'Make the shifts of a week template in one week, as the Week Templates tab does. replace makes the week match ' +
       'the template: it adds, changes and deletes shifts. fill_gaps adds only the missing shifts. Locked shifts, ' +
-      'shifts with a time punch, and shifts in a trade do not change. The preview lists add, change, delete and skip, ' +
+      'shifts with a time punch, and shifts in a trade stay as they are. The preview lists add, change, delete and skip, ' +
       'the flags, and the employees to notify. publish_week sends the messages. ' +
       `A template with more than ${TEMPLATE_MAX_ENTRIES} entries is refused. The new shifts are drafts. ${WRITE_STEPS}`,
     parameters: {

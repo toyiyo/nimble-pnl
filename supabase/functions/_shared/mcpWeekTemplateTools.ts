@@ -15,11 +15,11 @@
 
 import { addDaysToDateStr, toBusinessDay, weekStartDateStr } from './labor/restaurantClock.ts';
 import {
-  buildTemplateEntry,
+  DAYS_PER_WEEK,
   loadWeekPlanInput,
   planChangeCount,
   planWeek,
-  templateWeekBounds,
+  STORED_TIME_RE,
   WeekPlanLoadError,
   type PlanMode,
   type TemplateSnapshot,
@@ -53,12 +53,9 @@ import {
   type WebToolContext,
 } from './mcpWriteFlow.ts';
 
-const DAYS_PER_WEEK = 7;
-const STORED_TIME_RE = /^(\d{2}):(\d{2})(?::(\d{2}))?$/;
 const TEMPLATE_COLUMNS = 'id, name, shifts, shift_count, created_at, updated_at';
 
 export type { TemplateSnapshot };
-export { templateWeekBounds };
 
 interface TemplateRow {
   id: string;
@@ -67,17 +64,6 @@ interface TemplateRow {
   shift_count: number;
   created_at: string;
   updated_at: string;
-}
-
-/** One shift of `buildShiftsFromTemplate`. */
-export interface TemplateShiftInsert {
-  index: number;
-  employee_id: string;
-  start_time: string;
-  end_time: string;
-  break_duration: number;
-  position: string;
-  notes: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -92,31 +78,6 @@ function clockKey(time: string): string {
 
 function isValidDayOffset(snap: TemplateSnapshot): boolean {
   return Number.isInteger(snap.day_offset) && snap.day_offset >= 0 && snap.day_offset < DAYS_PER_WEEK;
-}
-
-/**
- * The shifts of a template in the week that starts on `monday`, in `tz`. An
- * entry with a bad `day_offset` is skipped. An end at or before the start ends
- * on the next day. The time math is in `weekTemplatePlan.ts`.
- */
-export function buildShiftsFromTemplate(snapshots: TemplateSnapshot[], monday: string, tz: string): TemplateShiftInsert[] {
-  const out: TemplateShiftInsert[] = [];
-  snapshots.forEach((snap, index) => {
-    const entry = buildTemplateEntry(snap, monday, tz);
-    if (entry.kind === 'bad_day') return;
-    if (entry.kind === 'invalid_time') fail('INVALID_ARGUMENTS', 'This template has an invalid shift time.');
-    if (entry.kind === 'dst_no_length') fail('INVALID_ARGUMENTS', `A template shift has no length on ${entry.day} after the DST change.`);
-    out.push({
-      index,
-      employee_id: snap.employee_id,
-      start_time: entry.start_time,
-      end_time: entry.end_time,
-      break_duration: snap.break_duration,
-      position: snap.position,
-      notes: snap.notes ?? null,
-    });
-  });
-  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -164,7 +125,7 @@ function entryView(snap: TemplateSnapshot, index: number, employees: Map<string,
     day: DAY_NAMES[snap.day_offset] ?? null,
     start: hhmmOf(snap.start_time),
     end: hhmmOf(snap.end_time),
-    // Compare the clock values, as buildShiftsFromTemplate does: HH:MM and
+    // Compare the clock values, as buildTemplateEntry does: HH:MM and
     // HH:MM:SS of the same time are equal.
     overnight: clockKey(snap.end_time) <= clockKey(snap.start_time),
     break_minutes: snap.break_duration,
@@ -489,7 +450,11 @@ async function planTemplateWeek(
     const input = await loadWeekPlanInput(ctx.supabase, ctx.restaurantId, templateId, monday, ctx.tz);
     return planWeek({ ...input, mode, timeOff });
   } catch (error) {
-    if (error instanceof WeekPlanLoadError && error.code === 'NOT_FOUND') fail('NOT_FOUND', `No week template ${templateId} in this restaurant.`);
+    if (error instanceof WeekPlanLoadError) {
+      if (error.code === 'NOT_FOUND') fail('NOT_FOUND', `No week template ${templateId} in this restaurant.`);
+      if (error.code === 'INVALID_TEMPLATE') fail('INVALID_ARGUMENTS', error.message);
+      if (error.code === 'CAPPED') fail('INVALID_ARGUMENTS', `${error.message} Use the Week Templates tab.`);
+    }
     throw error;
   }
 }

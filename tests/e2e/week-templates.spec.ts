@@ -74,7 +74,7 @@ function planCount(scope: Locator, label: string): Locator {
 async function readWeekShifts(page: Page, restaurantId: string, target: WeekTarget) {
   return page.evaluate(
     async ({ restId, y, m, d, tz }) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as any).__supabase; // untyped e2e window global
       const start = new Date(Date.UTC(y, m, d - 1));
       const end = new Date(Date.UTC(y, m, d + 8));
       const { data, error } = await supabase
@@ -90,7 +90,7 @@ async function readWeekShifts(page: Page, restaurantId: string, target: WeekTarg
         const parts = Object.fromEntries(fmt.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
         return { weekday: parts.weekday, hour: Number(parts.hour) };
       };
-      return (data as any[]).map((s) => ({
+      return (data as any[]).map((s) => ({ // untyped e2e query rows
         day: local(s.start_time).weekday,
         start: local(s.start_time).hour,
         end: local(s.end_time).hour,
@@ -234,7 +234,7 @@ test.describe('Week Templates', () => {
             .lt('start_time', end.toISOString())
             .order('start_time');
           if (error) return error.message;
-          const [mon, tue] = data as any[];
+          const [mon, tue] = data as any[]; // untyped e2e query rows
           const newEnd = new Date(new Date(mon.end_time).getTime() + 2 * 3600_000).toISOString();
           const upd = await supabase.from('shifts').update({ end_time: newEnd }).eq('id', mon.id);
           if (upd.error) return upd.error.message;
@@ -305,20 +305,20 @@ test.describe('Week Templates', () => {
     const user = generateTestUser('week-tmpl-copy');
     await signUpAndCreateRestaurant(page, user);
     await exposeSupabaseHelpers(page);
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId()); // untyped e2e window global
     const employees = await page.evaluate(
-      ({ emps, restId }) => (window as any).__insertEmployees(emps, restId),
+      ({ emps, restId }) => (window as any).__insertEmployees(emps, restId), // untyped e2e window global
       {
         emps: [{ name: 'Alice Johnson', position: 'Server', status: 'active', is_active: true, compensation_type: 'hourly', hourly_rate: 1500 }],
         restId: restaurantId,
       },
     );
-    const aliceId = (employees as any[])[0].id;
+    const aliceId = (employees as any[])[0].id; // untyped e2e query rows
 
     // One noon shift on Wednesday of this week, so no zone offset moves its day.
     const seedError = await page.evaluate(
       async ({ restId, empId }) => {
-        const supabase = (window as any).__supabase;
+        const supabase = (window as any).__supabase; // untyped e2e window global
         const now = new Date();
         const day = now.getDay();
         const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (day === 0 ? -6 : 1 - day));
@@ -373,7 +373,7 @@ test.describe('Week Templates', () => {
 
     const count = await page.evaluate(
       async ({ restId, y, m, d }) => {
-        const supabase = (window as any).__supabase;
+        const supabase = (window as any).__supabase; // untyped e2e window global
         const { count, error } = await supabase
           .from('shifts')
           .select('id', { count: 'exact', head: true })

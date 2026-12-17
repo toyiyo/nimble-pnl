@@ -7,7 +7,6 @@ import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 import { getMondayOfWeek } from '@/hooks/useShiftPlanner';
 import {
-  planChangeCount,
   templatePlanErrorMessage,
   useApplyTemplatePlan,
   useWeekTemplatePlan,
@@ -18,10 +17,10 @@ import type { SchedulePlanTemplate, TemplateMergeMode, TemplateTimeOffMode } fro
 
 import { TemplateApplyFields } from '@/components/scheduling/TemplateApplyFields';
 import { WeekTemplatePlanReview } from '@/components/scheduling/WeekTemplates/WeekTemplatePlanReview';
-import { isPastWeek } from '@/lib/schedulePlanTemplates';
+import { isPastWeek, planChangeCount } from '@/lib/schedulePlanTemplates';
 import { formatLocalDate } from '@/lib/shiftInterval';
 
-export type WeekTemplateApplyView = 'pick' | 'planning' | 'plan_error' | 'review' | 'done';
+type WeekTemplateApplyView = 'pick' | 'planning' | 'plan_error' | 'review' | 'done';
 
 const HEADINGS: Record<WeekTemplateApplyView, string> = {
   pick: 'Pick a week',
@@ -36,9 +35,9 @@ const GHOST = 'h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground
 
 function describeResult(r: ApplyWeekTemplatePlanResult): string {
   const parts = [
-    `${r.inserted_count ?? 0} added`,
-    `${r.changed_count ?? 0} changed`,
-    `${r.deleted_count ?? 0} deleted`,
+    `${r.inserted_count} added`,
+    `${r.changed_count} changed`,
+    `${r.deleted_count} deleted`,
   ];
   const trade = r.trade_count ? ` ${r.trade_count} posted for trade.` : '';
   return `${parts.join(', ')}.${trade}`;

@@ -10,13 +10,14 @@
 --   5. An INSERT by a scheduler with applied_by = auth.uid() is accepted.
 --   6. UPDATE and DELETE are refused for authenticated.
 --   7. The index idx_shifts_restaurant_start exists.
+--   8. An INSERT that names a template of another restaurant is refused.
 --
 -- Design: docs/superpowers/specs/2026-11-28-mcp-week-template-tools-design.md (3.2)
 -- Fixture namespace: UUIDs starting with 7a000000-...
 -- ============================================================================
 
 BEGIN;
-SELECT plan(11);
+SELECT plan(13);
 
 SET LOCAL role TO postgres;
 
@@ -50,6 +51,11 @@ INSERT INTO user_restaurants (id, user_id, restaurant_id, role, role_id) VALUES
   ('7a000000-0000-0000-0000-000000000032', '7a000000-0000-0000-0000-000000000012', '7a000000-0000-0000-0000-000000000001', 'collaborator_custom', '7a000000-0000-0000-0000-0000000000c2'),
   ('7a000000-0000-0000-0000-000000000033', '7a000000-0000-0000-0000-000000000013', '7a000000-0000-0000-0000-000000000002', 'collaborator_custom', '7a000000-0000-0000-0000-0000000000c3')
 ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role, role_id = EXCLUDED.role_id;
+
+-- One template at A and one at B, written as postgres.
+INSERT INTO schedule_plan_templates (id, restaurant_id, name, shifts, shift_count) VALUES
+  ('7a000000-0000-0000-0000-000000000051', '7a000000-0000-0000-0000-000000000001', 'Apply Record Template A', '[]'::jsonb, 0),
+  ('7a000000-0000-0000-0000-000000000052', '7a000000-0000-0000-0000-000000000002', 'Apply Record Template B', '[]'::jsonb, 0);
 
 -- One existing record at A, written as postgres.
 INSERT INTO schedule_template_applications (id, restaurant_id, template_id, week_start, mode, applied_by, slots) VALUES
@@ -132,6 +138,20 @@ SELECT throws_ok(
   '42501',
   NULL,
   'a user of another restaurant cannot insert a record'
+);
+
+SELECT throws_ok(
+  $$INSERT INTO schedule_template_applications (restaurant_id, template_id, week_start, mode, applied_by, slots)
+    VALUES ('7a000000-0000-0000-0000-000000000002', '7a000000-0000-0000-0000-000000000051', DATE '2027-01-25', 'replace', '7a000000-0000-0000-0000-000000000013', ARRAY['x'])$$,
+  '42501',
+  NULL,
+  'an insert that names a template of another restaurant is refused'
+);
+
+SELECT lives_ok(
+  $$INSERT INTO schedule_template_applications (restaurant_id, template_id, week_start, mode, applied_by, slots)
+    VALUES ('7a000000-0000-0000-0000-000000000002', '7a000000-0000-0000-0000-000000000052', DATE '2027-01-25', 'replace', '7a000000-0000-0000-0000-000000000013', ARRAY['x'])$$,
+  'an insert that names a template of the same restaurant is accepted'
 );
 
 -- anon has no UPDATE or DELETE grant.

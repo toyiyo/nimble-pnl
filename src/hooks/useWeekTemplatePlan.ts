@@ -8,8 +8,6 @@ import type { WeekPlan } from '@/lib/schedulePlanTemplates';
 
 import { loadWeekPlanInput, planWeek } from '@/lib/schedulePlanTemplates';
 
-export { planChangeCount } from '@/lib/schedulePlanTemplates';
-
 export const WEEK_TEMPLATE_PLAN_STALE_MESSAGE =
   'The schedule changed after this preview. Review the new preview, then apply again.';
 
@@ -50,7 +48,7 @@ export function templatePlanErrorMessage(error: unknown): string {
   return err?.message || 'The template could not be applied. Try again.';
 }
 
-export function isStalePlanError(error: unknown): boolean {
+function isStalePlanError(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'PT409';
 }
 

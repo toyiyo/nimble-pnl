@@ -2,7 +2,7 @@ import { AlertTriangle, ChevronRight, Info } from 'lucide-react';
 
 import type { FlagView, SkipReason, WeekPlan } from '@/lib/schedulePlanTemplates';
 
-import { planChangeCount } from '@/hooks/useWeekTemplatePlan';
+import { planChangeCount } from '@/lib/schedulePlanTemplates';
 import { formatLocalHHMMInTz } from '@/lib/shiftInterval';
 
 /** The maximum rows in one disclosure. So no list needs virtualization. */

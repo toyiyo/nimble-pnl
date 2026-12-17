@@ -10,6 +10,8 @@ import {
 
 import { CalendarPlus } from 'lucide-react';
 
+import { useBlockCloseWhile } from '@/hooks/useBlockCloseWhile';
+
 import type { SchedulePlanTemplate } from '@/types/scheduling';
 
 import { WeekTemplateApplyFlow } from '@/components/scheduling/WeekTemplates/WeekTemplateApplyFlow';
@@ -33,10 +35,11 @@ export function ApplyWeekTemplateDialog({
   onViewWeek,
 }: Readonly<ApplyWeekTemplateDialogProps>) {
   const [busy, setBusy] = useState(false);
-
   // The dialog does not close while the apply runs.
+  const closeGuard = useBlockCloseWhile(busy);
+
   const handleOpenChange = (next: boolean) => {
-    if (!next && busy) return;
+    if (closeGuard.blocksClose(next)) return;
     onOpenChange(next);
   };
 
@@ -44,8 +47,7 @@ export function ApplyWeekTemplateDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className="max-w-md max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40"
-        onEscapeKeyDown={(e) => busy && e.preventDefault()}
-        onInteractOutside={(e) => busy && e.preventDefault()}
+        {...closeGuard.contentProps}
       >
         <DialogHeader className="sticky top-0 z-10 bg-background px-6 pt-6 pb-4 border-b border-border/40">
           <div className="flex items-center gap-3">

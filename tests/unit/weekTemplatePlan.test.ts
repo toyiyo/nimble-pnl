@@ -357,6 +357,22 @@ describe('planWeek flags, notify and expected', () => {
   it('throws on an invalid template time', () => {
     expect(() => planWeek(input({ template: [snap({ end_time: 'x' })] }))).toThrow('invalid shift time');
   });
+
+  it('plans a null template break as 0, so a second replace is empty', () => {
+    const legacy = snap({ break_duration: null as unknown as number });
+    const first = planWeek(input({ template: [legacy] }));
+    expect(first.operations.insert[0].break_duration).toBe(0);
+    const week = applyPlan([], first);
+    const second = planWeek(input({ template: [legacy], shifts: week }));
+    expect(opCount(second)).toBe(0);
+  });
+
+  it('does not throw on a legacy shift with null stamps, and does not flag it', () => {
+    const legacy = shift({ created_at: null, updated_at: null, position: 'Cook' });
+    const plan = planWeek(input({ shifts: [legacy], lastApply: { applied_at: APPLIED_AT, slots: [] } }));
+    expect(plan.operations.change.map((c) => c.id)).toEqual([legacy.id]);
+    expect(plan.flags.edited_after_apply).toEqual([]);
+  });
 });
 
 describe('planWeek idempotency', () => {

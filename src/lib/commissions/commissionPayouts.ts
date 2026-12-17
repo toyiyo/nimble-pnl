@@ -57,11 +57,15 @@ export const UNKNOWN_EMPLOYEE = 'Unknown employee';
 
 /** The count of distinct POS names with unmatched lines, for the no-match banner. */
 export function countUnmatchedNames(lines: readonly CommissionLine[]): number {
-  return new Set(
-      lines
-        .filter((l) => l.status === 'unmatched' && l.pos_employee_id)
-        .map((l) => loginKey({ pos_system: l.pos_system, pos_employee_id: l.pos_employee_id as string })),
-    ).size;
+  const keys = new Set<string>();
+  for (const line of lines) {
+    if (line.status === 'unmatched' && line.pos_employee_id) keys.add(lineLoginKey(line, line.pos_employee_id));
+  }
+  return keys.size;
+}
+
+function lineLoginKey(line: CommissionLine, posEmployeeId: string): string {
+  return loginKey({ pos_system: line.pos_system, pos_employee_id: posEmployeeId });
 }
 
 function toCents(dollars: number): number {
@@ -74,7 +78,7 @@ function posLabel(line: CommissionLine): string {
 }
 
 function posRowKey(line: CommissionLine): string {
-  return `pos:${line.pos_employee_id ? loginKey({ pos_system: line.pos_system, pos_employee_id: line.pos_employee_id }) : ''}`;
+  return `pos:${line.pos_employee_id ? lineLoginKey(line, line.pos_employee_id) : ''}`;
 }
 
 /** The row key and the row name of a line. Paid rows group by employee, other rows by POS login. */

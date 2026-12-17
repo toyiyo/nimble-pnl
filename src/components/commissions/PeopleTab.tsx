@@ -290,19 +290,22 @@ export function PeopleTab({ restaurantId, today, periodStart, canEdit }: Readonl
         Match each POS name to an employee. Turn off the switch for a person who does not earn commission.
       </p>
       <div className="space-y-3">
-        {rows.map((row) => (
-          <PeopleRow
-            key={loginKey(row.login)}
-            row={row}
-            windowLabel={windowLabel}
-            scheduled={scheduledByLogin.get(loginKey(row.login)) ?? null}
-            options={optionsByLogin.get(loginKey(row.login)) ?? []}
-            saving={savingIds.has(loginKey(row.login))}
-            canEdit={canEdit}
-            showPosBadge={showPosBadge}
-            onChange={handleChange}
-          />
-        ))}
+        {rows.map((row) => {
+          const key = loginKey(row.login);
+          return (
+            <PeopleRow
+              key={key}
+              row={row}
+              windowLabel={windowLabel}
+              scheduled={scheduledByLogin.get(key) ?? null}
+              options={optionsByLogin.get(key) ?? []}
+              saving={savingIds.has(key)}
+              canEdit={canEdit}
+              showPosBadge={showPosBadge}
+              onChange={handleChange}
+            />
+          );
+        })}
       </div>
       {pending && (
         <LinkChangeDialog

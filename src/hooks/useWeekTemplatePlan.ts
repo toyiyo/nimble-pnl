@@ -8,6 +8,8 @@ import type { WeekPlan } from '@/lib/schedulePlanTemplates';
 
 import { loadWeekPlanInput, planWeek } from '@/lib/schedulePlanTemplates';
 
+export { planChangeCount } from '@/lib/schedulePlanTemplates';
+
 export const WEEK_TEMPLATE_PLAN_STALE_MESSAGE =
   'The schedule changed after this preview. Review the new preview, then apply again.';
 
@@ -26,6 +28,11 @@ export interface ApplyWeekTemplatePlanResult {
   trade_count: number;
 }
 
+const PLAN_KEY_ROOT = 'week_template_plan';
+
+/** The query keys that an apply makes stale. */
+const APPLY_STALE_KEY_ROOTS = ['shifts', 'employees', 'shift_trades', 'schedule_change_logs', PLAN_KEY_ROOT];
+
 export function weekTemplatePlanKey(
   restaurantId: string | null,
   templateId: string | null,
@@ -33,7 +40,7 @@ export function weekTemplatePlanKey(
   mode: TemplateMergeMode,
   timeOff: TemplateTimeOffMode,
 ) {
-  return ['week_template_plan', restaurantId, templateId, mondayISO, mode, timeOff] as const;
+  return [PLAN_KEY_ROOT, restaurantId, templateId, mondayISO, mode, timeOff] as const;
 }
 
 /** The inline text for an apply or plan error. `22023` keeps the server text. */
@@ -41,11 +48,6 @@ export function templatePlanErrorMessage(error: unknown): string {
   const err = error as { code?: string; message?: string } | null;
   if (err?.code && ERROR_TEXT[err.code]) return ERROR_TEXT[err.code];
   return err?.message || 'The template could not be applied. Try again.';
-}
-
-/** The number of operations the apply writes. */
-export function planChangeCount(plan: WeekPlan): number {
-  return plan.operations.insert.length + plan.operations.change.length + plan.operations.delete.length;
 }
 
 export function isStalePlanError(error: unknown): boolean {
@@ -106,15 +108,13 @@ export function useApplyTemplatePlan(restaurantId: string | null) {
       return data as unknown as ApplyWeekTemplatePlanResult;
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['shifts', restaurantId] });
-      void queryClient.invalidateQueries({ queryKey: ['employees', restaurantId] });
-      void queryClient.invalidateQueries({ queryKey: ['shift_trades', restaurantId] });
-      void queryClient.invalidateQueries({ queryKey: ['schedule_change_logs', restaurantId] });
-      void queryClient.invalidateQueries({ queryKey: ['week_template_plan', restaurantId] });
+      for (const root of APPLY_STALE_KEY_ROOTS) {
+        void queryClient.invalidateQueries({ queryKey: [root, restaurantId] });
+      }
     },
     onError: (error) => {
       if (isStalePlanError(error)) {
-        void queryClient.invalidateQueries({ queryKey: ['week_template_plan', restaurantId] });
+        void queryClient.invalidateQueries({ queryKey: [PLAN_KEY_ROOT, restaurantId] });
       }
     },
   });

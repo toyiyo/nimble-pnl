@@ -28,6 +28,7 @@ export {
   buildTemplateEntry,
   compareTimestamps,
   loadWeekPlanInput,
+  planChangeCount,
   planWeek,
   templateWeekBounds as templateWeekBoundsForMonday,
   WeekPlanLoadError,

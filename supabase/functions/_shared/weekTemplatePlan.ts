@@ -523,6 +523,11 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
   };
 }
 
+/** The number of operations the apply writes. Zero means the week already matches the template. */
+export function planChangeCount(plan: WeekPlan): number {
+  return plan.operations.insert.length + plan.operations.change.length + plan.operations.delete.length;
+}
+
 // ---------------------------------------------------------------------------
 // Loader
 // ---------------------------------------------------------------------------

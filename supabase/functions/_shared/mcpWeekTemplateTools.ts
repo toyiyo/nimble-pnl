@@ -17,6 +17,7 @@ import { addDaysToDateStr, toBusinessDay, weekStartDateStr } from './labor/resta
 import {
   buildTemplateEntry,
   loadWeekPlanInput,
+  planChangeCount,
   planWeek,
   templateWeekBounds,
   WeekPlanLoadError,
@@ -68,7 +69,7 @@ interface TemplateRow {
   updated_at: string;
 }
 
-/** One shift for `apply_schedule_plan_template`. */
+/** One shift of `buildShiftsFromTemplate`. */
 export interface TemplateShiftInsert {
   index: number;
   employee_id: string;
@@ -80,7 +81,7 @@ export interface TemplateShiftInsert {
 }
 
 // ---------------------------------------------------------------------------
-// Time helpers (port of src/lib/schedulePlanTemplates.ts)
+// Time helpers (the time math is in weekTemplatePlan.ts)
 // ---------------------------------------------------------------------------
 
 /** The HH:MM:SS key of a stored time, or the raw text when it is not valid. A read must not fail on it. */
@@ -496,9 +497,6 @@ async function planTemplateWeek(
 /** The hash of what the confirm sends. A different plan at the confirm gives STALE_PREVIEW. */
 const planHash = (plan: WeekPlan): Promise<string> => canonicalArgsHash({ operations: plan.operations, expected: plan.expected });
 
-const isEmptyPlan = (plan: WeekPlan): boolean =>
-  plan.operations.delete.length === 0 && plan.operations.change.length === 0 && plan.operations.insert.length === 0;
-
 const NOTIFY_NOTE =
   'The new shifts are drafts. A changed published shift stays published, so the employee sees the new time now. ' +
   'publish_week sends the messages of the notify list.';
@@ -549,7 +547,7 @@ async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolCont
       if (rows[0].shifts_hash !== (await planHash(plan))) {
         fail('STALE_PREVIEW', 'The schedule changed after the preview. Run the preview again.');
       }
-      if (isEmptyPlan(plan)) {
+      if (planChangeCount(plan) === 0) {
         return { ...head, changed: false, message: 'This week already matches the template. Nothing changed.' };
       }
       // The executor locks the restaurant and checks `expected` again, so a

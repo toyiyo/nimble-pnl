@@ -8,7 +8,7 @@ import { WeekTemplatePlanReview } from '@/components/scheduling/WeekTemplates/We
 function basePlan(): WeekPlan {
   return {
     mode: 'replace',
-    operations: { delete: [], change: [], insert: [], slots: [] },
+    operations: { delete: [], change: [], insert: [], slots: [], keep: [] },
     expected: { shifts: [], time_off: [], employees: [] },
     add: [],
     change: [],

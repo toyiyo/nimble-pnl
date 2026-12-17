@@ -28,7 +28,7 @@ import type { WeekPlan } from '@/lib/schedulePlanTemplates';
 
 const PLAN = {
   mode: 'replace',
-  operations: { delete: ['s-1'], change: [], insert: [], slots: [] },
+  operations: { delete: ['s-1'], change: [], insert: [], slots: [], keep: [] },
   expected: { shifts: [{ id: 's-1', updated_at: '2026-12-01T00:00:00Z' }], time_off: [], employees: [] },
   add: [],
   change: [],

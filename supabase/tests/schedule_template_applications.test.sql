@@ -11,13 +11,14 @@
 --   6. UPDATE and DELETE are refused for authenticated.
 --   7. The index idx_shifts_restaurant_start exists.
 --   8. An INSERT that names a template of another restaurant is refused.
+--   9. The column written is jsonb NOT NULL (design revision 4).
 --
 -- Design: docs/superpowers/specs/2026-11-28-mcp-week-template-tools-design.md (3.2)
 -- Fixture namespace: UUIDs starting with 7a000000-...
 -- ============================================================================
 
 BEGIN;
-SELECT plan(13);
+SELECT plan(15);
 
 SET LOCAL role TO postgres;
 
@@ -58,11 +59,16 @@ INSERT INTO schedule_plan_templates (id, restaurant_id, name, shifts, shift_coun
   ('7a000000-0000-0000-0000-000000000052', '7a000000-0000-0000-0000-000000000002', 'Apply Record Template B', '[]'::jsonb, 0);
 
 -- One existing record at A, written as postgres.
-INSERT INTO schedule_template_applications (id, restaurant_id, template_id, week_start, mode, applied_by, slots) VALUES
-  ('7a000000-0000-0000-0000-000000000041', '7a000000-0000-0000-0000-000000000001', NULL, DATE '2027-01-04', 'replace', '7a000000-0000-0000-0000-000000000011', ARRAY['slot-a']);
+INSERT INTO schedule_template_applications (id, restaurant_id, template_id, week_start, mode, applied_by, slots, written) VALUES
+  ('7a000000-0000-0000-0000-000000000041', '7a000000-0000-0000-0000-000000000001', NULL, DATE '2027-01-04', 'replace', '7a000000-0000-0000-0000-000000000011', ARRAY['slot-a'], '[]');
 
 SELECT has_index('public', 'shifts', 'idx_shifts_restaurant_start', ARRAY['restaurant_id', 'start_time'],
   'shifts has idx_shifts_restaurant_start on (restaurant_id, start_time)');
+
+SELECT col_type_is('public', 'schedule_template_applications', 'written', 'jsonb',
+  'written is jsonb');
+SELECT col_not_null('public', 'schedule_template_applications', 'written',
+  'written is NOT NULL');
 
 -- ---------------------------------------------------------------------------
 -- RLS as authenticated
@@ -79,16 +85,16 @@ SELECT is(
 );
 
 SELECT throws_ok(
-  $$INSERT INTO schedule_template_applications (restaurant_id, week_start, mode, applied_by, slots)
-    VALUES ('7a000000-0000-0000-0000-000000000001', DATE '2027-01-11', 'replace', '7a000000-0000-0000-0000-000000000012', ARRAY['x'])$$,
+  $$INSERT INTO schedule_template_applications (restaurant_id, week_start, mode, applied_by, slots, written)
+    VALUES ('7a000000-0000-0000-0000-000000000001', DATE '2027-01-11', 'replace', '7a000000-0000-0000-0000-000000000012', ARRAY['x'], '[]')$$,
   '42501',
   NULL,
   'an insert with applied_by of another user is refused'
 );
 
 SELECT lives_ok(
-  $$INSERT INTO schedule_template_applications (restaurant_id, week_start, mode, applied_by, slots)
-    VALUES ('7a000000-0000-0000-0000-000000000001', DATE '2027-01-11', 'fill_gaps', '7a000000-0000-0000-0000-000000000011', ARRAY['x'])$$,
+  $$INSERT INTO schedule_template_applications (restaurant_id, week_start, mode, applied_by, slots, written)
+    VALUES ('7a000000-0000-0000-0000-000000000001', DATE '2027-01-11', 'fill_gaps', '7a000000-0000-0000-0000-000000000011', ARRAY['x'], '[]')$$,
   'a scheduler inserts a record with applied_by = auth.uid()'
 );
 
@@ -116,8 +122,8 @@ SELECT is(
 );
 
 SELECT throws_ok(
-  $$INSERT INTO schedule_template_applications (restaurant_id, week_start, mode, applied_by, slots)
-    VALUES ('7a000000-0000-0000-0000-000000000001', DATE '2027-01-18', 'replace', '7a000000-0000-0000-0000-000000000012', ARRAY['x'])$$,
+  $$INSERT INTO schedule_template_applications (restaurant_id, week_start, mode, applied_by, slots, written)
+    VALUES ('7a000000-0000-0000-0000-000000000001', DATE '2027-01-18', 'replace', '7a000000-0000-0000-0000-000000000012', ARRAY['x'], '[]')$$,
   '42501',
   NULL,
   'an insert without edit:scheduling is refused'
@@ -133,24 +139,24 @@ SELECT is(
 );
 
 SELECT throws_ok(
-  $$INSERT INTO schedule_template_applications (restaurant_id, week_start, mode, applied_by, slots)
-    VALUES ('7a000000-0000-0000-0000-000000000001', DATE '2027-01-25', 'replace', '7a000000-0000-0000-0000-000000000013', ARRAY['x'])$$,
+  $$INSERT INTO schedule_template_applications (restaurant_id, week_start, mode, applied_by, slots, written)
+    VALUES ('7a000000-0000-0000-0000-000000000001', DATE '2027-01-25', 'replace', '7a000000-0000-0000-0000-000000000013', ARRAY['x'], '[]')$$,
   '42501',
   NULL,
   'a user of another restaurant cannot insert a record'
 );
 
 SELECT throws_ok(
-  $$INSERT INTO schedule_template_applications (restaurant_id, template_id, week_start, mode, applied_by, slots)
-    VALUES ('7a000000-0000-0000-0000-000000000002', '7a000000-0000-0000-0000-000000000051', DATE '2027-01-25', 'replace', '7a000000-0000-0000-0000-000000000013', ARRAY['x'])$$,
+  $$INSERT INTO schedule_template_applications (restaurant_id, template_id, week_start, mode, applied_by, slots, written)
+    VALUES ('7a000000-0000-0000-0000-000000000002', '7a000000-0000-0000-0000-000000000051', DATE '2027-01-25', 'replace', '7a000000-0000-0000-0000-000000000013', ARRAY['x'], '[]')$$,
   '42501',
   NULL,
   'an insert that names a template of another restaurant is refused'
 );
 
 SELECT lives_ok(
-  $$INSERT INTO schedule_template_applications (restaurant_id, template_id, week_start, mode, applied_by, slots)
-    VALUES ('7a000000-0000-0000-0000-000000000002', '7a000000-0000-0000-0000-000000000052', DATE '2027-01-25', 'replace', '7a000000-0000-0000-0000-000000000013', ARRAY['x'])$$,
+  $$INSERT INTO schedule_template_applications (restaurant_id, template_id, week_start, mode, applied_by, slots, written)
+    VALUES ('7a000000-0000-0000-0000-000000000002', '7a000000-0000-0000-0000-000000000052', DATE '2027-01-25', 'replace', '7a000000-0000-0000-0000-000000000013', ARRAY['x'], '[]')$$,
   'an insert that names a template of the same restaurant is accepted'
 );
 

@@ -8,13 +8,23 @@
 --
 -- p_operations: {delete: [id], change: [{id, start_time?, end_time?,
 --   break_duration?, position?, notes?}], insert: [{employee_id, start_time,
---   end_time, break_duration, position, notes, post_for_trade?}], slots?: [text]}
+--   end_time, break_duration, position, notes, post_for_trade?}], slots?: [text],
+--   keep?: [id]}
 -- p_expected:   {shifts: [{id, updated_at}], time_off: [{id, updated_at}],
 --   employees: [{id, is_active}]}
 --
 -- A slot in the apply record is '<employee_id>:<local date>'. The function
 -- adds the slot of each insert and each change. The caller can send more
 -- slots in p_operations.slots (for example, the slots of equal shifts).
+--
+-- keep lists the equal live shifts of the week that the apply keeps. The
+-- apply record column written gets the stored edit tuple of each inserted,
+-- changed and kept shift. The planner uses it for the edited_after_apply flag.
+--
+-- The read range is the shifts with start_time <= week end + 24 h,
+-- end_time >= week start - 24 h and start_time >= week start - 48 h. The
+-- lower bound lets the (restaurant_id, start_time) index bound the scan. The
+-- planner loader (loadWeekPlanInput) uses the same three predicates.
 --
 -- Errors: 42501 (no edit:scheduling), P0002 (template not found), PT409
 -- (the state changed after the dry run), 22023 (an operation is not valid).
@@ -68,14 +78,17 @@ DECLARE
   v_week_end      timestamptz;
   v_read_start    timestamptz;
   v_read_end      timestamptz;
+  v_read_floor    timestamptz;
   v_deletes       jsonb;
   v_changes       jsonb;
   v_inserts       jsonb;
+  v_keeps         jsonb;
   v_exp_shifts    jsonb;
   v_exp_time_off  jsonb;
   v_exp_employees jsonb;
   v_delete_ids    uuid[];
   v_change_ids    uuid[];
+  v_keep_ids      uuid[];
   v_op_ids        uuid[];
   v_inserted_ids  uuid[] := '{}';
   v_trade_ids     uuid[] := '{}';
@@ -84,6 +97,7 @@ DECLARE
   v_elem          jsonb;
   v_new_id        uuid;
   v_application   uuid;
+  v_written       jsonb;
 BEGIN
   -- Step 1: the permission.
   IF public.user_has_capability(p_restaurant_id, 'edit:scheduling') IS NOT TRUE THEN
@@ -104,11 +118,13 @@ BEGIN
   v_deletes       := coalesce(p_operations->'delete', '[]');
   v_changes       := coalesce(p_operations->'change', '[]');
   v_inserts       := coalesce(p_operations->'insert', '[]');
+  v_keeps         := coalesce(p_operations->'keep', '[]');
   v_exp_shifts    := coalesce(p_expected->'shifts', '[]');
   v_exp_time_off  := coalesce(p_expected->'time_off', '[]');
   v_exp_employees := coalesce(p_expected->'employees', '[]');
   IF jsonb_typeof(v_deletes) <> 'array' OR jsonb_typeof(v_changes) <> 'array'
-     OR jsonb_typeof(v_inserts) <> 'array' OR jsonb_typeof(v_exp_shifts) <> 'array'
+     OR jsonb_typeof(v_inserts) <> 'array' OR jsonb_typeof(v_keeps) <> 'array'
+     OR jsonb_typeof(v_exp_shifts) <> 'array'
      OR jsonb_typeof(v_exp_time_off) <> 'array' OR jsonb_typeof(v_exp_employees) <> 'array'
      OR (p_operations ? 'slots' AND jsonb_typeof(p_operations->'slots') <> 'array') THEN
     RAISE EXCEPTION 'Each list in p_operations and p_expected must be an array.' USING ERRCODE = '22023';
@@ -123,6 +139,8 @@ BEGIN
 
   -- The week is [start, end) in the restaurant time zone. The read range is
   -- the week +/- 1 day, with the overlap rule of mcp_apply_week_template.
+  -- A shift that starts before v_read_floor is not in the read range, also
+  -- when it ends after v_read_start (design 7).
   SELECT coalesce(r.timezone, 'America/Chicago') INTO v_tz
   FROM public.restaurants r WHERE r.id = p_restaurant_id;
   v_week_start := p_week_start::timestamp AT TIME ZONE v_tz;
@@ -131,10 +149,12 @@ BEGIN
   -- follows the session TimeZone across a DST change.
   v_read_start := v_week_start - interval '24 hours';
   v_read_end   := v_week_end + interval '24 hours';
+  v_read_floor := v_read_start - interval '24 hours';
 
   v_delete_ids := ARRAY(SELECT jsonb_array_elements_text(v_deletes)::uuid);
   v_change_ids := ARRAY(SELECT (c->>'id')::uuid FROM jsonb_array_elements(v_changes) c);
   v_op_ids     := v_delete_ids || v_change_ids;
+  v_keep_ids   := ARRAY(SELECT jsonb_array_elements_text(v_keeps)::uuid);
 
   -- Step 2: the locks. The same keys and order as mcp_apply_week_template:
   -- the restaurant lock, then the employee activity locks in id order, then
@@ -156,6 +176,7 @@ BEGIN
   PERFORM 1 FROM public.shifts s
   WHERE s.restaurant_id = p_restaurant_id
     AND s.start_time <= v_read_end AND s.end_time >= v_read_start
+    AND s.start_time >= v_read_floor
   ORDER BY s.id
   FOR UPDATE;
 
@@ -171,6 +192,7 @@ BEGIN
     (SELECT s.id, s.updated_at FROM public.shifts s
      WHERE s.restaurant_id = p_restaurant_id
        AND s.start_time <= v_read_end AND s.end_time >= v_read_start
+       AND s.start_time >= v_read_floor
      EXCEPT
      SELECT (e->>'id')::uuid, (e->>'updated_at')::timestamptz FROM jsonb_array_elements(v_exp_shifts) e)
     UNION ALL
@@ -178,7 +200,8 @@ BEGIN
      EXCEPT
      SELECT s.id, s.updated_at FROM public.shifts s
      WHERE s.restaurant_id = p_restaurant_id
-       AND s.start_time <= v_read_end AND s.end_time >= v_read_start)
+       AND s.start_time <= v_read_end AND s.end_time >= v_read_start
+       AND s.start_time >= v_read_floor)
   ) THEN
     RAISE EXCEPTION 'The shifts of the week changed after the dry run.' USING ERRCODE = 'PT409';
   END IF;
@@ -223,6 +246,23 @@ BEGIN
                     WHERE st.offered_shift_id = s.id AND st.status IN ('open', 'pending_approval'));
   IF v_count <> cardinality(v_op_ids) THEN
     RAISE EXCEPTION 'An operation names a shift that is cancelled, pinned or not in the week.' USING ERRCODE = '22023';
+  END IF;
+  -- Each keep id is in expected, is a live shift of the week, and no
+  -- operation names it.
+  IF array_position(v_keep_ids, NULL) IS NOT NULL
+     OR v_keep_ids && v_op_ids
+     OR EXISTS (
+       SELECT 1 FROM unnest(v_keep_ids) k(id)
+       WHERE k.id NOT IN (SELECT (e->>'id')::uuid FROM jsonb_array_elements(v_exp_shifts) e)
+          OR NOT EXISTS (
+            SELECT 1 FROM public.shifts s
+            WHERE s.id = k.id
+              AND s.restaurant_id = p_restaurant_id
+              AND s.status <> 'cancelled'
+              AND s.start_time >= v_week_start AND s.start_time < v_week_end
+          )
+     ) THEN
+    RAISE EXCEPTION 'A keep id is not a live shift of the week, or an operation names it.' USING ERRCODE = '22023';
   END IF;
   -- A change sets only the five fields of the equality tuple.
   IF EXISTS (
@@ -317,6 +357,7 @@ BEGIN
     (SELECT s.id FROM public.shifts s
      WHERE s.restaurant_id = p_restaurant_id
        AND s.start_time <= v_read_end AND s.end_time >= v_read_start
+       AND s.start_time >= v_read_floor
      EXCEPT
      (SELECT (e->>'id')::uuid FROM jsonb_array_elements(v_exp_shifts) e
       EXCEPT SELECT unnest(v_delete_ids)
@@ -328,7 +369,8 @@ BEGIN
      EXCEPT
      SELECT s.id FROM public.shifts s
      WHERE s.restaurant_id = p_restaurant_id
-       AND s.start_time <= v_read_end AND s.end_time >= v_read_start)
+       AND s.start_time <= v_read_end AND s.end_time >= v_read_start
+       AND s.start_time >= v_read_floor)
   ) THEN
     RAISE EXCEPTION 'The shifts of the week changed during the apply.' USING ERRCODE = 'PT409';
   END IF;
@@ -337,7 +379,9 @@ BEGIN
   END IF;
 
   -- Step 7: the apply record. applied_at is now(), the same value as the
-  -- updated_at of the rows that this apply wrote.
+  -- updated_at of the rows that this apply wrote. written holds the edit
+  -- tuple of each inserted, changed and kept shift, as the rows are after
+  -- the writes. jsonb keeps the timestamptz text format of PostgREST.
   v_slots := ARRAY(
     SELECT DISTINCT slot FROM (
       SELECT (i->>'employee_id') || ':' || ((i->>'start_time')::timestamptz AT TIME ZONE v_tz)::date::text AS slot
@@ -350,10 +394,22 @@ BEGIN
     ) u
     ORDER BY slot
   );
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+           'id', s.id,
+           'start_time', s.start_time,
+           'end_time', s.end_time,
+           'break_duration', s.break_duration,
+           'position', s.position,
+           'notes', s.notes) ORDER BY s.id), '[]'::jsonb)
+  INTO v_written
+  FROM public.shifts s
+  WHERE s.restaurant_id = p_restaurant_id
+    AND s.id = ANY (v_change_ids || v_inserted_ids || v_keep_ids)
+    AND s.status <> 'cancelled';
   INSERT INTO public.schedule_template_applications (
-    restaurant_id, template_id, week_start, mode, applied_at, applied_by, slots
+    restaurant_id, template_id, week_start, mode, applied_at, applied_by, slots, written
   ) VALUES (
-    p_restaurant_id, p_template_id, p_week_start, p_mode, now(), auth.uid(), v_slots
+    p_restaurant_id, p_template_id, p_week_start, p_mode, now(), auth.uid(), v_slots, v_written
   )
   RETURNING id INTO v_application;
 

@@ -199,7 +199,10 @@ Steps:
    (expected − deleted) ∪ inserted. Approved time off must still match.
    Else `PT409`, and the transaction rolls back.
 7. Insert a `schedule_template_applications` row. Return the counts and
-   the ids.
+   the ids. `written` gets the stored edit tuple of each inserted, changed
+   and kept shift. The planner sends the ids of the equal shifts that it
+   keeps in `p_operations.keep`. Each keep id must be in `expected`, live,
+   in the week, and not in an operation (else `22023`).
 
 Apply record table:
 

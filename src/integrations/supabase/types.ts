@@ -7164,6 +7164,7 @@ export type Database = {
           slots: string[]
           template_id: string | null
           week_start: string
+          written: Json
         }
         Insert: {
           applied_at?: string
@@ -7174,6 +7175,7 @@ export type Database = {
           slots: string[]
           template_id?: string | null
           week_start: string
+          written: Json
         }
         Update: {
           applied_at?: string
@@ -7184,6 +7186,7 @@ export type Database = {
           slots?: string[]
           template_id?: string | null
           week_start?: string
+          written?: Json
         }
         Relationships: [
           {

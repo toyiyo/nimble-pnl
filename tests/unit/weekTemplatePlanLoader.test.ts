@@ -21,6 +21,11 @@ const MONDAY = '2026-12-21';
 const TZ = 'America/Chicago';
 const READ_START = '2026-12-20T06:00:00.000Z';
 const READ_END = '2026-12-29T06:00:00.000Z';
+// The read start minus 24 hours: the lower bound of start_time.
+const READ_FLOOR = '2026-12-19T06:00:00.000Z';
+const WRITTEN = [
+  { id: 's-in', start_time: '2026-12-21T15:00:00+00:00', end_time: '2026-12-21T23:00:00+00:00', break_duration: 30, position: 'Cook', notes: null },
+];
 
 const templateEntry = {
   day_offset: 0,
@@ -62,6 +67,8 @@ function baseTables(): Record<string, Row[]> {
       shift('s-in', '2026-12-21T15:00:00.000Z', '2026-12-21T23:00:00.000Z'),
       // Starts the day before the week: in the read range.
       shift('s-before', '2026-12-20T07:00:00.000Z', '2026-12-20T12:00:00.000Z', { status: 'cancelled' }),
+      // Overlaps the read start, but starts more than 24 hours before it: not in the read range.
+      shift('s-long', '2026-12-18T00:00:00.000Z', '2026-12-20T12:00:00.000Z'),
       // Ends before the read range.
       shift('s-old', '2026-12-19T07:00:00.000Z', '2026-12-19T12:00:00.000Z'),
       // Starts after the read range.
@@ -90,7 +97,7 @@ function baseTables(): Record<string, Row[]> {
     ],
     schedule_template_applications: [
       { id: 'a1', restaurant_id: REST, week_start: MONDAY, applied_at: '2026-12-05T00:00:00.000001+00:00', slots: ['e1:2026-12-21'] },
-      { id: 'a2', restaurant_id: REST, week_start: MONDAY, applied_at: '2026-12-06T00:00:00.000001+00:00', slots: ['e1:2026-12-22'] },
+      { id: 'a2', restaurant_id: REST, week_start: MONDAY, applied_at: '2026-12-06T00:00:00.000001+00:00', slots: ['e1:2026-12-22'], written: WRITTEN },
       { id: 'a3', restaurant_id: REST, week_start: '2026-12-28', applied_at: '2026-12-07T00:00:00+00:00', slots: [] },
     ],
   };
@@ -130,7 +137,9 @@ describe('loadWeekPlanInput', () => {
       { id: 'e1', name: 'Alma', is_active: true },
       { id: 'e2', name: 'Bea', is_active: false },
     ]);
-    expect(input.lastApply).toEqual({ applied_at: '2026-12-06T00:00:00.000001+00:00', slots: ['e1:2026-12-22'] });
+    expect(input.lastApply).toEqual({ applied_at: '2026-12-06T00:00:00.000001+00:00', slots: ['e1:2026-12-22'], written: WRITTEN });
+    const [apply] = client.recordsFor('schedule_template_applications');
+    expect(String(apply.select).split(',').map((c) => c.trim()).sort()).toEqual(['applied_at', 'slots', 'written']);
   });
 
   it('reads the shifts that overlap the week +/- 1 day, with keyset paging', async () => {
@@ -140,6 +149,7 @@ describe('loadWeekPlanInput', () => {
     expect(filterValue(rec, 'eq', 'restaurant_id')).toBe(REST);
     expect(filterValue(rec, 'lte', 'start_time')).toBe(READ_END);
     expect(filterValue(rec, 'gte', 'end_time')).toBe(READ_START);
+    expect(filterValue(rec, 'gte', 'start_time')).toBe(READ_FLOOR);
     expect(rec.orders.map(([c]) => c)).toEqual(['start_time', 'id']);
     expect(rec.select).not.toContain('*');
     const columns = String(rec.select).split(',').map((c) => c.trim());

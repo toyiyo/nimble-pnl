@@ -1,6 +1,7 @@
 -- Apply record table for apply_week_template_plan.
 -- The executor writes one row per apply. The planner reads the rows to set
--- the edited_after_apply and deleted_day flags.
+-- the edited_after_apply flag (from written) and the deleted_day flag (from
+-- slots).
 -- Design: docs/superpowers/specs/2026-11-28-mcp-week-template-tools-design.md (3.2)
 
 CREATE TABLE public.schedule_template_applications (
@@ -11,7 +12,12 @@ CREATE TABLE public.schedule_template_applications (
   mode          text NOT NULL CHECK (mode IN ('replace', 'fill_gaps')),
   applied_at    timestamptz NOT NULL DEFAULT now(),
   applied_by    uuid REFERENCES auth.users ON DELETE SET NULL,
-  slots         text[] NOT NULL
+  slots         text[] NOT NULL,
+  -- One entry for each live shift of the week that the apply inserts,
+  -- changes or keeps equal: {id, start_time, end_time, break_duration,
+  -- position, notes}, with the stored values. The planner compares these
+  -- edit tuples to set the edited_after_apply flag (design 3.1, revision 4).
+  written       jsonb NOT NULL
 );
 
 CREATE INDEX idx_schedule_template_applications_restaurant_week

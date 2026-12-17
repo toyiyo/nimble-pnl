@@ -192,7 +192,8 @@ The preview gives these fields: `tz`, `template_id`, `template_name`, `week`,
 and `note`.
 
 - `flags.edited_after_apply`: a shift that a user made or changed after the
-  last apply of the week.
+  last apply of the week. The flag compares the times, the break, the
+  position and the notes. A publish or a lock change does not set it.
 - `flags.time_off_cover`: a shift on a day where a template employee has
   approved time off.
 - `flags.deleted_day`: an insert into a slot that the last apply wrote and

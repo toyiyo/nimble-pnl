@@ -65,10 +65,25 @@ export interface PlanEmployee {
   is_active: boolean;
 }
 
+/**
+ * One entry of `schedule_template_applications.written`: the edit tuple of a
+ * shift as the apply stored it. The timestamps are raw server strings.
+ */
+export interface WrittenEntry {
+  id: string;
+  start_time: string;
+  end_time: string;
+  break_duration: number | null;
+  position: string | null;
+  notes: string | null;
+}
+
 /** The latest `schedule_template_applications` row of the week, whatever the template. */
 export interface LastApply {
   applied_at: string;
   slots: string[];
+  /** The inserted, changed and kept-equal shifts of that apply. */
+  written: WrittenEntry[];
 }
 
 export type PlanMode = 'replace' | 'fill_gaps';
@@ -80,7 +95,10 @@ export interface WeekPlanInput {
   mode: PlanMode | 'merge';
   timeOff: 'skip' | 'trade';
   template: TemplateSnapshot[];
-  /** Every shift that overlaps [week start - 1 day, week end + 1 day], all statuses. */
+  /**
+   * Every shift that overlaps [week start - 1 day, week end + 1 day] and
+   * starts at or after week start - 2 days, all statuses.
+   */
   shifts: PlanShift[];
   punchedShiftIds: string[];
   /** Shifts with a trade in `open` or `pending_approval`. */
@@ -124,6 +142,8 @@ export interface PlanOperations {
   change: ChangeOp[];
   insert: InsertOp[];
   slots: string[];
+  /** The equal live shifts that the apply keeps. The executor writes their tuples to `written`. */
+  keep: string[];
 }
 
 export interface PlanExpected {
@@ -262,11 +282,6 @@ export function compareTimestamps(a: string, b: string): -1 | 0 | 1 {
   return 0;
 }
 
-/** True when `value` is strictly later than `than`. A null stamp (a legacy row) is not later. */
-function isLaterThan(value: string | null, than: string): boolean {
-  return value != null && compareTimestamps(value, than) > 0;
-}
-
 function timestampParts(value: string): { ms: number; micros: number } {
   const match = TS_RE.exec(value.trim());
   if (!match) {
@@ -310,6 +325,21 @@ function isEqual(shift: PlanShift, entry: WantedEntry): boolean {
     shift.position === entry.position &&
     shift.break_duration === entry.break_duration &&
     shift.notes === entry.notes
+  );
+}
+
+/**
+ * True when the edit tuple of `shift` equals the `written` entry, with
+ * `IS DISTINCT FROM` semantics: null and '' differ, null and 0 differ. The
+ * timestamps compare as instants.
+ */
+function sameAsWritten(shift: PlanShift, entry: WrittenEntry): boolean {
+  return (
+    compareTimestamps(shift.start_time, entry.start_time) === 0 &&
+    compareTimestamps(shift.end_time, entry.end_time) === 0 &&
+    shift.break_duration === (entry.break_duration ?? null) &&
+    shift.position === (entry.position ?? null) &&
+    shift.notes === (entry.notes ?? null)
   );
 }
 
@@ -390,6 +420,7 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
   const changes: Array<{ shift: PlanShift; entry: WantedEntry }> = [];
   const candidates: WantedEntry[] = [];
   const slots = new Set<string>();
+  const keep: string[] = [];
 
   const slotKeys = new Set([...wantedBySlot.keys(), ...(mode === 'replace' ? shiftsBySlot.keys() : [])]);
   for (const key of [...slotKeys].sort()) {
@@ -399,6 +430,7 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
     for (const entry of wanted) {
       const at = rest.findIndex((s) => isEqual(s, entry));
       if (at >= 0) {
+        keep.push(rest[at].id);
         rest.splice(at, 1);
         slots.add(key);
       } else {
@@ -453,8 +485,14 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
   });
   const lost = [...deletes, ...changes.map((c) => c.shift)].sort(byStartThenId);
   const last = input.lastApply;
+  // A shift with no entry in the last apply, or with another tuple, has a hand edit.
+  // updated_at is not used: a publish or a lock change is not a lost edit.
+  const writtenById = new Map((last?.written ?? []).map((w) => [w.id, w]));
   const editedAfterApply = last
-    ? lost.filter((s) => isLaterThan(s.created_at, last.applied_at) || isLaterThan(s.updated_at, last.applied_at))
+    ? lost.filter((s) => {
+        const entry = writtenById.get(s.id);
+        return !entry || !sameAsWritten(s, entry);
+      })
     : [];
   const timeOffCover = lost.filter((s) => hasTimeOff(s.employee_id, shiftDay.get(s.id) as string));
   const lastSlots = new Set(last?.slots ?? []);
@@ -487,6 +525,7 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
       change: sortedChanges.map(({ shift, entry }) => ({ id: shift.id, ...toChange(entry) })),
       insert: sortedInserts.map((entry) => ({ employee_id: entry.employee_id, ...toChange(entry), post_for_trade: postForTrade(entry) })),
       slots: [...slots].sort(),
+      keep: keep.sort(),
     },
     expected: {
       shifts: [...input.shifts].sort(byId).map((s) => ({ id: s.id, updated_at: s.updated_at })),
@@ -607,11 +646,13 @@ async function pinnedIds(
  *
  * - The template entries of `templateId` in `restaurantId`.
  * - The read range: every shift (all statuses) that overlaps the week
- *   +/- 1 day. This is the read range of `apply_week_template_plan`.
+ *   +/- 1 day and starts at or after the read start - 24 hours. This is
+ *   the read range of `apply_week_template_plan`.
  * - The shift ids with a time punch, and with an active trade.
  * - The approved time off that touches the week.
  * - All employees of the restaurant (every status).
- * - The latest apply record of the week, of any template.
+ * - The latest apply record of the week, of any template, with its slots
+ *   and its written edit tuples.
  *
  * Every list read uses keyset paging. A read that hits the page cap throws
  * `CAPPED`. A missing template throws `NOT_FOUND`. A failed query throws
@@ -639,6 +680,8 @@ export async function loadWeekPlanInput(
     const weekEnd = firstInstantOfDay(addDaysToDateStr(monday, DAYS_PER_WEEK), tz).getTime();
     const readStart = new Date(weekStart - DAY_MS).toISOString();
     const readEnd = new Date(weekEnd + DAY_MS).toISOString();
+    // The lower bound of start_time lets the (restaurant_id, start_time) index bound the scan.
+    const readFloor = new Date(weekStart - 2 * DAY_MS).toISOString();
     const sunday = addDaysToDateStr(monday, DAYS_PER_WEEK - 1);
 
     const [shifts, timeOffs, employees, lastApplyRes] = await Promise.all([
@@ -649,7 +692,8 @@ export async function loadWeekPlanInput(
             .select(PLAN_SHIFT_COLUMNS)
             .eq('restaurant_id', restaurantId)
             .lte('start_time', readEnd)
-            .gte('end_time', readStart),
+            .gte('end_time', readStart)
+            .gte('start_time', readFloor),
         'start_time',
       ),
       readAll<PlanTimeOff, 'id'>(
@@ -669,7 +713,7 @@ export async function loadWeekPlanInput(
         'id',
       ),
       fromTable(client, 'schedule_template_applications')
-        .select('applied_at, slots')
+        .select('applied_at, slots, written')
         .eq('restaurant_id', restaurantId)
         .eq('week_start', monday)
         .order('applied_at', { ascending: false })
@@ -695,7 +739,13 @@ export async function loadWeekPlanInput(
       tradedShiftIds,
       timeOffs,
       employees,
-      lastApply: last ? { applied_at: last.applied_at, slots: Array.isArray(last.slots) ? last.slots : [] } : null,
+      lastApply: last
+        ? {
+            applied_at: last.applied_at,
+            slots: Array.isArray(last.slots) ? last.slots : [],
+            written: Array.isArray(last.written) ? last.written : [],
+          }
+        : null,
     };
   } catch (err) {
     if (err instanceof WeekPlanLoadError) throw err;

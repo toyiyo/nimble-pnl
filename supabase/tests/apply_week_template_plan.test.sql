@@ -4,7 +4,7 @@
 -- an apply record. Design: docs/superpowers/specs/2026-11-28-mcp-week-template-tools-design.md
 -- (3.2 and 6).
 BEGIN;
-SELECT plan(42);
+SELECT plan(50);
 
 SET LOCAL client_min_messages TO WARNING;
 
@@ -19,7 +19,8 @@ ALTER TABLE time_punches                   DISABLE ROW LEVEL SECURITY;
 ALTER TABLE shift_trades                   DISABLE ROW LEVEL SECURITY;
 
 -- Restaurant A is in America/Chicago. The week 2026-12-14 is
--- [2026-12-14 06:00Z, 2026-12-21 06:00Z). The read range is the week +/- 1 day.
+-- [2026-12-14 06:00Z, 2026-12-21 06:00Z). The read range is the week +/- 1 day,
+-- and start_time >= the read start - 24 hours (2026-12-12 06:00Z).
 INSERT INTO restaurants (id, name, timezone) VALUES
   ('68000000-0000-0000-0000-000000000001', 'Plan A', 'America/Chicago'),
   ('68000000-0000-0000-0000-000000000002', 'Plan B', 'America/Chicago');
@@ -30,7 +31,9 @@ INSERT INTO employees (id, restaurant_id, name, position, status, is_active) VAL
   ('68000000-0000-0000-0000-000000000014', '68000000-0000-0000-0000-000000000001', 'Di',  'Server', 'inactive', false),
   ('68000000-0000-0000-0000-000000000015', '68000000-0000-0000-0000-000000000002', 'Xi',  'Server', 'active',   true);
 -- a1 equal (stays), a2 change, a3 delete, a4 locked, a5 punched, a6 traded,
--- a7 cancelled, a8 in the read range but before the week. b1 is restaurant B.
+-- a7 cancelled, a8 in the read range but before the week. a9 overlaps the
+-- read start, but starts more than 24 hours before it: not in the read range.
+-- b1 is restaurant B.
 INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, break_duration, position, status, locked, updated_at) VALUES
   ('68000000-0000-0000-0000-0000000000a1', '68000000-0000-0000-0000-000000000001', '68000000-0000-0000-0000-000000000011', '2026-12-15 15:00+00', '2026-12-15 23:00+00', 0, 'Server', 'scheduled', false, '2026-12-01 10:00+00'),
   ('68000000-0000-0000-0000-0000000000a2', '68000000-0000-0000-0000-000000000001', '68000000-0000-0000-0000-000000000012', '2026-12-15 15:00+00', '2026-12-15 23:00+00', 0, 'Server', 'scheduled', false, '2026-12-01 10:00+00'),
@@ -40,6 +43,7 @@ INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, break_
   ('68000000-0000-0000-0000-0000000000a6', '68000000-0000-0000-0000-000000000001', '68000000-0000-0000-0000-000000000013', '2026-12-16 15:00+00', '2026-12-16 23:00+00', 0, 'Server', 'scheduled', false, '2026-12-01 10:00+00'),
   ('68000000-0000-0000-0000-0000000000a7', '68000000-0000-0000-0000-000000000001', '68000000-0000-0000-0000-000000000011', '2026-12-17 15:00+00', '2026-12-17 23:00+00', 0, 'Server', 'cancelled', false, '2026-12-01 10:00+00'),
   ('68000000-0000-0000-0000-0000000000a8', '68000000-0000-0000-0000-000000000001', '68000000-0000-0000-0000-000000000011', '2026-12-13 12:00+00', '2026-12-13 18:00+00', 0, 'Server', 'scheduled', false, '2026-12-01 10:00+00'),
+  ('68000000-0000-0000-0000-0000000000a9', '68000000-0000-0000-0000-000000000001', '68000000-0000-0000-0000-000000000012', '2026-12-12 00:00+00', '2026-12-13 12:00+00', 0, 'Server', 'scheduled', false, '2026-12-01 10:00+00'),
   ('68000000-0000-0000-0000-0000000000b1', '68000000-0000-0000-0000-000000000002', '68000000-0000-0000-0000-000000000015', '2026-12-15 15:00+00', '2026-12-15 23:00+00', 0, 'Server', 'scheduled', false, '2026-12-01 10:00+00');
 INSERT INTO time_punches (restaurant_id, employee_id, shift_id, punch_type, punch_time) VALUES
   ('68000000-0000-0000-0000-000000000001', '68000000-0000-0000-0000-000000000012', '68000000-0000-0000-0000-0000000000a5', 'clock_in', '2026-12-16 15:00+00');
@@ -61,11 +65,12 @@ INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES
   ('68000000-0000-0000-0000-000000000021', '68000000-0000-0000-0000-000000000001', 'owner'),
   ('68000000-0000-0000-0000-000000000022', '68000000-0000-0000-0000-000000000001', 'staff');
 
--- The expected state of the dry run. Employees are in id order:
--- 0 = Ana, 1 = Bo, 2 = Cy, 3 = Di (inactive).
+-- The expected state of the dry run: the shifts of the read range (not a9).
+-- Employees are in id order: 0 = Ana, 1 = Bo, 2 = Cy, 3 = Di (inactive).
 CREATE TEMP TABLE t_state AS SELECT jsonb_build_object(
   'shifts', (SELECT jsonb_agg(jsonb_build_object('id', s.id, 'updated_at', s.updated_at) ORDER BY s.id)
-             FROM shifts s WHERE s.restaurant_id = '68000000-0000-0000-0000-000000000001'),
+             FROM shifts s WHERE s.restaurant_id = '68000000-0000-0000-0000-000000000001'
+               AND s.id <> '68000000-0000-0000-0000-0000000000a9'),
   'time_off', (SELECT jsonb_agg(jsonb_build_object('id', t.id, 'updated_at', t.updated_at))
                FROM time_off_requests t WHERE t.restaurant_id = '68000000-0000-0000-0000-000000000001'),
   'employees', (SELECT jsonb_agg(jsonb_build_object('id', e.id, 'is_active', e.is_active) ORDER BY e.id)
@@ -73,8 +78,9 @@ CREATE TEMP TABLE t_state AS SELECT jsonb_build_object(
 ) AS expected;
 GRANT SELECT ON t_state TO PUBLIC;
 
--- The valid operations of the dry run.
+-- The valid operations of the dry run. a1 is the equal shift that the apply keeps.
 CREATE TEMP TABLE t_ops AS SELECT jsonb_build_object(
+  'keep', '["68000000-0000-0000-0000-0000000000a1"]'::jsonb,
   'delete', '["68000000-0000-0000-0000-0000000000a3"]'::jsonb,
   'change', '[{"id":"68000000-0000-0000-0000-0000000000a2","start_time":"2026-12-15 16:00+00","end_time":"2026-12-15 22:00+00","break_duration":30,"position":"Host","notes":"new"}]'::jsonb,
   'insert', '[{"employee_id":"68000000-0000-0000-0000-000000000011","start_time":"2026-12-17 15:00+00","end_time":"2026-12-17 23:00+00","break_duration":0,"position":"Server","notes":null},
@@ -189,17 +195,30 @@ SELECT throws_ok($$SELECT pg_temp.run(jsonb_build_object('delete', '[]'::jsonb, 
 SELECT throws_ok($$SELECT pg_temp.run('{"delete":["68000000-0000-0000-0000-0000000000a3"],"change":[],"insert":[]}', (SELECT expected FROM t_state), 'fill_gaps')$$,
   '22023', NULL, 'fill_gaps refuses a delete');
 
--- 28: post-check. The test trigger adds a shift after the checks.
+-- 28-29: a keep id must be a live shift of the week that no op names.
+SELECT throws_ok($$SELECT pg_temp.run('{"keep":["68000000-0000-0000-0000-0000000000a3"],"delete":["68000000-0000-0000-0000-0000000000a3"],"change":[],"insert":[]}', (SELECT expected FROM t_state))$$,
+  '22023', NULL, 'a keep id that is also deleted is refused');
+SELECT throws_ok($$SELECT pg_temp.run('{"keep":["68000000-0000-0000-0000-0000000000a7"],"delete":[],"change":[],"insert":[]}', (SELECT expected FROM t_state))$$,
+  '22023', NULL, 'a keep id of a cancelled shift is refused');
+
+-- 30: the read range has a lower bound. An expected list with a9 gives PT409.
+SELECT throws_ok($$SELECT pg_temp.run((SELECT ops FROM t_ops),
+    jsonb_set((SELECT expected FROM t_state), '{shifts}',
+      (SELECT expected->'shifts' FROM t_state) || (SELECT jsonb_build_array(jsonb_build_object('id', s.id, 'updated_at', s.updated_at))
+        FROM shifts s WHERE s.id = '68000000-0000-0000-0000-0000000000a9')))$$,
+  'PT409', NULL, 'a shift that starts more than 24 hours before the read start is not in the expected compare');
+
+-- 31: post-check. The test trigger adds a shift after the checks.
 SELECT throws_ok($$SELECT pg_temp.run('{"delete":[],"change":[],"insert":[{"employee_id":"68000000-0000-0000-0000-000000000011","start_time":"2026-12-17 15:00+00","end_time":"2026-12-17 23:00+00","break_duration":0,"position":"Server","notes":"sneak"}]}', (SELECT expected FROM t_state))$$,
   'PT409', NULL, 'post-check: an insert after the checks gives PT409');
 
--- 29: the apply.
+-- 32: the apply.
 CREATE TEMP TABLE t_result AS SELECT pg_temp.run((SELECT ops FROM t_ops), (SELECT expected FROM t_state)) AS r;
 SELECT is((SELECT jsonb_build_object('deleted', r->'deleted_count', 'changed', r->'changed_count',
                                      'inserted', r->'inserted_count', 'traded', r->'trade_count') FROM t_result),
   '{"deleted": 1, "changed": 1, "inserted": 2, "traded": 1}'::jsonb,
   'the apply returns the counts');
--- 30-32
+-- 33-35
 SELECT is((SELECT count(*)::int FROM shifts WHERE id = '68000000-0000-0000-0000-0000000000a3'), 0,
   'the delete op deletes the shift');
 SELECT is((SELECT jsonb_build_object('start', start_time = '2026-12-15 16:00+00', 'break', break_duration,
@@ -209,10 +228,10 @@ SELECT is((SELECT jsonb_build_object('start', start_time = '2026-12-15 16:00+00'
   'change keeps the id and sets the new values');
 SELECT is((SELECT updated_at FROM shifts WHERE id = '68000000-0000-0000-0000-0000000000a1'), '2026-12-01 10:00+00'::timestamptz,
   'an equal shift stays');
--- 33
+-- 36
 SELECT is((SELECT status FROM shifts WHERE id = '68000000-0000-0000-0000-0000000000a7'), 'cancelled',
   'a cancelled shift stays');
--- 34-35
+-- 37-38
 SELECT is((SELECT count(*)::int FROM shifts
            WHERE id IN (SELECT jsonb_array_elements_text(r->'inserted_ids')::uuid FROM t_result)
              AND source = 'template' AND status = 'scheduled' AND is_published = false AND locked = false), 2,
@@ -221,7 +240,7 @@ SELECT is((SELECT count(*)::int FROM shift_trades st JOIN shifts s ON s.id = st.
            WHERE s.employee_id = '68000000-0000-0000-0000-000000000012'
              AND s.start_time = '2026-12-18 15:00+00' AND st.status = 'open'), 1,
   'a post_for_trade insert gets an open trade');
--- 36-38: the apply record.
+-- 39-46: the apply record, the written list and the locks.
 SELECT is((SELECT jsonb_build_object('mode', mode, 'week', week_start, 'by', applied_by, 'tpl', template_id)
            FROM schedule_template_applications WHERE id = (SELECT (r->>'application_id')::uuid FROM t_result)),
   '{"mode": "replace", "week": "2026-12-14", "by": "68000000-0000-0000-0000-000000000021", "tpl": "68000000-0000-0000-0000-0000000000c1"}'::jsonb,
@@ -234,18 +253,51 @@ SELECT ok((SELECT slots @> ARRAY['68000000-0000-0000-0000-000000000011:2026-12-1
 SELECT is((SELECT applied_at FROM schedule_template_applications WHERE id = (SELECT (r->>'application_id')::uuid FROM t_result)),
           (SELECT updated_at FROM shifts WHERE id = '68000000-0000-0000-0000-0000000000a2'),
   'applied_at equals updated_at of the changed shift');
--- 39
-SELECT throws_ok($$INSERT INTO schedule_template_applications (restaurant_id, week_start, mode, applied_by, slots)
-    VALUES ('68000000-0000-0000-0000-000000000001', '2026-12-14', 'replace', '68000000-0000-0000-0000-000000000022', '{}')$$,
+-- The written list: the inserted, changed and kept-equal shifts, with the stored values.
+SELECT is((SELECT array_agg((w->>'id')::uuid ORDER BY w->>'id')
+           FROM schedule_template_applications a, jsonb_array_elements(a.written) w
+           WHERE a.id = (SELECT (r->>'application_id')::uuid FROM t_result)),
+          (SELECT array_agg(x ORDER BY x::text) FROM (
+             SELECT '68000000-0000-0000-0000-0000000000a1'::uuid AS x
+             UNION ALL SELECT '68000000-0000-0000-0000-0000000000a2'::uuid
+             UNION ALL SELECT jsonb_array_elements_text(r->'inserted_ids')::uuid FROM t_result) u),
+  'written lists the kept-equal, the changed and the inserted shifts');
+SELECT is((SELECT w FROM schedule_template_applications a, jsonb_array_elements(a.written) w
+           WHERE a.id = (SELECT (r->>'application_id')::uuid FROM t_result)
+             AND w->>'id' = '68000000-0000-0000-0000-0000000000a2'),
+          (SELECT jsonb_build_object('id', s.id, 'start_time', s.start_time, 'end_time', s.end_time,
+                                     'break_duration', s.break_duration, 'position', s.position, 'notes', s.notes)
+           FROM shifts s WHERE s.id = '68000000-0000-0000-0000-0000000000a2'),
+  'written holds the edit tuple of the changed shift as stored');
+SELECT is((SELECT jsonb_build_object('start', (w->>'start_time')::timestamptz = '2026-12-15 16:00+00',
+                                     'break', w->'break_duration', 'position', w->'position', 'notes', w->'notes')
+           FROM schedule_template_applications a, jsonb_array_elements(a.written) w
+           WHERE a.id = (SELECT (r->>'application_id')::uuid FROM t_result)
+             AND w->>'id' = '68000000-0000-0000-0000-0000000000a2'),
+  '{"start": true, "break": 30, "position": "Host", "notes": "new"}'::jsonb,
+  'written holds the new values of the changed shift');
+SELECT is((SELECT jsonb_build_object('break', w->'break_duration', 'notes', w->'notes')
+           FROM schedule_template_applications a, jsonb_array_elements(a.written) w
+           WHERE a.id = (SELECT (r->>'application_id')::uuid FROM t_result)
+             AND w->>'id' = '68000000-0000-0000-0000-0000000000a1'),
+  '{"break": 0, "notes": null}'::jsonb,
+  'written holds the kept-equal shift, with a null note as JSON null');
+-- The read range has a lower bound: the apply did not lock a9.
+SELECT is((SELECT xmax::text FROM shifts WHERE id = '68000000-0000-0000-0000-0000000000a9'), '0',
+  'a shift that starts more than 24 hours before the read start is not locked');
+-- 47
+SELECT throws_ok($$INSERT INTO schedule_template_applications (restaurant_id, week_start, mode, applied_by, slots, written)
+    VALUES ('68000000-0000-0000-0000-000000000001', '2026-12-14', 'replace', '68000000-0000-0000-0000-000000000022', '{}', '[]')$$,
   '42501', NULL, 'RLS refuses a direct insert with another applied_by');
--- 40
+-- 48
 SELECT throws_ok($$SELECT pg_temp.run((SELECT ops FROM t_ops), (SELECT expected FROM t_state))$$,
   'PT409', NULL, 'a second apply of the same dry run gives PT409');
--- 41: a fresh dry run with no operations is valid and changes nothing.
+-- 49: a fresh dry run with no operations is valid and changes nothing.
 SET LOCAL role TO postgres;
 CREATE TEMP TABLE t_state2 AS SELECT jsonb_build_object(
   'shifts', (SELECT jsonb_agg(jsonb_build_object('id', s.id, 'updated_at', s.updated_at))
-             FROM shifts s WHERE s.restaurant_id = '68000000-0000-0000-0000-000000000001'),
+             FROM shifts s WHERE s.restaurant_id = '68000000-0000-0000-0000-000000000001'
+               AND s.id <> '68000000-0000-0000-0000-0000000000a9'),
   'time_off', (SELECT expected->'time_off' FROM t_state),
   'employees', (SELECT expected->'employees' FROM t_state)) AS expected;
 GRANT SELECT ON t_state2 TO PUBLIC;
@@ -254,7 +306,7 @@ SELECT is((SELECT r->'inserted_count' FROM (SELECT pg_temp.run('{"delete":[],"ch
   '0'::jsonb, 'fill_gaps with no operations writes nothing');
 
 SET LOCAL role TO postgres;
--- 42
+-- 50
 SELECT is((SELECT updated_at FROM shifts WHERE id = '68000000-0000-0000-0000-0000000000b1'), '2026-12-01 10:00+00'::timestamptz,
   'tenant isolation: the shift of restaurant B is not touched');
 

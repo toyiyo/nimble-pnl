@@ -10,6 +10,7 @@ import {
   type TemplateSnapshot,
   type WeekPlan,
   type WeekPlanInput,
+  type WrittenEntry,
 } from '../../supabase/functions/_shared/weekTemplatePlan';
 
 const TZ = 'America/Chicago';
@@ -317,17 +318,77 @@ describe('planWeek fill_gaps', () => {
   });
 });
 
+/** The `written` entry of a shift: the edit tuple as the last apply stored it. */
+function written(s: PlanShift, over: Partial<WrittenEntry> = {}): WrittenEntry {
+  return {
+    id: s.id,
+    start_time: s.start_time,
+    end_time: s.end_time,
+    break_duration: s.break_duration,
+    position: s.position,
+    notes: s.notes,
+    ...over,
+  };
+}
+
 describe('planWeek flags, notify and expected', () => {
-  it('flags a shift edited after the last apply (TLA+ FlagsSkipChanges)', () => {
-    const edited = shift({ position: 'Cook', updated_at: '2026-12-10T12:00:00.123457+00:00' });
-    const same = shift({ employee_id: E2, updated_at: APPLIED_AT });
-    const plan = planWeek(input({ shifts: [edited, same], lastApply: { applied_at: APPLIED_AT, slots: [] } }));
+  it('flags a shift whose edit tuple differs from the last apply (TLA+ FlagsSkipChanges)', () => {
+    const edited = shift({ position: 'Cook' });
+    const same = shift({ employee_id: E2 });
+    const lastApply = { applied_at: APPLIED_AT, slots: [], written: [written(edited, { position: 'Server' }), written(same)] };
+    const plan = planWeek(input({ shifts: [edited, same], lastApply }));
+    expect(plan.operations.change.map((c) => c.id)).toEqual([edited.id]);
+    expect(plan.operations.delete).toEqual([same.id]);
     expect(plan.flags.edited_after_apply.map((f) => f.shift_id)).toEqual([edited.id]);
     expect(plan.last_apply).toEqual({ applied_at: APPLIED_AT });
   });
 
+  it('does not flag a publish or an unpublish: updated_at is later, the tuple is equal', () => {
+    const published = shift({ employee_id: E2, is_published: true, updated_at: '2026-12-11T09:00:00.000001+00:00' });
+    const unpublished = shift({ employee_id: E2, start_time: '2026-12-22T15:00:00+00:00', end_time: '2026-12-22T23:00:00+00:00', updated_at: '2026-12-12T09:00:00+00:00' });
+    const lastApply = { applied_at: APPLIED_AT, slots: [], written: [written(published), written(unpublished)] };
+    const plan = planWeek(input({ shifts: [published, unpublished], lastApply }));
+    expect(plan.operations.delete.sort()).toEqual([published.id, unpublished.id].sort());
+    expect(plan.flags.edited_after_apply).toEqual([]);
+  });
+
+  it('flags a shift that has no entry in the written list of the last apply', () => {
+    const handMade = shift({ employee_id: E2, updated_at: '2026-12-01T00:00:00+00:00' });
+    const plan = planWeek(input({ shifts: [handMade], lastApply: { applied_at: APPLIED_AT, slots: [], written: [] } }));
+    expect(plan.flags.edited_after_apply.map((f) => f.shift_id)).toEqual([handMade.id]);
+  });
+
+  it('compares the timestamps as instants, and null with IS DISTINCT FROM semantics', () => {
+    const a = shift({ employee_id: E2 });
+    const b = shift({ employee_id: E2, start_time: '2026-12-22T15:00:00+00:00', end_time: '2026-12-22T23:00:00+00:00' });
+    const c = shift({ employee_id: E2, start_time: '2026-12-23T15:00:00+00:00', end_time: '2026-12-23T23:00:00+00:00', break_duration: null });
+    const lastApply = {
+      applied_at: APPLIED_AT,
+      slots: [],
+      written: [
+        // The same instants in another offset format: no flag.
+        written(a, { start_time: '2026-12-21T09:00:00-06:00', end_time: '2026-12-21T17:00:00.000000-06:00' }),
+        // null notes and '' notes differ.
+        written(b, { notes: '' }),
+        // null break and 0 break differ.
+        written(c, { break_duration: 0 }),
+      ],
+    };
+    const plan = planWeek(input({ template: [], shifts: [a, b, c], lastApply }));
+    expect(plan.flags.edited_after_apply.map((f) => f.shift_id).sort()).toEqual([b.id, c.id].sort());
+  });
+
+  it('lists the equal live shifts that the apply keeps', () => {
+    const equal = shift();
+    const extra = shift({ employee_id: E2 });
+    const plan = planWeek(input({ shifts: [equal, extra] }));
+    expect(plan.operations.keep).toEqual([equal.id]);
+    const fill = planWeek(input({ mode: 'fill_gaps', shifts: [equal, extra] }));
+    expect(fill.operations.keep).toEqual([equal.id]);
+  });
+
   it('flags a deleted day that the last apply wrote', () => {
-    const plan = planWeek(input({ lastApply: { applied_at: APPLIED_AT, slots: [`${E1}:${MONDAY}`] } }));
+    const plan = planWeek(input({ lastApply: { applied_at: APPLIED_AT, slots: [`${E1}:${MONDAY}`], written: [] } }));
     expect(plan.flags.deleted_day).toEqual([expect.objectContaining({ employee_id: E1, day: MONDAY })]);
     const plan2 = planWeek(input());
     expect(plan2.flags.deleted_day).toEqual([]);
@@ -369,7 +430,7 @@ describe('planWeek flags, notify and expected', () => {
 
   it('does not throw on a legacy shift with null stamps, and does not flag it', () => {
     const legacy = shift({ created_at: null, updated_at: null, position: 'Cook' });
-    const plan = planWeek(input({ shifts: [legacy], lastApply: { applied_at: APPLIED_AT, slots: [] } }));
+    const plan = planWeek(input({ shifts: [legacy], lastApply: { applied_at: APPLIED_AT, slots: [], written: [written(legacy)] } }));
     expect(plan.operations.change.map((c) => c.id)).toEqual([legacy.id]);
     expect(plan.flags.edited_after_apply).toEqual([]);
   });

@@ -9,6 +9,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 
 import { Copy, AlertTriangle, Save, Trash2, Layers } from 'lucide-react';
 
@@ -444,13 +445,15 @@ export function CopyWeekDialog({
                   )}
                   {/* Template list */}
                   {templatesLoading ? (
-                    <div className="flex items-center justify-center py-8">
-                      <p className="text-[13px] text-muted-foreground">Loading templates...</p>
+                    <div className="space-y-2" aria-busy="true">
+                      <span className="sr-only">Loading templates</span>
+                      <Skeleton className="h-[62px] rounded-xl" />
+                      <Skeleton className="h-[62px] rounded-xl" />
                     </div>
                   ) : templates.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-8 gap-3">
                       <div className="h-12 w-12 rounded-xl bg-muted/50 flex items-center justify-center">
-                        <Layers className="h-6 w-6 text-muted-foreground" />
+                        <Layers className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
                       </div>
                       <p className="text-[13px] text-muted-foreground">No saved templates yet</p>
                     </div>
@@ -490,6 +493,7 @@ export function CopyWeekDialog({
                             /* Template row */
                             <div
                               role="button"
+                              aria-pressed={selectedTemplateId === tmpl.id}
                               tabIndex={0}
                               onClick={() => handleTemplateClick(tmpl.id)}
                               onKeyDown={(e) => handleTemplateKeyDown(e, tmpl.id)}
@@ -516,7 +520,7 @@ export function CopyWeekDialog({
                                 className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity p-1.5 rounded-lg hover:bg-destructive/10"
                                 aria-label={`Delete template ${tmpl.name}`}
                               >
-                                <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
+                                <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" aria-hidden="true" />
                               </button>
                             </div>
                           )}

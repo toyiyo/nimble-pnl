@@ -1,4 +1,4 @@
-import { AlertTriangle, Info } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Info } from 'lucide-react';
 
 import type { FlagView, SkipReason, WeekPlan } from '@/lib/schedulePlanTemplates';
 
@@ -70,9 +70,13 @@ function ReviewLine({ icon, text, items }: Readonly<{ icon: 'warn' | 'info'; tex
   if (!items?.length) return <li>{label}</li>;
   return (
     <li>
-      <details>
-        <summary className="cursor-pointer list-none rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border">
+      <details className="group">
+        <summary className="flex items-start justify-between gap-2 cursor-pointer list-none rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border [&::-webkit-details-marker]:hidden">
           {label}
+          <ChevronRight
+            className="h-4 w-4 shrink-0 mt-0.5 text-muted-foreground transition-transform group-open:rotate-90"
+            aria-hidden="true"
+          />
         </summary>
         <LimitedList items={items} />
       </details>

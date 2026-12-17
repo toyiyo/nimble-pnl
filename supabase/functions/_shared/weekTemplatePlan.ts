@@ -348,6 +348,9 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
   }
 
   const skip: SkipView[] = [];
+  const skipEntry = (entry: WantedEntry, reason: SkipReason, shiftId: string): void => {
+    skip.push({ index: entry.index, employee_id: entry.employee_id, employee_name: nameOf(entry.employee_id), day: entry.day, reason, shift_id: shiftId });
+  };
   const wantedBySlot = new Map<string, WantedEntry[]>();
   const templateEmployeeIds = new Set<string>();
   input.template.forEach((snap, index) => {
@@ -404,7 +407,7 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
     for (const entry of remaining) {
       const pin = pinned.shift();
       if (pin) {
-        skip.push({ index: entry.index, employee_id: entry.employee_id, employee_name: nameOf(entry.employee_id), day: entry.day, reason: pinReason(pin) as SkipReason, shift_id: pin.id });
+        skipEntry(entry, pinReason(pin) as SkipReason, pin.id);
         continue;
       }
       const target = unpinned.shift();
@@ -425,7 +428,7 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
   for (const entry of candidates) {
     const hit = kept.find((s) => s.employee_id === entry.employee_id && overlaps(s, entry));
     if (hit) {
-      skip.push({ index: entry.index, employee_id: entry.employee_id, employee_name: nameOf(entry.employee_id), day: entry.day, reason: 'overlaps_existing_shift', shift_id: hit.id });
+      skipEntry(entry, 'overlaps_existing_shift', hit.id);
       continue;
     }
     inserts.push(entry);

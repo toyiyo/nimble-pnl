@@ -106,7 +106,8 @@ describe('loadWeekPlanInput', () => {
     expect(input.template).toEqual([templateEntry]);
     expect(input.shifts.map((s) => s.id).sort()).toEqual(['s-before', 's-in']);
     const sIn = input.shifts.find((s) => s.id === 's-in');
-    expect(sIn).toEqual({
+    // The stub does not project the select, so compare the PlanShift fields only.
+    expect(sIn).toMatchObject({
       id: 's-in',
       employee_id: 'e1',
       start_time: '2026-12-21T15:00:00.000Z',
@@ -122,10 +123,10 @@ describe('loadWeekPlanInput', () => {
     });
     expect(input.punchedShiftIds).toEqual(['s-in']);
     expect(input.tradedShiftIds).toEqual(['s-before']);
-    expect(input.timeOffs).toEqual([
+    expect(input.timeOffs).toMatchObject([
       { id: 'to-1', employee_id: 'e1', start_date: '2026-12-27', end_date: '2026-12-30', updated_at: '2026-12-03T00:00:00+00:00' },
     ]);
-    expect(input.employees).toEqual([
+    expect(input.employees).toMatchObject([
       { id: 'e1', name: 'Alma', is_active: true },
       { id: 'e2', name: 'Bea', is_active: false },
     ]);
@@ -141,6 +142,10 @@ describe('loadWeekPlanInput', () => {
     expect(filterValue(rec, 'gte', 'end_time')).toBe(READ_START);
     expect(rec.orders.map(([c]) => c)).toEqual(['start_time', 'id']);
     expect(rec.select).not.toContain('*');
+    const columns = String(rec.select).split(',').map((c) => c.trim());
+    expect(columns.sort()).toEqual(
+      ['id', 'employee_id', 'start_time', 'end_time', 'break_duration', 'position', 'notes', 'status', 'locked', 'is_published', 'created_at', 'updated_at'].sort(),
+    );
   });
 
   it('reads the active trades and the approved time off with the executor filters', async () => {

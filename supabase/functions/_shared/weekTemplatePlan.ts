@@ -12,6 +12,7 @@
  * `tests/unit/weekTemplatePlan.test.ts` checks the import list.
  */
 
+import { chunk, fetchAllKeyset, fromTable } from './labor/loaderQuery.ts';
 import { addDaysToDateStr, firstInstantOfDay, parseWallClock, toBusinessDay } from './labor/restaurantClock.ts';
 
 const DAYS_PER_WEEK = 7;
@@ -520,4 +521,168 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
     holiday_hours: 'not_tracked',
     last_apply: last ? { applied_at: last.applied_at } : null,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Loader
+// ---------------------------------------------------------------------------
+
+/** The client of the shared labor loaders (`LaborQueryClient`). */
+type WeekPlanClient = Parameters<typeof fromTable>[0];
+
+/** The input of `planWeek` that the database gives. The caller adds the mode and the time off rule. */
+export type WeekPlanLoad = Omit<WeekPlanInput, 'mode' | 'timeOff'>;
+
+export type WeekPlanLoadErrorCode = 'NOT_FOUND' | 'CAPPED' | 'QUERY';
+
+/** A failure of `loadWeekPlanInput`. `CAPPED` means that a read is not complete. */
+export class WeekPlanLoadError extends Error {
+  readonly code: WeekPlanLoadErrorCode;
+  constructor(code: WeekPlanLoadErrorCode, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'WeekPlanLoadError';
+    this.code = code;
+  }
+}
+
+/** The maximum number of shift ids in one `in` filter of a pin query. */
+export const WEEK_PLAN_ID_CHUNK = 200;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const PLAN_SHIFT_COLUMNS =
+  'id, employee_id, start_time, end_time, break_duration, position, notes, status, locked, is_published, created_at, updated_at';
+const ACTIVE_TRADE_STATUSES = ['open', 'pending_approval'];
+
+async function readAll<T extends { id: string }, K extends keyof T & string>(
+  what: string,
+  build: () => ReturnType<typeof fromTable>,
+  orderKey: K,
+): Promise<T[]> {
+  const page = await fetchAllKeyset<T, K>(build, orderKey);
+  if (page.capped) throw new WeekPlanLoadError('CAPPED', `Too many ${what} for this week. The read is not complete.`);
+  return page.rows;
+}
+
+/** The ids of `shiftIds` that have a row in `table`, in chunks of `WEEK_PLAN_ID_CHUNK`. */
+async function pinnedIds(
+  client: WeekPlanClient,
+  restaurantId: string,
+  shiftIds: string[],
+  what: string,
+  table: string,
+  column: string,
+  narrow: (q: ReturnType<typeof fromTable>) => ReturnType<typeof fromTable>,
+): Promise<string[]> {
+  const found = new Set<string>();
+  for (const ids of chunk(shiftIds, WEEK_PLAN_ID_CHUNK)) {
+    const rows = await readAll<{ id: string } & Record<string, unknown>, 'id'>(
+      what,
+      () => narrow(fromTable(client, table).select(`id, ${column}`).eq('restaurant_id', restaurantId).in(column, ids)),
+      'id',
+    );
+    for (const row of rows) found.add(String(row[column]));
+  }
+  return [...found].sort();
+}
+
+/**
+ * Reads the input of `planWeek` for one template and one week.
+ *
+ * - The template entries of `templateId` in `restaurantId`.
+ * - The read range: every shift (all statuses) that overlaps the week
+ *   +/- 1 day. This is the read range of `apply_week_template_plan`.
+ * - The shift ids with a time punch, and with an active trade.
+ * - The approved time off that touches the week.
+ * - All employees of the restaurant (every status).
+ * - The latest apply record of the week, of any template.
+ *
+ * Every list read uses keyset paging. A read that hits the page cap throws
+ * `CAPPED`. A missing template throws `NOT_FOUND`. A failed query throws
+ * `QUERY`.
+ */
+export async function loadWeekPlanInput(
+  client: WeekPlanClient,
+  restaurantId: string,
+  templateId: string,
+  monday: string,
+  tz: string,
+): Promise<WeekPlanLoad> {
+  try {
+    const templateRes = await fromTable(client, 'schedule_plan_templates')
+      .select('id, shifts')
+      .eq('restaurant_id', restaurantId)
+      .eq('id', templateId)
+      .maybeSingle();
+    if (templateRes.error) throw templateRes.error;
+    const templateRow = templateRes.data as { shifts: unknown } | null;
+    if (!templateRow) throw new WeekPlanLoadError('NOT_FOUND', `No week template ${templateId} in this restaurant.`);
+    const template = Array.isArray(templateRow.shifts) ? (templateRow.shifts as TemplateSnapshot[]) : [];
+
+    const weekStart = firstInstantOfDay(monday, tz).getTime();
+    const weekEnd = firstInstantOfDay(addDaysToDateStr(monday, DAYS_PER_WEEK), tz).getTime();
+    const readStart = new Date(weekStart - DAY_MS).toISOString();
+    const readEnd = new Date(weekEnd + DAY_MS).toISOString();
+    const sunday = addDaysToDateStr(monday, DAYS_PER_WEEK - 1);
+
+    const [shifts, timeOffs, employees, lastApplyRes] = await Promise.all([
+      readAll<PlanShift, 'start_time'>(
+        'shifts',
+        () =>
+          fromTable(client, 'shifts')
+            .select(PLAN_SHIFT_COLUMNS)
+            .eq('restaurant_id', restaurantId)
+            .lte('start_time', readEnd)
+            .gte('end_time', readStart),
+        'start_time',
+      ),
+      readAll<PlanTimeOff, 'id'>(
+        'time off requests',
+        () =>
+          fromTable(client, 'time_off_requests')
+            .select('id, employee_id, start_date, end_date, updated_at')
+            .eq('restaurant_id', restaurantId)
+            .eq('status', 'approved')
+            .lte('start_date', sunday)
+            .gte('end_date', monday),
+        'id',
+      ),
+      readAll<PlanEmployee, 'id'>(
+        'employees',
+        () => fromTable(client, 'employees').select('id, name, is_active').eq('restaurant_id', restaurantId),
+        'id',
+      ),
+      fromTable(client, 'schedule_template_applications')
+        .select('applied_at, slots')
+        .eq('restaurant_id', restaurantId)
+        .eq('week_start', monday)
+        .order('applied_at', { ascending: false })
+        .range(0, 0),
+    ]);
+    if (lastApplyRes.error) throw lastApplyRes.error;
+    const last = (lastApplyRes.data?.[0] ?? null) as LastApply | null;
+
+    const shiftIds = shifts.map((s) => s.id).sort();
+    const [punchedShiftIds, tradedShiftIds] = await Promise.all([
+      pinnedIds(client, restaurantId, shiftIds, 'time punches', 'time_punches', 'shift_id', (q) => q),
+      pinnedIds(client, restaurantId, shiftIds, 'shift trades', 'shift_trades', 'offered_shift_id', (q) =>
+        q.in('status', ACTIVE_TRADE_STATUSES),
+      ),
+    ]);
+
+    return {
+      monday,
+      tz,
+      template,
+      shifts,
+      punchedShiftIds,
+      tradedShiftIds,
+      timeOffs,
+      employees,
+      lastApply: last ? { applied_at: last.applied_at, slots: Array.isArray(last.slots) ? last.slots : [] } : null,
+    };
+  } catch (err) {
+    if (err instanceof WeekPlanLoadError) throw err;
+    const message = err && typeof err === 'object' && 'message' in err ? String(err.message) : String(err);
+    throw new WeekPlanLoadError('QUERY', `The week read failed: ${message}`, { cause: err });
+  }
 }

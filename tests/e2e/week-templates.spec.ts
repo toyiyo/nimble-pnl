@@ -210,7 +210,8 @@ test.describe('Week Templates', () => {
       ]);
 
       // 7. A second apply of the same week has nothing to do.
-      await applyDialog.getByRole('button', { name: 'Close' }).click();
+      // The footer button comes first. The second one is the X icon.
+      await applyDialog.getByRole('button', { name: 'Close' }).first().click();
       await expect(applyDialog).not.toBeVisible();
       const again = await openApplyDialog(page, target);
       await again.getByRole('button', { name: 'Review changes' }).click();
@@ -354,7 +355,7 @@ test.describe('Week Templates', () => {
 
     // Apply it to next week from the Templates tab.
     await dialog.getByRole('tab', { name: /Templates/ }).click();
-    await dialog.getByRole('button', { name: /Midweek/ }).click();
+    await dialog.getByRole('button', { name: /^Midweek/ }).click();
     const target = await nextMonday(page);
     if (target.month !== target.thisMonth) {
       await dialog.getByRole('button', { name: /next month|chevron/i }).last().click();

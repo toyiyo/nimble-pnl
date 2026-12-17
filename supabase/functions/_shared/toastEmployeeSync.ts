@@ -13,9 +13,8 @@ const RETRY_AFTER_MS: Record<ToastEmployeeSyncStatus, number> = {
 };
 
 // Minimal client type. The edge functions import SupabaseClient from esm.sh.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 // deno-lint-ignore no-explicit-any
-type SupabaseLike = { from: (table: string) => any };
+type SupabaseLike = { from: (table: string) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 interface ToastEmployee {
   guid?: string;
@@ -137,7 +136,6 @@ export interface ToastEmployeeConnection {
   employees_sync_status?: ToastEmployeeSyncStatus | null;
 }
 
-// Call site helper. Both sync functions pass the connection and the token.
 export function syncToastEmployeesForConnection(args: {
   supabase: SupabaseLike;
   connection: ToastEmployeeConnection;

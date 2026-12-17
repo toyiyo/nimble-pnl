@@ -55,17 +55,18 @@ const GROUPS: ReadonlyArray<Pick<PayoutGroup, 'status' | 'label' | 'description'
 
 export const UNKNOWN_EMPLOYEE = 'Unknown employee';
 
+function lineLoginKey(line: CommissionLine): string | null {
+  return line.pos_employee_id ? loginKey({ pos_system: line.pos_system, pos_employee_id: line.pos_employee_id }) : null;
+}
+
 /** The count of distinct POS names with unmatched lines, for the no-match banner. */
 export function countUnmatchedNames(lines: readonly CommissionLine[]): number {
   const keys = new Set<string>();
   for (const line of lines) {
-    if (line.status === 'unmatched' && line.pos_employee_id) keys.add(lineLoginKey(line, line.pos_employee_id));
+    const key = line.status === 'unmatched' ? lineLoginKey(line) : null;
+    if (key) keys.add(key);
   }
   return keys.size;
-}
-
-function lineLoginKey(line: CommissionLine, posEmployeeId: string): string {
-  return loginKey({ pos_system: line.pos_system, pos_employee_id: posEmployeeId });
 }
 
 function toCents(dollars: number): number {
@@ -78,7 +79,7 @@ function posLabel(line: CommissionLine): string {
 }
 
 function posRowKey(line: CommissionLine): string {
-  return `pos:${line.pos_employee_id ? lineLoginKey(line, line.pos_employee_id) : ''}`;
+  return `pos:${lineLoginKey(line) ?? ''}`;
 }
 
 /** The row key and the row name of a line. Paid rows group by employee, other rows by POS login. */

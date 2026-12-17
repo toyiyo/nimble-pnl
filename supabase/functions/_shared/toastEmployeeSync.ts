@@ -14,6 +14,7 @@ const RETRY_AFTER_MS: Record<ToastEmployeeSyncStatus, number> = {
 
 // Minimal client type. The edge functions import SupabaseClient from esm.sh.
 // deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseLike = { from: (table: string) => any };
 
 interface ToastEmployee {

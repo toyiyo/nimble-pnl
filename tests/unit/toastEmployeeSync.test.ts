@@ -45,6 +45,7 @@ function makeSupabase() {
   const from = vi.fn((table: string) =>
     table === 'toast_employees' ? { upsert } : { update },
   );
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return { supabase: { from } as any, upsert, update, eq, from };
 }
 

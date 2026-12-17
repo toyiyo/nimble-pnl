@@ -26,11 +26,21 @@
 (*   FillGuard    - fill_gaps adds only to empty slots.                    *)
 (*   DiffReplace  - replace keeps equal shifts and changes in place.       *)
 (*   CountChanges - flags and notify list include changed rows.            *)
+(*   ProtCheck    - Check refuses an op on a shift with a punch or an      *)
+(*                  active trade (revision 3).                             *)
+(*   SkipCancelled - the planner ignores cancelled shifts (revision 3).    *)
+(*                                                                         *)
+(* Revision 3 adds: cancelled shifts, reactivation, and "protected"        *)
+(* shifts. A shift is protected when a time punch or an active trade       *)
+(* points to it. That link is a foreign key in another table, so it does   *)
+(* not change the shift row or its updated_at. The FK insert takes a KEY   *)
+(* SHARE lock on the shift, so the FOR UPDATE row lock of Check blocks it. *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Slots, Vals, MaxEdits, MaxApplies,
-          CheckToken, PostCheck, FillGuard, DiffReplace, CountChanges
+          CheckToken, PostCheck, FillGuard, DiffReplace, CountChanges,
+          ProtCheck, SkipCancelled
 
 None == 0      \* NULL. Vals start at 1, so 0 never collides.
 Modes == {"replace", "fill_gaps"}
@@ -40,6 +50,7 @@ VARIABLES week,       \* committed shift rows of the week
           tver,       \* schedule_plan_templates.updated_at, as a counter
           off,        \* slots whose employee has approved time off
           active,     \* slots whose employee is active
+          prot,       \* ids of shifts with a punch or an active trade
           nextId,     \* id generator for new rows
           edits,      \* bound on the other actors
           applies,    \* bound on the manager loop
@@ -50,22 +61,28 @@ VARIABLES week,       \* committed shift rows of the week
           dryPlan,    \* operations the dry run returned
           dryFlags,   \* ids the dry run flags as "edited after last apply"
           dryNotify,  \* slots (employees) the dry run says get a notification
+          dryWant,    \* [Slots -> value] that the dry run wanted
           chkWeek,    \* week that Check saw (rows locked from here)
           chkFp,      \* state that Check saw
           lastCommit  \* {} or {record of the latest commit}
 
-vars == <<week, tmpl, tver, off, active, nextId, edits, applies, mgr, mode,
-          token, dryWeek, dryPlan, dryFlags, dryNotify, chkWeek, chkFp,
-          lastCommit>>
+vars == <<week, tmpl, tver, off, active, prot, nextId, edits, applies, mgr,
+          mode, token, dryWeek, dryPlan, dryFlags, dryNotify, dryWant, chkWeek,
+          chkFp, lastCommit>>
 
 (* The expected state: the week rows (with every column the planner      *)
 (* reads), the approved time off, and the active employees. The template *)
 (* version is NOT in it: the executor never reads the template, so a      *)
-(* template edit after the dry run cannot change the result.              *)
+(* template edit after the dry run cannot change the result. The          *)
+(* protected set is NOT in it either: Check tests the ops against it.     *)
 Fp == <<week, off, active>>
 
 Ids(w) == {r.id : r \in w}
-InSlot(w, s) == {r \in w : r.slot = s}
+\* The rows that the planner pairs with an entry. Cancelled rows stay
+\* untouched and do not fill a slot.
+InSlot(w, s) == {r \in w : r.slot = s /\ (SkipCancelled => ~r.cx)}
+\* A locked or protected row: the planner never deletes or changes it.
+Pinned(r) == r.locked \/ r.id \in prot
 MinId(S) == CHOOSE r \in S : \A q \in S : r.id <= q.id
 EmptyPlan == [add |-> {}, del |-> {}, chg |-> {}]
 IsEmpty(p) == p.add = {} /\ p.del = {} /\ p.chg = {}
@@ -77,14 +94,14 @@ Want(t, o, a, s) == IF s \in o \/ s \notin a THEN None ELSE t[s]
 
 ReplaceSlot(w, t, o, a, s) ==
   LET E == InSlot(w, s)
-      U == {r \in E : ~r.locked}
+      U == {r \in E : ~Pinned(r)}
       v == Want(t, o, a, s)
       Eq == {r \in E : r.val = v}
   IN  IF v = None
         THEN [add |-> {}, del |-> Ids(U), chg |-> {}]
       ELSE IF Eq # {}
         THEN [add |-> {}, del |-> Ids(U \ {MinId(Eq)}), chg |-> {}]
-      ELSE IF \E r \in E : r.locked
+      ELSE IF \E r \in E : Pinned(r)
         THEN [add |-> {}, del |-> Ids(U), chg |-> {}]        \* skip: locked
       ELSE IF U # {}
         THEN [add |-> {}, del |-> Ids(U \ {MinId(U)}),
@@ -96,18 +113,18 @@ FillSlot(w, t, o, a, s) ==
       v == Want(t, o, a, s)
   IN  IF v = None THEN EmptyPlan
       ELSE IF E = {} THEN [add |-> {[slot |-> s, val |-> v]}, del |-> {}, chg |-> {}]
-      ELSE IF ~FillGuard /\ (\E r \in E : ~r.locked /\ r.val # v)
+      ELSE IF ~FillGuard /\ (\E r \in E : ~Pinned(r) /\ r.val # v)
         THEN [add |-> {}, del |-> {},                         \* counterfactual
-              chg |-> {[id |-> MinId({r \in E : ~r.locked}).id, val |-> v]}]
+              chg |-> {[id |-> MinId({r \in E : ~Pinned(r)}).id, val |-> v]}]
       ELSE EmptyPlan
 
 (* PR #908 replace: delete every unlocked row, insert every entry.        *)
 OldReplaceSlot(w, t, o, a, s) ==
   LET E == InSlot(w, s)
       v == Want(t, o, a, s)
-  IN  [add |-> IF v # None /\ ~(\E r \in E : r.locked)
+  IN  [add |-> IF v # None /\ ~(\E r \in E : Pinned(r))
                  THEN {[slot |-> s, val |-> v]} ELSE {},
-       del |-> Ids({r \in E : ~r.locked}), chg |-> {}]
+       del |-> Ids({r \in E : ~Pinned(r)}), chg |-> {}]
 
 Slot(w, t, o, a, m, s) ==
   IF m = "fill_gaps" THEN FillSlot(w, t, o, a, s)
@@ -129,7 +146,7 @@ AddRows(A, n) ==
   IF A = {} THEN {}
   ELSE LET a == CHOOSE x \in A : TRUE
        IN  {[id |-> n, slot |-> a.slot, val |-> a.val, locked |-> FALSE,
-             pub |-> FALSE, edited |-> FALSE]}
+             pub |-> FALSE, edited |-> FALSE, cx |-> FALSE]}
            \cup AddRows(A \ {a}, n + 1)
 
 Changed(p, r) == \E c \in p.chg : c.id = r.id
@@ -145,7 +162,8 @@ ApplyPlan(w, p, n) == Kept(w, p) \cup AddRows(p.add, n)
 
 -----------------------------------------------------------------------------
 R(i, s, v, lk, pb, ed) ==
-  [id |-> i, slot |-> s, val |-> v, locked |-> lk, pub |-> pb, edited |-> ed]
+  [id |-> i, slot |-> s, val |-> v, locked |-> lk, pub |-> pb, edited |-> ed,
+   cx |-> FALSE]
 
 Init ==
   /\ week \in { {},
@@ -156,6 +174,7 @@ Init ==
   /\ tver = 0
   /\ off = {}
   /\ active = Slots
+  /\ prot = {}
   /\ nextId = 3
   /\ edits = 0
   /\ applies = 0
@@ -166,13 +185,14 @@ Init ==
   /\ dryPlan = EmptyPlan
   /\ dryFlags = {}
   /\ dryNotify = {}
+  /\ dryWant = [s \in Slots |-> None]
   /\ chkWeek = {}
   /\ chkFp = None
   /\ lastCommit = {}
 
 MgrVars == <<mgr, mode, token, dryWeek, dryPlan, dryFlags, dryNotify,
-             chkWeek, chkFp, lastCommit, applies>>
-World   == <<week, tmpl, tver, off, active, nextId, edits>>
+             dryWant, chkWeek, chkFp, lastCommit, applies>>
+World   == <<week, tmpl, tver, off, active, prot, nextId, edits>>
 
 (* planWeekTemplateApply: read only.                                       *)
 DryRun(m) ==
@@ -182,6 +202,7 @@ DryRun(m) ==
      IN  /\ dryPlan' = p
          /\ dryFlags' = Flags(week, p)
          /\ dryNotify' = Notify(week, p)
+  /\ dryWant' = [s \in Slots |-> Want(tmpl, off, active, s)]
   /\ mgr' = "previewed"
   /\ mode' = m
   /\ token' = Fp
@@ -191,13 +212,14 @@ DryRun(m) ==
 (* apply_week_template_plan, statement group 1.                            *)
 Check ==
   /\ mgr = "previewed"
-  /\ IF CheckToken /\ Fp # token
+  /\ IF (CheckToken /\ Fp # token)
+        \/ (ProtCheck /\ (dryPlan.del \cup ChgIds(dryPlan)) \cap prot # {})
        THEN /\ mgr' = "idle"                                  \* PT409
             /\ UNCHANGED <<chkWeek, chkFp>>
        ELSE /\ mgr' = "checked"
             /\ chkWeek' = week
             /\ chkFp' = Fp
-  /\ UNCHANGED <<mode, token, dryWeek, dryPlan, dryFlags, dryNotify,
+  /\ UNCHANGED <<mode, token, dryWeek, dryPlan, dryFlags, dryNotify, dryWant,
                  lastCommit, applies>> /\ UNCHANGED World
 
 (* apply_week_template_plan, statement group 2: run the dry-run operations *)
@@ -222,13 +244,16 @@ Commit ==
                      dryPlan     |-> dryPlan,
                      dryFlags    |-> dryFlags,
                      dryNotify   |-> dryNotify,
+                     want        |-> dryWant,
+                     prot        |-> prot,
+                     touched     |-> {r.id : r \in touch},
                      lostEdited  |-> {r.id : r \in {q \in touch : q.edited}},
                      notified    |-> {r.slot : r \in {q \in touch : q.pub}}]}
            ELSE UNCHANGED <<week, nextId, lastCommit>>         \* RAISE: rollback
   /\ mgr' = "idle"
   /\ applies' = applies + 1
-  /\ UNCHANGED <<tmpl, tver, off, active, edits, mode, token, dryWeek, dryPlan,
-                 dryFlags, dryNotify, chkWeek, chkFp>>
+  /\ UNCHANGED <<tmpl, tver, off, active, prot, edits, mode, token, dryWeek,
+                 dryPlan, dryFlags, dryNotify, dryWant, chkWeek, chkFp>>
 
 Locked == IF mgr = "checked" THEN Ids(chkWeek) ELSE {}
 
@@ -239,28 +264,28 @@ EditInsert(s, v) ==                               \* create_shift: not blocked
   /\ week' = week \cup {R(nextId, s, v, FALSE, FALSE, TRUE)}
   /\ nextId' = nextId + 1
   /\ edits' = edits + 1
-  /\ UNCHANGED <<tmpl, tver, off, active>> /\ UNCHANGED MgrVars
+  /\ UNCHANGED <<tmpl, tver, off, active, prot>> /\ UNCHANGED MgrVars
 
 EditUpdate(r, v) ==                               \* update_shift: row lock
   /\ edits < MaxEdits
   /\ r \in week /\ r.id \notin Locked /\ r.val # v
   /\ week' = (week \ {r}) \cup {[r EXCEPT !.val = v, !.edited = TRUE]}
   /\ edits' = edits + 1
-  /\ UNCHANGED <<tmpl, tver, off, active, nextId>> /\ UNCHANGED MgrVars
+  /\ UNCHANGED <<tmpl, tver, off, active, prot, nextId>> /\ UNCHANGED MgrVars
 
 Publish(r) ==                                     \* publish_week: row lock
   /\ edits < MaxEdits
   /\ r \in week /\ r.id \notin Locked /\ ~r.pub
   /\ week' = (week \ {r}) \cup {[r EXCEPT !.pub = TRUE]}
   /\ edits' = edits + 1
-  /\ UNCHANGED <<tmpl, tver, off, active, nextId>> /\ UNCHANGED MgrVars
+  /\ UNCHANGED <<tmpl, tver, off, active, prot, nextId>> /\ UNCHANGED MgrVars
 
 EditDelete(r) ==                                  \* delete_shift: row lock
   /\ edits < MaxEdits
   /\ r \in week /\ r.id \notin Locked
   /\ week' = week \ {r}
   /\ edits' = edits + 1
-  /\ UNCHANGED <<tmpl, tver, off, active, nextId>> /\ UNCHANGED MgrVars
+  /\ UNCHANGED <<tmpl, tver, off, active, prot, nextId>> /\ UNCHANGED MgrVars
 
 EditTemplate(s, v) ==                             \* never blocked
   /\ edits < MaxEdits
@@ -268,14 +293,14 @@ EditTemplate(s, v) ==                             \* never blocked
   /\ tmpl' = [tmpl EXCEPT ![s] = v]
   /\ tver' = tver + 1
   /\ edits' = edits + 1
-  /\ UNCHANGED <<week, off, active, nextId>> /\ UNCHANGED MgrVars
+  /\ UNCHANGED <<week, off, active, prot, nextId>> /\ UNCHANGED MgrVars
 
 ApproveTimeOff(s) ==                              \* never blocked
   /\ edits < MaxEdits
   /\ s \notin off
   /\ off' = off \cup {s}
   /\ edits' = edits + 1
-  /\ UNCHANGED <<week, tmpl, tver, active, nextId>> /\ UNCHANGED MgrVars
+  /\ UNCHANGED <<week, tmpl, tver, active, prot, nextId>> /\ UNCHANGED MgrVars
 
 Deactivate(s) ==                                  \* activity lock
   /\ edits < MaxEdits
@@ -283,15 +308,39 @@ Deactivate(s) ==                                  \* activity lock
   /\ s \in active
   /\ active' = active \ {s}
   /\ edits' = edits + 1
-  /\ UNCHANGED <<week, tmpl, tver, off, nextId>> /\ UNCHANGED MgrVars
+  /\ UNCHANGED <<week, tmpl, tver, off, prot, nextId>> /\ UNCHANGED MgrVars
+
+Reactivate(s) ==                                  \* activity lock
+  /\ edits < MaxEdits
+  /\ mgr # "checked"
+  /\ s \notin active
+  /\ active' = active \cup {s}
+  /\ edits' = edits + 1
+  /\ UNCHANGED <<week, tmpl, tver, off, prot, nextId>> /\ UNCHANGED MgrVars
+
+Cancel(r) ==                                      \* update_shift: row lock
+  /\ edits < MaxEdits
+  /\ r \in week /\ r.id \notin Locked /\ ~r.cx
+  /\ week' = (week \ {r}) \cup {[r EXCEPT !.cx = TRUE, !.edited = TRUE]}
+  /\ edits' = edits + 1
+  /\ UNCHANGED <<tmpl, tver, off, active, prot, nextId>> /\ UNCHANGED MgrVars
+
+(* A time punch or a trade starts to point to the shift. The FK insert   *)
+(* takes KEY SHARE on the shift row, so the Check row lock blocks it.    *)
+Protect(r) ==
+  /\ edits < MaxEdits
+  /\ r \in week /\ r.id \notin Locked /\ r.id \notin prot
+  /\ prot' = prot \cup {r.id}
+  /\ edits' = edits + 1
+  /\ UNCHANGED <<week, tmpl, tver, off, active, nextId>> /\ UNCHANGED MgrVars
 
 Next ==
   \/ \E m \in Modes : DryRun(m)
   \/ Check \/ Commit
   \/ \E s \in Slots, v \in Vals : EditInsert(s, v) \/ EditTemplate(s, v)
   \/ \E r \in week, v \in Vals : EditUpdate(r, v)
-  \/ \E r \in week : EditDelete(r) \/ Publish(r)
-  \/ \E s \in Slots : ApproveTimeOff(s) \/ Deactivate(s)
+  \/ \E r \in week : EditDelete(r) \/ Publish(r) \/ Cancel(r) \/ Protect(r)
+  \/ \E s \in Slots : ApproveTimeOff(s) \/ Deactivate(s) \/ Reactivate(s)
 
 Spec == Init /\ [][Next]_vars
 
@@ -319,6 +368,21 @@ LostEditsFlagged == \A c \in lastCommit : c.lostEdited = c.dryFlags
 
 \* 6. The employees who get a notification are exactly the dry-run list.
 NotifyListExact == \A c \in lastCommit : c.notified = c.dryNotify
+
+\* 8. A commit never deletes or changes a shift with a punch or an active
+\*    trade.
+KeepsProtected == \A c \in lastCommit : c.touched \cap c.prot = {}
+
+\* 9. After a replace commit, each slot that the dry run wanted to fill has
+\*    a live (not cancelled) shift with the wanted value, unless a locked or
+\*    protected live shift holds the slot.
+ReplaceFillsSlots ==
+  \A c \in lastCommit : c.mode = "replace" =>
+    \A s \in Slots :
+      (c.want[s] # None
+       /\ ~(\E r \in c.before : r.slot = s /\ ~r.cx
+                               /\ (r.locked \/ r.id \in c.prot)))
+      => \E r \in c.result : r.slot = s /\ ~r.cx /\ r.val = c.want[s]
 
 \* 7. A second apply with the same input changes nothing.
 Idempotent ==

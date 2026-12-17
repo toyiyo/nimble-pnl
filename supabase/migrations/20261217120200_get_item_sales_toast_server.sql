@@ -186,6 +186,12 @@ BEGIN
        WHERE fc.restaurant_id = p_restaurant_id
          AND fc.is_active
          AND fc.api_key IS NULL),
+    -- The Toast employee sync status. The tool adds a scope note for no_access.
+    'toast_employees_sync_status', (
+      SELECT tc.employees_sync_status
+        FROM public.toast_connections tc
+       WHERE tc.restaurant_id = p_restaurant_id
+       LIMIT 1),
     'sources', COALESCE(
       (SELECT jsonb_agg(s.source ORDER BY s.source COLLATE "C")
          FROM (SELECT DISTINCT source FROM lines) s),

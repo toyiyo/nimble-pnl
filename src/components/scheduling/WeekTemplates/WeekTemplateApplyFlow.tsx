@@ -80,6 +80,8 @@ export function WeekTemplateApplyFlow({
   const [applyError, setApplyError] = useState<string | null>(null);
   const [result, setResult] = useState<ApplyWeekTemplatePlanResult | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  // `isPending` updates only after a render. Two clicks in one task both see it false, so a ref blocks the second apply.
+  const applyingRef = useRef(false);
 
   const targetMonday = useMemo(() => (selectedDate ? getMondayOfWeek(selectedDate) : null), [selectedDate]);
   const mondayISO = targetMonday ? formatLocalDate(targetMonday) : null;
@@ -116,7 +118,8 @@ export function WeekTemplateApplyFlow({
   const canApply = view === 'review' && !!plan && changeCount > 0 && !busy && !planQuery.isFetching;
 
   const handleApply = async () => {
-    if (!plan || !template || !mondayISO || !canApply) return;
+    if (!plan || !template || !mondayISO || !canApply || applyingRef.current) return;
+    applyingRef.current = true;
     setApplyError(null);
     try {
       const data = await applyPlan.mutateAsync({ templateId: template.id, mondayISO, plan });
@@ -125,6 +128,8 @@ export function WeekTemplateApplyFlow({
     } catch (error) {
       // PT409 refetches the plan in the hook. The user confirms the new plan.
       setApplyError(templatePlanErrorMessage(error));
+    } finally {
+      applyingRef.current = false;
     }
   };
 

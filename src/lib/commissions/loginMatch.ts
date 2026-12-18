@@ -3,6 +3,7 @@
 
 import type { PosLinkInput, PosLogin } from '@/hooks/useCommissions';
 
+import { loginKey, posLoginTag } from './loginKey';
 import { suggestEmployeeForLogin, type SuggestableEmployee } from './suggestEmployee';
 import { CommissionSaveConflictError, mergeConflicts } from './versionGuard';
 
@@ -29,7 +30,7 @@ export function knownLogins(
   rows: readonly LoginMatchRow[],
   drafts: Readonly<Record<string, LoginDraft | undefined>>,
 ): PosLogin[] {
-  return rows.map((row) => drafts[row.login.pos_employee_id]?.seen ?? row.login);
+  return rows.map((row) => drafts[loginKey(row.login)]?.seen ?? row.login);
 }
 
 export interface LoginMatchRow {
@@ -51,10 +52,10 @@ export interface EmployeeOption {
   label: string;
 }
 
-/** The POS name, or "Focus #id" when the POS sent no name. */
+/** The POS name, or the POS tag when the POS sent no name. */
 export function loginDisplayName(login: PosLogin): string {
   const name = login.pos_employee_name?.trim();
-  return name || `Focus #${login.pos_employee_id}`;
+  return name || posLoginTag(login);
 }
 
 export function resolveLoginRow(
@@ -94,6 +95,7 @@ export function resolveLoginRow(
  */
 export function linkInputForRow(row: LoginMatchRow): PosLinkInput {
   return {
+    pos_system: row.login.pos_system,
     pos_employee_id: row.login.pos_employee_id,
     pos_employee_name: row.login.pos_employee_name,
     employee_id: row.employeeId,
@@ -122,7 +124,7 @@ export function employeeOptionsForLogin(
 }
 
 /**
- * The employee options of each row, by POS employee id.
+ * The employee options of each row, by login key.
  * Rows with no inactive linked employee share one array, so memo rows do not render again.
  */
 export function employeeOptionsByLogin(
@@ -133,7 +135,7 @@ export function employeeOptionsByLogin(
   return new Map(
     rows.map((row) => {
       const linked = employeeOptionsForLogin(employees, row.employeeId);
-      return [row.login.pos_employee_id, linked.length === active.length ? active : linked];
+      return [loginKey(row.login), linked.length === active.length ? active : linked];
     }),
   );
 }

@@ -4,6 +4,7 @@ import type { Database, Json } from '@/integrations/supabase/types';
 
 import { mergeCommissionLinesResults } from '@/lib/commissions/mergeCommissionLines';
 import { CommissionSaveConflictError, seenLinkVersion, seenRuleVersion } from '@/lib/commissions/versionGuard';
+import { loginKey, posLoginTag, type PosLoginIdentity, type PosSystem } from '@/lib/commissions/loginKey';
 import { stableStringify } from '@/utils/tipSettingsSync';
 import { asPagedRows, fetchAllRows } from '@/utils/fetchAllRows';
 
@@ -36,6 +37,7 @@ export interface CommissionRuleInput extends PreviewRule {
 
 /** One link version that a People row or step 2 saves (D2). */
 export interface PosLinkInput {
+  pos_system: PosSystem;
   pos_employee_id: string;
   pos_employee_name: string | null;
   employee_id: string | null;
@@ -43,10 +45,11 @@ export interface PosLinkInput {
   effective_from: string;
 }
 
-export type CommissionLineStatus = 'paid' | 'unmatched' | 'excluded' | 'unknown_login';
+export type CommissionLineStatus = 'paid' | 'unmatched' | 'excluded' | 'unknown_login' | 'online';
 
 export interface CommissionLine {
   business_date: string;
+  pos_system: PosSystem;
   pos_employee_id: string | null;
   pos_employee_name: string | null;
   employee_id: string | null;
@@ -62,6 +65,8 @@ export interface CommissionLinesResult {
   enabled: boolean;
   focus_connected: boolean;
   focus_item_feed: boolean;
+  /** True when the restaurant has an active Toast connection. */
+  toast_connected: boolean;
   lines: CommissionLine[];
   totals: {
     paid_cents: number;
@@ -84,6 +89,7 @@ export interface PosLinkVersion {
  * `effective_from` are the link version in effect today, or null with no link.
  */
 export interface PosLogin {
+  pos_system: PosSystem;
   pos_employee_id: string;
   pos_employee_name: string | null;
   line_count: number;
@@ -440,7 +446,7 @@ export function useSavePosLink(restaurantId: string | undefined) {
           .upsert(
             inserts.map((link) => ({
               restaurant_id: rid,
-              pos_system: 'focus',
+              pos_system: link.pos_system,
               pos_employee_id: link.pos_employee_id,
               pos_employee_name: link.pos_employee_name,
               employee_id: link.employee_id,
@@ -449,10 +455,10 @@ export function useSavePosLink(restaurantId: string | undefined) {
             })),
             { onConflict: LINK_CONFLICT_TARGET, ignoreDuplicates: true },
           )
-          .select('pos_employee_id');
+          .select('pos_system, pos_employee_id');
         if (error) throw error;
-        const saved = new Set((data ?? []).map((row) => row.pos_employee_id));
-        conflicts.push(...inserts.filter((link) => !saved.has(link.pos_employee_id)));
+        const saved = new Set((data ?? []).map((row) => loginKey(row as PosLoginIdentity)));
+        conflicts.push(...inserts.filter((link) => !saved.has(loginKey(link))));
       }
       for (const link of links) {
         const seen = seenLinkVersion(link, known);
@@ -465,7 +471,7 @@ export function useSavePosLink(restaurantId: string | undefined) {
             earns_commission: link.earns_commission,
           })
           .eq('restaurant_id', rid)
-          .eq('pos_system', 'focus')
+          .eq('pos_system', link.pos_system)
           .eq('pos_employee_id', link.pos_employee_id)
           .eq('effective_from', link.effective_from)
           .eq('earns_commission', seen.earns_commission);
@@ -476,8 +482,8 @@ export function useSavePosLink(restaurantId: string | undefined) {
       }
       if (conflicts.length > 0) {
         throw new CommissionSaveConflictError(
-          conflicts.map((link) => link.pos_employee_id),
-          conflicts.map((link) => link.pos_employee_name ?? link.pos_employee_id),
+          conflicts.map((link) => loginKey(link)),
+          conflicts.map((link) => link.pos_employee_name ?? posLoginTag(link)),
         );
       }
     },

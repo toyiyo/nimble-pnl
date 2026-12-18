@@ -14,11 +14,28 @@ const base: CommissionsViewInput = {
   isLoading: false,
   error: null,
   focusConnected: true,
+  toastConnected: false,
   focusItemFeed: true,
   hasRules: true,
 };
 
 describe('resolveCommissionsView (D9 rights and states)', () => {
+  it('does not show no-pos when only Toast is connected', () => {
+    const view = resolveCommissionsView({
+      ...base,
+      focusConnected: false,
+      focusItemFeed: false,
+      toastConnected: true,
+    });
+    expect(view).toBe('tabs');
+  });
+
+  it('shows no-pos when neither Focus nor Toast is connected', () => {
+    expect(
+      resolveCommissionsView({ ...base, focusConnected: false, toastConnected: false }),
+    ).toBe('no-pos');
+  });
+
   it('shows the skeleton while the permissions are not resolved', () => {
     expect(resolveCommissionsView({ ...base, permissionsResolved: false })).toBe('loading');
   });

@@ -288,6 +288,46 @@ describe('buildItemSalesPage', () => {
     expect(some.notes.some((n) => /7/.test(n) && /unknown/i.test(n))).toBe(true);
   });
 
+  describe('Toast notes', () => {
+    const a = () => parseItemSalesArgs(BASE);
+    const toast = (totals: Record<string, number>, over: Partial<SqlRow> = {}) =>
+      buildItemSalesPage(
+        a(),
+        sqlResult([sqlRow(1)], {
+          sources: ['toast'],
+          totals: { quantity: 1, sales: 2.5, discounts: 0, ...totals },
+          ...over,
+        }),
+      ).notes;
+
+    it('says Toast gives one server for each order', () => {
+      expect(toast({})).toContain('Toast gives one server for each order. Every line on the order gets that server.');
+    });
+
+    it('adds a note for Toast lines with an unnamed server', () => {
+      expect(toast({ unnamed_employee_lines: 4 })).toContain(
+        '4 Toast lines have a server with no name. The employee_id is the Toast GUID.',
+      );
+    });
+
+    it('adds a note for Toast lines with no server', () => {
+      expect(toast({ unknown_employee_lines: 2 })).toContain('2 Toast lines have no server (online orders).');
+    });
+
+    it('adds the scope note when the employee sync has no access', () => {
+      expect(toast({}, { toast_employees_sync_status: 'no_access' })).toContain(
+        'Toast employee names are not available. Add the labor.employees:read scope to the Toast credentials.',
+      );
+    });
+
+    it('does not put Toast in the no employee split note', () => {
+      const notes = toast({}).join(' ');
+      expect(notes).not.toMatch(/no modifier rows and no employee split: toast/i);
+      const mixed = buildItemSalesPage(a(), sqlResult([sqlRow(1)], { sources: ['focus', 'toast', 'square'] })).notes.join(' ');
+      expect(mixed).toMatch(/no employee split: square\./);
+    });
+  });
+
   it('gives the fixed notes', () => {
     const a = parseItemSalesArgs(BASE);
     const notes = buildItemSalesPage(a, sqlResult([sqlRow(1)], { sources: ['focus', 'square'] })).notes.join(' ');

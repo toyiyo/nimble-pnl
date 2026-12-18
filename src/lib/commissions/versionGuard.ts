@@ -1,5 +1,6 @@
 import type { CommissionRule, CommissionRuleInput, PosLinkInput, PosLogin } from '@/hooks/useCommissions';
 
+import { loginKey } from './loginKey';
 import { commissionItemKey } from './ruleValidation';
 
 /**
@@ -74,10 +75,10 @@ export function seenRuleVersion(
  * null. The shown versions are the one in effect today and the scheduled one.
  */
 export function seenLinkVersion(
-  link: Pick<PosLinkInput, 'pos_employee_id' | 'effective_from'>,
+  link: Pick<PosLinkInput, 'pos_system' | 'pos_employee_id' | 'effective_from'>,
   known: readonly PosLogin[],
 ): SeenLink | null {
-  const login = known.find((l) => l.pos_employee_id === link.pos_employee_id);
+  const login = known.find((l) => loginKey(l) === loginKey(link));
   if (!login || login.effective_from === null) return null;
   if (login.effective_from === link.effective_from) {
     return { employee_id: login.employee_id, earns_commission: login.earns_commission ?? true };

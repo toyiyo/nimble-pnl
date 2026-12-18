@@ -26,8 +26,8 @@ SELECT is(
 
 SELECT is(
   (SELECT sort_order FROM public.area_catalog WHERE area_key = 'reviews'),
-  5,
-  'reviews sorts fifth in Main, its sidebar position'
+  6,
+  'reviews sorts sixth in Main, after goals (20261213120000_goals_area.sql)'
 );
 
 SELECT is(

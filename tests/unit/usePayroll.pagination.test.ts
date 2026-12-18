@@ -118,7 +118,11 @@ describe('usePayroll time_punches pagination (1000-row cap fix)', () => {
     });
 
     vi.doMock('@/integrations/supabase/client', () => ({
-      supabase: { from: (...args: [string]) => fromMock(...args) },
+      // No commission lines: the admin load reads them with rpc() (D7).
+      supabase: {
+        from: (...args: [string]) => fromMock(...args),
+        rpc: () => Promise.resolve({ data: null, error: null }),
+      },
     }));
 
     const { usePayroll } = await import('@/hooks/usePayroll');
@@ -180,7 +184,11 @@ describe('usePayroll time_punches pagination (1000-row cap fix)', () => {
     });
 
     vi.doMock('@/integrations/supabase/client', () => ({
-      supabase: { from: (...args: [string]) => fromMock(...args) },
+      // No commission lines: the admin load reads them with rpc() (D7).
+      supabase: {
+        from: (...args: [string]) => fromMock(...args),
+        rpc: () => Promise.resolve({ data: null, error: null }),
+      },
     }));
 
     const { usePayroll } = await import('@/hooks/usePayroll');

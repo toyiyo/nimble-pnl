@@ -1685,6 +1685,56 @@ export type Database = {
           },
         ]
       }
+      commission_rules: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          effective_from: string
+          id: string
+          item_key: string | null
+          item_name: string
+          rate: number
+          rate_type: string
+          restaurant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          effective_from: string
+          id?: string
+          item_key?: string | null
+          item_name: string
+          rate?: number
+          rate_type: string
+          restaurant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          effective_from?: string
+          id?: string
+          item_key?: string | null
+          item_name?: string
+          rate?: number
+          rate_type?: string
+          restaurant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commission_rules_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       connected_banks: {
         Row: {
           account_mask: string | null
@@ -4827,6 +4877,87 @@ export type Database = {
         }
         Relationships: []
       }
+      pos_employee_links: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          earns_commission: boolean
+          effective_from: string
+          employee_id: string | null
+          id: string
+          pos_employee_id: string
+          pos_employee_name: string | null
+          pos_system: string
+          restaurant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          earns_commission?: boolean
+          effective_from: string
+          employee_id?: string | null
+          id?: string
+          pos_employee_id: string
+          pos_employee_name?: string | null
+          pos_system: string
+          restaurant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          earns_commission?: boolean
+          effective_from?: string
+          employee_id?: string | null
+          id?: string
+          pos_employee_id?: string
+          pos_employee_name?: string | null
+          pos_system?: string
+          restaurant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pos_sales: {
         Row: {
           created_at: string
@@ -6899,6 +7030,59 @@ export type Database = {
           },
         ]
       }
+      sales_goals: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          is_active: boolean
+          item_names: string[]
+          name: string
+          period: string
+          pos_system: string | null
+          restaurant_id: string
+          target_type: string
+          target_value: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          item_names: string[]
+          name: string
+          period: string
+          pos_system?: string | null
+          restaurant_id: string
+          target_type: string
+          target_value: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          item_names?: string[]
+          name?: string
+          period?: string
+          pos_system?: string | null
+          restaurant_id?: string
+          target_type?: string
+          target_value?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sales_goals_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       schedule_change_logs: {
         Row: {
           after_data: Json | null
@@ -7160,6 +7344,57 @@ export type Database = {
             columns: ["restaurant_id"]
             isOneToOne: false
             referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      schedule_template_applications: {
+        Row: {
+          applied_at: string
+          applied_by: string | null
+          id: string
+          mode: string
+          restaurant_id: string
+          slots: string[]
+          template_id: string | null
+          week_start: string
+          written: Json
+        }
+        Insert: {
+          applied_at?: string
+          applied_by?: string | null
+          id?: string
+          mode: string
+          restaurant_id: string
+          slots: string[]
+          template_id?: string | null
+          week_start: string
+          written: Json
+        }
+        Update: {
+          applied_at?: string
+          applied_by?: string | null
+          id?: string
+          mode?: string
+          restaurant_id?: string
+          slots?: string[]
+          template_id?: string | null
+          week_start?: string
+          written?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schedule_template_applications_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_template_applications_template_id_fkey"
+            columns: ["template_id"]
+            isOneToOne: false
+            referencedRelation: "schedule_plan_templates"
             referencedColumns: ["id"]
           },
         ]
@@ -11078,6 +11313,10 @@ export type Database = {
         Args: { rc: Database["public"]["Tables"]["revel_connections"]["Row"] }
         Returns: boolean
       }
+      _sales_goal_local_today: {
+        Args: { p_restaurant_id: string }
+        Returns: string
+      }
       _sync_focus_to_unified_sales_impl: {
         Args: {
           p_end_date: string
@@ -11185,6 +11424,25 @@ export type Database = {
           p_target_start: string
         }
         Returns: Json
+      }
+      apply_week_template_plan: {
+        Args: {
+          p_expected: Json
+          p_mode: string
+          p_operations: Json
+          p_restaurant_id: string
+          p_template_id: string
+          p_week_start: string
+        }
+        Returns: Json
+      }
+      apply_week_template_plan_time_off_changed: {
+        Args: {
+          p_expected: Json
+          p_restaurant_id: string
+          p_week_start: string
+        }
+        Returns: boolean
       }
       approve_open_shift_claim: {
         Args: { p_claim_id: string; p_reviewer_note?: string }
@@ -11582,6 +11840,7 @@ export type Database = {
             }
             Returns: string
           }
+      commission_item_key: { Args: { p_name: string }; Returns: string }
       complete_production_run: {
         Args: {
           p_actual_yield: number
@@ -12043,6 +12302,15 @@ export type Database = {
           routing_number: string
         }[]
       }
+      get_commission_lines: {
+        Args: {
+          p_end: string
+          p_preview_rules?: Json
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: Json
+      }
       get_current_employee_id: {
         Args: { p_restaurant_id: string }
         Returns: string
@@ -12276,6 +12544,14 @@ export type Database = {
           item_count: number
           revenue: number
         }[]
+      }
+      get_sales_goal_item_options: {
+        Args: { p_restaurant_id: string }
+        Returns: Json
+      }
+      get_sales_goal_progress: {
+        Args: { p_periods?: number; p_restaurant_id: string }
+        Returns: Json
       }
       get_sales_trends: {
         Args: {
@@ -12553,6 +12829,19 @@ export type Database = {
           reason: string
         }[]
       }
+      list_commission_item_candidates: {
+        Args: { p_restaurant_id: string; p_search?: string; p_since: string }
+        Returns: Json
+      }
+      list_pos_logins: {
+        Args: {
+          p_item_names?: string[]
+          p_restaurant_id: string
+          p_since: string
+          p_today?: string
+        }
+        Returns: Json
+      }
       lives_ok: { Args: { "": string }; Returns: string }
       log_security_event: {
         Args: {
@@ -12827,6 +13116,10 @@ export type Database = {
       replace_role_grants: {
         Args: { p_areas: Json; p_flags: string[]; p_role_id: string }
         Returns: undefined
+      }
+      restaurant_has_commissions: {
+        Args: { p_restaurant_id: string }
+        Returns: boolean
       }
       restore_deleted_transaction: {
         Args: { p_restaurant_id: string; p_tombstone_id: string }

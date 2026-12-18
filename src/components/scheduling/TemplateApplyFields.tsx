@@ -4,7 +4,7 @@ import { AlertTriangle } from 'lucide-react';
 
 import { getWeekEnd } from '@/hooks/useShiftPlanner';
 
-import type { TemplateMergeMode } from '@/types/scheduling';
+import type { TemplateMergeMode, TemplateTimeOffMode } from '@/types/scheduling';
 
 import { formatWeekRange } from '@/lib/schedulePlanTemplates';
 
@@ -16,16 +16,61 @@ interface TemplateApplyFieldsProps {
   isPastWeek: boolean;
   mergeMode: TemplateMergeMode;
   onMergeModeChange: (mode: TemplateMergeMode) => void;
+  timeOff: TemplateTimeOffMode;
+  onTimeOffChange: (timeOff: TemplateTimeOffMode) => void;
   /** Radio group name. Must be unique on the page. */
   radioName?: string;
 }
 
-const MODES: { value: TemplateMergeMode; title: string; hint: string }[] = [
-  { value: 'replace', title: 'Replace existing', hint: 'Remove all unlocked shifts in the target week first' },
-  { value: 'merge', title: 'Merge with existing', hint: 'Add template shifts alongside existing ones' },
+interface RadioOption<T extends string> {
+  value: T;
+  title: string;
+  hint: string;
+}
+
+const MODES: RadioOption<TemplateMergeMode>[] = [
+  { value: 'replace', title: 'Replace', hint: 'Make the week match the template. Locked shifts stay.' },
+  { value: 'fill_gaps', title: 'Fill gaps', hint: 'Add a template shift only where no shift of the employee overlaps it.' },
 ];
 
-/** Week picker and Replace/Merge choice. Shared by Copy Week and Week Templates. */
+const TIME_OFF_OPTIONS: RadioOption<TemplateTimeOffMode>[] = [
+  { value: 'skip', title: 'Skip days with approved time off', hint: 'Skip template shifts on days with approved time off.' },
+  { value: 'trade', title: 'Add the shift and post it for trade', hint: 'Another employee can take the shift.' },
+];
+
+function RadioFieldset<T extends string>({
+  legend, name, options, value, onChange,
+}: Readonly<{ legend: string; name: string; options: RadioOption<T>[]; value: T; onChange: (value: T) => void }>) {
+  return (
+    <fieldset>
+      <legend className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider mb-2">{legend}</legend>
+      <div className="space-y-2">
+        {options.map((option) => (
+          <label
+            key={option.value}
+            className="flex items-center gap-3 p-3 rounded-lg border border-border/40 cursor-pointer hover:border-border transition-colors"
+          >
+            <input
+              type="radio"
+              name={name}
+              value={option.value}
+              checked={value === option.value}
+              onChange={() => onChange(option.value)}
+              className="accent-foreground"
+            />
+            {/* Spans, not <p>: a label holds phrasing content only. */}
+            <span>
+              <span className="block text-[14px] font-medium text-foreground">{option.title}</span>
+              <span className="block text-[12px] text-muted-foreground">{option.hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** Week picker, mode and time-off choice. Shared by Copy Week and Week Templates. */
 export function TemplateApplyFields({
   selectedDate,
   onSelectDate,
@@ -33,6 +78,8 @@ export function TemplateApplyFields({
   isPastWeek,
   mergeMode,
   onMergeModeChange,
+  timeOff,
+  onTimeOffChange,
   radioName = 'mergeMode',
 }: Readonly<TemplateApplyFieldsProps>) {
   return (
@@ -65,31 +112,14 @@ export function TemplateApplyFields({
         </div>
       )}
 
-      <fieldset>
-        <legend className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider mb-2">Mode</legend>
-        <div className="space-y-2">
-          {MODES.map((mode) => (
-            <label
-              key={mode.value}
-              className="flex items-center gap-3 p-3 rounded-lg border border-border/40 cursor-pointer hover:border-border transition-colors"
-            >
-              <input
-                type="radio"
-                name={radioName}
-                value={mode.value}
-                checked={mergeMode === mode.value}
-                onChange={() => onMergeModeChange(mode.value)}
-                className="accent-foreground"
-              />
-              {/* Spans, not <p>: a label holds phrasing content only. */}
-              <span>
-                <span className="block text-[14px] font-medium text-foreground">{mode.title}</span>
-                <span className="block text-[12px] text-muted-foreground">{mode.hint}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      <RadioFieldset legend="Mode" name={radioName} options={MODES} value={mergeMode} onChange={onMergeModeChange} />
+      <RadioFieldset
+        legend="Time off"
+        name={`${radioName}-timeOff`}
+        options={TIME_OFF_OPTIONS}
+        value={timeOff}
+        onChange={onTimeOffChange}
+      />
     </div>
   );
 }

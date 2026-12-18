@@ -130,10 +130,11 @@ export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'apply_week_template',
     description:
-      'Make the shifts of a week template in one week, as the Week Templates tab does. replace deletes the unlocked ' +
-      'shifts of that week first. merge skips an entry that overlaps a shift of the same employee. Entries of ' +
-      'inactive employees are skipped. The preview lists the shifts to create, the shifts to delete, and the ' +
-      `conflicts. A template with more than ${TEMPLATE_MAX_ENTRIES} entries is refused. The new shifts are drafts. ${WRITE_STEPS}`,
+      'Make the shifts of a week template in one week, as the Week Templates tab does. replace makes the week match ' +
+      'the template: it adds, changes and deletes shifts. fill_gaps adds only the missing shifts. Locked shifts, ' +
+      'shifts with a time punch, and shifts in a trade stay as they are. The preview lists add, change, delete and skip, ' +
+      'the flags, and the employees to notify. publish_week sends the messages. ' +
+      `A template with more than ${TEMPLATE_MAX_ENTRIES} entries is refused. The new shifts are drafts. ${WRITE_STEPS}`,
     parameters: {
       type: 'object',
       properties: {
@@ -143,7 +144,16 @@ export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
           format: 'date',
           description: 'A day (YYYY-MM-DD) in the target week. The week starts on Monday. A past week is refused.',
         },
-        mode: { type: 'string', enum: ['replace', 'merge'], description: 'How to treat the shifts of the week. Default replace.' },
+        mode: {
+          type: 'string',
+          enum: ['replace', 'fill_gaps', 'merge'],
+          description: 'replace makes the week match the template. Locked shifts stay. fill_gaps adds a template shift only when no live shift of the employee overlaps it. A shift at another time on the same day does not block the insert. merge is an alias of fill_gaps. Default replace.',
+        },
+        time_off: {
+          type: 'string',
+          enum: ['skip', 'trade'],
+          description: 'skip leaves out a day with approved time off. trade adds the shift and posts it for trade. Default skip.',
+        },
         ...FLOW_PROPERTIES,
       },
       required: ['template_id', 'week_start'],

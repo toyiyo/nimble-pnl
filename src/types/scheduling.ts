@@ -365,13 +365,10 @@ export interface TemplateDraft {
 }
 
 /** How apply treats shifts that already exist in the target week. */
-export type TemplateMergeMode = 'replace' | 'merge';
+export type TemplateMergeMode = 'replace' | 'fill_gaps';
 
-export interface ApplyTemplateResult {
-  inserted_count: number;
-  skipped_count: number;
-  deleted_count: number;
-}
+/** What a template apply does on a day with approved time off. */
+export type TemplateTimeOffMode = 'skip' | 'trade';
 
 export interface OpenShiftClaim {
   id: string;

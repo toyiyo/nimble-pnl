@@ -504,14 +504,20 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
   const last = input.lastApply;
   // A shift with no entry in the last apply, or with another tuple, has a hand edit.
   // updated_at is not used: a publish or a lock change is not a lost edit.
-  const writtenById = new Map((last?.written ?? []).map((w) => [w.id, w]));
+  // A malformed stored entry (not an object with an id) must not stop the plan.
+  const writtenEntries = (last?.written ?? []).filter((w): w is WrittenEntry => w !== null && typeof w === 'object' && typeof w.id === 'string');
+  const writtenById = new Map(writtenEntries.map((w) => [w.id, w]));
   const editedAfterApply = last
     ? lost.filter((s) => {
         const entry = writtenById.get(s.id);
         return !entry || !sameAsWritten(s, entry);
       })
     : [];
-  const timeOffCover = lost.filter((s) => hasTimeOff(s.employee_id, shiftDay.get(s.id) as string));
+  // Design 3.1: the shift is on a day where a template employee has approved time off.
+  const timeOffCover = lost.filter((s) => {
+    const day = shiftDay.get(s.id) as string;
+    return [...templateEmployeeIds].some((id) => hasTimeOff(id, day));
+  });
   const lastSlots = new Set(last?.slots ?? []);
   const deletedDay = inserts.filter((e) => {
     const key = slotKey(e.employee_id, e.day);

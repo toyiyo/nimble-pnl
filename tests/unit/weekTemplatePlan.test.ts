@@ -461,6 +461,23 @@ describe('planWeek flags, notify and expected', () => {
     expect(() => planWeek(input({ template: [snap({ end_time: 'x' })] }))).toThrow('invalid shift time');
   });
 
+  it('flags a lost shift on a day where a template employee has time off, whoever works it', () => {
+    // Ana (template) is off Monday. Ben covers Monday, and replace deletes Ben's shift.
+    const off = { id: 't1', employee_id: E1, start_date: '2026-12-21', end_date: '2026-12-21', updated_at: '2026-12-02T00:00:00.5+00:00' };
+    const cover = shift({ employee_id: E2 });
+    const plan = planWeek(input({ shifts: [cover], timeOffs: [off] }));
+    expect(plan.operations.delete).toEqual([cover.id]);
+    expect(plan.flags.time_off_cover).toEqual([expect.objectContaining({ shift_id: cover.id })]);
+  });
+
+  it('does not throw on a malformed written entry of the last apply', () => {
+    const s = shift({ position: 'Cook' });
+    const written = [null, 'x', { id: s.id, start_time: MON_START, end_time: MON_END, break_duration: 30, position: 'Cook', notes: null }] as unknown as WrittenEntry[];
+    const plan = planWeek(input({ shifts: [s], lastApply: { applied_at: APPLIED_AT, slots: [], written } }));
+    expect(plan.operations.change).toHaveLength(1);
+    expect(plan.flags.edited_after_apply).toEqual([]);
+  });
+
   it('plans a null template break as 0, so a second replace is empty', () => {
     const legacy = snap({ break_duration: null as unknown as number });
     const first = planWeek(input({ template: [legacy] }));
@@ -535,7 +552,10 @@ describe('planWeek idempotency', () => {
 describe('weekTemplatePlan import list', () => {
   it('imports no MCP file, no registry, no Deno and no URL module', () => {
     const src = readFileSync(resolve(__dirname, '../../supabase/functions/_shared/weekTemplatePlan.ts'), 'utf8');
-    const specifiers = [...src.matchAll(/(?:import|export)[^'"]*?from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
+    const fromSpecifiers = [...src.matchAll(/(?:import|export)[^'"]*?from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
+    // A side-effect import has no from clause: import './x.ts';
+    const bareSpecifiers = [...src.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
+    const specifiers = [...fromSpecifiers, ...bareSpecifiers];
     expect(specifiers.length).toBeGreaterThan(0);
     for (const spec of specifiers) {
       expect(spec).not.toMatch(/(^|\/)mcp[^/]*\.ts$/);

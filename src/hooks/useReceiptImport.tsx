@@ -596,7 +596,12 @@ export const useReceiptImport = () => {
     return true;
   };
 
-  const bulkImportLineItems = async (receiptId: string) => {
+  /**
+   * Imports the mapped line items to inventory and shows one result toast.
+   * Returns true for a full import, 'partial' when items were skipped or the
+   * receipt status did not save (the toast is a warning), and false on failure.
+   */
+  const bulkImportLineItems = async (receiptId: string): Promise<boolean | 'partial'> => {
     if (!selectedRestaurant?.restaurant_id) {
       toast({
         title: "Error",
@@ -891,7 +896,7 @@ export const useReceiptImport = () => {
           description: "Items were imported but receipt status failed to update. Please verify.",
           variant: "destructive",
         });
-        return true;
+        return 'partial';
       }
 
       toast({
@@ -902,7 +907,7 @@ export const useReceiptImport = () => {
         variant: skippedCount > 0 ? "destructive" : "default",
       });
 
-      return true;
+      return skippedCount > 0 ? 'partial' : true;
     } catch (error) {
       console.error('Error during bulk import:', error);
       toast({

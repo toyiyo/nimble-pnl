@@ -306,6 +306,52 @@ describe('ReceiptMappingReview — import and add expense', () => {
     expect(screen.queryByText(/added to expenses ·/i)).not.toBeInTheDocument();
   });
 
+  it('keeps the import warning in the toast when the import is partial', async () => {
+    bulkImportLineItems.mockResolvedValue('partial');
+    mutateAsync.mockResolvedValue('po-1');
+    renderReview();
+    await turnOnExpense();
+
+    fireEvent.click(await screen.findByRole('button', { name: /import \+ add expense/i }));
+
+    await waitFor(() => expect(onImportComplete).toHaveBeenCalledTimes(1));
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Added $29.96 to expenses. The import has warnings.',
+        variant: 'destructive',
+      }),
+    );
+  });
+
+  it('creates the expense but does not close a different receipt that opened during the import', async () => {
+    let finishImport: (v: boolean) => void = () => {};
+    bulkImportLineItems.mockImplementation(() => new Promise<boolean>((resolve) => { finishImport = resolve; }));
+    mutateAsync.mockResolvedValue('po-1');
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (id: string) => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ReceiptMappingReview receiptId={id} onImportComplete={onImportComplete} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view('r-1'));
+    await turnOnExpense();
+    fireEvent.click(await screen.findByRole('button', { name: /import \+ add expense/i }));
+    await waitFor(() => expect(bulkImportLineItems).toHaveBeenCalledWith('r-1'));
+
+    // Receipt r-2 opens in the same review while r-1 imports.
+    getReceiptDetails.mockResolvedValue({ ...baseDetails, id: 'r-2' });
+    rerender(view('r-2'));
+    await waitFor(() => expect(getReceiptDetails).toHaveBeenCalledWith('r-2'));
+    finishImport(true);
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ receiptId: 'r-1' })));
+    await waitFor(() => expect(toastSpy).toHaveBeenCalled());
+    expect(onImportComplete).not.toHaveBeenCalled();
+    expect(screen.queryByText(/added to expenses ·/i)).not.toBeInTheDocument();
+  });
+
   it('lets the user pick a vendor after import when the vendor is blank', async () => {
     getReceiptDetails.mockResolvedValue({ ...baseDetails, status: 'imported', vendor_name: null });
     renderReview();

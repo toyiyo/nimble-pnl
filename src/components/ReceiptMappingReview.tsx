@@ -637,6 +637,9 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
     return false;
   };
 
+  /** True while the receipt that started an async step is still the open receipt. */
+  const isStillOpen = (requestedReceiptId: string) => currentReceiptIdRef.current === requestedReceiptId;
+
   /** Creates the expense with the current vendor and date. Returns the amount. */
   const createReceiptExpense = async (): Promise<number> => {
     const requestedReceiptId = receiptId;
@@ -652,7 +655,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
     });
     // Keep the new link in local state. If the refetch fails, the form must not offer a second save.
     // Skip it when another receipt opened during the save: this expense does not belong to it.
-    if (currentReceiptIdRef.current === requestedReceiptId) {
+    if (isStillOpen(requestedReceiptId)) {
       setReceiptDetails(prev =>
         prev ? { ...prev, pending_outflow: { id: expenseId, amount, status: 'pending' } } : prev,
       );
@@ -668,7 +671,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   const refreshReceiptDetails = async () => {
     const requestedReceiptId = receiptId;
     const details = await getReceiptDetails(requestedReceiptId);
-    if (!details || currentReceiptIdRef.current !== requestedReceiptId) return;
+    if (!details || !isStillOpen(requestedReceiptId)) return;
     setReceiptDetails(prev =>
       prev?.status === 'imported' ? { ...details, status: 'imported' } : details,
     );
@@ -676,12 +679,13 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
 
   const handleSaveExpense = async () => {
     if (!checkExpenseDraft()) return;
+    const requestedReceiptId = receiptId;
     try {
       const amount = await createReceiptExpense();
-      setExpenseFormError(null);
       toast({ title: `Added ${formatCurrency(amount)} to expenses` });
+      if (isStillOpen(requestedReceiptId)) setExpenseFormError(null);
     } catch (error) {
-      setExpenseFormError(expenseErrorMessage(error));
+      if (isStillOpen(requestedReceiptId)) setExpenseFormError(expenseErrorMessage(error));
     }
     await refreshReceiptDetails();
   };
@@ -711,22 +715,37 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
         return;
       }
 
-      const success = await bulkImportLineItems(receiptId);
-      if (!success) return;
+      const requestedReceiptId = receiptId;
+      const importResult = await bulkImportLineItems(requestedReceiptId);
+      if (!importResult) return;
+      // Another receipt can open during an async step. Change or close the view only for this
+      // receipt. The expense for this receipt is still created.
       // Mark the receipt as imported now. If the expense step and the refetch both fail,
       // the import button must not stay enabled, because a second import adds the stock again.
-      setReceiptDetails(prev => prev ? { ...prev, status: 'imported' } : prev);
+      if (isStillOpen(requestedReceiptId)) {
+        setReceiptDetails(prev => prev ? { ...prev, status: 'imported' } : prev);
+      }
       if (!importWithExpense) {
-        onImportComplete();
+        if (isStillOpen(requestedReceiptId)) onImportComplete();
         return;
       }
 
       try {
         const amount = await createReceiptExpense();
-        toast({ title: `Imported and added ${formatCurrency(amount)} to expenses` });
-        onImportComplete();
+        // Keep the import warning visible: the toast store shows one toast at a time.
+        toast(
+          importResult === 'partial'
+            ? {
+                title: `Added ${formatCurrency(amount)} to expenses. The import has warnings.`,
+                description: 'Some items were skipped or the receipt status did not save. Check the receipt.',
+                variant: 'destructive',
+              }
+            : { title: `Imported and added ${formatCurrency(amount)} to expenses` },
+        );
+        if (isStillOpen(requestedReceiptId)) onImportComplete();
       } catch (error) {
         // The import is done. Keep the draft and show the recovery path.
+        if (!isStillOpen(requestedReceiptId)) return;
         setExpenseFormError(expenseErrorMessage(error));
         await refreshReceiptDetails();
       }

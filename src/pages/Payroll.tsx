@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -19,8 +20,8 @@ import {
   formatHours,
   EmployeePayroll,
 } from '@/utils/payrollCalculations';
-import { orderCustomRange, stepCustomRange } from '@/utils/payrollCustomRange';
-import { sortPayrollRows, groupPayrollRows, computePayrollTotals, regularPayDisplayValue, type PayrollSortKey, type SortDirection, type PayrollGroupMode } from '@/utils/payrollTableView';
+import { commissionsPageHref, parsePayrollPeriodParams, payrollPeriodToParams, type PayrollPeriod } from '@/utils/payrollPeriodParams';
+import { sortPayrollRows, groupPayrollRows, computePayrollTotals, regularPayDisplayValue, showCommissionColumn, unpaidCommissionNotice, payrollColumnCount, type PayrollSortKey, type SortDirection, type PayrollGroupMode } from '@/utils/payrollTableView';
 import { isPerJobContractor } from '@/utils/compensationCalculations';
 import {
   rollupAuditRowsByEmployee,
@@ -35,10 +36,11 @@ import { EmployeeAuditDetail } from '@/components/payroll/EmployeeAuditDetail';
 import { RecordShiftClockDialog } from '@/components/payroll/RecordShiftClockDialog';
 import { AdjustOvertimeDialog } from '@/components/payroll/AdjustOvertimeDialog';
 import { PayrollExportMenu } from '@/components/payroll/PayrollExportMenu';
+import { PayPeriodPicker } from '@/components/payroll/PayPeriodPicker';
+import { CommissionPopover } from '@/components/payroll/CommissionPopover';
 import {
   DollarSign,
   Clock,
-  Calendar,
   RefreshCw,
   TrendingUp,
   Users,
@@ -50,9 +52,9 @@ import {
   ChevronUp,
   ChevronDown,
   ChevronRight,
+  Percent,
 } from 'lucide-react';
-import { format, startOfWeek, endOfWeek, subWeeks, addWeeks, endOfDay } from 'date-fns';
-import { WEEK_STARTS_ON } from '@/lib/dateConfig';
+import { format } from 'date-fns';
 import {
   Table,
   TableBody,
@@ -69,15 +71,10 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
-type PayPeriodType = 'current_week' | 'last_week' | 'last_2_weeks' | 'custom';
-
-/** Total number of columns in the payroll table (used for group-section colSpan). */
-const PAYROLL_COLUMN_COUNT = 13;
-
 const SORT_LABELS: Record<PayrollSortKey, string> = {
   name: 'Employee', position: 'Position', area: 'Area', rate: 'Rate',
   regularHours: 'Regular Hours', overtimeHours: 'Overtime Hours',
-  regularPay: 'Regular Pay', overtimePay: 'Overtime Pay',
+  regularPay: 'Regular Pay', overtimePay: 'Overtime Pay', commissionPay: 'Commission',
   totalTips: 'Tips Earned', tipsPaidOut: 'Tips Paid', tipsOwed: 'Tips Owed', totalPay: 'Total Pay',
 };
 
@@ -172,43 +169,13 @@ const Payroll = () => {
   const { selectedRestaurant } = useRestaurantContext();
   const restaurantId = selectedRestaurant?.restaurant_id || null;
 
-  const [periodType, setPeriodType] = useState<PayPeriodType>('current_week');
-  const [customStartDate, setCustomStartDate] = useState<Date>(
-    startOfWeek(new Date(), { weekStartsOn: WEEK_STARTS_ON })
-  );
-  const [customEndDate, setCustomEndDate] = useState<Date>(
-    endOfWeek(new Date(), { weekStartsOn: WEEK_STARTS_ON })
-  );
-
-  // Calculate date range based on period type
-  const getDateRange = () => {
-    const today = new Date();
-    switch (periodType) {
-      case 'current_week':
-        return {
-          start: startOfWeek(today, { weekStartsOn: WEEK_STARTS_ON }),
-          end: endOfWeek(today, { weekStartsOn: WEEK_STARTS_ON }),
-        };
-      case 'last_week': {
-        const lastWeek = subWeeks(today, 1);
-        return {
-          start: startOfWeek(lastWeek, { weekStartsOn: WEEK_STARTS_ON }),
-          end: endOfWeek(lastWeek, { weekStartsOn: WEEK_STARTS_ON }),
-        };
-      }
-      case 'last_2_weeks': {
-        const lastWeek = subWeeks(today, 1);
-        return {
-          start: startOfWeek(subWeeks(lastWeek, 1), { weekStartsOn: WEEK_STARTS_ON }),
-          end: endOfWeek(lastWeek, { weekStartsOn: WEEK_STARTS_ON }),
-        };
-      }
-      case 'custom':
-        return orderCustomRange(customStartDate, customEndDate);
-    }
+  // The period is in the URL, so Payroll and Commissions share it (F32).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const period = parsePayrollPeriodParams(searchParams);
+  const { start, end } = period;
+  const handlePeriodChange = (next: PayrollPeriod) => {
+    setSearchParams((prev) => payrollPeriodToParams(next, prev), { replace: true });
   };
-
-  const { start, end } = getDateRange();
   const { 
     payrollPeriod, 
     loading, 
@@ -219,7 +186,13 @@ const Payroll = () => {
     adjustOvertime,
     isAdjustingOvertime,
   } = usePayroll(restaurantId, start, end);
-  
+
+  // D8: the Commission column shows after OT Pay. The colSpan follows the visible columns.
+  const showCommission = showCommissionColumn(payrollPeriod);
+  const columnCount = payrollColumnCount(showCommission);
+  const commissionsHref = commissionsPageHref(period);
+  const unpaidCommission = unpaidCommissionNotice(payrollPeriod);
+
   const { employees } = useEmployees(restaurantId);
 
   // Schedule-vs-clock audit state
@@ -466,6 +439,17 @@ const Payroll = () => {
       <TableCell className="text-right">
         {employee.overtimePay > 0 ? formatCurrency(employee.overtimePay) : '-'}
       </TableCell>
+      {showCommission && (
+        <TableCell className="text-right">
+          <CommissionPopover
+            employeeName={employee.employeeName}
+            commissionPay={employee.commissionPay}
+            commissionOtPremium={employee.commissionOtPremium}
+            commissionItems={employee.commissionItems}
+            commissionsHref={commissionsHref}
+          />
+        </TableCell>
+      )}
       <TableCell className="text-right">
         {employee.totalTips > 0 ? formatCurrency(employee.totalTips) : '-'}
       </TableCell>
@@ -510,7 +494,7 @@ const Payroll = () => {
     </TableRow>
     {rollup && hasAuditRows && isAuditExpanded && (
       <TableRow>
-        <TableCell colSpan={PAYROLL_COLUMN_COUNT}>
+        <TableCell colSpan={columnCount}>
           <EmployeeAuditDetail
             rows={rollup.rows}
             employeeName={employee.employeeName}
@@ -639,6 +623,7 @@ const Payroll = () => {
       <TableCell className="text-right">{formatHours(totals.overtimeHours)}</TableCell>
       <TableCell className="text-right">{formatCurrency(totals.regularPay)}</TableCell>
       <TableCell className="text-right">{formatCurrency(totals.overtimePay)}</TableCell>
+      {showCommission && <TableCell className="text-right">{formatCurrency(totals.commissionPay)}</TableCell>}
       <TableCell className="text-right">{formatCurrency(totals.totalTips)}</TableCell>
       <TableCell className="text-right">{formatCurrency(totals.tipsPaidOut)}</TableCell>
       <TableCell className="text-right">{formatCurrency(totals.tipsOwed)}</TableCell>
@@ -646,34 +631,6 @@ const Payroll = () => {
       <TableCell />
     </TableRow>
   );
-
-  const handlePreviousPeriod = () => {
-    if (periodType === 'custom') {
-      const stepped = stepCustomRange(start, end, -1);
-      setCustomStartDate(stepped.start);
-      setCustomEndDate(stepped.end);
-    } else {
-      // Move to previous week
-      const newDate = subWeeks(start, 1);
-      setCustomStartDate(startOfWeek(newDate, { weekStartsOn: WEEK_STARTS_ON }));
-      setCustomEndDate(endOfWeek(newDate, { weekStartsOn: WEEK_STARTS_ON }));
-      setPeriodType('custom');
-    }
-  };
-
-  const handleNextPeriod = () => {
-    if (periodType === 'custom') {
-      const stepped = stepCustomRange(start, end, 1);
-      setCustomStartDate(stepped.start);
-      setCustomEndDate(stepped.end);
-    } else {
-      // Move to next week
-      const newDate = addWeeks(start, 1);
-      setCustomStartDate(startOfWeek(newDate, { weekStartsOn: WEEK_STARTS_ON }));
-      setCustomEndDate(endOfWeek(newDate, { weekStartsOn: WEEK_STARTS_ON }));
-      setPeriodType('custom');
-    }
-  };
 
   if (!selectedRestaurant) {
     return (
@@ -693,7 +650,7 @@ const Payroll = () => {
       {/* Header */}
       <Card className="bg-gradient-to-br from-primary/5 via-accent/5 to-transparent border-primary/10">
         <CardHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-3">
               <DollarSign className="h-8 w-8 text-primary" />
               <div>
@@ -705,10 +662,18 @@ const Payroll = () => {
                 </CardDescription>
               </div>
             </div>
-            <Button onClick={() => refetch()} variant="outline" size="sm">
-              <RefreshCw className="h-4 w-4 mr-2" />
-              Refresh
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link to={commissionsHref}>
+                  <Percent className="h-4 w-4 mr-2" aria-hidden="true" />
+                  Commissions
+                </Link>
+              </Button>
+              <Button onClick={() => refetch()} variant="outline" size="sm">
+                <RefreshCw className="h-4 w-4 mr-2" />
+                Refresh
+              </Button>
+            </div>
           </div>
         </CardHeader>
       </Card>
@@ -716,62 +681,7 @@ const Payroll = () => {
       {/* Period Selector */}
       <Card>
         <CardContent className="pt-6">
-          <div className="flex items-center gap-4 flex-wrap">
-            <div className="flex items-center gap-2">
-              <Calendar className="h-5 w-5 text-muted-foreground" />
-              <span className="font-medium">Pay Period:</span>
-            </div>
-            <Select
-              value={periodType}
-              onValueChange={(value) => setPeriodType(value as PayPeriodType)}
-            >
-              <SelectTrigger className="w-[200px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="current_week">Current Week</SelectItem>
-                <SelectItem value="last_week">Last Week</SelectItem>
-                <SelectItem value="last_2_weeks">Last 2 Weeks</SelectItem>
-                <SelectItem value="custom">Custom Range</SelectItem>
-              </SelectContent>
-            </Select>
-
-            {periodType === 'custom' && (
-              <>
-                <input
-                  type="date"
-                  value={format(customStartDate, 'yyyy-MM-dd')}
-                  onChange={(e) => {
-                    const [year, month, day] = e.target.value.split('-').map(Number);
-                    setCustomStartDate(new Date(year, month - 1, day));
-                  }}
-                  className="px-3 py-2 border rounded-md"
-                />
-                <span>to</span>
-                <input
-                  type="date"
-                  value={format(customEndDate, 'yyyy-MM-dd')}
-                  onChange={(e) => {
-                    const [year, month, day] = e.target.value.split('-').map(Number);
-                    setCustomEndDate(endOfDay(new Date(year, month - 1, day)));
-                  }}
-                  className="px-3 py-2 border rounded-md"
-                />
-              </>
-            )}
-
-            <div className="flex items-center gap-2">
-              <Button onClick={handlePreviousPeriod} variant="outline" size="sm">
-                ← Previous
-              </Button>
-              <Badge variant="outline" className="px-3">
-                {format(start, 'MMM d')} - {format(end, 'MMM d, yyyy')}
-              </Badge>
-              <Button onClick={handleNextPeriod} variant="outline" size="sm">
-                Next →
-              </Button>
-            </div>
-          </div>
+          <PayPeriodPicker period={period} onChange={handlePeriodChange} />
         </CardContent>
       </Card>
 
@@ -867,6 +777,22 @@ const Payroll = () => {
         </Card>
       )}
 
+      {/* Commission that no employee gets: POS sales with no employee match */}
+      {unpaidCommission && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-warning/10 border border-warning/20"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-warning-strong" aria-hidden="true" />
+            <p className="text-[13px] text-foreground">{unpaidCommission}</p>
+          </div>
+          <Button asChild variant="outline" size="sm" className="h-8 text-[13px]">
+            <Link to={commissionsHref}>Match POS names</Link>
+          </Button>
+        </div>
+      )}
+
       {/* Payroll Table */}
       <Card>
         <CardHeader>
@@ -932,6 +858,9 @@ const Payroll = () => {
                     <SortableHeader columnKey="overtimeHours" label="OT Hrs" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                     <SortableHeader columnKey="regularPay" label="Regular Pay" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                     <SortableHeader columnKey="overtimePay" label="OT Pay" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
+                    {showCommission && (
+                      <SortableHeader columnKey="commissionPay" label="Commission" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
+                    )}
                     <SortableHeader columnKey="totalTips" label="Tips Earned" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                     <SortableHeader columnKey="tipsPaidOut" label="Tips Paid" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                     <SortableHeader columnKey="tipsOwed" label="Tips Owed" align="right" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
@@ -948,7 +877,7 @@ const Payroll = () => {
                     <TableBody key={group.key}>
                       {isGrouped && (
                         <TableRow className="bg-muted/30">
-                          <TableHead colSpan={PAYROLL_COLUMN_COUNT} scope="colgroup" className="py-2">
+                          <TableHead colSpan={columnCount} scope="colgroup" className="py-2">
                             <button
                               type="button"
                               onClick={() => { if (!appliedAuditFilter) toggleGroup(group.key); }}

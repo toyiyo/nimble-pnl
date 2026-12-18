@@ -297,7 +297,9 @@ export function CopyWeekDialog({
             aria-selected={activeTab === 'copy'}
             aria-controls="panel-copy"
             onClick={() => setActiveTab('copy')}
-            className={`relative px-0 py-3 mr-6 text-[14px] font-medium transition-colors ${
+            // A tab switch unmounts the apply flow. The flow then cannot clear applyBusy.
+            disabled={applyBusy}
+            className={`relative px-0 py-3 mr-6 text-[14px] font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
               activeTab === 'copy' ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
             }`}
           >

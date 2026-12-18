@@ -360,7 +360,7 @@ expected state: the executor never reads the template.
 Result of `.claude/skills/run-tla/tlc.sh all specs/tla/week-template-apply`:
 
 ```text
-OK    WeekTemplateApply: pass (expected pass; 741256 distinct states found)
+OK    WeekTemplateApply: pass (expected pass; 746573 distinct states found)
 OK    WeekTemplateApply_FillOverwrites: violation    -> FillGapsKeepsRows
 OK    WeekTemplateApply_FlagsSkipChanges: violation  -> LostEditsFlagged
 OK    WeekTemplateApply_NoPostCheck: violation       -> DryRunEqualsResult

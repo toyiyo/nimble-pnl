@@ -84,7 +84,7 @@ InSlot(w, s) == {r \in w : r.slot = s /\ (SkipCancelled => ~r.cx)}
 \* A locked or protected row: the planner never deletes or changes it.
 Pinned(r) == r.locked \/ r.id \in prot
 MinId(S) == CHOOSE r \in S : \A q \in S : r.id <= q.id
-EmptyPlan == [add |-> {}, del |-> {}, chg |-> {}]
+EmptyPlan == [add |-> {}, del |-> {}, chg |-> {}, keep |-> {}]
 IsEmpty(p) == p.add = {} /\ p.del = {} /\ p.chg = {}
 ChgIds(p) == {c.id : c \in p.chg}
 
@@ -98,24 +98,29 @@ ReplaceSlot(w, t, o, a, s) ==
       v == Want(t, o, a, s)
       Eq == {r \in E : r.val = v}
   IN  IF v = None
-        THEN [add |-> {}, del |-> Ids(U), chg |-> {}]
+        THEN [add |-> {}, del |-> Ids(U), chg |-> {}, keep |-> {}]
       ELSE IF Eq # {}
-        THEN [add |-> {}, del |-> Ids(U \ {MinId(Eq)}), chg |-> {}]
+        THEN [add |-> {}, del |-> Ids(U \ {MinId(Eq)}), chg |-> {},
+              keep |-> {MinId(Eq).id}]
       ELSE IF \E r \in E : Pinned(r)
-        THEN [add |-> {}, del |-> Ids(U), chg |-> {}]        \* skip: locked
+        THEN [add |-> {}, del |-> Ids(U), chg |-> {}, keep |-> {}] \* skip: locked
       ELSE IF U # {}
         THEN [add |-> {}, del |-> Ids(U \ {MinId(U)}),
-              chg |-> {[id |-> MinId(U).id, val |-> v]}]
-      ELSE [add |-> {[slot |-> s, val |-> v]}, del |-> {}, chg |-> {}]
+              chg |-> {[id |-> MinId(U).id, val |-> v]}, keep |-> {}]
+      ELSE [add |-> {[slot |-> s, val |-> v]}, del |-> {}, chg |-> {}, keep |-> {}]
 
 FillSlot(w, t, o, a, s) ==
   LET E == InSlot(w, s)
       v == Want(t, o, a, s)
+      Eq == {r \in E : r.val = v}
   IN  IF v = None THEN EmptyPlan
-      ELSE IF E = {} THEN [add |-> {[slot |-> s, val |-> v]}, del |-> {}, chg |-> {}]
+      ELSE IF E = {} THEN [add |-> {[slot |-> s, val |-> v]}, del |-> {}, chg |-> {},
+                           keep |-> {}]
       ELSE IF ~FillGuard /\ (\E r \in E : ~Pinned(r) /\ r.val # v)
         THEN [add |-> {}, del |-> {},                         \* counterfactual
-              chg |-> {[id |-> MinId({r \in E : ~Pinned(r)}).id, val |-> v]}]
+              chg |-> {[id |-> MinId({r \in E : ~Pinned(r)}).id, val |-> v]},
+              keep |-> {}]
+      ELSE IF Eq # {} THEN [EmptyPlan EXCEPT !.keep = {MinId(Eq).id}]
       ELSE EmptyPlan
 
 (* PR #908 replace: delete every unlocked row, insert every entry.        *)
@@ -124,7 +129,7 @@ OldReplaceSlot(w, t, o, a, s) ==
       v == Want(t, o, a, s)
   IN  [add |-> IF v # None /\ ~(\E r \in E : Pinned(r))
                  THEN {[slot |-> s, val |-> v]} ELSE {},
-       del |-> Ids({r \in E : ~Pinned(r)}), chg |-> {}]
+       del |-> Ids({r \in E : ~Pinned(r)}), chg |-> {}, keep |-> {}]
 
 Slot(w, t, o, a, m, s) ==
   IF m = "fill_gaps" THEN FillSlot(w, t, o, a, s)
@@ -134,7 +139,8 @@ Slot(w, t, o, a, m, s) ==
 Plan(w, t, o, a, m) ==
   [add |-> UNION {Slot(w, t, o, a, m, s).add : s \in Slots},
    del |-> UNION {Slot(w, t, o, a, m, s).del : s \in Slots},
-   chg |-> UNION {Slot(w, t, o, a, m, s).chg : s \in Slots}]
+   chg |-> UNION {Slot(w, t, o, a, m, s).chg : s \in Slots},
+   keep |-> UNION {Slot(w, t, o, a, m, s).keep : s \in Slots}]
 
 (* The rows that the plan deletes or changes ("lost" manual state).       *)
 LostIds(p) == p.del \cup (IF CountChanges THEN ChgIds(p) ELSE {})
@@ -153,9 +159,11 @@ Changed(p, r) == \E c \in p.chg : c.id = r.id
 NewVal(p, r)  == (CHOOSE c \in p.chg : c.id = r.id).val
 
 (* A changed row keeps its id and its publish state (the quiet live edit  *)
-(* rule). The apply stamps it, so it is no longer "edited by hand".       *)
+(* rule). The apply records the tuple of each changed and kept-equal row  *)
+(* in `written`, so the row is no longer "edited by hand" (revision 4).   *)
 Kept(w, p) ==
-  {IF Changed(p, r) THEN [r EXCEPT !.val = NewVal(p, r), !.edited = FALSE] ELSE r :
+  {IF Changed(p, r) THEN [r EXCEPT !.val = NewVal(p, r), !.edited = FALSE]
+   ELSE IF r.id \in p.keep THEN [r EXCEPT !.edited = FALSE] ELSE r :
      r \in {q \in w : q.id \notin p.del}}
 
 ApplyPlan(w, p, n) == Kept(w, p) \cup AddRows(p.add, n)
@@ -355,8 +363,13 @@ NoStaleCommit == \A c \in lastCommit : c.fpCheck = c.token
 DryRunEqualsResult == \A c \in lastCommit : c.result = c.dryExpected
 
 \* 3. fill_gaps never changes or deletes an existing shift.
+\*    `edited` is bookkeeping (the `written` list of the apply record), not
+\*    shift data, so the compare leaves it out.
+ShiftData(w) == {[id |-> r.id, slot |-> r.slot, val |-> r.val, locked |-> r.locked,
+                  pub |-> r.pub, cx |-> r.cx] : r \in w}
 FillGapsKeepsRows ==
-  \A c \in lastCommit : c.mode = "fill_gaps" => c.before \subseteq c.result
+  \A c \in lastCommit : c.mode = "fill_gaps" =>
+    ShiftData(c.before) \subseteq ShiftData(c.result)
 
 \* 4. replace deletes only the shift ids that the dry run lists.
 DeletesOnlyListed ==

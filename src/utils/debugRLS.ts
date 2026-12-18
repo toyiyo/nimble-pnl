@@ -37,7 +37,7 @@ export const debugRecipeCreationRLS = async (restaurantId: string) => {
 
     console.log('✅ User has valid role for recipe creation');
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Debug error:', error);
   }
 };

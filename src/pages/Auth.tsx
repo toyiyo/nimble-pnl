@@ -18,12 +18,14 @@ import { signInWithOAuthNative } from '@/utils/nativeRedirect';
 import { SIGNUP_PATH_STORAGE_KEY, storeAttribution, storeSignupPath } from '@/lib/analytics';
 import { postAuthRedirectPath, takeConsentReturnPath } from '@/lib/oauthReturnPath';
 
+type SSOConfig = NonNullable<ReturnType<ReturnType<typeof useSSO>['checkSSORequired']>>;
+
 const Auth = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [loading, setLoading] = useState(false);
-  const [ssoRequired, setSSORequired] = useState<any>(null);
+  const [ssoRequired, setSSORequired] = useState<SSOConfig | null>(null);
   const { signIn, signUp, user } = useAuth();
   const { checkSSORequired, initiateSSO } = useSSO();
   const { toast } = useToast();
@@ -94,7 +96,7 @@ const Auth = () => {
           variant: "destructive",
         });
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error",
         description: "Failed to initiate SSO",
@@ -176,10 +178,10 @@ const Auth = () => {
         title: "Redirecting...",
         description: "Signing in with Google",
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
       setLoading(false);

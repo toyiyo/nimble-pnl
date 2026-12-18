@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
+import type { UserRestaurant } from "@/hooks/useRestaurants";
 import { useStripeFinancialConnections } from "@/hooks/useStripeFinancialConnections";
 import { useSyncBankTransactions } from "@/hooks/useSyncBankTransactions";
 import { BankConnectionCard } from "@/components/BankConnectionCard";
@@ -57,7 +58,7 @@ const Accounting = () => {
     };
   }, []);
 
-  const handleRestaurantSelect = (restaurant: any) => {
+  const handleRestaurantSelect = (restaurant: UserRestaurant) => {
     setSelectedRestaurant(restaurant);
   };
 

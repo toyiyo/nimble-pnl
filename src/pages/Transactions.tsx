@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import type { UserRestaurant } from '@/hooks/useRestaurants';
 import { usePermissions } from '@/hooks/usePermissions';
 import { RestaurantSelector } from '@/components/RestaurantSelector';
 import { MetricIcon } from '@/components/MetricIcon';
@@ -88,7 +89,7 @@ const Transactions = () => {
     }
   }, [isLoading, isInitialLoad]);
 
-  const handleRestaurantSelect = (restaurant: any) => {
+  const handleRestaurantSelect = (restaurant: UserRestaurant) => {
     setSelectedRestaurant(restaurant);
   };
 
@@ -122,10 +123,10 @@ const Transactions = () => {
       });
 
       refetch();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     }
@@ -514,7 +515,7 @@ const Transactions = () => {
         <Card className="w-full max-w-full overflow-hidden">
           <CardContent className="p-0 w-full max-w-full">
             <BankTransactionList 
-              transactions={transactions as any} 
+              transactions={transactions} 
               status={listStatus} 
               accounts={accounts}
               isSelectionMode={bulkSelection.isSelectionMode}

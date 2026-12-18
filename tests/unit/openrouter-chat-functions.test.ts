@@ -90,10 +90,9 @@ describe('ai-execute-tool get_ai_insights request shape', () => {
 const FUNCTIONS_DIR = resolve(__dirname, '../../supabase/functions');
 // The file that defines the retired list.
 const RETIRED_LIST_FILE = '_shared/openrouter-models.ts';
-// TODO: move process-expense-invoice off google/gemini-2.5-flash, then delete this entry.
-const RETIRED_ID_ALLOWLIST: Record<string, string[]> = {
-  'process-expense-invoice/index.ts': ['google/gemini-2.5-flash'],
-};
+// Files that may still send a retired id. Keep this empty. Add an entry only
+// with a TODO that names the change that deletes it.
+const RETIRED_ID_ALLOWLIST: Record<string, string[]> = {};
 
 function listSourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { signUpAndCreateRestaurant, exposeSupabaseHelpers, generateTestUser } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 /**
  * E2E coverage for the Impact-Aware Deletion feature (T8). See
@@ -21,14 +22,14 @@ test.describe('Impact-Aware Deletion', () => {
     await signUpAndCreateRestaurant(page, testUser);
     await exposeSupabaseHelpers(page);
 
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
     expect(restaurantId).toBeTruthy();
 
     // Seed: a template + an employee (linked to the signed-in manager, so
     // the manager's own auth.uid() satisfies the employees_insert_own_claims
     // RLS policy) + one pending open_shift_claim against that template.
     const seed = await page.evaluate(async (restId: string) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
 
       const { data: template, error: templateError } = await supabase
         .from('shift_templates')
@@ -129,7 +130,7 @@ test.describe('Impact-Aware Deletion', () => {
 
     // The template row is gone AND the cascade removed the pending claim.
     const finalState = await page.evaluate(async (args: { restId: string; templateId: string }) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
       const { data: templates } = await supabase
         .from('shift_templates')
         .select('id')
@@ -152,11 +153,11 @@ test.describe('Impact-Aware Deletion', () => {
     await signUpAndCreateRestaurant(page, testUser);
     await exposeSupabaseHelpers(page);
 
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
     expect(restaurantId).toBeTruthy();
 
     const employees = await page.evaluate(
-      ({ emps, restId }) => (window as any).__insertEmployees(emps, restId),
+      ({ emps, restId }) => (window as unknown as E2EHelperWindow).__insertEmployees(emps, restId),
       {
         emps: [
           {
@@ -171,17 +172,17 @@ test.describe('Impact-Aware Deletion', () => {
         restId: restaurantId,
       },
     );
-    if (!(employees as any)?.length) {
+    if (!employees?.length) {
       throw new Error('Employee seeding returned empty results');
     }
-    const caseyId = (employees as any).find((e: any) => e.name === 'Casey Morgan')?.id;
+    const caseyId = employees.find((e) => e.name === 'Casey Morgan')?.id;
     if (!caseyId) {
       throw new Error('Could not find Casey Morgan employee ID');
     }
 
     // Pin the restaurant time zone so the local-time seed is a fixed quantity.
     await page.evaluate(async (restId: string) => {
-      const { error } = await (window as any).__supabase
+      const { error } = await (window as unknown as E2EHelperWindow).__supabase
         .from('restaurants')
         .update({ timezone: 'America/Chicago' })
         .eq('id', restId);
@@ -192,7 +193,7 @@ test.describe('Impact-Aware Deletion', () => {
     // so it always falls inside the grid's default (current-week) view.
     const todayDow = new Date().getDay();
     await page.evaluate(
-      ({ rows, restId }) => (window as any).__insertAvailability(rows, restId),
+      ({ rows, restId }) => (window as unknown as E2EHelperWindow).__insertAvailability(rows, restId),
       {
         rows: [
           {
@@ -248,7 +249,7 @@ test.describe('Impact-Aware Deletion', () => {
     await expect(employeeRow.getByText(/no availability set/i)).toBeVisible({ timeout: 10000 });
 
     const remaining = await page.evaluate(async (args: { restId: string; employeeId: string }) => {
-      const supabase = (window as any).__supabase;
+      const supabase = (window as unknown as E2EHelperWindow).__supabase;
       const { data } = await supabase
         .from('employee_availability')
         .select('id')

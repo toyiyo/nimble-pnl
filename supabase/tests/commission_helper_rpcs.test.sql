@@ -15,7 +15,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(49);
+SELECT plan(54);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (inserted as superuser)
@@ -205,7 +205,7 @@ SELECT is((SELECT jsonb_build_object('n', x->'pos_employee_name', 'l', x->'line_
   'E5 has a link and no sale: the link name, line_count 0');
 
 SELECT is(public.list_pos_logins('e9000000-0000-0000-0000-000000000002', '2026-11-15'),
-  '[{"pos_employee_id": "X1", "pos_employee_name": "XAN", "line_count": 1,
+  '[{"pos_system": "focus", "pos_employee_id": "X1", "pos_employee_name": "XAN", "line_count": 1,
      "last_sale_date": "2026-12-01", "employee_id": null, "earns_commission": null,
      "effective_from": null, "next_change": null}]'::jsonb,
   'R2 shows only its own login (restaurant isolation)');
@@ -331,6 +331,58 @@ SELECT is(public.restaurant_has_commissions('e9000000-0000-0000-0000-00000000000
   'a non-member sees false');
 SELECT is(public.restaurant_has_commissions(NULL), false,
   'a NULL restaurant gives false');
+
+-- ---------------------------------------------------------------------------
+-- Toast as a second POS. Restaurant R3 has a Focus login '17' and a Toast
+-- server '17'.
+-- ---------------------------------------------------------------------------
+RESET ROLE;
+INSERT INTO public.restaurants (id, name) VALUES
+  ('e9000000-0000-0000-0000-000000000003', 'Commission Helpers Toast')
+ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name;
+INSERT INTO public.user_restaurants (user_id, restaurant_id, role) VALUES
+  ('e9000000-0000-0000-0000-0000000000a1', 'e9000000-0000-0000-0000-000000000003', 'owner')
+ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role;
+INSERT INTO public.focus_orders (restaurant_id, business_date, focus_check_id, is_voided) VALUES
+  ('e9000000-0000-0000-0000-000000000003', '2026-12-01', 'F1', false);
+INSERT INTO public.focus_order_items
+  (restaurant_id, business_date, focus_check_id, item_key, name, price,
+   parent_key, is_modifier, discount_amount, pos_employee_id, pos_employee_name)
+VALUES
+  ('e9000000-0000-0000-0000-000000000003', '2026-12-01', 'F1', 'i1', 'Focus Pie', 10.00, NULL, false, 0, '17', 'FOCUS SEVENTEEN');
+INSERT INTO public.toast_employees (restaurant_id, toast_employee_guid, display_name) VALUES
+  ('e9000000-0000-0000-0000-000000000003', '17', 'Toast Seventeen');
+INSERT INTO public.toast_orders
+  (id, restaurant_id, toast_order_guid, toast_restaurant_guid, order_date, raw_json) VALUES
+  ('e9000000-0000-0000-0000-0000000000d1', 'e9000000-0000-0000-0000-000000000003', 'T1', 'tr', '2026-12-01',
+   '{"server": {"guid": "17"}}'),
+  ('e9000000-0000-0000-0000-0000000000d2', 'e9000000-0000-0000-0000-000000000003', 'T2', 'tr', '2026-12-01',
+   '{"server": {"guid": "99"}, "voided": true}');
+INSERT INTO public.toast_order_items
+  (restaurant_id, toast_order_id, toast_order_guid, toast_item_guid, item_name, quantity, total_price, is_voided, discount_amount) VALUES
+  ('e9000000-0000-0000-0000-000000000003', 'e9000000-0000-0000-0000-0000000000d1', 'T1', 'g1', 'Toast Pie', 2, 20.00, false, 0),
+  ('e9000000-0000-0000-0000-000000000003', 'e9000000-0000-0000-0000-0000000000d1', 'T1', 'g2', 'Toast Void Item', 1, 9.00, true, 0),
+  ('e9000000-0000-0000-0000-000000000003', 'e9000000-0000-0000-0000-0000000000d2', 'T2', 'g1', 'Toast Voided Order Item', 1, 9.00, false, 0);
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"e9000000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
+
+CREATE TEMP TABLE r3 (v jsonb);
+GRANT ALL ON r3 TO authenticated;
+INSERT INTO r3 SELECT public.list_pos_logins('e9000000-0000-0000-0000-000000000003', '2026-11-15', NULL, '2026-12-10');
+
+SELECT is((SELECT count(*)::int FROM r3, jsonb_array_elements(r3.v) x), 2,
+  'list_pos_logins returns Focus 17 and Toast 17 as two rows');
+SELECT is((SELECT array_agg(x->>'pos_system' ORDER BY x->>'pos_system') FROM r3, jsonb_array_elements(r3.v) x),
+  ARRAY['focus', 'toast'], 'each list_pos_logins row has its pos_system');
+SELECT is((SELECT x->>'pos_employee_name' FROM r3, jsonb_array_elements(r3.v) x WHERE x->>'pos_system' = 'toast'),
+  'Toast Seventeen', 'the Toast row name comes from toast_employees');
+SELECT is((SELECT (x->>'line_count')::int FROM r3, jsonb_array_elements(r3.v) x WHERE x->>'pos_system' = 'toast'),
+  1, 'Toast line_count skips a voided item and a voided order');
+SELECT ok((SELECT bool_or(x->>'item_name' = 'Toast Pie')
+             FROM jsonb_array_elements(public.list_commission_item_candidates(
+                    'e9000000-0000-0000-0000-000000000003', '2026-11-15')) x),
+  'list_commission_item_candidates includes a Toast item name');
 
 RESET ROLE;
 SELECT ok(NOT EXISTS (

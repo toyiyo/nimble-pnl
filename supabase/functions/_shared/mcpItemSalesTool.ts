@@ -63,6 +63,8 @@ interface SqlTotals {
   sales?: number;
   discounts?: number;
   unknown_employee_lines?: number;
+  unnamed_employee_lines?: number;
+  unmatched_order_lines?: number;
 }
 
 export interface ItemSalesSqlResult {
@@ -71,6 +73,8 @@ export interface ItemSalesSqlResult {
   sources?: string[];
   /** True when an active Focus connection has no api_key. */
   daily_report_focus?: boolean;
+  /** The employees_sync_status of the Toast connection: ok, no_access or error. */
+  toast_employees_sync_status?: string | null;
   rows?: Row[];
 }
 
@@ -197,11 +201,13 @@ function toColumns(r: Row, withEmployee: boolean): unknown[] {
 interface NoteInput {
   sources: string[];
   unknownLines: number;
+  unnamedLines: number;
+  employeesSyncStatus: string | null;
   args: ItemSalesArgs;
   dailyReportFocus: boolean;
 }
 
-function buildNotes({ sources, unknownLines, args, dailyReportFocus }: NoteInput): string[] {
+function buildNotes({ sources, unknownLines, unnamedLines, employeesSyncStatus, args, dailyReportFocus }: NoteInput): string[] {
   const notes = [
     'Focus sales are gross line prices. Discounts are in a separate column and are negative numbers.',
     args.include_modifiers
@@ -211,12 +217,31 @@ function buildNotes({ sources, unknownLines, args, dailyReportFocus }: NoteInput
   if (args.group_by === 'week') {
     notes.push('A week period starts on the Monday of the ISO week. The first and last weeks can be partial.');
   }
-  const other = sources.filter((s) => s !== 'focus');
-  if (other.length > 0) {
-    notes.push(`These sources have no modifier rows and no employee split: ${other.join(', ')}.`);
+  const hasToast = sources.includes('toast');
+  const noEmployee = sources.filter((s) => s !== 'focus' && s !== 'toast');
+  if (noEmployee.length > 0) {
+    notes.push(`These sources have no modifier rows and no employee split: ${noEmployee.join(', ')}.`);
   }
-  if (args.include_employee && unknownLines > 0) {
-    notes.push(`${unknownLines} Focus lines have an unknown employee (no POS login).`);
+  if (hasToast) notes.push('Toast has no modifier rows.');
+  const hasFocus = sources.includes('focus');
+  const focusUnknown = hasToast ? 0 : unknownLines;
+  if (args.include_employee && hasToast) {
+    notes.push('Toast gives one server for each order. Every line on the order gets that server.');
+    if (unnamedLines > 0) {
+      notes.push(`${unnamedLines} Toast lines have a server with no name. The employee_id is the Toast GUID.`);
+    }
+    if (unknownLines > 0 && hasFocus) {
+      // The SQL total does not split Focus and Toast lines. Name both causes.
+      notes.push(`${unknownLines} lines have no employee (Focus: no POS login. Toast: no server, online orders).`);
+    } else if (unknownLines > 0) {
+      notes.push(`${unknownLines} Toast lines have no server (online orders).`);
+    }
+    if (employeesSyncStatus === 'no_access') {
+      notes.push('Toast employee names are not available. Add the labor.employees:read scope to the Toast credentials.');
+    }
+  }
+  if (args.include_employee && focusUnknown > 0) {
+    notes.push(`${focusUnknown} Focus lines have an unknown employee (no POS login).`);
   }
   if (dailyReportFocus) {
     notes.push(
@@ -253,6 +278,8 @@ export function buildItemSalesPage(args: ItemSalesArgs, result: ItemSalesSqlResu
     notes: buildNotes({
       sources: Array.isArray(result.sources) ? result.sources : [],
       unknownLines: num(totals.unknown_employee_lines),
+      unnamedLines: num(totals.unnamed_employee_lines),
+      employeesSyncStatus: typeof result.toast_employees_sync_status === 'string' ? result.toast_employees_sync_status : null,
       args,
       dailyReportFocus: result.daily_report_focus === true,
     }),

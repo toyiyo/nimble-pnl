@@ -9,16 +9,18 @@ import {
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 
 import { Copy, AlertTriangle, Save, Trash2, Layers } from 'lucide-react';
 
 import { supabase } from '@/integrations/supabase/client';
 import { useSchedulePlanTemplates, MAX_SCHEDULE_PLAN_TEMPLATES } from '@/hooks/useSchedulePlanTemplates';
 import { getMondayOfWeek, getWeekEnd } from '@/hooks/useShiftPlanner';
+import { useBlockCloseWhile } from '@/hooks/useBlockCloseWhile';
 
-import type { Shift, SchedulePlanTemplate, TemplateMergeMode } from '@/types/scheduling';
+import type { Shift, SchedulePlanTemplate } from '@/types/scheduling';
 
-import { TemplateApplyFields } from '@/components/scheduling/TemplateApplyFields';
+import { WeekTemplateApplyFlow } from '@/components/scheduling/WeekTemplates/WeekTemplateApplyFlow';
 import { formatWeekRange, isPastWeek } from '@/lib/schedulePlanTemplates';
 
 interface CopyWeekDialogProps {
@@ -65,9 +67,8 @@ export function CopyWeekDialog({
   const [targetShiftCount, setTargetShiftCount] = useState<number | null>(null);
 
   // --- Template tab state ---
-  const [templateSelectedDate, setTemplateSelectedDate] = useState<Date | undefined>();
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
-  const [mergeMode, setMergeMode] = useState<TemplateMergeMode>('replace');
+  const [applyBusy, setApplyBusy] = useState(false);
   const [deletingTemplateId, setDeletingTemplateId] = useState<string | null>(null);
 
   // --- Save as template state ---
@@ -79,7 +80,6 @@ export function CopyWeekDialog({
     templates,
     isLoading: templatesLoading,
     saveTemplate,
-    applyTemplate,
     deleteTemplate,
   } = useSchedulePlanTemplates(restaurantId, timezone);
 
@@ -104,19 +104,11 @@ export function CopyWeekDialog({
   const isTargetPastWeek = isPastWeek(targetMonday);
 
   // --- Derived values (template tab) ---
-  const templateTargetMonday = useMemo(
-    () => (templateSelectedDate ? getMondayOfWeek(templateSelectedDate) : null),
-    [templateSelectedDate],
-  );
-
-  const isTemplatePastWeek = isPastWeek(templateTargetMonday);
-
   const selectedTemplate = useMemo(
     () => templates.find((t) => t.id === selectedTemplateId) ?? null,
     [templates, selectedTemplateId],
   );
 
-  const canApplyTemplate = selectedTemplate && templateTargetMonday && !isTemplatePastWeek;
 
   const atTemplateLimit = templates.length >= MAX_SCHEDULE_PLAN_TEMPLATES;
   const canSaveTemplate = activeShiftCount > 0 && !atTemplateLimit;
@@ -155,20 +147,22 @@ export function CopyWeekDialog({
     onConfirm(targetMonday);
   }, [targetMonday, onConfirm]);
 
+  // The dialog does not close while a template apply runs.
+  const closeGuard = useBlockCloseWhile(applyBusy);
+
   const handleOpenChange = useCallback((nextOpen: boolean) => {
+    if (closeGuard.blocksClose(nextOpen)) return;
     if (!nextOpen) {
       setSelectedDate(undefined);
       setTargetShiftCount(null);
       setActiveTab('copy');
       setSelectedTemplateId(null);
-      setTemplateSelectedDate(undefined);
-      setMergeMode('replace');
       setDeletingTemplateId(null);
       setShowSaveForm(false);
       setTemplateName('');
     }
     onOpenChange(nextOpen);
-  }, [onOpenChange]);
+  }, [onOpenChange, closeGuard]);
 
   // --- Save template ---
   const handleSaveTemplate = useCallback(() => {
@@ -185,19 +179,6 @@ export function CopyWeekDialog({
       },
     );
   }, [templateName, shifts, sourceWeekStart, saveTemplate]);
-
-  // --- Apply template ---
-  const handleApplyTemplate = useCallback(() => {
-    if (!selectedTemplate || !templateTargetMonday) return;
-    applyTemplate.mutate(
-      { template: selectedTemplate, targetMonday: templateTargetMonday, mergeMode },
-      {
-        onSuccess: () => {
-          handleOpenChange(false);
-        },
-      },
-    );
-  }, [selectedTemplate, templateTargetMonday, mergeMode, applyTemplate, handleOpenChange]);
 
   // --- Delete template ---
   const handleDeleteTemplate = useCallback((templateId: string) => {
@@ -226,9 +207,12 @@ export function CopyWeekDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-sm max-h-[85vh] overflow-y-auto p-0 gap-0 border-border/40">
+      <DialogContent
+        className="max-w-md max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40"
+        {...closeGuard.contentProps}
+      >
         {/* Header */}
-        <DialogHeader className="px-6 pt-6 pb-4 border-b border-border/40">
+        <DialogHeader className="sticky top-0 z-10 bg-background px-6 pt-6 pb-4 border-b border-border/40">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-xl bg-muted/50 flex items-center justify-center">
               <Copy className="h-5 w-5 text-foreground" />
@@ -313,7 +297,9 @@ export function CopyWeekDialog({
             aria-selected={activeTab === 'copy'}
             aria-controls="panel-copy"
             onClick={() => setActiveTab('copy')}
-            className={`relative px-0 py-3 mr-6 text-[14px] font-medium transition-colors ${
+            // A tab switch unmounts the apply flow. The flow then cannot clear applyBusy.
+            disabled={applyBusy}
+            className={`relative px-0 py-3 mr-6 text-[14px] font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
               activeTab === 'copy' ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
             }`}
           >
@@ -435,145 +421,120 @@ export function CopyWeekDialog({
         {/* ===== Templates tab ===== */}
         {canManageTemplates && activeTab === 'templates' && (
           <div id="panel-templates" role="tabpanel" aria-labelledby="tab-templates">
-            <div className="px-6 py-5 space-y-4">
-              {onEditTemplates && (
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-[13px] text-muted-foreground">Build and change templates without a live week.</p>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      handleOpenChange(false);
-                      onEditTemplates();
-                    }}
-                    className="h-8 px-2 rounded-lg text-[13px] font-medium text-foreground underline-offset-4 hover:underline shrink-0"
-                  >
-                    Edit templates
-                  </Button>
-                </div>
-              )}
-              {/* Template list */}
-              {templatesLoading ? (
-                <div className="flex items-center justify-center py-8">
-                  <p className="text-[13px] text-muted-foreground">Loading templates...</p>
-                </div>
-              ) : templates.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-8 gap-3">
-                  <div className="h-12 w-12 rounded-xl bg-muted/50 flex items-center justify-center">
-                    <Layers className="h-6 w-6 text-muted-foreground" />
-                  </div>
-                  <p className="text-[13px] text-muted-foreground">No saved templates yet</p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <p className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider">
-                    Saved templates
-                  </p>
-                  {templates.map((tmpl) => (
-                    <div key={tmpl.id}>
-                      {deletingTemplateId === tmpl.id ? (
-                        /* Delete confirmation inline */
-                        <div className="flex items-center justify-between p-3 rounded-xl border border-destructive/30 bg-destructive/5">
-                          <p className="text-[13px] text-destructive">Delete this template?</p>
-                          <div className="flex gap-2">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 px-3 rounded-lg text-[12px] font-medium text-destructive hover:text-destructive/80"
-                              onClick={() => handleDeleteTemplate(tmpl.id)}
-                              disabled={deleteTemplate.isPending}
-                            >
-                              Delete
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 px-3 rounded-lg text-[12px] font-medium text-muted-foreground hover:text-foreground"
-                              onClick={() => setDeletingTemplateId(null)}
-                              disabled={deleteTemplate.isPending}
-                            >
-                              Keep
-                            </Button>
-                          </div>
-                        </div>
-                      ) : (
-                        /* Template row */
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => handleTemplateClick(tmpl.id)}
-                          onKeyDown={(e) => handleTemplateKeyDown(e, tmpl.id)}
-                          className={`group flex items-center justify-between p-3 rounded-xl border transition-colors cursor-pointer ${
-                            selectedTemplateId === tmpl.id
-                              ? 'border-foreground/30 bg-muted/50'
-                              : 'border-border/40 bg-background hover:border-border'
-                          }`}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[14px] font-medium text-foreground truncate">
-                              {tmpl.name}
-                            </p>
-                            <p className="text-[12px] text-muted-foreground mt-0.5">
-                              {tmpl.shift_count} {tmpl.shift_count === 1 ? 'shift' : 'shifts'} · {formatDate(tmpl.created_at)}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeletingTemplateId(tmpl.id);
-                            }}
-                            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity p-1.5 rounded-lg hover:bg-destructive/10"
-                            aria-label={`Delete template ${tmpl.name}`}
-                          >
-                            <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
-                          </button>
-                        </div>
-                      )}
+            <WeekTemplateApplyFlow
+              restaurantId={restaurantId}
+              tz={timezone}
+              template={selectedTemplate}
+              onCancel={() => handleOpenChange(false)}
+              onBusyChange={setApplyBusy}
+              radioName="copyWeekMergeMode"
+              pickSlot={
+                <div className="space-y-4">
+                  {onEditTemplates && (
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-[13px] text-muted-foreground">Build and change templates without a live week.</p>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          handleOpenChange(false);
+                          onEditTemplates();
+                        }}
+                        className="h-8 px-2 rounded-lg text-[13px] font-medium text-foreground underline-offset-4 hover:underline shrink-0"
+                      >
+                        Edit templates
+                      </Button>
                     </div>
-                  ))}
+                  )}
+                  {/* Template list */}
+                  {templatesLoading ? (
+                    <div className="space-y-2" aria-busy="true">
+                      <span className="sr-only">Loading templates</span>
+                      <Skeleton className="h-[62px] rounded-xl" />
+                      <Skeleton className="h-[62px] rounded-xl" />
+                    </div>
+                  ) : templates.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 gap-3">
+                      <div className="h-12 w-12 rounded-xl bg-muted/50 flex items-center justify-center">
+                        <Layers className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
+                      </div>
+                      <p className="text-[13px] text-muted-foreground">No saved templates yet</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider">
+                        Saved templates
+                      </p>
+                      {templates.map((tmpl) => (
+                        <div key={tmpl.id}>
+                          {deletingTemplateId === tmpl.id ? (
+                            /* Delete confirmation inline */
+                            <div className="flex items-center justify-between p-3 rounded-xl border border-destructive/30 bg-destructive/5">
+                              <p className="text-[13px] text-destructive">Delete this template?</p>
+                              <div className="flex gap-2">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 px-3 rounded-lg text-[12px] font-medium text-destructive hover:text-destructive/80"
+                                  onClick={() => handleDeleteTemplate(tmpl.id)}
+                                  disabled={deleteTemplate.isPending}
+                                >
+                                  Delete
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 px-3 rounded-lg text-[12px] font-medium text-muted-foreground hover:text-foreground"
+                                  onClick={() => setDeletingTemplateId(null)}
+                                  disabled={deleteTemplate.isPending}
+                                >
+                                  Keep
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            /* Template row */
+                            <div
+                              role="button"
+                              aria-pressed={selectedTemplateId === tmpl.id}
+                              tabIndex={0}
+                              onClick={() => handleTemplateClick(tmpl.id)}
+                              onKeyDown={(e) => handleTemplateKeyDown(e, tmpl.id)}
+                              className={`group flex items-center justify-between p-3 rounded-xl border transition-colors cursor-pointer ${
+                                selectedTemplateId === tmpl.id
+                                  ? 'border-foreground/30 bg-muted/50'
+                                  : 'border-border/40 bg-background hover:border-border'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[14px] font-medium text-foreground truncate">
+                                  {tmpl.name}
+                                </p>
+                                <p className="text-[12px] text-muted-foreground mt-0.5">
+                                  {tmpl.shift_count} {tmpl.shift_count === 1 ? 'shift' : 'shifts'} · {formatDate(tmpl.created_at)}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeletingTemplateId(tmpl.id);
+                                }}
+                                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity p-1.5 rounded-lg hover:bg-destructive/10"
+                                aria-label={`Delete template ${tmpl.name}`}
+                              >
+                                <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" aria-hidden="true" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
-
-              {/* Apply options (only when a template is selected) */}
-              {selectedTemplate && (
-                <div className="pt-2">
-                  <TemplateApplyFields
-                    selectedDate={templateSelectedDate}
-                    onSelectDate={setTemplateSelectedDate}
-                    targetMonday={templateTargetMonday}
-                    isPastWeek={isTemplatePastWeek}
-                    mergeMode={mergeMode}
-                    onMergeModeChange={setMergeMode}
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Footer (templates tab) */}
-            <div className="px-6 py-4 border-t border-border/40 flex justify-end gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
-                onClick={() => handleOpenChange(false)}
-                disabled={applyTemplate.isPending}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
-                onClick={handleApplyTemplate}
-                disabled={!canApplyTemplate || applyTemplate.isPending}
-                aria-label="Apply selected template"
-              >
-                {applyTemplate.isPending
-                  ? 'Applying...'
-                  : `Apply ${selectedTemplate ? selectedTemplate.name : 'Template'}`}
-              </Button>
-            </div>
+              }
+            />
           </div>
         )}
       </DialogContent>

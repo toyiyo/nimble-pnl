@@ -5,6 +5,7 @@ import type { PosLinkInput, PosLogin } from '@/hooks/useCommissions';
 
 import { formatDateOnly } from '@/lib/dateOnly';
 
+import { loginKey } from './loginKey';
 import { isDateOnly, recentSalesRange } from './itemRules';
 import { FIRST_LINK_VERSION, linkInputForRow, resolveLoginRow, type LoginDraft, type LoginMatchRow } from './loginMatch';
 import type { SuggestableEmployee } from './suggestEmployee';
@@ -15,7 +16,10 @@ export function sortPeopleRows(rows: readonly LoginMatchRow[]): LoginMatchRow[] 
     const aMatched = a.login.employee_id === null ? 0 : 1;
     const bMatched = b.login.employee_id === null ? 0 : 1;
     if (aMatched !== bMatched) return aMatched - bMatched;
-    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    const byName = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    if (byName !== 0) return byName;
+    if (a.login.pos_system !== b.login.pos_system) return a.login.pos_system < b.login.pos_system ? -1 : 1;
+    return loginKey(a.login).localeCompare(loginKey(b.login));
   });
 }
 

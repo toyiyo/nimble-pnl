@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import type { CommissionLine, CommissionLinesResult } from '@/hooks/useCommissions';
 
-import { buildCommissionPayouts } from '@/lib/commissions/commissionPayouts';
+import { buildCommissionPayouts, countUnmatchedNames } from '@/lib/commissions/commissionPayouts';
 
 function line(partial: Partial<CommissionLine>): CommissionLine {
   return {
     business_date: '2026-12-01',
+    pos_system: 'focus',
     pos_employee_id: '17',
     pos_employee_name: 'ANA',
     employee_id: 'emp-ana',
@@ -153,5 +154,18 @@ describe('buildCommissionPayouts', () => {
     const payouts = buildCommissionPayouts(data, names);
     expect(payouts.totals.cents).toBe(250);
     expect(payouts.unmatchedCents).toBe(900);
+  });
+});
+
+describe('two POS systems with the same id', () => {
+  it('counts two unmatched names and keeps two row keys', () => {
+    const lines = [
+      line({ status: 'unmatched', employee_id: null }),
+      line({ status: 'unmatched', employee_id: null, pos_system: 'toast' }),
+    ];
+    expect(countUnmatchedNames(lines)).toBe(2);
+    const payouts = buildCommissionPayouts(result(lines), new Map());
+    const keys = payouts.groups.flatMap((g) => g.rows.map((r) => r.key));
+    expect(new Set(keys).size).toBe(2);
   });
 });

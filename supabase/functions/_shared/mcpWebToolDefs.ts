@@ -130,10 +130,11 @@ export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'apply_week_template',
     description:
-      'Make the shifts of a week template in one week, as the Week Templates tab does. replace deletes the unlocked ' +
-      'shifts of that week first. merge skips an entry that overlaps a shift of the same employee. Entries of ' +
-      'inactive employees are skipped. The preview lists the shifts to create, the shifts to delete, and the ' +
-      `conflicts. A template with more than ${TEMPLATE_MAX_ENTRIES} entries is refused. The new shifts are drafts. ${WRITE_STEPS}`,
+      'Make the shifts of a week template in one week, as the Week Templates tab does. replace makes the week match ' +
+      'the template: it adds, changes and deletes shifts. fill_gaps adds only the missing shifts. Locked shifts, ' +
+      'shifts with a time punch, and shifts in a trade stay as they are. The preview lists add, change, delete and skip, ' +
+      'the flags, and the employees to notify. publish_week sends the messages. ' +
+      `A template with more than ${TEMPLATE_MAX_ENTRIES} entries is refused. The new shifts are drafts. ${WRITE_STEPS}`,
     parameters: {
       type: 'object',
       properties: {
@@ -143,7 +144,16 @@ export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
           format: 'date',
           description: 'A day (YYYY-MM-DD) in the target week. The week starts on Monday. A past week is refused.',
         },
-        mode: { type: 'string', enum: ['replace', 'merge'], description: 'How to treat the shifts of the week. Default replace.' },
+        mode: {
+          type: 'string',
+          enum: ['replace', 'fill_gaps', 'merge'],
+          description: 'replace makes the week match the template. Locked shifts stay. fill_gaps adds a template shift only when no live shift of the employee overlaps it. A shift at another time on the same day does not block the insert. merge is an alias of fill_gaps. Default replace.',
+        },
+        time_off: {
+          type: 'string',
+          enum: ['skip', 'trade'],
+          description: 'skip leaves out a day with approved time off. trade adds the shift and posts it for trade. Default skip.',
+        },
         ...FLOW_PROPERTIES,
       },
       required: ['template_id', 'week_start'],
@@ -538,11 +548,11 @@ export const ITEM_SALES_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'get_item_sales',
     description:
-      'Get the sales of each menu item and modifier by day or week, with the POS login (employee) of each line. ' +
+      'Get the sales of each menu item and modifier by day or week, with the employee of each line (the POS login for Focus, the order server for Toast). ' +
       'The result has compact columns and rows. totals covers all rows of all pages. When page.next_cursor is ' +
       'not null, more rows exist: send it as cursor with the same args for the next page. Focus sales are gross ' +
-      'line prices, and discounts are separate and negative. A modifier has its own row. A POS other than Focus ' +
-      `has no modifier and no employee split. Dates are restaurant days. Max ${ITEM_SALES_MAX_SPAN_DAYS} days. Read only.`,
+      'line prices, and discounts are separate and negative. A modifier has its own row. A POS other than Focus or Toast ' +
+      `has no modifier and no employee split. Toast has no modifier rows. Dates are restaurant days. Max ${ITEM_SALES_MAX_SPAN_DAYS} days. Read only.`,
     parameters: {
       type: 'object',
       properties: {

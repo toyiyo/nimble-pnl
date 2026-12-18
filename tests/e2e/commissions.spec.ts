@@ -171,7 +171,7 @@ test.describe('POS item commissions', () => {
 
     // ---- People tab: re-match Ben's POS name to Maria from this week ----
     await page.goto('/payroll/commissions?tab=people');
-    const benCombobox = page.getByRole('combobox', { name: `Employee for ${BEN}: ${BEN}` });
+    const benCombobox = page.getByRole('combobox', { name: `Employee for ${BEN} (Focus #102): ${BEN}` });
     await expect(benCombobox).toBeVisible({ timeout: 15000 });
     await benCombobox.click();
     await page.getByRole('option', { name: MARIA }).click();
@@ -181,7 +181,7 @@ test.describe('POS item commissions', () => {
     await dialog.getByLabel('Starts on').fill(dates.startDate);
     await dialog.getByRole('button', { name: 'Save' }).click();
     await expect(dialog).toHaveCount(0, { timeout: 10000 });
-    await expect(page.getByRole('combobox', { name: `Employee for ${BEN}: ${MARIA}` })).toBeVisible({
+    await expect(page.getByRole('combobox', { name: `Employee for ${BEN} (Focus #102): ${MARIA}` })).toBeVisible({
       timeout: 10000,
     });
 
@@ -214,7 +214,7 @@ test.describe('POS item commissions', () => {
     await expect(page.getByRole('button', { name: `Stop paying for ${ITEM}` })).toHaveCount(0);
 
     await page.getByRole('tab', { name: 'People' }).click();
-    const readOnlyCombobox = page.getByRole('combobox', { name: `Employee for ${BEN}: ${MARIA}` });
+    const readOnlyCombobox = page.getByRole('combobox', { name: `Employee for ${BEN} (Focus #102): ${MARIA}` });
     await expect(readOnlyCombobox).toBeVisible({ timeout: 10000 });
     await expect(readOnlyCombobox).toBeDisabled();
   });

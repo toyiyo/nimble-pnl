@@ -19,6 +19,7 @@ const rule = (over: Partial<CommissionRule>): CommissionRule => ({
 });
 
 const login = (over: Partial<PosLogin>): PosLogin => ({
+  pos_system: 'focus',
   pos_employee_id: '17',
   pos_employee_name: 'ANA',
   line_count: 4,
@@ -54,7 +55,7 @@ describe('seenRuleVersion', () => {
 describe('seenLinkVersion', () => {
   it('returns the shown version when the save replaces it on the same date', () => {
     const logins = [login({ employee_id: null, earns_commission: false })];
-    expect(seenLinkVersion({ pos_employee_id: '17', effective_from: '-infinity' }, logins)).toEqual({
+    expect(seenLinkVersion({ pos_system: 'focus', pos_employee_id: '17', effective_from: '-infinity' }, logins)).toEqual({
       employee_id: null,
       earns_commission: false,
     });
@@ -64,18 +65,18 @@ describe('seenLinkVersion', () => {
     const logins = [
       login({ next_change: { employee_id: 'emp-2', earns_commission: false, effective_from: '2026-12-20' } }),
     ];
-    expect(seenLinkVersion({ pos_employee_id: '17', effective_from: '2026-12-20' }, logins)).toEqual({
+    expect(seenLinkVersion({ pos_system: 'focus', pos_employee_id: '17', effective_from: '2026-12-20' }, logins)).toEqual({
       employee_id: 'emp-2',
       earns_commission: false,
     });
-    expect(seenLinkVersion({ pos_employee_id: '17', effective_from: '2026-12-16' }, logins)).toBeNull();
+    expect(seenLinkVersion({ pos_system: 'focus', pos_employee_id: '17', effective_from: '2026-12-16' }, logins)).toBeNull();
   });
 
   it('returns null for a new date, an unknown login, or a login with no version', () => {
-    expect(seenLinkVersion({ pos_employee_id: '17', effective_from: '2026-12-14' }, [login({})])).toBeNull();
-    expect(seenLinkVersion({ pos_employee_id: '99', effective_from: '-infinity' }, [login({})])).toBeNull();
+    expect(seenLinkVersion({ pos_system: 'focus', pos_employee_id: '17', effective_from: '2026-12-14' }, [login({})])).toBeNull();
+    expect(seenLinkVersion({ pos_system: 'focus', pos_employee_id: '99', effective_from: '-infinity' }, [login({})])).toBeNull();
     expect(
-      seenLinkVersion({ pos_employee_id: '17', effective_from: '-infinity' }, [
+      seenLinkVersion({ pos_system: 'focus', pos_employee_id: '17', effective_from: '-infinity' }, [
         login({ effective_from: null, employee_id: null, earns_commission: null }),
       ]),
     ).toBeNull();
@@ -98,5 +99,15 @@ describe('CommissionSaveConflictError', () => {
     expect(error.message).toBe(
       'Another manager changed A, B, C and 1 more. The page now shows the latest values. Check them and save again.',
     );
+  });
+});
+
+describe('seenLinkVersion with the same id on two POS systems', () => {
+  it('returns the link of the matching POS system', () => {
+    const focus = { ...login({}), employee_id: 'e-focus', effective_from: '-infinity' };
+    const toast = { ...login({}), pos_system: 'toast' as const, employee_id: 'e-toast', effective_from: '-infinity' };
+    const known = [focus, toast];
+    expect(seenLinkVersion({ pos_system: 'focus', pos_employee_id: '17', effective_from: '-infinity' }, known)?.employee_id).toBe('e-focus');
+    expect(seenLinkVersion({ pos_system: 'toast', pos_employee_id: '17', effective_from: '-infinity' }, known)?.employee_id).toBe('e-toast');
   });
 });

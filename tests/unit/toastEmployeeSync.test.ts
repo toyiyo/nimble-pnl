@@ -109,6 +109,30 @@ describe('syncToastEmployees', () => {
     expect(m.update.mock.calls[0][0]).toMatchObject({ employees_sync_status: 'error' });
   });
 
+  it('keeps the abort timer active while the body is read', async () => {
+    vi.useFakeTimers();
+    try {
+      const m = makeSupabase();
+      const fetchImpl = vi.fn().mockImplementation(async (_u: string, init: RequestInit) => ({
+        ok: true,
+        status: 200,
+        json: () =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      }));
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const p = syncToastEmployees({ ...baseArgs, supabase: m.supabase, fetchImpl });
+      await vi.advanceTimersByTimeAsync(6000);
+      const r = await p;
+      spy.mockRestore();
+      expect(r.status).toBe('error');
+      expect(m.upsert).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('skips when synced recently', async () => {
     const m = makeSupabase();
     const fetchImpl = vi.fn();

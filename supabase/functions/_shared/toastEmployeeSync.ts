@@ -68,6 +68,7 @@ export async function syncToastEmployees(args: {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     let res: Response;
+    let body: unknown = null;
     try {
       res = await fetchImpl(`${TOAST_API_BASE}/labor/v1/employees`, {
         method: 'GET',
@@ -78,6 +79,8 @@ export async function syncToastEmployees(args: {
         },
         signal: controller.signal,
       });
+      // Keep the timer active until the body is read.
+      if (res.ok) body = await res.json();
     } finally {
       clearTimeout(timer);
     }
@@ -87,7 +90,6 @@ export async function syncToastEmployees(args: {
     } else if (!res.ok) {
       console.error(`Toast employees fetch failed: HTTP ${res.status}`);
     } else {
-      const body = await res.json();
       if (!Array.isArray(body)) throw new Error('Toast employees response is not an array');
       const employees: ToastEmployee[] = body;
       // One row for each guid. A repeated guid makes the upsert fail.

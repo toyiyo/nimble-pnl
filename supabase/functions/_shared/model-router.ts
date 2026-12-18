@@ -26,19 +26,10 @@ export const MODELS = [
     malformedFallback: false, // Primary model, not a fallback
     cost: 1,
   },
-  // Best tool-calling models (paid but reliable)
-  {
-    name: "Gemini Flash",
-    id: "google/gemini-flash-1.5",
-    supportsTools: true,
-    reliableTools: true,
-    malformedFallback: false,
-    cost: 2,
-  },
   // Reliable fallbacks for MALFORMED_FUNCTION_CALL errors
   {
-    name: "Gemini 2.5 Flash",
-    id: "google/gemini-2.5-flash",
+    name: "Gemini 3.5 Flash Lite",
+    id: "google/gemini-3.5-flash-lite",
     supportsTools: true,
     reliableTools: true,
     malformedFallback: true, // Good fallback for malformed tool calls
@@ -53,8 +44,8 @@ export const MODELS = [
     cost: 2,
   },
   {
-    name: "Claude Haiku",
-    id: "anthropic/claude-3-haiku",
+    name: "Claude Haiku 5.5",
+    id: "anthropic/claude-haiku-5.5",
     supportsTools: true,
     reliableTools: true,
     malformedFallback: true, // Very reliable tool calling, good fallback

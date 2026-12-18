@@ -31,6 +31,7 @@ import { useExpenseDateCheck, useExpenseDateChecker } from '@/hooks/useExpenseDa
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 
 import type { CreatePendingOutflowInput, PaymentMethod } from '@/types/pending-outflows';
+import { EXPENSE_CATEGORY_ACCOUNT_TYPES } from '@/types/pending-outflows';
 import type { DateCorrection, InvoiceFieldConfidence } from '@/lib/invoiceDateCheck';
 
 import { safeTz, toBusinessDay } from '@/lib/restaurantClock';
@@ -579,7 +580,7 @@ export function AddExpenseSheet({ open, onOpenChange }: AddExpenseSheetProps) {
                       <SearchableAccountSelector
                         value={formData.category_id || undefined}
                         onValueChange={(value) => setFormData((prev) => ({ ...prev, category_id: value || null }))}
-                        filterByTypes={['expense', 'asset', 'cogs']}
+                        filterByTypes={EXPENSE_CATEGORY_ACCOUNT_TYPES}
                         placeholder="Select category (expense, COGS, or asset)..."
                       />
                     </div>

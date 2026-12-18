@@ -173,6 +173,20 @@ BEGIN
     JOIN public.employees emp ON emp.id = u.employee_id AND emp.restaurant_id = p_restaurant_id
     ORDER BY 1
   ) x;
+  -- The mcp_create_draft_shift lock of each insert employee, in id order.
+  -- READ COMMITTED lets a draft shift commit after the post-check. With this
+  -- lock, that call waits until the apply commits, and its duplicate check
+  -- then sees the new rows. That function takes only this one lock, so the
+  -- order cannot deadlock.
+  PERFORM pg_advisory_xact_lock(hashtextextended(
+    'mcp_create_draft_shift:' || p_restaurant_id::text || ':' || x.employee_id::text, 0))
+  FROM (
+    SELECT DISTINCT (i->>'employee_id')::uuid AS employee_id
+    FROM jsonb_array_elements(v_inserts) i
+    JOIN public.employees emp
+      ON emp.id = (i->>'employee_id')::uuid AND emp.restaurant_id = p_restaurant_id
+    ORDER BY 1
+  ) x;
   PERFORM 1 FROM public.shifts s
   WHERE s.restaurant_id = p_restaurant_id
     AND s.start_time <= v_read_end AND s.end_time >= v_read_start

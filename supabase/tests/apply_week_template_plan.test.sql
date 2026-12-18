@@ -4,7 +4,7 @@
 -- an apply record. Design: docs/superpowers/specs/2026-11-28-mcp-week-template-tools-design.md
 -- (3.2 and 6).
 BEGIN;
-SELECT plan(50);
+SELECT plan(51);
 
 SET LOCAL client_min_messages TO WARNING;
 
@@ -240,6 +240,15 @@ SELECT is((SELECT count(*)::int FROM shift_trades st JOIN shifts s ON s.id = st.
            WHERE s.employee_id = '68000000-0000-0000-0000-000000000012'
              AND s.start_time = '2026-12-18 15:00+00' AND st.status = 'open'), 1,
   'a post_for_trade insert gets an open trade');
+-- The apply holds the mcp_create_draft_shift lock of each insert employee
+-- until it commits. So a draft shift call waits, and its duplicate check
+-- then sees the new rows.
+SELECT ok(EXISTS (
+  SELECT 1 FROM pg_locks l
+  WHERE l.locktype = 'advisory' AND l.pid = pg_backend_pid() AND l.granted
+    AND ((l.classid::bigint << 32) | l.objid::bigint) = hashtextextended(
+      'mcp_create_draft_shift:68000000-0000-0000-0000-000000000001:68000000-0000-0000-0000-000000000011', 0)),
+  'the apply holds the draft shift lock of an insert employee');
 -- 39-46: the apply record, the written list and the locks.
 SELECT is((SELECT jsonb_build_object('mode', mode, 'week', week_start, 'by', applied_by, 'tpl', template_id)
            FROM schedule_template_applications WHERE id = (SELECT (r->>'application_id')::uuid FROM t_result)),

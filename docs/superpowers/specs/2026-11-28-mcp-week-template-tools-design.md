@@ -441,8 +441,17 @@ it. A TLAPS proof for unbounded sizes is possible as a separate task.
 - `replace` changes behavior in the app and the MCP: equal shifts keep
   their ids, and unequal shifts change in place. This is the idempotency
   fix.
-- A concurrent INSERT into the read range makes the confirm fail. The user
-  runs the dry run again. This is rare and safe.
+- A concurrent INSERT into the read range that commits before the
+  post-check makes the confirm fail. The user runs the dry run again.
+- READ COMMITTED lets an INSERT commit after the post-check and before
+  the apply commits. The executor holds the `mcp_create_draft_shift` lock
+  of each insert employee, so that MCP path waits, and its duplicate check
+  then sees the new rows. A direct app insert takes no lock and has no
+  duplicate check. Its result is the same as an insert one moment after
+  the apply. To close the window fully, every insert path must take a
+  shared lock, or the executor must use SERIALIZABLE. We do not do that
+  here. The TLA+ model treats the post-check and COMMIT as one step, so it
+  does not show this window (CodeRabbit finding on PR #920).
 - The executor trusts the operations only as far as RLS and the checks in
   step 4 allow. It does not check that they match the template, because
   the dry run that the user approved is the source of truth.

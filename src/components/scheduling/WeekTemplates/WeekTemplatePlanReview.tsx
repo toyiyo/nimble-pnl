@@ -116,7 +116,9 @@ export function WeekTemplatePlanReview({ plan, tz }: Readonly<WeekTemplatePlanRe
     <div className="space-y-4">
       <div aria-live="polite" className="space-y-2">
         {empty ? (
-          <p className="text-[14px] font-medium text-foreground">This week already matches the template.</p>
+          <p className="text-[14px] font-medium text-foreground">
+            {plan.skip.length > 0 ? 'No changes to apply.' : 'This week already matches the template.'}
+          </p>
         ) : null}
         {counts.length > 0 && (
           <ul className="grid grid-cols-2 gap-2">

@@ -178,7 +178,7 @@ The arguments of `apply_week_template`:
 
 | Argument | Values | Default | Rule |
 |----------|--------|---------|------|
-| `mode` | `replace`, `fill_gaps`, `merge` | `replace` | `replace` makes the week match the template. `fill_gaps` adds a template shift only where the employee has no shift. `merge` is an alias of `fill_gaps`. The preview shows `fill_gaps`. |
+| `mode` | `replace`, `fill_gaps`, `merge` | `replace` | `replace` makes the week match the template. `fill_gaps` adds a template shift only when no live shift of the employee overlaps it. A shift at another time on the same day does not block the insert. `merge` is an alias of `fill_gaps`. The preview shows `fill_gaps`. |
 | `time_off` | `skip`, `trade` | `skip` | `skip` leaves out a day with approved time off. `trade` adds the shift and posts it for trade. |
 
 The planner does not change a locked shift, a shift with a time punch, or a
@@ -194,14 +194,16 @@ and `note`.
 - `flags.edited_after_apply`: a shift that a user made or changed after the
   last apply of the week. The flag compares the times, the break, the
   position and the notes. A publish or a lock change does not set it.
-- `flags.time_off_cover`: a shift on a day where a template employee has
-  approved time off.
+- `flags.time_off_cover`: a shift that the plan changes or deletes, on a day
+  where a template employee has approved time off. An unchanged shift does
+  not get this flag. Do not use this flag as a full list of time-off
+  conflicts.
 - `flags.deleted_day`: an insert into a slot that the last apply wrote and
   that is empty now.
 - `notify`: the employees with a changed published shift. The tool does not
   send messages. `publish_week` sends them.
-- `last_apply`: the last `schedule_template_applications` row of the week, or
-  `null`.
+- `last_apply`: `{ applied_at }` of the last `schedule_template_applications`
+  row of the week, or `null`.
 
 The confirm plans the week again. A plan that is different from the preview
 gives `STALE_PREVIEW`, and the tool does not call the SQL function. The SQL

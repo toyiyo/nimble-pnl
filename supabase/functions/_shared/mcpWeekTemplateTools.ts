@@ -513,6 +513,10 @@ async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolCont
         fail('STALE_PREVIEW', 'The schedule changed after the preview. Run the preview again.');
       }
       if (planChangeCount(plan) === 0) {
+        if (plan.skip.length > 0) {
+          const message = `No shifts changed. The plan skips ${plan.skip.length} template ${plan.skip.length === 1 ? 'entry' : 'entries'}.`;
+          return { ...head, changed: false, message, skip: plan.skip };
+        }
         return { ...head, changed: false, message: 'This week already matches the template. Nothing changed.' };
       }
       // The executor locks the restaurant and checks `expected` again, so a

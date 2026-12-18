@@ -36,6 +36,14 @@ describe('WeekTemplatePlanReview', () => {
     expect(screen.getByText('Holiday hours are not checked.')).toBeInTheDocument();
   });
 
+  it('shows the no-change text, not the match text, when the plan skips entries', () => {
+    const plan = basePlan();
+    plan.skip = [{ index: 0, employee_id: 'e-1', employee_name: 'Alice', day: '2026-12-21', reason: 'time_off' }];
+    render(<WeekTemplatePlanReview plan={plan} tz="America/Chicago" />);
+    expect(screen.getByText('No changes to apply.')).toBeInTheDocument();
+    expect(screen.queryByText('This week already matches the template.')).not.toBeInTheDocument();
+  });
+
   it('shows one count row per type above 0 and the first apply line', () => {
     const plan = basePlan();
     plan.last_apply = null;

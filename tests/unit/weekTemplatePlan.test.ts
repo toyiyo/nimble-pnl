@@ -125,9 +125,34 @@ describe('weekTemplatePlan time math', () => {
     // On 2027-03-14, 02:00 resolves to 08:00Z (CST) and 03:00 is 08:00Z (CDT).
     const entry = buildTemplateEntry(snap({ day_offset: 6, start_time: '02:00', end_time: '03:00' }), '2027-03-08', TZ);
     expect(entry).toEqual({ kind: 'dst_no_length', day: '2027-03-14' });
-    const plan = planWeek(input({ monday: '2027-03-08', template: [snap({ day_offset: 6, start_time: '02:00', end_time: '03:00' })] }));
-    expect(plan.skip).toEqual([expect.objectContaining({ index: 0, reason: 'dst_no_length', day: '2027-03-14' })]);
-    expect(opCount(plan)).toBe(0);
+    const gap = snap({ day_offset: 6, start_time: '02:00', end_time: '03:00' });
+    const plan = planWeek(input({ monday: '2027-03-08', template: [snap(), gap] }));
+    expect(plan.skip).toEqual([expect.objectContaining({ index: 1, reason: 'dst_no_length', day: '2027-03-14' })]);
+    expect(plan.operations.insert).toHaveLength(1);
+  });
+
+  it('keeps the unpinned shifts of a slot whose entry has no length after a DST gap', () => {
+    // Sunday 2027-03-14 10:00-14:00 CDT. The gap entry skips, so replace must not delete this shift.
+    const sunday = shift({ start_time: '2027-03-14T15:00:00+00:00', end_time: '2027-03-14T19:00:00+00:00' });
+    const gap = snap({ day_offset: 6, start_time: '02:00', end_time: '03:00' });
+    const plan = planWeek(input({ monday: '2027-03-08', template: [snap(), gap], shifts: [sunday] }));
+    expect(plan.skip).toEqual([expect.objectContaining({ reason: 'dst_no_length' })]);
+    expect(plan.operations.delete).toEqual([]);
+    expect(plan.operations.change).toEqual([]);
+    expect(plan.operations.insert).toHaveLength(1);
+  });
+
+  it('rejects a template with no entry that resolves to a shift in the week', () => {
+    const gap = snap({ day_offset: 6, start_time: '02:00', end_time: '03:00' });
+    const sunday = shift({ start_time: '2027-03-14T15:00:00+00:00', end_time: '2027-03-14T19:00:00+00:00' });
+    expect(() => planWeek(input({ monday: '2027-03-08', template: [gap], shifts: [sunday] }))).toThrow('no entry');
+    expect(() => planWeek(input({ template: [snap({ day_offset: 7 })], shifts: [shift()] }))).toThrow('no entry');
+    expect(() => planWeek(input({ mode: 'fill_gaps', template: [snap({ day_offset: -1 })] }))).toThrow('no entry');
+  });
+
+  it('accepts a legacy template with a bad day offset next to a valid entry', () => {
+    const plan = planWeek(input({ template: [snap({ day_offset: 7 }), snap()] }));
+    expect(plan.operations.insert).toHaveLength(1);
   });
 
   it('places a shift in the DST repeat hour at the smaller UTC offset, like Postgres', () => {
@@ -309,6 +334,23 @@ describe('planWeek fill_gaps', () => {
     const plan = planWeek(input({ mode: 'fill_gaps', shifts: [morning] }));
     expect(plan.operations.insert).toHaveLength(1);
     expect(plan.operations.delete).toEqual([]);
+  });
+
+  it('skips a candidate that overlaps an insert the plan already accepts', () => {
+    // On 2027-03-14, 01:30-02:30 resolves to 07:30-08:30Z and 03:00-04:00 to 08:00-09:00Z.
+    const early = snap({ day_offset: 6, start_time: '01:30', end_time: '02:30' });
+    const late = snap({ day_offset: 6, start_time: '03:00', end_time: '04:00' });
+    const plan = planWeek(input({ mode: 'fill_gaps', monday: '2027-03-08', template: [early, late] }));
+    expect(plan.operations.insert).toEqual([expect.objectContaining({ start_time: '2027-03-14T07:30:00.000Z' })]);
+    expect(plan.skip).toEqual([expect.objectContaining({ index: 1, reason: 'overlaps_existing_shift' })]);
+    expect(plan.skip[0].shift_id).toBeUndefined();
+  });
+
+  it('inserts adjacent template shifts of one employee', () => {
+    const tmpl = [snap({ start_time: '08:00', end_time: '12:00' }), snap({ start_time: '12:00', end_time: '16:00' })];
+    const plan = planWeek(input({ mode: 'fill_gaps', template: tmpl }));
+    expect(plan.operations.insert).toHaveLength(2);
+    expect(plan.skip).toEqual([]);
   });
 
   it('keeps an equal shift without a skip', () => {

@@ -147,7 +147,7 @@ export const WEEK_TEMPLATE_TOOL_DEFINITIONS: ToolDefinition[] = [
         mode: {
           type: 'string',
           enum: ['replace', 'fill_gaps', 'merge'],
-          description: 'replace makes the week match the template. Locked shifts stay. fill_gaps adds template shifts only where the employee has no shift. merge is an alias of fill_gaps. Default replace.',
+          description: 'replace makes the week match the template. Locked shifts stay. fill_gaps adds a template shift only when no live shift of the employee overlaps it. A shift at another time on the same day does not block the insert. merge is an alias of fill_gaps. Default replace.',
         },
         time_off: {
           type: 'string',

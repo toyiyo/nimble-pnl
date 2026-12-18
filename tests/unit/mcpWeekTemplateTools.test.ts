@@ -384,6 +384,17 @@ describe('apply_week_template', () => {
     expect(res).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'This template has an invalid shift time.' } });
   });
 
+  it('gives INVALID_ARGUMENTS when no entry gives a shift in the week (DST gap only)', async () => {
+    const gap = { ...SNAPS[0], day_offset: 6, start_time: '02:00:00', end_time: '03:00:00' };
+    const fake = setup({
+      tables: {
+        schedule_plan_templates: [{ id: T1, restaurant_id: RID, name: 'Gap', shifts: [gap], shift_count: 1, created_at: '2026-11-01T00:00:00Z', updated_at: STAMP }],
+      },
+    });
+    const res = await call(fake, 'apply_week_template', { ...ARGS, week_start: '2027-03-08', preview: true });
+    expect(res).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'This template has no entry that gives a shift in this week.' } });
+  });
+
   it('takes merge as an alias of fill_gaps and deletes nothing', async () => {
     const fake = setup({}, WEEK_SHIFTS);
     const res = await call(fake, 'apply_week_template', { ...ARGS, mode: 'merge', preview: true });
@@ -403,6 +414,20 @@ describe('apply_week_template', () => {
   it('refuses a past week', async () => {
     const res = await call(setup(), 'apply_week_template', { template_id: T1, week_start: '2026-11-23', preview: true });
     expect(res).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } });
+  });
+
+  it('says no shifts changed, not a match, when a zero-write plan skips entries', async () => {
+    const fake = setup({
+      tables: {
+        schedule_plan_templates: [{ id: T1, restaurant_id: RID, name: 'Cal only', shifts: [SNAPS[2]], shift_count: 1, created_at: '2026-11-01T00:00:00Z', updated_at: STAMP }],
+      },
+    });
+    const { confirm } = await previewThenConfirm(fake, 'apply_week_template', ARGS);
+    expect(confirm).toMatchObject({
+      ok: true,
+      data: { changed: false, message: 'No shifts changed. The plan skips 1 template entry.', skip: [expect.objectContaining({ reason: 'employee_inactive' })] },
+    });
+    expect(rpcsNamed(fake, 'apply_week_template_plan')).toEqual([]);
   });
 
   it('sends the operations and the expected state of the preview to apply_week_template_plan', async () => {

@@ -30,11 +30,11 @@ interface RadioOption<T extends string> {
 
 const MODES: RadioOption<TemplateMergeMode>[] = [
   { value: 'replace', title: 'Replace', hint: 'Make the week match the template. Locked shifts stay.' },
-  { value: 'fill_gaps', title: 'Fill gaps', hint: 'Add template shifts only where the employee has no shift.' },
+  { value: 'fill_gaps', title: 'Fill gaps', hint: 'Add a template shift only where no shift of the employee overlaps it.' },
 ];
 
 const TIME_OFF_OPTIONS: RadioOption<TemplateTimeOffMode>[] = [
-  { value: 'skip', title: 'Skip days with approved time off', hint: 'No shift on a day the employee is off.' },
+  { value: 'skip', title: 'Skip days with approved time off', hint: 'Skip template shifts on days with approved time off.' },
   { value: 'trade', title: 'Add the shift and post it for trade', hint: 'Another employee can take the shift.' },
 ];
 

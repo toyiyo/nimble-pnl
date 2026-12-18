@@ -384,20 +384,27 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
   }
 
   const skip: SkipView[] = [];
-  const skipEntry = (entry: WantedEntry, reason: SkipReason, shiftId: string): void => {
-    skip.push({ index: entry.index, employee_id: entry.employee_id, employee_name: nameOf(entry.employee_id), day: entry.day, reason, shift_id: shiftId });
+  const skipEntry = (entry: WantedEntry, reason: SkipReason, shiftId?: string): void => {
+    skip.push({ index: entry.index, employee_id: entry.employee_id, employee_name: nameOf(entry.employee_id), day: entry.day, reason, ...(shiftId ? { shift_id: shiftId } : {}) });
   };
   const wantedBySlot = new Map<string, WantedEntry[]>();
   const templateEmployeeIds = new Set<string>();
+  // Replace keeps the shifts of a slot whose entry has no length after a DST gap.
+  const heldSlots = new Set<string>();
+  let usableEntries = 0;
   input.template.forEach((snap, index) => {
     templateEmployeeIds.add(snap.employee_id);
     const built = buildTemplateEntry(snap, monday, tz);
     if (built.kind === 'bad_day') return;
     if (built.kind === 'invalid_time') throw new WeekPlanLoadError('INVALID_TEMPLATE', 'This template has an invalid shift time.');
+    if (built.kind === 'ok') usableEntries += 1;
     const skipAs = (reason: SkipReason, shiftId?: string) =>
       skip.push({ index, employee_id: snap.employee_id, employee_name: nameOf(snap.employee_id) || snap.employee_name, day: built.day, reason, ...(shiftId ? { shift_id: shiftId } : {}) });
     if (!employees.get(snap.employee_id)?.is_active) return skipAs('employee_inactive');
-    if (built.kind === 'dst_no_length') return skipAs('dst_no_length');
+    if (built.kind === 'dst_no_length') {
+      heldSlots.add(slotKey(snap.employee_id, built.day));
+      return skipAs('dst_no_length');
+    }
     if (input.timeOff === 'skip' && hasTimeOff(snap.employee_id, built.day)) return skipAs('time_off');
     const key = slotKey(snap.employee_id, built.day);
     wantedBySlot.set(key, [
@@ -415,6 +422,11 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
       },
     ]);
   });
+
+  // A template with no entry that gives a shift in this week would delete the week in replace.
+  if (input.template.length > 0 && usableEntries === 0) {
+    throw new WeekPlanLoadError('INVALID_TEMPLATE', 'This template has no entry that gives a shift in this week.');
+  }
 
   const deletes: PlanShift[] = [];
   const changes: Array<{ shift: PlanShift; entry: WantedEntry }> = [];
@@ -457,7 +469,7 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
       }
       candidates.push(entry);
     }
-    deletes.push(...unpinned);
+    if (!heldSlots.has(key)) deletes.push(...unpinned);
   }
 
   // An insert must not overlap a live shift of the employee that the apply keeps.
@@ -468,6 +480,11 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
     const hit = kept.find((s) => s.employee_id === entry.employee_id && overlaps(s, entry));
     if (hit) {
       skipEntry(entry, 'overlaps_existing_shift', hit.id);
+      continue;
+    }
+    // fill_gaps: an insert that the plan accepts is a live shift for the next candidate.
+    if (mode === 'fill_gaps' && inserts.some((i) => i.employee_id === entry.employee_id && overlaps(i, entry))) {
+      skipEntry(entry, 'overlaps_existing_shift');
       continue;
     }
     inserts.push(entry);
@@ -568,7 +585,7 @@ export function planWeek(input: WeekPlanInput): WeekPlan {
   };
 }
 
-/** The number of operations the apply writes. Zero means the week already matches the template. */
+/** The number of operations the apply writes. Zero with no skip means the week already matches the template. */
 export function planChangeCount(plan: WeekPlan): number {
   return plan.operations.insert.length + plan.operations.change.length + plan.operations.delete.length;
 }

@@ -21,9 +21,9 @@ import {
 } from '@/lib/schedulingUrlParams';
 
 describe('schedulingUrlParams', () => {
-  it('lists the 6 tabs', () => {
+  it('lists the 7 tabs', () => {
     expect([...SCHEDULING_TABS]).toEqual([
-      'schedule', 'timeoff', 'availability', 'trades', 'planner', 'templates',
+      'schedule', 'timeoff', 'availability', 'trades', 'planner', 'templates', 'hours',
     ]);
   });
 

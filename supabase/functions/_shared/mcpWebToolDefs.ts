@@ -548,11 +548,11 @@ export const ITEM_SALES_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'get_item_sales',
     description:
-      'Get the sales of each menu item and modifier by day or week, with the POS login (employee) of each line. ' +
+      'Get the sales of each menu item and modifier by day or week, with the employee of each line (the POS login for Focus, the order server for Toast). ' +
       'The result has compact columns and rows. totals covers all rows of all pages. When page.next_cursor is ' +
       'not null, more rows exist: send it as cursor with the same args for the next page. Focus sales are gross ' +
-      'line prices, and discounts are separate and negative. A modifier has its own row. A POS other than Focus ' +
-      `has no modifier and no employee split. Dates are restaurant days. Max ${ITEM_SALES_MAX_SPAN_DAYS} days. Read only.`,
+      'line prices, and discounts are separate and negative. A modifier has its own row. A POS other than Focus or Toast ' +
+      `has no modifier and no employee split. Toast has no modifier rows. Dates are restaurant days. Max ${ITEM_SALES_MAX_SPAN_DAYS} days. Read only.`,
     parameters: {
       type: 'object',
       properties: {

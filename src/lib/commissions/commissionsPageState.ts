@@ -27,6 +27,8 @@ export interface CommissionsViewInput {
   error: unknown;
   /** `focus_connected` from `get_commission_lines` (D3). */
   focusConnected: boolean;
+  /** `toast_connected` from `get_commission_lines`. */
+  toastConnected: boolean;
   /** `focus_item_feed` from `get_commission_lines` (D3). */
   focusItemFeed: boolean;
   /** True when the restaurant has one or more commission rules. */
@@ -39,8 +41,9 @@ export function resolveCommissionsView(input: CommissionsViewInput): Commissions
   if (!input.canView) return 'no-access';
   if (input.isLoading) return 'loading';
   if (input.error) return 'error';
-  if (!input.focusConnected) return 'no-pos';
-  if (!input.focusItemFeed) return 'no-item-feed';
+  if (!input.focusConnected && !input.toastConnected) return 'no-pos';
+  // Toast always has an item feed. Only a Focus-only restaurant needs the Focus item feed.
+  if (!input.toastConnected && !input.focusItemFeed) return 'no-item-feed';
   if (!input.hasRules) return input.canEdit ? 'setup' : 'not-set-up';
   return input.canEdit ? 'tabs' : 'tabs-read-only';
 }

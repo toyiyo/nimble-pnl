@@ -24,6 +24,7 @@ const employees = [
 
 function login(overrides: Partial<PosLogin> = {}): PosLogin {
   return {
+    pos_system: 'focus',
     pos_employee_id: '17',
     pos_employee_name: 'ANA',
     line_count: 12,
@@ -119,6 +120,7 @@ describe('linkInputForRow', () => {
   it('writes the first version (-infinity) for a login with no link (D2, U9)', () => {
     const row = resolveLoginRow(login(), employees);
     expect(linkInputForRow(row)).toEqual({
+      pos_system: 'focus',
       pos_employee_id: '17',
       pos_employee_name: 'ANA',
       employee_id: 'e-ana',
@@ -173,8 +175,8 @@ describe('employeeOptionsByLogin', () => {
       resolveLoginRow(login({ pos_employee_id: '18', pos_employee_name: 'ZED' }), employees),
     ];
     const byLogin = employeeOptionsByLogin(employees, rows);
-    expect(byLogin.get('17')).toBe(byLogin.get('18'));
-    expect(byLogin.get('17')?.map((o) => o.id)).toEqual(['e-ana', 'e-mike1', 'e-mike2']);
+    expect(byLogin.get('focus:17')).toBe(byLogin.get('focus:18'));
+    expect(byLogin.get('focus:17')?.map((o) => o.id)).toEqual(['e-ana', 'e-mike1', 'e-mike2']);
   });
 
   it('gives a row linked to an inactive employee its own list with that employee', () => {
@@ -184,8 +186,8 @@ describe('employeeOptionsByLogin', () => {
     );
     const open = resolveLoginRow(login({ pos_employee_id: '17' }), employees);
     const byLogin = employeeOptionsByLogin(employees, [linked, open]);
-    expect(byLogin.get('20')).not.toBe(byLogin.get('17'));
-    expect(byLogin.get('20')?.at(-1)).toEqual({ id: 'e-old', label: 'Olga Ortiz (inactive)' });
+    expect(byLogin.get('focus:20')).not.toBe(byLogin.get('focus:17'));
+    expect(byLogin.get('focus:20')?.at(-1)).toEqual({ id: 'e-old', label: 'Olga Ortiz (inactive)' });
   });
 });
 
@@ -255,6 +257,19 @@ describe('knownLogins', () => {
     const refetched = login({ pos_employee_id: '17', employee_id: 'e-mike1', earns_commission: true, effective_from: '-infinity' });
     const other = login({ pos_employee_id: '20', pos_employee_name: 'OLGA' });
     const rows = [resolveLoginRow(refetched, employees), resolveLoginRow(other, employees)];
-    expect(knownLogins(rows, { '17': { employeeId: 'e-ana', seen } })).toEqual([seen, other]);
+    expect(knownLogins(rows, { 'focus:17': { employeeId: 'e-ana', seen } })).toEqual([seen, other]);
+  });
+});
+
+describe('two POS systems with the same id', () => {
+  const toast = () => login({ pos_system: 'toast', pos_employee_name: 'ANA T' });
+  it('keeps two entries in knownLogins and employeeOptionsByLogin', () => {
+    const rows = [resolveLoginRow(login(), employees), resolveLoginRow(toast(), employees)];
+    expect(knownLogins(rows, {})).toHaveLength(2);
+    expect(employeeOptionsByLogin(employees, rows).size).toBe(2);
+  });
+  it('shows the Toast tag when the POS sends no name', () => {
+    const row = resolveLoginRow(login({ pos_system: 'toast', pos_employee_id: '1a2b3c4d-5e6f', pos_employee_name: null }), employees);
+    expect(row.name).toBe('Toast server 1a2b3c4d');
   });
 });

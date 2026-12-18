@@ -22,6 +22,7 @@ const employees = [
 
 function login(partial: Partial<PosLogin> & Pick<PosLogin, 'pos_employee_id'>): PosLogin {
   return {
+    pos_system: 'focus',
     pos_employee_name: null,
     line_count: 3,
     last_sale_date: '2026-12-10',
@@ -68,6 +69,7 @@ describe('planPeopleChange', () => {
     expect(plan).toEqual({
       kind: 'save',
       link: {
+        pos_system: 'focus',
         pos_employee_id: '9',
         pos_employee_name: 'CARL',
         employee_id: 'e2',
@@ -133,6 +135,7 @@ describe('buildLinkChange', () => {
     const plan = planPeopleChange(linked, employees, { employeeId: 'e2' });
     if (plan.kind !== 'ask') throw new Error('expected ask');
     expect(buildLinkChange(plan.change, TODAY)).toEqual({
+      pos_system: 'focus',
       pos_employee_id: '7',
       pos_employee_name: 'ANA',
       employee_id: 'e2',
@@ -177,5 +180,20 @@ describe('peopleSalesSince and salesWindowLabel', () => {
     const since = peopleSalesSince(TODAY, '2026-10-01');
     expect(since).toBe('2026-10-01');
     expect(salesWindowLabel(since, TODAY)).toBe('since Oct 1, 2026');
+  });
+});
+
+describe('sortPeopleRows with equal names', () => {
+  it('sorts by POS system, then by login key', () => {
+    const rows = [
+      resolveLoginRow(login({ pos_system: 'toast', pos_employee_id: 'b', pos_employee_name: 'ANA' }), employees),
+      resolveLoginRow(login({ pos_system: 'toast', pos_employee_id: 'a', pos_employee_name: 'ANA' }), employees),
+      resolveLoginRow(login({ pos_system: 'focus', pos_employee_id: '9', pos_employee_name: 'ANA' }), employees),
+    ];
+    expect(sortPeopleRows(rows).map((r) => `${r.login.pos_system}:${r.login.pos_employee_id}`)).toEqual([
+      'focus:9',
+      'toast:a',
+      'toast:b',
+    ]);
   });
 });

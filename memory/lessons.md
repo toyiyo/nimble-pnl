@@ -1102,6 +1102,7 @@
 - **Correction:** Routed the sales fetch and the punch fetch through the repo `fetchAllRows` helper, which pages by `.range()` until the server returns a short page.
 - **Rule:** Never trust a direct `.select()` on a table whose window can exceed 1000 rows. PostgREST caps the response at `max_rows` (1000 in this repo) and returns success, not an error. Page through `fetchAllRows` (or an explicit `.range()` loop) for any unbounded row set. A "one day" or "one week" window is not a safety bound on a busy tenant — the row count is a function of sales volume, not window length.
 - **Confirmed [2026-09-30] (PR #832):** Reviewers found the same cap two times in one PR. `useRecipeWeeklyVolume` read 7 days of `unified_sales` with one `.select()`. The `get_recipe_analytics` ingredient query read `recipe_ingredients` the same way. Both now use `fetchAllRows` with `.order("id")` before `.range()`. Write every new `unified_sales` or join read with `fetchAllRows` from the start.
+- **Confirmed [2026-12-14] (PR #916):** Codex found the cap on a small config table. `useCommissionRules` read the full rule version history with one `.select()`. The history grows with each rate change, so it has no fixed bound. Fix 87e4b63 uses `fetchAllRows` with `id` as the last sort key. The rule applies to every history or version table, not only to sales tables.
 
 ---
 
@@ -2975,6 +2976,7 @@
 - **Mistake:** `tests/unit/scheduleWeek.test.ts` compared restaurant-timezone output against a host-local `new Date(2026, 7, 17)`. My host sits in the same offset as the fixture timezone, so a bug that read the host clock would still pass here and fail in CI on another host.
 - **Correction:** A reviewer on PR #761 added a host-timezone pin to those tests. The CI Timezone Matrix runs UTC, America/Chicago, and Pacific/Auckland, and all three pass.
 - **Rule:** Pin the host timezone in any test that asserts restaurant-timezone behaviour. Never let the assertion and the code under test read the same ambient clock — a shared default hides the exact bug the test exists to catch.
+- **Confirmed [2026-12-14] (PR #916):** The payroll commission tests built the pay period from UTC instants. The payroll code reads host-local calendar days. The tests passed under UTC and failed only in the Pacific/Auckland matrix job. Fix 898ec8e builds the period with `new Date(2024, 0, 1)` and `new Date(2024, 0, 14)`. Before you push, run new date tests once with `TZ=Pacific/Auckland`.
 
 ## Category: Dev workflow / Worktree hygiene (continued)
 
@@ -3872,6 +3874,14 @@
 ### [2026-12-02] TLC needs Java on PATH on this Mac
 - **Mistake:** `tlc.sh` failed with "Unable to locate a Java Runtime". The system `java` stub has no JDK.
 - **Rule:** Put `/opt/homebrew/opt/openjdk/bin` first on PATH before `tlc.sh`.
+
+## Category: Dev Workflow Runs (continued)
+
+### [2026-12-14] Give the build workflow the known E2E limits before the Verify gate (PR #916)
+- **Mistake:** `dev-build-and-ship.js` stopped at Verify after a 27-minute E2E run. 7 specs failed because they call edge functions. The edge runtime cannot start in the cloud container (proxy CA), so `/functions/v1/*` returns 503. The branch did not change these specs.
+- **Correction:** The main session accepted the 7 specs as an environment limit. It started `dev-continue-verify-and-ship.js` with `args.priorState` that names each accepted spec and line. That run passed Verify, QA, Ship and CI. All 4 CI E2E shards passed, so the 7 specs were good.
+- **Rule:** When local Supabase runs without `edge-runtime`, expect every E2E spec that calls `/functions/v1/*` to fail. Accept them only by exact spec and line, and only when the branch does not change them or their code. Any other failure stays a real failure. CI is the check for them.
+- **Also confirmed:** The [2026-11-28] cloud-container entry above (realtime `:eafnosupport`, rebuild with `[:inet]`, exclude `edge-runtime`) fixed local Supabase again. Search the lessons file for `cloud\|remote container` in Phase 0, before you start Supabase.
 
 ---
 

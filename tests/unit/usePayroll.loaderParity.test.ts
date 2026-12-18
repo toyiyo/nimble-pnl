@@ -39,7 +39,10 @@ vi.mock('@/contexts/RestaurantContext', () => ({
 
 let stub: StubClient = makeLaborStubClient({});
 vi.mock('@/integrations/supabase/client', () => ({
-  supabase: { from: (table: string) => stub.from(table) },
+  supabase: {
+    from: (table: string) => stub.from(table),
+    rpc: (fn: string, args?: Record<string, unknown>) => stub.rpc(fn, args),
+  },
 }));
 
 function punch(id: string, time: string, type: string): Row {

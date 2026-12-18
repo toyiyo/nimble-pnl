@@ -12,11 +12,12 @@ function employee(overrides: Partial<EmployeePayroll>): EmployeePayroll {
     regularPay: 0, overtimePay: 0, salaryPay: 0, contractorPay: 0, dailyRatePay: 0,
     manualPayments: [], manualPaymentsTotal: 0,
     grossPay: 0, totalTips: 0, tipsPaidOut: 0, tipsOwed: 0, totalPay: 0,
+    commissionPay: 0, commissionOtPremium: 0, commissionItems: [],
     ...overrides,
   };
 }
 
-function period(employees: EmployeePayroll[]): PayrollPeriod {
+function period(employees: EmployeePayroll[], commissionsEnabled = false): PayrollPeriod {
   return {
     startDate: new Date('2026-06-01'),
     endDate: new Date('2026-06-07'),
@@ -28,6 +29,8 @@ function period(employees: EmployeePayroll[]): PayrollPeriod {
     totalTips: 0,
     totalTipsPaidOut: 0,
     totalTipsOwed: 0,
+    totalCommission: 0,
+    commissionsEnabled,
   };
 }
 
@@ -185,5 +188,27 @@ describe('buildGustoCSV', () => {
     ]));
     const [, row] = csv.split('\n');
     expect(row).toBe('"Lee","Ann","\'\t=HYPERLINK(""https://evil"")",,0.00,0.00,0.00,,,,,0.00,0.00,,,');
+  });
+
+  describe('commission column (D8)', () => {
+    const commissionIdx = GUSTO_CSV_HEADERS.indexOf('commission');
+
+    it('leaves commission blank when commissions are not enabled', () => {
+      const csv = buildGustoCSV(period([employee({ employeeName: 'Ann Lee', commissionPay: 0 })], false));
+      const [, row] = csv.split('\n');
+      expect(row.split(',')[commissionIdx]).toBe('');
+    });
+
+    it('emits 0.00 for a zero commission when commissions are enabled', () => {
+      const csv = buildGustoCSV(period([employee({ employeeName: 'Ann Lee', commissionPay: 0 })], true));
+      const [, row] = csv.split('\n');
+      expect(row.split(',')[commissionIdx]).toBe('0.00');
+    });
+
+    it('emits commissionPay in dollars when commissions are enabled', () => {
+      const csv = buildGustoCSV(period([employee({ employeeName: 'Ann Lee', commissionPay: 4275, overtimePay: 999 })], true));
+      const [, row] = csv.split('\n');
+      expect(row.split(',')[commissionIdx]).toBe('42.75');
+    });
   });
 });

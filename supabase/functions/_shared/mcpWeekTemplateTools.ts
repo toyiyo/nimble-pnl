@@ -7,24 +7,26 @@
  * holds restaurant-local wall clocks with a Monday-anchored `day_offset`.
  * The writes call the RPCs of the Week Templates tab:
  * `update_schedule_plan_template` (one compare-and-set UPDATE). The apply
- * calls `mcp_apply_week_template`, which applies the template under a lock
- * for the restaurant week and checks the preview state again. The time
- * helpers port `src/lib/schedulePlanTemplates.ts` to the edge code.
+ * plans the week with `planWeek` (weekTemplatePlan.ts) and sends the plan to
+ * `apply_week_template_plan`, which locks the restaurant week and checks the
+ * expected state again. Design:
+ * docs/superpowers/specs/2026-11-28-mcp-week-template-tools-design.md 3.4.
  */
 
-import { addDaysToDateStr, firstInstantOfDay, parseWallClock, toBusinessDay, weekStartDateStr } from './labor/restaurantClock.ts';
-import { fetchAllKeyset, fromTable } from './labor/loaderQuery.ts';
-import { canonicalArgsHash } from './mcpShiftTemplateTools.ts';
+import { addDaysToDateStr, toBusinessDay, weekStartDateStr } from './labor/restaurantClock.ts';
 import {
-  diffConflicts,
-  hourLimitConflict,
-  showTime,
-  warningsToConflicts,
-  weeklyHours,
-  type HourShift,
-} from './mcpScheduleWritePreview.ts';
-import { loadEmployees, rpcConflicts, type EmployeeInfo } from './mcpScheduleWriteTools.ts';
-import { findShiftWarnings } from './shiftWarnings.ts';
+  DAYS_PER_WEEK,
+  loadWeekPlanInput,
+  planChangeCount,
+  planWeek,
+  STORED_TIME_RE,
+  WeekPlanLoadError,
+  type PlanMode,
+  type TemplateSnapshot,
+  type WeekPlan,
+} from './weekTemplatePlan.ts';
+import { canonicalArgsHash } from './mcpShiftTemplateTools.ts';
+import { loadEmployees, type EmployeeInfo } from './mcpScheduleWriteTools.ts';
 import {
   DAY_NAMES,
   TEMPLATE_MAX_BREAK_MINUTES,
@@ -51,23 +53,9 @@ import {
   type WebToolContext,
 } from './mcpWriteFlow.ts';
 
-const DAYS_PER_WEEK = 7;
-const STORED_TIME_RE = /^(\d{2}):(\d{2})(?::(\d{2}))?$/;
 const TEMPLATE_COLUMNS = 'id, name, shifts, shift_count, created_at, updated_at';
-const SHIFT_COLUMNS = 'id, employee_id, start_time, end_time, break_duration, status, locked, position, updated_at';
-const DAY_MS = 86_400_000;
 
-/** One element of `schedule_plan_templates.shifts`. */
-export interface TemplateSnapshot {
-  day_offset: number;
-  start_time: string;
-  end_time: string;
-  break_duration: number;
-  position: string;
-  employee_id: string;
-  employee_name: string;
-  notes: string | null;
-}
+export type { TemplateSnapshot };
 
 interface TemplateRow {
   id: string;
@@ -78,29 +66,9 @@ interface TemplateRow {
   updated_at: string;
 }
 
-/** One shift for `apply_schedule_plan_template`. */
-export interface TemplateShiftInsert {
-  index: number;
-  employee_id: string;
-  start_time: string;
-  end_time: string;
-  break_duration: number;
-  position: string;
-  notes: string | null;
-}
-
 // ---------------------------------------------------------------------------
-// Time helpers (port of src/lib/schedulePlanTemplates.ts)
+// Time helpers (the time math is in weekTemplatePlan.ts)
 // ---------------------------------------------------------------------------
-
-function parseStoredTime(time: string): { hhmm: string; seconds: number; sortKey: string } {
-  const match = STORED_TIME_RE.exec(time);
-  if (!match || Number(match[1]) > 23 || Number(match[2]) > 59 || Number(match[3] ?? 0) > 59) {
-    fail('INVALID_ARGUMENTS', 'This template has an invalid shift time.');
-  }
-  const [, hh, mm, ss = '00'] = match;
-  return { hhmm: `${hh}:${mm}`, seconds: Number(ss), sortKey: `${hh}:${mm}:${ss}` };
-}
 
 /** The HH:MM:SS key of a stored time, or the raw text when it is not valid. A read must not fail on it. */
 function clockKey(time: string): string {
@@ -110,47 +78,6 @@ function clockKey(time: string): string {
 
 function isValidDayOffset(snap: TemplateSnapshot): boolean {
   return Number.isInteger(snap.day_offset) && snap.day_offset >= 0 && snap.day_offset < DAYS_PER_WEEK;
-}
-
-function toInstant(day: string, time: { hhmm: string; seconds: number }, tz: string): Date {
-  return new Date(Date.parse(parseWallClock(`${day}T${time.hhmm}`, tz)) + time.seconds * 1000);
-}
-
-/**
- * The shifts of a template in the week that starts on `monday`, in `tz`. An
- * entry with a bad `day_offset` is skipped. An end at or before the start ends
- * on the next day. The same rules as `buildShiftsFromTemplate` in the web app.
- */
-export function buildShiftsFromTemplate(snapshots: TemplateSnapshot[], monday: string, tz: string): TemplateShiftInsert[] {
-  const out: TemplateShiftInsert[] = [];
-  snapshots.forEach((snap, index) => {
-    if (!isValidDayOffset(snap)) return;
-    const day = addDaysToDateStr(monday, snap.day_offset);
-    const start = parseStoredTime(snap.start_time);
-    const end = parseStoredTime(snap.end_time);
-    const endDay = end.sortKey <= start.sortKey ? addDaysToDateStr(day, 1) : day;
-    const newStart = toInstant(day, start, tz);
-    const newEnd = toInstant(endDay, end, tz);
-    if (newEnd <= newStart) fail('INVALID_ARGUMENTS', `A template shift has no length on ${day} after the DST change.`);
-    out.push({
-      index,
-      employee_id: snap.employee_id,
-      start_time: newStart.toISOString(),
-      end_time: newEnd.toISOString(),
-      break_duration: snap.break_duration,
-      position: snap.position,
-      notes: snap.notes ?? null,
-    });
-  });
-  return out;
-}
-
-/** The restaurant week of `monday`: the first instant of Monday to the last ms before the next Monday. */
-export function templateWeekBounds(monday: string, tz: string): { start: string; end: string } {
-  return {
-    start: firstInstantOfDay(monday, tz).toISOString(),
-    end: new Date(firstInstantOfDay(addDaysToDateStr(monday, DAYS_PER_WEEK), tz).getTime() - 1).toISOString(),
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -176,8 +103,8 @@ async function loadEmployeeMap(supabase: Client, restaurantId: string, ids: stri
 
 /**
  * A template with more entries than TEMPLATE_MAX_ENTRIES gives
- * INVALID_ARGUMENTS. The preview makes conflict RPC calls for each entry, so
- * the limit keeps the preview in the time limit of the connector.
+ * INVALID_ARGUMENTS. The limit keeps the preview and the plan in the size
+ * limit of the connector.
  */
 function requireEntryLimit(count: number): void {
   if (count > TEMPLATE_MAX_ENTRIES) {
@@ -198,7 +125,7 @@ function entryView(snap: TemplateSnapshot, index: number, employees: Map<string,
     day: DAY_NAMES[snap.day_offset] ?? null,
     start: hhmmOf(snap.start_time),
     end: hhmmOf(snap.end_time),
-    // Compare the clock values, as buildShiftsFromTemplate does: HH:MM and
+    // Compare the clock values, as buildTemplateEntry does: HH:MM and
     // HH:MM:SS of the same time are equal.
     overnight: clockKey(snap.end_time) <= clockKey(snap.start_time),
     break_minutes: snap.break_duration,
@@ -208,6 +135,51 @@ function entryView(snap: TemplateSnapshot, index: number, employees: Map<string,
     employee_active: emp?.is_active === true,
     notes: snap.notes ?? null,
   };
+}
+
+/** Minutes after midnight of a stored time, or null when it is not valid. */
+function clockMinutes(time: string): number | null {
+  const match = STORED_TIME_RE.exec(time);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+const roundHours = (hours: number): number => Math.round(hours * 100) / 100;
+
+/**
+ * The paid hours of one entry: the span minus the break. An end at or before
+ * the start goes to the next day, as the apply does. An invalid time gives null.
+ */
+function entryHours(snap: TemplateSnapshot): number | null {
+  const start = clockMinutes(snap.start_time);
+  const end = clockMinutes(snap.end_time);
+  if (start === null || end === null) return null;
+  const span = end > start ? end - start : end + 24 * 60 - start;
+  return roundHours(Math.max(0, span - (snap.break_duration ?? 0)) / 60);
+}
+
+type EntryView = ReturnType<typeof entryView>;
+
+/** The entries grouped by employee, in first-seen order, with the days sorted by day and start. */
+function byEmployeeView(snaps: TemplateSnapshot[], entries: EntryView[]) {
+  const groups = new Map<string, { employee_id: string; employee_name: string; employee_active: boolean; hours: number; days: Record<string, unknown>[]; keys: number[][] }>();
+  entries.forEach((e, i) => {
+    let group = groups.get(e.employee_id);
+    if (!group) {
+      group = { employee_id: e.employee_id, employee_name: e.employee_name, employee_active: e.employee_active, hours: 0, days: [], keys: [] };
+      groups.set(e.employee_id, group);
+    }
+    const hours = entryHours(snaps[i]);
+    group.hours += hours ?? 0;
+    group.days.push({
+      index: e.index, day: e.day, start: e.start, end: e.end, overnight: e.overnight,
+      break_minutes: e.break_minutes, position: e.position, hours,
+    });
+    group.keys.push([e.day === null ? 7 : snaps[i].day_offset, clockMinutes(snaps[i].start_time) ?? 0, e.index]);
+  });
+  return [...groups.values()].map(({ keys, days, hours, ...rest }) => {
+    const order = days.map((_, i) => i).sort((a, b) => keys[a][0] - keys[b][0] || keys[a][1] - keys[b][1] || keys[a][2] - keys[b][2]);
+    return { ...rest, hours: roundHours(hours), days: order.map((i) => days[i]) };
+  });
 }
 
 type EntryPatch = Partial<Omit<TemplateSnapshot, 'employee_name'>>;
@@ -380,6 +352,8 @@ async function listWeekTemplates(ctx: WebToolContext): Promise<ToolResult> {
 async function getWeekTemplate(args: Record<string, unknown>, ctx: WebToolContext): Promise<ToolResult> {
   const template = await loadTemplate(ctx.supabase, ctx.restaurantId, requireId(args, 'template_id'));
   const employees = await loadEmployeeMap(ctx.supabase, ctx.restaurantId, template.shifts.map((s) => s.employee_id));
+  const entries = template.shifts.map((s, i) => entryView(s, i, employees));
+  const byEmployee = byEmployeeView(template.shifts, entries);
   return {
     ok: true,
     data: {
@@ -387,7 +361,9 @@ async function getWeekTemplate(args: Record<string, unknown>, ctx: WebToolContex
       id: template.id,
       name: template.name,
       updated_at: template.updated_at,
-      entries: template.shifts.map((s, i) => entryView(s, i, employees)),
+      entries,
+      by_employee: byEmployee,
+      total_hours: roundHours(byEmployee.reduce((sum, g) => sum + g.hours, 0)),
     },
   };
 }
@@ -448,212 +424,114 @@ async function updateWeekTemplate(args: Record<string, unknown>, ctx: WebToolCon
   });
 }
 
-type ShiftRow = HourShift & { id: string; locked: boolean; position: string | null; updated_at: string };
 
-/** The shifts that start from one day before the week to one day after it. */
-/**
- * The shifts whose time range overlaps the week, with 1 day more on each
- * side. A shift that starts before the range and ends in it (a shift of more
- * than one day) is in the read, so the merge plan sees each overlap that the
- * SQL INSERT sees. mcp_apply_week_template reads the same set.
- */
-async function loadWeekShifts(supabase: Client, restaurantId: string, bounds: { start: string; end: string }): Promise<ShiftRow[]> {
-  const from = new Date(Date.parse(bounds.start) - DAY_MS).toISOString();
-  const to = new Date(Date.parse(bounds.end) + DAY_MS).toISOString();
-  const page = await fetchAllKeyset<ShiftRow, 'start_time'>(
-    () => fromTable(supabase, 'shifts').select(SHIFT_COLUMNS).eq('restaurant_id', restaurantId).lte('start_time', to).gte('end_time', from),
-    'start_time',
-  );
-  if (page.capped) throw new Error('Too many shifts near the week. The read is not complete.');
-  return page.rows;
+function readMode(value: unknown): PlanMode {
+  if (value === undefined || value === 'replace') return 'replace';
+  // merge is the old name of fill_gaps.
+  if (value === 'fill_gaps' || value === 'merge') return 'fill_gaps';
+  fail('INVALID_ARGUMENTS', 'mode must be replace or fill_gaps.');
 }
 
-/** A hash of the shifts the apply reads, so a change after the preview gives STALE_PREVIEW. */
-function weekHash(shifts: ShiftRow[]): Promise<string> {
-  const keys = shifts
-    .map((s) => [s.id, s.updated_at, s.employee_id, s.start_time, s.end_time, s.status, s.locked])
-    .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-  return canonicalArgsHash(keys);
-}
-
-const overlaps = (a: { start_time: string; end_time: string }, b: { start_time: string; end_time: string }) =>
-  Date.parse(a.start_time) < Date.parse(b.end_time) && Date.parse(a.end_time) > Date.parse(b.start_time);
-
-interface ApplyPlan {
-  create: TemplateShiftInsert[];
-  skipped: { index: number; employee_id: string; reason: 'employee_inactive' | 'overlaps_existing_shift' }[];
-  deleted: ShiftRow[];
-  keptLocked: ShiftRow[];
-}
-
-/** The plan of `apply_schedule_plan_template`: the same skip and delete rules as the SQL function. */
-function planApply(
-  built: TemplateShiftInsert[],
-  shifts: ShiftRow[],
-  employees: Map<string, EmployeeInfo>,
-  bounds: { start: string; end: string },
-  mode: 'replace' | 'merge',
-): ApplyPlan {
-  const inWeek = (s: ShiftRow) => Date.parse(s.start_time) >= Date.parse(bounds.start) && Date.parse(s.start_time) <= Date.parse(bounds.end);
-  const plan: ApplyPlan = { create: [], skipped: [], deleted: [], keptLocked: [] };
-  if (mode === 'replace') {
-    plan.deleted = shifts.filter((s) => inWeek(s) && !s.locked);
-    plan.keptLocked = shifts.filter((s) => inWeek(s) && s.locked);
-  }
-  for (const b of built) {
-    if (employees.get(b.employee_id)?.is_active !== true) {
-      plan.skipped.push({ index: b.index, employee_id: b.employee_id, reason: 'employee_inactive' });
-    } else if (mode === 'merge' && shifts.some((s) => s.employee_id === b.employee_id && overlaps(s, b))) {
-      // The SQL merge check reads every shift of the employee, also a cancelled one.
-      plan.skipped.push({ index: b.index, employee_id: b.employee_id, reason: 'overlaps_existing_shift' });
-    } else {
-      plan.create.push(b);
-    }
-  }
-  return plan;
-}
-
-function readMode(value: unknown): 'replace' | 'merge' {
-  if (value === undefined) return 'replace';
-  if (value !== 'replace' && value !== 'merge') fail('INVALID_ARGUMENTS', 'mode must be replace or merge.');
+function readTimeOff(value: unknown): 'skip' | 'trade' {
+  if (value === undefined) return 'skip';
+  if (value !== 'skip' && value !== 'trade') fail('INVALID_ARGUMENTS', 'time_off must be skip or trade.');
   return value;
 }
+
+/** Reads the week state and plans the apply. A load error gives the tool error of its code. */
+async function planTemplateWeek(
+  ctx: WebToolContext,
+  templateId: string,
+  monday: string,
+  mode: PlanMode,
+  timeOff: 'skip' | 'trade',
+): Promise<WeekPlan> {
+  try {
+    const input = await loadWeekPlanInput(ctx.supabase, ctx.restaurantId, templateId, monday, ctx.tz);
+    return planWeek({ ...input, mode, timeOff });
+  } catch (error) {
+    if (error instanceof WeekPlanLoadError) {
+      if (error.code === 'NOT_FOUND') fail('NOT_FOUND', `No week template ${templateId} in this restaurant.`);
+      if (error.code === 'INVALID_TEMPLATE') fail('INVALID_ARGUMENTS', error.message);
+      if (error.code === 'CAPPED') fail('INVALID_ARGUMENTS', `${error.message} Use the Week Templates tab.`);
+    }
+    throw error;
+  }
+}
+
+/** The hash of what the confirm sends. A different plan at the confirm gives STALE_PREVIEW. */
+const planHash = (plan: WeekPlan): Promise<string> => canonicalArgsHash({ operations: plan.operations, expected: plan.expected });
+
+const NOTIFY_NOTE =
+  'The new shifts are drafts. A changed published shift stays published, so the employee sees the new time now. ' +
+  'publish_week sends the messages of the notify list.';
 
 async function applyWeekTemplate(args: Record<string, unknown>, ctx: WebToolContext): Promise<ToolResult> {
   const { supabase, restaurantId, tz } = ctx;
   const templateId = requireId(args, 'template_id');
   const monday = weekStartDateStr(requireDay(args, 'week_start'));
   const mode = readMode(args.mode);
+  const timeOff = readTimeOff(args.time_off);
   const sunday = addDaysToDateStr(monday, DAYS_PER_WEEK - 1);
   if (sunday < toBusinessDay(ctx.now, tz)) fail('INVALID_ARGUMENTS', `The week of ${monday} is in the past.`);
 
   const template = await loadTemplate(supabase, restaurantId, templateId);
   requireEntryLimit(template.shifts.length);
-  const built = buildShiftsFromTemplate(template.shifts, monday, tz);
-  if (built.length === 0) fail('INVALID_ARGUMENTS', 'The template has no valid entries.');
-  const bounds = templateWeekBounds(monday, tz);
-  const [shifts, employees] = await Promise.all([
-    loadWeekShifts(supabase, restaurantId, bounds),
-    loadEmployeeMap(supabase, restaurantId, built.map((b) => b.employee_id)),
-  ]);
-  const hash = await weekHash(shifts);
-  // The entries of the active employees. An employee who is inactive at the
-  // preview is skipped. A change of this set after the preview gives
-  // STALE_PREVIEW, and the RPC refuses an employee who is inactive at the
-  // write, before it deletes a shift.
-  const activeBuilt = built.filter((b) => employees.get(b.employee_id)?.is_active === true);
-  const activeHash = await canonicalArgsHash([...new Set(activeBuilt.map((b) => b.employee_id))].sort());
+  if (!template.shifts.some(isValidDayOffset)) fail('INVALID_ARGUMENTS', 'The template has no valid entries.');
   const week = { start: monday, end: sunday };
+  const head = { tz, template_id: templateId, week, mode, time_off: timeOff };
 
   return runWriteFlow(ctx, args, ctx.now, {
     tool: 'apply_week_template',
-    normalizedArgs: { restaurant_id: restaurantId, template_id: templateId, monday, mode, tz },
+    normalizedArgs: { restaurant_id: restaurantId, template_id: templateId, monday, mode, time_off: timeOff, tz },
     tokenIds: [templateId],
     preview: async () => {
-      const plan = planApply(built, shifts, employees, bounds, mode);
-      const deletedIds = new Set(plan.deleted.map((s) => s.id));
-      const newRows = plan.create.map((c) => ({ ...c, id: `new-${c.index}`, status: 'scheduled' }));
-      const setBefore = shifts.filter((s) => !deletedIds.has(s.id));
-      const setAfter: (HourShift & { id: string })[] = [...setBefore, ...newRows];
-      const newIds = new Set(newRows.map((r) => r.id));
-      const warnings = findShiftWarnings(setAfter).filter((w) => newIds.has(w.shift_id) || newIds.has(w.other_shift_id));
-      const conflicts = warningsToConflicts(warnings, setAfter);
-      for (const employeeId of new Set(newRows.map((r) => r.employee_id))) {
-        const emp = employees.get(employeeId);
-        const c = hourLimitConflict({
-          employeeId,
-          hours: weeklyHours(setAfter, employeeId, monday, tz),
-          dob: emp?.date_of_birth ?? null,
-          weekStart: monday,
-          viewSaysMinor: emp?.is_minor === true,
-        });
-        if (c) conflicts.push(c);
-      }
-      const rpcFor = await rpcConflicts(supabase, restaurantId, newRows);
-      for (const r of newRows) conflicts.push(...rpcFor(r, r.id));
-      const nameOf = (id: string) => employees.get(id)?.name ?? null;
-      const shiftView = (s: ShiftRow) => ({
-        shift_id: s.id,
-        employee_id: s.employee_id,
-        start: showTime(s.start_time, tz),
-        end: showTime(s.end_time, tz),
-        position: s.position,
-        status: s.status,
-      });
+      const plan = await planTemplateWeek(ctx, templateId, monday, mode, timeOff);
       return {
-        rows: [{ id: templateId, updated_at: template.updated_at, shifts_hash: hash, active_hash: activeHash }],
+        rows: [{ id: templateId, updated_at: template.updated_at, shifts_hash: await planHash(plan) }],
         data: {
-          tz,
-          template_id: templateId,
+          ...head,
           template_name: template.name,
-          week,
-          mode,
-          counts: { create: plan.create.length, delete: plan.deleted.length, skip: plan.skipped.length },
-          create: plan.create.map((c) => ({
-            index: c.index,
-            shift_id: `new-${c.index}`,
-            employee_id: c.employee_id,
-            employee_name: nameOf(c.employee_id),
-            position: c.position,
-            start: showTime(c.start_time, tz),
-            end: showTime(c.end_time, tz),
-            break_minutes: c.break_duration,
-          })),
-          skipped: plan.skipped.map((s) => ({ ...s, employee_name: nameOf(s.employee_id) })),
-          delete: plan.deleted.map(shiftView),
-          kept_locked: plan.keptLocked.map(shiftView),
-          // Every conflict is about a new shift, so each one is new.
-          conflicts: diffConflicts([], conflicts),
-          note: 'The new shifts are drafts. publish_week publishes them.',
+          counts: { add: plan.add.length, change: plan.change.length, delete: plan.delete.length, skip: plan.skip.length },
+          add: plan.add,
+          change: plan.change,
+          delete: plan.delete,
+          skip: plan.skip,
+          flags: plan.flags,
+          notify: plan.notify,
+          holiday_hours: plan.holiday_hours,
+          last_apply: plan.last_apply,
+          note: NOTIFY_NOTE,
         },
       };
     },
     confirm: async (rows) => {
-      const [again, templateNow] = await Promise.all([
-        loadWeekShifts(supabase, restaurantId, bounds),
-        loadTemplate(supabase, restaurantId, templateId),
-      ]);
+      const templateNow = await loadTemplate(supabase, restaurantId, templateId);
       assertFresh(rows, new Map([[templateId, templateNow.updated_at]]));
-      if (rows[0].shifts_hash !== (await weekHash(again))) fail('STALE_PREVIEW', 'The shifts of the week changed after the preview. Run the preview again.');
-      if (rows[0].active_hash !== activeHash) {
-        fail('STALE_PREVIEW', 'An employee of the template became active or inactive after the preview. Run the preview again.');
+      const plan = await planTemplateWeek(ctx, templateId, monday, mode, timeOff);
+      if (rows[0].shifts_hash !== (await planHash(plan))) {
+        fail('STALE_PREVIEW', 'The schedule changed after the preview. Run the preview again.');
       }
-      // The RPC locks the restaurant and checks this state again, so a
-      // shift that the preview did not show is not deleted, and a second
-      // confirm of the same preview gives PT409.
-      const res = await supabase.rpc('mcp_apply_week_template', {
+      if (planChangeCount(plan) === 0) {
+        if (plan.skip.length > 0) {
+          const message = `No shifts changed. The plan skips ${plan.skip.length} template ${plan.skip.length === 1 ? 'entry' : 'entries'}.`;
+          return { ...head, changed: false, message, skip: plan.skip };
+        }
+        return { ...head, changed: false, message: 'This week already matches the template. Nothing changed.' };
+      }
+      // The executor locks the restaurant and checks `expected` again, so a
+      // change after this read gives PT409, and failFromRpc maps it to
+      // STALE_PREVIEW.
+      const res = await supabase.rpc('apply_week_template_plan', {
         p_restaurant_id: restaurantId,
         p_template_id: templateId,
-        p_expected_template_updated_at: stampOf(rows, templateId),
-        p_target_start: bounds.start,
-        p_target_end: bounds.end,
-        p_shifts: activeBuilt.map(({ index: _index, ...shift }) => shift),
-        p_merge_mode: mode,
-        p_expected_shifts: [...again]
-          .sort((a, b) => a.id.localeCompare(b.id))
-          .map((s) => ({ id: s.id, updated_at: s.updated_at })),
+        p_week_start: monday,
+        p_mode: mode,
+        p_operations: plan.operations,
+        p_expected: plan.expected,
       });
-      if (res.error) failFromTemplateRpc(res.error);
-      // The RPC counts only the skips of the entries it got. The entries of
-      // inactive employees stay out of the payload, so add them here, as the
-      // preview counts them.
-      const data = (res.data ?? {}) as Record<string, unknown>;
-      const inactiveSkips = built.length - activeBuilt.length;
-      // A merge can write no row: each entry overlaps a shift, or each
-      // employee of the template is inactive. Then no stamp changes and a
-      // second confirm of the token passes again. Say that nothing changed,
-      // so the result does not report a change two times. skipped_count
-      // gives the reasons.
-      const nothingWritten = data.inserted_count === 0 && data.deleted_count === 0;
-      return {
-        ...(nothingWritten ? { changed: false, message: 'No shift was added or deleted. Nothing changed. skipped_count gives the skipped entries.' } : {}),
-        tz,
-        template_id: templateId,
-        week,
-        mode,
-        ...data,
-        skipped_count: (typeof data.skipped_count === 'number' ? data.skipped_count : 0) + inactiveSkips,
-      };
+      if (res.error) failFromRpc(res.error, 'apply_week_template_plan');
+      return { ...head, ...((res.data ?? {}) as Record<string, unknown>), notify: plan.notify, note: NOTIFY_NOTE };
     },
   });
 }

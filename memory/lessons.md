@@ -3906,3 +3906,13 @@
 - **Mistake:** Full E2E runs failed one time each on `tip-auto-include.spec.ts:143` and `tips-complete-flow.spec.ts:91`. Both also fail on origin/main. The branch changes no tip file.
 - **Correction:** None in PR #917 (operator decision). Root causes: `Tips.tsx` `mergeManualHours` makes a new `hoursByEmployee` object on each run, so `TipReviewScreen.tsx` resets hand-edited shares. `TOAST_LIMIT = 1` lets "Settings saved" replace "Draft saved".
 - **Rule:** Before you call an E2E failure a flake, run it on origin/main. The first cause is a product bug: a hand edit of a tip can disappear. Fix it in its own PR.
+
+### [2026-12-18] Two PRs merged with the same migration versions and broke main
+- **Mistake:** PR #919 and PR #920 both used `20261217120000`, `20261217120100` and `20261217120200`. Each PR passed CI alone. On main, `supabase db push` failed with `duplicate key value violates unique constraint "schema_migrations_pkey"`, and every PR CI run failed in pgTAP, E2E and `migrationVersionUniqueness.test.ts`.
+- **Correction:** PR #914 moved the six #919 files to `20261217130000` .. `20261217130500` in the same order. Each file was idempotent, so the production deploy can apply them after the failed run.
+- **Rule:** When CI fails in many jobs on a commit that only merges main, run `ls supabase/migrations | cut -c1-14 | sort | uniq -d` first. Before a merge to main, check the new migration versions against origin/main again.
+
+### [2026-12-18] Cloud session: no re-run of CI jobs, no GraphQL
+- **Mistake:** `gh api -X POST .../actions/runs/<id>/rerun-failed-jobs` returned `Resource not accessible by integration (HTTP 403)`. A pgTAP job failed on a runner port clash ("failed to bind host port 0.0.0.0:54324/tcp: address already in use") and could not start again from the session.
+- **Correction:** A merge of new main commits gave a real change and a new CI run. Do not push an empty commit.
+- **Rule:** In a cloud session, use REST for PRs, checks and reviews. Copy `dev-build-and-ship.js` to the scratchpad and add the cloud rules. Mark CodeRabbit optional only when the user approves it.

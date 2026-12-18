@@ -10,6 +10,12 @@ import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } fr
  *   them or gives a reason. The reason is stored in tip_split_exclusions.
  */
 
+// The banner copy comes from src/utils/tipParticipantText.ts.
+const BOB_ADDED_BANNER = /added to tips: Bob Newhire\. Review before saving/i;
+
+/** The banner has role="status" (src/components/tips/TipParticipantNotices.tsx). */
+const bobAddedBanner = (page: Page) => page.getByRole('status').filter({ hasText: BOB_ADDED_BANNER });
+
 interface Seeded {
   restaurantId: string;
   aliceId: string;
@@ -91,7 +97,7 @@ test.describe('Tip auto-include', () => {
 
     // Banner and badge: Bob is new since the previous split, Alice is not.
     await expect(
-      page.getByText('1 person worked this period and was added to tips: Bob Newhire. Review before saving.'),
+      bobAddedBanner(page),
     ).toBeVisible({ timeout: 10000 });
     await expect(page.getByText('New - added automatically')).toHaveCount(1);
 
@@ -146,7 +152,14 @@ test.describe('Tip auto-include', () => {
 
     await openReview(page);
 
-    await page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' }).click();
+    // Wait for the final shares. The banner needs the hours of Bob from the punches.
+    // A reset of the shares before that point can delete the hand edit.
+    await expect(
+      bobAddedBanner(page),
+    ).toBeVisible({ timeout: 10000 });
+    const bobEdit = page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' });
+    await expect(bobEdit).toHaveText('$50.00');
+    await bobEdit.click();
     const amountInput = page.locator('input[type="number"][max="100"]');
     await amountInput.fill('0');
     await amountInput.press('Enter');
@@ -156,6 +169,6 @@ test.describe('Tip auto-include', () => {
     await expect(page.getByRole('alertdialog')).toBeHidden();
 
     // The hand edit is dropped: Bob is back at $50.00.
-    await expect(page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' })).toHaveText('$50.00');
+    await expect(bobEdit).toHaveText('$50.00');
   });
 });

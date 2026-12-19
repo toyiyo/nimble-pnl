@@ -23,7 +23,7 @@ commit with explicit paths. Tasks run in order.
 
 ## Task 2: migration for the table, the grants, and RLS (GREEN)
 
-- File: `supabase/migrations/20261217120000_restaurant_hour_exceptions.sql`.
+- File: `supabase/migrations/20261219130000_restaurant_hour_exceptions.sql`.
 - Table, CHECKs, unique index, `updated_at` trigger, REVOKE from `PUBLIC,
   anon`, table and column grants, four policies `TO authenticated`.
 - Comments on the table and the columns (restaurant-local wall clock).

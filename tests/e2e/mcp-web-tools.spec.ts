@@ -211,7 +211,7 @@ test.describe('MCP web tools through ai-execute-tool', () => {
           restaurant_id: seed!.restaurantId, employee_id: employeeId, start_time: at(day, 15), end_time: at(day, 19),
           position: 'Server', status: 'scheduled', break_duration: 0, is_published: false, locked: false,
         })))
-        .select('id')
+        .select('id, start_time')
         .order('start_time');
       if (error) throw new Error(`shifts insert failed: ${error.message}`);
       const ids = shifts.map((shift) => shift.id as string);

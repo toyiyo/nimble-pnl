@@ -9,6 +9,9 @@
 /** The 3 shift writes. `simulate_schedule_change` writes nothing, so it is not here. */
 export const SCHEDULE_WRITE_TOOL_NAMES = ['update_shift', 'delete_shift', 'create_shift'] as const;
 
+/** The 2 availability writes. `get_availability` writes nothing, so it is not here. */
+export const AVAILABILITY_WRITE_TOOL_NAMES: readonly string[] = ['update_availability', 'add_availability_exception'];
+
 /** The web tools that change data. */
 export const WEB_WRITE_TOOL_NAMES: readonly string[] = [
   'update_week_template',

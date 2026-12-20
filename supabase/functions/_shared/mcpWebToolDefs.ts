@@ -9,7 +9,7 @@
  */
 
 import type { ToolDefinition } from './tools-registry.ts';
-import { WEB_WRITE_TOOL_NAMES } from './writeToolNames.ts';
+import { AVAILABILITY_WRITE_TOOL_NAMES, SCHEDULE_WRITE_TOOL_NAMES, WEB_WRITE_TOOL_NAMES } from './writeToolNames.ts';
 import {
   ATTENDANCE_RULES,
   COVERAGE_MIN_MINUTES_DEFAULT,
@@ -634,6 +634,26 @@ export function webToolsForRole(role: string): ToolDefinition[] {
     const gate = WEB_TOOL_GATES[tool.name];
     if ('roles' in gate) return gate.roles.includes(role);
     return !NO_CAPABILITY_ROLES.has(role);
+  });
+}
+
+/** The non-web tools that need edit:scheduling: the 3 shift writes and the 2 availability writes. */
+const EDIT_SCHEDULING_TOOL_NAMES: ReadonlySet<string> = new Set([
+  ...SCHEDULE_WRITE_TOOL_NAMES,
+  ...AVAILABILITY_WRITE_TOOL_NAMES,
+]);
+
+/**
+ * Delete the tools whose capability the user does not hold. `held` holds the
+ * capabilities that the caller resolved. Role gates stay with webToolsForRole.
+ * The dispatcher still checks every call.
+ */
+export function filterToolsByCapabilities<T extends { name: string }>(tools: readonly T[], held: ReadonlySet<string>): T[] {
+  return tools.filter((tool) => {
+    if (EDIT_SCHEDULING_TOOL_NAMES.has(tool.name)) return held.has('edit:scheduling');
+    const gate = isWebTool(tool.name) ? WEB_TOOL_GATES[tool.name] : undefined;
+    if (!gate || 'roles' in gate) return true;
+    return held.has(gate.capability);
   });
 }
 

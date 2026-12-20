@@ -91,6 +91,9 @@ TriggerCancels(old) == Trigger
 
 -----------------------------------------------------------------------------
 (* R: UPDATE shifts SET employee_id = new. The row lock comes first. *)
+\* Source: the shift UPDATE in a reassign caller, for example
+\* supabase/functions/_shared/mcpScheduleWriteTools.ts:1133-1139.
+\* The UPDATE takes the row lock (FOR NO KEY UPDATE) before it writes.
 RLockShift == /\ pc["R"] = "start"
               /\ CanLock(shiftLock, "R")
               /\ shiftLock' = "R"
@@ -99,6 +102,8 @@ RLockShift == /\ pc["R"] = "start"
                              approvedFrom, tradeLock, prevHolder, offeredBy,
                              readHolder>>
 
+\* Source: the same UPDATE writes shifts.employee_id; the trigger WHEN
+\* clause sees the change (supabase/migrations/20261220120300_shift_reassign_cancels_trades.sql:51-55).
 RUpdate == /\ pc["R"] = "locked"
            /\ \E e \in {"e2", "e3"} \ {holder}:
                 /\ prevHolder' = holder
@@ -108,6 +113,7 @@ RUpdate == /\ pc["R"] = "locked"
                           shiftLock, tradeLock, offeredBy, readHolder>>
 
 \* The AFTER trigger UPDATEs shift_trades, so it waits for the trade lock.
+\* Source: cancel_trades_of_previous_holder (supabase/migrations/20261220120300_shift_reassign_cancels_trades.sql:24-38).
 RTrigger == /\ pc["R"] = "updated"
             /\ IF Trigger
                   THEN /\ CanLock(tradeLock, "R")
@@ -123,6 +129,8 @@ RTrigger == /\ pc["R"] = "updated"
 
 -----------------------------------------------------------------------------
 (* A and P take two locks. FirstLock/SecondLock follow ShiftLockFirst. *)
+\* Source: accept_shift_trade locks the shift FOR SHARE (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:89-92).
+\* approve_shift_trade locks the shift FOR UPDATE (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:233-236).
 TakeFirst(t) ==
   /\ pc[t] = "start"
   /\ IF ShiftLockFirst
@@ -132,6 +140,8 @@ TakeFirst(t) ==
   /\ UNCHANGED <<holder, status, acceptedBy, cancelReason, approvedFrom,
                  prevHolder, offeredBy, readHolder>>
 
+\* Source: accept_shift_trade locks the trade FOR UPDATE (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:94-97).
+\* approve_shift_trade locks the trade FOR UPDATE (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:238-241).
 TakeSecond(t) ==
   /\ pc[t] = "first"
   /\ IF ShiftLockFirst
@@ -144,6 +154,8 @@ TakeSecond(t) ==
 HolderOK == ~HolderCheck \/ holder = offeredBy
 
 (* A: accept_shift_trade by e2. *)
+\* Source: the holder and policy check (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:133-136) and the
+\* trade UPDATE to pending_approval (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:173).
 ABody == /\ pc["A"] = "both"
          /\ IF status = "open" /\ HolderOK /\ holder # "e2"
                THEN /\ status' = "pending_approval"
@@ -156,6 +168,8 @@ ABody == /\ pc["A"] = "both"
 
 (* P: approve_shift_trade. Two orders of the two writes. The trigger
    fires on the shift write, inside the same transaction. *)
+\* Source: approve_shift_trade holder check (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:275-281),
+\* trade UPDATE (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:370-377), shift UPDATE (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:379-383).
 PBody == /\ pc["P"] = "both"
          /\ IF status = "pending_approval" /\ HolderOK
                THEN /\ approvedFrom' = holder
@@ -176,6 +190,7 @@ PBody == /\ pc["P"] = "both"
          /\ UNCHANGED <<acceptedBy, prevHolder, offeredBy, readHolder>>
 
 (* M: manager_cancel_shift_trade. It locks the trade row only. *)
+\* Source: supabase/migrations/20261220120400_manager_cancel_shift_trade.sql:66-69 (lock) and :77-84 (UPDATE).
 MBody == /\ pc["M"] = "start"
          /\ CanLock(tradeLock, "M")
          /\ IF status = "open"
@@ -188,6 +203,10 @@ MBody == /\ pc["M"] = "start"
 
 (* C: read the holder, then INSERT the trade from that holder. With
    CreateLocks, the shift row lock covers both steps. *)
+\* Source: create_shift_trade_for_employee reads and locks the shift
+\* (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:420-433). The INSERT guard
+\* shift_protection_trade_guard does the same for a direct INSERT
+\* (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:513-517).
 CRead == /\ pc["C"] = "start"
          /\ IF CreateLocks
                THEN /\ CanLock(shiftLock, "C") /\ shiftLock' = "C"
@@ -197,6 +216,7 @@ CRead == /\ pc["C"] = "start"
          /\ UNCHANGED <<holder, status, acceptedBy, cancelReason,
                         approvedFrom, tradeLock, prevHolder, offeredBy>>
 
+\* Source: the INSERT INTO shift_trades (supabase/migrations/20261220120200_shift_trade_holder_checks.sql:469).
 CInsert == /\ pc["C"] = "read"
            /\ status' = "open"
            /\ offeredBy' = readHolder
@@ -205,6 +225,8 @@ CInsert == /\ pc["C"] = "read"
            /\ UNCHANGED <<holder, acceptedBy, cancelReason, approvedFrom,
                           prevHolder, readHolder>>
 
+\* Model-only: Done has no source. It is the stutter step after all
+\* txns finish, so TLC does not report a deadlock.
 Done == /\ \A t \in Txns: pc[t] = "done"
         /\ UNCHANGED vars
 

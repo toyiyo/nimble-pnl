@@ -148,6 +148,8 @@ export const ShiftProtectionSettingsDialog = ({
       timeoff_sameday_mode: effectiveSettings.timeoff_sameday_mode,
       timeoff_sameday_limit: effectiveSettings.timeoff_sameday_limit,
       coverage_floor_mode: effectiveSettings.coverage_floor_mode,
+      trade_position_mode: effectiveSettings.trade_position_mode,
+      trade_overtime_mode: effectiveSettings.trade_overtime_mode,
     });
     // Re-seed only on open; a background refetch must not clobber edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps

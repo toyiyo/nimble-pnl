@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -52,10 +52,16 @@ export function TipReviewScreen({
   const [shares, setShares] = useState<TipShare[]>(initialShares);
   const [editingEmployeeId, setEditingEmployeeId] = useState<string | null>(null);
 
-  // Keep local editable state in sync with recalculated shares (e.g., after hours input changes)
-  useEffect(() => {
+  // Reset the local shares only when the share values change, for example after an hours change.
+  // The key holds the values and not the array identity. The parent can send a new array with
+  // equal values on each render. A reset on identity deletes the hand edit of the manager.
+  // The memo saves the stringify step only when the parent sends the same array reference.
+  const valueKey = useMemo(() => JSON.stringify(initialShares), [initialShares]);
+  const [syncedKey, setSyncedKey] = useState(valueKey);
+  if (valueKey !== syncedKey) {
+    setSyncedKey(valueKey);
     setShares(initialShares);
-  }, [initialShares]);
+  }
 
   const totalAllocated = useMemo(
     () => shares.reduce((sum, s) => sum + s.amountCents, 0),

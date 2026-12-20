@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import {
+  PickupRefusedError,
   PolicyWarningError,
   SHIFT_PROTECTION_DEFAULTS,
   dateOnlyInTimeZone,
@@ -172,5 +173,64 @@ describe('parseShiftProtectionError', () => {
   it('returns null for an unrelated message', () => {
     expect(parseShiftProtectionError('duplicate key value violates unique constraint')).toBeNull();
     expect(parseShiftProtectionError('')).toBeNull();
+  });
+});
+
+describe('throwIfPolicyBlocked with pickup_refused', () => {
+  const block: PolicyFinding = {
+    rule: 'position_mismatch',
+    mode: 'block',
+    message: 'This shift is for Cook. Your position is Server.',
+  };
+  const warn: PolicyFinding = {
+    rule: 'weekly_overtime',
+    mode: 'warn',
+    message: 'This shift takes you to 46 h this week. The overtime limit is 40 h.',
+  };
+
+  it('throws PickupRefusedError with every reason', () => {
+    let caught: unknown;
+    try {
+      throwIfPolicyBlocked(
+        { success: false, code: 'pickup_refused', error: block.message, reasons: [block, warn] },
+        'fallback',
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(PickupRefusedError);
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as PickupRefusedError).reasons).toEqual([block, warn]);
+    expect((caught as PickupRefusedError).message).toBe(block.message);
+    expect((caught as PickupRefusedError).name).toBe('PickupRefusedError');
+  });
+
+  it('uses the first reason as the message when the error text is missing', () => {
+    let caught: unknown;
+    try {
+      throwIfPolicyBlocked({ success: false, code: 'pickup_refused', reasons: [block] }, 'fallback');
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as PickupRefusedError).message).toBe(block.message);
+  });
+
+  it('gives an empty reasons array when the server sends none', () => {
+    let caught: unknown;
+    try {
+      throwIfPolicyBlocked({ success: false, code: 'pickup_refused' }, 'fallback');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(PickupRefusedError);
+    expect((caught as PickupRefusedError).reasons).toEqual([]);
+    expect((caught as PickupRefusedError).message).toBe('fallback');
+  });
+});
+
+describe('SHIFT_PROTECTION_DEFAULTS trade pickup modes', () => {
+  it('turns the position and overtime rules off', () => {
+    expect(SHIFT_PROTECTION_DEFAULTS.trade_position_mode).toBe('off');
+    expect(SHIFT_PROTECTION_DEFAULTS.trade_overtime_mode).toBe('off');
   });
 });

@@ -106,3 +106,55 @@ describe('getClaimantTradeStatusLine', () => {
     expect(getClaimantTradeStatusLine('cancelled')).toBe('');
   });
 });
+
+describe('cancel reasons', () => {
+  it('poster: a manager cancel shows "Cancelled by a manager"', () => {
+    const p = getPosterTradeProgress({ status: 'cancelled', cancel_reason: 'manager', accepted_by: null });
+    expect(p.summary).toBe('Cancelled by a manager');
+    expect(p.outcome).toBe('cancelled');
+  });
+
+  it('poster: a reassign cancel shows "Shift moved to another employee"', () => {
+    const p = getPosterTradeProgress({
+      status: 'cancelled',
+      cancel_reason: 'shift_reassigned',
+      accepted_by: null,
+    });
+    expect(p.summary).toBe('Shift moved to another employee');
+    expect(p.outcome).toBe('cancelled');
+  });
+
+  it('poster: cancel_reason manager wins over the auto_expired note', () => {
+    const p = getPosterTradeProgress({
+      status: 'cancelled',
+      cancel_reason: 'manager',
+      manager_note: 'auto_expired',
+      accepted_by: null,
+    });
+    expect(p.summary).toBe('Cancelled by a manager');
+  });
+
+  it('poster: a cancel with no reason and the auto_expired note stays expired', () => {
+    const p = getPosterTradeProgress({
+      status: 'cancelled',
+      cancel_reason: null,
+      manager_note: 'auto_expired',
+      accepted_by: null,
+    });
+    expect(p.outcome).toBe('expired');
+  });
+
+  it('accepter: a manager cancel shows "Cancelled by a manager"', () => {
+    expect(getClaimantTradeStatusLine('cancelled', 'manager')).toBe('Cancelled by a manager');
+  });
+
+  it('accepter: a reassign cancel shows "Shift moved to another employee"', () => {
+    expect(getClaimantTradeStatusLine('cancelled', 'shift_reassigned')).toBe(
+      'Shift moved to another employee',
+    );
+  });
+
+  it('accepter: a cancel with no reason stays empty', () => {
+    expect(getClaimantTradeStatusLine('cancelled', null)).toBe('');
+  });
+});

@@ -96,3 +96,45 @@ describe('getTradeHistoryParties', () => {
     expect(getTradeHistoryParties(t).taker).toBe('Ben');
   });
 });
+
+describe('getTradeHistoryOutcome cancel reasons', () => {
+  const cancelled: TradeHistoryTrade = {
+    ...base,
+    status: 'cancelled',
+    accepted_by: null,
+    reviewed_at: '2026-11-03T09:00:00Z',
+    updated_at: '2026-11-03T09:00:05Z',
+  };
+
+  it('shows "Cancelled by {reviewer}" for a manager cancel, at reviewed_at', () => {
+    const outcome = getTradeHistoryOutcome({ ...cancelled, cancel_reason: 'manager' }, 'Sam');
+    expect(outcome.label).toBe('Cancelled');
+    expect(outcome.tone).toBe('muted');
+    expect(outcome.actorText).toBe('Cancelled by Sam');
+    expect(outcome.instant).toBe('2026-11-03T09:00:00Z');
+  });
+
+  it('shows "Cancelled by a manager" when the reviewer name is missing', () => {
+    const outcome = getTradeHistoryOutcome({ ...cancelled, cancel_reason: 'manager' }, null);
+    expect(outcome.actorText).toBe('Cancelled by a manager');
+  });
+
+  it('shows "Shift moved to another employee" for a reassign cancel, at reviewed_at', () => {
+    const outcome = getTradeHistoryOutcome(
+      { ...cancelled, cancel_reason: 'shift_reassigned' },
+      null,
+    );
+    expect(outcome.label).toBe('Cancelled');
+    expect(outcome.actorText).toBe('Shift moved to another employee');
+    expect(outcome.instant).toBe('2026-11-03T09:00:00Z');
+  });
+
+  it('shows the manager label when cancel_reason is manager and the note is auto_expired', () => {
+    const outcome = getTradeHistoryOutcome(
+      { ...cancelled, cancel_reason: 'manager', manager_note: AUTO_EXPIRED_NOTE },
+      'Sam',
+    );
+    expect(outcome.label).toBe('Cancelled');
+    expect(outcome.actorText).toBe('Cancelled by Sam');
+  });
+});

@@ -3,6 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { AUTO_EXPIRED_NOTE } from '@/lib/shiftTradeStatus';
 import {
+  PickupRefusedError,
   PolicyWarningError,
   shiftProtectionErrorToast,
   throwIfPolicyBlocked,
@@ -84,7 +85,8 @@ type ShiftTradeNotificationAction =
   | 'accepted'
   | 'approved'
   | 'rejected'
-  | 'cancelled';
+  | 'cancelled'
+  | 'withdrawn';
 
 export const sendShiftTradeNotification = async (
   tradeId: string,
@@ -106,7 +108,12 @@ const executeShiftTradeAction = async ({
   action,
   failureMessage,
 }: {
-  rpc: 'accept_shift_trade' | 'approve_shift_trade' | 'reject_shift_trade' | 'cancel_shift_trade';
+  rpc:
+    | 'accept_shift_trade'
+    | 'approve_shift_trade'
+    | 'reject_shift_trade'
+    | 'cancel_shift_trade'
+    | 'manager_cancel_shift_trade';
   params: Record<string, unknown>;
   tradeId: string;
   action: Exclude<ShiftTradeNotificationAction, 'created'>;
@@ -138,6 +145,7 @@ export const invalidateShiftTradeQueries = (queryClient: QueryClient) => {
   queryClient.invalidateQueries({ queryKey: ['shift_trades'] });
   queryClient.invalidateQueries({ queryKey: ['marketplace_trades'] });
   queryClient.invalidateQueries({ queryKey: ['my_trade_activity'] });
+  queryClient.invalidateQueries({ queryKey: ['trade_pickup_findings'] });
 };
 
 /**
@@ -219,10 +227,11 @@ export const useShiftTrades = (
 };
 
 /** Statuses shown in the "My shift trades" activity view. `cancelled` is
- * deliberately excluded — the poster withdrew it themselves. The one
- * exception is an AUTO-EXPIRED trade (cancelled + manager_note
- * 'auto_expired', set only by expire_stale_shift_trades): the poster must
- * see that nobody accepted and the shift is still theirs. */
+ * deliberately excluded — the poster withdrew it themselves. The
+ * exceptions: an AUTO-EXPIRED trade (cancelled + manager_note
+ * 'auto_expired', set only by expire_stale_shift_trades), and a cancel by a
+ * manager or by a shift reassign (cancel_reason). The parties must see why
+ * the trade closed. */
 const MY_TRADE_ACTIVITY_STATUSES: ShiftTradeStatus[] = [
   'open',
   'pending_approval',
@@ -232,7 +241,8 @@ const MY_TRADE_ACTIVITY_STATUSES: ShiftTradeStatus[] = [
 
 const MY_TRADE_ACTIVITY_STATUS_FILTER =
   `status.in.(${MY_TRADE_ACTIVITY_STATUSES.join(',')}),` +
-  `and(status.eq.cancelled,manager_note.eq.${AUTO_EXPIRED_NOTE})`;
+  `and(status.eq.cancelled,manager_note.eq.${AUTO_EXPIRED_NOTE}),` +
+  `and(status.eq.cancelled,cancel_reason.in.(manager,shift_reassigned))`;
 
 /**
  * Trades the employee is a party to (poster or claimant), across the active
@@ -266,6 +276,7 @@ export const useMyTradeActivity = (
           target_employee_id,
           accepted_by_employee_id,
           status,
+          cancel_reason,
           reason,
           manager_note,
           reviewed_by,
@@ -438,6 +449,14 @@ export const useCreateShiftTradeForEmployee = () => {
 /**
  * Hook to accept a shift trade (employee accepting marketplace or directed trade)
  */
+/** A pickup refusal lists every reason. Another error shows its message. */
+const acceptErrorDescription = (error: Error): string => {
+  if (error instanceof PickupRefusedError && error.reasons.length > 0) {
+    return error.reasons.map((reason) => reason.message).join(' ');
+  }
+  return error.message;
+};
+
 export const useAcceptShiftTrade = () => {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -469,9 +488,13 @@ export const useAcceptShiftTrade = () => {
       });
     },
     onError: (error: Error) => {
+      if (error instanceof PickupRefusedError) {
+        // The card then shows the block reason from the new findings.
+        queryClient.invalidateQueries({ queryKey: ['trade_pickup_findings'] });
+      }
       toast({
         title: 'Cannot accept trade',
-        description: error.message,
+        description: acceptErrorDescription(error),
         variant: 'destructive',
       });
     },
@@ -608,6 +631,42 @@ export const useCancelShiftTrade = () => {
     onError: (error: Error) => {
       toast({
         title: 'Error cancelling trade',
+        description: error.message,
+        variant: 'destructive',
+      });
+    },
+  });
+};
+
+/**
+ * Hook for managers to cancel an open trade (D8). The shift stays with the
+ * offerer. The notifier sends the `withdrawn` notice. An empty note is
+ * sent as null.
+ */
+export const useManagerCancelShiftTrade = () => {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  return useMutation({
+    mutationFn: async ({ tradeId, managerNote }: { tradeId: string; managerNote?: string | null }) => {
+      return executeShiftTradeAction({
+        rpc: 'manager_cancel_shift_trade',
+        params: {
+          p_trade_id: tradeId,
+          p_manager_note: managerNote?.trim() ? managerNote.trim() : null,
+        },
+        tradeId,
+        action: 'withdrawn',
+        failureMessage: 'Failed to cancel trade',
+      });
+    },
+    onSuccess: () => {
+      invalidateShiftTradeQueries(queryClient);
+      toast({ title: 'Trade cancelled' });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: 'Cannot cancel trade',
         description: error.message,
         variant: 'destructive',
       });

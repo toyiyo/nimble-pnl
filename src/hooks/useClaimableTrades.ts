@@ -4,6 +4,7 @@ import { useMarketplaceTrades } from '@/hooks/useShiftTrades';
 import { useShiftProtection } from '@/hooks/useShiftProtection';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useNowTick } from '@/hooks/useNowTick';
+import { soonestTradeIds, useTradePickupFindings } from '@/hooks/useTradePickupFindings';
 
 import type { ClaimableTrade } from '@/lib/claimableTrades';
 
@@ -18,7 +19,8 @@ const EMPTY: ClaimableTrade[] = [];
  * employee row sends no request. The hook reports `loading: true` and
  * `count: 0` until the employee, the protection settings and the
  * permissions are all known. A count from half the data can show a trade
- * that the accept RPC refuses.
+ * that the accept RPC refuses. The server pickup findings also count: a
+ * trade with a block finding is not claimable.
  *
  * Pass `nowMs` when the caller has its own clock. The hook then starts no
  * interval of its own.
@@ -36,6 +38,13 @@ export function useClaimableTrades(
     isLoading: protectionLoading,
     error: protectionError,
   } = useShiftProtection(enabled ? restaurantId : null);
+  const tradeIds = useMemo(() => soonestTradeIds(trades), [trades]);
+  const {
+    findings,
+    hasData: hasFindings,
+    isLoading: findingsLoading,
+    error: findingsError,
+  } = useTradePickupFindings(enabled ? restaurantId : null, employeeId, tradeIds);
   const { hasCapability, isResolved } = usePermissions();
   const isExemptFromBlock = isResolved && hasCapability('edit:scheduling');
 
@@ -44,29 +53,35 @@ export function useClaimableTrades(
   // show trades that the accept RPC refuses. When a background refetch
   // fails, the cached settings are still correct, so use them.
   const protectionFailed = enabled && !!protectionError && !hasProtection;
+  // The same rule for the findings: with no cached findings, a block
+  // finding could be missed, so show no trades.
+  const findingsFailed = enabled && !!findingsError && !hasFindings;
+  const failed = protectionFailed || findingsFailed;
 
   // The tick moves "now" forward, so a trade leaves the list when its shift
   // starts, even when the query data does not change.
   const ownNowMs = useNowTick(60_000, { enabled: nowMs === undefined });
   const effectiveNowMs = nowMs ?? ownNowMs;
 
-  const isLoading = !protectionFailed && (!enabled || loading || protectionLoading || !isResolved);
+  const isLoading =
+    !failed && (!enabled || loading || protectionLoading || findingsLoading || !isResolved);
 
   const claimable = useMemo(() => {
-    if (protectionFailed || isLoading || !employeeId) return EMPTY;
+    if (failed || isLoading || !employeeId) return EMPTY;
     return selectClaimableTrades(trades, {
       employeeId,
       now: new Date(effectiveNowMs),
       protection,
       isExemptFromBlock,
+      findings,
     });
-  }, [protectionFailed, isLoading, trades, effectiveNowMs, protection, isExemptFromBlock, employeeId]);
+  }, [failed, isLoading, trades, effectiveNowMs, protection, isExemptFromBlock, employeeId, findings]);
 
   return {
     trades: claimable,
     count: claimable.length,
     loading: isLoading,
-    error: protectionFailed ? protectionError : enabled ? error : null,
+    error: protectionFailed ? protectionError : findingsFailed ? findingsError : enabled ? error : null,
     refetch,
   };
 }

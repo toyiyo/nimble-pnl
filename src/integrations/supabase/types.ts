@@ -12429,6 +12429,7 @@ export type Database = {
           p_restaurant_id: string
         }
         Returns: {
+          order_count: number
           sale_date: string
           total_revenue: number
           transaction_count: number

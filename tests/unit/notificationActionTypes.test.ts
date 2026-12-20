@@ -29,14 +29,19 @@ describe('SHIFT_ACTION_TYPE', () => {
 });
 
 describe('TRADE_ACTION_TYPE', () => {
-  it('maps all five trade actions to distinct catalog keys', () => {
+  it('maps all six trade actions to catalog keys', () => {
     expect(TRADE_ACTION_TYPE).toEqual({
       created: 'shift_trade_created',
       accepted: 'shift_trade_accepted',
       approved: 'shift_trade_approved',
       rejected: 'shift_trade_rejected',
       cancelled: 'shift_trade_cancelled',
+      withdrawn: 'shift_trade_cancelled',
     });
+  });
+
+  it('maps withdrawn (manager cancel or shift reassign) to shift_trade_cancelled', () => {
+    expect(TRADE_ACTION_TYPE.withdrawn).toBe('shift_trade_cancelled');
   });
 
   it('every mapped type is a real catalog key that gates both email and push', () => {

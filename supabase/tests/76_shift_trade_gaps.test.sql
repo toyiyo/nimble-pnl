@@ -20,7 +20,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(114);
+SELECT plan(137);
 
 SET LOCAL role TO postgres;
 
@@ -905,6 +905,139 @@ SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000263'),
   'cancelled/shift_reassigned', 'the cleanup cancels a stranded pending_approval trade');
 SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000262'),
   'open/-', 'the cleanup does not touch a trade from the holder');
+
+-- ===========================================================================
+-- Manager cancel part (D7).
+--
+-- Migration: 20261220120400_manager_cancel_shift_trade.sql
+--
+-- Seeds: restaurant R5 (UTC), owner M (user 14), staff C (user 13),
+--        employee H (holder). Shifts 321-326. Trades 331-336. Each trade
+--        has its own shift (idx_unique_active_trade_per_shift).
+-- ===========================================================================
+
+RESET ROLE;
+SET LOCAL role TO postgres;
+SELECT set_config('request.jwt.claims', '', true);
+SELECT set_config('request.jwt.claim.sub', '', true);
+
+INSERT INTO restaurants (id, name, timezone) VALUES
+  ('76100000-0000-0000-0000-000000000005', 'Trade Gaps Restaurant 5', 'UTC')
+ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, timezone = EXCLUDED.timezone;
+
+INSERT INTO employees (id, restaurant_id, user_id, name, email, position, is_active, status) VALUES
+  ('76100000-0000-0000-0000-000000000311', '76100000-0000-0000-0000-000000000005', NULL, 'Holder H', NULL, 'Server', true, 'active'),
+  ('76100000-0000-0000-0000-000000000312', '76100000-0000-0000-0000-000000000005', NULL, 'Picker K', NULL, 'Server', true, 'active')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO user_restaurants (id, user_id, restaurant_id, role) VALUES
+  ('76100000-0000-0000-0000-000000000036', '76100000-0000-0000-0000-000000000014', '76100000-0000-0000-0000-000000000005', 'owner'),
+  ('76100000-0000-0000-0000-000000000037', '76100000-0000-0000-0000-000000000013', '76100000-0000-0000-0000-000000000005', 'staff')
+ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role;
+
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, break_duration, status) VALUES
+  ('76100000-0000-0000-0000-000000000321', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000311', '2027-06-01 10:00+00', '2027-06-01 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000322', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000311', '2027-06-02 10:00+00', '2027-06-02 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000323', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000311', '2027-06-03 10:00+00', '2027-06-03 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000324', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000311', '2027-06-04 10:00+00', '2027-06-04 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000325', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000311', '2027-06-05 10:00+00', '2027-06-05 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000326', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000311', '2027-06-06 10:00+00', '2027-06-06 14:00+00', 'Server', 0, 'scheduled')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO shift_trades (id, restaurant_id, offered_shift_id, offered_by_employee_id, accepted_by_employee_id, status) VALUES
+  ('76100000-0000-0000-0000-000000000331', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000321', '76100000-0000-0000-0000-000000000311', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000332', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000322', '76100000-0000-0000-0000-000000000311', '76100000-0000-0000-0000-000000000312', 'pending_approval'),
+  ('76100000-0000-0000-0000-000000000333', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000323', '76100000-0000-0000-0000-000000000311', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000334', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000324', '76100000-0000-0000-0000-000000000311', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000335', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000325', '76100000-0000-0000-0000-000000000311', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000336', '76100000-0000-0000-0000-000000000005', '76100000-0000-0000-0000-000000000326', '76100000-0000-0000-0000-000000000311', NULL, 'open')
+ON CONFLICT (id) DO NOTHING;
+
+-- ---------------------------------------------------------------------------
+-- Function shape and grants (115-118)
+-- ---------------------------------------------------------------------------
+SELECT has_function('public', 'manager_cancel_shift_trade', ARRAY['uuid', 'text'],
+  'the function manager_cancel_shift_trade(uuid, text) exists');
+SELECT is_definer('public', 'manager_cancel_shift_trade', ARRAY['uuid', 'text'],
+  'manager_cancel_shift_trade is SECURITY DEFINER');
+SELECT ok(has_function_privilege('authenticated', 'public.manager_cancel_shift_trade(uuid, text)', 'EXECUTE'),
+  'authenticated can execute manager_cancel_shift_trade');
+SELECT ok(NOT has_function_privilege('anon', 'public.manager_cancel_shift_trade(uuid, text)', 'EXECUTE'),
+  'anon cannot execute manager_cancel_shift_trade');
+
+-- ---------------------------------------------------------------------------
+-- No JWT (119)
+-- ---------------------------------------------------------------------------
+SELECT is(public.manager_cancel_shift_trade('76100000-0000-0000-0000-000000000331', NULL)->>'code',
+  'not_authenticated', 'with no JWT, the cancel returns not_authenticated');
+
+-- ---------------------------------------------------------------------------
+-- Staff refusal (120-121)
+-- ---------------------------------------------------------------------------
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000013","role":"authenticated"}', true);
+
+SELECT is(public.manager_cancel_shift_trade('76100000-0000-0000-0000-000000000331', 'No.')->>'code',
+  'unauthorized', 'a staff user gets the code unauthorized');
+RESET ROLE;
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000331'),
+  'open/-', 'the staff refusal does not change the trade');
+
+-- ---------------------------------------------------------------------------
+-- Manager cancel of an open trade (122-127)
+-- ---------------------------------------------------------------------------
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000014","role":"authenticated"}', true);
+
+SELECT is((public.manager_cancel_shift_trade('76100000-0000-0000-0000-000000000331', '  Shift is covered.  ')->>'success')::boolean,
+  true, 'a manager cancels an open trade');
+RESET ROLE;
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000331'),
+  'cancelled/manager', 'the cancel sets status cancelled and cancel_reason manager');
+SELECT is((SELECT reviewed_by FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000331'),
+  '76100000-0000-0000-0000-000000000014'::uuid, 'the cancel sets reviewed_by to the manager');
+SELECT ok((SELECT reviewed_at IS NOT NULL FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000331'),
+  'the cancel sets reviewed_at');
+SELECT is((SELECT manager_note FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000331'),
+  'Shift is covered.', 'the cancel stores the trimmed note');
+SELECT is((SELECT employee_id FROM shifts WHERE id = '76100000-0000-0000-0000-000000000321'),
+  '76100000-0000-0000-0000-000000000311'::uuid, 'the cancel does not change the shift');
+
+-- ---------------------------------------------------------------------------
+-- Refusals for the manager (128-133)
+-- ---------------------------------------------------------------------------
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000014","role":"authenticated"}', true);
+
+SELECT is(public.manager_cancel_shift_trade('76100000-0000-0000-0000-000000000332', NULL)->>'code',
+  'trade_not_open', 'a pending_approval trade returns trade_not_open');
+SELECT is(public.manager_cancel_shift_trade('76100000-0000-0000-0000-000000000331', NULL)->>'code',
+  'trade_not_open', 'a cancelled trade returns trade_not_open');
+SELECT is(public.manager_cancel_shift_trade('76100000-0000-0000-0000-000000000334', '  auto_expired ')->>'code',
+  'invalid_note', 'the note auto_expired returns invalid_note');
+SELECT is(public.manager_cancel_shift_trade('76100000-0000-0000-0000-000000000399', NULL)->>'code',
+  'trade_not_found', 'an unknown trade returns trade_not_found');
+RESET ROLE;
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000332'),
+  'pending_approval/-', 'the trade_not_open refusal does not change the trade');
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000334'),
+  'open/-', 'the invalid_note refusal does not change the trade');
+
+-- ---------------------------------------------------------------------------
+-- Note rules (134-137)
+-- ---------------------------------------------------------------------------
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000014","role":"authenticated"}', true);
+
+SELECT is((public.manager_cancel_shift_trade('76100000-0000-0000-0000-000000000333', '   ')->>'success')::boolean,
+  true, 'a blank note cancels the trade');
+SELECT is((public.manager_cancel_shift_trade('76100000-0000-0000-0000-000000000335', repeat('x', 600))->>'success')::boolean,
+  true, 'a 600-character note cancels the trade');
+RESET ROLE;
+SELECT ok((SELECT manager_note IS NULL FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000333'),
+  'a blank note stores NULL');
+SELECT is((SELECT length(manager_note) FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000335'),
+  500, 'a 600-character note is cut to 500 characters');
 
 
 SELECT * FROM finish();

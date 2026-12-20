@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   useMarketplaceTrades: vi.fn(),
   useShiftProtection: vi.fn(),
   usePermissions: vi.fn(),
+  useTradePickupFindings: vi.fn(),
 }));
 
 vi.mock('@/hooks/useShiftTrades', () => ({
@@ -20,6 +21,14 @@ vi.mock('@/hooks/useShiftProtection', () => ({
 vi.mock('@/hooks/usePermissions', () => ({
   usePermissions: mocks.usePermissions,
 }));
+vi.mock('@/hooks/useTradePickupFindings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/useTradePickupFindings')>()),
+  useTradePickupFindings: mocks.useTradePickupFindings,
+}));
+
+function findingsResult(extra: Record<string, unknown> = {}) {
+  return { findings: {}, isLoading: false, error: null, hasData: true, ...extra };
+}
 
 const NOW = new Date('2026-09-25T15:00:00Z');
 const HOUR = 60 * 60 * 1000;
@@ -73,6 +82,7 @@ describe('useClaimableTrades', () => {
     });
     mocks.usePermissions.mockReturnValue({ hasCapability: () => false, isResolved: true });
     mocks.useMarketplaceTrades.mockReturnValue(marketplace([]));
+    mocks.useTradePickupFindings.mockReturnValue(findingsResult());
   });
 
   afterEach(() => {
@@ -230,5 +240,64 @@ describe('useClaimableTrades', () => {
     expect(result.current.trades.map((t) => t.trade.id)).toEqual(['b']);
     expect(intervalSpy).not.toHaveBeenCalled();
     intervalSpy.mockRestore();
+  });
+  it('asks for the findings of the soonest trades, only when enabled', () => {
+    mocks.useMarketplaceTrades.mockReturnValue(
+      marketplace([trade('late', 30 * HOUR), trade('early', 3 * HOUR)]),
+    );
+    renderHook(() => useClaimableTrades('rest-1', 'emp-me'));
+    expect(mocks.useTradePickupFindings).toHaveBeenLastCalledWith('rest-1', 'emp-me', ['early', 'late']);
+
+    renderHook(() => useClaimableTrades('rest-1', null));
+    expect(mocks.useTradePickupFindings).toHaveBeenLastCalledWith(null, null, ['early', 'late']);
+  });
+
+  it('keeps the count at 0 while the findings load', () => {
+    mocks.useMarketplaceTrades.mockReturnValue(marketplace([trade('a', 3 * HOUR)]));
+    mocks.useTradePickupFindings.mockReturnValue(findingsResult({ isLoading: true, hasData: false }));
+
+    const { result } = renderHook(() => useClaimableTrades('rest-1', 'emp-me'));
+    expect(result.current.loading).toBe(true);
+    expect(result.current.count).toBe(0);
+  });
+
+  it('drops a trade with a block finding and keeps a warn finding', () => {
+    mocks.useMarketplaceTrades.mockReturnValue(
+      marketplace([trade('a', 3 * HOUR), trade('b', 5 * HOUR)]),
+    );
+    mocks.useTradePickupFindings.mockReturnValue(
+      findingsResult({
+        findings: {
+          a: [{ rule: 'position_mismatch', mode: 'block', message: 'Not your position.' }],
+          b: [{ rule: 'weekly_overtime', mode: 'warn', message: 'Overtime.' }],
+        },
+      }),
+    );
+
+    const { result } = renderHook(() => useClaimableTrades('rest-1', 'emp-me'));
+    expect(result.current.trades.map((t) => t.trade.id)).toEqual(['b']);
+  });
+
+  it('fails closed on a findings error with no cached data', () => {
+    const findingsError = new Error('findings failed');
+    mocks.useMarketplaceTrades.mockReturnValue(marketplace([trade('a', 3 * HOUR)]));
+    mocks.useTradePickupFindings.mockReturnValue(
+      findingsResult({ error: findingsError, hasData: false }),
+    );
+
+    const { result } = renderHook(() => useClaimableTrades('rest-1', 'emp-me'));
+    expect(result.current.trades).toEqual([]);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBe(findingsError);
+  });
+
+  it('uses the cached findings when a background refetch fails', () => {
+    mocks.useMarketplaceTrades.mockReturnValue(marketplace([trade('a', 3 * HOUR)]));
+    mocks.useTradePickupFindings.mockReturnValue(
+      findingsResult({ error: new Error('refetch failed'), hasData: true }),
+    );
+
+    const { result } = renderHook(() => useClaimableTrades('rest-1', 'emp-me'));
+    expect(result.current.count).toBe(1);
   });
 });

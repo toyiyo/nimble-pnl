@@ -1,5 +1,9 @@
 import type { ShiftTradeStatus } from '@/hooks/useShiftTrades';
-import { AUTO_EXPIRED_NOTE } from '@/lib/shiftTradeStatus';
+import {
+  AUTO_EXPIRED_NOTE,
+  CANCEL_REASON_LABELS,
+  type ShiftTradeCancelReason,
+} from '@/lib/shiftTradeStatus';
 
 export type TradeStepState = 'done' | 'current' | 'upcoming' | 'rejected';
 
@@ -14,7 +18,7 @@ export interface PosterTradeProgress {
   steps: TradeStep[];
   /** One-line status used as the stepper's accessible name and visible summary. */
   summary: string;
-  outcome: 'active' | 'approved' | 'rejected' | 'withdrawn' | 'expired';
+  outcome: 'active' | 'approved' | 'rejected' | 'withdrawn' | 'expired' | 'cancelled';
 }
 
 const FALLBACK_CLAIMANT = 'a teammate';
@@ -31,6 +35,7 @@ export function getPosterTradeProgress(trade: {
   status: ShiftTradeStatus;
   accepted_by?: { name: string } | null;
   manager_note?: string | null;
+  cancel_reason?: ShiftTradeCancelReason | null;
 }): PosterTradeProgress {
   const claimant = trade.accepted_by?.name ?? FALLBACK_CLAIMANT;
   const claimedLabel = `Claimed by ${claimant}`;
@@ -81,6 +86,24 @@ export function getPosterTradeProgress(trade: {
         outcome: 'rejected',
       };
     case 'cancelled':
+      // A server cancel (manager or reassign) has a cancel_reason. Check it
+      // before the auto_expired marker, so the reason always wins.
+      if (trade.cancel_reason) {
+        return {
+          steps: [
+            { key: 'posted', label: 'Posted', state: 'done' },
+            {
+              key: 'claimed',
+              label: trade.accepted_by ? claimedLabel : 'Claimed',
+              state: trade.accepted_by ? 'done' : 'upcoming',
+            },
+            { key: 'review', label: 'Cancelled', state: 'rejected' },
+            { key: 'transferred', label: 'Transferred', state: 'upcoming' },
+          ],
+          summary: CANCEL_REASON_LABELS[trade.cancel_reason],
+          outcome: 'cancelled',
+        };
+      }
       // An auto-expired trade (expire_stale_shift_trades sets the marker)
       // must tell the poster the shift is still theirs. A plain cancel is
       // defensive only — the activity query excludes those.
@@ -111,10 +134,14 @@ export function getPosterTradeProgress(trade: {
 
 /**
  * Claimant-facing one-line status. The claimant sees a binary outcome, not the
- * pipeline, so no stepper. Unreachable statuses (a claimant row only exists
- * from pending_approval onward) return '' so callers can render nothing.
+ * pipeline, so no stepper. A server cancel shows its reason. Other
+ * unreachable statuses return '' so callers can render nothing.
  */
-export function getClaimantTradeStatusLine(status: ShiftTradeStatus): string {
+export function getClaimantTradeStatusLine(
+  status: ShiftTradeStatus,
+  cancelReason?: ShiftTradeCancelReason | null,
+): string {
+  if (status === 'cancelled' && cancelReason) return CANCEL_REASON_LABELS[cancelReason];
   switch (status) {
     case 'pending_approval':
       return 'Awaiting manager approval';

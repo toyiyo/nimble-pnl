@@ -2,13 +2,14 @@
  * The definitions and the gates of the web-only MCP tools.
  * Design: docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md D3.
  *
- * This file has one runtime import: `mcpWebToolLimits.ts`, which has no
- * imports. `tools-registry.ts` imports this file, and the tool modules import
+ * This file has two runtime imports: `mcpWebToolLimits.ts` and
+ * `writeToolNames.ts`. Neither has imports. `tools-registry.ts` imports this file, and the tool modules import
  * `tools-registry.ts`. A runtime import of a tool module here would make a
  * cycle (see `mcpScheduleWriteToolDefs.ts`).
  */
 
 import type { ToolDefinition } from './tools-registry.ts';
+import { WEB_WRITE_TOOL_NAMES } from './writeToolNames.ts';
 import {
   ATTENDANCE_RULES,
   COVERAGE_MIN_MINUTES_DEFAULT,
@@ -618,23 +619,7 @@ export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = Object.from
   Object.entries(WEB_TOOLS).map(([name, tool]) => [name, tool.gate]),
 );
 
-/** The web tools that change data. */
-export const WEB_WRITE_TOOL_NAMES: readonly string[] = [
-  'update_week_template',
-  'apply_week_template',
-  'update_employee',
-  'set_employee_status',
-  'create_time_punch',
-  'update_time_punch',
-  'delete_time_punch',
-  'swap_shifts',
-  'batch_update_shifts',
-  'approve_shift_trade',
-  'decline_shift_trade',
-  'set_tip_pool_participants',
-  'allocate_tips',
-  'reopen_tip_split',
-];
+export { WEB_WRITE_TOOL_NAMES };
 
 export function isWebTool(name: string): boolean {
   return Object.prototype.hasOwnProperty.call(WEB_TOOL_GATES, name);

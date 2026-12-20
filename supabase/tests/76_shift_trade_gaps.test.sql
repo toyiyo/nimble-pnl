@@ -2,7 +2,8 @@
 -- Test: shift trade gaps.
 --
 -- Migrations: 20261220120000_shift_trade_gaps_schema.sql,
---             20261220120100_shift_trade_pickup_findings.sql
+--             20261220120100_shift_trade_pickup_findings.sql,
+--             20261220120200_shift_trade_holder_checks.sql
 --
 -- Schema part (D1): shift_trades.cancel_reason and its two CHECKs, the two
 -- new staffing_settings mode columns, the shift_trade_pickup_refusals table
@@ -18,7 +19,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(67);
+SELECT plan(93);
 
 SET LOCAL role TO postgres;
 
@@ -475,6 +476,248 @@ SELECT throws_ok(
   '22023', NULL,
   'more than 200 ids raises'
 );
+
+-- ===========================================================================
+-- Accept and approve part (D3, D5).
+--
+-- Migration: 20261220120200_shift_trade_holder_checks.sql
+--
+-- Seeds: restaurant R3 (UTC), owner M (user 14) with employee ME, picker K
+--        (user 19), offerer F (user 20), holder H. The test week starts on
+--        Monday 2027-04-05. Trades TR and TSP are stranded: H holds the
+--        shift, but F offered it. The insert trigger is off for those rows.
+-- ===========================================================================
+RESET ROLE;
+SET LOCAL role TO postgres;
+
+INSERT INTO restaurants (id, name, timezone) VALUES
+  ('76100000-0000-0000-0000-000000000003', 'Trade Gaps Restaurant 3', 'UTC')
+ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, timezone = EXCLUDED.timezone;
+
+INSERT INTO auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, confirmation_token, recovery_token, email_change_token_new, email_change)
+VALUES
+  ('76100000-0000-0000-0000-000000000019', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'gaps-k-76@test.com', crypt('password123', gen_salt('bf')), now(), now(), now(), '', '', '', ''),
+  ('76100000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'gaps-f-76@test.com', crypt('password123', gen_salt('bf')), now(), now(), now(), '', '', '', '')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO employees (id, restaurant_id, user_id, name, email, position, is_active, status) VALUES
+  ('76100000-0000-0000-0000-000000000111', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000014', 'Manager ME', 'gaps-m-76@test.com', 'Server', true, 'active'),
+  ('76100000-0000-0000-0000-000000000121', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000019', 'Picker K', 'gaps-k-76@test.com', 'Server', true, 'active'),
+  ('76100000-0000-0000-0000-000000000122', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000020', 'Offerer F', 'gaps-f-76@test.com', 'Server', true, 'active'),
+  ('76100000-0000-0000-0000-000000000123', '76100000-0000-0000-0000-000000000003', NULL, 'Holder H', NULL, 'Server', true, 'active')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO user_restaurants (id, user_id, restaurant_id, role) VALUES
+  ('76100000-0000-0000-0000-000000000033', '76100000-0000-0000-0000-000000000014', '76100000-0000-0000-0000-000000000003', 'owner')
+ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role;
+
+-- 131 and 135 belong to H (stranded). 133 and 134 start soon (deadline).
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, break_duration, status) VALUES
+  ('76100000-0000-0000-0000-000000000131', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000123', '2027-04-06 10:00+00', '2027-04-06 12:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000132', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000122', '2027-04-06 13:00+00', '2027-04-06 15:00+00', 'Cook', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000133', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000122', now() + interval '2 hours', now() + interval '4 hours', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000134', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000122', now() + interval '5 hours', now() + interval '7 hours', 'Cook', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000135', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000123', '2027-04-07 10:00+00', '2027-04-07 12:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000136', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000122', '2027-04-08 10:00+00', '2027-04-08 14:00+00', 'Cook', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000137', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000122', '2027-04-09 10:00+00', '2027-04-09 12:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000138', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000122', '2027-04-10 10:00+00', '2027-04-10 12:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000139', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000122', '2027-04-11 10:00+00', '2027-04-11 12:00+00', 'Server', 0, 'scheduled')
+ON CONFLICT (id) DO NOTHING;
+
+-- Good trades. TP: position. TD, TDP: deadline. TW: approve warnings.
+-- TG: good approve. TO: direct UPDATE.
+INSERT INTO shift_trades (id, restaurant_id, offered_shift_id, offered_by_employee_id, accepted_by_employee_id, status) VALUES
+  ('76100000-0000-0000-0000-000000000142', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000132', '76100000-0000-0000-0000-000000000122', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000143', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000133', '76100000-0000-0000-0000-000000000122', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000144', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000134', '76100000-0000-0000-0000-000000000122', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000146', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000136', '76100000-0000-0000-0000-000000000122', '76100000-0000-0000-0000-000000000121', 'pending_approval'),
+  ('76100000-0000-0000-0000-000000000147', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000137', '76100000-0000-0000-0000-000000000122', '76100000-0000-0000-0000-000000000121', 'pending_approval'),
+  ('76100000-0000-0000-0000-000000000148', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000138', '76100000-0000-0000-0000-000000000122', NULL, 'open')
+ON CONFLICT (id) DO NOTHING;
+
+-- Stranded trades. TR is open. TSP is pending with accepter K.
+ALTER TABLE shift_trades DISABLE TRIGGER trg_shift_protection_trade_insert;
+INSERT INTO shift_trades (id, restaurant_id, offered_shift_id, offered_by_employee_id, accepted_by_employee_id, status) VALUES
+  ('76100000-0000-0000-0000-000000000141', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000131', '76100000-0000-0000-0000-000000000122', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000145', '76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000135', '76100000-0000-0000-0000-000000000122', '76100000-0000-0000-0000-000000000121', 'pending_approval')
+ON CONFLICT (id) DO NOTHING;
+ALTER TABLE shift_trades ENABLE TRIGGER trg_shift_protection_trade_insert;
+
+INSERT INTO staffing_settings (restaurant_id) VALUES ('76100000-0000-0000-0000-000000000003');
+INSERT INTO overtime_rules (restaurant_id, weekly_threshold_hours) VALUES ('76100000-0000-0000-0000-000000000003', 1);
+
+-- RPC results, by key.
+CREATE TEMP TABLE rpc_out (k text PRIMARY KEY, v jsonb);
+GRANT ALL ON rpc_out TO authenticated;
+
+CREATE FUNCTION pg_temp.has_rule(p_arr jsonb, p_rule text)
+RETURNS boolean LANGUAGE sql AS $f$
+  SELECT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(p_arr, '[]'::jsonb)) f
+                 WHERE f->>'rule' = p_rule);
+$f$;
+
+-- ---------------------------------------------------------------------------
+-- Accept of a stranded trade (68-72)
+-- ---------------------------------------------------------------------------
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000019","role":"authenticated"}', true);
+
+INSERT INTO rpc_out SELECT 'tr1', accept_shift_trade('76100000-0000-0000-0000-000000000141', '76100000-0000-0000-0000-000000000121');
+INSERT INTO rpc_out SELECT 'tr2', accept_shift_trade('76100000-0000-0000-0000-000000000141', '76100000-0000-0000-0000-000000000121');
+
+RESET ROLE;
+SET LOCAL role TO postgres;
+
+SELECT is((SELECT v->>'code' FROM rpc_out WHERE k = 'tr1'), 'pickup_refused',
+  'accept of a stranded trade returns pickup_refused');
+SELECT ok(pg_temp.has_rule((SELECT v->'reasons' FROM rpc_out WHERE k = 'tr1'), 'shift_reassigned'),
+  'the refusal reasons have shift_reassigned');
+SELECT is((SELECT v->>'error' FROM rpc_out WHERE k = 'tr1'), 'This shift now belongs to another employee.',
+  'the error is the first block message');
+SELECT is((SELECT count(*)::int FROM shift_trade_pickup_refusals
+           WHERE trade_id = '76100000-0000-0000-0000-000000000141'
+             AND employee_id = '76100000-0000-0000-0000-000000000121'), 1,
+  'two refused accepts keep one refusal row');
+SELECT is((SELECT attempts FROM shift_trade_pickup_refusals
+           WHERE trade_id = '76100000-0000-0000-0000-000000000141'
+             AND employee_id = '76100000-0000-0000-0000-000000000121'), 2,
+  'a second refused accept sets attempts = 2');
+
+-- ---------------------------------------------------------------------------
+-- Accept with the position rule (73-77)
+-- ---------------------------------------------------------------------------
+UPDATE staffing_settings SET trade_position_mode = 'block'
+WHERE restaurant_id = '76100000-0000-0000-0000-000000000003';
+
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000019","role":"authenticated"}', true);
+INSERT INTO rpc_out SELECT 'tp_block', accept_shift_trade('76100000-0000-0000-0000-000000000142', '76100000-0000-0000-0000-000000000121');
+
+RESET ROLE;
+SET LOCAL role TO postgres;
+UPDATE staffing_settings SET trade_position_mode = 'warn'
+WHERE restaurant_id = '76100000-0000-0000-0000-000000000003';
+
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000019","role":"authenticated"}', true);
+INSERT INTO rpc_out SELECT 'tp_warn', accept_shift_trade('76100000-0000-0000-0000-000000000142', '76100000-0000-0000-0000-000000000121');
+
+RESET ROLE;
+SET LOCAL role TO postgres;
+
+SELECT is((SELECT v->>'code' FROM rpc_out WHERE k = 'tp_block'), 'pickup_refused',
+  'position block refuses the accept');
+SELECT ok(pg_temp.has_rule((SELECT v->'reasons' FROM rpc_out WHERE k = 'tp_block'), 'position_mismatch'),
+  'the refusal reasons have position_mismatch');
+SELECT is((SELECT (v->>'success')::boolean FROM rpc_out WHERE k = 'tp_warn'), true,
+  'position warn lets the accept pass');
+SELECT ok(pg_temp.has_rule((SELECT v->'warnings' FROM rpc_out WHERE k = 'tp_warn'), 'position_mismatch'),
+  'the accept result has position_mismatch in warnings');
+SELECT is((SELECT status FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000142'),
+  'pending_approval', 'the warn accept sets pending_approval');
+
+-- ---------------------------------------------------------------------------
+-- Manager accept inside the deadline (78-80)
+-- ---------------------------------------------------------------------------
+UPDATE staffing_settings
+SET trade_position_mode = 'block', trade_deadline_mode = 'block', trade_deadline_hours = 24
+WHERE restaurant_id = '76100000-0000-0000-0000-000000000003';
+
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000014","role":"authenticated"}', true);
+INSERT INTO rpc_out SELECT 'td', accept_shift_trade('76100000-0000-0000-0000-000000000143', '76100000-0000-0000-0000-000000000111');
+INSERT INTO rpc_out SELECT 'tdp', accept_shift_trade('76100000-0000-0000-0000-000000000144', '76100000-0000-0000-0000-000000000111');
+
+RESET ROLE;
+SET LOCAL role TO postgres;
+
+SELECT is((SELECT (v->>'success')::boolean FROM rpc_out WHERE k = 'td'), true,
+  'a manager accept inside the deadline in block mode passes');
+SELECT is((SELECT v->>'code' FROM rpc_out WHERE k = 'tdp'), 'pickup_refused',
+  'a manager accept with a position mismatch in block mode is refused');
+SELECT ok(pg_temp.has_rule((SELECT v->'reasons' FROM rpc_out WHERE k = 'tdp'), 'position_mismatch'),
+  'the manager refusal has position_mismatch');
+
+-- ---------------------------------------------------------------------------
+-- Approve (81-90)
+-- ---------------------------------------------------------------------------
+UPDATE staffing_settings
+SET trade_position_mode = 'warn', trade_overtime_mode = 'warn', trade_deadline_mode = 'off'
+WHERE restaurant_id = '76100000-0000-0000-0000-000000000003';
+
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000014","role":"authenticated"}', true);
+INSERT INTO rpc_out SELECT 'tsp', approve_shift_trade('76100000-0000-0000-0000-000000000145', '76100000-0000-0000-0000-000000000014', NULL, false);
+INSERT INTO rpc_out SELECT 'tsp_override', approve_shift_trade('76100000-0000-0000-0000-000000000145', '76100000-0000-0000-0000-000000000014', NULL, true);
+INSERT INTO rpc_out SELECT 'tw', approve_shift_trade('76100000-0000-0000-0000-000000000146', '76100000-0000-0000-0000-000000000014', NULL, false);
+
+RESET ROLE;
+SET LOCAL role TO postgres;
+UPDATE staffing_settings
+SET trade_position_mode = 'off', trade_overtime_mode = 'off'
+WHERE restaurant_id = '76100000-0000-0000-0000-000000000003';
+
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000014","role":"authenticated"}', true);
+INSERT INTO rpc_out SELECT 'tg', approve_shift_trade('76100000-0000-0000-0000-000000000147', '76100000-0000-0000-0000-000000000014', NULL, false);
+
+RESET ROLE;
+SET LOCAL role TO postgres;
+
+SELECT is((SELECT v->>'code' FROM rpc_out WHERE k = 'tsp'), 'shift_reassigned',
+  'approve of a stranded trade returns shift_reassigned');
+SELECT is((SELECT v->>'code' FROM rpc_out WHERE k = 'tsp_override'), 'shift_reassigned',
+  'p_override does not skip the holder check');
+SELECT is((SELECT status FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000145'),
+  'pending_approval', 'the stranded trade stays pending_approval');
+SELECT is((SELECT v->>'code' FROM rpc_out WHERE k = 'tw'), 'policy_warning',
+  'approve with position and overtime findings returns policy_warning');
+SELECT ok(pg_temp.has_rule((SELECT v->'warnings' FROM rpc_out WHERE k = 'tw'), 'position_mismatch'),
+  'the approve warnings have position_mismatch');
+SELECT ok(pg_temp.has_rule((SELECT v->'warnings' FROM rpc_out WHERE k = 'tw'), 'weekly_overtime'),
+  'the approve warnings have weekly_overtime');
+SELECT is((SELECT (v->>'success')::boolean FROM rpc_out WHERE k = 'tg'), true,
+  'a good approve passes');
+SELECT is((SELECT status FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000147'),
+  'approved', 'a good approve sets the trade to approved');
+SELECT is((SELECT cancel_reason FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000147'),
+  NULL, 'a good approve keeps cancel_reason NULL');
+SELECT is((SELECT employee_id FROM shifts WHERE id = '76100000-0000-0000-0000-000000000137'),
+  '76100000-0000-0000-0000-000000000121'::uuid, 'a good approve gives the shift to the accepter');
+
+-- ---------------------------------------------------------------------------
+-- Direct table writes (91-93)
+-- ---------------------------------------------------------------------------
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000019","role":"authenticated"}', true);
+
+UPDATE shift_trades
+SET status = 'pending_approval', accepted_by_employee_id = '76100000-0000-0000-0000-000000000121'
+WHERE id = '76100000-0000-0000-0000-000000000148';
+
+SELECT throws_ok(
+  $$ INSERT INTO shift_trades (restaurant_id, offered_shift_id, offered_by_employee_id, status)
+     VALUES ('76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000139',
+             '76100000-0000-0000-0000-000000000121', 'open') $$,
+  'P0001',
+  'shift_protection:shift_reassigned This shift now belongs to another employee.',
+  'a direct INSERT of a trade from a non-holder raises'
+);
+
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000020","role":"authenticated"}', true);
+SELECT lives_ok(
+  $$ INSERT INTO shift_trades (restaurant_id, offered_shift_id, offered_by_employee_id, status)
+     VALUES ('76100000-0000-0000-0000-000000000003', '76100000-0000-0000-0000-000000000139',
+             '76100000-0000-0000-0000-000000000122', 'open') $$,
+  'a direct INSERT of a trade from the holder passes'
+);
+
+RESET ROLE;
+SET LOCAL role TO postgres;
+
+SELECT is((SELECT status FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000148'),
+  'open', 'an employee direct UPDATE to pending_approval changes 0 rows');
+
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -114,6 +114,9 @@ describe('shift trade gaps hooks', () => {
       await expect(result.current.mutateAsync({ tradeId: 'trade-1' })).rejects.toThrow();
       expect(spy).toHaveBeenCalledWith({ queryKey: ['shift_trades'] });
       expect(spy).toHaveBeenCalledWith({ queryKey: ['marketplace_trades'] });
+      // A cancel error changes only the manager lists.
+      expect(spy).not.toHaveBeenCalledWith({ queryKey: ['my_trade_activity'] });
+      expect(spy).not.toHaveBeenCalledWith({ queryKey: ['trade_pickup_findings'] });
     });
 
     it('toasts the RPC error and sends no notice', async () => {
@@ -336,6 +339,28 @@ describe('shift trade gaps hooks', () => {
       expect(toastArg.description).toBe(`${BLOCK.message} Warning: ${WARN.message}`);
       expect(spy).toHaveBeenCalledWith({ queryKey: ['trade_pickup_findings'] });
       expect(mockSupabase.functions.invoke).not.toHaveBeenCalled();
+    });
+
+    it('shows a warn reason once when the refusal has no block reason', async () => {
+      mockSupabase.rpc.mockResolvedValue({
+        data: {
+          success: false,
+          code: 'pickup_refused',
+          error: 'You cannot pick up this shift.',
+          reasons: [WARN],
+        },
+        error: null,
+      });
+      const { result } = renderHook(() => useAcceptShiftTrade(), {
+        wrapper: wrapperFor(makeClient()),
+      });
+
+      await expect(
+        result.current.mutateAsync({ tradeId: 'trade-1', acceptingEmployeeId: 'emp-1' }),
+      ).rejects.toThrow();
+
+      const toastArg = mockToast.mock.calls[0][0] as { description: string };
+      expect(toastArg.description.split(WARN.message)).toHaveLength(2);
     });
 
     it('keeps the plain message for another error', async () => {

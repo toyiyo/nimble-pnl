@@ -94,17 +94,17 @@ describe('getPosterTradeProgress', () => {
 
 describe('getClaimantTradeStatusLine', () => {
   it('pending_approval → awaiting approval', () => {
-    expect(getClaimantTradeStatusLine('pending_approval')).toBe('Awaiting manager approval');
+    expect(getClaimantTradeStatusLine({ status: 'pending_approval' })).toBe('Awaiting manager approval');
   });
   it('approved → shift on your schedule', () => {
-    expect(getClaimantTradeStatusLine('approved')).toBe('Approved — this shift is on your schedule');
+    expect(getClaimantTradeStatusLine({ status: 'approved' })).toBe('Approved — this shift is on your schedule');
   });
   it('rejected → declined', () => {
-    expect(getClaimantTradeStatusLine('rejected')).toBe('Declined');
+    expect(getClaimantTradeStatusLine({ status: 'rejected' })).toBe('Declined');
   });
   it('unreachable statuses return empty string (defensive)', () => {
-    expect(getClaimantTradeStatusLine('open')).toBe('');
-    expect(getClaimantTradeStatusLine('cancelled')).toBe('');
+    expect(getClaimantTradeStatusLine({ status: 'open' })).toBe('');
+    expect(getClaimantTradeStatusLine({ status: 'cancelled' })).toBe('');
   });
 });
 
@@ -146,17 +146,17 @@ describe('cancel reasons', () => {
   });
 
   it('accepter: a manager cancel shows "Cancelled by a manager"', () => {
-    expect(getClaimantTradeStatusLine('cancelled', 'manager')).toBe('Cancelled by a manager');
+    expect(getClaimantTradeStatusLine({ status: 'cancelled', cancel_reason: 'manager' })).toBe('Cancelled by a manager');
   });
 
   it('accepter: a reassign cancel shows "Shift moved to another employee"', () => {
-    expect(getClaimantTradeStatusLine('cancelled', 'shift_reassigned')).toBe(
+    expect(getClaimantTradeStatusLine({ status: 'cancelled', cancel_reason: 'shift_reassigned' })).toBe(
       'Shift moved to another employee',
     );
   });
 
   it('accepter: a cancel with no reason stays empty', () => {
-    expect(getClaimantTradeStatusLine('cancelled', null)).toBe('');
+    expect(getClaimantTradeStatusLine({ status: 'cancelled', cancel_reason: null })).toBe('');
   });
 });
 
@@ -198,13 +198,21 @@ describe('the accepter rule of a reassign (D4)', () => {
     expect(p.summary).toBe('Shift moved to another employee');
   });
 
+  it('accepter: a reassign to a third employee keeps the reassign text', () => {
+    expect(
+      getClaimantTradeStatusLine({ ...reassignedToAccepter, offered_shift: { employee_id: 'emp-c' } }),
+    ).toBe('Shift moved to another employee');
+  });
+
   it('accepter: shows "The shift is now yours."', () => {
-    expect(getClaimantTradeStatusLine('cancelled', 'shift_reassigned', true)).toBe(
+    expect(getClaimantTradeStatusLine(reassignedToAccepter)).toBe(
       'The shift is now yours.',
     );
   });
 
-  it('accepter: the flag does not change a manager cancel', () => {
-    expect(getClaimantTradeStatusLine('cancelled', 'manager', true)).toBe('Cancelled by a manager');
+  it('accepter: a manager cancel keeps its text when the accepter holds the shift', () => {
+    expect(getClaimantTradeStatusLine({ ...reassignedToAccepter, cancel_reason: 'manager' })).toBe(
+      'Cancelled by a manager',
+    );
   });
 });

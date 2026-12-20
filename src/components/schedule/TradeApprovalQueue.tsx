@@ -1377,16 +1377,16 @@ const OpenTradeCard = (props: OpenTradeCardProps) => {
 
   return (
     <div className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-lg border p-4 ${
-      props.expired
+      props.expired === true
         ? 'border-border/40 bg-muted/20'
-        : 'border-blue-200 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/30'
+        : 'border-border/40 bg-background'
     }`}>
       <div className="flex-1 min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[14px] font-medium text-foreground">{offerer}</span>
           <span className="text-muted-foreground">•</span>
           <span className="text-[13px] text-muted-foreground">{trade.offered_by.position ?? ''}</span>
-          {props.expired && (
+          {props.expired === true && (
             <Badge variant="outline" className="text-xs text-muted-foreground">
               Expired
             </Badge>
@@ -1451,6 +1451,19 @@ const RefusalTime = ({ at, tz, nowMs }: { at: string; tz: string; nowMs: number 
   </time>
 );
 
+// A refusal reason as text. A warn reason did not stop the pickup, so it
+// gets a "Warning:" label.
+const reasonText = (reason: PolicyFinding) =>
+  reason.mode === 'warn' ? `Warning: ${reason.message}` : reason.message;
+
+// All reasons of an earlier refusal: the block reasons first, then the warn
+// reasons. Array.prototype.sort is stable, so each group keeps server order.
+const refusalText = (reasons: readonly PolicyFinding[]) =>
+  [...reasons]
+    .sort((a, b) => Number(a.mode === 'warn') - Number(b.mode === 'warn'))
+    .map(reasonText)
+    .join(' ');
+
 const PickupRefusalLine = ({ refusals, tz, nowMs }: PickupRefusalLineProps) => {
   const [expanded, setExpanded] = useState(false);
   const [last, ...earlier] = refusals;
@@ -1486,14 +1499,14 @@ const PickupRefusalLine = ({ refusals, tz, nowMs }: PickupRefusalLineProps) => {
             <ul className="mt-1 space-y-1 border-l border-border/40 pl-3 text-[12px] text-muted-foreground">
               {otherReasons.map((reason, i) => (
                 <li key={`last-${i}`}>
-                  {last.employee_name}: {reason.message}
+                  {last.employee_name}: {reasonText(reason)}
                 </li>
               ))}
               {earlier.map((refusal) => (
                 <li key={`${refusal.employee_id}-${refusal.updated_at}`}>
                   {refusal.employee_name} could not pick this up{' '}
                   <RefusalTime at={refusal.updated_at} tz={tz} nowMs={nowMs} />
-                  : {refusal.reasons.map((r) => r.message).join(' ') || 'No reason given.'}
+                  : {refusalText(refusal.reasons) || 'No reason given.'}
                 </li>
               ))}
             </ul>

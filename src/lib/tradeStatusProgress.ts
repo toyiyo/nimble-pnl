@@ -24,7 +24,7 @@ export interface PosterTradeProgress {
 const FALLBACK_CLAIMANT = 'a teammate';
 
 /** The fields of the accepter rule (design D4). */
-export interface AccepterRuleFields {
+interface AccepterRuleFields {
   cancel_reason?: ShiftTradeCancelReason | null;
   accepted_by_employee_id?: string | null;
   offered_shift?: { employee_id?: string | null } | null;
@@ -161,12 +161,11 @@ export function getPosterTradeProgress(trade: AccepterRuleFields & {
  * Other unreachable statuses return '' so callers can render nothing.
  */
 export function getClaimantTradeStatusLine(
-  status: ShiftTradeStatus,
-  cancelReason?: ShiftTradeCancelReason | null,
-  accepterHasShift = false,
+  trade: AccepterRuleFields & { status: ShiftTradeStatus },
 ): string {
+  const { status, cancel_reason: cancelReason } = trade;
   if (status === 'cancelled' && cancelReason) {
-    if (cancelReason === 'shift_reassigned' && accepterHasShift) return 'The shift is now yours.';
+    if (accepterGotShift(trade)) return 'The shift is now yours.';
     return CANCEL_REASON_LABELS[cancelReason];
   }
   switch (status) {

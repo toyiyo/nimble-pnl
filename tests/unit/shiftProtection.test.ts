@@ -266,10 +266,10 @@ describe('parsePolicyFindings', () => {
     expect(parsePolicyFindings(findings)).toEqual(findings);
   });
 
-  it('deletes an entry with an unknown rule, a bad mode, or no message', () => {
+  it('deletes an entry with no rule, a bad mode, or no message', () => {
     expect(
       parsePolicyFindings([
-        { rule: 'not_a_rule', mode: 'block', message: 'a' },
+        { mode: 'block', message: 'a' },
         { rule: 'overlap', mode: 'off', message: 'b' },
         { rule: 'overlap', mode: 'block' },
         null,
@@ -277,6 +277,11 @@ describe('parsePolicyFindings', () => {
         { rule: 'overlap', mode: 'block', message: 'kept' },
       ]),
     ).toEqual([{ rule: 'overlap', mode: 'block', message: 'kept' }]);
+  });
+
+  it('keeps a block finding with an unknown rule, so the client fails closed', () => {
+    const findings = [{ rule: 'availability_conflict', mode: 'block', message: 'Not available.' }];
+    expect(parsePolicyFindings(findings)).toEqual(findings);
   });
 
   it('gives an empty list for a value that is not an array', () => {

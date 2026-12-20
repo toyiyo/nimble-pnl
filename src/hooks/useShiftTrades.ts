@@ -7,6 +7,7 @@ import {
   PolicyWarningError,
   shiftProtectionErrorToast,
   throwIfPolicyBlocked,
+  type PolicyFinding,
   type RpcPolicyResult,
 } from '@/lib/shiftProtection';
 
@@ -30,7 +31,7 @@ export interface ShiftTrade {
   // Relations
   offered_shift?: {
     id: string;
-    // The current holder of the shift. Only useMyTradeActivity selects it.
+    // The current holder of the shift. Optional: not every query selects it.
     employee_id?: string | null;
     start_time: string;
     end_time: string;
@@ -458,13 +459,13 @@ const acceptErrorDescription = (error: Error): string => {
   if (!(error instanceof PickupRefusedError) || error.reasons.length === 0) {
     return error.message;
   }
-  const messagesOf = (mode: 'block' | 'warn') =>
+  const messagesOf = (mode: PolicyFinding['mode']) =>
     error.reasons.filter((reason) => reason.mode === mode).map((reason) => reason.message);
   const blocks = messagesOf('block');
-  const warnings = messagesOf('warn');
-  const parts = [blocks.length > 0 ? blocks.join(' ') : error.message];
-  if (warnings.length > 0) parts.push(`Warning: ${warnings.join(' ')}`);
-  return parts.join(' ');
+  const head = blocks.length > 0 ? blocks.join(' ') : error.message;
+  // With no block reason, error.message is a warn text. Do not show it twice.
+  const warnings = messagesOf('warn').filter((message) => message !== head);
+  return warnings.length > 0 ? `${head} Warning: ${warnings.join(' ')}` : head;
 };
 
 /**
@@ -679,8 +680,9 @@ export const useManagerCancelShiftTrade = () => {
     },
     onError: (error: Error) => {
       // The usual cause is a trade that changed (trade_not_open). Refresh the
-      // list, so the card does not show a stale Open trade.
-      invalidateShiftTradeQueries(queryClient);
+      // manager lists, so the card does not show a stale Open trade.
+      queryClient.invalidateQueries({ queryKey: ['shift_trades'] });
+      queryClient.invalidateQueries({ queryKey: ['marketplace_trades'] });
       toast({
         title: 'Cannot cancel trade',
         description: error.message,

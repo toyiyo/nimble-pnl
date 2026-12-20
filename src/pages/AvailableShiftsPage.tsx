@@ -244,12 +244,12 @@ const TradeCard = memo(function TradeCard({
       {!blockFinding && warnFindings.length > 0 && (
         <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20">
           <AlertTriangle
-            className="h-4 w-4 text-amber-600 dark:text-amber-500 mt-0.5 flex-shrink-0"
+            className="h-4 w-4 text-warning-strong mt-0.5 flex-shrink-0"
             aria-hidden="true"
           />
           <div className="space-y-0.5">
             {warnFindings.map((f) => (
-              <p key={f.rule} className="text-[13px] text-amber-600 dark:text-amber-500">
+              <p key={f.rule} className="text-[13px] text-warning-strong">
                 {f.message}
               </p>
             ))}

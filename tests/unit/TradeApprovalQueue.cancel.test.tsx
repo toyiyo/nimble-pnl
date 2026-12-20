@@ -283,7 +283,44 @@ describe('TradeApprovalQueue — pickup refusal line (D8)', () => {
       ),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '1 more' }));
-    expect(screen.getByText('Maria: This shift is for Server.')).toBeInTheDocument();
+    expect(screen.getByText('Maria: Warning: This shift is for Server.')).toBeInTheDocument();
+  });
+
+  it('lists the block reasons of an earlier refusal first and labels the warn reasons', () => {
+    setRefusals({
+      refusalsByTrade: {
+        a: [
+          {
+            trade_id: 'a',
+            employee_id: 'e2',
+            employee_name: 'Leo',
+            reasons: [{ rule: 'overlap', mode: 'block', message: 'Leo has a shift then.' }],
+            attempts: 1,
+            updated_at: '2026-07-01T10:00:00.000Z',
+          },
+          {
+            trade_id: 'a',
+            employee_id: 'e1',
+            employee_name: 'Maria',
+            reasons: [
+              { rule: 'position_mismatch', mode: 'warn', message: 'This shift is for Server.' },
+              { rule: 'weekly_overtime', mode: 'block', message: 'Goes past 40 hours.' },
+            ],
+            attempts: 1,
+            updated_at: '2026-07-01T09:00:00.000Z',
+          },
+        ],
+      },
+    });
+    setup([ACTIVE_A]);
+    fireEvent.click(screen.getByRole('button', { name: '1 more' }));
+    expect(
+      screen.getByText((_, el) =>
+        el?.tagName === 'LI' &&
+        el.textContent ===
+          'Maria could not pick this up 3h ago: Goes past 40 hours. Warning: This shift is for Server.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('lists the other reasons and earlier refusals behind "{n} more"', () => {

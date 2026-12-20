@@ -57,30 +57,18 @@ export type ProtectionRule =
   | 'shift_reassigned';
 
 export interface PolicyFinding {
-  rule: ProtectionRule;
+  // A server finding can carry a rule that this client does not know yet,
+  // for example after a migration ships before the frontend.
+  rule: ProtectionRule | (string & {});
   mode: Exclude<ProtectionMode, 'off'>;
   message: string;
 }
-
-const PROTECTION_RULES: ReadonlySet<string> = new Set<ProtectionRule>([
-  'trade_deadline',
-  'timeoff_notice',
-  'timeoff_sameday',
-  'coverage_floor',
-  'shift_started',
-  'overlap',
-  'timeoff_conflict',
-  'position_mismatch',
-  'weekly_overtime',
-  'shift_reassigned',
-]);
 
 function isPolicyFinding(value: unknown): value is PolicyFinding {
   if (typeof value !== 'object' || value === null) return false;
   const { rule, mode, message } = value as Record<string, unknown>;
   return (
     typeof rule === 'string' &&
-    PROTECTION_RULES.has(rule) &&
     (mode === 'warn' || mode === 'block') &&
     typeof message === 'string'
   );
@@ -88,9 +76,10 @@ function isPolicyFinding(value: unknown): value is PolicyFinding {
 
 /**
  * Parse a jsonb finding array from an RPC. The function deletes each entry
- * with an unknown rule, a mode other than warn or block, or no message.
- * A value that is not an array gives an empty list. The server enforces
- * the rules, so a dropped entry changes only the display.
+ * with no rule, a mode other than warn or block, or no message. It keeps an
+ * entry with an unknown rule. A block finding hides a trade from the
+ * claimable list, so a dropped block would let the client fail open.
+ * A value that is not an array gives an empty list.
  */
 export function parsePolicyFindings(value: unknown): PolicyFinding[] {
   return Array.isArray(value) ? value.filter(isPolicyFinding) : [];

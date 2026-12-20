@@ -1,0 +1,120 @@
+# Chef Assistant: correct order counts and the new connector tools — design
+
+Date: 2026-12-20
+Status: approved scope (user picked "All new tools")
+
+## Problem
+
+The in-app Chef Assistant gives wrong answers.
+
+Example: the user asked "How many orders did we get yesterday?". The assistant
+called `get_sales_summary` and said 397 orders. The Sales Trends panel shows 151
+orders for the same day.
+
+There are two causes.
+
+### Cause 1 — `get_sales_summary` counts line items, not orders
+
+- `get_sales_summary` gets `transaction_count` from a head count of
+  `unified_sales` rows (`supabase/functions/ai-execute-tool/index.ts:1352-1367`).
+  Each row is one sold item, so one order with 3 items counts 3 times.
+- The handler returns that count as `transaction_count` and divides net sales by
+  it for `average_transaction` (`ai-execute-tool/index.ts:1423-1424`).
+- The Sales Trends panel counts orders with
+  `COUNT(DISTINCT COALESCE(external_order_id, id::text))`
+  (`supabase/migrations/20260720010000_get_sales_trends.sql:116`).
+- `get_daily_sales_totals` has the same fault: `COUNT(*) AS transaction_count`
+  (`supabase/migrations/20260214100000_ai_operator.sql:688`).
+
+397 line items for 151 orders is about 2.6 items for each order. This agrees
+with cause 1. I could not query production (the Supabase connector refused
+access), so this ratio is not checked against live rows.
+
+The MCP connector forwards to the same `ai-execute-tool`
+(`supabase/functions/_shared/mcpHandler.ts:352`), so Claude has the same fault.
+
+### Cause 2 — the Chef Assistant hides the new connector tools
+
+- `getTools` adds the shift write tools and the web tools
+  (`supabase/functions/_shared/tools-registry.ts:1008-1014`).
+- `ai-chat-stream` then deletes them from the list:
+  `.filter((tool) => !isMcpOnlyTool(tool.name) && !isWebTool(tool.name))`
+  (`supabase/functions/ai-chat-stream/index.ts:563-565`).
+- The hidden tools are the 21 web tools (`_shared/mcpWebToolDefs.ts:593-614`)
+  and the 4 MCP-only tools (`_shared/mcpScheduleWriteToolDefs.ts:17`).
+- `ai-execute-tool` already gates and runs all of them
+  (`ai-execute-tool/index.ts:3935-3947`, `3991-4001`).
+- The client confirm guard knows only 9 write tools
+  (`supabase/functions/_shared/aiWriteTools.ts:11-21`). The guard runs every
+  `confirmed` call through that list (`src/hooks/useAiChat.tsx:407-416`).
+- The system prompt names `get_sales_summary` as "REQUIRED for sales data"
+  (`ai-chat-stream/index.ts:666`). It has no word about orders, items, or the
+  new tools.
+
+## Approach
+
+### A. Count orders in the sales tools
+
+1. Add a migration. It changes `get_daily_sales_totals` to also return
+   `order_count BIGINT` = `COUNT(DISTINCT COALESCE(external_order_id, id::text))`.
+   The return type changes, so the migration does `DROP FUNCTION` then
+   `CREATE FUNCTION`, in one transaction, and grants `EXECUTE` again. The
+   function stays `SECURITY INVOKER`. Its other columns and filters do not change.
+   `useBreakEvenAnalysis.tsx:25` reads only named columns, so an extra column is
+   safe.
+2. `get_sales_summary`: get the order count from `get_daily_sales_totals`
+   (sum of `order_count` per day). One order has one `sale_date`, so the sum is
+   the distinct count. Return:
+   - `order_count` — orders (the number the app shows).
+   - `items_sold_count` — line items (the old number, with a clear name).
+   - `average_order_value` — net sales / `order_count`.
+   - `comparison.previous_order_count` and `comparison.order_change_percent`.
+   Delete `transaction_count` and `average_transaction`. Their names caused the
+   error.
+3. `get_daily_sales_totals` tool: return `orders` per day and
+   `summary.total_orders`. Rename `transactions` to `items_sold` so that no
+   field says "transactions" for line items.
+4. Change the tool descriptions in `tools-registry.ts` to say "orders" and
+   "items sold".
+
+### B. Give the Chef Assistant every connector tool
+
+1. Delete the `isMcpOnlyTool`/`isWebTool` filter in `ai-chat-stream`. Pass
+   `hasEditScheduling` to `getTools` too, so that the tool list agrees with the
+   dispatcher gate for availability writes.
+2. Add the 14 web write tools and the 3 shift write tools to
+   `WRITE_TOOL_NAMES` in `aiWriteTools.ts`. Then the client confirm guard
+   protects them. `writePayloadKey` already ignores `preview_token`
+   (`useAiChat.tsx:247-251`), so a confirm with a token matches its preview.
+3. Change the system prompt:
+   - "How many orders" → `order_count` from `get_sales_summary` or
+     `get_daily_sales_totals`. Never call line items orders.
+   - Item and modifier sales → `get_item_sales`.
+   - Employees, punches, tips, shift trades, week templates, attendance and
+     coverage → name the tools.
+   - Write tools with `preview_token`: call with `preview: true`, show the
+     preview, then call with `confirmed: true`, the same arguments, and the
+     `preview_token`. On `STALE_PREVIEW`, show a new preview.
+
+## Decided trade-offs
+
+- No new SQL function. The order count reuses `get_daily_sales_totals`, which
+  the tool already calls.
+- An order that crosses midnight has rows on two `sale_date` values. It counts
+  once for each day. The Sales Trends panel per-day counts do the same.
+- More tools make the prompt longer for the free OpenRouter models. The user
+  asked for all tools, so I accept this.
+- `get_kpis` does not report an order count today. No change there.
+
+## Tests
+
+- Unit: `get_sales_summary` and `get_daily_sales_totals` field mapping (pure
+  helper in `_shared/aiToolFormatters.ts`).
+- Unit: `aiWriteTools` lists every chat tool with a `confirmed` property,
+  including web and shift tools.
+- Unit: `ai-chat-stream` source no longer filters web or MCP-only tools; the
+  prompt names `order_count` and `get_item_sales`.
+- pgTAP: `get_daily_sales_totals` returns `order_count` = distinct orders, and
+  `transaction_count` stays the row count.
+- E2E: justified exception candidate — the chat calls a live LLM. Cover the
+  largest slice: the tool executor result shape through `ai-execute-tool`.

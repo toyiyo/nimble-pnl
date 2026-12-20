@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { AUTO_EXPIRED_NOTE } from '@/lib/shiftTradeStatus';
+import { AUTO_EXPIRED_NOTE, type ShiftTradeCancelReason } from '@/lib/shiftTradeStatus';
 import {
   PickupRefusedError,
   PolicyWarningError,
@@ -20,7 +20,7 @@ export interface ShiftTrade {
   accepted_by_employee_id: string | null;
   status: 'open' | 'pending_approval' | 'approved' | 'rejected' | 'cancelled';
   // Why a trade is cancelled. NULL for other statuses and for a cancel by the offerer.
-  cancel_reason?: 'manager' | 'shift_reassigned' | null;
+  cancel_reason?: ShiftTradeCancelReason | null;
   reason: string | null;
   manager_note: string | null;
   reviewed_by: string | null;
@@ -653,7 +653,7 @@ export const useManagerCancelShiftTrade = () => {
         rpc: 'manager_cancel_shift_trade',
         params: {
           p_trade_id: tradeId,
-          p_manager_note: managerNote?.trim() ? managerNote.trim() : null,
+          p_manager_note: managerNote?.trim() || null,
         },
         tradeId,
         action: 'withdrawn',

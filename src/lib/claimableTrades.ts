@@ -7,7 +7,8 @@
  * A trade that the RPC would refuse must not show as claimable.
  */
 import type { MarketplaceTrade } from '@/hooks/useShiftTrades';
-import type { PolicyFinding, ShiftProtectionSettings } from '@/lib/shiftProtection';
+import type { TradeFindingsMap } from '@/hooks/useTradePickupFindings';
+import type { ShiftProtectionSettings } from '@/lib/shiftProtection';
 import { addDays, startOfWeek } from 'date-fns';
 
 import { WEEK_STARTS_ON } from '@/lib/dateConfig';
@@ -34,7 +35,7 @@ export interface ClaimableOptions {
    * Pickup findings by trade id, from get_my_trade_pickup_findings. A trade
    * with a block finding is not claimable. A warn finding does not drop it.
    */
-  findings?: Readonly<Record<string, readonly PolicyFinding[]>>;
+  findings?: TradeFindingsMap;
 }
 
 const MINUTE_MS = 60 * 1000;

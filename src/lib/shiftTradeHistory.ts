@@ -57,19 +57,14 @@ export function getTradeHistoryOutcome(
     };
   }
   // Check cancel_reason before manager_note: the reason always wins.
-  if (trade.cancel_reason === 'manager') {
+  if (trade.cancel_reason) {
     return {
       label: 'Cancelled',
       tone: 'muted',
-      actorText: reviewerName ? `Cancelled by ${reviewerName}` : CANCEL_REASON_LABELS.manager,
-      instant: trade.reviewed_at,
-    };
-  }
-  if (trade.cancel_reason === 'shift_reassigned') {
-    return {
-      label: 'Cancelled',
-      tone: 'muted',
-      actorText: CANCEL_REASON_LABELS.shift_reassigned,
+      actorText:
+        trade.cancel_reason === 'manager' && reviewerName
+          ? `Cancelled by ${reviewerName}`
+          : CANCEL_REASON_LABELS[trade.cancel_reason],
       instant: trade.reviewed_at,
     };
   }

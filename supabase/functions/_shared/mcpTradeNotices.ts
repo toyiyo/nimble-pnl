@@ -3,12 +3,11 @@
  * call the trade notifier (send-shift-trade-notification) through this module.
  * Design: docs/superpowers/specs/2026-12-20-shift-trade-gaps-design.md D4, D9.
  *
- * This module imports no other MCP module, so mcpScheduleWriteTools.ts and
- * mcpShiftBatchTools.ts can both use it.
+ * This module imports no MCP module at run time (only a type), so
+ * mcpScheduleWriteTools.ts and mcpShiftBatchTools.ts can both use it.
  */
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- The Deno client and the Vitest fake have different types.
-type Client = any;
+import type { Client } from './mcpWriteFlow.ts';
 
 /** The trade notifier gets this long for one trade. The trade is saved before the call. */
 export const NOTIFY_TIMEOUT_MS = 8_000;

@@ -13,6 +13,9 @@
 (*   A  - accept_shift_trade by employee e2.                               *)
 (*   P  - approve_shift_trade by a manager.                                *)
 (*   M  - manager_cancel_shift_trade (status 'open' only).                 *)
+(*   C  - the trade create (create_shift_trade_for_employee, or a direct   *)
+(*        INSERT under the employee policy). It reads the holder and       *)
+(*        inserts a trade from that holder.                                *)
 (*                                                                         *)
 (* A row lock is exclusive in this model. accept takes the shift row with  *)
 (* FOR SHARE in the design; FOR SHARE also conflicts with the UPDATE of R  *)
@@ -26,13 +29,17 @@
 (*                  shift, so the trigger skips the trade it approves.     *)
 (*   ShiftLockFirst - accept and approve lock the shift row before the     *)
 (*                  trade row, in the same order as the reassign.          *)
+(*   CreateLocks  - the create holds the shift row (FOR SHARE) from the    *)
+(*                  holder read to the INSERT. Without it, the INSERT      *)
+(*                  takes only the FK KEY SHARE lock, which does not wait  *)
+(*                  for the reassign (FOR NO KEY UPDATE).                  *)
 (***************************************************************************)
 EXTENDS Naturals
 
-CONSTANTS Trigger, HolderCheck, StatusFirst, ShiftLockFirst
+CONSTANTS Trigger, HolderCheck, StatusFirst, ShiftLockFirst, CreateLocks
 
 Emps == {"e1", "e2", "e3"}
-Txns == {"R", "A", "P", "M"}
+Txns == {"R", "A", "P", "M", "C"}
 None == "none"
 
 VARIABLES holder,        \* shifts.employee_id
@@ -43,15 +50,15 @@ VARIABLES holder,        \* shifts.employee_id
           shiftLock,     \* the txn that holds the shift row lock, or None
           tradeLock,     \* the txn that holds the trade row lock, or None
           pc,            \* program counter of each txn
-          prevHolder     \* the OLD.employee_id that the trigger sees
+          prevHolder,    \* the OLD.employee_id that the trigger sees
+          offeredBy,     \* shift_trades.offered_by_employee_id
+          readHolder     \* the holder that the create read
 
 vars == <<holder, status, acceptedBy, cancelReason, approvedFrom,
-          shiftLock, tradeLock, pc, prevHolder>>
-
-offeredBy == "e1"
+          shiftLock, tradeLock, pc, prevHolder, offeredBy, readHolder>>
 
 Init == /\ holder = "e1"
-        /\ status = "open"
+        /\ status = "none"
         /\ acceptedBy = None
         /\ cancelReason = None
         /\ approvedFrom = None
@@ -59,9 +66,11 @@ Init == /\ holder = "e1"
         /\ tradeLock = None
         /\ pc = [t \in Txns |-> "start"]
         /\ prevHolder = None
+        /\ offeredBy = None
+        /\ readHolder = None
 
 TypeOK == /\ holder \in Emps
-          /\ status \in {"open", "pending_approval", "approved", "cancelled"}
+          /\ status \in {"none", "open", "pending_approval", "approved", "cancelled"}
           /\ acceptedBy \in Emps \cup {None}
           /\ cancelReason \in {None, "manager", "shift_reassigned"}
           /\ approvedFrom \in Emps \cup {None}
@@ -87,7 +96,8 @@ RLockShift == /\ pc["R"] = "start"
               /\ shiftLock' = "R"
               /\ pc' = [pc EXCEPT !["R"] = "locked"]
               /\ UNCHANGED <<holder, status, acceptedBy, cancelReason,
-                             approvedFrom, tradeLock, prevHolder>>
+                             approvedFrom, tradeLock, prevHolder, offeredBy,
+                             readHolder>>
 
 RUpdate == /\ pc["R"] = "locked"
            /\ \E e \in {"e2", "e3"} \ {holder}:
@@ -95,7 +105,7 @@ RUpdate == /\ pc["R"] = "locked"
                 /\ holder' = e
            /\ pc' = [pc EXCEPT !["R"] = "updated"]
            /\ UNCHANGED <<status, acceptedBy, cancelReason, approvedFrom,
-                          shiftLock, tradeLock>>
+                          shiftLock, tradeLock, offeredBy, readHolder>>
 
 \* The AFTER trigger UPDATEs shift_trades, so it waits for the trade lock.
 RTrigger == /\ pc["R"] = "updated"
@@ -108,7 +118,8 @@ RTrigger == /\ pc["R"] = "updated"
                   ELSE UNCHANGED <<status, cancelReason>>
             /\ ReleaseAll("R")
             /\ pc' = [pc EXCEPT !["R"] = "done"]
-            /\ UNCHANGED <<holder, acceptedBy, approvedFrom, prevHolder>>
+            /\ UNCHANGED <<holder, acceptedBy, approvedFrom, prevHolder,
+                           offeredBy, readHolder>>
 
 -----------------------------------------------------------------------------
 (* A and P take two locks. FirstLock/SecondLock follow ShiftLockFirst. *)
@@ -119,7 +130,7 @@ TakeFirst(t) ==
         ELSE /\ CanLock(tradeLock, t) /\ tradeLock' = t /\ UNCHANGED shiftLock
   /\ pc' = [pc EXCEPT ![t] = "first"]
   /\ UNCHANGED <<holder, status, acceptedBy, cancelReason, approvedFrom,
-                 prevHolder>>
+                 prevHolder, offeredBy, readHolder>>
 
 TakeSecond(t) ==
   /\ pc[t] = "first"
@@ -128,7 +139,7 @@ TakeSecond(t) ==
         ELSE /\ CanLock(shiftLock, t) /\ shiftLock' = t /\ UNCHANGED tradeLock
   /\ pc' = [pc EXCEPT ![t] = "both"]
   /\ UNCHANGED <<holder, status, acceptedBy, cancelReason, approvedFrom,
-                 prevHolder>>
+                 prevHolder, offeredBy, readHolder>>
 
 HolderOK == ~HolderCheck \/ holder = offeredBy
 
@@ -140,7 +151,8 @@ ABody == /\ pc["A"] = "both"
                ELSE UNCHANGED <<status, acceptedBy>>
          /\ ReleaseAll("A")
          /\ pc' = [pc EXCEPT !["A"] = "done"]
-         /\ UNCHANGED <<holder, cancelReason, approvedFrom, prevHolder>>
+         /\ UNCHANGED <<holder, cancelReason, approvedFrom, prevHolder,
+                        offeredBy, readHolder>>
 
 (* P: approve_shift_trade. Two orders of the two writes. The trigger
    fires on the shift write, inside the same transaction. *)
@@ -161,7 +173,7 @@ PBody == /\ pc["P"] = "both"
                ELSE UNCHANGED <<holder, status, cancelReason, approvedFrom>>
          /\ ReleaseAll("P")
          /\ pc' = [pc EXCEPT !["P"] = "done"]
-         /\ UNCHANGED <<acceptedBy, prevHolder>>
+         /\ UNCHANGED <<acceptedBy, prevHolder, offeredBy, readHolder>>
 
 (* M: manager_cancel_shift_trade. It locks the trade row only. *)
 MBody == /\ pc["M"] = "start"
@@ -172,14 +184,33 @@ MBody == /\ pc["M"] = "start"
                ELSE UNCHANGED <<status, cancelReason>>
          /\ pc' = [pc EXCEPT !["M"] = "done"]
          /\ UNCHANGED <<holder, acceptedBy, approvedFrom, shiftLock,
-                        tradeLock, prevHolder>>
+                        tradeLock, prevHolder, offeredBy, readHolder>>
+
+(* C: read the holder, then INSERT the trade from that holder. With
+   CreateLocks, the shift row lock covers both steps. *)
+CRead == /\ pc["C"] = "start"
+         /\ IF CreateLocks
+               THEN /\ CanLock(shiftLock, "C") /\ shiftLock' = "C"
+               ELSE UNCHANGED shiftLock
+         /\ readHolder' = holder
+         /\ pc' = [pc EXCEPT !["C"] = "read"]
+         /\ UNCHANGED <<holder, status, acceptedBy, cancelReason,
+                        approvedFrom, tradeLock, prevHolder, offeredBy>>
+
+CInsert == /\ pc["C"] = "read"
+           /\ status' = "open"
+           /\ offeredBy' = readHolder
+           /\ ReleaseAll("C")
+           /\ pc' = [pc EXCEPT !["C"] = "done"]
+           /\ UNCHANGED <<holder, acceptedBy, cancelReason, approvedFrom,
+                          prevHolder, readHolder>>
 
 Done == /\ \A t \in Txns: pc[t] = "done"
         /\ UNCHANGED vars
 
 Next == \/ RLockShift \/ RUpdate \/ RTrigger
         \/ \E t \in {"A", "P"}: TakeFirst(t) \/ TakeSecond(t)
-        \/ ABody \/ PBody \/ MBody
+        \/ ABody \/ PBody \/ MBody \/ CRead \/ CInsert
         \/ Done
 
 Spec == Init /\ [][Next]_vars

@@ -17,8 +17,10 @@ export const SHIFT_ACTION_TYPE: Record<'created' | 'modified' | 'deleted', Notif
   deleted: 'shift_deleted',
 };
 
+// `withdrawn` is a cancel that the employee did not do: a manager cancel or a
+// shift reassign (design D7, D4). It uses the same settings row as `cancelled`.
 export const TRADE_ACTION_TYPE: Record<
-  'created' | 'accepted' | 'approved' | 'rejected' | 'cancelled',
+  'created' | 'accepted' | 'approved' | 'rejected' | 'cancelled' | 'withdrawn',
   NotificationType
 > = {
   created: 'shift_trade_created',
@@ -26,6 +28,7 @@ export const TRADE_ACTION_TYPE: Record<
   approved: 'shift_trade_approved',
   rejected: 'shift_trade_rejected',
   cancelled: 'shift_trade_cancelled',
+  withdrawn: 'shift_trade_cancelled',
 };
 
 export const TIME_OFF_ACTION_TYPE: Record<'created' | 'approved' | 'rejected', NotificationType> = {

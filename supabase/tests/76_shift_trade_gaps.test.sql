@@ -3,7 +3,8 @@
 --
 -- Migrations: 20261220120000_shift_trade_gaps_schema.sql,
 --             20261220120100_shift_trade_pickup_findings.sql,
---             20261220120200_shift_trade_holder_checks.sql
+--             20261220120200_shift_trade_holder_checks.sql,
+--             20261220120300_shift_reassign_cancels_trades.sql
 --
 -- Schema part (D1): shift_trades.cancel_reason and its two CHECKs, the two
 -- new staffing_settings mode columns, the shift_trade_pickup_refusals table
@@ -19,7 +20,7 @@
 -- ============================================================================
 
 BEGIN;
-SELECT plan(93);
+SELECT plan(114);
 
 SET LOCAL role TO postgres;
 
@@ -720,6 +721,190 @@ SET LOCAL role TO postgres;
 
 SELECT is((SELECT status FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000148'),
   'open', 'an employee direct UPDATE to pending_approval changes 0 rows');
+
+
+-- ===========================================================================
+-- Reassign trigger and cleanup part (D4, D6).
+--
+-- Migration: 20261220120300_shift_reassign_cancels_trades.sql
+--
+-- Seeds: restaurant R4 (UTC), owner M (user 14), employees X (holder), Y and
+--        Z. Shifts 231-243. Trades 251-263. A shift has at most one active
+--        trade (idx_unique_active_trade_per_shift).
+-- ===========================================================================
+
+SET LOCAL role TO postgres;
+
+INSERT INTO restaurants (id, name, timezone) VALUES
+  ('76100000-0000-0000-0000-000000000004', 'Trade Gaps Restaurant 4', 'UTC')
+ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, timezone = EXCLUDED.timezone;
+
+INSERT INTO employees (id, restaurant_id, user_id, name, email, position, is_active, status) VALUES
+  ('76100000-0000-0000-0000-000000000211', '76100000-0000-0000-0000-000000000004', NULL, 'Holder X', NULL, 'Server', true, 'active'),
+  ('76100000-0000-0000-0000-000000000212', '76100000-0000-0000-0000-000000000004', NULL, 'New Holder Y', NULL, 'Server', true, 'active'),
+  ('76100000-0000-0000-0000-000000000213', '76100000-0000-0000-0000-000000000004', NULL, 'Other Z', NULL, 'Server', true, 'active')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO user_restaurants (id, user_id, restaurant_id, role) VALUES
+  ('76100000-0000-0000-0000-000000000035', '76100000-0000-0000-0000-000000000014', '76100000-0000-0000-0000-000000000004', 'owner')
+ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role;
+
+-- X holds 231-238, 240 and 242. Z holds 239. Y holds 241 and 243 (stranded).
+INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, break_duration, status) VALUES
+  ('76100000-0000-0000-0000-000000000231', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000211', '2027-05-03 10:00+00', '2027-05-03 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000232', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000211', '2027-05-04 10:00+00', '2027-05-04 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000233', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000211', '2027-05-05 10:00+00', '2027-05-05 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000234', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000211', '2027-05-05 16:00+00', '2027-05-05 20:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000235', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000211', '2027-05-06 10:00+00', '2027-05-06 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000236', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000211', '2027-05-07 10:00+00', '2027-05-07 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000237', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000211', '2027-05-08 10:00+00', '2027-05-08 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000238', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000211', '2027-05-09 10:00+00', '2027-05-09 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000239', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000213', '2027-05-10 10:00+00', '2027-05-10 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000240', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000211', '2027-05-11 10:00+00', '2027-05-11 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000241', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000212', '2027-05-12 10:00+00', '2027-05-12 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000242', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000211', '2027-05-13 10:00+00', '2027-05-13 14:00+00', 'Server', 0, 'scheduled'),
+  ('76100000-0000-0000-0000-000000000243', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000212', '2027-05-14 10:00+00', '2027-05-14 14:00+00', 'Server', 0, 'scheduled')
+ON CONFLICT (id) DO NOTHING;
+
+-- 254 (Z on X's shift 234), 261 and 263 (X on Y's shifts) are stranded, so the insert
+-- trigger is off for these rows.
+ALTER TABLE shift_trades DISABLE TRIGGER trg_shift_protection_trade_insert;
+INSERT INTO shift_trades (id, restaurant_id, offered_shift_id, offered_by_employee_id, accepted_by_employee_id, status) VALUES
+  ('76100000-0000-0000-0000-000000000251', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000231', '76100000-0000-0000-0000-000000000211', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000252', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000232', '76100000-0000-0000-0000-000000000211', '76100000-0000-0000-0000-000000000213', 'pending_approval'),
+  ('76100000-0000-0000-0000-000000000253', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000233', '76100000-0000-0000-0000-000000000211', '76100000-0000-0000-0000-000000000213', 'approved'),
+  ('76100000-0000-0000-0000-000000000254', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000234', '76100000-0000-0000-0000-000000000213', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000255', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000235', '76100000-0000-0000-0000-000000000211', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000256', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000236', '76100000-0000-0000-0000-000000000211', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000257', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000237', '76100000-0000-0000-0000-000000000211', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000258', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000238', '76100000-0000-0000-0000-000000000211', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000259', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000239', '76100000-0000-0000-0000-000000000213', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000260', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000240', '76100000-0000-0000-0000-000000000211', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000261', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000241', '76100000-0000-0000-0000-000000000211', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000262', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000242', '76100000-0000-0000-0000-000000000211', NULL, 'open'),
+  ('76100000-0000-0000-0000-000000000263', '76100000-0000-0000-0000-000000000004', '76100000-0000-0000-0000-000000000243', '76100000-0000-0000-0000-000000000211', '76100000-0000-0000-0000-000000000213', 'pending_approval')
+ON CONFLICT (id) DO NOTHING;
+ALTER TABLE shift_trades ENABLE TRIGGER trg_shift_protection_trade_insert;
+
+-- Helper: status and cancel_reason of one trade.
+CREATE FUNCTION pg_temp.trade_state_76(p_id uuid) RETURNS text
+LANGUAGE sql AS $f$
+  SELECT status || '/' || COALESCE(cancel_reason, '-') FROM public.shift_trades WHERE id = p_id
+$f$;
+
+-- ---------------------------------------------------------------------------
+-- Trigger shape (94-95)
+-- ---------------------------------------------------------------------------
+SELECT has_trigger('public', 'shifts', 'shifts_cancel_trades_of_previous_holder',
+  'shifts has the trigger shifts_cancel_trades_of_previous_holder');
+SELECT has_function('public', 'cancel_trades_of_previous_holder', ARRAY[]::text[],
+  'the function cancel_trades_of_previous_holder() exists');
+
+-- ---------------------------------------------------------------------------
+-- Direct UPDATE with a JWT (96-104)
+-- ---------------------------------------------------------------------------
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000014","role":"authenticated"}', true);
+
+UPDATE shifts SET employee_id = '76100000-0000-0000-0000-000000000212'
+WHERE id IN ('76100000-0000-0000-0000-000000000231',
+             '76100000-0000-0000-0000-000000000232',
+             '76100000-0000-0000-0000-000000000233',
+             '76100000-0000-0000-0000-000000000234');
+
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000251'),
+  'cancelled/shift_reassigned', 'a direct reassign cancels the open trade of the old holder');
+SELECT ok((SELECT reviewed_at IS NOT NULL FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000251'),
+  'the cancelled open trade has reviewed_at');
+SELECT is((SELECT reviewed_by FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000251'),
+  '76100000-0000-0000-0000-000000000014'::uuid, 'reviewed_by is the user of the JWT');
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000252'),
+  'cancelled/shift_reassigned', 'a direct reassign cancels the pending_approval trade of the old holder');
+SELECT ok((SELECT reviewed_at IS NOT NULL FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000252'),
+  'the cancelled pending_approval trade has reviewed_at');
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000253'),
+  'approved/-', 'a direct reassign does not touch an approved trade');
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000254'),
+  'open/-', 'a direct reassign does not touch a trade from another employee');
+
+-- A no-op update: the same employee, and a change of another column.
+UPDATE shifts SET employee_id = '76100000-0000-0000-0000-000000000211'
+WHERE id = '76100000-0000-0000-0000-000000000235';
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000255'),
+  'open/-', 'an update to the same employee cancels nothing');
+UPDATE shifts SET notes = 'changed by test 76'
+WHERE id = '76100000-0000-0000-0000-000000000235';
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000255'),
+  'open/-', 'an update of another column cancels nothing');
+
+-- ---------------------------------------------------------------------------
+-- RPC writers (105-108)
+-- ---------------------------------------------------------------------------
+SET LOCAL role = 'authenticated';
+SELECT set_config('request.jwt.claims', '{"sub":"76100000-0000-0000-0000-000000000014","role":"authenticated"}', true);
+
+SELECT * FROM update_shift_series(
+  '76100000-0000-0000-0000-000000000236', '76100000-0000-0000-0000-000000000004', 'all',
+  '{"employee_id":"76100000-0000-0000-0000-000000000212"}'::jsonb);
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000256'),
+  'cancelled/shift_reassigned', 'update_shift_series cancels the trade of the old holder');
+
+SELECT public.mcp_batch_update_shifts(
+  '76100000-0000-0000-0000-000000000004',
+  jsonb_build_array(jsonb_build_object(
+    'id', s.id, 'expected_updated_at', s.updated_at,
+    'employee_id', '76100000-0000-0000-0000-000000000212',
+    'start_time', s.start_time, 'end_time', s.end_time,
+    'break_duration', s.break_duration, 'position', s.position, 'notes', s.notes)))
+FROM shifts s WHERE s.id = '76100000-0000-0000-0000-000000000237';
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000257'),
+  'cancelled/shift_reassigned', 'mcp_batch_update_shifts cancels the trade of the old holder');
+
+SELECT public.mcp_swap_shifts(
+  '76100000-0000-0000-0000-000000000004',
+  a.id, a.updated_at, b.id, b.updated_at)
+FROM shifts a, shifts b
+WHERE a.id = '76100000-0000-0000-0000-000000000238'
+  AND b.id = '76100000-0000-0000-0000-000000000239';
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000258'),
+  'cancelled/shift_reassigned', 'mcp_swap_shifts cancels the trade of the holder of shift A');
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000259'),
+  'cancelled/shift_reassigned', 'mcp_swap_shifts cancels the trade of the holder of shift B');
+
+-- ---------------------------------------------------------------------------
+-- No JWT (109-110)
+-- ---------------------------------------------------------------------------
+RESET ROLE;
+SET LOCAL role TO postgres;
+SELECT set_config('request.jwt.claims', '', true);
+SELECT set_config('request.jwt.claim.sub', '', true);
+
+UPDATE shifts SET employee_id = '76100000-0000-0000-0000-000000000212'
+WHERE id = '76100000-0000-0000-0000-000000000240';
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000260'),
+  'cancelled/shift_reassigned', 'with no JWT, a reassign cancels the trade');
+SELECT ok((SELECT reviewed_by IS NULL FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000260'),
+  'with no JWT, reviewed_by is NULL');
+
+-- ---------------------------------------------------------------------------
+-- Cleanup of the stranded trades (111-114)
+-- The same statement as the end of the migration.
+-- ---------------------------------------------------------------------------
+UPDATE shift_trades t
+   SET status = 'cancelled', cancel_reason = 'shift_reassigned',
+       reviewed_at = now(), updated_at = now()
+  FROM shifts s
+ WHERE s.id = t.offered_shift_id
+   AND t.status IN ('open', 'pending_approval')
+   AND s.employee_id IS DISTINCT FROM t.offered_by_employee_id;
+
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000261'),
+  'cancelled/shift_reassigned', 'the cleanup cancels a stranded open trade');
+SELECT ok((SELECT reviewed_at IS NOT NULL FROM shift_trades WHERE id = '76100000-0000-0000-0000-000000000261'),
+  'the cleanup sets reviewed_at');
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000263'),
+  'cancelled/shift_reassigned', 'the cleanup cancels a stranded pending_approval trade');
+SELECT is(pg_temp.trade_state_76('76100000-0000-0000-0000-000000000262'),
+  'open/-', 'the cleanup does not touch a trade from the holder');
 
 
 SELECT * FROM finish();

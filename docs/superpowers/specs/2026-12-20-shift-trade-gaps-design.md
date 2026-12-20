@@ -329,7 +329,7 @@ the offerer sees "A manager gave this shift to {accepter}."
 
 ### D6. Cleanup of the stranded trades
 
-The schema migration ends with one UPDATE:
+The trigger migration (after the `CREATE TRIGGER`) ends with one UPDATE:
 
 ```sql
 UPDATE shift_trades t

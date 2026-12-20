@@ -69,6 +69,8 @@ import {
   computeCashCoverage,
   incomeStatementBasis,
   monthlyPnlBasis,
+  summarizeDailySales,
+  orderChange,
 } from "../_shared/aiToolFormatters.ts";
 
 // AI tool execution with OpenRouter multi-model fallback
@@ -166,7 +168,7 @@ async function executeGetKpis(
   // front of an already-sequential fetch chain in a CPU-limited edge function.
   // ====== FETCH DATA FROM DATABASE ======
 
-  const [hasLaborCapability, hasPayRates, salesTotals, usageResult, salesCountResult] = await Promise.all([
+  const [hasLaborCapability, hasPayRates, salesTotals, usageResult, dailySales] = await Promise.all([
     hasSchedulingOrPayrollCapability(restaurantId, supabase),
     // employees_secure returns NULL pay without view:pay_rates, so labor would
     // compute as $0. Omit it instead (see _shared/payHidden.ts).
@@ -179,29 +181,10 @@ async function executeGetKpis(
       p_start_date: startDateStr,
       p_end_date: endDateStr,
     }),
-    // Server-side count of sale transactions in the period (head:true, so it
-    // is not subject to the 1000-row cap a normal select would hit). This
-    // counts sale transactions, not split-child rows: a split sale's parent
-    // row represents the one transaction, so its children (rows carrying a
-    // parent_sale_id) do not count separately here. That is the opposite
-    // exclusion direction from fetchNetSales/get_monthly_sales_metrics, which
-    // sums the children and drops the pre-split parent so a categorized
-    // transaction's dollar amount is not counted twice — this count works at
-    // transaction granularity, not revenue-line-item granularity. This
-    // differs from the old client-side count (calculateRevenueBreakdown's
-    // filterSplitSales), which counted split children instead of their parent.
-    // A second delta: `.or('item_type.is.null,item_type.eq.sale')` counts
-    // sale transactions only. The old count also included discount and
-    // refund line items, since filterSplitSales does not filter by item_type.
-    supabase
-      .from('unified_sales')
-      .select('*', { count: 'exact', head: true })
-      .eq('restaurant_id', restaurantId)
-      .gte('sale_date', startDateStr)
-      .lte('sale_date', endDateStr)
-      .is('adjustment_type', null)
-      .is('parent_sale_id', null)
-      .or('item_type.is.null,item_type.eq.sale'),
+    // Orders and items sold from get_daily_sales_totals, the same source
+    // as get_sales_summary. order_count is distinct orders. items_sold_count
+    // is sale line items. Do not show items sold as orders.
+    fetchDailySalesSummary(supabase, restaurantId, startDateStr, endDateStr),
   ]);
 
   const { data: usageRows, error: usageError } = usageResult;
@@ -212,10 +195,6 @@ async function executeGetKpis(
 
   const totalCogs = sumMonthlyFoodCost(usageRows);
 
-  if (salesCountResult.error) {
-    throw new Error(`unified_sales count failed: ${salesCountResult.error.message}`);
-  }
-  const salesCount = salesCountResult.count ?? 0;
   // Labor needs the capability and unmasked pay rates.
   const hasLaborAccess = hasLaborCapability && hasPayRates;
 
@@ -313,7 +292,8 @@ async function executeGetKpis(
     sales_tax: salesTotals.salesTax,
     tips: salesTotals.tips,
     other_liabilities: salesTotals.otherLiabilities,
-    sales_count: salesCount,
+    order_count: dailySales.total_orders,
+    items_sold_count: dailySales.total_items_sold,
   };
 
   return {
@@ -1279,6 +1259,25 @@ async function executeGetFinancialStatement(
 /**
  * Execute get_sales_summary tool (enhanced)
  */
+/**
+ * Fetch get_daily_sales_totals and shape it into orders and items sold.
+ * summarizeDailySales throws when the order_count column is missing.
+ */
+async function fetchDailySalesSummary(
+  supabase: any,
+  restaurantId: string,
+  startDateStr: string,
+  endDateStr: string
+) {
+  const { data, error } = await supabase.rpc('get_daily_sales_totals', {
+    p_restaurant_id: restaurantId,
+    p_date_from: startDateStr,
+    p_date_to: endDateStr,
+  });
+  if (error) throw new Error(`get_daily_sales_totals failed: ${error.message}`);
+  return summarizeDailySales(data);
+}
+
 async function executeGetSalesSummary(
   args: any,
   restaurantId: string,
@@ -1347,33 +1346,18 @@ async function executeGetSalesSummary(
 
   // Current period total comes from the shared net-sales RPC so it uses the
   // same gross - discounts - refunds definition as every other financial
-  // tool. transaction_count is a bounded server-side head-count (Task 11
-  // removes the raw row fetch this used to piggy-back on); the item
-  // breakdown, when requested, comes from get_top_sold_items instead of a
-  // client-side group-by over raw rows.
-  const [salesTotals, currentCountResult] = await Promise.all([
+  // tool. The order count comes from get_daily_sales_totals: the sum of the
+  // per-day distinct orders, the same method as the Sales Trends panel.
+  // items_sold_count is the line-item count. Do not show it as orders.
+  // The item breakdown, when requested, comes from get_top_sold_items.
+  const [salesTotals, currentDaily] = await Promise.all([
     fetchNetSales(supabase, restaurantId, startDateStr, endDateStr),
-    // .or('item_type.is.null,item_type.eq.sale') matches the same sale-only
-    // count executeGetKpis uses, so this tool and the KPIs tool report the
-    // same transaction_count for the same period instead of this count also
-    // picking up discount/refund line items.
-    supabase
-      .from('unified_sales')
-      .select('*', { count: 'exact', head: true })
-      .eq('restaurant_id', restaurantId)
-      .gte('sale_date', startDateStr)
-      .lte('sale_date', endDateStr)
-      .is('adjustment_type', null)
-      .is('parent_sale_id', null)
-      .or('item_type.is.null,item_type.eq.sale'),
+    fetchDailySalesSummary(supabase, restaurantId, startDateStr, endDateStr),
   ]);
 
-  if (currentCountResult.error) {
-    throw new Error(`unified_sales count failed: ${currentCountResult.error.message}`);
-  }
-
   const currentTotal = salesTotals.net;
-  const currentCount = currentCountResult.count ?? 0;
+  const currentOrders = currentDaily.total_orders;
+  const currentItemsSold = currentDaily.total_items_sold;
 
   // Get items breakdown if requested
   let itemsBreakdown = null;
@@ -1399,7 +1383,10 @@ async function executeGetSalesSummary(
     // propagate) to preserve the original behavior of silently omitting the
     // comparison instead of failing the whole tool call.
     try {
-      const prevSalesTotals = await fetchNetSales(supabase, restaurantId, prevStartDateStr, prevEndDateStr);
+      const [prevSalesTotals, prevDaily] = await Promise.all([
+        fetchNetSales(supabase, restaurantId, prevStartDateStr, prevEndDateStr),
+        fetchDailySalesSummary(supabase, restaurantId, prevStartDateStr, prevEndDateStr),
+      ]);
       const prevTotal = prevSalesTotals.net;
       const change = prevTotal > 0 ? ((currentTotal - prevTotal) / prevTotal) * 100 : 0;
 
@@ -1407,6 +1394,7 @@ async function executeGetSalesSummary(
         previous_total: prevTotal,
         change_percent: Math.round(change * 10) / 10,
         change_amount: currentTotal - prevTotal,
+        ...orderChange(currentOrders, prevDaily.total_orders),
       };
     } catch {
       // Leave comparison as null.
@@ -1420,13 +1408,14 @@ async function executeGetSalesSummary(
       start_date: startDateStr,
       end_date: endDateStr,
       total_sales: currentTotal,
-      transaction_count: currentCount,
-      average_transaction: currentCount > 0 ? currentTotal / currentCount : 0,
+      order_count: currentOrders,
+      items_sold_count: currentItemsSold,
+      average_order_value: currentOrders > 0 ? currentTotal / currentOrders : 0,
       top_items: itemsBreakdown,
       comparison,
     },
     evidence: [
-      { table: 'unified_sales', summary: `${currentCount} sales from ${startDateStr} to ${endDateStr}` },
+      { table: 'unified_sales', summary: `${currentOrders} orders and ${currentItemsSold} items sold from ${startDateStr} to ${endDateStr}` },
     ],
   };
 }
@@ -3095,26 +3084,16 @@ async function executeGetDailySalesTotals(
   const { period, start_date, end_date } = args;
   const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
 
-  const { data, error } = await supabase.rpc('get_daily_sales_totals', {
-    p_restaurant_id: restaurantId,
-    p_date_from: startDateStr,
-    p_date_to: endDateStr,
-  });
-
-  if (error) throw new Error(`Failed to fetch daily sales: ${error.message}`);
-
-  const days = data || [];
-  const totalRevenue = days.reduce((sum: number, d: any) => sum + Number(d.total_revenue || 0), 0);
-  const totalTransactions = days.reduce((sum: number, d: any) => sum + Number(d.transaction_count || 0), 0);
-  const avgDailyRevenue = days.length > 0 ? totalRevenue / days.length : 0;
+  const daily = await fetchDailySalesSummary(supabase, restaurantId, startDateStr, endDateStr);
+  const days = daily.days;
+  const avgDailyRevenue = days.length > 0 ? daily.total_revenue / days.length : 0;
 
   // Find best and worst days
-  let bestDay = null;
-  let worstDay = null;
+  let bestDay: (typeof days)[number] | null = null;
+  let worstDay: (typeof days)[number] | null = null;
   for (const d of days) {
-    const rev = Number(d.total_revenue || 0);
-    if (!bestDay || rev > Number(bestDay.total_revenue)) bestDay = d;
-    if (!worstDay || rev < Number(worstDay.total_revenue)) worstDay = d;
+    if (!bestDay || d.revenue > bestDay.revenue) bestDay = d;
+    if (!worstDay || d.revenue < worstDay.revenue) worstDay = d;
   }
 
   return {
@@ -3124,17 +3103,14 @@ async function executeGetDailySalesTotals(
       start_date: startDateStr,
       end_date: endDateStr,
       days_count: days.length,
-      daily_totals: days.map((d: any) => ({
-        date: d.sale_date,
-        revenue: Number(d.total_revenue || 0),
-        transactions: Number(d.transaction_count || 0),
-      })),
+      daily_totals: days,
       summary: {
-        total_revenue: totalRevenue,
-        total_transactions: totalTransactions,
+        total_revenue: daily.total_revenue,
+        total_orders: daily.total_orders,
+        total_items_sold: daily.total_items_sold,
         average_daily_revenue: avgDailyRevenue,
-        best_day: bestDay ? { date: bestDay.sale_date, revenue: Number(bestDay.total_revenue) } : null,
-        worst_day: worstDay ? { date: worstDay.sale_date, revenue: Number(worstDay.total_revenue) } : null,
+        best_day: bestDay ? { date: bestDay.date, revenue: bestDay.revenue } : null,
+        worst_day: worstDay ? { date: worstDay.date, revenue: worstDay.revenue } : null,
       },
     },
     evidence: [

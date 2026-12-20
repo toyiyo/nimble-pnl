@@ -74,7 +74,7 @@ export function getTools(
     // KPI/Metrics tools - available to all users
     {
       name: 'get_kpis',
-      description: `Get key performance indicators for the restaurant. Returns comprehensive metrics including revenue, COGS (Cost of Goods Sold / Food Cost), labor cost, prime cost, margins, profitability, and inventory value. Covers costs, profitability, and financial performance. ${PAY_HIDDEN_TOOL_HINT}`,
+      description: `Get key performance indicators for the restaurant. Returns comprehensive metrics including revenue, COGS (Cost of Goods Sold / Food Cost), labor cost, prime cost, margins, profitability, and inventory value. revenue.order_count is the number of orders. revenue.items_sold_count is the number of items sold (line items), not orders. Covers costs, profitability, and financial performance. ${PAY_HIDDEN_TOOL_HINT}`,
       parameters: {
         type: 'object',
         properties: {
@@ -151,7 +151,7 @@ export function getTools(
     // Sales analysis - available to all users
     {
       name: 'get_sales_summary',
-      description: 'Get sales summary for a time period, including trends and comparisons. For specific past periods, use period "custom" with start_date and end_date, or use "last_month" / "last_week".',
+      description: 'Get sales summary for a time period, including trends and comparisons. order_count is the number of orders (the number the app shows). items_sold_count is the number of items sold (line items), not orders. Use order_count for "how many orders". For specific past periods, use period "custom" with start_date and end_date, or use "last_month" / "last_week".',
       parameters: {
         type: 'object',
         properties: {
@@ -393,7 +393,7 @@ export function getTools(
     // Daily sales totals - available to all users
     {
       name: 'get_daily_sales_totals',
-      description: 'Get daily sales revenue totals and transaction counts for a date range. Covers daily, weekly, or monthly sales performance, revenue trends, and transaction volume.',
+      description: 'Get daily sales revenue, orders, and items sold for a date range. orders is the number of orders. items_sold is the number of items sold (line items), not orders. Covers daily, weekly, or monthly sales performance and revenue trends.',
       parameters: {
         type: 'object',
         properties: {

@@ -72,6 +72,7 @@ import {
   summarizeDailySales,
   orderChange,
   type DailySalesDay,
+  type DailySalesTotalsRow,
   type DailySalesSummary,
 } from "../_shared/aiToolFormatters.ts";
 
@@ -183,9 +184,7 @@ async function executeGetKpis(
       p_start_date: startDateStr,
       p_end_date: endDateStr,
     }),
-    // Orders and items sold from get_daily_sales_totals, the same source
-    // as get_sales_summary. order_count is distinct orders. items_sold_count
-    // is sale line items. Do not show items sold as orders.
+    // Orders and items sold, the same source as get_sales_summary.
     fetchDailySalesSummary(supabase, restaurantId, startDateStr, endDateStr),
   ]);
 
@@ -1259,14 +1258,11 @@ async function executeGetFinancialStatement(
 }
 
 /**
- * Execute get_sales_summary tool (enhanced)
- */
-/**
  * Fetch get_daily_sales_totals and shape it into orders and items sold.
  * summarizeDailySales throws when the order_count column is missing.
  */
 async function fetchDailySalesSummary(
-  supabase: any,
+  supabase: Parameters<typeof fetchNetSales>[0],
   restaurantId: string,
   startDateStr: string,
   endDateStr: string
@@ -1277,9 +1273,12 @@ async function fetchDailySalesSummary(
     p_date_to: endDateStr,
   });
   if (error) throw new Error(`get_daily_sales_totals failed: ${error.message}`);
-  return summarizeDailySales(data);
+  return summarizeDailySales(data as DailySalesTotalsRow[] | null);
 }
 
+/**
+ * Execute get_sales_summary tool (enhanced)
+ */
 async function executeGetSalesSummary(
   args: any,
   restaurantId: string,
@@ -1350,8 +1349,15 @@ async function executeGetSalesSummary(
   // same gross - discounts - refunds definition as every other financial
   // tool. The order count comes from get_daily_sales_totals: the sum of the
   // per-day distinct orders, the same method as the Sales Trends panel.
-  // items_sold_count is the line-item count. Do not show it as orders.
   // The item breakdown, when requested, comes from get_top_sold_items.
+  // The previous-period fetches start now, so all 4 RPCs run in 1 wave.
+  // allSettled never rejects: a failed previous fetch only drops its fields.
+  const previousFetches = compare_to_previous
+    ? Promise.allSettled([
+        fetchNetSales(supabase, restaurantId, toLocalYMD(prevStartDate), toLocalYMD(prevEndDate)),
+        fetchDailySalesSummary(supabase, restaurantId, toLocalYMD(prevStartDate), toLocalYMD(prevEndDate)),
+      ])
+    : null;
   const [salesTotals, currentDaily] = await Promise.all([
     fetchNetSales(supabase, restaurantId, startDateStr, endDateStr),
     fetchDailySalesSummary(supabase, restaurantId, startDateStr, endDateStr),
@@ -1377,29 +1383,23 @@ async function executeGetSalesSummary(
 
   let comparison = null;
 
-  if (compare_to_previous) {
-    const prevStartDateStr = toLocalYMD(prevStartDate);
-    const prevEndDateStr = toLocalYMD(prevEndDate);
-
-    // fetchNetSales throws on RPC failure — caught here (rather than left to
-    // propagate) to preserve the original behavior of silently omitting the
-    // comparison instead of failing the whole tool call.
-    try {
-      const [prevSalesTotals, prevDaily] = await Promise.all([
-        fetchNetSales(supabase, restaurantId, prevStartDateStr, prevEndDateStr),
-        fetchDailySalesSummary(supabase, restaurantId, prevStartDateStr, prevEndDateStr),
-      ]);
-      const prevTotal = prevSalesTotals.net;
+  if (previousFetches) {
+    // A failed previous net-sales fetch leaves comparison null, as before.
+    // A failed previous order fetch keeps the revenue fields and sets the
+    // order fields to null.
+    const [prevSales, prevDaily] = await previousFetches;
+    if (prevSales.status === 'fulfilled') {
+      const prevTotal = prevSales.value.net;
       const change = prevTotal > 0 ? ((currentTotal - prevTotal) / prevTotal) * 100 : 0;
 
       comparison = {
         previous_total: prevTotal,
         change_percent: Math.round(change * 10) / 10,
         change_amount: currentTotal - prevTotal,
-        ...orderChange(currentOrders, prevDaily.total_orders),
+        ...(prevDaily.status === 'fulfilled'
+          ? orderChange(currentOrders, prevDaily.value.total_orders)
+          : { previous_order_count: null, order_change_percent: null }),
       };
-    } catch {
-      // Leave comparison as null.
     }
   }
 

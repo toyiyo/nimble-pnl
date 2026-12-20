@@ -12,9 +12,9 @@ describe('ai-chat-stream builds the tool list from the capability (D9)', () => {
       /import \{[^}]*\bhasSchedulingOrPayrollCapability\b[^}]*\} from "\.\.\/_shared\/tools-registry\.ts"/,
     );
     expect(src).toMatch(/import \{[^}]*\bhasCapability\b[^}]*\} from "\.\.\/_shared\/tools-registry\.ts"/);
-    expect(src).toMatch(
-      /Promise\.all\(\[\s*resolveRestaurantTimeZone\(supabase, projectRef\),\s*hasSchedulingOrPayrollCapability\(projectRef, supabase\),\s*\.\.\.CHAT_TOOL_CAPABILITIES\.map\(\(capability\) => hasCapability\(projectRef, supabase, capability\)\),?\s*\]\)/,
-    );
+    expect(src).toMatch(/hasSchedulingOrPayrollCapability\(projectRef, supabase\)/);
+    expect(src).toMatch(/resolveHeldCapabilities\(projectRef, supabase, CHAT_TOOL_CAPABILITIES\)/);
+    expect(src).toMatch(/hasCapability\(restaurantId, supabase, capability\)/);
   });
 
   it('checks the 4 capabilities of the design', () => {
@@ -26,9 +26,8 @@ describe('ai-chat-stream builds the tool list from the capability (D9)', () => {
 
   it('passes the flag to getTools and filters by the held capabilities', () => {
     expect(src).toMatch(/import \{[^}]*\bfilterToolsByCapabilities\b[^}]*\} from "\.\.\/_shared\/mcpWebToolDefs\.ts"/);
-    expect(src).toMatch(
-      /filterToolsByCapabilities\(\s*getTools\(projectRef, userRestaurant\.role, \{ hasSchedulingOrPayroll \}\),\s*heldCapabilities,?\s*\)/,
-    );
+    expect(src).toMatch(/getTools\(projectRef, userRestaurant\.role, \{ hasSchedulingOrPayroll \}\)/);
+    expect(src).toMatch(/filterToolsByCapabilities\([\s\S]*?heldCapabilities,?\s*\)/);
   });
 
   it('no longer deletes the web tools or the MCP-only tools', () => {

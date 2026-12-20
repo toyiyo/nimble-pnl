@@ -9,6 +9,7 @@ import {
 import { WRITE_TOOL_NAMES } from '../../supabase/functions/_shared/aiWriteTools';
 import { AVAILABILITY_WRITE_TOOLS } from '../../supabase/functions/_shared/mcpAvailabilityTools';
 import { buildMcpTools } from '../../supabase/functions/_shared/mcpHandler';
+import { filterToolsByCapabilities } from '../../supabase/functions/_shared/mcpWebToolDefs';
 
 // ai-execute-tool/index.ts has Deno URL imports, so Vitest cannot import it.
 const dispatcher = readFileSync(
@@ -46,13 +47,13 @@ describe('availability tools in the registry', () => {
   });
 
   it('hides the 2 writes when the user has no edit:scheduling', () => {
-    const names = getTools('', 'chef', { hasEditScheduling: false }).map((t) => t.name);
+    const names = filterToolsByCapabilities(getTools('', 'chef'), new Set(['view:scheduling'])).map((t) => t.name);
     for (const name of WRITES) expect(names).not.toContain(name);
     expect(names).toContain(READ);
   });
 
   it('shows the 2 writes when the user has edit:scheduling', () => {
-    const names = getTools('', 'manager', { hasEditScheduling: true }).map((t) => t.name);
+    const names = filterToolsByCapabilities(getTools('', 'manager'), new Set(['edit:scheduling'])).map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(WRITES));
   });
 

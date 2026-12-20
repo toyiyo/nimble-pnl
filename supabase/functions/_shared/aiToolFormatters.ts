@@ -174,6 +174,10 @@ export interface DailySalesDay {
   items_sold: number;
 }
 
+/**
+ * total_orders is distinct orders. total_items_sold is sale line items.
+ * Do not show items sold as orders.
+ */
 export interface DailySalesSummary {
   days: DailySalesDay[];
   total_revenue: number;

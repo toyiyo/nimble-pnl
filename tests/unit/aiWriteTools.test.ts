@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getTools } from '../../supabase/functions/_shared/tools-registry';
+import { getTools, WRITE_TOOLS } from '../../supabase/functions/_shared/tools-registry';
 import { WRITE_TOOL_NAMES, isWriteTool } from '../../supabase/functions/_shared/aiWriteTools';
 import {
   SCHEDULE_WRITE_TOOL_NAMES as DEF_SCHEDULE_WRITE_TOOL_NAMES,
@@ -47,6 +47,10 @@ describe('aiWriteTools', () => {
     for (const name of [...SCHEDULE_WRITE_TOOL_NAMES, ...WEB_WRITE_TOOL_NAMES]) {
       expect(WRITE_TOOL_NAMES).toContain(name);
     }
+  });
+
+  it('is the same list as the registry WRITE_TOOLS, so the 2 lists cannot drift', () => {
+    expect(WRITE_TOOLS).toBe(WRITE_TOOL_NAMES);
   });
 
   it('has no duplicate names', () => {

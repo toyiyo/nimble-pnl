@@ -489,9 +489,20 @@ function createSSEStream(
   });
 }
 
-
 /** The capabilities that gate connector tools in the chat list. */
 const CHAT_TOOL_CAPABILITIES = ['edit:scheduling', 'view:scheduling', 'edit:tips', 'view:pos_sales'] as const;
+
+/** Check each capability in parallel. Return the set of capabilities the user holds. */
+async function resolveHeldCapabilities(
+  restaurantId: string,
+  supabase: Parameters<typeof hasCapability>[1],
+  capabilities: readonly string[],
+): Promise<Set<string>> {
+  const results = await Promise.all(
+    capabilities.map(async (capability) => [capability, await hasCapability(restaurantId, supabase, capability)] as const),
+  );
+  return new Set(results.filter(([, held]) => held === true).map(([capability]) => capability));
+}
 
 serve(async (req) => {
   // Handle CORS preflight
@@ -553,12 +564,11 @@ serve(async (req) => {
     // check fails closed (false) and logs on an RPC error; the dispatcher
     // still gates each call.
     // The other capabilities decide which connector tools are in the list.
-    const [restaurantTimeZone, hasSchedulingOrPayroll, ...capabilityResults] = await Promise.all([
+    const [restaurantTimeZone, hasSchedulingOrPayroll, heldCapabilities] = await Promise.all([
       resolveRestaurantTimeZone(supabase, projectRef),
       hasSchedulingOrPayrollCapability(projectRef, supabase),
-      ...CHAT_TOOL_CAPABILITIES.map((capability) => hasCapability(projectRef, supabase, capability)),
+      resolveHeldCapabilities(projectRef, supabase, CHAT_TOOL_CAPABILITIES),
     ]);
-    const heldCapabilities = new Set<string>(CHAT_TOOL_CAPABILITIES.filter((_, i) => capabilityResults[i] === true));
     const todayStr = ymdInTimeZone(new Date(), restaurantTimeZone);
 
     // Get model configuration

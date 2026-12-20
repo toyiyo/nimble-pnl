@@ -4,11 +4,12 @@ import { SCHEDULE_WRITE_TOOL_NAMES, AVAILABILITY_WRITE_TOOL_NAMES } from '../../
 import { AVAILABILITY_WRITE_TOOLS } from '../../supabase/functions/_shared/mcpAvailabilityTools';
 
 const ALL_CAPABILITIES = ['edit:scheduling', 'view:scheduling', 'edit:tips', 'view:pos_sales'];
-const OTHER_TOOLS = ['get_sales_summary', 'get_availability', 'get_scheduling_context', 'simulate_schedule_change'];
+const OTHER_TOOLS = ['get_sales_summary', 'get_availability', 'get_scheduling_context'];
 const ALL_NAMES = [
   ...Object.keys(WEB_TOOLS),
   ...SCHEDULE_WRITE_TOOL_NAMES,
   ...AVAILABILITY_WRITE_TOOL_NAMES,
+  'simulate_schedule_change',
   ...OTHER_TOOLS,
 ];
 const TOOLS = ALL_NAMES.map((name) => ({ name, description: name }));
@@ -58,6 +59,11 @@ describe('filterToolsByCapabilities', () => {
     for (const name of writes) expect(withoutEdit).not.toContain(name);
     const withEdit = kept(['edit:scheduling']);
     for (const name of writes) expect(withEdit).toContain(name);
+  });
+
+  it('keeps simulate_schedule_change only with edit:scheduling, like the dispatcher', () => {
+    expect(kept(['view:scheduling', 'edit:tips', 'view:pos_sales'])).not.toContain('simulate_schedule_change');
+    expect(kept(['edit:scheduling'])).toContain('simulate_schedule_change');
   });
 
   it('keeps get_availability, because its gate is view:scheduling or view:payroll', () => {

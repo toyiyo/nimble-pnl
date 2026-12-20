@@ -39,6 +39,16 @@ describe('ai-execute-tool uses aiToolFormatters', () => {
     expect(src).toMatch(/average_order_value:/);
   });
 
+  it('keeps the revenue comparison when the previous order fetch fails', () => {
+    expect(src).toMatch(/Promise\.allSettled\(\[\s*fetchNetSales\(/);
+    expect(src).toMatch(/prevDaily\.status === 'fulfilled'/);
+    expect(src).toMatch(/previous_order_count: null, order_change_percent: null/);
+  });
+
+  it('types the fetchDailySalesSummary client, not any', () => {
+    expect(src).toMatch(/async function fetchDailySalesSummary\(\s*supabase: Parameters<typeof fetchNetSales>\[0\]/);
+  });
+
 });
 
 describe('sales tool descriptions say orders and items sold', () => {

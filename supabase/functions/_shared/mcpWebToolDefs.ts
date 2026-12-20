@@ -4,8 +4,8 @@
  *
  * This file has two runtime imports: `mcpWebToolLimits.ts` and
  * `writeToolNames.ts`. Neither has imports. `tools-registry.ts` imports this
- * file, and the tool modules import `tools-registry.ts`. A runtime import of a tool module here would make a
- * cycle (see `mcpScheduleWriteToolDefs.ts`).
+ * file, and the tool modules import `tools-registry.ts`. A runtime import of
+ * a tool module here would make a cycle (see `mcpScheduleWriteToolDefs.ts`).
  */
 
 import type { ToolDefinition } from './tools-registry.ts';
@@ -637,10 +637,15 @@ export function webToolsForRole(role: string): ToolDefinition[] {
   });
 }
 
-/** The non-web tools that need edit:scheduling: the 3 shift writes and the 2 availability writes. */
+/**
+ * The non-web tools that need edit:scheduling: the 3 shift writes, the 2
+ * availability writes and `simulate_schedule_change`. The dispatcher gates
+ * `simulate_schedule_change` on edit:scheduling (see `isMcpOnlyTool`).
+ */
 const EDIT_SCHEDULING_TOOL_NAMES: ReadonlySet<string> = new Set([
   ...SCHEDULE_WRITE_TOOL_NAMES,
   ...AVAILABILITY_WRITE_TOOL_NAMES,
+  'simulate_schedule_change',
 ]);
 
 /**

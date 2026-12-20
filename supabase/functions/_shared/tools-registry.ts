@@ -1,13 +1,14 @@
 // Tools Registry - Defines available tools for the AI agent
 
 import { PAY_HIDDEN_TOOL_HINT } from './payHidden.ts';
-import { AVAILABILITY_TOOL_DEFINITIONS, AVAILABILITY_WRITE_TOOLS } from './mcpAvailabilityTools.ts';
+import { AVAILABILITY_TOOL_DEFINITIONS } from './mcpAvailabilityTools.ts';
 import { MAX_CONSECUTIVE_DAYS } from './schedule-validator.ts';
 import { MIN_REST_HOURS } from './shiftWarnings.ts';
-import { SHIFT_TEMPLATE_TOOL_DEFINITIONS, SHIFT_TEMPLATE_WRITE_TOOLS } from './shiftTemplateToolDefs.ts';
-import { PUBLISH_TOOL_DEFINITIONS, PUBLISH_TOOL_NAMES, PUBLISH_WRITE_TOOL_NAMES } from './publishToolDefinitions.ts';
-import { SCHEDULE_WRITE_TOOL_DEFINITIONS, SCHEDULE_WRITE_TOOL_NAMES } from './mcpScheduleWriteToolDefs.ts';
-import { WEB_WRITE_TOOL_NAMES, webToolsForRole } from './mcpWebToolDefs.ts';
+import { SHIFT_TEMPLATE_TOOL_DEFINITIONS } from './shiftTemplateToolDefs.ts';
+import { PUBLISH_TOOL_DEFINITIONS, PUBLISH_TOOL_NAMES } from './publishToolDefinitions.ts';
+import { SCHEDULE_WRITE_TOOL_DEFINITIONS } from './mcpScheduleWriteToolDefs.ts';
+import { webToolsForRole } from './mcpWebToolDefs.ts';
+import { WRITE_TOOL_NAMES } from './aiWriteTools.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -26,14 +27,12 @@ export interface ToolDefinition {
  * @param options.hasSchedulingOrPayroll Result of hasSchedulingOrPayrollCapability.
  *   When it is false, getTools omits the capability-gated tools, because the
  *   dispatcher denies them. When it is undefined, the capability has no effect.
- * @param options.hasEditScheduling Result of hasEditSchedulingCapability.
- *   When it is false, getTools omits the availability write tools.
  * @returns Array of tool definitions
  */
 export function getTools(
   restaurantId: string,
   userRole: string = 'viewer',
-  options: { hasSchedulingOrPayroll?: boolean; hasEditScheduling?: boolean } = {}
+  options: { hasSchedulingOrPayroll?: boolean } = {}
 ): ToolDefinition[] {
   const tools: ToolDefinition[] = [
     // Navigation tools - available to all users
@@ -151,7 +150,7 @@ export function getTools(
     // Sales analysis - available to all users
     {
       name: 'get_sales_summary',
-      description: 'Get sales summary for a time period, including trends and comparisons. order_count is the number of orders (the number the app shows). items_sold_count is the number of items sold (line items), not orders. Use order_count for "how many orders". For specific past periods, use period "custom" with start_date and end_date, or use "last_month" / "last_week".',
+      description: 'Get sales summary for a time period, including trends and comparisons. total_sales is net sales (gross - discounts - refunds), and average_order_value is net sales / order_count. order_count is the number of orders (the number the app shows). items_sold_count is the number of items sold (line items), not orders. Use order_count for "how many orders". For specific past periods, use period "custom" with start_date and end_date, or use "last_month" / "last_week".',
       parameters: {
         type: 'object',
         properties: {
@@ -1017,7 +1016,6 @@ export function getTools(
     if (options.hasSchedulingOrPayroll === false) {
       if (isCapabilityGatedTool(tool.name) || tool.name === 'get_availability') return false;
     }
-    if (options.hasEditScheduling === false && AVAILABILITY_WRITE_TOOLS.includes(tool.name)) return false;
     return true;
   });
 
@@ -1030,22 +1028,10 @@ export function getTools(
 
 /**
  * Tools that change data. The MCP connector marks them as destructive, so
- * Claude asks the user before it calls them. Add every new write tool here.
+ * Claude asks the user before it calls them. This is the same list as
+ * WRITE_TOOL_NAMES (aiWriteTools.ts). Add every new write tool there.
  */
-export const WRITE_TOOLS: readonly string[] = [
-  'batch_categorize_transactions',
-  'batch_categorize_pos_sales',
-  'create_categorization_rule',
-  // Literal names: mcpAvailabilityTools.ts imports this file, so a spread
-  // of AVAILABILITY_WRITE_TOOLS here can run before that module is ready.
-  'update_availability',
-  'add_availability_exception',
-  ...SHIFT_TEMPLATE_WRITE_TOOLS,
-  ...PUBLISH_WRITE_TOOL_NAMES,
-  ...SCHEDULE_WRITE_TOOL_NAMES,
-  // mcpWebToolDefs.ts has no runtime imports, so this spread is safe.
-  ...WEB_WRITE_TOOL_NAMES,
-];
+export const WRITE_TOOLS: readonly string[] = WRITE_TOOL_NAMES;
 
 /**
  * Check if user has permission to use a tool

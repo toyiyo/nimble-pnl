@@ -1401,7 +1401,7 @@ const OpenTradeCard = ({
           <p className="text-xs text-muted-foreground italic">"{trade.reason}"</p>
         )}
         {!expired && refusals && refusals.length > 0 && (
-          <PickupRefusalLine tradeId={trade.id} refusals={refusals} tz={tz} nowMs={nowMs} />
+          <PickupRefusalLine refusals={refusals} tz={tz} nowMs={nowMs} />
         )}
       </div>
       <div className="flex flex-row flex-wrap items-center justify-between gap-2 sm:flex-col sm:items-end">
@@ -1435,7 +1435,6 @@ const OpenTradeCard = ({
 
 // The last pickup refusal of an open trade, with the rest behind "{n} more" (D8)
 interface PickupRefusalLineProps {
-  tradeId: string;
   refusals: readonly TradePickupRefusal[];
   tz: string;
   nowMs: number;
@@ -1447,7 +1446,7 @@ const RefusalTime = ({ at, tz, nowMs }: { at: string; tz: string; nowMs: number 
   </time>
 );
 
-const PickupRefusalLine = ({ tradeId, refusals, tz, nowMs }: PickupRefusalLineProps) => {
+const PickupRefusalLine = ({ refusals, tz, nowMs }: PickupRefusalLineProps) => {
   const [expanded, setExpanded] = useState(false);
   const [last, ...earlier] = refusals;
   const [firstReason, ...otherReasons] = last.reasons;
@@ -1475,7 +1474,7 @@ const PickupRefusalLine = ({ tradeId, refusals, tz, nowMs }: PickupRefusalLinePr
               />
             </button>
           </CollapsibleTrigger>
-          <CollapsibleContent id={`refusals-${tradeId}`}>
+          <CollapsibleContent>
             <ul className="mt-1 space-y-1 border-l border-border/40 pl-3 text-[12px] text-muted-foreground">
               {otherReasons.map((reason, i) => (
                 <li key={`last-${i}`}>
@@ -1527,7 +1526,7 @@ const CancelTradeDialogBody = ({
       <DialogHeader className="px-6 pt-6 pb-4 border-b border-border/40">
         <div className="flex items-center gap-3">
           <div className="h-10 w-10 rounded-xl bg-destructive/10 flex items-center justify-center">
-            <Ban className="h-5 w-5 text-destructive" />
+            <Ban className="h-5 w-5 text-destructive" aria-hidden="true" />
           </div>
           <div>
             <DialogTitle className="text-[17px] font-semibold text-foreground">
@@ -1592,7 +1591,7 @@ const CancelTradeDialogBody = ({
           >
             {isPending ? (
               <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
                 Cancelling…
               </>
             ) : (

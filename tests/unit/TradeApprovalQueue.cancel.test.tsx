@@ -291,6 +291,10 @@ describe('TradeApprovalQueue — pickup refusal line (D8)', () => {
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    // aria-controls must point at the list that the trigger opens.
+    const controlsId = trigger.getAttribute('aria-controls');
+    expect(controlsId).toBeTruthy();
+    expect(document.getElementById(controlsId as string)).toHaveTextContent(/Leo goes past 40 hours\./);
     expect(screen.getByText(/Goes past 40 hours\./)).toBeInTheDocument();
     expect(screen.getByText(/Leo goes past 40 hours\./)).toBeInTheDocument();
   });

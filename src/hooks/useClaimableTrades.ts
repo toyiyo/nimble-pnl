@@ -77,11 +77,14 @@ export function useClaimableTrades(
     });
   }, [failed, isLoading, trades, effectiveNowMs, protection, isExemptFromBlock, employeeId, findings]);
 
+  // A fail-closed source error wins over the marketplace error.
+  const failedError = protectionFailed ? protectionError : findingsFailed ? findingsError : null;
+
   return {
     trades: claimable,
     count: claimable.length,
     loading: isLoading,
-    error: protectionFailed ? protectionError : findingsFailed ? findingsError : enabled ? error : null,
+    error: failedError ?? (enabled ? error : null),
     refetch,
   };
 }

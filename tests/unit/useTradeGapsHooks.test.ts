@@ -100,6 +100,22 @@ describe('shift trade gaps hooks', () => {
       });
     });
 
+    it('refreshes the trade lists after an error', async () => {
+      mockSupabase.rpc.mockResolvedValue({
+        data: { success: false, code: 'trade_not_open', error: 'Only an open trade can be cancelled.' },
+        error: null,
+      });
+      const client = makeClient();
+      const spy = vi.spyOn(client, 'invalidateQueries');
+      const { result } = renderHook(() => useManagerCancelShiftTrade(), {
+        wrapper: wrapperFor(client),
+      });
+
+      await expect(result.current.mutateAsync({ tradeId: 'trade-1' })).rejects.toThrow();
+      expect(spy).toHaveBeenCalledWith({ queryKey: ['shift_trades'] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ['marketplace_trades'] });
+    });
+
     it('toasts the RPC error and sends no notice', async () => {
       mockSupabase.rpc.mockResolvedValue({
         data: { success: false, code: 'trade_not_open', error: 'This trade is no longer open.' },
@@ -316,8 +332,8 @@ describe('shift trade gaps hooks', () => {
       expect(mockToast).toHaveBeenCalledTimes(1);
       const toastArg = mockToast.mock.calls[0][0] as { description: string; variant: string };
       expect(toastArg.variant).toBe('destructive');
-      expect(toastArg.description).toContain(BLOCK.message);
-      expect(toastArg.description).toContain(WARN.message);
+      // The block reason comes first. The warn reason has a label.
+      expect(toastArg.description).toBe(`${BLOCK.message} Warning: ${WARN.message}`);
       expect(spy).toHaveBeenCalledWith({ queryKey: ['trade_pickup_findings'] });
       expect(mockSupabase.functions.invoke).not.toHaveBeenCalled();
     });

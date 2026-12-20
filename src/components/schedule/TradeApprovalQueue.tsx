@@ -49,6 +49,7 @@ import { formatRelativeTime } from '@/lib/reviews/relativeTime';
 import { useShiftProtection } from '@/hooks/useShiftProtection';
 import {
   PolicyWarningError,
+  primaryFinding,
   tradeDeadlineFinding,
   type PolicyFinding,
 } from '@/lib/shiftProtection';
@@ -306,7 +307,7 @@ export const TradeApprovalQueue = ({ now: nowProp }: TradeApprovalQueueProps = {
     }
   }, [confirmTarget, deleteTradeAsync, restaurantId]);
 
-  const handleCancelRemove = useCallback(() => {
+  const closeConfirmDialog = useCallback(() => {
     setConfirmTarget(null);
     setCancelNote('');
   }, []);
@@ -326,7 +327,7 @@ export const TradeApprovalQueue = ({ now: nowProp }: TradeApprovalQueueProps = {
     [nowProp, nowTick]
   );
 
-  const handleCancelTrade = useCallback((trade: ShiftTrade) => {
+  const openCancelTradeDialog = useCallback((trade: ShiftTrade) => {
     setCancelNote('');
     setConfirmTarget({ type: 'cancel', trade });
   }, []);
@@ -603,7 +604,7 @@ export const TradeApprovalQueue = ({ now: nowProp }: TradeApprovalQueueProps = {
                   setOpenSectionExpanded((v) => !v);
                 }
               }}
-              className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring hover:bg-blue-100/50 dark:hover:bg-blue-900/20 transition-colors rounded-t-lg">
+              className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring hover:bg-muted/50 transition-colors rounded-t-lg">
               <div className="flex items-center gap-3">
                 <ShoppingBag className="h-6 w-6 text-blue-600 dark:text-blue-400" />
                 <div className="flex-1">
@@ -692,10 +693,11 @@ export const TradeApprovalQueue = ({ now: nowProp }: TradeApprovalQueueProps = {
                           trade={trade}
                           tz={tz}
                           nowMs={nowMs}
+                          expired={false}
                           refusals={
                             refusalsLoading || refusalsError ? undefined : refusalsByTrade[trade.id]
                           }
-                          onCancel={() => handleCancelTrade(trade)}
+                          onCancel={() => openCancelTradeDialog(trade)}
                           cancelButtonRef={(el) => setCancelBtnRef(trade.id, el)}
                         />
                       ))}
@@ -738,7 +740,7 @@ export const TradeApprovalQueue = ({ now: nowProp }: TradeApprovalQueueProps = {
       {/* Single list-level dialog: cleanup confirm (single or bulk) and manager cancel */}
       <Dialog
         open={confirmTarget !== null}
-        onOpenChange={(open) => !open && !isCancelling && handleCancelRemove()}
+        onOpenChange={(open) => !open && !isCancelling && closeConfirmDialog()}
       >
         <DialogContent
           className="max-w-md max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40"
@@ -751,7 +753,7 @@ export const TradeApprovalQueue = ({ now: nowProp }: TradeApprovalQueueProps = {
               note={cancelNote}
               onNoteChange={setCancelNote}
               isPending={isCancelling}
-              onKeep={handleCancelRemove}
+              onKeep={closeConfirmDialog}
               onConfirm={handleConfirmCancel}
             />
           ) : (
@@ -817,7 +819,7 @@ export const TradeApprovalQueue = ({ now: nowProp }: TradeApprovalQueueProps = {
             <DialogFooter>
               <Button
                 variant="outline"
-                onClick={handleCancelRemove}
+                onClick={closeConfirmDialog}
                 className="h-9 px-4 rounded-lg text-[13px] font-medium"
               >
                 Cancel
@@ -1329,37 +1331,40 @@ const RemoveButton = ({ isRemoving, onClick, variant = 'destructive' }: RemoveBu
 );
 
 // Open Trade Card
-interface OpenTradeCardProps {
+interface OpenTradeCardBaseProps {
   trade: ShiftTrade;
   /** Restaurant time zone for every date on the card. */
   tz: string;
   /** Current time in ms, for the relative refusal time. */
   nowMs: number;
-  /** Whether this trade's shift has already started (past). Default: false. */
-  expired?: boolean;
+}
+
+/** An expired trade: the shift started. The manager can only remove it. */
+interface ExpiredOpenTradeCardProps extends OpenTradeCardBaseProps {
+  expired: true;
   /** Whether a delete is currently in-flight for this specific trade. */
-  isRemoving?: boolean;
-  /** Called when the manager clicks the Remove button (only rendered when expired=true). */
-  onRemove?: () => void;
+  isRemoving: boolean;
+  /** Called when the manager clicks the Remove button. */
+  onRemove: () => void;
+}
+
+/** An active trade: the manager can cancel it and see its pickup refusals. */
+interface ActiveOpenTradeCardProps extends OpenTradeCardBaseProps {
+  // Required, and compared with ===: with strictNullChecks off, a truthiness
+  // check or an optional `false` does not narrow the union.
+  expired: false;
   /** Pickup refusals of this trade, newest first. Undefined while they load or fail. */
   refusals?: readonly TradePickupRefusal[];
-  /** Called when the manager clicks Cancel trade (only rendered when expired=false). */
+  /** Called when the manager clicks Cancel trade. */
   onCancel?: () => void;
   /** Receives the Cancel trade button, for the focus after a cancel. */
   cancelButtonRef?: (el: HTMLButtonElement | null) => void;
 }
 
-const OpenTradeCard = ({
-  trade,
-  tz,
-  nowMs,
-  expired = false,
-  isRemoving = false,
-  onRemove,
-  refusals,
-  onCancel,
-  cancelButtonRef,
-}: OpenTradeCardProps) => {
+type OpenTradeCardProps = ExpiredOpenTradeCardProps | ActiveOpenTradeCardProps;
+
+const OpenTradeCard = (props: OpenTradeCardProps) => {
+  const { trade, tz, nowMs } = props;
   if (!trade.offered_shift || !trade.offered_by) {
     return null;
   }
@@ -1372,22 +1377,22 @@ const OpenTradeCard = ({
 
   return (
     <div className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-lg border p-4 ${
-      expired
+      props.expired
         ? 'border-border/40 bg-muted/20'
         : 'border-blue-200 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/30'
     }`}>
       <div className="flex-1 min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium">{offerer}</span>
+          <span className="text-[14px] font-medium text-foreground">{offerer}</span>
           <span className="text-muted-foreground">•</span>
-          <span className="text-sm text-muted-foreground">{trade.offered_by.position ?? ''}</span>
-          {expired && (
+          <span className="text-[13px] text-muted-foreground">{trade.offered_by.position ?? ''}</span>
+          {props.expired && (
             <Badge variant="outline" className="text-xs text-muted-foreground">
               Expired
             </Badge>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
           <span>{shiftDay}</span>
           <span>
             {shiftStart} - {shiftEnd}
@@ -1400,25 +1405,25 @@ const OpenTradeCard = ({
         {trade.reason && (
           <p className="text-xs text-muted-foreground italic">"{trade.reason}"</p>
         )}
-        {!expired && refusals && refusals.length > 0 && (
-          <PickupRefusalLine refusals={refusals} tz={tz} nowMs={nowMs} />
+        {props.expired === false && props.refusals && props.refusals.length > 0 && (
+          <PickupRefusalLine refusals={props.refusals} tz={tz} nowMs={nowMs} />
         )}
       </div>
       <div className="flex flex-row flex-wrap items-center justify-between gap-2 sm:flex-col sm:items-end">
-        {expired ? (
-          <RemoveButton isRemoving={isRemoving} onClick={onRemove!} />
+        {props.expired === true ? (
+          <RemoveButton isRemoving={props.isRemoving} onClick={props.onRemove} />
         ) : (
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="border-blue-300 text-blue-700 dark:border-blue-600 dark:text-blue-300">
+            <Badge variant="outline" className="border-border/40 text-foreground">
               Open
             </Badge>
-            {onCancel && (
+            {props.onCancel && (
               <Button
-                ref={cancelButtonRef}
+                ref={props.cancelButtonRef}
                 variant="ghost"
                 className="h-9 px-4 rounded-lg text-[13px] font-medium text-destructive hover:text-destructive/80"
                 aria-label={`Cancel trade for ${offerer} on ${shiftDay}`}
-                onClick={onCancel}
+                onClick={props.onCancel}
               >
                 Cancel trade
               </Button>
@@ -1449,7 +1454,10 @@ const RefusalTime = ({ at, tz, nowMs }: { at: string; tz: string; nowMs: number 
 const PickupRefusalLine = ({ refusals, tz, nowMs }: PickupRefusalLineProps) => {
   const [expanded, setExpanded] = useState(false);
   const [last, ...earlier] = refusals;
-  const [firstReason, ...otherReasons] = last.reasons;
+  // The reasons hold the warn findings too. The line shows the block that
+  // stopped the pickup, so a warning never shows as the cause.
+  const firstReason = primaryFinding(last.reasons);
+  const otherReasons = last.reasons.filter((reason) => reason !== firstReason);
   const moreCount = otherReasons.length + earlier.length;
 
   return (

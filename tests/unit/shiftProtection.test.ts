@@ -9,6 +9,8 @@ import {
   tradeDeadlineFinding,
   timeoffNoticeFinding,
   parseShiftProtectionError,
+  parsePolicyFindings,
+  primaryFinding,
   type PolicyFinding,
   type ShiftProtectionSettings,
 } from '@/lib/shiftProtection';
@@ -225,6 +227,61 @@ describe('throwIfPolicyBlocked with pickup_refused', () => {
     expect(caught).toBeInstanceOf(PickupRefusedError);
     expect((caught as PickupRefusedError).reasons).toEqual([]);
     expect((caught as PickupRefusedError).message).toBe('fallback');
+  });
+});
+
+describe('primaryFinding', () => {
+  const warn: PolicyFinding = { rule: 'position_mismatch', mode: 'warn', message: 'warn text' };
+  const block: PolicyFinding = { rule: 'weekly_overtime', mode: 'block', message: 'block text' };
+
+  it('picks the first block finding, also after a warn finding', () => {
+    expect(primaryFinding([warn, block])).toBe(block);
+  });
+
+  it('falls back to the first finding when no finding blocks', () => {
+    expect(primaryFinding([warn])).toBe(warn);
+  });
+
+  it('gives undefined for an empty list', () => {
+    expect(primaryFinding([])).toBeUndefined();
+  });
+
+  it('gives the block reason as the PickupRefusedError message when the error text is missing', () => {
+    let caught: unknown;
+    try {
+      throwIfPolicyBlocked({ success: false, code: 'pickup_refused', reasons: [warn, block] }, 'fallback');
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as PickupRefusedError).message).toBe('block text');
+  });
+});
+
+describe('parsePolicyFindings', () => {
+  it('keeps the valid findings in order', () => {
+    const findings = [
+      { rule: 'overlap', mode: 'block', message: 'a' },
+      { rule: 'weekly_overtime', mode: 'warn', message: 'b' },
+    ];
+    expect(parsePolicyFindings(findings)).toEqual(findings);
+  });
+
+  it('deletes an entry with an unknown rule, a bad mode, or no message', () => {
+    expect(
+      parsePolicyFindings([
+        { rule: 'not_a_rule', mode: 'block', message: 'a' },
+        { rule: 'overlap', mode: 'off', message: 'b' },
+        { rule: 'overlap', mode: 'block' },
+        null,
+        'overlap',
+        { rule: 'overlap', mode: 'block', message: 'kept' },
+      ]),
+    ).toEqual([{ rule: 'overlap', mode: 'block', message: 'kept' }]);
+  });
+
+  it('gives an empty list for a value that is not an array', () => {
+    expect(parsePolicyFindings(null)).toEqual([]);
+    expect(parsePolicyFindings({ rule: 'overlap' })).toEqual([]);
   });
 });
 

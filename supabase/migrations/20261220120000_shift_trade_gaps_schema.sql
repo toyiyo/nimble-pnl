@@ -87,8 +87,11 @@ CREATE POLICY "Employees can view their own pickup refusals"
   );
 
 -- Only SECURITY DEFINER functions write this table. Supabase grants ALL on
--- new tables to anon and authenticated by default, so take the writes back.
-REVOKE INSERT, UPDATE, DELETE ON shift_trade_pickup_refusals FROM anon, authenticated;
+-- new tables to anon and authenticated by default (with TRUNCATE, REFERENCES
+-- and TRIGGER). Take all of them back. Then give SELECT to authenticated
+-- only: the RLS policies above filter the rows.
+REVOKE ALL ON shift_trade_pickup_refusals FROM anon, authenticated;
+GRANT SELECT ON shift_trade_pickup_refusals TO authenticated;
 
 COMMENT ON TABLE shift_trade_pickup_refusals IS
   'One row for each trade and employee: the last pickup refusal and its reasons. Written only by SECURITY DEFINER functions';

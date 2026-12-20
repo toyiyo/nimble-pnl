@@ -23,6 +23,27 @@ export interface PosterTradeProgress {
 
 const FALLBACK_CLAIMANT = 'a teammate';
 
+/** The fields of the accepter rule (design D4). */
+export interface AccepterRuleFields {
+  cancel_reason?: ShiftTradeCancelReason | null;
+  accepted_by_employee_id?: string | null;
+  offered_shift?: { employee_id?: string | null } | null;
+}
+
+/**
+ * True when a reassign cancelled the trade and the shift went to the
+ * accepter (design D4). A manager often moves the shift straight to the
+ * accepter. Then the text must not say "moved to another employee".
+ */
+export function accepterGotShift(trade: AccepterRuleFields): boolean {
+  const holder = trade.offered_shift?.employee_id;
+  return (
+    trade.cancel_reason === 'shift_reassigned' &&
+    !!holder &&
+    holder === trade.accepted_by_employee_id
+  );
+}
+
 /**
  * Derive the poster-facing progress of a shift trade.
  *
@@ -31,11 +52,10 @@ const FALLBACK_CLAIMANT = 'a teammate';
  * accepted_by atomically); the fallback name covers ghost rows where the
  * claimant employee was later deleted (FK is ON DELETE SET NULL).
  */
-export function getPosterTradeProgress(trade: {
+export function getPosterTradeProgress(trade: AccepterRuleFields & {
   status: ShiftTradeStatus;
   accepted_by?: { name: string } | null;
   manager_note?: string | null;
-  cancel_reason?: ShiftTradeCancelReason | null;
 }): PosterTradeProgress {
   const claimant = trade.accepted_by?.name ?? FALLBACK_CLAIMANT;
   const claimedLabel = `Claimed by ${claimant}`;
@@ -100,7 +120,9 @@ export function getPosterTradeProgress(trade: {
             { key: 'review', label: 'Cancelled', state: 'rejected' },
             { key: 'transferred', label: 'Transferred', state: 'upcoming' },
           ],
-          summary: CANCEL_REASON_LABELS[trade.cancel_reason],
+          summary: accepterGotShift(trade)
+            ? `A manager gave this shift to ${claimant}.`
+            : CANCEL_REASON_LABELS[trade.cancel_reason],
           outcome: 'cancelled',
         };
       }
@@ -134,14 +156,19 @@ export function getPosterTradeProgress(trade: {
 
 /**
  * Claimant-facing one-line status. The claimant sees a binary outcome, not the
- * pipeline, so no stepper. A server cancel shows its reason. Other
- * unreachable statuses return '' so callers can render nothing.
+ * pipeline, so no stepper. A server cancel shows its reason. When the
+ * reassign gave the shift to the claimant, the line says so (design D4).
+ * Other unreachable statuses return '' so callers can render nothing.
  */
 export function getClaimantTradeStatusLine(
   status: ShiftTradeStatus,
   cancelReason?: ShiftTradeCancelReason | null,
+  accepterHasShift = false,
 ): string {
-  if (status === 'cancelled' && cancelReason) return CANCEL_REASON_LABELS[cancelReason];
+  if (status === 'cancelled' && cancelReason) {
+    if (cancelReason === 'shift_reassigned' && accepterHasShift) return 'The shift is now yours.';
+    return CANCEL_REASON_LABELS[cancelReason];
+  }
   switch (status) {
     case 'pending_approval':
       return 'Awaiting manager approval';

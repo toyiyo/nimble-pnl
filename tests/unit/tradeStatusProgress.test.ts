@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  accepterGotShift,
   getPosterTradeProgress,
   getClaimantTradeStatusLine,
 } from '@/lib/tradeStatusProgress';
@@ -156,5 +157,54 @@ describe('cancel reasons', () => {
 
   it('accepter: a cancel with no reason stays empty', () => {
     expect(getClaimantTradeStatusLine('cancelled', null)).toBe('');
+  });
+});
+
+describe('the accepter rule of a reassign (D4)', () => {
+  const reassignedToAccepter = {
+    status: 'cancelled' as const,
+    cancel_reason: 'shift_reassigned' as const,
+    accepted_by: CLAIMANT,
+    accepted_by_employee_id: 'emp-b',
+    offered_shift: { employee_id: 'emp-b' },
+  };
+
+  it('is true when the shift holder is the accepter', () => {
+    expect(accepterGotShift(reassignedToAccepter)).toBe(true);
+  });
+
+  it('is false when the shift moved to a third employee', () => {
+    expect(accepterGotShift({ ...reassignedToAccepter, offered_shift: { employee_id: 'emp-c' } })).toBe(false);
+  });
+
+  it('is false with no accepter or no holder', () => {
+    expect(accepterGotShift({ ...reassignedToAccepter, accepted_by_employee_id: null })).toBe(false);
+    expect(accepterGotShift({ ...reassignedToAccepter, offered_shift: { employee_id: null } })).toBe(false);
+    expect(accepterGotShift({ ...reassignedToAccepter, offered_shift: null })).toBe(false);
+  });
+
+  it('is false for a manager cancel', () => {
+    expect(accepterGotShift({ ...reassignedToAccepter, cancel_reason: 'manager' })).toBe(false);
+  });
+
+  it('poster: shows "A manager gave this shift to {accepter}."', () => {
+    const p = getPosterTradeProgress(reassignedToAccepter);
+    expect(p.summary).toBe('A manager gave this shift to Jordan.');
+    expect(p.outcome).toBe('cancelled');
+  });
+
+  it('poster: a reassign to a third employee keeps the reassign text', () => {
+    const p = getPosterTradeProgress({ ...reassignedToAccepter, offered_shift: { employee_id: 'emp-c' } });
+    expect(p.summary).toBe('Shift moved to another employee');
+  });
+
+  it('accepter: shows "The shift is now yours."', () => {
+    expect(getClaimantTradeStatusLine('cancelled', 'shift_reassigned', true)).toBe(
+      'The shift is now yours.',
+    );
+  });
+
+  it('accepter: the flag does not change a manager cancel', () => {
+    expect(getClaimantTradeStatusLine('cancelled', 'manager', true)).toBe('Cancelled by a manager');
   });
 });

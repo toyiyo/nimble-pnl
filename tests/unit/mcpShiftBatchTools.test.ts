@@ -554,6 +554,17 @@ describe('list_shift_trades reasons (D9)', () => {
     expect(call?.args.p_per_trade).toBe(3);
     expect([...(call?.args.p_trade_ids as string[])].sort()).toEqual(trades.map((t) => t.id).sort());
   });
+
+  it('returns the trades with a note when the refusals read fails', async () => {
+    const { ctx } = setupWithOpenTrade({
+      get_trade_pickup_refusals: () => ({ data: null, error: { message: 'timeout' } }),
+    });
+    const data = await ok('list_shift_trades', { status: 'all' }, ctx);
+    const trades = data.trades as Row[];
+    expect(trades.length).toBeGreaterThan(0);
+    expect(trades.every((t) => t.pickup_refusals === null)).toBe(true);
+    expect(data.pickup_refusals_note).toBe('The pickup refusals did not load. Try again later.');
+  });
 });
 
 describe('the trade text of an employee change (D9)', () => {

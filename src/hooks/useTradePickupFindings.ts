@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { supabase } from '@/integrations/supabase/client';
 
-import type { PolicyFinding } from '@/lib/shiftProtection';
+import { parsePolicyFindings, type PolicyFinding } from '@/lib/shiftProtection';
 
 /** The RPC accepts at most 100 trade ids (D2c). */
 export const PICKUP_FINDINGS_MAX_IDS = 100;
@@ -27,10 +27,6 @@ export function soonestTradeIds(
     )
     .slice(0, limit)
     .map((t) => t.id);
-}
-
-function toFindings(value: unknown): PolicyFinding[] {
-  return Array.isArray(value) ? (value as PolicyFinding[]) : [];
 }
 
 /**
@@ -61,7 +57,7 @@ export function useTradePickupFindings(
       if (error) throw error;
       const map: Record<string, PolicyFinding[]> = {};
       for (const row of data ?? []) {
-        map[row.trade_id] = toFindings(row.findings);
+        map[row.trade_id] = parsePolicyFindings(row.findings);
       }
       return map;
     },

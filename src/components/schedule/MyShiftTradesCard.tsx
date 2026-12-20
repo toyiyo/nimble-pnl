@@ -20,6 +20,7 @@ import { TentativeDraftBadge } from '@/components/schedule/TentativeDraftBadge';
 import type { ShiftTrade } from '@/hooks/useShiftTrades';
 
 import {
+  accepterGotShift,
   getPosterTradeProgress,
   getClaimantTradeStatusLine,
   type PosterTradeProgress,
@@ -245,7 +246,11 @@ export const MyShiftTradesCard = ({
               Claimed by you
             </h3>
             {claimedByMe.map((trade) => {
-              const statusLine = getClaimantTradeStatusLine(trade.status, trade.cancel_reason);
+              const statusLine = getClaimantTradeStatusLine(
+                trade.status,
+                trade.cancel_reason,
+                accepterGotShift(trade),
+              );
               return (
                 <div
                   key={trade.id}

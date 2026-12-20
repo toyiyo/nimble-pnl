@@ -210,7 +210,7 @@ DECLARE
   v_warnings jsonb := '[]'::jsonb;
   v_extra jsonb;
 BEGIN
-  -- Verify caller is the manager specified
+  -- Check that the caller is the manager in p_manager_user_id
   IF p_manager_user_id != auth.uid() THEN
     RETURN jsonb_build_object('success', false, 'error', 'Unauthorized');
   END IF;

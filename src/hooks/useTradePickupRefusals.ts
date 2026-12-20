@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { supabase } from '@/integrations/supabase/client';
 
-import type { PolicyFinding } from '@/lib/shiftProtection';
+import { parsePolicyFindings, type PolicyFinding } from '@/lib/shiftProtection';
 
 /** The RPC accepts at most 200 trade ids (D2b). */
 export const PICKUP_REFUSALS_MAX_IDS = 200;
@@ -49,7 +49,7 @@ export function useTradePickupRefusals(
       for (const row of data ?? []) {
         const refusal: TradePickupRefusal = {
           ...row,
-          reasons: Array.isArray(row.reasons) ? (row.reasons as unknown as PolicyFinding[]) : [],
+          reasons: parsePolicyFindings(row.reasons),
         };
         (map[row.trade_id] ??= []).push(refusal);
       }

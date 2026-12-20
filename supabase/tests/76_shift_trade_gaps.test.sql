@@ -149,8 +149,12 @@ SELECT ok(
 
 SELECT ok(
   NOT has_table_privilege('authenticated', 'public.shift_trade_pickup_refusals', 'UPDATE')
-  AND NOT has_table_privilege('authenticated', 'public.shift_trade_pickup_refusals', 'DELETE'),
-  'authenticated cannot update or delete shift_trade_pickup_refusals'
+  AND NOT has_table_privilege('authenticated', 'public.shift_trade_pickup_refusals', 'DELETE')
+  AND NOT has_table_privilege('authenticated', 'public.shift_trade_pickup_refusals', 'TRUNCATE')
+  AND NOT has_table_privilege('anon', 'public.shift_trade_pickup_refusals', 'TRUNCATE')
+  AND NOT has_table_privilege('anon', 'public.shift_trade_pickup_refusals', 'SELECT')
+  AND has_table_privilege('authenticated', 'public.shift_trade_pickup_refusals', 'SELECT'),
+  'only SELECT for authenticated on shift_trade_pickup_refusals'
 );
 
 SET LOCAL role = 'authenticated';

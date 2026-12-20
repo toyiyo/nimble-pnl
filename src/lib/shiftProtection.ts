@@ -62,6 +62,45 @@ export interface PolicyFinding {
   message: string;
 }
 
+const PROTECTION_RULES: ReadonlySet<string> = new Set<ProtectionRule>([
+  'trade_deadline',
+  'timeoff_notice',
+  'timeoff_sameday',
+  'coverage_floor',
+  'shift_started',
+  'overlap',
+  'timeoff_conflict',
+  'position_mismatch',
+  'weekly_overtime',
+  'shift_reassigned',
+]);
+
+function isPolicyFinding(value: unknown): value is PolicyFinding {
+  if (typeof value !== 'object' || value === null) return false;
+  const { rule, mode, message } = value as Record<string, unknown>;
+  return (
+    typeof rule === 'string' &&
+    PROTECTION_RULES.has(rule) &&
+    (mode === 'warn' || mode === 'block') &&
+    typeof message === 'string'
+  );
+}
+
+/**
+ * Parse a jsonb finding array from an RPC. The function deletes each entry
+ * with an unknown rule, a mode other than warn or block, or no message.
+ * A value that is not an array gives an empty list. The server enforces
+ * the rules, so a dropped entry changes only the display.
+ */
+export function parsePolicyFindings(value: unknown): PolicyFinding[] {
+  return Array.isArray(value) ? value.filter(isPolicyFinding) : [];
+}
+
+/** The first block finding, else the first finding. Undefined for an empty list. */
+export function primaryFinding(findings: readonly PolicyFinding[]): PolicyFinding | undefined {
+  return findings.find((finding) => finding.mode === 'block') ?? findings[0];
+}
+
 /**
  * Deadline check for a trade post or accept. Returns a finding when the
  * shift starts inside the deadline window. The boundary instant flags,
@@ -206,7 +245,7 @@ export function throwIfPolicyBlocked(
   if (result?.code === 'pickup_refused') {
     const reasons = result.reasons ?? [];
     throw new PickupRefusedError(
-      result.error || reasons[0]?.message || fallbackMessage,
+      result.error || primaryFinding(reasons)?.message || fallbackMessage,
       reasons,
     );
   }

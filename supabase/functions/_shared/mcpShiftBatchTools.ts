@@ -394,12 +394,17 @@ function tradeView(trade: Row, shift: Row | undefined, names: Map<string, string
 /**
  * D9: the newest pickup refusals of each trade (get_trade_pickup_refusals, D2b):
  * the employee, the time in the restaurant zone, the attempts, and the reasons.
+ * Returns null when the read fails. The refusals are extra data, so an error
+ * here must not take away the trade list.
  */
-async function pickupRefusals(ctx: WebToolContext, tradeIds: string[]): Promise<Map<string, Row[]>> {
+async function pickupRefusals(ctx: WebToolContext, tradeIds: string[]): Promise<Map<string, Row[]> | null> {
   const out = new Map<string, Row[]>();
   if (tradeIds.length === 0) return out;
   const res = await ctx.supabase.rpc('get_trade_pickup_refusals', { p_trade_ids: tradeIds, p_per_trade: REFUSALS_PER_TRADE });
-  if (res.error) failFromRpc(res.error, 'get_trade_pickup_refusals');
+  if (res.error) {
+    console.error('[list_shift_trades] get_trade_pickup_refusals failed:', res.error.message);
+    return null;
+  }
   for (const r of (Array.isArray(res.data) ? res.data : []) as Row[]) {
     const list = out.get(String(r.trade_id)) ?? [];
     list.push({
@@ -453,9 +458,10 @@ async function listShiftTrades(args: Row, ctx: WebToolContext): Promise<ToolResu
       status,
       count: shown.length,
       has_more: trades.length > limit,
+      ...(refusals ? {} : { pickup_refusals_note: 'The pickup refusals did not load. Try again later.' }),
       trades: shown.map((t) => ({
         ...tradeView(t, shiftById.get(String(t.offered_shift_id)), names, ctx.tz),
-        pickup_refusals: refusals.get(String(t.id)) ?? [],
+        pickup_refusals: refusals ? (refusals.get(String(t.id)) ?? []) : null,
       })),
     },
   };

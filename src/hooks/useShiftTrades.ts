@@ -30,6 +30,8 @@ export interface ShiftTrade {
   // Relations
   offered_shift?: {
     id: string;
+    // The current holder of the shift. Only useMyTradeActivity selects it.
+    employee_id?: string | null;
     start_time: string;
     end_time: string;
     position: string;
@@ -226,8 +228,8 @@ export const useShiftTrades = (
   };
 };
 
-/** Statuses shown in the "My shift trades" activity view. `cancelled` is
- * deliberately excluded — the poster withdrew it themselves. The
+/** Statuses shown in the "My shift trades" activity view. The list does
+ * not include `cancelled`: the poster withdrew the trade. The
  * exceptions: an AUTO-EXPIRED trade (cancelled + manager_note
  * 'auto_expired', set only by expire_stale_shift_trades), and a cancel by a
  * manager or by a shift reassign (cancel_reason). The parties must see why
@@ -285,6 +287,7 @@ export const useMyTradeActivity = (
           updated_at,
           offered_shift:shifts!offered_shift_id(
             id,
+            employee_id,
             start_time,
             end_time,
             position,
@@ -447,16 +450,26 @@ export const useCreateShiftTradeForEmployee = () => {
 };
 
 /**
- * Hook to accept a shift trade (employee accepting marketplace or directed trade)
+ * A pickup refusal lists every reason. The block reasons come first. The
+ * warn reasons follow under a "Warning:" label, because they did not stop
+ * the accept. Another error shows its message.
  */
-/** A pickup refusal lists every reason. Another error shows its message. */
 const acceptErrorDescription = (error: Error): string => {
-  if (error instanceof PickupRefusedError && error.reasons.length > 0) {
-    return error.reasons.map((reason) => reason.message).join(' ');
+  if (!(error instanceof PickupRefusedError) || error.reasons.length === 0) {
+    return error.message;
   }
-  return error.message;
+  const messagesOf = (mode: 'block' | 'warn') =>
+    error.reasons.filter((reason) => reason.mode === mode).map((reason) => reason.message);
+  const blocks = messagesOf('block');
+  const warnings = messagesOf('warn');
+  const parts = [blocks.length > 0 ? blocks.join(' ') : error.message];
+  if (warnings.length > 0) parts.push(`Warning: ${warnings.join(' ')}`);
+  return parts.join(' ');
 };
 
+/**
+ * Hook to accept a shift trade (employee accepting marketplace or directed trade)
+ */
 export const useAcceptShiftTrade = () => {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -665,6 +678,9 @@ export const useManagerCancelShiftTrade = () => {
       toast({ title: 'Trade cancelled' });
     },
     onError: (error: Error) => {
+      // The usual cause is a trade that changed (trade_not_open). Refresh the
+      // list, so the card does not show a stale Open trade.
+      invalidateShiftTradeQueries(queryClient);
       toast({
         title: 'Cannot cancel trade',
         description: error.message,

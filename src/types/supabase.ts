@@ -7692,6 +7692,82 @@ export type Database = {
           },
         ]
       }
+      shift_trade_pickup_refusals: {
+        Row: {
+          attempts: number
+          created_at: string
+          employee_id: string
+          id: string
+          reasons: Json
+          restaurant_id: string
+          trade_id: string
+          updated_at: string
+        }
+        Insert: {
+          attempts?: number
+          created_at?: string
+          employee_id: string
+          id?: string
+          reasons: Json
+          restaurant_id: string
+          trade_id: string
+          updated_at?: string
+        }
+        Update: {
+          attempts?: number
+          created_at?: string
+          employee_id?: string
+          id?: string
+          reasons?: Json
+          restaurant_id?: string
+          trade_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_trade_id_fkey"
+            columns: ["trade_id"]
+            isOneToOne: false
+            referencedRelation: "shift_trades"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       shift_trade_reminders: {
         Row: {
           id: string
@@ -7734,6 +7810,7 @@ export type Database = {
       shift_trades: {
         Row: {
           accepted_by_employee_id: string | null
+          cancel_reason: string | null
           created_at: string | null
           id: string
           manager_note: string | null
@@ -7750,6 +7827,7 @@ export type Database = {
         }
         Insert: {
           accepted_by_employee_id?: string | null
+          cancel_reason?: string | null
           created_at?: string | null
           id?: string
           manager_note?: string | null
@@ -7766,6 +7844,7 @@ export type Database = {
         }
         Update: {
           accepted_by_employee_id?: string | null
+          cancel_reason?: string | null
           created_at?: string | null
           id?: string
           manager_note?: string | null
@@ -9026,6 +9105,8 @@ export type Database = {
           trade_auto_expire: boolean
           trade_deadline_hours: number
           trade_deadline_mode: string
+          trade_overtime_mode: string
+          trade_position_mode: string
           updated_at: string
         }
         Insert: {
@@ -9049,6 +9130,8 @@ export type Database = {
           trade_auto_expire?: boolean
           trade_deadline_hours?: number
           trade_deadline_mode?: string
+          trade_overtime_mode?: string
+          trade_position_mode?: string
           updated_at?: string
         }
         Update: {
@@ -9072,6 +9155,8 @@ export type Database = {
           trade_auto_expire?: boolean
           trade_deadline_hours?: number
           trade_deadline_mode?: string
+          trade_overtime_mode?: string
+          trade_position_mode?: string
           updated_at?: string
         }
         Relationships: [
@@ -12498,6 +12583,13 @@ export type Database = {
           role: string
         }[]
       }
+      get_my_trade_pickup_findings: {
+        Args: { p_trade_ids: string[] }
+        Returns: {
+          findings: Json
+          trade_id: string
+        }[]
+      }
       get_open_shifts: {
         Args: {
           p_restaurant_id: string
@@ -12754,6 +12846,17 @@ export type Database = {
           sale_count: number
         }[]
       }
+      get_trade_pickup_refusals: {
+        Args: { p_per_trade?: number; p_trade_ids: string[] }
+        Returns: {
+          attempts: number
+          employee_id: string
+          employee_name: string
+          reasons: Json
+          trade_id: string
+          updated_at: string
+        }[]
+      }
       get_uncovered_bank_patterns: {
         Args: { p_limit?: number; p_restaurant_id: string }
         Returns: {
@@ -12910,6 +13013,10 @@ export type Database = {
           p_severity?: string
         }
         Returns: undefined
+      }
+      manager_cancel_shift_trade: {
+        Args: { p_manager_note?: string; p_trade_id: string }
+        Returns: Json
       }
       mark_as_transfer: {
         Args: { p_transaction_id_1: string; p_transaction_id_2: string }
@@ -13584,6 +13691,30 @@ export type Database = {
           p_tz: string
         }
         Returns: number
+      }
+      shift_trade_pickup_findings: {
+        Args: {
+          p_employee_id: string
+          p_include_deadline?: boolean
+          p_trade_id: string
+        }
+        Returns: Json
+      }
+      shift_trade_pickup_findings_eval: {
+        Args: {
+          p_employee: Database["public"]["Tables"]["employees"]["Row"]
+          p_include_deadline: boolean
+          p_settings: Database["public"]["Tables"]["staffing_settings"]["Row"]
+          p_shift: Database["public"]["Tables"]["shifts"]["Row"]
+          p_threshold_hours: number
+          p_trade: Database["public"]["Tables"]["shift_trades"]["Row"]
+          p_tz: string
+        }
+        Returns: Json
+      }
+      shift_trade_pickup_restaurant_values: {
+        Args: { p_restaurant_id: string }
+        Returns: Record<string, unknown>
       }
       show_limit: { Args: never; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }

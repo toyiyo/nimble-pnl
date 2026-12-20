@@ -18,6 +18,8 @@ export interface ShiftTrade {
   target_employee_id: string | null;
   accepted_by_employee_id: string | null;
   status: 'open' | 'pending_approval' | 'approved' | 'rejected' | 'cancelled';
+  // Why a trade is cancelled. NULL for other statuses and for a cancel by the offerer.
+  cancel_reason?: 'manager' | 'shift_reassigned' | null;
   reason: string | null;
   manager_note: string | null;
   reviewed_by: string | null;

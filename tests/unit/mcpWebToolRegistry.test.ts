@@ -185,8 +185,10 @@ describe('wiring', () => {
     expect(source).toMatch(/else if \(isWebTool\(tool_name\)\)\s*\{\s*result = await runWebTool\(/);
   });
 
-  it('keeps the web tools out of the in-app chat', () => {
-    expect(read('supabase/functions/ai-chat-stream/index.ts')).toMatch(/!isWebTool\(tool\.name\)/);
+  it('gives the web tools to the in-app chat through the capability filter', () => {
+    const src = read('supabase/functions/ai-chat-stream/index.ts');
+    expect(src).not.toMatch(/isWebTool/);
+    expect(src).toMatch(/filterToolsByCapabilities\(/);
   });
 });
 

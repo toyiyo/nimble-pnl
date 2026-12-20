@@ -1,7 +1,9 @@
 /**
  * The MCP shift batch and trade tools: swap_shifts, batch_update_shifts,
- * list_shift_trades, approve_shift_trade, and decline_shift_trade.
- * Design: docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md D10, D11.
+ * list_shift_trades, approve_shift_trade, decline_shift_trade, and
+ * cancel_shift_trade.
+ * Design: docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md D10, D11,
+ * and docs/superpowers/specs/2026-12-20-shift-trade-gaps-design.md D4, D9.
  *
  * The preview applies all the changes to one shift set, then checks each
  * changed shift. So two shifts that swap at the same time do not show a
@@ -32,6 +34,7 @@ import {
   shiftSetConflicts,
   ShiftWriteError,
   sideOf,
+  tradeDetail,
   weeksOf,
   type ShiftForWrite,
   type ShiftSide,
@@ -54,16 +57,17 @@ import {
   type ToolResult,
   type WebToolContext,
 } from './mcpWriteFlow.ts';
+import { notifyTrade, sendWithdrawnNotices } from './mcpTradeNotices.ts';
 import { MAX_BATCH_CHANGES, TRADE_LIST_DEFAULT, TRADE_LIST_MAX, TRADE_STATUSES } from './mcpWebToolLimits.ts';
 
 /** The most changes of one batch_update_shifts call (design D10). */
 export { MAX_BATCH_CHANGES };
-/** The trade notifier gets this long. The trade is saved before the call. */
-const NOTIFY_TIMEOUT_MS = 8_000;
 const CHANGE_KEYS = ['employee_id', 'start', 'end', 'break', 'position', 'notes'];
 const TRADE_COLUMNS =
   'id, status, offered_shift_id, offered_by_employee_id, accepted_by_employee_id, target_employee_id, reason, ' +
-  'manager_note, created_at, updated_at';
+  'manager_note, cancel_reason, created_at, updated_at';
+/** D9: the newest pickup refusals that list_shift_trades shows for each trade. */
+const REFUSALS_PER_TRADE = 3;
 const PENDING_NOTE =
   'A change to a published shift is in the change log. Nobody gets a notification now. publish_week sends them.';
 
@@ -87,7 +91,12 @@ interface PlannedChange {
  * The conflicts and the labor of a set of changes that apply at one time.
  * Each conflict is marked new when the shift did not have it before.
  */
-async function planPreview(ctx: WebToolContext, changes: PlannedChange[]) {
+async function planPreview(
+  ctx: WebToolContext,
+  changes: PlannedChange[],
+  /** The trade that the approve preview approves. It is not a conflict of its own approval. */
+  ownTradeId?: string,
+) {
   const { supabase, restaurantId, tz } = ctx;
   const ids = changes.map((c) => c.original.id);
   const befores = changes.map((c) => sideOf(c.original));
@@ -129,13 +138,13 @@ async function planPreview(ctx: WebToolContext, changes: PlannedChange[]) {
       ...shiftSetConflicts(setAfter, id, employees, weeks, tz),
       ...rpcFor(c.after, id),
       ...trades
-        .filter((t) => t.offered_shift_id === id)
+        .filter((t) => t.offered_shift_id === id && t.id !== ownTradeId)
         .map((t) => ({
           type: 'open_trade' as const,
           employee_id: before.employee_id,
           other_id: t.id,
           shift_id: id,
-          detail: `the ${t.status} trade ${t.id} stays with the current holder`,
+          detail: tradeDetail(t, c.after.employee_id !== before.employee_id ? 'move' : 'keep'),
         })),
     ];
     const conflicts: MarkedConflict[] = diffConflicts(conflictsBefore, conflictsAfter);
@@ -297,6 +306,9 @@ async function batchUpdateShifts(args: Row, ctx: WebToolContext): Promise<ToolRe
       // preview gives STALE_PREVIEW here, and the RPC gives PT409 for a change
       // after this read.
       const changes = await planBatch(ctx, items, rows);
+      // D4: the trades that a change of employee cancels. Read before the write.
+      const moved = changes.filter((c) => c.setsEmployee).map((c) => c.original.id);
+      const tradeIds = (await loadOpenTrades(ctx.supabase, ctx.restaurantId, moved)).map((t) => t.id);
       const payload = changes.map((c) => ({
         id: c.original.id,
         expected_updated_at: stampOf(rows, c.original.id),
@@ -312,6 +324,7 @@ async function batchUpdateShifts(args: Row, ctx: WebToolContext): Promise<ToolRe
         p_changes: payload,
       });
       if (res.error) failFromRpc(res.error, 'mcp_batch_update_shifts');
+      const tradeNotices = await sendWithdrawnNotices(ctx.supabase, ctx.restaurantId, tradeIds);
       return {
         tz: ctx.tz,
         updated: payload.length,
@@ -319,6 +332,7 @@ async function batchUpdateShifts(args: Row, ctx: WebToolContext): Promise<ToolRe
         notifications: changes.some((c) => c.original.is_published)
           ? { status: 'pending', note: PENDING_NOTE }
           : { status: 'not_needed' },
+        ...(tradeNotices.length > 0 ? { trade_notices: tradeNotices } : {}),
       };
     },
   });
@@ -357,6 +371,7 @@ function tradeView(trade: Row, shift: Row | undefined, names: Map<string, string
   return {
     id: trade.id,
     status: trade.status,
+    cancel_reason: trade.cancel_reason ?? null,
     offered_by: person(trade.offered_by_employee_id),
     accepted_by: person(trade.accepted_by_employee_id),
     target_employee: person(trade.target_employee_id),
@@ -374,6 +389,28 @@ function tradeView(trade: Row, shift: Row | undefined, names: Map<string, string
       : null,
     created_at: typeof trade.created_at === 'string' ? showTime(trade.created_at, tz) : null,
   };
+}
+
+/**
+ * D9: the newest pickup refusals of each trade (get_trade_pickup_refusals, D2b):
+ * the employee, the time in the restaurant zone, the attempts, and the reasons.
+ */
+async function pickupRefusals(ctx: WebToolContext, tradeIds: string[]): Promise<Map<string, Row[]>> {
+  const out = new Map<string, Row[]>();
+  if (tradeIds.length === 0) return out;
+  const res = await ctx.supabase.rpc('get_trade_pickup_refusals', { p_trade_ids: tradeIds, p_per_trade: REFUSALS_PER_TRADE });
+  if (res.error) failFromRpc(res.error, 'get_trade_pickup_refusals');
+  for (const r of (Array.isArray(res.data) ? res.data : []) as Row[]) {
+    const list = out.get(String(r.trade_id)) ?? [];
+    list.push({
+      employee: { id: r.employee_id, name: r.employee_name ?? null },
+      at: typeof r.updated_at === 'string' ? showTime(r.updated_at, ctx.tz) : null,
+      attempts: r.attempts,
+      reasons: r.reasons ?? [],
+    });
+    out.set(String(r.trade_id), list);
+  }
+  return out;
 }
 
 async function listShiftTrades(args: Row, ctx: WebToolContext): Promise<ToolResult> {
@@ -405,7 +442,10 @@ async function listShiftTrades(args: Row, ctx: WebToolContext): Promise<ToolResu
     }
   }
   for (const s of shifts) people.add(String(s.employee_id));
-  const names = await employeeNames(ctx, [...people]);
+  const [names, refusals] = await Promise.all([
+    employeeNames(ctx, [...people]),
+    pickupRefusals(ctx, shown.map((t) => String(t.id))),
+  ]);
   return {
     ok: true,
     data: {
@@ -413,7 +453,10 @@ async function listShiftTrades(args: Row, ctx: WebToolContext): Promise<ToolResu
       status,
       count: shown.length,
       has_more: trades.length > limit,
-      trades: shown.map((t) => tradeView(t, shiftById.get(String(t.offered_shift_id)), names, ctx.tz)),
+      trades: shown.map((t) => ({
+        ...tradeView(t, shiftById.get(String(t.offered_shift_id)), names, ctx.tz),
+        pickup_refusals: refusals.get(String(t.id)) ?? [],
+      })),
     },
   };
 }
@@ -432,10 +475,35 @@ function requirePending(trade: Row): void {
   }
 }
 
-/** The answer of approve_shift_trade or reject_shift_trade. They give `{ success, error | code }`. */
+const STALE_TRADE = 'The trade changed after the preview. Run the preview again.';
+
+/**
+ * The answer of approve_shift_trade, reject_shift_trade, or
+ * manager_cancel_shift_trade. They give `{ success, error | code }`. A `code`
+ * maps first (trade gaps D9). The message rules stay for an answer with no code.
+ */
 function checkTradeAnswer(data: unknown): void {
   const answer = (isPlainObject(data) ? data : {}) as Row;
   if (answer.success === true) return;
+  switch (answer.code) {
+    case 'trade_not_open':
+    case 'trade_changed':
+      fail('STALE_PREVIEW', STALE_TRADE);
+      break;
+    case 'shift_reassigned':
+      fail('SHIFT_REASSIGNED', 'This shift now belongs to another employee. The trade is cancelled.');
+      break;
+    case 'trade_not_found':
+      fail('NOT_FOUND', String(answer.error ?? 'Trade not found'));
+      break;
+    case 'unauthorized':
+    case 'not_authenticated':
+      fail('TOOL_PERMISSION_DENIED', String(answer.error ?? 'Unauthorized'));
+      break;
+    case 'invalid_note':
+      fail('INVALID_ARGUMENTS', String(answer.error ?? 'The manager note is not valid.'));
+      break;
+  }
   if (answer.code === 'policy_warning') {
     fail(
       'POLICY_WARNING',
@@ -446,43 +514,8 @@ function checkTradeAnswer(data: unknown): void {
   const message = String(answer.error ?? 'The trade RPC failed.');
   if (/unauthorized/i.test(message)) fail('TOOL_PERMISSION_DENIED', message);
   if (/not found/i.test(message)) fail('NOT_FOUND', message);
-  if (/not pending/i.test(message)) fail('STALE_PREVIEW', 'The trade changed after the preview. Run the preview again.');
+  if (/not pending/i.test(message)) fail('STALE_PREVIEW', STALE_TRADE);
   fail('TRADE_FAILED', message);
-}
-
-interface NotifyResult {
-  /** no_email: the notifier answered, but sent and failed no email (for example, email is off). */
-  notification: 'sent' | 'partial' | 'failed' | 'no_email';
-  emails?: { sent: number; failed: number };
-}
-
-/**
- * The trade notifier, as useShiftTrades.ts calls it. A failure does not undo
- * the trade. The notifier answers HTTP 200 also when an email fails, so the
- * result reads `email_sent` and `email_failed`.
- */
-async function notifyTrade(supabase: Client, tradeId: string, action: 'approved' | 'rejected'): Promise<NotifyResult> {
-  try {
-    const { data, error } = await supabase.functions.invoke('send-shift-trade-notification', {
-      body: { tradeId, action },
-      signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
-    });
-    if (error) {
-      console.error(`[mcp] trade ${tradeId} ${action}: the notification failed`, error);
-      return { notification: 'failed' };
-    }
-    const answer = isPlainObject(data) ? data : {};
-    if (typeof answer.email_sent !== 'number' || typeof answer.email_failed !== 'number') return { notification: 'sent' };
-    const emails = { sent: answer.email_sent, failed: answer.email_failed };
-    // Zero failures is not proof of a send: with no attempt, say so.
-    if (emails.sent === 0 && emails.failed === 0) return { notification: 'no_email', emails };
-    if (emails.failed === 0) return { notification: 'sent', emails };
-    console.error(`[mcp] trade ${tradeId} ${action}: ${emails.failed} of ${emails.sent + emails.failed} emails failed`, emails);
-    return { notification: emails.sent === 0 ? 'failed' : 'partial', emails };
-  } catch (err) {
-    console.error(`[mcp] trade ${tradeId} ${action}: the notification failed`, err);
-    return { notification: 'failed' };
-  }
 }
 
 async function approveShiftTrade(args: Row, ctx: WebToolContext): Promise<ToolResult> {
@@ -508,9 +541,11 @@ async function approveShiftTrade(args: Row, ctx: WebToolContext): Promise<ToolRe
     tokenIds: null,
     preview: async () => {
       const { trade, shift, accepter } = await load();
-      const out = await planPreview(ctx, [
-        { original: shift, after: { ...sideOf(shift), employee_id: accepter }, setsEmployee: true },
-      ]);
+      const out = await planPreview(
+        ctx,
+        [{ original: shift, after: { ...sideOf(shift), employee_id: accepter }, setsEmployee: true }],
+        tradeId,
+      );
       const names = new Map([...out.employees].map(([id, e]) => [id, e.name]));
       return {
         rows: [
@@ -583,15 +618,7 @@ async function declineShiftTrade(args: Row, ctx: WebToolContext): Promise<ToolRe
     preview: async () => {
       const trade = await loadTrade(ctx, tradeId);
       requirePending(trade);
-      const shift = must<Row | null>(
-        await ctx.supabase
-          .from('shifts')
-          .select('id, employee_id, start_time, end_time, position')
-          .eq('restaurant_id', ctx.restaurantId)
-          .eq('id', String(trade.offered_shift_id))
-          .maybeSingle(),
-        'the trade shift',
-      );
+      const shift = await tradeShift(ctx, trade);
       const ids = [trade.offered_by_employee_id, trade.accepted_by_employee_id].filter((v): v is string => typeof v === 'string');
       const names = await employeeNames(ctx, ids);
       return {
@@ -623,7 +650,65 @@ async function declineShiftTrade(args: Row, ctx: WebToolContext): Promise<ToolRe
   });
 }
 
-/** The entry of the 5 shift batch and trade tools. The dispatcher checks the gate first. */
+/** The shift of a trade, for the trade view. */
+async function tradeShift(ctx: WebToolContext, trade: Row): Promise<Row | null> {
+  return must<Row | null>(
+    await ctx.supabase
+      .from('shifts')
+      .select('id, employee_id, start_time, end_time, position')
+      .eq('restaurant_id', ctx.restaurantId)
+      .eq('id', String(trade.offered_shift_id))
+      .maybeSingle(),
+    'the trade shift',
+  );
+}
+
+/**
+ * D9: a manager takes an open trade off the marketplace. The shift stays with
+ * the current holder. The offerer gets the `withdrawn` notice (D7).
+ */
+async function cancelShiftTrade(args: Row, ctx: WebToolContext): Promise<ToolResult> {
+  const tradeId = requireId(args, 'trade_id');
+  const note = readNote(args);
+  return runWriteFlow(ctx, args, ctx.now, {
+    tool: 'cancel_shift_trade',
+    normalizedArgs: { trade_id: tradeId, manager_note: note },
+    tokenIds: [tradeId],
+    preview: async () => {
+      const trade = await loadTrade(ctx, tradeId);
+      if (trade.status !== 'open') {
+        fail('TRADE_NOT_OPEN', `The trade is ${String(trade.status)}. Only an open trade can be cancelled.`);
+      }
+      const shift = await tradeShift(ctx, trade);
+      const ids = [trade.offered_by_employee_id, trade.target_employee_id, shift?.employee_id]
+        .filter((v): v is string => typeof v === 'string');
+      const names = await employeeNames(ctx, ids);
+      return {
+        rows: [{ id: tradeId, updated_at: rowStamp(trade) }],
+        data: {
+          tz: ctx.tz,
+          trade: tradeView(trade, shift ?? undefined, names, ctx.tz),
+          note: 'The trade leaves the marketplace. The shift stays with the current holder. The employee who offered it gets a notification.',
+        },
+      };
+    },
+    confirm: async (rows) => {
+      const trade = await loadTrade(ctx, tradeId);
+      assertFresh(rows, new Map([[tradeId, rowStamp(trade)]]));
+      const res = await ctx.supabase.rpc('manager_cancel_shift_trade', { p_trade_id: tradeId, p_manager_note: note });
+      if (res.error) failFromRpc(res.error, 'manager_cancel_shift_trade');
+      checkTradeAnswer(res.data);
+      return {
+        tz: ctx.tz,
+        trade_id: tradeId,
+        status: 'cancelled',
+        ...(await notifyTrade(ctx.supabase, tradeId, 'withdrawn')),
+      };
+    },
+  });
+}
+
+/** The entry of the 6 shift batch and trade tools. The dispatcher checks the gate first. */
 export function runShiftBatchTool(name: string, args: Row, ctx: WebToolContext): Promise<ToolResult> {
   return runHandler(() =>
     adoptShiftErrors(async () => {
@@ -638,6 +723,8 @@ export function runShiftBatchTool(name: string, args: Row, ctx: WebToolContext):
           return approveShiftTrade(args, ctx);
         case 'decline_shift_trade':
           return declineShiftTrade(args, ctx);
+        case 'cancel_shift_trade':
+          return cancelShiftTrade(args, ctx);
         default:
           return fail('INVALID_ARGUMENTS', `${name} is not a shift batch tool.`);
       }

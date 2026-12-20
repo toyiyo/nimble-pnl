@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { runShiftBatchTool, MAX_BATCH_CHANGES } from '../../supabase/functions/_shared/mcpShiftBatchTools';
 import { makeFakeSupabase, type FakeOptions, type Row } from './helpers/fakeMcpSupabase';
+import { showTime } from '../../supabase/functions/_shared/mcpScheduleWritePreview';
 
 const RID = '11111111-1111-4111-8111-111111111111';
 const EA = 'e1111111-1111-4111-8111-111111111111';
@@ -445,5 +446,186 @@ describe('shift tools and other restaurants', () => {
     expect((data.trades as Row[]).map((t) => t.id)).toEqual([T1]);
     expect((await err('approve_shift_trade', { trade_id: TX, preview: true }, ctx)).code).toBe('NOT_FOUND');
     expect((await err('decline_shift_trade', { trade_id: TX, preview: true }, ctx)).code).toBe('NOT_FOUND');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Shift trade gaps (design 2026-12-20, D4 notices and D9)
+// ---------------------------------------------------------------------------
+
+const T2 = 'f2222222-2222-4222-8222-222222222222';
+const OPEN_TRADE: Row = {
+  id: T2, restaurant_id: RID, status: 'open', offered_shift_id: S2, offered_by_employee_id: EB,
+  accepted_by_employee_id: null, target_employee_id: null, reason: 'doctor', manager_note: null,
+  cancel_reason: null, created_at: '2026-12-02T11:00:00Z', updated_at: '2026-12-02T11:00:00Z',
+};
+
+function setupWithOpenTrade(rpc: Record<string, RpcHandler> = {}, more: Partial<FakeOptions> = {}) {
+  const fake = setup({ manager_cancel_shift_trade: () => ({ data: { success: true }, error: null }), ...rpc }, [], more);
+  fake.tables.shift_trades.push({ ...OPEN_TRADE });
+  return fake;
+}
+
+describe('cancel_shift_trade (D9)', () => {
+  it('previews an open trade with the trade view and a token, and writes nothing', async () => {
+    const { ctx, recorded } = setupWithOpenTrade();
+    const data = await ok('cancel_shift_trade', { trade_id: T2, preview: true }, ctx);
+    expect(typeof data.preview_token).toBe('string');
+    expect(data.trade).toMatchObject({ id: T2, status: 'open', offered_by: { id: EB, name: 'Bo' }, shift: { id: S2 } });
+    expect(recorded.rpcs.filter((r) => r.name === 'manager_cancel_shift_trade')).toHaveLength(0);
+    expect(recorded.invokes).toHaveLength(0);
+  });
+
+  it('refuses a trade that is not open with TRADE_NOT_OPEN', async () => {
+    const { ctx } = setupWithOpenTrade();
+    expect((await err('cancel_shift_trade', { trade_id: T1, preview: true }, ctx)).code).toBe('TRADE_NOT_OPEN');
+  });
+
+  it('cancels with manager_cancel_shift_trade and the note, then sends withdrawn', async () => {
+    const { ctx, recorded } = setupWithOpenTrade();
+    const data = await confirm('cancel_shift_trade', { trade_id: T2, manager_note: '  Short staffed  ' }, ctx);
+    expect(recorded.rpcs.find((r) => r.name === 'manager_cancel_shift_trade')?.args).toEqual({
+      p_trade_id: T2,
+      p_manager_note: 'Short staffed',
+    });
+    expect(recorded.invokes).toEqual([{ name: 'send-shift-trade-notification', body: { tradeId: T2, action: 'withdrawn' } }]);
+    expect(data).toMatchObject({ trade_id: T2, status: 'cancelled', notification: 'sent' });
+  });
+
+  it('maps the RPC code trade_not_open to STALE_PREVIEW and sends no notice', async () => {
+    const { ctx, recorded } = setupWithOpenTrade({
+      manager_cancel_shift_trade: () => ({ data: { success: false, code: 'trade_not_open', error: 'Trade is not open' }, error: null }),
+    });
+    const preview = await ok('cancel_shift_trade', { trade_id: T2, preview: true }, ctx);
+    const error = await err('cancel_shift_trade', { trade_id: T2, confirmed: true, preview_token: preview.preview_token }, ctx);
+    expect(error.code).toBe('STALE_PREVIEW');
+    expect(recorded.invokes).toHaveLength(0);
+  });
+});
+
+describe('checkTradeAnswer by code (D9)', () => {
+  it('maps shift_reassigned from approve to the D9 text', async () => {
+    const { ctx, recorded } = setup({
+      approve_shift_trade: () => ({
+        data: { success: false, code: 'shift_reassigned', error: 'This shift now belongs to another employee.' },
+        error: null,
+      }),
+    });
+    const preview = await ok('approve_shift_trade', { trade_id: T1, preview: true }, ctx);
+    const error = await err('approve_shift_trade', { trade_id: T1, confirmed: true, preview_token: preview.preview_token }, ctx);
+    expect(error.code).toBe('SHIFT_REASSIGNED');
+    expect(error.message).toBe('This shift now belongs to another employee. The trade is cancelled.');
+    expect(recorded.invokes).toHaveLength(0);
+  });
+
+  it('maps trade_changed to STALE_PREVIEW', async () => {
+    const { ctx } = setup({
+      reject_shift_trade: () => ({
+        data: { success: false, code: 'trade_changed', error: 'Trade is no longer pending approval' },
+        error: null,
+      }),
+    });
+    const preview = await ok('decline_shift_trade', { trade_id: T1, preview: true }, ctx);
+    const error = await err('decline_shift_trade', { trade_id: T1, confirmed: true, preview_token: preview.preview_token }, ctx);
+    expect(error.code).toBe('STALE_PREVIEW');
+  });
+});
+
+describe('list_shift_trades reasons (D9)', () => {
+  it('returns cancel_reason and the newest 3 pickup refusals of each trade', async () => {
+    const refusal = {
+      trade_id: T2, employee_id: EA, employee_name: 'Ana', attempts: 2,
+      reasons: [{ code: 'overlap', message: 'Overlaps another shift' }], updated_at: '2026-12-04T18:30:00Z',
+    };
+    const { ctx, recorded, tables } = setupWithOpenTrade({
+      get_trade_pickup_refusals: () => ({ data: [refusal], error: null }),
+    });
+    tables.shift_trades.push({ ...OPEN_TRADE, id: T1.replace('f111', 'f333'), status: 'cancelled', cancel_reason: 'manager' });
+    const data = await ok('list_shift_trades', { status: 'all' }, ctx);
+    const trades = data.trades as Row[];
+    expect(trades.find((t) => t.status === 'cancelled')).toMatchObject({ cancel_reason: 'manager', pickup_refusals: [] });
+    expect(trades.find((t) => t.id === T2)).toMatchObject({
+      cancel_reason: null,
+      pickup_refusals: [
+        { employee: { id: EA, name: 'Ana' }, at: showTime(refusal.updated_at, TZ), attempts: 2, reasons: refusal.reasons },
+      ],
+    });
+    const call = recorded.rpcs.find((r) => r.name === 'get_trade_pickup_refusals');
+    expect(call?.args.p_per_trade).toBe(3);
+    expect([...(call?.args.p_trade_ids as string[])].sort()).toEqual(trades.map((t) => t.id).sort());
+  });
+});
+
+describe('the trade text of an employee change (D9)', () => {
+  const tradeDetail = (change: Row) => (change.conflicts as Row[]).find((c) => c.type === 'open_trade')?.detail;
+
+  it('says the trade is cancelled when the shift moves to another employee', async () => {
+    const { ctx } = setupWithOpenTrade();
+    const data = await ok('batch_update_shifts', { changes: [{ shift_id: S2, employee_id: EA }], preview: true }, ctx);
+    expect(tradeDetail((data.changes as Row[])[0])).toBe(`the open trade ${T2} is cancelled: the shift moves to another employee`);
+  });
+
+  it('keeps the trade with the holder for a change of time', async () => {
+    const { ctx } = setupWithOpenTrade();
+    const data = await ok('batch_update_shifts', { changes: [{ shift_id: S2, start: '2026-12-10T10:00' }], preview: true }, ctx);
+    expect(tradeDetail((data.changes as Row[])[0])).toBe(`the open trade ${T2} stays with the current holder`);
+  });
+
+  it('does not list the approved trade itself in the approve preview', async () => {
+    const { ctx } = setup();
+    const data = await ok('approve_shift_trade', { trade_id: T1, preview: true }, ctx);
+    expect(tradeDetail(data.change as Row)).toBeUndefined();
+  });
+});
+
+describe('batch_update_shifts withdrawn notices (D4)', () => {
+  const ids = Array.from({ length: 7 }, (_, i) => `b${i}000000-0000-4000-8000-000000000000`);
+  const tradeIds = Array.from({ length: 7 }, (_, i) => `c${i}000000-0000-4000-8000-000000000000`);
+  const shifts = ids.map((id, i) =>
+    shift(id, EB, `2026-12-${String(12 + i).padStart(2, '0')}T15:00:00Z`, `2026-12-${String(12 + i).padStart(2, '0')}T23:00:00Z`),
+  );
+
+  it('sends at most 5 notices at the same time and one for each cancelled trade', async () => {
+    let inFlight = 0;
+    let most = 0;
+    const holder: { tables?: Record<string, Row[]> } = {};
+    const fake = setup(
+      {
+        // The fake has no trigger. Cancel the trades as the reassign trigger does.
+        mcp_batch_update_shifts: () => {
+          for (const t of holder.tables!.shift_trades) {
+            if (tradeIds.includes(String(t.id))) Object.assign(t, { status: 'cancelled', cancel_reason: 'shift_reassigned' });
+          }
+          return { data: { shifts: [] }, error: null };
+        },
+      },
+      shifts,
+      {
+        invoke: async () => {
+          inFlight += 1;
+          most = Math.max(most, inFlight);
+          await new Promise((r) => setTimeout(r, 5));
+          inFlight -= 1;
+          return { data: { success: true }, error: null };
+        },
+      },
+    );
+    holder.tables = fake.tables;
+    ids.forEach((id, i) =>
+      fake.tables.shift_trades.push({ ...OPEN_TRADE, id: tradeIds[i], offered_shift_id: id }),
+    );
+    const data = await confirm('batch_update_shifts', { changes: ids.map((id) => ({ shift_id: id, employee_id: EA })) }, fake.ctx);
+    const withdrawn = fake.recorded.invokes.filter((v) => (v.body as Row).action === 'withdrawn');
+    expect(withdrawn.map((v) => (v.body as Row).tradeId).sort()).toEqual([...tradeIds].sort());
+    expect(most).toBeLessThanOrEqual(5);
+    expect(most).toBeGreaterThan(1);
+    expect((data.trade_notices as Row[]).map((n) => n.notification)).toEqual(Array(7).fill('sent'));
+  });
+
+  it('sends no notice for a trade that stays open', async () => {
+    const { ctx, recorded } = setupWithOpenTrade();
+    const data = await confirm('batch_update_shifts', { changes: [{ shift_id: S2, start: '2026-12-10T10:00' }] }, ctx);
+    expect(recorded.invokes.filter((v) => (v.body as Row).action === 'withdrawn')).toHaveLength(0);
+    expect(data.trade_notices ?? []).toEqual([]);
   });
 });

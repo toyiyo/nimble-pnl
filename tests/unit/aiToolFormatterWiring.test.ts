@@ -19,6 +19,8 @@ describe('ai-execute-tool uses aiToolFormatters', () => {
     'computeCashCoverage',
     'incomeStatementBasis',
     'monthlyPnlBasis',
+    'summarizeDailySales',
+    'orderChange',
   ])('imports and calls %s', (name) => {
     expect(src).toMatch(new RegExp(`import[^;]*\\b${name}\\b[^;]*from ['"]\\.\\./_shared/aiToolFormatters\\.ts['"]`));
     expect(src.split(name).length - 1).toBeGreaterThanOrEqual(2);
@@ -28,6 +30,23 @@ describe('ai-execute-tool uses aiToolFormatters', () => {
     expect(src).not.toMatch(/_7d\b/);
   });
 
+  it('reports orders, not line items, as the order count', () => {
+    expect(src).not.toMatch(/transaction_count:\s*currentCount/);
+    expect(src).not.toMatch(/average_transaction/);
+    expect(src).not.toMatch(/\bsales_count:/);
+    expect(src).toMatch(/order_count:/);
+    expect(src).toMatch(/items_sold_count:/);
+    expect(src).toMatch(/average_order_value:/);
+  });
+
+});
+
+describe('sales tool descriptions say orders and items sold', () => {
+  it.each(['get_sales_summary', 'get_daily_sales_totals', 'get_kpis'])('%s mentions orders', (name) => {
+    const def = getTools('rest-1', 'owner').find((t) => t.name === name);
+    expect(def?.description).toMatch(/\borders?\b/i);
+    expect(def?.description).toMatch(/\bitems sold\b/i);
+  });
 });
 
 describe('P&L tool descriptions point the model at basis (D6)', () => {

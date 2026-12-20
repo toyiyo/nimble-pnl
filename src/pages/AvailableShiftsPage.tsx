@@ -54,10 +54,10 @@ import { useAvailableShifts, AvailableShiftItem } from '@/hooks/useAvailableShif
 import { useOpenShiftClaims, useClaimOpenShift } from '@/hooks/useOpenShiftClaims';
 import { useMyShifts } from '@/hooks/useShifts';
 import { useAcceptShiftTrade } from '@/hooks/useShiftTrades';
-import { useToast } from '@/hooks/use-toast';
 import { useShiftProtection } from '@/hooks/useShiftProtection';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useTradeDeepLink } from '@/hooks/useTradeDeepLink';
+import { useTradePickupFindings, soonestTradeIds } from '@/hooks/useTradePickupFindings';
 
 import type { MarketplaceTrade } from '@/hooks/useShiftTrades';
 import type { OpenShift, OpenShiftClaim } from '@/types/scheduling';
@@ -84,7 +84,11 @@ interface TradeCardProps {
   highlightSource: TradeLinkSource | null;
   /** The restaurant's time zone. All date and time labels use it, not the viewer's. */
   timezone: string;
+  /** The server pickup findings of the viewer for this trade (D2c). Stable reference. */
+  findings: readonly PolicyFinding[];
 }
+
+const NO_FINDINGS: readonly PolicyFinding[] = Object.freeze([]);
 
 const HIGHLIGHT_SOURCE_LABEL: Record<TradeLinkSource, { icon: LucideIcon; text: string }> = {
   reminder: { icon: Bell, text: 'From your reminder' },
@@ -106,6 +110,7 @@ const TradeCard = memo(function TradeCard({
   isHighlighted,
   highlightSource,
   timezone,
+  findings,
 }: TradeCardProps) {
   if (!trade?.offered_shift) return null;
 
@@ -119,6 +124,9 @@ const TradeCard = memo(function TradeCard({
   const name = trade.offered_by?.name ?? 'teammate';
 
   const mismatchId = `area-mismatch-${trade.id}`;
+  const blockId = `pickup-block-${trade.id}`;
+  const blockFinding = findings.find((f) => f.mode === 'block');
+  const warnFindings = findings.filter((f) => f.mode === 'warn');
   const sourceLabel = highlightSource ? HIGHLIGHT_SOURCE_LABEL[highlightSource] : null;
 
   return (
@@ -179,6 +187,18 @@ const TradeCard = memo(function TradeCard({
                 </span>
               );
             }
+            if (blockFinding) {
+              return (
+                <Button
+                  disabled
+                  className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+                  aria-label={`Accept trade from ${name} on ${dateLabel}`}
+                  aria-describedby={blockId}
+                >
+                  Accept
+                </Button>
+              );
+            }
             if (areaMismatch) {
               return (
                 <Button
@@ -208,6 +228,34 @@ const TradeCard = memo(function TradeCard({
           )}
         </div>
       </div>
+
+      {/* A server block finding: the viewer cannot pick up this trade. */}
+      {blockFinding && (
+        <div
+          id={blockId}
+          className="flex items-start gap-2 p-2.5 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive"
+        >
+          <XCircle className="h-4 w-4 mt-0.5 flex-shrink-0" aria-hidden="true" />
+          <span className="text-[13px]">You can't pick this up: {blockFinding.message}</span>
+        </div>
+      )}
+
+      {/* Server warn findings: the accept asks for a confirm first. */}
+      {!blockFinding && warnFindings.length > 0 && (
+        <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20">
+          <AlertTriangle
+            className="h-4 w-4 text-amber-600 mt-0.5 flex-shrink-0"
+            aria-hidden="true"
+          />
+          <div className="space-y-0.5">
+            {warnFindings.map((f) => (
+              <p key={f.rule} className="text-[13px] text-amber-600">
+                {f.message}
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Row 2: area-mismatch warning panel (full-width, only when mismatch) */}
       {areaMismatch && (
@@ -240,7 +288,8 @@ const TradeCard = memo(function TradeCard({
     prev.areaMismatch?.claimerArea === next.areaMismatch?.claimerArea &&
     prev.isHighlighted === next.isHighlighted &&
     prev.highlightSource === next.highlightSource &&
-    prev.timezone === next.timezone
+    prev.timezone === next.timezone &&
+    prev.findings === next.findings
   );
 });
 
@@ -342,7 +391,6 @@ export default function AvailableShiftsPage() {
   const restaurantId = selectedRestaurant?.restaurant_id ?? null;
   const { tz } = useRestaurantClock();
   const { currentEmployee, loading: empLoading, error: empError } = useCurrentEmployee(restaurantId);
-  const { toast } = useToast();
 
   const { start: weekStart, end: weekEnd } = useMarketplaceRange();
 
@@ -361,6 +409,21 @@ export default function AvailableShiftsPage() {
   const { claims, loading: claimsLoading } = useOpenShiftClaims(restaurantId, currentEmployee?.id);
   const claimMutation = useClaimOpenShift();
   const { mutate: acceptTrade, isPending: isAcceptingTrade } = useAcceptShiftTrade();
+
+  // The server pickup findings (D2c). The same 100 soonest ids as the Home
+  // card and the nav badge, so all three share one request.
+  const findingsTradeIds = useMemo(
+    () =>
+      soonestTradeIds(
+        items.flatMap((i) => (i.type === 'trade' && i.trade ? [i.trade] : [])),
+      ),
+    [items],
+  );
+  const { findings: pickupFindings } = useTradePickupFindings(
+    restaurantId,
+    currentEmployee?.id ?? null,
+    findingsTradeIds,
+  );
 
   // Employee's existing shifts for conflict detection
   const { shifts: myShifts, loading: myShiftsLoading } = useMyShifts(
@@ -416,7 +479,7 @@ export default function AvailableShiftsPage() {
   const isExemptFromBlock = isResolved && hasCapability('edit:scheduling');
   const [tradeConfirm, setTradeConfirm] = useState<{
     tradeId: string;
-    finding: PolicyFinding;
+    findings: PolicyFinding[];
     blocked: boolean;
   } | null>(null);
 
@@ -426,37 +489,36 @@ export default function AvailableShiftsPage() {
     acceptTrade(
       { tradeId, acceptingEmployeeId: currentEmployee.id },
       {
-        onSuccess: () => {
-          toast({ title: 'Trade accepted', description: 'Your manager will review the trade.' });
-          setAcceptingTradeId(null);
-          setTradeConfirm(null);
-        },
-        onError: (error) => {
-          toast({ title: 'Failed to accept trade', description: error.message, variant: 'destructive' });
+        // The hook shows the toasts. The page only clears its own state.
+        onSettled: () => {
           setAcceptingTradeId(null);
           setTradeConfirm(null);
         },
       },
     );
-  }, [currentEmployee, acceptTrade, toast]);
+  }, [currentEmployee, acceptTrade]);
 
   const handleAcceptTrade = useCallback((tradeId: string) => {
     const tradeItem = items.find((i) => i.type === 'trade' && i.trade?.id === tradeId);
-    const finding = tradeDeadlineFinding(
+    // The deadline rule stays on the client with the live clock. The RPC
+    // does not return it (D2c).
+    const deadline = tradeDeadlineFinding(
       protection,
       tradeItem?.trade?.offered_shift?.start_time,
       new Date()
     );
-    if (finding) {
+    const serverWarnings = (pickupFindings[tradeId] ?? []).filter((f) => f.mode === 'warn');
+    const findings = deadline ? [deadline, ...serverWarnings] : serverWarnings;
+    if (findings.length > 0) {
       setTradeConfirm({
         tradeId,
-        finding,
-        blocked: finding.mode === 'block' && !isExemptFromBlock,
+        findings,
+        blocked: deadline?.mode === 'block' && !isExemptFromBlock,
       });
       return;
     }
     performAcceptTrade(tradeId);
-  }, [items, protection, isExemptFromBlock, performAcceptTrade]);
+  }, [items, protection, pickupFindings, isExemptFromBlock, performAcceptTrade]);
 
   // Claims collapsible
   const [claimsOpen, setClaimsOpen] = useState(false);
@@ -567,6 +629,7 @@ export default function AvailableShiftsPage() {
                             isHighlighted={highlightedTradeId === item.trade.id}
                             highlightSource={highlightedTradeId === item.trade.id ? highlightSource : null}
                             timezone={tz}
+                            findings={pickupFindings[item.trade.id] ?? NO_FINDINGS}
                           />
                         ) : null}
                       </div>
@@ -634,7 +697,7 @@ export default function AvailableShiftsPage() {
       <AlertDialog open={!!tradeConfirm} onOpenChange={(open) => { if (!open) setTradeConfirm(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Accept this late trade?</AlertDialogTitle>
+            <AlertDialogTitle>Accept this trade?</AlertDialogTitle>
             <AlertDialogDescription>
               A shift protection rule applies to this trade.
             </AlertDialogDescription>
@@ -642,11 +705,11 @@ export default function AvailableShiftsPage() {
           {tradeConfirm && (
             <ShiftProtectionWarning
               id="accept-trade-policy-warning"
-              messages={[tradeConfirm.finding.message]}
+              messages={tradeConfirm.findings.map((f) => f.message)}
               footnote={
                 tradeConfirm.blocked
                   ? 'A shift protection rule closed this trade for accepts.'
-                  : 'A manager must still approve this late trade.'
+                  : 'A manager must still approve this trade.'
               }
             />
           )}

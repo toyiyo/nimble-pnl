@@ -194,7 +194,7 @@ describe('AvailableShiftsPage pickup findings (D10)', () => {
     renderPage();
 
     const warn = screen.getByText(WARN.message);
-    expect(warn.closest('div')?.className).toContain('bg-amber-500/10');
+    expect(warn.closest('.bg-amber-500\\/10')).not.toBeNull();
 
     const btn = acceptButton('Carol');
     expect(btn).toBeEnabled();

@@ -258,6 +258,28 @@ export const ShiftProtectionSettingsDialog = ({
                     aria-label="Auto-expire unaccepted trades"
                   />
                 </RuleRow>
+                <RuleRow
+                  title="Position match"
+                  description="Applies when the shift position is not the employee position."
+                >
+                  <ModePicker
+                    id="trade-position"
+                    title="Position match"
+                    value={draft.trade_position_mode}
+                    onChange={(mode) => setField('trade_position_mode', mode)}
+                  />
+                </RuleRow>
+                <RuleRow
+                  title="Weekly overtime"
+                  description="Applies when the shift takes the employee past the weekly overtime limit."
+                >
+                  <ModePicker
+                    id="trade-overtime"
+                    title="Weekly overtime"
+                    value={draft.trade_overtime_mode}
+                    onChange={(mode) => setField('trade_overtime_mode', mode)}
+                  />
+                </RuleRow>
               </div>
 
               <div className="rounded-xl border border-border/40 bg-muted/30 overflow-hidden">

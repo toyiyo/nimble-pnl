@@ -288,6 +288,8 @@ INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, positi
 ON CONFLICT (id) DO NOTHING;
 
 -- Trades 71-77 are open marketplace trades. 78 is directed to Q. 79 is cancelled.
+-- Trade 76 is stranded, so the insert trigger is off for these rows.
+ALTER TABLE shift_trades DISABLE TRIGGER trg_shift_protection_trade_insert;
 INSERT INTO shift_trades (id, restaurant_id, offered_shift_id, offered_by_employee_id, target_employee_id, status) VALUES
   ('76100000-0000-0000-0000-000000000071', '76100000-0000-0000-0000-000000000002', '76100000-0000-0000-0000-000000000091', '76100000-0000-0000-0000-000000000062', NULL, 'open'),
   ('76100000-0000-0000-0000-000000000072', '76100000-0000-0000-0000-000000000002', '76100000-0000-0000-0000-000000000092', '76100000-0000-0000-0000-000000000062', NULL, 'open'),
@@ -299,6 +301,7 @@ INSERT INTO shift_trades (id, restaurant_id, offered_shift_id, offered_by_employ
   ('76100000-0000-0000-0000-000000000078', '76100000-0000-0000-0000-000000000002', '76100000-0000-0000-0000-000000000098', '76100000-0000-0000-0000-000000000062', '76100000-0000-0000-0000-000000000064', 'open'),
   ('76100000-0000-0000-0000-000000000079', '76100000-0000-0000-0000-000000000002', '76100000-0000-0000-0000-000000000099', '76100000-0000-0000-0000-000000000062', NULL, 'cancelled')
 ON CONFLICT (id) DO NOTHING;
+ALTER TABLE shift_trades ENABLE TRIGGER trg_shift_protection_trade_insert;
 
 INSERT INTO staffing_settings (restaurant_id) VALUES ('76100000-0000-0000-0000-000000000002');
 

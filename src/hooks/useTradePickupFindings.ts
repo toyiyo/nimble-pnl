@@ -43,7 +43,7 @@ export function useTradePickupFindings(
   tradeIds: readonly string[],
 ) {
   const sortedIds = useMemo(
-    () => [...tradeIds.slice(0, PICKUP_FINDINGS_MAX_IDS)].sort(),
+    () => tradeIds.slice(0, PICKUP_FINDINGS_MAX_IDS).sort((a, b) => a.localeCompare(b)),
     [tradeIds],
   );
   const enabled = !!restaurantId && !!employeeId && sortedIds.length > 0;

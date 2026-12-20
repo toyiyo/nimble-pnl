@@ -32,7 +32,7 @@ export function useTradePickupRefusals(
   perTrade = 5,
 ) {
   const sortedIds = useMemo(
-    () => [...tradeIds.slice(0, PICKUP_REFUSALS_MAX_IDS)].sort(),
+    () => tradeIds.slice(0, PICKUP_REFUSALS_MAX_IDS).sort((a, b) => a.localeCompare(b)),
     [tradeIds],
   );
   const enabled = !!restaurantId && sortedIds.length > 0;
@@ -51,7 +51,9 @@ export function useTradePickupRefusals(
           ...row,
           reasons: parsePolicyFindings(row.reasons),
         };
-        (map[row.trade_id] ??= []).push(refusal);
+        const list = map[row.trade_id] ?? [];
+        list.push(refusal);
+        map[row.trade_id] = list;
       }
       for (const list of Object.values(map)) {
         list.sort((a, b) => b.updated_at.localeCompare(a.updated_at));

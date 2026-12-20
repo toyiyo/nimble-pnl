@@ -82,22 +82,31 @@ export async function sendWithdrawnNotices(
   tradeIds: string[],
 ): Promise<TradeNotice[]> {
   if (tradeIds.length === 0) return [];
+  // The deadline starts before the read, so a stalled read cannot use more
+  // than the whole notice budget.
+  const deadline = Date.now() + NOTICE_DEADLINE_MS;
   let ids: string[];
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const res = await supabase
+    const read = supabase
       .from('shift_trades')
       .select('id, status, cancel_reason')
       .eq('restaurant_id', restaurantId)
       .in('id', tradeIds);
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('the notice deadline passed during the read')), NOTICE_DEADLINE_MS);
+    });
+    const res = await Promise.race([read, expired]);
     if (res.error) throw new Error(res.error.message);
     const rows = (res.data ?? []) as { id: string; status: string; cancel_reason: string | null }[];
     ids = rows.filter((r) => r.status === 'cancelled' && r.cancel_reason === 'shift_reassigned').map((r) => r.id);
   } catch (err) {
     console.error('[mcp] the read of the reassigned trades failed', err);
     return tradeIds.map((id) => ({ trade_id: id, notification: 'failed', note: READ_FAILED_NOTE }));
+  } finally {
+    clearTimeout(timer);
   }
 
-  const deadline = Date.now() + NOTICE_DEADLINE_MS;
   const out: TradeNotice[] = new Array(ids.length);
   let next = 0;
   const worker = async () => {

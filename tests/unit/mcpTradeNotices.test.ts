@@ -62,6 +62,30 @@ describe('sendWithdrawnNotices (shift trade gaps D4)', () => {
     expect(recorded.invokes).toHaveLength(0);
   });
 
+  it('counts a stalled read against the deadline and gives failed with a note', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const invoke = vi.fn();
+      // The read never answers.
+      const stalled = new Promise(() => undefined);
+      const supabase = {
+        from: () => ({ select: () => ({ eq: () => ({ in: () => stalled }) }) }),
+        functions: { invoke },
+      } as unknown as Parameters<typeof sendWithdrawnNotices>[0];
+
+      const pending = sendWithdrawnNotices(supabase, RID, ['t-1']);
+      await vi.advanceTimersByTimeAsync(NOTICE_DEADLINE_MS);
+      const out = await pending;
+
+      expect(out).toEqual([expect.objectContaining({ trade_id: 't-1', notification: 'failed' })]);
+      expect(out[0].note).toMatch(/list_shift_trades/);
+      expect(invoke).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does nothing for no trade ids', async () => {
     const { supabase, recorded } = makeFakeSupabase();
     expect(await sendWithdrawnNotices(supabase, RID, [])).toEqual([]);

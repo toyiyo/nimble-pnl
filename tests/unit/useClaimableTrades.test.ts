@@ -291,6 +291,30 @@ describe('useClaimableTrades', () => {
     expect(result.current.error).toBe(findingsError);
   });
 
+  it('retries the findings request too when the findings failed', () => {
+    const refetchFindings = vi.fn();
+    mocks.useMarketplaceTrades.mockReturnValue(marketplace([trade('a', 3 * HOUR)]));
+    mocks.useTradePickupFindings.mockReturnValue(
+      findingsResult({ error: new Error('findings failed'), hasData: false, refetch: refetchFindings }),
+    );
+
+    const { result } = renderHook(() => useClaimableTrades('rest-1', 'emp-me'));
+    result.current.refetch();
+    expect(refetch).toHaveBeenCalled();
+    expect(refetchFindings).toHaveBeenCalled();
+  });
+
+  it('does not retry the findings request when the findings did not fail', () => {
+    const refetchFindings = vi.fn();
+    mocks.useMarketplaceTrades.mockReturnValue(marketplace([trade('a', 3 * HOUR)]));
+    mocks.useTradePickupFindings.mockReturnValue(findingsResult({ refetch: refetchFindings }));
+
+    const { result } = renderHook(() => useClaimableTrades('rest-1', 'emp-me'));
+    result.current.refetch();
+    expect(refetch).toHaveBeenCalled();
+    expect(refetchFindings).not.toHaveBeenCalled();
+  });
+
   it('uses the cached findings when a background refetch fails', () => {
     mocks.useMarketplaceTrades.mockReturnValue(marketplace([trade('a', 3 * HOUR)]));
     mocks.useTradePickupFindings.mockReturnValue(

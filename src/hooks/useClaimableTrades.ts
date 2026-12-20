@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useMarketplaceTrades } from '@/hooks/useShiftTrades';
 import { useShiftProtection } from '@/hooks/useShiftProtection';
@@ -44,6 +44,7 @@ export function useClaimableTrades(
     hasData: hasFindings,
     isLoading: findingsLoading,
     error: findingsError,
+    refetch: refetchFindings,
   } = useTradePickupFindings(enabled ? restaurantId : null, employeeId, tradeIds);
   const { hasCapability, isResolved } = usePermissions();
   const isExemptFromBlock = isResolved && hasCapability('edit:scheduling');
@@ -77,6 +78,14 @@ export function useClaimableTrades(
     });
   }, [failed, isLoading, trades, effectiveNowMs, protection, isExemptFromBlock, employeeId, findings]);
 
+  // The retry also sends the findings request again after a findings error.
+  // With the same trade ids, the findings query key does not change, so a
+  // marketplace refetch alone does not retry the findings.
+  const retry = useCallback(() => {
+    if (findingsError) void refetchFindings();
+    return refetch();
+  }, [findingsError, refetchFindings, refetch]);
+
   // A fail-closed source error wins over the marketplace error.
   const failedError = (protectionFailed && protectionError) || (findingsFailed && findingsError) || null;
 
@@ -85,6 +94,6 @@ export function useClaimableTrades(
     count: claimable.length,
     loading: isLoading,
     error: failedError ?? (enabled ? error : null),
-    refetch,
+    refetch: retry,
   };
 }

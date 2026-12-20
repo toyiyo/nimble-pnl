@@ -1504,8 +1504,8 @@ const PickupRefusalLine = ({ refusals, tz, nowMs }: PickupRefusalLineProps) => {
           </CollapsibleTrigger>
           <CollapsibleContent>
             <ul className="mt-1 space-y-1 border-l border-border/40 pl-3 text-[12px] text-muted-foreground">
-              {otherReasons.map((reason, i) => (
-                <li key={`last-${i}`}>
+              {otherReasons.map((reason) => (
+                <li key={`last-${reason.rule}-${reason.mode}-${reason.message}`}>
                   {last.employee_name}: {reasonText(reason)}
                 </li>
               ))}

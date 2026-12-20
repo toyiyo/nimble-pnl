@@ -145,10 +145,10 @@ const executeShiftTradeAction = async ({
  * trades" card would go stale).
  */
 export const invalidateShiftTradeQueries = (queryClient: QueryClient) => {
-  queryClient.invalidateQueries({ queryKey: ['shift_trades'] });
-  queryClient.invalidateQueries({ queryKey: ['marketplace_trades'] });
-  queryClient.invalidateQueries({ queryKey: ['my_trade_activity'] });
-  queryClient.invalidateQueries({ queryKey: ['trade_pickup_findings'] });
+  void queryClient.invalidateQueries({ queryKey: ['shift_trades'] });
+  void queryClient.invalidateQueries({ queryKey: ['marketplace_trades'] });
+  void queryClient.invalidateQueries({ queryKey: ['my_trade_activity'] });
+  void queryClient.invalidateQueries({ queryKey: ['trade_pickup_findings'] });
 };
 
 /**
@@ -504,7 +504,7 @@ export const useAcceptShiftTrade = () => {
     onError: (error: Error) => {
       if (error instanceof PickupRefusedError) {
         // The card then shows the block reason from the new findings.
-        queryClient.invalidateQueries({ queryKey: ['trade_pickup_findings'] });
+        void queryClient.invalidateQueries({ queryKey: ['trade_pickup_findings'] });
       }
       toast({
         title: 'Cannot accept trade',
@@ -681,8 +681,8 @@ export const useManagerCancelShiftTrade = () => {
     onError: (error: Error) => {
       // The usual cause is a trade that changed (trade_not_open). Refresh the
       // manager lists, so the card does not show a stale Open trade.
-      queryClient.invalidateQueries({ queryKey: ['shift_trades'] });
-      queryClient.invalidateQueries({ queryKey: ['marketplace_trades'] });
+      void queryClient.invalidateQueries({ queryKey: ['shift_trades'] });
+      void queryClient.invalidateQueries({ queryKey: ['marketplace_trades'] });
       toast({
         title: 'Cannot cancel trade',
         description: error.message,

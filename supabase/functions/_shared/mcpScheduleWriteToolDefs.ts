@@ -2,9 +2,9 @@
  * The tool definitions of the MCP shift write tools (design section 4).
  *
  * This file has one runtime import: `writeToolNames.ts`, which has no
- * imports. It has no other runtime imports. `tools-registry.ts` imports it, and
- * `mcpScheduleWriteTools.ts` imports `tools-registry.ts`. A runtime import
- * here would make a cycle, and the top-level `WRITE_TOOLS` spread would then
+ * imports. `tools-registry.ts` imports this file, and
+ * `mcpScheduleWriteTools.ts` imports `tools-registry.ts`. Any other runtime
+ * import here can make a cycle, and the top-level `WRITE_TOOLS` spread would then
  * read an uninitialized binding.
  */
 

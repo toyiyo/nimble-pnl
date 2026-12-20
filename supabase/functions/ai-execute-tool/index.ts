@@ -71,6 +71,8 @@ import {
   monthlyPnlBasis,
   summarizeDailySales,
   orderChange,
+  type DailySalesDay,
+  type DailySalesSummary,
 } from "../_shared/aiToolFormatters.ts";
 
 // AI tool execution with OpenRouter multi-model fallback
@@ -1268,7 +1270,7 @@ async function fetchDailySalesSummary(
   restaurantId: string,
   startDateStr: string,
   endDateStr: string
-) {
+): Promise<DailySalesSummary> {
   const { data, error } = await supabase.rpc('get_daily_sales_totals', {
     p_restaurant_id: restaurantId,
     p_date_from: startDateStr,
@@ -3073,7 +3075,7 @@ async function executeGetExpenseHealth(
 
 /**
  * Execute get_daily_sales_totals tool
- * Uses the get_daily_sales_totals RPC to return daily revenue and transaction counts
+ * Uses the get_daily_sales_totals RPC to return daily revenue, orders, and items sold
  */
 async function executeGetDailySalesTotals(
   args: any,
@@ -3089,8 +3091,8 @@ async function executeGetDailySalesTotals(
   const avgDailyRevenue = days.length > 0 ? daily.total_revenue / days.length : 0;
 
   // Find best and worst days
-  let bestDay: (typeof days)[number] | null = null;
-  let worstDay: (typeof days)[number] | null = null;
+  let bestDay: DailySalesDay | null = null;
+  let worstDay: DailySalesDay | null = null;
   for (const d of days) {
     if (!bestDay || d.revenue > bestDay.revenue) bestDay = d;
     if (!worstDay || d.revenue < worstDay.revenue) worstDay = d;

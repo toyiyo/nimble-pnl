@@ -3,8 +3,8 @@
  * Design: docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md D3.
  *
  * This file has two runtime imports: `mcpWebToolLimits.ts` and
- * `writeToolNames.ts`. Neither has imports. `tools-registry.ts` imports this file, and the tool modules import
- * `tools-registry.ts`. A runtime import of a tool module here would make a
+ * `writeToolNames.ts`. Neither has imports. `tools-registry.ts` imports this
+ * file, and the tool modules import `tools-registry.ts`. A runtime import of a tool module here would make a
  * cycle (see `mcpScheduleWriteToolDefs.ts`).
  */
 

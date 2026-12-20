@@ -184,6 +184,23 @@ describe('TradeApprovalQueue — manager cancel (D8)', () => {
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  // QA bug B1: a double click sent two RPC calls before isPending rendered.
+  // The second call failed with trade_not_open, so the dialog stayed open.
+  it('sends one cancel for a double click, and allows a retry after an error', () => {
+    setup([ACTIVE_A]);
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel trade for Ana/ }));
+    const confirm = within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel trade' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(cancelMutate).toHaveBeenCalledTimes(1);
+
+    const [, options] = cancelMutate.mock.calls[0];
+    options.onError?.(new Error('network'));
+    options.onSettled?.();
+    fireEvent.click(confirm);
+    expect(cancelMutate).toHaveBeenCalledTimes(2);
+  });
+
   it('disables both dialog buttons while the cancel is pending', () => {
     cancelPending = true;
     setup([ACTIVE_A]);

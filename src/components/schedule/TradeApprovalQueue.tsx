@@ -190,6 +190,9 @@ export const TradeApprovalQueue = ({ now: nowProp }: TradeApprovalQueueProps = {
   const cancelBtnRefs = useRef(new Map<string, HTMLButtonElement>());
   const openSectionTriggerRef = useRef<HTMLDivElement>(null);
   const focusAfterCloseRef = useRef<HTMLElement | null>(null);
+  // isPending renders after the click. This ref stops a second click before
+  // that render from sending a second cancel.
+  const cancelInFlightRef = useRef(false);
 
   /**
    * Ticking clock for expiration re-evaluation.
@@ -345,11 +348,15 @@ export const TradeApprovalQueue = ({ now: nowProp }: TradeApprovalQueueProps = {
   const handleConfirmCancel = useCallback(
     (e: ReactMouseEvent) => {
       e.preventDefault();
-      if (confirmTarget?.type !== 'cancel') return;
+      if (confirmTarget?.type !== 'cancel' || cancelInFlightRef.current) return;
+      cancelInFlightRef.current = true;
       const tradeId = confirmTarget.trade.id;
       cancelTrade(
         { tradeId, managerNote: cancelNote },
         {
+          onSettled: () => {
+            cancelInFlightRef.current = false;
+          },
           onSuccess: () => {
             const index = activeOpenIds.indexOf(tradeId);
             const nextId = activeOpenIds[index + 1] ?? activeOpenIds[index - 1];

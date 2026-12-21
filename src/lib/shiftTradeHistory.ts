@@ -1,4 +1,8 @@
-import { AUTO_EXPIRED_NOTE } from '@/lib/shiftTradeStatus';
+import {
+  AUTO_EXPIRED_NOTE,
+  CANCEL_REASON_LABELS,
+  type ShiftTradeCancelReason,
+} from '@/lib/shiftTradeStatus';
 
 export const CLOSED_TRADE_STATUSES = ['approved', 'rejected', 'cancelled'] as const;
 
@@ -12,6 +16,7 @@ export type TradeHistoryTone = 'success' | 'destructive' | 'muted';
 export interface TradeHistoryTrade {
   status: ClosedTradeStatus;
   manager_note: string | null;
+  cancel_reason?: ShiftTradeCancelReason | null;
   reviewed_at: string | null;
   updated_at: string;
   offered_by?: { name: string } | null;
@@ -48,6 +53,18 @@ export function getTradeHistoryOutcome(
       label: 'Rejected',
       tone: 'destructive',
       actorText: reviewerName ? `Rejected by ${reviewerName}` : 'Rejected',
+      instant: trade.reviewed_at,
+    };
+  }
+  // Check cancel_reason before manager_note: the reason always wins.
+  if (trade.cancel_reason) {
+    return {
+      label: 'Cancelled',
+      tone: 'muted',
+      actorText:
+        trade.cancel_reason === 'manager' && reviewerName
+          ? `Cancelled by ${reviewerName}`
+          : CANCEL_REASON_LABELS[trade.cancel_reason],
       instant: trade.reviewed_at,
     };
   }

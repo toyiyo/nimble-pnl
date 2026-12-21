@@ -34,6 +34,7 @@ const COLUMNS = `
   reviewed_by,
   reviewed_at,
   manager_note,
+  cancel_reason,
   created_at,
   updated_at,
   offered_shift:shifts!offered_shift_id(id, start_time, end_time, position),

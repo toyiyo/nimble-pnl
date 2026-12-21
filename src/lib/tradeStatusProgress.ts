@@ -1,5 +1,9 @@
 import type { ShiftTradeStatus } from '@/hooks/useShiftTrades';
-import { AUTO_EXPIRED_NOTE } from '@/lib/shiftTradeStatus';
+import {
+  AUTO_EXPIRED_NOTE,
+  CANCEL_REASON_LABELS,
+  type ShiftTradeCancelReason,
+} from '@/lib/shiftTradeStatus';
 
 export type TradeStepState = 'done' | 'current' | 'upcoming' | 'rejected';
 
@@ -14,10 +18,31 @@ export interface PosterTradeProgress {
   steps: TradeStep[];
   /** One-line status used as the stepper's accessible name and visible summary. */
   summary: string;
-  outcome: 'active' | 'approved' | 'rejected' | 'withdrawn' | 'expired';
+  outcome: 'active' | 'approved' | 'rejected' | 'withdrawn' | 'expired' | 'cancelled';
 }
 
 const FALLBACK_CLAIMANT = 'a teammate';
+
+/** The fields of the accepter rule (design D4). */
+interface AccepterRuleFields {
+  cancel_reason?: ShiftTradeCancelReason | null;
+  accepted_by_employee_id?: string | null;
+  offered_shift?: { employee_id?: string | null } | null;
+}
+
+/**
+ * True when a reassign cancelled the trade and the shift went to the
+ * accepter (design D4). A manager often moves the shift straight to the
+ * accepter. Then the text must not say "moved to another employee".
+ */
+export function accepterGotShift(trade: AccepterRuleFields): boolean {
+  const holder = trade.offered_shift?.employee_id;
+  return (
+    trade.cancel_reason === 'shift_reassigned' &&
+    !!holder &&
+    holder === trade.accepted_by_employee_id
+  );
+}
 
 /**
  * Derive the poster-facing progress of a shift trade.
@@ -27,7 +52,7 @@ const FALLBACK_CLAIMANT = 'a teammate';
  * accepted_by atomically); the fallback name covers ghost rows where the
  * claimant employee was later deleted (FK is ON DELETE SET NULL).
  */
-export function getPosterTradeProgress(trade: {
+export function getPosterTradeProgress(trade: AccepterRuleFields & {
   status: ShiftTradeStatus;
   accepted_by?: { name: string } | null;
   manager_note?: string | null;
@@ -81,6 +106,26 @@ export function getPosterTradeProgress(trade: {
         outcome: 'rejected',
       };
     case 'cancelled':
+      // A server cancel (manager or reassign) has a cancel_reason. Check it
+      // before the auto_expired marker, so the reason always wins.
+      if (trade.cancel_reason) {
+        return {
+          steps: [
+            { key: 'posted', label: 'Posted', state: 'done' },
+            {
+              key: 'claimed',
+              label: trade.accepted_by ? claimedLabel : 'Claimed',
+              state: trade.accepted_by ? 'done' : 'upcoming',
+            },
+            { key: 'review', label: 'Cancelled', state: 'rejected' },
+            { key: 'transferred', label: 'Transferred', state: 'upcoming' },
+          ],
+          summary: accepterGotShift(trade)
+            ? `A manager gave this shift to ${claimant}.`
+            : CANCEL_REASON_LABELS[trade.cancel_reason],
+          outcome: 'cancelled',
+        };
+      }
       // An auto-expired trade (expire_stale_shift_trades sets the marker)
       // must tell the poster the shift is still theirs. A plain cancel is
       // defensive only — the activity query excludes those.
@@ -111,10 +156,18 @@ export function getPosterTradeProgress(trade: {
 
 /**
  * Claimant-facing one-line status. The claimant sees a binary outcome, not the
- * pipeline, so no stepper. Unreachable statuses (a claimant row only exists
- * from pending_approval onward) return '' so callers can render nothing.
+ * pipeline, so no stepper. A server cancel shows its reason. When the
+ * reassign gave the shift to the claimant, the line says so (design D4).
+ * Other unreachable statuses return '' so callers can render nothing.
  */
-export function getClaimantTradeStatusLine(status: ShiftTradeStatus): string {
+export function getClaimantTradeStatusLine(
+  trade: AccepterRuleFields & { status: ShiftTradeStatus },
+): string {
+  const { status, cancel_reason: cancelReason } = trade;
+  if (status === 'cancelled' && cancelReason) {
+    if (accepterGotShift(trade)) return 'The shift is now yours.';
+    return CANCEL_REASON_LABELS[cancelReason];
+  }
   switch (status) {
     case 'pending_approval':
       return 'Awaiting manager approval';

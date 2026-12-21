@@ -127,10 +127,13 @@ export function useTimeoffCoverageImpact(requestId: string | null) {
 /**
  * Invalidate the protection rules after a settings save, so the warning
  * panels never read stale rules (the staffing-settings upsert
- * invalidates only its own key).
+ * invalidates only its own key). The server pickup findings use the trade
+ * modes of these settings, so the findings of the restaurant also refresh.
  */
 export function useInvalidateShiftProtection() {
   const queryClient = useQueryClient();
-  return (restaurantId: string | null) =>
-    queryClient.invalidateQueries({ queryKey: shiftProtectionQueryKey(restaurantId) });
+  return (restaurantId: string | null) => {
+    void queryClient.invalidateQueries({ queryKey: ['trade_pickup_findings', restaurantId] });
+    return queryClient.invalidateQueries({ queryKey: shiftProtectionQueryKey(restaurantId) });
+  };
 }

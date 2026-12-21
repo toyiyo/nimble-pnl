@@ -16,6 +16,8 @@ export interface ShiftProtectionSettings {
   timeoff_sameday_mode: ProtectionMode;
   timeoff_sameday_limit: number;
   coverage_floor_mode: ProtectionMode;
+  trade_position_mode: ProtectionMode;
+  trade_overtime_mode: ProtectionMode;
 }
 
 /**
@@ -32,12 +34,15 @@ export const SHIFT_PROTECTION_DEFAULTS: ShiftProtectionSettings = {
   timeoff_sameday_mode: 'off',
   timeoff_sameday_limit: 2,
   coverage_floor_mode: 'off',
+  trade_position_mode: 'off',
+  trade_overtime_mode: 'off',
 };
 
 /**
- * Every rule a finding can carry. The first four come from the settings
- * knobs; the last three are approval-time re-checks that
- * approve_shift_trade sends regardless of any knob.
+ * Every rule a finding can carry. Some rules come from the settings knobs
+ * (trade_deadline, timeoff_notice, timeoff_sameday, coverage_floor,
+ * position_mismatch, weekly_overtime). The others are re-checks that the
+ * server sends regardless of any knob.
  */
 export type ProtectionRule =
   | 'trade_deadline'
@@ -46,12 +51,43 @@ export type ProtectionRule =
   | 'coverage_floor'
   | 'shift_started'
   | 'overlap'
-  | 'timeoff_conflict';
+  | 'timeoff_conflict'
+  | 'position_mismatch'
+  | 'weekly_overtime'
+  | 'shift_reassigned';
 
 export interface PolicyFinding {
-  rule: ProtectionRule;
+  // A server finding can carry a rule that this client does not know yet,
+  // for example after a migration ships before the frontend.
+  rule: ProtectionRule | (string & {});
   mode: Exclude<ProtectionMode, 'off'>;
   message: string;
+}
+
+function isPolicyFinding(value: unknown): value is PolicyFinding {
+  if (typeof value !== 'object' || value === null) return false;
+  const { rule, mode, message } = value as Record<string, unknown>;
+  return (
+    typeof rule === 'string' &&
+    (mode === 'warn' || mode === 'block') &&
+    typeof message === 'string'
+  );
+}
+
+/**
+ * Parse a jsonb finding array from an RPC. The function deletes each entry
+ * with no rule, a mode other than warn or block, or no message. It keeps an
+ * entry with an unknown rule. A block finding hides a trade from the
+ * claimable list, so a dropped block would let the client fail open.
+ * A value that is not an array gives an empty list.
+ */
+export function parsePolicyFindings(value: unknown): PolicyFinding[] {
+  return Array.isArray(value) ? value.filter(isPolicyFinding) : [];
+}
+
+/** The first block finding, else the first finding. Undefined for an empty list. */
+export function primaryFinding(findings: readonly PolicyFinding[]): PolicyFinding | undefined {
+  return findings.find((finding) => finding.mode === 'block') ?? findings[0];
 }
 
 /**
@@ -160,17 +196,32 @@ export class PolicyWarningError extends Error {
   }
 }
 
+/**
+ * Thrown when accept_shift_trade answers {success:false,
+ * code:'pickup_refused'}. The reasons hold every finding, block and warn.
+ */
+export class PickupRefusedError extends Error {
+  readonly reasons: PolicyFinding[];
+
+  constructor(message: string, reasons: PolicyFinding[]) {
+    super(message);
+    this.name = 'PickupRefusedError';
+    this.reasons = reasons;
+  }
+}
+
 export interface RpcPolicyResult {
   success?: boolean;
   code?: string;
   warnings?: PolicyFinding[];
+  reasons?: PolicyFinding[];
   error?: string;
 }
 
 /**
  * Shared result check for RPCs that can answer with policy findings.
- * Returns on success; throws PolicyWarningError on 'policy_warning';
- * throws a plain Error otherwise.
+ * Returns on success. Throws PolicyWarningError on 'policy_warning' and
+ * PickupRefusedError on 'pickup_refused'. Throws a plain Error otherwise.
  */
 export function throwIfPolicyBlocked(
   result: RpcPolicyResult | null | undefined,
@@ -179,6 +230,13 @@ export function throwIfPolicyBlocked(
   if (result?.success) return;
   if (result?.code === 'policy_warning') {
     throw new PolicyWarningError(result.warnings ?? []);
+  }
+  if (result?.code === 'pickup_refused') {
+    const reasons = result.reasons ?? [];
+    throw new PickupRefusedError(
+      result.error || primaryFinding(reasons)?.message || fallbackMessage,
+      reasons,
+    );
   }
   throw new Error(result?.error || fallbackMessage);
 }

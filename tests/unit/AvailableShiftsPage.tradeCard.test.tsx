@@ -202,6 +202,7 @@ vi.mock('@/hooks/use-toast', () => ({
 // test renders without a QueryClientProvider, so stub the hook family
 // with the everything-off defaults.
 vi.mock('@/hooks/useShiftProtection', () => import('../helpers/mockShiftProtection'));
+vi.mock('@/hooks/useTradePickupFindings', () => import('../helpers/mockTradePickupFindings'));
 
 vi.mock('@/components/employee', () => ({
   EmployeePageHeader: ({ title }: { title: string }) =>

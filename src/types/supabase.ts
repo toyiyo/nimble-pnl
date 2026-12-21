@@ -69,6 +69,7 @@ export type Database = {
           {
             foreignKeyName: "ai_chat_messages_session_id_fkey"
             columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "ai_chat_sessions"
             referencedColumns: ["id"]
           },
@@ -106,6 +107,7 @@ export type Database = {
           {
             foreignKeyName: "ai_chat_sessions_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -179,18 +181,21 @@ export type Database = {
           {
             foreignKeyName: "asset_depreciation_schedule_asset_id_fkey"
             columns: ["asset_id"]
+            isOneToOne: false
             referencedRelation: "assets"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "asset_depreciation_schedule_journal_entry_id_fkey"
             columns: ["journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "asset_depreciation_schedule_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -237,12 +242,14 @@ export type Database = {
           {
             foreignKeyName: "asset_photos_asset_id_fkey"
             columns: ["asset_id"]
+            isOneToOne: false
             referencedRelation: "assets"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "asset_photos_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -334,30 +341,35 @@ export type Database = {
           {
             foreignKeyName: "assets_accumulated_depreciation_account_id_fkey"
             columns: ["accumulated_depreciation_account_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "assets_asset_account_id_fkey"
             columns: ["asset_account_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "assets_depreciation_expense_account_id_fkey"
             columns: ["depreciation_expense_account_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "assets_location_id_fkey"
             columns: ["location_id"]
+            isOneToOne: false
             referencedRelation: "inventory_locations"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "assets_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -395,30 +407,35 @@ export type Database = {
           {
             foreignKeyName: "auth_audit_log_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "auth_audit_log_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "auth_audit_log_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "auth_audit_log_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "auth_audit_log_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -450,6 +467,7 @@ export type Database = {
           {
             foreignKeyName: "auto_deduction_settings_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -496,30 +514,35 @@ export type Database = {
           {
             foreignKeyName: "availability_exceptions_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "availability_exceptions_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "availability_exceptions_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "availability_exceptions_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "availability_exceptions_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -575,6 +598,7 @@ export type Database = {
           {
             foreignKeyName: "bank_account_balances_connected_bank_id_fkey"
             columns: ["connected_bank_id"]
+            isOneToOne: false
             referencedRelation: "connected_banks"
             referencedColumns: ["id"]
           },
@@ -609,12 +633,14 @@ export type Database = {
           {
             foreignKeyName: "bank_reauth_notices_bank_restaurant_fk"
             columns: ["connected_bank_id", "restaurant_id"]
+            isOneToOne: false
             referencedRelation: "connected_banks"
             referencedColumns: ["id", "restaurant_id"]
           },
           {
             foreignKeyName: "bank_reauth_notices_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -697,18 +723,21 @@ export type Database = {
           {
             foreignKeyName: "bank_statement_lines_duplicate_transaction_id_fkey"
             columns: ["duplicate_transaction_id"]
+            isOneToOne: false
             referencedRelation: "bank_transactions"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_statement_lines_imported_transaction_id_fkey"
             columns: ["imported_transaction_id"]
+            isOneToOne: false
             referencedRelation: "bank_transactions"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_statement_lines_statement_upload_id_fkey"
             columns: ["statement_upload_id"]
+            isOneToOne: false
             referencedRelation: "bank_statement_uploads"
             referencedColumns: ["id"]
           },
@@ -794,12 +823,14 @@ export type Database = {
           {
             foreignKeyName: "bank_statement_uploads_connected_bank_id_fkey"
             columns: ["connected_bank_id"]
+            isOneToOne: false
             referencedRelation: "connected_banks"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_statement_uploads_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -834,12 +865,14 @@ export type Database = {
           {
             foreignKeyName: "bank_transaction_splits_category_id_fkey"
             columns: ["category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transaction_splits_transaction_id_fkey"
             columns: ["transaction_id"]
+            isOneToOne: false
             referencedRelation: "bank_transactions"
             referencedColumns: ["id"]
           },
@@ -976,60 +1009,70 @@ export type Database = {
           {
             foreignKeyName: "bank_transactions_category_id_fkey"
             columns: ["category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transactions_connected_bank_id_fkey"
             columns: ["connected_bank_id"]
+            isOneToOne: false
             referencedRelation: "connected_banks"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transactions_expense_invoice_upload_id_fkey"
             columns: ["expense_invoice_upload_id"]
+            isOneToOne: false
             referencedRelation: "expense_invoice_uploads"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transactions_inventory_transaction_id_fkey"
             columns: ["inventory_transaction_id"]
+            isOneToOne: false
             referencedRelation: "inventory_transactions"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transactions_receipt_id_fkey"
             columns: ["receipt_id"]
+            isOneToOne: false
             referencedRelation: "receipt_imports"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transactions_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transactions_statement_upload_id_fkey"
             columns: ["statement_upload_id"]
+            isOneToOne: false
             referencedRelation: "bank_statement_uploads"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transactions_suggested_category_id_fkey"
             columns: ["suggested_category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transactions_supplier_id_fkey"
             columns: ["supplier_id"]
+            isOneToOne: false
             referencedRelation: "suppliers"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transactions_transfer_pair_id_fkey"
             columns: ["transfer_pair_id"]
+            isOneToOne: false
             referencedRelation: "bank_transactions"
             referencedColumns: ["id"]
           },
@@ -1115,18 +1158,21 @@ export type Database = {
           {
             foreignKeyName: "categorization_rules_category_id_fkey"
             columns: ["category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "categorization_rules_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "categorization_rules_supplier_id_fkey"
             columns: ["supplier_id"]
+            isOneToOne: false
             referencedRelation: "suppliers"
             referencedColumns: ["id"]
           },
@@ -1194,12 +1240,14 @@ export type Database = {
           {
             foreignKeyName: "chart_of_accounts_parent_account_id_fkey"
             columns: ["parent_account_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "chart_of_accounts_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1258,18 +1306,21 @@ export type Database = {
           {
             foreignKeyName: "check_audit_log_check_bank_account_id_fkey"
             columns: ["check_bank_account_id"]
+            isOneToOne: false
             referencedRelation: "check_bank_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "check_audit_log_pending_outflow_id_fkey"
             columns: ["pending_outflow_id"]
+            isOneToOne: false
             referencedRelation: "pending_outflows"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "check_audit_log_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1328,12 +1379,14 @@ export type Database = {
           {
             foreignKeyName: "check_bank_accounts_connected_bank_id_fkey"
             columns: ["connected_bank_id"]
+            isOneToOne: false
             referencedRelation: "connected_banks"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "check_bank_accounts_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1380,6 +1433,7 @@ export type Database = {
           {
             foreignKeyName: "check_settings_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1432,6 +1486,7 @@ export type Database = {
           {
             foreignKeyName: "clover_connections_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1478,12 +1533,14 @@ export type Database = {
           {
             foreignKeyName: "clover_locations_connection_id_fkey"
             columns: ["connection_id"]
+            isOneToOne: false
             referencedRelation: "clover_connections"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "clover_locations_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1548,6 +1605,7 @@ export type Database = {
           {
             foreignKeyName: "clover_order_line_items_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1621,6 +1679,57 @@ export type Database = {
           {
             foreignKeyName: "clover_orders_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      commission_rules: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          effective_from: string
+          id: string
+          item_key: string | null
+          item_name: string
+          rate: number
+          rate_type: string
+          restaurant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          effective_from: string
+          id?: string
+          item_key?: string | null
+          item_name: string
+          rate?: number
+          rate_type: string
+          restaurant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          effective_from?: string
+          id?: string
+          item_key?: string | null
+          item_name?: string
+          rate?: number
+          rate_type?: string
+          restaurant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commission_rules_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1682,6 +1791,7 @@ export type Database = {
           {
             foreignKeyName: "connected_banks_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1719,6 +1829,7 @@ export type Database = {
           {
             foreignKeyName: "csv_mapping_templates_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1786,6 +1897,7 @@ export type Database = {
           {
             foreignKeyName: "customers_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1829,6 +1941,7 @@ export type Database = {
           {
             foreignKeyName: "daily_food_costs_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1875,30 +1988,35 @@ export type Database = {
           {
             foreignKeyName: "daily_labor_allocations_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "daily_labor_allocations_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "daily_labor_allocations_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "daily_labor_allocations_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "daily_labor_allocations_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -1948,6 +2066,7 @@ export type Database = {
           {
             foreignKeyName: "daily_labor_costs_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2003,6 +2122,7 @@ export type Database = {
           {
             foreignKeyName: "daily_pnl_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2052,6 +2172,7 @@ export type Database = {
           {
             foreignKeyName: "daily_sales_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2110,6 +2231,218 @@ export type Database = {
           {
             foreignKeyName: "deleted_bank_transactions_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      deposit_match_items: {
+        Row: {
+          business_date: string
+          computed_at: string | null
+          created_at: string
+          expected_amount: number
+          fee_amount: number
+          id: string
+          received_amount: number
+          resolution: string | null
+          resolution_note: string | null
+          resolved_at: string | null
+          resolved_by: string | null
+          restaurant_id: string
+          rule_id: string
+          source_row_count: number
+          status: string
+          status_reason: string | null
+          updated_at: string
+        }
+        Insert: {
+          business_date: string
+          computed_at?: string | null
+          created_at?: string
+          expected_amount?: number
+          fee_amount?: number
+          id?: string
+          received_amount?: number
+          resolution?: string | null
+          resolution_note?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          restaurant_id: string
+          rule_id: string
+          source_row_count?: number
+          status?: string
+          status_reason?: string | null
+          updated_at?: string
+        }
+        Update: {
+          business_date?: string
+          computed_at?: string | null
+          created_at?: string
+          expected_amount?: number
+          fee_amount?: number
+          id?: string
+          received_amount?: number
+          resolution?: string | null
+          resolution_note?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          restaurant_id?: string
+          rule_id?: string
+          source_row_count?: number
+          status?: string
+          status_reason?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "deposit_match_items_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "deposit_match_items_rule_id_fkey"
+            columns: ["rule_id"]
+            isOneToOne: false
+            referencedRelation: "deposit_match_rules"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      deposit_match_links: {
+        Row: {
+          allocated_amount: number
+          bank_transaction_id: string
+          created_at: string
+          id: string
+          item_id: string
+          match_reason: string | null
+          method: string
+          restaurant_id: string
+          state: string
+          updated_at: string
+        }
+        Insert: {
+          allocated_amount: number
+          bank_transaction_id: string
+          created_at?: string
+          id?: string
+          item_id: string
+          match_reason?: string | null
+          method: string
+          restaurant_id: string
+          state?: string
+          updated_at?: string
+        }
+        Update: {
+          allocated_amount?: number
+          bank_transaction_id?: string
+          created_at?: string
+          id?: string
+          item_id?: string
+          match_reason?: string | null
+          method?: string
+          restaurant_id?: string
+          state?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "deposit_match_links_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "deposit_match_links_item_id_fkey"
+            columns: ["item_id"]
+            isOneToOne: false
+            referencedRelation: "deposit_match_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "deposit_match_links_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      deposit_match_rules: {
+        Row: {
+          active: boolean
+          amount_tolerance: number
+          amount_tolerance_pct: number
+          connected_bank_id: string
+          created_at: string
+          descriptor_pattern: string | null
+          fee_pct_max: number
+          fee_pct_min: number
+          id: string
+          lag_days_max: number
+          lag_days_min: number
+          pos_source: string
+          rail: string
+          restaurant_id: string
+          settlement: string
+          source_config: Json
+          updated_at: string
+        }
+        Insert: {
+          active?: boolean
+          amount_tolerance?: number
+          amount_tolerance_pct?: number
+          connected_bank_id: string
+          created_at?: string
+          descriptor_pattern?: string | null
+          fee_pct_max?: number
+          fee_pct_min?: number
+          id?: string
+          lag_days_max: number
+          lag_days_min: number
+          pos_source: string
+          rail: string
+          restaurant_id: string
+          settlement: string
+          source_config?: Json
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          amount_tolerance?: number
+          amount_tolerance_pct?: number
+          connected_bank_id?: string
+          created_at?: string
+          descriptor_pattern?: string | null
+          fee_pct_max?: number
+          fee_pct_min?: number
+          id?: string
+          lag_days_max?: number
+          lag_days_min?: number
+          pos_source?: string
+          rail?: string
+          restaurant_id?: string
+          settlement?: string
+          source_config?: Json
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "deposit_match_rules_connected_bank_id_fkey"
+            columns: ["connected_bank_id"]
+            isOneToOne: false
+            referencedRelation: "connected_banks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "deposit_match_rules_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2147,6 +2480,7 @@ export type Database = {
           {
             foreignKeyName: "device_tokens_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2223,30 +2557,35 @@ export type Database = {
           {
             foreignKeyName: "employee_availability_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_availability_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_availability_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_availability_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_availability_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2287,30 +2626,35 @@ export type Database = {
           {
             foreignKeyName: "employee_compensation_history_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_compensation_history_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_compensation_history_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_compensation_history_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_compensation_history_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2354,30 +2698,35 @@ export type Database = {
           {
             foreignKeyName: "employee_integration_mappings_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_integration_mappings_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_integration_mappings_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_integration_mappings_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_integration_mappings_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2427,30 +2776,35 @@ export type Database = {
           {
             foreignKeyName: "employee_pins_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_pins_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_pins_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_pins_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_pins_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2503,36 +2857,42 @@ export type Database = {
           {
             foreignKeyName: "employee_tips_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_tips_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_tips_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_tips_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_tips_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "employee_tips_shift_id_fkey"
             columns: ["shift_id"]
+            isOneToOne: false
             referencedRelation: "shifts"
             referencedColumns: ["id"]
           },
@@ -2663,6 +3023,7 @@ export type Database = {
           {
             foreignKeyName: "employees_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2781,12 +3142,14 @@ export type Database = {
           {
             foreignKeyName: "expense_invoice_uploads_pending_outflow_id_fkey"
             columns: ["pending_outflow_id"]
+            isOneToOne: false
             referencedRelation: "pending_outflows"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "expense_invoice_uploads_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2824,6 +3187,7 @@ export type Database = {
           {
             foreignKeyName: "expense_suggestion_dismissals_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2861,6 +3225,7 @@ export type Database = {
           {
             foreignKeyName: "financial_statement_cache_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2904,6 +3269,7 @@ export type Database = {
           {
             foreignKeyName: "fiscal_periods_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -2927,6 +3293,8 @@ export type Database = {
           last_sync_time: string | null
           mid: string | null
           next_attempt_at: string | null
+          owner_backfill_cursor: number
+          owner_backfill_done: boolean
           password_encrypted: string | null
           report_base_url: string | null
           report_path: string | null
@@ -2957,6 +3325,8 @@ export type Database = {
           last_sync_time?: string | null
           mid?: string | null
           next_attempt_at?: string | null
+          owner_backfill_cursor?: number
+          owner_backfill_done?: boolean
           password_encrypted?: string | null
           report_base_url?: string | null
           report_path?: string | null
@@ -2987,6 +3357,8 @@ export type Database = {
           last_sync_time?: string | null
           mid?: string | null
           next_attempt_at?: string | null
+          owner_backfill_cursor?: number
+          owner_backfill_done?: boolean
           password_encrypted?: string | null
           report_base_url?: string | null
           report_path?: string | null
@@ -3004,6 +3376,7 @@ export type Database = {
           {
             foreignKeyName: "focus_connections_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3068,6 +3441,7 @@ export type Database = {
           {
             foreignKeyName: "focus_daily_reports_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3099,6 +3473,7 @@ export type Database = {
           {
             foreignKeyName: "focus_datafeed_state_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3116,6 +3491,8 @@ export type Database = {
           item_key: string
           name: string | null
           parent_key: string | null
+          pos_employee_id: string | null
+          pos_employee_name: string | null
           price: number | null
           record_number: string | null
           report_group_id: string | null
@@ -3133,6 +3510,8 @@ export type Database = {
           item_key: string
           name?: string | null
           parent_key?: string | null
+          pos_employee_id?: string | null
+          pos_employee_name?: string | null
           price?: number | null
           record_number?: string | null
           report_group_id?: string | null
@@ -3150,6 +3529,8 @@ export type Database = {
           item_key?: string
           name?: string | null
           parent_key?: string | null
+          pos_employee_id?: string | null
+          pos_employee_name?: string | null
           price?: number | null
           record_number?: string | null
           report_group_id?: string | null
@@ -3160,6 +3541,7 @@ export type Database = {
           {
             foreignKeyName: "focus_order_items_order_fk"
             columns: ["restaurant_id", "business_date", "focus_check_id"]
+            isOneToOne: false
             referencedRelation: "focus_orders"
             referencedColumns: [
               "restaurant_id",
@@ -3170,6 +3552,7 @@ export type Database = {
           {
             foreignKeyName: "focus_order_items_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3237,6 +3620,7 @@ export type Database = {
           {
             foreignKeyName: "focus_orders_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3289,6 +3673,7 @@ export type Database = {
           {
             foreignKeyName: "focus_payments_order_fk"
             columns: ["restaurant_id", "business_date", "focus_check_id"]
+            isOneToOne: false
             referencedRelation: "focus_orders"
             referencedColumns: [
               "restaurant_id",
@@ -3299,6 +3684,57 @@ export type Database = {
           {
             foreignKeyName: "focus_payments_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      integration_events: {
+        Row: {
+          actor_user_id: string | null
+          alert_claimed_at: string | null
+          alerted_at: string | null
+          created_at: string
+          details: Json
+          event: string
+          id: string
+          integration: string
+          reason: string | null
+          reason_text: string | null
+          restaurant_id: string
+        }
+        Insert: {
+          actor_user_id?: string | null
+          alert_claimed_at?: string | null
+          alerted_at?: string | null
+          created_at?: string
+          details?: Json
+          event: string
+          id?: string
+          integration: string
+          reason?: string | null
+          reason_text?: string | null
+          restaurant_id: string
+        }
+        Update: {
+          actor_user_id?: string | null
+          alert_claimed_at?: string | null
+          alerted_at?: string | null
+          created_at?: string
+          details?: Json
+          event?: string
+          id?: string
+          integration?: string
+          reason?: string | null
+          reason_text?: string | null
+          restaurant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "integration_events_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3327,6 +3763,7 @@ export type Database = {
           {
             foreignKeyName: "inventory_locations_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3382,6 +3819,7 @@ export type Database = {
           {
             foreignKeyName: "inventory_reconciliations_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3446,12 +3884,14 @@ export type Database = {
           {
             foreignKeyName: "inventory_transactions_product_id_fkey"
             columns: ["product_id"]
+            isOneToOne: false
             referencedRelation: "products"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "inventory_transactions_supplier_id_fkey"
             columns: ["supplier_id"]
+            isOneToOne: false
             referencedRelation: "suppliers"
             referencedColumns: ["id"]
           },
@@ -3513,30 +3953,35 @@ export type Database = {
           {
             foreignKeyName: "invitations_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "invitations_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "invitations_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "invitations_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "invitations_role_id_fkey"
             columns: ["role_id"]
+            isOneToOne: false
             referencedRelation: "roles"
             referencedColumns: ["id"]
           },
@@ -3589,6 +4034,7 @@ export type Database = {
           {
             foreignKeyName: "invoice_line_items_invoice_id_fkey"
             columns: ["invoice_id"]
+            isOneToOne: false
             referencedRelation: "invoices"
             referencedColumns: ["id"]
           },
@@ -3638,6 +4084,7 @@ export type Database = {
           {
             foreignKeyName: "invoice_payments_invoice_id_fkey"
             columns: ["invoice_id"]
+            isOneToOne: false
             referencedRelation: "invoices"
             referencedColumns: ["id"]
           },
@@ -3741,12 +4188,14 @@ export type Database = {
           {
             foreignKeyName: "invoices_customer_id_fkey"
             columns: ["customer_id"]
+            isOneToOne: false
             referencedRelation: "customers"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "invoices_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3802,6 +4251,7 @@ export type Database = {
           {
             foreignKeyName: "journal_entries_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3839,12 +4289,14 @@ export type Database = {
           {
             foreignKeyName: "journal_entry_lines_account_id_fkey"
             columns: ["account_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "journal_entry_lines_journal_entry_id_fkey"
             columns: ["journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
@@ -3879,6 +4331,7 @@ export type Database = {
           {
             foreignKeyName: "kiosk_service_accounts_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3919,6 +4372,7 @@ export type Database = {
           {
             foreignKeyName: "manager_pins_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -3956,6 +4410,7 @@ export type Database = {
           {
             foreignKeyName: "notification_channel_settings_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -4077,6 +4532,7 @@ export type Database = {
           {
             foreignKeyName: "notification_settings_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -4129,42 +4585,49 @@ export type Database = {
           {
             foreignKeyName: "open_shift_claims_claimed_by_employee_id_fkey"
             columns: ["claimed_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "open_shift_claims_claimed_by_employee_id_fkey"
             columns: ["claimed_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "open_shift_claims_claimed_by_employee_id_fkey"
             columns: ["claimed_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "open_shift_claims_claimed_by_employee_id_fkey"
             columns: ["claimed_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "open_shift_claims_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "open_shift_claims_resulting_shift_id_fkey"
             columns: ["resulting_shift_id"]
+            isOneToOne: false
             referencedRelation: "shifts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "open_shift_claims_shift_template_id_fkey"
             columns: ["shift_template_id"]
+            isOneToOne: false
             referencedRelation: "shift_templates"
             referencedColumns: ["id"]
           },
@@ -4208,30 +4671,35 @@ export type Database = {
           {
             foreignKeyName: "overtime_adjustments_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "overtime_adjustments_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "overtime_adjustments_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "overtime_adjustments_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "overtime_adjustments_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -4281,6 +4749,7 @@ export type Database = {
           {
             foreignKeyName: "overtime_rules_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -4289,6 +4758,8 @@ export type Database = {
       pending_outflows: {
         Row: {
           amount: number
+          auto_link_suppressed_at: string | null
+          auto_linked_at: string | null
           category_id: string | null
           check_bank_account_id: string | null
           cleared_at: string | null
@@ -4309,6 +4780,8 @@ export type Database = {
         }
         Insert: {
           amount: number
+          auto_link_suppressed_at?: string | null
+          auto_linked_at?: string | null
           category_id?: string | null
           check_bank_account_id?: string | null
           cleared_at?: string | null
@@ -4329,6 +4802,8 @@ export type Database = {
         }
         Update: {
           amount?: number
+          auto_link_suppressed_at?: string | null
+          auto_linked_at?: string | null
           category_id?: string | null
           check_bank_account_id?: string | null
           cleared_at?: string | null
@@ -4351,24 +4826,28 @@ export type Database = {
           {
             foreignKeyName: "pending_outflows_category_id_fkey"
             columns: ["category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "pending_outflows_check_bank_account_id_fkey"
             columns: ["check_bank_account_id"]
+            isOneToOne: false
             referencedRelation: "check_bank_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "pending_outflows_linked_bank_transaction_id_fkey"
             columns: ["linked_bank_transaction_id"]
+            isOneToOne: false
             referencedRelation: "bank_transactions"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "pending_outflows_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -4397,6 +4876,87 @@ export type Database = {
           year?: number
         }
         Relationships: []
+      }
+      pos_employee_links: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          earns_commission: boolean
+          effective_from: string
+          employee_id: string | null
+          id: string
+          pos_employee_id: string
+          pos_employee_name: string | null
+          pos_system: string
+          restaurant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          earns_commission?: boolean
+          effective_from: string
+          employee_id?: string | null
+          id?: string
+          pos_employee_id: string
+          pos_employee_name?: string | null
+          pos_system: string
+          restaurant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          earns_commission?: boolean
+          effective_from?: string
+          employee_id?: string | null
+          id?: string
+          pos_employee_id?: string
+          pos_employee_name?: string | null
+          pos_system?: string
+          restaurant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       pos_sales: {
         Row: {
@@ -4439,6 +4999,7 @@ export type Database = {
           {
             foreignKeyName: "pos_sales_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -4482,12 +5043,14 @@ export type Database = {
           {
             foreignKeyName: "prep_recipe_ingredients_prep_recipe_id_fkey"
             columns: ["prep_recipe_id"]
+            isOneToOne: false
             referencedRelation: "prep_recipes"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "prep_recipe_ingredients_product_id_fkey"
             columns: ["product_id"]
+            isOneToOne: false
             referencedRelation: "products"
             referencedColumns: ["id"]
           },
@@ -4528,6 +5091,7 @@ export type Database = {
           {
             foreignKeyName: "prep_recipe_procedure_steps_prep_recipe_id_fkey"
             columns: ["prep_recipe_id"]
+            isOneToOne: false
             referencedRelation: "prep_recipes"
             referencedColumns: ["id"]
           },
@@ -4598,18 +5162,21 @@ export type Database = {
           {
             foreignKeyName: "prep_recipes_output_product_id_fkey"
             columns: ["output_product_id"]
+            isOneToOne: false
             referencedRelation: "products"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "prep_recipes_recipe_id_fkey"
             columns: ["recipe_id"]
+            isOneToOne: false
             referencedRelation: "recipes"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "prep_recipes_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -4701,18 +5268,21 @@ export type Database = {
           {
             foreignKeyName: "product_suppliers_product_id_fkey"
             columns: ["product_id"]
+            isOneToOne: false
             referencedRelation: "products"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "product_suppliers_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "product_suppliers_supplier_id_fkey"
             columns: ["supplier_id"]
+            isOneToOne: false
             referencedRelation: "suppliers"
             referencedColumns: ["id"]
           },
@@ -4762,12 +5332,14 @@ export type Database = {
           {
             foreignKeyName: "production_run_ingredients_product_id_fkey"
             columns: ["product_id"]
+            isOneToOne: false
             referencedRelation: "products"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "production_run_ingredients_production_run_id_fkey"
             columns: ["production_run_id"]
+            isOneToOne: false
             referencedRelation: "production_runs"
             referencedColumns: ["id"]
           },
@@ -4856,12 +5428,14 @@ export type Database = {
           {
             foreignKeyName: "production_runs_prep_recipe_id_fkey"
             columns: ["prep_recipe_id"]
+            isOneToOne: false
             referencedRelation: "prep_recipes"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "production_runs_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -4899,6 +5473,8 @@ export type Database = {
           uom_purchase: string | null
           uom_recipe: string | null
           updated_at: string
+          waste_reason: string | null
+          yield_pct: number
         }
         Insert: {
           barcode_data?: Json | null
@@ -4931,6 +5507,8 @@ export type Database = {
           uom_purchase?: string | null
           uom_recipe?: string | null
           updated_at?: string
+          waste_reason?: string | null
+          yield_pct?: number
         }
         Update: {
           barcode_data?: Json | null
@@ -4963,11 +5541,14 @@ export type Database = {
           uom_purchase?: string | null
           uom_recipe?: string | null
           updated_at?: string
+          waste_reason?: string | null
+          yield_pct?: number
         }
         Relationships: [
           {
             foreignKeyName: "products_supplier_id_fkey"
             columns: ["supplier_id"]
+            isOneToOne: false
             referencedRelation: "suppliers"
             referencedColumns: ["id"]
           },
@@ -5062,18 +5643,21 @@ export type Database = {
           {
             foreignKeyName: "purchase_order_lines_product_id_fkey"
             columns: ["product_id"]
+            isOneToOne: false
             referencedRelation: "products"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "purchase_order_lines_purchase_order_id_fkey"
             columns: ["purchase_order_id"]
+            isOneToOne: false
             referencedRelation: "purchase_orders"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "purchase_order_lines_supplier_id_fkey"
             columns: ["supplier_id"]
+            isOneToOne: false
             referencedRelation: "suppliers"
             referencedColumns: ["id"]
           },
@@ -5132,18 +5716,21 @@ export type Database = {
           {
             foreignKeyName: "purchase_orders_location_id_fkey"
             columns: ["location_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "purchase_orders_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "purchase_orders_supplier_id_fkey"
             columns: ["supplier_id"]
+            isOneToOne: false
             referencedRelation: "suppliers"
             referencedColumns: ["id"]
           },
@@ -5235,6 +5822,7 @@ export type Database = {
           {
             foreignKeyName: "receipt_imports_supplier_id_fkey"
             columns: ["supplier_id"]
+            isOneToOne: false
             referencedRelation: "suppliers"
             referencedColumns: ["id"]
           },
@@ -5308,12 +5896,14 @@ export type Database = {
           {
             foreignKeyName: "receipt_line_items_matched_product_id_fkey"
             columns: ["matched_product_id"]
+            isOneToOne: false
             referencedRelation: "products"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "receipt_line_items_receipt_id_fkey"
             columns: ["receipt_id"]
+            isOneToOne: false
             referencedRelation: "receipt_imports"
             referencedColumns: ["id"]
           },
@@ -5329,6 +5919,7 @@ export type Database = {
           recipe_id: string
           unit: Database["public"]["Enums"]["measurement_unit"]
           updated_at: string
+          yield_pct_override: number | null
         }
         Insert: {
           created_at?: string
@@ -5339,6 +5930,7 @@ export type Database = {
           recipe_id: string
           unit: Database["public"]["Enums"]["measurement_unit"]
           updated_at?: string
+          yield_pct_override?: number | null
         }
         Update: {
           created_at?: string
@@ -5349,17 +5941,20 @@ export type Database = {
           recipe_id?: string
           unit?: Database["public"]["Enums"]["measurement_unit"]
           updated_at?: string
+          yield_pct_override?: number | null
         }
         Relationships: [
           {
             foreignKeyName: "recipe_ingredients_product_id_fkey"
             columns: ["product_id"]
+            isOneToOne: false
             referencedRelation: "products"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "recipe_ingredients_recipe_id_fkey"
             columns: ["recipe_id"]
+            isOneToOne: false
             referencedRelation: "recipes"
             referencedColumns: ["id"]
           },
@@ -5412,6 +6007,7 @@ export type Database = {
           {
             foreignKeyName: "recipes_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -5452,12 +6048,14 @@ export type Database = {
           {
             foreignKeyName: "reconciliation_boundaries_opening_balance_journal_entry_id_fkey"
             columns: ["opening_balance_journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "reconciliation_boundaries_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -5498,6 +6096,7 @@ export type Database = {
           {
             foreignKeyName: "reconciliation_item_finds_reconciliation_item_id_fkey"
             columns: ["reconciliation_item_id"]
+            isOneToOne: false
             referencedRelation: "reconciliation_items"
             referencedColumns: ["id"]
           },
@@ -5550,12 +6149,14 @@ export type Database = {
           {
             foreignKeyName: "reconciliation_items_product_id_fkey"
             columns: ["product_id"]
+            isOneToOne: false
             referencedRelation: "products"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "reconciliation_items_reconciliation_id_fkey"
             columns: ["reconciliation_id"]
+            isOneToOne: false
             referencedRelation: "inventory_reconciliations"
             referencedColumns: ["id"]
           },
@@ -5587,6 +6188,7 @@ export type Database = {
           {
             foreignKeyName: "restaurant_financial_settings_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -5621,6 +6223,7 @@ export type Database = {
           {
             foreignKeyName: "restaurant_inventory_settings_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -5682,6 +6285,7 @@ export type Database = {
           {
             foreignKeyName: "restaurant_operating_costs_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -5866,6 +6470,7 @@ export type Database = {
           {
             foreignKeyName: "revel_connections_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -5930,12 +6535,14 @@ export type Database = {
           {
             foreignKeyName: "revel_order_items_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "revel_order_items_revel_order_id_fk_fkey"
             columns: ["revel_order_id_fk"]
+            isOneToOne: false
             referencedRelation: "revel_orders"
             referencedColumns: ["id"]
           },
@@ -6012,6 +6619,7 @@ export type Database = {
           {
             foreignKeyName: "revel_orders_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -6064,6 +6672,7 @@ export type Database = {
           {
             foreignKeyName: "revel_payments_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -6098,6 +6707,7 @@ export type Database = {
           {
             foreignKeyName: "revel_webhook_events_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -6153,6 +6763,7 @@ export type Database = {
           {
             foreignKeyName: "review_pages_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -6181,12 +6792,14 @@ export type Database = {
           {
             foreignKeyName: "review_response_contacts_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "review_response_contacts_review_response_id_fkey"
             columns: ["review_response_id"]
+            isOneToOne: true
             referencedRelation: "review_responses"
             referencedColumns: ["id"]
           },
@@ -6236,12 +6849,14 @@ export type Database = {
           {
             foreignKeyName: "review_responses_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "review_responses_review_page_id_fkey"
             columns: ["review_page_id"]
+            isOneToOne: false
             referencedRelation: "review_pages"
             referencedColumns: ["id"]
           },
@@ -6267,12 +6882,14 @@ export type Database = {
           {
             foreignKeyName: "role_areas_area_key_fkey"
             columns: ["area_key"]
+            isOneToOne: false
             referencedRelation: "area_catalog"
             referencedColumns: ["area_key"]
           },
           {
             foreignKeyName: "role_areas_role_id_fkey"
             columns: ["role_id"]
+            isOneToOne: false
             referencedRelation: "roles"
             referencedColumns: ["id"]
           },
@@ -6295,6 +6912,7 @@ export type Database = {
           {
             foreignKeyName: "role_flags_role_id_fkey"
             columns: ["role_id"]
+            isOneToOne: false
             referencedRelation: "roles"
             referencedColumns: ["id"]
           },
@@ -6335,6 +6953,7 @@ export type Database = {
           {
             foreignKeyName: "roles_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -6381,19 +7000,75 @@ export type Database = {
           {
             foreignKeyName: "rule_application_log_category_id_fkey"
             columns: ["category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "rule_application_log_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "rule_application_log_rule_id_fkey"
             columns: ["rule_id"]
+            isOneToOne: false
             referencedRelation: "categorization_rules"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sales_goals: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          is_active: boolean
+          item_names: string[]
+          name: string
+          period: string
+          pos_system: string | null
+          restaurant_id: string
+          target_type: string
+          target_value: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          item_names: string[]
+          name: string
+          period: string
+          pos_system?: string | null
+          restaurant_id: string
+          target_type: string
+          target_value: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          item_names?: string[]
+          name?: string
+          period?: string
+          pos_system?: string | null
+          restaurant_id?: string
+          target_type?: string
+          target_value?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sales_goals_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
         ]
@@ -6405,13 +7080,17 @@ export type Database = {
           cascade_batch_id: string | null
           change_type: string
           changed_at: string
-          changed_by: string
+          changed_by: string | null
           created_at: string | null
           employee_id: string | null
           id: string
+          notified_at: string | null
           reason: string | null
           restaurant_id: string
+          shift_date_after: string | null
+          shift_date_before: string | null
           shift_id: string | null
+          tracked: boolean
         }
         Insert: {
           after_data?: Json | null
@@ -6419,13 +7098,17 @@ export type Database = {
           cascade_batch_id?: string | null
           change_type: string
           changed_at?: string
-          changed_by: string
+          changed_by?: string | null
           created_at?: string | null
           employee_id?: string | null
           id?: string
+          notified_at?: string | null
           reason?: string | null
           restaurant_id: string
+          shift_date_after?: string | null
+          shift_date_before?: string | null
           shift_id?: string | null
+          tracked?: boolean
         }
         Update: {
           after_data?: Json | null
@@ -6433,42 +7116,185 @@ export type Database = {
           cascade_batch_id?: string | null
           change_type?: string
           changed_at?: string
-          changed_by?: string
+          changed_by?: string | null
           created_at?: string | null
           employee_id?: string | null
           id?: string
+          notified_at?: string | null
           reason?: string | null
           restaurant_id?: string
+          shift_date_after?: string | null
+          shift_date_before?: string | null
           shift_id?: string | null
+          tracked?: boolean
         }
         Relationships: [
           {
             foreignKeyName: "schedule_change_logs_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "schedule_change_logs_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "schedule_change_logs_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "schedule_change_logs_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "schedule_change_logs_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      schedule_notification_changes: {
+        Row: {
+          change_log_id: string
+          employee_id: string
+          notification_id: string
+          restaurant_id: string
+        }
+        Insert: {
+          change_log_id: string
+          employee_id: string
+          notification_id: string
+          restaurant_id: string
+        }
+        Update: {
+          change_log_id?: string
+          employee_id?: string
+          notification_id?: string
+          restaurant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schedule_notification_changes_change_log_id_fkey"
+            columns: ["change_log_id"]
+            isOneToOne: false
+            referencedRelation: "schedule_change_logs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notification_changes_notification_id_fkey"
+            columns: ["notification_id"]
+            isOneToOne: false
+            referencedRelation: "schedule_notifications"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notification_changes_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      schedule_notifications: {
+        Row: {
+          attempts: number
+          channels: string[]
+          claimed_at: string
+          created_at: string
+          employee_id: string | null
+          id: string
+          last_error: string | null
+          publication_id: string | null
+          restaurant_id: string
+          sent_at: string | null
+          source: string
+          status: string
+          uncertain: boolean
+        }
+        Insert: {
+          attempts?: number
+          channels?: string[]
+          claimed_at?: string
+          created_at?: string
+          employee_id?: string | null
+          id?: string
+          last_error?: string | null
+          publication_id?: string | null
+          restaurant_id: string
+          sent_at?: string | null
+          source: string
+          status?: string
+          uncertain?: boolean
+        }
+        Update: {
+          attempts?: number
+          channels?: string[]
+          claimed_at?: string
+          created_at?: string
+          employee_id?: string | null
+          id?: string
+          last_error?: string | null
+          publication_id?: string | null
+          restaurant_id?: string
+          sent_at?: string | null
+          source?: string
+          status?: string
+          uncertain?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schedule_notifications_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notifications_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notifications_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notifications_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notifications_publication_id_fkey"
+            columns: ["publication_id"]
+            isOneToOne: false
+            referencedRelation: "schedule_publications"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_notifications_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -6506,6 +7332,7 @@ export type Database = {
           {
             foreignKeyName: "schedule_plan_templates_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -6558,6 +7385,7 @@ export type Database = {
           {
             foreignKeyName: "schedule_publications_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -6607,12 +7435,14 @@ export type Database = {
           {
             foreignKeyName: "schedule_retractions_publication_id_fkey"
             columns: ["publication_id"]
+            isOneToOne: false
             referencedRelation: "schedule_publications"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "schedule_retractions_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -6641,12 +7471,14 @@ export type Database = {
           {
             foreignKeyName: "scim_group_members_group_id_fkey"
             columns: ["group_id"]
+            isOneToOne: false
             referencedRelation: "scim_groups"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "scim_group_members_user_id_fkey"
             columns: ["user_id"]
+            isOneToOne: false
             referencedRelation: "scim_users"
             referencedColumns: ["id"]
           },
@@ -6762,6 +7594,7 @@ export type Database = {
           {
             foreignKeyName: "security_audit_log_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -6853,7 +7686,123 @@ export type Database = {
           {
             foreignKeyName: "shift_templates_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      shift_trade_pickup_refusals: {
+        Row: {
+          attempts: number
+          created_at: string
+          employee_id: string
+          id: string
+          reasons: Json
+          restaurant_id: string
+          trade_id: string
+          updated_at: string
+        }
+        Insert: {
+          attempts?: number
+          created_at?: string
+          employee_id: string
+          id?: string
+          reasons: Json
+          restaurant_id: string
+          trade_id: string
+          updated_at?: string
+        }
+        Update: {
+          attempts?: number
+          created_at?: string
+          employee_id?: string
+          id?: string
+          reasons?: Json
+          restaurant_id?: string
+          trade_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_trade_id_fkey"
+            columns: ["trade_id"]
+            isOneToOne: false
+            referencedRelation: "shift_trades"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      shift_trade_reminders: {
+        Row: {
+          id: string
+          restaurant_id: string
+          sent_at: string
+          shift_trade_id: string
+          stage: string
+        }
+        Insert: {
+          id?: string
+          restaurant_id: string
+          sent_at?: string
+          shift_trade_id: string
+          stage: string
+        }
+        Update: {
+          id?: string
+          restaurant_id?: string
+          sent_at?: string
+          shift_trade_id?: string
+          stage?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shift_trade_reminders_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_reminders_shift_trade_id_fkey"
+            columns: ["shift_trade_id"]
+            isOneToOne: false
+            referencedRelation: "shift_trades"
             referencedColumns: ["id"]
           },
         ]
@@ -6861,6 +7810,7 @@ export type Database = {
       shift_trades: {
         Row: {
           accepted_by_employee_id: string | null
+          cancel_reason: string | null
           created_at: string | null
           id: string
           manager_note: string | null
@@ -6877,6 +7827,7 @@ export type Database = {
         }
         Insert: {
           accepted_by_employee_id?: string | null
+          cancel_reason?: string | null
           created_at?: string | null
           id?: string
           manager_note?: string | null
@@ -6893,6 +7844,7 @@ export type Database = {
         }
         Update: {
           accepted_by_employee_id?: string | null
+          cancel_reason?: string | null
           created_at?: string | null
           id?: string
           manager_note?: string | null
@@ -6911,90 +7863,105 @@ export type Database = {
           {
             foreignKeyName: "shift_trades_accepted_by_employee_id_fkey"
             columns: ["accepted_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_accepted_by_employee_id_fkey"
             columns: ["accepted_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_accepted_by_employee_id_fkey"
             columns: ["accepted_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_accepted_by_employee_id_fkey"
             columns: ["accepted_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_offered_by_employee_id_fkey"
             columns: ["offered_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_offered_by_employee_id_fkey"
             columns: ["offered_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_offered_by_employee_id_fkey"
             columns: ["offered_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_offered_by_employee_id_fkey"
             columns: ["offered_by_employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_offered_shift_id_fkey"
             columns: ["offered_shift_id"]
+            isOneToOne: false
             referencedRelation: "shifts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_requested_shift_id_fkey"
             columns: ["requested_shift_id"]
+            isOneToOne: false
             referencedRelation: "shifts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_target_employee_id_fkey"
             columns: ["target_employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_target_employee_id_fkey"
             columns: ["target_employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_target_employee_id_fkey"
             columns: ["target_employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shift_trades_target_employee_id_fkey"
             columns: ["target_employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
@@ -7068,6 +8035,7 @@ export type Database = {
           {
             foreignKeyName: "shift4_charges_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7147,6 +8115,7 @@ export type Database = {
           {
             foreignKeyName: "shift4_connections_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7211,6 +8180,7 @@ export type Database = {
           {
             foreignKeyName: "shift4_refunds_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7254,6 +8224,7 @@ export type Database = {
           {
             foreignKeyName: "shift4_webhook_events_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7336,42 +8307,49 @@ export type Database = {
           {
             foreignKeyName: "shifts_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shifts_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shifts_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shifts_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shifts_recurrence_parent_id_fkey"
             columns: ["recurrence_parent_id"]
+            isOneToOne: false
             referencedRelation: "shifts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shifts_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "shifts_shift_template_id_fkey"
             columns: ["shift_template_id"]
+            isOneToOne: false
             referencedRelation: "shift_templates"
             referencedColumns: ["id"]
           },
@@ -7439,6 +8417,7 @@ export type Database = {
           {
             foreignKeyName: "sling_connections_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7497,6 +8476,7 @@ export type Database = {
           {
             foreignKeyName: "sling_shifts_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7543,6 +8523,7 @@ export type Database = {
           {
             foreignKeyName: "sling_timesheets_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7592,6 +8573,7 @@ export type Database = {
           {
             foreignKeyName: "sling_users_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7647,6 +8629,7 @@ export type Database = {
           {
             foreignKeyName: "square_catalog_objects_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7696,6 +8679,7 @@ export type Database = {
           {
             foreignKeyName: "square_connections_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7742,12 +8726,14 @@ export type Database = {
           {
             foreignKeyName: "square_locations_connection_id_fkey"
             columns: ["connection_id"]
+            isOneToOne: false
             referencedRelation: "square_connections"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "square_locations_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7803,18 +8789,21 @@ export type Database = {
           {
             foreignKeyName: "square_order_line_items_order_fkey"
             columns: ["order_id", "restaurant_id"]
+            isOneToOne: false
             referencedRelation: "square_orders"
             referencedColumns: ["order_id", "restaurant_id"]
           },
           {
             foreignKeyName: "square_order_line_items_order_id_restaurant_id_fkey"
             columns: ["order_id", "restaurant_id"]
+            isOneToOne: false
             referencedRelation: "square_orders"
             referencedColumns: ["order_id", "restaurant_id"]
           },
           {
             foreignKeyName: "square_order_line_items_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7885,6 +8874,7 @@ export type Database = {
           {
             foreignKeyName: "square_orders_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7937,6 +8927,7 @@ export type Database = {
           {
             foreignKeyName: "square_payments_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -7983,6 +8974,7 @@ export type Database = {
           {
             foreignKeyName: "square_refunds_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -8041,6 +9033,7 @@ export type Database = {
           {
             foreignKeyName: "square_shifts_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -8084,6 +9077,7 @@ export type Database = {
           {
             foreignKeyName: "square_team_members_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -8092,6 +9086,7 @@ export type Database = {
       staffing_settings: {
         Row: {
           avg_ticket_size: number
+          coverage_floor_mode: string
           created_at: string
           id: string
           lookback_weeks: number
@@ -8103,10 +9098,20 @@ export type Database = {
           restaurant_id: string
           target_labor_pct: number
           target_splh: number
+          timeoff_notice_days: number
+          timeoff_notice_mode: string
+          timeoff_sameday_limit: number
+          timeoff_sameday_mode: string
+          trade_auto_expire: boolean
+          trade_deadline_hours: number
+          trade_deadline_mode: string
+          trade_overtime_mode: string
+          trade_position_mode: string
           updated_at: string
         }
         Insert: {
           avg_ticket_size?: number
+          coverage_floor_mode?: string
           created_at?: string
           id?: string
           lookback_weeks?: number
@@ -8118,10 +9123,20 @@ export type Database = {
           restaurant_id: string
           target_labor_pct?: number
           target_splh?: number
+          timeoff_notice_days?: number
+          timeoff_notice_mode?: string
+          timeoff_sameday_limit?: number
+          timeoff_sameday_mode?: string
+          trade_auto_expire?: boolean
+          trade_deadline_hours?: number
+          trade_deadline_mode?: string
+          trade_overtime_mode?: string
+          trade_position_mode?: string
           updated_at?: string
         }
         Update: {
           avg_ticket_size?: number
+          coverage_floor_mode?: string
           created_at?: string
           id?: string
           lookback_weeks?: number
@@ -8133,12 +9148,22 @@ export type Database = {
           restaurant_id?: string
           target_labor_pct?: number
           target_splh?: number
+          timeoff_notice_days?: number
+          timeoff_notice_mode?: string
+          timeoff_sameday_limit?: number
+          timeoff_sameday_mode?: string
+          trade_auto_expire?: boolean
+          trade_deadline_hours?: number
+          trade_deadline_mode?: string
+          trade_overtime_mode?: string
+          trade_position_mode?: string
           updated_at?: string
         }
         Relationships: [
           {
             foreignKeyName: "staffing_settings_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -8185,6 +9210,7 @@ export type Database = {
           {
             foreignKeyName: "stripe_connected_accounts_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -8246,18 +9272,21 @@ export type Database = {
           {
             foreignKeyName: "supplier_categorization_rules_default_category_id_fkey"
             columns: ["default_category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "supplier_categorization_rules_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "supplier_categorization_rules_supplier_id_fkey"
             columns: ["supplier_id"]
+            isOneToOne: false
             referencedRelation: "suppliers"
             referencedColumns: ["id"]
           },
@@ -8292,12 +9321,14 @@ export type Database = {
           {
             foreignKeyName: "supplier_name_variations_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "supplier_name_variations_supplier_id_fkey"
             columns: ["supplier_id"]
+            isOneToOne: false
             referencedRelation: "suppliers"
             referencedColumns: ["id"]
           },
@@ -8383,12 +9414,14 @@ export type Database = {
           {
             foreignKeyName: "template_hours_cascade_batches_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "template_hours_cascade_batches_shift_template_id_fkey"
             columns: ["shift_template_id"]
+            isOneToOne: false
             referencedRelation: "shift_templates"
             referencedColumns: ["id"]
           },
@@ -8441,30 +9474,85 @@ export type Database = {
           {
             foreignKeyName: "time_off_requests_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "time_off_requests_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "time_off_requests_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "time_off_requests_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "time_off_requests_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_punch_audit_log: {
+        Row: {
+          action: string
+          after: Json | null
+          before: Json | null
+          changed_by: string
+          created_at: string
+          employee_id: string
+          id: string
+          punch_id: string
+          reason: string
+          restaurant_id: string
+          source: string
+        }
+        Insert: {
+          action: string
+          after?: Json | null
+          before?: Json | null
+          changed_by: string
+          created_at?: string
+          employee_id: string
+          id?: string
+          punch_id: string
+          reason: string
+          restaurant_id: string
+          source?: string
+        }
+        Update: {
+          action?: string
+          after?: Json | null
+          before?: Json | null
+          changed_by?: string
+          created_at?: string
+          employee_id?: string
+          id?: string
+          punch_id?: string
+          reason?: string
+          restaurant_id?: string
+          source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_punch_audit_log_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -8529,36 +9617,42 @@ export type Database = {
           {
             foreignKeyName: "time_punches_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "time_punches_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "time_punches_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "time_punches_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "time_punches_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "time_punches_shift_id_fkey"
             columns: ["shift_id"]
+            isOneToOne: false
             referencedRelation: "shifts"
             referencedColumns: ["id"]
           },
@@ -8611,12 +9705,14 @@ export type Database = {
           {
             foreignKeyName: "tip_contribution_pools_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_contribution_pools_settings_id_fkey"
             columns: ["settings_id"]
+            isOneToOne: false
             referencedRelation: "tip_pool_settings"
             referencedColumns: ["id"]
           },
@@ -8669,36 +9765,42 @@ export type Database = {
           {
             foreignKeyName: "tip_disputes_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_disputes_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_disputes_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_disputes_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_disputes_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_disputes_tip_split_id_fkey"
             columns: ["tip_split_id"]
+            isOneToOne: false
             referencedRelation: "tip_splits"
             referencedColumns: ["id"]
           },
@@ -8745,36 +9847,42 @@ export type Database = {
           {
             foreignKeyName: "tip_payouts_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_payouts_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_payouts_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_payouts_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_payouts_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_payouts_tip_split_id_fkey"
             columns: ["tip_split_id"]
+            isOneToOne: false
             referencedRelation: "tip_splits"
             referencedColumns: ["id"]
           },
@@ -8812,12 +9920,14 @@ export type Database = {
           {
             foreignKeyName: "tip_pool_allocations_pool_id_fkey"
             columns: ["pool_id"]
+            isOneToOne: false
             referencedRelation: "tip_contribution_pools"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_pool_allocations_tip_split_id_fkey"
             columns: ["tip_split_id"]
+            isOneToOne: false
             referencedRelation: "tip_splits"
             referencedColumns: ["id"]
           },
@@ -8873,6 +9983,7 @@ export type Database = {
           {
             foreignKeyName: "tip_pool_settings_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -8910,30 +10021,35 @@ export type Database = {
           {
             foreignKeyName: "tip_server_earnings_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_server_earnings_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_server_earnings_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_server_earnings_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_server_earnings_tip_split_id_fkey"
             columns: ["tip_split_id"]
+            isOneToOne: false
             referencedRelation: "tip_splits"
             referencedColumns: ["id"]
           },
@@ -8974,6 +10090,80 @@ export type Database = {
           {
             foreignKeyName: "tip_split_audit_tip_split_id_fkey"
             columns: ["tip_split_id"]
+            isOneToOne: false
+            referencedRelation: "tip_splits"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tip_split_exclusions: {
+        Row: {
+          created_at: string
+          employee_id: string
+          excluded_by: string | null
+          id: string
+          reason: string
+          restaurant_id: string
+          tip_split_id: string
+        }
+        Insert: {
+          created_at?: string
+          employee_id: string
+          excluded_by?: string | null
+          id?: string
+          reason: string
+          restaurant_id: string
+          tip_split_id: string
+        }
+        Update: {
+          created_at?: string
+          employee_id?: string
+          excluded_by?: string | null
+          id?: string
+          reason?: string
+          restaurant_id?: string
+          tip_split_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_tip_split_id_fkey"
+            columns: ["tip_split_id"]
+            isOneToOne: false
             referencedRelation: "tip_splits"
             referencedColumns: ["id"]
           },
@@ -9020,30 +10210,35 @@ export type Database = {
           {
             foreignKeyName: "tip_split_items_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "active_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_split_items_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_split_items_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees_secure"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_split_items_employee_id_fkey"
             columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "tip_split_items_tip_split_id_fkey"
             columns: ["tip_split_id"]
+            isOneToOne: false
             referencedRelation: "tip_splits"
             referencedColumns: ["id"]
           },
@@ -9099,6 +10294,7 @@ export type Database = {
           {
             foreignKeyName: "tip_splits_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -9111,6 +10307,8 @@ export type Database = {
           client_secret_encrypted: string
           connection_status: string | null
           created_at: string
+          employees_sync_status: string | null
+          employees_synced_at: string | null
           id: string
           initial_sync_done: boolean | null
           is_active: boolean | null
@@ -9135,6 +10333,8 @@ export type Database = {
           client_secret_encrypted: string
           connection_status?: string | null
           created_at?: string
+          employees_sync_status?: string | null
+          employees_synced_at?: string | null
           id?: string
           initial_sync_done?: boolean | null
           is_active?: boolean | null
@@ -9159,6 +10359,8 @@ export type Database = {
           client_secret_encrypted?: string
           connection_status?: string | null
           created_at?: string
+          employees_sync_status?: string | null
+          employees_synced_at?: string | null
           id?: string
           initial_sync_done?: boolean | null
           is_active?: boolean | null
@@ -9181,6 +10383,39 @@ export type Database = {
           {
             foreignKeyName: "toast_connections_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: true
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      toast_employees: {
+        Row: {
+          deleted: boolean
+          display_name: string | null
+          restaurant_id: string
+          synced_at: string
+          toast_employee_guid: string
+        }
+        Insert: {
+          deleted?: boolean
+          display_name?: string | null
+          restaurant_id: string
+          synced_at?: string
+          toast_employee_guid: string
+        }
+        Update: {
+          deleted?: boolean
+          display_name?: string | null
+          restaurant_id?: string
+          synced_at?: string
+          toast_employee_guid?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "toast_employees_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -9236,6 +10471,7 @@ export type Database = {
           {
             foreignKeyName: "toast_menu_items_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -9300,12 +10536,14 @@ export type Database = {
           {
             foreignKeyName: "toast_order_items_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "toast_order_items_toast_order_id_fkey"
             columns: ["toast_order_id"]
+            isOneToOne: false
             referencedRelation: "toast_orders"
             referencedColumns: ["id"]
           },
@@ -9320,9 +10558,11 @@ export type Database = {
           order_date: string
           order_number: string | null
           order_time: string | null
+          order_voided: boolean | null
           payment_status: string | null
           raw_json: Json | null
           restaurant_id: string
+          server_guid: string | null
           service_charge_amount: number | null
           subtotal_amount: number | null
           synced_at: string
@@ -9341,9 +10581,11 @@ export type Database = {
           order_date: string
           order_number?: string | null
           order_time?: string | null
+          order_voided?: boolean | null
           payment_status?: string | null
           raw_json?: Json | null
           restaurant_id: string
+          server_guid?: string | null
           service_charge_amount?: number | null
           subtotal_amount?: number | null
           synced_at?: string
@@ -9362,9 +10604,11 @@ export type Database = {
           order_date?: string
           order_number?: string | null
           order_time?: string | null
+          order_voided?: boolean | null
           payment_status?: string | null
           raw_json?: Json | null
           restaurant_id?: string
+          server_guid?: string | null
           service_charge_amount?: number | null
           subtotal_amount?: number | null
           synced_at?: string
@@ -9379,6 +10623,7 @@ export type Database = {
           {
             foreignKeyName: "toast_orders_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -9431,6 +10676,7 @@ export type Database = {
           {
             foreignKeyName: "toast_payments_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -9465,6 +10711,7 @@ export type Database = {
           {
             foreignKeyName: "toast_webhook_events_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -9517,12 +10764,14 @@ export type Database = {
           {
             foreignKeyName: "transaction_categorization_rules_category_id_fkey"
             columns: ["category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "transaction_categorization_rules_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -9569,36 +10818,42 @@ export type Database = {
           {
             foreignKeyName: "transaction_reclassifications_bank_transaction_id_fkey"
             columns: ["bank_transaction_id"]
+            isOneToOne: false
             referencedRelation: "bank_transactions"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "transaction_reclassifications_new_category_id_fkey"
             columns: ["new_category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "transaction_reclassifications_original_category_id_fkey"
             columns: ["original_category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "transaction_reclassifications_original_journal_entry_id_fkey"
             columns: ["original_journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "transaction_reclassifications_reclass_journal_entry_id_fkey"
             columns: ["reclass_journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "transaction_reclassifications_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -9639,6 +10894,7 @@ export type Database = {
           {
             foreignKeyName: "trial_emails_sent_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -9736,24 +10992,28 @@ export type Database = {
           {
             foreignKeyName: "fk_parent_sale"
             columns: ["parent_sale_id"]
+            isOneToOne: false
             referencedRelation: "unified_sales"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "unified_sales_category_id_fkey"
             columns: ["category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "unified_sales_parent_sale_id_fkey"
             columns: ["parent_sale_id"]
+            isOneToOne: false
             referencedRelation: "unified_sales"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "unified_sales_suggested_category_id_fkey"
             columns: ["suggested_category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
@@ -9788,12 +11048,14 @@ export type Database = {
           {
             foreignKeyName: "unified_sales_splits_category_id_fkey"
             columns: ["category_id"]
+            isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "unified_sales_splits_sale_id_fkey"
             columns: ["sale_id"]
+            isOneToOne: false
             referencedRelation: "unified_sales"
             referencedColumns: ["id"]
           },
@@ -9852,12 +11114,14 @@ export type Database = {
           {
             foreignKeyName: "user_restaurants_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "user_restaurants_role_id_fkey"
             columns: ["role_id"]
+            isOneToOne: false
             referencedRelation: "roles"
             referencedColumns: ["id"]
           },
@@ -9895,6 +11159,7 @@ export type Database = {
           {
             foreignKeyName: "web_push_subscriptions_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -10000,6 +11265,7 @@ export type Database = {
           {
             foreignKeyName: "employees_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -10051,6 +11317,7 @@ export type Database = {
           {
             foreignKeyName: "employees_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -10094,6 +11361,7 @@ export type Database = {
           {
             foreignKeyName: "employees_restaurant_id_fkey"
             columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -10159,10 +11427,13 @@ export type Database = {
       _prokind: { Args: { p_oid: unknown }; Returns: unknown }
       _query: { Args: { "": string }; Returns: string }
       _refine_vol: { Args: { "": string }; Returns: string }
-      _retval: { Args: { "": string }; Returns: string }
       _revel_connection_is_due: {
         Args: { rc: Database["public"]["Tables"]["revel_connections"]["Row"] }
         Returns: boolean
+      }
+      _sales_goal_local_today: {
+        Args: { p_restaurant_id: string }
+        Returns: string
       }
       _sync_focus_to_unified_sales_impl: {
         Args: {
@@ -10183,6 +11454,15 @@ export type Database = {
       _table_privs: { Args: never; Returns: unknown[] }
       _temptypes: { Args: { "": string }; Returns: string }
       _todo: { Args: never; Returns: string }
+      accept_my_invitation: {
+        Args: { p_invitation_id: string }
+        Returns: {
+          accepted: boolean
+          reason: string
+          restaurant_id: string
+          restaurant_name: string
+        }[]
+      }
       accept_shift_trade: {
         Args: { p_accepting_employee_id: string; p_trade_id: string }
         Returns: Json
@@ -10271,6 +11551,7 @@ export type Database = {
         Args: {
           p_manager_note?: string
           p_manager_user_id: string
+          p_override?: boolean
           p_trade_id: string
         }
         Returns: Json
@@ -10283,6 +11564,43 @@ export type Database = {
         Args: { p_membership_id: string; p_role: string; p_role_id?: string }
         Returns: undefined
       }
+      auto_link_pending_outflows_internal: {
+        Args: {
+          p_batch_limit?: number
+          p_restaurant_id: string
+          p_skip_rebuild?: boolean
+        }
+        Returns: {
+          candidate_count: number
+          linked_count: number
+        }[]
+      }
+      availability_noon_offset: {
+        Args: { p_instant: string; p_tz: string }
+        Returns: string
+      }
+      availability_shift_time: {
+        Args: { p_offset: string; p_time: string }
+        Returns: string
+      }
+      availability_write_token: {
+        Args: {
+          p_date: string
+          p_day_of_week: number
+          p_employee_id: string
+          p_end: string
+          p_end_utc?: string
+          p_is_available: boolean
+          p_kind: string
+          p_note: string
+          p_restaurant_id: string
+          p_start: string
+          p_start_utc?: string
+        }
+        Returns: string
+      }
+      backfill_bank_transaction_journal_entries: { Args: never; Returns: Json }
+      backfill_employee_availability_local: { Args: never; Returns: number }
       backfill_user_restaurants_role_id: { Args: never; Returns: undefined }
       bank_reauth_cohort_a_candidates: {
         Args: never
@@ -10293,6 +11611,7 @@ export type Database = {
           elapsed_days: number
           institution_name: string
           restaurant_id: string
+          restaurant_name: string
           restaurant_timezone: string
           sent_stages: string[]
         }[]
@@ -10306,6 +11625,7 @@ export type Database = {
           deactivated_at: string
           institution_name: string
           restaurant_id: string
+          restaurant_name: string
           restaurant_timezone: string
         }[]
       }
@@ -10318,7 +11638,20 @@ export type Database = {
           user_id: string
         }[]
       }
+      bank_txn_entry_day: {
+        Args: { p_ts: string; p_tz: string }
+        Returns: string
+      }
       builtin_role_id_for: { Args: { p_role: string }; Returns: string }
+      bulk_categorize_bank_transactions: {
+        Args: {
+          p_category_id: string
+          p_restaurant_id: string
+          p_skip_rebuild?: boolean
+          p_transaction_ids: string[]
+        }
+        Returns: Json
+      }
       bulk_delete_bank_transactions: {
         Args: { p_restaurant_id: string; p_transaction_ids: string[] }
         Returns: Json
@@ -10390,6 +11723,14 @@ export type Database = {
           regular_hours: number
           total_hours: number
         }[]
+      }
+      caller_is_kiosk_service_account: {
+        Args: { p_restaurant_id: string }
+        Returns: boolean
+      }
+      caller_may_invite: {
+        Args: { p_restaurant_id: string; p_role: string }
+        Returns: boolean
       }
       can_invite_custom_role: { Args: { p_inviter: string }; Returns: boolean }
       cancel_shift_trade: {
@@ -10499,6 +11840,8 @@ export type Database = {
           last_sync_time: string | null
           mid: string | null
           next_attempt_at: string | null
+          owner_backfill_cursor: number
+          owner_backfill_done: boolean
           password_encrypted: string | null
           report_base_url: string | null
           report_path: string | null
@@ -10559,6 +11902,27 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      claim_schedule_notifications: {
+        Args: {
+          p_change_log_id?: string
+          p_from: string
+          p_publication_id?: string
+          p_restaurant_id: string
+          p_source: string
+          p_to: string
+        }
+        Returns: {
+          attempt: number
+          change_log_ids: string[]
+          employee_id: string
+          notification_id: string
+          reclaimed: boolean
+        }[]
+      }
+      claim_shift_trade_reminder: {
+        Args: { p_stage: string; p_trade_id: string }
+        Returns: boolean
+      }
       cleanup_expired_invitations: { Args: never; Returns: undefined }
       cleanup_old_audit_logs: { Args: never; Returns: undefined }
       cleanup_rate_limit_logs: { Args: never; Returns: undefined }
@@ -10602,6 +11966,7 @@ export type Database = {
             }
             Returns: string
           }
+      commission_item_key: { Args: { p_name: string }; Returns: string }
       complete_production_run: {
         Args: {
           p_actual_yield: number
@@ -10764,6 +12129,122 @@ export type Database = {
           locked_count: number
         }[]
       }
+      deposit_match_business_days_after: {
+        Args: { p_date: string; p_days: number }
+        Returns: string
+      }
+      deposit_match_dispatch: {
+        Args: {
+          p_config: Json
+          p_end: string
+          p_restaurant_id: string
+          p_source: string
+          p_start: string
+        }
+        Returns: {
+          business_date: string
+          expected_amount: number
+          row_count: number
+        }[]
+      }
+      deposit_match_lag_window_end: {
+        Args: { p_date: string; p_days: number }
+        Returns: string
+      }
+      deposit_match_lag_window_start: {
+        Args: { p_date: string; p_days: number }
+        Returns: string
+      }
+      deposit_match_link_is_same_tenant: {
+        Args: {
+          p_bank_transaction_id: string
+          p_item_id: string
+          p_restaurant_id: string
+        }
+        Returns: boolean
+      }
+      deposit_match_require_nonempty_array: {
+        Args: { p_config: Json; p_fn: string; p_key: string }
+        Returns: string[]
+      }
+      deposit_match_source_clover: {
+        Args: {
+          p_config: Json
+          p_end: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          business_date: string
+          expected_amount: number
+          row_count: number
+        }[]
+      }
+      deposit_match_source_focus: {
+        Args: {
+          p_config: Json
+          p_end: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          business_date: string
+          expected_amount: number
+          row_count: number
+        }[]
+      }
+      deposit_match_source_revel: {
+        Args: {
+          p_config: Json
+          p_end: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          business_date: string
+          expected_amount: number
+          row_count: number
+        }[]
+      }
+      deposit_match_source_shift4: {
+        Args: {
+          p_config: Json
+          p_end: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          business_date: string
+          expected_amount: number
+          row_count: number
+        }[]
+      }
+      deposit_match_source_square: {
+        Args: {
+          p_config: Json
+          p_end: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          business_date: string
+          expected_amount: number
+          row_count: number
+        }[]
+      }
+      deposit_match_source_toast: {
+        Args: {
+          p_config: Json
+          p_end: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          business_date: string
+          expected_amount: number
+          row_count: number
+        }[]
+      }
       diag:
         | {
             Args: { msg: unknown }
@@ -10778,16 +12259,36 @@ export type Database = {
             } & "Could not choose the best candidate function between: public.diag(msg => text), public.diag(msg => anyelement). Try renaming the parameters or the function itself in the database so function overloading can be resolved"
           }
       diag_test_name: { Args: { "": string }; Returns: string }
+      disconnect_integration: {
+        Args: {
+          p_integration: string
+          p_reason?: string
+          p_reason_text?: string
+          p_restaurant_id: string
+        }
+        Returns: string
+      }
+      dispatch_bank_reauth_notices: { Args: never; Returns: number }
+      dispatch_shift_trade_reminders: { Args: never; Returns: number }
       dmetaphone: { Args: { "": string }; Returns: string }
       dmetaphone_alt: { Args: { "": string }; Returns: string }
       do_tap:
         | { Args: never; Returns: string[] }
         | { Args: { "": string }; Returns: string[] }
       drain_categorization_backlog: { Args: never; Returns: number }
+      effective_subscription_status: {
+        Args: { p_status: string; p_trial_ends_at: string }
+        Returns: string
+      }
+      employee_activity_lock_key: {
+        Args: { p_employee_id: string }
+        Returns: number
+      }
       exclude_bank_transaction: {
         Args: { p_reason?: string; p_transaction_id: string }
         Returns: Json
       }
+      expire_stale_shift_trades: { Args: never; Returns: number }
       fail:
         | { Args: never; Returns: string }
         | { Args: { "": string }; Returns: string }
@@ -10837,7 +12338,6 @@ export type Database = {
         Returns: Json
       }
       focus_slug: { Args: { p_text: string }; Returns: string }
-      format_type_string: { Args: { "": string }; Returns: string }
       fulltext_product_search: {
         Args: {
           p_limit?: number
@@ -10859,12 +12359,79 @@ export type Database = {
       }
       generate_po_number: { Args: { p_restaurant_id: string }; Returns: string }
       get_account_subtypes: { Args: never; Returns: Json }
+      get_bank_spending_by_category: {
+        Args: {
+          p_end_date: string
+          p_restaurant_id: string
+          p_start_date: string
+          p_statuses?: string[]
+        }
+        Returns: {
+          category_id: string
+          category_name: string
+          spend: number
+          tx_count: number
+        }[]
+      }
+      get_bank_transaction_summary: {
+        Args: {
+          p_bank_account_id?: string
+          p_end_date: string
+          p_min_inflow?: number
+          p_restaurant_id: string
+          p_start_date: string
+          p_statuses?: string[]
+        }
+        Returns: {
+          avg_inflow: number
+          floored_inflow: number
+          inflow: number
+          inflow_count: number
+          max_inflow: number
+          net: number
+          outflow: number
+          outflow_count: number
+          tx_count: number
+        }[]
+      }
+      get_bank_transactions_daily: {
+        Args: {
+          p_bank_account_id?: string
+          p_end_date: string
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: {
+          day: string
+          inflow: number
+          net: number
+          outflow: number
+        }[]
+      }
+      get_cash_flow_metrics: {
+        Args: {
+          p_bank_account_id?: string
+          p_end_date: string
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: Json
+      }
       get_check_bank_account_secrets: {
         Args: { p_id: string }
         Returns: {
           account_number: string
           routing_number: string
         }[]
+      }
+      get_commission_lines: {
+        Args: {
+          p_end: string
+          p_preview_rules?: Json
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: Json
       }
       get_current_employee_id: {
         Args: { p_restaurant_id: string }
@@ -10882,6 +12449,14 @@ export type Database = {
           transaction_count: number
         }[]
       }
+      get_deposit_match_report: {
+        Args: {
+          p_end_date: string
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: Json
+      }
       get_effective_subscription_tier: {
         Args: { p_restaurant_id: string }
         Returns: string
@@ -10894,6 +12469,85 @@ export type Database = {
           last_punch_type: string
           on_break: boolean
         }[]
+      }
+      get_expense_health_metrics: {
+        Args: {
+          p_bank_account_id?: string
+          p_end_date: string
+          p_fee_patterns: string[]
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: {
+          food_cost: number
+          labor_cost: number
+          processing_fees: number
+          revenue: number
+          total_outflows: number
+          uncategorized_spend: number
+        }[]
+      }
+      get_hourly_sales_pattern: {
+        Args: {
+          p_end_date: string
+          p_interval_minutes?: number
+          p_restaurant_id: string
+          p_start_date: string
+          p_view?: string
+        }
+        Returns: Json
+      }
+      get_inventory_usage_by_day: {
+        Args: {
+          p_end_date: string
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: {
+          day: string
+          food_cost: number
+        }[]
+      }
+      get_inventory_usage_by_month: {
+        Args: {
+          p_end_date: string
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: {
+          food_cost: number
+          period: string
+        }[]
+      }
+      get_inventory_valuation: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          item_count: number
+          low_stock_count: number
+          total_value: number
+        }[]
+      }
+      get_item_sales: {
+        Args: {
+          p_end_date: string
+          p_filters: string[]
+          p_group_by: string
+          p_include_employee: boolean
+          p_include_modifiers: boolean
+          p_limit: number
+          p_offset: number
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: Json
+      }
+      get_journal_expense_total: {
+        Args: {
+          p_end_date: string
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: number
       }
       get_labor_sales_analytics: {
         Args: {
@@ -10915,8 +12569,25 @@ export type Database = {
           gross_revenue: number
           other_liabilities: number
           period: string
+          refunds: number
           sales_tax: number
           tips: number
+        }[]
+      }
+      get_my_pending_invitations: {
+        Args: never
+        Returns: {
+          expires_at: string
+          invitation_id: string
+          restaurant_name: string
+          role: string
+        }[]
+      }
+      get_my_trade_pickup_findings: {
+        Args: { p_trade_ids: string[] }
+        Returns: {
+          findings: Json
+          trade_id: string
         }[]
       }
       get_open_shifts: {
@@ -10979,6 +12650,14 @@ export type Database = {
           item_name: string
         }[]
       }
+      get_returning_guest_trends: {
+        Args: {
+          p_campaign_start: string
+          p_restaurant_id: string
+          p_weeks?: number
+        }
+        Returns: Json
+      }
       get_revenue_by_account: {
         Args: {
           p_date_from: string
@@ -10996,6 +12675,27 @@ export type Database = {
           transaction_count: number
         }[]
       }
+      get_sales_by_category: {
+        Args: {
+          p_end_date: string
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: {
+          category_id: string
+          category_name: string
+          item_count: number
+          revenue: number
+        }[]
+      }
+      get_sales_goal_item_options: {
+        Args: { p_restaurant_id: string }
+        Returns: Json
+      }
+      get_sales_goal_progress: {
+        Args: { p_periods?: number; p_restaurant_id: string }
+        Returns: Json
+      }
       get_sales_trends: {
         Args: {
           p_end_date?: string
@@ -11005,11 +12705,156 @@ export type Database = {
         }
         Returns: Json
       }
+      get_schedule_pending_notifications: {
+        Args: {
+          p_from?: string
+          p_limit?: number
+          p_restaurant_id: string
+          p_to?: string
+        }
+        Returns: {
+          change_log_id: string
+          change_type: string
+          changed_at: string
+          changed_by: string
+          employee_id: string
+          employee_name: string
+          notification_id: string
+          shift_after: Json
+          shift_before: Json
+          shift_date: string
+          shift_id: string
+          state: string
+        }[]
+      }
+      get_schedule_week_change_log: {
+        Args: {
+          p_from: string
+          p_limit?: number
+          p_restaurant_id: string
+          p_to: string
+        }
+        Returns: {
+          change_log_id: string
+          change_type: string
+          changed_at: string
+          changed_by: string
+          changed_by_name: string
+          employee_id: string
+          employee_name: string
+          notifications: Json
+          notified_at: string
+          pending_employees: Json
+          reason: string
+          shift_after: Json
+          shift_before: Json
+          shift_id: string
+          tracked: boolean
+        }[]
+      }
+      get_shift_conflicts: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          conflict_type: string
+          message: string
+          shift_id: string
+          source: string
+          status: string
+        }[]
+      }
+      get_shift_protection_settings: {
+        Args: { p_restaurant_id: string }
+        Returns: Json
+      }
       get_shift_series_info: {
         Args: { p_parent_id: string; p_restaurant_id: string }
         Returns: {
           locked_count: number
           series_count: number
+        }[]
+      }
+      get_shift_trade_reminder_audience: {
+        Args: { p_trade_id: string }
+        Returns: {
+          user_id: string
+        }[]
+      }
+      get_shift_trade_reminder_candidates: {
+        Args: {
+          p_after_stage?: string
+          p_after_start?: string
+          p_after_trade?: string
+          p_limit: number
+          p_now: string
+        }
+        Returns: {
+          end_time: string
+          is_published: boolean
+          offered_by_name: string
+          position: string
+          restaurant_id: string
+          restaurant_name: string
+          restaurant_timezone: string
+          shift_trade_id: string
+          stage: string
+          start_time: string
+        }[]
+      }
+      get_shift_trade_unclaimed_recipients: {
+        Args: { p_trade_id: string }
+        Returns: {
+          email: string
+          kind: string
+          user_id: string
+        }[]
+      }
+      get_slot_conflicts: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          conflicts: Json
+          employee_id: string
+          has_recurring_availability: boolean
+        }[]
+      }
+      get_timeoff_coverage_impact: {
+        Args: { p_request_id: string }
+        Returns: Json
+      }
+      get_timeoff_day_counts: {
+        Args: {
+          p_employee_id: string
+          p_end: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          approved_count: number
+          day: string
+        }[]
+      }
+      get_top_sold_items: {
+        Args: {
+          p_end_date: string
+          p_limit?: number
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: {
+          item_name: string
+          quantity: number
+          revenue: number
+          sale_count: number
+        }[]
+      }
+      get_trade_pickup_refusals: {
+        Args: { p_per_trade?: number; p_trade_ids: string[] }
+        Returns: {
+          attempts: number
+          employee_id: string
+          employee_name: string
+          reasons: Json
+          trade_id: string
+          updated_at: string
         }[]
       }
       get_uncovered_bank_patterns: {
@@ -11100,7 +12945,20 @@ export type Database = {
       has_unique: { Args: { "": string }; Returns: string }
       hash_invitation_token: { Args: { token: string }; Returns: string }
       in_todo: { Args: never; Returns: boolean }
+      integration_alert_recipients: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          email: string
+          full_name: string
+          role: string
+          user_id: string
+        }[]
+      }
       invitable_roles: { Args: { p_inviter: string }; Returns: string[] }
+      inviter_may_invite: {
+        Args: { p_inviter: string; p_restaurant_id: string; p_role: string }
+        Returns: boolean
+      }
       is_current_user_employee: {
         Args: { p_employee_id: string }
         Returns: boolean
@@ -11133,6 +12991,19 @@ export type Database = {
           reason: string
         }[]
       }
+      list_commission_item_candidates: {
+        Args: { p_restaurant_id: string; p_search?: string; p_since: string }
+        Returns: Json
+      }
+      list_pos_logins: {
+        Args: {
+          p_item_names?: string[]
+          p_restaurant_id: string
+          p_since: string
+          p_today?: string
+        }
+        Returns: Json
+      }
       lives_ok: { Args: { "": string }; Returns: string }
       log_security_event: {
         Args: {
@@ -11142,6 +13013,10 @@ export type Database = {
           p_severity?: string
         }
         Returns: undefined
+      }
+      manager_cancel_shift_trade: {
+        Args: { p_manager_note?: string; p_trade_id: string }
+        Returns: Json
       }
       mark_as_transfer: {
         Args: { p_transaction_id_1: string; p_transaction_id_2: string }
@@ -11199,6 +13074,17 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      mark_schedule_notification: {
+        Args: {
+          p_attempt?: number
+          p_channels?: string[]
+          p_error?: string
+          p_id: string
+          p_status: string
+          p_uncertain?: boolean
+        }
+        Returns: boolean
+      }
       mark_stale_pending_outflows: { Args: never; Returns: undefined }
       matches_bank_transaction_rule: {
         Args: { p_rule_id: string; p_transaction: Json }
@@ -11208,7 +13094,262 @@ export type Database = {
         Args: { p_rule_id: string; p_sale: Json }
         Returns: boolean
       }
+      mcp_apply_week_template: {
+        Args: {
+          p_expected_shifts: Json
+          p_expected_template_updated_at: string
+          p_merge_mode: string
+          p_restaurant_id: string
+          p_shifts: Json
+          p_target_end: string
+          p_target_start: string
+          p_template_id: string
+        }
+        Returns: Json
+      }
+      mcp_availability_check_input: {
+        Args: {
+          p_date: string
+          p_day_of_week: number
+          p_end: string
+          p_end_utc: string
+          p_is_available: boolean
+          p_kind: string
+          p_start: string
+          p_start_utc: string
+        }
+        Returns: undefined
+      }
+      mcp_batch_update_shifts: {
+        Args: { p_changes: Json; p_restaurant_id: string }
+        Returns: Json
+      }
+      mcp_create_draft_shift: {
+        Args: {
+          p_break_duration: number
+          p_employee_id: string
+          p_end: string
+          p_id: string
+          p_notes: string
+          p_position: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: Json
+      }
+      mcp_create_shift_templates: {
+        Args: { p_restaurant_id: string; p_rows: Json }
+        Returns: Json
+      }
+      mcp_create_time_punch: {
+        Args: {
+          p_employee_id: string
+          p_notes: string
+          p_punch_id: string
+          p_punch_time: string
+          p_punch_type: string
+          p_reason: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      mcp_deactivate_employee: {
+        Args: {
+          p_employee_id: string
+          p_expected_shifts: Json
+          p_reason: string
+          p_restaurant_id: string
+          p_termination_date: string
+        }
+        Returns: Json
+      }
+      mcp_delete_shift_templates: {
+        Args: { p_mode: string; p_restaurant_id: string; p_rows: Json }
+        Returns: Json
+      }
+      mcp_delete_time_punch: {
+        Args: {
+          p_expected_updated_at: string
+          p_punch_id: string
+          p_reason: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      mcp_save_tip_split: {
+        Args: {
+          p_exclusions: Json
+          p_expected_split_id: string
+          p_expected_updated_at: string
+          p_items: Json
+          p_notes: string
+          p_restaurant_id: string
+          p_share_method: string
+          p_split_date: string
+          p_status: string
+          p_tip_source: string
+          p_total_amount: number
+        }
+        Returns: Json
+      }
+      mcp_set_availability_exception: {
+        Args: {
+          p_date: string
+          p_employee_id: string
+          p_end_local: string
+          p_end_utc: string
+          p_is_available: boolean
+          p_note: string
+          p_restaurant_id: string
+          p_start_local: string
+          p_start_utc: string
+          p_token: string
+        }
+        Returns: {
+          created_at: string | null
+          date: string
+          employee_id: string
+          end_time: string | null
+          id: string
+          is_available: boolean
+          reason: string | null
+          restaurant_id: string
+          start_time: string | null
+          updated_at: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "availability_exceptions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      mcp_set_recurring_availability: {
+        Args: {
+          p_day_of_week: number
+          p_employee_id: string
+          p_end_local: string
+          p_is_available: boolean
+          p_note: string
+          p_restaurant_id: string
+          p_start_local: string
+          p_token: string
+        }
+        Returns: {
+          created_at: string | null
+          day_of_week: number
+          employee_id: string
+          end_time: string | null
+          end_time_local: string | null
+          id: string
+          is_available: boolean
+          notes: string | null
+          restaurant_id: string
+          start_time: string | null
+          start_time_local: string | null
+          updated_at: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "employee_availability"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      mcp_shift_template_check_batch: {
+        Args: { p_restaurant_id: string; p_rows: Json }
+        Returns: undefined
+      }
+      mcp_shift_template_check_slot: {
+        Args: {
+          p_area: string
+          p_days: number[]
+          p_end: string
+          p_exclude_id: string
+          p_idx: number
+          p_position: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: undefined
+      }
+      mcp_shift_template_impact: {
+        Args: { p_restaurant_id: string; p_template_ids: string[] }
+        Returns: {
+          claims_approved: number
+          claims_cancelled: number
+          claims_hash: string
+          claims_pending: number
+          claims_rejected: number
+          future_linked_shifts: number
+          linked_shifts: number
+          published_linked_shifts: number
+          shifts_hash: string
+          template_id: string
+          updated_at_text: string
+        }[]
+      }
+      mcp_shift_template_lock_rows: {
+        Args: { p_restaurant_id: string; p_rows: Json }
+        Returns: string[]
+      }
+      mcp_shift_template_parse_row: {
+        Args: { p_allow_seconds?: boolean; p_idx: number; p_row: Json }
+        Returns: Record<string, unknown>
+      }
+      mcp_shift_template_to_json: {
+        Args: { t: Database["public"]["Tables"]["shift_templates"]["Row"] }
+        Returns: Json
+      }
+      mcp_swap_shifts: {
+        Args: {
+          p_expected_a: string
+          p_expected_b: string
+          p_restaurant_id: string
+          p_shift_a: string
+          p_shift_b: string
+        }
+        Returns: Json
+      }
+      mcp_time_punch_check: {
+        Args: { p_reason: string; p_restaurant_id: string }
+        Returns: undefined
+      }
+      mcp_time_punch_snapshot: {
+        Args: { p: Database["public"]["Tables"]["time_punches"]["Row"] }
+        Returns: Json
+      }
+      mcp_update_employee: {
+        Args: {
+          p_changes: Json
+          p_effective_date: string
+          p_employee_id: string
+          p_expected_updated_at: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      mcp_update_shift_templates: {
+        Args: { p_restaurant_id: string; p_rows: Json }
+        Returns: Json
+      }
+      mcp_update_time_punch: {
+        Args: {
+          p_changes: Json
+          p_expected_updated_at: string
+          p_punch_id: string
+          p_reason: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      min_bank_txn_entry_day: {
+        Args: { p_restaurant_id: string }
+        Returns: string
+      }
       no_plan: { Args: never; Returns: boolean[] }
+      normalize_match_text: { Args: { p_text: string }; Returns: string }
+      normalize_match_tokens: { Args: { p_text: string }; Returns: string }
       num_failed: { Args: never; Returns: number }
       os_name: { Args: never; Returns: string }
       pass:
@@ -11351,8 +13492,28 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      record_integration_event: {
+        Args: {
+          p_actor_user_id: string
+          p_details: Json
+          p_event: string
+          p_integration: string
+          p_reason: string
+          p_reason_text: string
+          p_restaurant_id: string
+        }
+        Returns: string
+      }
       record_pos_sync_error: {
         Args: { p_message: string; p_pos: string; p_restaurant_id: string }
+        Returns: undefined
+      }
+      refresh_deposit_matches: {
+        Args: {
+          p_end_date: string
+          p_restaurant_id: string
+          p_start_date: string
+        }
         Returns: undefined
       }
       reject_open_shift_claim: {
@@ -11370,6 +13531,10 @@ export type Database = {
       replace_role_grants: {
         Args: { p_areas: Json; p_flags: string[]; p_role_id: string }
         Returns: undefined
+      }
+      restaurant_has_commissions: {
+        Args: { p_restaurant_id: string }
+        Returns: boolean
       }
       restore_deleted_transaction: {
         Args: { p_restaurant_id: string; p_tombstone_id: string }
@@ -11431,6 +13596,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      review_time_off_request: {
+        Args: { p_action: string; p_override?: boolean; p_request_id: string }
+        Returns: Json
+      }
       role_member_counts: {
         Args: { p_restaurant_id: string }
         Returns: {
@@ -11442,10 +13611,45 @@ export type Database = {
         | { Args: never; Returns: string[] }
         | { Args: { "": string }; Returns: string[] }
       safe_cast_timestamptz: { Args: { p_text: string }; Returns: string }
+      safe_restaurant_tz: { Args: { p_tz: string }; Returns: string }
       save_schedule_plan_template: {
         Args: { p_name: string; p_restaurant_id: string; p_shifts: Json }
         Returns: Json
       }
+      schedule_change_handled_before_ledger: {
+        Args: { p_change_log_id: string; p_notified_at: string }
+        Returns: boolean
+      }
+      schedule_change_recipients: {
+        Args: {
+          p_change_log_ids?: string[]
+          p_from: string
+          p_restaurant_id: string
+          p_to: string
+        }
+        Returns: {
+          change_log_id: string
+          employee_id: string
+          shift_date: string
+        }[]
+      }
+      schedule_is_cancelled: { Args: { p_status: string }; Returns: boolean }
+      schedule_notification_state: {
+        Args: {
+          p_attempts: number
+          p_claimed_at: string
+          p_created_at: string
+          p_status: string
+          p_uncertain: boolean
+        }
+        Returns: string
+      }
+      schedule_restaurant_tz: {
+        Args: { p_restaurant_id: string }
+        Returns: string
+      }
+      schedule_shift_summary: { Args: { p_data: Json }; Returns: Json }
+      schedule_try_timestamptz: { Args: { p_value: string }; Returns: string }
       search_pos_items: {
         Args: { p_limit?: number; p_restaurant_id: string; p_search?: string }
         Returns: {
@@ -11487,6 +13691,30 @@ export type Database = {
           p_tz: string
         }
         Returns: number
+      }
+      shift_trade_pickup_findings: {
+        Args: {
+          p_employee_id: string
+          p_include_deadline?: boolean
+          p_trade_id: string
+        }
+        Returns: Json
+      }
+      shift_trade_pickup_findings_eval: {
+        Args: {
+          p_employee: Database["public"]["Tables"]["employees"]["Row"]
+          p_include_deadline: boolean
+          p_settings: Database["public"]["Tables"]["staffing_settings"]["Row"]
+          p_shift: Database["public"]["Tables"]["shifts"]["Row"]
+          p_threshold_hours: number
+          p_trade: Database["public"]["Tables"]["shift_trades"]["Row"]
+          p_tz: string
+        }
+        Returns: Json
+      }
+      shift_trade_pickup_restaurant_values: {
+        Args: { p_restaurant_id: string }
+        Returns: Record<string, unknown>
       }
       show_limit: { Args: never; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }
@@ -11649,6 +13877,10 @@ export type Database = {
         Args: { p_batch_id: string; p_restaurant_id: string }
         Returns: Json
       }
+      unlink_pending_outflow: {
+        Args: { p_pending_outflow_id: string }
+        Returns: Json
+      }
       unpublish_schedule: {
         Args: {
           p_reason?: string
@@ -11680,6 +13912,7 @@ export type Database = {
         Args: {
           p_end_time_delta?: string
           p_from_time?: string
+          p_include_locked?: boolean
           p_parent_id: string
           p_restaurant_id: string
           p_scope: string
@@ -11784,6 +14017,14 @@ export type Database = {
           trial_day: number
           user_id: string
         }[]
+      }
+      validate_schedule_plan_template_shifts: {
+        Args: { p_restaurant_id: string; p_shifts: Json }
+        Returns: undefined
+      }
+      vendor_text_match: {
+        Args: { p_a: string; p_b: string }
+        Returns: boolean
       }
       verify_employee_can_login: {
         Args: { p_user_id?: string }
@@ -12147,3 +14388,4 @@ export const Constants = {
     },
   },
 } as const
+

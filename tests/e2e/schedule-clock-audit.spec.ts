@@ -215,7 +215,11 @@ test.describe('Schedule vs. clock audit', () => {
 
     // Step 8: the chip clears and the hours appear.
     await expect(employeeRow.getByText('1 to fix')).toHaveCount(0);
-    const hoursCellText = await employeeRow.getByRole('cell').nth(4).innerText();
-    expect(parseFloat(hoursCellText)).toBeGreaterThan(0);
+    // The chip and the hours come from separate refetches. Poll the hours
+    // cell, because the chip can clear before the hours change.
+    const hoursCell = employeeRow.getByRole('cell').nth(4);
+    await expect
+      .poll(async () => parseFloat(await hoursCell.innerText()), { timeout: 10000 })
+      .toBeGreaterThan(0);
   });
 });

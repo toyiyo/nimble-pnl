@@ -1,78 +1,55 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 
-import { CalendarPlus, CheckCircle2 } from 'lucide-react';
+import { CalendarPlus } from 'lucide-react';
 
-import { getMondayOfWeek } from '@/hooks/useShiftPlanner';
+import { useBlockCloseWhile } from '@/hooks/useBlockCloseWhile';
 
-import type { ApplyTemplateResult, SchedulePlanTemplate, TemplateMergeMode } from '@/types/scheduling';
+import type { SchedulePlanTemplate } from '@/types/scheduling';
 
-import { TemplateApplyFields } from '@/components/scheduling/TemplateApplyFields';
-import { isPastWeek } from '@/lib/schedulePlanTemplates';
+import { WeekTemplateApplyFlow } from '@/components/scheduling/WeekTemplates/WeekTemplateApplyFlow';
 
 interface ApplyWeekTemplateDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   template: SchedulePlanTemplate;
-  onApply: (targetMonday: Date, mergeMode: TemplateMergeMode) => Promise<ApplyTemplateResult>;
-  isPending: boolean;
+  restaurantId: string;
+  /** Restaurant IANA time zone. */
+  tz: string;
   onViewWeek: (monday: Date) => void;
-}
-
-function describeResult(r: ApplyTemplateResult): string {
-  const parts = [`${r.inserted_count} ${r.inserted_count === 1 ? 'shift' : 'shifts'} created`];
-  if (r.deleted_count > 0) parts.push(`${r.deleted_count} replaced`);
-  if (r.skipped_count > 0) parts.push(`${r.skipped_count} skipped`);
-  return `${parts.join(', ')}.`;
 }
 
 export function ApplyWeekTemplateDialog({
   open,
   onOpenChange,
   template,
-  onApply,
-  isPending,
+  restaurantId,
+  tz,
   onViewWeek,
 }: Readonly<ApplyWeekTemplateDialogProps>) {
-  const [selectedDate, setSelectedDate] = useState<Date | undefined>();
-  const [mergeMode, setMergeMode] = useState<TemplateMergeMode>('replace');
-  const [result, setResult] = useState<{ monday: Date; data: ApplyTemplateResult } | null>(null);
+  const [busy, setBusy] = useState(false);
+  // The dialog does not close while the apply runs.
+  const closeGuard = useBlockCloseWhile(busy);
 
-  useEffect(() => {
-    if (open) {
-      setSelectedDate(undefined);
-      setMergeMode('replace');
-      setResult(null);
-    }
-  }, [open]);
-
-  const targetMonday = useMemo(() => (selectedDate ? getMondayOfWeek(selectedDate) : null), [selectedDate]);
-  const past = isPastWeek(targetMonday);
-  const canApply = !!targetMonday && !past && !isPending;
-
-  const handleApply = async () => {
-    if (!targetMonday) return;
-    try {
-      const data = await onApply(targetMonday, mergeMode);
-      setResult({ monday: targetMonday, data });
-    } catch {
-      // The hook shows the error toast. Keep the dialog open so the user can retry.
-    }
+  const handleOpenChange = (next: boolean) => {
+    if (closeGuard.blocksClose(next)) return;
+    onOpenChange(next);
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm max-h-[85vh] overflow-y-auto p-0 gap-0 border-border/40">
-        <DialogHeader className="px-6 pt-6 pb-4 border-b border-border/40">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        className="max-w-md max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40"
+        {...closeGuard.contentProps}
+      >
+        <DialogHeader className="sticky top-0 z-10 bg-background px-6 pt-6 pb-4 border-b border-border/40">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-xl bg-muted/50 flex items-center justify-center">
               <CalendarPlus className="h-5 w-5 text-foreground" />
@@ -86,57 +63,16 @@ export function ApplyWeekTemplateDialog({
           </div>
         </DialogHeader>
 
-        <div className="px-6 py-5">
-          {result ? (
-            <output className="flex items-start gap-3 p-3 rounded-lg bg-muted/30 border border-border/40">
-              <CheckCircle2 className="h-5 w-5 text-foreground shrink-0 mt-0.5" />
-              <span>
-                <span className="block text-[14px] font-medium text-foreground">Template applied</span>
-                <span className="block text-[13px] text-muted-foreground">{describeResult(result.data)}</span>
-              </span>
-            </output>
-          ) : (
-            <TemplateApplyFields
-              selectedDate={selectedDate}
-              onSelectDate={setSelectedDate}
-              targetMonday={targetMonday}
-              isPastWeek={past}
-              mergeMode={mergeMode}
-              onMergeModeChange={setMergeMode}
-              radioName="weekTemplateMergeMode"
-            />
-          )}
-        </div>
-
-        <DialogFooter className="sticky bottom-0 bg-background border-t border-border/40 px-6 py-4 gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => onOpenChange(false)}
-            disabled={isPending}
-            className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
-          >
-            {result ? 'Close' : 'Cancel'}
-          </Button>
-          {result ? (
-            <Button
-              type="button"
-              onClick={() => onViewWeek(result.monday)}
-              className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
-            >
-              View week
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              onClick={handleApply}
-              disabled={!canApply}
-              className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
-            >
-              {isPending ? 'Applying…' : 'Apply'}
-            </Button>
-          )}
-        </DialogFooter>
+        {open && (
+          <WeekTemplateApplyFlow
+            restaurantId={restaurantId}
+            tz={tz}
+            template={template}
+            onCancel={() => handleOpenChange(false)}
+            onViewWeek={onViewWeek}
+            onBusyChange={setBusy}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

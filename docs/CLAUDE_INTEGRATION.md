@@ -64,9 +64,10 @@ Claude ──(1) POST /functions/v1/mcp, no token──────────�
 | `list_employees` | read | Owner or manager. Pay fields need `view:pay_rates`; else they are hidden and `pay_hidden` is `true`. |
 | `update_employee`, `set_employee_status` | **write** | Owner or manager. Two steps. A pay change needs `view:pay_rates`. |
 | `create_time_punch`, `update_time_punch`, `delete_time_punch` | **write** | Owner or manager. Two steps. A `reason` is required. Each write adds a row to `time_punch_audit_log`. |
-| `swap_shifts`, `batch_update_shifts` | **write** | Need `edit:scheduling`. Two steps. One atomic write. A batch holds at most 50 changes. |
-| `list_shift_trades` | read | Needs `view:scheduling`. |
+| `swap_shifts`, `batch_update_shifts` | **write** | Need `edit:scheduling`. Two steps. One atomic write. A batch holds at most 50 changes. A change of employee cancels the open trades of the shift. `batch_update_shifts` sends the `withdrawn` notices, at most 5 at the same time. |
+| `list_shift_trades` | read | Needs `view:scheduling`. Each trade has `cancel_reason` and the newest 3 `pickup_refusals`. |
 | `approve_shift_trade`, `decline_shift_trade` | **write** | Need `edit:scheduling`. Two steps. The employees get the same notification as in the app. |
+| `cancel_shift_trade` | **write** | Needs `edit:scheduling`. Two steps. Only an open trade. The shift stays with the holder. The offerer gets a `withdrawn` notification. |
 | `set_tip_pool_participants`, `allocate_tips`, `reopen_tip_split` | **write** | Need `edit:tips`. Two steps. See "Tip tools" below. |
 | `get_attendance_exceptions`, `get_coverage_gaps` | read | Owner or manager. See "Attendance reports" below. |
 
@@ -161,6 +162,63 @@ A write of more than one row is one transaction in a new SQL function:
 
 Each SQL function gives `PT409` on a stale row. The tool changes it to
 `STALE_PREVIEW`.
+
+### Week template tools
+
+`apply_week_template` uses the shared week template planner. The app uses
+the same planner. Design:
+`docs/superpowers/specs/2026-11-28-mcp-week-template-tools-design.md`.
+
+- Pure planner: `planWeek` in `supabase/functions/_shared/weekTemplatePlan.ts`.
+- Loader: `loadWeekPlanInput` in the same file.
+- Executor: the SQL function `apply_week_template_plan` (SECURITY INVOKER,
+  `edit:scheduling` check). It writes one `schedule_template_applications`
+  row for each apply.
+
+The arguments of `apply_week_template`:
+
+| Argument | Values | Default | Rule |
+|----------|--------|---------|------|
+| `mode` | `replace`, `fill_gaps`, `merge` | `replace` | `replace` makes the week match the template. `fill_gaps` adds a template shift only when no live shift of the employee overlaps it. A shift at another time on the same day does not block the insert. `merge` is an alias of `fill_gaps`. The preview shows `fill_gaps`. |
+| `time_off` | `skip`, `trade` | `skip` | `skip` leaves out a day with approved time off. `trade` adds the shift and posts it for trade. |
+
+The planner does not change a locked shift, a shift with a time punch, or a
+shift in an open trade. It skips these entries:
+`employee_inactive`, `locked`, `has_punch`, `in_trade`,
+`overlaps_existing_shift`, `time_off`, `dst_no_length`.
+
+The preview gives these fields: `tz`, `template_id`, `template_name`, `week`,
+`mode`, `time_off`, `counts` (`add`, `change`, `delete`, `skip`), `add`,
+`change`, `delete`, `skip`, `flags`, `notify`, `holiday_hours`, `last_apply`
+and `note`.
+
+- `flags.edited_after_apply`: a shift that a user made or changed after the
+  last apply of the week. The flag compares the times, the break, the
+  position and the notes. A publish or a lock change does not set it.
+- `flags.time_off_cover`: a shift that the plan changes or deletes, on a day
+  where a template employee has approved time off. An unchanged shift does
+  not get this flag. Do not use this flag as a full list of time-off
+  conflicts.
+- `flags.deleted_day`: an insert into a slot that the last apply wrote and
+  that is empty now.
+- `notify`: the employees with a changed published shift. The tool does not
+  send messages. `publish_week` sends them.
+- `last_apply`: `{ applied_at }` of the last `schedule_template_applications`
+  row of the week, or `null`.
+
+The confirm plans the week again. A plan that is different from the preview
+gives `STALE_PREVIEW`, and the tool does not call the SQL function. The SQL
+function also checks the expected state. A change after the plan gives
+`PT409`, and the tool changes it to `STALE_PREVIEW`. A plan with no change
+does not call the SQL function, and the confirm gives `changed: false`.
+
+`get_week_template` gives `by_employee` and `total_hours`. Each
+`by_employee` item has the days of the employee, the local times, and the
+hours (span minus break). It also keeps `entries` for `update_week_template`.
+
+The old SQL functions `apply_schedule_plan_template` and
+`mcp_apply_week_template` stay for one release. The tool and the app do not
+call them.
 
 ### Tip tools
 

@@ -59,6 +59,8 @@ const fromMock = vi.fn((table: string) => {
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: {
     from: (...args: [string]) => fromMock(...args),
+    // No commission lines: the admin load reads them with rpc() (D7).
+    rpc: () => Promise.resolve({ data: null, error: null }),
   },
 }));
 

@@ -7,7 +7,7 @@
  *   them into one comma-joined .or() would silently flip AND → OR.
  * - Resolved-window cutoff is computed INSIDE queryFn (fresh per refetch),
  *   while the query key stays stable.
- * - invalidateShiftTradeQueries fans out to all three trade query keys.
+ * - invalidateShiftTradeQueries fans out to all four trade query keys.
  */
 
 import React, { ReactNode } from 'react';
@@ -101,7 +101,8 @@ describe('useMyTradeActivity', () => {
     const orArgs = builder.or.mock.calls.map((c) => c[0] as string);
     expect(orArgs[0]).toBe('offered_by_employee_id.eq.emp-1,accepted_by_employee_id.eq.emp-1');
     expect(orArgs[1]).toBe(
-      'status.in.(open,pending_approval,approved,rejected),and(status.eq.cancelled,manager_note.eq.auto_expired)'
+      'status.in.(open,pending_approval,approved,rejected),and(status.eq.cancelled,manager_note.eq.auto_expired),' +
+        'and(status.eq.cancelled,cancel_reason.in.(manager,shift_reassigned))'
     );
     expect(orArgs[2]).toMatch(/^reviewed_at\.is\.null,reviewed_at\.gte\./);
   });
@@ -156,7 +157,7 @@ describe('useMyTradeActivity', () => {
 });
 
 describe('invalidateShiftTradeQueries', () => {
-  it('invalidates all three trade query keys', () => {
+  it('invalidates all four trade query keys', () => {
     const queryClient = { invalidateQueries: vi.fn() };
     invalidateShiftTradeQueries(queryClient as never);
     const keys = queryClient.invalidateQueries.mock.calls.map(
@@ -165,6 +166,7 @@ describe('invalidateShiftTradeQueries', () => {
     expect(keys).toContain('shift_trades');
     expect(keys).toContain('marketplace_trades');
     expect(keys).toContain('my_trade_activity');
-    expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(3);
+    expect(keys).toContain('trade_pickup_findings');
+    expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(4);
   });
 });

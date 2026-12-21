@@ -45,7 +45,7 @@ export function splitEmployeeName(full: string): { firstName: string; lastName: 
  * Emits an explicit "0.00" for zero — NOT blank — so that correcting a value
  * down to zero and re-exporting overwrites the prior amount in Gusto. Gusto's
  * Smart Import treats a blank cell as "leave unchanged" and an explicit 0 as
- * "set to 0". Only used for columns we compute (tips); columns we don't manage
+ * "set to 0". Only used for columns we compute (tips, commission); columns we don't manage
  * stay blank in buildGustoCSV so we never clobber values kept in Gusto.
  */
 function formatGustoMoney(cents: number): string {
@@ -80,7 +80,8 @@ export function buildGustoCSV(period: PayrollPeriod): string {
       '', // missed_break_hours — not tracked
       '', // owners_draw — not tracked
       '', // bonus — not tracked
-      '', // commission — not tracked
+      // commission: blank when commissions are off, so Gusto keeps its value (D8).
+      period.commissionsEnabled ? formatGustoMoney(ep.commissionPay) : '',
       formatGustoMoney(ep.tipsOwed),
       formatGustoMoney(ep.tipsPaidOut),
       '', // correction_payment — not tracked

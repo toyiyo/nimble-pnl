@@ -40,6 +40,7 @@ export type AreaKey =
   | 'dashboard'
   | 'integrations'
   | 'sales'
+  | 'goals'
   | 'reviews'
   | 'returning_guests'
   | 'scheduling'
@@ -217,6 +218,10 @@ const AREA_CAPABILITIES: Record<AreaKey, AreaCapabilities> = {
   sales: {
     view: ['view:pos_sales'],
     manageAdds: [],
+  },
+  goals: {
+    view: ['view:goals'],
+    manageAdds: ['manage:goals'],
   },
   reviews: {
     view: ['view:reviews'],

@@ -140,7 +140,8 @@ test.describe('MCP web tools through ai-execute-tool', () => {
 
       const preview = await call('apply_week_template', { ...args, preview: true });
       expect(preview.ok).toBe(true);
-      expect(preview.data.create).toHaveLength(1);
+      expect(preview.data.add).toHaveLength(1);
+      expect(preview.data.counts).toEqual({ add: 1, change: 0, delete: 0, skip: 0 });
       const token = preview.data.preview_token as string;
 
       const confirm = await call('apply_week_template', { ...args, confirmed: true, preview_token: token });
@@ -154,14 +155,13 @@ test.describe('MCP web tools through ai-execute-tool', () => {
       expect(again.error.code).toBe('STALE_PREVIEW');
       expect(await shiftCount(seed.restaurantId, employeeId)).toBe(1);
 
-      // A new preview: the entry overlaps the new shift, so the merge skips it.
+      // A new preview: the new shift equals the entry, so the plan keeps it and has no operation.
       const second = await call('apply_week_template', { ...args, preview: true });
       expect(second.ok).toBe(true);
-      expect(second.data.create).toEqual([]);
-      expect(second.data.skipped).toEqual([expect.objectContaining({ reason: 'overlaps_existing_shift' })]);
+      expect(second.data.counts).toEqual({ add: 0, change: 0, delete: 0, skip: 0 });
       const unchanged = await call('apply_week_template', { ...args, confirmed: true, preview_token: second.data.preview_token });
       expect(unchanged.ok).toBe(true);
-      expect(unchanged.data).toMatchObject({ changed: false, inserted_count: 0, deleted_count: 0 });
+      expect(unchanged.data).toMatchObject({ changed: false });
       expect(await shiftCount(seed.restaurantId, employeeId)).toBe(1);
     } finally {
       await cleanup(seed);
@@ -175,10 +175,11 @@ test.describe('MCP web tools through ai-execute-tool', () => {
       const employeeId = await seedEmployee(seed.restaurantId, 'Template Server');
       const templateId = await seedTemplate(seed.restaurantId, employeeId);
       const { weekStart, at } = futureWeek();
-      // From 3 days before the week to Wednesday 23:00Z. It overlaps the
-      // Wednesday entry in every US time zone.
+      // From the Sunday before the week, 12:00Z, to Wednesday 23:00Z. It
+      // starts in the read range and overlaps the Wednesday entry in every
+      // US time zone.
       const { error } = await seed.client.from('shifts').insert({
-        restaurant_id: seed.restaurantId, employee_id: employeeId, start_time: at(-3, 12), end_time: at(2, 23),
+        restaurant_id: seed.restaurantId, employee_id: employeeId, start_time: at(-1, 12), end_time: at(2, 23),
         position: 'Server', status: 'scheduled', break_duration: 0, is_published: false, locked: false,
       });
       expect(error).toBeNull();
@@ -187,12 +188,13 @@ test.describe('MCP web tools through ai-execute-tool', () => {
 
       const preview = await call('apply_week_template', { ...args, preview: true });
       expect(preview.ok).toBe(true);
-      expect(preview.data.skipped).toEqual([expect.objectContaining({ reason: 'overlaps_existing_shift' })]);
+      expect(preview.data.add).toEqual([]);
+      expect(preview.data.skip).toEqual([expect.objectContaining({ reason: 'overlaps_existing_shift' })]);
 
       // Nothing changed after the preview, so the confirm is not stale.
       const confirm = await call('apply_week_template', { ...args, confirmed: true, preview_token: preview.data.preview_token });
       expect(confirm.ok).toBe(true);
-      expect(confirm.data).toMatchObject({ changed: false, inserted_count: 0 });
+      expect(confirm.data).toMatchObject({ changed: false });
       expect(await shiftCount(seed.restaurantId, employeeId)).toBe(1);
     } finally {
       await cleanup(seed);
@@ -242,6 +244,38 @@ test.describe('MCP web tools through ai-execute-tool', () => {
       expect(confirm.ok).toBe(true);
       expect(confirm.data.updated).toBe(2);
       expect(await positions()).toEqual(['Bartender', 'Bartender']);
+  test('apply_week_template: a shift that starts before the read range bound is not seen and stays as it is', async ({ request }) => {
+    let seed: Seed | undefined;
+    try {
+      seed = await seedOwner('mcp-week-bound');
+      const employeeId = await seedEmployee(seed.restaurantId, 'Template Server');
+      const templateId = await seedTemplate(seed.restaurantId, employeeId);
+      const { weekStart, at } = futureWeek();
+      // Design revision 4, section 7: the read range starts 2 days before
+      // the week. This shift starts 3 days before the week, so the apply
+      // does not see it and does not touch it.
+      const longShift = { start_time: at(-3, 12), end_time: at(2, 23) };
+      const { data: inserted, error } = await seed.client.from('shifts').insert({
+        restaurant_id: seed.restaurantId, employee_id: employeeId, ...longShift,
+        position: 'Server', status: 'scheduled', break_duration: 0, is_published: false, locked: false,
+      }).select('id').single();
+      expect(error).toBeNull();
+      const call = toolCaller(request, seed);
+      const args = { template_id: templateId, week_start: weekStart, mode: 'merge' };
+
+      const preview = await call('apply_week_template', { ...args, preview: true });
+      expect(preview.ok).toBe(true);
+      expect(preview.data.counts).toEqual({ add: 1, change: 0, delete: 0, skip: 0 });
+
+      const confirm = await call('apply_week_template', { ...args, confirmed: true, preview_token: preview.data.preview_token });
+      expect(confirm.ok).toBe(true);
+      expect(confirm.data).toMatchObject({ changed: true, inserted_count: 1, deleted_count: 0, changed_count: 0 });
+      expect(await shiftCount(seed.restaurantId, employeeId)).toBe(2);
+      const { data: after, error: readError } = await getServiceRoleClient()
+        .from('shifts').select('start_time, end_time').eq('id', inserted?.id ?? '').single();
+      expect(readError).toBeNull();
+      expect(new Date(after?.start_time ?? '').toISOString()).toBe(longShift.start_time);
+      expect(new Date(after?.end_time ?? '').toISOString()).toBe(longShift.end_time);
     } finally {
       await cleanup(seed);
     }

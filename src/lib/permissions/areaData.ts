@@ -41,6 +41,7 @@ export const PAGE_AREA_ROWS: readonly PageAreaRow[] = [
   ['dashboard', '/', false, 'view', 'Daily numbers, prime cost, P&L snapshot'],
   ['integrations', '/integrations', true, 'view', 'POS, bank and payroll connections', 'connect and disconnect systems'],
   ['sales', '/pos-sales', false, 'view', 'Ticket-level sales from your POS'],
+  ['goals', '/goals', true, 'view', 'Item sales targets and progress', 'create and edit goals'],
   ['reviews', '/reviews', true, 'view', 'Review pages, QR codes, guest feedback', 'edit QR pages and reply'],
   ['returning_guests', '/returning-guests', false, null, 'Do guests come back more often after a campaign'],
 

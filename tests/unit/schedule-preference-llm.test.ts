@@ -200,11 +200,11 @@ describe('applyPreferences — end-to-end with mocked LLM', () => {
     };
 
     const result = await applyPreferences(shifts, llmCtx, 'A and B should swap', [
-      { id: 'google/gemini-2.5-flash', perCallTimeoutMs: 25_000 },
+      { id: 'google/gemini-3.5-flash-lite', perCallTimeoutMs: 25_000 },
     ]);
 
     expect(result.appliedSwaps).toHaveLength(1);
-    expect(result.modelUsed).toBe('google/gemini-2.5-flash');
+    expect(result.modelUsed).toBe('google/gemini-3.5-flash-lite');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     fetchMock.mockRestore();
   });
@@ -224,7 +224,7 @@ describe('applyPreferences — end-to-end with mocked LLM', () => {
       employees: [], templates: [], availability: {}, excludedEmployeeIds: new Set(),
     };
     const result = await applyPreferences([], malCtx, 'do something', [
-      { id: 'google/gemini-2.5-flash', perCallTimeoutMs: 25_000 },
+      { id: 'google/gemini-3.5-flash-lite', perCallTimeoutMs: 25_000 },
     ]);
     expect(result.appliedSwaps).toEqual([]);
     expect(result.rejectedSwaps).toEqual([]);

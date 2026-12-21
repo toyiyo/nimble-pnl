@@ -206,6 +206,23 @@ const SEEDED_BUILTIN_AREAS: Record<string, Grants> = {
   ...SEEDED_COLLABORATOR_AREAS,
 };
 
+describe('routeAreas – /goals is gated on its own goals area at view', () => {
+  it('maps /goals to the goals area at view', () => {
+    expect(AREA_ROUTES.filter((r) => r.path === '/goals')).toEqual([
+      { path: '/goals', area: 'goals', minLevel: 'view' },
+    ]);
+  });
+
+  it('admits /goals for goals@view and goals@manage', () => {
+    expect(allowedPathsForAreas({ goals: 'view' })).toContain('/goals');
+    expect(allowedPathsForAreas({ goals: 'manage' })).toContain('/goals');
+  });
+
+  it('excludes /goals for a sales-only grant', () => {
+    expect(allowedPathsForAreas({ sales: 'view' })).not.toContain('/goals');
+  });
+});
+
 describe('routeAreas – /print-checks is gated on its own print_checks area, not books', () => {
   // `books` no longer exists (20260805120000_page_areas.sql retires it);
   // print_checks is its own catalog row now, and — per routeAreas.ts's

@@ -1102,6 +1102,7 @@
 - **Correction:** Routed the sales fetch and the punch fetch through the repo `fetchAllRows` helper, which pages by `.range()` until the server returns a short page.
 - **Rule:** Never trust a direct `.select()` on a table whose window can exceed 1000 rows. PostgREST caps the response at `max_rows` (1000 in this repo) and returns success, not an error. Page through `fetchAllRows` (or an explicit `.range()` loop) for any unbounded row set. A "one day" or "one week" window is not a safety bound on a busy tenant — the row count is a function of sales volume, not window length.
 - **Confirmed [2026-09-30] (PR #832):** Reviewers found the same cap two times in one PR. `useRecipeWeeklyVolume` read 7 days of `unified_sales` with one `.select()`. The `get_recipe_analytics` ingredient query read `recipe_ingredients` the same way. Both now use `fetchAllRows` with `.order("id")` before `.range()`. Write every new `unified_sales` or join read with `fetchAllRows` from the start.
+- **Confirmed [2026-12-14] (PR #916):** Codex found the cap on a small config table. `useCommissionRules` read the full rule version history with one `.select()`. The history grows with each rate change, so it has no fixed bound. Fix 87e4b63 uses `fetchAllRows` with `id` as the last sort key. The rule applies to every history or version table, not only to sales tables.
 
 ---
 
@@ -2975,6 +2976,7 @@
 - **Mistake:** `tests/unit/scheduleWeek.test.ts` compared restaurant-timezone output against a host-local `new Date(2026, 7, 17)`. My host sits in the same offset as the fixture timezone, so a bug that read the host clock would still pass here and fail in CI on another host.
 - **Correction:** A reviewer on PR #761 added a host-timezone pin to those tests. The CI Timezone Matrix runs UTC, America/Chicago, and Pacific/Auckland, and all three pass.
 - **Rule:** Pin the host timezone in any test that asserts restaurant-timezone behaviour. Never let the assertion and the code under test read the same ambient clock — a shared default hides the exact bug the test exists to catch.
+- **Confirmed [2026-12-14] (PR #916):** The payroll commission tests built the pay period from UTC instants. The payroll code reads host-local calendar days. The tests passed under UTC and failed only in the Pacific/Auckland matrix job. Fix 898ec8e builds the period with `new Date(2024, 0, 1)` and `new Date(2024, 0, 14)`. Before you push, run new date tests once with `TZ=Pacific/Auckland`.
 
 ## Category: Dev workflow / Worktree hygiene (continued)
 
@@ -3872,3 +3874,64 @@
 ### [2026-12-02] TLC needs Java on PATH on this Mac
 - **Mistake:** `tlc.sh` failed with "Unable to locate a Java Runtime". The system `java` stub has no JDK.
 - **Rule:** Put `/opt/homebrew/opt/openjdk/bin` first on PATH before `tlc.sh`.
+
+## Category: Dev Workflow Runs (continued)
+
+### [2026-12-14] Give the build workflow the known E2E limits before the Verify gate (PR #916)
+- **Mistake:** `dev-build-and-ship.js` stopped at Verify after a 27-minute E2E run. 7 specs failed because they call edge functions. The edge runtime cannot start in the cloud container (proxy CA), so `/functions/v1/*` returns 503. The branch did not change these specs.
+- **Correction:** The main session accepted the 7 specs as an environment limit. It started `dev-continue-verify-and-ship.js` with `args.priorState` that names each accepted spec and line. That run passed Verify, QA, Ship and CI. All 4 CI E2E shards passed, so the 7 specs were good.
+- **Rule:** When local Supabase runs without `edge-runtime`, expect every E2E spec that calls `/functions/v1/*` to fail. Accept them only by exact spec and line, and only when the branch does not change them or their code. Any other failure stays a real failure. CI is the check for them.
+- **Also confirmed:** The [2026-11-28] cloud-container entry above (realtime `:eafnosupport`, rebuild with `[:inet]`, exclude `edge-runtime`) fixed local Supabase again. Search the lessons file for `cloud\|remote container` in Phase 0, before you start Supabase.
+
+---
+
+## Category: Development Workflow (item sales goals, PR #917)
+
+### [2026-12-14] TLA+ found a lost update in a plain edit dialog
+- **Mistake:** The first design saved an edit with `.update(...).eq('id', id)` only. TLC (`specs/tla/sales-goals`) found two paths. A later save of an old copy overwrote a newer save. A save after an archive changed an archived goal.
+- **Correction:** The save also filters on `.eq('is_active', true).eq('updated_at', loadedUpdatedAt)` and asks for `.select('id')`. Zero rows back throws `GoalConflictError`, and the dialog keeps the draft. Two counterfactual configs prove that each filter is necessary.
+- **Rule:** When two managers can edit one row from a dialog, model the open, save and archive steps in TLA+. Guard the update with a version column and check the returned row count.
+
+### [2026-12-14] A guard trigger that pins a column also blocks ON DELETE SET NULL
+- **Mistake:** The `sales_goals_guard` BEFORE UPDATE trigger set `NEW.created_by := OLD.created_by`. The FK action `ON DELETE SET NULL` runs as an UPDATE, so the trigger put back the id of the deleted user. Codex found it on the PR.
+- **Correction:** Commit 0227a41 lets `created_by` become NULL when the old author no longer exists in `auth.users`. A pgTAP test deletes the author.
+- **Rule:** When a trigger keeps a column from changing, and that column has an FK with `ON DELETE SET NULL`, allow the NULL change when the parent row is gone. Test a delete of the parent row.
+
+### [2026-12-14] Cloud container: local Supabase, edge runtime and Playwright setup
+- **Mistake:** Each tool failed on its first run in this container. `npx supabase` 3.x rejected the inbucket config. Realtime failed with `:eafnosupport` (no IPv6). The edge runtime did not trust the proxy CA. Playwright 1.56 wanted browser build 1194, but `/opt/pw-browsers` has 1243.
+- **Correction:** Start `dockerd` by hand. Use `npx -y supabase@2.65.5`. Set `[realtime] enabled = false` with `git update-index --skip-worktree supabase/config.toml` (never commit it). Build a local edge-runtime image with the CA and `DENO_TLS_CA_STORE=mozilla,system`. Point `PLAYWRIGHT_BROWSERS_PATH` at a folder of symlinks named for build 1194.
+- **Rule:** In Phase 0 of a cloud session, do these steps before Verify. Run `db reset` after a bench, because a bench plus `VACUUM ANALYZE` can change a plan that another pgTAP test pins.
+
+### [2026-12-14] Two tip E2E tests are flaky on main
+- **Mistake:** Full E2E runs failed one time each on `tip-auto-include.spec.ts:143` and `tips-complete-flow.spec.ts:91`. Both also fail on origin/main. The branch changes no tip file.
+- **Correction:** None in PR #917 (operator decision). Root causes: `Tips.tsx` `mergeManualHours` makes a new `hoursByEmployee` object on each run, so `TipReviewScreen.tsx` resets hand-edited shares. `TOAST_LIMIT = 1` lets "Settings saved" replace "Draft saved".
+- **Rule:** Before you call an E2E failure a flake, run it on origin/main. The first cause is a product bug: a hand edit of a tip can disappear. Fix it in its own PR.
+
+---
+
+## Category: Development Workflow (shift trade gaps, PR #922)
+
+### [2026-12-20] A direct-UPDATE RLS policy skips the rules in an RPC
+- **Mistake:** The first design put the new pickup rules only in `accept_shift_trade`. The Supabase design review found the policy "Employees can update trades they're involved in". With it, an employee can PATCH `shift_trades` and skip every rule in the RPC.
+- **Correction:** The migration deletes that policy. The app writes trades only through the RPCs. A pgTAP test checks that a direct employee UPDATE changes 0 rows.
+- **Rule:** When you add a rule to a SECURITY DEFINER RPC, list the RLS UPDATE and INSERT policies on the same table. A policy that lets the user write the row directly skips the RPC rule.
+
+### [2026-12-20] An FK KEY SHARE lock does not block FOR NO KEY UPDATE
+- **Mistake:** The design assumed that the FK from `shift_trades` to `shifts` makes a trade INSERT wait for a reassign of the shift. The FK takes KEY SHARE, and an UPDATE of `employee_id` takes FOR NO KEY UPDATE. They do not conflict, so a new trade can race a reassign and stay stranded.
+- **Correction:** `create_shift_trade_for_employee` takes `FOR SHARE` on the shift, and the INSERT guard checks the holder. The TLA+ config `_CreateNoLock` shows the stranded trade without the lock.
+- **Rule:** Do not use an FK as a lock against an UPDATE of a non-key column. Take `FOR SHARE` on the parent row and model the race in TLA+.
+
+### [2026-12-20] A far-future fixture date only moves the failure date
+- **Mistake:** A pgTAP approve fixture failed because its fixed date was in the past. The first fix moved the date to 2038. CodeRabbit said that the test fails again in 2038.
+- **Correction:** Commit bd443635 makes the fixture start at `now() + interval '30 days'`.
+- **Rule:** When a rule compares a fixture with the clock (deadline, expiry, "in the past"), make the fixture relative to `now()`. Never fix it with a far-future literal.
+
+### [2026-12-20] A dialog confirm button sends two RPCs on a double click
+- **Mistake:** QA found that a double click on the manager cancel confirm sent two `manager_cancel_shift_trade` calls (B1). The second call returned `trade_not_open` and showed an error toast after a good cancel.
+- **Correction:** Commit 5a2ac259 disables the action while the mutation is pending and ignores a second click. A regression test clicks two times.
+- **Rule:** Confirms the TimeOffRow double-click entry above. Every confirm action that calls a non-idempotent RPC must block a second click before the first call returns.
+
+### [2026-12-20] GraphQL returns 403 in the cloud session, so the triage tools fail
+- **Mistake:** `node dev-tools/pr-triage.js audit` and `gh pr checks` use GraphQL. Both fail with HTTP 403 in the cloud container.
+- **Correction:** The 9d and done-gate agents ran the same `runCli` through a REST adapter. It uses `pulls/{n}/ccr/review_threads` and the REST comments, reviews and check-runs routes.
+- **Rule:** In a cloud session, use only `gh api` REST routes for PR triage and checks. Add a REST mode to `dev-tools/pr-triage.js`, so each run does not need a new adapter.

@@ -1,7 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { logAICall, extractTokenUsage, type AICallMetadata } from "../_shared/braintrust.ts";
+import { logAICall } from "../_shared/braintrust.ts";
 import {
   authorizeDocumentRequest,
   BANK_STATEMENT_PROCESS_ROLES,
@@ -10,6 +10,19 @@ import {
   isAllowedStorageUrl,
   MAX_BANK_STATEMENT_BYTES,
 } from "../_shared/documentProcessingAuth.ts";
+import { formatModelGroup } from "../_shared/openrouter-models.ts";
+import {
+  BANK_MODEL_GROUPS,
+  buildOcrRequestBody,
+  callModelGroup,
+  ocrFailureLog,
+  ocrLogMetadata,
+  OpenRouterStreamError,
+  openRouterHeaders,
+  readOpenRouterStream,
+  runModelGroups,
+  type OcrLogContext,
+} from "../_shared/openrouter-ocr.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -214,299 +227,17 @@ IMPORTANT:
 - **USE NULL for missing/unclear fields** - DO NOT skip transactions just because amount is missing
 - The user will review all transactions and can fix/skip problematic ones`;
 
-// Model configurations (same as receipt processing)
-const MODELS = [
-  {
-    name: "Gemini 2.5 Flash",
-    id: "google/gemini-2.5-flash",
-    systemPrompt: "You are an expert bank statement parser. Extract transaction data precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Llama 4 Maverick",
-    id: "meta-llama/llama-4-maverick",
-    systemPrompt: "You are an expert bank statement parser. Extract transaction data precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Gemma 3 27B",
-    id: "google/gemma-3-27b-it",
-    systemPrompt: "You are an expert bank statement parser. Extract transaction data precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-];
+// The system prompt is the same for every model.
+const SYSTEM_PROMPT = "You are an expert bank statement parser. Extract transaction data precisely and return valid JSON only.";
 
-const MODEL_TOKEN_LIMITS: Record<string, number> = {
-  "google/gemini-2.5-flash": 8192,
-  "meta-llama/llama-4-maverick": 4096,
-  "google/gemma-3-27b-it": 4096,
-};
+const EDGE_FUNCTION = "process-bank-statement";
 
-const DEFAULT_MAX_TOKENS = 4096;
+// Limit for the streamed content, to prevent memory overflow on large statements.
+const MAX_CONTENT_SIZE = 500000;
 
 // File size limits to prevent resource exhaustion
 const MAX_FILE_SIZE_BYTES = MAX_BANK_STATEMENT_BYTES;
 const MAX_FILE_SIZE_MB = MAX_FILE_SIZE_BYTES / (1024 * 1024);
-
-function buildRequestBody(modelId: string, systemPrompt: string, pdfData: string, isBase64: boolean = false) {
-  const requestedMax = 8000; // Increased from 2500 to 8000 for large statements
-  const modelMaxLimit = MODEL_TOKEN_LIMITS[modelId] || DEFAULT_MAX_TOKENS;
-  const clampedMaxTokens = Math.min(requestedMax, modelMaxLimit);
-  
-  console.log(`📊 Token limit for ${modelId}: ${clampedMaxTokens} (model max: ${modelMaxLimit})`);
-
-  return {
-    model: modelId,
-    messages: [
-      {
-        role: "system",
-        content: systemPrompt,
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "text",
-            text: BANK_STATEMENT_ANALYSIS_PROMPT,
-          },
-          {
-            type: "file",
-            file: {
-              file_data: pdfData,
-              filename: "bank_statement.pdf",
-            },
-          },
-        ],
-      },
-    ],
-    max_tokens: clampedMaxTokens,
-    temperature: 0.1,
-    stream: true,
-    plugins: [
-      {
-        id: "file-parser",
-        pdf: {
-          engine: "mistral-ocr",
-        },
-      },
-    ],
-  };
-}
-
-async function processStreamedResponse(response: Response): Promise<string> {
-  const reader = response.body?.getReader();
-  if (!reader) {
-    throw new Error('Response body is not readable');
-  }
-
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let completeContent = '';
-  let isComplete = false;
-  const MAX_CONTENT_SIZE = 500000; // Increased to 500KB for large bank statements
-  const CHUNK_PROCESS_INTERVAL = 50; // Process chunks more frequently
-  let chunkCount = 0;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      chunkCount++;
-
-      // Process buffer more frequently to avoid accumulation
-      if (chunkCount % CHUNK_PROCESS_INTERVAL === 0 && buffer.length > 10000) {
-        console.log(`⚙️ Processing large buffer (${buffer.length} bytes) at chunk ${chunkCount}`);
-      }
-
-      while (true) {
-        const lineEnd = buffer.indexOf('\n');
-        if (lineEnd === -1) break;
-
-        const line = buffer.slice(0, lineEnd).trim();
-        buffer = buffer.slice(lineEnd + 1);
-
-        if (!line || line.startsWith(':')) {
-          continue;
-        }
-
-        if (line.startsWith('data: ')) {
-          const data = line.slice(6);
-          
-          if (data === '[DONE]') {
-            isComplete = true;
-            break;
-          }
-
-          try {
-            const parsed = JSON.parse(data);
-
-            if (parsed.error) {
-              throw new Error(`Stream error: ${parsed.error.message || 'Unknown error'}`);
-            }
-
-            const content = parsed.choices?.[0]?.delta?.content;
-            if (content) {
-              // Safety check: prevent memory overflow
-              if (completeContent.length + content.length > MAX_CONTENT_SIZE) {
-                console.warn('⚠️ Content size limit reached, truncating response');
-                console.warn(`⚠️ Accumulated ${completeContent.length} bytes before truncation`);
-                await reader.cancel();
-                break;
-              }
-              completeContent += content;
-            }
-
-            if (parsed.choices?.[0]?.finish_reason === 'error') {
-              throw new Error('Stream terminated with error');
-            }
-          } catch (e) {
-            if (e instanceof SyntaxError) {
-              continue;
-            }
-            throw e;
-          }
-        }
-      }
-
-      if (isComplete) break;
-      
-      // Periodically clear buffer if it's getting too large but we haven't processed everything
-      if (buffer.length > 100000) {
-        console.warn(`⚠️ Buffer size exceeded 100KB, clearing to prevent memory issues`);
-        buffer = '';
-      }
-    }
-
-    console.log(`✅ Stream completed. Total content length: ${completeContent.length} bytes from ${chunkCount} chunks`);
-    return completeContent;
-    
-  } catch (error) {
-    console.error('❌ Error processing stream:', error);
-    throw error;
-  } finally {
-    try {
-      await reader.cancel();
-    } catch (e) {
-      // Ignore cancel errors
-    }
-  }
-}
-
-async function callModel(
-  modelConfig: (typeof MODELS)[0],
-  pdfData: string,
-  openRouterApiKey: string,
-  restaurantId?: string,
-  isBase64: boolean = false,
-): Promise<{ response: Response; modelConfig: typeof MODELS[0] } | null> {
-  let retryCount = 0;
-
-  while (retryCount < modelConfig.maxRetries) {
-    try {
-      console.log(`🔄 ${modelConfig.name} attempt ${retryCount + 1}/${modelConfig.maxRetries}...`);
-
-      const requestBody = buildRequestBody(modelConfig.id, modelConfig.systemPrompt, pdfData, isBase64);
-
-      const metadata: AICallMetadata = {
-        model: modelConfig.id,
-        provider: 'openrouter',
-        restaurant_id: restaurantId,
-        edge_function: 'process-bank-statement',
-        temperature: requestBody.temperature,
-        max_tokens: requestBody.max_tokens,
-        stream: requestBody.stream || false,
-        attempt: retryCount + 1,
-        success: false,
-      };
-
-      const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${openRouterApiKey}`,
-          "HTTP-Referer": "https://app.easyshifthq.com",
-          "X-Title": "EasyShiftHQ Bank Statement Parser",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(requestBody),
-      });
-
-      if (response.ok) {
-        console.log(`✅ ${modelConfig.name} succeeded`);
-        
-        // Log successful bank statement processing
-        logAICall(
-          'process-bank-statement:success',
-          { 
-            model: modelConfig.id, 
-            pdfSource: isBase64 ? 'base64' : 'url',
-            pdfSizeApprox: Math.round(pdfData.length / 1024) + 'KB'
-          },
-          { status: 'success' },
-          { ...metadata, success: true, status_code: 200 },
-          null // Token usage will be tracked via streaming
-        );
-        
-        return { response, modelConfig };
-      }
-
-      if (response.status === 429 && retryCount < modelConfig.maxRetries - 1) {
-        console.log(`🔄 ${modelConfig.name} rate limited, waiting before retry...`);
-        
-        logAICall(
-          'process-bank-statement:rate_limit',
-          { model: modelConfig.id },
-          null,
-          { ...metadata, success: false, status_code: 429, error: 'Rate limited' },
-          null
-        );
-        
-        await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount + 1) * 1000));
-        retryCount++;
-      } else {
-        const errorText = await response.text();
-        console.error(`❌ ${modelConfig.name} failed:`, response.status, errorText);
-        
-        logAICall(
-          'process-bank-statement:error',
-          { model: modelConfig.id },
-          null,
-          { ...metadata, success: false, status_code: response.status, error: errorText },
-          null
-        );
-        
-        break;
-      }
-    } catch (error) {
-      console.error(`❌ ${modelConfig.name} error:`, error);
-      
-      logAICall(
-        'process-bank-statement:exception',
-        { model: modelConfig.id },
-        null,
-        { 
-          model: modelConfig.id,
-          provider: 'openrouter',
-          restaurant_id: restaurantId,
-          edge_function: 'process-bank-statement',
-          stream: false,
-          attempt: retryCount + 1,
-          success: false,
-          error: error instanceof Error ? error.message : String(error)
-        },
-        null
-      );
-      
-      retryCount++;
-      if (retryCount < modelConfig.maxRetries) {
-        await new Promise((resolve) => setTimeout(resolve, Math.pow(2, retryCount) * 1000));
-      }
-    }
-  }
-
-  return null;
-}
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -598,26 +329,31 @@ serve(async (req) => {
     const pdfBase64Data = download.dataUrl;
     console.log(`✅ PDF loaded from storage: ${(download.byteLength / (1024 * 1024)).toFixed(2)}MB in ${Date.now() - startTime}ms`);
 
-    console.log("🏦 Processing bank statement with multi-model fallback...");
+    console.log(`🏦 Processing bank statement with model groups: ${BANK_MODEL_GROUPS.map((g) => formatModelGroup(g.models)).join(" -> ")}`);
 
-    let finalResponse: Response | undefined;
-    let usedModelConfig: typeof MODELS[0] | undefined;
+    const logContext: OcrLogContext = { edgeFunction: EDGE_FUNCTION, restaurantId };
 
-    for (const modelConfig of MODELS) {
-      console.log(`🚀 Trying ${modelConfig.name}...`);
+    // Try the request groups in order. OpenRouter tries the ids of a group in order.
+    const finalResult = await runModelGroups(BANK_MODEL_GROUPS, (group) => {
+      console.log(`🚀 Trying ${formatModelGroup(group.models)} (max_tokens ${group.maxTokens})...`);
+      return callModelGroup({
+        group,
+        body: buildOcrRequestBody({
+          group,
+          systemPrompt: SYSTEM_PROMPT,
+          userText: BANK_STATEMENT_ANALYSIS_PROMPT,
+          attachment: { kind: "pdf", data: pdfBase64Data, filename: "bank_statement.pdf" },
+        }),
+        headers: openRouterHeaders(openRouterApiKey, "EasyShiftHQ Bank Statement Parser"),
+        onFailure: (event) => {
+          console.error(`❌ ${formatModelGroup(event.group.models)} attempt ${event.attempt}: ${event.kind}`, event.status ?? "", event.error);
+          const { spanName, metadata } = ocrFailureLog(event, logContext);
+          logAICall(spanName, { models: event.group.models }, null, metadata, null);
+        },
+      });
+    });
 
-      const result = await callModel(modelConfig, pdfBase64Data, openRouterApiKey, restaurantId, true);
-
-      if (result) {
-        finalResponse = result.response;
-        usedModelConfig = result.modelConfig;
-        break;
-      }
-
-      console.log(`⚠️ ${modelConfig.name} failed, trying next model...`);
-    }
-
-    if (!finalResponse || !finalResponse.ok || !usedModelConfig) {
+    if (!finalResult) {
       console.error("❌ All models failed");
       
       // Update statement with error
@@ -640,7 +376,44 @@ serve(async (req) => {
       );
     }
 
-    const content = await processStreamedResponse(finalResponse);
+    // Read the stream. A failure here gets its own log, then goes to the outer catch.
+    let content: string;
+    let servedModel: string | null;
+    try {
+      const stream = await readOpenRouterStream(finalResult.response, { maxContentLength: MAX_CONTENT_SIZE });
+      ({ content, servedModel } = stream);
+      if (stream.truncated) {
+        console.warn(`⚠️ Content size limit reached. Kept ${content.length} characters.`);
+      }
+    } catch (error) {
+      const streamServedModel = error instanceof OpenRouterStreamError ? error.servedModel : null;
+      logAICall(
+        `${EDGE_FUNCTION}:error`,
+        { models: finalResult.group.models },
+        null,
+        {
+          ...ocrLogMetadata(finalResult, streamServedModel, logContext),
+          error: error instanceof Error ? error.message : String(error),
+        },
+        null,
+      );
+      throw error;
+    }
+    console.log(`✅ Stream completed. Total content length: ${content.length}`);
+    const modelUsed = servedModel ?? finalResult.group.models[0];
+
+    // Log the success with the served model, because billing uses it
+    logAICall(
+      `${EDGE_FUNCTION}:success`,
+      {
+        model: modelUsed,
+        pdfSource: 'base64',
+        pdfSizeApprox: Math.round(pdfBase64Data.length / 1024) + 'KB'
+      },
+      { status: 'success' },
+      { ...ocrLogMetadata(finalResult, servedModel, logContext), success: true, status_code: 200 },
+      null // Token usage will be tracked via streaming
+    );
 
     if (!content || content.trim().length === 0) {
       console.error("Empty content from streamed response");
@@ -743,7 +516,7 @@ serve(async (req) => {
       logAICall(
         'process-bank-statement:parse_success',
         {
-          model: usedModelConfig.id,
+          model: modelUsed,
           promptSummary: 'Bank statement OCR extraction',
           pdfSizeKB: Math.round(pdfBase64Data.length / 1024),
           responseSizeBytes: content.length,
@@ -766,12 +539,12 @@ serve(async (req) => {
           validationWarnings: validationResult.warnings.slice(0, 5), // Log first 5 warnings
         },
         {
-          model: usedModelConfig.id,
+          model: modelUsed,
           provider: 'openrouter',
           restaurant_id: restaurantId,
           edge_function: 'process-bank-statement',
           stream: true,
-          attempt: 1,
+          attempt: finalResult.attempt,
           success: true,
         },
         null // Token usage not available in streaming
@@ -784,18 +557,18 @@ serve(async (req) => {
       logAICall(
         'process-bank-statement:parse_error',
         {
-          model: usedModelConfig?.id || 'unknown',
+          model: modelUsed,
           responseSizeBytes: content.length,
           contentPreview: content.substring(0, 500),
         },
         null,
         {
-          model: usedModelConfig?.id || 'unknown',
+          model: modelUsed,
           provider: 'openrouter',
           restaurant_id: restaurantId,
           edge_function: 'process-bank-statement',
           stream: true,
-          attempt: 1,
+          attempt: finalResult.attempt,
           success: false,
           error: parseError instanceof Error ? parseError.message : String(parseError),
         },

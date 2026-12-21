@@ -36,6 +36,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useEmployeePositions } from '@/hooks/useEmployeePositions';
 import { useEmployeeAreas } from '@/hooks/useEmployeeAreas';
 import { useEmployeeAvailability, useAvailabilityExceptions } from '@/hooks/useAvailability';
+import { useHourExceptions } from '@/hooks/useHourExceptions';
 import { groupEmployees, type GroupByMode } from '@/lib/scheduleGrouping';
 import { calculateShiftHours } from '@/lib/scheduleRoster';
 import { safeTz, toBusinessDay } from '@/lib/restaurantClock';
@@ -63,6 +64,7 @@ import { ShiftPlannerTab } from '@/components/scheduling/ShiftPlanner';
 import { ShiftImportSheet } from '@/components/scheduling/ShiftImportSheet';
 import { CopyWeekDialog } from '@/components/scheduling/ShiftPlanner/CopyWeekDialog';
 import { WeekTemplatesTab } from '@/components/scheduling/WeekTemplates/WeekTemplatesTab';
+import { HourExceptionsTab } from '@/components/scheduling/HourExceptions';
 import { AvailabilityConflictDialog } from '@/components/scheduling/ShiftPlanner/AvailabilityConflictDialog';
 import { TeamAvailabilityGrid } from '@/components/scheduling/TeamAvailabilityGrid';
 import { DeleteAvailabilityDialog } from '@/components/scheduling/DeleteAvailabilityDialog';
@@ -92,6 +94,8 @@ import { describeDailyLaborPercent } from '@/lib/dailyLaborPercent';
 import { capacityFloor } from '@/lib/shiftCoverage';
 import { distinctAssignedCount } from '@/lib/shiftFill';
 import type { ShiftTemplate } from '@/types/scheduling';
+import type { HourException } from '@/lib/hourExceptions';
+import { hourExceptionHeaderAriaText } from '@/lib/hourExceptions';
 import { RecurringShiftActionDialog, RecurringActionType } from '@/components/scheduling/RecurringShiftActionDialog';
 import { isRecurringShift, RecurringActionScope } from '@/utils/recurringShiftHelpers';
 import { BulkActionBar } from '@/components/bulk-edit/BulkActionBar';
@@ -135,6 +139,7 @@ import {
   Pencil,
   Volume2,
   CalendarOff,
+  Store,
 } from 'lucide-react';
 import { format, endOfWeek, addWeeks, subWeeks, eachDayOfInterval } from 'date-fns';
 import { toDateOnlyString } from '@/lib/dateOnly';
@@ -392,6 +397,16 @@ const Scheduling = () => {
   const weekDayKeys = useMemo(
     () => weekDays.map((d) => toDateOnlyString(d)),
     [weekDays],
+  );
+  // Hour exceptions for the week, by 'yyyy-MM-dd'. Nothing shows while they load.
+  const { exceptions: hourExceptions, error: hourExceptionsError } = useHourExceptions(
+    restaurantId,
+    weekDayKeys[0],
+    weekDayKeys[weekDayKeys.length - 1],
+  );
+  const hourExceptionsByDay = useMemo(
+    () => new Map<string, HourException>(hourExceptions.map((ex) => [ex.exception_date, ex])),
+    [hourExceptions],
   );
   // per-employee approved-time-off context for the week
   const weekTimeOff = useMemo(
@@ -986,7 +1001,7 @@ const Scheduling = () => {
         activationMode="manual"
         className="space-y-4"
       >
-        <TabsList className="bg-muted/50 p-1 h-auto gap-1">
+        <TabsList className="relative justify-start bg-muted/50 p-1 h-auto gap-1 max-w-full overflow-x-auto">
           <TabsTrigger
             value="schedule"
             className="data-[state=active]:bg-background data-[state=active]:shadow-sm px-4 py-2.5 gap-2"
@@ -1041,6 +1056,14 @@ const Scheduling = () => {
               <span className="hidden sm:inline">Week Templates</span>
             </TabsTrigger>
           )}
+          <TabsTrigger
+            value="hours"
+            aria-label="Hours"
+            className="data-[state=active]:bg-background data-[state=active]:shadow-sm px-4 py-2.5 gap-2"
+          >
+            <Store className="h-4 w-4" />
+            <span className="hidden sm:inline">Hours</span>
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="schedule">
@@ -1362,6 +1385,11 @@ const Scheduling = () => {
             </div>
           ) : (
             <>
+            {hourExceptionsError && (
+              <p role="status" className="px-4 pt-3 text-[13px] text-muted-foreground">
+                Hours did not load.
+              </p>
+            )}
             {/* Desktop: 7-column grid with drag-and-drop. Hidden on mobile in favor
                 of WeekScheduleMobile's day-focused layout (design doc §4) — mobile
                 drops DnD in favor of tap-to-edit. */}
@@ -1387,6 +1415,7 @@ const Scheduling = () => {
                       const dayKey = toDateOnlyString(day);
                       const dayIsToday = dayKey === restaurantToday;
                       const dayLabel = formatDayLabel(dayKey);
+                      const dayException = hourExceptionsByDay.get(dayKey);
                       const laborPercentFooter = canViewLaborPercent ? (
                         <DailyLaborPercentBadge
                           labor={dailyLaborPercent}
@@ -1413,12 +1442,12 @@ const Scheduling = () => {
                               type="button"
                               onClick={() => selectShiftsForDay(dayKey)}
                               className="w-full cursor-pointer text-primary hover:underline transition-colors"
-                              aria-label={`Select all shifts for ${format(day, 'EEEE, MMMM d')}.${laborPercentLabel}`}
+                              aria-label={`Select all shifts for ${format(day, 'EEEE, MMMM d')}.${hourExceptionHeaderAriaText(dayException)}${laborPercentLabel}`}
                             >
-                              <ScheduleDayHeaderContent day={day} isToday={dayIsToday} emphasize footer={laborPercentFooter} />
+                              <ScheduleDayHeaderContent day={day} isToday={dayIsToday} emphasize exception={dayException} footer={laborPercentFooter} />
                             </button>
                           ) : (
-                            <ScheduleDayHeaderContent day={day} isToday={dayIsToday} footer={laborPercentFooter} />
+                            <ScheduleDayHeaderContent day={day} isToday={dayIsToday} exception={dayException} footer={laborPercentFooter} />
                           )}
                         </th>
                       );
@@ -1589,6 +1618,7 @@ const Scheduling = () => {
                                   employeeId={employee.id}
                                   day={dayKey}
                                   isToday={dayIsToday}
+                                  isClosed={hourExceptionsByDay.get(dayKey)?.kind === 'closed'}
                                   isHighlighted={highlightedCellId === `${employee.id}:${dayKey}`}
                                 >
                                   <SchedulingTimeOffCellContent isOff={isOff} hasShift={hasShift}>
@@ -1669,6 +1699,8 @@ const Scheduling = () => {
               onEditShift={handleEditShift}
               onDeleteShift={handleDeleteShift}
               onToggleSelectShift={toggleShiftSelection}
+              exceptionsByDay={hourExceptionsByDay}
+              restaurantToday={restaurantToday}
             />
             </>
           )}
@@ -1850,6 +1882,17 @@ const Scheduling = () => {
             )}
           </TabsContent>
         )}
+
+        <TabsContent value="hours">
+          {restaurantId && (
+            <HourExceptionsTab
+              // A restaurant switch remounts the tab, so no dialog state stays.
+              key={restaurantId}
+              restaurantId={restaurantId}
+              canManage={canManageSchedule}
+            />
+          )}
+        </TabsContent>
       </Tabs>
 
       <AlertDialog open={discardOpen}

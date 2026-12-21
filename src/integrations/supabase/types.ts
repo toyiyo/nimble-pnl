@@ -6194,6 +6194,53 @@ export type Database = {
           },
         ]
       }
+      restaurant_hour_exceptions: {
+        Row: {
+          close_time: string | null
+          created_at: string
+          created_by: string | null
+          exception_date: string
+          id: string
+          kind: string
+          label: string | null
+          open_time: string | null
+          restaurant_id: string
+          updated_at: string
+        }
+        Insert: {
+          close_time?: string | null
+          created_at?: string
+          created_by?: string | null
+          exception_date: string
+          id?: string
+          kind: string
+          label?: string | null
+          open_time?: string | null
+          restaurant_id: string
+          updated_at?: string
+        }
+        Update: {
+          close_time?: string | null
+          created_at?: string
+          created_by?: string | null
+          exception_date?: string
+          id?: string
+          kind?: string
+          label?: string | null
+          open_time?: string | null
+          restaurant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_hour_exceptions_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       restaurant_inventory_settings: {
         Row: {
           created_at: string
@@ -12911,6 +12958,10 @@ export type Database = {
       }
       has_unique: { Args: { "": string }; Returns: string }
       hash_invitation_token: { Args: { token: string }; Returns: string }
+      hour_exception_shift_flag: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: string
+      }
       in_todo: { Args: never; Returns: boolean }
       integration_alert_recipients: {
         Args: { p_restaurant_id: string }

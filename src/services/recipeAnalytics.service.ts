@@ -193,6 +193,17 @@ export interface ConsumptionTrend {
   cost: number;
 }
 
+/**
+ * One row of the consumption query. `product` is a many-to-one embed, so
+ * PostgREST returns one object. The untyped client infers an array.
+ */
+interface ConsumptionRow {
+  created_at: string;
+  quantity: number;
+  total_cost: number | null;
+  product: { name: string } | null;
+}
+
 export async function getConsumptionTrends(
   supabase: SupabaseClient,
   restaurantId: string,
@@ -217,7 +228,7 @@ export async function getConsumptionTrends(
     throw new Error(`Failed to fetch consumption data: ${error.message}`);
   }
 
-  return (transactions || []).map((transaction: any) => ({
+  return ((transactions as unknown as ConsumptionRow[]) || []).map((transaction) => ({
     ingredient_name: transaction.product?.name || 'Unknown',
     date: transaction.created_at.split('T')[0],
     quantity_used: Math.abs(transaction.quantity),

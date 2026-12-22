@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { MetricIcon } from '@/components/MetricIcon';
 import { PageHeader } from '@/components/PageHeader';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import type { UserRestaurant } from '@/hooks/useRestaurants';
 import { RestaurantSelector } from '@/components/RestaurantSelector';
 import { RecipeIntelligenceReport } from '@/components/RecipeIntelligenceReport';
 import { ConsumptionIntelligenceReport } from '@/components/ConsumptionIntelligenceReport';
@@ -68,7 +69,7 @@ export default function Reports() {
     }
   }, [navState?.selectedDate]);
 
-  const handleRestaurantSelect = (restaurant: any) => {
+  const handleRestaurantSelect = (restaurant: UserRestaurant) => {
     setSelectedRestaurant(restaurant);
   };
 

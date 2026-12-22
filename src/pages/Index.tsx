@@ -11,6 +11,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/hooks/useAuth';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import type { UserRestaurant } from '@/hooks/useRestaurants';
 import { useInventoryAlerts } from '@/hooks/useInventoryAlerts';
 import { useBankTransactions } from '@/hooks/useBankTransactions';
 import { useUnifiedSales } from '@/hooks/useUnifiedSales';
@@ -225,7 +226,7 @@ const Index = () => {
     selectedPeriod.to
   );
 
-  const handleRestaurantSelect = (restaurant: any) => {
+  const handleRestaurantSelect = (restaurant: UserRestaurant) => {
     setSelectedRestaurant(restaurant);
   };
 

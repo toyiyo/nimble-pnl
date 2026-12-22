@@ -177,4 +177,18 @@ describe('useInvalidateShiftProtection', () => {
 
     expect(spy).toHaveBeenCalledWith({ queryKey: shiftProtectionQueryKey('rest-1') });
   });
+
+  it('invalidates the pickup findings of the restaurant too', () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const spy = vi.spyOn(client, 'invalidateQueries');
+
+    const { result } = renderHook(() => useInvalidateShiftProtection(), {
+      wrapper: createWrapper(client),
+    });
+    result.current('rest-1');
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['trade_pickup_findings', 'rest-1'] });
+  });
 });

@@ -3916,3 +3916,31 @@
 - **Mistake:** `gh api -X POST .../actions/runs/<id>/rerun-failed-jobs` returned `Resource not accessible by integration (HTTP 403)`. A pgTAP job failed on a runner port clash ("failed to bind host port 0.0.0.0:54324/tcp: address already in use") and could not start again from the session.
 - **Correction:** A merge of new main commits gave a real change and a new CI run. Do not push an empty commit.
 - **Rule:** In a cloud session, use REST for PRs, checks and reviews. Copy `dev-build-and-ship.js` to the scratchpad and add the cloud rules. Mark CodeRabbit optional only when the user approves it.
+---
+
+## Category: Development Workflow (shift trade gaps, PR #922)
+
+### [2026-12-20] A direct-UPDATE RLS policy skips the rules in an RPC
+- **Mistake:** The first design put the new pickup rules only in `accept_shift_trade`. The Supabase design review found the policy "Employees can update trades they're involved in". With it, an employee can PATCH `shift_trades` and skip every rule in the RPC.
+- **Correction:** The migration deletes that policy. The app writes trades only through the RPCs. A pgTAP test checks that a direct employee UPDATE changes 0 rows.
+- **Rule:** When you add a rule to a SECURITY DEFINER RPC, list the RLS UPDATE and INSERT policies on the same table. A policy that lets the user write the row directly skips the RPC rule.
+
+### [2026-12-20] An FK KEY SHARE lock does not block FOR NO KEY UPDATE
+- **Mistake:** The design assumed that the FK from `shift_trades` to `shifts` makes a trade INSERT wait for a reassign of the shift. The FK takes KEY SHARE, and an UPDATE of `employee_id` takes FOR NO KEY UPDATE. They do not conflict, so a new trade can race a reassign and stay stranded.
+- **Correction:** `create_shift_trade_for_employee` takes `FOR SHARE` on the shift, and the INSERT guard checks the holder. The TLA+ config `_CreateNoLock` shows the stranded trade without the lock.
+- **Rule:** Do not use an FK as a lock against an UPDATE of a non-key column. Take `FOR SHARE` on the parent row and model the race in TLA+.
+
+### [2026-12-20] A far-future fixture date only moves the failure date
+- **Mistake:** A pgTAP approve fixture failed because its fixed date was in the past. The first fix moved the date to 2038. CodeRabbit said that the test fails again in 2038.
+- **Correction:** Commit bd443635 makes the fixture start at `now() + interval '30 days'`.
+- **Rule:** When a rule compares a fixture with the clock (deadline, expiry, "in the past"), make the fixture relative to `now()`. Never fix it with a far-future literal.
+
+### [2026-12-20] A dialog confirm button sends two RPCs on a double click
+- **Mistake:** QA found that a double click on the manager cancel confirm sent two `manager_cancel_shift_trade` calls (B1). The second call returned `trade_not_open` and showed an error toast after a good cancel.
+- **Correction:** Commit 5a2ac259 disables the action while the mutation is pending and ignores a second click. A regression test clicks two times.
+- **Rule:** Confirms the TimeOffRow double-click entry above. Every confirm action that calls a non-idempotent RPC must block a second click before the first call returns.
+
+### [2026-12-20] GraphQL returns 403 in the cloud session, so the triage tools fail
+- **Mistake:** `node dev-tools/pr-triage.js audit` and `gh pr checks` use GraphQL. Both fail with HTTP 403 in the cloud container.
+- **Correction:** The 9d and done-gate agents ran the same `runCli` through a REST adapter. It uses `pulls/{n}/ccr/review_threads` and the REST comments, reviews and check-runs routes.
+- **Rule:** In a cloud session, use only `gh api` REST routes for PR triage and checks. Add a REST mode to `dev-tools/pr-triage.js`, so each run does not need a new adapter.

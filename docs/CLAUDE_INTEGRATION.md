@@ -64,9 +64,10 @@ Claude ──(1) POST /functions/v1/mcp, no token──────────�
 | `list_employees` | read | Owner or manager. Pay fields need `view:pay_rates`; else they are hidden and `pay_hidden` is `true`. |
 | `update_employee`, `set_employee_status` | **write** | Owner or manager. Two steps. A pay change needs `view:pay_rates`. |
 | `create_time_punch`, `update_time_punch`, `delete_time_punch` | **write** | Owner or manager. Two steps. A `reason` is required. Each write adds a row to `time_punch_audit_log`. |
-| `swap_shifts`, `batch_update_shifts` | **write** | Need `edit:scheduling`. Two steps. One atomic write. A batch holds at most 50 changes. |
-| `list_shift_trades` | read | Needs `view:scheduling`. |
+| `swap_shifts`, `batch_update_shifts` | **write** | Need `edit:scheduling`. Two steps. One atomic write. A batch holds at most 50 changes. A change of employee cancels the open trades of the shift. `batch_update_shifts` sends the `withdrawn` notices, at most 5 at the same time. |
+| `list_shift_trades` | read | Needs `view:scheduling`. Each trade has `cancel_reason` and the newest 3 `pickup_refusals`. |
 | `approve_shift_trade`, `decline_shift_trade` | **write** | Need `edit:scheduling`. Two steps. The employees get the same notification as in the app. |
+| `cancel_shift_trade` | **write** | Needs `edit:scheduling`. Two steps. Only an open trade. The shift stays with the holder. The offerer gets a `withdrawn` notification. |
 | `set_tip_pool_participants`, `allocate_tips`, `reopen_tip_split` | **write** | Need `edit:tips`. Two steps. See "Tip tools" below. |
 | `get_attendance_exceptions`, `get_coverage_gaps` | read | Owner or manager. See "Attendance reports" below. |
 

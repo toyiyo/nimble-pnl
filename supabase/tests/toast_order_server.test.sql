@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Tests for the Toast order server schema (task 1):
---   20261217130000_toast_orders_server_guid.sql
---   20261217130100_toast_employees.sql
+--   20261219120000_toast_orders_server_guid.sql
+--   20261219120100_toast_employees.sql
 -- ============================================================================
 
 BEGIN;

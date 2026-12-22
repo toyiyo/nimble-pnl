@@ -145,8 +145,12 @@ nothing about it. The user picked option A: an Approve card.
    `callId`, `toolName`, `args` (without `preview`, `confirmed`,
    `preview_token`) and `result` (the parsed preview result).
 3. `approveWrite(callId)` adds the key and sends the user message
-   "Approve: <tool title>". `cancelWrite(callId)` hides the card and sends
-   "Cancel: <tool title>". The model then calls the tool with `confirmed: true`
+   "Approve: <tool title> (<argument summary>)". `cancelWrite(callId)` hides
+   the card and sends "Cancel: <tool title> (<argument summary>)". The argument
+   summary lists the preview arguments as `name: value` pairs, cut at 200
+   characters. With 2 previews of the same tool (for example 2 punches), the
+   summary tells the model which payload to confirm. Approve one card hides
+   only that card; the other cards stay. The model then calls the tool with `confirmed: true`
    and the guard accepts it only for the approved key, in round 1.
 4. New component `src/components/ai-chat/WritePreviewCard.tsx`, shown in
    `AiChatPanel` below the messages (`AiChatPanel.tsx:315-317`) when

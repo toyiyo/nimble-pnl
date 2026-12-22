@@ -3,6 +3,7 @@ import React, { useSyncExternalStore } from 'react';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { ChatMessage } from '@/types/ai-chat';
+import type { PendingWrite } from '@/hooks/useAiChat';
 
 /**
  * A small store for the chat context and the mocked hooks. A change in the
@@ -15,6 +16,7 @@ const store = vi.hoisted(() => {
     messages: ChatMessage[];
     isStreaming: boolean;
     restaurantId: string;
+    pendingWrites?: PendingWrite[];
   };
   let state: State = { currentSessionId: null, dbMessages: [], messages: [], isStreaming: false, restaurantId: 'rest-1' };
   const listeners = new Set<() => void>();
@@ -43,6 +45,8 @@ const spies = vi.hoisted(() => ({
   createSession: vi.fn(async () => ({ id: 'session-new' })),
   updateTitle: vi.fn(),
   clearCurrentSession: vi.fn(),
+  approveWrite: vi.fn(async () => undefined),
+  cancelWrite: vi.fn(async () => undefined),
 }));
 
 function useStore() {
@@ -93,6 +97,9 @@ vi.mock('@/hooks/useAiChat', () => ({
       clearMessages: spies.clearMessages,
       abortStream: spies.abortStream,
       setMessages: spies.setMessages,
+      pendingWrites: state.pendingWrites ?? [],
+      approveWrite: spies.approveWrite,
+      cancelWrite: spies.cancelWrite,
     };
   },
 }));
@@ -120,6 +127,50 @@ function renderPanel() {
     </MemoryRouter>
   );
 }
+
+const PENDING: PendingWrite = {
+  callId: 'call_p',
+  toolName: 'delete_time_punch',
+  args: { punch_id: 'p-1' },
+  result: { ok: true, data: { preview: true, employee_name: 'Ana' } },
+};
+
+describe('AiChatPanel write preview card', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    store.reset({
+      currentSessionId: 'session-a',
+      dbMessages: [],
+      messages: [row('u1', 'user', 'Delete the punch')],
+      isStreaming: false,
+      restaurantId: 'rest-1',
+      pendingWrites: [PENDING],
+    });
+  });
+
+  it('shows the card for a pending write and sends the click to approveWrite', () => {
+    renderPanel();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve Delete time punch' }));
+
+    expect(spies.approveWrite).toHaveBeenCalledWith('call_p');
+  });
+
+  it('sends a click on Cancel to cancelWrite', () => {
+    renderPanel();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Delete time punch' }));
+
+    expect(spies.cancelWrite).toHaveBeenCalledWith('call_p');
+  });
+
+  it('does not show the card while a turn streams', () => {
+    store.set({ isStreaming: true });
+    renderPanel();
+
+    expect(screen.queryByRole('button', { name: 'Approve Delete time punch' })).toBeNull();
+  });
+});
 
 describe('AiChatPanel', () => {
   beforeEach(() => {

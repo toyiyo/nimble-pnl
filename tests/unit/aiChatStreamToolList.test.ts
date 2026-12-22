@@ -77,6 +77,12 @@ describe('ai-chat-stream prompt names the new tools and the rules', () => {
     expect(prompt).toMatch(/old and new values/);
   });
 
+  it('tells the model that only the Approve button approves a write', () => {
+    expect(prompt).toMatch(/click Approve on the preview card/);
+    expect(prompt).toMatch(/A typed reply does not approve a write/);
+    expect(prompt).not.toMatch(/ONLY after the user clearly approves the preview/);
+  });
+
   it.each(['STALE_PREVIEW', 'PREVIEW_REQUIRED', 'PREVIEW_MISMATCH', 'preview_token'])('names %s', (code) => {
     expect(prompt).toContain(code);
   });

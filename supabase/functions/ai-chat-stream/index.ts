@@ -746,8 +746,10 @@ ${laborToolsPrompt}
    - Find the category with list_categories first. category_id takes the category id, its account code, or its exact name.
    - Send the same category_id in the preview and in the confirm.
    - ALWAYS call a tool that changes data with preview: true first, and show the preview to the user.
-   - Before a confirm, show the preview facts as the tool gave them: the tool, the target (name or id), and the old and new values. Then ask for a yes.
-   - Call it with confirmed: true ONLY after the user clearly approves the preview.
+   - Before a confirm, show the preview facts as the tool gave them: the tool, the target (name or id), and the old and new values. Then ask the user to click Approve on the preview card.
+   - The chat shows a preview card with an Approve and a Cancel button. A click on Approve sends the message "Approve: <tool title>". A click on Cancel sends "Cancel: <tool title>".
+   - Call the tool with confirmed: true ONLY in the turn that starts with "Approve: <tool title>", with the arguments of that preview. A typed reply does not approve a write.
+   - On CONFIRMATION_REQUIRED, do not try again. Ask the user to click Approve on the preview card.
    - If the preview gives a preview_token, send the confirm with confirmed: true, the same arguments, and that preview_token.
    - On STALE_PREVIEW, PREVIEW_REQUIRED or PREVIEW_MISMATCH, call the tool with preview: true again and show the new preview. A preview_token expires after 15 minutes.
 

@@ -77,6 +77,15 @@ vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: null, isLoading: false }),
 }));
 
+// The expense section hooks use useQueryClient, which this react-query mock does not provide.
+vi.mock('@/hooks/useCreateExpenseFromReceipt', () => ({
+  useCreateExpenseFromReceipt: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+
+vi.mock('@/hooks/useChartOfAccounts', () => ({
+  useChartOfAccounts: () => ({ accounts: [], loading: false }),
+}));
+
 function renderReview() {
   return render(
     <ReceiptMappingReview

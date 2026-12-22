@@ -11,8 +11,19 @@ import { useReceiptImport, ReceiptLineItem, ReceiptImport } from '@/hooks/useRec
 import { useProducts } from '@/hooks/useProducts';
 import { useSuppliers } from '@/hooks/useSuppliers';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { usePermissions } from '@/hooks/usePermissions';
+import { useChartOfAccounts } from '@/hooks/useChartOfAccounts';
+import { useCreateExpenseFromReceipt } from '@/hooks/useCreateExpenseFromReceipt';
+import { useStableHandlers } from '@/hooks/useStableHandlers';
 import { SearchableSupplierSelector } from '@/components/SearchableSupplierSelector';
 import { ReceiptStatusBar, ReceiptItemRow, ReceiptBatchActions } from '@/components/receipt';
+import type { CategoryQuickFill } from '@/components/receipt/ReceiptItemRow';
+import {
+  DATE_ERROR_ID,
+  ReceiptExpenseSection,
+  VENDOR_ERROR_ID,
+  type ReceiptExpenseSectionMode,
+} from '@/components/receipt/ReceiptExpenseSection';
 import { ReceiptImagePanel } from '@/components/receipt-import/ReceiptImagePanel';
 import {
   Package, CalendarIcon,
@@ -20,9 +31,21 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
 import { format } from 'date-fns';
-import { cn } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 import { buildReceiptReferencePattern } from '@/utils/receiptImportUtils';
 import { parseDateOnly } from '@/lib/dateOnly';
+import {
+  EMPTY_RECEIPT_EXPENSE_DRAFT,
+  expenseErrorMessage,
+  hasActiveCogsAccount,
+  hasActiveExpense,
+  parseExpenseAmount,
+  receiptExpenseAmount,
+  pickDefaultExpenseCategoryId,
+  validateReceiptExpense,
+  type ReceiptExpenseDraft,
+  type ReceiptExpenseErrors,
+} from '@/lib/receiptExpense';
 
 const normalizeDate = (d: string | null): string | null =>
   d ? String(d).split('T')[0] : null;
@@ -62,10 +85,9 @@ const getItemTier = (item: ReceiptLineItem): ConfidenceTier => {
 };
 
 // Category-based quick-fill options
-const getCategoryQuickFills = (category: string | undefined) => {
-  const normalizedCategory = (category || '').toLowerCase();
+const buildCategoryQuickFills = (normalizedCategory: string): CategoryQuickFill[] => {
   
-  const quickFills: { label: string; sizeValue: number; sizeUnit: string; packageType?: string }[] = [];
+  const quickFills: CategoryQuickFill[] = [];
   
   if (normalizedCategory.includes('beverage') || normalizedCategory.includes('drink') || normalizedCategory.includes('soda') || normalizedCategory.includes('juice')) {
     quickFills.push(
@@ -128,6 +150,36 @@ const getCategoryQuickFills = (category: string | undefined) => {
   return quickFills;
 };
 
+// Keyed by the quick-fill labels, not the raw OCR category, so the cache holds one entry per
+// quick-fill group and does not grow with each new category text.
+const categoryQuickFillsCache = new Map<string, CategoryQuickFill[]>();
+
+/** Returns the same array for the same quick-fill group, so the memoized rows do not re-render. */
+const getCategoryQuickFills = (category: string | undefined): CategoryQuickFill[] => {
+  const built = buildCategoryQuickFills((category || '').toLowerCase());
+  const key = built.map(quickFill => quickFill.label).join('|');
+  const cached = categoryQuickFillsCache.get(key);
+  if (cached) return cached;
+  categoryQuickFillsCache.set(key, built);
+  return built;
+};
+
+/** Downloads the receipt file with the user's token. Returns null on any failure. */
+async function fetchReceiptFileBlob(url: string): Promise<Blob | null> {
+  try {
+    const { supabase } = await import('@/integrations/supabase/client');
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) return null;
+    const response = await fetch(url, {
+      headers: { 'Authorization': `Bearer ${session.access_token}` },
+    });
+    return response.ok ? await response.blob() : null;
+  } catch (error) {
+    console.error('Error fetching receipt file:', error);
+    return null;
+  }
+}
+
 export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({ 
   receiptId, 
   onImportComplete 
@@ -158,6 +210,24 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
   const { products } = useProducts(selectedRestaurant?.restaurant_id || null);
   const { suppliers, createSupplier } = useSuppliers();
   const { toast } = useToast();
+  const { hasCapability, isResolved } = usePermissions();
+  const canAddExpense = isResolved && hasCapability('edit:pending_outflows');
+  const { accounts, loading: accountsLoading } = useChartOfAccounts(canAddExpense ? selectedRestaurant?.restaurant_id ?? null : null);
+  const createExpense = useCreateExpenseFromReceipt();
+
+  // Vendor and date come from receiptDetails, so the header controls and the expense agree.
+  const [addExpense, setAddExpense] = useState(false);
+  const [expenseDraft, setExpenseDraft] = useState<ReceiptExpenseDraft>(EMPTY_RECEIPT_EXPENSE_DRAFT);
+  const [expenseErrors, setExpenseErrors] = useState<ReceiptExpenseErrors>({});
+  const [expenseFormError, setExpenseFormError] = useState<string | null>(null);
+  const categoryTouchedRef = React.useRef(false);
+
+  const defaultCategoryId = useMemo(() => pickDefaultExpenseCategoryId(accounts), [accounts]);
+  const hasCogsAccount = useMemo(() => hasActiveCogsAccount(accounts), [accounts]);
+  // Hide the COGS hint while the accounts load, so it does not show for a moment.
+  const showCogsWarning = !accountsLoading && !hasCogsAccount;
+  // The expense fields lock while the expense saves or while the items import.
+  const isExpenseBusy = createExpense.isPending || importing;
 
   const [bannerDismissed, setBannerDismissed] = useState(false);
 
@@ -185,6 +255,23 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
 
   const isPDF = receiptDetails?.file_name?.toLowerCase().endsWith('.pdf') || false;
   const isImported = receiptDetails?.status === 'imported';
+  // After import the vendor is read-only. A blank vendor stays editable, because an expense needs one.
+  const isVendorLocked = isImported && Boolean(receiptDetails?.vendor_name?.trim());
+
+  // Declared before the load effect, because loadData writes the amount after this reset.
+  useEffect(() => {
+    setAddExpense(false);
+    setExpenseDraft(EMPTY_RECEIPT_EXPENSE_DRAFT);
+    setExpenseErrors({});
+    setExpenseFormError(null);
+    categoryTouchedRef.current = false;
+  }, [receiptId]);
+
+  // Set the default category one time, and only if the user did not pick one.
+  useEffect(() => {
+    if (!defaultCategoryId || categoryTouchedRef.current) return;
+    setExpenseDraft(prev => (prev.categoryId ? prev : { ...prev, categoryId: defaultCategoryId }));
+  }, [receiptId, defaultCategoryId]);
 
   // Load data
   useEffect(() => {
@@ -197,7 +284,12 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
     setBannerDismissed(false);
   }, [receiptId, semanticDup?.id]);
 
+  // loadData ignores a response for a receipt that is no longer open.
+  const currentReceiptIdRef = React.useRef(receiptId);
+  currentReceiptIdRef.current = receiptId;
+
   const loadData = async () => {
+    const requestedReceiptId = receiptId;
     setLoading(true);
     
     if (fileBlobUrl) {
@@ -209,30 +301,23 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
       getReceiptDetails(receiptId),
       getReceiptLineItems(receiptId)
     ]);
+    if (currentReceiptIdRef.current !== requestedReceiptId) return;
     setReceiptDetails(details);
     setLineItems(items);
+    if (details) {
+      const amount = receiptExpenseAmount(details);
+      setExpenseDraft(prev => ({ ...prev, amount }));
+    }
     
     // Fetch receipt file with auth
     if (details?.raw_file_url) {
-      try {
-        const { supabase } = await import('@/integrations/supabase/client');
-        const { data: { session } } = await supabase.auth.getSession();
-        
-        if (session?.access_token) {
-          const response = await fetch(details.raw_file_url, {
-            headers: { 'Authorization': `Bearer ${session.access_token}` },
-          });
-          
-          if (response.ok) {
-            const blob = await response.blob();
-            setFileBlobUrl(URL.createObjectURL(blob));
-          }
-        }
-      } catch (error) {
-        console.error('Error fetching receipt file:', error);
-      }
+      const blob = await fetchReceiptFileBlob(details.raw_file_url);
+      // A different receipt opened during the download. Drop this file.
+      if (currentReceiptIdRef.current !== requestedReceiptId) return;
+      if (blob) setFileBlobUrl(URL.createObjectURL(blob));
     }
     
+    if (currentReceiptIdRef.current !== requestedReceiptId) return;
     setLoading(false);
   };
 
@@ -429,6 +514,19 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
     handleItemUpdate(itemId, updates);
   };
 
+  const rowHandlers = useStableHandlers({
+    onMappingChange: handleMappingChange,
+    onQuantityChange: handleQuantityChange,
+    onPriceChange: handlePriceChange,
+    onNameChange: handleNameChange,
+    onPackageTypeChange: handlePackageTypeChange,
+    onSizeValueChange: handleSizeValueChange,
+    onSizeUnitChange: handleSizeUnitChange,
+    onSkuChange: handleSkuChange,
+    onApplySuggestion: handleApplySuggestion,
+    onQuickFill: handleQuickFill,
+  });
+
   const handleSupplierChange = async (supplierIdOrName: string, isNew: boolean) => {
     try {
       const { supabase } = await import('@/integrations/supabase/client');
@@ -461,6 +559,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
 
       setReceiptDetails(prev => prev ? { ...prev, vendor_name: supplierName, supplier_id: supplierId } : null);
       setSelectedSupplierId(supplierId);
+      setExpenseErrors(prev => ({ ...prev, vendor: undefined }));
     } catch (error) {
       console.error('Error updating supplier:', error);
       toast({ title: "Error", description: "Failed to update supplier", variant: "destructive" });
@@ -507,13 +606,95 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
       }
 
       setReceiptDetails(prev => prev ? { ...prev, purchase_date: dateString } : null);
+      setExpenseErrors(prev => ({ ...prev, date: undefined }));
     } catch (error) {
       console.error('Error updating purchase date:', error);
       toast({ title: "Error", description: "Failed to update purchase date", variant: "destructive" });
     }
   };
 
+  const expenseMode: ReceiptExpenseSectionMode = (() => {
+    if (!canAddExpense || !receiptDetails) return 'hidden';
+    if (hasActiveExpense(receiptDetails)) return 'linked';
+    return isImported ? 'after-import' : 'before-import';
+  })();
+  const importWithExpense = addExpense && expenseMode === 'before-import';
+
+  const handleExpenseDraftChange = (patch: Partial<ReceiptExpenseDraft>) => {
+    if ('categoryId' in patch) categoryTouchedRef.current = true;
+    setExpenseDraft(prev => ({ ...prev, ...patch }));
+    if ('amount' in patch) setExpenseErrors(prev => ({ ...prev, amount: undefined }));
+  };
+
+  /** Shows the field errors and returns false when the draft is not valid. */
+  const checkExpenseDraft = (): boolean => {
+    const errors = validateReceiptExpense(expenseDraft, receiptDetails?.vendor_name, receiptDetails?.purchase_date);
+    setExpenseErrors(errors);
+    setExpenseFormError(null);
+    if (Object.keys(errors).length === 0) return true;
+    document.getElementById('receipt-expense-section')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    if (errors.amount) document.getElementById('receipt-expense-amount')?.focus();
+    return false;
+  };
+
+  /** True while the receipt that started an async step is still the open receipt. */
+  const isStillOpen = (requestedReceiptId: string) => currentReceiptIdRef.current === requestedReceiptId;
+
+  /** Creates the expense with the current vendor and date. Returns the amount. */
+  const createReceiptExpense = async (): Promise<number> => {
+    const requestedReceiptId = receiptId;
+    const amount = parseExpenseAmount(expenseDraft.amount) ?? 0;
+    const expenseId = await createExpense.mutateAsync({
+      receiptId,
+      vendorName: receiptDetails?.vendor_name ?? '',
+      amount,
+      issueDate: normalizeDate(receiptDetails?.purchase_date ?? null) ?? '',
+      categoryId: expenseDraft.categoryId,
+      paymentMethod: expenseDraft.paymentMethod,
+      referenceNumber: expenseDraft.referenceNumber,
+    });
+    // Keep the new link in local state. If the refetch fails, the form must not offer a second save.
+    // Skip it when another receipt opened during the save: this expense does not belong to it.
+    if (isStillOpen(requestedReceiptId)) {
+      setReceiptDetails(prev =>
+        prev ? { ...prev, pending_outflow: { id: expenseId, amount, status: 'pending' } } : prev,
+      );
+    }
+    return amount;
+  };
+
+  /**
+   * Refetches only the receipt details. Do not call loadData(): it shows the skeleton.
+   * A local 'imported' status stays: the status write can fail after the stock import succeeds,
+   * and a second import adds the stock again.
+   */
+  const refreshReceiptDetails = async () => {
+    const requestedReceiptId = receiptId;
+    const details = await getReceiptDetails(requestedReceiptId);
+    if (!details || !isStillOpen(requestedReceiptId)) return;
+    setReceiptDetails(prev =>
+      prev?.status === 'imported' ? { ...details, status: 'imported' } : details,
+    );
+  };
+
+  const handleSaveExpense = async () => {
+    if (!checkExpenseDraft()) return;
+    const requestedReceiptId = receiptId;
+    try {
+      const amount = await createReceiptExpense();
+      toast({ title: `Added ${formatCurrency(amount)} to expenses` });
+      if (isStillOpen(requestedReceiptId)) setExpenseFormError(null);
+    } catch (error) {
+      if (isStillOpen(requestedReceiptId)) setExpenseFormError(expenseErrorMessage(error));
+    }
+    await refreshReceiptDetails();
+  };
+
   const handleBulkImport = async () => {
+    if (importWithExpense && !checkExpenseDraft()) {
+      toast({ title: "Fix the expense fields before import.", variant: "destructive" });
+      return;
+    }
     setImporting(true);
     try {
       // Wait for any in-flight field edits (e.g. a SKU/Barcode onBlur commit) to land before
@@ -534,9 +715,39 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
         return;
       }
 
-      const success = await bulkImportLineItems(receiptId);
-      if (success) {
-        onImportComplete();
+      const requestedReceiptId = receiptId;
+      const importResult = await bulkImportLineItems(requestedReceiptId);
+      if (!importResult) return;
+      // Another receipt can open during an async step. Change or close the view only for this
+      // receipt. The expense for this receipt is still created.
+      // Mark the receipt as imported now. If the expense step and the refetch both fail,
+      // the import button must not stay enabled, because a second import adds the stock again.
+      if (isStillOpen(requestedReceiptId)) {
+        setReceiptDetails(prev => prev ? { ...prev, status: 'imported' } : prev);
+      }
+      if (!importWithExpense) {
+        if (isStillOpen(requestedReceiptId)) onImportComplete();
+        return;
+      }
+
+      try {
+        const amount = await createReceiptExpense();
+        // Keep the import warning visible: the toast store shows one toast at a time.
+        toast(
+          importResult === 'partial'
+            ? {
+                title: `Added ${formatCurrency(amount)} to expenses. The import has warnings.`,
+                description: 'Some items were skipped or the receipt status did not save. Check the receipt.',
+                variant: 'destructive',
+              }
+            : { title: `Imported and added ${formatCurrency(amount)} to expenses` },
+        );
+        if (isStillOpen(requestedReceiptId)) onImportComplete();
+      } catch (error) {
+        // The import is done. Keep the draft and show the recovery path.
+        if (!isStillOpen(requestedReceiptId)) return;
+        setExpenseFormError(expenseErrorMessage(error));
+        await refreshReceiptDetails();
       }
     } finally {
       setImporting(false);
@@ -619,6 +830,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
           isImporting={importing}
           isImported={isImported}
           onImport={handleBulkImport}
+          importLabel={importWithExpense ? 'Import + add expense' : undefined}
           showAutoApproved={showAutoApproved}
           onToggleAutoApproved={() => setShowAutoApproved(!showAutoApproved)}
           onReviewItems={handleReviewItems}
@@ -629,9 +841,9 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-muted/30 rounded-lg">
             <div className="space-y-2">
               <label className="text-sm font-medium text-muted-foreground">Vendor</label>
-              {isImported ? (
+              {isVendorLocked ? (
                 <div className="h-10 flex items-center px-3 text-[14px] bg-muted/30 border border-border/40 rounded-lg text-muted-foreground">
-                  {receiptDetails?.vendor_name || 'Unknown vendor'}
+                  {receiptDetails?.vendor_name}
                 </div>
               ) : (
                 <SearchableSupplierSelector
@@ -640,6 +852,9 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                   suppliers={suppliers}
                   placeholder="Select or create supplier..."
                   showNewIndicator={isNewSupplier}
+                  disabled={isExpenseBusy}
+                  ariaInvalid={Boolean(expenseErrors.vendor)}
+                  ariaDescribedBy={expenseErrors.vendor ? VENDOR_ERROR_ID : undefined}
                 />
               )}
             </div>
@@ -656,6 +871,9 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                 <Button
                   variant="outline"
                   aria-label="Select purchase date"
+                  aria-invalid={expenseErrors.date ? true : undefined}
+                  aria-describedby={expenseErrors.date ? DATE_ERROR_ID : undefined}
+                  disabled={importing}
                   className={cn(
                     "w-full justify-start text-left font-normal",
                     !receiptDetails?.purchase_date && "text-muted-foreground"
@@ -671,6 +889,22 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
               </DatePicker>
             </div>
           </div>
+
+          <ReceiptExpenseSection
+            mode={expenseMode}
+            open={addExpense}
+            onOpenChange={setAddExpense}
+            draft={expenseDraft}
+            onDraftChange={handleExpenseDraftChange}
+            errors={expenseErrors}
+            formError={expenseFormError}
+            vendorName={receiptDetails?.vendor_name}
+            purchaseDate={receiptDetails?.purchase_date}
+            linkedAmount={receiptDetails?.pending_outflow?.amount}
+            showCogsWarning={showCogsWarning}
+            isBusy={isExpenseBusy}
+            onSave={handleSaveExpense}
+          />
 
           {/* Batch Actions */}
           <ReceiptBatchActions
@@ -748,16 +982,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                     linkedCount={getLinkedItemsCount(item)}
                     products={products}
                     isImported={isImported}
-                    onMappingChange={handleMappingChange}
-                    onQuantityChange={handleQuantityChange}
-                    onPriceChange={handlePriceChange}
-                    onNameChange={handleNameChange}
-                    onPackageTypeChange={handlePackageTypeChange}
-                    onSizeValueChange={handleSizeValueChange}
-                    onSizeUnitChange={handleSizeUnitChange}
-                    onSkuChange={handleSkuChange}
-                    onApplySuggestion={handleApplySuggestion}
-                    onQuickFill={handleQuickFill}
+                    {...rowHandlers}
                     categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItemWithCategory).parsed_category)}
                   />
                 ))}
@@ -785,16 +1010,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                     linkedCount={getLinkedItemsCount(item)}
                     products={products}
                     isImported={isImported}
-                    onMappingChange={handleMappingChange}
-                    onQuantityChange={handleQuantityChange}
-                    onPriceChange={handlePriceChange}
-                    onNameChange={handleNameChange}
-                    onPackageTypeChange={handlePackageTypeChange}
-                    onSizeValueChange={handleSizeValueChange}
-                    onSizeUnitChange={handleSizeUnitChange}
-                    onSkuChange={handleSkuChange}
-                    onApplySuggestion={handleApplySuggestion}
-                    onQuickFill={handleQuickFill}
+                    {...rowHandlers}
                     categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItemWithCategory).parsed_category)}
                   />
                 ))}
@@ -836,16 +1052,7 @@ export const ReceiptMappingReview: React.FC<ReceiptMappingReviewProps> = ({
                       linkedCount={getLinkedItemsCount(item)}
                       products={products}
                       isImported={isImported}
-                      onMappingChange={handleMappingChange}
-                      onQuantityChange={handleQuantityChange}
-                      onPriceChange={handlePriceChange}
-                      onNameChange={handleNameChange}
-                      onPackageTypeChange={handlePackageTypeChange}
-                      onSizeValueChange={handleSizeValueChange}
-                      onSizeUnitChange={handleSizeUnitChange}
-                      onSkuChange={handleSkuChange}
-                      onApplySuggestion={handleApplySuggestion}
-                      onQuickFill={handleQuickFill}
+                      {...rowHandlers}
                       categoryQuickFills={getCategoryQuickFills((item as ReceiptLineItemWithCategory).parsed_category)}
                     />
                   ))}

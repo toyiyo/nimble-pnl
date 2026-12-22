@@ -5768,6 +5768,7 @@ export type Database = {
           file_size: number | null
           id: string
           imported_total: number | null
+          pending_outflow_id: string | null
           processed_at: string | null
           processed_by: string | null
           purchase_date: string | null
@@ -5787,6 +5788,7 @@ export type Database = {
           file_size?: number | null
           id?: string
           imported_total?: number | null
+          pending_outflow_id?: string | null
           processed_at?: string | null
           processed_by?: string | null
           purchase_date?: string | null
@@ -5806,6 +5808,7 @@ export type Database = {
           file_size?: number | null
           id?: string
           imported_total?: number | null
+          pending_outflow_id?: string | null
           processed_at?: string | null
           processed_by?: string | null
           purchase_date?: string | null
@@ -5819,6 +5822,13 @@ export type Database = {
           vendor_name?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "receipt_imports_pending_outflow_id_fkey"
+            columns: ["pending_outflow_id"]
+            isOneToOne: false
+            referencedRelation: "pending_outflows"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "receipt_imports_supplier_id_fkey"
             columns: ["supplier_id"]
@@ -12101,6 +12111,18 @@ export type Database = {
           p_target_start: string
         }
         Returns: Json
+      }
+      create_expense_from_receipt: {
+        Args: {
+          p_amount: number
+          p_category_id: string
+          p_issue_date: string
+          p_payment_method: string
+          p_receipt_id: string
+          p_reference_number: string
+          p_vendor_name: string
+        }
+        Returns: string
       }
       create_restaurant_with_owner: {
         Args: {

@@ -724,81 +724,6 @@
       "count": 1
     }
   },
-  "tests/e2e/accountless-employee-invite.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "tests/e2e/asset-quantity.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    }
-  },
-  "tests/e2e/balance-sheet.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "tests/e2e/broadcast-open-shifts.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "tests/e2e/bulk-edit-pos-sales.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 7
-    }
-  },
-  "tests/e2e/bulk-edit-transactions.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    }
-  },
-  "tests/e2e/copy-week-shifts.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 26
-    }
-  },
-  "tests/e2e/employee-schedule-retraction.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "tests/e2e/generate-schedule.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    }
-  },
-  "tests/e2e/impact-aware-deletion.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 11
-    }
-  },
-  "tests/e2e/income-statement.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "tests/e2e/labor-cost-alignment.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    }
-  },
-  "tests/e2e/manual-sale-tip-not-doubled.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    }
-  },
-  "tests/e2e/open-shift-claiming.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 19
-    }
-  },
-  "tests/e2e/overnight-shift-hours.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 9
-    }
-  },
   "tests/e2e/planner-allocation-overlay.spec.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
@@ -907,11 +832,6 @@
   "tests/e2e/tips-flow.spec.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
-    }
-  },
-  "tests/helpers/e2e-supabase.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 32
     }
   },
   "tests/unit/useRevenueBreakdown.passThrough.test.ts": {

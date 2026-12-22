@@ -130,3 +130,13 @@ export interface AiChatMessageDB {
   tool_calls?: ToolCall[];
   created_at: string;
 }
+
+/** A successful write preview of the last turn that waits for Approve or Cancel. */
+export interface PendingWrite {
+  callId: string;
+  toolName: string;
+  /** The preview arguments without preview, confirmed and preview_token. */
+  args: Record<string, unknown>;
+  /** The parsed preview result. */
+  result: { ok: true; data?: unknown };
+}

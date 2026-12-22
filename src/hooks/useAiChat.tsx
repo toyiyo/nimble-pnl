@@ -1,24 +1,15 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { supabase, SUPABASE_URL } from '@/integrations/supabase/client';
-import { ChatMessage, SSEEvent, ToolCall } from '@/types/ai-chat';
+import { ChatMessage, PendingWrite, SSEEvent, ToolCall } from '@/types/ai-chat';
 import { anySignal } from '@/lib/anySignal';
+import { stripControlKeys } from '@/lib/aiWriteControlKeys';
 import { writeToolTitle } from '@/lib/aiWriteToolTitle';
 import { isWriteTool } from '../../supabase/functions/_shared/aiWriteTools';
 
-export { writeToolTitle };
+export type { PendingWrite };
 
 export interface UseAiChatOptions {
   restaurantId: string;
-}
-
-/** A successful write preview of the last turn that waits for Approve or Cancel. */
-export interface PendingWrite {
-  callId: string;
-  toolName: string;
-  /** The preview arguments without preview, confirmed and preview_token. */
-  args: Record<string, unknown>;
-  /** The parsed preview result. */
-  result: { ok: true; data?: unknown };
 }
 
 export interface UseAiChatReturn {
@@ -263,20 +254,15 @@ export function writePayloadKey(args: Record<string, unknown>): string {
     }
     return value;
   };
-  const payload = Object.fromEntries(
-    Object.entries(args).filter(
-      ([key]) => key !== 'preview' && key !== 'confirmed' && key !== 'preview_token'
-    )
-  );
-  return JSON.stringify(canonical(payload));
+  return JSON.stringify(canonical(stripControlKeys(args)));
 }
 
 /** Gives the parsed result of a tool message when the result has ok: true. */
 function successfulResult(message: ChatMessage | undefined): PendingWrite['result'] | null {
   if (!message || message.role !== 'tool') return null;
   try {
-    const parsed = JSON.parse(String(message.content)) as { ok?: unknown } | null;
-    return parsed?.ok === true ? (parsed as PendingWrite['result']) : null;
+    const parsed = JSON.parse(String(message.content)) as { ok?: unknown; data?: unknown } | null;
+    return parsed?.ok === true ? { ok: true, data: parsed.data } : null;
   } catch {
     return null;
   }
@@ -304,14 +290,17 @@ export function lastTurnWritePreviews(history: ChatMessage[], liveCallIds: Reado
       if (!args || !args.preview) continue;
       const result = successfulResult(turn.find((t) => t.role === 'tool' && t.tool_call_id === call.id));
       if (!result) continue;
-      const payload = Object.fromEntries(
-        Object.entries(args).filter(([key]) => key !== 'preview' && key !== 'confirmed' && key !== 'preview_token')
-      );
-      previews.push({ callId: call.id, toolName: name, args: payload, result });
+      previews.push({ callId: call.id, toolName: name, args: stripControlKeys(args), result });
     }
   }
   return previews;
 }
+
+/** The answer of the user on a preview card. It is also the start of the message. */
+type WriteAnswer = 'Approve' | 'Cancel';
+
+/** A stable empty list for pendingWrites while a turn streams. */
+const NO_PENDING_WRITES: PendingWrite[] = [];
 
 /** The facts that the write guard needs for one tool call. */
 interface ToolCallContext {
@@ -709,31 +698,37 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
     setHandledWriteIds(new Set());
   }, []);
 
+  // liveCallIdsRef is not a dependency. A turn adds its call ids to the ref
+  // before it adds the rows to messages, so a change of messages runs this again.
+  // The panel shows no card while a turn streams, so skip the work then.
   const pendingWrites = useMemo(
-    () => lastTurnWritePreviews(messages, liveCallIdsRef.current).filter((w) => !handledWriteIds.has(w.callId)),
-    [messages, handledWriteIds]
+    () =>
+      isStreaming
+        ? NO_PENDING_WRITES
+        : lastTurnWritePreviews(messages, liveCallIdsRef.current).filter((w) => !handledWriteIds.has(w.callId)),
+    [messages, handledWriteIds, isStreaming]
   );
 
   /** Marks a preview card as handled and sends the answer of the user. */
   const answerWrite = useCallback(
-    async (callId: string, approve: boolean) => {
+    async (callId: string, answer: WriteAnswer) => {
       if (isStreamingRef.current) return;
       const write = lastTurnWritePreviews(messagesRef.current, liveCallIdsRef.current).find(
         (w) => w.callId === callId
       );
       if (!write) return;
       setHandledWriteIds((prev) => new Set(prev).add(callId));
-      if (approve) {
+      if (answer === 'Approve') {
         // One click approves one write: this key, for this tool.
         approvalsRef.current = new Map([[write.toolName, new Set([writePayloadKey(write.args)])]]);
       }
-      await sendMessage(`${approve ? 'Approve' : 'Cancel'}: ${writeToolTitle(write.toolName)}`);
+      await sendMessage(`${answer}: ${writeToolTitle(write.toolName)}`);
     },
     [sendMessage]
   );
 
-  const approveWrite = useCallback((callId: string) => answerWrite(callId, true), [answerWrite]);
-  const cancelWrite = useCallback((callId: string) => answerWrite(callId, false), [answerWrite]);
+  const approveWrite = useCallback((callId: string) => answerWrite(callId, 'Approve'), [answerWrite]);
+  const cancelWrite = useCallback((callId: string) => answerWrite(callId, 'Cancel'), [answerWrite]);
 
   const abortStream = useCallback(() => {
     abortControllerRef.current?.abort(new DOMException('The user stopped the response.', 'AbortError'));

@@ -18,7 +18,6 @@ import {
   ROUND_IDLE_TIMEOUT_MS,
   readSseEvents,
   writePayloadKey,
-  writeToolTitle,
   CONFIRMATION_MESSAGE,
 } from '@/hooks/useAiChat';
 
@@ -259,12 +258,7 @@ describe('useAiChat', () => {
     expect(JSON.parse(last.content)).toMatchObject({ ok: false, error: { code: 'STEP_LIMIT' } });
   });
 
-  describe('writeToolTitle', () => {
-    it('makes a sentence-case title from a tool name', () => {
-      expect(writeToolTitle('delete_time_punch')).toBe('Delete time punch');
-      expect(writeToolTitle('x')).toBe('X');
-    });
-
+  describe('CONFIRMATION_MESSAGE', () => {
     it('tells the model that only the Approve button approves a write', () => {
       expect(CONFIRMATION_MESSAGE).toMatch(/click Approve/);
       expect(CONFIRMATION_MESSAGE).toMatch(/typed reply does not approve/);

@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 
 import { ShieldCheck } from 'lucide-react';
 
-import type { PendingWrite } from '@/hooks/useAiChat';
+import type { PendingWrite } from '@/types/ai-chat';
 
 import { MAX_PREVIEW_ROWS, previewRows } from '@/lib/aiWritePreviewRows';
 import { writeToolTitle } from '@/lib/aiWriteToolTitle';

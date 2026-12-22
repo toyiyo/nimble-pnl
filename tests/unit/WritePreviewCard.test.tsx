@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { WritePreviewCard } from '@/components/ai-chat/WritePreviewCard';
 import { previewRows, MAX_PREVIEW_ROWS, MAX_VALUE_LENGTH } from '@/lib/aiWritePreviewRows';
-import type { PendingWrite } from '@/hooks/useAiChat';
+import type { PendingWrite } from '@/types/ai-chat';
 
 const write = (overrides: Partial<PendingWrite> = {}): PendingWrite => ({
   callId: 'call_p',

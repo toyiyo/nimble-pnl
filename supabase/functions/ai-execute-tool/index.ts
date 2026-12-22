@@ -1388,6 +1388,13 @@ async function executeGetSalesSummary(
     // A failed previous order fetch keeps the revenue fields and sets the
     // order fields to null.
     const [prevSales, prevDaily] = await previousFetches;
+    // Log a failed previous fetch, so that an operator can see the RPC failure.
+    if (prevSales.status === 'rejected') {
+      console.warn('[get_sales_summary] previous net sales fetch failed:', prevSales.reason);
+    }
+    if (prevDaily.status === 'rejected') {
+      console.warn('[get_sales_summary] previous order fetch failed:', prevDaily.reason);
+    }
     if (prevSales.status === 'fulfilled') {
       const prevTotal = prevSales.value.net;
       const change = prevTotal > 0 ? ((currentTotal - prevTotal) / prevTotal) * 100 : 0;

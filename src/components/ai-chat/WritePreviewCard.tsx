@@ -13,7 +13,6 @@ interface WritePreviewCardProps {
   write: PendingWrite;
   onApprove: (callId: string) => void;
   onCancel: (callId: string) => void;
-  disabled?: boolean;
 }
 
 /**
@@ -25,7 +24,6 @@ export const WritePreviewCard = memo(function WritePreviewCard({
   write,
   onApprove,
   onCancel,
-  disabled = false,
 }: WritePreviewCardProps) {
   const title = writeToolTitle(write.toolName);
   const rows = previewRows(write);
@@ -67,7 +65,6 @@ export const WritePreviewCard = memo(function WritePreviewCard({
         <Button
           type="button"
           variant="ghost"
-          disabled={disabled}
           onClick={() => onCancel(write.callId)}
           aria-label={`Cancel ${title}`}
           className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
@@ -76,7 +73,6 @@ export const WritePreviewCard = memo(function WritePreviewCard({
         </Button>
         <Button
           type="button"
-          disabled={disabled}
           onClick={() => onApprove(write.callId)}
           aria-label={`Approve ${title}`}
           className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"

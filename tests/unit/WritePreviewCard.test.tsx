@@ -72,11 +72,4 @@ describe('WritePreviewCard', () => {
     expect(onApprove).toHaveBeenCalledWith('call_p');
     expect(onCancel).toHaveBeenCalledWith('call_p');
   });
-
-  it('disables the buttons when disabled is true', () => {
-    render(<WritePreviewCard write={write()} onApprove={vi.fn()} onCancel={vi.fn()} disabled />);
-
-    expect(screen.getByRole('button', { name: 'Approve Delete time punch' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Cancel Delete time punch' })).toBeDisabled();
-  });
 });

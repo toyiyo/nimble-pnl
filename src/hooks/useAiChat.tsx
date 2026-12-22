@@ -7,8 +7,6 @@ import { writeToolTitle } from '@/lib/aiWriteToolTitle';
 import { writeArgumentSummary } from '@/lib/aiWritePreviewRows';
 import { isWriteTool } from '../../supabase/functions/_shared/aiWriteTools';
 
-export type { PendingWrite };
-
 export interface UseAiChatOptions {
   restaurantId: string;
 }
@@ -22,7 +20,7 @@ export interface UseAiChatReturn {
   abortStream: () => void;
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   /** Write previews of the last turn that the user did not approve or cancel. */
-  pendingWrites: PendingWrite[];
+  pendingWrites: readonly PendingWrite[];
   /** Approves one previewed write and sends "Approve: <tool title> (<arguments>)". */
   approveWrite: (callId: string) => Promise<void>;
   /** Hides one preview card and sends "Cancel: <tool title> (<arguments>)". */
@@ -307,7 +305,10 @@ export function lastTurnWritePreviews(
 type WriteAnswer = 'Approve' | 'Cancel';
 
 /** A stable empty list for pendingWrites while a turn streams. */
-const NO_PENDING_WRITES: PendingWrite[] = [];
+const NO_PENDING_WRITES: readonly PendingWrite[] = [];
+
+/** A typed message ends the turn. A card answer does not end the turn. */
+type TurnKind = 'typed' | 'cardAnswer';
 
 /** The facts that the write guard needs for one tool call. */
 interface ToolCallContext {
@@ -640,7 +641,7 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
   );
 
   const sendTurn = useCallback(
-    async (text: string, isCardAnswer: boolean) => {
+    async (text: string, kind: TurnKind) => {
       // Take the approvals first. Only the message that a click on Approve
       // sends carries them, and a message that does not start clears them.
       const approvedPreviews = approvalsRef.current;
@@ -658,7 +659,7 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
         content: text.trim(),
         created_at: stamp(),
       };
-      if (isCardAnswer) answerIdsRef.current.add(userMessage.id);
+      if (kind === 'cardAnswer') answerIdsRef.current.add(userMessage.id);
       const turnHistory: ChatMessage[] = [...messagesRef.current, userMessage];
 
       setError(null);
@@ -700,7 +701,7 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
     [runRound]
   );
 
-  const sendMessage = useCallback((text: string) => sendTurn(text, false), [sendTurn]);
+  const sendMessage = useCallback((text: string) => sendTurn(text, 'typed'), [sendTurn]);
 
   const clearMessages = useCallback(() => {
     setMessages([]);
@@ -722,22 +723,39 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
     [messages, handledWriteIds, isStreaming]
   );
 
+  // answerWrite reads the cards from this ref, so it uses the same list as the panel.
+  const pendingWritesRef = useRef(pendingWrites);
+  useEffect(() => {
+    pendingWritesRef.current = pendingWrites;
+  }, [pendingWrites]);
+
   /** Marks a preview card as handled and sends the answer of the user. */
   const answerWrite = useCallback(
     async (callId: string, answer: WriteAnswer) => {
       if (isStreamingRef.current) return;
-      const write = lastTurnWritePreviews(messagesRef.current, liveCallIdsRef.current, answerIdsRef.current).find(
-        (w) => w.callId === callId
-      );
+      const write = pendingWritesRef.current.find((w) => w.callId === callId);
       if (!write) return;
       setHandledWriteIds((prev) => new Set(prev).add(callId));
-      if (answer === 'Approve') {
-        // One click approves one write: this key, for this tool.
-        approvalsRef.current = new Map([[write.toolName, new Set([writePayloadKey(write.args)])]]);
-      }
+      const key = writePayloadKey(write.args);
+      // One click approves one write: this key, for this tool.
+      const approvals = new Map<string, Set<string>>(
+        answer === 'Approve' ? [[write.toolName, new Set([key])]] : []
+      );
+      approvalsRef.current = approvals;
       // The argument summary tells the model which preview the user answered.
       const summary = writeArgumentSummary(write.args);
-      await sendTurn(`${answer}: ${writeToolTitle(write.toolName)}${summary ? ` (${summary})` : ''}`, true);
+      await sendTurn(`${answer}: ${writeToolTitle(write.toolName)}${summary ? ` (${summary})` : ''}`, 'cardAnswer');
+      // The guard deletes the key when the write runs. A key that stays means
+      // that the turn did not run the write: the model confirmed late, the
+      // turn failed, or the user stopped it. Show the card again, so that the
+      // user can approve again.
+      if (approvals.get(write.toolName)?.has(key)) {
+        setHandledWriteIds((prev) => {
+          const next = new Set(prev);
+          next.delete(callId);
+          return next;
+        });
+      }
     },
     [sendTurn]
   );

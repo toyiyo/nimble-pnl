@@ -2,8 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React, { useSyncExternalStore } from 'react';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import type { ChatMessage } from '@/types/ai-chat';
-import type { PendingWrite } from '@/types/ai-chat';
+import type { ChatMessage, PendingWrite } from '@/types/ai-chat';
 
 /**
  * A small store for the chat context and the mocked hooks. A change in the

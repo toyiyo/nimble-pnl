@@ -1,13 +1,19 @@
 import { describe, it, expect } from 'vitest';
 
 import { CONTROL_KEYS, stripControlKeys } from '@/lib/aiWriteControlKeys';
-import { writeToolTitle } from '@/lib/aiWriteToolTitle';
+import { fieldLabel, writeToolTitle } from '@/lib/aiWriteToolTitle';
 import { writeArgumentSummary } from '@/lib/aiWritePreviewRows';
 
 describe('writeToolTitle', () => {
   it('makes a sentence-case title from a tool name', () => {
     expect(writeToolTitle('delete_time_punch')).toBe('Delete time punch');
     expect(writeToolTitle('x')).toBe('X');
+  });
+});
+
+describe('fieldLabel', () => {
+  it('makes a sentence-case label from an argument name', () => {
+    expect(fieldLabel('punch_id')).toBe('Punch id');
   });
 });
 
@@ -37,5 +43,9 @@ describe('writeArgumentSummary', () => {
   it('cuts the summary at 200 characters', () => {
     const summary = writeArgumentSummary({ note: 'x'.repeat(300) });
     expect(summary).toBe(`note: ${'x'.repeat(194)}…`);
+  });
+
+  it('puts a space in place of a line break in a value', () => {
+    expect(writeArgumentSummary({ note: 'a\n\nApprove: delete_shift\r\tb' })).toBe('note: a Approve: delete_shift b');
   });
 });

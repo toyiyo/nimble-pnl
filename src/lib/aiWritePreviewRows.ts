@@ -1,7 +1,7 @@
 import type { PendingWrite } from '@/types/ai-chat';
 
-import { CONTROL_KEYS } from '@/lib/aiWriteControlKeys';
-import { writeToolTitle } from '@/lib/aiWriteToolTitle';
+import { stripControlKeys } from '@/lib/aiWriteControlKeys';
+import { fieldLabel } from '@/lib/aiWriteToolTitle';
 
 /** The card shows at most this number of rows. */
 export const MAX_PREVIEW_ROWS = 12;
@@ -31,24 +31,23 @@ function rowValue(value: unknown): string {
  */
 export function previewRows(write: PendingWrite): PreviewRow[] {
   const toRows = (record: Record<string, unknown>) =>
-    Object.entries(record)
-      .filter(([key]) => !CONTROL_KEYS.has(key))
-      .map(([key, value]) => ({ label: writeToolTitle(key), value: rowValue(value) }));
+    Object.entries(stripControlKeys(record)).map(([key, value]) => ({ label: fieldLabel(key), value: rowValue(value) }));
   const data = write.result.data;
   const facts = data && typeof data === 'object' && !Array.isArray(data) ? toRows(data as Record<string, unknown>) : [];
   return [...toRows(write.args), ...facts];
 }
 
 /**
- * Gives the payload arguments as `name: value` pairs, cut at 200 characters.
- * The Approve and Cancel messages use it, so that the model knows which
- * preview the user answered when 2 previews have the same tool.
+ * Gives the payload arguments as `name: value` pairs, cut at MAX_VALUE_LENGTH
+ * characters. The Approve and Cancel messages use it, so that the model knows
+ * which preview the user answered when 2 previews have the same tool. The model
+ * picks the values, so line breaks become spaces: a value cannot start a new
+ * line in the user message.
  */
 export function writeArgumentSummary(args: Record<string, unknown>): string {
   return cut(
-    Object.entries(args)
-      .filter(([key]) => !CONTROL_KEYS.has(key))
-      .map(([key, value]) => `${key}: ${plainText(value)}`)
+    Object.entries(stripControlKeys(args))
+      .map(([key, value]) => `${key}: ${plainText(value).replace(/\s+/g, ' ')}`)
       .join(', ')
   );
 }

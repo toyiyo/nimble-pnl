@@ -528,7 +528,53 @@ describe('useAiChat', () => {
       expect(lastToolResult(3)).toEqual(CONFIRMATION_REQUIRED);
     });
 
-    it('empties pendingWrites after a click on Approve', async () => {
+    it('empties pendingWrites after a click on Approve runs the write', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        if (n === 3) return sseResponse([start(), toolCall('call_c', WRITE_TOOL, { confirmed: true }), end()]);
+        return sseResponse([start(), delta('OK.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_p');
+
+      expect(result.current.pendingWrites).toEqual([]);
+    });
+
+    it('shows the card again when the Approve turn does not run the approved write', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        if (n === 3) return sseResponse([start(), toolCall('call_k', 'get_kpis'), end()]);
+        if (n === 4) return sseResponse([start(), toolCall('call_c', WRITE_TOOL, { confirmed: true }), end()]);
+        return sseResponse([start(), delta('Click Approve.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_p');
+
+      // The confirm came in round 2, so the guard blocked it.
+      expect(toolBodies.map((b) => b.tool_name)).toEqual([WRITE_TOOL, 'get_kpis']);
+      expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_p']);
+    });
+
+    it('shows the card again when the Approve turn fails', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        if (n === 3) return jsonResponse(400, { error: 'Bad request' });
+        return sseResponse([start(), delta('Please approve.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_p');
+
+      expect(result.current.error).not.toBeNull();
+      expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_p']);
+    });
+
+    it('does not show the card again after a click on Cancel', async () => {
       streamResponder = (n) => {
         if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
         return sseResponse([start(), delta('OK.'), end()]);
@@ -536,7 +582,9 @@ describe('useAiChat', () => {
       const { result } = renderChat();
 
       await previewTurn(result);
-      await approve(result, 'call_p');
+      await act(async () => {
+        await result.current.cancelWrite('call_p');
+      });
 
       expect(result.current.pendingWrites).toEqual([]);
     });

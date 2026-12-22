@@ -81,7 +81,7 @@ SELECT is(
   'total_revenue is 45.00'
 );
 
--- Test 8: a split sale with no order id is 1 order
+-- Test 4: a split sale with no order id is 1 order
 SELECT is(
   (SELECT order_count FROM get_daily_sales_totals(
     '00000000-0000-0000-0000-000000000d01'::uuid, '2024-05-02'::DATE, '2024-05-02'::DATE
@@ -90,7 +90,7 @@ SELECT is(
   'order_count is 1 for a split sale with no order id'
 );
 
--- Test 4: SECURITY INVOKER (not SECURITY DEFINER)
+-- Test 5: SECURITY INVOKER (not SECURITY DEFINER)
 SELECT is(
   (SELECT p.prosecdef FROM pg_proc p
      JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -99,19 +99,19 @@ SELECT is(
   'get_daily_sales_totals is SECURITY INVOKER'
 );
 
--- Test 5: authenticated has EXECUTE
+-- Test 6: authenticated has EXECUTE
 SELECT ok(
   has_function_privilege('authenticated', 'public.get_daily_sales_totals(uuid, date, date)', 'EXECUTE'),
   'authenticated has EXECUTE on get_daily_sales_totals'
 );
 
--- Test 6: anon has no EXECUTE
+-- Test 7: anon has no EXECUTE
 SELECT ok(
   NOT has_function_privilege('anon', 'public.get_daily_sales_totals(uuid, date, date)', 'EXECUTE'),
   'anon has no EXECUTE on get_daily_sales_totals'
 );
 
--- Test 7: search_path is pinned to public
+-- Test 8: search_path is pinned to public
 SELECT ok(
   (SELECT 'search_path=public' = ANY(p.proconfig) FROM pg_proc p
      JOIN pg_namespace n ON n.oid = p.pronamespace

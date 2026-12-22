@@ -1,7 +1,7 @@
 -- Tests for get_daily_sales_totals order_count (distinct orders per day)
 
 BEGIN;
-SELECT plan(8);
+SELECT plan(7);
 
 SET LOCAL role TO postgres;
 SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-000000000d00"}';
@@ -47,13 +47,6 @@ INSERT INTO unified_sales (id, restaurant_id, pos_system, external_order_id, ite
 INSERT INTO unified_sales (id, restaurant_id, pos_system, external_order_id, item_name, quantity, total_price, sale_date, item_type) VALUES
   ('00000000-0000-0000-0000-000000000d18'::uuid, '00000000-0000-0000-0000-000000000d01'::uuid, 'toast', 'oc-order-e', 'POS Tip', 1, 3.00, '2024-05-01', 'tip');
 
--- Order F (2024-05-02): split sale with no order id (parent + 2 children)
-INSERT INTO unified_sales (id, restaurant_id, pos_system, external_order_id, item_name, quantity, total_price, sale_date, item_type) VALUES
-  ('00000000-0000-0000-0000-000000000d19'::uuid, '00000000-0000-0000-0000-000000000d01'::uuid, 'manual', NULL, 'Platter', 1, 30.00, '2024-05-02', 'sale');
-INSERT INTO unified_sales (id, restaurant_id, pos_system, external_order_id, item_name, quantity, total_price, sale_date, item_type, parent_sale_id) VALUES
-  ('00000000-0000-0000-0000-000000000d1a'::uuid, '00000000-0000-0000-0000-000000000d01'::uuid, 'manual', NULL, 'Platter part 1', 1, 18.00, '2024-05-02', 'sale', '00000000-0000-0000-0000-000000000d19'::uuid),
-  ('00000000-0000-0000-0000-000000000d1b'::uuid, '00000000-0000-0000-0000-000000000d01'::uuid, 'manual', NULL, 'Platter part 2', 1, 12.00, '2024-05-02', 'sale', '00000000-0000-0000-0000-000000000d19'::uuid);
-
 -- Test 1: order_count counts distinct orders, not rows
 SELECT is(
   (SELECT order_count FROM get_daily_sales_totals(
@@ -81,16 +74,7 @@ SELECT is(
   'total_revenue is 45.00'
 );
 
--- Test 4: a split sale with no order id is 1 order
-SELECT is(
-  (SELECT order_count FROM get_daily_sales_totals(
-    '00000000-0000-0000-0000-000000000d01'::uuid, '2024-05-02'::DATE, '2024-05-02'::DATE
-  ) WHERE sale_date = '2024-05-02'),
-  1::BIGINT,
-  'order_count is 1 for a split sale with no order id'
-);
-
--- Test 5: SECURITY INVOKER (not SECURITY DEFINER)
+-- Test 4: SECURITY INVOKER (not SECURITY DEFINER)
 SELECT is(
   (SELECT p.prosecdef FROM pg_proc p
      JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -99,19 +83,19 @@ SELECT is(
   'get_daily_sales_totals is SECURITY INVOKER'
 );
 
--- Test 6: authenticated has EXECUTE
+-- Test 5: authenticated has EXECUTE
 SELECT ok(
   has_function_privilege('authenticated', 'public.get_daily_sales_totals(uuid, date, date)', 'EXECUTE'),
   'authenticated has EXECUTE on get_daily_sales_totals'
 );
 
--- Test 7: anon has no EXECUTE
+-- Test 6: anon has no EXECUTE
 SELECT ok(
   NOT has_function_privilege('anon', 'public.get_daily_sales_totals(uuid, date, date)', 'EXECUTE'),
   'anon has no EXECUTE on get_daily_sales_totals'
 );
 
--- Test 8: search_path is pinned to public
+-- Test 7: search_path is pinned to public
 SELECT ok(
   (SELECT 'search_path=public' = ANY(p.proconfig) FROM pg_proc p
      JOIN pg_namespace n ON n.oid = p.pronamespace

@@ -83,6 +83,11 @@ describe('ai-chat-stream prompt names the new tools and the rules', () => {
     expect(prompt).not.toMatch(/ONLY after the user clearly approves the preview/);
   });
 
+  it('tells the model that the Approve message names the preview arguments', () => {
+    expect(prompt).toContain('"Approve: <tool title> (<arguments>)"');
+    expect(prompt).toMatch(/confirm only the preview whose arguments match/);
+  });
+
   it.each(['STALE_PREVIEW', 'PREVIEW_REQUIRED', 'PREVIEW_MISMATCH', 'preview_token'])('names %s', (code) => {
     expect(prompt).toContain(code);
   });

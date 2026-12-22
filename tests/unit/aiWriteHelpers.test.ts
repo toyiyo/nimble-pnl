@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import { CONTROL_KEYS, stripControlKeys } from '@/lib/aiWriteControlKeys';
 import { writeToolTitle } from '@/lib/aiWriteToolTitle';
+import { writeArgumentSummary } from '@/lib/aiWritePreviewRows';
 
 describe('writeToolTitle', () => {
   it('makes a sentence-case title from a tool name', () => {
@@ -19,5 +20,22 @@ describe('stripControlKeys', () => {
 
   it('lists the 3 control keys', () => {
     expect([...CONTROL_KEYS].sort()).toEqual(['confirmed', 'preview', 'preview_token']);
+  });
+});
+
+describe('writeArgumentSummary', () => {
+  it('lists the payload arguments as name: value pairs', () => {
+    expect(writeArgumentSummary({ preview: true, punch_id: 'p-1', minutes: 30, ids: ['a', 'b'] })).toBe(
+      'punch_id: p-1, minutes: 30, ids: ["a","b"]'
+    );
+  });
+
+  it('gives an empty text when only control keys are present', () => {
+    expect(writeArgumentSummary({ preview: true, preview_token: 't' })).toBe('');
+  });
+
+  it('cuts the summary at 200 characters', () => {
+    const summary = writeArgumentSummary({ note: 'x'.repeat(300) });
+    expect(summary).toBe(`note: ${'x'.repeat(194)}…`);
   });
 });

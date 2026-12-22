@@ -541,6 +541,86 @@ describe('useAiChat', () => {
       expect(result.current.pendingWrites).toEqual([]);
     });
 
+    it('names the approved payload and keeps the other card with 2 previews of the same tool', async () => {
+      streamResponder = (n) => {
+        if (n === 1)
+          return sseResponse([
+            start(),
+            toolCall('call_p1', WRITE_TOOL, { preview: true, ids: ['a'] }),
+            toolCall('call_p2', WRITE_TOOL, { preview: true, ids: ['b'] }),
+            end(),
+          ]);
+        if (n === 2) return sseResponse([start(), delta('Please approve.'), end()]);
+        if (n === 3)
+          return sseResponse([
+            start(),
+            toolCall('call_c2', WRITE_TOOL, { confirmed: true, ids: ['b'] }),
+            toolCall('call_c1', WRITE_TOOL, { confirmed: true, ids: ['a'] }),
+            end(),
+          ]);
+        return sseResponse([start(), delta('Done.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_p1', 'call_p2']);
+      await approve(result, 'call_p2');
+
+      expect(streamBodies[2].messages.at(-1)).toEqual({
+        role: 'user',
+        content: 'Approve: Batch categorize transactions (ids: ["b"])',
+      });
+      // Only the approved payload runs.
+      expect(toolBodies.map((b) => b.arguments)).toEqual([
+        { preview: true, ids: ['a'] },
+        { preview: true, ids: ['b'] },
+        { confirmed: true, ids: ['b'] },
+      ]);
+      // The card of the other preview stays.
+      expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_p1']);
+    });
+
+    it('names the payload in the Cancel message', async () => {
+      streamResponder = (n) => {
+        if (n === 1)
+          return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true, category_id: 'c1' }), end()]);
+        return sseResponse([start(), delta('OK.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await act(async () => {
+        await result.current.cancelWrite('call_p');
+      });
+
+      expect(streamBodies[2].messages.at(-1)).toEqual({
+        role: 'user',
+        content: 'Cancel: Batch categorize transactions (category_id: c1)',
+      });
+    });
+
+    it('hides the cards of an earlier turn after a typed message', async () => {
+      streamResponder = (n) => {
+        if (n === 1)
+          return sseResponse([
+            start(),
+            toolCall('call_p1', WRITE_TOOL, { preview: true, ids: ['a'] }),
+            toolCall('call_p2', WRITE_TOOL, { preview: true, ids: ['b'] }),
+            end(),
+          ]);
+        return sseResponse([start(), delta('OK.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_p2');
+      await act(async () => {
+        await result.current.sendMessage('Something else');
+      });
+
+      expect(result.current.pendingWrites).toEqual([]);
+    });
+
     it('does nothing when approveWrite gets an unknown call id', async () => {
       streamResponder = () => sseResponse([start(), delta('Hi.'), end()]);
       const { result } = renderChat();

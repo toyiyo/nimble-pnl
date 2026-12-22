@@ -4,6 +4,7 @@ import { ChatMessage, PendingWrite, SSEEvent, ToolCall } from '@/types/ai-chat';
 import { anySignal } from '@/lib/anySignal';
 import { stripControlKeys } from '@/lib/aiWriteControlKeys';
 import { writeToolTitle } from '@/lib/aiWriteToolTitle';
+import { writeArgumentSummary } from '@/lib/aiWritePreviewRows';
 import { isWriteTool } from '../../supabase/functions/_shared/aiWriteTools';
 
 export type { PendingWrite };
@@ -22,9 +23,9 @@ export interface UseAiChatReturn {
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   /** Write previews of the last turn that the user did not approve or cancel. */
   pendingWrites: PendingWrite[];
-  /** Approves one previewed write and sends "Approve: <tool title>". */
+  /** Approves one previewed write and sends "Approve: <tool title> (<arguments>)". */
   approveWrite: (callId: string) => Promise<void>;
-  /** Hides one preview card and sends "Cancel: <tool title>". */
+  /** Hides one preview card and sends "Cancel: <tool title> (<arguments>)". */
   cancelWrite: (callId: string) => Promise<void>;
 }
 
@@ -270,14 +271,20 @@ function successfulResult(message: ChatMessage | undefined): PendingWrite['resul
 
 /**
  * Gives the successful write previews of the last assistant turn. The last
- * assistant turn is the rows after the last user row. A turn can have more
- * than one assistant row, one for each round. Only calls in `liveCallIds` count:
- * previews loaded from an older session get no card.
+ * assistant turn is the rows after the last typed user row. A user row in
+ * `answerIds` (a click on Approve or Cancel) does not end the turn, so the
+ * other cards stay. A turn can have more than one assistant row, one for each
+ * round. Only calls in `liveCallIds` count: previews loaded from an older
+ * session get no card.
  */
-export function lastTurnWritePreviews(history: ChatMessage[], liveCallIds: ReadonlySet<string>): PendingWrite[] {
+export function lastTurnWritePreviews(
+  history: ChatMessage[],
+  liveCallIds: ReadonlySet<string>,
+  answerIds: ReadonlySet<string> = new Set()
+): PendingWrite[] {
   let lastUser = -1;
   history.forEach((m, i) => {
-    if (m.role === 'user') lastUser = i;
+    if (m.role === 'user' && !answerIds.has(m.id)) lastUser = i;
   });
   const turn = history.slice(lastUser + 1);
   const previews: PendingWrite[] = [];
@@ -335,6 +342,8 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
   // Tool call ids that a turn of this hook made. Previews loaded from the
   // database are not in this set, so they get no card.
   const liveCallIdsRef = useRef<Set<string>>(new Set());
+  // Ids of the user rows that a click on Approve or Cancel sent.
+  const answerIdsRef = useRef<Set<string>>(new Set());
   // Preview cards that the user approved or cancelled.
   const [handledWriteIds, setHandledWriteIds] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -630,8 +639,8 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
     [attemptRound]
   );
 
-  const sendMessage = useCallback(
-    async (text: string) => {
+  const sendTurn = useCallback(
+    async (text: string, isCardAnswer: boolean) => {
       // Take the approvals first. Only the message that a click on Approve
       // sends carries them, and a message that does not start clears them.
       const approvedPreviews = approvalsRef.current;
@@ -649,6 +658,7 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
         content: text.trim(),
         created_at: stamp(),
       };
+      if (isCardAnswer) answerIdsRef.current.add(userMessage.id);
       const turnHistory: ChatMessage[] = [...messagesRef.current, userMessage];
 
       setError(null);
@@ -690,22 +700,25 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
     [runRound]
   );
 
+  const sendMessage = useCallback((text: string) => sendTurn(text, false), [sendTurn]);
+
   const clearMessages = useCallback(() => {
     setMessages([]);
     setError(null);
     approvalsRef.current = new Map();
     liveCallIdsRef.current = new Set();
+    answerIdsRef.current = new Set();
     setHandledWriteIds(new Set());
   }, []);
 
-  // liveCallIdsRef is not a dependency. A turn adds its call ids to the ref
-  // before it adds the rows to messages, so a change of messages runs this again.
+  // liveCallIdsRef and answerIdsRef are not dependencies. A turn adds to the
+  // refs before it adds the rows to messages, so a change of messages runs this again.
   // The panel shows no card while a turn streams, so skip the work then.
   const pendingWrites = useMemo(
     () =>
       isStreaming
         ? NO_PENDING_WRITES
-        : lastTurnWritePreviews(messages, liveCallIdsRef.current).filter((w) => !handledWriteIds.has(w.callId)),
+        : lastTurnWritePreviews(messages, liveCallIdsRef.current, answerIdsRef.current).filter((w) => !handledWriteIds.has(w.callId)),
     [messages, handledWriteIds, isStreaming]
   );
 
@@ -713,7 +726,7 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
   const answerWrite = useCallback(
     async (callId: string, answer: WriteAnswer) => {
       if (isStreamingRef.current) return;
-      const write = lastTurnWritePreviews(messagesRef.current, liveCallIdsRef.current).find(
+      const write = lastTurnWritePreviews(messagesRef.current, liveCallIdsRef.current, answerIdsRef.current).find(
         (w) => w.callId === callId
       );
       if (!write) return;
@@ -722,9 +735,11 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
         // One click approves one write: this key, for this tool.
         approvalsRef.current = new Map([[write.toolName, new Set([writePayloadKey(write.args)])]]);
       }
-      await sendMessage(`${answer}: ${writeToolTitle(write.toolName)}`);
+      // The argument summary tells the model which preview the user answered.
+      const summary = writeArgumentSummary(write.args);
+      await sendTurn(`${answer}: ${writeToolTitle(write.toolName)}${summary ? ` (${summary})` : ''}`, true);
     },
-    [sendMessage]
+    [sendTurn]
   );
 
   const approveWrite = useCallback((callId: string) => answerWrite(callId, 'Approve'), [answerWrite]);

@@ -13,9 +13,16 @@ export interface PreviewRow {
   value: string;
 }
 
-function rowValue(value: unknown): string {
-  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
+function cut(text: string): string {
   return text.length > MAX_VALUE_LENGTH ? `${text.slice(0, MAX_VALUE_LENGTH)}…` : text;
+}
+
+function plainText(value: unknown): string {
+  return typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
+}
+
+function rowValue(value: unknown): string {
+  return cut(plainText(value));
 }
 
 /**
@@ -30,4 +37,18 @@ export function previewRows(write: PendingWrite): PreviewRow[] {
   const data = write.result.data;
   const facts = data && typeof data === 'object' && !Array.isArray(data) ? toRows(data as Record<string, unknown>) : [];
   return [...toRows(write.args), ...facts];
+}
+
+/**
+ * Gives the payload arguments as `name: value` pairs, cut at 200 characters.
+ * The Approve and Cancel messages use it, so that the model knows which
+ * preview the user answered when 2 previews have the same tool.
+ */
+export function writeArgumentSummary(args: Record<string, unknown>): string {
+  return cut(
+    Object.entries(args)
+      .filter(([key]) => !CONTROL_KEYS.has(key))
+      .map(([key, value]) => `${key}: ${plainText(value)}`)
+      .join(', ')
+  );
 }

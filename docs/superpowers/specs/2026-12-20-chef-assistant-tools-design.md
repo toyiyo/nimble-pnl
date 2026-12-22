@@ -127,6 +127,45 @@ The MCP connector forwards to the same `ai-execute-tool`
      `preview_token`. On `STALE_PREVIEW`, `PREVIEW_REQUIRED` or
      `PREVIEW_MISMATCH`, show a new preview. A token expires after 15 minutes.
 
+### C. Approve card for write previews (decision after the Phase 7 review)
+
+The Phase 7 review found a major gap. Today a typed reply after a preview
+approves the write: `previewedWriteTools` reads the previews of the last
+assistant turn (`src/hooks/useAiChat.tsx:271-293`), and `sendMessage` uses them
+for any text (`useAiChat.tsx:630-631`). A reply such as "thanks" confirms the
+write. Text in a tool result can tell the model to preview a write and say
+nothing about it. The user picked option A: an Approve card.
+
+1. Only a click approves a write. `useAiChat` keeps an approvals ref:
+   tool name to payload keys. Only `approveWrite(callId)` adds a key. A typed
+   message adds no key. `sendMessage` reads the approvals ref, not
+   `previewedWriteTools`, and then clears it. One click approves one write.
+2. `useAiChat` returns `pendingWrites`: the successful write previews of the
+   last assistant turn that the user did not approve or cancel. Each item has
+   `callId`, `toolName`, `args` (without `preview`, `confirmed`,
+   `preview_token`) and `result` (the parsed preview result).
+3. `approveWrite(callId)` adds the key and sends the user message
+   "Approve: <tool title>". `cancelWrite(callId)` hides the card and sends
+   "Cancel: <tool title>". The model then calls the tool with `confirmed: true`
+   and the guard accepts it only for the approved key, in round 1.
+4. New component `src/components/ai-chat/WritePreviewCard.tsx`, shown in
+   `AiChatPanel` below the messages (`AiChatPanel.tsx:315-317`) when
+   `pendingWrites` is not empty and no turn streams.
+   - It shows the tool title, each argument as a plain "label: value" row, and
+     the preview facts from `result.data` as plain text rows (no markdown, no
+     links). Long values are cut at 200 characters; the card shows at most 12
+     rows and says how many it hides.
+   - Buttons: "Approve" (primary style) and "Cancel" (ghost style), both with
+     `aria-label` that names the tool. Keyboard access with the native button.
+   - Styles follow CLAUDE.md (semantic tokens, `rounded-xl` card,
+     `border-border/40`, the typography scale).
+5. The confirm guard error `CONFIRMATION_REQUIRED` tells the model to ask the
+   user to click Approve on the card. The system prompt says the same.
+6. Tests: unit tests for the approvals logic (a typed reply does not approve;
+   a click approves one write; a changed argument is not approved) and a
+   component test for `WritePreviewCard` (rows, cut values, button labels,
+   callbacks).
+
 ## Decided trade-offs
 
 - No new SQL function. The order count reuses `get_daily_sales_totals`, which
@@ -135,9 +174,9 @@ The MCP connector forwards to the same `ai-execute-tool`
   once for each day. The Sales Trends panel per-day counts do the same.
 - More tools make the prompt longer for the free OpenRouter models. The user
   asked for all tools, so I accept this.
-- The chat panel does not show a structured preview card for writes. The prompt
-  rule (show the preview facts) and the confirm guard cover this release. A
-  preview card is a separate UI task.
+- No Approve card for previews that the chat loaded from an older session. The
+  approvals live only in the open panel. After a reload, the user asks for a
+  new preview.
 
 ## Tests
 

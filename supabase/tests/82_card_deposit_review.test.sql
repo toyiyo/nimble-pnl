@@ -198,6 +198,8 @@ SELECT is(pg_temp.entry('e6'), NULL, 'F5: cron leaves a line with automation_hol
 -- F7. A refund on a day with no card sales
 SELECT pg_temp.as_user();
 SELECT pg_temp.sale('2026-04-27', 'pe5_refund', 'Refund - CREDIT', -80, 'refund');
+-- The refund belongs to the payment of an earlier order.
+UPDATE unified_sales SET external_order_id = 'o-2026-04-20' WHERE restaurant_id = '82c00000-0000-0000-0000-0000000000a1' AND external_item_id = 'pe5_refund';
 SELECT pg_temp.post('2026-04-27');
 SELECT pg_temp.day('2026-04-28', 'e7', 1000);
 SELECT pg_temp.dep('e7', '2026-04-29 12:00+00', 890);

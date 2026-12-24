@@ -188,13 +188,15 @@ SELECT is(post_due_card_deposits(), 1, 'a failed correction is tried again witho
 -- A person takes the category away
 SELECT reverse_bank_transaction_entries('82400000-0000-0000-0000-0000000000e8', 'test');
 UPDATE bank_transactions SET is_categorized = false, category_id = NULL WHERE id = '82400000-0000-0000-0000-0000000000e8';
-SELECT is(post_due_card_deposits(), 1, 'a deposit that lost its category posts again');
-SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_id = '82400000-0000-0000-0000-0000000000e8' AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL), 1, 'it has one active entry');
+SELECT is(post_due_card_deposits(), 0, 'a deposit whose category a person cleared does not post again');
+SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_id = '82400000-0000-0000-0000-0000000000e8' AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL), 0, 'it has no active entry');
 SELECT reverse_bank_transaction_entries('82400000-0000-0000-0000-0000000000e8', 'test');
 UPDATE bank_transactions SET is_categorized = false, category_id = NULL WHERE id = '82400000-0000-0000-0000-0000000000e8';
 DELETE FROM deposit_match_links WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8';
 SELECT post_due_card_deposits();
-SELECT ok(NOT EXISTS (SELECT 1 FROM card_deposit_postings WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8'), 'a deposit with no category and no match leaves the list');
+SELECT set_config('request.jwt.claims', '{"sub":"82400000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+SELECT ok(NOT EXISTS (SELECT 1 FROM get_card_deposits_to_check('82400000-0000-0000-0000-0000000000a1') WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8'), 'a deposit with no category and no match leaves the list');
+SELECT set_config('request.jwt.claims', '', true);
 
 -- A closed month
 SELECT pg_temp.dep('ea', '2026-06-10 12:00+00', 97);

@@ -131,8 +131,9 @@ DECLARE
   v_lines    jsonb;
   v_fees     jsonb;
   v_missing  boolean;
+  v_gone     boolean;
 BEGIN
-  SELECT bt.restaurant_id, bt.amount, s.start_date,
+  SELECT bt.restaurant_id, bt.amount, s.start_date, s.sources,
          bt.is_transfer IS TRUE OR bt.excluded_reason IS NOT NULL OR bt.status = 'void' AS is_out,
          bank_txn_entry_day(bt.transaction_date, r.timezone) AS entry_day
     INTO v_txn
@@ -164,6 +165,20 @@ BEGIN
     RETURN jsonb_build_object('status', 'crosses_start', 'before_start_amount', v_before, 'after_start_amount', v_linked - v_before);
   END IF;
 
+  -- A register that is off, or a day that waits for the choice of the register. gone:
+  -- the sales day has no entry, so there is no card money to clear.
+  SELECT bool_or(e.id IS NULL) INTO v_gone
+  FROM deposit_match_links l
+  JOIN deposit_match_items i ON i.id = l.item_id
+  JOIN deposit_match_rules r ON r.id = i.rule_id
+  LEFT JOIN pos_sales_days d ON d.restaurant_id = v_txn.restaurant_id AND d.sale_date = i.business_date AND d.pos_source = r.pos_source
+  LEFT JOIN journal_entries e ON e.id = d.journal_entry_id AND e.reversed_by_entry_id IS NULL
+  WHERE l.bank_transaction_id = p_transaction_id AND l.state = 'confirmed'
+    AND ((v_txn.sources->>r.pos_source)::boolean IS FALSE OR (d.status = 'waiting_source' AND e.id IS NULL));
+  IF v_gone IS NOT NULL THEN
+    RETURN jsonb_build_object('status', 'source_off', 'gone', v_gone);
+  END IF;
+
   -- The fee comes from a row that a person can edit, so check it with the rule.
   IF EXISTS (
     SELECT 1 FROM deposit_match_links l JOIN deposit_match_items i ON i.id = l.item_id
@@ -179,7 +194,7 @@ BEGIN
   -- month keeps the fee that it posted. The other deposits share the rest of the fee
   -- in proportion. The running total keeps the cents exact.
   WITH item_links AS (
-    SELECT l.bank_transaction_id, l.item_id, l.allocated_amount, i.fee_amount, r.pos_source, f.is_frozen,
+    SELECT l.bank_transaction_id, l.item_id, l.allocated_amount, i.fee_amount, i.business_date, r.pos_source, f.is_frozen,
            CASE WHEN f.is_frozen THEN COALESCE((p.fees->>l.item_id::text)::numeric, 0) END AS frozen_fee
     FROM deposit_match_links l
     JOIN deposit_match_items i ON i.id = l.item_id
@@ -199,29 +214,36 @@ BEGIN
     FROM item_links x
   ),
   mine AS (
+    -- The account that the sales day used. A new account applies to new days.
     SELECT s.item_id, s.pos_source, s.allocated_amount AS amount,
+           COALESCE((SELECT x.account_id FROM pos_sales_days d
+                     JOIN journal_entries e ON e.id = d.journal_entry_id AND e.reversed_by_entry_id IS NULL
+                     CROSS JOIN jsonb_to_recordset(d.posted_lines) AS x(kind text, account_id uuid)
+                     WHERE d.restaurant_id = v_txn.restaurant_id AND d.sale_date = s.business_date
+                       AND d.pos_source = s.pos_source AND x.kind = 'card' LIMIT 1),
+                    sales_role_account(v_txn.restaurant_id, 'card_receivable', s.pos_source)) AS card_account,
            CASE WHEN s.is_frozen THEN s.frozen_fee
                 ELSE round(s.open_fee * s.to_here / s.open_total, 2)
                    - round(s.open_fee * (s.to_here - s.allocated_amount) / s.open_total, 2) END AS fee
     FROM shared s WHERE s.bank_transaction_id = p_transaction_id
   ),
   parts AS (
-    SELECT pos_source, sum(amount) AS amount, sum(fee) AS fee FROM mine GROUP BY pos_source
+    SELECT pos_source, sum(fee) AS fee FROM mine GROUP BY pos_source
   ),
   lines AS (
-    SELECT 1 AS n, pos_source, sales_role_account(v_txn.restaurant_id, 'card_receivable', pos_source) AS account_id,
-           0::numeric AS debit, amount + fee AS credit, 'Card money collected' AS description
-    FROM parts
+    SELECT 1 AS n, 'card' AS kind, pos_source, card_account AS account_id,
+           0::numeric AS debit, sum(amount + fee) AS credit, 'Card money collected' AS description
+    FROM mine GROUP BY pos_source, card_account
     UNION ALL
     -- A fee below zero corrects a fee that a frozen deposit posted.
-    SELECT 2, pos_source, sales_role_account(v_txn.restaurant_id, 'card_fees', pos_source),
+    SELECT 2, 'fee', pos_source, sales_role_account(v_txn.restaurant_id, 'card_fees', pos_source),
            GREATEST(fee, 0), GREATEST(-fee, 0), 'Card fee'
     FROM parts WHERE fee <> 0
   )
   -- The card receivable must be the first line: it becomes the bank category.
-  SELECT jsonb_agg(jsonb_build_object('account_id', account_id, 'debit', debit, 'credit', credit,
+  SELECT jsonb_agg(jsonb_build_object('kind', kind, 'pos_source', pos_source, 'account_id', account_id, 'debit', debit, 'credit', credit,
                      'segment_id', resolve_segment(v_txn.restaurant_id, account_id),
-                     'description', description) ORDER BY n, pos_source),
+                     'description', description) ORDER BY n, pos_source, account_id),
          bool_or(account_id IS NULL), (SELECT jsonb_object_agg(item_id, fee) FROM mine)
     INTO v_lines, v_missing, v_fees
   FROM lines;
@@ -231,14 +253,25 @@ BEGIN
   RETURN jsonb_build_object('status', 'ready', 'lines', v_lines, 'fees', v_fees);
 END $$;
 
--- What to do with one deposit: {action, status, lines, fees}. It writes nothing.
+-- The parts of the lines that must agree: the source, the kind, the amounts and the
+-- card account of the sales day. A new fee account or a new brand is no reason to
+-- change a posted entry.
+CREATE FUNCTION public.card_deposit_amounts(p_lines jsonb)
+RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT jsonb_agg(x.part ORDER BY x.part)
+  FROM jsonb_to_recordset(p_lines) AS l(kind text, pos_source text, account_id uuid, debit numeric, credit numeric)
+  CROSS JOIN LATERAL (SELECT jsonb_build_array(l.kind, l.pos_source, CASE WHEN l.kind = 'card' THEN l.account_id END,
+    round(l.debit, 2), round(l.credit, 2)) AS part) x;
+$$;
+
+-- What to do with one deposit: {action, status, reason, lines, fees}. It writes nothing.
 --   post     post, or replace the entry
 --   reverse  the amounts no longer agree
---   flag     only store the status: a reconciled deposit does not agree now
 --   forget   a person chose a category, or took it away
---   none
+--   none     store the status only
 -- The rule: a posted deposit reverses only when its amounts no longer agree, and
--- never when it is reconciled. An absent link alone is no reason.
+-- never when it is reconciled. An absent link alone is no reason. A choice of a
+-- person stays, also the choice to clear the category.
 CREATE FUNCTION public.card_deposit_plan(p_transaction_id uuid, p_source text)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -246,7 +279,7 @@ DECLARE
   v_posting  card_deposit_postings%ROWTYPE;
   v_built    jsonb;
   v_status   text;
-  v_action   text;
+  v_action   text := 'none';
   v_ours     boolean;
   v_set      boolean;
   v_disagree boolean;
@@ -262,27 +295,29 @@ BEGIN
   IF v_ours THEN
     -- In each other status the link is absent or an account is not set. Then the entry stays.
     v_disagree := v_status IN ('check_match', 'check_fee', 'excluded') OR (v_status = 'no_match' AND v_posting.released)
-      OR (v_status = 'ready' AND v_built->'lines' <> v_posting.lines)
+      OR (v_status = 'source_off' AND (v_built->>'gone')::boolean)
+      OR (v_status = 'ready' AND card_deposit_amounts(v_built->'lines') <> card_deposit_amounts(v_posting.lines))
       OR v_txn.amount <> (SELECT sum(x.credit - x.debit) FROM jsonb_to_recordset(v_posting.lines) AS x(debit numeric, credit numeric));
-    v_action := CASE
-      WHEN v_txn.is_reconciled THEN CASE WHEN (v_posting.status = 'reconciled') = v_disagree THEN 'none' ELSE 'flag' END
-      WHEN v_status = 'ready' THEN CASE WHEN v_disagree OR v_posting.status <> 'posted' THEN 'post' ELSE 'none' END
-      WHEN v_disagree THEN 'reverse'
-      WHEN v_posting.status = 'reconciled' THEN 'flag'
-      ELSE 'none' END;
-    v_status := CASE WHEN v_action = 'reverse' THEN 'amount_changed'
-                     WHEN v_txn.is_reconciled AND v_disagree THEN 'reconciled' ELSE 'posted' END;
+    IF v_disagree AND NOT v_txn.is_reconciled THEN
+      v_action := CASE WHEN v_status = 'ready' THEN 'post' ELSE 'reverse' END;
+    END IF;
+    v_status := CASE WHEN v_action = 'reverse' THEN 'amount_changed' WHEN v_disagree AND v_txn.is_reconciled THEN 'reconciled' ELSE 'posted' END;
   ELSIF v_set AND p_source = 'system' AND NOT card_deposit_set_by_rule(p_transaction_id) THEN
     v_status := 'person_chose';
-    v_action := CASE WHEN v_posting.bank_transaction_id IS NULL THEN 'none' ELSE 'forget' END;
-  ELSIF v_status <> 'ready' OR v_txn.is_reconciled OR (v_txn.is_split AND p_source <> 'system') THEN
-    v_status := CASE WHEN v_status <> 'ready' THEN v_status WHEN v_txn.is_reconciled THEN 'reconciled' ELSE 'split' END;
-    v_action := CASE WHEN v_posting.lines IS NOT NULL OR (v_posting.status = 'amount_changed' AND v_set) THEN 'forget' ELSE 'none' END;
-  ELSE
-    v_action := 'post';
+    v_action := 'forget';
+  ELSIF NOT v_set AND p_source = 'system'
+    AND (v_txn.automation_hold OR v_posting.lines IS NOT NULL OR v_posting.status = 'person_cleared') THEN
+    v_status := 'person_cleared';
+    v_action := 'forget';
+  ELSIF v_status = 'ready' AND NOT v_txn.is_reconciled AND (NOT v_txn.is_split OR p_source = 'system') THEN
     v_status := 'posted';
+    v_action := 'post';
+  ELSIF v_status = 'ready' THEN
+    v_status := CASE WHEN v_txn.is_reconciled THEN 'reconciled' ELSE 'split' END;
   END IF;
-  RETURN v_built || jsonb_build_object('action', v_action, 'status', v_status, 'reason', v_built->>'status');
+  RETURN v_built || jsonb_build_object('action', v_action, 'status', v_status, 'reason', v_built->>'status',
+    -- A click that does not post must not hide why the line waits.
+    'keep_status', NOT v_set AND v_action = 'none' AND v_posting.status IN ('amount_changed', 'person_cleared'));
 END $$;
 
 -- True when a bank rule or the AI, and not a person, made each active entry.
@@ -319,11 +354,7 @@ BEGIN
     DELETE FROM bank_transaction_splits WHERE v_txn.is_split AND transaction_id = p_transaction_id;
     UPDATE bank_transactions SET category_id = v_account, is_categorized = true, is_split = false, updated_at = now()
     WHERE id = p_transaction_id AND (category_id IS DISTINCT FROM v_account OR is_categorized IS NOT TRUE OR is_split);
-    INSERT INTO card_deposit_postings (bank_transaction_id, restaurant_id, status, lines, fees)
-    VALUES (p_transaction_id, v_txn.restaurant_id, 'posted', v_plan->'lines', v_plan->'fees')
-    ON CONFLICT (bank_transaction_id) DO UPDATE
-      SET status = 'posted', lines = EXCLUDED.lines, fees = EXCLUDED.fees, released = false, message = NULL,
-          last_attempt_at = clock_timestamp();
+    v_status := 'posted';
   WHEN 'reverse' THEN
     FOR v_entry IN
       SELECT e.entry_id FROM ledger_bank_line_entries(v_txn.restaurant_id, p_transaction_id, NULL) e ORDER BY 1
@@ -332,17 +363,22 @@ BEGIN
     END LOOP;
     UPDATE bank_transactions SET category_id = NULL, is_categorized = false, updated_at = now()
     WHERE id = p_transaction_id;
-    -- The row stays without lines, so that the owner sees the deposit.
-    UPDATE card_deposit_postings SET status = 'amount_changed', lines = NULL, released = false, message = NULL,
-      last_attempt_at = clock_timestamp() WHERE bank_transaction_id = p_transaction_id;
-  WHEN 'flag' THEN
-    UPDATE card_deposit_postings SET status = v_status, message = NULL, last_attempt_at = clock_timestamp()
-    WHERE bank_transaction_id = p_transaction_id;
-  WHEN 'forget' THEN
-    DELETE FROM card_deposit_postings WHERE bank_transaction_id = p_transaction_id;
   ELSE
     NULL;
   END CASE;
+
+  -- One row for each deposit that a run read. needs_check goes last: the update of the
+  -- bank line above sets it. The locks of the caller stop each other change.
+  INSERT INTO card_deposit_postings AS p (bank_transaction_id, restaurant_id, status, lines, fees)
+  VALUES (p_transaction_id, v_txn.restaurant_id, v_status,
+          CASE WHEN v_plan->>'action' = 'post' THEN v_plan->'lines' END, COALESCE(v_plan->'fees', '{}'))
+  ON CONFLICT (bank_transaction_id) DO UPDATE SET
+    status = CASE WHEN (v_plan->>'keep_status')::boolean THEN p.status ELSE EXCLUDED.status END,
+    -- 'none' keeps the lines. After a reversal the row stays, so that the owner sees the deposit.
+    lines = CASE v_plan->>'action' WHEN 'post' THEN EXCLUDED.lines WHEN 'none' THEN p.lines END,
+    fees = CASE WHEN v_plan->>'action' = 'post' THEN EXCLUDED.fees ELSE p.fees END,
+    released = p.released AND v_plan->>'action' = 'none',
+    needs_check = false, message = NULL, last_attempt_at = clock_timestamp();
   RETURN v_status;
 END $$;
 
@@ -401,44 +437,28 @@ DECLARE
   v_ids     uuid[];
   v_locked  uuid[];
   v_done    uuid[] := '{}';
+  v_action  text;
   v_started timestamptz := clock_timestamp();
 BEGIN
-  -- MATERIALIZED: the plan must run only for the few candidates.
-  WITH candidates AS MATERIALIZED (
-    SELECT bt.id, bt.restaurant_id, p.last_attempt_at
-    FROM sales_posting_settings s
-    JOIN restaurants r ON r.id = s.restaurant_id
-    JOIN bank_transactions bt ON bt.restaurant_id = s.restaurant_id AND bt.amount > 0
-      AND bt.transaction_date >= s.start_date - 1
-    LEFT JOIN card_deposit_postings p ON p.bank_transaction_id = bt.id
-    WHERE (p.status IS DISTINCT FROM 'error' OR p.last_attempt_at < now() - interval '1 hour')
-      AND NOT EXISTS (SELECT 1 FROM fiscal_periods f WHERE f.restaurant_id = bt.restaurant_id AND f.is_closed
-                        AND bank_txn_entry_day(bt.transaction_date, r.timezone) BETWEEN f.period_start AND f.period_end)
-      AND CASE WHEN p.lines IS NULL THEN
-          EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.bank_transaction_id = bt.id AND l.state = 'confirmed')
-          -- No category, or the category of a rule. The plan checks the rule again.
-          AND (bt.is_categorized IS NOT TRUE OR EXISTS (
-                SELECT 1 FROM journal_entries e WHERE e.restaurant_id = bt.restaurant_id AND e.reference_type = 'bank_transaction'
-                  AND e.reference_id = bt.id AND e.reversed_by_entry_id IS NULL AND e.reverses_entry_id IS NULL
-                  AND e.entry_source IN ('rule', 'ai')))
-        -- Read a posted deposit again only after a change. The hour covers a match
-        -- transaction that started before the post.
-        ELSE p.status <> 'posted' OR p.released
-          OR bt.is_categorized IS NOT TRUE OR bt.category_id IS DISTINCT FROM (p.lines->0->>'account_id')::uuid
-          OR EXISTS (SELECT 1 FROM deposit_match_links l JOIN deposit_match_items i ON i.id = l.item_id
-                     WHERE l.bank_transaction_id = bt.id AND l.state = 'confirmed'
-                       AND GREATEST(l.updated_at, i.updated_at) > p.last_attempt_at - interval '1 hour')
-          -- A month closed: this deposit can take the fee that the other deposit did not post.
-          OR EXISTS (SELECT 1 FROM deposit_match_links l JOIN deposit_match_links o ON o.item_id = l.item_id AND o.id <> l.id
-                     JOIN fiscal_periods f ON f.restaurant_id = bt.restaurant_id AND f.is_closed AND f.closed_at > p.last_attempt_at
-                     WHERE l.bank_transaction_id = bt.id AND l.state = 'confirmed')
-        END
-  ), planned AS MATERIALIZED (
-    SELECT c.*, card_deposit_plan(c.id, 'system')->>'action' AS action FROM candidates c
-  )
+  -- Only the deposits that changed, and the matched lines that no run read yet.
   SELECT array_agg(x.id ORDER BY x.turn, x.id) INTO v_ids FROM (
-    SELECT b.id, row_number() OVER (PARTITION BY b.restaurant_id ORDER BY b.last_attempt_at NULLS FIRST, b.id) AS turn
-    FROM planned b WHERE b.action <> 'none'
+    SELECT c.id, row_number() OVER (PARTITION BY c.restaurant_id ORDER BY c.last_attempt_at NULLS FIRST, c.id) AS turn
+    FROM (
+      SELECT p.bank_transaction_id AS id, p.restaurant_id, p.last_attempt_at
+      FROM card_deposit_postings p
+      WHERE (p.needs_check OR p.status IN ('error', 'no_account'))
+        AND (p.status NOT IN ('error', 'no_account') OR p.last_attempt_at < now() - interval '1 hour')
+      UNION ALL
+      SELECT DISTINCT l.bank_transaction_id, l.restaurant_id, NULL::timestamptz
+      FROM deposit_match_links l
+      WHERE l.state = 'confirmed'
+        AND NOT EXISTS (SELECT 1 FROM card_deposit_postings p WHERE p.bank_transaction_id = l.bank_transaction_id)
+    ) c
+    JOIN sales_posting_settings s ON s.restaurant_id = c.restaurant_id
+    JOIN restaurants r ON r.id = c.restaurant_id
+    JOIN bank_transactions bt ON bt.id = c.id
+    WHERE NOT EXISTS (SELECT 1 FROM fiscal_periods f WHERE f.restaurant_id = c.restaurant_id AND f.is_closed
+                        AND bank_txn_entry_day(bt.transaction_date, r.timezone) BETWEEN f.period_start AND f.period_end)
     ORDER BY 2, 1 LIMIT p_limit
   ) x;
 
@@ -455,7 +475,9 @@ BEGIN
   FOREACH v_id IN ARRAY v_locked LOOP
     EXIT WHEN clock_timestamp() - v_started > interval '5 seconds';
     BEGIN
-      IF _post_card_deposit(v_id, 'system') IN ('posted', 'amount_changed', 'reconciled') THEN
+      v_action := card_deposit_plan(v_id, 'system')->>'action';
+      PERFORM _post_card_deposit(v_id, 'system');
+      IF v_action IN ('post', 'reverse') THEN
         v_done := v_done || v_id;
       END IF;
     EXCEPTION WHEN query_canceled OR OTHERS THEN
@@ -507,9 +529,13 @@ END $$;
 -- Deposits that the owner must check, with the reason and the amounts:
 --   reconciled      the amounts changed after the reconcile. The entry stays.
 --   amount_changed  the entry is reversed. The deposit needs a new match.
+--   person_cleared  a person cleared the category. The job does not post again.
 --   closed_month    a post or a correction waits for the month.
 --   crosses_start   a part belongs to days before the start date.
---   check_fee, check_match, no_account
+--   before_start    all of it belongs to days before the start date.
+--   source_off      the register is off, or the day waits for the choice.
+--   suggested       more than one match fits. A person must confirm one.
+--   check_fee, check_match, no_account, error
 CREATE FUNCTION public.get_card_deposits_to_check(p_restaurant_id uuid)
 RETURNS TABLE (bank_transaction_id uuid, entry_day date, description text, amount numeric, reason text,
                posted_amount numeric, expected_amount numeric, before_start_amount numeric, total_count bigint)
@@ -519,30 +545,32 @@ BEGIN
   RETURN QUERY
   WITH lines AS MATERIALIZED (
     SELECT bt.id, bt.transaction_date, bt.description, bt.amount, bt.is_categorized OR bt.is_split AS is_set, r.timezone,
-           p.status, p.lines, p.fees, card_deposit_plan(bt.id, 'system') AS plan
+           p.status, p.lines, p.fees, k.is_confirmed, card_deposit_plan(bt.id, 'system') AS plan
     FROM sales_posting_settings s
     JOIN restaurants r ON r.id = s.restaurant_id
     JOIN bank_transactions bt ON bt.restaurant_id = s.restaurant_id AND bt.amount > 0 AND bt.transaction_date >= s.start_date - 1
       AND bt.excluded_reason IS NULL
     LEFT JOIN card_deposit_postings p ON p.bank_transaction_id = bt.id
+    CROSS JOIN LATERAL (SELECT bool_or(l.state = 'confirmed') AS is_confirmed
+                        FROM deposit_match_links l WHERE l.bank_transaction_id = bt.id) k
     WHERE s.restaurant_id = p_restaurant_id
-      AND (p.status <> 'posted' OR p.released
-        OR EXISTS (SELECT 1 FROM deposit_match_links l JOIN deposit_match_items i ON i.id = l.item_id
-                   WHERE l.bank_transaction_id = bt.id AND l.state = 'confirmed'
-                     AND (p.lines IS NULL OR i.updated_at > p.last_attempt_at - interval '1 hour')))
+      AND (p.needs_check OR p.status NOT IN ('posted', 'person_chose') OR (p.status IS NULL AND k.is_confirmed IS NOT NULL))
   ), reasons AS (
     SELECT x.*, CASE
         WHEN x.plan->>'status' = 'person_chose' THEN NULL
-        WHEN x.plan->>'status' = 'reconciled' THEN 'reconciled'
+        WHEN x.plan->>'status' = 'reconciled' AND x.lines IS NOT NULL THEN 'reconciled'
+        WHEN x.plan->>'status' = 'person_cleared' THEN CASE WHEN x.is_confirmed THEN 'person_cleared' END
         WHEN x.plan->>'action' IN ('post', 'reverse') THEN
           CASE WHEN card_deposit_is_frozen(x.id) THEN 'closed_month' WHEN x.status = 'error' THEN 'error' END
         WHEN x.status = 'amount_changed' AND NOT x.is_set THEN 'amount_changed'
-        WHEN x.lines IS NULL AND x.plan->>'reason' IN ('crosses_start', 'check_fee', 'check_match', 'no_account') THEN x.plan->>'reason'
+        WHEN x.lines IS NULL AND x.plan->>'reason' IN ('crosses_start', 'check_fee', 'check_match', 'no_account', 'source_off') THEN x.plan->>'reason'
+        WHEN NOT x.is_set AND x.is_confirmed AND x.plan->>'reason' = 'before_start' THEN 'before_start'
+        WHEN NOT x.is_set AND NOT x.is_confirmed THEN 'suggested'
       END AS why
     FROM lines x
   )
   SELECT x.id, bank_txn_entry_day(x.transaction_date, x.timezone), x.description, x.amount, x.why,
-         (SELECT sum(y.credit) FROM jsonb_to_recordset(x.lines) AS y(credit numeric)),
+         (SELECT sum(y.credit) FROM jsonb_to_recordset(x.lines) AS y(kind text, credit numeric) WHERE y.kind = 'card'),
          (SELECT sum(i.expected_amount) FROM deposit_match_items i
           WHERE i.id IN (SELECT l.item_id FROM deposit_match_links l WHERE l.bank_transaction_id = x.id AND l.state = 'confirmed'
                          UNION SELECT k::uuid FROM jsonb_object_keys(COALESCE(x.fees, '{}')) k)),
@@ -551,6 +579,53 @@ BEGIN
   ORDER BY x.transaction_date DESC, x.id
   LIMIT 90;
 END $$;
+
+-- ---------------------------------------------------------------------------
+-- A change makes the deposit due
+-- ---------------------------------------------------------------------------
+
+CREATE FUNCTION public.mark_card_deposit_check()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'bank_transactions' THEN
+    UPDATE card_deposit_postings SET needs_check = true WHERE bank_transaction_id = NEW.id AND NOT needs_check;
+  ELSIF TG_TABLE_NAME = 'deposit_match_items' THEN
+    UPDATE card_deposit_postings p SET needs_check = true
+    FROM deposit_match_links l
+    WHERE l.item_id = NEW.id AND p.bank_transaction_id = l.bank_transaction_id AND NOT p.needs_check;
+  ELSE
+    UPDATE card_deposit_postings SET needs_check = true
+    WHERE bank_transaction_id = COALESCE(NEW.bank_transaction_id, OLD.bank_transaction_id) AND NOT needs_check;
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER mark_card_deposit_check AFTER UPDATE ON public.bank_transactions
+  FOR EACH ROW WHEN ((OLD.category_id, OLD.is_categorized, OLD.is_split, OLD.is_transfer, OLD.amount, OLD.status, OLD.excluded_reason, OLD.is_reconciled)
+    IS DISTINCT FROM (NEW.category_id, NEW.is_categorized, NEW.is_split, NEW.is_transfer, NEW.amount, NEW.status, NEW.excluded_reason, NEW.is_reconciled))
+  EXECUTE FUNCTION public.mark_card_deposit_check();
+CREATE TRIGGER mark_card_deposit_check AFTER UPDATE ON public.deposit_match_items
+  FOR EACH ROW WHEN ((OLD.expected_amount, OLD.received_amount, OLD.fee_amount, OLD.status)
+    IS DISTINCT FROM (NEW.expected_amount, NEW.received_amount, NEW.fee_amount, NEW.status))
+  EXECUTE FUNCTION public.mark_card_deposit_check();
+CREATE TRIGGER mark_card_deposit_check AFTER INSERT OR UPDATE OR DELETE ON public.deposit_match_links
+  FOR EACH ROW EXECUTE FUNCTION public.mark_card_deposit_check();
+
+-- Two deposits pay one day, and the month of one of them closes: the other one can
+-- take the fee that did not post. The queue only: the close holds the period lock.
+CREATE FUNCTION public.mark_deposits_of_closed_month()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  INSERT INTO deposit_match_due (restaurant_id, sale_date)
+  SELECT DISTINCT i.restaurant_id, i.business_date
+  FROM bank_transactions bt
+  JOIN deposit_match_links l ON l.bank_transaction_id = bt.id AND l.state = 'confirmed'
+  JOIN deposit_match_items i ON i.id = l.item_id
+  WHERE bt.restaurant_id = NEW.restaurant_id AND bt.transaction_date >= NEW.period_start AND bt.transaction_date < NEW.period_end + 2
+    AND EXISTS (SELECT 1 FROM deposit_match_links o WHERE o.item_id = l.item_id AND o.id <> l.id AND o.state = 'confirmed');
+  RETURN NULL;
+END $$;
+CREATE TRIGGER mark_deposits_of_closed_month AFTER INSERT OR UPDATE ON public.fiscal_periods
+  FOR EACH ROW WHEN (NEW.is_closed) EXECUTE FUNCTION public.mark_deposits_of_closed_month();
 
 -- ---------------------------------------------------------------------------
 -- The match refresh and the bank rules must respect a posted deposit
@@ -602,30 +677,47 @@ BEGIN
   SELECT ARRAY(SELECT DISTINCT l.id FROM groups g JOIN walk w ON w.root = g.root JOIN rule_links l ON l.item_id = w.item_id WHERE g.is_kept),
          ARRAY(SELECT g.root FROM groups g JOIN posted p ON p.id = g.root WHERE NOT g.is_kept AND NOT p.is_manual)
     INTO v_keep, v_released;
-  UPDATE card_deposit_postings SET released = true WHERE bank_transaction_id = ANY (v_released) AND NOT released;
+  UPDATE card_deposit_postings SET released = true, needs_check = true WHERE bank_transaction_id = ANY (v_released) AND NOT released;
   RETURN v_keep;
 END $$;
 
 -- True while a deposit rule can still match this bank line. A bank rule and the AI
--- leave it: the sale is already in the books. The line waits when it fits an open
--- sales day, or 1 day at most when no match refresh read it.
+-- leave it: the sale is already in the books. The line waits when
+--   its entry reversed, or a person cleared it. The owner sees it on the list.
+--   it has a match with a day from the start date.
+--   it fits open sales days. This is the same test as in the refresh.
+--   no refresh read it yet, 1 day at most.
 CREATE FUNCTION public.bank_line_waits_for_deposit(p_transaction_id uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER COST 10000 SET search_path TO 'public', 'pg_temp' AS $$
   SELECT EXISTS (
+    SELECT 1 FROM card_deposit_postings p
+    WHERE p.bank_transaction_id = p_transaction_id AND p.status IN ('amount_changed', 'person_cleared')
+  ) OR EXISTS (
     SELECT 1
     FROM bank_transactions bt
     JOIN sales_posting_settings s ON s.restaurant_id = bt.restaurant_id
     JOIN restaurants rs ON rs.id = bt.restaurant_id
     JOIN deposit_match_rules r ON r.restaurant_id = bt.restaurant_id AND r.connected_bank_id = bt.connected_bank_id AND r.active
       AND (r.descriptor_pattern IS NULL OR bt.description ~* r.descriptor_pattern)
+    CROSS JOIN LATERAL (
+      -- The sales days whose window has this line.
+      SELECT bool_or(i.computed_at > bt.created_at) AS is_read
+      FROM deposit_match_items i
+      WHERE i.rule_id = r.id AND i.business_date BETWEEN bt.transaction_date::date - 30 AND bt.transaction_date::date
+        AND bt.transaction_date >= deposit_match_lag_window_start(i.business_date, r.lag_days_min)
+        AND bt.transaction_date < deposit_match_lag_window_end(i.business_date, r.lag_days_max)) d
     WHERE bt.id = p_transaction_id AND bt.amount > 0 AND bt.is_transfer IS NOT TRUE
       AND bank_txn_entry_day(bt.transaction_date, rs.timezone) >= s.start_date
       AND (
-        EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.bank_transaction_id = bt.id)
+        EXISTS (SELECT 1 FROM deposit_match_links l JOIN deposit_match_items i ON i.id = l.item_id
+                WHERE l.bank_transaction_id = bt.id AND i.business_date >= s.start_date)
         OR (bt.created_at > now() - interval '1 day'
-            AND NOT EXISTS (SELECT 1 FROM deposit_match_items i WHERE i.rule_id = r.id AND i.computed_at > bt.created_at))
+            AND NOT EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.bank_transaction_id = bt.id)
+            AND NOT COALESCE(d.is_read,
+              -- No sales day is near: a later refresh of any day read the line.
+              EXISTS (SELECT 1 FROM deposit_match_items i WHERE i.rule_id = r.id AND i.computed_at > bt.created_at)))
         OR EXISTS (
-          -- One open day, or 2 or 3 open days in a row: the same groups as the refresh.
+          -- One open day, or 2 or 3 open days in a row.
           SELECT 1
           FROM deposit_match_items a
           CROSS JOIN generate_series(0, 2) AS n
@@ -633,19 +725,57 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER COST 10000 SET search_path 
             SELECT count(*) AS days, sum(b.expected_amount) AS total FROM deposit_match_items b
             WHERE b.rule_id = r.id AND b.business_date BETWEEN a.business_date AND a.business_date + n AND b.expected_amount > 0
               AND NOT EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.item_id = b.id AND l.state = 'confirmed')) g
-          CROSS JOIN LATERAL (SELECT GREATEST(r.amount_tolerance, g.total * r.amount_tolerance_pct) AS tolerance) t
           WHERE a.rule_id = r.id AND a.business_date BETWEEN bt.transaction_date::date - 30 AND bt.transaction_date::date
-            AND g.days = n + 1
+            AND a.business_date + n >= s.start_date AND g.days = n + 1
             AND bt.transaction_date >= deposit_match_lag_window_start(a.business_date, r.lag_days_min)
             AND bt.transaction_date < deposit_match_lag_window_end(a.business_date + n, r.lag_days_max)
-            AND g.total - bt.amount BETWEEN g.total * r.fee_pct_min / 100.0 - t.tolerance AND g.total * r.fee_pct_max / 100.0 + t.tolerance)
+            AND CASE WHEN r.settlement = 'gross'
+                  THEN abs(g.total - bt.amount) <= GREATEST(r.amount_tolerance, g.total * r.amount_tolerance_pct)
+                  ELSE g.total - bt.amount BETWEEN g.total * r.fee_pct_min / 100.0 AND g.total * r.fee_pct_max / 100.0 END)
       ));
 $$;
+
+-- The expected deposits of a rule. A day with more refunds than card sales gives a
+-- negative amount, and the processor takes it from the next deposit. So the next day
+-- with enough sales takes the refunds, and the refund day has 0. The 7 days before
+-- p_start make the result the same for each range.
+CREATE FUNCTION public.deposit_match_expected(p_pos_source text, p_restaurant_id uuid, p_start date, p_end date, p_config jsonb)
+RETURNS TABLE (business_date date, expected_amount numeric, row_count integer)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_day   record;
+  v_carry numeric := 0;
+  v_held  jsonb := '[]';
+BEGIN
+  FOR v_day IN
+    SELECT d.* FROM deposit_match_dispatch(p_pos_source, p_restaurant_id, p_start - 7, p_end, p_config) d ORDER BY d.business_date
+  LOOP
+    IF v_day.expected_amount + v_carry < 0 THEN
+      v_carry := v_carry + v_day.expected_amount;
+      v_held  := v_held || jsonb_build_object('d', v_day.business_date, 'a', v_day.expected_amount, 'n', v_day.row_count);
+      CONTINUE;
+    END IF;
+    RETURN QUERY SELECT x.d, 0::numeric, x.n FROM jsonb_to_recordset(v_held) AS x(d date, n integer) WHERE x.d >= p_start;
+    IF v_day.business_date >= p_start THEN
+      business_date := v_day.business_date; expected_amount := v_day.expected_amount + v_carry; row_count := v_day.row_count;
+      RETURN NEXT;
+    END IF;
+    v_carry := 0;
+    v_held  := '[]';
+  END LOOP;
+  -- No later day took these refunds yet.
+  RETURN QUERY SELECT x.d, x.a, x.n FROM jsonb_to_recordset(v_held) AS x(d date, a numeric, n integer) WHERE x.d >= p_start;
+END $$;
 
 DO $$
 DECLARE
   f constant regprocedure := 'public.refresh_deposit_matches(uuid, date, date)';
 BEGIN
+  PERFORM replace_in_function(f, $o$  v_piece           numeric;
+$o$, $n$  v_piece           numeric;
+  v_keep            uuid[];
+  v_held            uuid[];
+$n$);
   -- The refresh also runs as a cron job or as the service role. A user still needs
   -- both capabilities.
   PERFORM replace_in_function(f, $o$  IF NOT (
@@ -654,15 +784,32 @@ BEGIN
     PERFORM public.ledger_assert_access(p_restaurant_id, 'view:banking');
   ELSIF NOT (
     public.user_has_capability(p_restaurant_id, 'view:banking')$n$);
+  -- The same refusal code as in each other function that writes.
+  PERFORM replace_in_function(f, $o$      p_restaurant_id;
+  END IF;
+$o$, $n$      p_restaurant_id USING ERRCODE = '42501';
+  END IF;
+$n$);
   PERFORM replace_in_function(f, $o$  FOR v_rule IN
     SELECT * FROM public.deposit_match_rules$o$, $n$  PERFORM pg_advisory_xact_lock(public.deposit_match_lock_key(p_restaurant_id));
+  PERFORM set_config('deposit_match.failed', '', true);
+  -- Lock the bank lines in id order, as each other writer does. Without this, the
+  -- links below lock them in the order of the match.
+  PERFORM 1 FROM public.bank_transactions bt
+  WHERE bt.restaurant_id = p_restaurant_id AND bt.amount > 0
+    AND bt.connected_bank_id IN (SELECT r.connected_bank_id FROM public.deposit_match_rules r WHERE r.restaurant_id = p_restaurant_id AND r.active)
+    AND bt.transaction_date >= p_start_date - 10 AND bt.transaction_date < p_end_date + 45
+  ORDER BY bt.id FOR KEY SHARE;
+  -- The lines that the rule sweep skipped, because they wait.
+  v_held := ARRAY(
+    SELECT bt.id FROM public.bank_transactions bt
+    WHERE bt.restaurant_id = p_restaurant_id AND bt.amount > 0 AND bt.is_categorized IS NOT TRUE AND bt.is_split IS NOT TRUE
+      AND bt.rules_evaluated_at > '-infinity'
+      AND bt.transaction_date >= p_start_date - 10 AND bt.transaction_date < p_end_date + 45
+      AND public.bank_line_waits_for_deposit(bt.id));
 
   FOR v_rule IN
     SELECT * FROM public.deposit_match_rules$n$);
-  PERFORM replace_in_function(f, $o$  v_piece           numeric;
-$o$, $n$  v_piece           numeric;
-  v_keep            uuid[];
-$n$);
   PERFORM replace_in_function(f, $o$      DELETE FROM public.deposit_match_links l
       USING public.deposit_match_items i$o$, $n$      -- A bank that is offline sends no new lines, so its links stay. The links of a
       -- posted deposit stay while the amounts agree.
@@ -674,6 +821,34 @@ $n$);
         AND l.method = 'auto'
         AND v_bank.status = 'connected' AND v_bank.data_current_through IS NOT NULL
         AND NOT (l.id = ANY(v_keep));$n$);
+  PERFORM replace_in_function(f, $o$FROM public.deposit_match_dispatch($o$, $n$FROM public.deposit_match_expected($n$);
+  PERFORM replace_in_function(f, $o$        IF v_received > 0 THEN
+          IF v_diff BETWEEN$o$, $n$        IF v_received = 0 AND v_item.expected_amount = 0 THEN
+          v_status := 'matched'; v_reason := 'refund_carried'; v_fee := 0;
+        ELSIF v_received > 0 THEN
+          IF v_diff BETWEEN$n$);
+  PERFORM replace_in_function(f, $o$      SET status = 'incomplete', status_reason = 'rule_error', computed_at = now()
+      WHERE rule_id = v_rule.id
+        AND (id = ANY(v_scope_items)
+             OR (v_scope_items IS NULL AND business_date BETWEEN p_start_date AND p_end_date));
+    END;
+  END LOOP;
+$o$, $n$      SET status = 'incomplete', status_reason = 'rule_error', computed_at = now()
+      WHERE rule_id = v_rule.id
+        AND (id = ANY(v_scope_items)
+             OR (v_scope_items IS NULL AND business_date BETWEEN p_start_date AND p_end_date));
+      -- The cron job reads this, and keeps the days in its queue.
+      PERFORM set_config('deposit_match.failed', 'yes', true);
+    END;
+  END LOOP;
+
+  -- The wait of these lines ended. The rule sweep must read them again.
+  UPDATE public.bank_transactions SET rules_evaluated_at = '-infinity'
+  WHERE id IN (
+    SELECT bt.id FROM public.bank_transactions bt
+    WHERE bt.id = ANY(v_held) AND bt.is_categorized IS NOT TRUE AND NOT public.bank_line_waits_for_deposit(bt.id)
+    ORDER BY bt.id FOR NO KEY UPDATE SKIP LOCKED);
+$n$);
 
   -- Package 1 owns these two functions. Only one condition is new in each.
   PERFORM replace_in_function('public.apply_rules_to_bank_transactions_internal(uuid, integer, boolean)'::regprocedure,
@@ -701,6 +876,8 @@ DECLARE
   v_from       date;
   v_day        date;
   v_days       date[];
+  v_due        date[];
+  v_failed     boolean;
   v_count      integer := 0;
   v_started    timestamptz := clock_timestamp();
 BEGIN
@@ -724,11 +901,39 @@ BEGIN
         AND b.data_current_through >= (deposit_match_business_days_after(i.business_date, r.lag_days_max) + 1)::timestamp AT TIME ZONE 'UTC';
       -- Delete the queue before the read of the payments.
       WITH gone AS (DELETE FROM deposit_match_due d WHERE d.restaurant_id = v_restaurant RETURNING d.sale_date)
-      SELECT array_agg(DISTINCT sale_date) INTO v_days FROM gone WHERE sale_date < v_from;
-      FOREACH v_day IN ARRAY COALESCE(v_days, '{}') LOOP
+      SELECT COALESCE(array_agg(DISTINCT sale_date), '{}') INTO v_due FROM gone;
+      -- Also the older days that got a bank line after their last refresh.
+      v_days := ARRAY(
+        SELECT x FROM unnest(v_due) x WHERE x < v_from
+        UNION
+        SELECT i.business_date
+        FROM deposit_match_items i
+        JOIN sales_posting_settings s ON s.restaurant_id = i.restaurant_id
+        JOIN deposit_match_rules r ON r.id = i.rule_id AND r.active
+        JOIN bank_transactions bt ON bt.restaurant_id = i.restaurant_id AND bt.connected_bank_id = r.connected_bank_id
+          AND bt.amount > 0 AND bt.created_at > i.computed_at
+          AND bt.transaction_date >= deposit_match_lag_window_start(i.business_date, r.lag_days_min)
+          AND bt.transaction_date < deposit_match_lag_window_end(i.business_date, r.lag_days_max)
+        WHERE i.restaurant_id = v_restaurant AND i.business_date >= s.start_date - 3 AND i.business_date < v_from
+          AND NOT EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.item_id = i.id AND l.state = 'confirmed')
+        ORDER BY 1);
+      v_failed := false;
+      FOREACH v_day IN ARRAY v_days LOOP
         PERFORM refresh_deposit_matches(v_restaurant, v_day, v_day);
+        v_failed := v_failed OR current_setting('deposit_match.failed', true) = 'yes';
       END LOOP;
       PERFORM refresh_deposit_matches(v_restaurant, v_from, CURRENT_DATE);
+      v_failed := v_failed OR current_setting('deposit_match.failed', true) = 'yes';
+      IF v_failed THEN
+        -- The refresh catches its own error. Try these days again in the next run.
+        INSERT INTO deposit_match_due (restaurant_id, sale_date) SELECT v_restaurant, x FROM unnest(v_due) x;
+        RAISE WARNING 'refresh_due_deposit_matches: %: the refresh of a rule failed', v_restaurant;
+      END IF;
+      -- A sales day can change with the same expected amount, for example when its register goes off.
+      UPDATE card_deposit_postings p SET needs_check = true
+      FROM deposit_match_items i JOIN deposit_match_links l ON l.item_id = i.id
+      WHERE i.restaurant_id = v_restaurant AND i.business_date = ANY (v_due)
+        AND p.bank_transaction_id = l.bank_transaction_id AND NOT p.needs_check;
       v_count := v_count + 1;
     EXCEPTION WHEN query_canceled OR OTHERS THEN
       RAISE WARNING 'refresh_due_deposit_matches: %: %', v_restaurant, SQLERRM;
@@ -742,7 +947,7 @@ DECLARE f record;
 BEGIN
   FOR f IN SELECT p.oid::regprocedure AS sig, p.proname FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
-             'deposit_match_lock_key', 'card_deposit_is_frozen', 'card_deposit_lines', 'card_deposit_plan', 'card_deposit_set_by_rule', '_post_card_deposit',
+             'deposit_match_lock_key', 'card_deposit_is_frozen', 'card_deposit_lines', 'card_deposit_amounts', 'card_deposit_plan', 'mark_card_deposit_check', 'mark_deposits_of_closed_month', 'deposit_match_expected', 'card_deposit_set_by_rule', '_post_card_deposit',
              'keep_posted_deposit_links', 'bank_line_waits_for_deposit', 'get_card_deposits_to_check', 'refresh_card_deposit_balances', 'refresh_due_deposit_matches', 'post_card_deposits', 'post_due_card_deposits',
              'get_deposits_categorized_as_sales')
   LOOP

@@ -43,7 +43,7 @@ CREATE TABLE public.pos_sales_days (
   sale_date           date NOT NULL,
   pos_source          text NOT NULL,
   status              text NOT NULL CHECK (status IN
-    ('new', 'posted', 'empty', 'not_selected', 'waiting_source', 'waiting_setup', 'waiting_acceptance', 'waiting_difference', 'waiting_closed_month', 'error')),
+    ('new', 'posted', 'empty', 'not_selected', 'waiting_source', 'waiting_setup', 'waiting_acceptance', 'waiting_difference', 'waiting_reconciled', 'waiting_closed_month', 'error')),
   message             text,
   difference          numeric(14,2) NOT NULL DEFAULT 0,
   totals              jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -78,9 +78,13 @@ CREATE TABLE public.card_deposit_postings (
   fees                jsonb NOT NULL DEFAULT '{}'::jsonb,
   -- The match refresh deleted the link, because the amounts no longer agree.
   released            boolean NOT NULL DEFAULT false,
+  -- The match, the sales day or the bank line changed. Cron reads only these rows.
+  needs_check         boolean NOT NULL DEFAULT false,
   last_attempt_at     timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX idx_card_deposit_postings_restaurant ON public.card_deposit_postings (restaurant_id);
+CREATE INDEX idx_card_deposit_postings_check ON public.card_deposit_postings (bank_transaction_id)
+  WHERE needs_check OR status IN ('error', 'no_account');
 
 -- A sales day that posted again. Its deposit match is due. Append only.
 CREATE TABLE public.deposit_match_due (

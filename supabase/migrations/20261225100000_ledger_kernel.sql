@@ -79,8 +79,9 @@ BEGIN
   EXECUTE v_new;
 END $$;
 
--- One connected_banks row is one bank account: its identity is the
--- institution plus the account mask (connected_banks_identity_uniq).
+-- Each bank or card links to one ledger account. Two rows for one account can
+-- share the link. The older PDF import puts many accounts in one shared
+-- 'Manual Upload' row, so that row must not get a link.
 ALTER TABLE public.connected_banks
   ADD COLUMN ledger_account_id uuid,
   ADD CONSTRAINT connected_banks_ledger_account_fkey

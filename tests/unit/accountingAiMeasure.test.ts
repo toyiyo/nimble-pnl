@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { measureMonth, formatReport, type MeasureInput, type MeasureLine } from '../../supabase/functions/_shared/accounting/aiMeasure';
-import { resolveReportPath } from '../../dev-tools/measure-ai-lib';
+import { assertLocalDatabase, resolveReportPath } from '../../dev-tools/measure-ai-lib';
 
 const accounts = [
   { id: 'food', code: '5100', name: 'Food Cost', type: 'cogs', description: null, needsPerson: false, isBank: false },
@@ -89,4 +89,11 @@ describe('resolveReportPath', () => {
     expect(resolveReportPath('/work/reports/r.txt', '/work/repo', '/work/repo')).toBe('/work/reports/r.txt');
     expect(resolveReportPath('../repo-reports/r.txt', '/work/repo', '/work/repo')).toBe('/work/repo-reports/r.txt');
   });
+});
+
+describe('assertLocalDatabase', () => {
+  it.each(['postgresql://postgres:postgres@127.0.0.1:54322/postgres', 'postgresql://postgres@localhost/postgres'])(
+    'accepts %s', (url) => expect(() => assertLocalDatabase(url)).not.toThrow());
+  it.each(['postgresql://postgres@db.example.com/postgres', 'postgresql://postgres@localhost/postgres?host=db.example.com'])(
+    'refuses %s', (url) => expect(() => assertLocalDatabase(url)).toThrow(/on this machine/));
 });

@@ -1,7 +1,7 @@
 -- Package 6: reconcile one account to the ledger. Criteria R1 to R9 and C8 of
 -- docs/accounting/packages/06-reconcile-close.md. Invented data only.
 BEGIN;
-SELECT plan(66);
+SELECT plan(68);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -178,6 +178,13 @@ SELECT set_reconciliation_lines_cleared(pg_temp.rec('2025-01-15','ac03'), ARRAY[
 SELECT lives_ok($$SELECT finish_bank_reconciliation(pg_temp.rec('2025-01-15','ac03'))$$, 'a card with interest completes');
 SELECT is((SELECT l.debit_amount FROM journal_entries e JOIN journal_entry_lines l ON l.journal_entry_id = e.id
            WHERE e.reference_id = pg_temp.rec('2025-01-15','ac03') AND l.account_id = '86a00000-0000-0000-0000-00000000ac06'), 12.00, 'the card interest is a cost');
+
+-- R10: an old automatic adjustment shows in the list with its own type
+SELECT post_journal_entry('86a00000-0000-0000-0000-0000000000a1', '2025-01-17', 'old adjustment', pg_temp.lines(33), 'reconciliation_adjustment');
+SELECT start_bank_reconciliation('86a00000-0000-0000-0000-0000000000c1','2025-01-31',1300,0,0);
+SELECT is((SELECT l ->> 'reference_type' FROM jsonb_array_elements(get_bank_reconciliation(pg_temp.rec('2025-01-31')) -> 'lines') l WHERE l ->> 'description' = 'old adjustment'),
+  'reconciliation_adjustment', 'an old automatic adjustment shows in the list');
+SELECT is((get_bank_reconciliation(pg_temp.rec('2025-01-31')) ->> 'adjustment_count')::int, 1, 'the detail counts the automatic adjustments');
 
 -- C8: clients cannot write the state
 SET LOCAL role TO authenticated;

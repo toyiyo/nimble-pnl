@@ -1,7 +1,7 @@
--- Package 6: close and reopen a month. Criteria C1 to C8 of
+-- Package 6: close and reopen a month. Criteria C1 to C9 of
 -- docs/accounting/packages/06-reconcile-close.md. Invented data only.
 BEGIN;
-SELECT plan(42);
+SELECT plan(51);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -107,7 +107,7 @@ SELECT pg_temp.login(1);
 
 -- C5, C6: close and reopen
 SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-17','{"uncategorized":"Two small lines","clearing_accounts":"Paid in February","depreciation":"Posted at year end"}') ->> 'action', 'closed', 'the owner closes the month');
-SELECT is(pg_temp.closed(), '2025-01-01..2025-01-31', 'the close uses the whole month');
+SELECT is(pg_temp.closed(), '1900-01-01..2024-12-31 2025-01-01..2025-01-31', 'the close uses the whole month and closes the empty time before it');
 SELECT is((SELECT new_values -> 'reasons' ->> 'clearing_accounts' FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000a1' AND event_type = 'period_closed'), 'Paid in February', 'the reasons go to the history');
 SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01') ->> 'action', 'unchanged', 'a second close changes nothing');
 SELECT throws_ok($$SELECT pg_temp.post('2025-01-31','late',1)$$, 'LG002', NULL, 'the closed month refuses an entry');
@@ -122,15 +122,42 @@ SELECT is(reopen_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01
 SELECT replace_journal_entry('86b00000-0000-0000-0000-0000000000a1','2025-01-10','january sale','[{"account_id":"86b00000-0000-0000-0000-00000000ac02","debit":90},{"account_id":"86b00000-0000-0000-0000-00000000ac04","credit":90}]','test',NULL,'january sale');
 SELECT is(pg_temp.item('2025-01-01','reconciliations'), 'open 1', 'a changed reconciled line opens the item');
 
--- C7: rows of a different shape
+-- C7: rows of a different shape, in the other restaurant. It has no bank.
+SELECT pg_temp.login(2);
+CREATE FUNCTION pg_temp.closed_b() RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(period_start || '..' || period_end, ' ' ORDER BY period_start)
+  FROM fiscal_periods WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000b1' AND is_closed $$;
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at, closed_by) VALUES
-  ('86b00000-0000-0000-0000-0000000000a1', '2024-01-01', '2024-03-31', true, '2024-04-05 12:00+00', '86b00000-0000-0000-0000-000000000001'),
-  ('86b00000-0000-0000-0000-0000000000a1', '2024-06-20', '2024-07-10', true, now(), NULL);
-SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2024-02-01','Test split');
-SELECT is(pg_temp.closed(), '2024-01-01..2024-01-31 2024-03-01..2024-03-31 2024-06-20..2024-07-10', 'a reopen of one month keeps the other months of the quarter closed');
-SELECT is((SELECT closed_at FROM fiscal_periods WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000a1' AND period_start = '2024-03-01'), '2024-04-05 12:00+00'::timestamptz, 'the split keeps the close date');
-SELECT lives_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2024-07-01')$$, 'a month with no activity closes without a reason');
-SELECT is(pg_temp.closed(), '2024-01-01..2024-01-31 2024-03-01..2024-03-31 2024-06-20..2024-06-30 2024-07-01..2024-07-31', 'a close of a month with a part closed gives no overlap');
+  ('86b00000-0000-0000-0000-0000000000b1', '2024-01-01', '2024-03-31', true, '2024-04-05 12:00+00', '86b00000-0000-0000-0000-000000000002');
+SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-03-01','Test split');
+SELECT is(pg_temp.closed_b(), '2024-01-01..2024-02-29', 'a reopen of one month keeps the other months of the quarter closed');
+SELECT is((SELECT closed_at FROM fiscal_periods WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000b1' AND is_closed), '2024-04-05 12:00+00'::timestamptz, 'the split keeps the close date');
+INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed) VALUES
+  ('86b00000-0000-0000-0000-0000000000b1', '2024-06-20', '2024-07-10', true);
+SELECT lives_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-07-01')$$, 'a month with no activity closes without a reason');
+SELECT is(pg_temp.closed_b(), '1900-01-01..2023-12-31 2024-01-01..2024-02-29 2024-03-01..2024-06-19 2024-06-20..2024-06-30 2024-07-01..2024-07-31',
+  'a close gives no overlap and closes each empty day before the month');
+
+-- C9: months close in order and reopen in the opposite order
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  ('86b00000-0000-0000-0000-00000000bc01', '86b00000-0000-0000-0000-0000000000b1', '1000', 'Cash', 'asset', 'cash', 'debit'),
+  ('86b00000-0000-0000-0000-00000000bc04', '86b00000-0000-0000-0000-0000000000b1', '4000', 'Sales', 'revenue', 'sales', 'credit')
+ON CONFLICT (restaurant_id, account_code) DO NOTHING;
+SELECT post_journal_entry('86b00000-0000-0000-0000-0000000000b1', d, 'sale',
+  '[{"account_id":"86b00000-0000-0000-0000-00000000bc01","debit":5},{"account_id":"86b00000-0000-0000-0000-00000000bc04","credit":5}]', 'test')
+FROM unnest(ARRAY['2024-08-10','2024-09-10','2024-11-10']::date[]) d;
+SELECT throws_like($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-11-01')$$, '%2024-08, 2024-09%', 'a close names the earlier open months with entries');
+SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-11-01')$$, 'LG065', NULL, 'a close after an open month is refused');
+SELECT is((SELECT count(*)::int FROM get_close_checklist('86b00000-0000-0000-0000-0000000000b1','2024-11-01', true)), 18, 'the checklist of the earlier months has six items for each month');
+SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-11-01','{}', true) -> 'months', '["2024-08-01", "2024-09-01", "2024-11-01"]'::jsonb, 'one action closes the earlier months');
+SELECT is((SELECT count(*)::int FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000b1' AND event_type = 'period_closed' AND new_values ->> 'period_start' >= '2024-08-01'), 3, 'each closed month has its own history row');
+SELECT throws_ok($$SELECT post_journal_entry('86b00000-0000-0000-0000-0000000000b1','2024-10-10','x','[{"account_id":"86b00000-0000-0000-0000-00000000bc01","debit":5},{"account_id":"86b00000-0000-0000-0000-00000000bc04","credit":5}]','test')$$, 'LG002', NULL, 'an empty month before a closed month refuses an entry');
+SELECT throws_like($$SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-09-01','x')$$, '%2024-10, 2024-11%', 'a reopen names the later closed months');
+SELECT throws_ok($$SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-09-01','x')$$, 'LG065', NULL, 'a reopen before a closed month is refused');
+SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-11-01','x');
+SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-10-01','x');
+SELECT lives_ok($$SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-09-01','x')$$, 'the months reopen from the last to the first');
+SELECT pg_temp.login(1);
 
 -- C8: clients cannot write the periods
 SET LOCAL role TO authenticated;

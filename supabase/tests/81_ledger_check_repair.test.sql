@@ -1,7 +1,7 @@
 -- Tests for the ledger check and the repair.
 -- Design: docs/accounting/packages/01-ledger.md. Invented data only.
 BEGIN;
-SELECT plan(27);
+SELECT plan(30);
 SET LOCAL role TO postgres;
 -- u('101') is the test id 8e000000-0000-0000-0000-000000000101.
 CREATE FUNCTION pg_temp.u(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
@@ -120,7 +120,16 @@ SELECT is((SELECT count(*)::int FROM repair_ledger(pg_temp.u('a1'), pg_temp.rows
 SELECT is((SELECT e FROM snapshot), (SELECT count(*) FROM journal_entries), 'a NULL confirm changes nothing');
 
 -- confirm
-SELECT is((SELECT count(*)::int FROM repair_ledger(pg_temp.u('a1'), pg_temp.rows(), true) WHERE result = 'done'), 7, 'confirm fixes seven rows');
+SELECT is(pg_temp.err($$SELECT * FROM repair_ledger(pg_temp.u('a1'), pg_temp.rows(), true)$$), 'LG043', 'a confirm needs the token of a preview');
+CREATE TEMP TABLE token AS SELECT max(preview_token) AS t FROM repair_ledger(pg_temp.u('a1'), pg_temp.rows());
+UPDATE bank_transaction_splits SET segment_id = NULL, amount = amount + CASE WHEN amount = 4 THEN 1 ELSE -1 END WHERE transaction_id = pg_temp.u('107');
+SELECT is(pg_temp.err($$SELECT * FROM repair_ledger(pg_temp.u('a1'), pg_temp.rows(), true, (SELECT t FROM token))$$), 'LG043', 'a stale preview is refused');
+INSERT INTO ledger_segments (id, restaurant_id, name) VALUES (pg_temp.u('5e1'), pg_temp.u('a1'), 'Brand One');
+UPDATE bank_transaction_splits SET amount = CASE WHEN amount = 5 AND category_id = pg_temp.u('ac06') THEN 4 ELSE 6 END, segment_id = pg_temp.u('5e1') WHERE transaction_id = pg_temp.u('107');
+CREATE FUNCTION pg_temp.confirm() RETURNS SETOF text LANGUAGE sql AS $$
+  SELECT result FROM repair_ledger(pg_temp.u('a1'), pg_temp.rows(), true, (SELECT max(preview_token) FROM repair_ledger(pg_temp.u('a1'), pg_temp.rows()))) $$;
+SELECT is((SELECT count(*)::int FROM pg_temp.confirm() result WHERE result = 'done'), 7, 'confirm fixes seven rows');
+SELECT is((SELECT count(*)::int FROM journal_entries e JOIN journal_entry_lines l ON l.journal_entry_id = e.id WHERE e.reference_id = pg_temp.u('107') AND l.segment_id = pg_temp.u('5e1')), 2, 'the repair keeps the brand of each split part');
 SELECT results_eq($$SELECT issue, k FROM pg_temp.report() ORDER BY issue, k$$, $$VALUES ('automatic_adjustment'::text, 'e666'::text), ('no_entry', '109'), ('no_entry', '110'), ('no_entry', '190'), ('not_balanced', 'e777')$$, 'only the rows that need a person or an open month stay');
 SELECT results_eq($$SELECT pg_temp.active('102'), pg_temp.active('103'), pg_temp.active('104'), pg_temp.active('105'), pg_temp.active('106'), pg_temp.active('107'), pg_temp.active('888')$$, $$VALUES (1, 1, 1, 1, 0, 1, 0)$$, 'each line has the correct number of active entries');
 -- Supplies: 101, 102, 103, 104, 105 at 10, 107 at 4, the manual 7, the adjustment 5. Repairs: 107 at 6, 112 at 10.
@@ -128,7 +137,7 @@ SELECT results_eq($$SELECT pg_temp.bal('ac06'), pg_temp.bal('ac07')$$, $$VALUES 
 SELECT is((SELECT count(*)::int FROM chart_of_accounts WHERE restaurant_id = pg_temp.u('a1') AND is_active AND current_balance <> compute_account_balance(id)), 0, 'the cached account balances are current');
 SELECT ok((SELECT count(*) > 0 FROM ledger_history WHERE restaurant_id = pg_temp.u('a1') AND event_type = 'repaired'), 'the history shows the repair');
 SELECT lives_ok($$SET CONSTRAINTS ALL IMMEDIATE$$, 'the repaired entries pass the commit check');
-SELECT is((SELECT count(*)::int FROM repair_ledger(pg_temp.u('a1'), pg_temp.rows(), true) WHERE result = 'done'), 0, 'a second run does nothing');
+SELECT is((SELECT count(*)::int FROM pg_temp.confirm() result WHERE result = 'done'), 0, 'a second run does nothing');
 
 -- access: owners only
 SELECT pg_temp.login('2');
@@ -153,7 +162,7 @@ SELECT pg_temp.login('3');
 SELECT is(pg_temp.err($$SELECT * FROM get_ledger_check(pg_temp.u('a1'))$$), '42501', 'a manager is refused: the check is for owners');
 SELECT is((SELECT count(*)::int FROM unnest(ARRAY[
   'get_ledger_check(uuid)',
-  'repair_ledger(uuid,jsonb,boolean)']) f WHERE has_function_privilege('anon', f, 'execute')), 0, 'the anonymous role cannot execute these functions');
+  'repair_ledger(uuid,jsonb,boolean,text)']) f WHERE has_function_privilege('anon', f, 'execute')), 0, 'the anonymous role cannot execute these functions');
 SELECT is(to_regprocedure('backfill_bank_transaction_journal_entries()')::text, NULL, 'the repair replaces the old backfill function');
 
 SELECT * FROM finish();

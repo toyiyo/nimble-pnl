@@ -133,42 +133,23 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 
   FROM bank_transactions bt WHERE bt.id = p_transaction_id;
 $$;
 
--- p_rows: rows of get_ledger_check, [{issue, bank_transaction_id,
--- journal_entry_id}]. A row that the check does not list now is ignored.
--- The default is a preview, and a preview writes nothing. The action is:
+-- What the repair does with each row. It writes nothing. The action is:
 --   post          post the entry that is not there
 --   replace       reverse the active entries and post the correct one
 --   reverse       reverse the active entries
 --   closed_month  the entry is in a closed month: reopen it first
 --   needs_person  the data does not say what is correct
-CREATE FUNCTION public.repair_ledger(p_restaurant_id uuid, p_rows jsonb, p_confirm boolean DEFAULT false)
+CREATE FUNCTION public.ledger_repair_plan(p_restaurant_id uuid, p_rows jsonb)
 RETURNS TABLE (bank_transaction_id uuid, journal_entry_id uuid, issues text[], action text,
-               entry_date date, lines jsonb, result text)
+               entry_date date, lines jsonb, active_entries uuid[])
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 #variable_conflict use_column
 DECLARE
-  v_row     record;
-  v_txn     bank_transactions%ROWTYPE;
-  v_active  uuid[];
-  v_dates   date[];
-  v_parts   jsonb;
-  v_entry   uuid;
-  v_changed boolean := false;
+  v_row   record;
+  v_txn   bank_transactions%ROWTYPE;
+  v_dates date[];
+  v_parts jsonb;
 BEGIN
-  PERFORM ledger_assert_owner(p_restaurant_id);
-  IF p_rows IS NULL OR jsonb_typeof(p_rows) <> 'array' THEN
-    RAISE EXCEPTION 'p_rows must be the rows of get_ledger_check';
-  END IF;
-  IF jsonb_array_length(p_rows) > 500 THEN
-    RAISE EXCEPTION 'p_rows must contain 500 rows or fewer, got %', jsonb_array_length(p_rows);
-  END IF;
-  -- Lock all bank lines before the check reads them.
-  IF p_confirm THEN
-    PERFORM ledger_lock_bank_lines(ARRAY(
-      SELECT bt.id FROM jsonb_to_recordset(p_rows) AS x(bank_transaction_id uuid)
-      JOIN bank_transactions bt ON bt.id = x.bank_transaction_id AND bt.restaurant_id = p_restaurant_id));
-  END IF;
-
   FOR v_row IN
     SELECT c.bank_transaction_id AS txn_id,
            CASE WHEN c.bank_transaction_id IS NULL THEN c.journal_entry_id END AS entry_id,
@@ -185,66 +166,117 @@ BEGIN
     journal_entry_id    := v_row.entry_id;
     issues              := v_row.issues;
     lines               := NULL;
-    v_txn               := NULL;
 
     IF v_row.txn_id IS NULL THEN
-      v_active := ARRAY[v_row.entry_id];
+      active_entries := ARRAY[v_row.entry_id];
       action := CASE WHEN 'bank_line_gone' = ANY (v_row.issues) THEN 'reverse' ELSE 'needs_person' END;
     ELSE
       SELECT * INTO v_txn FROM bank_transactions WHERE id = v_row.txn_id;
-      v_active := ARRAY(SELECT e.entry_id FROM ledger_bank_line_entries(p_restaurant_id, v_txn.id, v_txn.transfer_pair_id) e
-                        ORDER BY e.entry_id);
+      active_entries := ARRAY(
+        SELECT e.entry_id FROM ledger_bank_line_entries(p_restaurant_id, v_txn.id, v_txn.transfer_pair_id) e
+        ORDER BY e.entry_id);
       IF NOT v_txn.is_categorized OR v_txn.excluded_reason IS NOT NULL THEN
         action := 'reverse';
       ELSE
-        action := CASE WHEN cardinality(v_active) = 0 THEN 'post' ELSE 'replace' END;
+        action := CASE WHEN cardinality(active_entries) = 0 THEN 'post' ELSE 'replace' END;
         -- A reconciled line is settled. A person decides.
         v_parts := CASE WHEN v_txn.is_reconciled THEN NULL ELSE ledger_expected_parts(v_txn.id) END;
-        BEGIN
-          lines := ledger_category_lines(p_restaurant_id, v_txn.amount, v_parts, v_txn.id);
-          PERFORM ledger_account_for_bank(v_txn.connected_bank_id);
-        EXCEPTION WHEN SQLSTATE 'LG001' OR SQLSTATE 'LG004' OR SQLSTATE 'LG007' THEN
-          lines := NULL;
-        END;
-        IF lines IS NULL OR v_parts IS NULL THEN
+        IF v_parts IS NOT NULL THEN
+          BEGIN
+            lines := ledger_category_lines(p_restaurant_id, v_txn.amount, v_parts, v_txn.id);
+            PERFORM ledger_account_for_bank(v_txn.connected_bank_id);
+          EXCEPTION WHEN SQLSTATE 'LG001' OR SQLSTATE 'LG004' OR SQLSTATE 'LG007' THEN
+            lines := NULL;
+          END;
+        END IF;
+        IF lines IS NULL THEN
           action := 'needs_person';
-          lines  := NULL;
         END IF;
       END IF;
     END IF;
 
     entry_date := v_row.day;
-    v_dates := ARRAY(SELECT je.entry_date FROM journal_entries je WHERE je.id = ANY (v_active)) || v_row.day;
+    v_dates := ARRAY(SELECT je.entry_date FROM journal_entries je WHERE je.id = ANY (active_entries)) || v_row.day;
     IF action <> 'needs_person' AND EXISTS (
       SELECT 1 FROM fiscal_periods fp JOIN unnest(v_dates) AS d(day) ON d.day BETWEEN fp.period_start AND fp.period_end
       WHERE fp.restaurant_id = p_restaurant_id AND fp.is_closed) THEN
       action := 'closed_month';
     END IF;
+    RETURN NEXT;
+  END LOOP;
+END $$;
 
-    result := 'preview';
-    IF p_confirm THEN
-      IF action IN ('needs_person', 'closed_month') THEN
-        result := 'skipped';
-      ELSE
-        BEGIN
-          IF action = 'reverse' THEN
-            FOREACH v_entry IN ARRAY v_active LOOP
-              PERFORM ledger_reverse_bank_entry(v_entry, 'Ledger repair', 'system', true);
-            END LOOP;
-          ELSE
-            PERFORM post_bank_transaction_entry(v_txn.id, lines, NULL, 'system', true);
-          END IF;
-          PERFORM log_ledger_event(p_restaurant_id, 'repaired',
-            CASE WHEN v_row.txn_id IS NULL THEN 'journal_entry' ELSE 'bank_transaction' END,
-            COALESCE(v_row.txn_id, v_row.entry_id), NULL,
-            jsonb_build_object('issues', v_row.issues, 'action', action), 'Ledger repair', 'system');
-          result := 'done';
-          v_changed := true;
-        EXCEPTION WHEN OTHERS THEN
-          -- One bad row must not stop the others. The caller sees the reason.
-          result := SQLERRM;
-        END;
-      END IF;
+-- p_rows: rows of get_ledger_check, [{issue, bank_transaction_id,
+-- journal_entry_id}]. A row that the check does not list now is ignored.
+-- The default is a preview, and a preview writes nothing. Each preview row has
+-- the same preview_token. A confirm needs that token. If the data changed after
+-- the preview, the token is different and the function raises LG043.
+CREATE FUNCTION public.repair_ledger(
+  p_restaurant_id uuid, p_rows jsonb, p_confirm boolean DEFAULT false, p_preview_token text DEFAULT NULL)
+RETURNS TABLE (bank_transaction_id uuid, journal_entry_id uuid, issues text[], action text,
+               entry_date date, lines jsonb, result text, preview_token text)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+#variable_conflict use_column
+DECLARE
+  v_confirm boolean := COALESCE(p_confirm, false);
+  v_plan    jsonb;
+  v_row     record;
+  v_entry   uuid;
+  v_changed boolean := false;
+BEGIN
+  PERFORM ledger_assert_owner(p_restaurant_id);
+  IF p_rows IS NULL OR jsonb_typeof(p_rows) <> 'array' THEN
+    RAISE EXCEPTION 'p_rows must be the rows of get_ledger_check';
+  END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN
+    RAISE EXCEPTION 'p_rows must contain 500 rows or fewer, got %', jsonb_array_length(p_rows);
+  END IF;
+  -- Lock all bank lines before the plan reads them.
+  IF v_confirm THEN
+    PERFORM ledger_lock_bank_lines(ARRAY(
+      SELECT bt.id FROM jsonb_to_recordset(p_rows) AS x(bank_transaction_id uuid)
+      JOIN bank_transactions bt ON bt.id = x.bank_transaction_id AND bt.restaurant_id = p_restaurant_id));
+  END IF;
+
+  SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.bank_transaction_id, p.journal_entry_id), '[]'::jsonb)
+    INTO v_plan FROM ledger_repair_plan(p_restaurant_id, p_rows) p;
+  preview_token := md5(p_restaurant_id::text || v_plan::text);
+  IF v_confirm AND p_preview_token IS DISTINCT FROM preview_token THEN
+    RAISE EXCEPTION 'The data changed after the preview, or there was no preview. Look at the preview again'
+      USING ERRCODE = 'LG043';
+  END IF;
+
+  FOR v_row IN
+    SELECT * FROM jsonb_to_recordset(v_plan) AS x(bank_transaction_id uuid, journal_entry_id uuid, issues text[],
+      action text, entry_date date, lines jsonb, active_entries uuid[])
+  LOOP
+    bank_transaction_id := v_row.bank_transaction_id;
+    journal_entry_id    := v_row.journal_entry_id;
+    issues              := v_row.issues;
+    action              := v_row.action;
+    entry_date          := v_row.entry_date;
+    lines               := NULLIF(v_row.lines, 'null'::jsonb);
+    result              := CASE WHEN v_confirm THEN 'skipped' ELSE 'preview' END;
+
+    IF v_confirm AND action NOT IN ('needs_person', 'closed_month') THEN
+      BEGIN
+        IF action = 'reverse' THEN
+          FOREACH v_entry IN ARRAY v_row.active_entries LOOP
+            PERFORM ledger_reverse_bank_entry(v_entry, 'Ledger repair', 'system', true);
+          END LOOP;
+        ELSE
+          PERFORM post_bank_transaction_entry(v_row.bank_transaction_id, lines, NULL, 'system', true);
+        END IF;
+        PERFORM log_ledger_event(p_restaurant_id, 'repaired',
+          CASE WHEN v_row.bank_transaction_id IS NULL THEN 'journal_entry' ELSE 'bank_transaction' END,
+          COALESCE(v_row.bank_transaction_id, v_row.journal_entry_id), NULL,
+          jsonb_build_object('issues', v_row.issues, 'action', action), 'Ledger repair', 'system');
+        result := 'done';
+        v_changed := true;
+      EXCEPTION WHEN OTHERS THEN
+        -- One bad row must not stop the others. The caller sees the reason.
+        result := SQLERRM;
+      END;
     END IF;
     RETURN NEXT;
   END LOOP;
@@ -257,7 +289,9 @@ END $$;
 -- The repair replaces the old backfill.
 DROP FUNCTION public.backfill_bank_transaction_journal_entries();
 
-REVOKE ALL ON FUNCTION public.ledger_assert_owner(uuid), public.ledger_expected_parts(uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.ledger_assert_owner(uuid), public.ledger_expected_parts(uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.get_ledger_check(uuid), public.repair_ledger(uuid, jsonb, boolean) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.get_ledger_check(uuid), public.repair_ledger(uuid, jsonb, boolean) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.ledger_assert_owner(uuid), public.ledger_expected_parts(uuid),
+  public.ledger_repair_plan(uuid, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ledger_assert_owner(uuid), public.ledger_expected_parts(uuid),
+  public.ledger_repair_plan(uuid, jsonb) TO service_role;
+REVOKE ALL ON FUNCTION public.get_ledger_check(uuid), public.repair_ledger(uuid, jsonb, boolean, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_ledger_check(uuid), public.repair_ledger(uuid, jsonb, boolean, text) TO authenticated, service_role;

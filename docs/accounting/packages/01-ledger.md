@@ -73,6 +73,15 @@ Details that a caller must know:
 A batch must lock all its rows first. If it takes the period between two rows,
 it can deadlock with a close (counterfactual `PeriodBeforeRows`).
 
+**One exception.** A signed-in owner or manager can send a REST `DELETE` for many
+bank lines. The row trigger then takes the period between two rows. No code in this
+repository does that: the app deletes one line directly, or calls the RPCs, which lock
+all rows first. If a person does it during a close, PostgreSQL stops one of the two
+transactions with a deadlock error. The books stay correct.
+
+**The entry description** is the bank description, not `merchant_name`. The older
+3-argument categorize used `merchant_name` first.
+
 ### 3.2 The writers (migration `20261226011000`)
 
 One function builds the category lines: `ledger_category_lines`. Categorize,
@@ -146,9 +155,10 @@ refuses a line of a transfer and a line with a matched expense.
 The older connector makes the sixth. The older bank sync makes the last. The page is
 Financial Statements, "Check ledger". It shows the repair preview too.
 
-`repair_ledger(restaurant_id, rows, confirm = false)` takes those rows. The
+`repair_ledger(restaurant_id, rows, confirm = false, preview_token = NULL)` takes those rows. The
 default is a preview, and a preview writes nothing. The app never sends
-`confirm = true`. The repair skips a closed month. It asks for a person when the
+`confirm = true`. A confirm needs the `preview_token` of the current preview. If the
+data changed, the repair raises `LG043`. The repair skips a closed month. It asks for a person when the
 data does not say what is correct: a reconciled line, an inactive category, a
 manual entry, or an automatic adjustment.
 
@@ -272,7 +282,7 @@ TypeError: Cannot read properties of undefined (reading 'select')
 |---|---|
 | `dev-tools/accounting-db.sh test` | 280 of 280 files pass |
 | `tlc.sh all specs/tla/ledger-bank-posting` | 10/10 configs |
-| `dev-tools/ledger-race.sh` | 10 of 10 checks |
+| `dev-tools/ledger-race.sh` | 12 of 12 checks |
 | Vitest, all files | 15040 pass, 2 skipped |
 | `npm run typecheck`, `npm run lint` | rc=0 |
 | Playwright: income statement, balance sheet, expense match, auto-link, bank delete | 5 of 5 pass |

@@ -118,9 +118,11 @@ ON CONFLICT (id) DO UPDATE SET
 -- First call: runs the backfill once against every fixture above.
 -- ---------------------------------------------------------------------------
 CREATE FUNCTION pg_temp.repair_all() RETURNS TABLE (restaurant_id uuid, action text, result text) LANGUAGE sql AS $$
-  SELECT r.id, x.action, x.result
-  FROM unnest(ARRAY['00000000-0000-0000-0000-000000000810', '00000000-0000-0000-0000-000000000820']::uuid[]) AS r(id)
-  CROSS JOIN LATERAL repair_ledger(r.id, COALESCE((SELECT jsonb_agg(to_jsonb(c)) FROM get_ledger_check(r.id) c), '[]'), true) x $$;
+  WITH fault AS (
+    SELECT r.id, COALESCE((SELECT jsonb_agg(to_jsonb(c)) FROM get_ledger_check(r.id) c), '[]') AS rows
+    FROM unnest(ARRAY['00000000-0000-0000-0000-000000000810', '00000000-0000-0000-0000-000000000820']::uuid[]) AS r(id))
+  SELECT f.id, x.action, x.result FROM fault f
+  CROSS JOIN LATERAL repair_ledger(f.id, f.rows, true, (SELECT max(p.preview_token) FROM repair_ledger(f.id, f.rows) p)) x $$;
 CREATE TEMP TABLE backfill_call_1 AS SELECT * FROM pg_temp.repair_all();
 
 -- ---------------------------------------------------------------------------

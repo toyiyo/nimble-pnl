@@ -52,6 +52,18 @@ export const exportToCSV = (options: CSVExportOptions): void => {
 };
 
 /**
+ * Makes a text cell safe. A spreadsheet runs a cell that starts with
+ * = + - @ as a formula. A quote before the text stops that. A number in text
+ * form, for example "-50.00", stays the same.
+ */
+export const csvSafeCell = (value: string | number | null | undefined): string | number => {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') return value;
+  if (/^-?[\d,]*\.?\d+$/.test(value)) return value;
+  return /^\s*[=+\-@]|^[\t\r]/.test(value) ? `'${value}` : value;
+};
+
+/**
  * Generates a standardized CSV filename with timestamp
  * @param prefix - File prefix (e.g., "inventory_audit", "pos_sales")
  * @param suffix - Optional suffix (e.g., date range)

@@ -50,6 +50,8 @@ SELECT throws_ok($$UPDATE journal_entries SET entry_date='2026-01-01' WHERE refe
 SELECT throws_ok($$DELETE FROM journal_entries WHERE reference_id='88000000-0000-0000-0000-0000000000e1'$$, 'LG006', NULL, 'a delete of a posted entry fails for the table owner');
 SELECT throws_ok($$UPDATE journal_entry_lines SET debit_amount=1 WHERE debit_amount=50$$, 'LG006', NULL, 'an update of a line fails for the table owner');
 SELECT throws_ok($$DELETE FROM journal_entry_lines WHERE debit_amount=50$$, 'LG006', NULL, 'a delete of a line fails for the table owner');
+SET CONSTRAINTS ALL IMMEDIATE; -- TRUNCATE refuses a table that has open deferred checks
+SET CONSTRAINTS ALL DEFERRED;
 SELECT throws_ok($$TRUNCATE journal_entry_lines$$, 'LG006', NULL, 'a truncate fails');
 SELECT throws_ok($$UPDATE journal_entries SET reversed_by_entry_id=(SELECT id FROM journal_entries WHERE reference_id='88000000-0000-0000-0000-0000000000e2') WHERE reference_id='88000000-0000-0000-0000-0000000000e1'$$, 'LG006', NULL, 'the link must point to the reversal of this entry');
 SELECT lives_ok($$SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE reference_id='88000000-0000-0000-0000-0000000000e1'),'x')$$, 'the kernel can still set the link');
@@ -97,8 +99,8 @@ SET LOCAL role TO postgres;
 -- C14: cascade
 INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES ('88000000-0000-0000-0000-0000000000a1','tips_payable','88000000-0000-0000-0000-00000000ac03');
 UPDATE connected_banks SET ledger_account_id='88000000-0000-0000-0000-00000000ac01' WHERE id='88000000-0000-0000-0000-0000000000c1';
-SELECT throws_ok($$DO $d$ BEGIN DELETE FROM chart_of_accounts WHERE id='88000000-0000-0000-0000-00000000ac02'; SET CONSTRAINTS ALL IMMEDIATE; END $d$$$, '23503', NULL, 'an account with posted lines cannot be deleted');
-SELECT lives_ok($$DO $d$ BEGIN DELETE FROM restaurants WHERE id='88000000-0000-0000-0000-0000000000a1'; SET CONSTRAINTS ALL IMMEDIATE; END $d$$$, 'a restaurant with a ledger can be deleted');
+SELECT throws_ok($t$DO $d$ BEGIN DELETE FROM chart_of_accounts WHERE id='88000000-0000-0000-0000-00000000ac02'; SET CONSTRAINTS ALL IMMEDIATE; END $d$$t$, '23503', NULL, 'an account with posted lines cannot be deleted');
+SELECT lives_ok($t$DO $d$ BEGIN DELETE FROM restaurants WHERE id='88000000-0000-0000-0000-0000000000a1'; SET CONSTRAINTS ALL IMMEDIATE; END $d$$t$, 'a restaurant with a ledger can be deleted');
 SELECT is((SELECT count(*)::int FROM ledger_history WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1') + (SELECT count(*)::int FROM journal_entries WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1') + (SELECT count(*)::int FROM journal_entry_lines WHERE account_id::text LIKE '88000000%'), 0, 'the cascade deletes the ledger and the history');
 
 SELECT * FROM finish();

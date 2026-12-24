@@ -335,15 +335,33 @@ BEGIN
   ORDER BY 1, f.column_order;
 END $$;
 
+-- The API returns a maximum of 1000 rows (max_rows). A report with many
+-- accounts and brands is longer. One JSON value has no such limit.
+CREATE FUNCTION public.get_income_statement_by_segment_json(p_restaurant_id uuid, p_start date, p_end date)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.line_order, r.account_code, r.column_order), '[]'::jsonb)
+  FROM get_income_statement_by_segment(p_restaurant_id, p_start, p_end) r;
+$$;
+
+CREATE FUNCTION public.get_segment_export_json(p_restaurant_id uuid, p_start date, p_end date, p_layout_id uuid DEFAULT NULL)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.row_order, r.column_order), '[]'::jsonb)
+  FROM get_segment_export(p_restaurant_id, p_start, p_end, p_layout_id) r;
+$$;
+
 REVOKE ALL ON FUNCTION
   public.get_income_statement_by_segment(uuid, date, date),
   public.get_segment_export(uuid, date, date, uuid),
+  public.get_income_statement_by_segment_json(uuid, date, date),
+  public.get_segment_export_json(uuid, date, date, uuid),
   public.ledger_default_export_layout(),
   public.ledger_export_layout_error(jsonb)
 FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION
   public.get_income_statement_by_segment(uuid, date, date),
   public.get_segment_export(uuid, date, date, uuid),
+  public.get_income_statement_by_segment_json(uuid, date, date),
+  public.get_segment_export_json(uuid, date, date, uuid),
   public.ledger_default_export_layout(),
   public.ledger_export_layout_error(jsonb)
 TO authenticated, service_role;

@@ -21,6 +21,7 @@ import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
 import { SupplierSuggestion } from "./SupplierSuggestion";
+import { TransactionSegmentField } from "@/components/ledger-segments/TransactionSegmentField";
 import { SearchableSupplierSelector } from "@/components/SearchableSupplierSelector";
 import { useSuppliers } from "@/hooks/useSuppliers";
 import { toast } from "sonner";
@@ -342,6 +343,12 @@ export function TransactionDetailSheet({
               </div>
             )}
           </div>
+
+          <TransactionSegmentField
+            key={transaction.id}
+            restaurantId={selectedRestaurant?.restaurant_id}
+            transactionId={transaction.id}
+          />
 
           <Separator />
 

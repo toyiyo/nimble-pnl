@@ -1,0 +1,152 @@
+import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
+
+import { Input } from '@/components/ui/input';
+
+import {
+  useSegmentAccounts, useSegmentCandidates, useSegmentRules, useSetAccountSegment, useSetItemSegment, useSetRuleSegment,
+  type LedgerSegment,
+} from '@/hooks/useLedgerSegments';
+
+import { PanelState } from './PanelState';
+import { SegmentSelect } from './SegmentSelect';
+
+/** The lists show this number of rows. The search finds the other rows. */
+const MAX_ROWS = 100;
+
+interface SourcePanelProps {
+  restaurantId: string;
+  segments: readonly LedgerSegment[];
+}
+
+interface SearchListProps {
+  intro: string;
+  search: string;
+  onSearch: (value: string) => void;
+  placeholder: string;
+  count: number;
+  children: ReactNode;
+}
+
+function SearchList({ intro, search, onSearch, placeholder, count, children }: SearchListProps) {
+  return (
+    <div className="space-y-4">
+      <p className="text-[13px] text-muted-foreground">{intro}</p>
+      <Input
+        type="search"
+        aria-label={placeholder}
+        placeholder={placeholder}
+        value={search}
+        onChange={(event) => onSearch(event.target.value)}
+        className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg"
+      />
+      {children}
+      {count >= MAX_ROWS && (
+        <p className="text-[13px] text-muted-foreground">The list shows the first {MAX_ROWS} rows. Use the search to find more.</p>
+      )}
+    </div>
+  );
+}
+
+function SourceRow({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
+  return (
+    <li className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-border/40 bg-background p-3">
+      <div className="min-w-0">
+        <p className="truncate text-[14px] font-medium text-foreground">{title}</p>
+        {detail && <p className="truncate text-[13px] text-muted-foreground">{detail}</p>}
+      </div>
+      {children}
+    </li>
+  );
+}
+
+export function SegmentItemsPanel({ restaurantId, segments }: SourcePanelProps) {
+  const [search, setSearch] = useState('');
+  const { data = [], isLoading, error } = useSegmentCandidates(restaurantId, useDeferredValue(search.trim()));
+  const setItem = useSetItemSegment(restaurantId);
+  return (
+    <SearchList
+      intro="Set a register category first. Then set the items that differ from their category."
+      search={search} onSearch={setSearch} placeholder="Search register items" count={data.length}
+    >
+      <PanelState isLoading={isLoading} error={error} isEmpty={data.length === 0} emptyText="No register items in the last 90 days.">
+        <ul className="space-y-2">
+          {data.map((item) => (
+            <SourceRow
+              key={`${item.match_type}:${item.match_value}`}
+              title={item.label}
+              detail={item.match_type === 'category' ? 'Category' : `Item${item.pos_category ? ` in ${item.pos_category}` : ''}`}
+            >
+              <SegmentSelect
+                segments={segments} noneLabel="Not set" ariaLabel={`Assignment of ${item.label}`}
+                value={item.is_set ? item.segment_id : undefined}
+                onChange={(segmentId) => setItem.mutate({ item, segmentId })}
+              />
+            </SourceRow>
+          ))}
+        </ul>
+      </PanelState>
+    </SearchList>
+  );
+}
+
+export function SegmentAccountsPanel({ restaurantId, segments }: SourcePanelProps) {
+  const [search, setSearch] = useState('');
+  const { data, isLoading, error } = useSegmentAccounts(restaurantId);
+  const setAccount = useSetAccountSegment(restaurantId);
+  const rows = useMemo(() => {
+    const text = search.trim().toLowerCase();
+    return (data ?? [])
+      .filter((account) => `${account.account_code} ${account.account_name}`.toLowerCase().includes(text))
+      .slice(0, MAX_ROWS);
+  }, [data, search]);
+  return (
+    <SearchList
+      intro="An account uses this default only if no user, rule or register item sets the line."
+      search={search} onSearch={setSearch} placeholder="Search accounts" count={rows.length}
+    >
+      <PanelState isLoading={isLoading} error={error} isEmpty={rows.length === 0} emptyText="No accounts found.">
+        <ul className="space-y-2">
+          {rows.map((account) => (
+            <SourceRow key={account.id} title={account.account_name} detail={account.account_code}>
+              <SegmentSelect
+                segments={segments} noneLabel="Shared" allowShared={false} ariaLabel={`Default of ${account.account_name}`}
+                value={account.default_segment_id}
+                onChange={(segmentId) => setAccount.mutate({ id: account.id, segmentId: segmentId ?? null })}
+              />
+            </SourceRow>
+          ))}
+        </ul>
+      </PanelState>
+    </SearchList>
+  );
+}
+
+export function SegmentRulesPanel({ restaurantId, segments }: SourcePanelProps) {
+  const [search, setSearch] = useState('');
+  const { data, isLoading, error } = useSegmentRules(restaurantId);
+  const setRule = useSetRuleSegment(restaurantId);
+  const rows = useMemo(() => {
+    const text = search.trim().toLowerCase();
+    return (data ?? []).filter((rule) => rule.rule_name.toLowerCase().includes(text)).slice(0, MAX_ROWS);
+  }, [data, search]);
+  return (
+    <SearchList
+      intro="A rule wins over a register item and over an account default."
+      search={search} onSearch={setSearch} placeholder="Search rules" count={rows.length}
+    >
+      <PanelState isLoading={isLoading} error={error} isEmpty={rows.length === 0} emptyText="No active category rules found.">
+        <ul className="space-y-2">
+          {rows.map((rule) => (
+            <SourceRow key={rule.id} title={rule.rule_name}>
+              <SegmentSelect
+                segments={segments} noneLabel="Not set" allowShared={false} ariaLabel={`Assignment of the rule ${rule.rule_name}`}
+                value={rule.segment_id}
+                onChange={(segmentId) => setRule.mutate({ id: rule.id, segmentId: segmentId ?? null })}
+              />
+            </SourceRow>
+          ))}
+        </ul>
+      </PanelState>
+    </SearchList>
+  );
+}

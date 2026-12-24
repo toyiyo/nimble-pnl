@@ -19,7 +19,7 @@ describe('buildSegmentIncomeStatement', () => {
   it('returns the lines by brand, the shares and the months that are not divided', async () => {
     const supabase = client(report);
     const result = await buildSegmentIncomeStatement(supabase, 'r1', '2026-03-01', '2026-05-31');
-    expect(supabase.rpc).toHaveBeenCalledWith('get_income_statement_by_segment', {
+    expect(supabase.rpc).toHaveBeenCalledWith('get_income_statement_by_segment_json', {
       p_restaurant_id: 'r1', p_start: '2026-03-01', p_end: '2026-05-31',
     });
     expect(result.lines).toEqual([
@@ -31,7 +31,7 @@ describe('buildSegmentIncomeStatement', () => {
 
   it('raises the error of the database', async () => {
     await expect(buildSegmentIncomeStatement(client(null, { message: 'no access' }), 'r1', '2026-03-01', '2026-03-31'))
-      .rejects.toThrow('get_income_statement_by_segment failed: no access');
+      .rejects.toThrow('get_income_statement_by_segment_json failed: no access');
   });
 });
 

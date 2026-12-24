@@ -1,0 +1,239 @@
+import { useState } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
+
+import { AlertTriangle, Download, Settings2 } from 'lucide-react';
+
+import { useToast } from '@/hooks/use-toast';
+import {
+  SEGMENT_KIND_LABELS, segmentKind, useExportLayouts, useLedgerSegments, useSegmentStatement,
+} from '@/hooks/useLedgerSegments';
+import { usePermissions } from '@/hooks/usePermissions';
+
+import type { SegmentLine, SegmentStatementData } from '@/lib/accounting/segmentStatement';
+import { toDateOnlyString } from '@/lib/dateOnly';
+import { cn } from '@/lib/utils';
+
+import { SegmentSettingsDialog } from './SegmentSettingsDialog';
+
+const REPORT_ROWS = 'report';
+const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', currencySign: 'accounting' });
+const percent = new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 2 });
+const STICKY = 'sticky left-0 z-10 bg-background px-4 text-left';
+
+function StatementRow({ line, statement, divided }: { line: SegmentLine; statement: SegmentStatementData; divided: boolean }) {
+  if (line.type === 'heading' || line.type === 'blank') {
+    return (
+      <tr>
+        <th scope="row" className={cn(STICKY, 'pt-5 pb-1 text-[13px] font-semibold text-foreground')}>{line.label}</th>
+        <td colSpan={statement.columns.length} />
+      </tr>
+    );
+  }
+  const isTotal = line.type === 'total';
+  return (
+    <tr className={cn(isTotal && 'border-t border-border/40 font-semibold')}>
+      <th scope="row" className={cn(STICKY, 'py-2 text-[14px] text-foreground', isTotal ? 'font-semibold' : 'font-normal')}>
+        {line.code && <span className="mr-2 text-[13px] text-muted-foreground">{line.code}</span>}
+        {line.label}
+      </th>
+      {statement.columns.map((column) => {
+        const cell = line.cells[column.key];
+        const value = divided ? cell?.amount : cell?.direct;
+        return (
+          <td key={column.key} className="whitespace-nowrap px-4 py-2 text-right text-[14px] tabular-nums text-foreground">
+            {money.format(value ?? 0)}
+          </td>
+        );
+      })}
+    </tr>
+  );
+}
+
+function StatementTable({ statement, divided }: { statement: SegmentStatementData; divided: boolean }) {
+  const lines = statement.lines.filter((line) => line.type !== 'not_in_layout');
+  const missing = statement.lines.filter((line) => line.type === 'not_in_layout');
+  return (
+    // The scroll area takes the focus, so a keyboard user can scroll it.
+    <div className="overflow-x-auto rounded-xl border border-border/40" role="region" aria-label="Income statement by column" tabIndex={0}>
+      <table className="w-full border-collapse">
+        <thead>
+          <tr className="border-b border-border/40">
+            <th scope="col" className={cn(STICKY, 'py-3 text-[13px] font-medium text-muted-foreground')}>Line</th>
+            {statement.columns.map((column) => (
+              <th key={column.key} scope="col" className="whitespace-nowrap px-4 py-3 text-right text-[13px] font-semibold text-foreground">
+                {column.name}
+              </th>
+            ))}
+          </tr>
+          {statement.shares.map((share) => (
+            <tr key={share.month} className="border-b border-border/40">
+              <th scope="row" className={cn(STICKY, 'py-2 text-[13px] font-normal text-muted-foreground')}>{share.label}</th>
+              {statement.columns.map((column) => (
+                <td key={column.key} className="px-4 py-2 text-right text-[13px] tabular-nums text-muted-foreground">
+                  {percent.format(share.cells[column.key]?.amount ?? 0)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </thead>
+        <tbody>
+          {lines.map((line) => <StatementRow key={line.order} line={line} statement={statement} divided={divided} />)}
+          {missing.length > 0 && (
+            <StatementRow
+              line={{ order: -1, type: 'heading', code: '', label: 'Not in the layout', cells: {} }}
+              statement={statement} divided={divided}
+            />
+          )}
+          {missing.map((line) => <StatementRow key={line.order} line={line} statement={statement} divided={divided} />)}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Notice({ children }: { children: string }) {
+  return (
+    <div role="status" className="flex items-start gap-2 rounded-lg border border-amber-500/20 bg-amber-500/10 p-2.5">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-foreground" />
+      <p className="text-[13px] text-foreground">{children}</p>
+    </div>
+  );
+}
+
+interface SegmentStatementProps {
+  restaurantId: string;
+  restaurantName: string;
+  dateFrom: Date;
+  dateTo: Date;
+}
+
+export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateTo }: SegmentStatementProps) {
+  const { toast } = useToast();
+  const { hasCapability } = usePermissions();
+  const [divided, setDivided] = useState(true);
+  const [layoutId, setLayoutId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const start = toDateOnlyString(dateFrom);
+  const end = toDateOnlyString(dateTo);
+
+  const segmentsQuery = useLedgerSegments(restaurantId);
+  const segments = segmentsQuery.data ?? [];
+  const { data: layouts = [] } = useExportLayouts(restaurantId);
+  const activeLayoutId = layouts.some((layout) => layout.id === layoutId) ? layoutId : null;
+  const { data: statement, isLoading, error } = useSegmentStatement(restaurantId, start, end, activeLayoutId);
+
+  const canEdit = hasCapability('edit:chart_of_accounts');
+  const kind = SEGMENT_KIND_LABELS[segmentKind(segments)];
+  const problem = segmentsQuery.error ?? error;
+
+  const exportFile = async () => {
+    if (!statement) return;
+    setIsExporting(true);
+    try {
+      const { downloadSegmentWorkbook } = await import('@/lib/accounting/segmentWorkbook');
+      downloadSegmentWorkbook(statement, {
+        title: `Income statement by ${kind.one.toLowerCase()}`, restaurantName, from: start, to: end, divided,
+      });
+    } catch (cause) {
+      toast({
+        title: 'Could not make the Excel file', variant: 'destructive',
+        description: cause instanceof Error ? cause.message : 'Unknown error',
+      });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  let content;
+  if (problem) {
+    content = <p role="alert" className="text-[14px] text-destructive">Could not load the report: {problem.message}</p>;
+  } else if (segmentsQuery.isLoading || isLoading) {
+    content = (
+      <div className="space-y-2" role="status" aria-label="Loading">
+        {['a', 'b', 'c', 'd', 'e'].map((key) => <Skeleton key={key} className="h-10 w-full rounded-lg" />)}
+      </div>
+    );
+  } else if (segments.length === 0 || !statement) {
+    content = (
+      <div className="rounded-xl border border-border/40 bg-muted/30 p-8 text-center">
+        <p className="text-[14px] font-medium text-foreground">This restaurant has no brands</p>
+        <p className="mt-1 text-[13px] text-muted-foreground">
+          {canEdit
+            ? 'Add your brands, locations or departments to see one income statement for each.'
+            : 'The owner or the accountant can add brands, locations or departments.'}
+        </p>
+        {canEdit && (
+          <Button
+            onClick={() => setSettingsOpen(true)}
+            className="mt-4 h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+          >
+            Add a brand
+          </Button>
+        )}
+      </div>
+    );
+  } else {
+    content = (
+      <>
+        {divided && statement.undividedMonths.length > 0 && (
+          <Notice>
+            {`Not divided, because net sales are not positive. The amounts stay in Shared: ${statement.undividedMonths.join(', ')}`}
+          </Notice>
+        )}
+        {statement.lines.some((line) => line.type === 'not_in_layout') && (
+          <Notice>Some accounts are not in this layout. They show at the end of the report and of the Excel file.</Notice>
+        )}
+        <StatementTable statement={statement} divided={divided} />
+      </>
+    );
+  }
+
+  return (
+    <section className="space-y-4" aria-label={`Income statement by ${kind.one.toLowerCase()}`}>
+      {segments.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <Switch id="divide-shared" checked={divided} onCheckedChange={setDivided} className="data-[state=checked]:bg-foreground" />
+            <Label htmlFor="divide-shared" className="text-[14px]">Divide Shared amounts by net sales</Label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            {layouts.length > 0 && (
+              <Select value={activeLayoutId ?? REPORT_ROWS} onValueChange={(value) => setLayoutId(value === REPORT_ROWS ? null : value)}>
+                <SelectTrigger aria-label="Layout" className="h-9 w-48 text-[13px] bg-muted/30 border-border/40 rounded-lg">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={REPORT_ROWS}>Standard rows</SelectItem>
+                  {layouts.map((layout) => <SelectItem key={layout.id} value={layout.id}>{layout.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
+            {canEdit && (
+              <Button variant="outline" onClick={() => setSettingsOpen(true)} className="h-9 px-4 rounded-lg text-[13px] font-medium">
+                <Settings2 className="mr-2 h-4 w-4" />Settings
+              </Button>
+            )}
+            <Button
+              onClick={exportFile} disabled={!statement || !!problem || isExporting}
+              className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+            >
+              <Download className="mr-2 h-4 w-4" />Export to Excel
+            </Button>
+          </div>
+        </div>
+      )}
+      {content}
+      {canEdit && (
+        <SegmentSettingsDialog
+          open={settingsOpen} onOpenChange={setSettingsOpen} restaurantId={restaurantId} segments={segments} start={start} end={end}
+        />
+      )}
+    </section>
+  );
+}

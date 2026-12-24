@@ -58,7 +58,7 @@ async function callRpc<T>(supabase: RpcClient, name: string, args: Record<string
 export async function buildSegmentIncomeStatement(
   supabase: RpcClient, restaurantId: string, startDate: string, endDate: string,
 ): Promise<SegmentIncomeStatement> {
-  const rows = await callRpc<SegmentStatementRow>(supabase, 'get_income_statement_by_segment', {
+  const rows = await callRpc<SegmentStatementRow>(supabase, 'get_income_statement_by_segment_json', {
     p_restaurant_id: restaurantId, p_start: startDate, p_end: endDate,
   });
 

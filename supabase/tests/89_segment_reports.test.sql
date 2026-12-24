@@ -1,6 +1,6 @@
 -- Tests for the income statement by brand: docs/accounting/packages/09-brand.md. Invented data only.
 BEGIN;
-SELECT plan(38);
+SELECT plan(41);
 SET LOCAL role TO postgres;
 
 SELECT has_function('public', 'get_income_statement_by_segment', 'get_income_statement_by_segment exists');
@@ -118,6 +118,8 @@ SELECT is_empty($$
   (SELECT account_id, line_key, column_type, segment_id, amount, direct_amount FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-08-31') WHERE column_type IS NOT NULL
    EXCEPT SELECT account_id, line_key, column_type, segment_id, amount, direct_amount FROM get_income_statement_by_segment(pg_temp.rest(), '2026-03-01', '2026-08-31'))$$,
   'export: the default layout has the same rows and totals as the report');
+SELECT is((SELECT jsonb_array_length(get_segment_export_json(pg_temp.rest(), '2026-03-01', '2026-08-31'))), (SELECT count(*)::int FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-08-31')), 'export: the JSON value has all rows');
+SELECT is((SELECT jsonb_array_length(get_income_statement_by_segment_json(pg_temp.rest(), '2026-03-01', '2026-08-31'))), (SELECT count(*)::int FROM get_income_statement_by_segment(pg_temp.rest(), '2026-03-01', '2026-08-31')), 'report: the JSON value has all rows');
 INSERT INTO ledger_export_layouts (id, restaurant_id, name, definition) VALUES
   ('89100000-0000-0000-0000-0000000000f1', pg_temp.rest(), 'Test layout', jsonb_build_object('version', 1, 'rows', jsonb_build_array(
     jsonb_build_object('type', 'accounts', 'label', 'Labor and marketing', 'code', '20', 'account_ids', jsonb_build_array(pg_temp.a('4'), pg_temp.a('5'))),
@@ -138,7 +140,10 @@ SELECT throws_ok($$SELECT * FROM get_income_statement_by_segment(pg_temp.rest(),
 SELECT throws_ok($$SELECT * FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31')$$, '42501', NULL, 'access: a user of a different restaurant gets no export');
 SELECT set_config('request.jwt.claims', '{"sub":"89100000-0000-0000-0000-000000000003","role":"authenticated"}', true);
 SELECT throws_ok($$SELECT * FROM get_income_statement_by_segment(pg_temp.rest(), '2026-03-01', '2026-03-31')$$, '42501', NULL, 'access: a staff member gets no report');
+SELECT throws_ok($$SELECT get_segment_export_json(pg_temp.rest(), '2026-03-01', '2026-03-31')$$, '42501', NULL, 'access: a staff member gets no JSON export');
 SELECT ok(NOT has_function_privilege('anon', 'get_income_statement_by_segment(uuid,date,date)', 'execute')
+  AND NOT has_function_privilege('anon', 'get_segment_export_json(uuid,date,date,uuid)', 'execute')
+  AND NOT has_function_privilege('anon', 'get_income_statement_by_segment_json(uuid,date,date)', 'execute')
   AND NOT has_function_privilege('anon', 'get_segment_export(uuid,date,date,uuid)', 'execute'), 'access: an anonymous caller has no report function');
 
 SELECT * FROM finish();

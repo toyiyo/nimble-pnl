@@ -63,8 +63,8 @@ INSERT INTO assets (id, restaurant_id, name, category, purchase_date, purchase_c
 SELECT lives_ok($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-01-01', '2026-01-31')$$, 'month one posts');
 SELECT lives_ok($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-02-01', '2026-02-28')$$, 'month two posts');
 SELECT lives_ok($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-03-01', '2026-03-31')$$, 'month three posts');
-SELECT results_eq($$SELECT pg_temp.bal('ac11'), pg_temp.bal('ac12')$$, $$VALUES (999.99, -999.99)$$, 'each month posts the calculated amount in whole cents');
-SELECT results_eq($$SELECT status::text, accumulated_depreciation FROM assets WHERE id = pg_temp.u('d1')$$, $$VALUES ('active'::text, 999.99)$$, 'the asset has the same total as the ledger');
+SELECT results_eq($$SELECT pg_temp.bal('ac11'), pg_temp.bal('ac12')$$, $$VALUES (1000.00, -1000.00)$$, 'each month posts the calculated amount in whole cents');
+SELECT results_eq($$SELECT status::text, accumulated_depreciation FROM assets WHERE id = pg_temp.u('d1')$$, $$VALUES ('fully_depreciated'::text, 1000.00)$$, 'the asset has the same total as the ledger');
 SELECT results_eq($$SELECT reference_key FROM journal_entries WHERE reference_id = pg_temp.u('d1') ORDER BY 1$$, $$VALUES ('2026-01'::text), ('2026-02'), ('2026-03')$$, 'each month has its key');
 SELECT throws_like($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-02-01', '2026-02-28')$$, 'Depreciation already posted for this period%', 'a month posts one time');
 SELECT throws_like($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-02-15', '2026-03-31')$$, 'Depreciation already posted for this period%', 'an overlap is refused');

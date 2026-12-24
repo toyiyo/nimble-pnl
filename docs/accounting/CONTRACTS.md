@@ -240,7 +240,8 @@ get_trial_balance(p_restaurant_id uuid, p_as_of date)
                  debit_balance numeric, credit_balance numeric)
 
 get_general_ledger(p_restaurant_id uuid, p_start date, p_end date,
-                   p_account_id uuid = NULL, p_limit int = 500, p_offset int = 0)
+                   p_account_id uuid = NULL, p_limit int = 500, p_offset int = 0,
+                   p_account_ids uuid[] = NULL)
   RETURNS TABLE (account_id uuid, account_code text, account_name text,
                  journal_entry_id uuid, line_id uuid, entry_number text,
                  entry_date date, description text, reference_type text,

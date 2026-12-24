@@ -212,4 +212,22 @@ npx vitest run (13 files)                  Test Files 8 failed | 5 passed, Tests
 
 ## 6. State on the combined branch
 
-The last full runs are in progress. The next commit adds their output.
+All packages are in this branch. The red state of the review:
+
+```text
+npx vitest run callerAccess edgeFunctionAccess   18 failed | 86 passed
+npx vitest run taxPackage*                       7 failed | 22 passed
+npx vitest run PackageTab                        6 failed
+91_sales_tax_report                              3 of 47 tests fail
+91_tax_package                                   stops at the missing column locked_at; 2 equipment tests fail
+```
+
+The green state:
+
+```text
+dev-tools/accounting-db.sh test            333 of 333 files pass
+npx vitest run (4 shards)                  15641 passed, 2 skipped
+npm run typecheck                          0 errors
+npm run lint                               0 errors
+tlc.sh all specs/tla/ledger-tax-package    5/5 configs matched their EXPECT
+```

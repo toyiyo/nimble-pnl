@@ -88,7 +88,7 @@ function findColumns(header: string[]): Partial<Record<Field, number>> {
 }
 
 interface PayrollTotals extends Omit<NormalizedPayroll, 'departments' | 'totals'> {
-  departments: Map<string, { name: string; cents: Cents; employees: Set<string> }>;
+  departments: Map<string, { name: string; cents: Cents; employees: Set<number> }>;
 }
 
 /** The rows of the screen text: the import needs these columns. */
@@ -130,6 +130,7 @@ export function parseGustoJournal(text: string): PayrollFileResult {
   const fullNames = columnsLike(FULL_NAME);
   const rowName = (row: string[]) => [...nameParts, ...fullNames].map((column) => row[column] ?? '').join(' ').trim();
   const names = new Map<string, string[]>();
+  const personNumbers = new Map<string, number>();
   for (const row of rows.slice(headerIndex + 1)) {
     for (const text of [nameParts.map((column) => row[column] ?? '').join(' '), ...fullNames.map((column) => row[column] ?? '')]) {
       const words = nameWords(text);
@@ -206,9 +207,13 @@ export function parseGustoJournal(text: string): PayrollFileResult {
     };
     payrolls.set(key, payroll);
     const departmentKey = department.toLowerCase();
-    const group = payroll.departments.get(departmentKey) ?? { name: department, cents: emptyCents(), employees: new Set<string>() };
-    // With no name column, each row is one employee.
-    group.employees.add(rowName(row) || `row ${line}`);
+    const group = payroll.departments.get(departmentKey) ?? { name: department, cents: emptyCents(), employees: new Set<number>() };
+    // With no name column, each row is one employee. A row with no pay hides nobody.
+    if (moneyFields.some((field) => amounts[field] !== 0)) {
+      const person = nameWords(rowName(row)).join(' ') || `row ${line}`;
+      if (!personNumbers.has(person)) personNumbers.set(person, personNumbers.size + 1);
+      group.employees.add(personNumbers.get(person) as number);
+    }
     for (const field of moneyFields) group.cents[field] += amounts[field];
     payroll.departments.set(departmentKey, group);
   }
@@ -228,7 +233,7 @@ function toPayroll({ departments, ...payroll }: PayrollTotals): NormalizedPayrol
   for (const { cents } of departments.values()) for (const field of MONEY_FIELDS) totals[field] += cents[field];
   const split = [...departments.values()]
     .sort((a, b) => (a.name < b.name ? -1 : 1))
-    .map(({ name, cents, employees }) => ({ department: name, employee_count: employees.size, ...toAmounts(cents) }));
+    .map(({ name, cents, employees }) => ({ department: name, employees: [...employees], ...toAmounts(cents) }));
   const isSplit = split.length > 1 || split[0].department !== NO_DEPARTMENT;
   return { ...payroll, totals: toAmounts(totals), departments: isSplit ? split : [] };
 }

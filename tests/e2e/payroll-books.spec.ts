@@ -66,8 +66,9 @@ test('import payroll, match the bank lines, and post the month end entry', async
   await page.getByRole('option', { name: 'Add this label to the list' }).click();
   await expect(dialog.getByRole('combobox', { name: 'Front' })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Show the entry' }).click();
-  // The kitchen has one employee. With two departments, the books get no split.
-  await expect(dialog.getByText('All departments: paycheck tips')).toBeVisible();
+  // The kitchen has one employee, so both departments post under one shared line.
+  await expect(dialog.getByText('Other departments: paycheck tips')).toBeVisible();
+  await expect(dialog.getByText('Other departments: wages')).toBeVisible();
   await expect(dialog).not.toContainText('Kitchen');
   await expect(dialog).not.toContainText(PRIVATE);
   await dialog.getByRole('button', { name: 'Post payroll' }).click();

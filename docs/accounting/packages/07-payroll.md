@@ -155,8 +155,13 @@ Tips are not in the estimate.
   that is not in the list goes to "Other departments" until the user maps or adds it.
 - A department that is private, or that has one employee, posts under
   "Other departments". When that line has one person, the smallest department joins it.
-  When no other department is left, the books get no split.
-- `employee_count` is in the request. The books do not keep it.
+- That line has one amount for all the wage types. A salary line with one person would
+  show the pay of that person.
+- `employees` holds a number for each employee with pay, in the order of the file. The
+  numbers show that two departments have the same person. The books do not keep them.
+  A department with no numbers counts as one person.
+- Limit: a payroll with no department split shows its wage types for the full company.
+- The import dialog has the class `ph-no-capture`, because a label can be a name.
 
 ### Privacy
 
@@ -186,6 +191,8 @@ Write: `edit:transactions` and `view:payroll`. Read: `view:transactions` and
 - A payroll payment of the month is in a cost account. A fee is not a payment.
 - Net pay or taxes are open 7 days after the check date. Deductions are open after
   30 days. A paper check can stay open. A restaurant with no bank lines has no such item.
+  An amount does not count when its payable account has a zero balance. A manual entry
+  can clear a deduction that the company keeps. The payroll page still shows it as open.
 - A bank line pays a payroll that somebody undid.
 - The month end decision is out of date.
 - The estimate for the month end is not zero, and the month end entry is missing.

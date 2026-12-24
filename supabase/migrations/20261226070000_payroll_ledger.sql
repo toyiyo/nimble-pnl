@@ -245,12 +245,14 @@ DECLARE
   v_department jsonb;
   v_amounts    jsonb;
   v_split      jsonb := '{}';
-  -- Departments that post under one shared line, and the number of their employees.
+  v_all        jsonb := '[]';
+  -- Departments that post under one shared line, and the numbers of their
+  -- employees. The browser numbers the employees of one file. The numbers show
+  -- that two departments have the same person. The books do not keep them.
   v_shared     jsonb := '[]';
-  v_people     integer := 0;
-  v_count      jsonb;
+  v_people     jsonb := '[]';
+  v_employees  jsonb;
   v_private    boolean;
-  v_listed     text;
   v_name       text;
   v_number     integer := 0;
   v_field      text;
@@ -292,21 +294,23 @@ BEGIN
     IF jsonb_typeof(v_department) <> 'object' THEN
       RAISE EXCEPTION 'The payroll has a field that is not permitted' USING ERRCODE = 'LG001';
     END IF;
-    v_count := v_department->'employee_count';
-    IF v_count IS NOT NULL AND (jsonb_typeof(v_count) <> 'number' OR v_count::text !~ '^\d{1,6}$') THEN
-      RAISE EXCEPTION 'The number of employees is not correct' USING ERRCODE = 'LG001';
+    v_employees := COALESCE(NULLIF(v_department->'employees', 'null'), '[]');
+    IF jsonb_typeof(v_employees) <> 'array' OR EXISTS (
+         SELECT 1 FROM jsonb_array_elements(CASE jsonb_typeof(v_employees) WHEN 'array' THEN v_employees ELSE '[]' END) e
+         WHERE jsonb_typeof(e) <> 'number' OR e::text !~ '^\d{1,6}$') THEN
+      RAISE EXCEPTION 'The employee numbers are not correct' USING ERRCODE = 'LG001';
     END IF;
-    v_amounts := normalize_payroll_amounts(v_department - ARRAY['department', 'employee_count'], format(' of department %s', v_number));
-    v_name := payroll_department_name(p_restaurant_id, v_department->'department');
-    IF v_name = 'Other departments' THEN
+    v_amounts := normalize_payroll_amounts(v_department - ARRAY['department', 'employees'], format(' of department %s', v_number));
+    IF v_department->>'department' = 'Other departments' THEN
+      v_name := 'Other departments';
       v_private := true;
     ELSE
-      SELECT name, is_private INTO v_listed, v_private FROM payroll_departments
-      WHERE restaurant_id = p_restaurant_id AND lower(name) = lower(v_name);
-      IF v_listed IS NULL THEN
+      SELECT name, is_private INTO v_name, v_private FROM payroll_departments
+      WHERE restaurant_id = p_restaurant_id AND lower(name) = lower(btrim(v_department->>'department'));
+      IF v_name IS NULL THEN
+        PERFORM payroll_department_name(p_restaurant_id, v_department->'department');
         RAISE EXCEPTION 'A department is not in the list of this restaurant' USING ERRCODE = 'LG001';
       END IF;
-      v_name := v_listed;
     END IF;
     IF v_split ? v_name OR v_shared @> jsonb_build_array(jsonb_build_object('department', v_name)) THEN
       RAISE EXCEPTION 'The payroll has the same department two times' USING ERRCODE = 'LG001';
@@ -314,40 +318,43 @@ BEGIN
     -- A department with no amounts is not part of the content.
     CONTINUE WHEN NOT EXISTS (SELECT 1 FROM payroll_fields(v_amounts));
     v_amounts := v_amounts || jsonb_build_object('department', v_name);
-    -- The pay of one person does not go to the books as a department.
-    IF v_private OR v_count::text::integer = 1 THEN
+    v_all := v_all || jsonb_build_array(v_amounts);
+    -- The pay of one person does not go to the books as a department. With no
+    -- employee numbers, the department counts as one person.
+    IF v_private OR (SELECT count(DISTINCT e) FROM jsonb_array_elements(v_employees) e) < 2 THEN
       v_shared := v_shared || jsonb_build_array(v_amounts);
-      v_people := v_people + COALESCE(v_count::text::integer, 1);
+      v_people := v_people || v_employees;
     ELSE
       v_split := v_split || jsonb_build_object(v_name, v_amounts);
     END IF;
   END LOOP;
 
-  IF v_shared <> '[]' THEN
-    -- A shared line for one person hides nothing. Add the smallest department.
-    IF v_people < 2 AND v_split <> '{}' THEN
-      SELECT d.key INTO v_name FROM jsonb_each(v_split) d
-      ORDER BY (SELECT COALESCE(sum(abs(w.value::numeric)), 0) FROM jsonb_each_text(d.value->'wages') w), d.key COLLATE "C" LIMIT 1;
-      v_shared := v_shared || jsonb_build_array(v_split->v_name);
-      v_split := v_split - v_name;
-    END IF;
-    -- One line for all the departments is not a split.
-    v_split := CASE WHEN v_split = '{}' THEN '{}' ELSE v_split || jsonb_build_object('Other departments',
-      payroll_sum_amounts(v_shared) || '{"department": "Other departments"}') END;
-  END IF;
-
-  IF v_split <> '{}' OR v_shared <> '[]' THEN
+  IF v_all <> '[]' THEN
     SELECT x.field, sum(x.amount) INTO v_field, v_difference
-    FROM (SELECT f.field, f.amount
-          FROM jsonb_array_elements(CASE WHEN v_split = '{}' THEN v_shared
-                                         ELSE (SELECT jsonb_agg(value) FROM jsonb_each(v_split)) END) d,
-               payroll_fields(d) f
+    FROM (SELECT f.field, f.amount FROM jsonb_array_elements(v_all) d, payroll_fields(d) f
           UNION ALL SELECT f.field, -f.amount FROM payroll_fields(v_totals) f) x
     GROUP BY x.field HAVING sum(x.amount) <> 0 ORDER BY x.field COLLATE "C" LIMIT 1;
     IF v_field IS NOT NULL THEN
       RAISE EXCEPTION 'The departments do not add up to the payroll. The difference in % is %',
         v_field, round(v_difference, 2) USING ERRCODE = 'LG001';
     END IF;
+  END IF;
+
+  IF v_shared <> '[]' THEN
+    -- A shared line for one person hides nothing. Add the smallest department.
+    IF v_split <> '{}' AND (SELECT count(DISTINCT e) FROM jsonb_array_elements(v_people) e) < 2 THEN
+      SELECT d.key INTO v_name FROM jsonb_each(v_split) d
+      ORDER BY (SELECT COALESCE(sum(abs(w.value::numeric)), 0) FROM jsonb_each_text(d.value->'wages') w), d.key COLLATE "C" LIMIT 1;
+      v_shared := v_shared || jsonb_build_array(v_split->v_name);
+      v_split := v_split - v_name;
+    END IF;
+    -- One amount for all the wage types. A type with one person, for example a
+    -- salary, would show the pay of that person.
+    v_amounts := payroll_sum_amounts(v_shared);
+    v_split := v_split || jsonb_build_object('Other departments', v_amounts || jsonb_build_object(
+      'department', 'Other departments',
+      'wages', (SELECT COALESCE(jsonb_object_agg('other', x.total) FILTER (WHERE x.total <> 0), '{}')
+                FROM (SELECT sum(w.value::numeric) AS total FROM jsonb_each_text(v_amounts->'wages') w) x)));
   END IF;
 
   RETURN jsonb_build_object(
@@ -392,7 +399,8 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 
       department text, wages jsonb, paycheck_tips numeric, employer_taxes numeric, employee_taxes numeric,
       employer_contributions numeric, deductions numeric, reimbursements numeric, net_pay numeric)
   ), debits AS (
-    SELECT 1 AS section, d.department, w.key AS label, 'wages' AS role, w.value::numeric AS amount
+    SELECT 1 AS section, d.department,
+           CASE WHEN d.department = 'Other departments' THEN 'wages' ELSE w.key END AS label, 'wages' AS role, w.value::numeric AS amount
       FROM d, jsonb_each_text(d.wages) w
     UNION ALL SELECT 2, department, 'employer taxes', 'employer_taxes', employer_taxes FROM d
     UNION ALL SELECT 3, department, 'employer contributions', 'employee_benefits', employer_contributions FROM d
@@ -584,8 +592,9 @@ END $$;
 -- action: new (preview only) | posted | unchanged | needs_confirm | replaced |
 --         nothing_to_post | needs_choice.
 -- To confirm a change, send back the revision from needs_confirm.
--- needs_choice: an off-cycle payroll with no id has the dates of a payroll in the
--- books. Only the user knows if it is a second payroll. Then send a new id in
+-- needs_choice: an off-cycle payroll has the dates and the totals of a payroll in
+-- the books, and no id proves that it is the same. needs_confirm with
+-- can_be_second = true is the same case with different totals. Only the user knows if it is a second payroll. Then send a new id in
 -- p_new_import_id. A retry with the same id changes nothing.
 CREATE FUNCTION public.import_payroll(
   p_restaurant_id     uuid,
@@ -600,6 +609,7 @@ DECLARE
   v_split      jsonb;
   v_id         uuid;
   v_can_be_second boolean;
+  v_source     uuid;
   v_accounts   uuid[];
   v_row        payroll_imports%ROWTYPE;
   v_active     boolean;
@@ -625,18 +635,23 @@ BEGIN
   IF NOT COALESCE(p_dry_run, false) THEN
     PERFORM ledger_lock_reference(p_restaurant_id, 'payroll_import', NULL, 'import');
   END IF;
-  v_can_be_second := v_new->>'source_payroll_id' IS NULL AND v_new->>'run_type' <> 'regular' AND p_new_import_id IS NULL;
+  v_source := (v_new->>'source_payroll_id')::uuid;
+  v_can_be_second := v_new->>'run_type' <> 'regular' AND p_new_import_id IS NULL;
   IF p_new_import_id IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM payroll_imports WHERE id = p_new_import_id AND restaurant_id <> p_restaurant_id) THEN
       RAISE EXCEPTION 'Payroll not found' USING ERRCODE = 'LG006';
     END IF;
-    v_id := p_new_import_id;
+    -- An id of the source that is in the books is that payroll, not a second one.
+    v_id := COALESCE((SELECT id FROM payroll_imports WHERE restaurant_id = p_restaurant_id
+                        AND provider = v_new->>'provider' AND source_payroll_id = v_source), p_new_import_id);
   ELSE
     IF v_can_be_second AND (
       SELECT count(*) > 1 AND count(*) FILTER (WHERE p.totals = v_totals) = 0 FROM payroll_imports p
       WHERE p.restaurant_id = p_restaurant_id AND p.status = 'posted' AND p.run_type = v_new->>'run_type'
         AND p.period_start = (v_new->>'period_start')::date AND p.period_end = (v_new->>'period_end')::date
-        AND p.check_date = v_check) THEN
+        AND p.check_date = v_check AND (v_source IS NULL OR p.source_payroll_id IS NULL))
+      AND NOT EXISTS (SELECT 1 FROM payroll_imports p
+                      WHERE p.restaurant_id = p_restaurant_id AND p.source_payroll_id = v_source) THEN
       RETURN jsonb_build_object('action', 'needs_choice', 'import_id', NULL, 'revision', 0, 'changes', v_changes);
     END IF;
     v_id := find_payroll_import(p_restaurant_id, v_new);
@@ -646,6 +661,8 @@ BEGIN
   v_active := v_row.status = 'posted' AND EXISTS (
     SELECT 1 FROM journal_entries WHERE id = v_row.journal_entry_id AND reversed_by_entry_id IS NULL);
   v_active := COALESCE(v_active, false);
+  -- Only the same id proves that two off-cycle payrolls are one payroll.
+  v_can_be_second := v_can_be_second AND v_active AND COALESCE(v_source <> v_row.source_payroll_id, true);
 
   v_checks     := COALESCE((v_new->>'check_amount')::numeric, CASE WHEN v_active THEN v_row.paper_checks END, 0);
   IF v_checks > greatest((v_totals->>'net_pay')::numeric, 0) THEN
@@ -687,7 +704,7 @@ BEGIN
                               ORDER BY n, department COLLATE "C", field COLLATE "C"), '[]')
       INTO v_changes FROM changes WHERE old <> new;
     IF v_changes = '[]' THEN
-      IF NOT p_dry_run AND v_row.source_payroll_id IS NULL AND v_new->>'source_payroll_id' IS NOT NULL THEN
+      IF NOT p_dry_run AND NOT v_can_be_second AND v_row.source_payroll_id IS NULL AND v_new->>'source_payroll_id' IS NOT NULL THEN
         UPDATE payroll_imports SET source_payroll_id = (v_new->>'source_payroll_id')::uuid WHERE id = v_row.id;
       END IF;
       RETURN jsonb_build_object('action', CASE WHEN v_can_be_second THEN 'needs_choice' ELSE 'unchanged' END, 'import_id', v_row.id, 'revision', v_row.revision,
@@ -733,7 +750,7 @@ BEGIN
   IF p_dry_run OR v_action = 'needs_confirm' THEN
     RETURN jsonb_build_object(
       'action', v_action, 'import_id', v_row.id, 'revision', COALESCE(v_row.revision, 0), 'changes', v_changes,
-      'similar_check_date', v_similar,
+      'similar_check_date', v_similar, 'can_be_second', v_can_be_second,
       'totals', jsonb_build_object('net_pay', v_net - v_checks, 'paper_checks', v_checks,
                                    'taxes', v_taxes, 'deductions', v_deductions),
       'lines', (SELECT jsonb_agg(l || jsonb_build_object('account_code', a.account_code, 'account_name', a.account_name)
@@ -746,7 +763,14 @@ BEGIN
   IF v_row.id IS NULL THEN
     v_row.id := COALESCE(p_new_import_id, gen_random_uuid());
     v_row.revision := 0;
-    -- A row with a source id does not use this number.
+  END IF;
+  -- A different payroll can already use these dates and this run type. A row with a
+  -- source id does not need the number.
+  IF v_row.revision = 0 OR EXISTS (
+    SELECT 1 FROM payroll_imports p
+    WHERE p.restaurant_id = p_restaurant_id AND p.provider = v_new->>'provider' AND p.run_type = v_new->>'run_type'
+      AND p.period_start = (v_new->>'period_start')::date AND p.period_end = (v_new->>'period_end')::date
+      AND p.check_date = v_check AND p.copy_number = v_row.copy_number AND p.id <> v_row.id) THEN
     SELECT COALESCE(max(p.copy_number), 0) + 1 INTO v_row.copy_number FROM payroll_imports p
     WHERE p.restaurant_id = p_restaurant_id AND p.provider = v_new->>'provider' AND p.run_type = v_new->>'run_type'
       AND p.period_start = (v_new->>'period_start')::date AND p.period_end = (v_new->>'period_end')::date
@@ -787,7 +811,7 @@ BEGIN
     source_payroll_id = excluded.source_payroll_id, run_type = excluded.run_type,
     period_start = excluded.period_start, period_end = excluded.period_end, check_date = excluded.check_date,
     totals = excluded.totals, departments = excluded.departments,
-    net_pay = excluded.net_pay, paper_checks = excluded.paper_checks, taxes = excluded.taxes, deductions = excluded.deductions,
+    net_pay = excluded.net_pay, copy_number = excluded.copy_number, paper_checks = excluded.paper_checks, taxes = excluded.taxes, deductions = excluded.deductions,
     net_pay_account_id = excluded.net_pay_account_id, taxes_account_id = excluded.taxes_account_id,
     deductions_account_id = excluded.deductions_account_id, journal_entry_id = excluded.journal_entry_id,
     status = 'posted', revision = excluded.revision, updated_at = now();
@@ -1171,7 +1195,7 @@ BEGIN
   END IF;
   -- An older payroll can hold a department that the owner deleted from the list.
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_departments) d
-             WHERE payroll_department_name(p_restaurant_id, d->'department') NOT IN ('Other departments', 'All departments')
+             WHERE COALESCE(d->>'department', '') NOT IN ('Other departments', 'All departments')
                AND NOT EXISTS (SELECT 1 FROM payroll_departments l
                                WHERE l.restaurant_id = p_restaurant_id AND l.name = btrim(d->>'department'))
                AND NOT EXISTS (SELECT 1 FROM payroll_imports p WHERE p.restaurant_id = p_restaurant_id
@@ -1348,6 +1372,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   ) x;
 $$;
 
+CREATE FUNCTION public.payroll_has_balance(p_account_id uuid, p_as_of date)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT COALESCE(sum(l.debit_amount - l.credit_amount), 0) <> 0
+  FROM journal_entry_lines l JOIN journal_entries e ON e.id = l.journal_entry_id
+  WHERE l.account_id = p_account_id AND e.entry_date <= p_as_of;
+$$;
+
 -- The contract is in docs/accounting/CONTRACTS.md. The caller checks the access
 -- and takes the lock.
 CREATE OR REPLACE FUNCTION public.ledger_close_check_payroll(p_restaurant_id uuid, p_start date, p_end date)
@@ -1360,7 +1391,7 @@ DECLARE
   v_total    integer;
   v_lost     integer;
   v_lines    integer;
-  v_cost     integer;
+  v_cost     integer := 0;
   v_unpaid   integer := 0;
   v_orphans  integer;
   v_accrual  text;
@@ -1377,29 +1408,35 @@ BEGIN
     AND t.transaction_date >= p_start - 1 AND t.transaction_date < p_end + 2
     AND bank_txn_entry_day(t.transaction_date, v_timezone) BETWEEN p_start AND p_end
     AND concat_ws(' ', t.description, t.merchant_name) ILIKE '%gusto%';
-  -- A payment in a cost account counts the cost two times.
-  SELECT count(DISTINCT c.bank_transaction_id) INTO v_cost
-  FROM payroll_cost_lines(p_restaurant_id) c WHERE c.is_payment AND c.entry_date BETWEEN p_start AND p_end;
   -- A bank line that pays a payroll that somebody undid.
   SELECT count(DISTINCT m.bank_transaction_id) INTO v_orphans
   FROM payroll_active_matches m JOIN payroll_imports p ON p.id = m.payroll_import_id
   WHERE m.restaurant_id = p_restaurant_id AND p.status = 'reversed' AND m.entry_date BETWEEN p_start AND p_end;
   -- Gusto takes net pay and taxes near the check date. A deduction can take a
   -- month. A restaurant with no bank lines cannot match them. A paper check can
-  -- stay open for a long time, so it is not in this list.
+  -- stay open for a long time, so it is not in this list. A manual entry can also
+  -- clear an amount, for example a deduction that the company keeps. The payable
+  -- account then has a balance of zero.
   IF EXISTS (SELECT 1 FROM bank_transactions WHERE restaurant_id = p_restaurant_id) THEN
     SELECT count(*) INTO v_unpaid
     FROM payroll_imports p JOIN journal_entries e ON e.id = p.journal_entry_id AND e.reversed_by_entry_id IS NULL
     WHERE p.restaurant_id = p_restaurant_id AND p.status = 'posted' AND p.check_date >= p_start - 92
-      AND ((p.check_date + 7 <= p_end AND (p.net_pay <> payroll_paid_amount(p.id, 'net_pay')
-                                        OR p.taxes <> payroll_paid_amount(p.id, 'taxes')))
-        OR (p.check_date + 30 <= p_end AND p.deductions <> payroll_paid_amount(p.id, 'deductions')));
+      AND ((p.check_date + 7 <= p_end AND (
+              (p.net_pay <> payroll_paid_amount(p.id, 'net_pay') AND payroll_has_balance(p.net_pay_account_id, p_end))
+              OR (p.taxes <> payroll_paid_amount(p.id, 'taxes') AND payroll_has_balance(p.taxes_account_id, p_end))))
+        OR (p.check_date + 30 <= p_end AND p.deductions <> payroll_paid_amount(p.id, 'deductions')
+            AND payroll_has_balance(p.deductions_account_id, p_end)));
   END IF;
 
   -- A payroll near the month means that the restaurant uses payroll here.
   v_known := EXISTS (SELECT 1 FROM payroll_imports p
                      WHERE p.restaurant_id = p_restaurant_id AND p.status = 'posted'
                        AND p.period_start <= p_end AND p.period_end >= p_start - 92);
+  -- The payroll has the cost. A payment in a cost account counts it two times.
+  IF v_known THEN
+    SELECT count(DISTINCT c.bank_transaction_id) INTO v_cost
+    FROM payroll_cost_lines(p_restaurant_id) c WHERE c.is_payment AND c.entry_date BETWEEN p_start AND p_end;
+  END IF;
   v_estimate := payroll_accrual_estimate(p_restaurant_id, p_end);
   v_accrual := CASE
     WHEN (v_estimate->>'is_outdated')::boolean THEN 'the month end payroll entry is out of date'
@@ -1456,7 +1493,7 @@ BEGIN
              'get_payroll_accrual', 'post_payroll_accrual', 'reverse_payroll_accrual', 'report_old_payroll_lines',
              'get_payroll_departments', 'save_payroll_department', 'delete_payroll_department',
              'payroll_sum_amounts', 'payroll_accrual_days', 'payroll_outdated_months', 'payroll_accrual_split',
-             'payroll_undo_accrual', 'payroll_cost_lines', 'payroll_assert_access', 'payroll_name_words', 'payroll_department_name', 'payroll_amount', 'payroll_fields',
+             'payroll_undo_accrual', 'payroll_cost_lines', 'payroll_has_balance', 'payroll_assert_access', 'payroll_name_words', 'payroll_department_name', 'payroll_amount', 'payroll_fields',
              'normalize_payroll_amounts', 'normalize_payroll', 'payroll_split', 'payroll_account', 'payroll_entry_lines',
              'payroll_paid_amount', 'find_payroll_import', 'payroll_accrual_estimate', 'ledger_close_check_payroll')
   LOOP

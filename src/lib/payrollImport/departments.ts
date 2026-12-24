@@ -40,8 +40,8 @@ export function applyDepartmentMap(
       }
       return {
         department,
-        // One person can work in two departments, so this is the largest group, not the sum.
-        employee_count: Math.max(...rows.map((row) => row.employee_count)),
+        // One person can work in two departments.
+        employees: [...new Set(rows.flatMap((row) => row.employees))],
         ...toAmounts(cents),
       };
     });

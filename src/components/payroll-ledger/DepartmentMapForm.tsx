@@ -18,7 +18,7 @@ interface DepartmentMapFormProps {
   labels: string[];
   departments: string[];
   canAddDepartment: boolean;
-  onContinue: (map: Record<string, string>) => void;
+  onContinue: (map: Record<string, string>, added: string[]) => void;
 }
 
 /** A department name of the user cannot have this value. */
@@ -31,6 +31,8 @@ const ADD = '\u0000add';
 export function DepartmentMapForm({ restaurantId, labels, departments, canAddDepartment, onContinue }: DepartmentMapFormProps) {
   const save = useSavePayrollDepartment(restaurantId);
   const [map, setMap] = useState<Record<string, string>>({});
+  const [added, setAdded] = useState<string[]>([]);
+  const names = [...new Set([...departments, ...added])];
 
   const handleChange = (label: string, value: string) => {
     if (value !== ADD) {
@@ -38,7 +40,12 @@ export function DepartmentMapForm({ restaurantId, labels, departments, canAddDep
       return;
     }
     save.mutate({ name: label, wages_account_id: null, is_private: false }, {
-      onSuccess: () => toast.success('The department is in the list.'),
+      onSuccess: (name) => {
+        // The new name replaces an earlier choice for this label.
+        setAdded((current) => [...current, name]);
+        setMap((current) => ({ ...current, [label]: name }));
+        toast.success('The department is in the list.');
+      },
       onError: (cause) => toast.error(payrollErrorText(cause)),
     });
   };
@@ -59,16 +66,16 @@ export function DepartmentMapForm({ restaurantId, labels, departments, canAddDep
               <SelectTrigger id={`department-map-${index}`} disabled={save.isPending} className={`${INPUT_CLASS} w-[220px]`}>
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="ph-no-capture">
                 <SelectItem value={OTHER_DEPARTMENTS}>{OTHER_DEPARTMENTS}</SelectItem>
-                {departments.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+                {names.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
                 {canAddDepartment && <SelectItem value={ADD}>Add this label to the list</SelectItem>}
               </SelectContent>
             </Select>
           </div>
         ))}
         <div className="flex justify-end">
-          <Button onClick={() => onContinue(map)} disabled={save.isPending} className={PRIMARY_CLASS}>Show the entry</Button>
+          <Button onClick={() => onContinue(map, added)} disabled={save.isPending} className={PRIMARY_CLASS}>Show the entry</Button>
         </div>
       </div>
     </section>

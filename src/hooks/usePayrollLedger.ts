@@ -30,6 +30,8 @@ export interface PayrollImportResult {
   changes: { department: string | null; field: string; old: number | string; new: number | string }[];
   /** A posted payroll has the same period and this different check date. */
   similar_check_date?: string | null;
+  /** The payroll in the books is off-cycle, and no id proves that this one is the same. */
+  can_be_second?: boolean;
   /** The months (`YYYY-MM`) with a month end decision that is now out of date. */
   outdated_months?: string[];
   totals?: Record<PayableKind, number>;

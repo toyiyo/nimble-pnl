@@ -1,6 +1,6 @@
 -- Month end payroll entry. Criteria: docs/accounting/packages/07-payroll.md. Invented data only.
 BEGIN;
-SELECT plan(56);
+SELECT plan(57);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -36,8 +36,8 @@ CREATE FUNCTION pg_temp.payroll(p_from date DEFAULT '2026-03-02', p_to date DEFA
     'period_start',p_from,'period_end',p_to,'check_date',p_check,
     'totals', '{"wages":{"regular":1500,"overtime":100},"paycheck_tips":300,"cash_tips":40,"employer_taxes":150,"employee_taxes":350,"deductions":50,"reimbursements":20,"net_pay":1520}'::jsonb,
     'departments',
-    '[{"department":"Kitchen","wages":{"regular":1000,"overtime":100},"employer_taxes":90,"employee_taxes":200,"deductions":50,"net_pay":850},
-      {"department":"Front","wages":{"regular":500},"paycheck_tips":300,"cash_tips":40,"employer_taxes":60,"employee_taxes":150,"reimbursements":20,"net_pay":670}]'::jsonb) $$;
+    '[{"department":"Kitchen","employees":[1,2],"wages":{"regular":1000,"overtime":100},"employer_taxes":90,"employee_taxes":200,"deductions":50,"net_pay":850},
+      {"department":"Front","employees":[3,4,5],"wages":{"regular":500},"paycheck_tips":300,"cash_tips":40,"employer_taxes":60,"employee_taxes":150,"reimbursements":20,"net_pay":670}]'::jsonb) $$;
 -- The same payroll with Kitchen overtime 150 and net pay 900.
 CREATE FUNCTION pg_temp.fixed() RETURNS jsonb LANGUAGE sql AS $$
   SELECT pg_temp.payroll() || jsonb_build_object(
@@ -82,7 +82,7 @@ SELECT is((SELECT sum(l.credit_amount) FROM journal_entry_lines l JOIN journal_e
 SELECT is(get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10')->'posted_departments', '[{"department":"Kitchen","wages":800,"employer_taxes":80}]'::jsonb, 'the estimate shows the amounts that are in the books');
 
 -- a payroll that crosses the month end: 16 of its 17 days are in March.
-SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1700,'2026-03-16','2026-04-01','2026-04-10','{"departments":[{"department":"Kitchen","wages":{"regular":1700},"employer_taxes":170,"employee_taxes":340,"net_pay":1360}]}'));
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1700,'2026-03-16','2026-04-01','2026-04-10','{"departments":[{"department":"Kitchen","employees":[1,2],"wages":{"regular":1700},"employer_taxes":170,"employee_taxes":340,"net_pay":1360}]}'));
 SELECT is(get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10')->'departments', '[{"department":"Kitchen","wages":1600,"employer_taxes":160}]'::jsonb, 'a payroll that crosses the month end gives the estimate');
 SELECT ok((get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10')->>'posted')::boolean, 'the estimate says that an entry exists');
 
@@ -124,6 +124,12 @@ SELECT is((SELECT max(n)::int FROM (SELECT count(*) n FROM touched GROUP BY id) 
 SELECT is((SELECT count(*)::int FROM chart_of_accounts WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND current_balance <> compute_account_balance(id)), 0, 'each balance is correct');
 DROP TRIGGER zz_touch ON chart_of_accounts;
 SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date = '2028-05-20';
+
+-- an employee gets the name of a department
+INSERT INTO employees (restaurant_id, name, position) VALUES ('87000000-0000-0000-0000-0000000000a1', 'Kitchen', 'Cook');
+SELECT lives_ok($$SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-06-01', '[{"department":"Kitchen","wages":8}]')$$, 'a new employee does not block a department of the list');
+SELECT reverse_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-06-01', 'test');
+DELETE FROM employees WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1';
 
 -- two pay schedules: 14 days to 2026-08-16 (15 days open) and 16 days to 2026-08-16.
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1400,'2026-08-03','2026-08-16','2026-08-21'));

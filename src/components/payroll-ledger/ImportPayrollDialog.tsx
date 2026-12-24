@@ -102,8 +102,9 @@ export function ImportPayrollDialog({
     }
   };
 
-  const handleMap = (map: Record<string, string>) => {
-    const payrolls = unmapped.map((payroll) => applyDepartmentMap(payroll, departments, map));
+  const handleMap = (map: Record<string, string>, added: string[]) => {
+    // The list on the screen can be older than the names that the user added.
+    const payrolls = unmapped.map((payroll) => applyDepartmentMap(payroll, [...departments, ...added], map));
     setUnmapped([]);
     void showPreviews(payrolls, runId.current);
   };
@@ -146,7 +147,8 @@ export function ImportPayrollDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40">
+      {/* A label of the file can be a name, so PostHog does not record this dialog. */}
+      <DialogContent className="ph-no-capture max-w-2xl max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40">
         <LedgerDialogHeader
           icon={FileSpreadsheet}
           title="Import payroll"
@@ -252,8 +254,7 @@ function PayrollPreview({ item, isPending, onPost, onSecond }: PayrollPreviewPro
   const closed = closedText(item);
   const isChange = preview?.action === 'needs_confirm';
   const isChoice = preview?.action === 'needs_choice';
-  // Only an off-cycle payroll with no id can be a second payroll with the same dates.
-  const canBeSecond = isChoice || (isChange && payroll.run_type !== 'regular' && !payroll.source_payroll_id);
+  const canBeSecond = isChoice || Boolean(isChange && preview.can_be_second);
 
   return (
     <section className="rounded-xl border border-border/40 bg-muted/30 overflow-hidden">

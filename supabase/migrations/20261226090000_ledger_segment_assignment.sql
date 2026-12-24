@@ -5,10 +5,22 @@
 -- 1. Where a brand comes from
 -- ---------------------------------------------------------------------------
 
+-- The reports have columns with these two names.
+ALTER TABLE public.ledger_segments
+  ADD CONSTRAINT ledger_segments_name_not_reserved CHECK (lower(btrim(name)) NOT IN ('shared', 'total'));
+
 ALTER TABLE public.chart_of_accounts
   ADD COLUMN default_segment_id uuid,
+  ADD COLUMN shared_segment_id uuid,
   ADD CONSTRAINT chart_of_accounts_default_segment_fkey
-    FOREIGN KEY (default_segment_id, restaurant_id) REFERENCES public.ledger_segments (id, restaurant_id);
+    FOREIGN KEY (default_segment_id, restaurant_id) REFERENCES public.ledger_segments (id, restaurant_id),
+  ADD CONSTRAINT chart_of_accounts_shared_segment_fkey
+    FOREIGN KEY (shared_segment_id, restaurant_id) REFERENCES public.ledger_segments (id, restaurant_id);
+COMMENT ON COLUMN public.chart_of_accounts.default_segment_id IS 'The brand of a new ledger line, when no user, rule or register item sets it.';
+COMMENT ON COLUMN public.chart_of_accounts.shared_segment_id IS
+  'The report gives the full Shared amount of this account to this brand. NULL: the report divides it by net sales. The ledger does not change.';
+CREATE INDEX idx_chart_of_accounts_shared_segment
+  ON public.chart_of_accounts (shared_segment_id) WHERE shared_segment_id IS NOT NULL;
 CREATE INDEX idx_chart_of_accounts_default_segment
   ON public.chart_of_accounts (default_segment_id) WHERE default_segment_id IS NOT NULL;
 
@@ -75,9 +87,10 @@ REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.ledger_segment_choices FROM au
 -- 2. The order: user, rule, register item, account default, Shared
 -- ---------------------------------------------------------------------------
 
+-- This replaces the base of 20261225110000_ledger_segment_contract.sql.
 -- Call this after the row lock on the bank transaction. An earlier call can
 -- read an old choice (LedgerBrand_EarlyResolve.cfg).
-CREATE FUNCTION public.resolve_segment(
+CREATE OR REPLACE FUNCTION public.resolve_segment(
   p_restaurant_id  uuid,
   p_account_id     uuid,
   p_transaction_id uuid DEFAULT NULL,
@@ -119,7 +132,8 @@ BEGIN
       SELECT cr.segment_id INTO v_segment
       FROM bank_transactions bt
       CROSS JOIN LATERAL find_matching_rules_for_bank_transaction(p_restaurant_id, jsonb_build_object(
-        'description', bt.description, 'amount', bt.amount, 'supplier_id', bt.supplier_id)) m
+        'description', bt.description, 'amount', bt.amount, 'supplier_id', bt.supplier_id,
+        'merchant_name', bt.merchant_name, 'connected_bank_id', bt.connected_bank_id)) m
       JOIN categorization_rules cr ON cr.id = m.rule_id
       WHERE bt.id = p_transaction_id AND bt.restaurant_id = p_restaurant_id
         AND CASE WHEN m.is_split_rule
@@ -157,30 +171,54 @@ END $$;
 -- ---------------------------------------------------------------------------
 
 -- The active entry of a bank transaction, with the brands of today.
--- can_post is false when the kernel refuses a line, or when an old
--- reclassification entry holds a part of the amount.
+-- A split line with a brand of its own keeps it. The k-th ledger line of an
+-- account and amount goes with the k-th split row of the same account and
+-- amount. Both lists are in the order of the brand, so equal lists give no change.
+-- can_post is false when the kernel refuses a line, when an old
+-- reclassification entry holds a part of the amount, or when a split row with a
+-- brand has no ledger line.
 CREATE FUNCTION public.ledger_segment_plan(p_restaurant_id uuid, p_transaction_id uuid)
 RETURNS TABLE (entry_id uuid, needs_change boolean, can_post boolean, new_lines jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT je.id,
-         bool_or(l.segment_id IS DISTINCT FROM r.segment_id),
-         bool_and(coa.is_active AND (l.debit_amount > 0) <> (l.credit_amount > 0)
-                  AND l.debit_amount >= 0 AND l.credit_amount >= 0)
-           AND sum(l.debit_amount) = sum(l.credit_amount)
-           AND NOT EXISTS (
-             SELECT 1 FROM transaction_reclassifications tr
-             JOIN journal_entries rj ON rj.id = tr.reclass_journal_entry_id
-             WHERE tr.bank_transaction_id = p_transaction_id AND rj.reversed_by_entry_id IS NULL),
-         jsonb_agg(jsonb_build_object('account_id', l.account_id, 'debit', l.debit_amount, 'credit', l.credit_amount,
-                                      'description', l.description, 'segment_id', r.segment_id))
-  FROM journal_entries je
-  JOIN journal_entry_lines l ON l.journal_entry_id = je.id
-  JOIN chart_of_accounts coa ON coa.id = l.account_id
-  CROSS JOIN LATERAL (SELECT resolve_segment(p_restaurant_id, l.account_id, p_transaction_id) AS segment_id) r
-  WHERE je.restaurant_id = p_restaurant_id AND je.reference_type = 'bank_transaction'
-    AND je.reference_id = p_transaction_id AND je.reference_key = ''
-    AND je.reversed_by_entry_id IS NULL AND je.reverses_entry_id IS NULL
-  GROUP BY je.id;
+  WITH lines AS MATERIALIZED (
+    SELECT je.id AS entry_id, l.id, l.account_id, l.debit_amount, l.credit_amount, l.description, l.segment_id,
+           l.debit_amount + l.credit_amount AS amount,
+           row_number() OVER (PARTITION BY l.account_id, l.debit_amount + l.credit_amount ORDER BY l.segment_id, l.id) AS k
+    FROM journal_entries je
+    JOIN journal_entry_lines l ON l.journal_entry_id = je.id
+    WHERE je.restaurant_id = p_restaurant_id AND je.reference_type = 'bank_transaction'
+      AND je.reference_id = p_transaction_id AND je.reference_key = ''
+      AND je.reversed_by_entry_id IS NULL AND je.reverses_entry_id IS NULL
+  ), split_rows AS MATERIALIZED (
+    SELECT s.category_id AS account_id, s.amount, s.segment_id
+    FROM bank_transaction_splits s
+    JOIN bank_transactions bt ON bt.id = s.transaction_id AND bt.is_split
+    WHERE s.transaction_id = p_transaction_id
+  ), accounts AS MATERIALIZED (
+    SELECT a.account_id, resolve_segment(p_restaurant_id, a.account_id, p_transaction_id) AS segment_id
+    FROM (SELECT account_id FROM lines UNION SELECT account_id FROM split_rows) a
+  ), splits AS (
+    SELECT s.account_id, s.amount, s.segment_id AS own_segment, COALESCE(s.segment_id, a.segment_id) AS segment_id,
+           row_number() OVER (PARTITION BY s.account_id, s.amount ORDER BY COALESCE(s.segment_id, a.segment_id)) AS k
+    FROM split_rows s JOIN accounts a USING (account_id)
+  ), planned AS (
+    SELECT l.*, coa.is_active, CASE WHEN s.k IS NULL THEN a.segment_id ELSE s.segment_id END AS new_segment
+    FROM lines l
+    JOIN chart_of_accounts coa ON coa.id = l.account_id
+    JOIN accounts a ON a.account_id = l.account_id
+    LEFT JOIN splits s ON s.account_id = l.account_id AND s.amount = l.amount AND s.k = l.k
+  )
+  SELECT p.entry_id,
+         bool_or(p.segment_id IS DISTINCT FROM p.new_segment),
+         bool_and(p.is_active) AND ledger_entry_is_clean(p.entry_id)
+           AND NOT EXISTS (SELECT 1 FROM ledger_bank_line_entries(p_restaurant_id, p_transaction_id) e
+                           WHERE e.reference_type = 'reclassification')
+           AND NOT EXISTS (SELECT 1 FROM splits s WHERE s.own_segment IS NOT NULL AND NOT EXISTS (
+                             SELECT 1 FROM lines l WHERE l.account_id = s.account_id AND l.amount = s.amount AND l.k = s.k)),
+         jsonb_agg(jsonb_build_object('account_id', p.account_id, 'debit', p.debit_amount, 'credit', p.credit_amount,
+                                      'description', p.description, 'segment_id', p.new_segment))
+  FROM planned p
+  GROUP BY p.entry_id;
 $$;
 
 -- The caller holds the row lock on the bank transaction. The amounts of each
@@ -232,8 +270,27 @@ BEGIN
     RAISE EXCEPTION 'The account is not in this restaurant' USING ERRCODE = 'LG004';
   END IF;
 
-  PERFORM 1 FROM bank_transactions WHERE id = p_transaction_id FOR UPDATE;
+  PERFORM ledger_lock_bank_lines(ARRAY[p_transaction_id]);
 
+  -- A clear for one account keeps the choice for the full transaction on the
+  -- other posted accounts.
+  IF p_clear AND p_account_id IS NOT NULL THEN
+    INSERT INTO ledger_segment_choices (restaurant_id, transaction_id, account_id, segment_id, updated_by)
+    SELECT DISTINCT v_restaurant, p_transaction_id, l.account_id, c.segment_id, auth.uid()
+    FROM ledger_segment_choices c
+    JOIN journal_entries je ON je.restaurant_id = v_restaurant AND je.reference_type = 'bank_transaction'
+      AND je.reference_id = c.transaction_id AND je.reversed_by_entry_id IS NULL AND je.reverses_entry_id IS NULL
+    JOIN journal_entry_lines l ON l.journal_entry_id = je.id AND l.account_id <> p_account_id
+    JOIN chart_of_accounts coa ON coa.id = l.account_id AND coa.account_type IN ('revenue', 'cogs', 'expense')
+    WHERE c.transaction_id = p_transaction_id AND c.account_id IS NULL
+    ON CONFLICT (transaction_id, account_id) DO NOTHING;
+    DELETE FROM ledger_segment_choices WHERE transaction_id = p_transaction_id AND account_id IS NULL;
+  END IF;
+
+  -- The new choice replaces the brands of the split lines.
+  UPDATE bank_transaction_splits SET segment_id = NULL
+  WHERE transaction_id = p_transaction_id AND segment_id IS NOT NULL
+    AND (p_account_id IS NULL OR category_id = p_account_id);
   -- A choice for the full transaction replaces the choices for one account.
   DELETE FROM ledger_segment_choices
   WHERE transaction_id = p_transaction_id AND (p_account_id IS NULL OR account_id = p_account_id);
@@ -245,7 +302,8 @@ BEGIN
 END $$;
 
 -- Apply the brand settings of today to old bank entries. The default is a
--- preview. Call it again while "remaining" is more than 0.
+-- preview. Call it again while "remaining" is more than 0. The plan reads each
+-- entry of the period, so call it for one month at a time.
 CREATE FUNCTION public.retag_ledger_segments(
   p_restaurant_id uuid, p_start date, p_end date, p_confirm boolean DEFAULT false, p_limit integer DEFAULT 200)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -255,6 +313,7 @@ DECLARE
   v_blocked integer;
   v_id      uuid;
   v_changed integer := 0;
+  v_limit   integer := LEAST(GREATEST(COALESCE(p_limit, 200), 1), 500);
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id);
   IF p_start IS NULL OR p_end IS NULL THEN
@@ -280,9 +339,8 @@ BEGIN
   IF p_confirm THEN
     -- Lock all rows of the batch before the first kernel call. A row lock
     -- after the period lock can deadlock (LedgerBrand_LockPerEntry.cfg).
-    PERFORM 1 FROM bank_transactions
-    WHERE id = ANY (v_open[1:GREATEST(p_limit, 1)]) ORDER BY id FOR UPDATE;
-    FOREACH v_id IN ARRAY v_open[1:GREATEST(p_limit, 1)] LOOP
+    PERFORM ledger_lock_bank_lines(v_open[1:v_limit]);
+    FOREACH v_id IN ARRAY v_open[1:v_limit] LOOP
       IF ledger_repost_segments(v_id, 'The brand settings changed', 'rule') ->> 'action' = 'replaced' THEN
         v_changed := v_changed + 1;
       END IF;
@@ -291,7 +349,7 @@ BEGIN
 
   RETURN jsonb_build_object(
     'confirm', p_confirm, 'to_change', cardinality(v_open), 'changed', v_changed,
-    'remaining', cardinality(v_open) - CASE WHEN p_confirm THEN LEAST(cardinality(v_open), GREATEST(p_limit, 1)) ELSE 0 END,
+    'remaining', cardinality(v_open) - CASE WHEN p_confirm THEN LEAST(cardinality(v_open), v_limit) ELSE 0 END,
     'closed', v_closed, 'blocked', v_blocked);
 END $$;
 

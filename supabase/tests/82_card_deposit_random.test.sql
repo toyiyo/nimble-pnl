@@ -153,6 +153,8 @@ BEGIN
   ELSIF r < 0.32 THEN
     INSERT INTO deposit_match_rules (restaurant_id, pos_source, rail, connected_bank_id, settlement, lag_days_min, lag_days_max, fee_pct_min, fee_pct_max, source_config)
     VALUES ('82e00000-0000-0000-0000-0000000000a1', 'toast', 'card', '82e00000-0000-0000-0000-0000000000c1', 'net', 1, 3, 1, 4, '{"card_payment_type":"CREDIT"}') ON CONFLICT DO NOTHING; RETURN 'add rule';
+  ELSIF r < 0.36 THEN
+    UPDATE deposit_match_rules SET active = NOT active WHERE restaurant_id = '82e00000-0000-0000-0000-0000000000a1'; RETURN 'rule off or on';
   ELSIF r < 0.40 THEN
     UPDATE deposit_match_rules SET source_config = jsonb_build_object('card_payment_type', CASE WHEN random() < 0.6 THEN 'CREDIT' ELSE 'OTHER' END) WHERE restaurant_id = '82e00000-0000-0000-0000-0000000000a1'; RETURN 'new payment type';
   ELSIF r < 0.50 THEN

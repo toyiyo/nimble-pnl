@@ -152,9 +152,12 @@ INSERT INTO deposit_match_items (id, restaurant_id, rule_id, business_date, expe
 INSERT INTO deposit_match_links (restaurant_id, item_id, bank_transaction_id, allocated_amount, method, state) VALUES
   ('82b00000-0000-0000-0000-0000000000a1', '82b00000-0000-0000-0000-0000000000f1', '82b00000-0000-0000-0000-0000000000e3', 48, 'manual', 'confirmed'),
   ('82b00000-0000-0000-0000-0000000000a1', '82b00000-0000-0000-0000-0000000000f1', '82b00000-0000-0000-0000-0000000000e4', 49, 'manual', 'confirmed');
+-- A posted deposit reads the register rows of its day.
+SELECT pg_temp.pay('2026-04-29', 'pf1', 'CREDIT', 100);
 SELECT is(post_due_card_deposits(), 2, 'both deposits post');
 SELECT is((SELECT sum((fees->>'82b00000-0000-0000-0000-0000000000f1')::numeric) FROM card_deposit_postings WHERE fees ? '82b00000-0000-0000-0000-0000000000f1'), 3.00, 'they share the fee');
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES ('82b00000-0000-0000-0000-0000000000a1', '2026-04-01', '2026-04-30', true, now());
+SELECT pg_temp.pay('2026-04-29', 'pf1b', 'CREDIT', 1);
 UPDATE deposit_match_items SET fee_amount = 4, expected_amount = 101 WHERE id = '82b00000-0000-0000-0000-0000000000f1';
 SELECT is(post_due_card_deposits(), 1, 'the open deposit posts again');
 SELECT is((SELECT (fees->>'82b00000-0000-0000-0000-0000000000f1')::numeric FROM card_deposit_postings WHERE bank_transaction_id = '82b00000-0000-0000-0000-0000000000e4'),

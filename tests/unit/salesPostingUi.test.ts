@@ -55,7 +55,7 @@ describe('depositReasonLabel', () => {
   // The reasons of get_card_deposits_to_check in 20261226020400_card_deposit_posting.sql.
   const REASONS = [
     'reconciled', 'amount_changed', 'person_cleared', 'closed_month', 'crosses_start', 'before_start', 'source_off',
-    'account_inactive', 'suggested', 'fits_day', 'fits_days', 'next_run', 'checking', 'check_fee', 'check_match',
+    'account_inactive', 'suggested', 'fits_day', 'fits_days', 'fits_no_day', 'next_run', 'checking', 'check_fee', 'check_match',
     'no_account', 'error',
   ];
 

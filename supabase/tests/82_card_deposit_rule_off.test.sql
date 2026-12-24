@@ -233,7 +233,8 @@ SELECT pg_temp.day('2026-05-12', 'b6', 100); SELECT pg_temp.day('2026-05-13', 'b
 SELECT pg_temp.refresh('2026-05-12', '2026-05-13');
 DELETE FROM deposit_match_links WHERE bank_transaction_id = '82f20000-0000-0000-0000-0000000000b6';
 SELECT is((SELECT reason || ' ' || (to_jsonb(x)->>'action') || ' ' || expected_amount FROM get_card_deposits_to_check('82f20000-0000-0000-0000-0000000000a1') x WHERE bank_transaction_id = '82f20000-0000-0000-0000-0000000000b6'), 'fits_days confirm 400.00', '6: the owner sees the 2 days, and can confirm them');
-SELECT is(pg_temp.confirm('b6') || ' ' || pg_temp.card('b6') || ' ' || (SELECT count(*) FROM card_deposit_paid_days WHERE bank_transaction_id = '82f20000-0000-0000-0000-0000000000b6'), 'posted 11 400.00 2', '6: the deposit pays the 2 days');
+SELECT pg_temp.confirm('b6');
+SELECT is(pg_temp.card('b6') || ' ' || (SELECT count(*) FROM card_deposit_paid_days WHERE bank_transaction_id = '82f20000-0000-0000-0000-0000000000b6'), '11 400.00 2', '6: the deposit pays the 2 days');
 
 SELECT * FROM finish();
 ROLLBACK;

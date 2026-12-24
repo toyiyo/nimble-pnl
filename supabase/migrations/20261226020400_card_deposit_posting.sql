@@ -140,23 +140,15 @@ RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', '
                   sales_role_account(p_restaurant_id, 'card_receivable', p_pos_source));
 $$;
 
--- What the days of a paid sales day are now, in the form of p_parts. The match item has
--- the newest amounts. With no item (a person deleted the rule), read the register rows
--- with the saved rule. An error of the saved rule is no change of the sales.
-CREATE FUNCTION public.card_deposit_parts_now(p_restaurant_id uuid, p_pos_source text, p_sale_date date, p_parts jsonb, p_rule jsonb)
+-- What the days in p_parts are now, from the register rows and the given rule. It never
+-- reads the match item: the refresh skips a rule that is off, so the item can be old
+-- (model: ReadRegister). An error of the rule is no change of the sales.
+CREATE FUNCTION public.card_deposit_parts_now(p_restaurant_id uuid, p_pos_source text, p_parts jsonb, p_rule jsonb)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-DECLARE
-  v_parts jsonb;
 BEGIN
-  SELECT COALESCE(i.parts, jsonb_build_array(jsonb_build_object('d', i.business_date, 'a', i.expected_amount))) INTO v_parts
-  FROM deposit_match_items i JOIN deposit_match_rules r ON r.id = i.rule_id AND r.pos_source = p_pos_source
-  WHERE i.restaurant_id = p_restaurant_id AND i.business_date = p_sale_date;
-  IF NOT FOUND THEN
-    SELECT jsonb_agg(jsonb_build_object('d', x.d, 'a', COALESCE((SELECT sum(s.expected_amount)
-             FROM deposit_match_dispatch(p_pos_source, p_restaurant_id, x.d, x.d, p_rule->'source_config') s), 0)) ORDER BY x.d)
-      INTO v_parts FROM jsonb_to_recordset(p_parts) AS x(d date);
-  END IF;
-  RETURN v_parts;
+  RETURN (SELECT jsonb_agg(jsonb_build_object('d', x.d, 'a', COALESCE((SELECT sum(s.expected_amount)
+            FROM deposit_match_dispatch(p_pos_source, p_restaurant_id, x.d, x.d, p_rule->'source_config') s), 0)) ORDER BY x.d)
+          FROM jsonb_to_recordset(p_parts) AS x(d date));
 EXCEPTION WHEN query_canceled THEN
   RAISE;
 WHEN OTHERS THEN
@@ -217,13 +209,16 @@ BEGIN
            x.parts = d.parts AND x.amount = d.amount AS is_same
     FROM paid d
     CROSS JOIN LATERAL (SELECT CASE WHEN d.n = 1 THEN v_txn.amount ELSE d.amount END AS amount,
-      card_deposit_parts_now(d.restaurant_id, d.pos_source, d.sale_date, d.parts, d.rule) AS parts) x
+      card_deposit_parts_now(d.restaurant_id, d.pos_source, d.parts, d.rule) AS parts) x
     UNION ALL
     SELECT i.id, r.pos_source, i.business_date, l.allocated_amount,
-           COALESCE(i.parts, jsonb_build_array(jsonb_build_object('d', i.business_date, 'a', i.expected_amount))), to_jsonb(r), NULL, NULL, false
+           -- An item with no register rows has the amount that a person or a test gave it.
+           CASE WHEN i.source_row_count > 0 THEN card_deposit_parts_now(i.restaurant_id, r.pos_source, y.parts, to_jsonb(r)) ELSE y.parts END,
+           to_jsonb(r), NULL, NULL, false
     FROM deposit_match_links l
     JOIN deposit_match_items i ON i.id = l.item_id
     JOIN deposit_match_rules r ON r.id = i.rule_id
+    CROSS JOIN LATERAL (SELECT COALESCE(i.parts, jsonb_build_array(jsonb_build_object('d', i.business_date, 'a', i.expected_amount))) AS parts) y
     WHERE l.bank_transaction_id = p_transaction_id AND l.state = 'confirmed' AND NOT EXISTS (SELECT 1 FROM paid)
   ), others AS (
     SELECT m.pos_source, m.sale_date, d.bank_transaction_id AS id, d.amount, d.fee, d.carried,
@@ -539,15 +534,30 @@ BEGIN
   PERFORM refresh_card_deposit_balances(v_ids);
 END $$;
 
+-- Two registers can suggest the same deposit. A person confirms one match: the rule whose
+-- sales fit the deposit best. The list shows the sales of this rule.
+CREATE FUNCTION public.deposit_suggested_rule(p_transaction_id uuid)
+RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT r.id
+  FROM deposit_match_links l
+  JOIN deposit_match_items i ON i.id = l.item_id
+  JOIN deposit_match_rules r ON r.id = i.rule_id
+  WHERE l.bank_transaction_id = p_transaction_id AND l.state = 'suggested'
+  GROUP BY r.id
+  ORDER BY abs(sum(i.expected_amount) * (1 - (r.fee_pct_min + r.fee_pct_max) / 200.0) - sum(l.allocated_amount)), r.id LIMIT 1;
+$$;
+
 -- The person confirms the match that the refresh suggested, and the deposit posts. A
--- line with no suggestion takes the open day that it fits best.
+-- line with no suggestion takes the open day, or the 2 or 3 days, that it fits best.
 -- The link becomes manual, so a later refresh keeps it. A group of days and deposits
 -- is one suggestion, so all its links become confirmed.
 CREATE FUNCTION public.confirm_card_deposit_match(p_restaurant_id uuid, p_transaction_id uuid)
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_links uuid[];
-  v_item  uuid;
+  v_items uuid[];
+  v_total numeric;
+  v_rule  uuid;
   v_reconciled boolean;
   v_first date;
   v_last  date;
@@ -570,37 +580,48 @@ BEGIN
     RAISE EXCEPTION 'This deposit is reconciled. Undo the reconciliation first';
   END IF;
 
-  WITH RECURSIVE part AS (
-    SELECT l.id, l.item_id, l.bank_transaction_id FROM deposit_match_links l
-    WHERE l.restaurant_id = p_restaurant_id AND l.bank_transaction_id = p_transaction_id AND l.state = 'suggested'
+  v_rule := deposit_suggested_rule(p_transaction_id);
+  WITH RECURSIVE rule_links AS MATERIALIZED (
+    SELECT l.id, l.item_id, l.bank_transaction_id FROM deposit_match_links l JOIN deposit_match_items i ON i.id = l.item_id
+    WHERE i.restaurant_id = p_restaurant_id AND i.rule_id = v_rule AND l.state = 'suggested'
+  ), part AS (
+    SELECT l.id, l.item_id, l.bank_transaction_id FROM rule_links l WHERE l.bank_transaction_id = p_transaction_id
     UNION
     SELECT o.id, o.item_id, o.bank_transaction_id FROM part p
-    JOIN deposit_match_links o ON o.state = 'suggested' AND (o.item_id = p.item_id OR o.bank_transaction_id = p.bank_transaction_id)
+    JOIN rule_links o ON o.item_id = p.item_id OR o.bank_transaction_id = p.bank_transaction_id
   )
   SELECT array_agg(p.id), min(i.business_date), max(i.business_date) INTO v_links, v_first, v_last
   FROM part p JOIN deposit_match_items i ON i.id = p.item_id;
   IF v_links IS NULL AND NOT EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.bank_transaction_id = p_transaction_id) THEN
     -- The engine suggested a different deposit for the day, or none. The person chooses this one.
-    SELECT i.id, i.business_date INTO v_item, v_first
-    FROM deposit_open_days(p_transaction_id) o JOIN deposit_match_items i ON i.id = o.item_id AND i.restaurant_id = p_restaurant_id
-    WHERE o.days = 1 ORDER BY o.gap, o.item_id LIMIT 1;
-    IF v_item IS NOT NULL THEN
-      DELETE FROM deposit_match_links WHERE item_id = v_item AND state = 'suggested';
-      INSERT INTO deposit_match_links (restaurant_id, item_id, bank_transaction_id, allocated_amount, method, state)
-      SELECT p_restaurant_id, v_item, bt.id, bt.amount, 'manual', 'confirmed' FROM bank_transactions bt WHERE bt.id = p_transaction_id;
-      PERFORM refresh_deposit_matches(p_restaurant_id, v_first, v_first);
-    END IF;
-    IF v_item IS NULL THEN
+    SELECT array_agg(b.id ORDER BY b.business_date), sum(b.expected_amount), min(b.business_date), max(b.business_date)
+      INTO v_items, v_total, v_first, v_last
+    FROM (SELECT * FROM deposit_open_days(p_transaction_id) o ORDER BY o.days, o.gap, o.item_id LIMIT 1) o
+    JOIN deposit_match_items a ON a.id = o.item_id AND a.restaurant_id = p_restaurant_id
+    JOIN deposit_match_items b ON b.rule_id = a.rule_id AND b.business_date BETWEEN a.business_date AND a.business_date + o.days - 1;
+    IF v_items IS NULL THEN
       RAISE EXCEPTION 'This deposit has no open sales day. A different deposit can already have it. Refresh the list';
     END IF;
+    DELETE FROM deposit_match_links WHERE item_id = ANY (v_items) AND state = 'suggested';
+    -- Each day gets its part of the deposit. The running total keeps the cents exact.
+    INSERT INTO deposit_match_links (restaurant_id, item_id, bank_transaction_id, allocated_amount, method, state)
+    SELECT p_restaurant_id, x.id, bt.id,
+           round(bt.amount * x.to_here / v_total, 2) - round(bt.amount * (x.to_here - x.expected_amount) / v_total, 2), 'manual', 'confirmed'
+    FROM bank_transactions bt
+    CROSS JOIN (SELECT i.id, i.expected_amount, sum(i.expected_amount) OVER (ORDER BY i.business_date) AS to_here
+                FROM deposit_match_items i WHERE i.id = ANY (v_items)) x
+    WHERE bt.id = p_transaction_id;
+    PERFORM _refresh_deposit_matches(p_restaurant_id, v_first, v_last);
   ELSIF v_links IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM deposit_match_links s JOIN deposit_match_links o ON o.item_id = s.item_id AND o.state = 'confirmed'
                WHERE s.id = ANY (v_links) AND o.bank_transaction_id <> s.bank_transaction_id) THEN
       RAISE EXCEPTION 'A different deposit already has this sales day. Refresh the list';
     END IF;
+    DELETE FROM deposit_match_links o WHERE o.state = 'suggested' AND NOT o.id = ANY (v_links)
+      AND o.bank_transaction_id IN (SELECT l.bank_transaction_id FROM deposit_match_links l WHERE l.id = ANY (v_links));
     UPDATE deposit_match_links SET state = 'confirmed', method = 'manual' WHERE id = ANY (v_links);
     -- The refresh sets the received amount and the fee of these days.
-    PERFORM refresh_deposit_matches(p_restaurant_id, v_first, v_last);
+    PERFORM _refresh_deposit_matches(p_restaurant_id, v_first, v_last);
   END IF;
   RETURN (SELECT c.status FROM post_card_deposits(p_restaurant_id, ARRAY[p_transaction_id]) c);
 END $$;
@@ -716,6 +737,7 @@ END $$;
 --   account_inactive an account is not active. detail has its name.
 --   suggested        more than one match fits. A person must confirm one.
 --   fits_day, fits_days  it fits an open sales day, or 2 or 3 days, but has no match.
+--   fits_no_day      it has the text of the deposit rule, but no sales day fits.
 --   next_run         the next run of the job posts it.
 --   checking         it is new. The next refresh reads it, 1 day at most.
 --   check_fee, check_match, no_account, error
@@ -745,12 +767,12 @@ BEGIN
       AND (NOT x.is_set OR p.needs_check OR p.status NOT IN ('posted', 'person_chose'))
   ), lines AS MATERIALIZED (
     SELECT t.*, k.is_confirmed, k.has_link, card_deposit_plan(t.id, 'system') AS plan,
-           CASE WHEN NOT t.is_set AND k.has_link IS NULL THEN d.item_id END AS open_day
+           d.item_id AS open_day, d.days AS open_days, CASE WHEN k.is_confirmed IS NOT TRUE THEN deposit_suggested_rule(t.id) END AS rule_id
     FROM states t
     CROSS JOIN LATERAL (SELECT bool_or(l.state = 'confirmed') AS is_confirmed, bool_or(true) AS has_link
                         FROM deposit_match_links l WHERE l.bank_transaction_id = t.id) k
-    LEFT JOIN LATERAL (SELECT o.item_id FROM deposit_open_days(t.id) o WHERE t.waits AND k.has_link IS NULL AND o.days = 1
-                       ORDER BY o.gap, o.item_id LIMIT 1) d ON true
+    LEFT JOIN LATERAL (SELECT o.item_id, o.days FROM deposit_open_days(t.id) o WHERE t.waits AND k.has_link IS NULL
+                       ORDER BY o.days, o.gap, o.item_id LIMIT 1) d ON true
     WHERE t.waits OR t.needs_check OR t.status IS NOT NULL OR k.is_confirmed
   ), reasons AS (
     SELECT x.*, card_deposit_is_frozen(x.id) AS is_frozen, CASE
@@ -767,9 +789,10 @@ BEGIN
         WHEN NOT x.is_set AND x.is_confirmed AND x.plan->>'reason' = 'before_start' THEN 'before_start'
         WHEN NOT x.waits THEN NULL
         WHEN x.has_link THEN 'suggested'
-        WHEN x.open_day IS NOT NULL THEN 'fits_day'
-        WHEN EXISTS (SELECT 1 FROM deposit_open_days(x.id)) THEN 'fits_days'
-        ELSE 'checking'
+        WHEN x.open_days = 1 THEN 'fits_day'
+        WHEN x.open_days > 1 THEN 'fits_days'
+        WHEN bank_line_is_unread(x.id) THEN 'checking'
+        ELSE 'fits_no_day'
       END AS why
     FROM lines x
   )
@@ -783,7 +806,10 @@ BEGIN
          -- A person can clear the category before the job reads the row again.
          (SELECT sum(y.credit - y.debit) FROM jsonb_to_recordset(CASE WHEN x.is_set THEN x.lines END) AS y(kind text, debit numeric, credit numeric) WHERE y.kind = 'card'),
          (SELECT sum(i.expected_amount) FROM deposit_match_items i
-          WHERE i.id = x.open_day OR i.id IN (SELECT l.item_id FROM deposit_match_links l WHERE l.bank_transaction_id = x.id AND (l.state = 'confirmed' OR NOT x.is_confirmed)
+          WHERE i.id IN (SELECT b.id FROM deposit_match_items a JOIN deposit_match_items b ON b.rule_id = a.rule_id AND b.business_date BETWEEN a.business_date AND a.business_date + x.open_days - 1
+                         WHERE a.id = x.open_day
+                         UNION SELECT l.item_id FROM deposit_match_links l JOIN deposit_match_items y ON y.id = l.item_id
+                         WHERE l.bank_transaction_id = x.id AND (l.state = 'confirmed' OR y.rule_id = x.rule_id)
                          UNION SELECT k::uuid FROM jsonb_object_keys(COALESCE(x.fees, '{}')) k)),
          (x.plan->>'before_start_amount')::numeric, count(*) OVER ()
   FROM reasons x WHERE x.why IS NOT NULL
@@ -939,21 +965,58 @@ BEGIN
       AND CASE WHEN r.settlement = 'gross'
             THEN abs(g.total - v_txn.amount) <= GREATEST(r.amount_tolerance, g.total * r.amount_tolerance_pct)
             ELSE g.total - v_txn.amount BETWEEN g.total * r.fee_pct_min / 100.0 AND g.total * r.fee_pct_max / 100.0 END;
+    -- Two deposits can pay one day. When one of them is absent, the day has an unpaid rest.
+    -- A day whose deposits are already in the fee limits has none.
+    RETURN QUERY
+    SELECT i.id, 1, abs(x.rest - i.expected_amount * (r.fee_pct_min + r.fee_pct_max) / 200.0 - v_txn.amount)
+    FROM deposit_match_items i
+    CROSS JOIN LATERAL (SELECT i.expected_amount - sum(l.allocated_amount) AS rest FROM deposit_match_links l
+                        WHERE l.item_id = i.id AND l.state = 'confirmed') x
+    CROSS JOIN LATERAL (SELECT GREATEST(r.amount_tolerance, i.expected_amount * r.amount_tolerance_pct) AS tolerance) t
+    WHERE i.restaurant_id = r.restaurant_id AND i.rule_id = r.id AND i.business_date >= v_start
+      AND i.business_date BETWEEN v_txn.transaction_date::date - 30 AND v_txn.transaction_date::date
+      AND x.rest > i.expected_amount * r.fee_pct_max / 100.0 + t.tolerance
+      AND x.rest - v_txn.amount BETWEEN i.expected_amount * r.fee_pct_min / 100.0 - t.tolerance AND i.expected_amount * r.fee_pct_max / 100.0 + t.tolerance
+      AND v_txn.transaction_date >= deposit_match_lag_window_start(i.business_date, r.lag_days_min)
+      AND v_txn.transaction_date < deposit_match_lag_window_end(i.business_date, r.lag_days_max);
   END LOOP;
 END $$;
 
--- True while a deposit rule can still match this bank line. A bank rule and the AI
--- leave it: the sale is already in the books. The owner list shows each such line.
--- The line waits when
+-- True when no refresh read this line yet, 1 day at most.
+CREATE FUNCTION public.bank_line_is_unread(p_transaction_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM bank_transactions bt
+    JOIN deposit_match_rules r ON r.restaurant_id = bt.restaurant_id AND r.connected_bank_id = bt.connected_bank_id AND r.active
+      AND (r.descriptor_pattern IS NULL OR bt.description ~* r.descriptor_pattern)
+    CROSS JOIN LATERAL (
+      -- The sales days whose window has this line.
+      SELECT bool_or(i.computed_at > bt.created_at) AS is_read
+      FROM deposit_match_items i
+      WHERE i.restaurant_id = r.restaurant_id AND i.rule_id = r.id AND i.business_date BETWEEN bt.transaction_date::date - 30 AND bt.transaction_date::date
+        AND bt.transaction_date >= deposit_match_lag_window_start(i.business_date, r.lag_days_min)
+        AND bt.transaction_date < deposit_match_lag_window_end(i.business_date, r.lag_days_max)) d
+    WHERE bt.id = p_transaction_id AND bt.created_at > now() - interval '1 day'
+      AND NOT COALESCE(d.is_read,
+        -- No sales day is near: a later refresh of any day read the line.
+        EXISTS (SELECT 1 FROM deposit_match_items i WHERE i.rule_id = r.id AND i.computed_at > bt.created_at)));
+$$;
+
+-- True while a deposit rule can still match this bank line, or while a person must look
+-- at it. A bank rule and the AI leave it: the sale is already in the books. The owner
+-- list shows each such line. The line waits when
 --   its entry reversed, or a person cleared it.
 --   it has a match with a day from the start date.
---   it fits open sales days.
+--   it fits open sales days, or the unpaid rest of a day.
+--   it has the text of the deposit rule, but it fits no day.
 --   no refresh read it yet, 1 day at most.
 CREATE FUNCTION public.bank_line_waits_for_deposit(p_transaction_id uuid)
 RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER COST 10000 SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
-  v_txn   bank_transactions%ROWTYPE;
-  v_start date;
+  v_txn     bank_transactions%ROWTYPE;
+  v_start   date;
+  v_text    boolean;
+  v_matched boolean;
 BEGIN
   SELECT * INTO v_txn FROM bank_transactions WHERE id = p_transaction_id;
   IF v_txn.id IS NULL OR v_txn.amount <= 0 OR v_txn.is_transfer OR v_txn.excluded_reason IS NOT NULL OR v_txn.status = 'void' THEN
@@ -967,33 +1030,40 @@ BEGIN
   IF EXISTS (SELECT 1 FROM card_deposit_postings p WHERE p.bank_transaction_id = p_transaction_id AND p.status IN ('amount_changed', 'person_cleared')) THEN
     RETURN true;
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM deposit_match_rules r WHERE r.restaurant_id = v_txn.restaurant_id AND r.connected_bank_id = v_txn.connected_bank_id AND r.active
-                   AND (r.descriptor_pattern IS NULL OR v_txn.description ~* r.descriptor_pattern)) THEN
+  -- v_text: a rule names this line. NULL: no rule has this bank and this line.
+  SELECT bool_or(r.descriptor_pattern IS NOT NULL) INTO v_text FROM deposit_match_rules r
+  WHERE r.restaurant_id = v_txn.restaurant_id AND r.connected_bank_id = v_txn.connected_bank_id AND r.active
+    AND (r.descriptor_pattern IS NULL OR v_txn.description ~* r.descriptor_pattern);
+  IF v_text IS NULL THEN
     RETURN false;
   END IF;
-  IF EXISTS (SELECT 1 FROM deposit_match_links l JOIN deposit_match_items i ON i.id = l.item_id
-             WHERE l.bank_transaction_id = p_transaction_id AND i.business_date >= v_start) THEN
-    RETURN true;
+  -- A match with days before the start only: no sales day can take the line.
+  SELECT bool_or(i.business_date >= v_start) INTO v_matched
+  FROM deposit_match_links l JOIN deposit_match_items i ON i.id = l.item_id WHERE l.bank_transaction_id = p_transaction_id;
+  IF v_matched IS NOT NULL THEN
+    RETURN v_matched OR EXISTS (SELECT 1 FROM deposit_open_days(p_transaction_id));
   END IF;
-  IF v_txn.created_at > now() - interval '1 day' AND NOT EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.bank_transaction_id = p_transaction_id)
-    AND EXISTS (
-      SELECT 1 FROM deposit_match_rules r
-      CROSS JOIN LATERAL (
-        -- The sales days whose window has this line.
-        SELECT bool_or(i.computed_at > v_txn.created_at) AS is_read
-        FROM deposit_match_items i
-        WHERE i.restaurant_id = r.restaurant_id AND i.rule_id = r.id AND i.business_date BETWEEN v_txn.transaction_date::date - 30 AND v_txn.transaction_date::date
-          AND v_txn.transaction_date >= deposit_match_lag_window_start(i.business_date, r.lag_days_min)
-          AND v_txn.transaction_date < deposit_match_lag_window_end(i.business_date, r.lag_days_max)) d
-      WHERE r.restaurant_id = v_txn.restaurant_id AND r.connected_bank_id = v_txn.connected_bank_id AND r.active
-        AND (r.descriptor_pattern IS NULL OR v_txn.description ~* r.descriptor_pattern)
-        AND NOT COALESCE(d.is_read,
-          -- No sales day is near: a later refresh of any day read the line.
-          EXISTS (SELECT 1 FROM deposit_match_items i WHERE i.rule_id = r.id AND i.computed_at > v_txn.created_at))) THEN
-    RETURN true;
-  END IF;
-  RETURN EXISTS (SELECT 1 FROM deposit_open_days(p_transaction_id));
+  RETURN v_text OR bank_line_is_unread(p_transaction_id) OR EXISTS (SELECT 1 FROM deposit_open_days(p_transaction_id));
 END $$;
+
+-- The owner turns a deposit rule off, or changes it. The rule sweep must read the lines
+-- that waited for it again.
+CREATE FUNCTION public.free_lines_of_deposit_rule()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  UPDATE bank_transactions SET rules_evaluated_at = '-infinity'
+  WHERE id IN (
+    SELECT bt.id FROM bank_transactions bt
+    WHERE bt.restaurant_id = OLD.restaurant_id AND bt.connected_bank_id = OLD.connected_bank_id AND bt.amount > 0
+      AND bt.is_categorized IS NOT TRUE AND bt.is_split IS NOT TRUE AND bt.rules_evaluated_at > '-infinity'
+    ORDER BY bt.id FOR NO KEY UPDATE SKIP LOCKED);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER free_lines_of_deposit_rule AFTER DELETE ON public.deposit_match_rules
+  FOR EACH ROW EXECUTE FUNCTION public.free_lines_of_deposit_rule();
+CREATE TRIGGER free_lines_of_changed_deposit_rule AFTER UPDATE ON public.deposit_match_rules
+  FOR EACH ROW WHEN ((OLD.active, OLD.descriptor_pattern, OLD.connected_bank_id) IS DISTINCT FROM (NEW.active, NEW.descriptor_pattern, NEW.connected_bank_id))
+  EXECUTE FUNCTION public.free_lines_of_deposit_rule();
 
 -- The expected deposits of a rule. A day with more refunds than card sales gives a
 -- negative amount, and the processor takes it from the next deposit. So the next day
@@ -1079,22 +1149,19 @@ BEGIN
 $o$, $n$  v_piece           numeric;
   v_keep            uuid[];
   v_held            uuid[];
-  v_read_dates    date[];
+  v_read_dates      date[];
 $n$);
-  -- The refresh also runs as a cron job or as the service role. A user still needs
-  -- both capabilities.
+  -- The body has no check of the user. refresh_deposit_matches below has it. Only the cron
+  -- job and confirm_card_deposit_match call the body, after their own checks.
   PERFORM replace_in_function(f, $o$  IF NOT (
-    public.user_has_capability(p_restaurant_id, 'view:banking')$o$, $n$  -- No user: ledger_assert_access permits only the service role and a cron job.
-  IF auth.uid() IS NULL THEN
-    PERFORM public.ledger_assert_access(p_restaurant_id, 'view:banking');
-  ELSIF NOT (
-    public.user_has_capability(p_restaurant_id, 'view:banking')$n$);
-  -- The same refusal code as in each other function that writes.
-  PERFORM replace_in_function(f, $o$      p_restaurant_id;
+    public.user_has_capability(p_restaurant_id, 'view:banking')
+    AND public.user_has_capability(p_restaurant_id, 'view:pos_sales')
+  ) THEN
+    RAISE EXCEPTION
+      'refresh_deposit_matches: caller lacks view:banking and view:pos_sales for restaurant %',
+      p_restaurant_id;
   END IF;
-$o$, $n$      p_restaurant_id USING ERRCODE = '42501';
-  END IF;
-$n$);
+$o$, '');
   PERFORM replace_in_function(f, $o$  FOR v_rule IN
     SELECT * FROM public.deposit_match_rules$o$, $n$  PERFORM pg_advisory_xact_lock(public.deposit_match_lock_key(p_restaurant_id));
   PERFORM set_config('deposit_match.failed', '', true);
@@ -1201,6 +1268,20 @@ $n$);
 END $$;
 DROP FUNCTION public.replace_in_function(regprocedure, text, text);
 
+ALTER FUNCTION public.refresh_deposit_matches(uuid, date, date) RENAME TO _refresh_deposit_matches;
+CREATE FUNCTION public.refresh_deposit_matches(p_restaurant_id uuid, p_start_date date, p_end_date date)
+RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  -- No user: ledger_assert_access permits only the service role and a cron job.
+  IF auth.uid() IS NULL THEN
+    PERFORM ledger_assert_access(p_restaurant_id, 'view:banking');
+  ELSIF NOT (user_has_capability(p_restaurant_id, 'view:banking') AND user_has_capability(p_restaurant_id, 'view:pos_sales')) THEN
+    RAISE EXCEPTION 'refresh_deposit_matches: caller lacks view:banking and view:pos_sales for restaurant %', p_restaurant_id
+      USING ERRCODE = '42501';
+  END IF;
+  PERFORM _refresh_deposit_matches(p_restaurant_id, p_start_date, p_end_date);
+END $$;
+
 -- The cron job for new matches. It reads the last 14 sales days of each restaurant
 -- that posts its sales, the days of an outage, and each day that posted again.
 -- The oldest refresh goes first.
@@ -1210,6 +1291,7 @@ DECLARE
   v_restaurant uuid;
   v_from       date;
   v_day        date;
+  v_last       date;
   v_days       date[];
   v_due        date[];
   v_failed     boolean;
@@ -1227,14 +1309,14 @@ BEGIN
     BEGIN
       -- A person refreshes or posts now. The next run takes this restaurant.
       CONTINUE WHEN NOT pg_try_advisory_xact_lock(deposit_match_lock_key(v_restaurant));
-      -- After an outage, go back to the oldest day that has no match and that the
-      -- bank data now covers.
+      -- After an outage, or after a rule is on again, go back to the oldest day that has
+      -- no match and that the bank data now covers.
       SELECT LEAST(CURRENT_DATE - 14, min(i.business_date)) INTO v_from
       FROM deposit_match_items i
       JOIN sales_posting_settings s ON s.restaurant_id = i.restaurant_id AND i.business_date >= s.start_date
       JOIN deposit_match_rules r ON r.id = i.rule_id AND r.active
       JOIN connected_banks b ON b.id = r.connected_bank_id AND b.status = 'connected'
-      WHERE i.restaurant_id = v_restaurant AND i.status = 'incomplete' AND i.status_reason = 'bank_stale'
+      WHERE i.restaurant_id = v_restaurant AND i.status = 'incomplete' AND i.status_reason IN ('bank_stale', 'rule_inactive')
         AND b.data_current_through >= (deposit_match_business_days_after(i.business_date, r.lag_days_max) + 1)::timestamp AT TIME ZONE 'UTC';
       -- Delete the queue before the read of the payments.
       WITH gone AS (DELETE FROM deposit_match_due d WHERE d.restaurant_id = v_restaurant RETURNING d.sale_date)
@@ -1255,11 +1337,12 @@ BEGIN
           AND NOT EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.item_id = i.id AND l.state = 'confirmed')
         ORDER BY 1);
       v_failed := false;
-      FOREACH v_day IN ARRAY v_days LOOP
-        PERFORM refresh_deposit_matches(v_restaurant, v_day, v_day);
+      -- One refresh for the days of 31 days in a row. A first run can have 365 days.
+      FOR v_day, v_last IN SELECT min(x), max(x) FROM unnest(v_days) x GROUP BY (x - DATE '2000-01-01') / 31 ORDER BY 1 LOOP
+        PERFORM _refresh_deposit_matches(v_restaurant, v_day, v_last);
         v_failed := v_failed OR current_setting('deposit_match.failed', true) = 'yes';
       END LOOP;
-      PERFORM refresh_deposit_matches(v_restaurant, v_from, CURRENT_DATE);
+      PERFORM _refresh_deposit_matches(v_restaurant, v_from, CURRENT_DATE);
       v_failed := v_failed OR current_setting('deposit_match.failed', true) = 'yes';
       IF v_failed THEN
         -- The refresh catches its own error. Try these days again in the next run.
@@ -1287,13 +1370,13 @@ DECLARE f record;
 BEGIN
   FOR f IN SELECT p.oid::regprocedure AS sig, p.proname FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
-             'deposit_match_lock_key', 'card_deposit_is_frozen', 'card_deposit_lines', 'card_deposit_amounts', 'card_deposit_plan', 'mark_card_deposit_check', 'mark_deposits_of_open_month', 'mark_days_of_inactive_account', 'bank_line_has_category', 'sales_day_card_account', 'card_deposit_parts_now', 'card_deposit_is_ours', 'deposit_open_days', 'deposit_match_expected', 'card_deposit_set_by_rule', '_post_card_deposit',
+             'deposit_match_lock_key', 'refresh_deposit_matches', '_refresh_deposit_matches', 'deposit_suggested_rule', 'bank_line_is_unread', 'free_lines_of_deposit_rule', 'card_deposit_is_frozen', 'card_deposit_lines', 'card_deposit_amounts', 'card_deposit_plan', 'mark_card_deposit_check', 'mark_deposits_of_open_month', 'mark_days_of_inactive_account', 'bank_line_has_category', 'sales_day_card_account', 'card_deposit_parts_now', 'card_deposit_is_ours', 'deposit_open_days', 'deposit_match_expected', 'card_deposit_set_by_rule', '_post_card_deposit',
              'confirm_card_deposit_match', 'keep_posted_deposit_links', 'bank_line_waits_for_deposit', 'get_card_deposits_to_check', 'refresh_card_deposit_balances', 'refresh_due_deposit_matches', 'post_card_deposits', 'post_due_card_deposits',
              'get_deposits_categorized_as_sales')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f.sig);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f.sig);
-    IF f.proname IN ('post_card_deposits', 'confirm_card_deposit_match', 'get_deposits_categorized_as_sales', 'get_card_deposits_to_check') THEN
+    IF f.proname IN ('refresh_deposit_matches', 'post_card_deposits', 'confirm_card_deposit_match', 'get_deposits_categorized_as_sales', 'get_card_deposits_to_check') THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', f.sig);
     END IF;
   END LOOP;

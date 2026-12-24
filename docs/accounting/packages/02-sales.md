@@ -171,8 +171,8 @@ switch for each register. A register that is off reverses its old entries. A new
 - **The rule for a posted deposit.** The post saves what the deposit paid in `card_deposit_paid_days`. After the post, only a
   change of these sales, refunds, the fee or the bank line changes the entry. It never changes when it is reconciled.
   The match engine finds the first match, and has no say after the post. `card_deposit_plan` makes this decision in one place.
-- **The amounts of now.** The match item has them, and it keeps the days and the payment types of the post. When the rule does not
-  exist, `card_deposit_parts_now` reads the register rows with the saved rule.
+- **The amounts of now.** `card_deposit_parts_now` reads the register rows with the saved rule. It never reads the match item,
+  because the refresh skips a rule that is off, and then the item is old (`CardDepositLife_OldItem`).
 - The match refresh keeps the links of a bank that is offline and the links of each posted deposit. It adds an absent link
   again, so that a paid day does not go to a second deposit.
 - The refresh and the poster of one restaurant use one advisory lock. Without it, a refresh can delete a match
@@ -187,7 +187,11 @@ switch for each register. A register that is off reverses its old entries. A new
 - **The list of the owner.** Its lines come from `bank_line_waits_for_deposit` itself, so a line cannot wait with no message.
   Each row has a reason and one action: confirm the match, post, or choose a category on the Banks page.
 - **A suggested match.** When more than one match is possible, the deposits wait. `confirm_card_deposit_match` also takes a deposit
-  with no suggestion that fits an open day. The link becomes manual, and a later refresh keeps it.
+  with no suggestion that fits an open day, 2 or 3 open days, or the unpaid rest of a day. The link becomes manual, and a later
+  refresh keeps it. When two registers suggest one deposit, the list shows and confirms the register that fits best.
+- **A deposit with no sales day.** A line that has the text of the deposit rule but fits no day stays on the list. A bank rule and
+  the AI do not take it. A rule with no text cannot know a card deposit, so it does not hold such a line.
+- **A rule that goes off.** The lines that waited for it go back to the bank rules.
 - **An account that is not active.** The message names it. The open days of the account are due, and move to the new account.
 - **What cron reads.** Triggers set `needs_check` when the match, the sales day or the bank line changes. Cron reads only these rows.
 - A bank rule and the AI leave a line that fits an open sales day, or that no refresh read yet (1 day at most). They
@@ -529,3 +533,24 @@ Tests that changed:
 - `82_card_deposit_review` counted only one of two deposits that wait. It now needs both on the list.
 - `82_card_deposits` expected that a cleared line with no match leaves the list. The line still waits, so it stays.
 - `82_card_deposits` gets card sales for one hand-made day, because a deposit reverses when its sales are gone.
+
+### After the fourth review of the deposits
+
+Models: `specs/tla/ledger-card-deposit` 14 of 14 configs as expected. The owner can now turn the rule off and on in the model.
+
+Red: with the rule off, a refund of 50.00 left the old entry, and a refund of 10.00 left -10.00 with no message. The file
+`82_card_deposit_rule_off` stopped after 7 failures. Green: 26 of 26.
+
+The first run of a restaurant with 365 sales days, 150 payments on each day, and 365 deposits:
+
+| Step | Time |
+|---|---|
+| Sales days: 2 runs of the job | 5.0 s |
+| Match: 1 run of the job | 2.2 s (23.7 s before the days went in ranges) |
+| Deposits: 4 runs of the job | 5.4 s |
+| Each later run with no change | 0.13 s or less |
+
+363 deposits posted. The list showed the other 2, because each one fits more than one day.
+
+Tests that changed: `82_card_deposits` and `82_sales_review` make match items by hand. Their paid days now also have card payments,
+because a posted deposit reads the register rows.

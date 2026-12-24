@@ -125,6 +125,8 @@ SELECT is((SELECT category_id FROM bank_transactions WHERE id = '82400000-0000-0
 SELECT set_config('request.jwt.claims', '', true);
 
 SELECT pg_temp.dep('e6', '2026-03-24 12:00+00', 97);
+-- A posted deposit reads the register rows of its days, so each hand-made day has them.
+SELECT pg_temp.pay('2026-03-23', 'pf6', 'CREDIT', 100); SELECT pg_temp.pay('2026-03-25', 'pf8', 'CREDIT', 50); SELECT pg_temp.pay('2026-03-26', 'pf9', 'CREDIT', 50);
 INSERT INTO deposit_match_items (id, restaurant_id, rule_id, business_date, expected_amount, received_amount, fee_amount, status) VALUES
   ('82400000-0000-0000-0000-0000000000f6', '82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000d1', '2026-03-23', 100, 97, 3, 'matched_net'),
   ('82400000-0000-0000-0000-0000000000f7', '82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000d1', '2026-03-24', 50, 48, 2, 'matched_net');
@@ -149,6 +151,7 @@ SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_id = '82400
 SELECT is((SELECT current_balance FROM chart_of_accounts WHERE id = '82400000-0000-0000-0000-000000000011'), pg_temp.bal('11'), 'the cached balance is correct');
 
 -- A fee above the rule, and a line that a person excluded
+SELECT pg_temp.pay('2026-03-23', 'pf6b', 'CREDIT', 47);
 UPDATE deposit_match_items SET fee_amount = 50, expected_amount = 147 WHERE id = '82400000-0000-0000-0000-0000000000f6';
 INSERT INTO deposit_match_links (restaurant_id, item_id, bank_transaction_id, allocated_amount, method, state) VALUES ('82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000f6', '82400000-0000-0000-0000-0000000000e6', 97, 'manual', 'confirmed');
 SELECT is((SELECT status FROM post_card_deposits('82400000-0000-0000-0000-0000000000a1', ARRAY['82400000-0000-0000-0000-0000000000e6']::uuid[])), 'amount_changed', 'a posted deposit whose amounts no longer agree is reversed');
@@ -166,8 +169,6 @@ CREATE FUNCTION pg_temp.fail_one() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN 
 CREATE TRIGGER sales_test_fail BEFORE INSERT ON journal_entries FOR EACH ROW WHEN (NEW.reference_id = '82400000-0000-0000-0000-0000000000e8') EXECUTE FUNCTION pg_temp.fail_one();
 SELECT pg_temp.dep('e8', '2026-03-26 12:00+00', 48);
 SELECT pg_temp.dep('e9', '2026-03-27 12:00+00', 49);
--- The register must have the card sales of a paid day. If not, a later refresh reverses its deposit.
-SELECT pg_temp.pay('2026-03-26', 'pf9', 'CREDIT', 50);
 INSERT INTO deposit_match_items (id, restaurant_id, rule_id, business_date, expected_amount, received_amount, fee_amount, status) VALUES
   ('82400000-0000-0000-0000-0000000000f8', '82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000d1', '2026-03-25', 50, 48, 2, 'matched_net'), ('82400000-0000-0000-0000-0000000000f9', '82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000d1', '2026-03-26', 50, 49, 1, 'matched_net');
 INSERT INTO deposit_match_links (restaurant_id, item_id, bank_transaction_id, allocated_amount, method, state) VALUES

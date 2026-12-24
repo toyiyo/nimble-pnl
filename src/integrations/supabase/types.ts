@@ -16391,7 +16391,7 @@ export type Database = {
         }[]
       }
       ledger_repost_segments: {
-        Args: { p_reason: string; p_source: string; p_transaction_id: string }
+        Args: { p_reason: string; p_transaction_id: string }
         Returns: Json
       }
       ledger_reverse_bank_entry: {

@@ -24,6 +24,8 @@ Model: `specs/tla/ledger-sales-day/`.
 | C16 | A chef can add a sale. The day waits until a person with `edit:transactions` accepts it. | `82_sales_access`, `82_sales_day_changes` |
 | C17 | A deposit in a closed month is refused. Nothing changes. | `82_card_deposits` |
 | C18 | A new match arrives and its deposit posts with no person. | `82_card_deposits` |
+| C19 | With two brands, each sale, discount, refund, service charge and delivery markup has the brand of its item. | `82_sales_brands` |
+| C20 | The start of sales posting sets the account for tips owed. Payroll reads the same role. | `82_sales_brands` |
 | C14 | A user of a different restaurant, a staff member and an anonymous caller cannot post, approve or read the queue. | `82_sales_access` |
 
 C11 needs `post_bank_transaction_entry` of package 1.
@@ -57,6 +59,12 @@ C11 needs `post_bank_transaction_entry` of package 1.
 | `pos_sales_day_changes` | The queue. One row for each change of a day. Append only. |
 | `pos_sales_days` | The state of each day and register: status, difference, totals, entry. |
 | `card_deposit_postings` | The lines of each deposit that this package posted, or the last error. |
+
+### The account for tips owed
+
+Payroll stops with `LG007` when `tips_payable` has no account. So the first start of sales posting sets
+this role. It uses the account that the name suggests. A chart with no such account gets "Tips Payable". It does
+not change an account that the owner chose. The owner can change the account on the "Accounts" tab.
 
 ### Change detection
 
@@ -99,7 +107,8 @@ C11 needs `post_bank_transaction_entry` of package 1.
 - Void rows are information. The sale row of a void is already gone, so the void row does not count.
 - Revel refund rows are information. The Revel subtotal already excludes them
   (`supabase/migrations/20260804090400_pos_sync_failure_visibility.sql:475`).
-- `pos_sales_day_facts` calls `resolve_segment` one time for each item. The base returns NULL.
+- `pos_sales_day_facts` calls `resolve_segment` one time for each item. It gives the account of the line,
+  because `resolve_segment` returns no brand without an account.
   The line builder also accepts one `p_segment_id` as a default. A new brand map does not make
   a posted day due. The user action "Post now" applies it.
 
@@ -278,8 +287,7 @@ Other checks:
 2. **Square deposit match.** The adapter leaves out tips and uses the UTC date. Its tests fix the UTC
    date, and the rule is off by default. Do not turn it on before a fix.
 3. **Package 9:** a new brand map does not post old days again. "Post now" does.
-4. **Package 5:** `86_closed_month_posting.test.sql` needs a row for `_post_pos_sales_day` and for `_post_card_deposit`.
-5. **Driver tips of old days.** A full Focus rollup of an old day also moves its driver tips out of sales.
+4. **Driver tips of old days.** A full Focus rollup of an old day also moves its driver tips out of sales.
    It does this without the confirmed repair.
 
 ## 8. Import errors (second part)

@@ -4,198 +4,198 @@
      Refresh = refresh_deposit_matches (one transaction)
      Read, Lock, Commit = post_due_card_deposits and _post_card_deposit
      Sweep = apply_rules_to_bank_transactions_internal
-     Held = bank_line_waits_for_deposit
-     Listed = get_card_deposits_to_check
-   The deposit pays sales day 1. A second day with almost the same amount can
-   take its link. Amounts are abstract: "agree" is true while the expected amount
-   of day 1 less the deposit is in the fee band. fee changes when a refund stays
-   in the band. Each event of the world occurs one time at most. *)
+     Held = bank_line_waits_for_deposit     Listed = get_card_deposits_to_check
+   A posted deposit saves what it paid (column paid): here the version of its own
+   sales. The match engine finds the first match. After the post it has no say.
+   sales = the own sales of the deposit: "s0" at first, "s1" after a refund that
+   stays in the fee band, "s2" after a refund that does not. A refund can go back.
+   drift = the engine sees no match although the own sales did not change: a new
+   limit, a deleted rule, a different range, or a second day that is similar. *)
 EXTENDS Naturals
 
 CONSTANTS
-  KeepOfflineLinks,  \* the refresh keeps the links of a bank that is offline
-  LinkAloneStays,    \* a link that is absent, alone, reverses nothing
-  KeepPostedLinks,   \* the refresh keeps the link of a posted deposit that agrees
+  PaidSnapshot,      \* only a change of the own sales changes a posted deposit
   ReadReconciled,    \* the poster reads is_reconciled under the row lock
   HoldRules,         \* a rule waits, and cron can replace the category of a rule
-  RefreshRepost,     \* a sales day that posts again makes its match due
+  MarkDue,           \* a sales day that posts again makes its deposit due
   MatchLock,         \* the refresh and the poster of one restaurant exclude each other
   FollowDayAccount,  \* the deposit uses the account of its sales day, not the setup of now
-  ShowBeforeStart,   \* a deposit for days before the start does not wait, and shows
+  FreeBeforeStart,   \* a deposit for days before the start does not wait
+  ListFromWait,      \* the list has each line that waits
   HoldChanged,       \* a deposit that reversed stays away from the rules
   ReadSource,        \* the poster reads the choice of the register
   ResetStamp,        \* the refresh clears the stamp of the sweep when the wait ends
   PersonClearStays   \* cron does not post again after a person clears the category
 
 VARIABLES
-  online, outages, fee, agree, refunds,
-  seenFee, seenAgree, \* what the match item says (the last refresh)
-  link,               \* "none", "right", "wrong": the confirmed link of the deposit
-  released,           \* the refresh deleted the link because the amounts do not agree
-  matchDue,           \* a refresh of day 1 is due
-  day2, before,       \* a second similar day; day 1 is before the start date
-  setup, dayAcct,     \* the card account in the setup, and in the entry of day 1
-  srcOn,              \* the register is on. Off: day 1 has no entry
-  stamped,            \* the sweep already read the line
-  cat,                \* none, sales (rule), person, ours
-  changed, cleared,   \* status amount_changed; a person cleared our category
-  entry,              \* [fee, link, acct] of our active entry
-  reconciled, closed,
-  pc, plan, bad
+  online, outages, sales, refunds, drift, rival,
+  before,             \* the sales day is before the start date
+  setup, dayAcct,     \* the card account in the setup, and in the entry of the day
+  srcOn,              \* the register is on. Off: the day has no entry
+  seen,               \* the sales that the match item has (the last refresh)
+  link,               \* the deposit has a confirmed link
+  released,           \* old design only: the refresh deleted the link of a posted deposit
+  matchDue, chk,      \* a refresh is due; needs_check
+  stamped, cat, changed, cleared,
+  entry,              \* [sales, acct] of our active entry
+  reconciled, closed, pc, plan, bad
 
-world  == <<online, outages, fee, agree, refunds, day2, before, setup, dayAcct, srcOn>>
-match  == <<seenFee, seenAgree, link, released, matchDue>>
+world  == <<online, outages, sales, refunds, drift, rival, before, setup, dayAcct, srcOn>>
+match  == <<seen, link, released, matchDue>>
 line   == <<stamped, cat, changed, cleared, entry>>
 books  == <<reconciled, closed>>
-poster == <<pc, plan, bad>>
-vars   == <<world, match, line, books, poster>>
-NoEntry == [fee |-> 99, link |-> "none", acct |-> "none"]
+vars   == <<world, match, chk, line, books, pc, plan, bad>>
+NoEntry == [sales |-> "none", acct |-> "none"]
+NoPlan == [do |-> "none", entry |-> NoEntry]
 Posted == cat = "ours"
+Agrees(s) == s # "s2"
 
 Init ==
-  /\ online = TRUE /\ outages = 0 /\ fee = 1 /\ agree = TRUE /\ refunds = 0
-  /\ seenFee = 1 /\ seenAgree = TRUE /\ link = "none" /\ released = FALSE /\ matchDue = TRUE
-  /\ day2 = FALSE /\ before \in BOOLEAN /\ setup = "A" /\ dayAcct = "A" /\ srcOn = TRUE
+  /\ online = TRUE /\ outages = 0 /\ sales = "s0" /\ refunds = 0 /\ drift = FALSE /\ rival = FALSE
+  /\ before \in BOOLEAN /\ setup = "A" /\ dayAcct = "A" /\ srcOn = TRUE
+  /\ seen = "s0" /\ link = FALSE /\ released = FALSE /\ matchDue = TRUE /\ chk = TRUE
   /\ stamped = FALSE /\ cat = "none" /\ changed = FALSE /\ cleared = FALSE /\ entry = NoEntry
-  /\ reconciled = FALSE /\ closed = FALSE
-  /\ pc = "idle" /\ plan = "none" /\ bad = {}
+  /\ reconciled = FALSE /\ closed = FALSE /\ pc = "idle" /\ plan = NoPlan /\ bad = {}
 
 (* ---- the world ---- *)
 Offline ==
   /\ online /\ outages < 1 /\ online' = FALSE /\ outages' = outages + 1
-  /\ UNCHANGED <<fee, agree, refunds, day2, before, setup, dayAcct, srcOn, match, line, books, poster>>
+  /\ UNCHANGED <<sales, refunds, drift, rival, before, setup, dayAcct, srcOn, match, chk, line, books, pc, plan, bad>>
 Online ==
   /\ ~online /\ online' = TRUE /\ matchDue' = TRUE
-  /\ UNCHANGED <<outages, fee, agree, refunds, day2, before, setup, dayAcct, srcOn,
-                 seenFee, seenAgree, link, released, line, books, poster>>
-\* The refund has no date, so it changes day 1 and day 1 posts again.
-Refund(inBand) ==
-  /\ refunds < 1 /\ refunds' = refunds + 1
-  /\ fee' = IF inBand THEN 0 ELSE fee
-  /\ agree' = inBand
-  /\ matchDue' = (matchDue \/ RefreshRepost)
-  /\ UNCHANGED <<online, outages, day2, before, setup, dayAcct, srcOn, seenFee, seenAgree, link, released,
-                 line, books, poster>>
-SecondDay ==
-  /\ ~day2 /\ day2' = TRUE /\ matchDue' = TRUE
-  /\ UNCHANGED <<online, outages, fee, agree, refunds, before, setup, dayAcct, srcOn,
-                 seenFee, seenAgree, link, released, line, books, poster>>
-\* Day 1 is posted, so it keeps its account.
+  /\ UNCHANGED <<outages, sales, refunds, drift, rival, before, setup, dayAcct, srcOn, seen, link, released, chk,
+                 line, books, pc, plan, bad>>
+\* A refund, or a refund that goes back. The day posts again and its match is due.
+Change(s) ==
+  /\ refunds < 2 /\ s # sales /\ sales' = s /\ refunds' = refunds + 1
+  /\ matchDue' = (matchDue \/ MarkDue)
+  /\ UNCHANGED <<online, outages, drift, rival, before, setup, dayAcct, srcOn, seen, link, released, chk,
+                 line, books, pc, plan, bad>>
+Drift ==
+  /\ ~drift /\ drift' = TRUE /\ matchDue' = TRUE
+  /\ UNCHANGED <<online, outages, sales, refunds, rival, before, setup, dayAcct, srcOn, seen, link, released, chk,
+                 line, books, pc, plan, bad>>
+\* A second deposit fits the same day. The engine suggests only one of the two.
+Rival ==
+  /\ ~rival /\ ~link /\ rival' = TRUE /\ matchDue' = TRUE
+  /\ UNCHANGED <<online, outages, sales, refunds, drift, before, setup, dayAcct, srcOn, seen, link, released, chk,
+                 line, books, pc, plan, bad>>
 NewAccount ==
   /\ setup = "A" /\ setup' = "B"
-  /\ UNCHANGED <<online, outages, fee, agree, refunds, day2, before, dayAcct, srcOn, match, line, books, poster>>
-\* The day entry reverses, and the match of the day is due.
+  /\ UNCHANGED <<online, outages, sales, refunds, drift, rival, before, dayAcct, srcOn, match, chk, line, books, pc, plan, bad>>
 SourceOff ==
   /\ srcOn /\ ~closed /\ srcOn' = FALSE /\ matchDue' = TRUE
-  /\ UNCHANGED <<online, outages, fee, agree, refunds, day2, before, setup, dayAcct,
-                 seenFee, seenAgree, link, released, line, books, poster>>
+  /\ UNCHANGED <<online, outages, sales, refunds, drift, rival, before, setup, dayAcct, seen, link, released, chk,
+                 line, books, pc, plan, bad>>
 
-(* ---- does the line wait for its match, and does the owner see it ---- *)
+(* ---- does the line wait, and does the owner see it ---- *)
+Fits == Agrees(sales) /\ ~drift /\ ~before
 HeldBy(l, unread, chg) ==
-  \/ unread
-  \/ l = "none" /\ agree /\ ~before   \* it fits an open sales day
-  \/ l # "none" /\ ~(before /\ ShowBeforeStart)
-  \/ HoldChanged /\ chg
+  \/ unread \/ (~l /\ Fits) \/ (l /\ ~(before /\ FreeBeforeStart)) \/ (HoldChanged /\ (chg \/ cleared))
 Held   == HeldBy(link, matchDue, changed)
-Listed == changed \/ cleared \/ (link # "none" /\ (~seenAgree \/ ~srcOn \/ closed)) \/ (before /\ ShowBeforeStart)
+Listed == IF ListFromWait THEN Held \/ before
+          ELSE changed \/ (cleared /\ link) \/ (link /\ (~Agrees(seen) \/ ~srcOn \/ closed \/ before))
 
 (* ---- the match refresh, one transaction ---- *)
-Keep ==
-  \/ ~online /\ KeepOfflineLinks
-  \/ KeepPostedLinks /\ Posted /\ link # "none" /\ (agree \/ reconciled)
-\* With two similar days the engine can give this deposit to either day.
-Fresh == IF ~online \/ ~agree THEN {"none"} ELSE IF day2 THEN {"right", "wrong"} ELSE {"right"}
+Fresh == online /\ Agrees(sales) /\ ~drift /\ ~rival
 Refresh ==
   /\ matchDue
   /\ MatchLock => pc # "locked"
-  /\ \E new \in (IF Keep THEN {link} ELSE Fresh) :
+  /\ LET keep == Posted /\ PaidSnapshot
+         new  == IF keep THEN link ELSE IF ~online THEN link ELSE Fresh IN
        /\ link' = new
-       /\ released' = (~Keep /\ Posted /\ ~agree /\ new = "none")
+       /\ released' = (released \/ (~PaidSnapshot /\ Posted /\ ~new))
        /\ stamped' = (stamped /\ ~(ResetStamp /\ Held /\ ~HeldBy(new, FALSE, changed)))
-  /\ seenFee' = fee /\ seenAgree' = agree /\ matchDue' = FALSE
-  /\ UNCHANGED <<world, cat, changed, cleared, entry, books, poster>>
+  /\ seen' = sales /\ matchDue' = FALSE /\ chk' = TRUE
+  /\ UNCHANGED <<world, cat, changed, cleared, entry, books, pc, plan, bad>>
 
 (* ---- the rule sweep and the person ---- *)
 Sweep ==
   /\ cat = "none" /\ ~closed /\ ~stamped /\ stamped' = TRUE
   /\ cat' = IF HoldRules /\ Held THEN cat ELSE "sales"
-  /\ UNCHANGED <<world, match, changed, cleared, entry, books, poster>>
+  /\ UNCHANGED <<world, match, chk, changed, cleared, entry, books, pc, plan, bad>>
 Person ==
   /\ cat \in {"none", "sales"} /\ ~closed /\ pc # "locked" /\ cat' = "person"
   /\ changed' = FALSE /\ cleared' = FALSE
-  /\ UNCHANGED <<world, match, stamped, entry, books, poster>>
+  /\ UNCHANGED <<world, match, chk, stamped, entry, books, pc, plan, bad>>
 Clear ==
   /\ Posted /\ ~cleared /\ ~closed /\ ~reconciled /\ pc # "locked"
-  /\ cat' = "none" /\ cleared' = TRUE /\ entry' = NoEntry /\ stamped' = FALSE
-  /\ UNCHANGED <<world, match, changed, books, poster>>
+  /\ cat' = "none" /\ cleared' = TRUE /\ entry' = NoEntry /\ stamped' = FALSE /\ chk' = TRUE
+  /\ UNCHANGED <<world, match, changed, books, pc, plan, bad>>
 
 (* ---- the poster ---- *)
 Acct == IF FollowDayAccount THEN dayAcct ELSE setup
-New  == [fee |-> seenFee, link |-> link, acct |-> Acct]
-\* What the poster must do now, from the match item and the bank line.
+\* A new post uses the match item. A posted deposit reads its own sales again.
+New  == [sales |-> IF PaidSnapshot /\ Posted THEN sales ELSE seen, acct |-> Acct]
+WantPosted ==
+  IF ReadSource /\ ~srcOn THEN "reverse"
+  ELSE IF PaidSnapshot
+    THEN IF entry = New THEN "none" ELSE IF Agrees(sales) THEN "post" ELSE "reverse"
+    ELSE IF link /\ Agrees(seen) THEN (IF entry = New THEN "none" ELSE "post")
+         ELSE IF online /\ (released \/ link) THEN "reverse" ELSE "none"
 Want ==
-  IF closed \/ (ReadReconciled /\ reconciled) THEN "none"
+  IF ~chk \/ closed \/ (ReadReconciled /\ reconciled) THEN "none"
   ELSE IF cat = "person" \/ (cat = "sales" /\ ~HoldRules) \/ (PersonClearStays /\ cleared) THEN "none"
-  ELSE IF ReadSource /\ ~srcOn THEN IF Posted THEN "reverse" ELSE "none"
-  ELSE IF link # "none" /\ seenAgree THEN
-         IF before \/ (Posted /\ entry = New) THEN "none" ELSE "post"
-  ELSE IF Posted /\ online /\ (released \/ (link # "none" /\ ~seenAgree) \/ ~LinkAloneStays) THEN "reverse"
-  ELSE "none"
+  ELSE IF Posted THEN WantPosted
+  ELSE IF link /\ Agrees(seen) /\ ~before /\ (srcOn \/ ~ReadSource) THEN "post" ELSE "none"
 Read ==   \* the list of candidates, before the lock
   /\ pc = "idle" /\ Want # "none" /\ pc' = "read"
-  /\ UNCHANGED <<world, match, line, books, plan, bad>>
+  /\ UNCHANGED <<world, match, chk, line, books, plan, bad>>
 Lock ==   \* the row lock, then the plan again
-  /\ pc = "read" /\ pc' = "locked" /\ plan' = Want
-  /\ UNCHANGED <<world, match, line, books, bad>>
+  /\ pc = "read" /\ pc' = "locked" /\ plan' = [do |-> Want, entry |-> New]
+  /\ bad' = bad \union (IF Want # "none" /\ Posted /\ entry.sales = sales /\ srcOn THEN {"foreign"} ELSE {})
+  /\ UNCHANGED <<world, match, chk, line, books>>
 Commit ==
-  /\ pc = "locked" /\ pc' = "idle" /\ plan' = "none"
+  /\ pc = "locked" /\ pc' = "idle" /\ plan' = NoPlan
   /\ bad' = bad
-       \union (IF plan # "none" /\ Posted /\ reconciled THEN {"reconciled"} ELSE {})
-       \union (IF plan = "reverse" /\ agree /\ srcOn THEN {"correct"} ELSE {})
-       \union (IF plan = "post" /\ Posted /\ agree /\ entry.fee = fee THEN {"correct"} ELSE {})
-       \union (IF plan # "none" /\ (cat = "person" \/ cleared) THEN {"person"} ELSE {})
-       \union (IF plan # "none" /\ closed THEN {"closed"} ELSE {})
-  /\ cat'      = CASE plan = "post" -> "ours" [] plan = "reverse" -> "none" [] OTHER -> cat
-  /\ entry'    = CASE plan = "post" -> New [] plan = "reverse" -> NoEntry [] OTHER -> entry
-  /\ changed'  = CASE plan = "post" -> FALSE [] plan = "reverse" -> TRUE [] OTHER -> changed
-  /\ released' = IF plan = "none" THEN released ELSE FALSE
-  \* The reversal gives the line back to the sweep.
-  /\ stamped'  = IF plan = "reverse" THEN FALSE ELSE stamped
-  /\ UNCHANGED <<world, seenFee, seenAgree, link, matchDue, cleared, books>>
+       \union (IF plan.do # "none" /\ Posted /\ reconciled THEN {"reconciled"} ELSE {})
+       \union (IF plan.do # "none" /\ (cat = "person" \/ cleared) THEN {"person"} ELSE {})
+       \union (IF plan.do # "none" /\ closed THEN {"closed"} ELSE {})
+  /\ cat'      = CASE plan.do = "post" -> "ours" [] plan.do = "reverse" -> "none" [] OTHER -> cat
+  /\ entry'    = CASE plan.do = "post" -> plan.entry [] plan.do = "reverse" -> NoEntry [] OTHER -> entry
+  /\ changed'  = CASE plan.do = "post" -> FALSE [] plan.do = "reverse" -> TRUE [] OTHER -> changed
+  /\ released' = IF plan.do = "none" THEN released ELSE FALSE
+  /\ stamped'  = IF plan.do = "reverse" THEN FALSE ELSE stamped
+  \* The first post can use an old match item. Then the refresh that is due marks it.
+  /\ chk' = FALSE
+  /\ UNCHANGED <<world, seen, link, matchDue, cleared, books>>
+Idle ==    \* a run that finds nothing to do clears the mark
+  /\ pc = "idle" /\ chk /\ Want = "none" /\ ~closed /\ chk' = FALSE
+  /\ UNCHANGED <<world, match, line, books, pc, plan, bad>>
 
 (* ---- reconcile and close: both wait for the lock of the poster ---- *)
 Reconcile ==
   /\ Posted /\ ~reconciled /\ pc # "locked" /\ reconciled' = TRUE
-  /\ UNCHANGED <<world, match, line, closed, poster>>
+  /\ UNCHANGED <<world, match, chk, line, closed, pc, plan, bad>>
 Close ==
   /\ ~closed /\ pc # "locked" /\ closed' = TRUE
-  /\ UNCHANGED <<world, match, line, reconciled, poster>>
+  /\ UNCHANGED <<world, match, chk, line, reconciled, pc, plan, bad>>
 
 Quiet == online /\ ~matchDue /\ pc = "idle" /\ Want = "none"
 Rest == Quiet /\ UNCHANGED vars
-
 Next ==
-  \/ Offline \/ Online \/ Refund(TRUE) \/ Refund(FALSE) \/ SecondDay \/ NewAccount \/ SourceOff
-  \/ Refresh \/ Sweep \/ Person \/ Clear \/ Read \/ Lock \/ Commit \/ Reconcile \/ Close \/ Rest
+  \/ Offline \/ Online \/ Change("s0") \/ Change("s1") \/ Change("s2") \/ Drift \/ Rival \/ NewAccount \/ SourceOff
+  \/ Refresh \/ Sweep \/ Person \/ Clear \/ Read \/ Lock \/ Commit \/ Idle \/ Reconcile \/ Close \/ Rest
 Spec == Init /\ [][Next]_vars
 
+\* The class of faults: only a change of its own sales changes a posted deposit.
+OwnChangeOnly == "foreign" \notin bad
 \* A reconciled deposit never changes.
 ReconciledStays == "reconciled" \notin bad
-\* The system never reverses or replaces an entry whose amounts agree.
-CorrectStays == "correct" \notin bad
 \* The system never changes the choice of a person, or a closed month.
 PersonAndCloseStay == bad \intersect {"person", "closed"} = {}
 \* When nothing is due, no rule holds a deposit in sales whose sales day is in the books.
-NoDoubleSales == (Quiet /\ ~closed) => ~(cat = "sales" /\ link # "none" /\ ~before)
+NoDoubleSales == (Quiet /\ ~closed) => ~(cat = "sales" /\ link /\ ~before /\ srcOn)
 \* A deposit that reversed never becomes a sale by a rule.
 ChangedIsNoSale == ~(cat = "sales" /\ changed)
 \* When nothing is due, an open deposit shows what the register says now.
-NoSilentBalance ==
-  (Quiet /\ Posted /\ ~closed /\ ~reconciled) => (agree /\ entry.fee = fee /\ srcOn)
+NoSilentBalance == (Quiet /\ Posted /\ ~closed /\ ~reconciled) => (entry.sales = sales /\ Agrees(sales) /\ srcOn)
 \* The deposit clears the account that its sales day used.
 SameAccount == Posted => entry.acct = dayAcct
 \* When nothing is due, a line that waits is on the list of the owner.
 NoSilentWait == (Quiet /\ cat = "none" /\ Held) => Listed
+\* A deposit for days before the start does not wait: no sales day can take it.
+NoEndlessWait == (Quiet /\ before /\ cat = "none" /\ ~changed /\ ~cleared) => ~Held
 \* When nothing is due, the sweep can still read a line that does not wait.
 NoLostLine == (Quiet /\ cat = "none" /\ ~Held /\ ~closed) => ~stamped
 =============================================================================

@@ -13,12 +13,16 @@ WORK="${ACCOUNTING_DB_DIR:-${TMPDIR:-/tmp}/accounting-db}"
 CLI=(npx --yes supabase@2.65.5)
 export PGPASSWORD=postgres
 
+NO_PRODUCTION='s#https://ncdujvdgqtaunuyigflp\.supabase\.co#http://127.0.0.1:9#g'
 sync_work() {
   mkdir -p "$WORK/supabase/migrations" "$WORK/supabase/functions"
   # Keep the two folders. The edge runtime mounts them, and it loses the files
   # when a folder is deleted and made again.
   find "$WORK/supabase/migrations" "$WORK/supabase/functions" -mindepth 1 -delete
   cp -r "$ROOT/supabase/migrations" "$ROOT/supabase/functions" "$WORK/supabase/"
+  # Some migrations make cron jobs that call the production functions. The local
+  # copy gets an address that no server answers, so a local job calls nothing.
+  sed -i "$NO_PRODUCTION" "$WORK"/supabase/migrations/*.sql
   sed '/^\[realtime\]/,/^enabled/s/^enabled = true/enabled = false/' \
     "$ROOT/supabase/config.toml" > "$WORK/supabase/config.toml"
 }
@@ -64,7 +68,8 @@ case "${1:-}" in
     fail=0; total=0
     for f in "$ROOT"/supabase/tests/${2:-*}; do
       case "$f" in *.sql) ;; *) continue ;; esac
-      if ! out=$(psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$f" 2>&1) \
+      if ! out=$(psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+           -f <(sed "$NO_PRODUCTION" "$f") 2>&1) \
          || grep -qE '^ *not ok|# Looks like you failed' <<<"$out" \
          || { grep -q '# Looks like you planned' <<<"$out" && ! [[ "$(basename "$f")" =~ $OLD_PLAN ]]; }; then
         fail=$((fail + 1)); echo "FAIL $(basename "$f")"

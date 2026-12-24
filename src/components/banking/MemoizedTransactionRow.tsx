@@ -3,7 +3,7 @@ import { BankTransaction } from "@/hooks/useBankTransactions";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Check, Edit, Trash2, FileText, Split, CheckCircle2, MoreVertical, Sparkles, Settings2 } from "lucide-react";
+import { Check, Edit, Trash2, FileText, Split, CheckCircle2, MoreVertical, Sparkles, Settings2, Undo2 } from "lucide-react";
 import { LinkedInfoResult } from "@/lib/bankTransactionLinkedInfo";
 import { BankAccountInfo } from "./BankAccountInfo";
 import { TransactionBadges } from "./TransactionBadges";
@@ -31,6 +31,8 @@ export interface TransactionDisplayValues {
   suggestedCategoryName?: string;
   currentCategoryName?: string;
   hasSuggestion: boolean;
+  /** 'AI' or 'Rule' when automation posted the line. */
+  postedLabel?: 'AI' | 'Rule' | null;
   linkedInfo?: LinkedInfoResult | null;
   pendingOutflowMatch?: PendingOutflowMatchDisplay | null;
 }
@@ -45,7 +47,8 @@ export interface MemoizedTransactionRowProps {
   isConfirmingMatch?: boolean;
   // Callbacks - passed from parent, should be stable (wrapped in useCallback)
   onSelectionToggle: (id: string, event: React.MouseEvent) => void;
-  onQuickAccept: (transactionId: string, categoryId: string) => void;
+  onQuickAccept: (transaction: BankTransaction) => void;
+  onUndo: (proposalId: string) => void;
   onOpenDetail: (transaction: BankTransaction) => void;
   onOpenSplit: (transaction: BankTransaction) => void;
   onOpenDelete: (transaction: BankTransaction) => void;
@@ -85,6 +88,7 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
   onReconcile,
   onUnreconcile,
   onConfirmMatch,
+  onUndo,
 }: MemoizedTransactionRowProps) {
   const {
     isNegative,
@@ -93,7 +97,9 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
     suggestedCategoryName,
     currentCategoryName,
     hasSuggestion,
+    postedLabel,
   } = displayValues;
+  const proposalId = transaction.proposals?.[0]?.id;
 
   const handleRowClick = (event: React.MouseEvent) => {
     if (isSelectionMode) {
@@ -257,6 +263,11 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
           ) : (
             <span className="text-muted-foreground text-sm">—</span>
           )}
+          {postedLabel && (
+            <span className="ml-1.5 text-[11px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground">
+              <span className="sr-only">Posted by </span>{postedLabel}
+            </span>
+          )}
         </div>
       )}
 
@@ -280,9 +291,9 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
           <DropdownMenuContent align="end" className="w-48 bg-background z-50">
             {status === 'for_review' && (
               <>
-                {transaction.suggested_category_id && (
+                {hasSuggestion && (
                   <DropdownMenuItem
-                    onClick={() => onQuickAccept(transaction.id, transaction.suggested_category_id!)}
+                    onClick={() => onQuickAccept(transaction)}
                     disabled={isCategorizing}
                   >
                     <Check className="h-4 w-4 mr-2" />
@@ -316,6 +327,18 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
                   <FileText className="h-4 w-4 mr-2" />
                   View Details
                 </DropdownMenuItem>
+                {hasSuggestion && (
+                  <DropdownMenuItem onClick={() => onQuickAccept(transaction)} disabled={isCategorizing}>
+                    <Check className="h-4 w-4 mr-2" />
+                    Accept Suggestion
+                  </DropdownMenuItem>
+                )}
+                {proposalId && postedLabel && (
+                  <DropdownMenuItem onClick={() => onUndo(proposalId)} disabled={isCategorizing}>
+                    <Undo2 className="h-4 w-4 mr-2" />
+                    Undo {postedLabel === 'Rule' ? 'rule' : 'AI'} posting
+                  </DropdownMenuItem>
+                )}
                 {transaction.is_reconciled ? (
                   <DropdownMenuItem onClick={() => onUnreconcile(transaction.id)}>
                     <CheckCircle2 className="h-4 w-4 mr-2 text-success" />

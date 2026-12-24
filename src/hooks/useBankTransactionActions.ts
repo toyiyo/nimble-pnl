@@ -3,6 +3,8 @@ import { BankTransaction, useCategorizeTransaction, useDeleteTransaction } from 
 import { ChartAccount } from '@/hooks/useChartOfAccounts';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { useReconcileTransaction, useUnreconcileTransaction } from '@/hooks/useBankReconciliation';
+import { useAcceptProposal } from '@/hooks/useBankProposals';
+import { canAccept } from '@/lib/bankProposals';
 import { useDateFormat } from '@/hooks/useDateFormat';
 
 export interface TransactionActionsState {
@@ -68,6 +70,7 @@ export function useBankTransactionActions(
 
   const { selectedRestaurant } = useRestaurantContext();
   const categorize = useCategorizeTransaction();
+  const acceptProposal = useAcceptProposal();
   const deleteTransaction = useDeleteTransaction();
   const reconcile = useReconcileTransaction();
   const unreconcile = useUnreconcileTransaction();
@@ -86,7 +89,10 @@ export function useBankTransactionActions(
 
   // Handlers
   const handleQuickAccept = () => {
-    if (transaction.suggested_category_id) {
+    const proposal = transaction.proposals?.[0] ?? null;
+    if (canAccept(proposal)) {
+      acceptProposal.mutate(proposal.id);
+    } else if (transaction.suggested_category_id) {
       categorize.mutate({
         transactionId: transaction.id,
         categoryId: transaction.suggested_category_id,
@@ -145,7 +151,7 @@ export function useBankTransactionActions(
       transactionType: (isExpense ? 'debit' : 'credit') as 'debit' | 'credit',
       categoryId: transaction.category_id || transaction.suggested_category_id || '',
       priority: '5',
-      autoApply: true,
+      autoApply: false,
       minAmount: shouldSuggestAmountRange ? (amount * 0.95).toFixed(2) : '',
       maxAmount: shouldSuggestAmountRange ? (amount * 1.05).toFixed(2) : '',
     };

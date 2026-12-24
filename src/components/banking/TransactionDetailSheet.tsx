@@ -25,6 +25,7 @@ import { SearchableSupplierSelector } from "@/components/SearchableSupplierSelec
 import { useSuppliers } from "@/hooks/useSuppliers";
 import { toast } from "sonner";
 import { EnhancedCategoryRulesDialog } from "./EnhancedCategoryRulesDialog";
+import { ProposalPanel } from "./ProposalPanel";
 import { AttachmentRail, AttachmentViewer, type Attachment } from "@/components/attachments";
 
 interface TransactionDetailSheetProps {
@@ -214,7 +215,7 @@ export function TransactionDetailSheet({
       transactionType: (isExpense ? 'debit' : 'credit') as 'debit' | 'credit',
       categoryId: selectedCategoryId,
       priority: '5',
-      autoApply: true,
+      autoApply: false,
       // Suggest amount range for recurring payments (±5% tolerance)
       minAmount: shouldSuggestAmountRange ? (amount * 0.95).toFixed(2) : '',
       maxAmount: shouldSuggestAmountRange ? (amount * 1.05).toFixed(2) : '',
@@ -301,6 +302,8 @@ export function TransactionDetailSheet({
                 {transaction.description}
               </div>
             </div>
+
+            <ProposalPanel transaction={transaction} accounts={accounts ?? []} showSimilar={isOpen} onDone={onClose} />
 
             {/* Split Transaction Details */}
             {transaction.is_split && splits && splits.length > 0 && (

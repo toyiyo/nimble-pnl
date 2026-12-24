@@ -484,6 +484,8 @@ BEGIN
 
   SELECT jsonb_agg(jsonb_build_object(
       'account_id', s.account_id, 'description', coa.account_name,
+      -- The caller holds the row lock, so this reads the latest choice of brand.
+      'segment_id', resolve_segment(p_proposal.restaurant_id, s.account_id, v_txn.id, p_proposal.rule_id),
       'debit', CASE WHEN v_txn.amount < 0 THEN s.amount ELSE 0 END,
       'credit', CASE WHEN v_txn.amount > 0 THEN s.amount ELSE 0 END))
     INTO v_lines
@@ -576,7 +578,8 @@ BEGIN
     -- The line was in "Uncategorized" before, and that also has an entry.
     IF v_prior IS NOT NULL AND (v_proposal.prior->>'is_categorized')::boolean THEN
       PERFORM post_bank_transaction_entry(v_txn.id, jsonb_build_array(jsonb_build_object(
-        'account_id', v_prior, 'debit', greatest(-v_txn.amount, 0), 'credit', greatest(v_txn.amount, 0))), NULL, 'user');
+        'account_id', v_prior, 'segment_id', resolve_segment(v_proposal.restaurant_id, v_prior, v_txn.id),
+        'debit', greatest(-v_txn.amount, 0), 'credit', greatest(v_txn.amount, 0))), NULL, 'user');
     END IF;
   EXCEPTION WHEN SQLSTATE 'LG002' THEN
     RAISE EXCEPTION 'This month is closed. Reopen the month, then undo the posting' USING ERRCODE = 'LG002';

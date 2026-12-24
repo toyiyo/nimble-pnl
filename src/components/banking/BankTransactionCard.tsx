@@ -8,6 +8,7 @@ import { BankAccountInfo } from "./BankAccountInfo";
 import { TransactionBadges } from "./TransactionBadges";
 import { TransactionDialogs } from "./TransactionDialogs";
 import { LinkedInfoSubtitle } from "./LinkedInfoSubtitle";
+import { ProposalPanel } from "./ProposalPanel";
 import { ChartAccount } from "@/hooks/useChartOfAccounts";
 import { useBankTransactionActions } from "@/hooks/useBankTransactionActions";
 import { AIConfidenceBadge } from "./AIConfidenceBadge";
@@ -84,8 +85,14 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
             className="mb-3"
           />
 
-          {/* AI Suggestion Section - Prominent */}
-          {hasSuggestion && suggestedCategory && (
+          {status !== 'excluded' && !!transaction.proposals?.length && (
+            <div className="mb-3">
+              <ProposalPanel transaction={transaction} accounts={accounts} />
+            </div>
+          )}
+
+          {/* A suggestion from before the proposals table */}
+          {!transaction.proposals?.length && hasSuggestion && suggestedCategory && (
             <div className="bg-amber-50 dark:bg-amber-950/30 border-2 border-amber-400 dark:border-amber-600 rounded-lg p-3 mb-3">
               <div className="flex items-start gap-2 mb-2">
                 <Sparkles className="h-5 w-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />

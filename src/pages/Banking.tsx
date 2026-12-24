@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useBankTransactions } from "@/hooks/useBankTransactions";
 import { BankTransactionList } from "@/components/banking/BankTransactionList";
 import { EnhancedCategoryRulesDialog } from "@/components/banking/EnhancedCategoryRulesDialog";
+import { RuleProposalsCard } from "@/components/banking/RuleProposalsCard";
 import { EnhancedReconciliationDialog } from "@/components/banking/EnhancedReconciliationDialog";
 import { ReconciliationReport } from "@/components/banking/ReconciliationReport";
 import { BankConnectionCard } from "@/components/BankConnectionCard";
@@ -647,6 +648,7 @@ export default function Banking() {
           <TabsContent value="for_review">
             <Card>
               <div className="p-6">
+                <RuleProposalsCard restaurantId={selectedRestaurant?.restaurant_id} />
                 {/* Select button (top right) */}
                 <div className="flex items-center justify-between mb-4">
                   <div className="text-sm text-muted-foreground">

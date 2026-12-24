@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import type { useDepositsCategorizedAsSales } from '@/hooks/useSalesPosting';
+import { formatDateOnly } from '@/lib/dateOnly';
 import { DEPOSIT_STATUS_LABELS } from '@/lib/salesPostingUi';
 import { formatCurrency } from '@/lib/utils';
 
@@ -34,16 +35,15 @@ export function DepositsTab({ deposits, canEdit, isPosting, onPost }: Readonly<D
         <Link to="/banking/deposit-match" className="underline text-foreground">Deposit Match</Link> to match it to its day.
       </p>
       <ul className="space-y-2">
-        {deposits.map((row, index) => (
+        {deposits.map((row) => (
           <li
-            // A split deposit has one row for each sales account.
-            key={`${row.bank_transaction_id}-${row.account_id}-${index}`}
+            key={row.row_key}
             className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-border/40 bg-background"
           >
             <div className="min-w-0">
               <p className="text-[14px] font-medium text-foreground truncate">{row.description}</p>
               <p className="text-[13px] text-muted-foreground">
-                {row.entry_day} · {row.account_name} · {DEPOSIT_STATUS_LABELS[row.match_status] ?? row.match_status}
+                {formatDateOnly(row.entry_day, 'MMM d, yyyy')} · {row.account_name} · {DEPOSIT_STATUS_LABELS[row.match_status] ?? row.match_status}
               </p>
             </div>
             <div className="flex items-center gap-3 shrink-0">

@@ -133,8 +133,8 @@ SELECT is(pg_temp.post('2026-06-05'), 'posted,posted', 'each register has its ow
 SELECT is((SELECT count(*)::int FROM pg_temp.active('2026-06-05')), 2, 'two registers give two entries');
 
 -- Names of payments
-SELECT is((SELECT array_agg(default_pos_tender_kind(n) ORDER BY o) FROM unnest(ARRAY['CREDIT','CASH','GIFTCARD','DoorDash','Online Ordering','2','WALLET']) WITH ORDINALITY x(n, o)),
-  ARRAY['card','cash','gift_card','delivery',NULL,NULL,'card'], 'a name with no clear kind needs the owner');
+SELECT is((SELECT array_agg(default_pos_tender_kind(n) ORDER BY o) FROM unnest(ARRAY['CREDIT','CASH','GIFTCARD','DoorDash','Online Ordering','2','WALLET','Cash App']) WITH ORDINALITY x(n, o)),
+  ARRAY['card','cash','gift_card','delivery',NULL,NULL,'card',NULL], 'a name with no clear kind needs the owner');
 SELECT ok(is_gift_card_item('Gift Card') AND is_gift_card_item('$25 eGift Card') AND NOT is_gift_card_item('Gift Card Box') AND NOT is_gift_card_item('Gift Wrap'), 'gift card items');
 
 SELECT * FROM finish();

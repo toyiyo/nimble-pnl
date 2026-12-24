@@ -1,7 +1,7 @@
 -- Tests for card deposits against the money to collect. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(21);
+SELECT plan(31);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -137,6 +137,40 @@ SELECT is(post_due_card_deposits(), 1, 'the cron job posts one deposit');
 SELECT is((SELECT category_id FROM bank_transactions WHERE id = '82400000-0000-0000-0000-0000000000e6'), '82400000-0000-0000-0000-000000000011'::uuid, 'the deposit is in the card receivable');
 SELECT is((SELECT category_id FROM bank_transactions WHERE id = '82400000-0000-0000-0000-0000000000e7'), '82400000-0000-0000-0000-000000000040'::uuid, 'the cron job does not change the choice of a person');
 SELECT is(post_due_card_deposits(), 0, 'the next run has nothing to do');
+
+-- The match of a posted deposit changes
+UPDATE connected_banks SET status = 'disconnected' WHERE id = '82400000-0000-0000-0000-0000000000c1';
+DELETE FROM deposit_match_links WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e6';
+SELECT is(post_due_card_deposits(), 0, 'a deposit stays when its bank is not connected');
+UPDATE connected_banks SET status = 'connected' WHERE id = '82400000-0000-0000-0000-0000000000c1';
+SELECT is(post_due_card_deposits(), 1, 'a deposit with no match is reversed');
+SELECT is((SELECT is_categorized FROM bank_transactions WHERE id = '82400000-0000-0000-0000-0000000000e6'), false, 'the deposit needs a category again');
+SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_id = '82400000-0000-0000-0000-0000000000e6' AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL), 0, 'it has no active entry');
+SELECT is((SELECT current_balance FROM chart_of_accounts WHERE id = '82400000-0000-0000-0000-000000000011'), pg_temp.bal('11'), 'the cached balance is correct');
+
+-- A fee above the rule, and a line that a person excluded
+UPDATE deposit_match_items SET fee_amount = 50, expected_amount = 147 WHERE id = '82400000-0000-0000-0000-0000000000f6';
+INSERT INTO deposit_match_links (restaurant_id, item_id, bank_transaction_id, allocated_amount, method, state) VALUES ('82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000f6', '82400000-0000-0000-0000-0000000000e6', 97, 'manual', 'confirmed');
+SELECT is((SELECT status FROM post_card_deposits('82400000-0000-0000-0000-0000000000a1', ARRAY['82400000-0000-0000-0000-0000000000e6']::uuid[])), 'check_fee', 'a fee above the rule needs a person');
+UPDATE bank_transactions SET excluded_reason = 'duplicate' WHERE id = '82400000-0000-0000-0000-0000000000e6';
+SELECT is((SELECT status FROM post_card_deposits('82400000-0000-0000-0000-0000000000a1', ARRAY['82400000-0000-0000-0000-0000000000e6']::uuid[])), 'excluded', 'an excluded line does not post');
+
+-- The expected amount uses the same payments as the daily entry
+SELECT pg_temp.pay('2026-04-01', 'z1', 'CREDIT', 100);
+SELECT pg_temp.sale('2026-04-01', 'z1_refund', 'Refund - CREDIT', -5, 'refund');
+SELECT is((SELECT expected_amount FROM deposit_match_source_toast('82400000-0000-0000-0000-0000000000a1', '2026-04-01', '2026-04-01', '{"card_payment_type":"CREDIT"}')), 95.00, 'the expected deposit is less the refund');
+
+-- An error in one deposit does not stop the job, and it waits one hour
+CREATE FUNCTION pg_temp.fail_one() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure'; END $$;
+CREATE TRIGGER sales_test_fail BEFORE INSERT ON journal_entries FOR EACH ROW WHEN (NEW.reference_id = '82400000-0000-0000-0000-0000000000e8') EXECUTE FUNCTION pg_temp.fail_one();
+SELECT pg_temp.dep('e8', '2026-03-26 12:00+00', 48);
+SELECT pg_temp.dep('e9', '2026-03-27 12:00+00', 49);
+INSERT INTO deposit_match_items (id, restaurant_id, rule_id, business_date, expected_amount, received_amount, fee_amount, status) VALUES
+  ('82400000-0000-0000-0000-0000000000f8', '82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000d1', '2026-03-25', 50, 48, 2, 'matched_net'), ('82400000-0000-0000-0000-0000000000f9', '82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000d1', '2026-03-26', 50, 49, 1, 'matched_net');
+INSERT INTO deposit_match_links (restaurant_id, item_id, bank_transaction_id, allocated_amount, method, state) VALUES
+  ('82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000f8', '82400000-0000-0000-0000-0000000000e8', 48, 'auto', 'confirmed'), ('82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000f9', '82400000-0000-0000-0000-0000000000e9', 49, 'auto', 'confirmed');
+SELECT is(post_due_card_deposits(), 1, 'the other deposit posts');
+SELECT is((SELECT status FROM card_deposit_postings WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8'), 'error', 'the error is on record');
 
 SELECT * FROM finish();
 ROLLBACK;

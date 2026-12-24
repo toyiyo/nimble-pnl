@@ -1,7 +1,7 @@
 -- Tests for the change queue, the start date and the closed month. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(38);
+SELECT plan(43);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -193,6 +193,26 @@ SELECT set_config('request.jwt.claims', '{"sub":"82200000-0000-0000-0000-0000000
 SELECT throws_ok($$SELECT save_sales_posting_settings('82200000-0000-0000-0000-0000000000a1', '2026-05-05', 1)$$, 'P0001', NULL, 'a start date after a posted day is refused');
 SELECT lives_ok($$SELECT save_sales_posting_settings('82200000-0000-0000-0000-0000000000a1', '2026-04-01', 1)$$, 'an earlier start date is permitted');
 SELECT is(pg_temp.marks('2026-04-01'), 1, 'an earlier start date marks the new days');
+
+-- An inactive account that becomes active again
+SELECT pg_temp.sale('2026-05-08', 'g1', 'Pretzel', 9);
+SELECT pg_temp.pay('2026-05-08', 'pg1', 'CASH', 9);
+UPDATE chart_of_accounts SET is_active = false WHERE id = '82200000-0000-0000-0000-000000000012';
+SELECT pg_temp.age();
+SELECT pg_temp.cron();
+SELECT is(pg_temp.st('2026-05-08'), 'waiting_setup', 'a day with an inactive account waits');
+UPDATE chart_of_accounts SET is_active = true WHERE id = '82200000-0000-0000-0000-000000000012';
+SELECT pg_temp.cron();
+SELECT is(pg_temp.st('2026-05-08'), 'posted', 'the active account makes the day due again');
+
+-- A Square payment moves to the day of its order when the order closes
+INSERT INTO square_orders (restaurant_id, order_id, location_id, state, created_at) VALUES ('82200000-0000-0000-0000-0000000000a1', 'sq9', 'loc', 'OPEN', '2026-05-11 18:00+00');
+INSERT INTO square_payments (restaurant_id, payment_id, order_id, location_id, status, amount_money, created_at, raw_json) VALUES ('82200000-0000-0000-0000-0000000000a1', 'sp9', 'sq9', 'loc', 'COMPLETED', 50, '2026-05-11 18:00+00', '{"source_type":"CARD"}');
+SELECT is(pg_temp.marks('2026-05-11'), 1, 'the payment marks its own day');
+UPDATE square_orders SET service_date = '2026-05-13', state = 'COMPLETED' WHERE restaurant_id = '82200000-0000-0000-0000-0000000000a1' AND order_id = 'sq9';
+SELECT ok(pg_temp.marks('2026-05-11') = 2 AND pg_temp.marks('2026-05-13') = 1, 'the closed order marks the old day and the new day');
+SELECT is((SELECT count(*)::int FROM pos_sales_day_tenders('82200000-0000-0000-0000-0000000000a1', '2026-05-11', 'square')), 0, 'the payment does not count on the old day');
+
 SELECT lives_ok($$DELETE FROM restaurants WHERE id = '82200000-0000-0000-0000-0000000000b1'$$, 'a restaurant can be deleted');
 
 SELECT * FROM finish();

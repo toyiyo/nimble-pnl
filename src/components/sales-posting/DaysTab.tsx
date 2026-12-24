@@ -12,6 +12,8 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/sales-posting/StatusBadge';
+import { WAITING_DAYS_LIMIT } from '@/hooks/useSalesPosting';
+import { formatDateOnly } from '@/lib/dateOnly';
 import { daysThatNeedAPerson, differenceLabel, sourceLabel, type PosSalesDay } from '@/lib/salesPostingUi';
 
 interface DaysTabProps {
@@ -22,7 +24,13 @@ interface DaysTabProps {
   onOpenAccounts: () => void;
 }
 
+const showDate = (date: string) => formatDateOnly(date, 'MMM d, yyyy');
 const dayKey = (day: PosSalesDay) => `${day.sale_date}:${day.pos_source}`;
+
+function waitingTitle(count: number): string {
+  if (count === 1) return '1 day needs you';
+  return count < WAITING_DAYS_LIMIT ? `${count} days need you` : `${count} or more days need you`;
+}
 
 export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts }: Readonly<DaysTabProps>) {
   const [dayToApprove, setDayToApprove] = useState<PosSalesDay | null>(null);
@@ -45,7 +53,7 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts 
       {waiting.length > 0 && (
         <section aria-labelledby="waiting-days" className="space-y-2">
           <h2 id="waiting-days" className="text-[17px] font-semibold text-foreground">
-            {waiting.length === 1 ? '1 day needs you' : `${waiting.length} days need you`}
+            {waitingTitle(waiting.length)}
           </h2>
           <ul className="space-y-2">
             {waiting.map((day) => (
@@ -55,7 +63,7 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts 
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[14px] font-medium text-foreground">{day.sale_date}</span>
+                    <span className="text-[14px] font-medium text-foreground">{showDate(day.sale_date)}</span>
                     <span className="text-[13px] text-muted-foreground">{sourceLabel(day.pos_source)}</span>
                     <StatusBadge status={day.status} />
                   </div>
@@ -70,7 +78,7 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts 
                     className="h-9 px-4 rounded-lg text-[13px] font-medium shrink-0"
                     onClick={() => setDayToApprove(day)}
                     disabled={isApproving}
-                    aria-label={`Accept the difference of ${day.sale_date}, ${sourceLabel(day.pos_source)}`}
+                    aria-label={`Accept the difference of ${showDate(day.sale_date)}, ${sourceLabel(day.pos_source)}`}
                   >
                     Accept difference
                   </Button>
@@ -105,7 +113,7 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts 
             <tbody>
               {newestFirst.map((day) => (
                 <tr key={dayKey(day)} className="border-t border-border/40 text-[14px] text-foreground">
-                  <td className="px-4 py-2 whitespace-nowrap">{day.sale_date}</td>
+                  <td className="px-4 py-2 whitespace-nowrap">{showDate(day.sale_date)}</td>
                   <td className="px-4 py-2">{sourceLabel(day.pos_source)}</td>
                   <td className="px-4 py-2"><StatusBadge status={day.status} /></td>
                   <td className="px-4 py-2 text-[13px] text-muted-foreground">{differenceLabel(day.difference)}</td>
@@ -121,7 +129,7 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts 
           <AlertDialogHeader>
             <AlertDialogTitle>Accept this difference?</AlertDialogTitle>
             <AlertDialogDescription>
-              {dayToApprove && `${dayToApprove.sale_date}: ${differenceLabel(dayToApprove.difference)}. `}
+              {dayToApprove && `${showDate(dayToApprove.sale_date)}: ${differenceLabel(dayToApprove.difference)}. `}
               The day posts, and the difference goes to your cash over and short account. It does not change your sales.
             </AlertDialogDescription>
           </AlertDialogHeader>

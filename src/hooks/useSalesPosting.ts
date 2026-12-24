@@ -2,11 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import type { PosSalesDay, SalesDayStatus, TenderKind } from '@/lib/salesPostingUi';
+import { WAITING_STATUSES, type PosSalesDay, type SalesDayStatus, type TenderKind } from '@/lib/salesPostingUi';
 
 const QUERY_OPTIONS = { staleTime: 30000, refetchOnWindowFocus: true } as const;
-/** The table shows a maximum of this number of days. The newest come first. */
-export const SALES_DAYS_LIMIT = 200;
+/** The newest days, and the oldest days that wait. Together fewer than 100 rows. */
+const RECENT_DAYS_LIMIT = 60;
+export const WAITING_DAYS_LIMIT = 30;
 
 const keyOf = (restaurantId: string | null, part: string) => ['sales-posting', restaurantId, part] as const;
 
@@ -32,7 +33,7 @@ export function useSalesPostingSettings(restaurantId: string | null) {
   });
 }
 
-const DAY_FIELDS = 'sale_date, pos_source, status, difference, message, journal_entry_id, totals';
+const DAY_FIELDS = 'sale_date, pos_source, status, difference, message, journal_entry_id';
 
 export function usePosSalesDays(restaurantId: string | null, enabled: boolean) {
   return useQuery({
@@ -42,20 +43,16 @@ export function usePosSalesDays(restaurantId: string | null, enabled: boolean) {
       const days = () =>
         supabase.from('pos_sales_days').select(DAY_FIELDS).eq('restaurant_id', restaurantId!).neq('status', 'new');
       const [recent, waiting] = await Promise.all([
-        days().order('sale_date', { ascending: false }).order('pos_source').limit(SALES_DAYS_LIMIT),
-        days().in('status', ['waiting_setup', 'waiting_difference', 'waiting_closed_month', 'error'])
-          .order('sale_date').order('pos_source').limit(SALES_DAYS_LIMIT),
+        days().order('sale_date', { ascending: false }).order('pos_source').limit(RECENT_DAYS_LIMIT),
+        days().in('status', [...WAITING_STATUSES])
+          .order('sale_date').order('pos_source').limit(WAITING_DAYS_LIMIT),
       ]);
       if (recent.error) throw recent.error;
       if (waiting.error) throw waiting.error;
       const byKey = new Map(
         [...recent.data, ...waiting.data].map((day) => [`${day.sale_date}:${day.pos_source}`, day]),
       );
-      return [...byKey.values()].map((day) => ({
-        ...day,
-        status: day.status as SalesDayStatus,
-        totals: (day.totals ?? {}) as Record<string, number>,
-      }));
+      return [...byKey.values()].map((day) => ({ ...day, status: day.status as SalesDayStatus }));
     },
     enabled: Boolean(restaurantId) && enabled,
     ...QUERY_OPTIONS,
@@ -108,7 +105,13 @@ export function useSalesPostingActions(restaurantId: string | null) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const options = {
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['sales-posting', restaurantId] }),
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['sales-posting', restaurantId] }),
+        // This panel shows the names of the tax and tip accounts.
+        queryClient.invalidateQueries({ queryKey: ['revenue-breakdown', restaurantId] }),
+      ]);
+    },
     onError: (error: Error) =>
       toast({ title: 'The change did not save', description: error.message, variant: 'destructive' }),
   };
@@ -125,15 +128,20 @@ export function useSalesPostingActions(restaurantId: string | null) {
     ...options,
   });
 
-  const saveAccount = useMutation({
-    mutationFn: async (input: { role: string; qualifier: string; account_id: string }) => {
-      const { error } = await supabase.rpc('save_sales_posting_account', {
-        p_restaurant_id: restaurantId!,
-        p_role: input.role,
-        p_qualifier: input.qualifier,
-        p_account_id: input.account_id,
-      });
-      if (error) throw error;
+  const saveAccounts = useMutation({
+    mutationFn: async (inputs: { role: string; qualifier: string; account_id: string }[]) => {
+      const results = await Promise.all(
+        inputs.map((input) =>
+          supabase.rpc('save_sales_posting_account', {
+            p_restaurant_id: restaurantId!,
+            p_role: input.role,
+            p_qualifier: input.qualifier,
+            p_account_id: input.account_id,
+          }),
+        ),
+      );
+      const failed = results.find((result) => result.error);
+      if (failed?.error) throw failed.error;
     },
     ...options,
   });
@@ -202,5 +210,5 @@ export function useSalesPostingActions(restaurantId: string | null) {
     ...options,
   });
 
-  return { saveSettings, saveAccount, addAccount, saveTenderKind, postDays, approveDay, postDeposits };
+  return { saveSettings, saveAccounts, addAccount, saveTenderKind, postDays, approveDay, postDeposits };
 }

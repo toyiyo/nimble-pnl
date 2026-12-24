@@ -15,13 +15,13 @@ interface AccountsTabProps {
   tenders: TenderRow[];
   canEdit: boolean;
   isSaving: boolean;
-  onSaveAccount: (input: { role: string; qualifier: string; account_id: string }) => void;
+  onSaveAccounts: (inputs: { role: string; qualifier: string; account_id: string }[]) => void;
   onAddAccount: (input: { role: string; qualifier: string }) => void;
   onSaveTender: (input: { pos_source: string; tender_name: string; kind: TenderKind }) => void;
 }
 
 export function AccountsTab({
-  accounts, tenders, canEdit, isSaving, onSaveAccount, onAddAccount, onSaveTender,
+  accounts, tenders, canEdit, isSaving, onSaveAccounts, onAddAccount, onSaveTender,
 }: Readonly<AccountsTabProps>) {
   const suggestions = accounts.filter((row) => !row.account_id && row.suggested_account_id);
 
@@ -36,8 +36,10 @@ export function AccountsTab({
               className="h-9 px-4 rounded-lg text-[13px] font-medium"
               disabled={isSaving}
               onClick={() =>
-                suggestions.forEach((row) =>
-                  onSaveAccount({ role: row.role, qualifier: row.qualifier, account_id: row.suggested_account_id }),
+                onSaveAccounts(
+                  suggestions.map(({ role, qualifier, suggested_account_id }) => ({
+                    role, qualifier, account_id: suggested_account_id,
+                  })),
                 )
               }
             >
@@ -60,7 +62,7 @@ export function AccountsTab({
                   <SearchableAccountSelector
                     value={row.account_id ?? undefined}
                     onValueChange={(accountId) =>
-                      onSaveAccount({ role: row.role, qualifier: row.qualifier, account_id: accountId })
+                      onSaveAccounts([{ role: row.role, qualifier: row.qualifier, account_id: accountId }])
                     }
                     filterByTypes={row.allowed_types}
                     disabled={!canEdit || isSaving}

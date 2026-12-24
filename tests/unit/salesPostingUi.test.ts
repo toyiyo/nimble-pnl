@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   daysThatNeedAPerson,
+  sourceLabel,
   differenceLabel,
   SALES_DAY_STATUS_LABELS,
   type PosSalesDay,
@@ -8,7 +9,7 @@ import {
 
 const day = (over: Partial<PosSalesDay>): PosSalesDay => ({
   sale_date: '2026-03-02', pos_source: 'toast', status: 'posted', difference: 0,
-  message: null, journal_entry_id: 'je-1', totals: {}, ...over,
+  message: null, journal_entry_id: 'je-1', ...over,
 });
 
 describe('salesPostingUi', () => {
@@ -26,6 +27,10 @@ describe('salesPostingUi', () => {
       day({ sale_date: '2026-03-05', status: 'empty' }),
     ]);
     expect(list.map((d) => d.sale_date)).toEqual(['2026-03-01', '2026-03-04']);
+  });
+
+  it('gives a register source a readable name', () => {
+    expect(sourceLabel('manual_upload')).toBe('Manual upload');
   });
 
   it('says if the payments are more or less than the sales', () => {

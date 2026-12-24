@@ -1,7 +1,7 @@
 -- Tests for the daily sales entry. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(61);
+SELECT plan(73);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -192,6 +192,33 @@ SELECT pg_temp.sale('2026-03-08', 'u1', 'Reload', 15, cat => '82100000-0000-0000
 SELECT pg_temp.pay('2026-03-08', 'v1', 'CASH', 15);
 SELECT is(pg_temp.post('2026-03-08'), 'posted', 'a sale in the old redemption account posts');
 SELECT is(pg_temp.cr('2026-03-08', '23'), 15.00, 'it goes to the gift card liability');
+
+-- The manual sale form writes a positive discount
+SELECT pg_temp.sale('2026-03-09', 'w1', 'Pretzel', 100, src => 'manual');
+SELECT pg_temp.sale('2026-03-09', 'w2', 'Discount', 10, 'discount', 'discount', src => 'manual');
+SELECT is(pg_temp.post('2026-03-09'), 'posted', 'a manual day posts');
+SELECT is(pg_temp.dr('2026-03-09', '42'), 10.00, 'a positive discount row is still a discount');
+SELECT is(pg_temp.dr('2026-03-09', '12'), 90.00, 'the cash is the sales less the discount');
+
+-- Child rows that no manager made
+SELECT pg_temp.sale('2026-03-10', 'x1', 'Pretzel', 50) AS victim \gset
+SELECT pg_temp.pay('2026-03-10', 'y1', 'CASH', 50);
+SELECT pg_temp.sale('2026-03-10', 'x2', 'Other', 50, cat => '82100000-0000-0000-0000-000000000022', parent => :'victim');
+SELECT is(pg_temp.post('2026-03-10'), 'posted', 'a day with a stray child posts');
+SELECT is(pg_temp.cr('2026-03-10', '40'), 50.00, 'a child of a sale that is not split does not count');
+UPDATE unified_sales SET is_split = true WHERE id = :'victim';
+UPDATE unified_sales SET restaurant_id = '82100000-0000-0000-0000-0000000000b1' WHERE external_item_id = 'x2' AND parent_sale_id = :'victim';
+SELECT is(pg_temp.post('2026-03-10'), 'posted', 'the day posts again');
+SELECT is(pg_temp.cr('2026-03-10', '40'), 50.00, 'a child of a different restaurant does not count');
+
+-- Make a missing account
+DELETE FROM ledger_account_roles WHERE restaurant_id = '82100000-0000-0000-0000-0000000000a1' AND role = 'sales' AND qualifier = 'fee';
+INSERT INTO chart_of_accounts (restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES ('82100000-0000-0000-0000-0000000000a1', '2035', 'Old Loan', 'liability', 'loan', 'credit');
+SELECT isnt(add_sales_posting_account('82100000-0000-0000-0000-0000000000a1', 'sales', 'fee'), NULL, 'the owner adds an account for a role');
+SELECT is((SELECT a.account_code || ':' || a.account_type || ':' || a.normal_balance FROM ledger_account_roles r JOIN chart_of_accounts a ON a.id = r.account_id WHERE r.restaurant_id = '82100000-0000-0000-0000-0000000000a1' AND r.role = 'sales' AND r.qualifier = 'fee'), '2036:liability:credit', 'it takes the first free code and sets the role');
+SELECT throws_ok($$SELECT add_sales_posting_account('82100000-0000-0000-0000-0000000000a1', 'wages')$$, 'P0001', NULL, 'a role of a different package is refused');
+SELECT is(last_complete_sales_day('America/Chicago'), ((now() - interval '6 hours') AT TIME ZONE 'America/Chicago')::date - 1, 'a day is complete 6 hours after local midnight');
+SELECT is(last_complete_sales_day('Asia/Tokyo'), ((now() - interval '6 hours') AT TIME ZONE 'Asia/Tokyo')::date - 1, 'the time zone of the restaurant counts');
 
 SELECT * FROM finish();
 ROLLBACK;

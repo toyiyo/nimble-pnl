@@ -62,11 +62,14 @@ CREATE INDEX idx_pos_sales_days_entry ON public.pos_sales_days (journal_entry_id
 COMMENT ON COLUMN public.pos_sales_days.difference IS
   'Payments, discounts and refunds minus sales, tax, tips and gift cards sold. Negative: money is missing.';
 
+-- status is 'posted', or the reason why the last attempt did not post.
 CREATE TABLE public.card_deposit_postings (
   bank_transaction_id uuid PRIMARY KEY REFERENCES public.bank_transactions(id) ON DELETE CASCADE,
   restaurant_id       uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
-  lines               jsonb NOT NULL,
-  posted_at           timestamptz NOT NULL DEFAULT now()
+  status              text NOT NULL,
+  message             text,
+  lines               jsonb,
+  last_attempt_at     timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX idx_card_deposit_postings_restaurant ON public.card_deposit_postings (restaurant_id);
 
@@ -151,45 +154,80 @@ RETURNS date LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', '
     (SELECT bank_txn_entry_day(p_created_at, r.timezone) FROM restaurants r WHERE r.id = p_restaurant_id));
 $$;
 
--- TG_ARGV[0] is the register source.
+-- The sales day of one payment row of a register table.
+CREATE FUNCTION public.pos_payment_day(p_table text, p_row jsonb)
+RETURNS date LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT CASE p_table
+    WHEN 'toast_payments'  THEN (p_row->>'payment_date')::date
+    WHEN 'revel_payments'  THEN (p_row->>'payment_date')::date
+    WHEN 'focus_payments'  THEN (p_row->>'business_date')::date
+    WHEN 'focus_orders'    THEN (p_row->>'business_date')::date
+    WHEN 'shift4_charges'  THEN (p_row->>'service_date')::date
+    WHEN 'shift4_refunds'  THEN (p_row->>'service_date')::date
+    WHEN 'square_payments' THEN square_business_day(
+      (p_row->>'restaurant_id')::uuid, p_row->>'order_id', (p_row->>'created_at')::timestamptz)
+    WHEN 'square_refunds'  THEN square_business_day(
+      (p_row->>'restaurant_id')::uuid, NULL, (p_row->>'created_at')::timestamptz)
+  END;
+$$;
+
+-- TG_ARGV[0] is the register source. raw_json is large, so it stays out of the
+-- collected values.
 CREATE FUNCTION public.mark_changed_pos_payments()
 RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
-  v_rows jsonb;
   v_days jsonb;
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    SELECT jsonb_agg(to_jsonb(n)) INTO v_rows FROM new_rows n;
+    SELECT jsonb_agg(DISTINCT jsonb_build_object('r', n.restaurant_id, 's', TG_ARGV[0],
+             'd', pos_payment_day(TG_TABLE_NAME, to_jsonb(n) - 'raw_json'))) INTO v_days
+    FROM new_rows n;
   ELSIF TG_OP = 'DELETE' THEN
-    SELECT jsonb_agg(to_jsonb(o)) INTO v_rows FROM old_rows o;
+    SELECT jsonb_agg(DISTINCT jsonb_build_object('r', o.restaurant_id, 's', TG_ARGV[0],
+             'd', pos_payment_day(TG_TABLE_NAME, to_jsonb(o) - 'raw_json'))) INTO v_days
+    FROM old_rows o;
   ELSE
-    SELECT jsonb_agg(x.row_data) INTO v_rows
+    SELECT jsonb_agg(DISTINCT x.day) INTO v_days
     FROM old_rows o
     JOIN new_rows n ON n.id = o.id
-    CROSS JOIN LATERAL (VALUES (to_jsonb(o)), (to_jsonb(n))) AS x(row_data)
+    CROSS JOIN LATERAL (VALUES
+      (jsonb_build_object('r', o.restaurant_id, 's', TG_ARGV[0], 'd', pos_payment_day(TG_TABLE_NAME, to_jsonb(o) - 'raw_json'))),
+      (jsonb_build_object('r', n.restaurant_id, 's', TG_ARGV[0], 'd', pos_payment_day(TG_TABLE_NAME, to_jsonb(n) - 'raw_json')))
+    ) AS x(day)
     WHERE to_jsonb(o) - ARRAY['synced_at', 'updated_at'] IS DISTINCT FROM to_jsonb(n) - ARRAY['synced_at', 'updated_at'];
   END IF;
-  IF v_rows IS NULL THEN
-    RETURN NULL;
-  END IF;
-
-  SELECT jsonb_agg(DISTINCT jsonb_build_object('r', e->>'restaurant_id', 's', TG_ARGV[0], 'd',
-    CASE TG_TABLE_NAME
-      WHEN 'toast_payments'  THEN e->>'payment_date'
-      WHEN 'revel_payments'  THEN e->>'payment_date'
-      WHEN 'focus_payments'  THEN e->>'business_date'
-      WHEN 'focus_orders'    THEN e->>'business_date'
-      WHEN 'shift4_charges'  THEN e->>'service_date'
-      WHEN 'shift4_refunds'  THEN e->>'service_date'
-      WHEN 'square_payments' THEN
-        square_business_day((e->>'restaurant_id')::uuid, e->>'order_id', (e->>'created_at')::timestamptz)::text
-      WHEN 'square_refunds'  THEN
-        square_business_day((e->>'restaurant_id')::uuid, NULL, (e->>'created_at')::timestamptz)::text
-    END)) INTO v_days
-  FROM jsonb_array_elements(v_rows) e;
   PERFORM mark_pos_sales_days(v_days);
   RETURN NULL;
 END $$;
+
+-- A Square order gets its business date when it closes. Its earlier payments
+-- then move from the day of the payment to the day of the order.
+CREATE FUNCTION public.mark_changed_square_orders()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_days jsonb;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    SELECT jsonb_agg(DISTINCT jsonb_build_object('r', p.restaurant_id, 's', 'square', 'd', x.day)) INTO v_days
+    FROM new_rows n
+    JOIN square_payments p ON p.restaurant_id = n.restaurant_id AND p.order_id = n.order_id
+    CROSS JOIN LATERAL (VALUES (n.service_date), (square_business_day(p.restaurant_id, NULL, p.created_at))) AS x(day)
+    WHERE n.service_date IS NOT NULL;
+  ELSE
+    SELECT jsonb_agg(DISTINCT jsonb_build_object('r', p.restaurant_id, 's', 'square', 'd', x.day)) INTO v_days
+    FROM old_rows o
+    JOIN new_rows n ON n.id = o.id AND n.service_date IS DISTINCT FROM o.service_date
+    JOIN square_payments p ON p.restaurant_id = n.restaurant_id AND p.order_id = n.order_id
+    CROSS JOIN LATERAL (VALUES (n.service_date), (o.service_date),
+      (square_business_day(p.restaurant_id, NULL, p.created_at))) AS x(day);
+  END IF;
+  PERFORM mark_pos_sales_days(v_days);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER pos_sales_day_change_insert AFTER INSERT ON public.square_orders
+  REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.mark_changed_square_orders();
+CREATE TRIGGER pos_sales_day_change_update AFTER UPDATE ON public.square_orders
+  REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.mark_changed_square_orders();
 
 DO $$
 DECLARE
@@ -228,6 +266,11 @@ CREATE TRIGGER bump_sales_setup_version AFTER INSERT OR UPDATE OR DELETE ON publ
 CREATE TRIGGER bump_sales_setup_version AFTER INSERT OR UPDATE OR DELETE ON public.pos_tender_kinds
   FOR EACH ROW EXECUTE FUNCTION public.bump_sales_setup_version();
 
+-- An account that becomes active again, or changes its type, can complete a day.
+CREATE TRIGGER bump_sales_setup_version AFTER UPDATE OF is_active, account_type, account_name ON public.chart_of_accounts
+  FOR EACH ROW WHEN ((OLD.is_active, OLD.account_type, OLD.account_name) IS DISTINCT FROM (NEW.is_active, NEW.account_type, NEW.account_name))
+  EXECUTE FUNCTION public.bump_sales_setup_version();
+
 REVOKE ALL ON FUNCTION public.mark_pos_sales_days(jsonb), public.mark_changed_unified_sales(),
   public.square_business_day(uuid, text, timestamptz), public.mark_changed_pos_payments(),
-  public.bump_sales_setup_version() FROM PUBLIC, anon, authenticated;
+  public.pos_payment_day(text, jsonb), public.mark_changed_square_orders(), public.bump_sales_setup_version() FROM PUBLIC, anon, authenticated;

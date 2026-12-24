@@ -17,7 +17,6 @@ export interface PosSalesDay {
   difference: number;
   message: string | null;
   journal_entry_id: string | null;
-  totals: Record<string, number>;
 }
 
 export type TenderKind = 'card' | 'cash' | 'delivery' | 'gift_card' | 'discount';
@@ -49,13 +48,21 @@ export const DEPOSIT_STATUS_LABELS: Record<string, string> = {
   no_account: 'Choose the card accounts first',
   closed_month: 'The month is closed',
   not_found: 'The deposit does not exist',
+  excluded: 'It is a transfer, or a person excluded it',
+  check_fee: 'The fee is larger than the rule permits. Check it in Deposit Match',
+  bank_offline: 'The bank is not connected',
 };
 
-const DONE: ReadonlySet<SalesDayStatus> = new Set(['posted', 'empty']);
+/** A day with one of these statuses needs a person. */
+export const WAITING_STATUSES = ['waiting_setup', 'waiting_difference', 'waiting_closed_month', 'error'] as const;
+
+export function needsAPerson(status: string): boolean {
+  return WAITING_STATUSES.some((waiting) => waiting === status);
+}
 
 export function daysThatNeedAPerson(days: readonly PosSalesDay[]): PosSalesDay[] {
   return days
-    .filter((day) => !DONE.has(day.status))
+    .filter((day) => needsAPerson(day.status))
     .sort((a, b) => a.sale_date.localeCompare(b.sale_date) || a.pos_source.localeCompare(b.pos_source));
 }
 

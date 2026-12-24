@@ -1,7 +1,7 @@
 -- Access tests for the sales posting functions. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(38);
+SELECT plan(41);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -50,6 +50,7 @@ SELECT throws_ok($$SELECT * FROM post_pos_sales_days('82300000-0000-0000-0000-00
 SELECT throws_ok($$SELECT * FROM approve_pos_sales_day('82300000-0000-0000-0000-0000000000a1', '2026-03-02', 'toast', 0)$$, '42501', NULL, 'a user of a different restaurant cannot call approve_pos_sales_day');
 SELECT throws_ok($$SELECT * FROM save_sales_posting_account('82300000-0000-0000-0000-0000000000a1', 'sales', '', '82300000-0000-0000-0000-000000000040')$$, '42501', NULL, 'a user of a different restaurant cannot call save_sales_posting_account');
 SELECT throws_ok($$SELECT * FROM save_pos_tender_kind('82300000-0000-0000-0000-0000000000a1', 'toast', 'OTHER', 'cash')$$, '42501', NULL, 'a user of a different restaurant cannot call save_pos_tender_kind');
+SELECT throws_ok($$SELECT * FROM add_sales_posting_account('82300000-0000-0000-0000-0000000000a1', 'sales', 'fee')$$, '42501', NULL, 'a user of a different restaurant cannot call add_sales_posting_account');
 SELECT throws_ok($$SELECT * FROM retire_gift_card_redemption_account('82300000-0000-0000-0000-0000000000a1', true)$$, '42501', NULL, 'a user of a different restaurant cannot call retire_gift_card_redemption_account');
 SELECT throws_ok($$SELECT * FROM suggest_sales_posting_accounts('82300000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'a user of a different restaurant cannot call suggest_sales_posting_accounts');
 SELECT throws_ok($$SELECT * FROM get_pos_tender_names('82300000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'a user of a different restaurant cannot call get_pos_tender_names');
@@ -61,6 +62,7 @@ SELECT throws_ok($$SELECT * FROM post_pos_sales_days('82300000-0000-0000-0000-00
 SELECT throws_ok($$SELECT * FROM approve_pos_sales_day('82300000-0000-0000-0000-0000000000a1', '2026-03-02', 'toast', 0)$$, '42501', NULL, 'a staff member cannot call approve_pos_sales_day');
 SELECT throws_ok($$SELECT * FROM save_sales_posting_account('82300000-0000-0000-0000-0000000000a1', 'sales', '', '82300000-0000-0000-0000-000000000040')$$, '42501', NULL, 'a staff member cannot call save_sales_posting_account');
 SELECT throws_ok($$SELECT * FROM save_pos_tender_kind('82300000-0000-0000-0000-0000000000a1', 'toast', 'OTHER', 'cash')$$, '42501', NULL, 'a staff member cannot call save_pos_tender_kind');
+SELECT throws_ok($$SELECT * FROM add_sales_posting_account('82300000-0000-0000-0000-0000000000a1', 'sales', 'fee')$$, '42501', NULL, 'a staff member cannot call add_sales_posting_account');
 SELECT throws_ok($$SELECT * FROM retire_gift_card_redemption_account('82300000-0000-0000-0000-0000000000a1', true)$$, '42501', NULL, 'a staff member cannot call retire_gift_card_redemption_account');
 SELECT throws_ok($$SELECT * FROM suggest_sales_posting_accounts('82300000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'a staff member cannot call suggest_sales_posting_accounts');
 SELECT throws_ok($$SELECT * FROM get_pos_tender_names('82300000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'a staff member cannot call get_pos_tender_names');
@@ -72,6 +74,7 @@ SELECT throws_ok($$SELECT * FROM post_pos_sales_days('82300000-0000-0000-0000-00
 SELECT throws_ok($$SELECT * FROM approve_pos_sales_day('82300000-0000-0000-0000-0000000000a1', '2026-03-02', 'toast', 0)$$, '42501', NULL, 'an anonymous caller cannot call approve_pos_sales_day');
 SELECT throws_ok($$SELECT * FROM save_sales_posting_account('82300000-0000-0000-0000-0000000000a1', 'sales', '', '82300000-0000-0000-0000-000000000040')$$, '42501', NULL, 'an anonymous caller cannot call save_sales_posting_account');
 SELECT throws_ok($$SELECT * FROM save_pos_tender_kind('82300000-0000-0000-0000-0000000000a1', 'toast', 'OTHER', 'cash')$$, '42501', NULL, 'an anonymous caller cannot call save_pos_tender_kind');
+SELECT throws_ok($$SELECT * FROM add_sales_posting_account('82300000-0000-0000-0000-0000000000a1', 'sales', 'fee')$$, '42501', NULL, 'an anonymous caller cannot call add_sales_posting_account');
 SELECT throws_ok($$SELECT * FROM retire_gift_card_redemption_account('82300000-0000-0000-0000-0000000000a1', true)$$, '42501', NULL, 'an anonymous caller cannot call retire_gift_card_redemption_account');
 SELECT throws_ok($$SELECT * FROM suggest_sales_posting_accounts('82300000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'an anonymous caller cannot call suggest_sales_posting_accounts');
 SELECT throws_ok($$SELECT * FROM get_pos_tender_names('82300000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'an anonymous caller cannot call get_pos_tender_names');

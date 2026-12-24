@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { BookOpenCheck, Loader2, ShieldAlert } from 'lucide-react';
 
 import { PageHeader } from '@/components/PageHeader';
 import { AccountsTab } from '@/components/sales-posting/AccountsTab';
@@ -8,6 +7,9 @@ import { DepositsTab } from '@/components/sales-posting/DepositsTab';
 import { SettingsForm } from '@/components/sales-posting/SettingsForm';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+
+import { BookOpenCheck, Loader2, ShieldAlert } from 'lucide-react';
+
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
@@ -21,7 +23,7 @@ import {
 } from '@/hooks/useSalesPosting';
 import { useToast } from '@/hooks/use-toast';
 import { addDaysToDateStr } from '@/lib/restaurantClock';
-import { DEPOSIT_STATUS_LABELS } from '@/lib/salesPostingUi';
+import { DEPOSIT_STATUS_LABELS, needsAPerson } from '@/lib/salesPostingUi';
 
 const TABS = [
   { id: 'days', label: 'Days' },
@@ -77,7 +79,7 @@ export default function SalesPosting() {
       { start: addDaysToDateStr(today, -31), end: today },
       {
         onSuccess: (rows) => {
-          const waiting = rows.filter((row) => row.status !== 'posted' && row.status !== 'empty').length;
+          const waiting = rows.filter((row) => needsAPerson(row.status)).length;
           toast({
             title: waiting === 0 ? 'The days are up to date' : `${waiting} of ${rows.length} days need you`,
           });
@@ -109,8 +111,8 @@ export default function SalesPosting() {
         accounts={accounts.data ?? []}
         tenders={tenders.data ?? []}
         canEdit={canSetUp}
-        isSaving={actions.saveAccount.isPending || actions.addAccount.isPending || actions.saveTenderKind.isPending}
-        onSaveAccount={actions.saveAccount.mutate}
+        isSaving={actions.saveAccounts.isPending || actions.addAccount.isPending || actions.saveTenderKind.isPending}
+        onSaveAccounts={actions.saveAccounts.mutate}
         onAddAccount={actions.addAccount.mutate}
         onSaveTender={actions.saveTenderKind.mutate}
       />

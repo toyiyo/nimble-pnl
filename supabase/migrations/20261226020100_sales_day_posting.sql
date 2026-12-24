@@ -11,6 +11,7 @@ RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
   SELECT CASE
     WHEN p_name ~* 'gift' THEN 'gift_card'
     WHEN p_name ~* '(door ?dash|uber|grub ?hub|postmates|ezcater|caviar)' THEN 'delivery'
+    WHEN p_name ~* 'cash ?app' THEN NULL  -- An electronic payout, not cash
     WHEN p_name ~* '(\mcash\M|^\$\s*[0-9]+)' THEN 'cash'
     WHEN p_name ~* '(visa|master ?card|^mc$|amex|american express|discover|\mcredit\M|\mdebit\M|^card$|wallet|apple pay|google pay)' THEN 'card'
   END;
@@ -38,7 +39,7 @@ LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
   VALUES
     (1,  'sales', '', 'Sales', ARRAY['revenue'], '(sales.*food|food.*sales)', 'Food Sales', 'food_sales', 4000),
     (2,  'sales', 'service_charge', 'Service charges', ARRAY['revenue', 'liability'], 'service charge', 'Service Charges', 'other_income', 4080),
-    (3,  'sales', 'fee', 'Delivery fees on the register', ARRAY['revenue', 'liability'], 'delivery fees? payable', 'Delivery Fees Payable', 'other_liabilities', 2035),
+    (3,  'sales', 'fee', 'Delivery fees on the register', ARRAY['liability', 'revenue'], 'delivery fees? payable', 'Delivery Fees Payable', 'other_liabilities', 2035),
     (4,  'discounts', '', 'Discounts', ARRAY['revenue'], 'discount', 'Discounts Given', 'other_income', 4100),
     (5,  'refunds', '', 'Refunds', ARRAY['revenue'], 'refund', 'Refunds & Returns', 'other_income', 4090),
     (6,  'sales_tax_payable', '', 'Sales tax owed', ARRAY['liability'], 'sales tax', 'Sales Tax Payable', 'other_liabilities', 2004),
@@ -49,6 +50,13 @@ LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
     (11, 'delivery_receivable', '', 'Delivery partner money to collect', ARRAY['asset'], 'delivery.*receivable', 'Delivery Partner Receivable', 'accounts_receivable', 1220),
     (12, 'card_fees', '', 'Card fees', ARRAY['expense'], '(credit )?card fee', 'Credit Card Fees', 'other_expenses', 6140),
     (13, 'cash_over_short', '', 'Cash over and short', ARRAY['expense', 'revenue'], 'over.*short|short.*over', 'Cash Over / Short', 'other_expenses', 6145);
+$$;
+
+-- A register category that has no row above can be revenue or a liability.
+CREATE FUNCTION public.sales_role_allowed_types(p_role text, p_qualifier text)
+RETURNS text[] LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT CASE WHEN p_role = 'sales' AND p_qualifier <> '' THEN ARRAY['revenue', 'liability']
+    ELSE (SELECT s.allowed_types FROM sales_posting_roles() s WHERE s.role = p_role AND s.qualifier = '') END;
 $$;
 
 -- The account of a role, only when its type is permitted. This keeps tax, tips
@@ -65,14 +73,26 @@ RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', '
          WHERE f.restaurant_id = p_restaurant_id AND f.role = 'sales' AND f.qualifier = 'fee')
       ELSE get_ledger_account(p_restaurant_id, p_role, p_qualifier, false) END
     AND NOT is_gift_redemption_account(a.account_name, a.account_type::text)
-    AND a.account_type::text = ANY (CASE WHEN p_role = 'sales' THEN ARRAY['revenue', 'liability']
-      ELSE (SELECT s.allowed_types FROM sales_posting_roles() s WHERE s.role = p_role) END)
+    AND a.account_type::text = ANY (sales_role_allowed_types(p_role, r.qualifier))
   LIMIT 1;
 $$;
 
 -- ---------------------------------------------------------------------------
 -- 2. What the register says
 -- ---------------------------------------------------------------------------
+
+-- The Square refunds of one day. The sales side and the payment side must read
+-- the same rows. unified_sales does not have them.
+CREATE FUNCTION public.square_day_refunds(p_restaurant_id uuid, p_sale_date date)
+RETURNS TABLE (payment_id text, amount numeric)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT r.payment_id, r.amount_money
+  FROM square_refunds r JOIN restaurants rs ON rs.id = r.restaurant_id
+  WHERE r.restaurant_id = p_restaurant_id
+    AND r.created_at >= p_sale_date - 1 AND r.created_at < p_sale_date + 3
+    AND bank_txn_entry_day(r.created_at, rs.timezone) = p_sale_date
+    AND COALESCE(r.status, '') NOT IN ('REJECTED', 'FAILED');
+$$;
 
 -- One row for each sale, tax, tip, discount, fee and refund that counts.
 -- account_id is the category that a person or a rule chose. resolve_segment gives
@@ -84,7 +104,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     SELECT us.id, us.item_name, COALESCE(us.pos_category, '') AS pos_category,
            CASE WHEN us.is_categorized THEN us.category_id END AS category_id,
            COALESCE(us.total_price, us.unit_price * us.quantity, 0) AS amount,
-           COALESCE(us.adjustment_type, us.item_type, 'sale') AS raw_kind
+           COALESCE(us.adjustment_type, us.item_type, 'sale') AS raw_kind, us.is_split
     FROM unified_sales us
     WHERE us.restaurant_id = p_restaurant_id AND us.sale_date = p_sale_date
       AND us.pos_system = p_pos_source AND us.parent_sale_id IS NULL
@@ -92,6 +112,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   children AS (
     SELECT c.parent_sale_id, c.category_id, COALESCE(c.total_price, 0) AS amount
     FROM unified_sales c JOIN base b ON b.id = c.parent_sale_id
+    -- A staff member can insert a sale row, but only a manager can split one.
+    WHERE b.is_split AND c.restaurant_id = p_restaurant_id
   ),
   -- A sync can change the parent after the split. Then the parent counts.
   good_splits AS (
@@ -131,21 +153,18 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
            resolve_segment(p_restaurant_id, COALESCE(i.account_id, CASE WHEN i.kind = 'sale'
                THEN sales_role_account(p_restaurant_id, 'sales', i.sale_type) END),
              p_pos_system => p_pos_source, p_item_name => i.item_name, p_pos_category => NULLIF(i.sale_type, '')) END,
-         i.amount
+         -- The manual sale form writes a discount as a positive amount.
+         CASE WHEN i.kind IN ('discount', 'refund') THEN -abs(i.amount) ELSE i.amount END
   FROM (
     -- One call of resolve_segment for each item, not for each sale.
     SELECT t.kind, t.sale_type, t.item_name, CASE WHEN t.kind = 'sale' THEN t.account_id END AS account_id,
            sum(t.amount) AS amount
-    FROM typed t WHERE t.kind IS NOT NULL GROUP BY 1, 2, 3, 4
+    FROM typed t WHERE t.kind IS NOT NULL
+    GROUP BY 1, 2, 3, 4, t.amount < 0
   ) i
   UNION ALL
-  -- Square refunds do not reach unified_sales.
-  SELECT 'refund', '', NULL, NULL, -r.amount_money
-  FROM square_refunds r
-  WHERE p_pos_source = 'square' AND r.restaurant_id = p_restaurant_id
-    AND r.created_at >= p_sale_date - 1 AND r.created_at < p_sale_date + 3
-    AND square_business_day(p_restaurant_id, NULL, r.created_at) = p_sale_date
-    AND COALESCE(r.status, '') NOT IN ('REJECTED', 'FAILED');
+  SELECT 'refund', '', NULL, NULL, -r.amount
+  FROM square_day_refunds(p_restaurant_id, p_sale_date) r WHERE p_pos_source = 'square';
 $$;
 
 -- The payments of the day, with tips, less refunds. kind is NULL when the
@@ -157,10 +176,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     SELECT p.payment_id, p.status, p.amount_money + COALESCE(p.tip_money, 0) AS amount,
       CASE WHEN p.raw_json->'card_details'->'card'->>'card_brand' = 'SQUARE_GIFT_CARD' THEN 'SQUARE_GIFT_CARD'
            ELSE COALESCE(p.raw_json->'external_details'->>'source', p.raw_json->>'source_type', 'UNKNOWN') END AS name,
-      square_business_day(p_restaurant_id, p.order_id, p.created_at) AS day
+      COALESCE(o.service_date, bank_txn_entry_day(p.created_at, rs.timezone)) AS day
     FROM square_payments p
+    JOIN restaurants rs ON rs.id = p.restaurant_id
+    LEFT JOIN square_orders o ON o.restaurant_id = p.restaurant_id AND o.order_id = p.order_id
     WHERE p_pos_source = 'square' AND p.restaurant_id = p_restaurant_id
-      AND p.created_at >= p_sale_date - 7 AND p.created_at < p_sale_date + 7
+      AND p.created_at >= p_sale_date - 60 AND p.created_at < p_sale_date + 7
+      AND (o.service_date = p_sale_date OR o.service_date IS NULL)
   ),
   paid AS (
     -- The refund comes from the sales row, so the two sides use one amount.
@@ -186,15 +208,15 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     UNION ALL
     SELECT COALESCE(
         CASE WHEN p.raw_json->'card_details'->'card'->>'card_brand' = 'SQUARE_GIFT_CARD' THEN 'SQUARE_GIFT_CARD' END,
-        p.raw_json->'external_details'->>'source', p.raw_json->>'source_type', 'UNKNOWN'), -r.amount_money
-    FROM square_refunds r
-    LEFT JOIN square_payments p ON p.restaurant_id = r.restaurant_id AND p.payment_id = r.payment_id
-    WHERE p_pos_source = 'square' AND r.restaurant_id = p_restaurant_id
-      AND r.created_at >= p_sale_date - 1 AND r.created_at < p_sale_date + 3
-      AND square_business_day(p_restaurant_id, NULL, r.created_at) = p_sale_date
-      AND COALESCE(r.status, '') NOT IN ('REJECTED', 'FAILED')
+        p.raw_json->'external_details'->>'source', p.raw_json->>'source_type', 'UNKNOWN'), -r.amount
+    FROM square_day_refunds(p_restaurant_id, p_sale_date) r
+    LEFT JOIN square_payments p ON p.restaurant_id = p_restaurant_id AND p.payment_id = r.payment_id
+    WHERE p_pos_source = 'square'
     UNION ALL
-    SELECT COALESCE(p.payment_type, 'UNKNOWN'), p.amount + COALESCE(p.tip_amount, 0)
+    -- raw_json has the kind of payment. The column payment_type holds the card
+    -- brand when there is one, so it cannot separate cash from cards.
+    SELECT CASE p.raw_json->>'payment_type' WHEN '1' THEN 'Cash' WHEN '2' THEN 'Credit'
+             ELSE COALESCE(p.payment_type, 'UNKNOWN') END, p.amount + COALESCE(p.tip_amount, 0)
     FROM revel_payments p
     WHERE p_pos_source = 'revel' AND p.restaurant_id = p_restaurant_id AND p.payment_date = p_sale_date
       AND lower(COALESCE(p.payment_status, '')) <> 'declined'
@@ -221,7 +243,8 @@ $$;
 -- ---------------------------------------------------------------------------
 
 -- Returns {lines, difference, totals, missing}. It writes nothing.
--- p_segment_id is the brand of each P&L line that has no brand of its own.
+-- p_segment_id is the brand of each P&L line that has no brand of its own. The
+-- plan asks for it. The posting function does not use it.
 CREATE FUNCTION public.build_pos_sales_day_lines(
   p_restaurant_id uuid, p_sale_date date, p_pos_source text, p_segment_id uuid DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -346,10 +369,10 @@ END $$;
 -- 4. Post one day
 -- ---------------------------------------------------------------------------
 
--- Lock order: day row, period, reference, entry, accounts. The caller refreshes
--- the account balances (p_accounts in the result).
+-- Lock order: day row, period, reference, entry, accounts. A batch locks all its
+-- day rows first. The caller refreshes the balances of the accounts in the result.
 CREATE FUNCTION public._post_pos_sales_day(
-  p_restaurant_id uuid, p_sale_date date, p_pos_source text, p_source text, p_wait boolean)
+  p_restaurant_id uuid, p_sale_date date, p_pos_source text, p_source text)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_settings sales_posting_settings%ROWTYPE;
@@ -373,16 +396,8 @@ BEGIN
 
   INSERT INTO pos_sales_days (restaurant_id, sale_date, pos_source, status)
   VALUES (p_restaurant_id, p_sale_date, p_pos_source, 'new') ON CONFLICT DO NOTHING;
-  IF p_wait THEN
-    SELECT * INTO v_day FROM pos_sales_days
-    WHERE restaurant_id = p_restaurant_id AND sale_date = p_sale_date AND pos_source = p_pos_source FOR UPDATE;
-  ELSE
-    SELECT * INTO v_day FROM pos_sales_days
-    WHERE restaurant_id = p_restaurant_id AND sale_date = p_sale_date AND pos_source = p_pos_source FOR UPDATE SKIP LOCKED;
-  END IF;
-  IF v_day.restaurant_id IS NULL THEN
-    RETURN jsonb_build_object('status', 'locked');
-  END IF;
+  SELECT * INTO v_day FROM pos_sales_days
+  WHERE restaurant_id = p_restaurant_id AND sale_date = p_sale_date AND pos_source = p_pos_source FOR UPDATE;
 
   -- Empty the queue BEFORE the read of the sales. A change that commits
   -- between the two keeps its queue row (model: DequeueFirst).
@@ -457,10 +472,11 @@ RETURNS date LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $$
 $$;
 
 -- The cron job. It posts the due days and returns the number of days that it read.
-CREATE FUNCTION public.post_due_pos_sales_days(p_limit integer DEFAULT 50)
+CREATE FUNCTION public.post_due_pos_sales_days(p_limit integer DEFAULT 200)
 RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_due      record;
+  v_locked   jsonb := '[]';
   v_result   jsonb;
   v_accounts uuid[] := '{}';
   v_count    integer := 0;
@@ -483,28 +499,45 @@ BEGIN
               SELECT 1 FROM fiscal_periods f WHERE f.restaurant_id = d.restaurant_id AND f.is_closed
                 AND d.sale_date BETWEEN f.period_start AND f.period_end))
     )
-    SELECT due.* FROM due
+    SELECT due.*, row_number() OVER (PARTITION BY due.restaurant_id
+             ORDER BY d.last_attempt_at NULLS FIRST, due.sale_date DESC, due.pos_source) AS turn
+    FROM due
     JOIN sales_posting_settings s ON s.restaurant_id = due.restaurant_id AND due.sale_date >= s.start_date
     JOIN restaurants r ON r.id = due.restaurant_id
     LEFT JOIN pos_sales_days d ON d.restaurant_id = due.restaurant_id AND d.sale_date = due.sale_date
       AND d.pos_source = due.pos_source
     WHERE due.sale_date <= last_complete_sales_day(r.timezone)
-    -- The oldest attempt goes first, so a day with an error cannot block the others.
-    ORDER BY d.last_attempt_at NULLS FIRST, due.sale_date, due.restaurant_id, due.pos_source
+    -- The restaurants take turns. A new restaurant with many days cannot block the
+    -- others, and a day with an error goes to the end of its own list.
+    ORDER BY turn, due.restaurant_id
     LIMIT p_limit
   LOOP
-    EXIT WHEN clock_timestamp() - v_started > interval '20 seconds';
+    -- Lock all source rows before the first post (CONTRACTS.md, "Batches").
+    INSERT INTO pos_sales_days (restaurant_id, sale_date, pos_source, status)
+    VALUES (v_due.restaurant_id, v_due.sale_date, v_due.pos_source, 'new') ON CONFLICT DO NOTHING;
+    PERFORM 1 FROM pos_sales_days
+    WHERE restaurant_id = v_due.restaurant_id AND sale_date = v_due.sale_date AND pos_source = v_due.pos_source
+    FOR UPDATE SKIP LOCKED;
+    IF FOUND THEN
+      v_locked := v_locked || jsonb_build_object('r', v_due.restaurant_id, 'd', v_due.sale_date, 's', v_due.pos_source);
+    END IF;
+  END LOOP;
+
+  FOR v_due IN
+    SELECT (x->>'r')::uuid AS restaurant_id, (x->>'d')::date AS sale_date, x->>'s' AS pos_source
+    FROM jsonb_array_elements(v_locked) WITH ORDINALITY AS l(x, n) ORDER BY n
+  LOOP
+    -- A user action waits for these locks, and the API stops after 8 seconds.
+    EXIT WHEN clock_timestamp() - v_started > interval '5 seconds';
     v_count := v_count + 1;
     BEGIN
-      v_result := _post_pos_sales_day(v_due.restaurant_id, v_due.sale_date, v_due.pos_source, 'system', false);
+      v_result := _post_pos_sales_day(v_due.restaurant_id, v_due.sale_date, v_due.pos_source, 'system');
       v_accounts := v_accounts || ARRAY(SELECT jsonb_array_elements_text(COALESCE(v_result->'accounts', '[]'))::uuid);
     EXCEPTION WHEN query_canceled OR OTHERS THEN
       -- The queue rows come back with the rollback of this block.
       RAISE WARNING 'post_due_pos_sales_days: % % %: %', v_due.restaurant_id, v_due.sale_date, v_due.pos_source, SQLERRM;
-      INSERT INTO pos_sales_days (restaurant_id, sale_date, pos_source, status, message, last_attempt_at)
-      VALUES (v_due.restaurant_id, v_due.sale_date, v_due.pos_source, 'error', SQLERRM, clock_timestamp())
-      ON CONFLICT (restaurant_id, sale_date, pos_source) DO UPDATE
-        SET status = 'error', message = EXCLUDED.message, last_attempt_at = EXCLUDED.last_attempt_at, updated_at = now();
+      UPDATE pos_sales_days SET status = 'error', message = SQLERRM, last_attempt_at = clock_timestamp(), updated_at = now()
+      WHERE restaurant_id = v_due.restaurant_id AND sale_date = v_due.sale_date AND pos_source = v_due.pos_source;
     END;
   END LOOP;
 
@@ -544,14 +577,30 @@ BEGIN
     SELECT c.sale_date, c.pos_source FROM pos_sales_day_changes c
     WHERE c.restaurant_id = p_restaurant_id
       AND c.sale_date BETWEEN GREATEST(p_start, v_start) AND LEAST(p_end, v_last)
-    UNION
-    SELECT d.sale_date, d.pos_source FROM pos_sales_days d
-    WHERE d.restaurant_id = p_restaurant_id
-      AND d.sale_date BETWEEN GREATEST(p_start, v_start) AND LEAST(p_end, v_last)
     ORDER BY 1, 2
   LOOP
-    v_result := _post_pos_sales_day(p_restaurant_id, v_day.d, v_day.s, 'user', true);
-    v_accounts := v_accounts || ARRAY(SELECT jsonb_array_elements_text(COALESCE(v_result->'accounts', '[]'))::uuid);
+    INSERT INTO pos_sales_days (restaurant_id, sale_date, pos_source, status)
+    VALUES (p_restaurant_id, v_day.d, v_day.s, 'new') ON CONFLICT DO NOTHING;
+  END LOOP;
+  -- Lock all source rows, in one order, before the first post.
+  PERFORM 1 FROM pos_sales_days d
+  WHERE d.restaurant_id = p_restaurant_id AND d.sale_date BETWEEN GREATEST(p_start, v_start) AND LEAST(p_end, v_last)
+  ORDER BY d.sale_date, d.pos_source FOR UPDATE;
+
+  FOR v_day IN
+    SELECT d.sale_date AS d, d.pos_source AS s FROM pos_sales_days d
+    WHERE d.restaurant_id = p_restaurant_id AND d.sale_date BETWEEN GREATEST(p_start, v_start) AND LEAST(p_end, v_last)
+    ORDER BY 1, 2
+  LOOP
+    BEGIN
+      v_result := _post_pos_sales_day(p_restaurant_id, v_day.d, v_day.s, 'user');
+      v_accounts := v_accounts || ARRAY(SELECT jsonb_array_elements_text(COALESCE(v_result->'accounts', '[]'))::uuid);
+    EXCEPTION WHEN OTHERS THEN
+      -- One bad day does not stop the others.
+      v_result := jsonb_build_object('status', 'error', 'message', SQLERRM);
+      UPDATE pos_sales_days d SET status = 'error', message = SQLERRM, last_attempt_at = clock_timestamp(), updated_at = now()
+      WHERE d.restaurant_id = p_restaurant_id AND d.sale_date = v_day.d AND d.pos_source = v_day.s;
+    END;
     sale_date := v_day.d; pos_source := v_day.s; status := v_result->>'status';
     message := v_result->>'message'; difference := (v_result->>'difference')::numeric;
     RETURN NEXT;
@@ -582,7 +631,7 @@ BEGIN
   PERFORM log_ledger_event(p_restaurant_id, 'difference_approved', 'pos_sales_day', NULL, NULL,
     jsonb_build_object('sale_date', p_sale_date, 'pos_source', p_pos_source, 'difference', p_difference));
 
-  v_result := _post_pos_sales_day(p_restaurant_id, p_sale_date, p_pos_source, 'user', true);
+  v_result := _post_pos_sales_day(p_restaurant_id, p_sale_date, p_pos_source, 'user');
   PERFORM ledger_refresh_balances(ARRAY(SELECT jsonb_array_elements_text(COALESCE(v_result->'accounts', '[]'))::uuid));
   RETURN v_result - 'accounts';
 END $$;
@@ -594,16 +643,27 @@ DECLARE
   v_old date;
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'edit:chart_of_accounts');
+  -- The settings start entries, so the person must also be able to post.
+  PERFORM ledger_assert_access(p_restaurant_id);
   IF p_start_date IS NULL OR COALESCE(p_difference_limit, -1) < 0 THEN
     RAISE EXCEPTION 'Give a start date and a limit of zero or more';
   END IF;
   -- Wait for each open register sync (model: UseSetupLock).
-  PERFORM pg_advisory_xact_lock(hashtextextended('sales_posting_setup:' || p_restaurant_id, 0));
+  -- New syncs queue behind this lock, so give up after 3 seconds.
+  BEGIN
+    PERFORM set_config('lock_timeout', '3s', true);
+    PERFORM pg_advisory_xact_lock(hashtextextended('sales_posting_setup:' || p_restaurant_id, 0));
+  EXCEPTION WHEN lock_not_available THEN
+    RAISE EXCEPTION 'The register sync is busy. Try again in one minute';
+  END;
   SELECT start_date INTO v_old FROM sales_posting_settings WHERE restaurant_id = p_restaurant_id FOR UPDATE;
   IF EXISTS (SELECT 1 FROM pos_sales_days
              WHERE restaurant_id = p_restaurant_id AND sale_date < p_start_date AND journal_entry_id IS NOT NULL) THEN
     RAISE EXCEPTION 'A day before this start date already has an entry. Choose an earlier date';
   END IF;
+
+  -- A later start date leaves out the days that never posted.
+  DELETE FROM pos_sales_days WHERE restaurant_id = p_restaurant_id AND sale_date < p_start_date;
 
   INSERT INTO sales_posting_settings (restaurant_id, start_date, difference_limit, updated_by)
   VALUES (p_restaurant_id, p_start_date, p_difference_limit, auth.uid())
@@ -630,10 +690,7 @@ DECLARE
   v_types   text[];
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'edit:chart_of_accounts');
-  SELECT CASE WHEN p_role = 'sales' AND COALESCE(p_qualifier, '') <> '' THEN ARRAY['revenue', 'liability']
-              ELSE s.allowed_types END
-    INTO v_types
-  FROM sales_posting_roles() s WHERE s.role = p_role ORDER BY s.sort_order LIMIT 1;
+  v_types := sales_role_allowed_types(p_role, COALESCE(p_qualifier, ''));
   IF v_types IS NULL THEN
     RAISE EXCEPTION 'The role % is not a sales role', p_role;
   END IF;
@@ -677,7 +734,7 @@ BEGIN
   WHERE NOT EXISTS (SELECT 1 FROM chart_of_accounts a WHERE a.restaurant_id = p_restaurant_id AND a.account_code = n::text);
   INSERT INTO chart_of_accounts (restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance)
   VALUES (p_restaurant_id, v_code::text, v_role.default_name,
-          (CASE WHEN p_qualifier = 'fee' THEN 'liability' ELSE v_role.allowed_types[1] END)::account_type_enum,
+          v_role.allowed_types[1]::account_type_enum,
           v_role.default_subtype::account_subtype_enum,
           CASE WHEN v_role.allowed_types[1] IN ('asset', 'expense') OR p_role IN ('discounts', 'refunds')
                THEN 'debit' ELSE 'credit' END)
@@ -714,7 +771,7 @@ BEGIN
     SELECT s.sort_order, s.role, s.qualifier, s.label, s.allowed_types, s.name_pattern, NULL::text AS subtype, true AS can_add
     FROM sales_posting_roles() s
     UNION ALL
-    SELECT 100, 'sales', c.pos_category, c.pos_category, ARRAY['revenue', 'liability'],
+    SELECT 100, 'sales', c.pos_category, c.pos_category, sales_role_allowed_types('sales', c.pos_category),
       CASE WHEN c.pos_category ~* 'gift' THEN 'gift' END,
       CASE WHEN c.pos_category ~* '(alcohol|beer|wine|liquor|cocktail)' THEN 'alcohol_sales'
            WHEN c.pos_category ~* '(beverage|drink|soda|coffee)' THEN 'beverage_sales'
@@ -792,7 +849,7 @@ BEGIN
   FOR f IN SELECT p.oid::regprocedure AS sig, p.proname FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
              'default_pos_tender_kind', 'is_gift_card_item', 'is_gift_redemption_account', 'sales_posting_roles',
-             'sales_role_account', 'pos_sales_day_facts', 'pos_sales_day_tenders', 'build_pos_sales_day_lines',
+             'sales_role_account', 'sales_role_allowed_types', 'square_day_refunds', 'pos_sales_day_facts', 'pos_sales_day_tenders', 'build_pos_sales_day_lines',
              '_post_pos_sales_day', 'last_complete_sales_day', 'post_due_pos_sales_days', 'post_pos_sales_days',
              'approve_pos_sales_day', 'save_sales_posting_settings', 'save_sales_posting_account',
              'add_sales_posting_account', 'save_pos_tender_kind', 'suggest_sales_posting_accounts',

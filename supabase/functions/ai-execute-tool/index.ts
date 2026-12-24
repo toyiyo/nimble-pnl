@@ -76,7 +76,7 @@ import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
 import { previewRows, runWithPreviewToken } from "../_shared/accounting/previewToken.ts";
 import { ledgerSourceOf } from "../_shared/accounting/ledgerSource.ts";
 import { accountWarning } from "../_shared/accounting/accountWarning.ts";
-import { categorizeBankTransactions, describeSkipped } from "../_shared/accounting/bankCategorize.ts";
+import { categorizeBankTransactions, describeSkipped, fetchInChunks } from "../_shared/accounting/bankCategorize.ts";
 import {
   POS_SALE_PREVIEW_COLUMNS,
   mapTopSoldItems,
@@ -3190,17 +3190,14 @@ async function executeBatchCategorizeTransactions(
   const category = categoryRef.category;
 
   // Fetch the transactions
-  const { data: transactions, error: txnError } = await supabase
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the client of this file has no type
+  const transactions = await fetchInChunks<any>(transaction_ids, (ids) => supabase
     .from('bank_transactions')
     .select('id, description, amount, transaction_date, merchant_name, category_id, is_categorized')
     .eq('restaurant_id', restaurantId)
-    .in('id', transaction_ids);
+    .in('id', ids));
 
-  if (txnError) {
-    throw new Error(`Failed to fetch transactions: ${txnError.message}`);
-  }
-
-  if (!transactions || transactions.length === 0) {
+  if (transactions.length === 0) {
     return { ok: false, error: { code: 'NO_TRANSACTIONS', message: 'No matching transactions found' } };
   }
 
@@ -3284,17 +3281,14 @@ async function executeBatchCategorizePosSales(
   }
   const category = categoryRef.category;
 
-  const { data: sales, error: salesError } = await supabase
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the client of this file has no type
+  const sales = await fetchInChunks<any>(sale_ids, (ids) => supabase
     .from('unified_sales')
     .select(POS_SALE_PREVIEW_COLUMNS)
     .eq('restaurant_id', restaurantId)
-    .in('id', sale_ids);
+    .in('id', ids));
 
-  if (salesError) {
-    throw new Error(`Failed to fetch sales: ${salesError.message}`);
-  }
-
-  if (!sales || sales.length === 0) {
+  if (sales.length === 0) {
     return { ok: false, error: { code: 'NO_SALES', message: 'No matching sales found' } };
   }
 
@@ -3326,15 +3320,14 @@ async function executeBatchCategorizePosSales(
       };
     },
     confirm: async () => {
-      const { error: updateError } = await supabase
+      // A long list of ids does not fit in one URL. A second run is safe, because
+      // each part sets the same values.
+      await fetchInChunks<{ id: string }>(sale_ids, (ids) => supabase
         .from('unified_sales')
         .update({ category_id: category.id, is_categorized: true })
         .eq('restaurant_id', restaurantId)
-        .in('id', sale_ids);
-
-      if (updateError) {
-        throw new Error(`Failed to categorize POS sales: ${updateError.message}`);
-      }
+        .in('id', ids)
+        .select('id'));
 
       return {
         data: {

@@ -48,10 +48,23 @@ export function useBankReviewMutations() {
 
   const undoExclude = useMutation({
     mutationFn: async (transactionId: string) => {
-      const { error } = await supabase.rpc('undo_exclude_bank_transaction', { p_transaction_id: transactionId });
+      const { data, error } = await supabase.rpc('undo_exclude_bank_transaction', { p_transaction_id: transactionId });
       if (error) throw error;
+      return (data as { action?: string } | null)?.action;
     },
-    onSuccess: () => toast.success('The transaction is in the books again'),
+    onSuccess: (action) => {
+      if (action === 'joined') {
+        toast.success('The transaction is the other side of a transfer', {
+          description: 'The transfer is already in the books.',
+        });
+      } else if (action === 'needs_review') {
+        toast.info('The transaction is in the review list', {
+          description: 'It has no category now. Choose a category or record a transfer.',
+        });
+      } else {
+        toast.success('The transaction is not excluded now');
+      }
+    },
     onError: (error: Error) => toast.error('The transaction is still excluded', { description: error.message }),
     onSettled,
   });

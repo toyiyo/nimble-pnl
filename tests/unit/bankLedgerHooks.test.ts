@@ -78,11 +78,22 @@ describe('bank ledger mutations', () => {
     expect(rpc).toHaveBeenCalledWith('undo_exclude_bank_transaction', { p_transaction_id: 't2' });
   });
 
+  it.each([
+    ['restored', 'success', 'The transaction is not excluded now'],
+    ['joined', 'success', 'The transaction is the other side of a transfer'],
+    ['needs_review', 'info', 'The transaction is in the review list'],
+  ] as const)('tells the user the result "%s" of an undo', async (action, kind, title) => {
+    rpc.mockResolvedValue({ data: { action }, error: null });
+    const review = run(() => useBankReviewMutations());
+    await act(async () => { await review.current.undoExclude.mutateAsync('t2'); });
+    expect(vi.mocked(toast[kind]).mock.calls[0][0]).toBe(title);
+  });
+
   it('shows the database error', async () => {
     rpc.mockResolvedValue({ data: null, error: new Error('A line in a closed month') });
     const result = run(() => useMoveStatementUpload());
     await act(async () => {
-      await result.current.mutateAsync({ uploadId: 'u1', bankId: 'b1' }).catch(() => undefined);
+      await result.current.mutateAsync({ uploadId: 'u1', bankId: 'b1', token: 'k1' }).catch(() => undefined);
     });
     expect(toast.error).toHaveBeenCalledWith('The upload did not move', { description: 'A line in a closed month' });
   });

@@ -48,6 +48,7 @@ import Unsubscribe from "./pages/Unsubscribe";
 const ReviewPage = lazy(() => import("./pages/ReviewPage"));
 const ReturningGuests = lazy(() => import("./pages/ReturningGuests"));
 const Goals = lazy(() => import("./pages/Goals"));
+const TaxPackage = lazy(() => import("./pages/TaxPackage"));
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
 import Transactions from "./pages/Transactions";
 import ChartOfAccounts from "./pages/ChartOfAccounts";
@@ -56,6 +57,7 @@ import FinancialStatements from "./pages/FinancialStatements";
 import Accounting from "./pages/Accounting";
 import Banking from "./pages/Banking";
 import DepositMatch from "./pages/DepositMatch";
+import SalesPosting from "./pages/SalesPosting";
 import FinancialIntelligence from "./pages/FinancialIntelligence";
 import Scheduling from "./pages/Scheduling";
 import Employees from "./pages/Employees";
@@ -219,6 +221,7 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
       '/chart-of-accounts',
       '/journal-entries',
       '/financial-statements',
+      '/tax-package',
       '/financial-intelligence',
       '/assets', // Asset management
       '/payroll', // Read-only for bookkeeping
@@ -271,6 +274,13 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
       '/settings',
       '/help',
     ],
+  },
+  // The areas of this role also open /transactions, /assets and the statements.
+  // Those pages have buttons that change the books, so they are not here.
+  // /tax-package has the reports, the ledger and the history.
+  collaborator_tax_preparer: {
+    landing: '/tax-package',
+    allowed: ['/tax-package', '/settings', '/help'],
   },
 };
 
@@ -442,6 +452,7 @@ const App = () => (
           <Route path="/stripe-account" element={<ProtectedRoute><StripeAccountManagement /></ProtectedRoute>} />
           <Route path="/banking" element={<ProtectedRoute><Banking /></ProtectedRoute>} />
           <Route path="/banking/deposit-match" element={<ProtectedRoute><DepositMatch /></ProtectedRoute>} />
+          <Route path="/banking/sales-posting" element={<ProtectedRoute><SalesPosting /></ProtectedRoute>} />
           <Route path="/expenses" element={<ProtectedRoute><Expenses /></ProtectedRoute>} />
           <Route path="/print-checks" element={<ProtectedRoute><PrintChecks /></ProtectedRoute>} />
           <Route path="/financial-intelligence" element={<ProtectedRoute><FinancialIntelligence /></ProtectedRoute>} />
@@ -451,6 +462,23 @@ const App = () => (
           <Route path="/chart-of-accounts" element={<ProtectedRoute><ChartOfAccounts /></ProtectedRoute>} />
           <Route path="/journal-entries" element={<ProtectedRoute><JournalEntries /></ProtectedRoute>} />
           <Route path="/financial-statements" element={<ProtectedRoute><FinancialStatements /></ProtectedRoute>} />
+          <Route
+            path="/tax-package"
+            element={
+              <ProtectedRoute>
+                <Suspense
+                  fallback={
+                    <div className="p-6 max-w-6xl mx-auto space-y-4">
+                      <Skeleton className="h-10 w-64 rounded-lg" />
+                      <Skeleton className="h-40 rounded-xl" />
+                    </div>
+                  }
+                >
+                  <TaxPackage />
+                </Suspense>
+              </ProtectedRoute>
+            }
+          />
             <Route path="/assets" element={<ProtectedRoute><Assets /></ProtectedRoute>} />
             <Route path="/budget" element={<ProtectedRoute><BudgetRunRate /></ProtectedRoute>} />
             <Route path="/reviews" element={<ProtectedRoute><Reviews /></ProtectedRoute>} />

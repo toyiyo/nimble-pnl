@@ -50,11 +50,26 @@ test('import payroll, match the bank lines, and post the month end entry', async
   await page.getByRole('button', { name: 'Set up accounts' }).click();
   await expect(page.getByText(/payroll accounts are/)).toBeVisible();
 
+  // The list of departments. "Front" comes from the file later.
+  const departments = page.getByRole('region', { name: 'Departments' });
+  await departments.getByRole('button', { name: 'Kitchen' }).click();
+  await expect(departments.getByRole('switch', { name: 'Kitchen is private' })).toBeVisible();
+
   await page.getByRole('button', { name: 'Import payroll' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Journal file' }).click();
   await dialog.getByLabel(/gusto payroll journal/i).setInputFiles(FILE);
-  await expect(dialog.getByText('Front: paycheck tips')).toBeVisible();
+  // No payroll request leaves the browser before the user decides on the label.
+  await expect(dialog.getByText('Choose the departments')).toBeVisible();
+  expect(sent.some((request) => request.includes('/rpc/import_payroll'))).toBe(false);
+  await dialog.getByRole('combobox', { name: 'Front' }).click();
+  await page.getByRole('option', { name: 'Add this label to the list' }).click();
+  await expect(dialog.getByRole('combobox', { name: 'Front' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Show the entry' }).click();
+  // The kitchen has one employee, so both departments post under one shared line.
+  await expect(dialog.getByText('Other departments: paycheck tips')).toBeVisible();
+  await expect(dialog.getByText('Other departments: wages')).toBeVisible();
+  await expect(dialog).not.toContainText('Kitchen');
   await expect(dialog).not.toContainText(PRIVATE);
   await dialog.getByRole('button', { name: 'Post payroll' }).click();
   await expect(dialog.getByText('This payroll is now in the books.')).toBeVisible();
@@ -103,10 +118,48 @@ test('import payroll, match the bank lines, and post the month end entry', async
   await page.keyboard.press('Escape');
   await expect(list.getByText('Cleared', { exact: true })).toBeVisible();
 
+  const monthEnd = page.getByRole('region', { name: 'Days worked and not yet paid' });
   await page.getByLabel('Month', { exact: true }).fill('2026-03');
-  await expect(page.getByLabel('Wages').first()).toHaveValue('571.43');
+  await expect(monthEnd.getByLabel('Wages', { exact: true })).toHaveValue('1828.57');
   await page.getByRole('button', { name: 'Post entry' }).click();
   await expect(page.getByText('The books have an entry of $2,000.00 on Mar 31, 2026.')).toBeVisible();
+
+  // Two off-cycle payrolls with the same dates and totals.
+  for (const isSecond of [false, true]) {
+    await page.getByRole('button', { name: 'Import payroll' }).click();
+    await dialog.getByRole('button', { name: 'Type the totals' }).click();
+    await dialog.getByLabel('Pay period start').fill('2026-03-16');
+    await dialog.getByLabel('Pay period end').fill('2026-03-31');
+    await dialog.getByLabel('Check date').fill('2026-03-31');
+    await dialog.getByRole('switch', { name: 'Off-cycle payroll' }).click();
+    for (const [label, value] of Object.entries({
+      'Gross pay, with paycheck tips': '100', 'Employee taxes': '20', 'Employer taxes': '10', 'Net pay': '80',
+    })) await dialog.getByLabel(label, { exact: true }).fill(value);
+    await dialog.getByRole('button', { name: 'Show the entry' }).click();
+    if (isSecond) await dialog.getByRole('button', { name: 'This is a second payroll' }).click();
+    await dialog.getByRole('button', { name: 'Post payroll' }).click();
+    await expect(dialog.getByText('This payroll is now in the books.')).toBeVisible();
+    await page.keyboard.press('Escape');
+  }
+  await expect(list.getByText(/Off-cycle/)).toHaveCount(2);
+
+  // The regular payroll arrives after the month end entry.
+  await page.getByRole('button', { name: 'Import payroll' }).click();
+  await dialog.getByRole('button', { name: 'Type the totals' }).click();
+  await dialog.getByLabel('Pay period start').fill('2026-03-16');
+  await dialog.getByLabel('Pay period end').fill('2026-03-31');
+  await dialog.getByLabel('Check date').fill('2026-03-31');
+  for (const [label, value] of Object.entries({
+    'Gross pay, with paycheck tips': '1000', 'Employee taxes': '200', 'Employer taxes': '100', 'Net pay': '800',
+  })) await dialog.getByLabel(label, { exact: true }).fill(value);
+  await dialog.getByRole('button', { name: 'Show the entry' }).click();
+  await dialog.getByRole('button', { name: 'Post payroll' }).click();
+  await expect(dialog.getByText('This payroll is now in the books.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(monthEnd.getByRole('alert')).toContainText('March 2026');
+  await monthEnd.getByRole('button', { name: 'Nothing is owed' }).click();
+  await expect(monthEnd.getByText('You recorded that no pay is owed at the end of this month.')).toBeVisible();
+  await expect(monthEnd.getByRole('alert')).toHaveCount(0);
 
   expect(sent.some((request) => request.includes('/rpc/import_payroll'))).toBe(true);
   expect(sent.filter((request) => PRIVATE.test(request))).toEqual([]);

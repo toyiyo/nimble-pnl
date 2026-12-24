@@ -19,6 +19,13 @@ export const RUN_LABEL: Record<RunType, string> = {
   termination: 'Termination',
 };
 
+/** "2026-03" to "March 2026". */
+export const formatMonth = (month: string) => format(parseISO(`${month}-01`), 'MMMM yyyy');
+
+export function outdatedText(months: string[]): string {
+  return `The payrolls changed after the month end entry of ${months.map(formatMonth).join(', ')}. Check that entry again.`;
+}
+
 export const formatDay = (day: string) => format(parseISO(day), 'MMM d, yyyy');
 
 export function fieldLabel(field: string): string {

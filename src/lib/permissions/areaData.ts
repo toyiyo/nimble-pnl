@@ -1,5 +1,5 @@
 /**
- * The 33 pages' raw permission data, positional rows — split out of
+ * The 34 pages' raw permission data, positional rows — split out of
  * `areas.ts` (which builds `PAGE_AREAS` from these) purely so SonarCloud's
  * duplication detector, which treats each structurally-identical
  * `[key, path, bool, level, string, string?]` row as a duplicate block of a
@@ -18,7 +18,7 @@ import type { AreaKey, AreaLevel } from './areas';
 /**
  * Positional row for one `PAGE_AREAS` entry —
  * `[key, path, hasManageTier, maxLevelForCollaborator, hint, manageHint?, navLabel?]`.
- * Written this way (rather than 33 object literals repeating the same five
+ * Written this way (rather than 34 object literals repeating the same five
  * property names) because the repeated `hasManageTier:`/
  * `maxLevelForCollaborator:`/`hint:`/`manageHint:` keys, identical across
  * nearly every row, read as duplicated code to static analysis even though
@@ -73,6 +73,7 @@ export const PAGE_AREA_ROWS: readonly PageAreaRow[] = [
   ['transactions', '/transactions', true, 'manage', 'The ledger and categorisation', 'edit and recategorise'],
   ['chart_of_accounts', '/chart-of-accounts', true, 'manage', 'Account tree and mappings', 'add and rename accounts'],
   ['financial_statements', '/financial-statements', false, 'view', 'P&L, balance sheet, cash flow'],
+  ['tax_package', '/tax-package', true, 'manage', 'Year-end download, sales tax worksheet', 'change the tax lines'],
 
   // Admin
   ['employees', '/employees', true, 'manage', 'Roster, jobs, wage assignments', 'hire, edit and terminate'],

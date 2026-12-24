@@ -1,7 +1,7 @@
 -- Package 6: close and reopen a month. Criteria C1 to C9 of
 -- docs/accounting/packages/06-reconcile-close.md. Invented data only.
 BEGIN;
-SELECT plan(57);
+SELECT plan(58);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -82,14 +82,14 @@ SELECT is((SELECT array_agg(period_start) FROM (SELECT * FROM get_close_months('
 
 -- C2: the items that always block
 SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01',
-  '{"reconciliations":"skip","uncategorized":"a","clearing_accounts":"b","depreciation":"c"}')$$, 'LG061', NULL, 'an open reconciliation blocks the close, also with a reason');
+  '{"reconciliations":{"reason":"skip","count":1},"uncategorized":{"reason":"a","count":2},"clearing_accounts":{"reason":"b","count":1},"depreciation":{"reason":"c","count":1}}')$$, 'LG061', NULL, 'an open reconciliation blocks the close, also with a reason');
 SELECT pg_temp.reconcile('2025-01-31', 100);
 SELECT is(pg_temp.item('2025-01-01','reconciliations'), 'ok 0', 'the account is proved');
 SELECT is(pg_temp.item('2025-02-01','reconciliations'), 'open 1', 'the next month needs its own proof');
 
 -- C3: the reasons
 SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01')$$, 'LG061', NULL, 'an open item without a reason blocks the close');
-SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01','{"uncategorized":"a","clearing_accounts":" ","depreciation":"c"}')$$, 'LG061', NULL, 'an empty reason is not a reason');
+SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01','{"uncategorized":{"reason":"a","count":2},"clearing_accounts":{"reason":" ","count":1},"depreciation":{"reason":"c","count":1}}')$$, 'LG061', NULL, 'an empty reason is not a reason');
 
 -- C4: only the owner
 SELECT pg_temp.login(4);
@@ -111,9 +111,9 @@ SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000
 SELECT pg_temp.login(1);
 
 -- C5, C6: close and reopen
-SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-17','{"uncategorized":"Two small lines","clearing_accounts":"Paid in February","depreciation":"Posted at year end"}') ->> 'action', 'closed', 'the owner closes the month');
+SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-17','{"uncategorized":{"reason":"Two small lines","count":2},"clearing_accounts":{"reason":"Paid in February","count":1},"depreciation":{"reason":"Posted at year end","count":1}}') ->> 'action', 'closed', 'the owner closes the month');
 SELECT is(pg_temp.closed(), '1900-01-01..2024-12-31 2025-01-01..2025-01-31', 'the close uses the whole month and closes the empty time before it');
-SELECT is((SELECT new_values -> 'reasons' ->> 'clearing_accounts' FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000a1' AND event_type = 'closed'), 'Paid in February', 'the reasons go to the history');
+SELECT is((SELECT new_values -> 'reasons' -> 'clearing_accounts' ->> 'reason' FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000a1' AND event_type = 'closed' AND new_values ? 'checklist'), 'Paid in February', 'the reasons go to the history');
 SELECT is((SELECT array_agg(period_start) FROM get_close_months('86b00000-0000-0000-0000-0000000000a1') WHERE is_closed AND closed_at IS NOT NULL), ARRAY['2025-01-01']::date[], 'the list shows the closed month');
 SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01') ->> 'action', 'unchanged', 'a second close changes nothing');
 SELECT throws_ok($$SELECT pg_temp.post('2025-01-31','late',1)$$, 'LG002', NULL, 'the closed month refuses an entry');
@@ -158,7 +158,8 @@ SELECT throws_like($$SELECT close_fiscal_month('86b00000-0000-0000-0000-00000000
 SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-11-01')$$, 'LG065', NULL, 'a close after an open month is refused');
 SELECT is((SELECT count(*)::int FROM get_close_checklist('86b00000-0000-0000-0000-0000000000b1','2024-11-01', true)), 18, 'the checklist of the earlier months has six items for each month');
 SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-11-01','{}', true) -> 'months', '["2024-08-01", "2024-09-01", "2024-11-01"]'::jsonb, 'one action closes the earlier months');
-SELECT is((SELECT count(*)::int FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000b1' AND event_type = 'closed' AND new_values ->> 'period_start' >= '2024-08-01'), 3, 'each closed month has its own history row');
+SELECT is((SELECT count(*)::int FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000b1' AND event_type = 'closed' AND new_values ? 'checklist' AND new_values ->> 'period_start' >= '2024-08-01'), 3, 'each closed month has its own history row');
+SELECT is((SELECT count(*)::int FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000b1' AND event_type = 'closed' AND reason = 'No activity' AND new_values ->> 'period_start' = '2024-10-01'), 1, 'the empty month between has a history row');
 SELECT throws_ok($$SELECT post_journal_entry('86b00000-0000-0000-0000-0000000000b1','2024-10-10','x','[{"account_id":"86b00000-0000-0000-0000-00000000bc01","debit":5},{"account_id":"86b00000-0000-0000-0000-00000000bc04","credit":5}]','test')$$, 'LG002', NULL, 'an empty month before a closed month refuses an entry');
 SELECT throws_like($$SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-09-01','x')$$, '%2024-10, 2024-11%', 'a reopen names the later closed months');
 SELECT throws_ok($$SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-09-01','x')$$, 'LG065', NULL, 'a reopen before a closed month is refused');

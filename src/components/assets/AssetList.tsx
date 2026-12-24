@@ -37,6 +37,7 @@ import {
   Calculator,
   MapPin,
 } from 'lucide-react';
+import { formatDay } from '@/lib/monthlyEntries';
 import type { AssetWithDetails, AssetStatus } from '@/types/assets';
 import { formatAssetCurrency } from '@/types/assets';
 
@@ -62,14 +63,7 @@ const statusLabels: Record<AssetStatus, string> = {
   fully_depreciated: 'Fully Depreciated',
 };
 
-function formatDate(dateStr: string | null): string {
-  if (!dateStr) return '-';
-  return new Date(dateStr).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-}
+const formatDate = (date: string | null) => (date ? formatDay(date) : '-');
 
 export function AssetList({
   assets,

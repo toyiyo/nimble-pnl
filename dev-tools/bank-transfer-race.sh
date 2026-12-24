@@ -61,4 +61,35 @@ sleep 0.5; out=$(q -c "SELECT confirm_pending_outflow_match('$E', '$L2')" 2>&1 |
 case "$out" in *"already matched"*) out=refused ;; esac
 check "the second match is refused" "$out" refused
 check "the expense counts once" "$(q -c "SELECT sum(debit_amount - credit_amount) FROM journal_entry_lines WHERE account_id = '$CE'")" 70.00
+# 5. A rule takes the line while a user links the bank row of that line.
+D=$(uuid); T=$(uuid); U=$(uuid)
+q -c "INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name) VALUES ('$D', '$R', 'race_$D', 'Race Bank')"
+q -c "$(line "$T" "$A" -90)"; q -c "SELECT create_one_sided_transfer('$T', '$B')" >/dev/null
+q -c "UPDATE connected_banks SET status = 'disconnected' WHERE id = '$B'" -c "$(line "$U" "$D" 90)"
+q -c "BEGIN" -c "UPDATE bank_transactions SET is_categorized = true, category_id = '$CE' WHERE id = '$U'" -c "SELECT pg_sleep(1.5)" -c "COMMIT" >/dev/null & p=$!
+sleep 0.5; q -c "SELECT link_bank_ledger_account('$D', '$CB')" >/dev/null; wait $p
+check "the link does not join a line that a rule took" "$(q -c "SELECT is_categorized AND NOT is_transfer FROM bank_transactions WHERE id = '$U'")" t
+check "the screen offers that line" "$(q -c "SELECT other_side_id FROM get_open_bank_transfers('$R') WHERE bank_transaction_id = '$T'")" "$U"
+
+# 6. The line arrives while the user has the lock. The job joins it later.
+T=$(uuid); U=$(uuid); q -c "$(line "$T" "$A" -95)"
+q -c "BEGIN" -c "SELECT create_one_sided_transfer('$T', '$D')" -c "SELECT pg_sleep(1.5)" -c "COMMIT" >/dev/null & p=$!
+sleep 0.5; q -c "$(line "$U" "$D" 95)"; q -c "SELECT resolve_pending_transfer_checks()" >/dev/null
+check "the job keeps the mark while the lock is busy" "$(q -c "SELECT transfer_check_pending AND is_transfer FROM bank_transactions WHERE id = '$U'")" t
+wait $p; q -c "SELECT resolve_pending_transfer_checks()" >/dev/null
+check "the job joins the line later" "$(q -c "SELECT transfer_pair_id FROM bank_transactions WHERE id = '$U'")" "$T"
+
+# 7. A user undoes an exclude while a different user records the transfer.
+T=$(uuid); U=$(uuid); q -c "$(line "$T" "$A" -97)" -c "$(line "$U" "$D" 97)"
+q -c "SELECT categorize_bank_transaction('$U', '$CE')" -c "SELECT exclude_bank_transaction('$U', 'race')" >/dev/null
+q -c "BEGIN" -c "SELECT create_one_sided_transfer('$T', '$D')" -c "SELECT pg_sleep(1.5)" -c "COMMIT" >/dev/null & p=$!
+sleep 0.5; out=$(q -c "SELECT undo_exclude_bank_transaction('$U')->>'action'"); wait $p
+check "the undo waits and joins the transfer" "$out" joined
+# 8. Two transfers wait. A user gives one a category while a user undoes the exclude.
+T=$(uuid); W=$(uuid); U=$(uuid); q -c "$(line "$W" "$A" -98)" -c "$(line "$T" "$A" -98)" -c "$(line "$U" "$D" 98)"
+q -c "UPDATE bank_transactions SET transaction_date = '2026-01-05 12:00+00' WHERE id = '$W'" -c "SELECT exclude_bank_transaction('$U', 'race')" >/dev/null
+q -c "SELECT create_one_sided_transfer('$W', '$D')" -c "SELECT create_one_sided_transfer('$T', '$D')" >/dev/null
+q -c "BEGIN" -c "SELECT categorize_bank_transaction('$T', '$CE')" -c "SELECT pg_sleep(1.5)" -c "COMMIT" >/dev/null & p=$!
+sleep 0.5; q -c "SELECT undo_exclude_bank_transaction('$U')" >/dev/null; wait $p
+check "the undo does not join a transfer that ended" "$(q -c "SELECT is_transfer OR transfer_pair_id IS NOT NULL FROM bank_transactions WHERE id = '$U'")" f
 exit $fail

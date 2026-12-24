@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { agreementText, canAccept, postedLabel, proposalTitle } from '@/lib/bankProposals';
+import { agreementText, canAccept, needsLoanScreen, postedLabel, proposalTitle } from '@/lib/bankProposals';
 import type { BankProposal } from '@/types/bankProposals';
 
 const proposal = (extra: Partial<BankProposal> = {}): BankProposal => ({
   id: 'p', source: 'ai', action: 'categorize', status: 'pending', account_id: 'a', split_lines: null,
-  confidence: 'high', agree_count: 4, total_count: 5, reason: 'r', similar_ids: [], ...extra,
+  confidence: 'high', agree_count: 4, total_count: 5, reason: 'r', similar_ids: [], candidate_kind: null, ...extra,
 });
 const accounts = [{ id: 'a', account_name: 'Food Cost' }, { id: 'b', account_name: 'Rent' }];
 
@@ -28,6 +28,10 @@ describe('bankProposals', () => {
     expect(postedLabel(null)).toBeNull();
     expect(postedLabel(proposal({ status: 'posted', source: 'rule' }))).toBe('Rule');
     expect(postedLabel(proposal({ status: 'posted', source: 'history' }))).toBe('AI');
+  });
+  it('sends a loan payment to the loan screen', () => {
+    expect(needsLoanScreen(proposal({ action: 'ask', candidate_kind: 'loan' }))).toBe(true);
+    expect(needsLoanScreen(proposal({ action: 'ask', candidate_kind: null }))).toBe(false);
   });
   it('explains the confidence', () => {
     expect(agreementText(proposal())).toBe('4 of 5 past choices for this vendor agree.');

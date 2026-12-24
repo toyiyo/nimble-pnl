@@ -1,6 +1,6 @@
 -- The account block for AI and rules: docs/accounting/packages/10-ai.md. Invented data only.
 BEGIN;
-SELECT plan(30);
+SELECT plan(36);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES ('90000000-0000-0000-0000-000000000001', 'aiblock-owner@example.com');
@@ -19,6 +19,7 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
   ('90000000-0000-0000-0000-00000000ac08', '90000000-0000-0000-0000-0000000000a1', '1061', 'Holding', 'asset', 'cash', 'debit'),
   ('90000000-0000-0000-0000-00000000ac09', '90000000-0000-0000-0000-0000000000a1', '7100', 'Depreciation', 'expense', 'depreciation', 'debit'),
   ('90000000-0000-0000-0000-0000000ac010', '90000000-0000-0000-0000-0000000000a1', '1062', 'Clearing Checking', 'asset', 'cash', 'debit'),
+  ('90000000-0000-0000-0000-0000000ac012', '90000000-0000-0000-0000-0000000000a1', '2500', 'Equipment Note', 'liability', 'loan', 'credit'),
   ('90000000-0000-0000-0000-0000000ac011', '90000000-0000-0000-0000-0000000000a1', '6900', 'Snow Clearing', 'expense', 'operating_expenses', 'debit')
 ON CONFLICT (restaurant_id, account_code) DO NOTHING;
 INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES
@@ -52,6 +53,9 @@ SELECT lives_ok($$SELECT pg_temp.post(3, 'system', 'asset_depreciation')$$, 'the
 SELECT lives_ok($$SELECT pg_temp.post(3, 'system', 'recurring_entry', 'recurring')$$, 'a recurring entry can post');
 SELECT lives_ok($$SELECT pg_temp.post(8, 'ai', 'bank_transfer')$$, 'an accepted transfer can use the transfer clearing account');
 SELECT throws_ok($$SELECT pg_temp.post(7, 'ai', 'bank_transfer')$$, 'LG008', NULL, 'the transfer exception does not open owner equity');
+SELECT throws_ok($$SELECT pg_temp.post(12, 'ai')$$, 'LG008', NULL, 'AI cannot post to a loan account, because the interest is not on the P&L then');
+SELECT throws_ok($$SELECT pg_temp.post(12, 'rule')$$, 'LG008', NULL, 'a rule cannot post to a loan account');
+SELECT lives_ok($$SELECT pg_temp.post(12, 'user')$$, 'a person can post to a loan account');
 SELECT lives_ok($$SELECT pg_temp.post(10, 'ai')$$, 'a linked bank account passes, also with the word clearing in its name');
 SELECT lives_ok($$SELECT pg_temp.post(11, 'ai')$$, 'the name check does not apply to an expense account');
 SELECT lives_ok($$SELECT pg_temp.post(7, 'connector')$$, 'the connector passes, because a person confirms the preview');
@@ -74,6 +78,17 @@ SELECT throws_ok($$SELECT replace_journal_entry('90000000-0000-0000-0000-0000000
   '[{"account_id":"90000000-0000-0000-0000-00000000ac07","debit":10},{"account_id":"90000000-0000-0000-0000-00000000ac01","credit":10}]',
   'bank_transaction', (SELECT reference_id FROM journal_entries WHERE description = 'ai2'), '', 'ai')$$,
   'LG008', NULL, 'replace_journal_entry is refused');
+
+-- A job that posts the entry of a person again (a new brand) places nothing.
+SELECT pg_temp.post(5, 'user');
+CREATE FUNCTION pg_temp.again(amt int, src text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT replace_journal_entry('90000000-0000-0000-0000-0000000000a1', '2026-03-06', 'user5',
+    jsonb_build_array(jsonb_build_object('account_id', '90000000-0000-0000-0000-00000000ac05', 'debit', amt),
+                      jsonb_build_object('account_id', '90000000-0000-0000-0000-00000000ac01', 'credit', amt)),
+    'bank_transaction', (SELECT reference_id FROM journal_entries WHERE description = 'user5' LIMIT 1), '', src) $$;
+SELECT throws_ok($$SELECT pg_temp.again(11, 'rule')$$, 'LG008', NULL, 'a job cannot change the amount on a blocked account');
+SELECT throws_ok($$SELECT pg_temp.again(10, 'ai')$$, 'LG008', NULL, 'AI cannot post a blocked account again');
+SELECT lives_ok($$SELECT pg_temp.again(10, 'rule')$$, 'a job can post the same account and amount again');
 
 -- An entry from before the block must still reverse.
 SELECT lives_ok($$SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE description = 'user7'), 'undo', NULL, 'rule')$$,

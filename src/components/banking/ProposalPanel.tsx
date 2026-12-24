@@ -1,7 +1,9 @@
+import { Link } from 'react-router-dom';
+
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
-import { Check, Loader2, Sparkles, Undo2 } from 'lucide-react';
+import { Check, Landmark, Loader2, Sparkles, Undo2 } from 'lucide-react';
 
 import { useAcceptProposal, useUndoAutomation } from '@/hooks/useBankProposals';
 import { useSimilarTransactions } from '@/hooks/useBankTransactions';
@@ -10,7 +12,7 @@ import { useDateFormat } from '@/hooks/useDateFormat';
 import type { BankTransaction } from '@/hooks/useBankTransactions';
 import type { ChartAccount } from '@/hooks/useChartOfAccounts';
 
-import { agreementText, canAccept, postedLabel, proposalTitle } from '@/lib/bankProposals';
+import { agreementText, canAccept, needsLoanScreen, postedLabel, proposalTitle } from '@/lib/bankProposals';
 
 const CONFIDENCE = { high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence' } as const;
 const HEADING = { Rule: 'Posted by a rule', AI: 'Posted from an AI suggestion' } as const;
@@ -76,6 +78,14 @@ export function ProposalPanel({ transaction, accounts, showSimilar = false, onDo
         </div>
       )}
 
+      {needsLoanScreen(proposal) && (
+        <Button asChild variant="outline" className="w-full h-9 px-4 rounded-lg text-[13px] font-medium">
+          <Link to="/assets">
+            <Landmark className="h-4 w-4 mr-2" aria-hidden="true" />
+            Open Assets, then Loans
+          </Link>
+        </Button>
+      )}
       {canAccept(proposal) && (
         <Button
           onClick={() => accept.mutate(proposal.id, { onSuccess: onDone })}

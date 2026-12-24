@@ -74,6 +74,7 @@ import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { LEDGER_BASIS, monthlyPnlReport, runFinancialStatementTool } from "../_shared/accounting/ledgerReports.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
 import { previewRows, runWithPreviewToken } from "../_shared/accounting/previewToken.ts";
+import { ledgerSourceOf } from "../_shared/accounting/ledgerSource.ts";
 import { accountWarning } from "../_shared/accounting/accountWarning.ts";
 import { categorizeBankTransactions, describeSkipped, fetchInChunks } from "../_shared/accounting/bankCategorize.ts";
 import {
@@ -3748,8 +3749,8 @@ serve(async (req) => {
       case 'batch_categorize_transactions':
         result = await executeBatchCategorizeTransactions(
           args, restaurant_id, supabase,
-          // supabase/functions/mcp sets this header. It is a label for the books, not a permission.
-          req.headers.get('x-ledger-source') === 'connector' ? 'connector' : 'ai',
+          // getUser() accepted this token above. The client cannot choose the source.
+          ledgerSourceOf(authHeader),
           user.id);
         break;
       case 'batch_categorize_pos_sales':

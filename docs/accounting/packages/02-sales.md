@@ -217,7 +217,7 @@ ERROR:  function post_pos_sales_days(unknown, date, date) does not exist
 | `tlc.sh all specs/tla/ledger-sales-day` | `6/6 configs matched their EXPECT` |
 | `npm run typecheck` and `npx tsc -p tsconfig.app.json --noEmit` | 0 errors |
 | `npm run lint` | `140 problems (0 errors, 140 warnings)` |
-| `npx vitest run` | @@VITEST@@ |
+| `npx vitest run` | `1149 passed, 1 skipped (1150)` files, `15037 passed, 2 skipped (15039)` tests |
 
 Other checks:
 

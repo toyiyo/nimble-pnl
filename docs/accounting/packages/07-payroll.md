@@ -136,3 +136,18 @@ their EXPECT. The planned design passes with 110,368 distinct states.
 | `NoMatchKey` | `LineCountsOnce` |
 
 The model does not cover the closed month. `specs/tla/ledger-kernel` covers it.
+
+## Red output
+
+```text
+$ dev-tools/accounting-db.sh test '87*'
+FAIL 87_payroll_accrual.test.sql  ERROR:  relation "payroll_imports" does not exist
+FAIL 87_payroll_import.test.sql   ERROR:  relation "payroll_imports" does not exist
+FAIL 87_payroll_match.test.sql    ERROR:  relation "payroll_imports" does not exist
+0 of 3 files pass
+
+$ npx vitest run tests/unit/gustoPayrollJournal.test.ts tests/unit/usePayrollLedger.test.tsx
+Error: Failed to resolve import "@/lib/payrollImport/gustoJournal"
+ Test Files  2 failed (2)
+      Tests  no tests
+```

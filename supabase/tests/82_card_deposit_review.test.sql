@@ -1,7 +1,7 @@
 -- The second review of the card deposits: account change, start date, bank rules, register choice.
 -- Models: specs/tla/ledger-card-deposit, specs/tla/ledger-sales-day (RegisterChoice). Invented data only.
 BEGIN;
-SELECT plan(44);
+SELECT plan(45);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -148,6 +148,7 @@ SELECT pg_temp.day('2026-03-23', 'b2', 500);
 SELECT pg_temp.dep('b2', '2026-03-24 12:00+00', 485); SELECT pg_temp.dep('b3', '2026-03-24 13:00+00', 486);
 SELECT pg_temp.refresh('2026-03-23');
 SELECT is((SELECT count(*)::int FROM get_card_deposits_to_check('82c00000-0000-0000-0000-0000000000a1') WHERE reason = 'suggested'), 1, 'F3: the owner sees a suggested match');
+SELECT is(pg_temp.waits('b2') AND pg_temp.waits('b3') AND pg_temp.reason('b2') IS NOT NULL AND pg_temp.reason('b3') IS NOT NULL, true, 'F3: both deposits wait, and the owner sees both');
 
 CREATE TEMP TABLE pick AS SELECT bank_transaction_id AS id, expected_amount FROM get_card_deposits_to_check('82c00000-0000-0000-0000-0000000000a1') WHERE reason = 'suggested';
 SELECT is((SELECT expected_amount FROM pick), 500.00, 'suggested: the owner sees the card sales of the day');

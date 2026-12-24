@@ -195,7 +195,7 @@ UPDATE bank_transactions SET is_categorized = false, category_id = NULL WHERE id
 DELETE FROM deposit_match_links WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8';
 SELECT post_due_card_deposits();
 SELECT set_config('request.jwt.claims', '{"sub":"82400000-0000-0000-0000-000000000001","role":"authenticated"}', true);
-SELECT ok(NOT EXISTS (SELECT 1 FROM get_card_deposits_to_check('82400000-0000-0000-0000-0000000000a1') WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8'), 'a deposit with no category and no match leaves the list');
+SELECT is((SELECT reason FROM get_card_deposits_to_check('82400000-0000-0000-0000-0000000000a1') WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8'), 'person_cleared', 'a line that a person cleared stays on the list, also with no match');
 SELECT set_config('request.jwt.claims', '', true);
 
 -- A closed month

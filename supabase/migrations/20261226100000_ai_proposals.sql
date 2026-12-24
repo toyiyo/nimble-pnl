@@ -326,7 +326,13 @@ BEGIN
     SELECT bt AS txn, bt.id, bt.transaction_date, bank_vendor_key(bt.merchant_name, bt.description) AS vendor_key,
            bt.amount > 0 AS money_in
     FROM bank_transactions bt
-    WHERE bt.restaurant_id = p_restaurant_id AND NOT bt.automation_hold AND bank_txn_is_open(bt)
+    WHERE bt.restaurant_id = p_restaurant_id AND NOT bt.automation_hold
+      -- Plain conditions first: most lines are final, and the function call is slow.
+      AND (NOT bt.is_categorized OR bt.category_id IS NULL OR bt.category_id IN (
+        SELECT id FROM chart_of_accounts
+        WHERE restaurant_id = p_restaurant_id AND account_name IN ('Uncategorized Expense', 'Uncategorized Income')))
+      AND NOT bt.is_split AND NOT bt.is_transfer AND bt.excluded_reason IS NULL
+      AND bank_txn_is_open(bt)
       AND NOT EXISTS (
         SELECT 1 FROM bank_transaction_proposals p
         WHERE p.transaction_id = bt.id AND p.status = 'pending' AND p.fingerprint = bank_txn_fingerprint(bt))
@@ -507,6 +513,17 @@ BEGIN
   RETURN (v_result->>'journal_entry_id')::uuid;
 END $$;
 
+-- True when the split rows of the line are the parts of the proposal.
+CREATE FUNCTION public.bank_splits_match(p_transaction_id uuid, p_split_lines jsonb)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  WITH actual AS (
+    SELECT category_id, amount FROM bank_transaction_splits WHERE transaction_id = p_transaction_id
+  ), proposed AS (
+    SELECT account_id, amount::numeric(15,2) FROM jsonb_to_recordset(p_split_lines) AS x(account_id uuid, amount numeric)
+  )
+  SELECT NOT EXISTS ((TABLE actual EXCEPT ALL TABLE proposed) UNION ALL (TABLE proposed EXCEPT ALL TABLE actual));
+$$;
+
 -- The user accepts what the screen shows. There is no account argument: a
 -- person who wants a different account picks it, and that entry is their own.
 CREATE FUNCTION public.accept_bank_proposal(p_proposal_id uuid)
@@ -563,7 +580,9 @@ BEGIN
 
   SELECT * INTO v_txn FROM bank_transactions WHERE id = v_proposal.transaction_id FOR UPDATE;
   SELECT * INTO v_proposal FROM bank_transaction_proposals WHERE id = p_proposal_id FOR UPDATE;
-  IF v_txn.id IS NULL OR v_proposal.status <> 'posted' THEN
+  -- A change of the split parts does not change the line, so compare the parts.
+  IF v_txn.id IS NULL OR v_proposal.status <> 'posted'
+     OR (v_proposal.action = 'split' AND NOT bank_splits_match(v_txn.id, v_proposal.split_lines)) THEN
     RAISE EXCEPTION 'This transaction changed after the posting. Refresh the list' USING ERRCODE = 'LG009';
   END IF;
   IF v_txn.is_reconciled THEN
@@ -590,8 +609,11 @@ BEGIN
   SET category_id = v_prior,
       is_categorized = (v_proposal.prior->>'is_categorized')::boolean,
       is_split = (v_proposal.prior->>'is_split')::boolean,
-      supplier_id = (v_proposal.prior->>'supplier_id')::uuid,
-      notes = v_proposal.prior->>'notes',
+      -- Restore only what the posting wrote. A person can change these later.
+      supplier_id = CASE WHEN EXISTS (
+          SELECT 1 FROM categorization_rules WHERE id = v_proposal.rule_id AND supplier_id = v_txn.supplier_id)
+        THEN (v_proposal.prior->>'supplier_id')::uuid ELSE supplier_id END,
+      notes = CASE WHEN notes LIKE 'Auto-categorized by rule: %' THEN v_proposal.prior->>'notes' ELSE notes END,
       suggested_category_id = NULL, ai_confidence = NULL, ai_reasoning = NULL,
       automation_hold = true, updated_at = now()
   WHERE id = v_txn.id;
@@ -621,11 +643,14 @@ BEGIN
   -- The two latest corrections of this vendor, on two different lines.
   SELECT array_agg(chosen_account_id), array_agg(DISTINCT connected_bank_id) INTO v_last, v_banks
   FROM (
-    SELECT DISTINCT ON (p.decided_at, p.transaction_id) p.chosen_account_id, bt.connected_bank_id
-    FROM bank_transaction_proposals p JOIN bank_transactions bt ON bt.id = p.transaction_id
-    WHERE p.restaurant_id = v_new.restaurant_id AND p.vendor_key = v_new.vendor_key
-      AND p.direction = v_new.direction AND p.status = 'corrected'
-    ORDER BY p.decided_at DESC, p.transaction_id
+    SELECT line.chosen_account_id, line.connected_bank_id
+    FROM (
+      SELECT DISTINCT ON (p.transaction_id) p.chosen_account_id, p.decided_at, bt.connected_bank_id
+      FROM bank_transaction_proposals p JOIN bank_transactions bt ON bt.id = p.transaction_id
+      WHERE p.restaurant_id = v_new.restaurant_id AND p.vendor_key = v_new.vendor_key
+        AND p.direction = v_new.direction AND p.status = 'corrected'
+      ORDER BY p.transaction_id, p.decided_at DESC) line
+    ORDER BY line.decided_at DESC
     LIMIT 2) c;
   IF cardinality(v_last) < 2 OR v_last[1] IS DISTINCT FROM v_last[2] THEN
     RETURN;
@@ -671,7 +696,7 @@ BEGIN
   END IF;
   v_same := CASE v_proposal.action
     WHEN 'categorize' THEN NOT NEW.is_split AND NOT NEW.is_transfer AND NEW.category_id IS NOT DISTINCT FROM v_proposal.account_id
-    WHEN 'split' THEN NEW.is_split
+    WHEN 'split' THEN NEW.is_split AND bank_splits_match(NEW.id, v_proposal.split_lines)
     WHEN 'transfer' THEN NEW.is_transfer
     WHEN 'match' THEN v_proposal.status = 'posted'
     ELSE false END AND NEW.is_categorized AND NEW.excluded_reason IS NULL;
@@ -681,6 +706,10 @@ BEGIN
       RETURN NULL;
     END IF;
     v_status := 'undone';
+    -- A person opened the line with a different button. This is also an undo.
+    IF auth.uid() IS NOT NULL THEN
+      UPDATE bank_transactions SET automation_hold = true WHERE id = NEW.id;
+    END IF;
   ELSIF v_same THEN
     IF v_proposal.status = 'posted' THEN
       RETURN NULL;
@@ -710,6 +739,17 @@ CREATE TRIGGER bank_transactions_settle_proposal
         IS DISTINCT FROM (NEW.category_id, NEW.is_categorized, NEW.is_split, NEW.is_transfer, NEW.excluded_reason))
   EXECUTE FUNCTION public.settle_bank_proposal();
 
+-- The rules table permits a write only by an owner or a manager. These
+-- functions go around its policy, so they check the same roles.
+CREATE FUNCTION public.assert_rule_editor(p_restaurant_id uuid)
+RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id);
+  IF auth.uid() IS NOT NULL AND NOT user_has_role(p_restaurant_id, ARRAY['owner', 'manager']) THEN
+    RAISE EXCEPTION 'Only an owner or a manager can change rules' USING ERRCODE = '42501';
+  END IF;
+END $$;
+
 CREATE FUNCTION public.accept_rule_proposal(p_rule_proposal_id uuid, p_auto_apply boolean DEFAULT false)
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -720,7 +760,7 @@ BEGIN
   IF v_proposal.id IS NULL THEN
     RAISE EXCEPTION 'Rule proposal not found' USING ERRCODE = 'LG009';
   END IF;
-  PERFORM ledger_assert_access(v_proposal.restaurant_id);
+  PERFORM assert_rule_editor(v_proposal.restaurant_id);
   IF v_proposal.status <> 'open' THEN
     RAISE EXCEPTION 'This rule suggestion is already closed. Refresh the list' USING ERRCODE = 'LG009';
   END IF;
@@ -749,7 +789,7 @@ BEGIN
   IF v_restaurant IS NULL THEN
     RAISE EXCEPTION 'Rule proposal not found' USING ERRCODE = 'LG009';
   END IF;
-  PERFORM ledger_assert_access(v_restaurant);
+  PERFORM assert_rule_editor(v_restaurant);
   UPDATE categorization_rule_proposals SET status = 'dismissed', decided_by = auth.uid(), decided_at = now()
   WHERE id = p_rule_proposal_id AND status = 'open';
 END $$;
@@ -768,7 +808,7 @@ BEGIN
              'ledger_account_needs_person', 'ledger_automation_blocked', 'ledger_block_automation_line',
              'ledger_block_automation_entry', 'bank_txn_is_open', 'ledger_account_can_be_proposed',
              'get_ai_categorization_context', 'save_bank_proposals', 'post_bank_proposal',
-             'propose_rule_from_corrections', 'settle_bank_proposal'])
+             'assert_rule_editor', 'bank_splits_match', 'propose_rule_from_corrections', 'settle_bank_proposal'])
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f.signature);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f.signature);

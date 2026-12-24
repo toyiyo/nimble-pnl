@@ -112,7 +112,7 @@ export const EnhancedCategoryRulesDialog = ({
 
   const { data: rules, isLoading, error } = useCategorizationRulesV2(appliesTo);
   const { suppliers, createSupplier } = useSuppliers();
-  const { data: connectedBanks } = useConnectedBanks(selectedRestaurant?.restaurant_id, open);
+  const { data: connectedBanks, isSuccess: banksLoaded } = useConnectedBanks(selectedRestaurant?.restaurant_id, open);
   const { accounts } = useChartOfAccounts(selectedRestaurant?.restaurant_id || null);
   const createRule = useCreateRuleV2();
   const updateRule = useUpdateRuleV2();
@@ -401,7 +401,8 @@ export const EnhancedCategoryRulesDialog = ({
     }
     if (rule.connected_bank_id) {
       const bank = connectedBanks?.find((item) => item.id === rule.connected_bank_id);
-      conditions.push(`Bank account: ${bank ? bankLabel(bank) : 'not connected'}`);
+      if (bank) conditions.push(`Bank account: ${bankLabel(bank)}`);
+      else conditions.push(banksLoaded ? 'Bank account: not connected' : 'One bank account');
     }
     if (rule.item_name_pattern) {
       conditions.push(`Item ${rule.item_name_match_type}: "${rule.item_name_pattern}"`);

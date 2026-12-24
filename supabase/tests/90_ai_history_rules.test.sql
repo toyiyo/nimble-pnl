@@ -1,19 +1,21 @@
 -- Vendor history, rule conditions and rule proposals: docs/accounting/packages/10-ai.md. Invented data only.
 BEGIN;
-SELECT plan(40);
+SELECT plan(43);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
   ('91000000-0000-0000-0000-000000000001', 'aihist-owner@example.com'),
   ('91000000-0000-0000-0000-000000000002', 'aihist-outsider@example.com'),
-  ('91000000-0000-0000-0000-000000000003', 'aihist-staff@example.com');
+  ('91000000-0000-0000-0000-000000000003', 'aihist-staff@example.com'),
+  ('91000000-0000-0000-0000-000000000004', 'aihist-accountant@example.com');
 INSERT INTO restaurants (id, name, timezone) VALUES
   ('91000000-0000-0000-0000-0000000000a1', 'AI History A', 'America/Chicago'),
   ('91000000-0000-0000-0000-0000000000b1', 'AI History B', 'America/Chicago');
 INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES
   ('91000000-0000-0000-0000-000000000001', '91000000-0000-0000-0000-0000000000a1', 'owner'),
   ('91000000-0000-0000-0000-000000000002', '91000000-0000-0000-0000-0000000000b1', 'owner'),
-  ('91000000-0000-0000-0000-000000000003', '91000000-0000-0000-0000-0000000000a1', 'staff')
+  ('91000000-0000-0000-0000-000000000003', '91000000-0000-0000-0000-0000000000a1', 'staff'),
+  ('91000000-0000-0000-0000-000000000004', '91000000-0000-0000-0000-0000000000a1', 'collaborator_accountant')
 ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role;
 INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance, description) VALUES
   ('91000000-0000-0000-0000-00000000ac01', '91000000-0000-0000-0000-0000000000a1', '1000', 'Cash', 'asset', 'cash', 'debit', NULL),
@@ -110,6 +112,10 @@ SELECT set_config('request.jwt.claims', '{"sub":"91000000-0000-0000-0000-0000000
 SELECT pg_temp.correct(10, 'ac03');
 SELECT is((SELECT status FROM bank_transaction_proposals WHERE transaction_id = pg_temp.id(10)), 'corrected', 'a different choice is a correction');
 SELECT is((SELECT count(*)::int FROM categorization_rule_proposals), 0, 'one correction proposes no rule');
+UPDATE bank_transactions SET category_id = NULL, is_categorized = false WHERE id = pg_temp.id(10);
+SELECT save_bank_proposals('91000000-0000-0000-0000-0000000000a1', pg_temp.prop(10, 'ac02'), 'm');
+SELECT pg_temp.correct(10, 'ac03');
+SELECT is((SELECT count(*)::int FROM categorization_rule_proposals), 0, 'two corrections of one line propose no rule');
 SELECT pg_temp.txn(11, '2026-03-06 12:00+00', -80, 'SAMPLE PRODUCE #11');
 SELECT save_bank_proposals('91000000-0000-0000-0000-0000000000a1', pg_temp.prop(11, 'ac02'), 'm');
 SELECT pg_temp.correct(11, 'ac03');
@@ -120,6 +126,9 @@ SELECT set_config('request.jwt.claims', '{"sub":"91000000-0000-0000-0000-0000000
 SELECT throws_ok($$SELECT accept_rule_proposal((SELECT id FROM categorization_rule_proposals))$$, '42501', NULL, 'a user of a different restaurant cannot accept the rule');
 SELECT set_config('request.jwt.claims', '{"sub":"91000000-0000-0000-0000-000000000003","role":"authenticated"}', true);
 SELECT throws_ok($$SELECT accept_rule_proposal((SELECT id FROM categorization_rule_proposals))$$, '42501', NULL, 'a staff member cannot accept the rule');
+SELECT set_config('request.jwt.claims', '{"sub":"91000000-0000-0000-0000-000000000004","role":"authenticated"}', true);
+SELECT throws_ok($$SELECT accept_rule_proposal((SELECT id FROM categorization_rule_proposals), true)$$, '42501', NULL, 'an accountant cannot make a rule, as in the rules table');
+SELECT throws_ok($$SELECT dismiss_rule_proposal((SELECT id FROM categorization_rule_proposals))$$, '42501', NULL, 'an accountant cannot dismiss a rule');
 SELECT set_config('request.jwt.claims', '{"sub":"91000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 SELECT accept_rule_proposal((SELECT id FROM categorization_rule_proposals));
 SELECT is((SELECT vendor_key || '/' || transaction_type || '/' || auto_apply FROM categorization_rules WHERE restaurant_id = '91000000-0000-0000-0000-0000000000a1'),

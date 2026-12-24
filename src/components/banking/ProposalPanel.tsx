@@ -1,13 +1,19 @@
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+
 import { Check, Loader2, Sparkles, Undo2 } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
-import { useAcceptProposal, useSimilarTransactions, useUndoAutomation } from '@/hooks/useBankProposals';
+import { useAcceptProposal, useUndoAutomation } from '@/hooks/useBankProposals';
+import { useSimilarTransactions } from '@/hooks/useBankTransactions';
+import { useDateFormat } from '@/hooks/useDateFormat';
+
 import type { BankTransaction } from '@/hooks/useBankTransactions';
 import type { ChartAccount } from '@/hooks/useChartOfAccounts';
-import { useDateFormat } from '@/hooks/useDateFormat';
+
 import { agreementText, canAccept, postedLabel, proposalTitle } from '@/lib/bankProposals';
 
 const CONFIDENCE = { high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence' } as const;
+const HEADING = { Rule: 'Posted by a rule', AI: 'Posted from an AI suggestion' } as const;
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 interface ProposalPanelProps {
@@ -24,12 +30,12 @@ export function ProposalPanel({ transaction, accounts, showSimilar = false, onDo
   const accept = useAcceptProposal();
   const undo = useUndoAutomation();
   const { formatTransactionDate } = useDateFormat();
-  const { data: similar } = useSimilarTransactions(proposal, showSimilar);
+  const { data: similar, isLoading: similarLoading, isError: similarError } = useSimilarTransactions(proposal, showSimilar);
   if (!proposal) return null;
 
   const label = postedLabel(proposal);
   const busy = accept.isPending || undo.isPending;
-  const heading = label === 'Rule' ? 'Posted by a rule' : label === 'AI' ? 'Posted from an AI suggestion' : 'Suggestion';
+  const heading = label ? HEADING[label] : 'Suggestion';
 
   return (
     <section
@@ -37,7 +43,7 @@ export function ProposalPanel({ transaction, accounts, showSimilar = false, onDo
       className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 space-y-2"
     >
       <div className="flex items-start gap-2">
-        <Sparkles className="h-4 w-4 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+        <Sparkles className="h-4 w-4 mt-0.5 shrink-0 text-foreground" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <p className="text-[12px] text-muted-foreground">{heading}</p>
           <p className="text-[14px] font-medium text-foreground break-words">{proposalTitle(proposal, accounts)}</p>
@@ -50,6 +56,8 @@ export function ProposalPanel({ transaction, accounts, showSimilar = false, onDo
         </div>
       </div>
 
+      {similarLoading && <Skeleton className="h-10 w-full" />}
+      {similarError && <p role="alert" className="text-[13px] text-destructive">The similar transactions did not load.</p>}
       {showSimilar && similar && similar.length > 0 && (
         <div>
           <p className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider mb-1">Similar transactions</p>

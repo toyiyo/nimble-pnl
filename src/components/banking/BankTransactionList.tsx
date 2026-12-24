@@ -1,6 +1,6 @@
 import { useRef, useState, useCallback, useMemo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { BankTransaction, useCategorizeTransaction, useDeleteTransaction } from "@/hooks/useBankTransactions";
+import { BankTransaction, useDeleteTransaction } from "@/hooks/useBankTransactions";
 import { MemoizedTransactionRow, TransactionDisplayValues } from "./MemoizedTransactionRow";
 import { BankTransactionCard } from "./BankTransactionCard";
 import { TransactionDialogs } from "./TransactionDialogs";
@@ -110,7 +110,6 @@ export function BankTransactionList({
   const [dialogType, setDialogType] = useState<DialogType>(null);
 
   // Mutations hoisted to list level (shared across all rows)
-  const categorize = useCategorizeTransaction();
   const acceptProposal = useAcceptProposal();
   const undoAutomation = useUndoAutomation();
   const deleteTransaction = useDeleteTransaction();
@@ -153,7 +152,6 @@ export function BankTransactionList({
     });
 
     for (const txn of transactions) {
-      const suggestedCategory = accounts?.find(a => a.id === txn.suggested_category_id);
       const currentCategory = accounts?.find(a => a.id === txn.category_id);
       const proposal = txn.proposals?.[0] ?? null;
 
@@ -164,11 +162,9 @@ export function BankTransactionList({
         isNegative: txn.amount < 0,
         formattedAmount: currencyFormatter.format(Math.abs(txn.amount)),
         formattedDate: formatTransactionDate(txn.transaction_date, 'MMM dd, yyyy'),
-        suggestedCategoryName: proposal?.status === 'pending'
-          ? proposalTitle(proposal, accounts ?? [])
-          : suggestedCategory?.account_name,
+        suggestedCategoryName: proposal?.status === 'pending' ? proposalTitle(proposal, accounts ?? []) : undefined,
         currentCategoryName: currentCategory?.account_name,
-        hasSuggestion: canAccept(proposal) || (!proposal && !txn.is_categorized && !!suggestedCategory),
+        hasSuggestion: canAccept(proposal),
         postedLabel: postedLabel(proposal),
         linkedInfo: computeLinkedInfo(txn),
         pendingOutflowMatch: matchedOutflow
@@ -200,11 +196,8 @@ export function BankTransactionList({
     const proposal = transaction.proposals?.[0] ?? null;
     if (canAccept(proposal)) {
       acceptProposal.mutate(proposal.id);
-    } else if (transaction.suggested_category_id) {
-      // A suggestion from before the proposals table.
-      categorize.mutate({ transactionId: transaction.id, categoryId: transaction.suggested_category_id });
     }
-  }, [acceptProposal, categorize]);
+  }, [acceptProposal]);
 
   const handleUndo = useCallback((proposalId: string) => {
     undoAutomation.mutate(proposalId);
@@ -342,7 +335,7 @@ export function BankTransactionList({
                     displayValues={displayValues}
                     isSelectionMode={isSelectionMode}
                     isSelected={selectedIds.has(transaction.id)}
-                    isCategorizing={categorize.isPending || acceptProposal.isPending || undoAutomation.isPending}
+                    isCategorizing={acceptProposal.isPending || undoAutomation.isPending}
                     isConfirmingMatch={
                       // Disable EVERY Match button while one confirm runs,
                       // not only the clicked row's. Two rows can suggest the

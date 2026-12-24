@@ -1,7 +1,7 @@
 -- Accept, automatic rules and undo: docs/accounting/packages/10-ai.md. Invented data only.
 -- Needs post_bank_transaction_entry and reverse_bank_transaction_entries (package 1).
 BEGIN;
-SELECT plan(46);
+SELECT plan(51);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -180,6 +180,37 @@ SELECT is((SELECT category_id FROM bank_transactions WHERE id = pg_temp.id(12)),
 UPDATE bank_transactions SET is_reconciled = true WHERE id = pg_temp.id(9);
 SELECT throws_ok($$SELECT undo_bank_automation((SELECT id FROM bank_transaction_proposals WHERE transaction_id = pg_temp.id(9) AND status = 'posted'))$$,
   'LG006', NULL, 'undo of a reconciled line is refused');
+
+-- a split that a person changed
+SELECT pg_temp.txn(13, 'DEMO MIXED TWO');
+SELECT pg_temp.propose(13, '{"action":"split","account_id":null,"split_lines":[{"account_id":"92000000-0000-0000-0000-00000000ac02","amount":50},{"account_id":"92000000-0000-0000-0000-00000000ac03","amount":30}]}');
+SELECT accept_bank_proposal(pg_temp.pid(13));
+UPDATE bank_transaction_splits SET amount = CASE WHEN amount = 50 THEN 10 ELSE 70 END WHERE transaction_id = pg_temp.id(13);
+SELECT throws_ok($$SELECT undo_bank_automation(pg_temp.pid(13))$$, 'LG009', NULL, 'undo does not delete a split that a person changed');
+
+-- a person opens a line that a rule posted
+SELECT pg_temp.txn(14, 'DEMO LANDLORD again');
+SELECT set_config('request.jwt.claims', '', true);
+SELECT drain_categorization_backlog();
+SELECT pg_temp.jwt(1);
+UPDATE bank_transactions SET category_id = NULL, is_categorized = false WHERE id = pg_temp.id(14);
+SELECT is((SELECT automation_hold FROM bank_transactions WHERE id = pg_temp.id(14)), true, 'a rule does not post again after a person opens the line');
+
+-- a note that a person wrote after the posting
+SELECT pg_temp.txn(15, 'SAMPLE PRODUCE');
+SELECT pg_temp.propose(15);
+SELECT accept_bank_proposal(pg_temp.pid(15));
+UPDATE bank_transactions SET notes = 'typed by a person' WHERE id = pg_temp.id(15);
+SELECT undo_bank_automation(pg_temp.pid(15));
+SELECT is((SELECT notes FROM bank_transactions WHERE id = pg_temp.id(15)), 'typed by a person', 'undo keeps a later note');
+
+-- The normal path after an undo. The old writers change a reversed entry here;
+-- this needs the writers of package 1.
+SELECT categorize_bank_transaction(pg_temp.id(15), '92000000-0000-0000-0000-00000000ac03'::uuid, 'Rent'::text);
+SELECT is((SELECT sum(l.debit_amount - l.credit_amount) FROM journal_entry_lines l JOIN journal_entries e ON e.id = l.journal_entry_id
+  WHERE e.reference_id = pg_temp.id(15) AND l.account_id = '92000000-0000-0000-0000-00000000ac01'), -80.00, 'the bank account has the amount once after undo and a new choice');
+SELECT is((SELECT COALESCE(sum(l.debit_amount - l.credit_amount), 0) FROM journal_entry_lines l JOIN journal_entries e ON e.id = l.journal_entry_id
+  WHERE e.reference_id = pg_temp.id(15) AND l.account_id = '92000000-0000-0000-0000-00000000ac02'), 0.00, 'the undone account stays at zero');
 
 SELECT * FROM finish();
 ROLLBACK;

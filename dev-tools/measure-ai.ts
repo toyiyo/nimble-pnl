@@ -18,14 +18,14 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { formatReport, measureMonth, type MeasureInput } from '../supabase/functions/_shared/accounting/aiMeasure.ts';
 import type { ModelCall } from '../supabase/functions/_shared/accounting/aiPipeline.ts';
-import { assertLocalDatabase, EXPORT_SQL, resolveReportPath } from './measure-ai-lib.ts';
+import { assertLocalDatabase, EXPORT_SQL, localPsqlEnv, resolveReportPath } from './measure-ai-lib.ts';
 
 function readDatabase(url: string, restaurant: string | undefined): MeasureInput {
   assertLocalDatabase(url);
   if (!restaurant || !/^[0-9a-f-]{36}$/i.test(restaurant)) throw new Error('Give the restaurant id with --restaurant.');
   const output = execFileSync(
     'psql', [url, '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-v', `restaurant=${restaurant}`, '-f', '-'],
-    { input: EXPORT_SQL, encoding: 'utf8', maxBuffer: 1 << 30, env: { ...process.env, PGOPTIONS: '-c default_transaction_read_only=on' } });
+    { input: EXPORT_SQL, encoding: 'utf8', maxBuffer: 1 << 30, env: localPsqlEnv(process.env) });
   return JSON.parse(output);
 }
 

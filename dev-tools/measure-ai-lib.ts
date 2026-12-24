@@ -13,10 +13,16 @@ export function resolveReportPath(out: string, repoRoot: string, cwd: string): s
 /** The command reads only a database on this machine. */
 export function assertLocalDatabase(url: string): void {
   const { hostname, search } = new URL(url);
-  // A "host" parameter replaces the host of the URL in psql.
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(hostname) || /[?&]host(addr)?=/i.test(search)) {
+  // A parameter such as "host" or "service" replaces the host of the URL in psql.
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(hostname) || search !== '') {
     throw new Error('Use a database on this machine. The command does not read a remote database.');
   }
+}
+
+/** PGHOSTADDR and PGSERVICE replace the host of the URL, so psql gets no PG setting but the password. */
+export function localPsqlEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const kept = Object.entries(env).filter(([name]) => !name.startsWith('PG') || name === 'PGPASSWORD');
+  return { ...Object.fromEntries(kept), PGOPTIONS: '-c default_transaction_read_only=on' };
 }
 
 /**
@@ -27,7 +33,10 @@ export function assertLocalDatabase(url: string): void {
 export const EXPORT_SQL = `
 WITH line AS (
   SELECT bt AS txn, bt.id, bank_txn_entry_day(bt.transaction_date, r.timezone) AS day,
-         CASE WHEN bt.is_transfer THEN 'transfer'
+         -- A rule posted the line and no person approved it, so it has no approved answer.
+         CASE WHEN EXISTS (SELECT 1 FROM bank_transaction_proposals p
+                           WHERE p.transaction_id = bt.id AND p.status = 'posted' AND p.decided_by IS NULL) THEN NULL
+              WHEN bt.is_transfer THEN 'transfer'
               WHEN bt.is_split THEN (
                 SELECT 'split:' || string_agg(DISTINCT s.category_id::text, '+' ORDER BY s.category_id::text)
                 FROM bank_transaction_splits s WHERE s.transaction_id = bt.id)

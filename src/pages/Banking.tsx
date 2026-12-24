@@ -648,7 +648,9 @@ export default function Banking() {
           <TabsContent value="for_review">
             <Card>
               <div className="p-6">
-                <RuleProposalsCard restaurantId={selectedRestaurant?.restaurant_id} />
+                {['owner', 'manager'].includes(selectedRestaurant?.role ?? '') && (
+                  <RuleProposalsCard restaurantId={selectedRestaurant?.restaurant_id} />
+                )}
                 {/* Select button (top right) */}
                 <div className="flex items-center justify-between mb-4">
                   <div className="text-sm text-muted-foreground">

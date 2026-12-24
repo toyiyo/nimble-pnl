@@ -753,3 +753,30 @@ export function useBankTransactionSplits(transactionId: string | null) {
     enabled: !!transactionId,
   });
 }
+
+export interface SimilarTransaction {
+  id: string;
+  transaction_date: string;
+  description: string;
+  amount: number;
+  chart_account: { account_name: string } | null;
+}
+
+/** The past lines that support a proposal. A maximum of three. */
+export function useSimilarTransactions(proposal: BankProposal | null, enabled: boolean) {
+  const ids = proposal?.similar_ids ?? [];
+  return useQuery({
+    queryKey: ['bank-proposal-similar', proposal?.id],
+    queryFn: async (): Promise<SimilarTransaction[]> => {
+      const { data, error } = await supabase
+        .from('bank_transactions')
+        .select('id, transaction_date, description, amount, chart_account:chart_of_accounts!category_id(account_name)')
+        .in('id', ids)
+        .order('transaction_date', { ascending: false });
+      if (error) throw error;
+      return data as unknown as SimilarTransaction[];
+    },
+    enabled: enabled && ids.length > 0,
+    staleTime: 60_000,
+  });
+}

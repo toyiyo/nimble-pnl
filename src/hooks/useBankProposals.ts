@@ -2,10 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { supabase } from '@/integrations/supabase/client';
-import type { BankProposal, RuleProposal } from '@/types/bankProposals';
+import type { RuleProposal } from '@/types/bankProposals';
 
 const CHANGED_QUERIES = [
-  'bank-transactions', 'transaction-splits', 'chart-of-accounts', 'balance-sheet', 'income-statement',
+  'bank-transactions', 'transaction-splits', 'chart-of-accounts', 'balance-sheet', 'income-statement', 'trial-balance',
   'bank-rule-proposals', 'categorization-rules-v2',
 ];
 
@@ -59,32 +59,5 @@ export function useRuleProposals(restaurantId: string | null | undefined) {
     },
     enabled: !!restaurantId,
     staleTime: 30_000,
-  });
-}
-
-export interface SimilarTransaction {
-  id: string;
-  transaction_date: string;
-  description: string;
-  amount: number;
-  chart_account: { account_name: string } | null;
-}
-
-/** The past lines that support a proposal. A maximum of three. */
-export function useSimilarTransactions(proposal: BankProposal | null, enabled: boolean) {
-  const ids = proposal?.similar_ids ?? [];
-  return useQuery({
-    queryKey: ['bank-proposal-similar', proposal?.id],
-    queryFn: async (): Promise<SimilarTransaction[]> => {
-      const { data, error } = await supabase
-        .from('bank_transactions')
-        .select('id, transaction_date, description, amount, chart_account:chart_of_accounts!category_id(account_name)')
-        .in('id', ids)
-        .order('transaction_date', { ascending: false });
-      if (error) throw error;
-      return data as unknown as SimilarTransaction[];
-    },
-    enabled: enabled && ids.length > 0,
-    staleTime: 60_000,
   });
 }

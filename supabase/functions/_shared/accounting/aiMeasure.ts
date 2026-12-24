@@ -99,7 +99,9 @@ export async function measureMonth(input: MeasureInput, month: string, callModel
   for (const line of input.lines) {
     const key = historyKey(line);
     if (line.date >= start || line.approvedTreatment === null || key === null) continue;
-    past.set(key, [...(past.get(key) ?? []), line]);
+    const lines = past.get(key);
+    if (lines) lines.push(line);
+    else past.set(key, [line]);
   }
 
   // Name each field: a spread would also give the approved answer to the model.

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 
-import { Settings2 } from 'lucide-react';
-
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+
+import { Settings2 } from 'lucide-react';
+
 import { useAcceptRuleProposal, useDismissRuleProposal, useRuleProposals } from '@/hooks/useBankProposals';
 import type { RuleProposal } from '@/types/bankProposals';
 
@@ -30,10 +31,11 @@ function RuleProposalRow({ proposal }: { proposal: RuleProposal }) {
       </div>
       <div className="flex flex-wrap items-center gap-3 shrink-0">
         <div className="flex items-center gap-2">
-          <Switch id={switchId} checked={autoApply} onCheckedChange={setAutoApply} className="data-[state=checked]:bg-foreground" />
+          <Switch id={switchId} checked={autoApply} onCheckedChange={setAutoApply} aria-label={`Post automatically: ${proposal.vendor_key}`} className="data-[state=checked]:bg-foreground" />
           <Label htmlFor={switchId} className="text-[13px] text-muted-foreground">Post automatically</Label>
         </div>
         <Button
+          aria-label={`Create rule: ${proposal.vendor_key}`}
           onClick={() => accept.mutate({ id: proposal.id, autoApply })}
           disabled={busy}
           className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
@@ -42,6 +44,7 @@ function RuleProposalRow({ proposal }: { proposal: RuleProposal }) {
         </Button>
         <Button
           variant="ghost"
+          aria-label={`Dismiss: ${proposal.vendor_key}`}
           onClick={() => dismiss.mutate(proposal.id)}
           disabled={busy}
           className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"

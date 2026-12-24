@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { measureMonth, formatReport, type MeasureInput, type MeasureLine } from '../../supabase/functions/_shared/accounting/aiMeasure';
-import { assertLocalDatabase, resolveReportPath } from '../../dev-tools/measure-ai-lib';
+import { assertLocalDatabase, localPsqlEnv, resolveReportPath } from '../../dev-tools/measure-ai-lib';
 
 const accounts = [
   { id: 'food', code: '5100', name: 'Food Cost', type: 'cogs', description: null, needsPerson: false, isBank: false },
@@ -91,9 +91,18 @@ describe('resolveReportPath', () => {
   });
 });
 
+describe('localPsqlEnv', () => {
+  it('deletes each PG setting, because it can replace the host', () => {
+    expect(localPsqlEnv({ PATH: '/bin', PGHOSTADDR: '192.0.2.1', PGSERVICE: 'remote', PGPASSWORD: 'x' })).toEqual({
+      PATH: '/bin', PGPASSWORD: 'x', PGOPTIONS: '-c default_transaction_read_only=on',
+    });
+  });
+});
+
 describe('assertLocalDatabase', () => {
   it.each(['postgresql://postgres:postgres@127.0.0.1:54322/postgres', 'postgresql://postgres@localhost/postgres'])(
     'accepts %s', (url) => expect(() => assertLocalDatabase(url)).not.toThrow());
-  it.each(['postgresql://postgres@db.example.com/postgres', 'postgresql://postgres@localhost/postgres?host=db.example.com'])(
+  it.each(['postgresql://postgres@db.example.com/postgres', 'postgresql://postgres@localhost/postgres?host=db.example.com',
+    'postgresql://postgres@localhost/postgres?%68ost=db.example.com', 'postgresql://postgres@localhost/postgres?service=remote'])(
     'refuses %s', (url) => expect(() => assertLocalDatabase(url)).toThrow(/on this machine/));
 });

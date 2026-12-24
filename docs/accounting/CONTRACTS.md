@@ -210,6 +210,8 @@ reverses each active entry of a bank line. This includes the older
 - `close_fiscal_month` and `reopen_fiscal_month` (package 6) log `closed` and
   `reopened`, one row for each month, with the reason. Only they write
   `fiscal_periods`. No trigger logs these events.
+- Do not add a second foreign key from `bank_transactions` to `connected_banks`. It
+  makes each REST embed of `connected_banks` ambiguous, and those queries fail.
 - A new posting function needs one row in `pg_temp.cases` in
   `supabase/tests/86_closed_month_posting.test.sql`.
 

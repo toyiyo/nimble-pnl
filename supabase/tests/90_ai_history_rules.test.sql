@@ -106,6 +106,7 @@ SELECT ok(NOT has_function_privilege('authenticated', 'save_bank_proposals(uuid,
 -- 5. Two equal corrections propose a rule.
 CREATE FUNCTION pg_temp.correct(n int, acct text) RETURNS void LANGUAGE sql AS $$
   UPDATE bank_transactions SET category_id = ('91000000-0000-0000-0000-00000000' || acct)::uuid, is_categorized = true WHERE id = pg_temp.id(n) $$;
+SELECT set_config('request.jwt.claims', '{"sub":"91000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 SELECT pg_temp.correct(10, 'ac03');
 SELECT is((SELECT status FROM bank_transaction_proposals WHERE transaction_id = pg_temp.id(10)), 'corrected', 'a different choice is a correction');
 SELECT is((SELECT count(*)::int FROM categorization_rule_proposals), 0, 'one correction proposes no rule');

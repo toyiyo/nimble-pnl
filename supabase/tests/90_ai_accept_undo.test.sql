@@ -59,7 +59,7 @@ SELECT throws_ok($$SELECT accept_bank_proposal(pg_temp.pid(1))$$, '42501', NULL,
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 SELECT throws_ok($$SELECT accept_bank_proposal(pg_temp.pid(1))$$, '42501', NULL, 'an anonymous caller cannot accept');
 SELECT ok(NOT has_function_privilege('anon', 'accept_bank_proposal(uuid)', 'execute')
-      AND NOT has_function_privilege('anon', 'undo_bank_automation(uuid,uuid)', 'execute'), 'anon has no execute right');
+      AND NOT has_function_privilege('anon', 'undo_bank_automation(uuid)', 'execute'), 'anon has no execute right');
 SELECT pg_temp.jwt(1);
 
 -- accept
@@ -73,9 +73,9 @@ SELECT throws_ok($$SELECT accept_bank_proposal(pg_temp.pid(1))$$, 'LG009', NULL,
 
 -- undo
 SELECT pg_temp.jwt(3);
-SELECT throws_ok($$SELECT undo_bank_automation(pg_temp.id(1), pg_temp.active(1))$$, '42501', NULL, 'a staff member cannot undo');
+SELECT throws_ok($$SELECT undo_bank_automation(pg_temp.pid(1))$$, '42501', NULL, 'a staff member cannot undo');
 SELECT pg_temp.jwt(1);
-SELECT lives_ok($$SELECT undo_bank_automation(pg_temp.id(1), pg_temp.active(1))$$, 'the owner undoes the posting');
+SELECT lives_ok($$SELECT undo_bank_automation(pg_temp.pid(1))$$, 'the owner undoes the posting');
 SELECT is(pg_temp.bal('ac02'), 0.00, 'the expense is back at zero');
 SELECT is(pg_temp.bal('ac01'), 0.00, 'the bank account is back at zero');
 SELECT is(pg_temp.active(1), NULL, 'no entry is active');
@@ -101,7 +101,7 @@ SELECT pg_temp.propose(4, '{"action":"split","account_id":null,"split_lines":[{"
 SELECT accept_bank_proposal(pg_temp.pid(4));
 SELECT is(pg_temp.bal('ac02') || '/' || pg_temp.bal('ac03'), '50.00/30.00', 'a split posts each part');
 SELECT is((SELECT count(*)::int FROM bank_transaction_splits WHERE transaction_id = pg_temp.id(4)), 2, 'a split writes its parts');
-SELECT undo_bank_automation(pg_temp.id(4), pg_temp.active(4));
+SELECT undo_bank_automation(pg_temp.pid(4));
 SELECT is((SELECT count(*)::int FROM bank_transaction_splits WHERE transaction_id = pg_temp.id(4)), 0, 'undo deletes the parts');
 SELECT is(pg_temp.bal('ac02') || '/' || pg_temp.bal('ac03'), '0.00/0.00', 'undo of a split restores the ledger');
 
@@ -109,16 +109,15 @@ SELECT is(pg_temp.bal('ac02') || '/' || pg_temp.bal('ac03'), '0.00/0.00', 'undo 
 SELECT pg_temp.txn(5, 'SAMPLE PRODUCE');
 SELECT pg_temp.propose(5);
 SELECT accept_bank_proposal(pg_temp.pid(5));
-CREATE TEMP TABLE seen5 AS SELECT pg_temp.active(5) AS id;
 SELECT categorize_bank_transaction(pg_temp.id(5), '92000000-0000-0000-0000-00000000ac03'::uuid, 'I changed it'::text);
-SELECT throws_ok($$SELECT undo_bank_automation(pg_temp.id(5), (SELECT id FROM seen5))$$, 'LG009', NULL, 'undo does not delete a later choice of a person');
+SELECT throws_ok($$SELECT undo_bank_automation(pg_temp.pid(5))$$, 'LG009', NULL, 'undo does not delete a later choice of a person');
 SELECT is((SELECT status FROM bank_transaction_proposals WHERE id = pg_temp.pid(5)), 'corrected', 'a change after the posting is a correction');
 SELECT pg_temp.txn(6, 'SAMPLE PRODUCE', -10, '2026-02-05 12:00+00');
 SELECT pg_temp.propose(6);
 SELECT accept_bank_proposal(pg_temp.pid(6));
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
   ('92000000-0000-0000-0000-0000000000a1', '2026-02-01', '2026-02-28', true, now());
-SELECT throws_ok($$SELECT undo_bank_automation(pg_temp.id(6), pg_temp.active(6))$$, 'LG002',
+SELECT throws_ok($$SELECT undo_bank_automation(pg_temp.pid(6))$$, 'LG002',
   'This month is closed. Reopen the month, then undo the posting', 'undo in a closed month gives a clear message');
 SELECT pg_temp.txn(7, 'SAMPLE PRODUCE', -10, '2026-02-06 12:00+00');
 SELECT pg_temp.propose(7);
@@ -136,7 +135,7 @@ SELECT is((SELECT entry_source FROM journal_entries WHERE id = pg_temp.active(8)
 SELECT is(pg_temp.active(9), NULL, 'the job does not post a rule that is off');
 SELECT is((SELECT source || '/' || status FROM bank_transaction_proposals WHERE transaction_id = pg_temp.id(9)), 'rule/pending', 'a rule that is off gives a proposal');
 SELECT pg_temp.jwt(1);
-SELECT undo_bank_automation(pg_temp.id(8), pg_temp.active(8));
+SELECT undo_bank_automation(pg_temp.pid(8));
 SELECT is(pg_temp.active(8), NULL, 'undo works for a rule');
 SELECT set_config('request.jwt.claims', '', true);
 -- Make the line a candidate again, so that only the hold stops the job.

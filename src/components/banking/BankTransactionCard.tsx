@@ -3,7 +3,7 @@ import { BankTransaction } from "@/hooks/useBankTransactions";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Check, Edit, Trash2, FileText, Split, CheckCircle2, Sparkles, Settings2, ArrowLeftRight, EyeOff, Undo2 } from "lucide-react";
+import { Check, Edit, Trash2, FileText, Split, Sparkles, Settings2, ArrowLeftRight, EyeOff, Undo2 } from "lucide-react";
 import { BankAccountInfo } from "./BankAccountInfo";
 import { TransactionBadges } from "./TransactionBadges";
 import { ExcludeTransactionDialog } from "./ExcludeTransactionDialog";
@@ -39,7 +39,7 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
   const { isDetailOpen, isSplitOpen, showRulesDialog, showDeleteConfirm, setIsDetailOpen, setIsSplitOpen, setShowRulesDialog, setShowDeleteConfirm } = state;
   const { isNegative, formattedAmount, suggestedCategory, currentCategory, hasSuggestion } = computed;
   const linkedInfo = useMemo(() => computeLinkedInfo(transaction), [transaction]);
-  const { categorize, deleteTransaction, reconcile, unreconcile } = mutations;
+  const { categorize, deleteTransaction } = mutations;
   const [openAction, setOpenAction] = useState<'transfer' | 'exclude' | null>(null);
   const { undo: undoTransfer } = useBankTransferMutations();
   const { undoExclude } = useBankReviewMutations();
@@ -240,29 +240,6 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
                   >
                     <Edit className="h-4 w-4 mr-2" />
                     Edit Split
-                  </Button>
-                )}
-                {transaction.is_reconciled ? (
-                  <Button
-                    onClick={() => unreconcile.mutate({ transactionId: transaction.id })}
-                    disabled={unreconcile.isPending}
-                    size="sm"
-                    variant="outline"
-                    className="flex-1"
-                  >
-                    <CheckCircle2 className="h-4 w-4 mr-2" />
-                    Unreconcile
-                  </Button>
-                ) : (
-                  <Button
-                    onClick={() => reconcile.mutate({ transactionId: transaction.id })}
-                    disabled={reconcile.isPending}
-                    size="sm"
-                    variant="outline"
-                    className="flex-1"
-                  >
-                    <CheckCircle2 className="h-4 w-4 mr-2" />
-                    Reconcile
                   </Button>
                 )}
                 {!transaction.is_reconciled && (transaction.is_transfer ? (

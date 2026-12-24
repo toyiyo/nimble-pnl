@@ -29,6 +29,7 @@ const money = (key: string, header: string, value?: ReportColumn['value']): Repo
 
 /** net_sales -> "Net sales" */
 export function labelOf(key: unknown): string {
+  if (key === 'cogs') return 'Cost of goods sold';
   const words = String(key ?? '').replace(/_/g, ' ').trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

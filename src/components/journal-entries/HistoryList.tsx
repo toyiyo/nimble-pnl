@@ -6,15 +6,18 @@ import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { historyChange, historyEventLabel } from '@/lib/journalEntryLabels';
 
+import { LoadingRows } from './TabStates';
 import { badgeClass } from './styles';
 
 /** The history rows: who did what, when, the old value and the new value. */
 export function HistoryList({ rows }: Readonly<{ rows: LedgerHistoryRow[] }>) {
   const { selectedRestaurant } = useRestaurantContext();
-  const { accounts } = useChartOfAccounts(selectedRestaurant?.restaurant_id ?? null);
+  const { accounts, loading } = useChartOfAccounts(selectedRestaurant?.restaurant_id ?? null);
   const { formatInstant } = useRestaurantClock();
   const names = useMemo(() => new Map(accounts.map((a) => [a.id, `${a.account_code} ${a.account_name}`])), [accounts]);
 
+  if (loading) return <LoadingRows />;
+  if (rows.length === 0) return <p className="text-[13px] text-muted-foreground">No history.</p>;
   return (
     <ol className="divide-y divide-border/40 rounded-xl border border-border/40">
       {rows.map((row) => {

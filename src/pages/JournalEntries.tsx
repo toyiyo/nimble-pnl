@@ -1,12 +1,12 @@
 import { useSearchParams } from 'react-router-dom';
 
-import { BookOpen } from 'lucide-react';
-
 import { EntriesTab } from '@/components/journal-entries/EntriesTab';
 import { HistoryTab } from '@/components/journal-entries/HistoryTab';
 import { OpeningBalancesTab } from '@/components/journal-entries/OpeningBalancesTab';
 import { RecurringTab } from '@/components/journal-entries/RecurringTab';
 import { PageHeader } from '@/components/PageHeader';
+
+import { BookOpen } from 'lucide-react';
 
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { usePermissions } from '@/hooks/usePermissions';

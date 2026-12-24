@@ -1,13 +1,13 @@
 import { useState } from 'react';
 
-import { Repeat } from 'lucide-react';
-
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+
+import { Repeat } from 'lucide-react';
 
 import { errorText } from '@/hooks/useJournalEntries';
 import { useSaveRecurringEntry, type RecurringEntry, type RecurringFrequency } from '@/hooks/useRecurringEntries';
@@ -46,7 +46,7 @@ export function RecurringEntryDialog({ restaurantId, today, isOwner, entry, onCl
 
   const submit = () =>
     save.mutate({
-      id, memo: memo.trim(), lines: toPostLines(lines), frequency, start_date: startDate, end_date: endDate || null, auto_post: autoPost, is_active: isActive,
+      id, memo: memo.trim(), lines: toPostLines(lines), frequency, start_date: startDate, end_date: endDate || null, auto_post: autoPost, is_active: isActive, updated_at: entry?.updated_at,
     }, {
       onSuccess: () => {
         toast({ title: 'Recurring entry saved' });

@@ -1,7 +1,7 @@
 -- Tests for manual entries, self-reversing entries and their reversal.
 -- docs/accounting/packages/05-journal-entries.md. Invented data only.
 BEGIN;
-SELECT plan(53);
+SELECT plan(56);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -49,6 +49,10 @@ SELECT throws_ok($$SELECT create_manual_journal_entry('85000000-0000-0000-0000-0
 SELECT throws_ok($$SELECT create_manual_journal_entry('85000000-0000-0000-0000-0000000000a1',NULL,'2026-03-31','x',pg_temp.l(50,50))$$, '22023', NULL, 'an entry needs a request id');
 SELECT throws_ok($$SELECT create_manual_journal_entry('85000000-0000-0000-0000-0000000000a1','85000000-0000-0000-0000-0000000000e1','2226-03-31','x',pg_temp.l(50,50))$$, '22023', NULL, 'a date far in the future is refused');
 SELECT throws_ok($$SELECT create_manual_journal_entry('85000000-0000-0000-0000-0000000000a1','85000000-0000-0000-0000-0000000000e1','2026-03-31','x',pg_temp.l(50,50),false,'rule')$$, '22023', NULL, 'a user cannot name a system source');
+
+SELECT throws_ok($$SELECT create_manual_journal_entry('85000000-0000-0000-0000-0000000000a1','85000000-0000-0000-0000-0000000000e1','2026-03-31','x','[{"account_id":"85000000-0000-0000-0000-00000000ac02","debit":"NaN"},{"account_id":"85000000-0000-0000-0000-00000000ac03","credit":"NaN"}]')$$, 'LG001', NULL, 'an amount that is not a number is refused');
+SELECT throws_ok($$SELECT create_manual_journal_entry('85000000-0000-0000-0000-0000000000a1','85000000-0000-0000-0000-0000000000e1','2026-03-31','x',pg_temp.l(9000000000000,9000000000000))$$, 'LG001', NULL, 'an amount that is too large is refused');
+SELECT throws_ok($$SELECT post_journal_entry('85000000-0000-0000-0000-0000000000a1','2026-03-31','x','[{"account_id":"85000000-0000-0000-0000-00000000ac02","debit":"NaN"},{"account_id":"85000000-0000-0000-0000-00000000ac03","credit":"NaN"}]','test')$$, '23514', NULL, 'the table refuses NaN from each poster');
 
 -- dry run
 SELECT is(create_manual_journal_entry('85000000-0000-0000-0000-0000000000a1','85000000-0000-0000-0000-0000000000e1','2026-03-31','Check',pg_temp.l(50,50),true,'user',true)->>'status', 'checked', 'a dry run checks the entry');

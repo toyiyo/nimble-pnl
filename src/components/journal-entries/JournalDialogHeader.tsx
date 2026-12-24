@@ -1,6 +1,6 @@
-import type { LucideIcon } from 'lucide-react';
-
 import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+
+import type { LucideIcon } from 'lucide-react';
 
 interface JournalDialogHeaderProps {
   icon: LucideIcon;

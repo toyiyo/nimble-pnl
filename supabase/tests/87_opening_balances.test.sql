@@ -1,7 +1,7 @@
 -- Tests for opening balances.
 -- docs/accounting/packages/05-journal-entries.md. Invented data only.
 BEGIN;
-SELECT plan(26);
+SELECT plan(29);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -78,12 +78,22 @@ SELECT is((get_opening_balance_overlap('87000000-0000-0000-0000-0000000000a1','2
 SELECT is((SELECT (a->>'debit')::numeric FROM jsonb_array_elements(get_opening_balance_overlap('87000000-0000-0000-0000-0000000000a1','2025-11-30')->'accounts') a WHERE a->>'account_code'='1000'), 42.00, 'the overlap shows the total by account');
 SELECT is(post_opening_balances('87000000-0000-0000-0000-0000000000a1','2025-11-30',pg_temp.tb(3))->>'status', 'overlap', 'an overlap stops the posting');
 SELECT is(pg_temp.bal('ac01','2025-11-30'), 1442.00, 'the stopped call posts nothing');
-SELECT is(post_opening_balances('87000000-0000-0000-0000-0000000000a1','2025-11-30',pg_temp.tb(3),1)->>'status', 'overlap', 'a wrong count does not confirm');
-SELECT is(post_opening_balances('87000000-0000-0000-0000-0000000000a1','2025-11-30',pg_temp.tb(3),2)->>'status', 'replaced', 'the correct count confirms');
+SELECT is(post_opening_balances('87000000-0000-0000-0000-0000000000a1','2025-11-30',pg_temp.tb(3),'other')->>'status', 'overlap', 'a different overlap does not confirm');
+SELECT is(post_opening_balances('87000000-0000-0000-0000-0000000000a1','2025-11-30',pg_temp.tb(3),get_opening_balance_overlap('87000000-0000-0000-0000-0000000000a1','2025-11-30')->>'fingerprint')->>'status', 'replaced', 'the overlap that the caller saw confirms');
 
 -- closed month
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES ('87000000-0000-0000-0000-0000000000a1','2025-11-01','2025-11-30',true,now());
-SELECT throws_ok($$SELECT post_opening_balances('87000000-0000-0000-0000-0000000000a1','2025-11-30',pg_temp.tb(4),2)$$, 'LG002', NULL, 'a closed month refuses the opening balances');
+SELECT throws_ok($$SELECT post_opening_balances('87000000-0000-0000-0000-0000000000a1','2025-11-30',pg_temp.tb(4),get_opening_balance_overlap('87000000-0000-0000-0000-0000000000a1','2025-11-30')->>'fingerprint')$$, 'LG002', NULL, 'a closed month refuses the opening balances');
+
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance)
+VALUES ('87000000-0000-0000-0000-00000000bc02','87000000-0000-0000-0000-0000000000b1','3000','Owner Equity','equity','owners_equity','credit');
+SELECT pg_temp.act_as(2);
+-- an old adjustment in a closed month does not stop a new opening date
+SELECT post_journal_entry('87000000-0000-0000-0000-0000000000b1','2026-01-15','Old adjustment',jsonb_build_array(jsonb_build_object('account_id','87000000-0000-0000-0000-00000000bc01','debit',5),jsonb_build_object('account_id','87000000-0000-0000-0000-00000000bc02','credit',5)),'reconciliation_adjustment');
+INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed) VALUES ('87000000-0000-0000-0000-0000000000b1','2026-01-01','2026-01-31',true);
+SELECT is(post_opening_balances('87000000-0000-0000-0000-0000000000b1','2026-02-28',jsonb_build_array(jsonb_build_object('account_id','87000000-0000-0000-0000-00000000bc01','debit',70),jsonb_build_object('account_id','87000000-0000-0000-0000-00000000bc02','credit',70)))->>'status', 'posted', 'an old adjustment in a closed month does not stop the posting');
+SELECT is(pg_temp.bal('bc01'), 70.00, 'the adjustment is gone from the balance');
+SELECT is((SELECT entry_date FROM journal_entries WHERE reference_type='reconciliation_adjustment' AND restaurant_id='87000000-0000-0000-0000-0000000000b1' AND reverses_entry_id IS NOT NULL), '2026-02-28'::date, 'its reversal uses the opening date');
 
 -- C18: access
 SELECT pg_temp.act_as(2);

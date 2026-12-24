@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { supabase } from '@/integrations/supabase/client';
+import { fetchAllRowsKeyset, keysetAfterFilter } from '../../supabase/functions/_shared/labor/fetchAllRows';
 import type { PostLine } from '@/lib/journalEntryDraft';
 import type { Json } from '@/integrations/supabase/types';
 
@@ -64,7 +65,7 @@ export async function ledgerRpc<T>(call: PromiseLike<{ data: unknown; error: Err
   return data as T;
 }
 
-async function fetchEntries(restaurantId: string, filter: JournalEntryFilter, from: number, to: number): Promise<JournalEntry[]> {
+function entriesQuery(restaurantId: string, filter: JournalEntryFilter) {
   let query = supabase
     .from('journal_entries')
     .select(ENTRY_COLUMNS)
@@ -72,7 +73,11 @@ async function fetchEntries(restaurantId: string, filter: JournalEntryFilter, fr
     .gte('entry_date', filter.start)
     .lte('entry_date', filter.end);
   if (filter.scope === 'own') query = query.in('reference_type', OWN_ENTRY_TYPES);
-  const { data, error } = await query
+  return query;
+}
+
+async function fetchEntries(restaurantId: string, filter: JournalEntryFilter, from: number, to: number): Promise<JournalEntry[]> {
+  const { data, error } = await entriesQuery(restaurantId, filter)
     .order('entry_date', { ascending: false })
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
@@ -95,15 +100,20 @@ export function useJournalEntries(restaurantId: string | undefined, filter: Jour
   });
 }
 
-/** Each entry of the filter, for an export. */
+/** Each entry of the filter for an export, oldest first. A keyset page costs the same at each depth. */
 export async function fetchAllJournalEntries(restaurantId: string, filter: JournalEntryFilter): Promise<JournalEntry[]> {
-  const all: JournalEntry[] = [];
-  for (let page = 0; page < EXPORT_MAX_PAGES; page++) {
-    const rows = await fetchEntries(restaurantId, filter, page * EXPORT_PAGE_SIZE, (page + 1) * EXPORT_PAGE_SIZE - 1);
-    all.push(...rows);
-    if (rows.length < EXPORT_PAGE_SIZE) return all;
-  }
-  throw new Error('The period has too many entries for one file. Choose a shorter period.');
+  const { rows, capped } = await fetchAllRowsKeyset<JournalEntry, 'entry_date'>(
+    async (after, pageSize) => {
+      let query = entriesQuery(restaurantId, filter);
+      if (after) query = query.or(keysetAfterFilter('entry_date', after));
+      const { data, error } = await query.order('entry_date').order('id').limit(pageSize);
+      return { data: data as unknown as JournalEntry[] | null, error };
+    },
+    'entry_date',
+    { pageSize: EXPORT_PAGE_SIZE, maxPages: EXPORT_MAX_PAGES },
+  );
+  if (capped) throw new Error('The period has too many entries for one file. Choose a shorter period.');
+  return rows;
 }
 
 export interface NewJournalEntry {

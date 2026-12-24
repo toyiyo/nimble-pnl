@@ -16,6 +16,8 @@ export interface RecurringEntry {
   end_date: string | null;
   auto_post: boolean;
   is_active: boolean;
+  /** The version that the user read. A new template has none. */
+  updated_at?: string;
 }
 
 /** One waiting occurrence. `version` stops an approval of content that changed. */
@@ -42,7 +44,7 @@ export function useRecurringEntries(restaurantId: string | undefined) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('recurring_journal_entries')
-        .select('id, memo, lines, frequency, start_date, end_date, auto_post, is_active')
+        .select('id, memo, lines, frequency, start_date, end_date, auto_post, is_active, updated_at')
         .eq('restaurant_id', restaurantId!)
         .order('is_active', { ascending: false })
         .order('memo')
@@ -54,6 +56,9 @@ export function useRecurringEntries(restaurantId: string | undefined) {
     staleTime: 30_000,
   });
 }
+
+/** The screen shows this number of waiting occurrences. */
+export const OCCURRENCE_LIMIT = 100;
 
 /** The occurrences that wait for a person, of each package. The oldest is first. */
 export function useOpenOccurrences(restaurantId: string | undefined) {
@@ -67,9 +72,10 @@ export function useOpenOccurrences(restaurantId: string | undefined) {
         .in('status', ['pending', 'blocked'])
         .order('entry_date')
         .order('id')
-        .limit(100);
+        .limit(OCCURRENCE_LIMIT + 1);
       if (error) throw error;
-      return (data ?? []) as unknown as LedgerOccurrence[];
+      const rows = (data ?? []) as unknown as LedgerOccurrence[];
+      return { rows: rows.slice(0, OCCURRENCE_LIMIT), hasMore: rows.length > OCCURRENCE_LIMIT };
     },
     enabled: !!restaurantId,
     staleTime: 30_000,
@@ -90,6 +96,7 @@ export function useSaveRecurringEntry(restaurantId: string | undefined) {
         ...(entry.end_date ? { p_end_date: entry.end_date } : {}),
         p_auto_post: entry.auto_post,
         p_is_active: entry.is_active,
+        ...(entry.updated_at ? { p_expected_updated_at: entry.updated_at } : {}),
       })),
     onSettled: () => invalidateLedger(queryClient),
   });

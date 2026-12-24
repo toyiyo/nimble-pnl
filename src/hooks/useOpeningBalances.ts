@@ -7,6 +7,8 @@ import type { Json } from '@/integrations/supabase/types';
 
 export interface OpeningOverlap {
   entry_count: number;
+  /** It names the exact entries. Null means that there are none. */
+  fingerprint: string | null;
   first_date: string | null;
   last_date: string | null;
   accounts: { account_id: string; account_code: string; account_name: string; debit: number; credit: number }[];
@@ -69,12 +71,12 @@ export function useOpeningOverlap(restaurantId: string | undefined, date: string
 export function usePostOpeningBalances(restaurantId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ date, lines, overlapSeen, fromFile }: { date: string; lines: PostLine[]; overlapSeen: number; fromFile: boolean }) =>
+    mutationFn: ({ date, lines, overlapSeen, fromFile }: { date: string; lines: PostLine[]; overlapSeen: string | null; fromFile: boolean }) =>
       ledgerRpc<OpeningResult>(supabase.rpc('post_opening_balances', {
         p_restaurant_id: restaurantId!,
         p_opening_date: date,
         p_lines: lines as unknown as Json,
-        p_overlap_entries_seen: overlapSeen,
+        ...(overlapSeen ? { p_overlap_seen: overlapSeen } : {}),
         p_source: fromFile ? 'import' : 'user',
       })),
     onSettled: () => invalidateLedger(queryClient),

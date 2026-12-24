@@ -1,7 +1,7 @@
 -- Tests for recurring entries and the occurrence service.
 -- docs/accounting/packages/05-journal-entries.md. Invented data only.
 BEGIN;
-SELECT plan(53);
+SELECT plan(58);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -114,8 +114,15 @@ SELECT ok((SELECT reason LIKE '%closed fiscal period%' FROM pg_temp.occ('c7')), 
 SELECT pg_temp.act_as(9);
 SELECT run_recurring_journal_entries();
 SELECT is((SELECT status FROM pg_temp.occ('c7')), 'blocked', 'the job leaves it blocked');
+SELECT pg_temp.act_as(1);
+SELECT pg_temp.save('c9', pg_temp.today(), true, 44);
+SELECT pg_temp.save('c9', pg_temp.today(), false, 44, false);
+SELECT is((SELECT status || version FROM pg_temp.occ('c9')), 'pending2', 'a stopped template takes back the approval of a blocked occurrence');
+SELECT throws_ok($$SELECT save_recurring_journal_entry('86000000-0000-0000-0000-0000000000a1','86000000-0000-0000-0000-0000000000c9','Insurance',pg_temp.l(44,44),'monthly',pg_temp.today(),NULL,true,true,'2020-01-01')$$, 'PT409', NULL, 'an edit of an old version of a template is refused');
+SELECT pg_temp.act_as(9);
 UPDATE fiscal_periods SET is_closed = false WHERE restaurant_id='86000000-0000-0000-0000-0000000000a1';
 SELECT run_recurring_journal_entries();
+SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_id='86000000-0000-0000-0000-0000000000c9'), 0, 'a stopped template does not post after the month opens');
 SELECT is((SELECT status || coalesce(reason, '') FROM pg_temp.occ('c7')), 'posted', 'the job posts it after the month opens');
 SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_id='86000000-0000-0000-0000-0000000000c7'), 1, 'one entry exists');
 SELECT is((SELECT current_balance FROM chart_of_accounts WHERE id='86000000-0000-0000-0000-00000000ac02'), pg_temp.bal('ac02', CURRENT_DATE), 'the job refreshes the cached balance');
@@ -129,6 +136,24 @@ SELECT post_journal_entry('86000000-0000-0000-0000-0000000000a1','2026-05-31','O
 SELECT is(post_ledger_occurrence('86000000-0000-0000-0000-0000000000a1','asset_depreciation','86000000-0000-0000-0000-0000000000d2','2026-05','2026-05-31','Depreciation',pg_temp.l(4,4),true)->>'journal_entry_id',
           (SELECT id::text FROM journal_entries WHERE reference_id='86000000-0000-0000-0000-0000000000d2'), 'the service links to an entry that already exists');
 SELECT is(post_ledger_occurrence('86000000-0000-0000-0000-0000000000a1','amortization','86000000-0000-0000-0000-0000000000d3','2026-05','2026-05-31','Bad',pg_temp.l(9,8),true)->>'status', 'blocked', 'an entry that does not balance is blocked with a reason');
+
+-- a balance that is too large in one restaurant does not stop the others
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance)
+VALUES ('86000000-0000-0000-0000-00000000bc02', '86000000-0000-0000-0000-0000000000b1', '2000', 'Accounts Payable', 'liability', 'accounts_payable', 'credit');
+SELECT post_journal_entry('86000000-0000-0000-0000-0000000000b1', CURRENT_DATE, 'Large ' || g, (
+  SELECT jsonb_agg(jsonb_build_object('account_id', '86000000-0000-0000-0000-00000000bc02', 'credit', 9000000000))
+      || jsonb_agg(jsonb_build_object('account_id', '86000000-0000-0000-0000-00000000bc01', 'debit', 9000000000)) FROM generate_series(1, 600)),
+  'test', p_skip_rebuild => true) FROM generate_series(1, 2) g;
+SET CONSTRAINTS ALL IMMEDIATE;
+SET CONSTRAINTS ALL DEFERRED;
+ALTER TABLE journal_entries DISABLE TRIGGER journal_entries_no_change;
+UPDATE journal_entries SET created_at = now() - interval '9 days' WHERE restaurant_id = '86000000-0000-0000-0000-0000000000b1';
+ALTER TABLE journal_entries ENABLE TRIGGER journal_entries_no_change;
+UPDATE fiscal_periods SET is_closed = true WHERE restaurant_id = '86000000-0000-0000-0000-0000000000a1';
+SELECT post_ledger_occurrence('86000000-0000-0000-0000-0000000000a1','amortization','86000000-0000-0000-0000-0000000000d5','x', pg_temp.today(),'Other tenant',pg_temp.l(1,1),true);
+UPDATE fiscal_periods SET is_closed = false WHERE restaurant_id = '86000000-0000-0000-0000-0000000000a1';
+SELECT lives_ok($$SELECT run_recurring_journal_entries()$$, 'the job continues after a fault of one restaurant');
+SELECT is((SELECT status FROM ledger_occurrences WHERE reference_id = '86000000-0000-0000-0000-0000000000d5'), 'posted', 'a different restaurant still gets its entry');
 
 -- skip
 SELECT pg_temp.act_as(4);

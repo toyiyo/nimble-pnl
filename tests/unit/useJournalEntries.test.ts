@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { fetchAllJournalEntries, isClosedMonth, JOURNAL_PAGE_SIZE, useCreateJournalEntry, useJournalEntries, useReverseJournalEntry } from '@/hooks/useJournalEntries';
-import { useApproveOccurrence, useSaveRecurringEntry } from '@/hooks/useRecurringEntries';
-import { useCurrentOpening, usePostOpeningBalances } from '@/hooks/useOpeningBalances';
+import { OCCURRENCE_LIMIT, useApproveOccurrence, useOpenOccurrences, useRecurringEntries, useSaveRecurringEntry, useSkipOccurrence } from '@/hooks/useRecurringEntries';
+import { useCurrentOpening, useOpeningOverlap, usePostOpeningBalances } from '@/hooks/useOpeningBalances';
 import { HISTORY_PAGE_SIZE, useLedgerHistory } from '@/hooks/useLedgerHistory';
 
 const db = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), rows: [] as unknown[], calls: [] as unknown[][] }));
@@ -27,9 +27,12 @@ beforeEach(() => {
       maybeSingle: async () => ({ data: db.rows[0] ?? null, error: null }),
       then: (done: (v: unknown) => unknown) => Promise.resolve({ data: db.rows.slice(window[0], window[1] + 1), error: null }).then(done),
     };
-    for (const name of ['select', 'eq', 'in', 'is', 'gte', 'lte', 'order', 'limit', 'range']) {
+    for (const name of ['select', 'eq', 'in', 'is', 'gte', 'lte', 'order', 'limit', 'range', 'or']) {
       chain[name] = (...args: number[]) => {
         db.calls.push([table, name, ...args]);
+        // The keyset filter ends with the id of the last row.
+        if (name === 'or') window[0] = Number(/id\.gt\."(\d+)"/.exec(String(args[0]))?.[1]) + 1;
+        if (name === 'limit') window[1] = window[0] + args[0] - 1;
         if (name === 'range') window = args;
         return chain;
       };
@@ -50,7 +53,7 @@ describe('useJournalEntries', () => {
     expect(db.calls).toContainEqual(['journal_entries', 'eq', 'restaurant_id', 'r1']);
   });
   it('reads each page for an export', async () => {
-    db.rows = Array.from({ length: 1201 }, (_, i) => ({ id: String(i) }));
+    db.rows = Array.from({ length: 1201 }, (_, i) => ({ id: String(i), entry_date: '2026-01-01' }));
     expect(await fetchAllJournalEntries('r1', filter)).toHaveLength(1201);
   });
 });
@@ -83,11 +86,11 @@ describe('the writes', () => {
     await act(() => result.current.mutateAsync({ id: 't1', memo: 'Rent', lines: [], frequency: 'monthly', start_date: '2026-01-01', end_date: null, auto_post: false, is_active: true }));
     expect(db.rpc).toHaveBeenCalledWith('save_recurring_journal_entry', expect.objectContaining({ p_template_id: 't1', p_auto_post: false }));
   });
-  it('sends the number of overlap entries that the person saw', async () => {
+  it('sends the overlap that the person saw', async () => {
     db.rpc.mockResolvedValue({ data: { status: 'overlap' }, error: null });
     const { result } = setup(() => usePostOpeningBalances('r1'));
-    await act(() => result.current.mutateAsync({ date: '2025-12-31', lines: [], overlapSeen: 4, fromFile: true }));
-    expect(db.rpc).toHaveBeenCalledWith('post_opening_balances', expect.objectContaining({ p_overlap_entries_seen: 4, p_source: 'import' }));
+    await act(() => result.current.mutateAsync({ date: '2025-12-31', lines: [], overlapSeen: 'abc', fromFile: true }));
+    expect(db.rpc).toHaveBeenCalledWith('post_opening_balances', expect.objectContaining({ p_overlap_seen: 'abc', p_source: 'import' }));
   });
 });
 
@@ -97,6 +100,29 @@ describe('the other reads', () => {
     const { result } = setup(() => useCurrentOpening('r1'));
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toMatchObject({ isTrialBalance: false, lines: [{ account_id: 'a', debit: 5, credit: 0 }] });
+  });
+  it('reads the templates and the waiting occurrences of one restaurant', async () => {
+    db.rows = Array.from({ length: OCCURRENCE_LIMIT + 1 }, (_, id) => ({ id }));
+    const templates = setup(() => useRecurringEntries('r1'));
+    const waiting = setup(() => useOpenOccurrences('r1'));
+    await waitFor(() => expect(templates.result.current.isSuccess && waiting.result.current.isSuccess).toBe(true));
+    expect(waiting.result.current.data?.rows).toHaveLength(OCCURRENCE_LIMIT);
+    expect(waiting.result.current.data?.hasMore).toBe(true);
+    expect(db.calls).toContainEqual(['recurring_journal_entries', 'eq', 'restaurant_id', 'r1']);
+    expect(db.calls).toContainEqual(['ledger_occurrences', 'eq', 'restaurant_id', 'r1']);
+  });
+  it('reads the overlap only when a date exists', async () => {
+    db.rpc.mockResolvedValue({ data: { entry_count: 2 }, error: null });
+    setup(() => useOpeningOverlap('r1', ''));
+    expect(db.rpc).not.toHaveBeenCalled();
+    const { result } = setup(() => useOpeningOverlap('r1', '2025-12-31'));
+    await waitFor(() => expect(result.current.data?.entry_count).toBe(2));
+  });
+  it('sends the reason of a skip', async () => {
+    db.rpc.mockResolvedValue({ data: { status: 'skipped' }, error: null });
+    const { result } = setup(() => useSkipOccurrence());
+    await act(() => result.current.mutateAsync({ id: 'o1', version: 1, reason: 'x' }));
+    expect(db.rpc).toHaveBeenCalledWith('skip_ledger_occurrence', { p_occurrence_id: 'o1', p_version: 1, p_reason: 'x' });
   });
   it('reads one history page', async () => {
     db.rpc.mockResolvedValue({ data: Array.from({ length: HISTORY_PAGE_SIZE + 1 }, (_, id) => ({ id })), error: null });

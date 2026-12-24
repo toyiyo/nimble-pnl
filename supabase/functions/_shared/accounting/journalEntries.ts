@@ -66,6 +66,11 @@ async function readLines(value: unknown, ctx: WebToolContext): Promise<EntryLine
   if (!Array.isArray(value) || value.length < 2 || value.length > JOURNAL_MAX_LINES) {
     fail('INVALID_ARGUMENTS', `lines must have 2 to ${JOURNAL_MAX_LINES} lines.`);
   }
+  // One lookup for each different account, all at the same time.
+  const refs = [...new Set(value.map((item) => (item as Row | null)?.account))];
+  const lookups = new Map(await Promise.all(
+    refs.map(async (ref) => [ref, await resolveCategoryRef(ctx.supabase, ctx.restaurantId, ref)] as const),
+  ));
   const lines: EntryLine[] = [];
   for (const [index, item] of value.entries()) {
     const label = `lines[${index}]`;
@@ -73,8 +78,8 @@ async function readLines(value: unknown, ctx: WebToolContext): Promise<EntryLine
     const debit = readAmount(line.debit, `${label}.debit`);
     const credit = readAmount(line.credit, `${label}.credit`);
     if (debit > 0 === credit > 0) fail('INVALID_ARGUMENTS', `${label} needs a debit or a credit, not both.`);
-    const found = await resolveCategoryRef(ctx.supabase, ctx.restaurantId, line.account);
-    if (!found.ok) fail('INVALID_ARGUMENTS', `${label}: ${found.message}`);
+    const found = lookups.get(line.account);
+    if (!found?.ok) fail('INVALID_ARGUMENTS', `${label}: ${found?.message ?? 'the account is not correct.'}`);
     const { id, account_code, account_name } = found.category;
     const note = line.note === undefined || line.note === null || line.note === '' ? null : readText(line.note, `${label}.note`);
     lines.push({ account_id: id, account_code, account_name, debit, credit, note });

@@ -10,12 +10,32 @@
 -- 1. Manual entries
 -- ---------------------------------------------------------------------------
 
+-- Postgres reads "NaN" as an amount, and NaN equals NaN, so such an entry passes
+-- the balance check. No later entry can correct a NaN total.
+ALTER TABLE public.journal_entry_lines
+  ADD CONSTRAINT journal_entry_lines_amount_is_number
+  CHECK (debit_amount <> 'NaN'::numeric AND credit_amount <> 'NaN'::numeric) NOT VALID;
+
+-- The amounts come from a client. The limit keeps each total inside numeric(15,2).
+CREATE FUNCTION public.ledger_assert_amounts(p_lines jsonb)
+RETURNS void LANGUAGE plpgsql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  IF jsonb_typeof(p_lines) = 'array' AND EXISTS (
+    -- NaN is larger than each number, so this check also refuses NaN.
+    SELECT 1 FROM jsonb_to_recordset(p_lines) AS x(debit numeric, credit numeric)
+    WHERE GREATEST(COALESCE(x.debit, 0), COALESCE(x.credit, 0)) >= 10000000000
+  ) THEN
+    RAISE EXCEPTION 'An amount is not a number, or it is too large' USING ERRCODE = 'LG001';
+  END IF;
+END $$;
+
 -- Run the kernel, then roll back. The kernel is the only code that checks an
 -- entry. The function returns when the entry is correct. It raises the kernel
 -- error when it is not.
 CREATE FUNCTION public.ledger_check_entry(p_restaurant_id uuid, p_entry_date date, p_lines jsonb)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
+  PERFORM ledger_assert_amounts(p_lines);
   PERFORM post_journal_entry(p_restaurant_id, p_entry_date, 'check', p_lines, 'dry_run', p_skip_rebuild => true);
   RAISE EXCEPTION 'dry run' USING ERRCODE = 'LG099';
 EXCEPTION WHEN SQLSTATE 'LG099' THEN
@@ -80,6 +100,8 @@ BEGIN
   IF p_entry_date > CURRENT_DATE + 366 THEN
     RAISE EXCEPTION 'The date % is more than one year in the future', p_entry_date USING ERRCODE = '22023';
   END IF;
+
+  PERFORM ledger_assert_amounts(p_lines);
 
   IF p_dry_run THEN
     PERFORM ledger_check_entry(p_restaurant_id, p_entry_date, p_lines);
@@ -251,6 +273,7 @@ DECLARE
 BEGIN
   SELECT * INTO v_row FROM ledger_occurrences WHERE id = p_occurrence_id;
   BEGIN
+    PERFORM ledger_assert_amounts(v_row.lines);
     v_entry := post_journal_entry(v_row.restaurant_id, v_row.entry_date, v_row.description, v_row.lines,
                                   v_row.reference_type, v_row.reference_id, v_row.reference_key,
                                   v_row.source, 'recurring', p_skip_rebuild);
@@ -376,14 +399,15 @@ BEGIN
 END $$;
 
 -- Make the due occurrences, then try the blocked ones again. SKIP LOCKED: a row
--- that a user holds waits for the next run. The balance refresh is one batch at
--- the end, in id order, so the job holds no account lock while it waits.
+-- that a user holds waits for the next run. The balance refresh comes last, one
+-- batch for each restaurant in id order, so the job cannot deadlock with a poster.
 CREATE FUNCTION public.run_recurring_journal_entries(
   p_restaurant_id uuid DEFAULT NULL, p_template_id uuid DEFAULT NULL)
 RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_template record;
   v_blocked  record;
+  v_accounts record;
   v_date     date;
   v_index    integer;
   v_made     integer := 0;
@@ -430,12 +454,20 @@ BEGIN
 
   -- Accounts of the entries of this transaction, and of each entry with a
   -- future date that arrived. current_balance does not count a future entry.
-  PERFORM ledger_refresh_balances(ARRAY(
-    SELECT DISTINCT l.account_id
+  FOR v_accounts IN
+    SELECT e.restaurant_id, array_agg(DISTINCT l.account_id) AS ids
     FROM journal_entries e JOIN journal_entry_lines l ON l.journal_entry_id = e.id
     WHERE (p_restaurant_id IS NULL OR e.restaurant_id = p_restaurant_id)
       AND (e.id IN (SELECT journal_entry_id FROM ledger_occurrences WHERE updated_at = now() AND status = 'posted')
-           OR (e.entry_date BETWEEN CURRENT_DATE - 3 AND CURRENT_DATE AND e.created_at < e.entry_date))));
+           OR (e.entry_date BETWEEN CURRENT_DATE - 3 AND CURRENT_DATE AND e.created_at < e.entry_date))
+    GROUP BY e.restaurant_id ORDER BY e.restaurant_id
+  LOOP
+    BEGIN
+      PERFORM ledger_refresh_balances(v_accounts.ids);
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'the balances of restaurant % failed: % (%)', v_accounts.restaurant_id, SQLERRM, SQLSTATE;
+    END;
+  END LOOP;
   RETURN v_made;
 END $$;
 
@@ -449,7 +481,8 @@ CREATE FUNCTION public.save_recurring_journal_entry(
   p_start_date    date,
   p_end_date      date    DEFAULT NULL,
   p_auto_post     boolean DEFAULT false,
-  p_is_active     boolean DEFAULT true)
+  p_is_active     boolean DEFAULT true,
+  p_expected_updated_at timestamptz DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_old   recurring_journal_entries%ROWTYPE;
@@ -488,6 +521,10 @@ BEGIN
     IF v_old.restaurant_id <> p_restaurant_id THEN
       RAISE EXCEPTION 'The template is not in this restaurant' USING ERRCODE = '42501';
     END IF;
+    -- An old screen must not start a template that a different person stopped.
+    IF v_old.updated_at <> p_expected_updated_at THEN
+      RAISE EXCEPTION 'The entry changed after you opened it. Read it again' USING ERRCODE = 'PT409';
+    END IF;
     IF (v_old.start_date, v_old.frequency) IS DISTINCT FROM (p_start_date, p_frequency) AND EXISTS (
       SELECT 1 FROM ledger_occurrences
       WHERE restaurant_id = p_restaurant_id AND reference_type = 'recurring_entry' AND reference_id = p_template_id
@@ -518,6 +555,14 @@ BEGIN
   END IF;
   PERFORM log_ledger_event(p_restaurant_id, 'recurring_saved', 'recurring_entry', p_template_id,
     CASE WHEN v_old.id IS NOT NULL THEN to_jsonb(v_old) END, to_jsonb(v_new));
+
+  -- A blocked occurrence has an approval, and the job tries it again. A person
+  -- who stops the template or the automatic posting takes that approval back.
+  IF (v_old.is_active AND NOT p_is_active) OR (v_old.auto_post AND NOT p_auto_post) THEN
+    UPDATE ledger_occurrences SET status = 'pending', reason = NULL, version = version + 1, updated_at = now()
+    WHERE restaurant_id = p_restaurant_id AND reference_type = 'recurring_entry' AND reference_id = p_template_id
+      AND status = 'blocked';
+  END IF;
 
   -- The waiting occurrences take the new content.
   FOR v_row IN
@@ -560,6 +605,8 @@ BEGIN
     )
     SELECT jsonb_build_object(
       'entry_count', (SELECT count(*) FROM hit),
+      -- It changes when an entry is added, replaced or reversed. NULL: no entry.
+      'fingerprint', (SELECT md5(string_agg(id::text, ',' ORDER BY id)) FROM hit),
       'first_date', (SELECT min(entry_date) FROM hit),
       'last_date', (SELECT max(entry_date) FROM hit),
       'accounts', COALESCE((SELECT jsonb_agg(jsonb_build_object('account_id', id, 'account_code', account_code,
@@ -568,9 +615,10 @@ END $$;
 
 -- The balances are the balances at the end of p_opening_date. The function
 -- posts nothing when the overlap is not the overlap that the caller saw.
+-- p_overlap_seen is the fingerprint of get_opening_balance_overlap.
 CREATE FUNCTION public.post_opening_balances(
   p_restaurant_id uuid, p_opening_date date, p_lines jsonb,
-  p_overlap_entries_seen integer DEFAULT 0, p_source text DEFAULT 'user')
+  p_overlap_seen text DEFAULT NULL, p_source text DEFAULT 'user')
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_overlap  jsonb;
@@ -583,25 +631,37 @@ BEGIN
   IF p_source IS NULL OR p_source NOT IN ('user', 'import') THEN
     RAISE EXCEPTION 'The source must be user or import' USING ERRCODE = '22023';
   END IF;
+  -- The exclusive lock comes first. It waits for each open posting transaction,
+  -- so the overlap contains each entry that commits before this one.
+  PERFORM ledger_lock_periods(p_restaurant_id);
   PERFORM ledger_check_entry(p_restaurant_id, p_opening_date, p_lines);
 
   v_overlap := get_opening_balance_overlap(p_restaurant_id, p_opening_date);
-  IF (v_overlap->>'entry_count')::int IS DISTINCT FROM COALESCE(p_overlap_entries_seen, 0) THEN
+  IF v_overlap->>'fingerprint' IS DISTINCT FROM p_overlap_seen THEN
     RETURN jsonb_build_object('status', 'overlap', 'journal_entry_id', NULL, 'overlap', v_overlap);
   END IF;
 
   v_result := replace_journal_entry(p_restaurant_id, p_opening_date, 'Opening balances', p_lines,
-    'opening_balance', NULL, 'opening', p_source, 'opening', v_reason);
+    'opening_balance', NULL, 'opening', p_source, 'opening', v_reason, true);
 
-  -- The old single number and the entries that corrected it.
+  -- The old single number and the entries that corrected it. In a closed month
+  -- the reversal uses the opening date, so the closed month does not change.
   FOR v_old IN
-    SELECT id FROM journal_entries
+    SELECT id, EXISTS (
+        SELECT 1 FROM fiscal_periods f
+        WHERE f.restaurant_id = p_restaurant_id AND f.is_closed AND entry_date BETWEEN f.period_start AND f.period_end
+      ) AS is_closed
+    FROM journal_entries
     WHERE restaurant_id = p_restaurant_id AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL
       AND ((reference_type = 'opening_balance' AND reference_key <> 'opening') OR reference_type = 'reconciliation_adjustment')
     ORDER BY id
   LOOP
-    PERFORM reverse_journal_entry(v_old.id, v_reason, NULL, p_source);
+    PERFORM reverse_journal_entry(
+      v_old.id, v_reason, CASE WHEN v_old.is_closed THEN p_opening_date END, p_source, true);
   END LOOP;
+  PERFORM ledger_refresh_balances(ARRAY(
+    SELECT DISTINCT l.account_id FROM journal_entries e JOIN journal_entry_lines l ON l.journal_entry_id = e.id
+    WHERE e.restaurant_id = p_restaurant_id AND e.reference_type IN ('opening_balance', 'reconciliation_adjustment')));
   DELETE FROM reconciliation_boundaries WHERE restaurant_id = p_restaurant_id RETURNING * INTO v_boundary;
   IF v_boundary.id IS NOT NULL THEN
     PERFORM log_ledger_event(p_restaurant_id, 'boundary_deleted', 'reconciliation_boundary', v_boundary.id,
@@ -645,7 +705,7 @@ DECLARE f record;
 BEGIN
   FOR f IN SELECT p.oid::regprocedure AS sig, p.proname FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace
-             AND p.proname IN ('ledger_check_entry', 'ledger_opposite_lines', 'ledger_entry_has_lines',
+             AND p.proname IN ('ledger_assert_amounts', 'ledger_check_entry', 'ledger_opposite_lines', 'ledger_entry_has_lines',
                'recurring_occurrence_date', 'ledger_post_occurrence_row', 'post_ledger_occurrence',
                'ledger_lock_occurrence', 'run_recurring_journal_entries',
                'create_manual_journal_entry', 'reverse_user_journal_entry', 'save_recurring_journal_entry',

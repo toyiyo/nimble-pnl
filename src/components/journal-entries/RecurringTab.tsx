@@ -1,8 +1,8 @@
 import { useState } from 'react';
 
-import { Plus } from 'lucide-react';
-
 import { Button } from '@/components/ui/button';
+
+import { Plus } from 'lucide-react';
 
 import { useOpenOccurrences, useRecurringEntries, type LedgerOccurrence, type RecurringEntry, type RecurringFrequency } from '@/hooks/useRecurringEntries';
 import { formatCents } from '@/lib/journalEntryDraft';
@@ -38,11 +38,11 @@ export function RecurringTab({ restaurantId, today, canEdit, isOwner }: Readonly
 
   return (
     <div className="space-y-6">
-      {waiting.data.length > 0 && (
+      {waiting.data.rows.length > 0 && (
         <section className="space-y-2" aria-labelledby="waiting-title">
-          <h2 id="waiting-title" className="text-[15px] font-semibold text-foreground">Waiting for approval ({waiting.data.length})</h2>
+          <h2 id="waiting-title" className="text-[15px] font-semibold text-foreground">Waiting for approval ({waiting.data.rows.length}{waiting.data.hasMore && '+'})</h2>
           <ul className="space-y-2">
-            {waiting.data.map((occurrence) => (
+            {waiting.data.rows.map((occurrence) => (
               <li key={occurrence.id} className={rowClass}>
                 <div className="min-w-0">
                   <p className="text-[14px] font-medium text-foreground">{occurrence.description}</p>

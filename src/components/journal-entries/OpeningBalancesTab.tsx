@@ -1,11 +1,11 @@
 import { useRef, useState } from 'react';
 
-import { AlertTriangle, Upload } from 'lucide-react';
-
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+
+import { AlertTriangle, Upload } from 'lucide-react';
 
 import { useChartOfAccounts, type ChartAccount } from '@/hooks/useChartOfAccounts';
 import { errorText } from '@/hooks/useJournalEntries';
@@ -26,8 +26,9 @@ interface OpeningBalancesTabProps {
 
 export function OpeningBalancesTab({ restaurantId, canEdit }: Readonly<OpeningBalancesTabProps>) {
   const current = useCurrentOpening(restaurantId);
-  const { accounts, loading } = useChartOfAccounts(restaurantId);
+  const { accounts, loading, error: accountsError, refetch: refetchAccounts } = useChartOfAccounts(restaurantId);
   if (current.error) return <LoadError error={current.error} onRetry={current.refetch} />;
+  if (accountsError) return <LoadError error={accountsError} onRetry={refetchAccounts} />;
   if (current.isLoading || loading) return <LoadingRows />;
   // A new key starts a new form after each posting.
   return <OpeningForm key={current.data?.id ?? 'none'} restaurantId={restaurantId} canEdit={canEdit} current={current.data ?? null} accounts={accounts} />;
@@ -39,7 +40,7 @@ function OverlapNotice({ overlap }: Readonly<{ overlap: OpeningOverlap }>) {
   return (
     <div className="space-y-3">
       <div className={noticeClass} role="alert">
-        <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
+        <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-warning" aria-hidden="true" />
         <p>
           The books already have {overlap.entry_count} {overlap.entry_count === 1 ? 'entry' : 'entries'} on or before this date
           ({overlap.first_date === overlap.last_date ? overlap.first_date : `${overlap.first_date} to ${overlap.last_date}`}). Your opening balances also contain these amounts, so the books count them two times.
@@ -63,8 +64,8 @@ function OpeningForm({ restaurantId, canEdit, current, accounts }: Readonly<Open
   const [date, setDate] = useState(isTrialBalance ? current!.entry_date : '');
   const [lines, setLines] = useState<DraftLine[]>(() => (isTrialBalance ? fromPostLines(current!.lines) : [newDraftLine(), newDraftLine()]));
   const [file, setFile] = useState<ParsedTrialBalance | null>(null);
-  /** The number of overlap entries that the user accepted. */
-  const [accepted, setAccepted] = useState<number | null>(null);
+  /** The fingerprint of the overlap that the user accepted. */
+  const [accepted, setAccepted] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const overlap = useOpeningOverlap(restaurantId, date);
   const post = usePostOpeningBalances(restaurantId);
@@ -73,12 +74,14 @@ function OpeningForm({ restaurantId, canEdit, current, accounts }: Readonly<Open
   const problems = checkLines(lines);
   if (!date) problems.unshift('The date is missing.');
   const count = overlap.data?.entry_count ?? 0;
-  const mustAccept = count > 0 && accepted !== count;
+  const fingerprint = overlap.data?.fingerprint ?? null;
+  const mustAccept = count > 0 && accepted !== fingerprint;
   const canPost = canEdit && problems.length === 0 && !!overlap.data && !mustAccept && !post.isPending;
 
   const readFile = async (selected: File) => {
     const parsed = parseTrialBalanceCsv(await selected.text());
     setFile(parsed);
+    setAccepted(null);
     if (parsed.error) return;
     if (parsed.asOfDate) setDate(parsed.asOfDate);
     // The note keeps the name of the file, so the user can map each row.
@@ -91,7 +94,7 @@ function OpeningForm({ restaurantId, canEdit, current, accounts }: Readonly<Open
   };
 
   const save = () =>
-    post.mutate({ date, lines: toPostLines(lines), overlapSeen: count, fromFile: !!file && !file.error }, {
+    post.mutate({ date, lines: toPostLines(lines), overlapSeen: fingerprint, fromFile: !!file && !file.error }, {
       onSuccess: (result) => {
         if (result.status === 'overlap') {
           setAccepted(null);
@@ -153,13 +156,14 @@ function OpeningForm({ restaurantId, canEdit, current, accounts }: Readonly<Open
         <JournalLinesEditor lines={lines} onChange={setLines} />
       </fieldset>
 
+      {overlap.isLoading && <p role="status" className="text-[13px] text-muted-foreground">The system checks the entries before this date…</p>}
       {date && overlap.error && <LoadError error={overlap.error} onRetry={overlap.refetch} />}
       {overlap.data && count > 0 && (
         <div className="space-y-3">
           <OverlapNotice overlap={overlap.data} />
           {canEdit && (
             <div className="flex items-start gap-2">
-              <Checkbox id="overlap-accept" checked={!mustAccept} onCheckedChange={(checked) => setAccepted(checked === true ? count : null)} className="mt-0.5" />
+              <Checkbox id="overlap-accept" checked={!mustAccept} onCheckedChange={(checked) => setAccepted(checked === true ? fingerprint : null)} className="mt-0.5" />
               <Label htmlFor="overlap-accept" className="text-[13px] font-normal text-foreground">
                 I checked the {count === 1 ? 'entry' : `${count} entries`} on or before this date. Post the opening balances with this date.
               </Label>

@@ -11,6 +11,17 @@ DROP POLICY "Users can update journal_entries for their restaurants" ON public.j
 DROP POLICY "Users can delete journal_entries for their restaurants" ON public.journal_entries;
 DROP POLICY "Owners and managers can manage journal entry lines" ON public.journal_entry_lines;
 
+-- Two old policies let each member read the books, also staff and a kiosk.
+DROP POLICY "Users can view journal entries for their restaurants" ON public.journal_entries;
+DROP POLICY "Users can view journal_entries for their restaurants" ON public.journal_entries;
+DROP POLICY "Users can view journal entry lines for their restaurants" ON public.journal_entry_lines;
+CREATE POLICY "Members with book access view journal entries" ON public.journal_entries FOR SELECT TO authenticated
+  USING (public.user_has_capability(restaurant_id, 'view:transactions')
+      OR public.user_has_capability(restaurant_id, 'view:financial_statements'));
+-- The policy of journal_entries also applies to this subquery.
+CREATE POLICY "Members with book access view journal entry lines" ON public.journal_entry_lines FOR SELECT TO authenticated
+  USING (EXISTS (SELECT 1 FROM public.journal_entries e WHERE e.id = journal_entry_id));
+
 -- 2. The triggers also stop SECURITY DEFINER functions and the table owner.
 CREATE FUNCTION public.journal_entries_guard()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$

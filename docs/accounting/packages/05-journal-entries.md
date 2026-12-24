@@ -18,7 +18,7 @@ of a different system, and see who changed what.
 | C7 | A closed month blocks the occurrence and shows the reason. The entry posts after the month opens again. | `86_recurring_entries`, TLA+ `BlockedRecovers` |
 | C8 | An opening trial balance gives the same balances in the trial balance. | `87_opening_balances` |
 | C9 | A new opening trial balance replaces the old one and the old single number. | `87_opening_balances` |
-| C10 | Entries on or before the opening date cause a warning with the total by account. The server does not post until the caller confirms the number of entries. | `87_opening_balances` |
+| C10 | Entries on or before the opening date cause a warning with the total by account. The server does not post until the caller confirms these exact entries. | `87_opening_balances` |
 | C11 | Each posting and each reversal writes one history row. A category change and a close also write one. | `85_journal_entries`, `88_ledger_lockdown` |
 | C12 | No role can change or delete a history row. | `88_ledger_lockdown` |
 | C13 | A direct insert, update or delete on the ledger tables fails for a client and for the service role. An update of a posted entry fails for all roles. | `88_ledger_lockdown` |
@@ -31,8 +31,8 @@ of a different system, and see who changed what.
 ## 2. What exists
 
 - The kernel posts, reverses and writes history: `supabase/migrations/20261225100000_ledger_kernel.sql`.
-- One opening number exists. `src/hooks/useCalculateOpeningBalance.tsx` writes it
-  from the browser. It credits account `3000`. It also writes `reconciliation_boundaries`.
+- Before this package, `src/hooks/useCalculateOpeningBalance.tsx` wrote one opening
+  number from the browser. This package deletes it. It credited account `3000` and wrote `reconciliation_boundaries`.
 - `apply_reconciliation_adjustment` adds a `reconciliation_adjustment` entry that
   corrects that number.
 - The policies on `journal_entries` and `journal_entry_lines` let an owner or a
@@ -103,6 +103,8 @@ RETURNS jsonb
 - A call with new content changes a `pending` or `blocked` row, adds 1 to `version`,
   and deletes the approval. An approval sends the `version` that the person saw. A
   different version raises `PT409`.
+- A person who stops a template, or its automatic posting, takes back the approval
+  of its blocked occurrences. They become `pending` again.
 - If an active entry for the reference already exists, the row links to it.
 - `run_recurring_journal_entries()` runs each hour. It makes the due occurrences
   with the local date of each restaurant. Then it tries each blocked row again. It
@@ -114,7 +116,7 @@ RETURNS jsonb
 ### 3.3 Opening balances
 
 `post_opening_balances(p_restaurant_id, p_opening_date, p_lines,
-p_overlap_entries_seen = 0, p_source = 'user') RETURNS jsonb`
+p_overlap_seen = NULL, p_source = 'user') RETURNS jsonb`
 
 - The balances are the balances at the end of `p_opening_date`.
 - It calls `replace_journal_entry` with the key `opening`. The same content changes nothing.
@@ -122,8 +124,11 @@ p_overlap_entries_seen = 0, p_source = 'user') RETURNS jsonb`
   entries. It deletes the `reconciliation_boundaries` row, because that row starts
   adjustments of the old number. The history keeps the old values.
 - `get_opening_balance_overlap(restaurant, date)` counts the entries on or before
-  the date and gives the total by account. When the count is not equal to
-  `p_overlap_entries_seen`, the function posts nothing and returns `{status: 'overlap'}`.
+  the date and gives the total by account and a fingerprint. When the fingerprint is not equal to
+  `p_overlap_seen`, the function posts nothing and returns `{status: 'overlap'}`.
+- It takes `ledger_lock_periods` first. It waits for each open posting transaction,
+  so the overlap contains each entry that commits before the opening entry.
+- An old adjustment in a closed month reverses on the opening date.
 - No code adds a line for a difference. The trial balance must balance.
 
 ### 3.4 History and lock
@@ -133,6 +138,8 @@ p_overlap_entries_seen = 0, p_source = 'user') RETURNS jsonb`
 - Triggers on `journal_entries` and `journal_entry_lines` do the same. The one
   permitted change is `reversed_by_entry_id` from NULL to the entry that reverses this row.
 - The clients and the service role lose `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE`.
+- A read needs `view:transactions` or `view:financial_statements`. Two old policies let
+  each member read the ledger, also staff.
 - A trigger on `bank_transactions` logs `categorized` with the old and new category.
   A trigger on `fiscal_periods` logs `closed` and `reopened`. A trigger sees each
   writer. **Other packages must not log these two events again.**
@@ -158,8 +165,7 @@ Spec: `specs/tla/ledger-journal-entries/`. TLC output is in section 6.
 
 The lock (migration `20261226050200`) needs package 1. Until then these functions
 still update or delete ledger rows: the bank category functions, the split and
-transfer functions, `post_asset_depreciation`, `unlink_pending_outflow`,
-`useCalculateOpeningBalance.tsx` and `stripe-disconnect-bank`.
+transfer functions, `post_asset_depreciation`, `unlink_pending_outflow` and `stripe-disconnect-bank`.
 
 ## 6. Results
 

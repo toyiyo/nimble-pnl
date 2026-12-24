@@ -1,7 +1,7 @@
 -- Tests for the append-only history and the lock on posted entries.
 -- docs/accounting/packages/05-journal-entries.md. Invented data only.
 BEGIN;
-SELECT plan(27);
+SELECT plan(28);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -90,6 +90,9 @@ SELECT ok((SELECT count(*) FROM journal_entry_lines) = 6, 'the owner still reads
 SELECT throws_ok($$INSERT INTO journal_entries (restaurant_id, entry_number, entry_date, description) VALUES ('88000000-0000-0000-0000-0000000000a1','X-1','2026-03-05','x')$$, '42501', NULL, 'a client cannot insert an entry');
 SELECT throws_ok($$UPDATE journal_entries SET description='x' WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1'$$, '42501', NULL, 'a client cannot update an entry');
 SELECT throws_ok($$DELETE FROM journal_entry_lines$$, '42501', NULL, 'a client cannot delete a line');
+SELECT pg_temp.act_as(3);
+SELECT is((SELECT count(*)::int FROM journal_entries) + (SELECT count(*)::int FROM journal_entry_lines), 0, 'a staff member reads no entry and no line');
+SELECT pg_temp.act_as(1);
 RESET role;
 SET LOCAL role TO service_role;
 SELECT throws_ok($$DELETE FROM journal_entries WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1'$$, '42501', NULL, 'the service role cannot delete an entry');

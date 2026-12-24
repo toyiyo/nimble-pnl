@@ -52,6 +52,11 @@ start() {
   sync_work
   case "$1" in *edge-runtime*) ;; *) trust_proxy ;; esac
   (cd "$WORK" && "${CLI[@]}" start -x "$1")
+  # Docker must not start the database on its own, because an old volume can
+  # hold cron jobs with the hosted address. Delete these jobs too.
+  docker ps -aq --filter name=supabase_ | xargs -r docker update --restart=no >/dev/null
+  psql -q -h 127.0.0.1 -p 54322 -U postgres -d postgres -c \
+    "SELECT cron.unschedule(jobid) FROM cron.job WHERE command LIKE '%ncdujvdgqtaunuyigflp.supabase.co%'" >/dev/null
   # A runtime that already runs keeps the old code, and `supabase start` does not
   # start one that stopped. Restart it in both cases.
   docker ps -aq --filter name=supabase_edge_runtime | xargs -r docker restart >/dev/null

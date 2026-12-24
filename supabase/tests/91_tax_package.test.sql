@@ -1,6 +1,6 @@
 -- The stored tax package. Criteria 1, 2, 4, 5 and 7 of docs/accounting/packages/11-tax-package.md.
 BEGIN;
-SELECT plan(39);
+SELECT plan(56);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('91500000-0000-0000-0000-000000000001', 'package-owner@example.com'),
@@ -136,9 +136,58 @@ SELECT is((SELECT count(DISTINCT r->>'line_id') FROM tax_package_pages g, jsonb_
 SELECT is((SELECT (r->>'running_balance')::numeric FROM tax_package_pages g, jsonb_array_elements(g.rows) WITH ORDINALITY x(r, n) WHERE g.package_id = (SELECT id FROM big) AND g.section = 'general_ledger' AND r->>'account_code' = '1000' ORDER BY g.page DESC, n DESC LIMIT 1),
   (SELECT debit_balance - credit_balance FROM get_trial_balance('91500000-0000-0000-0000-0000000000a1','2025-12-31') WHERE account_code = '1000'), 'the last balance of an account in the ledger equals the trial balance');
 
+-- Packages of a different year, and the lock
+SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2024-01-01','2024-12-31');
+SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') FROM generate_series(1, 6);
+SELECT is((SELECT count(*) FROM tax_packages WHERE restaurant_id = '91500000-0000-0000-0000-0000000000a1' AND period_start = '2024-01-01')::int, 1, 'packages of 2025 do not delete the package of 2024');
+SELECT is((SELECT count(*) FROM tax_packages WHERE restaurant_id = '91500000-0000-0000-0000-0000000000a1' AND period_start = '2025-01-01')::int, 5, 'the app keeps 5 for each year');
+CREATE TEMP TABLE locked AS SELECT id FROM tax_packages WHERE restaurant_id = '91500000-0000-0000-0000-0000000000a1' AND period_start = '2025-01-01' ORDER BY package_number LIMIT 1;
+SELECT lives_ok($$SELECT set_tax_package_lock((SELECT id FROM locked), true)$$, 'an owner locks a package');
+SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') FROM generate_series(1, 6);
+SELECT is((SELECT count(*) FROM tax_packages WHERE id = (SELECT id FROM locked))::int, 1, 'a locked package stays');
+SELECT is((SELECT count(*) FROM tax_packages WHERE restaurant_id = '91500000-0000-0000-0000-0000000000a1' AND period_start = '2025-01-01' AND locked_at IS NULL)::int, 5, 'and the app keeps 5 other packages');
+SELECT is((SELECT count(*) FROM ledger_history WHERE event_type = 'tax_package_locked' AND entity_id = (SELECT id FROM locked))::int, 1, 'the lock is in the history');
+SELECT pg_temp.act_as(2);
+SELECT throws_ok($$SELECT set_tax_package_lock((SELECT id FROM locked), false)$$, '42501', NULL, 'a tax preparer cannot unlock a package');
+SELECT pg_temp.act_as(1);
+
+-- The closed months
+INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
+  ('91500000-0000-0000-0000-0000000000a1', '2024-01-01', '2024-01-31', true, now()), ('91500000-0000-0000-0000-0000000000a1', '2024-02-01', '2024-02-29', false, NULL),
+  ('91500000-0000-0000-0000-0000000000a1', '2024-03-01', '2024-03-15', true, now()), ('91500000-0000-0000-0000-0000000000a1', '2024-04-01', '2024-04-15', true, now()), ('91500000-0000-0000-0000-0000000000a1', '2024-04-16', '2024-04-30', true, now());
+CREATE TEMP TABLE y24 AS SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2024-01-01','2024-12-31') AS id;
+SELECT is((SELECT jsonb_array_length(months) FROM tax_packages WHERE id = (SELECT id FROM y24)), 12, 'the package has the state of each month');
+SELECT is((SELECT string_agg(m->>'month', ',' ORDER BY m->>'month') FROM tax_packages, jsonb_array_elements(months) m WHERE id = (SELECT id FROM y24) AND (m->>'is_closed')::boolean), '2024-01,2024-04', 'a month is closed when each day is closed');
+SELECT ok((SELECT is_period_over FROM tax_packages WHERE id = (SELECT id FROM y24)), 'the year 2024 is over');
+SELECT ok(NOT (SELECT is_period_over FROM tax_packages WHERE id = create_tax_package('91500000-0000-0000-0000-0000000000a1', make_date(extract(year FROM now())::int + 1, 1, 1), make_date(extract(year FROM now())::int + 1, 12, 31))), 'the next year is not over');
+
+-- A change of an account changes the package
+CREATE TEMP TABLE acc AS SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') AS id;
+UPDATE chart_of_accounts SET current_balance = current_balance + 1 WHERE id = '91500000-0000-0000-0000-00000000ac04';
+SELECT is(get_tax_package_changes((SELECT id FROM acc)), 0, 'a new cached balance is not a change');
+UPDATE chart_of_accounts SET account_name = 'Kitchen Supplies' WHERE id = '91500000-0000-0000-0000-00000000ac04';
+SELECT is(get_tax_package_changes((SELECT id FROM acc)), 1, 'a new account name is a change');
+UPDATE chart_of_accounts SET account_type = 'cogs', account_subtype = 'cost_of_goods_sold' WHERE id = '91500000-0000-0000-0000-00000000ac05';
+SELECT is(get_tax_package_changes((SELECT id FROM acc)), 2, 'a new account type is a change');
+
+-- A user with the package and no view:transactions
+INSERT INTO roles (id, restaurant_id, name, flavor, builtin) VALUES ('91500000-0000-0000-0000-0000000000e1', '91500000-0000-0000-0000-0000000000a1', 'Package Reader', 'collaborator', false);
+INSERT INTO role_areas (role_id, area_key, level) VALUES ('91500000-0000-0000-0000-0000000000e1', 'tax_package', 'view'), ('91500000-0000-0000-0000-0000000000e1', 'financial_statements', 'view');
+INSERT INTO auth.users (id, email) VALUES ('91500000-0000-0000-0000-000000000005', 'package-reader@example.com');
+INSERT INTO user_restaurants (user_id, restaurant_id, role, role_id) VALUES ('91500000-0000-0000-0000-000000000005', '91500000-0000-0000-0000-0000000000a1', 'collaborator_custom', '91500000-0000-0000-0000-0000000000e1')
+  ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role, role_id = EXCLUDED.role_id;
+GRANT SELECT ON acc TO authenticated;
+SELECT pg_temp.act_as(5);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT string_agg(section, ' ' ORDER BY section) FROM tax_package_pages WHERE package_id = (SELECT id FROM acc) AND section IN ('loans','bank_reconciliations','trial_balance')), 'trial_balance', 'a user with no view:transactions does not read the loans and the reconciliations');
+SET LOCAL ROLE postgres;
+SELECT pg_temp.act_as(1);
+
 -- Arguments and access
 SELECT throws_ok($$SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-12-31','2025-01-01')$$, '22023', NULL, 'the end cannot be before the start');
 SELECT throws_ok($$SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2023-01-01','2025-12-31')$$, '22023', NULL, 'a period of more than one year is refused');
+SELECT throws_ok($$SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-04-01','2026-03-31')$$, '22023', 'A tax package is for one calendar year, January 1 to December 31', 'a year that does not start in January is refused');
+SELECT throws_ok($$SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-06-30')$$, '22023', NULL, 'a part of a year is refused');
 SELECT pg_temp.act_as(3);
 SELECT throws_ok($$SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31')$$, '42501', NULL, 'a staff member cannot make a package');
 SET LOCAL ROLE authenticated;
@@ -147,7 +196,7 @@ SELECT pg_temp.act_as(4);
 SELECT throws_ok($$SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31')$$, '42501', NULL, 'a user of a different restaurant cannot make a package');
 SELECT is((SELECT count(*) FROM tax_packages) + (SELECT count(*) FROM tax_package_pages), 0::bigint, 'a user of a different restaurant reads no package');
 SELECT pg_temp.act_as(2);
-SELECT is((SELECT count(*) FROM tax_packages), 5::bigint, 'the tax preparer reads the packages');
+SELECT cmp_ok((SELECT count(*) FROM tax_packages), '>=', 5::bigint, 'the tax preparer reads the packages');
 SELECT cmp_ok((SELECT count(*) FROM tax_package_pages), '>=', 55::bigint, 'the tax preparer reads the pages');
 SELECT throws_ok($$DELETE FROM tax_packages$$, '42501', NULL, 'a client cannot delete a package');
 SELECT throws_ok($$UPDATE tax_package_pages SET rows = '[]'$$, '42501', NULL, 'a client cannot change a stored page');

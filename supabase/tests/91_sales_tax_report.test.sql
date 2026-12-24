@@ -1,6 +1,6 @@
 -- The sales tax worksheet. Criteria 11 to 13 of docs/accounting/packages/11-tax-package.md.
 BEGIN;
-SELECT plan(42);
+SELECT plan(47);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('91300000-0000-0000-0000-000000000001', 'salestax-owner@example.com'),
@@ -28,7 +28,7 @@ RETURNS text LANGUAGE sql AS $$
 CREATE FUNCTION pg_temp.post(d date, a uuid, dr numeric, cr numeric, key text) RETURNS uuid LANGUAGE sql AS $$
   SELECT post_journal_entry('91300000-0000-0000-0000-0000000000a1', d, key,
     jsonb_build_array(jsonb_build_object('account_id', a, 'debit', dr, 'credit', cr),
-                      jsonb_build_object('account_id', '91300000-0000-0000-0000-00000000ac01', 'debit', cr, 'credit', dr)), 'test', NULL, key) $$;
+                      jsonb_build_object('account_id', '91300000-0000-0000-0000-00000000ac01', 'debit', cr, 'credit', dr)), CASE WHEN cr > 0 THEN 'pos_sales_day' ELSE 'bank_transaction' END, NULL, key) $$;
 
 SELECT set_config('request.jwt.claims', '{"sub":"91300000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 SELECT is(pg_temp.line('tax_collected', 'ledger'), 'n/a', 'with no sales tax account the ledger side is not available');
@@ -81,6 +81,15 @@ SELECT is(pg_temp.line('tax_paid', 'ledger'), '20.00', 'the tax paid is the debi
 SELECT is(pg_temp.line('tax_collected', 'ledger'), '7.00', 'the reversal of a payment is not tax collected');
 SELECT is(pg_temp.line('opening_tax_owed', 'ledger'), '20.00', 'the tax owed at the start');
 SELECT is(pg_temp.line('closing_tax_owed', 'ledger'), '7.00', 'the tax owed at the end');
+
+-- A refund from the state is not tax from customers
+SELECT post_journal_entry('91300000-0000-0000-0000-0000000000a1', '2025-09-02', 'state refund', '[{"account_id":"91300000-0000-0000-0000-00000000ac01","debit":3},{"account_id":"91300000-0000-0000-0000-00000000ac02","credit":3}]', 'bank_transaction', NULL, 'state refund');
+SELECT is(pg_temp.line('tax_collected', 'ledger', '', '2025-09-01', '2025-09-30'), '0.00', 'a credit that is not a register day is not tax collected');
+SELECT is(pg_temp.line('other_changes', 'ledger', '', '2025-09-01', '2025-09-30'), '3.00', 'it has its own line');
+SELECT is(pg_temp.line('tax_paid', 'ledger', '', '2025-09-01', '2025-09-30'), '0.00', 'and it is not a payment');
+SELECT is((SELECT count(*) FROM get_sales_tax_differences('91300000-0000-0000-0000-0000000000a1','2025-09-01','2025-09-30'))::int, 0, 'the day list compares only the register days');
+SELECT is((SELECT sum(CASE line_key WHEN 'opening_tax_owed' THEN amount WHEN 'tax_collected' THEN amount WHEN 'other_changes' THEN amount WHEN 'tax_paid' THEN -amount WHEN 'closing_tax_owed' THEN -amount ELSE 0 END)
+  FROM get_sales_tax_report('91300000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') WHERE side = 'ledger'), 0.00, 'start plus collected plus other changes less paid is the end');
 
 -- Differences
 SELECT is(pg_temp.line('tax_register_less_ledger', 'difference'), '1.25', 'the register tax less the ledger tax');

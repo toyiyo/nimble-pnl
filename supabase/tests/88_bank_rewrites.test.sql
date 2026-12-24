@@ -106,7 +106,8 @@ SELECT is(pg_temp.state(), '60000.00/61000.00/900.00/60000.00/1200.00', 'the rep
 SELECT set_config('test.e', pg_temp.entries(), true);
 INSERT INTO bank_statement_uploads (id, restaurant_id, connected_bank_id, file_name, raw_file_url) VALUES ('88000000-0000-0000-0000-0000000000f7', '88000000-0000-0000-0000-0000000000a1', '88000000-0000-0000-0000-0000000000c1', 'test.pdf', 'test/test.pdf');
 UPDATE bank_transactions SET statement_upload_id='88000000-0000-0000-0000-0000000000f7' WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1';
-SELECT is(move_statement_upload('88000000-0000-0000-0000-0000000000f7', '88000000-0000-0000-0000-0000000000c2', true)->>'action', 'moved', 'the upload moves');
+SELECT is(move_statement_upload('88000000-0000-0000-0000-0000000000f7', '88000000-0000-0000-0000-0000000000c2', true,
+  move_statement_upload('88000000-0000-0000-0000-0000000000f7', '88000000-0000-0000-0000-0000000000c2')->>'token')->>'action', 'moved', 'the upload moves');
 SELECT isnt(pg_temp.entries(), current_setting('test.e'), 'the move posts new entries');
 SELECT is(pg_temp.state(), '60000.00/61000.00/900.00/60000.00/1200.00', 'the move keeps all three');
 SELECT is((SELECT count(*)::int FROM get_loan_payment_candidates('88000000-0000-0000-0000-0000000000a1')), 0, 'a payment with a new entry is not a candidate again');
@@ -127,7 +128,11 @@ SELECT throws_ok($$SELECT record_asset_purchase('88000000-0000-0000-0000-0000000
 -- a person ends the link, and the undo functions still work
 SELECT void_loan_payment((SELECT id FROM loan_payments WHERE bank_transaction_id='88000000-0000-0000-0000-000000000101'), 'x');
 SELECT is(pg_temp.state(), '61000.00/61000.00/300.00/61000.00/1200.00', 'the undo of a payment works after a new entry');
-SELECT is((SELECT automation_hold FROM bank_transactions WHERE id='88000000-0000-0000-0000-000000000101'), true, 'no rule takes the line after an undo');
+INSERT INTO categorization_rules (restaurant_id, rule_name, applies_to, description_pattern, description_match_type, category_id, priority, is_active, auto_apply)
+VALUES ('88000000-0000-0000-0000-0000000000a1', 'Lender rule', 'bank_transactions', 'TEST LENDER', 'contains', pg_temp.a('6050'), 9, true, true);
+SELECT pg_temp.bank('88000000-0000-0000-0000-000000000106', '2026-04-02', -20, 'TEST LENDER');
+SELECT * FROM apply_rules_to_bank_transactions_internal('88000000-0000-0000-0000-0000000000a1');
+SELECT is((SELECT string_agg(is_categorized::text, ',' ORDER BY id) FROM bank_transactions WHERE id IN ('88000000-0000-0000-0000-000000000101', '88000000-0000-0000-0000-000000000106')), 'false,true', 'a rule takes a new line, but not a line that the user opened again');
 SELECT categorize_bank_transaction('88000000-0000-0000-0000-000000000104'::uuid, pg_temp.a('6020'), NULL::text, NULL::text, NULL::uuid);
 SELECT is(pg_temp.state(), '61000.00/61000.00/0.00/61000.00/1200.00', 'a new category ends an interest payment');
 SELECT categorize_bank_transaction('88000000-0000-0000-0000-000000000103'::uuid, pg_temp.a('6050'), NULL::text, NULL::text, NULL::uuid);

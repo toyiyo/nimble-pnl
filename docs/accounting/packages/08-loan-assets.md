@@ -212,4 +212,5 @@ FAIL 88_loan_payments.test.sql        record "r" has no field "interest_months"
 3 of 8 files pass
 ```
 
-Green: 8 of 8 files pass. With 50,000 bank lines, the loan and asset lists take 12 to 98 ms.
+Green: 8 of 8 files pass, and 333 of 333 files on the combined branch. The rule test fails without the hold
+(`have: true,true`, `want: false,true`). With 50,000 bank lines, the loan and asset lists take 12 to 98 ms.

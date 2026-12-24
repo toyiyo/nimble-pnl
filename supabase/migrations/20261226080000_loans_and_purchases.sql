@@ -70,7 +70,7 @@ CREATE TABLE public.loan_payments (
   escrow              numeric(15,2) NOT NULL DEFAULT 0 CHECK (escrow >= 0),
   suggested_interest  numeric(15,2),
   -- The accounts of the parts: [{"account_id": uuid, "amount": n}].
-  parts               jsonb NOT NULL,
+  parts               jsonb NOT NULL DEFAULT '[]',
   -- monthly method: the months that the interest pays, and their last day.
   interest_months     integer,
   interest_through    date,
@@ -225,7 +225,7 @@ CREATE VIEW public.active_loan_payments WITH (security_invoker = true) AS
   WHERE CASE WHEN p.principal > 0 THEN p.principal = (
       SELECT x.net_debit FROM public.bank_line_active_lines x
       WHERE x.journal_entry_id = e.id AND x.account_id = l.liability_account_id)
-    ELSE NOT EXISTS (
+    ELSE p.parts <> '[]' AND NOT EXISTS (
       SELECT 1 FROM (
         SELECT q.account_id, sum(q.amount) AS amount
         FROM jsonb_to_recordset(p.parts) AS q(account_id uuid, amount numeric) GROUP BY q.account_id) w

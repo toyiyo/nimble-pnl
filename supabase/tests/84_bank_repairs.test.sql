@@ -1,6 +1,6 @@
 -- Previewed repairs. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(35);
+SELECT plan(39);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -28,6 +28,11 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
   ('84000000-0000-0000-0000-00000000ac09', '84000000-0000-0000-0000-0000000000a1', '3010', 'Inter-Account Transfer', 'equity', 'owners_equity', 'credit'),
   ('84000000-0000-0000-0000-00000000bc01', '84000000-0000-0000-0000-0000000000b1', '1000', 'Cash', 'asset', 'cash', 'debit')
 ON CONFLICT (restaurant_id, account_code) DO NOTHING;
+-- The migration adds these roles for the restaurants that exist before it.
+INSERT INTO ledger_account_roles (restaurant_id, role, qualifier, account_id) VALUES
+  ('84000000-0000-0000-0000-0000000000a1', 'transfer_clearing', '', '84000000-0000-0000-0000-00000000ac08'),
+  ('84000000-0000-0000-0000-0000000000a1', 'transfer_clearing', 'equity', '84000000-0000-0000-0000-00000000ac09')
+ON CONFLICT DO NOTHING;
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
   ('84000000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31', true, now());
 -- c1 checking, c2 savings, c3 card, c4 a disconnected row, c5 the shared PDF row
@@ -56,6 +61,13 @@ CREATE FUNCTION pg_temp.net_income() RETURNS numeric LANGUAGE sql AS $$
 CREATE FUNCTION pg_temp.active(p_type text) RETURNS integer LANGUAGE sql AS $$
   SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_temp.id('a1') AND reference_type = p_type
     AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL $$;
+-- The number of active entries that count one bank line.
+CREATE FUNCTION pg_temp.covers(p_n text) RETURNS integer LANGUAGE sql AS $$
+  SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_temp.id('a1')
+    AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL
+    AND ((reference_type = 'bank_transaction' AND reference_id = pg_temp.id(p_n))
+      OR (reference_type = 'bank_transfer' AND reference_id IN (
+            SELECT pg_temp.id(p_n) UNION SELECT transfer_pair_id FROM bank_transactions WHERE id = pg_temp.id(p_n)))) $$;
 CREATE FUNCTION pg_temp.entries() RETURNS integer LANGUAGE sql AS $$
   SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_temp.id('a1') $$;
 -- Run a query that returns one value. An error becomes {"error": code}, so
@@ -117,9 +129,6 @@ SELECT pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c1'), pg_temp.
 SELECT pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c2'), pg_temp.id('ac02'))$$);
 
 -- C17: the clearing repair. Two lines are one transfer. One line has no partner.
-INSERT INTO ledger_account_roles (restaurant_id, role, qualifier, account_id) VALUES
-  (pg_temp.id('a1'), 'transfer_clearing', '', pg_temp.id('ac08')), (pg_temp.id('a1'), 'transfer_clearing', 'equity', pg_temp.id('ac09'))
-ON CONFLICT DO NOTHING;
 SELECT pg_temp.line('0111', 'c1', '2026-03-08', -300);
 SELECT pg_temp.line('0112', 'c2', '2026-03-09', 300);
 SELECT pg_temp.line('0113', 'c1', '2026-03-12', -45);
@@ -150,6 +159,15 @@ SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e1'), pg_temp.
 SELECT is((SELECT connected_bank_id FROM bank_transactions WHERE id = pg_temp.id('0121')), pg_temp.id('c5'), 'the preview moves nothing');
 SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e1'), pg_temp.id('c3'), true)$$)->>'action', 'moved', 'the owner moves the upload to its account');
 SELECT is((SELECT connected_bank_id FROM bank_transactions WHERE id = pg_temp.id('0121')), pg_temp.id('c3'), 'the lines are in the correct account');
+
+-- C4: a transfer entry that used account 1000 for a bank with no link
+SELECT pg_temp.line('0131', 'c1', '2026-03-15', -9);
+SELECT is(pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0131'), pg_temp.id('c3'))$$)->>'action', 'posted', 'a transfer to a bank with no link uses account 1000');
+SELECT pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c3'), pg_temp.id('ac03'))$$);
+SELECT pg_temp.call($$SELECT apply_bank_ledger_repair(pg_temp.id('a1'), preview_bank_ledger_repair(pg_temp.id('a1'))->>'token', true)$$);
+SELECT is(pg_temp.bal('ac03'), 9.00, 'the repair moves that side of the transfer to the card');
+SELECT is(pg_temp.bal('ac00'), -7.00, 'account 1000 keeps only the closed month');
+SELECT is((SELECT count(*)::int FROM chart_of_accounts WHERE restaurant_id = pg_temp.id('a1') AND current_balance <> compute_account_balance(id)), 0, 'the cached account balances are current');
 
 -- C18: access
 SELECT pg_temp.sign_in('2');

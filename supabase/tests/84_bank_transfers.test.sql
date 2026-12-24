@@ -1,6 +1,6 @@
 -- Bank transfers. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(52);
+SELECT plan(54);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -28,6 +28,11 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
   ('84000000-0000-0000-0000-00000000ac09', '84000000-0000-0000-0000-0000000000a1', '3010', 'Inter-Account Transfer', 'equity', 'owners_equity', 'credit'),
   ('84000000-0000-0000-0000-00000000bc01', '84000000-0000-0000-0000-0000000000b1', '1000', 'Cash', 'asset', 'cash', 'debit')
 ON CONFLICT (restaurant_id, account_code) DO NOTHING;
+-- The migration adds these roles for the restaurants that exist before it.
+INSERT INTO ledger_account_roles (restaurant_id, role, qualifier, account_id) VALUES
+  ('84000000-0000-0000-0000-0000000000a1', 'transfer_clearing', '', '84000000-0000-0000-0000-00000000ac08'),
+  ('84000000-0000-0000-0000-0000000000a1', 'transfer_clearing', 'equity', '84000000-0000-0000-0000-00000000ac09')
+ON CONFLICT DO NOTHING;
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
   ('84000000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31', true, now());
 -- c1 checking, c2 savings, c3 card, c4 a disconnected row, c5 the shared PDF row
@@ -56,6 +61,13 @@ CREATE FUNCTION pg_temp.net_income() RETURNS numeric LANGUAGE sql AS $$
 CREATE FUNCTION pg_temp.active(p_type text) RETURNS integer LANGUAGE sql AS $$
   SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_temp.id('a1') AND reference_type = p_type
     AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL $$;
+-- The number of active entries that count one bank line.
+CREATE FUNCTION pg_temp.covers(p_n text) RETURNS integer LANGUAGE sql AS $$
+  SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_temp.id('a1')
+    AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL
+    AND ((reference_type = 'bank_transaction' AND reference_id = pg_temp.id(p_n))
+      OR (reference_type = 'bank_transfer' AND reference_id IN (
+            SELECT pg_temp.id(p_n) UNION SELECT transfer_pair_id FROM bank_transactions WHERE id = pg_temp.id(p_n)))) $$;
 CREATE FUNCTION pg_temp.entries() RETURNS integer LANGUAGE sql AS $$
   SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_temp.id('a1') $$;
 -- Run a query that returns one value. An error becomes {"error": code}, so
@@ -140,6 +152,9 @@ SELECT is(pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0125'), pg
 SELECT is(pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0125'), pg_temp.id('c1'))$$)->>'other_side_id', pg_temp.id('0124')::text, 'the answer names the other line');
 SELECT is(pg_temp.entries(), (SELECT n FROM before_join), 'it posts nothing');
 
+SELECT is(pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0125'), pg_temp.id('c1'), true)$$)->>'action', 'posted', 'the user can say that the lines are not the same transfer');
+SELECT pg_temp.call($$SELECT undo_bank_transfer(pg_temp.id('0125'), 'Test')$$);
+
 -- C9: a line that arrives after the join window
 SELECT pg_temp.line('0131', 'c1', '2026-03-01', -33);
 SELECT pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0131'), pg_temp.id('c2'))$$);
@@ -149,14 +164,23 @@ DELETE FROM before_join; INSERT INTO before_join SELECT pg_temp.entries();
 SELECT is(pg_temp.call($$SELECT accept_bank_transfer(pg_temp.id('0131'), pg_temp.id('0132'))$$)->>'action', 'joined', 'the user joins the late line');
 SELECT is(pg_temp.entries(), (SELECT n FROM before_join), 'the late line posts nothing');
 
--- One line, one count
-SELECT throws_ok($$SELECT categorize_bank_transaction(pg_temp.id('0101'), pg_temp.id('ac06'))$$, NULL, NULL, 'a transfer line cannot get a category');
-SELECT is(pg_temp.active('bank_transaction'), 1, 'only the card purchase has a category entry');
+-- C10: one line, one count. A writer can refuse or replace. It cannot add.
 SELECT pg_temp.line('0141', 'c2', '2026-03-28', 90);
 SELECT pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0141'), pg_temp.id('c1'))$$);
 SELECT pg_temp.line('0142', 'c1', '2026-05-20', -90);
-SELECT throws_ok($$SELECT mark_as_transfer(pg_temp.id('0142'), pg_temp.id('0141'))$$, NULL, NULL, 'mark_as_transfer refuses a line of an active transfer');
-SELECT throws_ok($$SELECT delete_bank_transaction(pg_temp.id('0141'), pg_temp.id('a1'))$$, 'LG010', NULL, 'the user cannot delete a transfer line');
+SELECT pg_temp.call($$SELECT mark_as_transfer(pg_temp.id('0142'), pg_temp.id('0141'))$$);
+SELECT is(pg_temp.covers('0141'), 1, 'mark_as_transfer on a line of a one-sided transfer adds no second entry');
+SELECT pg_temp.line('0161', 'c1', '2026-04-05', -12);
+SELECT pg_temp.line('0162', 'c2', '2026-04-06', 12);
+SELECT pg_temp.call($$SELECT accept_bank_transfer(pg_temp.id('0161'), pg_temp.id('0162'))$$);
+SELECT pg_temp.call($$SELECT categorize_bank_transaction(pg_temp.id('0162'), pg_temp.id('ac06'))$$);
+SELECT is(pg_temp.covers('0162'), 1, 'a category on a transfer line does not count the line twice');
+SELECT ok((SELECT is_transfer = (pg_temp.covers('0161') = 1) FROM bank_transactions WHERE id = pg_temp.id('0161')), 'the other line is a transfer with an entry, or it is in the review list');
+SELECT pg_temp.line('0163', 'c1', '2026-04-08', -13);
+SELECT pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0163'), pg_temp.id('c3'))$$);
+SELECT is(pg_temp.covers('0163'), 1, 'the one-sided transfer has an entry');
+SELECT delete_bank_transaction(pg_temp.id('0163'), pg_temp.id('a1'));
+SELECT is(pg_temp.covers('0163'), 0, 'a deleted line leaves no transfer entry');
 
 -- C11: undo
 SELECT is(pg_temp.call($$SELECT undo_bank_transfer(pg_temp.id('0122'), 'Wrong account')$$)->>'action', 'undone', 'the user undoes the transfer from either line');

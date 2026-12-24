@@ -1,0 +1,210 @@
+-- Review tools for bank lines: undo of an exclude, possible duplicates, and
+-- the match of an open expense.
+-- Design: docs/accounting/packages/04-bank-accounts.md.
+-- Model: specs/tla/ledger-bank-transfers/LedgerExpenseMatch.tla.
+
+-- ---------------------------------------------------------------------------
+-- 1. Undo of an exclude
+-- ---------------------------------------------------------------------------
+
+-- The exclude keeps the category and the split on the row and reverses the
+-- entry. The undo posts the lines of that entry again. The bank line uses the
+-- current link of the bank.
+CREATE FUNCTION public.undo_exclude_bank_transaction(p_transaction_id uuid)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_restaurant uuid;
+  v_line       bank_transactions%ROWTYPE;
+  v_entry      journal_entries%ROWTYPE;
+  v_lines      jsonb;
+  v_posted     jsonb;
+BEGIN
+  SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id;
+  IF v_restaurant IS NULL THEN
+    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG010';
+  END IF;
+  PERFORM ledger_assert_access(v_restaurant);
+  SELECT * INTO v_line FROM bank_transactions WHERE id = p_transaction_id FOR UPDATE;
+  IF v_line.excluded_reason IS NULL THEN
+    RETURN jsonb_build_object('action', 'unchanged');
+  END IF;
+
+  UPDATE bank_transactions SET excluded_reason = NULL, updated_at = now() WHERE id = v_line.id;
+
+  IF v_line.is_categorized AND v_line.amount <> 0 THEN
+    IF v_line.category_id IS NOT NULL THEN
+      -- One category. The brand comes from the last entry.
+      SELECT jsonb_agg(jsonb_build_object('account_id', v_line.category_id,
+               'debit', greatest(-v_line.amount, 0), 'credit', greatest(v_line.amount, 0)))
+      INTO v_lines;
+    END IF;
+
+    SELECT je.* INTO v_entry
+    FROM ledger_history h
+    JOIN journal_entries je ON je.id = h.entity_id
+    WHERE h.restaurant_id = v_restaurant AND h.event_type = 'reversed' AND h.entity_type = 'journal_entry'
+      AND je.reference_type = 'bank_transaction' AND je.reference_id = v_line.id
+    ORDER BY h.id DESC LIMIT 1;
+
+    IF v_entry.id IS NOT NULL THEN
+      v_lines := COALESCE((
+        WITH bank_line AS (
+          SELECT l.id FROM journal_entry_lines l
+          WHERE l.journal_entry_id = v_entry.id
+            AND l.debit_amount - l.credit_amount = v_line.amount
+            AND l.account_id IN (SELECT bank_prior_ledger_accounts(v_line.connected_bank_id))
+          LIMIT 1)
+        SELECT jsonb_agg(jsonb_build_object('account_id', l.account_id, 'debit', l.debit_amount,
+                 'credit', l.credit_amount, 'description', l.description, 'segment_id', l.segment_id))
+        FROM journal_entry_lines l
+        WHERE l.journal_entry_id = v_entry.id AND EXISTS (SELECT 1 FROM bank_line)
+          AND l.id NOT IN (SELECT id FROM bank_line)
+        -- An older category change can leave a different category here.
+        HAVING v_line.category_id IS NULL OR bool_or(l.account_id = v_line.category_id)), v_lines);
+    END IF;
+    IF v_lines IS NULL THEN
+      RAISE EXCEPTION 'The earlier entry of this line is not clear. Clear the category, then undo the exclude'
+        USING ERRCODE = 'LG006';
+    END IF;
+    v_posted := post_bank_transaction_entry(v_line.id, v_lines, v_entry.description);
+  END IF;
+
+  PERFORM log_ledger_event(v_restaurant, 'exclude_undone', 'bank_transaction', v_line.id,
+    jsonb_build_object('excluded_reason', v_line.excluded_reason), NULL);
+  RETURN jsonb_build_object('action', 'restored', 'journal_entry_id', v_posted->'journal_entry_id');
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- 2. Possible duplicates
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.bank_transactions ADD COLUMN duplicate_dismissed_at timestamptz;
+COMMENT ON COLUMN public.bank_transactions.duplicate_dismissed_at IS
+  'The user said that this line is not a duplicate. A new line with the same data shows the group again.';
+
+-- Lines with the same account, amount and local date. A group shows when one
+-- of its lines is not dismissed.
+CREATE FUNCTION public.get_possible_duplicate_bank_lines(p_restaurant_id uuid, p_limit integer DEFAULT 200)
+RETURNS TABLE (group_key text, bank_transaction_id uuid, bank_name text, entry_date date,
+               amount numeric, description text, is_categorized boolean, source text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
+  RETURN QUERY
+  WITH candidates AS (
+    SELECT t.id, b.institution_name, t.amount, t.description, t.is_categorized, t.source, t.duplicate_dismissed_at,
+           bank_txn_entry_day(t.transaction_date, r.timezone) AS entry_day,
+           COALESCE(b.ledger_account_id, b.id) AS account_key
+    FROM bank_transactions t
+    JOIN restaurants r ON r.id = t.restaurant_id
+    JOIN connected_banks b ON b.id = t.connected_bank_id
+    WHERE t.restaurant_id = p_restaurant_id AND t.excluded_reason IS NULL AND t.amount <> 0
+  ), grouped AS (
+    SELECT c.*, count(*) OVER w AS lines, count(c.duplicate_dismissed_at) OVER w AS dismissed
+    FROM candidates c
+    WINDOW w AS (PARTITION BY c.account_key, c.amount, c.entry_day)
+  )
+  SELECT md5(concat_ws('|', g.account_key, g.amount, g.entry_day)), g.id, g.institution_name, g.entry_day,
+         g.amount, g.description, g.is_categorized, g.source
+  FROM grouped g
+  WHERE g.lines > 1 AND g.dismissed < g.lines
+  ORDER BY g.entry_day DESC, 1, g.id
+  LIMIT p_limit;
+END $$;
+
+CREATE FUNCTION public.dismiss_duplicate_bank_lines(p_transaction_ids uuid[])
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_restaurant uuid;
+  v_count      integer;
+BEGIN
+  FOR v_restaurant IN SELECT DISTINCT restaurant_id FROM bank_transactions WHERE id = ANY (p_transaction_ids) LOOP
+    PERFORM ledger_assert_access(v_restaurant);
+  END LOOP;
+  UPDATE bank_transactions SET duplicate_dismissed_at = now()
+  WHERE id = ANY (p_transaction_ids);
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN jsonb_build_object('dismissed', v_count);
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- 3. Match an open expense to a bank line
+-- ---------------------------------------------------------------------------
+
+-- One transaction does the full match. Lock order: the expense, then the bank
+-- line. This is the order of auto_link_pending_outflows_internal.
+CREATE FUNCTION public.confirm_pending_outflow_match(p_pending_outflow_id uuid, p_bank_transaction_id uuid)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_restaurant uuid;
+  v_expense    pending_outflows%ROWTYPE;
+  v_line       bank_transactions%ROWTYPE;
+  v_notes      text;
+  v_category   uuid;
+BEGIN
+  SELECT restaurant_id INTO v_restaurant FROM pending_outflows WHERE id = p_pending_outflow_id;
+  IF v_restaurant IS NULL THEN
+    RAISE EXCEPTION 'Expense not found' USING ERRCODE = 'LG010';
+  END IF;
+  PERFORM ledger_assert_access(v_restaurant);
+  PERFORM ledger_assert_access(v_restaurant, 'edit:pending_outflows');
+  SELECT * INTO v_expense FROM pending_outflows WHERE id = p_pending_outflow_id FOR UPDATE;
+  SELECT * INTO v_line FROM bank_transactions
+  WHERE id = p_bank_transaction_id AND restaurant_id = v_restaurant FOR UPDATE;
+  IF v_line.id IS NULL THEN
+    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG010';
+  END IF;
+
+  IF v_expense.status = 'cleared' AND v_expense.linked_bank_transaction_id = v_line.id THEN
+    RETURN jsonb_build_object('action', 'unchanged', 'categorized', v_line.is_categorized);
+  END IF;
+  IF v_expense.status NOT IN ('pending', 'stale_30', 'stale_60', 'stale_90')
+     OR v_expense.linked_bank_transaction_id IS NOT NULL THEN
+    RAISE EXCEPTION 'This expense is already matched or voided. Refresh the list and try again.' USING ERRCODE = 'LG010';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pending_outflows WHERE linked_bank_transaction_id = v_line.id) THEN
+    RAISE EXCEPTION 'A different expense is already matched to this transaction' USING ERRCODE = 'LG010';
+  END IF;
+  IF v_line.is_transfer OR v_line.is_split OR v_line.excluded_reason IS NOT NULL OR v_line.amount >= 0 THEN
+    RAISE EXCEPTION 'This transaction is a transfer, a split, a deposit, or excluded and cannot be matched here.'
+      USING ERRCODE = 'LG010';
+  END IF;
+
+  -- A retry of an older match can hold the notes already.
+  v_notes := CASE
+    WHEN v_line.notes IS NOT NULL AND v_expense.notes IS NOT NULL AND strpos(v_line.notes, v_expense.notes) > 0
+      THEN v_line.notes
+    ELSE NULLIF(concat_ws(E'\n\n', v_line.notes, v_expense.notes), '') END;
+
+  IF v_expense.category_id IS NOT NULL AND v_expense.category_id IS DISTINCT FROM v_line.category_id THEN
+    PERFORM categorize_bank_transaction(v_line.id, v_expense.category_id, v_notes, NULL::text, NULL::uuid);
+  END IF;
+  v_category := COALESCE(v_expense.category_id, v_line.category_id);
+
+  UPDATE bank_transactions
+  SET notes = v_notes, matched_at = now(), matched_by = auth.uid(),
+      expense_invoice_upload_id = COALESCE(
+        (SELECT id FROM expense_invoice_uploads
+         WHERE pending_outflow_id = v_expense.id AND restaurant_id = v_restaurant
+         ORDER BY created_at LIMIT 1), expense_invoice_upload_id),
+      updated_at = now()
+  WHERE id = v_line.id;
+  UPDATE pending_outflows
+  SET status = 'cleared', linked_bank_transaction_id = v_line.id, cleared_at = now(),
+      category_id = v_category, updated_at = now()
+  WHERE id = v_expense.id;
+  RETURN jsonb_build_object('action', 'matched', 'categorized', v_category IS NOT NULL);
+END $$;
+
+DO $$
+DECLARE f regprocedure;
+BEGIN
+  FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
+           WHERE p.pronamespace = 'public'::regnamespace
+             AND p.proname IN ('undo_exclude_bank_transaction', 'get_possible_duplicate_bank_lines',
+                               'dismiss_duplicate_bank_lines', 'confirm_pending_outflow_match')
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon', f);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated, service_role', f);
+  END LOOP;
+END $$;

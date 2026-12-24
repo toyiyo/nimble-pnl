@@ -87,9 +87,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
 $$;
 
 -- The loans at p_end: one row for each loan, then one row for each loan account
--- with the difference to the ledger. The functions come from package 8. The
--- balances come from get_loan_activity, because get_loans has the balance of
--- the current day.
+-- with the difference to the ledger. get_loans gives the balance on a past date,
+-- and it has a draw until the date of its reversal.
 CREATE FUNCTION public.tax_package_loans(p_restaurant_id uuid, p_start date, p_end date)
 RETURNS TABLE (is_available boolean, reason text, rows jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -103,32 +102,27 @@ BEGIN
     RETURN;
   END IF;
 
+  -- The amount borrowed is the change of the balance plus the principal paid. It
+  -- has the opening balance of a new loan and the reversal of a draw.
   WITH l AS MATERIALIZED (
-    SELECT g.loan_id, g.lender, g.liability_account_id, g.start_date, g.annual_rate_pct, x.*
-    FROM get_loans(p_restaurant_id) g
-    CROSS JOIN LATERAL (
-      SELECT count(*) AS n,
-             (array_agg(a.balance ORDER BY a.o DESC) FILTER (WHERE a.activity_date < p_start))[1] AS start_balance,
-             (array_agg(a.balance ORDER BY a.o DESC))[1] AS end_balance,
-             sum(a.principal) FILTER (WHERE a.activity_date >= p_start AND a.kind <> 'payment') AS borrowed,
-             sum(a.principal) FILTER (WHERE a.activity_date >= p_start AND a.kind = 'payment') AS principal_paid,
-             sum(a.interest) FILTER (WHERE a.activity_date >= p_start) AS interest_paid
-      FROM get_loan_activity(g.loan_id) WITH ORDINALITY
-        AS a(activity_id, kind, activity_date, description, amount, interest, principal, fees, escrow, split_source,
-             has_bank_line, journal_entry_id, balance, o)
-      WHERE a.activity_date <= p_end) x
-    WHERE x.n > 0 OR g.start_date <= p_end
+    SELECT e.loan_id, e.lender, e.liability_account_id, e.start_date, e.annual_rate_pct,
+           COALESCE(b.principal_balance, 0) AS start_balance, e.principal_balance AS end_balance,
+           e.principal_balance - COALESCE(b.principal_balance, 0) + e.principal_paid - COALESCE(b.principal_paid, 0) AS borrowed,
+           e.principal_paid - COALESCE(b.principal_paid, 0) AS principal_paid,
+           e.interest_paid - COALESCE(b.interest_paid, 0) AS interest_paid
+    FROM get_loans(p_restaurant_id, p_end) e
+    LEFT JOIN get_loans(p_restaurant_id, p_start - 1) b ON b.loan_id = e.loan_id
   ), accounts AS (
     SELECT c.account_code, c.account_name, s.balance AS register, COALESCE(t.credit_balance - t.debit_balance, 0) AS ledger
-    FROM (SELECT liability_account_id AS id, COALESCE(sum(end_balance), 0) AS balance FROM l GROUP BY 1) s
+    FROM (SELECT liability_account_id AS id, sum(end_balance) AS balance FROM l GROUP BY 1) s
     JOIN chart_of_accounts c ON c.id = s.id
     LEFT JOIN get_trial_balance(p_restaurant_id, p_end) t ON t.account_id = s.id
   ), lines AS (
     SELECT 0 AS k, l.start_date::text || l.lender || l.loan_id AS o, jsonb_build_object(
       'line_type', 'loan', 'lender', l.lender, 'account_name', c.account_name, 'start_date', l.start_date,
-      'annual_rate_pct', l.annual_rate_pct, 'start_balance', COALESCE(l.start_balance, 0), 'borrowed', COALESCE(l.borrowed, 0),
-      'principal_paid', COALESCE(l.principal_paid, 0), 'interest_paid', COALESCE(l.interest_paid, 0),
-      'end_balance', COALESCE(l.end_balance, 0)) AS v
+      'annual_rate_pct', l.annual_rate_pct, 'start_balance', l.start_balance, 'borrowed', l.borrowed,
+      'principal_paid', l.principal_paid, 'interest_paid', l.interest_paid,
+      'end_balance', l.end_balance) AS v
     FROM l JOIN chart_of_accounts c ON c.id = l.liability_account_id
     UNION ALL
     SELECT 1, a.account_code, jsonb_build_object('line_type', 'account', 'account_name', a.account_name,

@@ -171,9 +171,11 @@ The tax year is in the URL. The tabs use Radix `Tabs` with `activationMode="manu
 
 ### Sections that other packages supply
 
-`tax_package_loans` calls `get_loans` and `get_loan_activity` of package 8. It has one row
-for each loan with the balance at the start, the new borrowing, the payments and the
-balance at the end. One row for each loan account shows the difference to the ledger.
+`tax_package_loans` calls `get_loans` of package 8 for the end of the year and for the day
+before its start. It has one row for each loan with the balance at the start, the amount
+borrowed, the payments and the balance at the end. If a user undoes a draw, the reversal
+subtracts from the amount borrowed in the year of the reversal. One row for each loan
+account shows the difference to the ledger.
 Test: `91_tax_package_loans.test.sql`.
 
 `tax_package_reconciliations` calls the functions of package 6. It has one row for each

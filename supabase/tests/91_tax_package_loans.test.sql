@@ -1,6 +1,6 @@
 -- The loan balances in the tax package (functions of package 8).
 BEGIN;
-SELECT plan(8);
+SELECT plan(11);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('91700000-0000-0000-0000-000000000001', 'loan-owner@example.com'), ('91700000-0000-0000-0000-000000000002', 'loan-preparer@example.com');
 INSERT INTO restaurants (id, name) VALUES ('91700000-0000-0000-0000-0000000000a1', 'Loan A');
@@ -50,5 +50,20 @@ SELECT is((SELECT (r->>'ledger_balance')::numeric FROM pg_temp.section() WHERE r
   (SELECT credit_balance - debit_balance FROM get_trial_balance('91700000-0000-0000-0000-0000000000a1', '2025-12-31') WHERE account_code = '2700'), 'the ledger balance equals the trial balance');
 SELECT is((SELECT (r->>'end_balance')::numeric || '|' || (r->>'difference')::numeric FROM pg_temp.section() WHERE r->>'line_type' = 'account'), '11500.00|0.00', 'each loan account shows the difference to the ledger');
 SELECT is((SELECT (m->>'row_count')::int FROM pg_temp.section() LIMIT 1), 2, 'the manifest has the row count');
+
+-- A draw of this year that the user undoes with a date in the next year. The
+-- ledger has the debt at the end of this year, and the reversal in the next year.
+SELECT pg_temp.act_as(1);
+SELECT record_loan_disbursement('91700000-0000-0000-0000-0000000000f1', '91700000-0000-0000-0000-0000000000d3', '2025-06-01', '[{"account_id":"91700000-0000-0000-0000-00000000ac01","amount":3000}]');
+SELECT void_loan_disbursement('91700000-0000-0000-0000-0000000000d3', 'test', '2026-01-15');
+SELECT pg_temp.act_as(2);
+SELECT create_tax_package('91700000-0000-0000-0000-0000000000a1', '2025-01-01', '2025-12-31');
+CREATE FUNCTION pg_temp.loan_row() RETURNS text LANGUAGE sql AS $$
+  SELECT concat_ws('|', round((r->>'start_balance')::numeric), round((r->>'borrowed')::numeric), round((r->>'principal_paid')::numeric), round((r->>'interest_paid')::numeric), round((r->>'end_balance')::numeric))
+  FROM pg_temp.section() WHERE r->>'line_type' = 'loan' AND r->>'lender' = 'Test Lender' $$;
+SELECT is(pg_temp.loan_row(), '10000|5000|500|50|14500', 'a draw counts at the end of the year when its reversal is in the next year');
+SELECT is((SELECT (r->>'end_balance')::numeric || '|' || (r->>'difference')::numeric FROM pg_temp.section() WHERE r->>'line_type' = 'account'), '14500.00|0.00', 'and the loan account agrees with the ledger');
+SELECT create_tax_package('91700000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-12-31');
+SELECT is(pg_temp.loan_row(), '14500|-3000|500|40|11000', 'the next year starts at that balance and has the reversal');
 SELECT * FROM finish();
 ROLLBACK;

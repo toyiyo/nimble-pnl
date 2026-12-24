@@ -78,11 +78,35 @@ SELECT lives_ok($$
         UNION ALL SELECT to_undo, '86c00000-0000-0000-0000-00000000ac03' FROM rec) x $$, 'the lines clear');
 SELECT lives_ok($$SELECT finish_bank_reconciliation(to_undo) FROM rec$$, 'one reconciliation completes before the close');
 
+-- Package 2: a sales day with a sale, and a card deposit with its match.
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  ('86c00000-0000-0000-0000-00000000ac08', '86c00000-0000-0000-0000-0000000000a1', '1290', 'Test Card Receivable', 'asset', 'accounts_receivable', 'debit');
+INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES
+  ('86c00000-0000-0000-0000-0000000000a1', 'sales', '86c00000-0000-0000-0000-00000000ac06'),
+  ('86c00000-0000-0000-0000-0000000000a1', 'card_receivable', '86c00000-0000-0000-0000-00000000ac08'),
+  ('86c00000-0000-0000-0000-0000000000a1', 'card_fees', '86c00000-0000-0000-0000-00000000ac05');
+INSERT INTO pos_tender_kinds (restaurant_id, pos_source, tender_name, kind) VALUES ('86c00000-0000-0000-0000-0000000000a1', 'manual', '', 'card');
+SELECT save_sales_posting_settings('86c00000-0000-0000-0000-0000000000a1', '2025-03-01', 0);
+INSERT INTO unified_sales (restaurant_id, pos_system, external_order_id, external_item_id, item_name, total_price, sale_date)
+VALUES ('86c00000-0000-0000-0000-0000000000a1', 'manual', 'o86c', 'i86c', 'Test Pretzel', 100, '2025-03-10');
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount)
+VALUES ('86c00000-0000-0000-0000-000000000160', '86c00000-0000-0000-0000-0000000000a1', '86c00000-0000-0000-0000-0000000000c1', 'tx_86c_60', '2025-03-11 12:00+00', 'card deposit', 97);
+INSERT INTO deposit_match_rules (id, restaurant_id, pos_source, rail, connected_bank_id, settlement, lag_days_min, lag_days_max, fee_pct_min, fee_pct_max, source_config) VALUES
+  ('86c00000-0000-0000-0000-0000000000d1', '86c00000-0000-0000-0000-0000000000a1', 'toast', 'card', '86c00000-0000-0000-0000-0000000000c1', 'net', 1, 3, 1, 4, '{"card_payment_type":"CREDIT"}');
+INSERT INTO deposit_match_items (id, restaurant_id, rule_id, business_date, expected_amount, received_amount, fee_amount, status) VALUES
+  ('86c00000-0000-0000-0000-0000000000d2', '86c00000-0000-0000-0000-0000000000a1', '86c00000-0000-0000-0000-0000000000d1', '2025-03-10', 100, 97, 3, 'matched_net');
+INSERT INTO deposit_match_links (item_id, bank_transaction_id, restaurant_id, allocated_amount, state, method) VALUES
+  ('86c00000-0000-0000-0000-0000000000d2', '86c00000-0000-0000-0000-000000000160', '86c00000-0000-0000-0000-0000000000a1', 97, 'confirmed', 'auto');
+
 -- ---------------------------------------------------------------------------
 -- One call for each posting function
 -- ---------------------------------------------------------------------------
 CREATE TEMP TABLE cases (fn text PRIMARY KEY, call text NOT NULL);
 INSERT INTO cases VALUES
+  ('_post_pos_sales_day(uuid,date,text,text)',
+   $$SELECT _post_pos_sales_day('86c00000-0000-0000-0000-0000000000a1','2025-03-10','manual','user')$$),
+  ('_post_card_deposit(uuid,text)',
+   $$SELECT _post_card_deposit('86c00000-0000-0000-0000-000000000160','user')$$),
   ('post_journal_entry(uuid,date,text,jsonb,text,uuid,text,text,text,boolean)',
    $$SELECT post_journal_entry('86c00000-0000-0000-0000-0000000000a1','2025-03-15','x',pg_temp.l('ac05','ac01',7),'test')$$),
   ('replace_journal_entry(uuid,date,text,jsonb,text,uuid,text,text,text,text,boolean)',

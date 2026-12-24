@@ -145,6 +145,8 @@ Use disposal to record that an asset has been sold, scrapped, or otherwise retir
    - **Notes (Optional)** — reason for disposal, buyer name, or other details.
 4. Click **Dispose Asset** to confirm. This action cannot be undone.
 
+The disposal does not change your books. A warning shows on the page. Make a journal entry, then click **Link entry** in the warning and select it.
+
 ## Delete an asset record
 
 When you delete an asset, its photos go too. You cannot delete an asset that has entries in the books. Dispose of it instead.

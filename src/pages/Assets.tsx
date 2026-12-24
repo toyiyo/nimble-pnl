@@ -33,6 +33,7 @@ import { useAssets } from '@/hooks/useAssets';
 import { useAssetsDueCount } from '@/hooks/useMonthlyEntries';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { DisposalWarnings } from '@/components/assets/DisposalWarnings';
 import { LoansPanel } from '@/components/loans/LoansPanel';
 import { AssetReviewPanel } from '@/components/assets/AssetReviewPanel';
 import { MonthlyEntriesPanel } from '@/components/assets/MonthlyEntriesPanel';
@@ -296,6 +297,8 @@ export default function Assets() {
       )}
 
       <TabsContent value="equipment" className="space-y-6">
+      {restaurantId && canViewBooks && <DisposalWarnings restaurantId={restaurantId} canEdit={canEditAssets} />}
+
       {/* Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <MetricCard

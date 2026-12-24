@@ -109,8 +109,8 @@ SELECT is((SELECT count(*)::int FROM pg_proc p WHERE pronamespace='public'::regn
    AND proname IN ('save_loan','record_loan_disbursement','void_loan_disbursement','get_loans','get_loan_activity','get_loan_payment_candidates',
      'suggest_loan_payment_split','record_loan_payment','void_loan_payment','record_asset_purchase','get_asset_ledger_status',
      'get_accumulated_depreciation_purchases','save_amortization_schedule','stop_amortization_schedule','get_amortization_schedules',
-     'get_monthly_entries','get_monthly_entry_summary','count_assets_due','undo_monthly_entry','search_bank_lines','run_monthly_entries','set_monthly_entries_auto','set_asset_depreciation_basis')
-   AND has_function_privilege('authenticated', p.oid, 'execute') AND NOT has_function_privilege('anon', p.oid, 'execute')), 23, 'each client function is open to signed-in users only');
+     'get_monthly_entries','get_monthly_entry_summary','count_assets_due','undo_monthly_entry','search_bank_lines','get_asset_register','get_asset_disposal_entries','resolve_asset_disposal','run_monthly_entries','set_monthly_entries_auto','set_asset_depreciation_basis')
+   AND has_function_privilege('authenticated', p.oid, 'execute') AND NOT has_function_privilege('anon', p.oid, 'execute')), 26, 'each client function is open to signed-in users only');
 
 SELECT pg_temp.login(1);
 -- a draw into the bank: undo, then record it again with a new id

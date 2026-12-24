@@ -124,6 +124,14 @@ REVOKE INSERT, UPDATE, DELETE, TRUNCATE
 -- 2. Helpers. Clients cannot call them.
 -- ---------------------------------------------------------------------------
 
+-- An asset account that lowers a different asset account. Some restaurants made
+-- such an account with a different subtype, so the credit balance counts too.
+CREATE FUNCTION public.is_accumulated_account(p_account chart_of_accounts)
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT p_account.account_type = 'asset' AND (
+    p_account.account_subtype IS NOT DISTINCT FROM 'accumulated_depreciation' OR p_account.normal_balance = 'credit');
+$$;
+
 -- Check that an account is active, is in the restaurant and has a permitted
 -- type. An accumulated depreciation account is never correct here.
 CREATE FUNCTION public.ledger_check_account(
@@ -134,10 +142,9 @@ BEGIN
     RAISE EXCEPTION 'Select an account for %', p_job USING ERRCODE = 'LG007';
   END IF;
   IF NOT EXISTS (
-    SELECT 1 FROM chart_of_accounts
-    WHERE id = p_account_id AND restaurant_id = p_restaurant_id AND is_active
-      AND account_type::text = ANY (p_types)
-      AND account_subtype::text IS DISTINCT FROM 'accumulated_depreciation'
+    SELECT 1 FROM chart_of_accounts c
+    WHERE c.id = p_account_id AND c.restaurant_id = p_restaurant_id AND c.is_active
+      AND c.account_type::text = ANY (p_types) AND NOT is_accumulated_account(c)
   ) THEN
     RAISE EXCEPTION 'The account for % is not correct. Use an active account of the type: %',
       p_job, array_to_string(p_types, ', ') USING ERRCODE = 'LG004';
@@ -597,7 +604,8 @@ END $$;
 -- 6. Loan lists
 -- ---------------------------------------------------------------------------
 
-CREATE FUNCTION public.get_loans(p_restaurant_id uuid)
+-- p_as_of: the balances at the end of that day. Empty: all entries.
+CREATE FUNCTION public.get_loans(p_restaurant_id uuid, p_as_of date DEFAULT NULL)
 RETURNS TABLE (
   loan_id uuid, lender text, liability_account_id uuid, interest_account_id uuid, fee_account_id uuid,
   escrow_account_id uuid, start_date date, annual_rate_pct numeric, interest_method text, payment_amount numeric,
@@ -607,6 +615,8 @@ RETURNS TABLE (
   ledger_balance numeric, loans_on_account integer)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 #variable_conflict use_column
+DECLARE
+  v_as_of date := COALESCE(p_as_of, 'infinity');
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
   RETURN QUERY
@@ -617,29 +627,30 @@ BEGIN
          p.last_date, s.payment_date, s.statement_balance, s.statement_balance - s.balance_then,
          COALESCE(g.balance, 0), g.loans
   FROM loans l
-  LEFT JOIN LATERAL (SELECT sum(x.amount) AS balance FROM loan_principal_changes x WHERE x.loan_id = l.id) c ON true
+  LEFT JOIN LATERAL (SELECT sum(x.amount) AS balance FROM loan_principal_changes x WHERE x.loan_id = l.id AND x.change_date <= v_as_of) c ON true
   LEFT JOIN LATERAL (
     SELECT sum(x.principal_amount) AS drawn FROM loan_disbursements x
     JOIN journal_entries e ON e.id = x.journal_entry_id AND e.reversed_by_entry_id IS NULL
-    WHERE x.loan_id = l.id) d ON true
+    WHERE x.loan_id = l.id AND x.disbursement_date <= v_as_of) d ON true
   LEFT JOIN LATERAL (
     SELECT sum(x.principal) AS principal, sum(x.interest) AS interest, max(x.payment_date) AS last_date
     FROM loan_payments x
     JOIN journal_entries e ON e.id = x.journal_entry_id AND e.reversed_by_entry_id IS NULL
-    WHERE x.loan_id = l.id) p ON true
+    WHERE x.loan_id = l.id AND x.payment_date <= v_as_of) p ON true
   LEFT JOIN LATERAL (
     SELECT x.payment_date, x.statement_balance,
            (SELECT sum(y.amount) FROM loan_principal_changes y
             WHERE y.loan_id = l.id AND y.change_date <= x.payment_date) AS balance_then
     FROM loan_payments x
     JOIN journal_entries e ON e.id = x.journal_entry_id AND e.reversed_by_entry_id IS NULL
-    WHERE x.loan_id = l.id AND x.statement_balance IS NOT NULL
+    WHERE x.loan_id = l.id AND x.statement_balance IS NOT NULL AND x.payment_date <= v_as_of
     ORDER BY x.payment_date DESC, x.created_at DESC LIMIT 1) s ON true
   LEFT JOIN LATERAL (
     SELECT (SELECT sum(jl.credit_amount - jl.debit_amount) FROM journal_entry_lines jl
-            WHERE jl.account_id = l.liability_account_id) AS balance,
+            JOIN journal_entries je ON je.id = jl.journal_entry_id
+            WHERE jl.account_id = l.liability_account_id AND je.entry_date <= v_as_of) AS balance,
            (SELECT count(*)::integer FROM loans o WHERE o.liability_account_id = l.liability_account_id) AS loans) g ON true
-  WHERE l.restaurant_id = p_restaurant_id
+  WHERE l.restaurant_id = p_restaurant_id AND l.start_date <= v_as_of
   ORDER BY l.status, l.start_date, l.id;
 END $$;
 
@@ -818,9 +829,9 @@ BEGIN
    AND c.restaurant_id = bt.restaurant_id
   LEFT JOIN chart_of_accounts parent
     ON parent.id = c.parent_account_id AND parent.restaurant_id = bt.restaurant_id AND parent.account_type = 'asset' AND parent.is_active
-   AND parent.account_subtype IS DISTINCT FROM 'accumulated_depreciation'
+   AND NOT is_accumulated_account(parent)
   WHERE bt.restaurant_id = p_restaurant_id AND bt.amount < 0 AND bt.excluded_reason IS NULL
-    AND c.account_subtype = 'accumulated_depreciation'
+    AND is_accumulated_account(c)
   ORDER BY bt.transaction_date, bt.id, s.id;
 END $$;
 
@@ -829,7 +840,7 @@ DECLARE f regprocedure;
 BEGIN
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace
-             AND p.proname IN ('ledger_check_account', 'ledger_set_bank_line_parts', 'loan_year_fraction')
+             AND p.proname IN ('is_accumulated_account', 'ledger_check_account', 'ledger_set_bank_line_parts', 'loan_year_fraction')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f);

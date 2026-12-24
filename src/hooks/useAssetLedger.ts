@@ -40,6 +40,49 @@ export function useBankLineSearch(restaurantId: string, { direction, search, amo
   });
 }
 
+export type DisposalWarning = Functions['get_asset_register']['Returns'][number];
+
+/** Disposed assets that have no journal entry. A disposal posts no entry. */
+export function useDisposalWarnings(restaurantId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['disposal-warnings', restaurantId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .rpc('get_asset_register', { p_restaurant_id: restaurantId ?? '' })
+        .eq('needs_disposal_entry', true)
+        .order('disposal_date');
+      if (error) throw error;
+      return data;
+    },
+    enabled: enabled && !!restaurantId,
+    staleTime: 30000,
+  });
+}
+
+/** The journal entries that credit the account of a disposed asset. */
+export function useDisposalEntries(assetId: string) {
+  return useQuery({
+    queryKey: ['disposal-entries', assetId],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_asset_disposal_entries', { p_asset_id: assetId });
+      if (error) throw error;
+      return data;
+    },
+    staleTime: 30000,
+  });
+}
+
+/** Link the journal entry of a disposal. No entry id: the books never had this asset. */
+export function useResolveDisposal() {
+  return useLedgerMutation({
+    run: async ({ assetId, entryId }: { assetId: string; entryId?: string }) => {
+      const { error } = await supabase.rpc('resolve_asset_disposal', { p_asset_id: assetId, p_entry_id: entryId });
+      if (error) throw error;
+    },
+    success: () => ({ title: 'Disposal complete' }),
+  });
+}
+
 /** The part of each asset cost that has a purchase entry. */
 export function useAssetLedgerStatus(restaurantId: string) {
   return useQuery({

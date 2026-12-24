@@ -131,6 +131,24 @@ test('the owner records a loan, splits a payment and posts an allowance month', 
   await page.getByRole('button', { name: 'Post purchase' }).click();
   await expect(page.getByText('Each asset has a purchase entry.')).toBeVisible();
 
+  // a disposal shows a warning until the owner links an entry
+  const service = getServiceRoleClient();
+  const { data: oven } = await service.from('assets').select('id, asset_account_id').eq('restaurant_id', restaurantId).single();
+  await service.from('assets').update({ status: 'disposed', disposal_date: '2026-03-10' }).eq('id', oven!.id);
+  const { data: rent } = await service.from('chart_of_accounts').select('id').eq('restaurant_id', restaurantId).eq('account_code', '6020').single();
+  const entry = await service.rpc('post_journal_entry', {
+    p_restaurant_id: restaurantId, p_entry_date: '2026-03-10', p_description: 'Oven scrapped', p_reference_type: 'manual_entry',
+    p_lines: [{ account_id: rent!.id, debit: 700 }, { account_id: oven!.asset_account_id, credit: 700 }],
+  });
+  if (entry.error) throw entry.error;
+  await page.reload();
+  await expect(page.getByText('Disposals with no journal entry (1)')).toBeVisible();
+  await shot(page, '7c-disposal');
+  await page.getByRole('button', { name: 'Link the entry of Test Oven' }).click();
+  await choose(page, 'Journal entry', /Oven scrapped/);
+  await page.getByRole('button', { name: 'Link entry', exact: true }).click();
+  await expect(page.getByText(/Disposals with no journal entry/)).toBeHidden();
+
   // a phone screen has no sideways scroll
   await page.setViewportSize({ width: 390, height: 844 });
   for (const tab of ['Loans', 'Monthly entries', 'Review']) {

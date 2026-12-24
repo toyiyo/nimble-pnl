@@ -1,7 +1,7 @@
 -- Tests for equipment purchases and for the review of accumulated depreciation.
 -- Criteria: docs/accounting/packages/08-loan-assets.md. Invented data only.
 BEGIN;
-SELECT plan(19);
+SELECT plan(20);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('88000000-0000-0000-0000-000000000001', 'loan-owner@example.com'),
@@ -73,6 +73,11 @@ SELECT is((SELECT count(*)::int FROM get_accumulated_depreciation_purchases('880
 SELECT is((SELECT string_agg(amount::text, ',' ORDER BY transaction_date) FROM get_accumulated_depreciation_purchases('88000000-0000-0000-0000-0000000000a1')), '700.00,300.00', 'the list has the amount of each part');
 SELECT is((SELECT DISTINCT suggested_account_id FROM get_accumulated_depreciation_purchases('88000000-0000-0000-0000-0000000000a1')), pg_temp.a('1530'), 'the proposal is the asset account above it');
 SELECT is((SELECT string_agg(is_split::text, ',' ORDER BY transaction_date) FROM get_accumulated_depreciation_purchases('88000000-0000-0000-0000-0000000000a1')), 'false,true', 'the list says which line is a split');
+
+-- an accumulated account with a different subtype
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance)
+VALUES (pg_temp.a('1590'), '88000000-0000-0000-0000-0000000000a1', '1590', 'Old Accumulated', 'asset', 'fixed_assets', 'credit');
+SELECT throws_ok($$UPDATE assets SET asset_account_id=pg_temp.a('1590') WHERE id='88000000-0000-0000-0000-000000000201'$$, 'LG004', NULL, 'the credit balance also marks an accumulated account');
 
 -- a purchase through the loan
 SELECT save_loan('88000000-0000-0000-0000-0000000000a1', jsonb_build_object('id','88000000-0000-0000-0000-0000000000d1','lender','Test Lender','liability_account_id',pg_temp.a('2500'),

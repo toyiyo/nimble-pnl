@@ -67,6 +67,21 @@ INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_tran
 VALUES ('86c00000-0000-0000-0000-000000000150', '86c00000-0000-0000-0000-0000000000a1', '86c00000-0000-0000-0000-0000000000c1', 'tx_86c_50', '2025-03-10 12:00+00', 'posted purchase', -50, true, '86c00000-0000-0000-0000-00000000ac05');
 SELECT post_journal_entry('86c00000-0000-0000-0000-0000000000a1', '2025-03-10', 'posted purchase', pg_temp.l('ac05','ac01',50), 'bank_transaction', '86c00000-0000-0000-0000-000000000150');
 
+-- Package 8: a loan with one draw and one payment, one posted schedule month,
+-- and one bank line for each call that needs one.
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  ('86c00000-0000-0000-0000-00000000ac08', '86c00000-0000-0000-0000-0000000000a1', '1530', 'Test Equipment', 'asset', 'fixed_assets', 'debit'),
+  ('86c00000-0000-0000-0000-00000000ac09', '86c00000-0000-0000-0000-0000000000a1', '2500', 'Test Loan', 'liability', 'loan', 'credit');
+UPDATE assets SET asset_account_id = '86c00000-0000-0000-0000-00000000ac08' WHERE id = '86c00000-0000-0000-0000-0000000000f1';
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount)
+SELECT ('86c00000-0000-0000-0000-0000000001' || n)::uuid, '86c00000-0000-0000-0000-0000000000a1', '86c00000-0000-0000-0000-0000000000c1', 'tx_86c_' || n, '2025-03-12 12:00+00', 'package 8 line', amt
+FROM (VALUES ('61', -61.00), ('62', -62.00), ('63', -1200.00)) v(n, amt);
+SELECT save_loan('86c00000-0000-0000-0000-0000000000a1', '{"id":"86c00000-0000-0000-0000-0000000000d1","lender":"Test Lender","liability_account_id":"86c00000-0000-0000-0000-00000000ac09","interest_account_id":"86c00000-0000-0000-0000-00000000ac05","start_date":"2025-03-01","annual_rate_pct":6}');
+SELECT record_loan_disbursement('86c00000-0000-0000-0000-0000000000d1', '86c00000-0000-0000-0000-0000000000d2', '2025-03-02', '[{"account_id":"86c00000-0000-0000-0000-00000000ac08","amount":500}]');
+SELECT record_loan_payment('86c00000-0000-0000-0000-0000000000d1', '86c00000-0000-0000-0000-000000000161', 1, 60);
+SELECT save_amortization_schedule('86c00000-0000-0000-0000-0000000000a1', '{"id":"86c00000-0000-0000-0000-0000000000d3","kind":"other","name":"Test costs","total_amount":24,"months":2,"start_month":"2025-03-01","debit_account_id":"86c00000-0000-0000-0000-00000000ac05","credit_account_id":"86c00000-0000-0000-0000-00000000ac07"}');
+SELECT * FROM run_monthly_entries('86c00000-0000-0000-0000-0000000000a1', '2025-03-01', ARRAY['86c00000-0000-0000-0000-0000000000d3']::uuid[]);
+
 SELECT lives_ok($$
   CREATE TEMP TABLE rec AS
   SELECT start_bank_reconciliation('86c00000-0000-0000-0000-0000000000c2', '2025-03-31', 101, 1, 0) AS to_finish,
@@ -115,8 +130,22 @@ INSERT INTO cases VALUES
    $$SELECT * FROM auto_link_pending_outflows_internal('86c00000-0000-0000-0000-0000000000a1')$$),
   ('backfill_bank_transaction_journal_entries()',
    $$SELECT backfill_bank_transaction_journal_entries()$$),
-  ('post_asset_depreciation(uuid,date,date)',
+  ('post_asset_depreciation(uuid,date,date,date,text,boolean)',
    $$SELECT post_asset_depreciation('86c00000-0000-0000-0000-0000000000f1','2025-03-01','2025-03-31')$$),
+  ('record_loan_disbursement(uuid,uuid,date,jsonb,text,uuid)',
+   $$SELECT record_loan_disbursement('86c00000-0000-0000-0000-0000000000d1','86c00000-0000-0000-0000-0000000000d9','2025-03-15','[{"account_id":"86c00000-0000-0000-0000-00000000ac08","amount":10}]')$$),
+  ('void_loan_disbursement(uuid,text,date)',
+   $$SELECT void_loan_disbursement('86c00000-0000-0000-0000-0000000000d2','x')$$),
+  ('record_loan_payment(uuid,uuid,numeric,numeric,numeric,numeric,numeric)',
+   $$SELECT record_loan_payment('86c00000-0000-0000-0000-0000000000d1','86c00000-0000-0000-0000-000000000162',2,60)$$),
+  ('void_loan_payment(uuid,text)',
+   $$SELECT void_loan_payment((SELECT id FROM loan_payments WHERE bank_transaction_id = '86c00000-0000-0000-0000-000000000161'),'x')$$),
+  ('record_asset_purchase(uuid,jsonb)',
+   $$SELECT record_asset_purchase('86c00000-0000-0000-0000-000000000163','[{"asset_id":"86c00000-0000-0000-0000-0000000000f1","amount":1200}]')$$),
+  ('ledger_post_month(uuid,date,uuid[],date)',
+   $$SELECT * FROM ledger_post_month('86c00000-0000-0000-0000-0000000000a1','2025-03-01')$$),
+  ('undo_monthly_entry(text,uuid,date,text,date)',
+   $$SELECT undo_monthly_entry('schedule','86c00000-0000-0000-0000-0000000000d3','2025-03-01','x')$$),
   ('apply_reconciliation_adjustment(uuid)',
    $$SELECT apply_reconciliation_adjustment('86c00000-0000-0000-0000-0000000000a1')$$),
   ('finish_bank_reconciliation(uuid)', $$SELECT finish_bank_reconciliation((SELECT to_finish FROM rec))$$),

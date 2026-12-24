@@ -27,6 +27,8 @@ Goal: the balance sheet shows what the business owns and owes. The monthly entri
 | 19 | The month-end close shows a month with a missing entry as `open`. | `88_depreciation_close_check` |
 | 20 | The user can undo a draw, a payment and a month. The balance, the equipment list and the open months follow. | `88_loan_disbursements`, `88_loan_payments`, `88_monthly_entries`, `88_depreciation_run` |
 | 21 | An asset edit never leaves an amount with no month. A split divides the purchase and the salvage value. | `88_depreciation_run` |
+| 22 | The loan balance and the asset list are available on each date, with the disposed assets. | `88_loan_payments`, `88_asset_register` |
+| 23 | A disposal with no journal entry shows a warning on the asset page and in the close check. | `88_asset_register`, `tests/e2e/loan-assets.spec.ts` |
 
 ## 2. What exists
 
@@ -112,13 +114,15 @@ A deploy thus posts nothing.
 - `asset_depreciation_schedule` has no client write. The run and the close check trust its rows.
 - An edit of the cost, the life or the dates sets the status again. The database refuses an edit that
   leaves an amount with no month.
-- A split divides the cost, the salvage value, the depreciation and the purchase link. A month from
-  before the split belongs to both parts, so it has no undo. The user posts a manual entry.
+- A split divides the cost, the salvage value, the posted months and the purchase link. An undo of an
+  earlier month changes both parts. An older split divided only the total. Its months have no undo.
+- An asset account with a credit balance counts as accumulated depreciation, also with a different subtype.
 - `undo_monthly_entry` reverses one item and month. A bank line keeps its own date, so its month must be open.
 
 ### Limits of this package
 
-- An asset disposal does not post an entry. The run ignores a disposed asset. This needs a later decision.
+- An asset disposal does not post an entry. The owner makes a journal entry and links it with
+  `resolve_asset_disposal`. The warning shows until then, and again after a reversal of that entry.
 - The record does not decide the tax treatment. The screen says so.
 - A loan payment needs a bank line. A payment from a personal account needs a manual entry (package 5).
 
@@ -146,7 +150,7 @@ The run refreshes the balances one time at the end.
 | Need | From | State |
 |---|---|---|
 | `post_bank_transaction_entry`, `reverse_bank_transaction_entries` | package 1 | ready |
-| `post_asset_depreciation` with `p_entry_date`, `p_source`, `p_skip_rebuild` | package 1 | accepted, not there yet |
+| `post_asset_depreciation` with `p_entry_date`, `p_source`, `p_skip_rebuild` | package 1 | ready |
 | `ledger_close_check_depreciation` | package 6 calls it | this package has the body |
 
 ## 6. First red output
@@ -178,8 +182,8 @@ the reported fault. Then the fix followed. One suggestion is not in the code: th
 plain list, because the user can type the account number to select it.
 
 ```text
-$ dev-tools/accounting-db.sh test        (with post_asset_depreciation of package 1)
-281 of 281 files pass
+$ dev-tools/accounting-db.sh test '88_*'
+7 of 7 files pass
 $ .claude/skills/run-tla/tlc.sh all specs/tla/ledger-monthly-run
 ---- 6/6 configs matched their EXPECT
 ```

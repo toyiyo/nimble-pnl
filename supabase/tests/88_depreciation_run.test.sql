@@ -1,7 +1,7 @@
 -- Tests for the monthly depreciation run.
 -- Criteria: docs/accounting/packages/08-loan-assets.md. Invented data only.
 BEGIN;
-SELECT plan(43);
+SELECT plan(46);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('88000000-0000-0000-0000-000000000001', 'loan-owner@example.com'),
@@ -144,7 +144,10 @@ SELECT record_asset_purchase('88000000-0000-0000-0000-000000000401', jsonb_build
 SELECT pg_temp.post('88000000-0000-0000-0000-000000000212', '2026-01-01');
 SELECT set_config('test.pair', split_asset('88000000-0000-0000-0000-000000000212', 1, '88000000-0000-0000-0000-0000000000a1')::text, true);
 SELECT is((SELECT string_agg(linked_amount::text, ',') FROM get_asset_ledger_status('88000000-0000-0000-0000-0000000000a1') WHERE asset_name LIKE 'Pair%'), '6000.00,6000.00', 'a split divides the purchase');
-SELECT throws_ok($$SELECT undo_monthly_entry('asset', '88000000-0000-0000-0000-000000000212', '2026-01-01', 'x')$$, 'LG006', NULL, 'a month from before a split has no undo');
+SELECT is((SELECT string_agg(accumulated_depreciation || '=' || cost, ',') FROM get_asset_register('88000000-0000-0000-0000-0000000000a1', '2026-01-31') WHERE asset_name LIKE 'Pair%'), '500.00=6000.00,500.00=6000.00', 'each part has its share of an earlier date');
+SELECT lives_ok($$SELECT undo_monthly_entry('asset', '88000000-0000-0000-0000-000000000212', '2026-01-01', 'x')$$, 'a month from before a split has an undo');
+SELECT is((SELECT string_agg(accumulated_depreciation::text, ',') FROM assets WHERE name LIKE 'Pair%'), '0.00,0.00', 'the undo changes both parts');
+SELECT is((SELECT sum(amount) FROM get_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-12-01') WHERE item_name LIKE 'Pair%'), 12000.00, 'the full cost can post again');
 SELECT throws_ok($$DELETE FROM assets WHERE id=current_setting('test.pair')::uuid$$, 'LG006', NULL, 'the new part has cost in the books');
 -- a line that already has the equipment account can link
 SELECT pg_temp.new_asset('88000000-0000-0000-0000-000000000213', 'Late link', 500, 1, 12);

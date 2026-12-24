@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { useAssetLedger, useBankLineSearch } from '@/hooks/useAssetLedger';
+import { useAssetLedger, useBankLineSearch, useDisposalWarnings, useResolveDisposal } from '@/hooks/useAssetLedger';
 import { useLedgerAccountOptions } from '@/hooks/useLedgerAccountOptions';
 import { useLoans } from '@/hooks/useLoans';
 import { useMonthlyEntries, useUndoMonthlyEntry } from '@/hooks/useMonthlyEntries';
@@ -81,6 +81,22 @@ describe('useAssetLedger', () => {
     expect(rpc).toHaveBeenCalledWith('search_bank_lines', {
       p_restaurant_id: 'r1', p_direction: 'out', p_search: 'oven', p_amount: 500, p_account_id: 'a1',
     });
+  });
+});
+
+describe('disposals', () => {
+  it('asks only for the disposals with no entry', async () => {
+    const list = builder({ data: [{ asset_id: 'a1' }], error: null });
+    rpc.mockReturnValue(list);
+    const { result } = render(() => useDisposalWarnings('r1'));
+    await waitFor(() => expect(result.current.data).toEqual([{ asset_id: 'a1' }]));
+    expect(list.eq).toHaveBeenCalledWith('needs_disposal_entry', true);
+  });
+
+  it('links the journal entry', async () => {
+    const { result } = render(() => useResolveDisposal());
+    await act(() => result.current.mutateAsync({ assetId: 'a1', entryId: 'e1' }));
+    expect(rpc).toHaveBeenCalledWith('resolve_asset_disposal', { p_asset_id: 'a1', p_entry_id: 'e1' });
   });
 });
 

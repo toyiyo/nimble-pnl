@@ -1,7 +1,7 @@
 -- Tests for the split of a loan payment into interest and principal.
 -- Criteria: docs/accounting/packages/08-loan-assets.md. Invented data only.
 BEGIN;
-SELECT plan(36);
+SELECT plan(38);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('88000000-0000-0000-0000-000000000001', 'loan-owner@example.com'),
@@ -92,6 +92,10 @@ SELECT is((SELECT split_source FROM loan_payments WHERE bank_transaction_id='880
 SELECT is((SELECT sum(l.debit_amount - l.credit_amount) FROM journal_entry_lines l JOIN chart_of_accounts c ON c.id=l.account_id
            WHERE c.restaurant_id='88000000-0000-0000-0000-0000000000a1' AND c.account_type IN ('revenue','expense','cogs')), 1771.13, 'only the interest is on the P&L');
 SELECT is(pg_temp.bal('1000'), -4770.00, 'cash has the three full payments');
+
+-- a balance on an earlier date
+SELECT is((SELECT principal_balance || '/' || interest_paid || '/' || ledger_balance FROM get_loans('88000000-0000-0000-0000-0000000000a1', '2026-02-28')), '59000.00/600.00/59000.00', 'the loan has its balance on a date');
+SELECT is((SELECT count(*)::int FROM get_loans('88000000-0000-0000-0000-0000000000a1', '2025-12-31')), 0, 'a loan is not in the list before its start');
 
 -- fees and escrow
 SELECT lives_ok($$SELECT pg_temp.pay(104, 570.01, 1000, 29.99, 200)$$, 'a payment can have a fee and an escrow part');

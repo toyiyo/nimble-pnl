@@ -73,10 +73,8 @@ export function JournalLinesEditor({ lines, onChange }: Readonly<JournalLinesEdi
         <p className="text-[13px] tabular-nums text-muted-foreground" aria-live="polite">
           Debits <span className="font-medium text-foreground">{formatCents(debit)}</span>
           {' · '}Credits <span className="font-medium text-foreground">{formatCents(credit)}</span>
-          {' · '}
-          {difference === 0
-            ? <span className="text-foreground">Balanced</span>
-            : <span className="font-medium text-destructive">Difference {formatCents(Math.abs(difference))}</span>}
+          {difference !== 0 && <> · <span className="font-medium text-destructive">Difference {formatCents(Math.abs(difference))}</span></>}
+          {difference === 0 && debit > 0 && <> · <span className="text-foreground">Balanced</span></>}
         </p>
       </div>
     </div>

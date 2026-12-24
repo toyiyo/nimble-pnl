@@ -11,7 +11,7 @@ import { useChartOfAccounts, type ChartAccount } from '@/hooks/useChartOfAccount
 import { errorText } from '@/hooks/useJournalEntries';
 import { useCurrentOpening, useOpeningOverlap, usePostOpeningBalances, type CurrentOpening, type OpeningOverlap } from '@/hooks/useOpeningBalances';
 import { useToast } from '@/hooks/use-toast';
-import { checkLines, formatCents, fromPostLines, newDraftLine, toPostLines, type DraftLine } from '@/lib/journalEntryDraft';
+import { checkLines, fromPostLines, newDraftLine, toPostLines, type DraftLine } from '@/lib/journalEntryDraft';
 import { parseTrialBalanceCsv, suggestAccountId, type ParsedTrialBalance } from '@/lib/trialBalanceCsv';
 
 import { JournalLinesEditor } from './JournalLinesEditor';
@@ -42,7 +42,7 @@ function OverlapNotice({ overlap }: Readonly<{ overlap: OpeningOverlap }>) {
         <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
         <p>
           The books already have {overlap.entry_count} {overlap.entry_count === 1 ? 'entry' : 'entries'} on or before this date
-          ({overlap.first_date} to {overlap.last_date}). Your opening balances also contain these amounts, so the books count them two times.
+          ({overlap.first_date === overlap.last_date ? overlap.first_date : `${overlap.first_date} to ${overlap.last_date}`}). Your opening balances also contain these amounts, so the books count them two times.
           Choose a date before the first entry, or check the total by account below.
         </p>
       </div>
@@ -161,7 +161,7 @@ function OpeningForm({ restaurantId, canEdit, current, accounts }: Readonly<Open
             <div className="flex items-start gap-2">
               <Checkbox id="overlap-accept" checked={!mustAccept} onCheckedChange={(checked) => setAccepted(checked === true ? count : null)} className="mt-0.5" />
               <Label htmlFor="overlap-accept" className="text-[13px] font-normal text-foreground">
-                I checked these {count} entries. Post the opening balances with this date ({formatCents(Math.round(overlap.data.accounts.reduce((sum, a) => sum + Number(a.debit), 0) * 100))} of debits).
+                I checked the {count === 1 ? 'entry' : `${count} entries`} on or before this date. Post the opening balances with this date.
               </Label>
             </div>
           )}

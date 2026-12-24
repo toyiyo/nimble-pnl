@@ -65,7 +65,32 @@ describe('MonthClosePanel', () => {
     await userEvent.type(screen.getByRole('textbox', { name: /reason/i }), 'Two small lines');
     expect(close).toBeEnabled();
     await userEvent.click(close);
-    expect(h.close).toHaveBeenCalledWith({ month: '2025-02-01', reasons: { uncategorized: 'Two small lines' }, includeEarlier: false });
+    expect(h.close).toHaveBeenCalledWith({ month: '2025-02-01', reasons: { uncategorized: { reason: 'Two small lines', count: 2 } }, includeEarlier: false });
+  });
+
+  it('sends the sum of the counts of all months with the reason', async () => {
+    h.months = [{ period_start: '2025-02-01', is_closed: false, closed_at: null }];
+    h.checks = [
+      ...allDone.map((c) => (c.check_key === 'uncategorized' ? { ...item('uncategorized', 'open', true, '2025-01-01'), count: 3 } : { ...c, period_start: '2025-01-01' })),
+      ...allDone.map((c) => (c.check_key === 'uncategorized' ? item('uncategorized', 'open', true) : c)),
+    ];
+    render(<MonthClosePanel />);
+    await userEvent.click(screen.getByRole('button', { name: /review february 2025/i }));
+    await userEvent.type(screen.getByRole('textbox', { name: /reason/i }), 'Small lines');
+    await userEvent.click(screen.getByRole('button', { name: /^close 2 months/i }));
+    expect(h.close).toHaveBeenCalledWith({ month: '2025-02-01', reasons: { uncategorized: { reason: 'Small lines', count: 5 } }, includeEarlier: true });
+  });
+
+  it('permits a reason when the only open account is a card with an earlier statement', async () => {
+    h.months = [{ period_start: '2025-02-01', is_closed: false, closed_at: null }];
+    // The complete month cannot be waived. Only the open row counts.
+    h.checks = [
+      ...allDone.map((c) => ({ ...c, period_start: '2025-01-01' })),
+      ...allDone.map((c) => (c.check_key === 'reconciliations' ? item('reconciliations', 'open', true) : c)),
+    ];
+    render(<MonthClosePanel />);
+    await userEvent.click(screen.getByRole('button', { name: /review february 2025/i }));
+    expect(screen.getByRole('textbox', { name: /reason/i })).toBeInTheDocument();
   });
 
   it('shows the late card lines as a warning that does not block', async () => {

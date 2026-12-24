@@ -44,6 +44,9 @@ function Warning({ children }: Readonly<{ children: React.ReactNode }>) {
   );
 }
 
+/** An account whose bank connection is deleted has no bank id. */
+const accountKey = (account: ReconciliationAccount) => account.connected_bank_id ?? account.account_id;
+
 function accountLabel(account: ReconciliationAccount) {
   const mask = account.account_mask ? ` ••••${account.account_mask}` : '';
   return `${account.institution_name}${mask}`;
@@ -64,15 +67,14 @@ function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
   const { data: roles, error: rolesError } = useBankPostingRoles(restaurantId);
   const { start, setPostingRole } = useReconciliationMutations(restaurantId);
 
-  const [selectedBankId, setSelectedBankId] = useState('');
+  const [selectedKey, setSelectedKey] = useState('');
   const [date, setDate] = useState<Date | undefined>(() => (detail ? parseDateOnly(detail.statement_date) : undefined));
   const [balance, setBalance] = useState(() => detail?.end_balance.toFixed(2) ?? '');
   const [interest, setInterest] = useState(() => (detail?.interest_amount ? detail.interest_amount.toFixed(2) : ''));
   const [fee, setFee] = useState(() => (detail?.fee_amount ? detail.fee_amount.toFixed(2) : ''));
 
   // The account list can load after this step opens, so do not copy it to state.
-  const account = accounts.find((a) => (detail ? a.account_id === detail.account_id : a.connected_bank_id === selectedBankId));
-  const bankId = account?.connected_bank_id ?? '';
+  const account = accounts.find((a) => (detail ? a.account_id === detail.account_id : accountKey(a) === selectedKey));
   const isCard = account?.is_card ?? false;
   const balanceValue = parseAmount(balance);
   const interestValue = interest.trim() === '' ? 0 : parseAmount(interest);
@@ -94,7 +96,7 @@ function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
     if (!canStart || !date) return;
     try {
       onStarted(await start.mutateAsync({
-        bankId, statementDate: toDateOnlyString(date), endBalance: balanceValue!, interest: interestValue!, fee: feeValue!,
+        bankId: account.connected_bank_id, accountId: account.account_id, statementDate: toDateOnlyString(date), endBalance: balanceValue!, interest: interestValue!, fee: feeValue!,
       }));
     } catch {
       // The mutation shows the error. The form keeps the typed values.
@@ -105,13 +107,13 @@ function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
     <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
       <div className="space-y-2">
         <Label htmlFor="reconcile-account" className={LABEL}>Account</Label>
-        <Select value={bankId} onValueChange={setSelectedBankId} disabled={!!detail}>
+        <Select value={account ? accountKey(account) : ''} onValueChange={setSelectedKey} disabled={!!detail}>
           <SelectTrigger id="reconcile-account" className={INPUT}>
             <SelectValue placeholder="Select a bank or a card" />
           </SelectTrigger>
           <SelectContent>
             {accounts.map((a) => (
-              <SelectItem key={a.connected_bank_id} value={a.connected_bank_id}>{accountLabel(a)}</SelectItem>
+              <SelectItem key={accountKey(a)} value={accountKey(a)}>{accountLabel(a)}</SelectItem>
             ))}
           </SelectContent>
         </Select>
@@ -124,7 +126,7 @@ function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
         )}
       </div>
       {account?.problem && (
-        <Warning>This bank needs its own ledger account. Link it in the bank settings, then reconcile.</Warning>
+        <Warning>This bank needs its own ledger account of the correct type. Link it in the bank settings, then reconcile.</Warning>
       )}
 
       <div className="grid gap-4 sm:grid-cols-2">
@@ -352,7 +354,7 @@ export function EnhancedReconciliationDialog({ isOpen, onClose }: Readonly<Enhan
           <div className="px-6 pt-5 space-y-2">
             {inProgress.map((a) => (
               <button
-                key={a.connected_bank_id}
+                key={accountKey(a)}
                 type="button"
                 onClick={() => { setActiveId(a.in_progress_id); setStep('match'); }}
                 className="w-full flex items-center justify-between p-3 rounded-xl border border-border/40 bg-background hover:border-border transition-colors text-left"

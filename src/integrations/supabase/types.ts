@@ -7,6 +7,31 @@ export type Json =
   | Json[]
 
 export type Database = {
+  graphql_public: {
+    Tables: {
+      [_ in never]: never
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      graphql: {
+        Args: {
+          extensions?: Json
+          operationName?: string
+          query?: string
+          variables?: Json
+        }
+        Returns: Json
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
+  }
   public: {
     Tables: {
       ai_chat_messages: {
@@ -1306,6 +1331,27 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
           },
           {
             foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
@@ -19577,6 +19623,9 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
+  graphql_public: {
+    Enums: {},
+  },
   public: {
     Enums: {
       account_subtype_enum: [

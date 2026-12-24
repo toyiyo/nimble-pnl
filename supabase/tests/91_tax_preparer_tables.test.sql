@@ -188,7 +188,7 @@ SELECT is((SELECT string_agg(f || ' -> ' || left(result, 90), E'\n' ORDER BY f) 
     -- the books
     'calculate_asset_depreciation', 'check_reconciliation_boundary', 'count_assets_due', 'create_tax_package',
     'get_account_subtypes', 'get_accumulated_depreciation_purchases', 'get_adjusted_trial_balance', 'get_amortization_schedules',
-    'get_asset_disposal_entries', 'get_asset_ledger_status', 'get_asset_register', 'get_balance_sheet', 'get_bank_reconciliation',
+    'get_asset_disposal_entries', 'get_asset_ledger_status', 'get_asset_register', 'get_balance_sheet', 'get_bank_reconciliation', 'get_card_deposits_to_check',
     'get_cash_flow_metrics', 'get_cash_flow_statement', 'get_close_checklist', 'get_close_months', 'get_deposits_categorized_as_sales', 'get_financial_statements', 'get_focus_repeated_checks', 'get_toast_refund_differences',
     'get_franchise_export', 'get_general_ledger', 'get_income_statement', 'get_income_statement_by_segment',
     'get_income_statement_by_segment_json', 'get_ledger_expense_health', 'get_ledger_history', 'get_loan_activity',

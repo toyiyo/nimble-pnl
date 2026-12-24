@@ -121,38 +121,3 @@ export function computeCashCoverage(cashBalance: number, laborCost: number): Cas
     alert: `Cash coverage before payroll is only ${multiplier.toFixed(1)}x`,
   };
 }
-
-export interface PnlBasis {
-  revenue: string;
-  cogs: string;
-  expenses: string;
-  closest_ui_view: string;
-  differences: string;
-}
-
-/** Sources of the get_financial_statement income statement figures. */
-export function incomeStatementBasis(): PnlBasis {
-  return {
-    revenue: 'POS net sales (get_monthly_sales_metrics: gross - discounts - refunds)',
-    cogs: 'Inventory usage (get_inventory_usage_by_month)',
-    expenses: 'Journal entries on expense accounts (get_journal_expense_total)',
-    closest_ui_view: 'Income Statement',
-    differences:
-      'The Income Statement page also adds uncategorized bank outflows and payroll that has no journal entry, ' +
-      'and it can take revenue and COGS from other sources. Its totals can be higher than these.',
-  };
-}
-
-/** Sources of the generate_report monthly_pnl figures. */
-export function monthlyPnlBasis(): PnlBasis {
-  return {
-    revenue: 'POS net sales (get_monthly_sales_metrics: gross - discounts - refunds)',
-    cogs: 'Inventory usage (get_inventory_usage_by_month)',
-    expenses: 'All bank outflows in the period (get_bank_transaction_summary)',
-    closest_ui_view: 'Dashboard monthly breakdown',
-    differences:
-      'Bank outflows can include inventory purchases that COGS also counts, so net_profit can be too low. ' +
-      'Transfers are not excluded. The dashboard excludes transfers, adds pending outflows, ' +
-      'and does not subtract COGS a second time.',
-  };
-}

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { BankTransaction, useCategorizeTransaction, useDeleteTransaction } from '@/hooks/useBankTransactions';
 import { ChartAccount } from '@/hooks/useChartOfAccounts';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { canAccept } from '@/lib/bankProposals';
 import { useDateFormat } from '@/hooks/useDateFormat';
 
 export interface TransactionActionsState {
@@ -18,7 +19,6 @@ export interface TransactionActionsState {
 export interface TransactionComputedValues {
   isNegative: boolean;
   formattedAmount: string;
-  suggestedCategory: ChartAccount | undefined;
   currentCategory: ChartAccount | undefined;
   hasSuggestion: boolean;
 }
@@ -47,7 +47,6 @@ export interface UseBankTransactionActionsReturn {
   computed: TransactionComputedValues;
   mutations: TransactionMutations;
   formatTransactionDate: ReturnType<typeof useDateFormat>['formatTransactionDate'];
-  handleQuickAccept: () => void;
   handleDeleteClick: () => void;
   handleDeleteConfirm: () => void;
   handleCreateRule: () => void;
@@ -75,20 +74,10 @@ export function useBankTransactionActions(
     currency: 'USD',
   }).format(Math.abs(transaction.amount));
 
-  const suggestedCategory = accounts?.find(a => a.id === transaction.suggested_category_id);
   const currentCategory = accounts?.find(a => a.id === transaction.category_id);
-  const hasSuggestion = !transaction.is_categorized && !!suggestedCategory;
+  const hasSuggestion = canAccept(transaction.proposals?.[0] ?? null);
 
   // Handlers
-  const handleQuickAccept = () => {
-    if (transaction.suggested_category_id) {
-      categorize.mutate({
-        transactionId: transaction.id,
-        categoryId: transaction.suggested_category_id,
-      });
-    }
-  };
-
   const handleDeleteClick = () => {
     setShowDeleteConfirm(true);
   };
@@ -140,7 +129,7 @@ export function useBankTransactionActions(
       transactionType: (isExpense ? 'debit' : 'credit') as 'debit' | 'credit',
       categoryId: transaction.category_id || transaction.suggested_category_id || '',
       priority: '5',
-      autoApply: true,
+      autoApply: false,
       minAmount: shouldSuggestAmountRange ? (amount * 0.95).toFixed(2) : '',
       maxAmount: shouldSuggestAmountRange ? (amount * 1.05).toFixed(2) : '',
     };
@@ -160,7 +149,6 @@ export function useBankTransactionActions(
     computed: {
       isNegative,
       formattedAmount,
-      suggestedCategory,
       currentCategory,
       hasSuggestion,
     },
@@ -169,7 +157,6 @@ export function useBankTransactionActions(
       deleteTransaction,
     },
     formatTransactionDate,
-    handleQuickAccept,
     handleDeleteClick,
     handleDeleteConfirm,
     handleCreateRule,

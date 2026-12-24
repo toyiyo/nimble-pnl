@@ -73,6 +73,8 @@ import { omitIdleInactive } from "../_shared/labor/omitIdleInactive.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { LEDGER_BASIS, monthlyPnlReport, runFinancialStatementTool } from "../_shared/accounting/ledgerReports.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
+import { previewRows, runWithPreviewToken } from "../_shared/accounting/previewToken.ts";
+import { accountWarning } from "../_shared/accounting/accountWarning.ts";
 import { categorizeBankTransactions, describeSkipped, fetchInChunks } from "../_shared/accounting/bankCategorize.ts";
 import {
   POS_SALE_PREVIEW_COLUMNS,
@@ -3167,9 +3169,10 @@ async function executeBatchCategorizeTransactions(
   args: any,
   restaurantId: string,
   supabase: any,
-  source: 'ai' | 'connector'
+  source: 'ai' | 'connector',
+  userId: string
 ): Promise<any> {
-  const { transaction_ids, category_id, preview = false, confirmed = false } = args;
+  const { transaction_ids, category_id } = args;
 
   if (!Array.isArray(transaction_ids) || transaction_ids.length === 0) {
     return { ok: false, error: { code: 'INVALID_REQUEST', message: 'transaction_ids must be a non-empty array.' } };
@@ -3189,7 +3192,7 @@ async function executeBatchCategorizeTransactions(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the client of this file has no type
   const transactions = await fetchInChunks<any>(transaction_ids, (ids) => supabase
     .from('bank_transactions')
-    .select('id, description, amount, transaction_date, merchant_name')
+    .select('id, description, amount, transaction_date, merchant_name, category_id, is_categorized')
     .eq('restaurant_id', restaurantId)
     .in('id', ids));
 
@@ -3197,55 +3200,58 @@ async function executeBatchCategorizeTransactions(
     return { ok: false, error: { code: 'NO_TRANSACTIONS', message: 'No matching transactions found' } };
   }
 
-  if (preview === true) {
-    return {
-      ok: true,
-      data: {
-        action: 'batch_categorize_transactions',
-        preview: true,
-        category: { id: category.id, name: category.account_name, code: category.account_code },
-        transactions: transactions.map((t: any) => ({
-          id: t.id,
-          description: t.description || t.merchant_name,
-          amount: t.amount,
-          date: t.transaction_date,
-        })),
-        count: transactions.length,
-        message: `Will categorize ${transactions.length} transaction(s) as "${category.account_name}". Please confirm to proceed.`,
-      },
-      evidence: [
-        { table: 'bank_transactions', summary: `${transactions.length} transactions to categorize` },
-        { table: 'chart_of_accounts', id: category.id, summary: `Category: ${category.account_name} (${category.account_code})` },
-      ],
-    };
-  }
+  return runWithPreviewToken({
+    caller: { userId, restaurantId },
+    tool: 'batch_categorize_transactions',
+    args,
+    boundArgs: { transaction_ids: [...new Set<string>(transaction_ids)].sort(), category_id: category.id },
+    rows: previewRows(transactions),
+    preview: async () => {
+      const warning = await accountWarning(supabase, restaurantId, category, source);
+      return {
+        data: {
+          action: 'batch_categorize_transactions',
+          category: { id: category.id, name: category.account_name, code: category.account_code },
+          transactions: transactions.map((t: any) => ({
+            id: t.id,
+            description: t.description || t.merchant_name,
+            amount: t.amount,
+            date: t.transaction_date,
+          })),
+          count: transactions.length,
+          ...(warning && { warning }),
+          message: `${warning ? `${warning} ` : ''}Will categorize ${transactions.length} transaction(s) as "${category.account_name}". Please confirm to proceed.`,
+        },
+        evidence: [
+          { table: 'bank_transactions', summary: `${transactions.length} transactions to categorize` },
+          { table: 'chart_of_accounts', id: category.id, summary: `Category: ${category.account_name} (${category.account_code})` },
+        ],
+      };
+    },
+    confirm: async () => {
+      // The same SQL function as the Banking page: it posts the ledger entries.
+      const result = await categorizeBankTransactions(supabase, restaurantId, transaction_ids, category.id, source);
+      const skippedText = result.skipped.length > 0
+        ? ` Skipped ${result.skipped.length}: ${describeSkipped(result.skipped)}.`
+        : '';
+      const unchangedText = result.unchanged > 0 ? ` ${result.unchanged} already had this category.` : '';
 
-  if (confirmed === true) {
-    // The same SQL function as the Banking page: it posts the ledger entries.
-    const result = await categorizeBankTransactions(supabase, restaurantId, transaction_ids, category.id, source);
-    const skippedText = result.skipped.length > 0
-      ? ` Skipped ${result.skipped.length}: ${describeSkipped(result.skipped)}.`
-      : '';
-    const unchangedText = result.unchanged > 0 ? ` ${result.unchanged} already had this category.` : '';
-
-    return {
-      ok: true,
-      data: {
-        action: 'batch_categorize_transactions',
-        confirmed: true,
-        count: result.changed,
-        unchanged: result.unchanged,
-        skipped: result.skipped,
-        category: { id: category.id, name: category.account_name },
-        message: `Categorized ${result.changed} transaction(s) as "${category.account_name}".${unchangedText}${skippedText}`,
-      },
-      evidence: [
-        { table: 'bank_transactions', summary: `${result.changed} transactions categorized as ${category.account_name}` },
-      ],
-    };
-  }
-
-  return { ok: false, error: { code: 'INVALID_REQUEST', message: 'Must specify preview:true or confirmed:true' } };
+      return {
+        data: {
+          action: 'batch_categorize_transactions',
+          confirmed: true,
+          count: result.changed,
+          unchanged: result.unchanged,
+          skipped: result.skipped,
+          category: { id: category.id, name: category.account_name },
+          message: `Categorized ${result.changed} transaction(s) as "${category.account_name}".${unchangedText}${skippedText}`,
+        },
+        evidence: [
+          { table: 'bank_transactions', summary: `${result.changed} transactions categorized as ${category.account_name}` },
+        ],
+      };
+    },
+  });
 }
 
 /**
@@ -3255,9 +3261,10 @@ async function executeBatchCategorizeTransactions(
 async function executeBatchCategorizePosSales(
   args: any,
   restaurantId: string,
-  supabase: any
+  supabase: any,
+  userId: string
 ): Promise<any> {
-  const { sale_ids, category_id, preview = false, confirmed = false } = args;
+  const { sale_ids, category_id } = args;
 
   if (!Array.isArray(sale_ids) || sale_ids.length === 0) {
     return { ok: false, error: { code: 'INVALID_REQUEST', message: 'sale_ids must be a non-empty array.' } };
@@ -3287,57 +3294,58 @@ async function executeBatchCategorizePosSales(
     return { ok: false, error: { code: 'NO_SALES', message: 'No matching sales found' } };
   }
 
-  if (preview === true) {
-    return {
-      ok: true,
-      data: {
-        action: 'batch_categorize_pos_sales',
-        preview: true,
-        category: { id: category.id, name: category.account_name, code: category.account_code },
-        sales: sales.map((s: any) => ({
-          id: s.id,
-          item_name: s.item_name,
-          amount: s.total_price,
-          date: s.sale_date,
-          source: s.pos_system,
-        })),
-        count: sales.length,
-        message: `Will categorize ${sales.length} POS sale(s) as "${category.account_name}". Please confirm to proceed.`,
-      },
-      evidence: [
-        { table: 'unified_sales', summary: `${sales.length} POS sales to categorize` },
-        { table: 'chart_of_accounts', id: category.id, summary: `Category: ${category.account_name} (${category.account_code})` },
-      ],
-    };
-  }
+  return runWithPreviewToken({
+    caller: { userId, restaurantId },
+    tool: 'batch_categorize_pos_sales',
+    args,
+    boundArgs: { sale_ids: [...new Set<string>(sale_ids)].sort(), category_id: category.id },
+    rows: previewRows(sales),
+    preview: async () => {
+      return {
+        data: {
+          action: 'batch_categorize_pos_sales',
+          category: { id: category.id, name: category.account_name, code: category.account_code },
+          sales: sales.map((s: any) => ({
+            id: s.id,
+            item_name: s.item_name,
+            amount: s.total_price,
+            date: s.sale_date,
+            source: s.pos_system,
+          })),
+          count: sales.length,
+          message: `Will categorize ${sales.length} POS sale(s) as "${category.account_name}". Please confirm to proceed.`,
+        },
+        evidence: [
+          { table: 'unified_sales', summary: `${sales.length} POS sales to categorize` },
+          { table: 'chart_of_accounts', id: category.id, summary: `Category: ${category.account_name} (${category.account_code})` },
+        ],
+      };
+    },
+    confirm: async () => {
+      const { error: updateError } = await supabase
+        .from('unified_sales')
+        .update({ category_id: category.id, is_categorized: true })
+        .eq('restaurant_id', restaurantId)
+        .in('id', sale_ids);
 
-  if (confirmed === true) {
-    const { error: updateError } = await supabase
-      .from('unified_sales')
-      .update({ category_id: category.id, is_categorized: true })
-      .eq('restaurant_id', restaurantId)
-      .in('id', sale_ids);
+      if (updateError) {
+        throw new Error(`Failed to categorize POS sales: ${updateError.message}`);
+      }
 
-    if (updateError) {
-      throw new Error(`Failed to categorize POS sales: ${updateError.message}`);
-    }
-
-    return {
-      ok: true,
-      data: {
-        action: 'batch_categorize_pos_sales',
-        confirmed: true,
-        count: sales.length,
-        category: { id: category.id, name: category.account_name },
-        message: `Successfully categorized ${sales.length} POS sale(s) as "${category.account_name}".`,
-      },
-      evidence: [
-        { table: 'unified_sales', summary: `${sales.length} POS sales categorized as ${category.account_name}` },
-      ],
-    };
-  }
-
-  return { ok: false, error: { code: 'INVALID_REQUEST', message: 'Must specify preview:true or confirmed:true' } };
+      return {
+        data: {
+          action: 'batch_categorize_pos_sales',
+          confirmed: true,
+          count: sales.length,
+          category: { id: category.id, name: category.account_name },
+          message: `Successfully categorized ${sales.length} POS sale(s) as "${category.account_name}".`,
+        },
+        evidence: [
+          { table: 'unified_sales', summary: `${sales.length} POS sales categorized as ${category.account_name}` },
+        ],
+      };
+    },
+  });
 }
 
 /**
@@ -3392,9 +3400,10 @@ async function executeListCategories(
 async function executeCreateCategorizationRule(
   args: any,
   restaurantId: string,
-  supabase: any
+  supabase: any,
+  userId: string
 ): Promise<any> {
-  const { rule_name, pattern_type, pattern_value, category_id, source = 'both', preview = false, confirmed = false } = args;
+  const { rule_name, pattern_type, pattern_value, category_id, source = 'both' } = args;
 
   const categoryRef = await resolveCategoryRef(supabase, restaurantId, category_id);
   if (!categoryRef.ok) {
@@ -3440,65 +3449,66 @@ async function executeCreateCategorizationRule(
     posMatchCount = count || 0;
   }
 
-  if (preview === true) {
-    return {
-      ok: true,
-      data: {
-        action: 'create_categorization_rule',
-        preview: true,
-        rule: { name: rule_name, pattern_type, pattern_value, source },
-        category: { id: category.id, name: category.account_name, code: category.account_code },
-        historical_matches: {
-          bank: bankMatchCount,
-          pos: posMatchCount,
-          total: bankMatchCount + posMatchCount,
+  return runWithPreviewToken({
+    caller: { userId, restaurantId },
+    tool: 'create_categorization_rule',
+    args,
+    boundArgs: { rule_name, pattern_type, pattern_value, source, category_id: category.id },
+    rows: [category],
+    preview: async () => {
+      return {
+        data: {
+          action: 'create_categorization_rule',
+          rule: { name: rule_name, pattern_type, pattern_value, source },
+          category: { id: category.id, name: category.account_name, code: category.account_code },
+          historical_matches: {
+            bank: bankMatchCount,
+            pos: posMatchCount,
+            total: bankMatchCount + posMatchCount,
+          },
+          message: `Rule "${rule_name}" would match ${bankMatchCount + posMatchCount} existing uncategorized item(s) (${bankMatchCount} bank, ${posMatchCount} POS). Please confirm to create.`,
         },
-        message: `Rule "${rule_name}" would match ${bankMatchCount + posMatchCount} existing uncategorized item(s) (${bankMatchCount} bank, ${posMatchCount} POS). Please confirm to create.`,
-      },
-      evidence: [
-        { table: 'bank_transactions', summary: `${bankMatchCount} uncategorized bank transactions match pattern` },
-        { table: 'unified_sales', summary: `${posMatchCount} uncategorized POS sales match pattern` },
-      ],
-    };
-  }
+        evidence: [
+          { table: 'bank_transactions', summary: `${bankMatchCount} uncategorized bank transactions match pattern` },
+          { table: 'unified_sales', summary: `${posMatchCount} uncategorized POS sales match pattern` },
+        ],
+      };
+    },
+    confirm: async () => {
+      const appliesTo = source === 'bank' ? 'bank_transactions' : source === 'pos' ? 'pos_sales' : 'both';
+      const { data: rule, error: ruleError } = await supabase
+        .from('categorization_rules')
+        .insert({
+          restaurant_id: restaurantId,
+          rule_name,
+          description_pattern: pattern_value,
+          description_match_type: pattern_type,
+          category_id: category.id,
+          applies_to: appliesTo,
+          is_active: true,
+        })
+        .select('id, rule_name')
+        .single();
 
-  if (confirmed === true) {
-    const appliesTo = source === 'bank' ? 'bank_transactions' : source === 'pos' ? 'pos_sales' : 'both';
-    const { data: rule, error: ruleError } = await supabase
-      .from('categorization_rules')
-      .insert({
-        restaurant_id: restaurantId,
-        rule_name,
-        description_pattern: pattern_value,
-        description_match_type: pattern_type,
-        category_id: category.id,
-        applies_to: appliesTo,
-        is_active: true,
-      })
-      .select('id, rule_name')
-      .single();
+      if (ruleError) {
+        throw new Error(`Failed to create rule: ${ruleError.message}`);
+      }
 
-    if (ruleError) {
-      throw new Error(`Failed to create rule: ${ruleError.message}`);
-    }
-
-    return {
-      ok: true,
-      data: {
-        action: 'create_categorization_rule',
-        confirmed: true,
-        rule: { id: rule.id, name: rule.rule_name, pattern_type, pattern_value, source },
-        category: { id: category.id, name: category.account_name },
-        historical_matches: bankMatchCount + posMatchCount,
-        message: `Created rule "${rule.name}". It will auto-categorize matching items as "${category.account_name}".`,
-      },
-      evidence: [
-        { table: 'categorization_rules', id: rule.id, summary: `New rule: ${rule.name} → ${category.account_name}` },
-      ],
-    };
-  }
-
-  return { ok: false, error: { code: 'INVALID_REQUEST', message: 'Must specify preview:true or confirmed:true' } };
+      return {
+        data: {
+          action: 'create_categorization_rule',
+          confirmed: true,
+          rule: { id: rule.id, name: rule.rule_name, pattern_type, pattern_value, source },
+          category: { id: category.id, name: category.account_name },
+          historical_matches: bankMatchCount + posMatchCount,
+          message: `Created rule "${rule.rule_name}" for "${category.account_name}". Auto-apply is off. The user can turn it on in the Rules dialog.`,
+        },
+        evidence: [
+          { table: 'categorization_rules', id: rule.id, summary: `New rule: ${rule.rule_name} → ${category.account_name}` },
+        ],
+      };
+    },
+  });
 }
 
 /** JSON response with { ok: false, error } for the dispatcher. */
@@ -3743,13 +3753,14 @@ serve(async (req) => {
         result = await executeBatchCategorizeTransactions(
           args, restaurant_id, supabase,
           // supabase/functions/mcp sets this header. It is a label for the books, not a permission.
-          req.headers.get('x-ledger-source') === 'connector' ? 'connector' : 'ai');
+          req.headers.get('x-ledger-source') === 'connector' ? 'connector' : 'ai',
+          user.id);
         break;
       case 'batch_categorize_pos_sales':
-        result = await executeBatchCategorizePosSales(args, restaurant_id, supabase);
+        result = await executeBatchCategorizePosSales(args, restaurant_id, supabase, user.id);
         break;
       case 'create_categorization_rule':
-        result = await executeCreateCategorizationRule(args, restaurant_id, supabase);
+        result = await executeCreateCategorizationRule(args, restaurant_id, supabase, user.id);
         break;
       case 'list_shift_templates':
       case 'create_shift_template':

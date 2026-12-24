@@ -23,6 +23,8 @@ export interface PayrollAmounts extends Record<AmountField, number> {
 
 export interface PayrollDepartment extends PayrollAmounts {
   department: string;
+  /** The server does not post the pay of one person as a department. */
+  employee_count: number;
 }
 
 export interface NormalizedPayroll {

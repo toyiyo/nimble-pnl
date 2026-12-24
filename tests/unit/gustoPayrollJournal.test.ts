@@ -29,12 +29,12 @@ describe('parseGustoJournal', () => {
         },
         departments: [
           {
-            department: 'Front', wages: { regular: 500 }, paycheck_tips: 300, cash_tips: 40,
+            department: 'Front', employee_count: 2, wages: { regular: 500 }, paycheck_tips: 300, cash_tips: 40,
             employer_taxes: 60, employee_taxes: 150, employer_contributions: 0,
             deductions: 0, reimbursements: 20, net_pay: 670,
           },
           {
-            department: 'Kitchen', wages: { regular: 1000, overtime: 100 }, paycheck_tips: 0, cash_tips: 0,
+            department: 'Kitchen', employee_count: 1, wages: { regular: 1000, overtime: 100 }, paycheck_tips: 0, cash_tips: 0,
             employer_taxes: 90, employee_taxes: 200, employer_contributions: 0,
             deductions: 50, reimbursements: 0, net_pay: 850,
           },
@@ -155,7 +155,7 @@ describe('parseGustoJournal', () => {
   });
 
   it('refuses a department with the name of an employee or with a long number', () => {
-    for (const name of ['Zelda Quill', '"Quill, Zelda"', 'zelda  quill']) {
+    for (const name of ['Zelda Quill', '"Quill, Zelda"', 'zelda  quill', 'Zelda Quill (Manager)']) {
       expect(parseGustoJournal(CSV.replace('Zelda,Kitchen', `Zelda,${name}`)).errors)
         .toEqual(['Row 4: the department has the name of an employee.']);
     }

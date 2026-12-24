@@ -61,7 +61,11 @@ const FIELDS = Object.keys(GUSTO_COLUMNS) as Field[];
 const NO_DEPARTMENT = 'No department';
 
 /** The words of a name in one fixed order. The server uses the same rule. */
-const nameWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(' ');
+const nameWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort();
+
+/** All words of a name are in the label. One word, for example "Cook", needs an equal label. */
+const hasName = (label: string[], name: string[]) =>
+  (name.length > 1 || label.length === name.length) && name.every((word) => label.includes(word));
 
 /** "03/02/2026" or "2026-03-02" to "2026-03-02". Null means "not a date". */
 function toDate(cell: string): string | null {
@@ -84,7 +88,7 @@ function findColumns(header: string[]): Partial<Record<Field, number>> {
 }
 
 interface PayrollTotals extends Omit<NormalizedPayroll, 'departments' | 'totals'> {
-  departments: Map<string, { name: string; cents: Cents }>;
+  departments: Map<string, { name: string; cents: Cents; employees: Set<string> }>;
 }
 
 /** The rows of the screen text: the import needs these columns. */
@@ -124,12 +128,14 @@ export function parseGustoJournal(text: string): PayrollFileResult {
   const columnsLike = (pattern: RegExp) => header.flatMap((name, column) => (pattern.test(name.trim()) ? [column] : []));
   const nameParts = columnsLike(PART_NAME);
   const fullNames = columnsLike(FULL_NAME);
-  const names = new Set<string>();
+  const rowName = (row: string[]) => [...nameParts, ...fullNames].map((column) => row[column] ?? '').join(' ').trim();
+  const names = new Map<string, string[]>();
   for (const row of rows.slice(headerIndex + 1)) {
-    names.add(nameWords(nameParts.map((column) => row[column] ?? '').join(' ')));
-    for (const column of fullNames) names.add(nameWords(row[column] ?? ''));
+    for (const text of [nameParts.map((column) => row[column] ?? '').join(' '), ...fullNames.map((column) => row[column] ?? '')]) {
+      const words = nameWords(text);
+      if (words.length > 0) names.set(words.join(' '), words);
+    }
   }
-  names.delete('');
   // `starts` has the file sum at the start of the file and after each total row.
   // A total row is the sum of all rows after one of these points.
   const fileTotals = emptyCents();
@@ -184,7 +190,8 @@ export function parseGustoJournal(text: string): PayrollFileResult {
       rowErrors.push(`Row ${line}: the net pay does not agree with the other amounts.`);
     }
     const department = cell(row, 'department').trim() || NO_DEPARTMENT;
-    if (names.has(nameWords(department))) rowErrors.push(`Row ${line}: the department has the name of an employee.`);
+    const labelWords = nameWords(department);
+    if ([...names.values()].some((name) => hasName(labelWords, name))) rowErrors.push(`Row ${line}: the department has the name of an employee.`);
     if (department.replace(/\D/g, '').length >= 4) rowErrors.push(`Row ${line}: the department has four or more digits.`);
     for (const field of moneyFields) fileTotals[field] += amounts[field];
     if (rowErrors.length > 0 || !start || !end || !check || !runType) {
@@ -199,7 +206,9 @@ export function parseGustoJournal(text: string): PayrollFileResult {
     };
     payrolls.set(key, payroll);
     const departmentKey = department.toLowerCase();
-    const group = payroll.departments.get(departmentKey) ?? { name: department, cents: emptyCents() };
+    const group = payroll.departments.get(departmentKey) ?? { name: department, cents: emptyCents(), employees: new Set<string>() };
+    // With no name column, each row is one employee.
+    group.employees.add(rowName(row) || `row ${line}`);
     for (const field of moneyFields) group.cents[field] += amounts[field];
     payroll.departments.set(departmentKey, group);
   }
@@ -219,7 +228,7 @@ function toPayroll({ departments, ...payroll }: PayrollTotals): NormalizedPayrol
   for (const { cents } of departments.values()) for (const field of MONEY_FIELDS) totals[field] += cents[field];
   const split = [...departments.values()]
     .sort((a, b) => (a.name < b.name ? -1 : 1))
-    .map(({ name, cents }) => ({ department: name, ...toAmounts(cents) }));
+    .map(({ name, cents, employees }) => ({ department: name, employee_count: employees.size, ...toAmounts(cents) }));
   const isSplit = split.length > 1 || split[0].department !== NO_DEPARTMENT;
   return { ...payroll, totals: toAmounts(totals), departments: isSplit ? split : [] };
 }

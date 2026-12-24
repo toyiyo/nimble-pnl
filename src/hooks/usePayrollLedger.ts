@@ -24,12 +24,14 @@ export interface PayrollImportRow {
 }
 
 export interface PayrollImportResult {
-  action: 'new' | 'posted' | 'unchanged' | 'needs_confirm' | 'replaced' | 'nothing_to_post';
+  action: 'new' | 'posted' | 'unchanged' | 'needs_confirm' | 'replaced' | 'nothing_to_post' | 'needs_choice';
   import_id: string | null;
   revision: number;
   changes: { department: string | null; field: string; old: number | string; new: number | string }[];
   /** A posted payroll has the same period and this different check date. */
   similar_check_date?: string | null;
+  /** The months (`YYYY-MM`) with a month end decision that is now out of date. */
+  outdated_months?: string[];
   totals?: Record<PayableKind, number>;
   lines?: { account_code: string; account_name: string; description: string; debit: number; credit: number }[];
 }
@@ -59,9 +61,18 @@ export interface PayrollAccrual {
   departments: AccrualDepartment[];
   total: number;
   nothing_owed: boolean;
+  /** The estimate changed after the entry, or after the record that nothing is owed. */
+  is_outdated: boolean;
+  outdated_months: string[];
   posted: boolean;
   posted_total: number | null;
   posted_departments: AccrualDepartment[];
+}
+
+export interface PayrollDepartmentRow {
+  name: string;
+  is_private: boolean;
+  wages_account_id: string | null;
 }
 
 export interface OldPayrollLine {
@@ -106,6 +117,16 @@ export function usePayrollImports(restaurantId: string | null, limit = 50) {
       callRpc<PayrollImportRow[]>('get_payroll_imports', { p_restaurant_id: restaurantId, p_limit: limit }),
     enabled: Boolean(restaurantId),
     placeholderData: keepPreviousRestaurant(restaurantId),
+    ...QUERY_OPTIONS,
+  });
+}
+
+/** The list of departments that a payroll can use. */
+export function usePayrollDepartments(restaurantId: string | null) {
+  return useQuery({
+    queryKey: [...rootKey(restaurantId), 'departments'],
+    queryFn: () => callRpc<PayrollDepartmentRow[]>('get_payroll_departments', { p_restaurant_id: restaurantId }),
+    enabled: Boolean(restaurantId),
     ...QUERY_OPTIONS,
   });
 }
@@ -159,12 +180,13 @@ function useLedgerMutation<TInput, TResult>(
 export function useImportPayroll(restaurantId: string | null) {
   return useLedgerMutation(
     restaurantId,
-    (input: { payroll: NormalizedPayroll; expectedRevision?: number; dryRun?: boolean }) =>
+    (input: { payroll: NormalizedPayroll; expectedRevision?: number; dryRun?: boolean; newImportId?: string }) =>
       callRpc<PayrollImportResult>('import_payroll', {
         p_restaurant_id: restaurantId,
         p_payroll: input.payroll,
         p_expected_revision: input.expectedRevision ?? null,
         p_dry_run: input.dryRun ?? false,
+        p_new_import_id: input.newImportId ?? null,
       }),
     (input) => !input.dryRun,
   );
@@ -182,6 +204,21 @@ export function useReversePayrollImport(restaurantId: string | null) {
 export function useSetupPayrollAccounts(restaurantId: string | null) {
   return useLedgerMutation(restaurantId, () =>
     callRpc<number>('setup_payroll_accounts', { p_restaurant_id: restaurantId }));
+}
+
+export function useSavePayrollDepartment(restaurantId: string | null) {
+  return useLedgerMutation(restaurantId, (input: PayrollDepartmentRow) =>
+    callRpc<string>('save_payroll_department', {
+      p_restaurant_id: restaurantId,
+      p_name: input.name,
+      p_wages_account_id: input.wages_account_id,
+      p_is_private: input.is_private,
+    }));
+}
+
+export function useDeletePayrollDepartment(restaurantId: string | null) {
+  return useLedgerMutation(restaurantId, (input: { name: string }) =>
+    callRpc<unknown>('delete_payroll_department', { p_restaurant_id: restaurantId, p_name: input.name }));
 }
 
 export function useMatchPayrollWithdrawal(restaurantId: string | null) {
@@ -207,11 +244,17 @@ export function useUnmatchPayrollWithdrawal(restaurantId: string | null) {
 }
 
 export function usePostPayrollAccrual(restaurantId: string | null) {
-  return useLedgerMutation(restaurantId, (input: { month: string; departments: AccrualDepartment[] }) =>
+  return useLedgerMutation(restaurantId, (input: {
+    month: string;
+    departments: AccrualDepartment[];
+    /** The estimate on the screen. The server compares it with later estimates. */
+    estimate: AccrualDepartment[];
+  }) =>
     callRpc<{ action: string }>('post_payroll_accrual', {
       p_restaurant_id: restaurantId,
       p_month: input.month,
       p_departments: input.departments,
+      p_estimate: input.estimate,
     }));
 }
 

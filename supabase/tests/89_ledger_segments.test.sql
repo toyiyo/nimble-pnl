@@ -182,7 +182,7 @@ SELECT is(pg_temp.brand('9', pg_temp.a('2')), pg_temp.s('2'), 'split: the cost l
 -- a brand change keeps the source, and no blocked account stops it
 SAVEPOINT retag_source;
 INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
-  (pg_temp.a('6'), pg_temp.rest(), '2902', 'Test Clearing', 'liability', 'other_current_liabilities', 'credit');
+  (pg_temp.a('6'), pg_temp.rest(), '2902', 'Test Deposits Held', 'liability', 'other_current_liabilities', 'credit');
 INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status)
 SELECT pg_temp.t(x), pg_temp.rest(), '89000000-0000-0000-0000-0000000000c1', 'brand_src_' || x, '2026-04-20 12:00+00', 'PAPER SHOP', -30, 'posted' FROM unnest(ARRAY['a', 'b', 'c']) x;
 SELECT post_bank_transaction_entry(pg_temp.t(x), jsonb_build_array(

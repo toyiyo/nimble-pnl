@@ -190,8 +190,11 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
       AND je.reference_id = p_transaction_id AND je.reference_key = ''
       AND je.reversed_by_entry_id IS NULL AND je.reverses_entry_id IS NULL
   ), split_rows AS MATERIALIZED (
-    SELECT s.category_id AS account_id, s.amount, s.segment_id
+    -- Only a P&L line has a brand.
+    SELECT s.category_id AS account_id, s.amount,
+           CASE WHEN c.account_type IN ('revenue', 'cogs', 'expense') THEN s.segment_id END AS segment_id
     FROM bank_transaction_splits s
+    JOIN chart_of_accounts c ON c.id = s.category_id
     JOIN bank_transactions bt ON bt.id = s.transaction_id AND bt.is_split
     WHERE s.transaction_id = p_transaction_id
   ), accounts AS MATERIALIZED (
@@ -287,9 +290,9 @@ BEGIN
     DELETE FROM ledger_segment_choices WHERE transaction_id = p_transaction_id AND account_id IS NULL;
   END IF;
 
-  -- The new choice replaces the brands of the split lines.
+  -- A new choice replaces the brands of the split lines. A clear keeps them.
   UPDATE bank_transaction_splits SET segment_id = NULL
-  WHERE transaction_id = p_transaction_id AND segment_id IS NOT NULL
+  WHERE NOT p_clear AND transaction_id = p_transaction_id AND segment_id IS NOT NULL
     AND (p_account_id IS NULL OR category_id = p_account_id);
   -- A choice for the full transaction replaces the choices for one account.
   DELETE FROM ledger_segment_choices

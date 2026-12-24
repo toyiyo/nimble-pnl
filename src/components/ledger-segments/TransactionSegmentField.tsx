@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -41,6 +42,15 @@ export function TransactionSegmentField({ restaurantId, transactionId, isSplit }
             ))}
           </ul>
           <p className="text-[13px] text-muted-foreground">Change it on the split screen.</p>
+          {lines.some((line) => line.is_user_choice) && (
+            <Button
+              variant="outline" className="h-9 px-4 rounded-lg text-[13px] font-medium"
+              disabled={setSegment.isPending || !hasCapability('edit:transactions')}
+              onClick={() => setSegment.mutate({ accountId: null, segmentId: undefined })}
+            >
+              Delete the choice from before the split
+            </Button>
+          )}
         </>
       )}
       {!isSplit && lines.map((line) => {

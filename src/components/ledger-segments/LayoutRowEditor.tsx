@@ -15,7 +15,7 @@ const ROW_TYPE_LABELS: Record<LayoutRowType, string> = {
   accounts: 'Accounts that you pick',
   section: 'All other accounts of a section',
   total: 'Total of the report',
-  subtotal: 'Subtotal since the last title',
+  subtotal: 'Subtotal since the last title or subtotal',
   result: 'Result of all accounts in the layout',
   heading: 'Title',
   shares: 'Share of net sales',

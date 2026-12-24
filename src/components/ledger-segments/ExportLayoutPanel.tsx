@@ -41,7 +41,7 @@ function describeRow(row: LayoutRow, accounts: readonly SegmentAccount[]): strin
     case 'section': return LAYOUT_SECTIONS[row.section];
     case 'total': return LAYOUT_TOTALS[row.line_key];
     case 'heading': return 'Title, with no amount';
-    case 'subtotal': return 'Subtotal since the last title';
+    case 'subtotal': return 'Subtotal since the last title or subtotal';
     case 'result': return 'Result of all accounts in the layout';
     case 'shares': return 'Share of net sales, for each month';
     case 'blank': return 'Empty row';

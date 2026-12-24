@@ -1,6 +1,6 @@
 -- Tests for the income statement by brand: docs/accounting/packages/09-brand.md. Invented data only.
 BEGIN;
-SELECT plan(58);
+SELECT plan(59);
 SET LOCAL role TO postgres;
 
 SELECT has_function('public', 'get_income_statement_by_segment', 'get_income_statement_by_segment exists');
@@ -172,6 +172,7 @@ SELECT is_empty($$SELECT l FROM unnest(ARRAY['f1', 'f2', 'f3', 'f4']) l
   CROSS JOIN LATERAL get_segment_export(pg_temp.rest(), '2026-03-01', '2026-08-31', ('89100000-0000-0000-0000-0000000000' || l)::uuid) e
   WHERE e.row_type = 'reconciliation' GROUP BY l, e.column_order
   HAVING sum(e.amount) FILTER (WHERE e.line_key <> 'franchise_result') IS DISTINCT FROM sum(e.amount) FILTER (WHERE e.line_key = 'franchise_result')$$, 'reconciliation: it ties for each layout and column');
+SELECT is((SELECT label FROM get_segment_export(pg_temp.rest(), '2026-05-01', '2026-05-31', '89100000-0000-0000-0000-0000000000f3') WHERE row_type = 'share'), 'Share of net sales 2026-05 (not divided)', 'brand layout: it names a month that is not divided');
 SELECT is((SELECT array_agg((r->>'amount')::numeric ORDER BY (r->>'column_order')::int) FROM jsonb_array_elements(get_franchise_export(pg_temp.rest(), '2026-03-01', '2026-03-31') -> 'reconciliation') r WHERE r->>'line_key' = 'franchise_result'),
   ARRAY[390.00, 236.67, 0, 0, 626.67], 'franchise export: the summary gives the result of each brand, Shared and the total');
 SELECT is((SELECT jsonb_agg(l->>'name') FROM jsonb_array_elements(get_franchise_export(pg_temp.rest(), '2026-03-01', '2026-03-31') -> 'layouts') l), '["Noodle lines", "Taco lines"]'::jsonb, 'franchise export: one part for each brand layout');

@@ -99,6 +99,9 @@ hides it from the lists for a new choice.
   over all other sources. One bill can hold two brands on one account. NULL means that
   the order below decides, so a split line cannot name Shared explicitly.
 - A choice for an account, or for the full transaction, replaces the brands of its split lines.
+  A clear deletes the choice and keeps the brands of the split lines.
+- The share of a brand counts only sales that have that brand in the ledger. Sales that
+  `shared_segment_id` gives to a brand are not in the base.
 - A rule change applies to new entries. The owner runs the retag for old entries.
 - The retag covers `bank_transaction` entries. Package 2 posts a sales day again
   from its own source, with the new brand.
@@ -166,7 +169,7 @@ A franchise can use a different chart of lines for each brand. A layout with a
 `segment_id` holds the chart of one brand, so one account can go to a different line
 for each brand. The key `not_captured` lists the accounts that the franchise file has
 no line for. Two more row types exist: `subtotal` adds the account rows since the last
-title, and `result` adds the effect of all accounts in the layout.
+title or subtotal, and `result` adds the effect of all accounts in the layout.
 
 Each stored layout ends with a reconciliation: the net income in the books, one row for
 each account that the layout leaves out, and the result. `get_franchise_export` returns

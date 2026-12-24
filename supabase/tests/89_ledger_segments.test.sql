@@ -1,6 +1,6 @@
 -- Tests for the brand of a ledger line: docs/accounting/packages/09-brand.md. Invented data only.
 BEGIN;
-SELECT plan(61);
+SELECT plan(64);
 SET LOCAL role TO postgres;
 
 SELECT has_function('public', 'resolve_segment', 'resolve_segment exists');
@@ -163,6 +163,21 @@ SELECT is(retag_ledger_segments(pg_temp.rest(), '2026-04-01', '2026-04-30')->>'b
 UPDATE bank_transaction_splits SET amount = 50 WHERE transaction_id = pg_temp.t('6');
 SELECT set_transaction_segment(pg_temp.t('6'), pg_temp.a('2'), pg_temp.s('1'));
 SELECT is(pg_temp.brands('6'), '50 Noodle Example, 50 Noodle Example', 'split: a choice for the account replaces the brands of its split lines');
+
+UPDATE bank_transaction_splits SET segment_id = pg_temp.s('2') WHERE transaction_id = pg_temp.t('6');
+SELECT set_transaction_segment(pg_temp.t('6'), p_clear => true);
+SELECT is(pg_temp.brands('6'), '50 Taco Example, 50 Taco Example', 'split: a clear deletes the choice and keeps the brands of the split lines');
+-- a loan payment: principal and supplies
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  (pg_temp.a('5'), pg_temp.rest(), '2901', 'Test Loan', 'liability', 'loan', 'credit');
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status, is_split)
+VALUES (pg_temp.t('9'), pg_temp.rest(), '89000000-0000-0000-0000-0000000000c1', 'brand_tx_9', '2026-04-07 12:00+00', 'PAPER SHOP', -30, 'posted', true);
+INSERT INTO bank_transaction_splits (transaction_id, category_id, amount, segment_id) VALUES (pg_temp.t('9'), pg_temp.a('5'), 20, pg_temp.s('2')), (pg_temp.t('9'), pg_temp.a('2'), 10, pg_temp.s('2'));
+SELECT post_bank_transaction_entry(pg_temp.t('9'), jsonb_build_array(
+  jsonb_build_object('account_id', pg_temp.a('5'), 'debit', 20), jsonb_build_object('account_id', pg_temp.a('2'), 'debit', 10)));
+SELECT retag_ledger_segments(pg_temp.rest(), '2026-04-07', '2026-04-07', true);
+SELECT is(pg_temp.brand('9', pg_temp.a('5')), NULL, 'split: a balance sheet line stays Shared');
+SELECT is(pg_temp.brand('9', pg_temp.a('2')), pg_temp.s('2'), 'split: the cost line gets its brand');
 
 -- a clear for one account, when the choice is for the full transaction
 INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status)

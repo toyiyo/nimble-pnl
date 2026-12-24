@@ -144,7 +144,8 @@ BEGIN
     GROUP BY tl.line_order, tl.section, tl.line_key, tl.account_name, c.segment_id, c.name, c.ord, c.type
     UNION ALL
     SELECT 0, 'shares', 'share', 'share:' || to_char(m.month, 'YYYY-MM'), NULL, NULL,
-           'Share of net sales ' || to_char(m.month, 'YYYY-MM'), NULL, c.segment_id, c.name,
+           'Share of net sales ' || to_char(m.month, 'YYYY-MM')
+             || CASE WHEN EXISTS (SELECT 1 FROM shares z WHERE z.month = m.month AND z.share IS NOT NULL) THEN '' ELSE ' (not divided)' END, NULL, c.segment_id, c.name,
            CASE c.type
              WHEN 'segment' THEN sh.net_sales
              ELSE COALESCE((SELECT sum(x.month_amount) FROM activity x WHERE x.month = m.month AND x.section = 'sales'

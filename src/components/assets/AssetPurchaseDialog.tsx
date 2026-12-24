@@ -4,10 +4,9 @@ import { Link2 } from 'lucide-react';
 
 import { BankLineField } from '@/components/assets/BankLineField';
 import { ChoiceField, LedgerDialog, TextField } from '@/components/assets/LedgerFormParts';
-import { useOpenBankLines } from '@/hooks/useAssetLedger';
-import { parseMoney } from '@/lib/loanPaymentSplit';
+import { parseMoney, toCents } from '@/lib/loanPaymentSplit';
 import { formatAssetCurrency } from '@/types/assets';
-import type { AssetLedgerStatus } from '@/hooks/useAssetLedger';
+import type { AssetLedgerStatus, BankLine } from '@/hooks/useAssetLedger';
 
 const NO_ASSET = 'none';
 
@@ -23,17 +22,12 @@ interface AssetPurchaseDialogProps {
 
 /** Link one bank line to one asset, or to two assets from the same purchase. */
 export function AssetPurchaseDialog({ open, onOpenChange, restaurantId, asset, assets, onSave, isSaving }: Readonly<AssetPurchaseDialogProps>) {
-  const { data: bankLines = [], isLoading, error } = useOpenBankLines(restaurantId, 'out', open);
-  const [lineId, setLineId] = useState('');
+  const [line, setLine] = useState<BankLine | null>(null);
   const [otherId, setOtherId] = useState(NO_ASSET);
   const [otherAmount, setOtherAmount] = useState('');
-  const missing = asset.purchase_cost - asset.linked_amount;
-
-  // The lines with the same amount as the cost come first.
-  const lines = [...bankLines].sort((a, b) => Number(-b.amount === missing) - Number(-a.amount === missing));
-  const line = bankLines.find((l) => l.id === lineId);
+  const missing = (toCents(asset.purchase_cost) - toCents(asset.linked_amount)) / 100;
   const second = otherId === NO_ASSET ? 0 : parseMoney(otherAmount) ?? 0;
-  const first = line ? (Math.round(-line.amount * 100) - Math.round(second * 100)) / 100 : 0;
+  const first = line ? (toCents(line.amount) - toCents(second)) / 100 : 0;
   const canSubmit = !!line && first > 0 && (otherId === NO_ASSET || second > 0);
 
   return (
@@ -44,7 +38,7 @@ export function AssetPurchaseDialog({ open, onOpenChange, restaurantId, asset, a
       onSubmit={async () => {
         try {
           await onSave({
-            transactionId: lineId,
+            transactionId: line?.transaction_id ?? '',
             lines: [{ asset_id: asset.asset_id, amount: first }, ...(second > 0 ? [{ asset_id: otherId, amount: second }] : [])],
           });
           onOpenChange(false);
@@ -53,12 +47,14 @@ export function AssetPurchaseDialog({ open, onOpenChange, restaurantId, asset, a
         }
       }}
     >
-      {error && <p role="alert" className="text-[13px] text-destructive">The bank lines did not load. {error.message}</p>}
-      <BankLineField id="purchase-line" label="Bank line" value={lineId} onChange={setLineId} lines={lines} isLoading={isLoading} />
+      <BankLineField
+        id="purchase-line" label="Bank line" restaurantId={restaurantId} direction="out" value={line} onChange={setLine}
+        amount={missing} accountId={asset.asset_account_id}
+      />
       <ChoiceField
         id="purchase-other" label="Second asset in this purchase" value={otherId} onChange={setOtherId}
         options={[{ value: NO_ASSET, label: 'None' }, ...assets
-          .filter((a) => a.asset_id !== asset.asset_id && a.has_asset_account)
+          .filter((a) => a.asset_id !== asset.asset_id && a.asset_account_id)
           .map((a) => ({ value: a.asset_id, label: a.asset_name }))]}
       />
       {otherId !== NO_ASSET && (

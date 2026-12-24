@@ -6,11 +6,10 @@ import { Plus, Trash2, Truck } from 'lucide-react';
 
 import { BankLineField } from '@/components/assets/BankLineField';
 import { ChoiceField, GHOST_BUTTON, LedgerDialog, TextField } from '@/components/assets/LedgerFormParts';
-import { useOpenBankLines } from '@/hooks/useAssetLedger';
 import { isAccumulatedAccount } from '@/hooks/useLedgerAccountOptions';
-import { parseMoney } from '@/lib/loanPaymentSplit';
+import { parseMoney, toCents } from '@/lib/loanPaymentSplit';
 import { formatAssetCurrency } from '@/types/assets';
-import type { AssetLedgerStatus } from '@/hooks/useAssetLedger';
+import type { AssetLedgerStatus, BankLine } from '@/hooks/useAssetLedger';
 import type { LedgerAccountOption } from '@/hooks/useLedgerAccountOptions';
 import type { DrawInput, Loan } from '@/hooks/useLoans';
 
@@ -19,10 +18,9 @@ interface Line {
   /** "account:<id>" or "asset:<id>" */
   target: string;
   amount: string;
-  description: string;
 }
 
-const newLine = (): Line => ({ key: crypto.randomUUID(), target: '', amount: '', description: '' });
+const newLine = (): Line => ({ key: crypto.randomUUID(), target: '', amount: '' });
 
 interface LoanDrawDialogProps {
   open: boolean;
@@ -40,14 +38,13 @@ export function LoanDrawDialog({ open, onOpenChange, loan, restaurantId, account
   const [disbursementId] = useState(() => crypto.randomUUID());
   const [paidTo, setPaidTo] = useState<string>('vendors');
   const [date, setDate] = useState(loan.start_date);
-  const [bankLineId, setBankLineId] = useState('');
+  const [deposit, setDeposit] = useState<BankLine | null>(null);
   const [description, setDescription] = useState('');
   const [lines, setLines] = useState<Line[]>([newLine()]);
   const isBank = paidTo === 'bank';
-  const { data: deposits = [], error: depositsError } = useOpenBankLines(restaurantId, 'in', open && isBank);
 
   const targets = [
-    ...assets.filter((a) => a.has_asset_account).map((a) => ({ value: `asset:${a.asset_id}`, label: `Equipment: ${a.asset_name}` })),
+    ...assets.filter((a) => a.asset_account_id).map((a) => ({ value: `asset:${a.asset_id}`, label: `Equipment: ${a.asset_name}` })),
     ...accounts
       .filter((a) => (a.account_type === 'asset' || a.account_type === 'expense') && !isAccumulatedAccount(a))
       .map((a) => ({ value: `account:${a.id}`, label: `${a.account_code} ${a.account_name}` })),
@@ -57,8 +54,7 @@ export function LoanDrawDialog({ open, onOpenChange, loan, restaurantId, account
 
   const used = lines.filter((line) => line.target !== '' || line.amount.trim() !== '');
   const linesOk = used.every((line) => line.target !== '' && (parseMoney(line.amount) ?? 0) > 0);
-  const lineTotal = used.reduce((cents, line) => cents + Math.round((parseMoney(line.amount) ?? 0) * 100), 0) / 100;
-  const deposit = deposits.find((d) => d.id === bankLineId);
+  const lineTotal = used.reduce((cents, line) => cents + toCents(parseMoney(line.amount) ?? 0), 0) / 100;
   const total = lineTotal + (isBank ? deposit?.amount ?? 0 : 0);
   const canSubmit = linesOk && total > 0 && (isBank ? !!deposit : date !== '' && used.length > 0);
 
@@ -67,15 +63,14 @@ export function LoanDrawDialog({ open, onOpenChange, loan, restaurantId, account
       await onSave({
         loanId: loan.loan_id,
         disbursementId,
-        date: isBank && deposit ? deposit.transaction_date.slice(0, 10) : date,
+        date: isBank && deposit ? deposit.line_date : date,
         description,
-        bankTransactionId: isBank ? bankLineId : undefined,
+        bankTransactionId: isBank ? deposit?.transaction_id : undefined,
         lines: used.map((line) => {
           const [kind, id] = line.target.split(':');
           return {
             ...(kind === 'asset' ? { asset_id: id } : { account_id: id }),
             amount: parseMoney(line.amount) ?? 0,
-            description: line.description.trim() || undefined,
           };
         }),
       });
@@ -97,12 +92,11 @@ export function LoanDrawDialog({ open, onOpenChange, loan, restaurantId, account
           options={[{ value: 'vendors', label: 'Vendors directly (no bank line)' }, { value: 'bank', label: 'Into the bank account' }]}
         />
         {isBank ? (
-          <BankLineField id="draw-bank-line" label="Bank deposit" value={bankLineId} onChange={setBankLineId} lines={deposits} />
+          <BankLineField id="draw-bank-line" label="Bank deposit" restaurantId={restaurantId} direction="in" value={deposit} onChange={setDeposit} accountId={loan.liability_account_id} />
         ) : (
           <TextField id="draw-date" label="Date" type="date" value={date} onChange={setDate} />
         )}
       </div>
-      {depositsError && <p role="alert" className="text-[13px] text-destructive">The bank deposits did not load. {depositsError.message}</p>}
       <TextField id="draw-description" label="Description" value={description} onChange={setDescription} placeholder="Optional" />
 
       <fieldset className="space-y-3">

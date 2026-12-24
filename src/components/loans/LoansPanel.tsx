@@ -10,7 +10,7 @@ import { LoanActivityList } from '@/components/loans/LoanActivityList';
 import { LoanDialog } from '@/components/loans/LoanDialog';
 import { LoanDrawDialog } from '@/components/loans/LoanDrawDialog';
 import { LoanPaymentDialog } from '@/components/loans/LoanPaymentDialog';
-import { useAssetLedger } from '@/hooks/useAssetLedger';
+import { useAssetLedgerStatus } from '@/hooks/useAssetLedger';
 import { useLedgerAccountOptions } from '@/hooks/useLedgerAccountOptions';
 import { useLoans } from '@/hooks/useLoans';
 import { formatDay } from '@/lib/monthlyEntries';
@@ -41,15 +41,17 @@ interface LoansPanelProps {
 
 export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>) {
   const { loans, candidates, isLoading, error, saveLoan, recordDraw, recordPayment, undoActivity } = useLoans(restaurantId);
-  const { accounts, accountForRole } = useLedgerAccountOptions(restaurantId);
-  const { status: assets } = useAssetLedger(restaurantId);
+  const options = useLedgerAccountOptions(restaurantId);
+  const { accounts, accountForRole } = options;
+  const assets = useAssetLedgerStatus(restaurantId);
   const [editing, setEditing] = useState<Loan | 'new' | null>(null);
   const [drawLoan, setDrawLoan] = useState<Loan | null>(null);
   const [payment, setPayment] = useState<LoanPaymentCandidate | null>(null);
   const [openLoanId, setOpenLoanId] = useState<string | null>(null);
 
   if (isLoading) return <div className="space-y-3"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>;
-  if (error) return <p role="alert" className="text-[14px] text-destructive">The loans did not load. {error.message}</p>;
+  const loadError = error ?? options.error;
+  if (loadError) return <p role="alert" className="text-[14px] text-destructive">The loans did not load. {loadError.message}</p>;
 
   return (
     <div className="space-y-6">
@@ -59,7 +61,7 @@ export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>)
           <p className="text-[13px] text-muted-foreground">What the business owes, and the split of each payment.</p>
         </div>
         {canEdit && (
-          <Button className={PRIMARY_BUTTON} onClick={() => setEditing('new')}>
+          <Button className={PRIMARY_BUTTON} disabled={options.isLoading} onClick={() => setEditing('new')}>
             <Plus className="mr-2 h-4 w-4" aria-hidden="true" /> Add loan
           </Button>
         )}
@@ -91,6 +93,10 @@ export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>)
             ))}
           </ul>
         </section>
+      )}
+
+      {assets.error && (
+        <p role="alert" className="text-[13px] text-destructive">The equipment list did not load. {assets.error.message}</p>
       )}
 
       {loans.length === 0 ? (
@@ -125,7 +131,7 @@ export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>)
                     <span className="text-[17px] font-semibold tabular-nums">{formatAssetCurrency(loan.principal_balance)}</span>
                     {canEdit && (
                       <>
-                        <Button variant="outline" size="sm" aria-label={`Record a draw of ${loan.lender}`} onClick={() => setDrawLoan(loan)}>Record a draw</Button>
+                        <Button variant="outline" size="sm" aria-label={`Record a draw of ${loan.lender}`} disabled={options.isLoading || assets.isLoading} onClick={() => setDrawLoan(loan)}>Record a draw</Button>
                         <Button variant="ghost" size="sm" className={GHOST_BUTTON} aria-label={`Edit ${loan.lender}`} onClick={() => setEditing(loan)}>Edit</Button>
                       </>
                     )}
@@ -136,7 +142,7 @@ export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>)
                 ))}
                 {isOpen && (
                   <div className="border-t border-border/40 p-4">
-                    <LoanActivityList loanId={loan.loan_id} canEdit={canEdit} onUndo={(activity) => undoActivity.mutate(activity)} />
+                    <LoanActivityList loanId={loan.loan_id} canEdit={canEdit} onUndo={undoActivity.mutateAsync} isUndoing={undoActivity.isPending} />
                   </div>
                 )}
               </li>
@@ -155,7 +161,7 @@ export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>)
       {drawLoan && (
         <LoanDrawDialog
           open onOpenChange={(open) => !open && setDrawLoan(null)} loan={drawLoan} restaurantId={restaurantId}
-          accounts={accounts} assets={assets} onSave={recordDraw.mutateAsync} isSaving={recordDraw.isPending}
+          accounts={accounts} assets={assets.data ?? []} onSave={recordDraw.mutateAsync} isSaving={recordDraw.isPending}
         />
       )}
       {payment && (

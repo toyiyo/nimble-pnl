@@ -65,8 +65,8 @@ export function ChoiceField({ id, label, value, onChange, options, placeholder, 
     <div className="space-y-1.5">
       <Label htmlFor={id} className={LABEL_CLASS}>{label}</Label>
       <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger id={id} className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg">
-          <SelectValue placeholder={options.length === 0 ? 'Nothing to select' : placeholder} />
+        <SelectTrigger id={id} aria-describedby={hint ? `${id}-hint` : undefined} className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg">
+          <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
           {options.map((option) => (
@@ -74,7 +74,7 @@ export function ChoiceField({ id, label, value, onChange, options, placeholder, 
           ))}
         </SelectContent>
       </Select>
-      {hint && <p className="text-[13px] text-muted-foreground">{hint}</p>}
+      {hint && <p id={`${id}-hint`} className="text-[13px] text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -106,7 +106,7 @@ export function LedgerDialog({
 }: Readonly<LedgerDialogProps>) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto p-0 gap-0 border-border/40">
+      <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40">
         <DialogHeader className="px-6 pt-6 pb-4 border-b border-border/40">
           <div className="flex items-center gap-3 text-left">
             <div className="h-10 w-10 rounded-xl bg-muted/50 flex items-center justify-center shrink-0">

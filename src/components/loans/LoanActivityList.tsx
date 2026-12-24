@@ -1,25 +1,23 @@
 import { useState } from 'react';
 
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
+import { UndoEntryDialog } from '@/components/assets/UndoEntryDialog';
 import { useLoanActivity } from '@/hooks/useLoans';
 import { formatDay } from '@/lib/monthlyEntries';
 import { formatAssetCurrency } from '@/types/assets';
-import type { LoanActivity } from '@/hooks/useLoans';
+import type { LoanActivity, UndoActivityInput } from '@/hooks/useLoans';
 
 interface LoanActivityListProps {
   loanId: string;
   canEdit: boolean;
-  onUndo: (activity: LoanActivity) => void;
+  onUndo: (undo: UndoActivityInput) => Promise<unknown>;
+  isUndoing: boolean;
 }
 
-export function LoanActivityList({ loanId, canEdit, onUndo }: Readonly<LoanActivityListProps>) {
+export function LoanActivityList({ loanId, canEdit, onUndo, isUndoing }: Readonly<LoanActivityListProps>) {
   const { data = [], isLoading, error } = useLoanActivity(loanId);
   const [toUndo, setToUndo] = useState<LoanActivity | null>(null);
 
@@ -71,20 +69,12 @@ export function LoanActivityList({ loanId, canEdit, onUndo }: Readonly<LoanActiv
           ))}
         </TableBody>
       </Table>
-      <AlertDialog open={toUndo !== null} onOpenChange={(open) => !open && setToUndo(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Undo this entry?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The books keep the entry and add a reversal. {toUndo?.has_bank_line ? 'The bank line goes back to For Review.' : ''}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { if (toUndo) onUndo(toUndo); }}>Undo entry</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {toUndo && (
+        <UndoEntryDialog
+          onOpenChange={(open) => !open && setToUndo(null)} item={`${toUndo.description}, ${formatDay(toUndo.activity_date)}`}
+          hasBankLine={toUndo.has_bank_line} isSaving={isUndoing} onUndo={(reversalDate) => onUndo({ activity: toUndo, reversalDate })}
+        />
+      )}
     </div>
   );
 }

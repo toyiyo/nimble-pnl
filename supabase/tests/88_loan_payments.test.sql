@@ -1,7 +1,7 @@
 -- Tests for the split of a loan payment into interest and principal.
 -- Criteria: docs/accounting/packages/08-loan-assets.md. Invented data only.
 BEGIN;
-SELECT plan(30);
+SELECT plan(36);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('88000000-0000-0000-0000-000000000001', 'loan-owner@example.com'),
@@ -114,6 +114,25 @@ SELECT pg_temp.login(2);
 SELECT throws_ok($$SELECT pg_temp.pay(103, 580, 1000)$$, '42501', NULL, 'a user of a different restaurant cannot split a payment');
 SELECT pg_temp.login(3);
 SELECT throws_ok($$SELECT * FROM suggest_loan_payment_split('88000000-0000-0000-0000-0000000000d1', '88000000-0000-0000-0000-000000000103')$$, '42501', NULL, 'a staff member cannot read a suggestion');
+
+SELECT pg_temp.login(1);
+UPDATE fiscal_periods SET is_closed=false WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1';
+UPDATE loans SET interest_method='monthly' WHERE id='88000000-0000-0000-0000-0000000000d1';
+SELECT pg_temp.bank('88000000-0000-0000-0000-000000000107', '2026-04-10', -500, 'TEST LENDER EXTRA');
+SELECT is((SELECT interest || '/' || principal FROM suggest_loan_payment_split('88000000-0000-0000-0000-0000000000d1', '88000000-0000-0000-0000-000000000107')), '0.00/500.00', 'an extra payment in the same month has no interest');
+SELECT pg_temp.bank('88000000-0000-0000-0000-000000000108', '2026-06-01', -57001.13, 'TEST LENDER PAYOFF');
+SELECT lives_ok($$SELECT pg_temp.pay(108, 0, 57001.13)$$, 'the payoff posts');
+SELECT throws_ok($$SELECT pg_temp.pay(107, 0, 500)$$, 'LG001', NULL, 'an earlier payment cannot make the balance negative');
+-- lines from before the opening balance are not payments to split
+SELECT save_loan('88000000-0000-0000-0000-0000000000a1', jsonb_build_object('id','88000000-0000-0000-0000-0000000000d3','lender','Old Lender','liability_account_id',pg_temp.a('2500'),
+  'interest_account_id',pg_temp.a('9000'),'start_date','2020-01-01','annual_rate_pct',12,'interest_method','monthly','opening_principal',10000,'opening_date','2026-03-01'));
+SELECT pg_temp.bank('88000000-0000-0000-0000-000000000109', '2025-05-01', -300, 'OLD LENDER');
+SELECT pg_temp.bank('88000000-0000-0000-0000-000000000110', '2026-03-20', -300, 'OLD LENDER');
+SELECT is((SELECT string_agg(payment_date::text, ',') FROM get_loan_payment_candidates('88000000-0000-0000-0000-0000000000a1') WHERE loan_id='88000000-0000-0000-0000-0000000000d3'), '2026-03-20', 'the list starts at the opening balance');
+-- the bank line search
+SELECT is((SELECT string_agg(line_date::text, ',') FROM search_bank_lines('88000000-0000-0000-0000-0000000000a1', 'out', 'old 300 2025')), '2025-05-01', 'the search finds words in the text, the amount and the date');
+SELECT pg_temp.login(2);
+SELECT throws_ok($$SELECT * FROM search_bank_lines('88000000-0000-0000-0000-0000000000a1', 'out')$$, '42501', NULL, 'a user of a different restaurant cannot search the bank lines');
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -112,6 +112,8 @@ After posting, the entry appears in the **Depreciation History** table at the bo
 
 If a month is closed, no entry posts. Click **Select a date** to post it in an open month, or open the month again.
 
+To undo a month, click **Undo** in the depreciation history of the asset, or beside the schedule.
+
 For equipment from before your books, open **Run Depreciation** and fill in **Start of depreciation** before the first entry.
 
 ## Track a loan
@@ -145,7 +147,7 @@ Use disposal to record that an asset has been sold, scrapped, or otherwise retir
 
 ## Delete an asset record
 
-Deleting an asset permanently removes it along with all its photos. An asset that has entries in the books cannot be deleted. Dispose of it instead.
+When you delete an asset, its photos go too. You cannot delete an asset that has entries in the books. Dispose of it instead.
 
 1. In the asset's three-dot menu, select **Delete**.
 2. A confirmation dialog appears warning that this cannot be undone.

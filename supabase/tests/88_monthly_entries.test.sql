@@ -1,7 +1,7 @@
 -- Tests for amortization, the landlord allowance and the monthly run.
 -- Criteria: docs/accounting/packages/08-loan-assets.md. Invented data only.
 BEGIN;
-SELECT plan(41);
+SELECT plan(49);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('88000000-0000-0000-0000-000000000001', 'loan-owner@example.com'),
@@ -116,14 +116,17 @@ SELECT is((SELECT count(*)::int FROM get_monthly_entries('88000000-0000-0000-000
 
 -- the cron job
 SELECT pg_temp.sched('88000000-0000-0000-0000-0000000000f4','other','Recent',100,10,(date_trunc('month', now() AT TIME ZONE 'UTC') - interval '3 months')::date,'6110','1701');
+-- The procedure commits after each month, so a test cannot call it. These are its two steps.
+CREATE FUNCTION pg_temp.cron() RETURNS void LANGUAGE sql AS $$
+  SELECT ledger_post_month(d.restaurant_id, d.entry_month) FROM ledger_auto_months_due() d WHERE d.restaurant_id='88000000-0000-0000-0000-0000000000a1' $$;
 SELECT set_config('request.jwt.claims', '', true);
-SELECT run_all_monthly_entries();
+SELECT pg_temp.cron();
 SELECT is(pg_temp.keys('88000000-0000-0000-0000-0000000000f4'), NULL, 'the cron job posts nothing before the user turns it on');
 SELECT pg_temp.login(1);
 SELECT set_monthly_entries_auto('88000000-0000-0000-0000-0000000000a1', (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '2 months')::date);
 SELECT set_config('request.jwt.claims', '', true);
-SELECT run_all_monthly_entries();
-SELECT run_all_monthly_entries();
+SELECT pg_temp.cron();
+SELECT pg_temp.cron();
 SELECT is((SELECT string_agg(reference_key, ' ' ORDER BY reference_key) FROM journal_entries WHERE reference_id='88000000-0000-0000-0000-0000000000f4'),
   to_char(date_trunc('month', now() AT TIME ZONE 'UTC') - interval '2 months', 'YYYY-MM') || ' ' || to_char(date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month', 'YYYY-MM'),
   'the cron job posts from the chosen month to the last complete month, one time');
@@ -137,7 +140,25 @@ SELECT pg_temp.login(3);
 SELECT throws_ok($$SELECT * FROM run_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-04-01')$$, '42501', NULL, 'a staff member cannot run the month');
 SELECT pg_temp.login(0);
 SELECT throws_ok($$SELECT * FROM run_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-04-01')$$, '42501', NULL, 'an anonymous caller cannot run the month');
-SELECT ok(NOT has_function_privilege('authenticated', 'run_all_monthly_entries()', 'execute'), 'clients cannot start the cron job');
+SELECT ok(NOT has_function_privilege('authenticated', 'run_all_monthly_entries()'::regprocedure, 'execute')
+  AND NOT has_function_privilege('authenticated', 'ledger_post_month(uuid,date,uuid[],date)', 'execute'), 'clients cannot start the cron job');
+
+SELECT pg_temp.login(1);
+SELECT is((SELECT count(*)::int FROM get_monthly_entry_summary('88000000-0000-0000-0000-0000000000a1') s WHERE s.entry_month='2026-03-01' AND s.closed_count > 0), 1, 'the summary has one row for a closed month');
+SELECT is((SELECT count(DISTINCT entry_month)::int FROM get_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-06-01', '2026-06-01')), 1, 'the list can show one month');
+-- undo
+SELECT is((SELECT last_posted_month FROM get_amortization_schedules('88000000-0000-0000-0000-0000000000a1') WHERE schedule_id='88000000-0000-0000-0000-0000000000f1'), '2026-03-01'::date, 'a schedule shows its last posted month');
+SELECT lives_ok($$SELECT undo_monthly_entry('schedule', '88000000-0000-0000-0000-0000000000f2', '2026-04-01', 'Wrong amount')$$, 'the user can undo a month of a schedule');
+SELECT is((SELECT count(*)::int FROM get_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-04-01', '2026-04-01') WHERE item_id='88000000-0000-0000-0000-0000000000f2'), 1, 'the month is open again');
+SELECT throws_ok($$SELECT undo_monthly_entry('schedule', '88000000-0000-0000-0000-0000000000f2', '2026-04-01', 'x')$$, 'LG006', NULL, 'a month with no entry has no undo');
+SELECT pg_temp.login(2);
+SELECT throws_ok($$SELECT undo_monthly_entry('schedule', '88000000-0000-0000-0000-0000000000f2', '2026-02-01', 'x')$$, '42501', NULL, 'a user of a different restaurant cannot undo a month');
+-- a role with asset rights only does not see the schedules
+INSERT INTO roles (id, restaurant_id, name, flavor) VALUES ('88000000-0000-0000-0000-0000000000aa', '88000000-0000-0000-0000-0000000000a1', 'Asset Viewer', 'collaborator');
+INSERT INTO role_areas (role_id, area_key, level) VALUES ('88000000-0000-0000-0000-0000000000aa', 'assets', 'view');
+UPDATE user_restaurants SET role_id='88000000-0000-0000-0000-0000000000aa' WHERE user_id='88000000-0000-0000-0000-000000000003';
+SELECT pg_temp.login(3);
+SELECT is((SELECT count(*)::int FROM get_monthly_entries('88000000-0000-0000-0000-0000000000a1')), 0, 'a user with no bank access does not see the schedules');
 
 SELECT * FROM finish();
 ROLLBACK;

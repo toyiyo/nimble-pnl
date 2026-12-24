@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -9,23 +9,17 @@ import { CalendarCheck, CalendarClock, ChevronDown, ChevronRight } from 'lucide-
 
 import { AmortizationDialog } from '@/components/assets/AmortizationDialog';
 import { LedgerDialog, TextField } from '@/components/assets/LedgerFormParts';
+import { UndoEntryDialog } from '@/components/assets/UndoEntryDialog';
 import { useLedgerAccountOptions } from '@/hooks/useLedgerAccountOptions';
-import { useMonthlyEntries } from '@/hooks/useMonthlyEntries';
-import { currentMonthInput, formatMonth, groupByMonth } from '@/lib/monthlyEntries';
+import { SCHEDULE_LABELS, useMonthItems, useMonthlyEntries, useUndoMonthlyEntry } from '@/hooks/useMonthlyEntries';
+import { currentMonthInput, formatMonth } from '@/lib/monthlyEntries';
 import { formatAssetCurrency } from '@/types/assets';
-import type { MonthlyRunInput, ScheduleKind } from '@/hooks/useMonthlyEntries';
-import type { MonthlyEntryGroup } from '@/lib/monthlyEntries';
+import type { AmortizationSchedule, MonthlyRunInput, MonthSummary, ScheduleKind } from '@/hooks/useMonthlyEntries';
 
-const KINDS: { kind: ScheduleKind; label: string }[] = [
-  { kind: 'loan_costs', label: 'Loan costs' },
-  { kind: 'franchise_fee', label: 'Franchise fee' },
-  { kind: 'landlord_allowance', label: 'Landlord allowance' },
-  { kind: 'other', label: 'Other' },
-];
-const STATUS_TEXT = { due: 'Ready to post', closed: 'Month is closed', not_ready: 'Not ready' } as const;
+const KINDS = Object.keys(SCHEDULE_LABELS) as ScheduleKind[];
 
 interface ClosedMonthDialogProps {
-  group: MonthlyEntryGroup;
+  group: MonthSummary;
   onOpenChange: (open: boolean) => void;
   onPost: (run: MonthlyRunInput) => Promise<unknown>;
   isSaving: boolean;
@@ -34,16 +28,15 @@ interface ClosedMonthDialogProps {
 /** The user decides the date. The code never moves a closed month. */
 function ClosedMonthDialog({ group, onOpenChange, onPost, isSaving }: Readonly<ClosedMonthDialogProps>) {
   const [date, setDate] = useState('');
-  const items = group.rows.filter((row) => row.status === 'closed');
-  const month = formatMonth(group.month);
+  const month = formatMonth(group.entry_month);
   return (
     <LedgerDialog
       open onOpenChange={onOpenChange} icon={CalendarCheck} title={`${month} is closed`}
-      description={`${items.length} ${items.length === 1 ? 'entry has' : 'entries have'} no posting`}
+      description={`${group.closed_count} ${group.closed_count === 1 ? 'item has' : 'items have'} no entry`}
       submitLabel="Post on this date" canSubmit={date !== ''} isSaving={isSaving}
       onSubmit={async () => {
         try {
-          await onPost({ month: group.month, items: items.map((row) => row.item_id), entryDate: date });
+          await onPost({ month: group.entry_month, entryDate: date });
           onOpenChange(false);
         } catch {
           // The mutation shows the message.
@@ -58,23 +51,45 @@ function ClosedMonthDialog({ group, onOpenChange, onPost, isSaving }: Readonly<C
   );
 }
 
+function MonthItems({ restaurantId, month }: Readonly<{ restaurantId: string; month: string }>) {
+  const { data = [], isLoading, error } = useMonthItems(restaurantId, month);
+  if (isLoading) return <div className="border-t border-border/40 p-4"><Skeleton className="h-10 w-full" /></div>;
+  if (error) return <p role="alert" className="border-t border-border/40 p-4 text-[13px] text-destructive">The items did not load. {error.message}</p>;
+  return (
+    <ul className="divide-y divide-border/40 border-t border-border/40">
+      {data.map((row) => (
+        <li key={row.item_id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px]">
+          <span className="min-w-0 truncate">{row.item_name}</span>
+          <span className="flex items-center gap-3 text-muted-foreground">
+            <span>{row.message ?? 'Ready to post'}</span>
+            <span className="tabular-nums text-foreground">{formatAssetCurrency(row.amount)}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 interface MonthlyEntriesPanelProps {
   restaurantId: string;
   canEdit: boolean;
 }
 
 export function MonthlyEntriesPanel({ restaurantId, canEdit }: Readonly<MonthlyEntriesPanelProps>) {
-  const { entries, schedules, autoFromMonth, isLoading, error, runMonth, saveSchedule, stopSchedule, setAuto } =
+  const { months, schedules, autoFromMonth, isLoading, error, runMonth, saveSchedule, stopSchedule, setAuto } =
     useMonthlyEntries(restaurantId);
-  const { accounts, accountForRole } = useLedgerAccountOptions(restaurantId);
+  const options = useLedgerAccountOptions(restaurantId);
+  const { accounts, accountForRole } = options;
+  const undoMonth = useUndoMonthlyEntry();
+  const [toUndo, setToUndo] = useState<AmortizationSchedule | null>(null);
   const [newKind, setNewKind] = useState<ScheduleKind | null>(null);
-  const [closedGroup, setClosedGroup] = useState<MonthlyEntryGroup | null>(null);
+  const [closedGroup, setClosedGroup] = useState<MonthSummary | null>(null);
   const [openMonth, setOpenMonth] = useState<string | null>(null);
   const [firstMonth, setFirstMonth] = useState(currentMonthInput());
-  const groups = useMemo(() => groupByMonth(entries), [entries]);
 
   if (isLoading) return <div className="space-y-3"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>;
-  if (error) return <p role="alert" className="text-[14px] text-destructive">The monthly entries did not load. {error.message}</p>;
+  const loadError = error ?? options.error;
+  if (loadError) return <p role="alert" className="text-[14px] text-destructive">The monthly entries did not load. {loadError.message}</p>;
 
   const isAmortization = newKind !== null && newKind !== 'landlord_allowance';
 
@@ -105,37 +120,38 @@ export function MonthlyEntriesPanel({ restaurantId, canEdit }: Readonly<MonthlyE
 
       <section className="space-y-3" aria-label="Months to post">
         <h2 className="text-[17px] font-semibold text-foreground">Months to post</h2>
-        {groups.length === 0 ? (
+        {months.length === 0 ? (
           <p className="rounded-xl border border-dashed border-border/40 p-6 text-center text-[14px] text-muted-foreground">
             Each complete month has its depreciation and amortization.
           </p>
         ) : (
           <ul className="space-y-2">
-            {groups.map((group) => {
-              const month = formatMonth(group.month);
-              const isOpen = openMonth === group.month;
+            {months.map((group) => {
+              const month = formatMonth(group.entry_month);
+              const isOpen = openMonth === group.entry_month;
               return (
-                <li key={group.month} className="rounded-xl border border-border/40 bg-background">
+                <li key={group.entry_month} className="rounded-xl border border-border/40 bg-background">
                   <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
                     <button
                       type="button" className="flex items-center gap-2 text-left" aria-expanded={isOpen}
-                      onClick={() => setOpenMonth(isOpen ? null : group.month)}
+                      onClick={() => setOpenMonth(isOpen ? null : group.entry_month)}
                     >
                       {isOpen ? <ChevronDown className="h-4 w-4" aria-hidden="true" /> : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
                       <span className="text-[14px] font-medium text-foreground">{month}</span>
                       <span className="text-[13px] text-muted-foreground">
-                        {group.rows.length} {group.rows.length === 1 ? 'entry' : 'entries'}, {formatAssetCurrency(group.total)}
+                        {group.item_count} {group.item_count === 1 ? 'item' : 'items'}, {formatAssetCurrency(group.total_amount)}
                       </span>
-                      {group.closed > 0 && <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-muted">Closed</span>}
+                      {group.closed_count > 0 && <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-muted">Closed</span>}
+                      {group.not_ready_count > 0 && <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-muted">{group.not_ready_count} not ready</span>}
                     </button>
                     {canEdit && (
                       <div className="flex gap-2">
-                        {group.due > 0 && (
-                          <Button variant="outline" size="sm" disabled={runMonth.isPending} aria-label={`Post ${month}`} onClick={() => runMonth.mutate({ month: group.month })}>
+                        {group.due_count > 0 && (
+                          <Button variant="outline" size="sm" disabled={runMonth.isPending} aria-label={`Post ${month}`} onClick={() => runMonth.mutate({ month: group.entry_month })}>
                             Post
                           </Button>
                         )}
-                        {group.closed > 0 && (
+                        {group.closed_count > 0 && (
                           <Button variant="outline" size="sm" aria-label={`Select a date for ${month}`} onClick={() => setClosedGroup(group)}>
                             Select a date
                           </Button>
@@ -143,19 +159,7 @@ export function MonthlyEntriesPanel({ restaurantId, canEdit }: Readonly<MonthlyE
                       </div>
                     )}
                   </div>
-                  {isOpen && (
-                    <ul className="divide-y divide-border/40 border-t border-border/40">
-                      {group.rows.map((row) => (
-                        <li key={row.item_id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px]">
-                          <span className="min-w-0 truncate">{row.item_name}</span>
-                          <span className="flex items-center gap-3 text-muted-foreground">
-                            <span>{row.status === 'due' ? STATUS_TEXT.due : row.message ?? STATUS_TEXT[row.status]}</span>
-                            <span className="tabular-nums text-foreground">{formatAssetCurrency(row.amount)}</span>
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  {isOpen && <MonthItems restaurantId={restaurantId} month={group.entry_month} />}
                 </li>
               );
             })}
@@ -171,8 +175,13 @@ export function MonthlyEntriesPanel({ restaurantId, canEdit }: Readonly<MonthlyE
           </div>
           {canEdit && (
             <div className="flex flex-wrap gap-2">
-              {KINDS.map(({ kind, label }) => (
-                <Button key={kind} variant="outline" size="sm" aria-label={`Add schedule: ${label}`} onClick={() => setNewKind(kind)}>{label}</Button>
+              {KINDS.map((kind) => (
+                <Button
+                  key={kind} variant="outline" size="sm" aria-label={`Add schedule: ${SCHEDULE_LABELS[kind]}`}
+                  disabled={options.isLoading} onClick={() => setNewKind(kind)}
+                >
+                  {SCHEDULE_LABELS[kind]}
+                </Button>
               ))}
             </div>
           )}
@@ -191,12 +200,17 @@ export function MonthlyEntriesPanel({ restaurantId, canEdit }: Readonly<MonthlyE
                   <div>
                     <p className="text-[14px] font-medium text-foreground">{s.name}</p>
                     <p className="text-[13px] text-muted-foreground">
-                      {KINDS.find((k) => k.kind === s.kind)?.label}. {s.posted_months} of {s.months} months from {formatMonth(s.start_month)}
+                      {SCHEDULE_LABELS[s.kind as ScheduleKind]}. {s.posted_months} of {s.months} months from {formatMonth(s.start_month)}
                       {s.last_month ? `. Stopped after ${formatMonth(s.last_month)}` : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-[13px] tabular-nums">{formatAssetCurrency(s.remaining_amount)} left of {formatAssetCurrency(s.total_amount)}</span>
+                    {canEdit && s.last_posted_month && (
+                      <Button variant="ghost" size="sm" aria-label={`Undo the last month of ${s.name}`} onClick={() => setToUndo(s)}>
+                        Undo {formatMonth(s.last_posted_month)}
+                      </Button>
+                    )}
                     {canEdit && !isDone && !s.last_month && (
                       <Button
                         variant="ghost" size="sm" className="text-destructive hover:text-destructive/80" aria-label={`Stop ${s.name}`}
@@ -220,6 +234,15 @@ export function MonthlyEntriesPanel({ restaurantId, canEdit }: Readonly<MonthlyE
           defaultDebitAccountId={isAmortization ? accountForRole('amortization_expense') : undefined}
           defaultCreditAccountId={isAmortization ? accountForRole('accumulated_amortization') : undefined}
           onSave={saveSchedule.mutateAsync} isSaving={saveSchedule.isPending}
+        />
+      )}
+      {toUndo && (
+        <UndoEntryDialog
+          onOpenChange={(open) => !open && setToUndo(null)} item={`${toUndo.name}, ${formatMonth(toUndo.last_posted_month)}`}
+          isSaving={undoMonth.isPending}
+          onUndo={(reversalDate) => undoMonth.mutateAsync({
+            itemType: 'schedule', itemId: toUndo.schedule_id, month: toUndo.last_posted_month, reversalDate,
+          })}
         />
       )}
       {closedGroup && (

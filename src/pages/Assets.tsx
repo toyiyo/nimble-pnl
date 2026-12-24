@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Package,
   Plus,
@@ -30,7 +30,7 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import { useAssets } from '@/hooks/useAssets';
-import { useMonthlyEntryList } from '@/hooks/useMonthlyEntries';
+import { useAssetsDueCount } from '@/hooks/useMonthlyEntries';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { LoansPanel } from '@/components/loans/LoansPanel';
@@ -102,6 +102,20 @@ function MetricCard({
   );
 }
 
+/** Say "All caught up" only when the count is known. */
+function pendingMetric(count: number | undefined, error: Error | null) {
+  if (count === undefined) {
+    return { value: '-', icon: AlertTriangle, description: error ? 'The count did not load' : 'The count loads now', trend: 'neutral' as const };
+  }
+  if (count === 0) {
+    return { value: 0, icon: CheckCircle, description: 'All caught up', trend: 'positive' as const };
+  }
+  return {
+    value: count, icon: AlertTriangle, description: 'Assets need depreciation', trend: 'warning' as const,
+    className: 'ring-1 ring-amber-200 dark:ring-amber-800',
+  };
+}
+
 export default function Assets() {
   const [view, setView] = useState<View>('equipment');
   const { selectedRestaurant } = useRestaurantContext();
@@ -144,11 +158,8 @@ export default function Assets() {
     summary,
   } = useAssets({ status: statusFilter === 'all' ? 'all' : statusFilter });
 
-  // Assets with a complete month that has no entry.
-  const { data: openEntries = [] } = useMonthlyEntryList(restaurantId);
-  const pendingDepreciationCount = new Set(
-    openEntries.filter((entry) => entry.item_type === 'asset').map((entry) => entry.item_id),
-  ).size;
+  const { data: pendingDepreciationCount, error: pendingError } = useAssetsDueCount(restaurantId);
+  const pending = pendingMetric(pendingDepreciationCount, pendingError);
 
   // Filter assets by category and search
   const filteredAssets = assets.filter((asset) => {
@@ -262,41 +273,29 @@ export default function Assets() {
         </div>
       </div>
 
+      <Tabs value={view} onValueChange={(next) => setView(next as View)} className="space-y-6">
       {canViewBooks && (
-        <div role="tablist" aria-label="Assets and loans" className="flex overflow-x-auto border-b border-border/40">
+        <TabsList className="flex h-auto w-full justify-start overflow-x-auto rounded-none border-b border-border/40 bg-transparent p-0">
           {VIEWS.map(({ key, label }) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              id={`assets-tab-${key}`}
-              aria-selected={view === key}
-              aria-controls="assets-view"
-              onClick={() => setView(key)}
-              className={`relative px-0 py-3 mr-6 whitespace-nowrap text-[14px] font-medium transition-colors ${
-                view === key ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
-              }`}
+            <TabsTrigger
+              key={key} value={key}
+              className="mr-6 rounded-none border-b-2 border-transparent px-0 py-3 text-[14px] font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
             >
               {label}
-              {view === key && <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-foreground" />}
-            </button>
+            </TabsTrigger>
           ))}
-        </div>
+        </TabsList>
       )}
 
-      {restaurantId && canViewBooks && view !== 'equipment' && (
-        <div id="assets-view" role="tabpanel" aria-labelledby={`assets-tab-${view}`}>
-          {view === 'loans' && <LoansPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditBooks} />}
-          {view === 'monthly' && <MonthlyEntriesPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditAssets} />}
-          {view === 'review' && <AssetReviewPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditAssets} />}
-        </div>
+      {restaurantId && canViewBooks && (
+        <>
+          <TabsContent value="loans"><LoansPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditBooks} /></TabsContent>
+          <TabsContent value="monthly"><MonthlyEntriesPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditAssets} /></TabsContent>
+          <TabsContent value="review"><AssetReviewPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditAssets} /></TabsContent>
+        </>
       )}
 
-      {view === 'equipment' && (
-      <div
-        id="assets-view" role={canViewBooks ? 'tabpanel' : undefined}
-        aria-labelledby={canViewBooks ? 'assets-tab-equipment' : undefined} className="space-y-6"
-      >
+      <TabsContent value="equipment" className="space-y-6">
       {/* Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <MetricCard
@@ -322,11 +321,7 @@ export default function Assets() {
         />
         <MetricCard
           title="Pending Depreciation"
-          value={pendingDepreciationCount}
-          icon={pendingDepreciationCount > 0 ? AlertTriangle : CheckCircle}
-          description={pendingDepreciationCount > 0 ? 'Assets need depreciation' : 'All caught up'}
-          trend={pendingDepreciationCount > 0 ? 'warning' : 'positive'}
-          className={pendingDepreciationCount > 0 ? 'ring-1 ring-amber-200 dark:ring-amber-800' : ''}
+          {...pending}
         />
       </div>
 
@@ -421,8 +416,8 @@ export default function Assets() {
           </div>
         </CardContent>
       </Card>
-      </div>
-      )}
+      </TabsContent>
+      </Tabs>
 
       {/* Dialogs */}
       <AssetDialog
@@ -442,7 +437,7 @@ export default function Assets() {
           setIsDepreciationOpen(open);
           if (!open) setDepreciationAsset(null);
         }}
-        asset={depreciationAsset}
+        asset={assets.find((a) => a.id === depreciationAsset?.id) ?? depreciationAsset}
       />
 
       <AssetDisposeDialog

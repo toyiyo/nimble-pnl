@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { supabase } from '@/integrations/supabase/client';
 import { useLedgerMutation } from '@/hooks/useLedgerMutation';
@@ -9,64 +9,66 @@ type Functions = Database['public']['Functions'];
 export type AssetLedgerStatus = Functions['get_asset_ledger_status']['Returns'][number];
 export type AccumulatedPurchase = Functions['get_accumulated_depreciation_purchases']['Returns'][number];
 
-export interface OpenBankLine {
-  id: string;
-  transaction_date: string;
-  description: string;
-  amount: number;
+export type BankLine = Functions['search_bank_lines']['Returns'][number];
+
+export interface BankLineSearch {
+  direction: 'in' | 'out';
+  search: string;
+  /** The lines with this amount come first. */
+  amount?: number;
+  /** Also show lines that already have this account and no link. */
+  accountId?: string;
 }
 
-/** Bank lines with no category. "out" is money that left the bank. */
-export function useOpenBankLines(restaurantId: string | undefined, direction: 'in' | 'out', enabled = true) {
+/** Bank lines to link. The database searches all lines and returns 50. */
+export function useBankLineSearch(restaurantId: string, { direction, search, amount, accountId }: BankLineSearch) {
   return useQuery({
-    queryKey: ['open-bank-lines', restaurantId, direction],
-    queryFn: async (): Promise<OpenBankLine[]> => {
-      const { rows } = await fetchAllRows<OpenBankLine>((from, to) => {
-        const query = supabase
-          .from('bank_transactions')
-          .select('id, transaction_date, description, amount')
-          .eq('restaurant_id', restaurantId ?? '')
-          .eq('is_categorized', false)
-          .eq('is_transfer', false)
-          .is('excluded_reason', null)
-          .order('transaction_date', { ascending: false })
-          .order('id')
-          .range(from, to);
-        return asPagedRows<OpenBankLine>(direction === 'out' ? query.lt('amount', 0) : query.gt('amount', 0));
+    queryKey: ['bank-line-search', restaurantId, direction, search, amount, accountId],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('search_bank_lines', {
+        p_restaurant_id: restaurantId,
+        p_direction: direction,
+        p_search: search,
+        p_amount: amount,
+        p_account_id: accountId,
       });
-      return rows;
+      if (error) throw error;
+      return data;
     },
-    enabled: enabled && !!restaurantId,
     staleTime: 30000,
+    placeholderData: keepPreviousData,
   });
 }
 
-export function useAssetLedger(restaurantId: string | undefined) {
-  const status = useQuery({
+/** The part of each asset cost that has a purchase entry. */
+export function useAssetLedgerStatus(restaurantId: string) {
+  return useQuery({
     queryKey: ['asset-ledger-status', restaurantId],
     queryFn: async () => {
       const { rows } = await fetchAllRows<AssetLedgerStatus>((from, to) =>
         asPagedRows<AssetLedgerStatus>(
-          supabase.rpc('get_asset_ledger_status', { p_restaurant_id: restaurantId ?? '' })
+          supabase.rpc('get_asset_ledger_status', { p_restaurant_id: restaurantId })
             .order('purchase_date', { ascending: false }).order('asset_id').range(from, to),
         ));
       return rows;
     },
-    enabled: !!restaurantId,
     staleTime: 30000,
   });
+}
+
+export function useAssetLedger(restaurantId: string) {
+  const status = useAssetLedgerStatus(restaurantId);
 
   const wrongPurchases = useQuery({
     queryKey: ['accumulated-depreciation-purchases', restaurantId],
     queryFn: async () => {
       const { rows } = await fetchAllRows<AccumulatedPurchase>((from, to) =>
         asPagedRows<AccumulatedPurchase>(
-          supabase.rpc('get_accumulated_depreciation_purchases', { p_restaurant_id: restaurantId ?? '' })
+          supabase.rpc('get_accumulated_depreciation_purchases', { p_restaurant_id: restaurantId })
             .order('transaction_date').order('transaction_id').order('split_id').range(from, to),
         ));
       return rows;
     },
-    enabled: !!restaurantId,
     staleTime: 30000,
   });
 
@@ -80,8 +82,9 @@ export function useAssetLedger(restaurantId: string | undefined) {
 
   const moveToAccount = useLedgerMutation({
     run: async ({ transactionId, accountId }: { transactionId: string; accountId: string }) => {
-      // The function writes p_description to the note of the line. Send the note back, or it is lost.
-      const line = await supabase.from('bank_transactions').select('notes').eq('id', transactionId).single();
+      // The function writes p_description to the note of the line. Send the note back. If not, the function deletes it.
+      const line = await supabase.from('bank_transactions').select('notes')
+        .eq('restaurant_id', restaurantId).eq('id', transactionId).single();
       if (line.error) throw line.error;
       const { error } = await supabase.rpc('categorize_bank_transaction', {
         p_transaction_id: transactionId,

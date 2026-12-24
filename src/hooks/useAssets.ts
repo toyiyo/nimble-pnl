@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import { invalidateLedgerQueries } from '@/hooks/useLedgerMutation';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import type {
   Asset,
@@ -121,7 +122,7 @@ export function useAssets(options: UseAssetsOptions = {}) {
       return asset;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['assets', restaurantId] });
+      invalidateLedgerQueries(queryClient);
       toast({
         title: 'Asset created',
         description: 'The asset has been added successfully.',
@@ -170,7 +171,7 @@ export function useAssets(options: UseAssetsOptions = {}) {
       return asset;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['assets', restaurantId] });
+      invalidateLedgerQueries(queryClient);
       toast({
         title: 'Asset updated',
         description: 'The asset has been updated successfully.',
@@ -180,7 +181,10 @@ export function useAssets(options: UseAssetsOptions = {}) {
       console.error('Error updating asset:', error);
       toast({
         title: 'Error',
-        description: 'Failed to update asset. Please try again.',
+        // LG004 and LG006: the message tells the user which value to change.
+        description: 'code' in error && (error.code === 'LG004' || error.code === 'LG006')
+          ? error.message
+          : 'Failed to update asset. Please try again.',
         variant: 'destructive',
       });
     },
@@ -205,7 +209,7 @@ export function useAssets(options: UseAssetsOptions = {}) {
       return asset;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['assets', restaurantId] });
+      invalidateLedgerQueries(queryClient);
       toast({
         title: 'Asset disposed',
         description: 'The asset has been marked as disposed.',
@@ -229,7 +233,7 @@ export function useAssets(options: UseAssetsOptions = {}) {
       if (error) throw error;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['assets', restaurantId] });
+      invalidateLedgerQueries(queryClient);
       toast({
         title: 'Asset deleted',
         description: 'The asset has been deleted.',

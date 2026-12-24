@@ -338,6 +338,16 @@ BEGIN
     IF v_bank.amount <= 0 THEN
       RAISE EXCEPTION 'A draw must be a deposit' USING ERRCODE = 'LG001';
     END IF;
+    IF EXISTS (
+      SELECT 1 FROM loan_disbursements d
+      JOIN journal_entries e ON e.id = d.journal_entry_id AND e.reversed_by_entry_id IS NULL
+      WHERE d.bank_transaction_id = p_bank_transaction_id AND d.id <> p_disbursement_id
+    ) THEN
+      RAISE EXCEPTION 'This deposit is already a draw. Undo that draw first' USING ERRCODE = 'LG006';
+    END IF;
+    -- An undone draw releases its deposit, so the user can record it again.
+    UPDATE loan_disbursements SET bank_transaction_id = NULL
+    WHERE bank_transaction_id = p_bank_transaction_id AND id <> p_disbursement_id;
     v_principal := v_bank.amount + v_total;
     v_entry := (post_bank_transaction_entry(p_bank_transaction_id,
       v_debits || jsonb_build_object('account_id', v_loan.liability_account_id, 'debit', 0,
@@ -366,7 +376,8 @@ BEGIN
   RETURN p_disbursement_id;
 END $$;
 
--- p_reversal_date: only when the month of the draw is closed.
+-- p_reversal_date: only when the month of the draw is closed. A bank line keeps
+-- its own date, so the user must open its month.
 CREATE FUNCTION public.void_loan_disbursement(
   p_disbursement_id uuid, p_reason text, p_reversal_date date DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -377,7 +388,11 @@ BEGIN
   SELECT * INTO v_row FROM loan_disbursements WHERE id = p_disbursement_id;
   IF v_row.id IS NULL THEN RAISE EXCEPTION 'Draw not found'; END IF;
   PERFORM ledger_assert_access(v_row.restaurant_id, 'edit:transactions');
+  IF v_row.bank_transaction_id IS NOT NULL AND p_reversal_date IS NOT NULL THEN
+    RAISE EXCEPTION 'A bank line keeps its date. Open its month first' USING ERRCODE = 'LG001';
+  END IF;
   PERFORM 1 FROM loans WHERE id = v_row.loan_id FOR UPDATE;
+  PERFORM 1 FROM bank_transactions WHERE id = v_row.bank_transaction_id FOR UPDATE;
   SELECT reversed_by_entry_id IS NULL INTO v_active FROM journal_entries WHERE id = v_row.journal_entry_id;
   IF NOT COALESCE(v_active, false) THEN RETURN; END IF;
   IF v_row.bank_transaction_id IS NULL THEN
@@ -392,7 +407,7 @@ END $$;
 -- 5. Payments
 -- ---------------------------------------------------------------------------
 
--- The statement of the lender wins. This function only proposes a split.
+-- This function only suggests a split. The amounts from the statement are correct.
 -- unassigned is the part that is more than the interest plus the balance.
 CREATE FUNCTION public.suggest_loan_payment_split(p_loan_id uuid, p_transaction_id uuid)
 RETURNS TABLE (payment_date date, payment_amount numeric, balance_before numeric,
@@ -415,7 +430,7 @@ BEGIN
   WHERE bt.id = p_transaction_id AND bt.restaurant_id = v_loan.restaurant_id;
   IF v_date IS NULL THEN RAISE EXCEPTION 'Transaction not found'; END IF;
 
-  -- The interest is paid up to the last payment before this one.
+  -- The last payment before this one paid the earlier interest.
   SELECT max(p.payment_date) INTO v_last
   FROM loan_payments p
   JOIN journal_entries e ON e.id = p.journal_entry_id AND e.reversed_by_entry_id IS NULL
@@ -424,7 +439,10 @@ BEGIN
 
   -- Each change of the principal counts from its own date.
   SELECT COALESCE(sum(c.amount), 0),
-         COALESCE(sum(c.amount * CASE WHEN v_loan.interest_method = 'monthly' THEN 1 / 12.0
+         COALESCE(sum(c.amount * CASE
+           -- One payment pays the interest of its month. An extra payment has none.
+           WHEN v_loan.interest_method = 'monthly' AND date_trunc('month', v_last::timestamp) = date_trunc('month', v_date::timestamp) THEN 0
+           WHEN v_loan.interest_method = 'monthly' THEN 1 / 12.0
            ELSE loan_year_fraction(v_loan.interest_method, GREATEST(c.change_date, v_last), v_date) END), 0)
            * v_loan.annual_rate_pct / 100
     INTO v_balance, v_interest
@@ -458,7 +476,7 @@ BEGIN
     WHERE l.restaurant_id = p_restaurant_id AND l.status = 'active'
       AND bt.amount < 0 AND bt.status IN ('posted', 'reconciled')
       AND NOT bt.is_transfer AND NOT bt.is_split AND bt.excluded_reason IS NULL
-      AND bt.transaction_date >= l.start_date
+      AND bt.transaction_date >= GREATEST(l.start_date, l.opening_date)
       -- A line with the full amount on the loan or the interest still needs a split.
       AND (NOT bt.is_categorized OR bt.category_id IN (l.liability_account_id, l.interest_account_id))
       AND (-bt.amount = l.payment_amount
@@ -489,6 +507,7 @@ DECLARE
   v_id         uuid;
   v_fees       numeric := COALESCE(p_fees, 0);
   v_escrow     numeric := COALESCE(p_escrow, 0);
+  v_balance    numeric;
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM loans WHERE id = p_loan_id;
   IF v_restaurant IS NULL THEN RAISE EXCEPTION 'Loan not found'; END IF;
@@ -513,8 +532,12 @@ BEGIN
   END IF;
 
   SELECT * INTO v_sug FROM suggest_loan_payment_split(p_loan_id, p_transaction_id);
-  IF p_principal > v_sug.balance_before THEN
-    RAISE EXCEPTION 'The principal of % is more than the loan balance of %', p_principal, v_sug.balance_before
+  -- A later payment can already use the balance, so check the current balance too.
+  SELECT LEAST(v_sug.balance_before, COALESCE(sum(c.amount), 0)) INTO v_balance
+  FROM loan_principal_changes c
+  WHERE c.loan_id = p_loan_id AND c.bank_transaction_id IS DISTINCT FROM p_transaction_id;
+  IF p_principal > v_balance THEN
+    RAISE EXCEPTION 'The principal of % is more than the loan balance of %', p_principal, v_balance
       USING ERRCODE = 'LG001';
   END IF;
 
@@ -720,7 +743,7 @@ END $$;
 -- The part of each asset cost that has a purchase entry.
 CREATE FUNCTION public.get_asset_ledger_status(p_restaurant_id uuid)
 RETURNS TABLE (asset_id uuid, asset_name text, purchase_date date, purchase_cost numeric,
-               linked_amount numeric, has_asset_account boolean)
+               linked_amount numeric, asset_account_id uuid)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 #variable_conflict use_column
 BEGIN
@@ -730,14 +753,52 @@ BEGIN
          COALESCE((SELECT sum(p.amount) FROM asset_purchases p
                    JOIN journal_entries e ON e.id = p.journal_entry_id AND e.reversed_by_entry_id IS NULL
                    WHERE p.asset_id = a.id), 0),
-         a.asset_account_id IS NOT NULL
+         a.asset_account_id
   FROM assets a
   WHERE a.restaurant_id = p_restaurant_id AND a.status <> 'disposed'
   ORDER BY a.purchase_date DESC, a.id;
 END $$;
 
+-- Bank lines that a user can link to an asset or a draw: a line with no
+-- category, or a line that already has p_account_id and no link. The lines with
+-- p_amount come first. The function returns 50 lines, so the user can search.
+CREATE FUNCTION public.search_bank_lines(
+  p_restaurant_id uuid, p_direction text, p_search text DEFAULT NULL,
+  p_amount numeric DEFAULT NULL, p_account_id uuid DEFAULT NULL)
+RETURNS TABLE (transaction_id uuid, line_date date, description text, amount numeric)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+#variable_conflict use_column
+DECLARE
+  v_words text[] := regexp_split_to_array(lower(btrim(translate(COALESCE(p_search, ''), '$,', ''))), '\s+');
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
+  RETURN QUERY
+  SELECT l.id, l.line_date, l.description, l.amount
+  FROM (
+    SELECT bt.id, bt.description, abs(bt.amount) AS amount,
+           bank_txn_entry_day(bt.transaction_date, r.timezone) AS line_date,
+           lower(concat_ws(' ', bt.description, bt.merchant_name, bt.normalized_payee)) AS txt
+    FROM bank_transactions bt JOIN restaurants r ON r.id = bt.restaurant_id
+    WHERE bt.restaurant_id = p_restaurant_id
+      AND CASE p_direction WHEN 'in' THEN bt.amount > 0 WHEN 'out' THEN bt.amount < 0 END
+      AND NOT bt.is_transfer AND bt.excluded_reason IS NULL
+      AND (NOT bt.is_categorized OR (
+        bt.category_id = p_account_id
+        AND NOT EXISTS (
+          SELECT 1 FROM journal_entries e
+          WHERE e.reversed_by_entry_id IS NULL AND e.id IN (
+            SELECT p.journal_entry_id FROM asset_purchases p WHERE p.bank_transaction_id = bt.id
+            UNION ALL
+            SELECT d.journal_entry_id FROM loan_disbursements d WHERE d.bank_transaction_id = bt.id))))
+  ) l
+  WHERE NOT EXISTS (
+    SELECT 1 FROM unnest(v_words) w WHERE position(w IN concat_ws(' ', l.txt, l.amount::text, l.line_date::text)) = 0)
+  ORDER BY (l.amount IS NOT DISTINCT FROM p_amount) DESC, l.line_date DESC, l.id
+  LIMIT 50;
+END $$;
+
 -- Purchases with an accumulated depreciation category. The user corrects each
--- one. The proposal is the parent of the wrong account.
+-- one. The suggestion is the parent of the wrong account.
 CREATE FUNCTION public.get_accumulated_depreciation_purchases(p_restaurant_id uuid)
 RETURNS TABLE (transaction_id uuid, split_id uuid, is_split boolean, transaction_date date, description text,
                amount numeric, account_id uuid, account_name text,
@@ -754,8 +815,9 @@ BEGIN
   JOIN restaurants r ON r.id = bt.restaurant_id
   LEFT JOIN bank_transaction_splits s ON s.transaction_id = bt.id AND bt.is_split
   JOIN chart_of_accounts c ON c.id = CASE WHEN bt.is_split THEN s.category_id ELSE bt.category_id END
+   AND c.restaurant_id = bt.restaurant_id
   LEFT JOIN chart_of_accounts parent
-    ON parent.id = c.parent_account_id AND parent.account_type = 'asset' AND parent.is_active
+    ON parent.id = c.parent_account_id AND parent.restaurant_id = bt.restaurant_id AND parent.account_type = 'asset' AND parent.is_active
    AND parent.account_subtype IS DISTINCT FROM 'accumulated_depreciation'
   WHERE bt.restaurant_id = p_restaurant_id AND bt.amount < 0 AND bt.excluded_reason IS NULL
     AND c.account_subtype = 'accumulated_depreciation'
@@ -777,7 +839,7 @@ BEGIN
              AND p.proname IN ('save_loan', 'record_loan_disbursement', 'void_loan_disbursement',
                'suggest_loan_payment_split', 'get_loan_payment_candidates', 'record_loan_payment', 'void_loan_payment',
                'get_loans', 'get_loan_activity', 'record_asset_purchase', 'get_asset_ledger_status',
-               'get_accumulated_depreciation_purchases')
+               'get_accumulated_depreciation_purchases', 'search_bank_lines')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon', f);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated, service_role', f);

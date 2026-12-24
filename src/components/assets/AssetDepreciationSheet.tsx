@@ -34,9 +34,12 @@ import {
   Calendar,
 } from 'lucide-react';
 import { useAssetDepreciation } from '@/hooks/useAssetDepreciation';
+import { useUndoMonthlyEntry } from '@/hooks/useMonthlyEntries';
+import { usePermissions } from '@/hooks/usePermissions';
+import { DepreciationStartForm } from '@/components/assets/DepreciationStartForm';
+import { UndoEntryDialog } from '@/components/assets/UndoEntryDialog';
 import type { Asset, DepreciationCalculation } from '@/types/assets';
 import { formatAssetCurrency } from '@/types/assets';
-import { DepreciationStartForm } from '@/components/assets/DepreciationStartForm';
 import { formatDay, formatMonth } from '@/lib/monthlyEntries';
 
 interface AssetDepreciationSheetProps {
@@ -62,6 +65,7 @@ export function AssetDepreciationSheet({
   const {
     history,
     isLoadingHistory,
+    error: historyError,
     calculateDepreciation,
     isCalculating,
     postDepreciation,
@@ -69,6 +73,11 @@ export function AssetDepreciationSheet({
     getSuggestedNextPeriod,
     lastDepreciationDate,
   } = useAssetDepreciation({ assetId: asset?.id || null });
+
+  const { hasCapability } = usePermissions();
+  const canUndo = hasCapability('edit:assets') && hasCapability('edit:transactions') && asset?.status !== 'disposed';
+  const undoEntry = useUndoMonthlyEntry();
+  const [undoMonth, setUndoMonth] = useState<string | null>(null);
 
   // Set suggested period when asset changes
   useEffect(() => {
@@ -217,7 +226,7 @@ export function AssetDepreciationSheet({
             </Alert>
           )}
 
-          {canDepreciate && !isLoadingHistory && history.length === 0 && (
+          {canDepreciate && !isLoadingHistory && !historyError && history.length === 0 && (
             <DepreciationStartForm key={asset.id} asset={asset} />
           )}
 
@@ -339,6 +348,8 @@ export function AssetDepreciationSheet({
                 <Skeleton className="h-10 w-full" />
                 <Skeleton className="h-10 w-full" />
               </div>
+            ) : historyError ? (
+              <p role="alert" className="text-[13px] text-destructive">The history did not load. {historyError.message}</p>
             ) : history.length === 0 ? (
               <div className="text-center py-6 text-muted-foreground text-sm">
                 <Calendar className="h-8 w-8 mx-auto mb-2 opacity-50" />
@@ -352,6 +363,7 @@ export function AssetDepreciationSheet({
                       <TableHead>Period</TableHead>
                       <TableHead className="text-right">Amount</TableHead>
                       <TableHead className="text-right">Net Book Value</TableHead>
+                      {canUndo && <TableHead><span className="sr-only">Actions</span></TableHead>}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -375,6 +387,17 @@ export function AssetDepreciationSheet({
                         <TableCell className="text-right font-mono">
                           {formatAssetCurrency(entry.net_book_value)}
                         </TableCell>
+                        {canUndo && (
+                          <TableCell className="text-right">
+                            <Button
+                              variant="ghost" size="sm" className="text-destructive hover:text-destructive/80"
+                              aria-label={`Undo ${formatPeriod(entry.period_start_date, entry.period_end_date)}`}
+                              onClick={() => setUndoMonth(entry.period_end_date)}
+                            >
+                              Undo
+                            </Button>
+                          </TableCell>
+                        )}
                       </TableRow>
                     ))}
                   </TableBody>
@@ -383,6 +406,13 @@ export function AssetDepreciationSheet({
             )}
           </div>
         </div>
+        {undoMonth && (
+          <UndoEntryDialog
+            onOpenChange={(isOpen) => !isOpen && setUndoMonth(null)} item={`${asset.name}, ${formatMonth(undoMonth)}`}
+            isSaving={undoEntry.isPending}
+            onUndo={(reversalDate) => undoEntry.mutateAsync({ itemType: 'asset', itemId: asset.id, month: undoMonth, reversalDate })}
+          />
+        )}
       </SheetContent>
     </Sheet>
   );

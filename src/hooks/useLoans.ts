@@ -33,7 +33,6 @@ export interface DrawLine {
   account_id?: string;
   asset_id?: string;
   amount: number;
-  description?: string;
 }
 
 export interface DrawInput {
@@ -54,6 +53,12 @@ export interface LoanPaymentInput {
   fees: number;
   escrow: number;
   statementBalance: number | null;
+}
+
+export interface UndoActivityInput {
+  activity: Pick<LoanActivity, 'activity_id' | 'kind'>;
+  /** Only for a draw with no bank line, when its month is closed. */
+  reversalDate?: string;
 }
 
 export function useLoans(restaurantId: string | undefined) {
@@ -122,12 +127,14 @@ export function useLoans(restaurantId: string | undefined) {
   });
 
   const undoActivity = useLedgerMutation({
-    run: async (activity: Pick<LoanActivity, 'activity_id' | 'kind'>) => {
+    run: async ({ activity, reversalDate }: UndoActivityInput) => {
       const reason = 'The user undid this record';
       const { error } =
         activity.kind === 'payment'
           ? await supabase.rpc('void_loan_payment', { p_payment_id: activity.activity_id, p_reason: reason })
-          : await supabase.rpc('void_loan_disbursement', { p_disbursement_id: activity.activity_id, p_reason: reason });
+          : await supabase.rpc('void_loan_disbursement', {
+              p_disbursement_id: activity.activity_id, p_reason: reason, p_reversal_date: reversalDate,
+            });
       if (error) throw error;
     },
     success: () => ({ title: 'Entry reversed' }),
@@ -136,7 +143,7 @@ export function useLoans(restaurantId: string | undefined) {
   return {
     loans: loans.data ?? [],
     candidates: candidates.data ?? [],
-    isLoading: loans.isLoading,
+    isLoading: loans.isLoading || candidates.isLoading,
     error: loans.error ?? candidates.error,
     saveLoan,
     recordDraw,

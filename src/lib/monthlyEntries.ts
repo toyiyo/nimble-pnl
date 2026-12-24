@@ -1,7 +1,6 @@
 import { format, parseISO } from 'date-fns';
 
 export type MonthlyEntryStatus = 'due' | 'closed' | 'not_ready';
-export type MonthlyRunStatus = 'posted' | 'already_posted' | 'closed' | 'not_ready' | 'failed';
 
 export interface MonthlyEntryRow {
   item_type: 'asset' | 'schedule';
@@ -13,41 +12,16 @@ export interface MonthlyEntryRow {
   message: string | null;
 }
 
-export interface MonthlyEntryGroup {
-  month: string;
-  rows: MonthlyEntryRow[];
-  total: number;
-  due: number;
-  closed: number;
-  notReady: number;
-}
-
-export function groupByMonth(rows: readonly MonthlyEntryRow[]): MonthlyEntryGroup[] {
-  const groups = new Map<string, MonthlyEntryRow[]>();
-  for (const row of rows) {
-    groups.set(row.entry_month, [...(groups.get(row.entry_month) ?? []), row]);
-  }
-  const count = (list: MonthlyEntryRow[], status: MonthlyEntryStatus) => list.filter((r) => r.status === status).length;
-  return [...groups.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([month, list]) => ({
-      month,
-      rows: list,
-      total: list.reduce((cents, r) => cents + Math.round(r.amount * 100), 0) / 100,
-      due: count(list, 'due'),
-      closed: count(list, 'closed'),
-      notReady: count(list, 'not_ready'),
-    }));
-}
-
-/** Count the posted items and name the items that still have no entry. */
-export function summarizeRun(rows: readonly { item_name: string; status: string }[]): {
+/** Count the posted items. Name each item that still has no entry, with its reason. */
+export function summarizeRun(rows: readonly { item_name: string; status: string; message: string | null }[]): {
   posted: number;
   notPosted: string[];
 } {
   return {
     posted: rows.filter((r) => r.status === 'posted').length,
-    notPosted: rows.filter((r) => r.status !== 'posted' && r.status !== 'already_posted').map((r) => r.item_name),
+    notPosted: rows
+      .filter((r) => r.status !== 'posted' && r.status !== 'already_posted')
+      .map((r) => (r.message ? `${r.item_name}: ${r.message}` : r.item_name)),
   };
 }
 

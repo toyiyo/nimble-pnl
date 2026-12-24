@@ -5,7 +5,8 @@ export interface LoanSplit {
   escrow: number;
 }
 
-const toCents = (amount: number) => Math.round(amount * 100);
+/** Whole cents. Use it before you compare or add amounts. */
+export const toCents = (amount: number) => Math.round(amount * 100);
 
 /** Read a typed amount. Empty is zero. Returns null for text that is not an amount in whole cents. */
 export function parseMoney(text: string): number | null {

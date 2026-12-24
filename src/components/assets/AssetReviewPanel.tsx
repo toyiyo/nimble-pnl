@@ -84,7 +84,7 @@ export function AssetReviewPanel({ restaurantId, canEdit }: Readonly<AssetReview
                     {formatDay(asset.purchase_date)}. {formatAssetCurrency(asset.linked_amount)} of {formatAssetCurrency(asset.purchase_cost)} has an entry
                   </p>
                 </div>
-                {canEdit && (asset.has_asset_account ? (
+                {canEdit && (asset.asset_account_id ? (
                   <Button variant="outline" size="sm" aria-label={`Find the purchase of ${asset.asset_name}`} onClick={() => setLinking(asset)}>Find purchase</Button>
                 ) : (
                   <span className="text-[13px] text-muted-foreground">Set the asset account first</span>

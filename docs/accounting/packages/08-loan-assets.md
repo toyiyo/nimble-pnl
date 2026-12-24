@@ -10,11 +10,11 @@ Goal: the balance sheet shows what the business owns and owes. The monthly entri
 | 2 | Money that the lender paid to a vendor debits equipment, buildout or startup cost. It credits the loan. No bank line is necessary. | `88_loan_disbursements` |
 | 3 | A retry of a disbursement does not post it again. | `88_loan_disbursements` |
 | 4 | A payment gets a suggested split. The rate method changes the interest. A draw in the middle of the period counts from its own date. | `88_loan_payments` |
-| 5 | The amounts from the statement win. The ledger holds the typed amounts, also when they differ from the suggestion. | `88_loan_payments` |
+| 5 | The statement is correct. The ledger holds the typed amounts, also when they differ from the suggestion. | `88_loan_payments` |
 | 6 | After vendor payments and three monthly payments, the loan balance equals the statement. | `88_loan_payments` |
 | 7 | Only the interest is on the P&L. The principal and the escrow are not. A lender fee uses its own account. | `88_loan_payments` |
-| 8 | An equipment purchase debits the asset account. An accumulated depreciation account is refused. | `88_asset_purchases` |
-| 9 | The user sees each purchase that has an accumulated depreciation category, with a proposed asset account. | `88_asset_purchases` |
+| 8 | An equipment purchase debits the asset account. The function refuses an accumulated depreciation account. | `88_asset_purchases` |
+| 9 | The user sees each purchase that has an accumulated depreciation category, with a suggested asset account. | `88_asset_purchases` |
 | 10 | A schedule posts amortization for loan costs, a franchise fee or a similar item. | `88_monthly_entries` |
 | 11 | The run posts one entry for each item and month. A second run posts nothing. | `88_monthly_entries`, `88_depreciation_run`, TLC `OneEntryPerMonth` |
 | 12 | One failed item does not stop the others. | `88_monthly_entries`, TLC `FailureIsLocal` |
@@ -23,8 +23,10 @@ Goal: the balance sheet shows what the business owns and owes. The monthly entri
 | 15 | The landlord allowance is one deferred balance and one entry each month. The user chooses both accounts and the number of months. | `88_monthly_entries` |
 | 16 | The screen says that the tax preparer decides the treatment. | `tests/unit/AmortizationDialog.test.tsx` |
 | 17 | A user of a different restaurant, a staff member and an anonymous caller cannot read or write. | each `88_*` file |
-| 19 | The month-end close shows a month with a missing entry as `open`. | `88_depreciation_close_check` |
 | 18 | The cron job posts only for a restaurant that turned it on, and only from the month that the user chose. | `88_monthly_entries` |
+| 19 | The month-end close shows a month with a missing entry as `open`. | `88_depreciation_close_check` |
+| 20 | The user can undo a draw, a payment and a month. The balance, the equipment list and the open months follow. | `88_loan_disbursements`, `88_loan_payments`, `88_monthly_entries`, `88_depreciation_run` |
+| 21 | An asset edit never leaves an amount with no month. A split divides the purchase and the salvage value. | `88_depreciation_run` |
 
 ## 2. What exists
 
@@ -32,7 +34,7 @@ Goal: the balance sheet shows what the business owns and owes. The monthly entri
 - `20260122000000_create_assets_equipment.sql:361` adds `rate * months` with no round step. The kernel refuses a part of a cent (`20261225100000_ledger_kernel.sql:295`).
 - `20260122000000_create_assets_equipment.sql:108` permits one schedule row for each asset and period start. After a reversal, the old row stops a new entry.
 - `20260201160000_add_quantity_to_assets.sql:70` splits an asset. The new asset has no posted months, so a monthly run would post the old months again.
-- `src/lib/chartOfAccountsUtils.ts:38` gives each accumulated depreciation account a parent. The parent is the asset account. The review list uses this link for its proposal.
+- `src/lib/chartOfAccountsUtils.ts:38` gives each accumulated depreciation account a parent. The parent is the asset account. The review list uses this link for its suggestion.
 - No loan record and no amortization record exist.
 
 ## 3. Design
@@ -65,6 +67,7 @@ A reversal from any screen thus corrects the loan balance. No second status fiel
 | `actual/365` | balance x rate x calendar days / 365 |
 
 The day methods count from the last payment. Each draw counts from its own date.
+With the `monthly` method, an extra payment in the same month has no interest.
 The rate is the current rate of the loan. The user changes it when the lender changes it.
 The result is a suggestion. `record_loan_payment` posts the amounts that the user confirms.
 
@@ -98,8 +101,20 @@ Each month is a full month.
 The result has one row for each item: `posted`, `already_posted`, `closed`, `not_ready` or `failed`.
 The posted months come from the ledger. If the cron job misses a day, the next run finds the months.
 
+The cron job is a procedure. It commits after each month of each restaurant. The locks are thus short,
+and a timeout keeps the work that is complete.
+
 The cron job is off for each restaurant until the user turns it on. The user chooses the first month.
 A deploy thus posts nothing.
+
+### Edits, splits and undo
+
+- `asset_depreciation_schedule` has no client write. The run and the close check trust its rows.
+- An edit of the cost, the life or the dates sets the status again. The database refuses an edit that
+  leaves an amount with no month.
+- A split divides the cost, the salvage value, the depreciation and the purchase link. A month from
+  before the split belongs to both parts, so it has no undo. The user posts a manual entry.
+- `undo_monthly_entry` reverses one item and month. A bank line keeps its own date, so its month must be open.
 
 ### Limits of this package
 
@@ -134,7 +149,7 @@ The run refreshes the balances one time at the end.
 | `post_asset_depreciation` with `p_entry_date`, `p_source`, `p_skip_rebuild` | package 1 | accepted, not there yet |
 | `ledger_close_check_depreciation` | package 6 calls it | this package has the body |
 
-## 6. Red output
+## 6. First red output
 
 ```text
 $ dev-tools/accounting-db.sh test "88_*"
@@ -155,3 +170,19 @@ FAIL 88_monthly_entries.test.sql
 Vitest: 4 files fail with `Failed to resolve import`. The components and the helpers do not exist.
 
 Each failure is a missing function, table or file. This is the correct cause.
+
+## 7. Review and green output
+
+Five reviewers read the first build. Their tests came first: 4 of 6 files failed for a missing function or
+the reported fault. Then the fix followed. One suggestion is not in the code: the account fields keep the
+plain list, because the user can type the account number to select it.
+
+```text
+$ dev-tools/accounting-db.sh test        (with post_asset_depreciation of package 1)
+281 of 281 files pass
+$ .claude/skills/run-tla/tlc.sh all specs/tla/ledger-monthly-run
+---- 6/6 configs matched their EXPECT
+```
+
+A race of 6 cron calls and 6 user runs on 60 items and 11 months gave 660 entries, 0 duplicates and
+0 stale balances.

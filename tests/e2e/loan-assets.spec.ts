@@ -49,6 +49,11 @@ async function seedBooks(restaurantId: string) {
     line(2, '2026-01-20', -700, 'TEST OVEN SHOP', { category_id: id('1531'), is_categorized: true }),
   ]);
   if (lines.error) throw lines.error;
+  const asset = await db.from('assets').insert({
+    restaurant_id: restaurantId, name: 'Test Oven', category: 'Kitchen Equipment', purchase_date: '2026-01-20', unit_cost: 700,
+    quantity: 1, purchase_cost: 700, salvage_value: 0, useful_life_months: 7, asset_account_id: id('1530'),
+  });
+  if (asset.error) throw asset.error;
 }
 
 test('the owner records a loan, splits a payment and posts an allowance month', async ({ page }) => {
@@ -76,7 +81,7 @@ test('the owner records a loan, splits a payment and posts an allowance month', 
   await shot(page, '2-draw-dialog');
   await page.getByRole('button', { name: 'Post draw' }).click();
 
-  // the payment: the statement wins
+  // the payment: the amounts of the statement
   await page.getByRole('button', { name: /^Split the payment of/ }).click();
   await expect(page.getByLabel('Interest', { exact: true })).toHaveValue('600.00');
   await page.getByLabel('Interest', { exact: true }).fill('601.25');
@@ -104,8 +109,12 @@ test('the owner records a loan, splits a payment and posts an allowance month', 
   await page.getByRole('button', { name: 'Save schedule' }).click();
   await page.getByRole('button', { name: 'Post Jan 2026' }).click();
   await expect(page.getByText('1 of 12 months from Jan 2026')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Post Jan 2026' })).toBeHidden();
   await shot(page, '6-monthly');
+
+  // undo opens the month again
+  await page.getByRole('button', { name: 'Undo the last month of Allowance' }).click();
+  await page.getByRole('button', { name: 'Undo entry' }).click();
+  await expect(page.getByText('0 of 12 months from Jan 2026')).toBeVisible();
 
   // the wrong category
   await page.getByRole('tab', { name: 'Review' }).click();
@@ -113,6 +122,14 @@ test('the owner records a loan, splits a payment and posts an allowance month', 
   await shot(page, '7-review');
   await page.getByRole('button', { name: 'Move to Test Equipment' }).click();
   await expect(page.getByText('No purchase has this category.')).toBeVisible();
+
+  // the line has the correct category now, and it can still link to the asset
+  await page.getByRole('button', { name: 'Find the purchase of Test Oven' }).click();
+  await page.getByLabel('Search: bank line').fill('oven shop');
+  await choose(page, 'Bank line', /\$700\.00 TEST OVEN SHOP/);
+  await shot(page, '7b-purchase');
+  await page.getByRole('button', { name: 'Post purchase' }).click();
+  await expect(page.getByText('Each asset has a purchase entry.')).toBeVisible();
 
   // a phone screen has no sideways scroll
   await page.setViewportSize({ width: 390, height: 844 });

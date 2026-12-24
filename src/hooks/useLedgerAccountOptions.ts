@@ -14,7 +14,7 @@ export type LedgerAccountOption = Pick<
 export function useLedgerAccountOptions(restaurantId: string | undefined) {
   const { accounts, loading } = useChartOfAccounts(restaurantId ?? null);
 
-  const { data: roles = [] } = useQuery({
+  const { data: roles = [], isLoading: rolesLoading, error } = useQuery({
     queryKey: ['ledger-account-roles', restaurantId],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -32,10 +32,11 @@ export function useLedgerAccountOptions(restaurantId: string | undefined) {
   return useMemo(
     () => ({
       accounts: accounts as LedgerAccountOption[],
-      isLoading: loading,
+      isLoading: loading || rolesLoading,
+      error,
       accountForRole: (role: string) => roles.find((r) => r.role === role)?.account_id,
     }),
-    [accounts, loading, roles],
+    [accounts, loading, roles, rolesLoading, error],
   );
 }
 

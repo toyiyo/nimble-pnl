@@ -4,7 +4,7 @@
 (* Runners: the cron job, a user click and a retry can run together.       *)
 (* Other actors: a user who edits or posts one item, and a month close.    *)
 (* SQL: supabase/migrations/20261226080100_monthly_entries.sql             *)
-(*   ListItems  -> ledger_post_months: read the items with no entry        *)
+(*   ListItems  -> ledger_post_month: read the items with no entry         *)
 (*   LockItem   -> SELECT ... FOR UPDATE of all items, in id order         *)
 (*   PeriodLock -> ledger_assert_open_date (shared advisory lock)          *)
 (*   Post       -> the check for an active entry, then post_journal_entry  *)

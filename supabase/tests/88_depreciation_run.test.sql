@@ -1,7 +1,7 @@
 -- Tests for the monthly depreciation run.
 -- Criteria: docs/accounting/packages/08-loan-assets.md. Invented data only.
 BEGIN;
-SELECT plan(21);
+SELECT plan(43);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('88000000-0000-0000-0000-000000000001', 'loan-owner@example.com'),
@@ -100,6 +100,64 @@ SELECT throws_ok($$DELETE FROM assets WHERE id='88000000-0000-0000-0000-00000000
 SELECT pg_temp.login(2);
 SELECT throws_ok($$SELECT split_asset('88000000-0000-0000-0000-000000000202', 1, '88000000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'a user of a different restaurant cannot split an asset');
 SELECT throws_ok($$SELECT set_asset_depreciation_basis('88000000-0000-0000-0000-000000000204', '2026-01-01', 0)$$, '42501', NULL, 'a user of a different restaurant cannot change the basis');
+
+SELECT throws_ok($$SELECT * FROM calculate_asset_depreciation('88000000-0000-0000-0000-000000000202', '2026-05-01', '2026-05-31')$$, '42501', NULL, 'a user of a different restaurant cannot read an amount');
+SELECT pg_temp.login(3);
+SELECT throws_ok($$SELECT split_asset('88000000-0000-0000-0000-000000000202', 1, '88000000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'a staff member cannot split an asset');
+-- a role with view rights only
+INSERT INTO roles (id, restaurant_id, name, flavor) VALUES ('88000000-0000-0000-0000-0000000000aa', '88000000-0000-0000-0000-0000000000a1', 'Test Viewer', 'collaborator');
+INSERT INTO role_areas (role_id, area_key, level) VALUES ('88000000-0000-0000-0000-0000000000aa', 'assets', 'view');
+UPDATE user_restaurants SET role_id='88000000-0000-0000-0000-0000000000aa' WHERE user_id='88000000-0000-0000-0000-000000000003' AND restaurant_id='88000000-0000-0000-0000-0000000000a1';
+SELECT lives_ok($$SELECT * FROM calculate_asset_depreciation('88000000-0000-0000-0000-000000000202', '2026-05-01', '2026-05-31')$$, 'a user with view rights can read an amount');
+SELECT throws_ok($$SELECT split_asset('88000000-0000-0000-0000-000000000202', 1, '88000000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'a user with view rights only cannot split an asset');
+SELECT throws_ok($$SELECT set_asset_depreciation_basis('88000000-0000-0000-0000-000000000204', '2026-01-01', 0)$$, '42501', NULL, 'a user with view rights only cannot change the basis');
+SELECT throws_ok($$SELECT * FROM run_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-05-01')$$, '42501', NULL, 'a user with view rights only cannot run the month');
+SELECT pg_temp.login(0);
+SELECT throws_ok($$SELECT split_asset('88000000-0000-0000-0000-000000000202', 1, '88000000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'an anonymous caller cannot split an asset');
+SELECT is((SELECT string_agg(p.proname, ',') FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.proname LIKE '%asset%' AND p.proname <> '_assets_are'
+  AND p.prorettype <> 'trigger'::regtype AND has_function_privilege('anon', p.oid, 'execute')), NULL, 'no asset function is open to an anonymous caller');
+
+SELECT pg_temp.login(1);
+CREATE FUNCTION pg_temp.new_asset(id text, nm text, cost numeric, qty int, life int) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO assets (id, restaurant_id, name, category, purchase_date, unit_cost, quantity, purchase_cost, salvage_value, useful_life_months,
+    asset_account_id, accumulated_depreciation_account_id, depreciation_expense_account_id)
+  VALUES (id::uuid, '88000000-0000-0000-0000-0000000000a1', nm, 'Other', '2026-01-10', cost, qty, cost*qty, 0, life, pg_temp.a('1530'), pg_temp.a('1531'), pg_temp.a('6100')) $$;
+CREATE FUNCTION pg_temp.post(id text, m date) RETURNS text LANGUAGE sql AS $$ SELECT status FROM run_monthly_entries('88000000-0000-0000-0000-0000000000a1', m, ARRAY[id]::uuid[]) $$;
+-- an edit after the first entry
+SELECT pg_temp.new_asset('88000000-0000-0000-0000-000000000211', 'Edited', 1200, 1, 12);
+SELECT pg_temp.post('88000000-0000-0000-0000-000000000211', '2026-01-01'), pg_temp.post('88000000-0000-0000-0000-000000000211', '2026-02-01');
+SELECT throws_ok($$UPDATE assets SET useful_life_months=2 WHERE id='88000000-0000-0000-0000-000000000211'$$, 'LG006', NULL, 'a life with no month left for the remaining cost is refused');
+SELECT throws_ok($$UPDATE assets SET unit_cost=150 WHERE id='88000000-0000-0000-0000-000000000211'$$, 'LG006', NULL, 'a cost below the posted depreciation is refused');
+UPDATE assets SET useful_life_months=3 WHERE id='88000000-0000-0000-0000-000000000211';
+SELECT is(pg_temp.post('88000000-0000-0000-0000-000000000211', '2026-03-01'), 'posted', 'a shorter life posts the rest');
+SELECT is((SELECT status || '/' || accumulated_depreciation FROM assets WHERE id='88000000-0000-0000-0000-000000000211'), 'fully_depreciated/1200.00', 'the full cost is posted');
+SELECT throws_ok($$UPDATE assets SET unit_cost=1500 WHERE id='88000000-0000-0000-0000-000000000211'$$, 'LG006', NULL, 'more cost needs more months');
+UPDATE assets SET unit_cost=1500, useful_life_months=4 WHERE id='88000000-0000-0000-0000-000000000211';
+SELECT is((SELECT status::text FROM assets WHERE id='88000000-0000-0000-0000-000000000211'), 'active', 'more cost and more life open the asset again');
+-- undo
+SELECT lives_ok($$SELECT undo_monthly_entry('asset', '88000000-0000-0000-0000-000000000211', '2026-03-01', 'Wrong life')$$, 'the user can undo a month of an asset');
+SELECT is((SELECT accumulated_depreciation FROM assets WHERE id='88000000-0000-0000-0000-000000000211'), 200.00, 'the equipment list follows the undo');
+-- a split: the purchase link, the first month and the old entries
+SELECT pg_temp.new_asset('88000000-0000-0000-0000-000000000212', 'Pair', 6000, 2, 12);
+SELECT pg_temp.bank('88000000-0000-0000-0000-000000000401', '2026-01-10', -12000, 'PAIR');
+SELECT record_asset_purchase('88000000-0000-0000-0000-000000000401', jsonb_build_array(jsonb_build_object('asset_id','88000000-0000-0000-0000-000000000212','amount',12000)));
+SELECT pg_temp.post('88000000-0000-0000-0000-000000000212', '2026-01-01');
+SELECT set_config('test.pair', split_asset('88000000-0000-0000-0000-000000000212', 1, '88000000-0000-0000-0000-0000000000a1')::text, true);
+SELECT is((SELECT string_agg(linked_amount::text, ',') FROM get_asset_ledger_status('88000000-0000-0000-0000-0000000000a1') WHERE asset_name LIKE 'Pair%'), '6000.00,6000.00', 'a split divides the purchase');
+SELECT throws_ok($$SELECT undo_monthly_entry('asset', '88000000-0000-0000-0000-000000000212', '2026-01-01', 'x')$$, 'LG006', NULL, 'a month from before a split has no undo');
+SELECT throws_ok($$DELETE FROM assets WHERE id=current_setting('test.pair')::uuid$$, 'LG006', NULL, 'the new part has cost in the books');
+-- a line that already has the equipment account can link
+SELECT pg_temp.new_asset('88000000-0000-0000-0000-000000000213', 'Late link', 500, 1, 12);
+SELECT pg_temp.bank('88000000-0000-0000-0000-000000000402', '2026-01-10', -500, 'LATE LINK');
+UPDATE bank_transactions SET is_categorized=true, category_id=pg_temp.a('1530') WHERE id='88000000-0000-0000-0000-000000000402';
+SELECT is((SELECT count(*)::int FROM search_bank_lines('88000000-0000-0000-0000-0000000000a1', 'out', 'late', NULL, pg_temp.a('1530'))), 1, 'the search shows a line that has the account of the asset');
+-- the posted months table
+SET LOCAL role TO authenticated;
+SELECT throws_ok($$INSERT INTO asset_depreciation_schedule (asset_id, restaurant_id, period_start_date, period_end_date, depreciation_amount, accumulated_after, net_book_value)
+  VALUES ('88000000-0000-0000-0000-000000000213', '88000000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31', 1, 1, 1)$$, '42501', NULL, 'a client cannot write a posted month');
+SET LOCAL role TO postgres;
+SELECT throws_ok($$INSERT INTO asset_depreciation_schedule (asset_id, restaurant_id, period_start_date, period_end_date, depreciation_amount, accumulated_after, net_book_value)
+  VALUES ('88000000-0000-0000-0000-000000000213', '88000000-0000-0000-0000-0000000000b1', '2026-01-01', '2026-01-31', 1, 1, 1)$$, '23503', NULL, 'a posted month and its asset have the same restaurant');
 
 SELECT * FROM finish();
 ROLLBACK;

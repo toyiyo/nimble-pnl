@@ -2,17 +2,24 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useToast } from '@/hooks/use-toast';
 
-// Each posting function can change the loan, the equipment list and the bank line.
+import type { QueryClient } from '@tanstack/react-query';
+
+// Each posting function can change the loan, the equipment list, the bank line and the reports.
 const LEDGER_QUERY_KEYS = [
-  'loans', 'loan-payment-candidates', 'loan-activity', 'monthly-entries', 'amortization-schedules',
-  'monthly-entry-settings', 'assets', 'asset-ledger-status', 'accumulated-depreciation-purchases',
-  'asset-depreciation-history', 'open-bank-lines', 'bank-transactions', 'chart-of-accounts', 'journal-entries',
+  'loans', 'loan-payment-candidates', 'loan-activity', 'monthly-entry-summary', 'monthly-entries', 'assets-due-count',
+  'amortization-schedules', 'monthly-entry-settings', 'assets', 'asset-ledger-status',
+  'accumulated-depreciation-purchases', 'asset-depreciation-history', 'bank-line-search', 'bank-transactions',
+  'chart-of-accounts', 'journal-entries', 'balance-sheet', 'income-statement', 'trial-balance',
 ] as const;
+
+/** Mark each ledger query as old. It does not wait: a slow list must not keep a dialog open. */
+export function invalidateLedgerQueries(queryClient: QueryClient): void {
+  for (const key of LEDGER_QUERY_KEYS) void queryClient.invalidateQueries({ queryKey: [key] });
+}
 
 interface LedgerMutationOptions<TInput, TResult> {
   run: (input: TInput) => Promise<TResult>;
-  /** Text of the success message. Return null for no message. */
-  success: (result: TResult) => { title: string; description?: string } | null;
+  success: (result: TResult) => { title: string; description?: string };
 }
 
 /** A write that goes through a posting function. The database message says why a write failed. */
@@ -22,13 +29,12 @@ export function useLedgerMutation<TInput, TResult>({ run, success }: LedgerMutat
 
   return useMutation<TResult, Error, TInput>({
     mutationFn: run,
-    onSuccess: async (result) => {
-      const message = success(result);
-      if (message) toast(message);
-      await Promise.all(LEDGER_QUERY_KEYS.map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+    onSuccess: (result) => {
+      toast(success(result));
+      invalidateLedgerQueries(queryClient);
     },
     onError: (error) => {
-      toast({ title: 'The entry was not posted', description: error.message, variant: 'destructive' });
+      toast({ title: 'The change was not saved', description: error.message, variant: 'destructive' });
     },
   });
 }

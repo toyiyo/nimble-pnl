@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import { invalidateLedgerQueries } from '@/hooks/useLedgerMutation';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import type { AssetDepreciationSchedule, DepreciationCalculation } from '@/types/assets';
 
@@ -115,9 +116,7 @@ export function useAssetDepreciation({ assetId }: UseAssetDepreciationOptions) {
     },
     onSuccess: (journalEntryId) => {
       // Invalidate relevant queries
-      queryClient.invalidateQueries({ queryKey: ['asset-depreciation-history', assetId] });
-      queryClient.invalidateQueries({ queryKey: ['assets', restaurantId] });
-      queryClient.invalidateQueries({ queryKey: ['journal-entries'] });
+      invalidateLedgerQueries(queryClient);
 
       toast({
         title: 'Depreciation Posted',

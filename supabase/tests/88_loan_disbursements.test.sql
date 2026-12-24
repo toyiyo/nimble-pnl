@@ -1,7 +1,7 @@
 -- Tests for the loan record and for money that the lender paid to vendors.
 -- Criteria: docs/accounting/packages/08-loan-assets.md. Invented data only.
 BEGIN;
-SELECT plan(26);
+SELECT plan(33);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('88000000-0000-0000-0000-000000000001', 'loan-owner@example.com'),
@@ -109,8 +109,22 @@ SELECT is((SELECT count(*)::int FROM pg_proc p WHERE pronamespace='public'::regn
    AND proname IN ('save_loan','record_loan_disbursement','void_loan_disbursement','get_loans','get_loan_activity','get_loan_payment_candidates',
      'suggest_loan_payment_split','record_loan_payment','void_loan_payment','record_asset_purchase','get_asset_ledger_status',
      'get_accumulated_depreciation_purchases','save_amortization_schedule','stop_amortization_schedule','get_amortization_schedules',
-     'get_monthly_entries','run_monthly_entries','set_monthly_entries_auto','set_asset_depreciation_basis')
-   AND has_function_privilege('authenticated', p.oid, 'execute') AND NOT has_function_privilege('anon', p.oid, 'execute')), 19, 'each client function is open to signed-in users only');
+     'get_monthly_entries','get_monthly_entry_summary','count_assets_due','undo_monthly_entry','search_bank_lines','run_monthly_entries','set_monthly_entries_auto','set_asset_depreciation_basis')
+   AND has_function_privilege('authenticated', p.oid, 'execute') AND NOT has_function_privilege('anon', p.oid, 'execute')), 23, 'each client function is open to signed-in users only');
+
+SELECT pg_temp.login(1);
+-- a draw into the bank: undo, then record it again with a new id
+SELECT pg_temp.bank('88000000-0000-0000-0000-000000000301', '2026-02-10', 950, 'TEST LENDER DEPOSIT');
+CREATE FUNCTION pg_temp.bankdraw(id text, loan text) RETURNS uuid LANGUAGE sql AS $$
+  SELECT record_loan_disbursement(loan::uuid, id::uuid, NULL, jsonb_build_array(jsonb_build_object('account_id',pg_temp.a('1700'),'amount',50)), 'Net draw', '88000000-0000-0000-0000-000000000301') $$;
+SELECT lives_ok($$SELECT pg_temp.bankdraw('88000000-0000-0000-0000-0000000000e5', '88000000-0000-0000-0000-0000000000d1')$$, 'a deposit with a kept fee posts');
+SELECT is((SELECT principal_balance FROM get_loans('88000000-0000-0000-0000-0000000000a1') WHERE loan_id='88000000-0000-0000-0000-0000000000d1'), 1000.00, 'the draw is the deposit plus the fee');
+SELECT throws_ok($$SELECT pg_temp.bankdraw('88000000-0000-0000-0000-0000000000e6', '88000000-0000-0000-0000-0000000000d2')$$, 'LG006', NULL, 'one deposit cannot be two draws');
+SELECT throws_ok($$SELECT void_loan_disbursement('88000000-0000-0000-0000-0000000000e5', 'x', '2026-03-01')$$, 'LG001', NULL, 'a bank draw takes no different date');
+SELECT void_loan_disbursement('88000000-0000-0000-0000-0000000000e5', 'Wrong loan');
+SELECT lives_ok($$SELECT pg_temp.bankdraw('88000000-0000-0000-0000-0000000000e6', '88000000-0000-0000-0000-0000000000d2')$$, 'after an undo, the deposit can post to the correct loan');
+SELECT is((SELECT principal_balance FROM get_loans('88000000-0000-0000-0000-0000000000a1') WHERE loan_id='88000000-0000-0000-0000-0000000000d2'), 1000.00, 'the correct loan has the draw');
+SELECT is((SELECT principal_balance FROM get_loans('88000000-0000-0000-0000-0000000000a1') WHERE loan_id='88000000-0000-0000-0000-0000000000d1'), 0.00, 'the wrong loan does not');
 
 SELECT * FROM finish();
 ROLLBACK;

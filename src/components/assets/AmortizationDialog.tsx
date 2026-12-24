@@ -3,29 +3,29 @@ import { useState } from 'react';
 import { CalendarClock } from 'lucide-react';
 
 import { AccountField, LedgerDialog, TextField } from '@/components/assets/LedgerFormParts';
+import { SCHEDULE_LABELS } from '@/hooks/useMonthlyEntries';
 import { parseMoney } from '@/lib/loanPaymentSplit';
 import { currentMonthInput } from '@/lib/monthlyEntries';
 import { formatAssetCurrency } from '@/types/assets';
 import type { LedgerAccountOption } from '@/hooks/useLedgerAccountOptions';
 import type { ScheduleInput, ScheduleKind } from '@/hooks/useMonthlyEntries';
 
-const TEXT: Record<ScheduleKind, { title: string; description: string; debit: string; credit: string }> = {
+const TEXT: Record<ScheduleKind, { description: string; debit: string; credit: string }> = {
   landlord_allowance: {
-    title: 'Landlord allowance',
     description: 'One deferred balance and one entry each month',
     debit: 'Deferred balance account',
     credit: 'Account for the monthly amount',
   },
   loan_costs: {
-    title: 'Loan costs', description: 'Spread the cost of the loan over its months',
+    description: 'Spread the cost of the loan over its months',
     debit: 'Expense account', credit: 'Accumulated amortization account',
   },
   franchise_fee: {
-    title: 'Franchise fee', description: 'Spread the fee over the franchise term',
+    description: 'Spread the fee over the franchise term',
     debit: 'Expense account', credit: 'Accumulated amortization account',
   },
   other: {
-    title: 'Other schedule', description: 'Spread one amount over a number of months',
+    description: 'Spread one amount over a number of months',
     debit: 'Account to debit', credit: 'Account to credit',
   },
 };
@@ -73,7 +73,7 @@ export function AmortizationDialog({
 
   return (
     <LedgerDialog
-      open={open} onOpenChange={onOpenChange} icon={CalendarClock} title={text.title} description={text.description}
+      open={open} onOpenChange={onOpenChange} icon={CalendarClock} title={SCHEDULE_LABELS[kind]} description={text.description}
       submitLabel="Save schedule" canSubmit={canSubmit} isSaving={isSaving} onSubmit={submit}
     >
       {kind === 'landlord_allowance' && (

@@ -64,6 +64,11 @@ The kernel also checks `edit:transactions`. The wrapper can require more.
 | `LG006` | The entry cannot be reversed |
 | `LG007` | No account is set for this role |
 | `LG008` | This account needs a person (package 10) |
+| `LG009` | The proposal is stale (package 10) |
+| `LG061` | The month-end checklist is not complete (package 6) |
+| `LG062` | The bank has no ledger account of its own (package 6) |
+| `LG063` | The reconciliation is in the wrong state (package 6) |
+| `LG064` | The reconciliation difference is not 0.00 (package 6) |
 | `42501` | The caller has no access |
 
 **Lock order:** source row, period, reference, entry row, account rows. Sort
@@ -81,9 +86,11 @@ the source rows by `id` in a batch. A close or a reopen calls
 
 ### Bank account link
 
-`connected_banks.ledger_account_id` links one bank or card to one account. One
-`connected_banks` row is one account: `connected_banks_identity_uniq` uses the
-institution and the account mask. Until the owner sets the link,
+`connected_banks.ledger_account_id` links one bank or card to one account. The
+Stripe and CSV imports use one `connected_banks` row for each account. The older
+PDF import does not: it puts each upload of a restaurant in one shared
+`Manual Upload` row. Package 4 fixes that import, and refuses a link for a
+shared row. Two rows for one account can share one ledger account. Until the owner sets the link,
 `ledger_account_for_bank` returns account `1000`.
 
 ### Account roles
@@ -105,6 +112,38 @@ source. The empty qualifier is the default.
 
 `journal_entry_lines.segment_id` points to `ledger_segments` (`kind` is `brand`,
 `location` or `department`). NULL means Shared.
+
+```sql
+resolve_segment(p_restaurant_id uuid, p_account_id uuid, p_transaction_id uuid = NULL,
+                p_rule_id uuid = NULL, p_pos_system text = NULL,
+                p_item_name text = NULL, p_pos_category text = NULL) RETURNS uuid
+```
+
+- The base returns NULL. Package 9 replaces the body and keeps the argument names.
+- The order is: user choice, rule, register item, account default, Shared.
+- `bank_transaction_splits.segment_id` is an explicit choice. When it is set, use
+  it and do not call `resolve_segment`. Then one bill can hold two brands on
+  the same account.
+- Call it after the `FOR UPDATE` lock on the source row, in a separate statement.
+- Clients cannot call it.
+
+### Accounts that need a person (package 10)
+
+Triggers raise `LG008` when an entry with source `ai` or `rule` uses a blocked
+account. A reversal always passes. `bank_transfer` can use `transfer_clearing`.
+The source `connector` passes, because a person confirms the preview. The preview
+must show a warning for a blocked account.
+
+### Closed months (package 6)
+
+- Package 6 ships a trigger that calls `ledger_assert_open_date` for direct writes
+  to `journal_entries` and `journal_entry_lines`. No other package adds one.
+- Months close in order. A month closes only when each earlier month with entries
+  is closed. A month reopens only when each later month is open.
+- `ledger_close_check_payroll` (package 7) and `ledger_close_check_depreciation`
+  (package 8) take `(p_restaurant_id uuid, p_start date, p_end date)`. They return
+  one row `(check_key text, status text, count integer, detail text)`. `status` is
+  `ok`, `open` or `not_applicable`. Package 6 ships the default bodies.
 
 ### Reference types
 
@@ -174,6 +213,16 @@ get_general_ledger(p_restaurant_id uuid, p_start date, p_end date,
                  running_balance numeric, segment_id uuid, entry_source text,
                  entry_kind text, total_count bigint)
 ```
+
+```sql
+get_income_statement_accounts(p_restaurant_id uuid)
+  RETURNS TABLE (account_id uuid, account_code text, account_name text,
+                 is_active boolean, section text, line_order int, amount_sign int)
+```
+
+`get_income_statement_accounts` is the only place that classifies an account for
+the income statement. `amount = amount_sign * sum(credit - debit)`. Packages 3 and
+9 call it. It is `STABLE SECURITY DEFINER` and closed to clients.
 
 - `line_type` is `account` or `total`.
 - Income statement sections, in order: `sales`, `cogs`, `labor`, `controllable`,

@@ -18,9 +18,6 @@ interface BrandLine { line: string; account_code: string | null; is_total: boole
 interface TrialAccount { account_code: string | null; account_name: string; debit: number; credit: number }
 
 const usd = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
-/** The brand report shows a negative amount in parentheses. */
-const accounting = (n: number) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', currencySign: 'accounting' }).format(n);
 const cents = (n: number) => n.toFixed(2);
 
 /** The current month of the restaurant. New restaurants use Central time. */
@@ -218,7 +215,7 @@ test('the connector, the page and the exports show the same number for each line
       head: tr.querySelector('th')?.textContent ?? '',
       cells: [...tr.querySelectorAll('td')].map((td) => td.textContent ?? ''),
     })))).filter((r) => r.cells.length === columns.length);
-    expect(rows.map((r) => r.cells)).toEqual(lines.map((l) => columns.map((c) => accounting(l.amounts[c] ?? 0))));
+    expect(rows.map((r) => r.cells)).toEqual(lines.map((l) => columns.map((c) => usd(l.amounts[c] ?? 0))));
     rows.forEach((r, i) => { if (lines[i].account_code) expect(r.head).toBe(`${lines[i].account_code}${lines[i].line}`); });
 
     const file = await savedFile(page, () => page.getByRole('button', { name: 'Export to Excel' }).click());
@@ -227,7 +224,7 @@ test('the connector, the page and the exports show the same number for each line
     const heading = sheet.findIndex((r) => r[0] === 'Code');
     expect(sheet[heading].slice(2)).toEqual(columns);
     const amounts = sheet.slice(heading + 1).filter((r) => typeof r[2] === 'number').slice(0, lines.length);
-    expect(amounts.map((r) => r.slice(2).map((n) => accounting(Number(n))))).toEqual(rows.map((r) => r.cells));
+    expect(amounts.map((r) => r.slice(2).map((n) => usd(Number(n))))).toEqual(rows.map((r) => r.cells));
 
     // The brands and the statement of the restaurant have the same total.
     const whole: ToolLine[] = (await callTool('get_financial_statement', { statement_type: 'income_statement' })).lines;

@@ -48,8 +48,9 @@ start() {
   sync_work
   case "$1" in *edge-runtime*) ;; *) trust_proxy ;; esac
   (cd "$WORK" && "${CLI[@]}" start -x "$1")
-  # A runtime that already runs keeps the old code. Start it again.
-  docker ps -q --filter name=supabase_edge_runtime | xargs -r docker restart >/dev/null
+  # A runtime that already runs keeps the old code, and `supabase start` does not
+  # start one that stopped. Restart it in both cases.
+  docker ps -aq --filter name=supabase_edge_runtime | xargs -r docker restart >/dev/null
 }
 
 LIGHT=realtime,storage-api,imgproxy,inbucket,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor

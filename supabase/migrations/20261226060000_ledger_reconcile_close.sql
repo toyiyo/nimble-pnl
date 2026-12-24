@@ -863,11 +863,13 @@ BEGIN
     LEFT JOIN LATERAL (
       WITH l AS (
         SELECT x.* FROM reconciliation_ledger_lines(banks.account_id, p_end) x
-        WHERE x.entry_date > banks.last_date AND NOT EXISTS (
+        -- In this place the condition stops the read for a bank account.
+        WHERE banks.is_card AND banks.last_date < p_end
+          AND x.entry_date > banks.last_date AND NOT EXISTS (
           SELECT 1 FROM bank_reconciliation_lines m WHERE m.journal_entry_line_id = x.line_id AND m.state = 'cleared'))
       SELECT count(*)::int AS n, sum(l.amount) AS total FROM l
       WHERE NOT EXISTS (SELECT 1 FROM l o WHERE o.entry_id IN (l.reversed_by, l.reverses))
-    ) late ON banks.is_card AND banks.last_date < p_end
+    ) late ON true
   )
   SELECT count(*), count(*) FILTER (WHERE is_open), string_agg(name, ', ' ORDER BY name) FILTER (WHERE is_open),
          COALESCE(sum(late_count), 0), string_agg(name || ': ' || late_count || CASE WHEN late_count = 1 THEN ' line' ELSE ' lines' END

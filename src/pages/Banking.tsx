@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useBankTransactions } from "@/hooks/useBankTransactions";
+import { BankAccountLinks } from "@/components/banking/BankAccountLinks";
+import { BankReviewPanel } from "@/components/banking/BankReviewPanel";
 import { BankTransactionList } from "@/components/banking/BankTransactionList";
 import { EnhancedCategoryRulesDialog } from "@/components/banking/EnhancedCategoryRulesDialog";
 import { EnhancedReconciliationDialog } from "@/components/banking/EnhancedReconciliationDialog";
@@ -313,8 +315,6 @@ export default function Banking() {
     
     bulkMarkTransfer.mutate({
       transactionIds: Array.from(bulkSelection.selectedIds),
-      isTransfer: true,
-      restaurantId: selectedRestaurant.restaurant_id,
     }, {
       onSuccess: () => {
         bulkSelection.exitSelectionMode();
@@ -498,6 +498,11 @@ export default function Banking() {
                 ))}
               </div>
             )}
+
+            <BankAccountLinks
+              restaurantId={selectedRestaurant?.restaurant_id}
+              isOwner={selectedRestaurant?.role === 'owner'}
+            />
           </div>
           
           {/* Search, Filter, and Sort Controls */}
@@ -645,6 +650,10 @@ export default function Banking() {
           </TabsList>
 
           <TabsContent value="for_review">
+            <BankReviewPanel
+              restaurantId={selectedRestaurant?.restaurant_id}
+              isOwner={selectedRestaurant?.role === 'owner'}
+            />
             <Card>
               <div className="p-6">
                 {/* Select button (top right) */}

@@ -63,6 +63,7 @@ import {
   redactTimePunchShifts,
 } from "../_shared/payHidden.ts";
 import { fetchNetSales, sumMonthlyFoodCost } from "../_shared/financialAggregates.ts";
+import { addTransactionSegments, runSegmentIncomeStatementTool } from "../_shared/accounting/segments.ts";
 import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
 import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, normalizeAccountType, resolveCategoryRef, type CategoryRow } from "../_shared/categoryLookup.ts";
 import type { LaborEmployee } from "../_shared/labor/types.ts";
@@ -70,14 +71,14 @@ import { restaurantLaborWindow } from "../_shared/labor/restaurantLaborWindow.ts
 import { fetchPunchPages } from "../_shared/labor/fetchPunchPages.ts";
 import { omitIdleInactive } from "../_shared/labor/omitIdleInactive.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
+import { LEDGER_BASIS, monthlyPnlReport, runFinancialStatementTool } from "../_shared/accounting/ledgerReports.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
+import { categorizeBankTransactions, describeSkipped } from "../_shared/accounting/bankCategorize.ts";
 import {
   POS_SALE_PREVIEW_COLUMNS,
   mapTopSoldItems,
   buildCashFlowSummary,
   computeCashCoverage,
-  incomeStatementBasis,
-  monthlyPnlBasis,
 } from "../_shared/aiToolFormatters.ts";
 
 // AI tool execution with OpenRouter multi-model fallback
@@ -1038,7 +1039,7 @@ async function executeGetBankTransactions(
             }
           : {}),
       },
-      transactions: transactions?.map((t: any) => ({
+      transactions: await addTransactionSegments(supabase, restaurantId, (transactions ?? []).map((t: any) => ({
         id: t.id,
         date: t.transaction_date,
         amount: t.amount,
@@ -1048,241 +1049,12 @@ async function executeGetBankTransactions(
         category: t.category?.account_name || 'Uncategorized',
         is_categorized: t.is_categorized,
         ai_confidence: t.ai_confidence,
-      })) || [],
+      }))),
     },
     evidence: [
       { table: 'bank_transactions', summary: `${transactions?.length || 0} transactions from ${start_date} to ${end_date}` },
     ],
   };
-}
-
-/**
- * Execute get_financial_statement tool
- */
-async function executeGetFinancialStatement(
-  args: any,
-  restaurantId: string,
-  supabase: any
-): Promise<any> {
-  const { statement_type, start_date, end_date } = args;
-  
-  try {
-    switch (statement_type) {
-      case 'income_statement': {
-        // Net sales for the period (gross - discounts - refunds), from the shared RPC.
-        const salesTotals = await fetchNetSales(supabase, restaurantId, start_date, end_date);
-        const revenue = salesTotals.net;
-
-        // Fetch COGS from the monthly usage aggregate RPC.
-        const { data: usageRows, error: usageError } = await supabase.rpc('get_inventory_usage_by_month', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (usageError) throw new Error(`get_inventory_usage_by_month failed: ${usageError.message}`);
-        const totalCogs = sumMonthlyFoodCost(usageRows);
-
-        // Fetch operating expenses from the journal expense aggregate RPC.
-        const { data: expenseTotal, error: expError } = await supabase.rpc('get_journal_expense_total', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (expError) throw new Error(`get_journal_expense_total failed: ${expError.message}`);
-        const totalExpenses = Number(expenseTotal ?? 0);
-
-        const grossProfit = revenue - totalCogs;
-        const netIncome = grossProfit - totalExpenses;
-        
-        return {
-          ok: true,
-          data: {
-            statement_type: 'Income Statement',
-            period: { start_date, end_date },
-            revenue: revenue,
-            cost_of_goods_sold: totalCogs,
-            gross_profit: grossProfit,
-            gross_margin: revenue > 0 ? (grossProfit / revenue) * 100 : 0,
-            operating_expenses: totalExpenses,
-            net_income: netIncome,
-            net_margin: revenue > 0 ? (netIncome / revenue) * 100 : 0,
-            basis: incomeStatementBasis(),
-          },
-          evidence: [
-            { table: 'unified_sales', summary: `Revenue data from ${start_date} to ${end_date}` },
-            { table: 'inventory_transactions', summary: `COGS from usage transactions ${start_date} to ${end_date}` },
-            { table: 'journal_entry_lines', summary: `Operating expenses from journal entries ${start_date} to ${end_date}` },
-          ],
-        };
-      }
-      
-      case 'balance_sheet': {
-        // Get as of date (end_date)
-        const asOfDate = end_date;
-        
-        // Assets
-        const { data: cashAccounts } = await supabase
-          .from('connected_banks')
-          .select(`
-            bank_account_balances(current_balance)
-          `)
-          .eq('restaurant_id', restaurantId)
-          .eq('status', 'connected');
-        
-        const cash = cashAccounts?.reduce((sum: number, bank: any) => 
-          sum + (bank.bank_account_balances?.[0]?.current_balance || 0), 0) || 0;
-        
-        const { data: valuationRows, error: valuationError } = await supabase.rpc('get_inventory_valuation', {
-          p_restaurant_id: restaurantId,
-        });
-        if (valuationError) throw new Error(`get_inventory_valuation failed: ${valuationError.message}`);
-        const balanceSheetValuation = valuationRows?.[0];
-        const inventoryValue = Number(balanceSheetValuation?.total_value ?? 0);
-        const inventoryItemCount = Number(balanceSheetValuation?.item_count ?? 0);
-
-        const totalAssets = cash + inventoryValue;
-        
-        // Simplified - would need accounts payable and other liability tracking
-        const totalLiabilities = 0;
-        const totalEquity = totalAssets - totalLiabilities;
-        
-        return {
-          ok: true,
-          data: {
-            statement_type: 'Balance Sheet',
-            as_of_date: asOfDate,
-            assets: {
-              current_assets: {
-                cash: cash,
-                inventory: inventoryValue,
-                total: cash + inventoryValue,
-              },
-              total_assets: totalAssets,
-            },
-            liabilities: {
-              current_liabilities: {
-                accounts_payable: 0, // Placeholder
-                total: totalLiabilities,
-              },
-              total_liabilities: totalLiabilities,
-            },
-            equity: {
-              retained_earnings: totalEquity,
-              total_equity: totalEquity,
-            },
-            total_liabilities_and_equity: totalLiabilities + totalEquity,
-          },
-          evidence: [
-            { table: 'connected_banks', summary: `Cash balances from connected bank accounts as of ${asOfDate}` },
-            { table: 'products', summary: `Inventory valuation from ${inventoryItemCount} products` },
-          ],
-        };
-      }
-
-      case 'cash_flow': {
-        // Scalar summary (get_bank_transaction_summary) replaces the raw
-        // per-transaction fetch.
-        const { data: summaryRows, error: summaryError } = await supabase.rpc('get_bank_transaction_summary', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (summaryError) throw new Error(`get_bank_transaction_summary failed: ${summaryError.message}`);
-        const cfSummary = summaryRows?.[0] ?? {};
-        const inflows = Number(cfSummary.inflow ?? 0);
-        const outflows = Number(cfSummary.outflow ?? 0);
-
-        return {
-          ok: true,
-          data: {
-            statement_type: 'Cash Flow Statement',
-            period: { start_date, end_date },
-            operating_activities: {
-              cash_inflows: inflows,
-              cash_outflows: outflows,
-              net_cash_from_operations: inflows - outflows,
-            },
-            investing_activities: {
-              net_cash_from_investing: 0, // Placeholder
-            },
-            financing_activities: {
-              net_cash_from_financing: 0, // Placeholder
-            },
-            net_change_in_cash: inflows - outflows,
-          },
-          evidence: [
-            { table: 'bank_transactions', summary: `Cash flow from ${Number(cfSummary.tx_count ?? 0)} transactions ${start_date} to ${end_date}` },
-          ],
-        };
-      }
-      
-      case 'trial_balance': {
-        // Get all account balances as of end_date
-        const { data: accounts } = await supabase
-          .from('chart_of_accounts')
-          .select(`
-            id,
-            account_code,
-            account_name,
-            account_type,
-            account_balances!inner(balance)
-          `)
-          .eq('restaurant_id', restaurantId)
-          .eq('is_active', true)
-          .lte('account_balances.as_of_date', end_date)
-          .order('account_code', { ascending: true });
-        
-        // Group by debit and credit based on account type
-        const debits: any[] = [];
-        const credits: any[] = [];
-        let totalDebits = 0;
-        let totalCredits = 0;
-        
-        accounts?.forEach((account: any) => {
-          const balance = account.account_balances?.[0]?.balance || 0;
-          const item = {
-            account_code: account.account_code,
-            account_name: account.account_name,
-            balance: Math.abs(balance),
-          };
-          
-          // Assets, Expenses = Debits
-          // Liabilities, Equity, Revenue = Credits
-          if (['asset', 'expense', 'cogs'].includes(account.account_type)) {
-            debits.push(item);
-            totalDebits += Math.abs(balance);
-          } else {
-            credits.push(item);
-            totalCredits += Math.abs(balance);
-          }
-        });
-        
-        return {
-          ok: true,
-          data: {
-            statement_type: 'Trial Balance',
-            as_of_date: end_date,
-            debits: debits,
-            credits: credits,
-            total_debits: totalDebits,
-            total_credits: totalCredits,
-            in_balance: Math.abs(totalDebits - totalCredits) < 0.01,
-            difference: totalDebits - totalCredits,
-          },
-          evidence: [
-            { table: 'chart_of_accounts', summary: `Trial balance from ${accounts?.length || 0} active accounts as of ${end_date}` },
-            { table: 'account_balances', summary: `Account balances for debit/credit classification` },
-          ],
-        };
-      }
-      
-      default:
-        throw new Error(`Unknown statement type: ${statement_type}`);
-    }
-  } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    throw new Error(`Failed to generate financial statement: ${errorMessage}`);
-  }
 }
 
 /**
@@ -1773,43 +1545,9 @@ async function executeGenerateReport(
 
   try {
     switch (type) {
-      case 'monthly_pnl': {
-        // Net sales for the period (gross - discounts - refunds), from the shared RPC.
-        const salesTotals = await fetchNetSales(supabase, restaurantId, start_date, end_date);
-        const totalRevenue = salesTotals.net;
-
-        // Get COGS from the monthly usage aggregate RPC.
-        const { data: usageRows, error: usageError } = await supabase.rpc('get_inventory_usage_by_month', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (usageError) throw new Error(`get_inventory_usage_by_month failed: ${usageError.message}`);
-        const totalCOGS = sumMonthlyFoodCost(usageRows);
-
-        // Get expenses from bank transactions (get_bank_transaction_summary).
-        // outflow is already positive, so no Math.abs() is needed here.
-        const { data: expenseSummaryRows, error: expenseSummaryError } = await supabase.rpc('get_bank_transaction_summary', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (expenseSummaryError) throw new Error(`get_bank_transaction_summary failed: ${expenseSummaryError.message}`);
-        const totalExpenses = Number(expenseSummaryRows?.[0]?.outflow ?? 0);
-
-        reportData = {
-          period: { start_date, end_date },
-          revenue: totalRevenue,
-          cogs: totalCOGS,
-          gross_profit: totalRevenue - totalCOGS,
-          gross_margin: totalRevenue > 0 ? ((totalRevenue - totalCOGS) / totalRevenue) * 100 : 0,
-          expenses: totalExpenses,
-          net_profit: totalRevenue - totalCOGS - totalExpenses,
-          net_margin: totalRevenue > 0 ? ((totalRevenue - totalCOGS - totalExpenses) / totalRevenue) * 100 : 0,
-          basis: monthlyPnlBasis(),
-        };
+      case 'monthly_pnl':
+        reportData = await monthlyPnlReport(supabase, restaurantId, start_date, end_date);
         break;
-      }
 
       case 'inventory_variance': {
         const { data: products } = await supabase
@@ -1864,70 +1602,10 @@ async function executeGenerateReport(
         break;
       }
 
-      case 'cash_flow': {
-        // Daily inflow/outflow/net series (get_bank_transactions_daily)
-        // replaces the raw per-transaction fetch. The per-transaction
-        // `transactions` list this report used to return (with
-        // description/category) is replaced by `daily_breakdown`, one row
-        // per day - the daily RPC has no per-transaction detail, and a raw
-        // fetch here would reintroduce the unbounded read this branch fixes.
-        const { data: dailyRows, error: dailyError } = await supabase.rpc('get_bank_transactions_daily', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (dailyError) throw new Error(`get_bank_transactions_daily failed: ${dailyError.message}`);
-
-        const days = dailyRows || [];
-        const inflows = days.reduce((sum: number, d: any) => sum + Number(d.inflow ?? 0), 0);
-        const outflows = days.reduce((sum: number, d: any) => sum + Number(d.outflow ?? 0), 0);
-
-        reportData = {
-          period: { start_date, end_date },
-          cash_inflows: inflows,
-          cash_outflows: outflows,
-          net_cash_flow: inflows - outflows,
-          daily_breakdown: days.map((d: any) => ({
-            date: d.day,
-            inflow: Number(d.inflow ?? 0),
-            outflow: Number(d.outflow ?? 0),
-            net: Number(d.net ?? 0),
-          })),
-        };
+      case 'cash_flow':
+      case 'balance_sheet':
+        reportData = (await runFinancialStatementTool(supabase, restaurantId, { statement_type: type, start_date, end_date })).data;
         break;
-      }
-
-      case 'balance_sheet': {
-        // Simplified balance sheet
-        const { data: valuationRows, error: valuationError } = await supabase.rpc('get_inventory_valuation', {
-          p_restaurant_id: restaurantId,
-        });
-        if (valuationError) throw new Error(`get_inventory_valuation failed: ${valuationError.message}`);
-        const inventoryValue = Number(valuationRows?.[0]?.total_value ?? 0);
-
-        const { data: bank } = await supabase
-          .from('connected_banks')
-          .select('bank_account_balances(current_balance)')
-          .eq('restaurant_id', restaurantId);
-
-        const cashBalance = bank?.[0]?.bank_account_balances?.[0]?.current_balance || 0;
-
-        reportData = {
-          as_of: end_date,
-          assets: {
-            cash: cashBalance,
-            inventory: inventoryValue,
-            total: cashBalance + inventoryValue,
-          },
-          liabilities: {
-            total: 0, // Placeholder - would need accounts payable data
-          },
-          equity: {
-            total: cashBalance + inventoryValue, // Simplified
-          },
-        };
-        break;
-      }
 
       default:
         throw new Error(
@@ -1939,11 +1617,9 @@ async function executeGenerateReport(
     const reportEvidence: { table: string; summary: string }[] = [];
     switch (type) {
       case 'monthly_pnl':
-        reportEvidence.push(
-          { table: 'unified_sales', summary: `Revenue data for P&L report ${start_date} to ${end_date}` },
-          { table: 'inventory_transactions', summary: `COGS from usage transactions ${start_date} to ${end_date}` },
-          { table: 'bank_transactions', summary: `Expense transactions ${start_date} to ${end_date}` },
-        );
+      case 'cash_flow':
+      case 'balance_sheet':
+        reportEvidence.push({ table: 'journal_entry_lines', summary: `Ledger report ${start_date} to ${end_date}` });
         break;
       case 'inventory_variance':
         reportEvidence.push(
@@ -1959,17 +1635,6 @@ async function executeGenerateReport(
       case 'sales_by_category':
         reportEvidence.push(
           { table: 'unified_sales', summary: `Sales by category ${start_date} to ${end_date}` },
-        );
-        break;
-      case 'cash_flow':
-        reportEvidence.push(
-          { table: 'bank_transactions', summary: `Cash flow transactions ${start_date} to ${end_date}` },
-        );
-        break;
-      case 'balance_sheet':
-        reportEvidence.push(
-          { table: 'products', summary: `Inventory valuation for balance sheet` },
-          { table: 'connected_banks', summary: `Cash balances from connected bank accounts` },
         );
         break;
     }
@@ -2962,34 +2627,32 @@ async function executeGetExpenseHealth(
     'card fee', 'payment fee', 'square', 'stripe', 'clover fee', 'toast fee',
   ];
 
-  // One aggregate call (get_expense_health_metrics) replaces the raw fetch
-  // and the six filter/reduce passes over it. The RPC hardcodes the same
-  // status IN ('posted', 'pending') filter as the prior query, so no
-  // p_statuses argument is needed. p_bank_account_id filters
-  // connected_bank_id, the same column the prior query already used.
+  // Sales, food cost, labor and prime cost come from the ledger, so they equal
+  // the income statement. Fees and outflows come from the bank lines. The bank
+  // filter applies only to the bank figures.
   const feePatterns = processingFeePatterns.map((p) => `%${p.toLowerCase()}%`);
-  const { data: healthRows, error: healthError } = await supabase.rpc('get_expense_health_metrics', {
+  const { data: health, error: healthError } = await supabase.rpc('get_ledger_expense_health', {
     p_restaurant_id: restaurantId,
-    p_start_date: startDateStr,
-    p_end_date: endDateStr,
+    p_start: startDateStr,
+    p_end: endDateStr,
     p_fee_patterns: feePatterns,
-    p_bank_account_id: bank_account_id || null,
+    p_connected_bank_id: bank_account_id || null,
   });
 
-  if (healthError) throw new Error(`get_expense_health_metrics failed: ${healthError.message}`);
+  if (healthError) throw new Error(`get_ledger_expense_health failed: ${healthError.message}`);
 
-  const health = healthRows?.[0] ?? {};
-  const revenue = Number(health.revenue ?? 0);
-  const foodCost = Number(health.food_cost ?? 0);
-  const laborCost = Number(health.labor_cost ?? 0);
-  const processingFees = Number(health.processing_fees ?? 0);
-  const totalOutflows = Number(health.total_outflows ?? 0);
-  const uncategorizedSpend = Number(health.uncategorized_spend ?? 0);
+  const revenue = Number(health.net_sales);
+  const foodCost = Number(health.total_cogs);
+  const laborCost = Number(health.total_labor);
+  const primeCost = Number(health.prime_cost);
+  const processingFees = Number(health.processing_fees);
+  const totalOutflows = Number(health.total_outflows);
+  const uncategorizedSpend = Number(health.uncategorized_spend);
 
   // Calculate percentages
   const foodCostPercentage = revenue > 0 ? (foodCost / revenue) * 100 : 0;
   const laborPercentage = revenue > 0 ? (laborCost / revenue) * 100 : 0;
-  const primeCostPercentage = revenue > 0 ? ((foodCost + laborCost) / revenue) * 100 : 0;
+  const primeCostPercentage = revenue > 0 ? (primeCost / revenue) * 100 : 0;
   const processingFeePercentage = revenue > 0 ? (processingFees / revenue) * 100 : 0;
   const uncategorizedPercentage = totalOutflows > 0 ? (uncategorizedSpend / totalOutflows) * 100 : 0;
 
@@ -3042,7 +2705,7 @@ async function executeGetExpenseHealth(
           status: getStatus(laborPercentage, 30, 35),
         },
         prime_cost: {
-          amount: foodCost + laborCost,
+          amount: primeCost,
           percentage: primeCostPercentage,
           target: { min: 55, max: 60 },
           status: getStatus(primeCostPercentage, 60, 65),
@@ -3066,10 +2729,12 @@ async function executeGetExpenseHealth(
         },
       },
       revenue: revenue,
+      basis: LEDGER_BASIS,
       alerts: alerts,
     },
     evidence: [
-      { table: 'bank_transactions', summary: `Expense health metrics ${startDateStr} to ${endDateStr}` },
+      { table: 'journal_entry_lines', summary: `Sales and costs ${startDateStr} to ${endDateStr}` },
+      { table: 'bank_transactions', summary: `Fees and uncategorized spend ${startDateStr} to ${endDateStr}` },
     ],
   };
 }
@@ -3501,7 +3166,8 @@ async function executeGetBreakEvenProgress(
 async function executeBatchCategorizeTransactions(
   args: any,
   restaurantId: string,
-  supabase: any
+  supabase: any,
+  source: 'ai' | 'connector'
 ): Promise<any> {
   const { transaction_ids, category_id, preview = false, confirmed = false } = args;
 
@@ -3558,27 +3224,26 @@ async function executeBatchCategorizeTransactions(
   }
 
   if (confirmed === true) {
-    const { error: updateError } = await supabase
-      .from('bank_transactions')
-      .update({ category_id: category.id, is_categorized: true })
-      .eq('restaurant_id', restaurantId)
-      .in('id', transaction_ids);
-
-    if (updateError) {
-      throw new Error(`Failed to categorize transactions: ${updateError.message}`);
-    }
+    // The same SQL function as the Banking page: it posts the ledger entries.
+    const result = await categorizeBankTransactions(supabase, restaurantId, transaction_ids, category.id, source);
+    const skippedText = result.skipped.length > 0
+      ? ` Skipped ${result.skipped.length}: ${describeSkipped(result.skipped)}.`
+      : '';
+    const unchangedText = result.unchanged > 0 ? ` ${result.unchanged} already had this category.` : '';
 
     return {
       ok: true,
       data: {
         action: 'batch_categorize_transactions',
         confirmed: true,
-        count: transactions.length,
+        count: result.changed,
+        unchanged: result.unchanged,
+        skipped: result.skipped,
         category: { id: category.id, name: category.account_name },
-        message: `Successfully categorized ${transactions.length} transaction(s) as "${category.account_name}".`,
+        message: `Categorized ${result.changed} transaction(s) as "${category.account_name}".${unchangedText}${skippedText}`,
       },
       evidence: [
-        { table: 'bank_transactions', summary: `${transactions.length} transactions categorized as ${category.account_name}` },
+        { table: 'bank_transactions', summary: `${result.changed} transactions categorized as ${category.account_name}` },
       ],
     };
   }
@@ -4017,7 +3682,9 @@ serve(async (req) => {
         result = await executeGetBankTransactions(args, restaurant_id, supabase);
         break;
       case 'get_financial_statement':
-        result = await executeGetFinancialStatement(args, restaurant_id, supabase);
+        result = args.statement_type === 'income_statement' && args.by_brand === true
+          ? await runSegmentIncomeStatementTool(supabase, restaurant_id, args)
+          : await runFinancialStatementTool(supabase, restaurant_id, args);
         break;
       case 'get_ai_insights':
         result = await executeGetAiInsights(args, restaurant_id, supabase, restaurantNow, restaurantTimeZone);
@@ -4076,7 +3743,10 @@ serve(async (req) => {
         result = await executeListCategories(args, restaurant_id, supabase);
         break;
       case 'batch_categorize_transactions':
-        result = await executeBatchCategorizeTransactions(args, restaurant_id, supabase);
+        result = await executeBatchCategorizeTransactions(
+          args, restaurant_id, supabase,
+          // supabase/functions/mcp sets this header. It is a label for the books, not a permission.
+          req.headers.get('x-ledger-source') === 'connector' ? 'connector' : 'ai');
         break;
       case 'batch_categorize_pos_sales':
         result = await executeBatchCategorizePosSales(args, restaurant_id, supabase);

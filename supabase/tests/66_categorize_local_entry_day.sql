@@ -104,7 +104,8 @@ SELECT is(
   DATE '2026-02-01',
   'reclass entry lands on the restaurant-local day');
 
--- 3. Heal: categorize with an existing wrong-day entry updates entry_date.
+-- 3. Heal: categorize with an existing wrong-day entry reverses it and posts
+-- a new entry on the correct day (ledger rule 4).
 SELECT categorize_bank_transaction(
   '00000000-0000-0000-0000-000000006702'::uuid,
   '00000000-0000-0000-0000-000000006612'::uuid);
@@ -112,9 +113,10 @@ SELECT categorize_bank_transaction(
 SELECT is(
   (SELECT entry_date FROM journal_entries
    WHERE reference_type = 'bank_transaction'
-     AND reference_id = '00000000-0000-0000-0000-000000006702'::uuid),
+     AND reference_id = '00000000-0000-0000-0000-000000006702'::uuid
+     AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL),
   DATE '2026-02-04',
-  'existing entry heals to the restaurant-local day');
+  'the active entry is on the restaurant-local day');
 
 -- 4. Closed-period guard fires on the helper day, not the raw timestamptz.
 SELECT throws_like(

@@ -16,6 +16,14 @@ INSERT INTO restaurants (id, name, address, phone) VALUES
   ('00000000-0000-0000-0000-000000009001', 'Asset Quantity Test Restaurant', '123 Test St', '555-0001')
 ON CONFLICT (id) DO NOTHING;
 
+-- split_asset checks the access, so the test user needs a role.
+INSERT INTO auth.users (id, email) VALUES
+  ('00000000-0000-0000-0000-000000000000', 'asset-quantity-test@example.com')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES
+  ('00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000009001', 'owner')
+ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = 'owner';
+
 -- ============================================================
 -- TEST CATEGORY 1: Column Existence and Types
 -- ============================================================

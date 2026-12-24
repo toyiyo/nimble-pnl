@@ -9,7 +9,7 @@ database refuses an entry that does not balance.
 
 | Fact | Where |
 |---|---|
-| The 3-argument categorize inserts entries itself and has no access check | `supabase/migrations/20251019162954_f54ff640-3573-4e86-88dd-16ff9b0c2210.sql:4-125` |
+| The 3-argument categorize inserts entries itself and has no access check | `supabase/migrations/20251019162954_f54ff640-3573-4e86-88dd-16ff9b0c2210.sql:2-147` |
 | A category change posts a second entry with type `reclassification` | `supabase/migrations/20260820210100_categorize_local_entry_day.sql:165` |
 | The first categorize changes a posted entry in place | the same file, `DELETE FROM journal_entry_lines` |
 | `is_balanced` compares the header totals only | `supabase/migrations/20251018183326_5da7500b-3a17-4a58-af24-d2175258f871.sql:171` |

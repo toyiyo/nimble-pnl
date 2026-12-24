@@ -158,7 +158,7 @@ CREATE FUNCTION pg_temp.split() RETURNS text LANGUAGE sql AS $$
   FROM payroll_imports p, jsonb_array_elements(p.departments) d WHERE p.check_date='2026-11-20' AND p.status='posted' $$;
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.small(jsonb_build_array(pg_temp.dept('Kitchen',600,1), pg_temp.dept('Bar',500,1), pg_temp.dept('Front',900,4))));
 SELECT is(pg_temp.split(), 'Front 900, Other departments 1100', 'two departments with one employee use one shared line');
-SELECT is((SELECT count(*)::int FROM ledger_history WHERE new_values::text LIKE '%"debit": 600%' OR new_values::text LIKE '%"debit": 500%'), 0, 'the history has no pay of one person');
+SELECT is((SELECT count(*)::int FROM ledger_history h JOIN journal_entries e ON e.id = h.entity_id WHERE e.entry_date = '2026-11-20' AND h.new_values::text ~ '"debit": (600|500)\M'), 0, 'the history has no pay of one person');
 SELECT ok(NOT ((SELECT departments::text FROM payroll_imports WHERE check_date='2026-11-20') LIKE '%employee_count%'), 'the books do not keep the number of employees');
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.small(jsonb_build_array(pg_temp.dept('Kitchen',600,1), pg_temp.dept('Bar',500,1), pg_temp.dept('Front',900,4))))->>'action', 'unchanged', 'the same payroll is still the same');
 SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE check_date='2026-11-20'), 'test');

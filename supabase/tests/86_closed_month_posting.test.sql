@@ -137,6 +137,7 @@ INSERT INTO cases VALUES
   ('match_payroll_bank_transaction(uuid,jsonb)', $$SELECT match_payroll_bank_transaction('86c00000-0000-0000-0000-000000000110', (SELECT jsonb_build_array(jsonb_build_object('payroll_import_id', id, 'kind', 'net_pay', 'amount', 10)) FROM payroll_imports WHERE check_date = '2025-03-14'))$$),
   ('unmatch_payroll_bank_transaction(uuid,text)', $$SELECT unmatch_payroll_bank_transaction('86c00000-0000-0000-0000-000000000160', 'x')$$),
   ('post_payroll_accrual(uuid,date,jsonb,jsonb)', $$SELECT post_payroll_accrual('86c00000-0000-0000-0000-0000000000a1', '2025-03-01', '[{"department":"Other departments","wages":9}]')$$),
+  ('payroll_undo_accrual(uuid,text,text)', $$SELECT payroll_undo_accrual('86c00000-0000-0000-0000-0000000000a1', '2025-03', 'x')$$),
   ('reverse_payroll_accrual(uuid,date,text)', $$SELECT reverse_payroll_accrual('86c00000-0000-0000-0000-0000000000a1', '2025-03-01', 'x')$$);
 
 -- A posting function calls the kernel or the shared bank functions, or it

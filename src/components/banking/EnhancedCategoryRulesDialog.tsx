@@ -27,6 +27,8 @@ import { SearchableSupplierSelector } from "@/components/SearchableSupplierSelec
 import { SearchableAccountSelector } from "@/components/banking/SearchableAccountSelector";
 import { SplitCategoryInput } from "@/components/banking/SplitCategoryInput";
 import { Badge } from "@/components/ui/badge";
+import { canChangeRules } from "@/lib/ruleAccess";
+import { useConnectedBanks } from "@/hooks/useConnectedBanks";
 import { useAISuggestRules, type SuggestedRule } from "@/hooks/useAISuggestRules";
 
 // Generic bank description terms that are too broad to be the sole matching criterion.
@@ -35,6 +37,10 @@ const GENERIC_BANK_TERMS = [
   'withdrawal', 'deposit', 'payment', 'transfer',
   'debit', 'credit', 'ach', 'wire', 'check', 'atm',
 ];
+
+const ANY_BANK = 'any';
+const bankLabel = (bank: { institution_name: string; account_mask: string | null }) =>
+  [bank.institution_name, bank.account_mask].filter(Boolean).join(' ');
 
 interface EnhancedCategoryRulesDialogProps {
   open: boolean;
@@ -55,6 +61,10 @@ interface RuleFormData {
   posCategory: string;
   itemNamePattern: string;
   itemNameMatchType: MatchType;
+  /** Empty means each bank account. */
+  connectedBankId: string;
+  /** Set by a proposed rule. The user cannot change it here. */
+  vendorKey: string;
   categoryId: string;
   isSplitRule: boolean;
   splitCategories: SplitCategory[];
@@ -75,6 +85,8 @@ const emptyFormData: RuleFormData = {
   posCategory: '',
   itemNamePattern: '',
   itemNameMatchType: 'contains',
+  connectedBankId: '',
+  vendorKey: '',
   categoryId: '',
   isSplitRule: false,
   splitCategories: [],
@@ -90,6 +102,7 @@ export const EnhancedCategoryRulesDialog = ({
   prefilledRule
 }: EnhancedCategoryRulesDialogProps) => {
   const { selectedRestaurant } = useRestaurantContext();
+  const canEdit = canChangeRules(selectedRestaurant?.role);
   const [activeTab, setActiveTab] = useState<'bank' | 'pos'>(defaultTab);
   const [showNewRule, setShowNewRule] = useState(false);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
@@ -101,6 +114,7 @@ export const EnhancedCategoryRulesDialog = ({
 
   const { data: rules, isLoading, error } = useCategorizationRulesV2(appliesTo);
   const { suppliers, createSupplier } = useSuppliers();
+  const { data: connectedBanks, isSuccess: banksLoaded } = useConnectedBanks(selectedRestaurant?.restaurant_id, open);
   const { accounts } = useChartOfAccounts(selectedRestaurant?.restaurant_id || null);
   const createRule = useCreateRuleV2();
   const updateRule = useUpdateRuleV2();
@@ -183,7 +197,8 @@ export const EnhancedCategoryRulesDialog = ({
                       formData.amountMin ||
                       formData.amountMax ||
                       formData.posCategory ||
-                      formData.itemNamePattern;
+                      formData.itemNamePattern ||
+                      formData.connectedBankId;
 
     if (!hasPattern) {
       toast.error("Please specify at least one matching condition");
@@ -229,6 +244,7 @@ export const EnhancedCategoryRulesDialog = ({
       posCategory: formData.posCategory || undefined,
       itemNamePattern: formData.itemNamePattern || undefined,
       itemNameMatchType: formData.itemNamePattern ? formData.itemNameMatchType : undefined,
+      connectedBankId: formData.connectedBankId || null,
       categoryId: formData.isSplitRule ? null : formData.categoryId, // null for split rules (not undefined)
       isSplitRule: formData.isSplitRule,
       splitCategories: formData.isSplitRule ? formData.splitCategories : undefined,
@@ -261,6 +277,8 @@ export const EnhancedCategoryRulesDialog = ({
       posCategory: rule.pos_category || '',
       itemNamePattern: rule.item_name_pattern || '',
       itemNameMatchType: rule.item_name_match_type || 'contains',
+      connectedBankId: rule.connected_bank_id || '',
+      vendorKey: rule.vendor_key || '',
       categoryId: rule.category_id || '',
       isSplitRule: rule.is_split_rule,
       splitCategories: rule.split_categories || [],
@@ -333,6 +351,7 @@ export const EnhancedCategoryRulesDialog = ({
       posCategory: formData.posCategory || undefined,
       itemNamePattern: formData.itemNamePattern || undefined,
       itemNameMatchType: formData.itemNamePattern ? formData.itemNameMatchType : undefined,
+      connectedBankId: formData.connectedBankId || null,
       categoryId: formData.isSplitRule ? null : formData.categoryId, // null for split rules (not undefined)
       isSplitRule: formData.isSplitRule,
       splitCategories: formData.isSplitRule ? formData.splitCategories : undefined,
@@ -379,6 +398,14 @@ export const EnhancedCategoryRulesDialog = ({
     if (rule.description_pattern) {
       conditions.push(`Description ${rule.description_match_type}: "${rule.description_pattern}"`);
     }
+    if (rule.vendor_key) {
+      conditions.push(`Vendor: ${rule.vendor_key}`);
+    }
+    if (rule.connected_bank_id) {
+      const bank = connectedBanks?.find((item) => item.id === rule.connected_bank_id);
+      if (bank) conditions.push(`Bank account: ${bankLabel(bank)}`);
+      else conditions.push(banksLoaded ? 'Bank account: not connected' : 'One bank account');
+    }
     if (rule.item_name_pattern) {
       conditions.push(`Item ${rule.item_name_match_type}: "${rule.item_name_pattern}"`);
     }
@@ -397,7 +424,7 @@ export const EnhancedCategoryRulesDialog = ({
     if (rule.supplier_id && rule.supplier) {
       // "Assigns supplier" when the rule has other criteria (description/amount);
       // "Supplier" (strict filter) when supplier is the only criterion.
-      const hasOtherCriteria = rule.description_pattern || rule.amount_min || rule.amount_max;
+      const hasOtherCriteria = rule.description_pattern || rule.vendor_key || rule.amount_min || rule.amount_max;
       if (hasOtherCriteria) {
         conditions.push(`Assigns supplier: ${rule.supplier.name}`);
       } else {
@@ -460,6 +487,11 @@ export const EnhancedCategoryRulesDialog = ({
           </div>
 
           <div className="space-y-5">
+            {!canEdit && (
+              <p className="text-[13px] text-muted-foreground p-3 rounded-lg bg-muted/30 border border-border/40">
+                Only an owner or a manager can change rules. You can read them here.
+              </p>
+            )}
             {/* Action bar */}
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2">
@@ -472,7 +504,7 @@ export const EnhancedCategoryRulesDialog = ({
                   </span>
                 )}
               </div>
-              <div className="flex gap-2">
+              {canEdit && <div className="flex gap-2">
                 <Button
                   size="sm"
                   variant="ghost"
@@ -510,7 +542,7 @@ export const EnhancedCategoryRulesDialog = ({
                     {applyRules.isPending ? 'Applying...' : 'Apply to existing'}
                   </Button>
                 )}
-              </div>
+              </div>}
             </div>
 
             {/* Existing Rules List */}
@@ -581,7 +613,7 @@ export const EnhancedCategoryRulesDialog = ({
                             id={`active-${rule.id}`}
                             checked={rule.is_active}
                             onCheckedChange={() => handleToggleActive(rule.id, rule.is_active)}
-                            disabled={updateRule.isPending}
+                            disabled={!canEdit || updateRule.isPending}
                             className="data-[state=checked]:bg-foreground"
                           />
                           <Label htmlFor={`active-${rule.id}`} className="text-[11px] text-muted-foreground">
@@ -593,7 +625,7 @@ export const EnhancedCategoryRulesDialog = ({
                             id={`auto-${rule.id}`}
                             checked={rule.auto_apply}
                             onCheckedChange={() => handleToggleAutoApply(rule.id, rule.auto_apply)}
-                            disabled={updateRule.isPending}
+                            disabled={!canEdit || updateRule.isPending}
                             className="data-[state=checked]:bg-foreground"
                           />
                           <Label htmlFor={`auto-${rule.id}`} className="text-[11px] text-muted-foreground">
@@ -601,6 +633,7 @@ export const EnhancedCategoryRulesDialog = ({
                           </Label>
                         </div>
                       </div>
+                      {canEdit && <>
                       <Button
                         size="icon"
                         variant="ghost"
@@ -620,6 +653,7 @@ export const EnhancedCategoryRulesDialog = ({
                       >
                         <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
                       </Button>
+                      </>}
                     </div>
                   </div>
                 ))}
@@ -630,7 +664,7 @@ export const EnhancedCategoryRulesDialog = ({
                   <Settings2 className="h-6 w-6 text-muted-foreground/50" />
                 </div>
                 <p className="text-[15px] font-medium text-foreground mb-1">No rules yet</p>
-                <p className="text-[13px] text-muted-foreground">Create your first categorization rule below.</p>
+                <p className="text-[13px] text-muted-foreground">{canEdit ? 'Create your first categorization rule below.' : 'An owner or a manager can create one.'}</p>
               </div>
             )}
 
@@ -713,7 +747,8 @@ export const EnhancedCategoryRulesDialog = ({
                                 itemNameMatchType: suggestion.item_name_pattern ? (suggestion.item_name_match_type as MatchType) : undefined,
                                 categoryId: suggestion.category_id,
                                 priority: suggestion.priority || 0,
-                                autoApply: true,
+                                // A bank rule posts to the ledger only after the user turns it on.
+                                autoApply: suggestion.applies_to === 'pos_sales',
                               });
                               setSuggestedRules(suggestedRules.filter((_, i) => i !== idx));
                               toast.success(`Rule created`);
@@ -747,7 +782,7 @@ export const EnhancedCategoryRulesDialog = ({
             )}
 
             {/* Add/Edit Rule Form */}
-            {!showNewRule ? (
+            {canEdit && (!showNewRule ? (
               <Button
                 variant="outline"
                 className="w-full h-11 rounded-xl border-dashed border-border/60 text-[14px] font-medium text-muted-foreground hover:text-foreground hover:border-border hover:bg-muted/30"
@@ -829,7 +864,7 @@ export const EnhancedCategoryRulesDialog = ({
                         {/* Warning for generic patterns */}
                         {(() => {
                           const desc = formData.descriptionPattern?.trim().toLowerCase() || '';
-                          const isEmpty = !desc;
+                          const isEmpty = !desc && !formData.vendorKey;
                           const isGeneric = !!desc && GENERIC_BANK_TERMS.includes(desc);
                           const hasAmountRange = (formData.amountMin && parseFloat(formData.amountMin) > 0) ||
                                                  (formData.amountMax && parseFloat(formData.amountMax) > 0);
@@ -860,13 +895,39 @@ export const EnhancedCategoryRulesDialog = ({
                         />
                         {/* Contextual help text: assign-mode vs filter-mode */}
                         <p className="text-[12px] text-muted-foreground">
-                          {formData.descriptionPattern ||
+                          {formData.descriptionPattern || formData.vendorKey ||
                            (formData.amountMin && parseFloat(formData.amountMin) > 0) ||
                            (formData.amountMax && parseFloat(formData.amountMax) > 0)
                             ? "Matching transactions will be tagged with this supplier."
                             : "Only match transactions already linked to this supplier."
                           }
                         </p>
+                      </div>
+
+                      {formData.vendorKey && (
+                        <p className="text-[13px] text-muted-foreground">
+                          Vendor: <span className="text-foreground">{formData.vendorKey}</span>
+                        </p>
+                      )}
+
+                      <div className="space-y-2">
+                        <Label htmlFor="rule-bank-account" className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider">
+                          Bank Account
+                        </Label>
+                        <Select
+                          value={formData.connectedBankId || ANY_BANK}
+                          onValueChange={(value) => setFormData({ ...formData, connectedBankId: value === ANY_BANK ? '' : value })}
+                        >
+                          <SelectTrigger id="rule-bank-account" className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={ANY_BANK}>Any bank account</SelectItem>
+                            {connectedBanks?.map((bank) => (
+                              <SelectItem key={bank.id} value={bank.id}>{bankLabel(bank)}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </div>
 
                       <div className="space-y-2">
@@ -1096,7 +1157,7 @@ export const EnhancedCategoryRulesDialog = ({
                   </div>
                 </div>
               </div>
-            )}
+            ))}
           </div>
         </div>
       </DialogContent>

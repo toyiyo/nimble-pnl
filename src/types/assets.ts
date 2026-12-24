@@ -31,6 +31,8 @@ export interface Asset {
   // Depreciation Tracking
   accumulated_depreciation: number;
   last_depreciation_date: string | null;
+  in_service_date?: string | null; // First day of use. Empty: the purchase date.
+  depreciation_from_month?: string | null; // First month that can post. Empty: the first month of use.
 
   // Status
   status: AssetStatus;

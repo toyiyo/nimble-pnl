@@ -79,7 +79,7 @@ INSERT INTO toast_payments (toast_payment_guid, toast_order_guid, restaurant_id,
   -- Payment that will become VOIDED later
   ('stale-pay-2', 'stale-order-2', '00000000-0000-0000-0000-290000000011', '2026-02-09', 'CREDIT', 50.00, 8.00, 'PAID', '{"refundStatus": "NONE"}'),
   -- Refund payment for sign testing
-  ('stale-pay-refund', 'stale-order-1', '00000000-0000-0000-0000-290000000011', '2026-02-08', 'CREDIT', 18.95, 0, 'REFUNDED', '{"refundStatus": "FULL", "refund": {"refundAmount": 1895}}')
+  ('stale-pay-refund', 'stale-order-1', '00000000-0000-0000-0000-290000000011', '2026-02-08', 'CREDIT', 18.95, 0, 'REFUNDED', '{"refundStatus": "FULL", "refund": {"refundAmount": 18.95}}')
 ON CONFLICT (restaurant_id, toast_payment_guid) DO UPDATE
   SET amount = EXCLUDED.amount, tip_amount = EXCLUDED.tip_amount, payment_status = EXCLUDED.payment_status, raw_json = EXCLUDED.raw_json;
 

@@ -25,11 +25,13 @@ const DATES = [
 export function PayrollTotalsForm({ isPending, onPayroll, onErrors }: PayrollTotalsFormProps) {
   const [dates, setDates] = useState({ start: '', end: '', check: '' });
   const [offCycle, setOffCycle] = useState(false);
+  const [payrollId, setPayrollId] = useState('');
   const [totals, setTotals] = useState<Partial<Record<GustoTotalField, string>>>({});
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const { payroll, errors } = fromGustoTotals({
+      payroll_uuid: payrollId,
       off_cycle: offCycle,
       check_date: dates.check,
       pay_period: { start_date: dates.start, end_date: dates.end },
@@ -84,6 +86,22 @@ export function PayrollTotalsForm({ isPending, onPayroll, onErrors }: PayrollTot
             />
           </div>
         ))}
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="payroll-id" className="text-[13px] text-foreground">
+          Gusto payroll id<span className="text-muted-foreground"> (optional)</span>
+        </Label>
+        <Input
+          id="payroll-id"
+          autoComplete="off"
+          aria-describedby="payroll-id-help"
+          value={payrollId}
+          onChange={(event) => setPayrollId(event.target.value)}
+          className={INPUT_CLASS}
+        />
+        <p id="payroll-id-help" className="text-[13px] text-muted-foreground">
+          It separates two off-cycle payrolls with the same dates.
+        </p>
       </div>
       <div className="flex justify-end">
         <Button type="submit" disabled={isPending} className={PRIMARY_CLASS}>Show the entry</Button>

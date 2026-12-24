@@ -87,10 +87,14 @@ BEGIN
               IN ('credit_card', 'other_current_liabilities', 'other_liabilities')))
       -- A bank uses an asset. A card uses a liability.
       AND a.account_type::text = COALESCE(bank_ledger_account_type(NEW.id), a.account_type::text)
+      -- An account with a different job, for example the tips or the sales tax.
       AND NOT EXISTS (SELECT 1 FROM ledger_account_roles r
-                      WHERE r.account_id = a.id AND r.role = 'transfer_clearing')
+                      WHERE r.account_id = a.id)
   ) THEN
     IF NOT v_keep THEN
+      IF EXISTS (SELECT 1 FROM ledger_account_roles r WHERE r.account_id = NEW.ledger_account_id) THEN
+        RAISE EXCEPTION 'The books use this account for a different job. Choose a different account' USING ERRCODE = 'LG004';
+      END IF;
       RAISE EXCEPTION 'Choose an active account of this restaurant: an asset for a bank, a liability for a card'
         USING ERRCODE = 'LG004';
     END IF;
@@ -167,7 +171,10 @@ $$;
 -- WARNING: do not add a foreign key to connected_banks. A second link between
 -- the two tables makes each REST embed of connected_banks fail (PGRST201).
 ALTER TABLE public.bank_transactions
-  ADD COLUMN transfer_counter_bank_id uuid;
+  ADD COLUMN transfer_counter_bank_id uuid,
+  ADD COLUMN transfer_check_pending boolean NOT NULL DEFAULT false;
+COMMENT ON COLUMN public.bank_transactions.transfer_check_pending IS
+  'The insert could not look for a waiting transfer. is_transfer is also true, so that no rule takes the line. resolve_pending_transfer_checks() clears both.';
 COMMENT ON COLUMN public.bank_transactions.transfer_counter_bank_id IS
   'The other account of a transfer that the user started from one line. The transfer waits for the other line while transfer_pair_id is NULL.';
 
@@ -247,6 +254,8 @@ BEGIN
     RAISE EXCEPTION 'Bank account not found' USING ERRCODE = 'LG004';
   END IF;
   PERFORM ledger_assert_access(v_restaurant, 'edit:banking');
+  -- The link can join lines to waiting transfers, so this lock comes first.
+  PERFORM ledger_lock_transfers(v_restaurant);
   SELECT * INTO v_bank FROM connected_banks WHERE id = p_connected_bank_id FOR UPDATE;
 
   IF v_account IS NULL THEN

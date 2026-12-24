@@ -24,15 +24,44 @@ export function useSharedStatementUploads(restaurantId: string) {
   });
 }
 
+export interface StatementMovePreview {
+  line_count: number;
+  total: number;
+  token: string;
+  /** The lines that stop the move. */
+  problems: {
+    bank_transaction_id: string;
+    transaction_date: string;
+    description: string;
+    amount: number;
+    problem: string;
+  }[];
+}
+
+/** Shows what the move does. It changes nothing. */
+export function useStatementMovePreview(uploadId: string, bankId: string) {
+  return useQuery({
+    queryKey: ['statement-move-preview', uploadId, bankId],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('move_statement_upload', { p_upload_id: uploadId, p_bank_id: bankId });
+      if (error) throw error;
+      return data as unknown as StatementMovePreview;
+    },
+    enabled: !!bankId,
+    staleTime: 0,
+  });
+}
+
 export function useMoveStatementUpload() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ uploadId, bankId }: { uploadId: string; bankId: string }) => {
+    mutationFn: async ({ uploadId, bankId, token }: { uploadId: string; bankId: string; token: string }) => {
       const { data, error } = await supabase.rpc('move_statement_upload', {
         p_upload_id: uploadId,
         p_bank_id: bankId,
         p_confirm: true,
+        p_preview_token: token,
       });
       if (error) throw error;
       return data as unknown as { line_count: number };

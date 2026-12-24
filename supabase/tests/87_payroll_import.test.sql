@@ -1,6 +1,6 @@
 -- Payroll import. Criteria: docs/accounting/packages/07-payroll.md. Invented data only.
 BEGIN;
-SELECT plan(83);
+SELECT plan(123);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -24,6 +24,7 @@ ON CONFLICT (restaurant_id, account_code) DO NOTHING;
 INSERT INTO ledger_account_roles (restaurant_id, role, qualifier, account_id) VALUES
   ('87000000-0000-0000-0000-0000000000a1', 'tips_payable', '', '87000000-0000-0000-0000-00000000ac03'),
   ('87000000-0000-0000-0000-0000000000a1', 'wages', 'Kitchen', '87000000-0000-0000-0000-00000000ac04');
+INSERT INTO payroll_departments (restaurant_id, name) SELECT '87000000-0000-0000-0000-0000000000a1', unnest(ARRAY['Kitchen', 'Front', 'Bar', 'Host']);
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
   ('87000000-0000-0000-0000-0000000000a1', '2020-01-01', '2020-01-31', true, now());
 
@@ -35,8 +36,8 @@ CREATE FUNCTION pg_temp.payroll(p_from date DEFAULT '2026-03-02', p_to date DEFA
     'period_start',p_from,'period_end',p_to,'check_date',p_check,
     'totals', '{"wages":{"regular":1500,"overtime":100},"paycheck_tips":300,"cash_tips":40,"employer_taxes":150,"employee_taxes":350,"deductions":50,"reimbursements":20,"net_pay":1520}'::jsonb,
     'departments',
-    '[{"department":"Kitchen","wages":{"regular":1000,"overtime":100},"employer_taxes":90,"employee_taxes":200,"deductions":50,"net_pay":850},
-      {"department":"Front","wages":{"regular":500},"paycheck_tips":300,"cash_tips":40,"employer_taxes":60,"employee_taxes":150,"reimbursements":20,"net_pay":670}]'::jsonb) $$;
+    '[{"department":"Kitchen","employees":[1,2],"wages":{"regular":1000,"overtime":100},"employer_taxes":90,"employee_taxes":200,"deductions":50,"net_pay":850},
+      {"department":"Front","employees":[3,4,5],"wages":{"regular":500},"paycheck_tips":300,"cash_tips":40,"employer_taxes":60,"employee_taxes":150,"reimbursements":20,"net_pay":670}]'::jsonb) $$;
 -- The same payroll with Kitchen overtime 150 and net pay 900.
 CREATE FUNCTION pg_temp.fixed() RETURNS jsonb LANGUAGE sql AS $$
   SELECT pg_temp.payroll() || jsonb_build_object(
@@ -100,9 +101,9 @@ SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.fixed()
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.payroll(), 1)->>'action', 'needs_confirm', 'an old revision cannot bring the old file back');
 
 -- only the labels change: the entry gets the new labels
-SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(150, '2026-05-01', '2026-05-14', '2026-05-20', '{"departments":[{"department":"Bar","wages":{"regular":100},"employer_taxes":10,"employee_taxes":20,"net_pay":80},{"department":"Host","wages":{"regular":50},"employer_taxes":5,"employee_taxes":10,"net_pay":40}]}'));
-SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(150, '2026-05-01', '2026-05-14', '2026-05-20', '{"departments":[{"department":"Bar","wages":{"regular":50},"employer_taxes":5,"employee_taxes":10,"net_pay":40},{"department":"Host","wages":{"regular":100},"employer_taxes":10,"employee_taxes":20,"net_pay":80}]}'), 1)->>'action', 'replaced', 'a move between departments replaces the entry');
-SELECT is((SELECT l.debit_amount FROM journal_entry_lines l JOIN payroll_imports p USING (journal_entry_id) WHERE p.check_date='2026-05-20' AND l.description='Host: regular'), 100.00, 'the active entry has the new department amounts');
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(150, '2026-05-01', '2026-05-14', '2026-05-20', '{"departments":[{"department":"Bar","employees":[6,7],"wages":{"regular":100},"employer_taxes":10,"employee_taxes":20,"net_pay":80},{"department":"Host","employees":[8,9],"wages":{"regular":50},"employer_taxes":5,"employee_taxes":10,"net_pay":40}]}'));
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(150, '2026-05-01', '2026-05-14', '2026-05-20', '{"departments":[{"department":"Bar","employees":[6,7],"wages":{"regular":50},"employer_taxes":5,"employee_taxes":10,"net_pay":40},{"department":"Host","employees":[8,9],"wages":{"regular":100},"employer_taxes":10,"employee_taxes":20,"net_pay":80}]}'), 1)->>'action', 'replaced', 'a move between departments replaces the entry');
+SELECT is((SELECT l.debit_amount FROM journal_entry_lines l JOIN payroll_imports p USING (journal_entry_id) WHERE p.restaurant_id='87000000-0000-0000-0000-0000000000a1' AND p.check_date='2026-05-20' AND l.description='Host: regular'), 100.00, 'the active entry has the new department amounts');
 
 -- one payroll from two sources
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.fixed() - 'departments' || '{"source_payroll_id":"87000000-0000-0000-0000-0000000000f1"}')->>'action', 'unchanged', 'the same payroll with a source id does not post two times');
@@ -113,18 +114,18 @@ SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1
 SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(11,'2026-03-02','2026-03-15','2026-03-20'))$$, 'LG005', NULL, 'a file that can be one of two payrolls is refused');
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.fixed() || '{"check_date":"2026-03-23","source_payroll_id":"87000000-0000-0000-0000-0000000000f1"}')->'changes', '[{"department":null,"field":"check_date","old":"2026-03-20","new":"2026-03-23"}]'::jsonb, 'a new check date of the same source id is a correction');
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.fixed() || '{"check_date":"2026-03-23"}', NULL, true)->>'similar_check_date', '2026-03-20', 'the preview warns about the same period with a different check date');
-SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE source_payroll_id='87000000-0000-0000-0000-0000000000f2'), 'test');
-SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE check_date='2026-05-20'), 'test');
+SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND source_payroll_id='87000000-0000-0000-0000-0000000000f2'), 'test');
+SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-05-20'), 'test');
 SELECT is(pg_temp.bal('wages'), 1650.00, 'the undone payrolls leave no wages');
 
 -- totals only, zero, and paper checks
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(0,'2026-06-01','2026-06-14','2026-06-19','{"run_type":"off_cycle"}'))->>'action', 'nothing_to_post', 'a payroll with all totals zero posts nothing');
-SELECT is((SELECT count(*)::int FROM payroll_imports WHERE check_date='2026-06-19'), 0, 'a zero payroll makes no row');
+SELECT is((SELECT count(*)::int FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-06-19'), 0, 'a zero payroll makes no row');
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(100,'2026-06-01','2026-06-14','2026-06-19','{"check_amount":30}'))->>'action', 'posted', 'a payroll with totals only posts');
 SELECT is((SELECT array[net_pay, paper_checks] FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE check_date='2026-06-19'), array[50.00,30.00], 'the paper check is not in the direct deposits');
-SELECT is((SELECT sum(credit_amount) FROM journal_entry_lines l JOIN payroll_imports p USING (journal_entry_id) WHERE p.check_date='2026-06-19' AND l.account_id=p.net_pay_account_id), 80.00, 'the entry has the full net pay');
+SELECT is((SELECT sum(credit_amount) FROM journal_entry_lines l JOIN payroll_imports p USING (journal_entry_id) WHERE p.restaurant_id='87000000-0000-0000-0000-0000000000a1' AND p.check_date='2026-06-19' AND l.account_id=p.net_pay_account_id), 80.00, 'the entry has the full net pay');
 SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(100,'2026-07-01','2026-07-14','2026-07-19','{"check_amount":81}'))$$, 'LG001', NULL, 'paper checks above the net pay are refused');
-SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE check_date='2026-06-19'), 'test');
+SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-06-19'), 'test');
 
 -- one payroll with a different run type name in each source
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1000,'2026-09-01','2026-09-14','2026-09-18','{"run_type":"bonus"}'));
@@ -132,8 +133,80 @@ SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1000,'2026-09-01','2026-09-14','2026-09-18'), NULL, true)->>'similar_check_date', '2026-09-18', 'the preview warns about equal totals with a different run type');
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1000,'2026-09-01','2026-09-14','2026-09-18','{"run_type":"off_cycle","source_payroll_id":"87000000-0000-0000-0000-0000000000f3"}'), 1);
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1000,'2026-08-31','2026-09-13','2026-09-18','{"run_type":"off_cycle","source_payroll_id":"87000000-0000-0000-0000-0000000000f3"}'), 2)->>'action', 'replaced', 'a new pay period of the same source id is a correction');
-SELECT is((SELECT e.description FROM journal_entries e JOIN payroll_imports p ON p.journal_entry_id=e.id WHERE p.check_date='2026-09-18'), 'Payroll 2026-08-31 to 2026-09-13', 'the entry text has the new period');
-SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE check_date='2026-09-18'), 'test');
+SELECT is((SELECT e.description FROM journal_entries e JOIN payroll_imports p ON p.journal_entry_id=e.id WHERE p.restaurant_id='87000000-0000-0000-0000-0000000000a1' AND p.check_date='2026-09-18'), 'Payroll 2026-08-31 to 2026-09-13', 'the entry text has the new period');
+SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-09-18'), 'test');
+
+-- two off-cycle payrolls with the same dates and equal totals
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(300,'2026-10-01','2026-10-14','2026-10-16','{"run_type":"off_cycle"}'));
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(300,'2026-10-01','2026-10-14','2026-10-16','{"run_type":"off_cycle"}'))->>'action', 'needs_choice', 'equal off-cycle payrolls with no id need a decision');
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(300,'2026-10-01','2026-10-14','2026-10-16','{"run_type":"off_cycle"}'), NULL, false, '87000000-0000-0000-0000-0000000000f7')->>'action', 'posted', 'the user can say that it is a second payroll');
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(300,'2026-10-01','2026-10-14','2026-10-16','{"run_type":"off_cycle"}'), NULL, false, '87000000-0000-0000-0000-0000000000f7')->>'action', 'unchanged', 'a retry of the second payroll changes nothing');
+SELECT is((SELECT count(*)::int FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-10-16'), 2, 'two rows exist');
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(300,'2026-10-01','2026-10-14','2026-10-16','{"run_type":"off_cycle"}'), NULL, true)->>'action', 'needs_choice', 'a third time needs a decision again');
+SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000b1', pg_temp.plain(300,'2026-10-01','2026-10-14','2026-10-16'), NULL, false, '87000000-0000-0000-0000-0000000000f7')$$, '42501', NULL, 'the new id does not open a different restaurant');
+SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-10-16';
+
+-- a second off-cycle payroll that has an id
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(100,'2026-12-01','2026-12-14','2026-12-18','{"run_type":"off_cycle"}'));
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(500,'2026-12-01','2026-12-14','2026-12-18','{"run_type":"off_cycle","source_payroll_id":"87000000-0000-0000-0000-0000000000f8"}'))->>'can_be_second', 'true', 'a payroll with an id can be a second payroll when the first has no id');
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(100,'2026-12-01','2026-12-14','2026-12-18','{"run_type":"off_cycle","source_payroll_id":"87000000-0000-0000-0000-0000000000f8"}'))->>'action', 'needs_choice', 'equal totals with an id also need a decision');
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(500,'2026-12-01','2026-12-14','2026-12-18','{"run_type":"off_cycle","source_payroll_id":"87000000-0000-0000-0000-0000000000f8"}'), NULL, false, '87000000-0000-0000-0000-0000000000f9')->>'action', 'posted', 'the second payroll posts');
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(500,'2026-12-01','2026-12-14','2026-12-18','{"run_type":"off_cycle","source_payroll_id":"87000000-0000-0000-0000-0000000000f8"}'), NULL, false, '87000000-0000-0000-0000-0000000000fa')->>'action', 'unchanged', 'an id that is in the books is not a second payroll');
+SELECT is((SELECT count(*)::int FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-12-18' AND status='posted'), 2, 'the first payroll stays');
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(500,'2026-12-01','2026-12-14','2026-12-18','{"run_type":"off_cycle","source_payroll_id":"87000000-0000-0000-0000-0000000000f8"}'))->>'action', 'unchanged', 'the id finds the second payroll again');
+SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-12-18';
+
+-- a run type that changes to the type of a different row
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(100,'2026-12-01','2026-12-14','2026-12-22','{"run_type":"off_cycle"}'));
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(500,'2026-12-01','2026-12-14','2026-12-22','{"run_type":"bonus"}'));
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(500,'2026-12-01','2026-12-14','2026-12-22','{"run_type":"off_cycle"}'), 1)->>'action', 'replaced', 'a new run type does not collide with a different payroll');
+SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-12-22';
+
+-- one employee in a department
+-- Each department has one wage type. The taxes and the net pay follow from it.
+CREATE FUNCTION pg_temp.small(p_departments jsonb) RETURNS jsonb LANGUAGE sql AS $$
+  WITH d AS (SELECT x.value AS v, w.key AS t, w.value::numeric AS amount
+             FROM jsonb_array_elements(p_departments) x, jsonb_each_text(x.value->'wages') w)
+  SELECT pg_temp.plain((SELECT sum(amount) FROM d), '2026-11-02','2026-11-15','2026-11-20', '{}')
+    || jsonb_build_object('departments', (SELECT jsonb_agg(v || jsonb_build_object(
+         'employer_taxes', amount / 10, 'employee_taxes', amount / 5, 'net_pay', amount * 4 / 5)) FROM d))
+    || jsonb_build_object('totals', pg_temp.plain((SELECT sum(amount) FROM d), '2026-11-02','2026-11-15','2026-11-20')->'totals'
+         || jsonb_build_object('wages', (SELECT jsonb_object_agg(t, a) FROM (SELECT t, sum(amount) AS a FROM d GROUP BY t) x))) $$;
+CREATE FUNCTION pg_temp.dept(p text, w numeric, e jsonb, t text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('department', p, 'employees', e, 'wages', jsonb_build_object(t, w)) $$;
+CREATE FUNCTION pg_temp.split() RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(l.description || ' ' || l.debit_amount, ', ' ORDER BY l.description)
+  FROM payroll_imports p JOIN journal_entry_lines l USING (journal_entry_id) JOIN chart_of_accounts a ON a.id = l.account_id
+  WHERE p.restaurant_id='87000000-0000-0000-0000-0000000000a1' AND p.check_date='2026-11-20' AND p.status='posted' AND l.debit_amount > 0 AND l.description NOT LIKE '%taxes' $$;
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.small(jsonb_build_array(pg_temp.dept('Kitchen',600,'[1]','regular'), pg_temp.dept('Bar',500,'[2]','regular'), pg_temp.dept('Front',900,'[3,4]','regular'))));
+SELECT is(pg_temp.split(), 'Front: regular 900.00, Other departments: wages 1100.00', 'two departments with one employee use one shared line');
+SELECT is((SELECT count(*)::int FROM ledger_history h JOIN journal_entries e ON e.id = h.entity_id WHERE e.restaurant_id='87000000-0000-0000-0000-0000000000a1' AND e.entry_date = '2026-11-20' AND h.new_values::text ~ '"debit": (600|500)\M'), 0, 'the history has no pay of one person');
+SELECT ok(NOT ((SELECT departments::text FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-11-20') LIKE '%employees%'), 'the books do not keep the employee numbers');
+SELECT is((SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.small(jsonb_build_array(pg_temp.dept('Kitchen',600,'[1]','regular'), pg_temp.dept('Bar',500,'[2]','regular'), pg_temp.dept('Front',900,'[3,4]','regular')))))->>'action', 'unchanged', 'the same payroll is still the same');
+SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-11-20'), 'test');
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.small(jsonb_build_array(pg_temp.dept('Host',600,'[1]','salary'), pg_temp.dept('Bar',500,'[2,3]','regular'), pg_temp.dept('Kitchen',900,'[4,5]','regular'))));
+SELECT is(pg_temp.split(), 'Kitchen: regular 900.00, Other departments: wages 1100.00', 'the smallest department joins one person, and the shared line has no wage type');
+SELECT ok(NOT EXISTS (SELECT 1 FROM ledger_history h JOIN journal_entries e ON e.id = h.entity_id WHERE e.restaurant_id='87000000-0000-0000-0000-0000000000a1' AND e.entry_date = '2026-11-20' AND h.new_values::text LIKE '%salary%'), 'the history has no salary of one person');
+SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-11-20'), 'test');
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.small(jsonb_build_array(pg_temp.dept('Host',300,'[1]','regular'), pg_temp.dept('Bar',477,'[1]','regular'), pg_temp.dept('Kitchen',900,'[4,5]','regular'))));
+SELECT is(pg_temp.split(), 'Other departments: wages 1677.00', 'one person in two departments is one person');
+SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-11-20'), 'test');
+SELECT lives_ok($$SELECT save_payroll_department('87000000-0000-0000-0000-0000000000a1', 'Kitchen', '87000000-0000-0000-0000-00000000ac04', true)$$, 'the owner marks a department as private');
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.small(jsonb_build_array(pg_temp.dept('Kitchen',600,'[1,2,3]','regular'), pg_temp.dept('Bar',500,'[4,5]','regular'), pg_temp.dept('Front',900,'[6,7]','regular'))));
+SELECT is(pg_temp.split(), 'Bar: regular 500.00, Front: regular 900.00, Other departments: wages 600.00', 'a private department uses the shared line');
+SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-11-20'), 'test');
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.small(jsonb_build_array(pg_temp.dept('Bar',500,'null','regular'), pg_temp.dept('Host',400,'[4,5]','regular'), pg_temp.dept('Front',900,'[6,7]','regular'))));
+SELECT is(pg_temp.split(), 'Front: regular 900.00, Other departments: wages 900.00', 'a department with no employee numbers counts as one person');
+SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-11-20'), 'test');
+
+-- the list of departments
+SELECT is((SELECT array_agg(name || ' ' || is_private || ' ' || COALESCE(wages_account_id::text, '-') ORDER BY name) FROM get_payroll_departments('87000000-0000-0000-0000-0000000000a1') WHERE name IN ('Bar', 'Kitchen')), array['Bar false -', 'Kitchen true 87000000-0000-0000-0000-00000000ac04'], 'the list has the account and the private mark');
+SELECT save_payroll_department('87000000-0000-0000-0000-0000000000a1', 'kitchen', NULL, false);
+SELECT is((SELECT array_agg(name || ' ' || COALESCE(wages_account_id::text, '-')) FROM get_payroll_departments('87000000-0000-0000-0000-0000000000a1') WHERE lower(name) = 'kitchen'), array['Kitchen -'], 'a second save changes the same department');
+SELECT save_payroll_department('87000000-0000-0000-0000-0000000000a1', 'Kitchen', '87000000-0000-0000-0000-00000000ac04', false);
+SELECT throws_ok($$SELECT save_payroll_department('87000000-0000-0000-0000-0000000000a1', 'Office', '87000000-0000-0000-0000-00000000ac03', false)$$, 'LG004', NULL, 'wages need a cost account');
+SELECT lives_ok($$SELECT delete_payroll_department('87000000-0000-0000-0000-0000000000a1', 'Host')$$, 'the owner deletes a department');
+SELECT is((SELECT count(*)::int FROM get_payroll_departments('87000000-0000-0000-0000-0000000000a1') WHERE name = 'Host'), 0, 'the list is shorter');
 
 -- bad files
 SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.payroll('2026-04-01','2026-04-14','2026-04-17') #- '{departments}' || '{"totals":{"wages":{"regular":100},"net_pay":99}}')$$, 'LG001', 'The net pay does not agree with the other amounts. The difference is -1.00', 'a net pay that does not agree is refused with the difference');
@@ -147,6 +220,9 @@ SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1',
 SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', jsonb_set(pg_temp.payroll('2026-04-01','2026-04-14','2026-04-17'), '{departments,0,ssn}', '"000-00-0000"'))$$, 'LG001', 'The payroll has a field that is not permitted', 'a department field that is not known is refused');
 SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', jsonb_set(pg_temp.payroll('2026-04-01','2026-04-14','2026-04-17'), '{departments,0,wages,Zelda Quill}', '5'))$$, 'LG001', 'The payroll has a field that is not permitted', 'a wage type that is not known is refused');
 SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', jsonb_set(pg_temp.payroll('2026-04-01','2026-04-14','2026-04-17'), '{departments,0,department}', '"zelda quill"'))$$, 'LG001', 'A department has the name of an employee', 'a department with the name of an employee is refused');
+SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', jsonb_set(pg_temp.payroll('2026-04-01','2026-04-14','2026-04-17'), '{departments,0,department}', '"Jane Example"'))$$, 'LG001', 'A department is not in the list of this restaurant', 'a person who is not an employee row is refused, and the message has no value');
+SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', jsonb_set(pg_temp.payroll('2026-04-01','2026-04-14','2026-04-17'), '{departments,0,department}', '"Zelda Quill (Manager)"'))$$, 'LG001', 'A department has the name of an employee', 'a department that contains all the words of a name is refused');
+SELECT throws_ok($$SELECT save_payroll_department('87000000-0000-0000-0000-0000000000a1', 'Manager Quill Zelda', NULL, false)$$, 'LG001', 'A department has the name of an employee', 'the list refuses the name of an employee');
 SELECT is((SELECT count(*)::int FROM (SELECT to_jsonb(p)::text t FROM payroll_imports p UNION ALL SELECT to_jsonb(j)::text FROM journal_entries j UNION ALL SELECT to_jsonb(l)::text FROM journal_entry_lines l UNION ALL SELECT to_jsonb(h)::text FROM ledger_history h) x WHERE t ILIKE '%quill%' OR t LIKE '%000-00-0000%'), 0, 'no name and no tax number is in the books');
 
 SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', jsonb_set(pg_temp.payroll('2026-04-01','2026-04-14','2026-04-17'), '{departments,0,department}', '"Quill, Zelda"'))$$, 'LG001', 'A department has the name of an employee', 'the words of a name in a different order are refused');
@@ -190,7 +266,28 @@ SELECT throws_ok($$SELECT setup_payroll_accounts('87000000-0000-0000-0000-000000
 SELECT pg_temp.login(NULL);
 SELECT throws_ok($$SELECT setup_payroll_accounts('87000000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'an anonymous caller is refused');
 SELECT pg_temp.login('1');
-SELECT ok(NOT has_function_privilege('anon','import_payroll(uuid,jsonb,integer,boolean)','execute'), 'anon cannot call the import');
+SELECT pg_temp.login('2');
+SELECT throws_ok($$SELECT save_payroll_department('87000000-0000-0000-0000-0000000000a1', 'Office', NULL, false)$$, '42501', NULL, 'a user of a different restaurant is refused');
+SELECT pg_temp.login('3');
+SELECT throws_ok($$SELECT save_payroll_department('87000000-0000-0000-0000-0000000000a1', 'Office', NULL, false)$$, '42501', NULL, 'a staff member is refused');
+SELECT pg_temp.login(NULL);
+SELECT throws_ok($$SELECT save_payroll_department('87000000-0000-0000-0000-0000000000a1', 'Office', NULL, false)$$, '42501', NULL, 'an anonymous caller is refused');
+SELECT pg_temp.login('1');
+SELECT pg_temp.login('2');
+SELECT throws_ok($$SELECT delete_payroll_department('87000000-0000-0000-0000-0000000000a1', 'Bar')$$, '42501', NULL, 'a user of a different restaurant is refused');
+SELECT pg_temp.login('3');
+SELECT throws_ok($$SELECT delete_payroll_department('87000000-0000-0000-0000-0000000000a1', 'Bar')$$, '42501', NULL, 'a staff member is refused');
+SELECT pg_temp.login(NULL);
+SELECT throws_ok($$SELECT delete_payroll_department('87000000-0000-0000-0000-0000000000a1', 'Bar')$$, '42501', NULL, 'an anonymous caller is refused');
+SELECT pg_temp.login('1');
+SELECT pg_temp.login('2');
+SELECT throws_ok($$SELECT * FROM get_payroll_departments('87000000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'a user of a different restaurant is refused');
+SELECT pg_temp.login('3');
+SELECT throws_ok($$SELECT * FROM get_payroll_departments('87000000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'a staff member is refused');
+SELECT pg_temp.login(NULL);
+SELECT throws_ok($$SELECT * FROM get_payroll_departments('87000000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'an anonymous caller is refused');
+SELECT pg_temp.login('1');
+SELECT ok(NOT has_function_privilege('anon','import_payroll(uuid,jsonb,integer,boolean,uuid)','execute'), 'anon cannot call the import');
 SELECT ok(NOT has_table_privilege('authenticated','payroll_imports','INSERT,UPDATE,DELETE') AND NOT has_table_privilege('authenticated','payroll_bank_matches','INSERT,UPDATE,DELETE'), 'clients cannot write to the payroll tables');
 SET LOCAL role TO authenticated;
 SELECT is((SELECT count(*)::int FROM payroll_imports WHERE status='posted'), 1, 'the owner reads the payroll rows');

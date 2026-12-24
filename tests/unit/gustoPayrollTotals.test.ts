@@ -72,4 +72,9 @@ describe('fromGustoTotals', () => {
     expect(payroll).not.toBeNull();
     expect(payroll).not.toHaveProperty('check_amount');
   });
+
+  it('checks the payroll id, and an empty id is no id', () => {
+    expect(fromGustoTotals({ ...SOURCE, payroll_uuid: 'abc' }).errors).toEqual(['The Gusto payroll id is not correct.']);
+    expect(fromGustoTotals({ ...SOURCE, payroll_uuid: ' ' }).payroll).not.toHaveProperty('source_payroll_id');
+  });
 });

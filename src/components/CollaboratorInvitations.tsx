@@ -13,7 +13,7 @@ import { RolePicker } from '@/components/roles/RolePicker';
 import { AccountlessEmployeeHint } from '@/components/invitations/AccountlessEmployeeHint';
 
 // 3. Icons
-import { Calculator, Package, ChefHat, Briefcase, Clock, CheckCircle, XCircle, Trash2, Check, ArrowLeft, UserPlus, Users, AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Calculator, Package, ChefHat, Briefcase, Clock, FileArchive, CheckCircle, XCircle, Trash2, Check, ArrowLeft, UserPlus, Users, AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react';
 
 // 4. Custom hooks & contexts
 import { useToast } from '@/hooks/use-toast';
@@ -49,6 +49,7 @@ const roleIcons: Record<string, typeof Calculator> = {
   collaborator_inventory: Package,
   collaborator_chef: ChefHat,
   collaborator_operations_manager: Briefcase,
+  collaborator_tax_preparer: FileArchive,
   // Every custom role shares this one literal, so this is the icon for all of
   // them — the same `Users` glyph RolesList gives a custom role's card.
   [CUSTOM_ROLE]: Users,

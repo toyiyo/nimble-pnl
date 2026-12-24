@@ -14619,14 +14619,6 @@ export type Database = {
         Args: { p_override: string; p_subtype: string; p_type: string }
         Returns: string
       }
-      ledger_income_total_sections: {
-        Args: never
-        Returns: {
-          line_key: string
-          sections: string[]
-          use_effect: boolean
-        }[]
-      }
       ledger_is_uuid_list: { Args: { p_list: Json }; Returns: boolean }
       ledger_keep_split_brands: {
         Args: { p_parts: Json; p_transaction_id: string }
@@ -14706,7 +14698,7 @@ export type Database = {
         }[]
       }
       ledger_repost_segments: {
-        Args: { p_reason: string; p_transaction_id: string }
+        Args: { p_reason: string; p_source: string; p_transaction_id: string }
         Returns: Json
       }
       ledger_reverse_bank_entry: {

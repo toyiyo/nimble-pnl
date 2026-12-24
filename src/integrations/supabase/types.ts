@@ -12432,6 +12432,7 @@ export type Database = {
           p_auto_reverse?: boolean
           p_dry_run?: boolean
           p_entry_date: string
+          p_entry_kind?: string
           p_lines: Json
           p_memo: string
           p_request_id: string

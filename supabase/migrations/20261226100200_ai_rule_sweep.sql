@@ -37,6 +37,9 @@ BEGIN
       AND (bt.is_categorized = false OR bt.category_id IS NULL)
       AND bt.is_split = false AND bt.excluded_reason IS NULL
       AND NOT bt.automation_hold
+      -- Before the LIMIT: many waiting card deposits must not fill each batch. The
+      -- line gets no stamp, so a later run reads it again (package 2).
+      AND NOT bank_line_waits_for_deposit(bt.id)
       AND (bt.rules_evaluated_at < v_changed_at
         -- A background run already read this line and made a proposal of a rule that is off.
         OR (v_user IS NOT NULL AND EXISTS (
@@ -57,7 +60,7 @@ BEGIN
     SELECT COALESCE(array_agg(x.line_id), '{}') INTO v_before
     FROM (
       SELECT unnest(ARRAY[outflow_id, inflow_id]) AS line_id
-      FROM suggest_bank_transfers(p_restaurant_id, 1000) WHERE other_choices = 0
+      FROM suggest_bank_transfers(p_restaurant_id, 1000) WHERE other_choices = 0 AND NOT bank_line_waits_for_deposit(inflow_id)
       UNION ALL
       SELECT line_id FROM bank_open_expense_matches(p_restaurant_id) WHERE is_exact) x;
   END IF;

@@ -30,7 +30,7 @@ CREATE FUNCTION pg_temp.propose(n int, extra jsonb) RETURNS int LANGUAGE sql AS 
 -- The waiting deposit is the newest line, so it is first in each batch.
 SELECT pg_temp.txn(1, 1, 97, 'DEMO DEP one', '2026-03-12');
 SELECT pg_temp.txn(2, 1, 12, 'DEMO refund', '2026-03-10');
-SELECT pg_temp.txn(3, 2, -97, 'OUT', '2026-03-12');
+SELECT pg_temp.txn(3, 2, -97, 'OUT', '2026-03-09');
 SELECT is(bank_line_waits_for_deposit(pg_temp.id(1)), true, 'the deposit waits for its match');
 SELECT is(bank_line_waits_for_deposit(pg_temp.id(2)), false, 'the other line does not wait');
 SELECT is((SELECT array_agg(l->>'id' ORDER BY l->>'id') FROM jsonb_array_elements(get_ai_categorization_context('98000000-0000-0000-0000-0000000000a1', 100)->'lines') l),

@@ -12,19 +12,10 @@
 -- A loan payment has principal and interest. A posting of the full amount to the
 -- loan account hides the interest, so only the loan screen or a person posts it.
 CREATE FUNCTION public.ledger_account_is_loan(p_account_id uuid)
-RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-DECLARE
-  v_used boolean := false;
-BEGIN
-  IF EXISTS (SELECT 1 FROM chart_of_accounts WHERE id = p_account_id AND account_subtype = 'loan') THEN
-    RETURN true;
-  END IF;
-  -- Package 8 makes this table. Its migrations can run after this one.
-  IF to_regclass('public.loans') IS NOT NULL THEN
-    EXECUTE 'SELECT EXISTS (SELECT 1 FROM public.loans WHERE liability_account_id = $1)' INTO v_used USING p_account_id;
-  END IF;
-  RETURN v_used;
-END $$;
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT EXISTS (SELECT 1 FROM chart_of_accounts WHERE id = p_account_id AND account_subtype = 'loan')
+      OR EXISTS (SELECT 1 FROM loans WHERE liability_account_id = p_account_id);
+$$;
 
 CREATE FUNCTION public.ledger_account_needs_person(p_account_id uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -248,7 +239,7 @@ $$;
 -- True when a transfer can take the line without the loss of an earlier choice.
 CREATE FUNCTION public.bank_txn_is_free(p_txn public.bank_transactions)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT bank_txn_is_open(p_txn) AND NOT p_txn.is_categorized
+  SELECT bank_txn_is_open(p_txn) AND NOT p_txn.is_categorized AND NOT bank_line_waits_for_deposit(p_txn.id)
      AND NOT EXISTS (SELECT 1 FROM ledger_bank_line_entries(p_txn.restaurant_id, p_txn.id, p_txn.transfer_pair_id));
 $$;
 
@@ -398,6 +389,8 @@ BEGIN
         WHERE restaurant_id = p_restaurant_id AND account_name IN ('Uncategorized Expense', 'Uncategorized Income')))
       AND NOT bt.is_split AND NOT bt.is_transfer AND bt.excluded_reason IS NULL
       AND bank_txn_is_open(bt)
+      -- A card deposit waits for the register sales (package 2).
+      AND NOT bank_line_waits_for_deposit(bt.id)
       AND NOT EXISTS (
         SELECT 1 FROM bank_transaction_proposals p
         WHERE p.transaction_id = bt.id AND p.status = 'pending' AND p.fingerprint = bank_txn_fingerprint(bt))
@@ -407,6 +400,7 @@ BEGIN
     -- Package 4 gives the best pair for each line. Each pair serves two lines.
     SELECT outflow_id, inflow_id, outflow_bank, inflow_bank, outflow_date, inflow_date, amount, other_choices = 0 AS is_exact
     FROM suggest_bank_transfers(p_restaurant_id, 1000)
+    WHERE NOT bank_line_waits_for_deposit(inflow_id)
   ), transfer AS (
     SELECT outflow_id AS line_id, jsonb_build_object('id', inflow_id, 'amount', amount, 'date', inflow_date,
                                                      'bankName', inflow_bank, 'exact', is_exact) AS other FROM pair
@@ -511,7 +505,7 @@ BEGIN
       SELECT * INTO v_txn FROM bank_transactions
       WHERE id = v_item.transaction_id AND restaurant_id = p_restaurant_id FOR UPDATE;
       CONTINUE WHEN v_txn.id IS NULL OR v_txn.automation_hold OR NOT bank_txn_is_open(v_txn)
-        OR v_item.fingerprint IS DISTINCT FROM bank_txn_fingerprint(v_txn);
+        OR bank_line_waits_for_deposit(v_txn.id) OR v_item.fingerprint IS DISTINCT FROM bank_txn_fingerprint(v_txn);
 
       SELECT bank_txn_fingerprint(other) INTO v_other FROM bank_transactions other
       WHERE v_item.action = 'transfer' AND other.id = v_item.candidate_id AND other.restaurant_id = p_restaurant_id
@@ -712,8 +706,7 @@ BEGIN
   IF v_proposal.action = 'ask' THEN
     RAISE EXCEPTION 'This transaction needs your choice of an account' USING ERRCODE = 'LG008';
   END IF;
-  -- The match posts the category of the expense with the source 'user', so the
-  -- trigger does not see that AI proposed it.
+  -- The trigger also refuses this. This message tells the person what to do.
   IF v_proposal.action = 'match' AND EXISTS (
     SELECT 1 FROM pending_outflows WHERE id = v_proposal.candidate_id AND ledger_account_needs_person(category_id)) THEN
     RAISE EXCEPTION 'A person must pick this account. Match the expense by hand' USING ERRCODE = 'LG008';
@@ -723,10 +716,10 @@ BEGIN
   SET status = 'posted', prior = bank_txn_state(v_txn), decided_by = auth.uid(), decided_at = now()
   WHERE id = p_proposal_id;
   IF v_proposal.action = 'transfer' THEN
-    v_entry := (accept_bank_transfer(v_txn.id, v_proposal.candidate_id)->>'journal_entry_id')::uuid;
+    v_entry := (accept_bank_transfer(v_txn.id, v_proposal.candidate_id, 'ai')->>'journal_entry_id')::uuid;
     PERFORM record_proposal_entry(p_proposal_id, v_entry);
   ELSIF v_proposal.action = 'match' THEN
-    v_match := confirm_pending_outflow_match(v_proposal.candidate_id, v_txn.id);
+    v_match := confirm_pending_outflow_match(v_proposal.candidate_id, v_txn.id, p_source => 'ai');
     -- An error returns the proposal to pending. The expense changed after it.
     IF v_match->>'action' = 'amount_differs' THEN
       RAISE EXCEPTION 'The expense is % and the bank line is %. Match them by hand',
@@ -934,9 +927,7 @@ CREATE TRIGGER bank_transactions_settle_proposal
 CREATE FUNCTION public.hold_cleared_bank_line()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
-  -- Package 4 adds the column transfer_check_pending. to_jsonb also works before that.
-  NEW.automation_hold := NEW.automation_hold OR OLD.is_categorized OR OLD.is_split
-    OR (to_jsonb(OLD)->>'transfer_check_pending')::boolean IS NOT TRUE;
+  NEW.automation_hold := true;
   RETURN NEW;
 END $$;
 
@@ -944,7 +935,7 @@ CREATE TRIGGER bank_transactions_hold
   BEFORE UPDATE OF is_categorized, is_split, is_transfer ON public.bank_transactions
   FOR EACH ROW
   WHEN (auth.uid() IS NOT NULL
-    AND (OLD.is_categorized OR OLD.is_split OR OLD.is_transfer)
+    AND (OLD.is_categorized OR OLD.is_split OR (OLD.is_transfer AND NOT OLD.transfer_check_pending))
     AND NOT (NEW.is_categorized OR NEW.is_split OR NEW.is_transfer)
     AND NEW.excluded_reason IS NULL)
   EXECUTE FUNCTION public.hold_cleared_bank_line();

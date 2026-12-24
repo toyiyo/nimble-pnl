@@ -156,3 +156,73 @@ export function monthlyPnlBasis(): PnlBasis {
       'and does not subtract COGS a second time.',
   };
 }
+
+/** One row of the get_daily_sales_totals RPC. */
+export interface DailySalesTotalsRow {
+  sale_date: string;
+  total_revenue: Numeric;
+  /** Line items, not orders. */
+  transaction_count: Numeric;
+  /** Distinct orders. Missing when the order_count migration is not applied. */
+  order_count?: Numeric;
+}
+
+export interface DailySalesDay {
+  date: string;
+  revenue: number;
+  orders: number;
+  items_sold: number;
+}
+
+/**
+ * total_orders is distinct orders. total_items_sold is sale line items.
+ * Do not show items sold as orders.
+ */
+export interface DailySalesSummary {
+  days: DailySalesDay[];
+  total_revenue: number;
+  total_orders: number;
+  total_items_sold: number;
+}
+
+/**
+ * Shape get_daily_sales_totals rows into orders and items sold.
+ * Throws when a row has no order_count key, so the tool never shows 0 orders
+ * by mistake.
+ */
+export function summarizeDailySales(rows: DailySalesTotalsRow[] | null): DailySalesSummary {
+  const days = (rows ?? []).map((row) => {
+    if (!('order_count' in row)) {
+      throw new Error(
+        'get_daily_sales_totals has no order_count column. Apply the order_count migration first.',
+      );
+    }
+    return {
+      date: row.sale_date,
+      revenue: Number(row.total_revenue ?? 0),
+      orders: Number(row.order_count ?? 0),
+      items_sold: Number(row.transaction_count ?? 0),
+    };
+  });
+  return {
+    days,
+    total_revenue: days.reduce((sum, d) => sum + d.revenue, 0),
+    total_orders: days.reduce((sum, d) => sum + d.orders, 0),
+    total_items_sold: days.reduce((sum, d) => sum + d.items_sold, 0),
+  };
+}
+
+export interface OrderChange {
+  previous_order_count: number;
+  /** Rounded to 1 decimal. Null when the previous count is 0. */
+  order_change_percent: number | null;
+}
+
+/** Compare the order count with the previous period. */
+export function orderChange(current: number, previous: number): OrderChange {
+  const percent = previous > 0 ? ((current - previous) / previous) * 100 : null;
+  return {
+    previous_order_count: previous,
+    order_change_percent: percent === null ? null : Math.round(percent * 10) / 10,
+  };
+}

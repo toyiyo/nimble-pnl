@@ -1,16 +1,17 @@
 /**
  * The tool definitions of the MCP shift write tools (design section 4).
  *
- * This file has no runtime imports. `tools-registry.ts` imports it, and
- * `mcpScheduleWriteTools.ts` imports `tools-registry.ts`. A runtime import
- * here would make a cycle, and the top-level `WRITE_TOOLS` spread would then
+ * This file has one runtime import: `writeToolNames.ts`, which has no
+ * imports. `tools-registry.ts` imports this file, and
+ * `mcpScheduleWriteTools.ts` imports `tools-registry.ts`. Any other runtime
+ * import here can make a cycle, and the top-level `WRITE_TOOLS` spread would then
  * read an uninitialized binding.
  */
 
 import type { ToolDefinition } from './tools-registry.ts';
+import { SCHEDULE_WRITE_TOOL_NAMES } from './writeToolNames.ts';
 
-/** The 3 shift writes. `simulate_schedule_change` writes nothing, so it is not here. */
-export const SCHEDULE_WRITE_TOOL_NAMES = ['update_shift', 'delete_shift', 'create_shift'] as const;
+export { SCHEDULE_WRITE_TOOL_NAMES };
 
 export type ScheduleWriteToolName = (typeof SCHEDULE_WRITE_TOOL_NAMES)[number];
 

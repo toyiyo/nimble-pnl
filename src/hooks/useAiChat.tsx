@@ -1,7 +1,10 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { supabase, SUPABASE_URL } from '@/integrations/supabase/client';
-import { ChatMessage, SSEEvent, ToolCall } from '@/types/ai-chat';
+import { ChatMessage, PendingWrite, SSEEvent, ToolCall } from '@/types/ai-chat';
 import { anySignal } from '@/lib/anySignal';
+import { stripControlKeys } from '@/lib/aiWriteControlKeys';
+import { writeToolTitle } from '@/lib/aiWriteToolTitle';
+import { writeArgumentSummary } from '@/lib/aiWritePreviewRows';
 import { isWriteTool } from '../../supabase/functions/_shared/aiWriteTools';
 
 export interface UseAiChatOptions {
@@ -16,6 +19,12 @@ export interface UseAiChatReturn {
   clearMessages: () => void;
   abortStream: () => void;
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
+  /** Write previews of the last turn that the user did not approve or cancel. */
+  pendingWrites: readonly PendingWrite[];
+  /** Approves one previewed write and sends "Approve: <tool title> (<arguments>)". */
+  approveWrite: (key: string) => Promise<void>;
+  /** Hides one preview card and sends "Cancel: <tool title> (<arguments>)". */
+  cancelWrite: (key: string) => Promise<void>;
 }
 
 /** Maximum number of stream requests in one turn. Round 1 counts. */
@@ -31,12 +40,12 @@ export const MAX_ROUND_RETRIES = 2;
 /** A tool call fails with TOOL_ERROR when it gives no result in this time. */
 export const TOOL_TIMEOUT_MS = 60_000;
 
+export const CONFIRMATION_MESSAGE =
+  'Ask the user to click Approve on the preview card. A typed reply does not approve a write.';
+
 const CONFIRMATION_REQUIRED_RESULT = {
   ok: false,
-  error: {
-    code: 'CONFIRMATION_REQUIRED',
-    message: 'Show the preview to the user and ask them to confirm in a new message.',
-  },
+  error: { code: 'CONFIRMATION_REQUIRED', message: CONFIRMATION_MESSAGE },
 } as const;
 
 const STEP_LIMIT_RESULT = {
@@ -244,59 +253,77 @@ export function writePayloadKey(args: Record<string, unknown>): string {
     }
     return value;
   };
-  const payload = Object.fromEntries(
-    Object.entries(args).filter(
-      ([key]) => key !== 'preview' && key !== 'confirmed' && key !== 'preview_token'
-    )
-  );
-  return JSON.stringify(canonical(payload));
+  return JSON.stringify(canonical(stripControlKeys(args)));
 }
 
-/** True when a tool message holds a result with ok: true. */
-function isSuccessfulResult(message: ChatMessage | undefined): boolean {
-  if (!message || message.role !== 'tool') return false;
+/** Gives the parsed result of a tool message when the result has ok: true. */
+function successfulResult(message: ChatMessage | undefined): PendingWrite['result'] | null {
+  if (!message || message.role !== 'tool') return null;
   try {
-    return (JSON.parse(String(message.content)) as { ok?: unknown })?.ok === true;
+    const parsed = JSON.parse(String(message.content)) as { ok?: unknown; data?: unknown } | null;
+    return parsed?.ok === true ? { ok: true, data: parsed.data } : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** True when a tool result is a write preview: the server sets preview: true. */
+function isPreviewData(data: unknown): boolean {
+  return Boolean(data) && typeof data === 'object' && (data as { preview?: unknown }).preview === true;
 }
 
 /**
- * Gives the write previews that the user saw in the last assistant turn: for
- * each write tool, the payload keys of its previews that succeeded. The last
- * assistant turn is the rows after the last user row. A turn can have more than
- * one assistant row, one for each round. A confirm must match one of these.
+ * Gives the successful write previews of the last assistant turn. The last
+ * assistant turn is the rows after the last typed user row. A user row in
+ * `answerIds` (a click on Approve or Cancel) does not end the turn, so the
+ * other cards stay. A turn can have more than one assistant row, one for each
+ * round. Only calls in `liveCallIds` count: previews loaded from an older
+ * session get no card.
  */
-function previewedWriteTools(history: ChatMessage[]): Map<string, Set<string>> {
-  const previews = new Map<string, Set<string>>();
+export function lastTurnWritePreviews(
+  history: ChatMessage[],
+  liveCallIds: ReadonlySet<string>,
+  answerIds: ReadonlySet<string> = new Set()
+): PendingWrite[] {
   let lastUser = -1;
   history.forEach((m, i) => {
-    if (m.role === 'user') lastUser = i;
+    if (m.role === 'user' && !answerIds.has(m.id)) lastUser = i;
   });
   const turn = history.slice(lastUser + 1);
-  for (const m of turn) {
-    if (m.role !== 'assistant') continue;
+  const previews: PendingWrite[] = [];
+  turn.forEach((m, i) => {
+    if (m.role !== 'assistant') return;
     for (const call of m.tool_calls ?? []) {
       const name = call.function?.name;
-      if (!name || !isWriteTool(name)) continue;
+      if (!name || !isWriteTool(name) || !liveCallIds.has(call.id)) continue;
       const args = parseToolArguments(call.function.arguments);
-      if (!args || !args.preview) continue;
-      const result = turn.find((t) => t.role === 'tool' && t.tool_call_id === call.id);
-      if (!isSuccessfulResult(result)) continue;
-      const keys = previews.get(name) ?? new Set<string>();
-      keys.add(writePayloadKey(args));
-      previews.set(name, keys);
+      if (!args || args.confirmed) continue;
+      // The result of this call is the first tool row with its id after this
+      // assistant row. A later response can use the same id again.
+      const result = successfulResult(turn.slice(i + 1).find((t) => t.role === 'tool' && t.tool_call_id === call.id));
+      // The server gives a preview for a write call with no confirm, also when
+      // the call has no preview flag. The result then has preview: true.
+      if (!result || !(args.preview || isPreviewData(result.data))) continue;
+      previews.push({ key: `${m.id}:${call.id}`, callId: call.id, toolName: name, args: stripControlKeys(args), result });
     }
-  }
+  });
   return previews;
 }
+
+/** The answer of the user on a preview card. It is also the start of the message. */
+type WriteAnswer = 'Approve' | 'Cancel';
+
+/** A stable empty list for pendingWrites while a turn streams. */
+const NO_PENDING_WRITES: readonly PendingWrite[] = [];
+
+/** A typed message ends the turn. A card answer does not end the turn. */
+type TurnKind = 'typed' | 'cardAnswer';
 
 /** The facts that the write guard needs for one tool call. */
 interface ToolCallContext {
   round: number;
   signal: AbortSignal;
-  /** Successful previews of the last assistant turn: tool name to payload keys. */
+  /** Previews that the user approved with a click: tool name to payload keys. */
   approvedPreviews: Map<string, Set<string>>;
   /** Write tools that this round previewed before this call. */
   roundPreviews: Set<string>;
@@ -319,6 +346,16 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
   const abortControllerRef = useRef<AbortController | null>(null);
   const isStreamingRef = useRef(false);
   const messagesRef = useRef<ChatMessage[]>(messages);
+  // Approvals from a click on Approve: tool name to payload keys. Only
+  // approveWrite adds a key. sendMessage takes the approvals and clears them.
+  const approvalsRef = useRef<Map<string, Set<string>>>(new Map());
+  // Tool call ids that a turn of this hook made. Previews loaded from the
+  // database are not in this set, so they get no card.
+  const liveCallIdsRef = useRef<Set<string>>(new Set());
+  // Ids of the user rows that a click on Approve or Cancel sent.
+  const answerIdsRef = useRef<Set<string>>(new Set());
+  // Preview cards that the user approved or cancelled.
+  const [handledWriteIds, setHandledWriteIds] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -394,8 +431,8 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
    * Gives the result of one tool call. Some calls do not go to the server:
    * - On the last round, no tool runs, because the model cannot answer after it.
    * - A write with a truthy `confirmed` runs only in round 1, and only when the
-   *   last assistant turn has a successful preview of the same tool with the
-   *   same arguments. The server also accepts
+   *   user clicked Approve on a preview of the same tool with the same
+   *   arguments. A typed reply does not approve. The server also accepts
    *   "true" and 1 as a confirm, so the guard checks for any truthy value.
    * - A confirm does not run after a preview of the same tool in the same
    *   round. The user did not see that preview.
@@ -412,7 +449,8 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
           if (!approved) return CONFIRMATION_REQUIRED_RESULT;
           // One preview approves one write.
           keys?.delete(key);
-        } else if (args?.preview) {
+        } else {
+          // A write call with no confirm gives a preview, also with no preview flag.
           roundPreviews.add(name);
         }
       }
@@ -516,6 +554,7 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
                   function: { name: event.tool.name, arguments: JSON.stringify(event.tool.arguments) },
                 };
                 toolCalls.push(toolCall);
+                liveCallIdsRef.current.add(toolCall.id);
                 // The idle timer covers the stream only, not the tool run.
                 clearIdle();
                 const result = await resolveToolCall(event.tool.name, event.tool.arguments, {
@@ -611,8 +650,12 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
     [attemptRound]
   );
 
-  const sendMessage = useCallback(
-    async (text: string) => {
+  const sendTurn = useCallback(
+    async (text: string, kind: TurnKind) => {
+      // Take the approvals first. Only the message that a click on Approve
+      // sends carries them, and a message that does not start clears them.
+      const approvedPreviews = approvalsRef.current;
+      approvalsRef.current = new Map();
       if (!text.trim() || isStreamingRef.current) return;
       isStreamingRef.current = true;
 
@@ -626,9 +669,8 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
         content: text.trim(),
         created_at: stamp(),
       };
+      if (kind === 'cardAnswer') answerIdsRef.current.add(userMessage.id);
       const turnHistory: ChatMessage[] = [...messagesRef.current, userMessage];
-      // Read the previews before the user message. A confirm needs a preview that the user saw.
-      const approvedPreviews = previewedWriteTools(messagesRef.current);
 
       setError(null);
       setMessages((prev) => [...prev, userMessage]);
@@ -669,10 +711,67 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
     [runRound]
   );
 
+  const sendMessage = useCallback((text: string) => sendTurn(text, 'typed'), [sendTurn]);
+
   const clearMessages = useCallback(() => {
     setMessages([]);
     setError(null);
+    approvalsRef.current = new Map();
+    liveCallIdsRef.current = new Set();
+    answerIdsRef.current = new Set();
+    setHandledWriteIds(new Set());
   }, []);
+
+  // liveCallIdsRef and answerIdsRef are not dependencies. A turn adds to the
+  // refs before it adds the rows to messages, so a change of messages runs this again.
+  // The panel shows no card while a turn streams, so skip the work then.
+  const pendingWrites = useMemo(
+    () =>
+      isStreaming
+        ? NO_PENDING_WRITES
+        : lastTurnWritePreviews(messages, liveCallIdsRef.current, answerIdsRef.current).filter((w) => !handledWriteIds.has(w.key)),
+    [messages, handledWriteIds, isStreaming]
+  );
+
+  // answerWrite reads the cards from this ref, so it uses the same list as the panel.
+  const pendingWritesRef = useRef(pendingWrites);
+  useEffect(() => {
+    pendingWritesRef.current = pendingWrites;
+  }, [pendingWrites]);
+
+  /** Marks a preview card as handled and sends the answer of the user. */
+  const answerWrite = useCallback(
+    async (cardKey: string, answer: WriteAnswer) => {
+      if (isStreamingRef.current) return;
+      const write = pendingWritesRef.current.find((w) => w.key === cardKey);
+      if (!write) return;
+      setHandledWriteIds((prev) => new Set(prev).add(cardKey));
+      const key = writePayloadKey(write.args);
+      // One click approves one write: this key, for this tool.
+      const approvals = new Map<string, Set<string>>(
+        answer === 'Approve' ? [[write.toolName, new Set([key])]] : []
+      );
+      approvalsRef.current = approvals;
+      // The argument summary tells the model which preview the user answered.
+      const summary = writeArgumentSummary(write.args);
+      await sendTurn(`${answer}: ${writeToolTitle(write.toolName)}${summary ? ` (${summary})` : ''}`, 'cardAnswer');
+      // The guard deletes the key when the write runs. A key that stays means
+      // that the turn did not run the write: the model confirmed late, the
+      // turn failed, or the user stopped it. Show the card again, so that the
+      // user can approve again.
+      if (approvals.get(write.toolName)?.has(key)) {
+        setHandledWriteIds((prev) => {
+          const next = new Set(prev);
+          next.delete(cardKey);
+          return next;
+        });
+      }
+    },
+    [sendTurn]
+  );
+
+  const approveWrite = useCallback((key: string) => answerWrite(key, 'Approve'), [answerWrite]);
+  const cancelWrite = useCallback((key: string) => answerWrite(key, 'Cancel'), [answerWrite]);
 
   const abortStream = useCallback(() => {
     abortControllerRef.current?.abort(new DOMException('The user stopped the response.', 'AbortError'));
@@ -686,5 +785,8 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
     clearMessages,
     abortStream,
     setMessages,
+    pendingWrites,
+    approveWrite,
+    cancelWrite,
   };
 }

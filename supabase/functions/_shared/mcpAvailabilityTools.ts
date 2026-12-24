@@ -17,6 +17,7 @@ import {
   hasEditSchedulingCapability,
   hasSchedulingOrPayrollCapability,
 } from "./tools-registry.ts";
+import { AVAILABILITY_WRITE_TOOL_NAMES } from "./writeToolNames.ts";
 
 export type Fail = { ok: false; code: "INVALID_ARGUMENTS"; message: string };
 
@@ -577,7 +578,6 @@ const RECURRING_COLUMNS =
 const EXCEPTION_COLUMNS = "id, employee_id, date, is_available, start_time, end_time, reason";
 
 const AVAILABILITY_READ_TOOL_NAMES: readonly string[] = ["get_availability"];
-const AVAILABILITY_WRITE_TOOL_NAMES: readonly string[] = ["update_availability", "add_availability_exception"];
 
 /** The names of the 2 write tools. The registry adds them to its WRITE_TOOLS. */
 export const AVAILABILITY_WRITE_TOOLS: readonly string[] = AVAILABILITY_WRITE_TOOL_NAMES;

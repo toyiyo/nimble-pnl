@@ -18,6 +18,7 @@ import { useAiChatSessions } from '@/hooks/useAiChatSessions';
 import { useAiChatMessages } from '@/hooks/useAiChatMessages';
 import { useSubscription } from '@/hooks/useSubscription';
 import { AiChatConversationList } from './AiChatConversationList';
+import { WritePreviewCard } from './WritePreviewCard';
 import { mergeLoadedMessages, selectUnsavedMessages, titleForSession } from '@/lib/aiChatPersistence';
 import { cn } from '@/lib/utils';
 import { useNavigate } from 'react-router-dom';
@@ -69,9 +70,18 @@ export function AiChatPanel() {
   const { messages: dbMessages, saveMessagesBatch } = useAiChatMessages(currentSessionId || undefined);
 
   // Chat hook
-  const { messages, isStreaming, error, sendMessage, clearMessages, abortStream, setMessages } = useAiChat({
-    restaurantId,
-  });
+  const {
+    messages,
+    isStreaming,
+    error,
+    sendMessage,
+    clearMessages,
+    abortStream,
+    setMessages,
+    pendingWrites,
+    approveWrite,
+    cancelWrite,
+  } = useAiChat({ restaurantId });
 
   // Track the last synced session to prevent overwriting in-flight streaming content
   const lastSyncedSessionRef = useRef<string | null>(null);
@@ -316,6 +326,18 @@ export function AiChatPanel() {
                         <ChatMessage key={message.id} message={message} />
                       ))}
                     </Suspense>
+                    {!isStreaming && pendingWrites.length > 0 && (
+                      <div className="space-y-3">
+                        {pendingWrites.map((write) => (
+                          <WritePreviewCard
+                            key={write.key}
+                            write={write}
+                            onApprove={approveWrite}
+                            onCancel={cancelWrite}
+                          />
+                        ))}
+                      </div>
+                    )}
                     {isStreaming && (
                       <div className="flex gap-2" role="status" aria-live="polite">
                         <div className="flex-shrink-0">

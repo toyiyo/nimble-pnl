@@ -18,6 +18,7 @@ import {
   ROUND_IDLE_TIMEOUT_MS,
   readSseEvents,
   writePayloadKey,
+  CONFIRMATION_MESSAGE,
 } from '@/hooks/useAiChat';
 
 // ---------------------------------------------------------------------------
@@ -257,6 +258,13 @@ describe('useAiChat', () => {
     expect(JSON.parse(last.content)).toMatchObject({ ok: false, error: { code: 'STEP_LIMIT' } });
   });
 
+  describe('CONFIRMATION_MESSAGE', () => {
+    it('tells the model that only the Approve button approves a write', () => {
+      expect(CONFIRMATION_MESSAGE).toMatch(/click Approve/);
+      expect(CONFIRMATION_MESSAGE).toMatch(/typed reply does not approve/);
+    });
+  });
+
   describe('write tool confirmation', () => {
     const WRITE_TOOL = 'batch_categorize_transactions';
 
@@ -282,7 +290,7 @@ describe('useAiChat', () => {
         ok: false,
         error: {
           code: 'CONFIRMATION_REQUIRED',
-          message: 'Show the preview to the user and ask them to confirm in a new message.',
+          message: CONFIRMATION_MESSAGE,
         },
       });
       expect(result.current.error).toBeNull();
@@ -314,11 +322,30 @@ describe('useAiChat', () => {
       });
     }
 
+    /** The card key of one preview call, or the call id when no card has it. */
+    function cardKey(result: { current: ReturnType<typeof useAiChat> }, callId: string): string {
+      return result.current.pendingWrites.find((w) => w.callId === callId)?.key ?? callId;
+    }
+
+    /** Clicks Approve on the card of one preview call. */
+    async function approve(result: { current: ReturnType<typeof useAiChat> }, callId: string) {
+      await act(async () => {
+        await result.current.approveWrite(cardKey(result, callId));
+      });
+    }
+
+    /** Clicks Cancel on the card of one preview call. */
+    async function cancel(result: { current: ReturnType<typeof useAiChat> }, callId: string) {
+      await act(async () => {
+        await result.current.cancelWrite(cardKey(result, callId));
+      });
+    }
+
     const CONFIRMATION_REQUIRED = {
       ok: false,
       error: {
         code: 'CONFIRMATION_REQUIRED',
-        message: 'Show the preview to the user and ask them to confirm in a new message.',
+        message: CONFIRMATION_MESSAGE,
       },
     };
 
@@ -366,12 +393,34 @@ describe('useAiChat', () => {
       }
     );
 
-    it('runs a confirmed write in round 1 after a preview of the same tool in the last turn', async () => {
+    it('runs a confirmed write in round 1 after a click on Approve', async () => {
       streamResponder = (n) => {
         if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
-        if (n === 2) return sseResponse([start(), delta('Please confirm.'), end()]);
+        if (n === 2) return sseResponse([start(), delta('Please approve.'), end()]);
         if (n === 3) return sseResponse([start(), toolCall('call_c', WRITE_TOOL, { confirmed: 'true' }), end()]);
         return sseResponse([start(), delta('Done.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_p');
+
+      expect(toolBodies).toEqual([
+        { tool_name: WRITE_TOOL, arguments: { preview: true }, restaurant_id: 'rest-1' },
+        { tool_name: WRITE_TOOL, arguments: { confirmed: 'true' }, restaurant_id: 'rest-1' },
+      ]);
+      expect(streamBodies[2].messages.at(-1)).toEqual({
+        role: 'user',
+        content: 'Approve: Batch categorize transactions',
+      });
+    });
+
+    it('does not approve a write when the user types a reply after the preview', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        if (n === 2) return sseResponse([start(), delta('Please approve.'), end()]);
+        if (n === 3) return sseResponse([start(), toolCall('call_c', WRITE_TOOL, { confirmed: true }), end()]);
+        return sseResponse([start(), delta('Click Approve.'), end()]);
       };
       const { result } = renderChat();
 
@@ -380,10 +429,327 @@ describe('useAiChat', () => {
         await result.current.sendMessage('Yes, apply it');
       });
 
-      expect(toolBodies).toEqual([
-        { tool_name: WRITE_TOOL, arguments: { preview: true }, restaurant_id: 'rest-1' },
-        { tool_name: WRITE_TOOL, arguments: { confirmed: 'true' }, restaurant_id: 'rest-1' },
+      expect(toolBodies.map((b) => b.arguments)).toEqual([{ preview: true }]);
+      expect(lastToolResult(3)).toEqual(CONFIRMATION_REQUIRED);
+    });
+
+    it('does not approve a write when the user types the Approve text', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        if (n === 2) return sseResponse([start(), delta('Please approve.'), end()]);
+        if (n === 3) return sseResponse([start(), toolCall('call_c', WRITE_TOOL, { confirmed: true }), end()]);
+        return sseResponse([start(), delta('Click Approve.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await act(async () => {
+        await result.current.sendMessage('Approve: Batch categorize transactions');
+      });
+
+      expect(toolBodies.map((b) => b.arguments)).toEqual([{ preview: true }]);
+      expect(lastToolResult(3)).toEqual(CONFIRMATION_REQUIRED);
+    });
+
+    it('lists the previews of the last turn in pendingWrites', async () => {
+      toolResponder = () => jsonResponse(200, { ok: true, data: { preview: true, preview_token: 'tok', count: 2 } });
+      streamResponder = (n) => {
+        if (n === 1)
+          return sseResponse([
+            start(),
+            toolCall('call_p', WRITE_TOOL, { preview: true, ids: ['a', 'b'], category_id: 'c1' }),
+            end(),
+          ]);
+        return sseResponse([start(), delta('Please approve.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+
+      expect(result.current.pendingWrites).toEqual([
+        {
+          key: expect.stringMatching(/:call_p$/),
+          callId: 'call_p',
+          toolName: WRITE_TOOL,
+          args: { ids: ['a', 'b'], category_id: 'c1' },
+          result: { ok: true, data: { preview: true, preview_token: 'tok', count: 2 } },
+        },
       ]);
+    });
+
+    it('does not list a failed preview or a read tool in pendingWrites', async () => {
+      toolResponder = (n) =>
+        n === 1 ? jsonResponse(200, { ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'bad' } }) : jsonResponse(200, { ok: true, data: {} });
+      streamResponder = (n) => {
+        if (n === 1)
+          return sseResponse([
+            start(),
+            toolCall('call_p', WRITE_TOOL, { preview: true }),
+            toolCall('call_r', 'get_kpis', {}),
+            end(),
+          ]);
+        return sseResponse([start(), delta('Done.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+
+      expect(result.current.pendingWrites).toEqual([]);
+    });
+
+    it('does not list previews that the panel loaded from an older session', () => {
+      const { result } = renderChat();
+      act(() => {
+        result.current.setMessages([
+          { id: 'u1', role: 'user', content: 'Categorize' },
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: '',
+            tool_calls: [
+              { id: 'call_old', type: 'function', function: { name: WRITE_TOOL, arguments: '{"preview":true}' } },
+            ],
+          },
+          { id: 't1', role: 'tool', content: '{"ok":true,"data":{}}', tool_call_id: 'call_old', name: WRITE_TOOL },
+        ]);
+      });
+
+      expect(result.current.pendingWrites).toEqual([]);
+    });
+
+    it('hides the card and sends a Cancel message on cancelWrite, and the confirm stays blocked', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        if (n === 2) return sseResponse([start(), delta('Please approve.'), end()]);
+        if (n === 3) return sseResponse([start(), toolCall('call_c', WRITE_TOOL, { confirmed: true }), end()]);
+        return sseResponse([start(), delta('Cancelled.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      expect(result.current.pendingWrites).toHaveLength(1);
+      await cancel(result, 'call_p');
+
+      expect(result.current.pendingWrites).toEqual([]);
+      expect(streamBodies[2].messages.at(-1)).toEqual({
+        role: 'user',
+        content: 'Cancel: Batch categorize transactions',
+      });
+      expect(toolBodies.map((b) => b.arguments)).toEqual([{ preview: true }]);
+      expect(lastToolResult(3)).toEqual(CONFIRMATION_REQUIRED);
+    });
+
+    it('empties pendingWrites after a click on Approve runs the write', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        if (n === 3) return sseResponse([start(), toolCall('call_c', WRITE_TOOL, { confirmed: true }), end()]);
+        return sseResponse([start(), delta('OK.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_p');
+
+      expect(result.current.pendingWrites).toEqual([]);
+    });
+
+    it('shows the card again when the Approve turn does not run the approved write', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        if (n === 3) return sseResponse([start(), toolCall('call_k', 'get_kpis'), end()]);
+        if (n === 4) return sseResponse([start(), toolCall('call_c', WRITE_TOOL, { confirmed: true }), end()]);
+        return sseResponse([start(), delta('Click Approve.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_p');
+
+      // The confirm came in round 2, so the guard blocked it.
+      expect(toolBodies.map((b) => b.tool_name)).toEqual([WRITE_TOOL, 'get_kpis']);
+      expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_p']);
+    });
+
+    it('shows the card again when the Approve turn fails', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        if (n === 3) return jsonResponse(400, { error: 'Bad request' });
+        return sseResponse([start(), delta('Please approve.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_p');
+
+      expect(result.current.error).not.toBeNull();
+      expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_p']);
+    });
+
+    it('does not show the card again after a click on Cancel', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        return sseResponse([start(), delta('OK.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await cancel(result, 'call_p');
+
+      expect(result.current.pendingWrites).toEqual([]);
+    });
+
+    it('shows a card for a server preview of a call with no preview flag', async () => {
+      toolResponder = () => jsonResponse(200, { ok: true, data: { preview: true, preview_token: 'tok', count: 2 } });
+      streamResponder = (n) =>
+        n === 1
+          ? sseResponse([start(), toolCall('call_p', WRITE_TOOL, { category_id: 'c1' }), end()])
+          : sseResponse([start(), delta('Please approve.'), end()]);
+      const { result } = renderChat();
+
+      await previewTurn(result);
+
+      expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_p']);
+    });
+
+    it('shows no card for a write result with no preview marker and no preview flag', async () => {
+      streamResponder = (n) =>
+        n === 1
+          ? sseResponse([start(), toolCall('call_p', WRITE_TOOL, { category_id: 'c1' }), end()])
+          : sseResponse([start(), delta('Done.'), end()]);
+      const { result } = renderChat();
+
+      await previewTurn(result);
+
+      expect(result.current.pendingWrites).toEqual([]);
+    });
+
+    it('shows a card for a call id that a later turn uses again', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true, ids: ['a'] }), end()]);
+        if (n === 4) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true, ids: ['b'] }), end()]);
+        return sseResponse([start(), delta('OK.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      const firstKey = result.current.pendingWrites[0].key;
+      await cancel(result, 'call_p');
+      expect(result.current.pendingWrites).toEqual([]);
+
+      await act(async () => {
+        await result.current.sendMessage('Categorize the other one');
+      });
+
+      expect(result.current.pendingWrites.map((w) => [w.callId, w.args])).toEqual([['call_p', { ids: ['b'] }]]);
+      expect(result.current.pendingWrites[0].key).not.toBe(firstKey);
+    });
+
+    it('names the approved payload and keeps the other card with 2 previews of the same tool', async () => {
+      streamResponder = (n) => {
+        if (n === 1)
+          return sseResponse([
+            start(),
+            toolCall('call_p1', WRITE_TOOL, { preview: true, ids: ['a'] }),
+            toolCall('call_p2', WRITE_TOOL, { preview: true, ids: ['b'] }),
+            end(),
+          ]);
+        if (n === 2) return sseResponse([start(), delta('Please approve.'), end()]);
+        if (n === 3)
+          return sseResponse([
+            start(),
+            toolCall('call_c2', WRITE_TOOL, { confirmed: true, ids: ['b'] }),
+            toolCall('call_c1', WRITE_TOOL, { confirmed: true, ids: ['a'] }),
+            end(),
+          ]);
+        return sseResponse([start(), delta('Done.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_p1', 'call_p2']);
+      await approve(result, 'call_p2');
+
+      expect(streamBodies[2].messages.at(-1)).toEqual({
+        role: 'user',
+        content: 'Approve: Batch categorize transactions (ids: ["b"])',
+      });
+      // Only the approved payload runs.
+      expect(toolBodies.map((b) => b.arguments)).toEqual([
+        { preview: true, ids: ['a'] },
+        { preview: true, ids: ['b'] },
+        { confirmed: true, ids: ['b'] },
+      ]);
+      // The card of the other preview stays.
+      expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_p1']);
+    });
+
+    it('names the payload in the Cancel message', async () => {
+      streamResponder = (n) => {
+        if (n === 1)
+          return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true, category_id: 'c1' }), end()]);
+        return sseResponse([start(), delta('OK.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await cancel(result, 'call_p');
+
+      expect(streamBodies[2].messages.at(-1)).toEqual({
+        role: 'user',
+        content: 'Cancel: Batch categorize transactions (category_id: c1)',
+      });
+    });
+
+    it('hides the cards of an earlier turn after a typed message', async () => {
+      streamResponder = (n) => {
+        if (n === 1)
+          return sseResponse([
+            start(),
+            toolCall('call_p1', WRITE_TOOL, { preview: true, ids: ['a'] }),
+            toolCall('call_p2', WRITE_TOOL, { preview: true, ids: ['b'] }),
+            end(),
+          ]);
+        return sseResponse([start(), delta('OK.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_p2');
+      await act(async () => {
+        await result.current.sendMessage('Something else');
+      });
+
+      expect(result.current.pendingWrites).toEqual([]);
+    });
+
+    it('does nothing when approveWrite gets an unknown call id', async () => {
+      streamResponder = () => sseResponse([start(), delta('Hi.'), end()]);
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_missing');
+
+      expect(streamBodies).toHaveLength(1);
+    });
+
+    it('does not keep an approval for the next typed message', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        if (n === 2) return sseResponse([start(), delta('Please approve.'), end()]);
+        if (n === 3) return sseResponse([start(), delta('Approved, but I wait.'), end()]);
+        if (n === 4) return sseResponse([start(), toolCall('call_c', WRITE_TOOL, { confirmed: true }), end()]);
+        return sseResponse([start(), delta('Click Approve.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_p');
+      await act(async () => {
+        await result.current.sendMessage('Do it now');
+      });
+
+      expect(toolBodies.map((b) => b.arguments)).toEqual([{ preview: true }]);
+      expect(lastToolResult(4)).toEqual(CONFIRMATION_REQUIRED);
     });
 
     it('blocks a confirm when the preview in the last turn failed', async () => {
@@ -417,9 +783,7 @@ describe('useAiChat', () => {
       const { result } = renderChat();
 
       await previewTurn(result);
-      await act(async () => {
-        await result.current.sendMessage('Yes, apply it');
-      });
+      await approve(result, 'call_p');
 
       expect(toolBodies).toHaveLength(1);
       expect(lastToolResult(3)).toEqual(CONFIRMATION_REQUIRED);
@@ -437,9 +801,7 @@ describe('useAiChat', () => {
       const { result } = renderChat();
 
       await previewTurn(result);
-      await act(async () => {
-        await result.current.sendMessage('Yes, apply it');
-      });
+      await approve(result, 'call_p');
 
       expect(toolBodies).toHaveLength(2);
       expect(toolBodies[1].arguments).toMatchObject({ confirmed: true });
@@ -461,9 +823,7 @@ describe('useAiChat', () => {
       const { result } = renderChat();
 
       await previewTurn(result);
-      await act(async () => {
-        await result.current.sendMessage('Yes, apply it');
-      });
+      await approve(result, 'call_p');
 
       expect(toolBodies.map((b) => b.arguments)).toEqual([
         { preview: true, ids: ['a'] },
@@ -483,9 +843,7 @@ describe('useAiChat', () => {
       const { result } = renderChat();
 
       await previewTurn(result);
-      await act(async () => {
-        await result.current.sendMessage('Yes, apply it');
-      });
+      await approve(result, 'call_p');
 
       expect(toolBodies.map((b) => b.tool_name)).toEqual([WRITE_TOOL]);
       expect(lastToolResult(3)).toEqual(CONFIRMATION_REQUIRED);
@@ -507,9 +865,7 @@ describe('useAiChat', () => {
       const { result } = renderChat();
 
       await previewTurn(result);
-      await act(async () => {
-        await result.current.sendMessage('Yes, apply it');
-      });
+      await approve(result, 'call_p');
 
       expect(toolBodies.map((b) => b.arguments)).toEqual([{ preview: true }, { preview: true }]);
       expect(lastToolResult(3)).toEqual(CONFIRMATION_REQUIRED);

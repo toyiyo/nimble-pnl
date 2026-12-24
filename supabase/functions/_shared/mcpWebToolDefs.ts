@@ -2,13 +2,14 @@
  * The definitions and the gates of the web-only MCP tools.
  * Design: docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md D3.
  *
- * This file has one runtime import: `mcpWebToolLimits.ts`, which has no
- * imports. `tools-registry.ts` imports this file, and the tool modules import
- * `tools-registry.ts`. A runtime import of a tool module here would make a
- * cycle (see `mcpScheduleWriteToolDefs.ts`).
+ * This file has two runtime imports: `mcpWebToolLimits.ts` and
+ * `writeToolNames.ts`. Neither has imports. `tools-registry.ts` imports this
+ * file, and the tool modules import `tools-registry.ts`. A runtime import of
+ * a tool module here would make a cycle (see `mcpScheduleWriteToolDefs.ts`).
  */
 
 import type { ToolDefinition } from './tools-registry.ts';
+import { AVAILABILITY_WRITE_TOOL_NAMES, SCHEDULE_WRITE_TOOL_NAMES, WEB_WRITE_TOOL_NAMES } from './writeToolNames.ts';
 import {
   ATTENDANCE_RULES,
   COVERAGE_MIN_MINUTES_DEFAULT,
@@ -633,24 +634,7 @@ export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = Object.from
   Object.entries(WEB_TOOLS).map(([name, tool]) => [name, tool.gate]),
 );
 
-/** The web tools that change data. */
-export const WEB_WRITE_TOOL_NAMES: readonly string[] = [
-  'update_week_template',
-  'apply_week_template',
-  'update_employee',
-  'set_employee_status',
-  'create_time_punch',
-  'update_time_punch',
-  'delete_time_punch',
-  'swap_shifts',
-  'batch_update_shifts',
-  'approve_shift_trade',
-  'decline_shift_trade',
-  'cancel_shift_trade',
-  'set_tip_pool_participants',
-  'allocate_tips',
-  'reopen_tip_split',
-];
+export { WEB_WRITE_TOOL_NAMES };
 
 export function isWebTool(name: string): boolean {
   return Object.prototype.hasOwnProperty.call(WEB_TOOL_GATES, name);
@@ -665,6 +649,31 @@ export function webToolsForRole(role: string): ToolDefinition[] {
     const gate = WEB_TOOL_GATES[tool.name];
     if ('roles' in gate) return gate.roles.includes(role);
     return !NO_CAPABILITY_ROLES.has(role);
+  });
+}
+
+/**
+ * The non-web tools that need edit:scheduling: the 3 shift writes, the 2
+ * availability writes and `simulate_schedule_change`. The dispatcher gates
+ * `simulate_schedule_change` on edit:scheduling (see `isMcpOnlyTool`).
+ */
+const EDIT_SCHEDULING_TOOL_NAMES: ReadonlySet<string> = new Set([
+  ...SCHEDULE_WRITE_TOOL_NAMES,
+  ...AVAILABILITY_WRITE_TOOL_NAMES,
+  'simulate_schedule_change',
+]);
+
+/**
+ * Delete the tools whose capability the user does not hold. `held` holds the
+ * capabilities that the caller resolved. Role gates stay with webToolsForRole.
+ * The dispatcher still checks every call.
+ */
+export function filterToolsByCapabilities<T extends { name: string }>(tools: readonly T[], held: ReadonlySet<string>): T[] {
+  return tools.filter((tool) => {
+    if (EDIT_SCHEDULING_TOOL_NAMES.has(tool.name)) return held.has('edit:scheduling');
+    const gate = isWebTool(tool.name) ? WEB_TOOL_GATES[tool.name] : undefined;
+    if (!gate || 'roles' in gate) return true;
+    return held.has(gate.capability);
   });
 }
 

@@ -1,7 +1,7 @@
 -- Tests for opening balances.
 -- docs/accounting/packages/05-journal-entries.md. Invented data only.
 BEGIN;
-SELECT plan(29);
+SELECT plan(30);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -59,6 +59,9 @@ SELECT is(pg_temp.bal('ac02'), 300.00, 'supplies agree');
 SELECT is(pg_temp.bal('ac03'), -200.00, 'accounts payable agree');
 SELECT is(pg_temp.bal('ac04'), -300.00, 'equity agrees');
 SELECT is(pg_temp.bal('ac05'), -500.00, 'sales agree');
+SELECT is((SELECT string_agg(account_code || ':' || (debit_balance - credit_balance), ' ' ORDER BY account_code)
+  FROM get_trial_balance('87000000-0000-0000-0000-0000000000a1', '2025-12-31') WHERE debit_balance <> credit_balance),
+  '1000:700.00 2000:-200.00 3000:-300.00 4000:-500.00 6000:300.00', 'the trial balance report gives the balances of the old system');
 SELECT is((SELECT reference_key || '/' || entry_kind FROM journal_entries WHERE reference_type='opening_balance' AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL AND restaurant_id='87000000-0000-0000-0000-0000000000a1'), 'opening/opening', 'one opening entry is active');
 
 -- C9: replace

@@ -556,6 +556,13 @@ BEGIN
   PERFORM log_ledger_event(p_restaurant_id, 'recurring_saved', 'recurring_entry', p_template_id,
     CASE WHEN v_old.id IS NOT NULL THEN to_jsonb(v_old) END, to_jsonb(v_new));
 
+  -- Lock each waiting row before the first posting takes the period lock. A
+  -- different order can deadlock with an approval and a close.
+  PERFORM 1 FROM ledger_occurrences
+  WHERE restaurant_id = p_restaurant_id AND reference_type = 'recurring_entry' AND reference_id = p_template_id
+    AND status IN ('pending', 'blocked')
+  ORDER BY id FOR UPDATE;
+
   -- A blocked occurrence has an approval, and the job tries it again. A person
   -- who stops the template or the automatic posting takes that approval back.
   IF (v_old.is_active AND NOT p_is_active) OR (v_old.auto_post AND NOT p_auto_post) THEN

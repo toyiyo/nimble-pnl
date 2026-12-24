@@ -1,7 +1,7 @@
 -- Tests for the append-only history and the lock on posted entries.
 -- docs/accounting/packages/05-journal-entries.md. Invented data only.
 BEGIN;
-SELECT plan(28);
+SELECT plan(27);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -62,7 +62,7 @@ SELECT throws_ok($$UPDATE ledger_history SET reason='x' WHERE restaurant_id='880
 SELECT throws_ok($$DELETE FROM ledger_history WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1'$$, 'LG006', NULL, 'a delete of the history fails for the table owner');
 SELECT throws_ok($$TRUNCATE ledger_history$$, 'LG006', NULL, 'a truncate of the history fails');
 
--- C11: categorize and close events
+-- C11: categorize events
 INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name) VALUES ('88000000-0000-0000-0000-0000000000c1','88000000-0000-0000-0000-0000000000a1','fa_lock_1','Test Bank');
 INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount) VALUES
   ('88000000-0000-0000-0000-0000000000d1','88000000-0000-0000-0000-0000000000a1','88000000-0000-0000-0000-0000000000c1','txn_lock_1','2026-03-07','Test line',-10);
@@ -71,12 +71,6 @@ UPDATE bank_transactions SET notes='no event' WHERE id='88000000-0000-0000-0000-
 SELECT is((SELECT count(*)::int FROM ledger_history WHERE event_type='categorized' AND entity_id='88000000-0000-0000-0000-0000000000d1'), 1, 'a category change writes one history row');
 UPDATE bank_transactions SET category_id='88000000-0000-0000-0000-00000000ac03' WHERE id='88000000-0000-0000-0000-0000000000d1';
 SELECT is((SELECT (old_values->>'category_id') || '>' || (new_values->>'category_id') FROM ledger_history WHERE event_type='categorized' AND entity_id='88000000-0000-0000-0000-0000000000d1' ORDER BY id DESC LIMIT 1), '88000000-0000-0000-0000-00000000ac02>88000000-0000-0000-0000-00000000ac03', 'the row has the old and the new category');
-INSERT INTO fiscal_periods (id, restaurant_id, period_start, period_end, is_closed) VALUES ('88000000-0000-0000-0000-0000000000b2','88000000-0000-0000-0000-0000000000a1','2026-01-01','2026-01-31',false);
-UPDATE fiscal_periods SET is_closed=true WHERE id='88000000-0000-0000-0000-0000000000b2';
-UPDATE fiscal_periods SET is_closed=false WHERE id='88000000-0000-0000-0000-0000000000b2';
-INSERT INTO fiscal_periods (id, restaurant_id, period_start, period_end, is_closed) VALUES ('88000000-0000-0000-0000-0000000000b3','88000000-0000-0000-0000-0000000000a1','2026-02-01','2026-02-28',true);
-DELETE FROM fiscal_periods WHERE id='88000000-0000-0000-0000-0000000000b3';
-SELECT is((SELECT string_agg(event_type, ',' ORDER BY id) FROM ledger_history WHERE entity_type='fiscal_period' AND restaurant_id='88000000-0000-0000-0000-0000000000a1'), 'closed,reopened,closed,reopened', 'each close and each reopen writes one row');
 SELECT ok((SELECT bool_and(actor_id IS NOT DISTINCT FROM '88000000-0000-0000-0000-000000000001'::uuid) FROM ledger_history WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1'), 'each row names the user');
 
 -- grants

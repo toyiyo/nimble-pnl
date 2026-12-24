@@ -13,16 +13,16 @@ of a different system, and see who changed what.
 | C2 | A retry with the same request id posts one entry, also after a reversal. | `85_journal_entries`, TLA+ `NoRepost` |
 | C3 | A self-reversing entry nets to zero across the two months. | `85_journal_entries` |
 | C4 | A reversal of one half of the pair reverses the two halves, or none. | `85_journal_entries`, TLA+ `PairTogether` |
-| C5 | A recurring entry posts one entry for each template and date. | `86_recurring_entries`, TLA+ `OneEntryEver` |
-| C6 | An occurrence waits for approval. Only an owner can turn on automatic posting. | `86_recurring_entries`, TLA+ `ApprovedContentOnly` |
-| C7 | A closed month blocks the occurrence and shows the reason. The entry posts after the month opens again. | `86_recurring_entries`, TLA+ `BlockedRecovers` |
-| C8 | An opening trial balance gives the same balances in the trial balance. | `87_opening_balances` |
-| C9 | A new opening trial balance replaces the old one and the old single number. | `87_opening_balances` |
-| C10 | Entries on or before the opening date cause a warning with the total by account. The server does not post until the caller confirms these exact entries. | `87_opening_balances` |
-| C11 | Each posting and each reversal writes one history row. A category change and a close also write one. | `85_journal_entries`, `88_ledger_lockdown` |
-| C12 | No role can change or delete a history row. | `88_ledger_lockdown` |
-| C13 | A direct insert, update or delete on the ledger tables fails for a client and for the service role. An update of a posted entry fails for all roles. | `88_ledger_lockdown` |
-| C14 | A deleted restaurant deletes its ledger and its history. | `88_ledger_lockdown` |
+| C5 | A recurring entry posts one entry for each template and date. | `85_recurring_entries`, TLA+ `OneEntryEver` |
+| C6 | An occurrence waits for approval. Only an owner can turn on automatic posting. | `85_recurring_entries`, TLA+ `ApprovedContentOnly` |
+| C7 | A closed month blocks the occurrence and shows the reason. The entry posts after the month opens again. | `85_recurring_entries`, TLA+ `BlockedRecovers` |
+| C8 | An opening trial balance gives the same balances in the trial balance. | `85_opening_balances` |
+| C9 | A new opening trial balance replaces the old one and the old single number. | `85_opening_balances` |
+| C10 | Entries on or before the opening date cause a warning with the total by account. The server does not post until the caller confirms these exact entries. | `85_opening_balances` |
+| C11 | Each posting and each reversal writes one history row. A category change also writes one. Package 6 logs a close and a reopen. | `85_journal_entries`, `85_ledger_lockdown` |
+| C12 | No role can change or delete a history row. | `85_ledger_lockdown` |
+| C13 | A direct insert, update or delete on the ledger tables fails for a client and for the service role. An update of a posted entry fails for all roles. | `85_ledger_lockdown` |
+| C14 | A deleted restaurant deletes its ledger and its history. | `85_ledger_lockdown` |
 | C15 | The connector lists entries. It posts one only with the token of a preview. | `mcpJournalEntryTools.test.ts` |
 | C16 | The CSV import reads the Wave shape and the QuickBooks shape, and shows each row that it skips. | `trialBalanceCsv.test.ts` |
 | C17 | An exported cell that starts with formula text is safe. | `csvSafeCell.test.ts` |
@@ -141,8 +141,7 @@ p_overlap_seen = NULL, p_source = 'user') RETURNS jsonb`
 - A read needs `view:transactions` or `view:financial_statements`. Two old policies let
   each member read the ledger, also staff.
 - A trigger on `bank_transactions` logs `categorized` with the old and new category.
-  A trigger on `fiscal_periods` logs `closed` and `reopened`. A trigger sees each
-  writer. **Other packages must not log these two events again.**
+  A trigger sees each writer. **Other packages must not log this event again.**
 - A superuser can turn off a trigger. This is outside the control of the database.
 
 ### 3.5 Connector
@@ -187,10 +186,40 @@ OK    LedgerRecurring_NoVersionCheck: violation (expected violation; 63 distinct
 
 ### Red
 
-`dev-tools/accounting-db.sh test '8[5-8]*'` gives `0 of 4 files pass` (159 planned tests).
+The files had the numbers 85 to 88 at that time. `dev-tools/accounting-db.sh test '8[5-8]*'` gives `0 of 4 files pass` (159 planned tests).
 Files 85 to 87 stop at `ERROR: function ... does not exist`. File 88 fails because the
 guards do not exist: `not ok 1 - an update of a posted entry fails for the table owner`.
 
 Vitest gives `Test Files  4 failed (4)`. Three files fail at
 `Failed to resolve import`. `csvSafeCell.test.ts` fails 13 of 13 tests with
 `TypeError: csvSafeCell is not a function`.
+
+### Green
+
+| Command | Result |
+|---|---|
+| `tlc.sh all specs/tla/ledger-journal-entries` | `10/10 configs matched their EXPECT` |
+| `accounting-db.sh test '85*'` | 4 files, 171 tests, all pass |
+| `accounting-db.sh test` | `275 of 279 files pass` |
+| `npx vitest run` | `1151 passed \| 1 skipped` files, `15118 passed \| 2 skipped` tests |
+| `playwright` on 3 specs (journal entries, balance sheet, income statement) | `6 passed` |
+| `npm run typecheck`, `npm run lint` | 0 errors |
+
+The 4 files that fail are 66, 67, 69 and 70. Their functions change or delete posted
+rows. Package 1 moves them.
+
+Two-session check: 12 sessions sent one request id at the same time. The result was
+1 `posted`, 11 `duplicate` and one pair of entries. 12 sessions called the occurrence
+service with one key while the job ran. The result was one entry.
+
+### Not done
+
+- No test ran the connector tools through the edge runtime. The runtime does not start in the
+  container, because it does not trust the proxy certificate. Unit tests cover the tools.
+- The connector preview does not yet warn about an account that needs a person. It
+  needs the function of package 10.
+- No code sets the roles `opening_balance_equity` and `retained_earnings`. This package
+  does not need them, because an opening trial balance must balance.
+- The brand of a line (`segment_id`) has no field on the screen. Package 9 can add it.
+- The history query can read rows of other restaurants before it finds its own rows. It
+  took 80 ms at 365,000 rows. The result holds only rows of the restaurant.

@@ -1,6 +1,6 @@
 -- Payroll bank match. Criteria: docs/accounting/packages/07-payroll.md. Invented data only.
 BEGIN;
-SELECT plan(50);
+SELECT plan(63);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -24,6 +24,7 @@ ON CONFLICT (restaurant_id, account_code) DO NOTHING;
 INSERT INTO ledger_account_roles (restaurant_id, role, qualifier, account_id) VALUES
   ('87000000-0000-0000-0000-0000000000a1', 'tips_payable', '', '87000000-0000-0000-0000-00000000ac03'),
   ('87000000-0000-0000-0000-0000000000a1', 'wages', 'Kitchen', '87000000-0000-0000-0000-00000000ac04');
+INSERT INTO payroll_departments (restaurant_id, name) SELECT '87000000-0000-0000-0000-0000000000a1', unnest(ARRAY['Kitchen', 'Front', 'Bar', 'Host']);
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
   ('87000000-0000-0000-0000-0000000000a1', '2020-01-01', '2020-01-31', true, now());
 
@@ -35,8 +36,8 @@ CREATE FUNCTION pg_temp.payroll(p_from date DEFAULT '2026-03-02', p_to date DEFA
     'period_start',p_from,'period_end',p_to,'check_date',p_check,
     'totals', '{"wages":{"regular":1500,"overtime":100},"paycheck_tips":300,"cash_tips":40,"employer_taxes":150,"employee_taxes":350,"deductions":50,"reimbursements":20,"net_pay":1520}'::jsonb,
     'departments',
-    '[{"department":"Kitchen","wages":{"regular":1000,"overtime":100},"employer_taxes":90,"employee_taxes":200,"deductions":50,"net_pay":850},
-      {"department":"Front","wages":{"regular":500},"paycheck_tips":300,"cash_tips":40,"employer_taxes":60,"employee_taxes":150,"reimbursements":20,"net_pay":670}]'::jsonb) $$;
+    '[{"department":"Kitchen","employees":[1,2],"wages":{"regular":1000,"overtime":100},"employer_taxes":90,"employee_taxes":200,"deductions":50,"net_pay":850},
+      {"department":"Front","employees":[3,4,5],"wages":{"regular":500},"paycheck_tips":300,"cash_tips":40,"employer_taxes":60,"employee_taxes":150,"reimbursements":20,"net_pay":670}]'::jsonb) $$;
 -- The same payroll with Kitchen overtime 150 and net pay 900.
 CREATE FUNCTION pg_temp.fixed() RETURNS jsonb LANGUAGE sql AS $$
   SELECT pg_temp.payroll() || jsonb_build_object(
@@ -111,7 +112,7 @@ SELECT is(pg_temp.open(), array[50.00,500.00,50.00], 'the difference is open');
 
 -- a paper check: net pay 160, with 60 on a check
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(200,'2026-04-01','2026-04-14','2026-04-17','{"check_amount":60}'));
-CREATE FUNCTION pg_temp.imp2(p_check date) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM payroll_imports WHERE check_date = p_check AND restaurant_id = '87000000-0000-0000-0000-0000000000a1' $$;
+CREATE FUNCTION pg_temp.imp2(p_check date) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date = p_check AND restaurant_id = '87000000-0000-0000-0000-0000000000a1' $$;
 INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount)
 SELECT ('87000000-0000-0000-0000-0000000000' || k)::uuid, '87000000-0000-0000-0000-0000000000a1', '87000000-0000-0000-0000-0000000000c1', 'pay_' || k, d::timestamptz, n, a
 FROM (VALUES ('e1','2026-04-15 12:00+00','GUSTO NET TEST',-100.00), ('e2','2026-04-15 12:00+00','GUSTO TAX TEST',-60.00),
@@ -151,6 +152,44 @@ SELECT throws_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('d4'), '[{"pa
 UPDATE fiscal_periods SET period_start='2026-03-01', period_end='2026-03-31' WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1';
 SELECT throws_ok($$SELECT unmatch_payroll_bank_transaction(pg_temp.t('d2'), 'x')$$, 'LG002', NULL, 'a closed month refuses an unmatch');
 UPDATE fiscal_periods SET period_start='2020-01-01', period_end='2020-01-31' WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1';
+
+-- package 4 posts the bank line again with a new entry
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1000,'2026-10-01','2026-10-14','2026-10-20'));
+INSERT INTO bank_statement_uploads (id, restaurant_id, file_name) VALUES (pg_temp.t('a9'), '87000000-0000-0000-0000-0000000000a1', 'test.pdf');
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, statement_upload_id) VALUES
+  (pg_temp.t('a7'), '87000000-0000-0000-0000-0000000000a1', pg_temp.t('c1'), 'pay_a7', '2026-10-19 12:00+00', 'GUSTO TEST', -1100, pg_temp.t('a9')),
+  (pg_temp.t('a8'), '87000000-0000-0000-0000-0000000000a1', pg_temp.t('c1'), 'pay_a8', '2026-10-19 12:00+00', 'GUSTO TEST', -800, NULL);
+SELECT match_payroll_bank_transaction(pg_temp.t('a7'), pg_temp.b(pg_temp.imp2('2026-10-20'), 'net_pay', 800) || pg_temp.b(pg_temp.imp2('2026-10-20'), 'taxes', 300));
+CREATE FUNCTION pg_temp.entry() RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM journal_entries
+  WHERE reference_type='bank_transaction' AND reference_id=pg_temp.t('a7') AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL $$;
+CREATE TEMP TABLE seen AS SELECT pg_temp.entry() AS id;
+
+SELECT exclude_bank_transaction(pg_temp.t('a7'), 'duplicate');
+SELECT is((SELECT net_pay_open FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE id=pg_temp.imp2('2026-10-20')), 800.00, 'an excluded line pays nothing');
+SELECT undo_exclude_bank_transaction(pg_temp.t('a7'));
+SELECT isnt(pg_temp.entry(), (SELECT id FROM seen), 'the undo of the exclude posts a new entry');
+SELECT is((SELECT net_pay_open FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE id=pg_temp.imp2('2026-10-20')), 0.00, 'undo of the exclude: the amount stays matched');
+SELECT throws_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('a8'), pg_temp.b(pg_temp.imp2('2026-10-20'), 'net_pay', 800))$$, 'LG001', NULL, 'undo of the exclude: a second withdrawal cannot pay it again');
+SELECT throws_ok($$SELECT reverse_payroll_import(pg_temp.imp2('2026-10-20'), 'x')$$, 'LG006', NULL, 'undo of the exclude: the paid payroll cannot be undone');
+UPDATE seen SET id = pg_temp.entry();
+
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  (pg_temp.t('ab'), '87000000-0000-0000-0000-0000000000a1', '1021', 'Test Checking', 'asset', 'cash', 'debit'), (pg_temp.t('ad'), '87000000-0000-0000-0000-0000000000a1', '1022', 'Test Savings', 'asset', 'cash', 'debit');
+UPDATE connected_banks SET ledger_account_id = pg_temp.t('ab') WHERE id = pg_temp.t('c1');
+SELECT apply_bank_ledger_repair('87000000-0000-0000-0000-0000000000a1', preview_bank_ledger_repair('87000000-0000-0000-0000-0000000000a1')->>'token', true);
+SELECT isnt(pg_temp.entry(), (SELECT id FROM seen), 'the bank repair posts a new entry');
+SELECT is((SELECT net_pay_open FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE id=pg_temp.imp2('2026-10-20')), 0.00, 'bank repair: the amount stays matched');
+SELECT throws_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('a8'), pg_temp.b(pg_temp.imp2('2026-10-20'), 'net_pay', 800))$$, 'LG001', NULL, 'bank repair: a second withdrawal cannot pay it again');
+SELECT throws_ok($$SELECT reverse_payroll_import(pg_temp.imp2('2026-10-20'), 'x')$$, 'LG006', NULL, 'bank repair: the paid payroll cannot be undone');
+UPDATE seen SET id = pg_temp.entry();
+
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id) VALUES
+  (pg_temp.t('c2'), '87000000-0000-0000-0000-0000000000a1', 'fa_payroll_2', 'Test Bank', '0002', pg_temp.t('ad'));
+SELECT move_statement_upload(pg_temp.t('a9'), pg_temp.t('c2'), true, move_statement_upload(pg_temp.t('a9'), pg_temp.t('c2'))->>'token');
+SELECT isnt(pg_temp.entry(), (SELECT id FROM seen), 'the move of the upload posts a new entry');
+SELECT is((SELECT net_pay_open FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE id=pg_temp.imp2('2026-10-20')), 0.00, 'move of the upload: the amount stays matched');
+SELECT throws_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('a8'), pg_temp.b(pg_temp.imp2('2026-10-20'), 'net_pay', 800))$$, 'LG001', NULL, 'move of the upload: a second withdrawal cannot pay it again');
+SELECT throws_ok($$SELECT reverse_payroll_import(pg_temp.imp2('2026-10-20'), 'x')$$, 'LG006', NULL, 'move of the upload: the paid payroll cannot be undone');
 
 -- bad matches
 SELECT throws_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('d4'), pg_temp.a('taxes',499))$$, 'LG001', NULL, 'the amounts must add up to the bank line');

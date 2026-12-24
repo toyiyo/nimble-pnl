@@ -6,7 +6,7 @@
  * seed — every mapping below is transcribed literally (not derived) from:
  *
  *   - supabase/migrations/20260805120000_page_areas.sql
- *     (`area_catalog`: the 33 `area_key`s — one per gateable `navigationGroups`
+ *     (`area_catalog`: the 34 `area_key`s — one per gateable `navigationGroups`
  *     item, plus `collaborators` sharing `/team` with `team` — their
  *     `ui_group`/`sort_order`/`max_level_collaborator`)
  *   - the same migration's rewrite of `user_has_capability` (the capability ->
@@ -32,7 +32,7 @@ import { PAGE_AREA_ROWS } from './areaData';
 import type { Capability } from './types';
 
 /**
- * The 33 SQL area_keys — one per gateable `navigationGroups` item, plus
+ * The 34 SQL area_keys — one per gateable `navigationGroups` item, plus
  * `collaborators`, which shares `/team` with `team` (spec §3.2). Matches
  * area_catalog.area_key exactly.
  */
@@ -66,6 +66,7 @@ export type AreaKey =
   | 'transactions'
   | 'chart_of_accounts'
   | 'financial_statements'
+  | 'tax_package'
   | 'employees'
   | 'team'
   | 'collaborators'
@@ -149,7 +150,7 @@ export interface PageArea {
 }
 
 /**
- * The 33 pages' permission metadata, in sidebar order, reconstructed from
+ * The 34 pages' permission metadata, in sidebar order, reconstructed from
  * `PAGE_AREA_ROWS` (areaData.ts — split out there so its structurally
  * repetitive rows don't score as duplication against this file's actual
  * logic; see that file's header). Source of truth for `AREA_DEFINITIONS`
@@ -177,7 +178,7 @@ interface AreaCapabilities {
 }
 
 /**
- * The 33 area_keys' capability bundles. Transcribed literally from the
+ * The 34 area_keys' capability bundles. Transcribed literally from the
  * capability -> (area_key, required_level) VALUES map in
  * `user_has_capability` (20260805120000_page_areas.sql): every capability
  * whose required_level is 'view' lands in that area's `view` list here,
@@ -329,6 +330,10 @@ const AREA_CAPABILITIES: Record<AreaKey, AreaCapabilities> = {
     view: ['view:financial_statements'],
     manageAdds: [],
   },
+  tax_package: {
+    view: ['view:tax_package'],
+    manageAdds: ['edit:tax_line_map'],
+  },
   employees: {
     view: ['view:employees'],
     manageAdds: ['manage:employees'],
@@ -428,7 +433,7 @@ function deriveAreaDefinitions(): AreaDefinition[] {
 }
 
 /**
- * The 33 editor rows, in sidebar order (Main, Operations, Inventory,
+ * The 34 editor rows, in sidebar order (Main, Operations, Inventory,
  * Accounting, then Admin). Derived from `navigationGroups` joined against
  * `PAGE_AREAS` — see `deriveAreaDefinitions`.
  */

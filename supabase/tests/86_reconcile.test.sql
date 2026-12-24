@@ -27,7 +27,7 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
   ('86a00000-0000-0000-0000-00000000ac06', '86a00000-0000-0000-0000-0000000000a1', '6900', 'Bank Fees', 'expense', 'operating_expenses', 'debit'),
   ('86a00000-0000-0000-0000-00000000ac07', '86a00000-0000-0000-0000-0000000000a1', '7000', 'Test Interest', 'revenue', 'other_income', 'credit')
 ON CONFLICT (restaurant_id, account_code) DO NOTHING;
--- Banks 1 and 2 have their own account. Banks 3 and 4 both fall back to 1000.
+-- Banks 1 and 2 have their own account. Banks 3 and 4 have no link.
 INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id) VALUES
   ('86a00000-0000-0000-0000-0000000000c1', '86a00000-0000-0000-0000-0000000000a1', 'fa_86a_1', 'Test Bank', '0001', '86a00000-0000-0000-0000-00000000ac02'),
   ('86a00000-0000-0000-0000-0000000000c2', '86a00000-0000-0000-0000-0000000000a1', 'fa_86a_2', 'Test Card Co', '0002', '86a00000-0000-0000-0000-00000000ac03'),
@@ -65,7 +65,7 @@ SELECT pg_temp.post('2025-01-30', 'outstanding check', -40);
 SELECT pg_temp.post('2025-02-03', 'february sale', 60);
 
 -- R1: one account, and access
-SELECT throws_ok($$SELECT start_bank_reconciliation('86a00000-0000-0000-0000-0000000000c3','2025-01-31',0,0,0)$$, 'LG062', NULL, 'two banks without a link share account 1000, so a start is refused');
+SELECT throws_ok($$SELECT start_bank_reconciliation('86a00000-0000-0000-0000-0000000000c3','2025-01-31',0,0,0)$$, 'LG062', NULL, 'a bank with no link to a ledger account is refused');
 SELECT pg_temp.login(2);
 SELECT throws_ok($$SELECT start_bank_reconciliation('86a00000-0000-0000-0000-0000000000c1','2025-01-31',1300,0,0)$$, '42501', NULL, 'a user of a different restaurant cannot start');
 SELECT pg_temp.login(3);
@@ -186,12 +186,15 @@ SELECT is((SELECT l ->> 'reference_type' FROM jsonb_array_elements(get_bank_reco
   'reconciliation_adjustment', 'an old automatic adjustment shows in the list');
 SELECT is((get_bank_reconciliation(pg_temp.rec('2025-01-31')) ->> 'adjustment_count')::int, 1, 'the detail counts the automatic adjustments');
 
--- R1: two bank rows with an explicit link to one account are one account
+-- R1: two bank rows with a link to one account are one account. Package 4
+-- permits this when one of them is disconnected.
 INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance)
 VALUES ('86a00000-0000-0000-0000-00000000ac08', '86a00000-0000-0000-0000-0000000000a1', '1022', 'Test Savings', 'asset', 'cash', 'debit');
 UPDATE connected_banks SET ledger_account_id = '86a00000-0000-0000-0000-00000000ac08'
-WHERE id IN ('86a00000-0000-0000-0000-0000000000c3', '86a00000-0000-0000-0000-0000000000c4');
-SELECT lives_ok($$SELECT start_bank_reconciliation('86a00000-0000-0000-0000-0000000000c4','2025-01-31',0,0,0)$$, 'two bank rows with a link to the same account can reconcile');
+WHERE id = '86a00000-0000-0000-0000-0000000000c3';
+UPDATE connected_banks SET status = 'disconnected', ledger_account_id = '86a00000-0000-0000-0000-00000000ac08'
+WHERE id = '86a00000-0000-0000-0000-0000000000c4';
+SELECT lives_ok($$SELECT start_bank_reconciliation('86a00000-0000-0000-0000-0000000000c3','2025-01-31',0,0,0)$$, 'two bank rows with a link to the same account can reconcile');
 SELECT is((SELECT count(*)::int FROM get_reconciliation_accounts('86a00000-0000-0000-0000-0000000000a1') WHERE account_id = '86a00000-0000-0000-0000-00000000ac08'), 1, 'the account shows one time');
 
 -- C8: clients cannot write the state

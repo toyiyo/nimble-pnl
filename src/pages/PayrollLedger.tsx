@@ -19,6 +19,7 @@ import { ImportPayrollDialog } from '@/components/payroll-ledger/ImportPayrollDi
 import { MatchWithdrawalDialog } from '@/components/payroll-ledger/MatchWithdrawalDialog';
 import { MonthEndPayrollCard } from '@/components/payroll-ledger/MonthEndPayrollCard';
 import { OldPayrollLines } from '@/components/payroll-ledger/OldPayrollLines';
+import { PayrollDepartmentsCard } from '@/components/payroll-ledger/PayrollDepartmentsCard';
 import { DANGER_CLASS, GHOST_CLASS, INPUT_CLASS, LABEL_CLASS, PRIMARY_CLASS } from '@/components/payroll-ledger/styles';
 
 import { BookOpen, ShieldAlert, Upload } from 'lucide-react';
@@ -26,6 +27,7 @@ import { toast } from 'sonner';
 
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import {
+  usePayrollDepartments,
   usePayrollImports,
   useReversePayrollImport,
   useSetupPayrollAccounts,
@@ -57,6 +59,8 @@ export default function PayrollLedger() {
 
   const [limit, setLimit] = useState(PAGE_SIZE);
   const { data: payrolls, isLoading, error, refetch } = usePayrollImports(canView ? restaurantId : null, limit);
+  const { data: departments, error: departmentsError } = usePayrollDepartments(canView ? restaurantId : null);
+  const canSetUp = canEdit && hasCapability('edit:chart_of_accounts');
   const reverseImport = useReversePayrollImport(restaurantId);
   const setupAccounts = useSetupPayrollAccounts(restaurantId);
   const [importOpen, setImportOpen] = useState(false);
@@ -126,7 +130,7 @@ export default function PayrollLedger() {
         subtitle="Post each payroll and match its bank lines."
         actions={canEdit && (
           <div className="flex flex-wrap gap-2">
-            {hasCapability('edit:chart_of_accounts') && (
+            {canSetUp && (
               <Button
                 variant="ghost"
                 onClick={handleSetup}
@@ -138,6 +142,7 @@ export default function PayrollLedger() {
             )}
             <Button
               onClick={() => setImportOpen(true)}
+              disabled={!departments}
               className={PRIMARY_CLASS}
             >
               <Upload className="h-4 w-4 mr-1.5" aria-hidden="true" />
@@ -228,9 +233,23 @@ export default function PayrollLedger() {
         canEdit={canEdit}
       />
 
+      <PayrollDepartmentsCard
+        restaurantId={restaurantId}
+        departments={departments}
+        error={departmentsError}
+        canEdit={canSetUp}
+      />
+
       <OldPayrollLines restaurantId={restaurantId} />
 
-      <ImportPayrollDialog key={`import-${restaurantId}`} restaurantId={restaurantId} open={importOpen} onOpenChange={setImportOpen} />
+      <ImportPayrollDialog
+        key={`import-${restaurantId}`}
+        restaurantId={restaurantId}
+        departments={(departments ?? []).map(({ name }) => name)}
+        canAddDepartment={canSetUp}
+        open={importOpen}
+        onOpenChange={setImportOpen}
+      />
       {matchRow && (
         <MatchWithdrawalDialog
           restaurantId={restaurantId}

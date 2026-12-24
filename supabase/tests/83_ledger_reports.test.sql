@@ -209,6 +209,7 @@ SELECT ok(has_function_privilege('authenticated','get_general_ledger(uuid,date,d
 
 -- more than 1,000 lines in a month
 SELECT count(pg_temp.post('2026-04-15', '5000 +1, 1000 -1')) AS many FROM generate_series(1, 1200);
+ANALYZE journal_entries, journal_entry_lines, chart_of_accounts;
 SELECT is(pg_temp.inc('total_cogs','2026-04-01','2026-04-30'), 1200.00, 'a month with more than 1,000 lines gives the full total');
 SELECT is((SELECT count(DISTINCT line_id)::int FROM (
     SELECT * FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-04-01','2026-04-30',pg_temp.a('5000'),1000,0)

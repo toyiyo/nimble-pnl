@@ -7,20 +7,20 @@ SELECT plan(6);
 SELECT has_column('public', 'roles', 'legacy_role', 'roles.legacy_role exists');
 SELECT col_is_null('public', 'roles', 'legacy_role', 'legacy_role is nullable (custom roles have none)');
 
--- B. All ten builtins agree with builtin_role_id_for. This is the whole point
+-- B. All eleven builtins agree with builtin_role_id_for. This is the whole point
 --    of the column: if it drifts, the client resolves the wrong role.
 SELECT is(
   (SELECT count(*)::int FROM public.roles r
     WHERE r.legacy_role IS NOT NULL
       AND public.builtin_role_id_for(r.legacy_role) = r.id),
-  10,
-  'all ten builtin rows round-trip through builtin_role_id_for'
+  11,
+  'all eleven builtin rows round-trip through builtin_role_id_for'
 );
 
 SELECT is(
   (SELECT count(*)::int FROM public.roles WHERE legacy_role IS NOT NULL),
-  10,
-  'exactly ten rows carry a legacy_role — no more, no fewer'
+  11,
+  'exactly eleven rows carry a legacy_role — no more, no fewer'
 );
 
 -- C. The invariants are enforced by the database, not by this test alone.

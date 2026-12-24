@@ -79,6 +79,7 @@ const NON_ASSIGNERS: readonly Role[] = [
   'collaborator_inventory',
   'collaborator_chef',
   'collaborator_operations_manager',
+  'collaborator_tax_preparer',
 ];
 
 /** Every builtin role a `roles.legacy_role` column can hold. */

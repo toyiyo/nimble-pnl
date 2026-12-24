@@ -14,7 +14,7 @@ import {
   type AccrualDepartment,
 } from '@/hooks/usePayrollLedger';
 
-import { formatDay, payrollErrorText } from '@/lib/payrollImport/labels';
+import { formatDay, outdatedText, payrollErrorText } from '@/lib/payrollImport/labels';
 import { formatCurrency } from '@/lib/utils';
 
 import { DANGER_CLASS, GHOST_CLASS, INPUT_CLASS, LABEL_CLASS, PRIMARY_CLASS } from './styles';
@@ -57,7 +57,7 @@ export function MonthEndPayrollCard({ restaurantId, defaultMonth, canEdit }: Mon
     setRows((current) => current.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
 
   const handleNothingOwed = () => {
-    post.mutate({ month: `${month}-01`, departments: [] }, {
+    post.mutate({ month: `${month}-01`, departments: [], estimate: data?.departments ?? [] }, {
       onSuccess: () => toast.success('The month has no unpaid payroll.'),
       onError: (cause) => toast.error(payrollErrorText(cause)),
     });
@@ -67,7 +67,7 @@ export function MonthEndPayrollCard({ restaurantId, defaultMonth, canEdit }: Mon
     const departments = rows.map((row) => ({
       department: row.department, wages: Number(row.wages), employer_taxes: Number(row.employer_taxes),
     }));
-    post.mutate({ month: `${month}-01`, departments }, {
+    post.mutate({ month: `${month}-01`, departments, estimate: data?.departments ?? [] }, {
       onSuccess: ({ action }) => toast.success(action === 'nothing_owed'
         ? 'The month has no unpaid payroll.'
         : 'The month end entry and its reversal are in the books.'),
@@ -103,6 +103,11 @@ export function MonthEndPayrollCard({ restaurantId, defaultMonth, canEdit }: Mon
       <div className="p-4 space-y-4">
         {isLoading && <Skeleton className="h-20 w-full rounded-lg" />}
         {error && <p role="alert" className="text-[13px] text-destructive">{payrollErrorText(error)}</p>}
+        {data && data.outdated_months.length > 0 && (
+          <p role="alert" className="text-[13px] text-foreground p-2.5 rounded-lg bg-warning/10 border border-warning/20">
+            {outdatedText(data.outdated_months)}
+          </p>
+        )}
         {data?.posted && (
           <p className="text-[13px] text-foreground">
             The books have an entry of {formatCurrency(data.posted_total ?? 0)} on {formatDay(data.month_end)}.
@@ -161,7 +166,7 @@ export function MonthEndPayrollCard({ restaurantId, defaultMonth, canEdit }: Mon
         )}
         {canEdit && data && (
           <div className="flex flex-wrap justify-end gap-2">
-            {!data.posted && !data.nothing_owed && (rows.length > 0 || data.basis === 'stale') && (
+            {(data.is_outdated || (!data.posted && !data.nothing_owed && (rows.length > 0 || data.basis === 'stale'))) && (
               <Button variant="ghost" onClick={handleNothingOwed} disabled={isPending} className={GHOST_CLASS}>
                 Nothing is owed
               </Button>

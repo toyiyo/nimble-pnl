@@ -26,6 +26,7 @@ import { SearchableSupplierSelector } from "@/components/SearchableSupplierSelec
 import { useSuppliers } from "@/hooks/useSuppliers";
 import { toast } from "sonner";
 import { EnhancedCategoryRulesDialog } from "./EnhancedCategoryRulesDialog";
+import { ProposalPanel } from "./ProposalPanel";
 import { AttachmentRail, AttachmentViewer, type Attachment } from "@/components/attachments";
 
 interface TransactionDetailSheetProps {
@@ -40,9 +41,11 @@ export function TransactionDetailSheet({
   onClose,
 }: TransactionDetailSheetProps) {
   const RULE_NAME_MAX_LENGTH = 30;
+  // Only a checked proposal fills the field. An old suggestion can name a blocked account.
+  const proposedCategoryId = transaction.proposals?.find((item) => item.status === 'pending')?.account_id ?? '';
   
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(
-    transaction.category_id || transaction.suggested_category_id || ''
+    transaction.category_id || proposedCategoryId
   );
   const [description, setDescription] = useState(transaction.notes || '');
   const [payee, setPayee] = useState(
@@ -57,11 +60,11 @@ export function TransactionDetailSheet({
 
   // Reset state when transaction changes
   useEffect(() => {
-    setSelectedCategoryId(transaction.category_id || transaction.suggested_category_id || '');
+    setSelectedCategoryId(transaction.category_id || proposedCategoryId);
     setDescription(transaction.notes || '');
     setPayee(transaction.normalized_payee || transaction.merchant_name || '');
     setSelectedSupplierId(transaction.supplier_id);
-  }, [transaction.id, transaction.category_id, transaction.suggested_category_id, transaction.notes, transaction.normalized_payee, transaction.merchant_name, transaction.supplier_id]);
+  }, [transaction.id, transaction.category_id, proposedCategoryId, transaction.notes, transaction.normalized_payee, transaction.merchant_name, transaction.supplier_id]);
 
   const categorize = useCategorizeTransaction();
   const { selectedRestaurant } = useRestaurantContext();
@@ -120,16 +123,6 @@ export function TransactionDetailSheet({
   }).format(Math.abs(transaction.amount));
 
   const selectedAccount = accounts?.find(a => a.id === selectedCategoryId);
-
-  // Show suggestion if available
-  const hasSuggestion = transaction.suggested_category_id && transaction.match_confidence;
-  
-  useEffect(() => {
-    // Auto-select suggested category if available and no category is selected
-    if (hasSuggestion && !transaction.category_id) {
-      setSelectedCategoryId(transaction.suggested_category_id || '');
-    }
-  }, [hasSuggestion, transaction.category_id, transaction.suggested_category_id]);
 
   const handleSupplierChange = async (value: string, isNew: boolean) => {
     if (isNew) {
@@ -215,7 +208,7 @@ export function TransactionDetailSheet({
       transactionType: (isExpense ? 'debit' : 'credit') as 'debit' | 'credit',
       categoryId: selectedCategoryId,
       priority: '5',
-      autoApply: true,
+      autoApply: false,
       // Suggest amount range for recurring payments (±5% tolerance)
       minAmount: shouldSuggestAmountRange ? (amount * 0.95).toFixed(2) : '',
       maxAmount: shouldSuggestAmountRange ? (amount * 1.05).toFixed(2) : '',
@@ -303,6 +296,8 @@ export function TransactionDetailSheet({
               </div>
             </div>
 
+            <ProposalPanel transaction={transaction} accounts={accounts ?? []} showSimilar={isOpen} onDone={onClose} />
+
             {/* Split Transaction Details */}
             {transaction.is_split && splits && splits.length > 0 && (
               <div className="space-y-2">
@@ -382,24 +377,6 @@ export function TransactionDetailSheet({
           {/* Edit Form - Only show if not split */}
           {!transaction.is_split && (
             <div className="space-y-4">
-            {hasSuggestion && (
-              <div className="p-3 bg-primary/5 border border-primary/20 rounded-lg">
-                <div className="flex items-start gap-2">
-                  <Sparkles className="h-4 w-4 text-primary mt-0.5" />
-                  <div className="flex-1">
-                    <div className="text-sm font-medium">AI Suggestion</div>
-                    <div className="text-xs text-muted-foreground mt-1">
-                      Based on your categorization history
-                      {transaction.match_confidence && (
-                        <span className="ml-1">
-                          ({Math.round(transaction.match_confidence * 100)}% confidence)
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
 
             <div className="space-y-2">
               <Label htmlFor="payee">Payee / Supplier</Label>

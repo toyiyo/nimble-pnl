@@ -15,7 +15,8 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Importers, Matchers, MaxTries, Line,
-          UseImportLock, UseRowLock, UseRevision, UseMatchKey, UseConfirm
+          UseImportLock, UseRowLock, UseRevision, UseMatchKey, UseConfirm,
+          UseContentMatch
 
 \* a and d send the same file. b and c send two different corrections.
 FileOf == [i \in Importers |-> CASE i = "b" -> 1 [] i = "c" -> 4 [] OTHER -> 3]
@@ -23,9 +24,9 @@ FileOf == [i \in Importers |-> CASE i = "b" -> 1 [] i = "c" -> 4 [] OTHER -> 3]
 HasId(i) == i \in {"c", "d"}
 
 VARIABLES rows, owner, ilock, ipc, itries, iseen, confirmed, mpc, mtries, mseen,
-          matches, nextId, blind, over
+          matches, nextId, blind, over, posted
 vars == <<rows, owner, ilock, ipc, itries, iseen, confirmed, mpc, mtries, mseen,
-          matches, nextId, blind, over>>
+          matches, nextId, blind, over, posted>>
 
 \* rows: active payroll entries [id, file, rev]. The unique key permits one.
 \* A caller reads (Read) under the row lock and writes at its commit.
@@ -37,7 +38,7 @@ Init ==
   /\ mpc = [m \in Matchers |-> "idle"] /\ mtries = [m \in Matchers |-> 0]
   /\ mseen = [m \in Matchers |-> [open |-> 0]]
   /\ matches = {} /\ nextId = 1
-  /\ blind = FALSE /\ over = FALSE
+  /\ blind = FALSE /\ over = FALSE /\ posted = FALSE
 
 Free == ~UseRowLock \/ owner = "none"
 Take(x) == owner' = IF UseRowLock THEN x ELSE owner
@@ -53,7 +54,7 @@ ILock(i) ==
   /\ itries' = [itries EXCEPT ![i] = @ + 1]
   /\ iseen' = [iseen EXCEPT ![i] = rows]
   /\ ipc' = [ipc EXCEPT ![i] = "commit"]
-  /\ UNCHANGED <<rows, confirmed, mpc, mtries, mseen, matches, nextId, blind, over>>
+  /\ UNCHANGED <<rows, confirmed, mpc, mtries, mseen, matches, nextId, blind, over, posted>>
 
 ICommit(i) ==
   /\ ipc[i] = "commit"
@@ -81,7 +82,7 @@ ICommit(i) ==
          ELSE /\ rows' = (rows \ live) \cup {[id |-> r.id, file |-> f, rev |-> r.rev + 1, hasId |-> r.hasId \/ HasId(i)]}
               /\ blind' = (blind \/ \E x \in live : x.file # c.file)
               /\ UNCHANGED <<confirmed, nextId>>
-  /\ UNCHANGED <<itries, iseen, mpc, mtries, mseen, matches, over>>
+  /\ UNCHANGED <<itries, iseen, mpc, mtries, mseen, matches, over, posted>>
 
 MLock(m) ==
   /\ mpc[m] = "idle" /\ mtries[m] < MaxTries /\ rows # {} /\ Free /\ Take(m)
@@ -89,7 +90,7 @@ MLock(m) ==
   \* The open amount does not count this line, so a retry sees the same amount.
   /\ mseen' = [mseen EXCEPT ![m] = [open |-> Cur(rows).file]]
   /\ mpc' = [mpc EXCEPT ![m] = "commit"]
-  /\ UNCHANGED <<rows, ipc, itries, iseen, confirmed, matches, nextId, blind, over>>
+  /\ UNCHANGED <<rows, ipc, itries, iseen, confirmed, matches, nextId, blind, over, posted>>
 
 MCommit(m) ==
   /\ mpc[m] = "commit" /\ Release /\ UNCHANGED ilock
@@ -97,9 +98,18 @@ MCommit(m) ==
   /\ IF mseen[m].open >= 2
        THEN /\ matches' = IF UseMatchKey THEN {[line |-> Line, n |-> 1]}
                           ELSE matches \cup {[line |-> Line, n |-> Cardinality(matches) + 1]}
+            /\ posted' = TRUE
             /\ over' = (over \/ \A r \in rows : r.file < 2)
-       ELSE UNCHANGED <<matches, over>>
+       ELSE UNCHANGED <<matches, over, posted>>
   /\ UNCHANGED <<rows, ipc, itries, iseen, confirmed, mtries, mseen, nextId, blind>>
+
+\* A repair, the undo of an exclude or the move of an upload posts the bank line
+\* again. The entry has a new id and the same debit of the payable account.
+\* A match that keeps the old id is lost.
+Repost ==
+  /\ posted /\ Free
+  /\ matches' = IF UseContentMatch THEN matches ELSE {}
+  /\ UNCHANGED <<rows, owner, ilock, ipc, itries, iseen, confirmed, mpc, mtries, mseen, nextId, blind, over, posted>>
 
 Done ==
   /\ \A i \in Importers : ipc[i] = "idle" /\ itries[i] = MaxTries
@@ -108,6 +118,7 @@ Done ==
 
 Next == \/ \E i \in Importers : ILock(i) \/ ICommit(i)
         \/ \E m \in Matchers : MLock(m) \/ MCommit(m)
+        \/ Repost
         \/ Done
 Spec == Init /\ [][Next]_vars
 
@@ -119,4 +130,6 @@ NoBlindReplace == ~blind
 LineCountsOnce == Paid <= 2
 \* Bad outcome 4: a match commits when the open amount is too small.
 NoOverMatch == ~over
+\* Bad outcome 5: the bank paid, and the amount is open again.
+PaymentStaysMatched == posted => matches # {}
 =============================================================================

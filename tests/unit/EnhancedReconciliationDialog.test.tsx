@@ -105,15 +105,27 @@ describe('EnhancedReconciliationDialog', () => {
     h.accounts = [{ ...account, in_progress_id: null }];
     await userEvent.click(screen.getByRole('button', { name: /edit details/i }));
     await userEvent.click(screen.getByRole('button', { name: /save details/i }));
-    expect(h.start).toHaveBeenCalledWith({ bankId: 'b1', statementDate: '2025-01-31', endBalance: 525, interest: 0, fee: 0 });
+    expect(h.start).toHaveBeenCalledWith({ bankId: 'b1', accountId: 'acct', statementDate: '2025-01-31', endBalance: 525, interest: 0, fee: 0 });
   });
 
   it('explains that a bank needs its own ledger account', async () => {
-    h.accounts = [{ ...account, problem: 'shared', in_progress_id: null }];
+    h.accounts = [{ ...account, problem: 'not_linked', in_progress_id: null }];
     render(<MemoryRouter><EnhancedReconciliationDialog isOpen onClose={vi.fn()} /></MemoryRouter>);
     await userEvent.click(screen.getByRole('combobox', { name: /account/i }));
     await userEvent.click(within(await screen.findByRole('listbox')).getByText(/test bank/i));
     expect(screen.getByRole('alert')).toHaveTextContent(/own ledger account/i);
     expect(screen.getByRole('button', { name: /^start$/i })).toBeDisabled();
+  });
+
+  it('starts an account whose bank connection is deleted', async () => {
+    h.accounts = [
+      { ...account, in_progress_id: null },
+      { ...account, connected_bank_id: null, account_id: 'old-acct', institution_name: 'Old Savings', account_mask: null, in_progress_id: null },
+    ];
+    render(<MemoryRouter><EnhancedReconciliationDialog isOpen onClose={vi.fn()} /></MemoryRouter>);
+    await userEvent.click(screen.getByRole('combobox', { name: /account/i }));
+    await userEvent.click(within(await screen.findByRole('listbox')).getByText(/old savings/i));
+    expect(screen.getByRole('combobox', { name: /account/i })).toHaveTextContent('Old Savings');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

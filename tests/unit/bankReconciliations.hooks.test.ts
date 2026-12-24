@@ -8,7 +8,7 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc: mocks.rpc, f
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import {
-  useBankPostingRoles, useReconciliation, useReconciliationAccounts, useReconciliationChanges,
+  useBankPostingRoles, useOldReconciledMarks, useReconciliation, useReconciliationAccounts, useReconciliationChanges,
   useReconciliationMutations, useReconciliationReports,
 } from '@/hooks/useBankReconciliations';
 import { useCloseChecklist, useCloseMonths, useMonthCloseMutations } from '@/hooks/useMonthClose';
@@ -28,11 +28,11 @@ describe('reconciliation hooks', () => {
     mocks.rpc.mockResolvedValue({ data: 'rec-1', error: null });
     const { result } = renderHook(() => useReconciliationMutations('r1'), { wrapper });
     const id = await act(() => result.current.start.mutateAsync({
-      bankId: 'bank-1', statementDate: '2025-01-31', endBalance: 1295, interest: 5, fee: 10,
+      bankId: 'bank-1', accountId: 'acct-1', statementDate: '2025-01-31', endBalance: 1295, interest: 5, fee: 10,
     }));
     expect(id).toBe('rec-1');
     expect(mocks.rpc).toHaveBeenCalledWith('start_bank_reconciliation', {
-      p_connected_bank_id: 'bank-1', p_statement_date: '2025-01-31',
+      p_connected_bank_id: 'bank-1', p_account_id: 'acct-1', p_statement_date: '2025-01-31',
       p_end_balance: 1295, p_interest: 5, p_fee: 10,
     });
   });
@@ -63,7 +63,7 @@ describe('reconciliation hooks', () => {
     }), { wrapper });
     await waitFor(() => expect(result.current.detail.data?.statement_date).toBe('2025-01-31'));
     date = '2025-02-28';
-    await act(() => result.current.mutations.start.mutateAsync({ bankId: 'b1', statementDate: date, endBalance: 1, interest: 0, fee: 0 }));
+    await act(() => result.current.mutations.start.mutateAsync({ bankId: 'b1', accountId: 'a1', statementDate: date, endBalance: 1, interest: 0, fee: 0 }));
     expect(result.current.detail.data?.statement_date).toBe('2025-02-28');
   });
 
@@ -71,6 +71,28 @@ describe('reconciliation hooks', () => {
     const { result } = renderHook(() => useReconciliationMutations('r1'), { wrapper });
     await act(() => result.current.undo.mutateAsync({ id: 'rec-1', reason: 'Wrong statement' }));
     expect(mocks.rpc).toHaveBeenCalledWith('undo_bank_reconciliation', { p_reconciliation_id: 'rec-1', p_reason: 'Wrong statement' });
+  });
+});
+
+describe('old reconciled marks', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('reads the marks only for an owner', async () => {
+    mocks.rpc.mockResolvedValue({ data: [], error: null });
+    const { result, rerender } = renderHook(({ on }) => useOldReconciledMarks('r1', on), { wrapper, initialProps: { on: false } });
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    rerender({ on: true });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mocks.rpc).toHaveBeenCalledWith('get_old_reconciled_marks', { p_restaurant_id: 'r1' });
+  });
+
+  it('sends the token of the preview with the confirm', async () => {
+    mocks.rpc.mockResolvedValue({ data: { cleared: 3 }, error: null });
+    const { result } = renderHook(() => useReconciliationMutations('r1'), { wrapper });
+    await act(() => result.current.clearOldMarks.mutateAsync('token-1'));
+    expect(mocks.rpc).toHaveBeenCalledWith('clear_old_reconciled_marks', {
+      p_restaurant_id: 'r1', p_preview_token: 'token-1', p_confirm: true,
+    });
   });
 });
 
@@ -89,9 +111,9 @@ describe('month close hooks', () => {
   it('closes with the reasons and reopens with a reason', async () => {
     mocks.rpc.mockResolvedValue({ data: { action: 'closed', months: ['2025-03-01'] }, error: null });
     const { result } = renderHook(() => useMonthCloseMutations('r1'), { wrapper });
-    await act(() => result.current.close.mutateAsync({ month: '2025-03-01', reasons: { uncategorized: 'x' }, includeEarlier: true }));
+    await act(() => result.current.close.mutateAsync({ month: '2025-03-01', reasons: { uncategorized: { reason: 'x', count: 2 } }, includeEarlier: true }));
     expect(mocks.rpc).toHaveBeenCalledWith('close_fiscal_month', {
-      p_restaurant_id: 'r1', p_month: '2025-03-01', p_reasons: { uncategorized: 'x' }, p_include_earlier: true,
+      p_restaurant_id: 'r1', p_month: '2025-03-01', p_reasons: { uncategorized: { reason: 'x', count: 2 } }, p_include_earlier: true,
     });
     await act(() => result.current.reopen.mutateAsync({ month: '2025-03-01', reason: 'Late bill' }));
     expect(mocks.rpc).toHaveBeenCalledWith('reopen_fiscal_month', {

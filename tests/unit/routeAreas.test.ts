@@ -38,7 +38,7 @@ const SEEDED_COLLABORATOR_AREAS: Record<string, Grants> = {
     // migration clamps both area_catalog rows to 'view' with no 'manage'
     // tier (20260805120000_page_areas.sql), so books:'manage' fans out
     // onto these two at 'view', not 'manage'.
-    print_checks: 'manage', financial_statements: 'view',
+    print_checks: 'manage', financial_statements: 'view', tax_package: 'manage',
     financial_intelligence: 'view',
     chart_of_accounts: 'manage', payroll: 'view', employees: 'view',
     settings: 'view',
@@ -148,7 +148,7 @@ const SEEDED_BUILTIN_AREAS: Record<string, Grants> = {
     // (20260805120000_page_areas.sql Step 3).
     transactions: 'manage', banking: 'manage', expenses: 'manage',
     invoices: 'manage', customers: 'manage', assets: 'manage',
-    print_checks: 'manage', financial_statements: 'view',
+    print_checks: 'manage', financial_statements: 'view', tax_package: 'manage',
     financial_intelligence: 'view',
     chart_of_accounts: 'manage',
     payroll: 'manage',
@@ -168,7 +168,7 @@ const SEEDED_BUILTIN_AREAS: Record<string, Grants> = {
     // Fanned out from the seeded books:'manage' row, same as owner above.
     transactions: 'manage', banking: 'manage', expenses: 'manage',
     invoices: 'manage', customers: 'manage', assets: 'manage',
-    print_checks: 'manage', financial_statements: 'view',
+    print_checks: 'manage', financial_statements: 'view', tax_package: 'manage',
     financial_intelligence: 'view',
     chart_of_accounts: 'view',
     payroll: 'manage',

@@ -47,7 +47,7 @@ export interface ReconciliationDetail extends ReconciliationTotals {
 
 export type BankPostingRole = 'bank_interest_income' | 'bank_fees';
 
-const KEYS = ['reconciliation-accounts', 'reconciliation-reports', 'reconciliation-changes', 'close-checklist', 'close-months'];
+const KEYS = ['reconciliation-accounts', 'reconciliation-reports', 'reconciliation-changes', 'old-reconciled-marks', 'close-checklist', 'close-months'];
 const fresh = { staleTime: 30_000, refetchOnWindowFocus: true } as const;
 
 export function useReconciliationAccounts(restaurantId: string | undefined, enabled = true) {
@@ -111,6 +111,20 @@ export function useReconciliationChanges(restaurantId: string | undefined) {
   });
 }
 
+/** Bank lines with an old reconciled flag and no saved report. Only an owner can read them. */
+export function useOldReconciledMarks(restaurantId: string | undefined, isOwner: boolean) {
+  return useQuery({
+    queryKey: ['old-reconciled-marks', restaurantId],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_old_reconciled_marks', { p_restaurant_id: restaurantId! });
+      if (error) throw error;
+      return data;
+    },
+    enabled: !!restaurantId && isOwner,
+    ...fresh,
+  });
+}
+
 /** The accounts for typed interest and fees. A missing key means "not set". */
 export function useBankPostingRoles(restaurantId: string | undefined) {
   return useQuery({
@@ -139,9 +153,10 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
   const onError = (error: Error) => { toast.error(error.message); };
 
   const start = useMutation({
-    mutationFn: async (v: { bankId: string; statementDate: string; endBalance: number; interest: number; fee: number }) => {
+    mutationFn: async (v: { bankId: string; accountId: string; statementDate: string; endBalance: number; interest: number; fee: number }) => {
       const { data, error } = await supabase.rpc('start_bank_reconciliation', {
-        p_connected_bank_id: v.bankId, p_statement_date: v.statementDate,
+        // An account with a deleted bank row has no bank id, so the server uses the account.
+        p_connected_bank_id: v.bankId, p_account_id: v.accountId, p_statement_date: v.statementDate,
         p_end_balance: v.endBalance, p_interest: v.interest, p_fee: v.fee,
       });
       if (error) throw error;
@@ -229,5 +244,21 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
     onError,
   });
 
-  return { start, setCleared, finish, cancel, undo, setPostingRole };
+  const clearOldMarks = useMutation({
+    mutationFn: async (previewToken: string) => {
+      const { error } = await supabase.rpc('clear_old_reconciled_marks', {
+        p_restaurant_id: restaurantId!, p_preview_token: previewToken, p_confirm: true,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success('The old marks are cleared');
+      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+    },
+    onError,
+    // An error can mean that the list changed after the preview.
+    onSettled: () => refresh(),
+  });
+
+  return { start, setCleared, finish, cancel, undo, setPostingRole, clearOldMarks };
 }

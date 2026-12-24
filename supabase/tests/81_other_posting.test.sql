@@ -63,15 +63,18 @@ INSERT INTO assets (id, restaurant_id, name, category, purchase_date, purchase_c
 SELECT lives_ok($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-01-01', '2026-01-31')$$, 'month one posts');
 SELECT lives_ok($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-02-01', '2026-02-28')$$, 'month two posts');
 SELECT lives_ok($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-03-01', '2026-03-31')$$, 'month three posts');
-SELECT results_eq($$SELECT pg_temp.bal('ac11'), pg_temp.bal('ac12')$$, $$VALUES (999.99, -999.99)$$, 'each month posts the calculated amount in whole cents');
-SELECT results_eq($$SELECT status::text, accumulated_depreciation FROM assets WHERE id = pg_temp.u('d1')$$, $$VALUES ('active'::text, 999.99)$$, 'the asset has the same total as the ledger');
+SELECT results_eq($$SELECT pg_temp.bal('ac11'), pg_temp.bal('ac12')$$, $$VALUES (1000.00, -1000.00)$$, 'each month posts the calculated amount in whole cents');
+SELECT results_eq($$SELECT status::text, accumulated_depreciation FROM assets WHERE id = pg_temp.u('d1')$$, $$VALUES ('fully_depreciated'::text, 1000.00)$$, 'the asset has the same total as the ledger');
 SELECT results_eq($$SELECT reference_key FROM journal_entries WHERE reference_id = pg_temp.u('d1') ORDER BY 1$$, $$VALUES ('2026-01'::text), ('2026-02'), ('2026-03')$$, 'each month has its key');
 SELECT throws_like($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-02-01', '2026-02-28')$$, 'Depreciation already posted for this period%', 'a month posts one time');
 SELECT throws_like($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-02-15', '2026-03-31')$$, 'Depreciation already posted for this period%', 'an overlap is refused');
 SELECT is(pg_temp.err($$SELECT post_asset_depreciation(pg_temp.u('d2'), '2020-01-01', '2020-01-31')$$), 'LG002', 'a closed month refuses depreciation');
 
 -- a later entry date
+-- A job sends the source 'system'. A signed-in user cannot.
+SELECT pg_temp.login('service');
 SELECT lives_ok($$SELECT post_asset_depreciation(pg_temp.u('d2'), '2020-01-01', '2020-01-31', '2026-04-02', 'system', true)$$, 'a closed month can use a later entry date');
+SELECT pg_temp.login('1');
 SELECT results_eq($$SELECT entry_date, reference_key, entry_kind, entry_source FROM journal_entries WHERE reference_id = pg_temp.u('d2')$$, $$VALUES ('2026-04-02'::date, '2020-01'::text, 'recurring'::text, 'system'::text)$$, 'the key stays the month of the depreciation');
 SELECT is(pg_temp.err($$SELECT post_asset_depreciation(pg_temp.u('d2'), '2020-02-01', '2020-02-29', '2020-01-31')$$), 'LG002', 'an entry date in a closed month is refused');
 
@@ -108,7 +111,7 @@ SELECT is(pg_temp.err(q), '42501', 'an anonymous caller is refused: ' || q) FROM
   ($q$SELECT rebuild_account_balances(pg_temp.u('a1'))$q$)) AS s(q);
 SELECT pg_temp.login('1');
 
--- functions that write sales or daily results need a member of the restaurant
+-- functions that write sales or daily results need the right of the sales page
 SELECT pg_temp.login('2');
 SELECT is(pg_temp.err(q), '42501', 'a user of a different restaurant is refused: ' || q) FROM (VALUES
   ($q$SELECT calculate_daily_pnl(pg_temp.u('a1'), '2026-03-01')$q$),
@@ -120,7 +123,7 @@ SELECT is(pg_temp.err(q), '42501', 'a user of a different restaurant is refused:
   ($q$SELECT sync_shift4_to_unified_sales(pg_temp.u('a1'))$q$),
   ($q$SELECT * FROM revel_backfill_sold_at_for_restaurant(pg_temp.u('a1'))$q$)) AS s(q);
 SELECT pg_temp.login('3');
-SELECT is(pg_temp.err($$SELECT calculate_daily_pnl(pg_temp.u('a1'), '2026-03-01')$$), 'none', 'a member can still start the daily calculation');
+SELECT is(pg_temp.err($$SELECT calculate_daily_pnl(pg_temp.u('a1'), '2026-03-01')$$), '42501', 'a staff member with no sales right cannot start the daily calculation');
 SELECT pg_temp.login('service');
 SELECT is(pg_temp.err($$SELECT calculate_daily_pnl(pg_temp.u('a1'), '2026-03-01')$$), 'none', 'the service role can still start the daily calculation');
 SELECT is((SELECT count(*)::int FROM unnest(ARRAY[

@@ -36,6 +36,8 @@ const monthName = (day: string) => formatDateOnly(day, 'MMMM yyyy');
 interface ChecklistItem {
   key: string;
   canWaive: boolean;
+  /** The sum for the open months. The close sends it with the reason. */
+  openCount: number;
   state: 'open' | 'warning' | 'done' | 'not_applicable';
   /** One line for each month that is open, or one line in total. */
   details: string[];
@@ -49,12 +51,13 @@ function groupChecks(checks: CloseCheck[], showMonth: boolean): ChecklistItem[] 
     let state: ChecklistItem['state'] = 'done';
     if (open.length > 0) state = 'open';
     else if (rows.every((c) => c.status === 'not_applicable')) state = 'not_applicable';
-    // An item that is ok can still have a count, for example late card lines.
+    // An item that is ok can still have a count, for example lines that are not on a statement yet.
     else if (rows.some((c) => c.count > 0)) state = 'warning';
     return {
       key,
       state,
-      canWaive: rows.every((c) => c.can_waive),
+      canWaive: open.every((c) => c.can_waive),
+      openCount: open.reduce((sum, c) => sum + c.count, 0),
       details: open.length > 0
         ? open.map((c) => (showMonth ? `${monthName(c.period_start)}: ${c.detail}` : c.detail))
         : rows.slice(-1).map((c) => c.detail),
@@ -81,7 +84,7 @@ function ChecklistBody({ month, isOwner, onClosed }: Readonly<{ month: string; i
     try {
       await close.mutateAsync({
         month,
-        reasons: Object.fromEntries(open.map((i) => [i.key, reasons[i.key].trim()])),
+        reasons: Object.fromEntries(open.map((i) => [i.key, { reason: reasons[i.key].trim(), count: i.openCount }])),
         includeEarlier: months.length > 1,
       });
       onClosed();

@@ -46,7 +46,7 @@ const line = (id: string, over: object = {}) => ({
   reference_type: 'bank_transaction', amount: 25, state: 'uncleared', ...over,
 });
 const detail = (over: object = {}) => ({
-  id: 'rec-1', status: 'in_progress', account_name: 'Test Checking', is_card: false, statement_date: '2025-01-31',
+  id: 'rec-1', status: 'in_progress', account_id: 'acct', account_name: 'Test Checking', is_card: false, statement_date: '2025-01-31',
   start_balance: 500, end_balance: 525, ledger_balance: 525, cleared_total: 0, uncleared_total: 25,
   interest_amount: 0, fee_amount: 0, start_change: 0, difference: 25, adjustment_count: 0,
   lines: [line('1')], ...over,
@@ -98,6 +98,14 @@ describe('EnhancedReconciliationDialog', () => {
     h.detail = detail({ start_change: -50 });
     await open();
     expect(screen.getByRole('alert')).toHaveTextContent(/-\$50\.00/);
+  });
+
+  it('lets the user save the details again, also before the account list has the new id', async () => {
+    await open();
+    h.accounts = [{ ...account, in_progress_id: null }];
+    await userEvent.click(screen.getByRole('button', { name: /edit details/i }));
+    await userEvent.click(screen.getByRole('button', { name: /save details/i }));
+    expect(h.start).toHaveBeenCalledWith({ bankId: 'b1', statementDate: '2025-01-31', endBalance: 525, interest: 0, fee: 0 });
   });
 
   it('explains that a bank needs its own ledger account', async () => {

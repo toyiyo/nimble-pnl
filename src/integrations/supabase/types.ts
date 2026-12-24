@@ -12809,6 +12809,7 @@ export type Database = {
       get_general_ledger: {
         Args: {
           p_account_id?: string
+          p_account_ids?: string[]
           p_end: string
           p_limit?: number
           p_offset?: number

@@ -34,7 +34,7 @@ BEGIN
     WHERE bt.restaurant_id = p_restaurant_id
       AND (bt.is_categorized = false OR bt.category_id IS NULL)
       AND bt.is_split = false AND bt.excluded_reason IS NULL
-      AND NOT bt.automation_hold AND NOT bt.is_transfer
+      AND NOT bt.automation_hold
       AND (bt.rules_evaluated_at < v_changed_at
         -- A background run already read this line and made a proposal of a rule that is off.
         OR (v_user IS NOT NULL AND EXISTS (
@@ -48,13 +48,16 @@ BEGIN
     FROM batch b WHERE u.id = b.id RETURNING u.id
   )
   SELECT COALESCE(array_agg(id), '{}') INTO v_batch FROM stamped;
+  -- The shared lock function of package 1. It also takes the other side of a transfer.
+  PERFORM ledger_lock_bank_lines(v_batch);
 
   FOR v_line IN
     SELECT bt.id, bt AS txn, m.rule_id, m.rule_name, m.category_id, m.is_split_rule, m.split_categories, cr.auto_apply
     FROM bank_transactions bt
     CROSS JOIN LATERAL find_matching_rules_for_bank_transaction(p_restaurant_id, bank_txn_rule_input(bt)) m
     JOIN categorization_rules cr ON cr.id = m.rule_id
-    WHERE bt.id = ANY (v_batch) AND bt.amount <> 0
+    -- A transfer or a zero line has nothing to categorize.
+    WHERE bt.id = ANY (v_batch) AND bt.amount <> 0 AND NOT bt.is_transfer
     ORDER BY bt.transaction_date DESC
   LOOP
     BEGIN
@@ -92,10 +95,11 @@ BEGIN
       UPDATE categorization_rules SET apply_count = apply_count + 1, last_applied_at = now() WHERE id = v_line.rule_id;
       v_applied := v_applied + 1;
     EXCEPTION
-      WHEN SQLSTATE 'LG008' THEN
-        -- A person must pick this account. The line stays open. Keep the stamp:
-        -- the next run gives the same answer until a rule changes.
-        RAISE NOTICE 'Rule % uses an account that needs a person', v_line.rule_id;
+      WHEN SQLSTATE 'LG008' OR SQLSTATE 'LG042' THEN
+        -- LG008: a person must pick this account. LG042: the line is a transfer.
+        -- Skip the line. Keep the stamp: the next run gives the same answer
+        -- until a rule changes.
+        RAISE NOTICE 'The rule % does not post the line %: %', v_line.rule_id, v_line.id, SQLERRM;
       WHEN OTHERS THEN
         RAISE NOTICE 'Error categorizing transaction %: %', v_line.id, SQLERRM;
         -- The cause can go away without a rule change (a month reopens), so the

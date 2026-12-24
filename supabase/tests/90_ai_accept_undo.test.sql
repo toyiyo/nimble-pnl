@@ -1,7 +1,7 @@
 -- Accept, automatic rules and undo: docs/accounting/packages/10-ai.md. Invented data only.
 -- Needs post_bank_transaction_entry and reverse_bank_transaction_entries (package 1).
 BEGIN;
-SELECT plan(37);
+SELECT plan(46);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -153,6 +153,33 @@ SELECT is(pg_temp.active(10), NULL, 'a rule does not post to owner equity');
 SELECT is((SELECT is_categorized FROM bank_transactions WHERE id = pg_temp.id(10)), false, 'the line stays open');
 SELECT set_config('request.jwt.claims', '{"sub":"92000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 SELECT lives_ok($$SELECT categorize_bank_transaction(pg_temp.id(10), '92000000-0000-0000-0000-00000000ac04'::uuid, NULL::text)$$, 'a person can pick owner equity');
+
+-- a transfer line, a line in Uncategorized, and the button "Apply rules"
+SELECT pg_temp.txn(11, 'DEMO LANDLORD transfer');
+UPDATE bank_transactions SET is_transfer = true WHERE id = pg_temp.id(11);
+SELECT set_config('request.jwt.claims', '', true);
+SELECT drain_categorization_backlog();
+SELECT is(pg_temp.active(11), NULL, 'a rule does not post to a transfer line');
+SELECT pg_temp.jwt(1);
+SELECT apply_rules_to_bank_transactions('92000000-0000-0000-0000-0000000000a1', 100);
+SELECT is((SELECT entry_source FROM journal_entries WHERE id = pg_temp.active(9)), 'rule', 'the user applies a rule that is off');
+SELECT is((SELECT decided_by FROM bank_transaction_proposals WHERE transaction_id = pg_temp.id(9) AND status = 'posted'),
+  '92000000-0000-0000-0000-000000000001'::uuid, 'that posting has the user who approved');
+SELECT is(pg_temp.active(8), NULL, 'the user button also obeys the hold');
+
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  ('92000000-0000-0000-0000-00000000ac05', '92000000-0000-0000-0000-0000000000a1', '9200', 'Uncategorized Expense', 'expense', 'other_expenses', 'debit');
+SELECT pg_temp.txn(12, 'NEW VENDOR', -44);
+SELECT categorize_bank_transaction(pg_temp.id(12), '92000000-0000-0000-0000-00000000ac05'::uuid, NULL::text);
+SELECT is(pg_temp.propose(12), 1, 'a line in Uncategorized gets a proposal');
+SELECT accept_bank_proposal(pg_temp.pid(12));
+SELECT is(pg_temp.bal('ac05'), 0.00, 'accept moves the amount out of Uncategorized');
+SELECT undo_bank_automation(pg_temp.pid(12));
+SELECT is(pg_temp.bal('ac05'), 44.00, 'undo moves the amount back to Uncategorized');
+SELECT is((SELECT category_id FROM bank_transactions WHERE id = pg_temp.id(12)), '92000000-0000-0000-0000-00000000ac05'::uuid, 'the line is in Uncategorized again');
+UPDATE bank_transactions SET is_reconciled = true WHERE id = pg_temp.id(9);
+SELECT throws_ok($$SELECT undo_bank_automation((SELECT id FROM bank_transaction_proposals WHERE transaction_id = pg_temp.id(9) AND status = 'posted'))$$,
+  'LG006', NULL, 'undo of a reconciled line is refused');
 
 SELECT * FROM finish();
 ROLLBACK;

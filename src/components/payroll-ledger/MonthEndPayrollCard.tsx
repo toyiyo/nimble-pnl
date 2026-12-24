@@ -56,12 +56,21 @@ export function MonthEndPayrollCard({ restaurantId, defaultMonth, canEdit }: Mon
   const setAmount = (index: number, field: 'wages' | 'employer_taxes', value: string) =>
     setRows((current) => current.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
 
+  const handleNothingOwed = () => {
+    post.mutate({ month: `${month}-01`, departments: [] }, {
+      onSuccess: () => toast.success('The month has no unpaid payroll.'),
+      onError: (cause) => toast.error(payrollErrorText(cause)),
+    });
+  };
+
   const handlePost = () => {
     const departments = rows.map((row) => ({
       department: row.department, wages: Number(row.wages), employer_taxes: Number(row.employer_taxes),
     }));
     post.mutate({ month: `${month}-01`, departments }, {
-      onSuccess: () => toast.success('The month end entry and its reversal are in the books.'),
+      onSuccess: ({ action }) => toast.success(action === 'nothing_owed'
+        ? 'The month has no unpaid payroll.'
+        : 'The month end entry and its reversal are in the books.'),
       onError: (cause) => toast.error(payrollErrorText(cause)),
     });
   };
@@ -98,6 +107,9 @@ export function MonthEndPayrollCard({ restaurantId, defaultMonth, canEdit }: Mon
           <p className="text-[13px] text-foreground">
             The books have an entry of {formatCurrency(data.posted_total ?? 0)} on {formatDay(data.month_end)}.
           </p>
+        )}
+        {data?.nothing_owed && (
+          <p className="text-[13px] text-foreground">You recorded that no pay is owed at the end of this month.</p>
         )}
         {data?.basis === 'none' && <p className="text-[13px] text-muted-foreground">Import a payroll first. The estimate uses it.</p>}
         {data?.basis === 'stale' && data.last_period_end && (
@@ -149,6 +161,11 @@ export function MonthEndPayrollCard({ restaurantId, defaultMonth, canEdit }: Mon
         )}
         {canEdit && data && (
           <div className="flex flex-wrap justify-end gap-2">
+            {!data.posted && !data.nothing_owed && (rows.length > 0 || data.basis === 'stale') && (
+              <Button variant="ghost" onClick={handleNothingOwed} disabled={isPending} className={GHOST_CLASS}>
+                Nothing is owed
+              </Button>
+            )}
             {data.posted && (
               <Button
                 variant="ghost"

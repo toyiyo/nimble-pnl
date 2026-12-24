@@ -88,7 +88,8 @@ export function fromGustoTotals(source: GustoPayroll): { payroll: NormalizedPayr
       period_start: start,
       period_end: end,
       check_date: source.check_date,
-      check_amount: amount.check_amount / 100,
+      // An empty field must not delete the amount that the books have.
+      ...(isGiven('check_amount') ? { check_amount: amount.check_amount / 100 } : {}),
       totals: toAmounts(cents),
       departments: [],
     },

@@ -43,8 +43,9 @@ export const GUSTO_COLUMNS: Record<Field, readonly string[]> = {
 const NOT_PAY = /\b(hours|rate|ssn|zip|phone|id)\b|^gross (pay|earnings)$|^(bank )?account( number)?$|^check number$|^social security number$|address/i;
 /** The import cannot make a correct entry without these columns. */
 const REQUIRED: readonly Field[] = ['check_date', 'employee_taxes', 'employer_taxes', 'net_pay'];
-/** The parser uses these columns only to keep a name out of the department. */
-const NAME_COLUMN = /\bname\b|^employee$/i;
+/** The parser uses these columns only to keep a full name out of the department. */
+const FULL_NAME = /^(employee|(employee |full |legal )?name)$/i;
+const PART_NAME = /^(first|last) name$/i;
 const RUN_TYPES: Record<string, RunType> = {
   '': 'regular',
   regular: 'regular',
@@ -120,36 +121,39 @@ export function parseGustoJournal(text: string): PayrollFileResult {
   const known = new Set(Object.values(columns));
   const unknownWithAmount = new Set<number>();
   const payrolls = new Map<string, PayrollTotals>();
-  const nameColumns = header.flatMap((name, column) => (NAME_COLUMN.test(name.trim()) ? [column] : []));
+  const columnsLike = (pattern: RegExp) => header.flatMap((name, column) => (pattern.test(name.trim()) ? [column] : []));
+  const nameParts = columnsLike(PART_NAME);
+  const fullNames = columnsLike(FULL_NAME);
   const names = new Set<string>();
   for (const row of rows.slice(headerIndex + 1)) {
-    names.add(nameWords(nameColumns.map((column) => row[column] ?? '').join(' ')));
-    for (const column of nameColumns) names.add(nameWords(row[column] ?? ''));
+    names.add(nameWords(nameParts.map((column) => row[column] ?? '').join(' ')));
+    for (const column of fullNames) names.add(nameWords(row[column] ?? ''));
   }
   names.delete('');
-  // A total row holds the sum of the file, or the sum since the total row before it.
+  // `starts` has the file sum at the start of the file and after each total row.
+  // A total row is the sum of all rows after one of these points.
   const fileTotals = emptyCents();
-  let sectionTotals = emptyCents();
-  let hasTotalRow = false;
+  const starts = [emptyCents()];
+  let endsWithTotal = false;
 
   for (let index = headerIndex + 1; index < rows.length; index++) {
     const row = rows[index];
     if (row.every((value) => value.trim() === '')) continue;
     const line = index + 1;
-    if (row.some((value, column) => !known.has(column) && TOTAL_ROW.test(value.trim()))) {
-      hasTotalRow = true;
-      const section = sectionTotals;
+    if (row.some((value) => TOTAL_ROW.test(value.trim()))) {
+      endsWithTotal = true;
+      const wrongFields = (start: Cents) => moneyFields.filter((field) =>
+        cell(row, field).trim() !== '' && toCents(cell(row, field)) !== fileTotals[field] - start[field]);
+      const closest = starts.map(wrongFields).sort((a, b) => a.length - b.length)[0];
       // A row with an error also breaks the sum. Show only the first cause.
-      if (errors.length > 0) continue;
-      for (const field of moneyFields) {
-        const total = toCents(cell(row, field));
-        if (cell(row, field).trim() !== '' && total !== fileTotals[field] && total !== section[field]) {
-          errors.push(`The rows do not add up to the total row for "${header[columns[field] as number].trim()}".`);
-        }
+      if (errors.length === 0) {
+        errors.push(...closest.map((field) =>
+          `The rows do not add up to the total row for "${header[columns[field] as number].trim()}".`));
       }
-      sectionTotals = emptyCents();
+      starts.push({ ...fileTotals });
       continue;
     }
+    endsWithTotal = false;
     // A comma with no quotes moves each later cell into a wrong column.
     if (row.slice(header.length).some((value) => value.trim() !== '')) {
       errors.push(`Row ${line}: the row has more cells than the header.`);
@@ -182,10 +186,7 @@ export function parseGustoJournal(text: string): PayrollFileResult {
     const department = cell(row, 'department').trim() || NO_DEPARTMENT;
     if (names.has(nameWords(department))) rowErrors.push(`Row ${line}: the department has the name of an employee.`);
     if (department.replace(/\D/g, '').length >= 4) rowErrors.push(`Row ${line}: the department has four or more digits.`);
-    for (const field of moneyFields) {
-      fileTotals[field] += amounts[field];
-      sectionTotals[field] += amounts[field];
-    }
+    for (const field of moneyFields) fileTotals[field] += amounts[field];
     if (rowErrors.length > 0 || !start || !end || !check || !runType) {
       errors.push(...rowErrors);
       continue;
@@ -206,7 +207,7 @@ export function parseGustoJournal(text: string): PayrollFileResult {
   if (errors.length > 0) return fail(...new Set(errors));
   if (payrolls.size === 0) return fail('The file has no payroll rows.');
 
-  if (!hasTotalRow) warnings.push('The file has no total row. Check that the file is complete.');
+  if (!endsWithTotal) warnings.push('The file does not end with a total row. Check that the file is complete.');
   for (const column of unknownWithAmount) {
     warnings.push(`The import does not use the column "${header[column].trim()}". Check that it is not part of the pay.`);
   }

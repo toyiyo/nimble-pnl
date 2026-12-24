@@ -39,6 +39,8 @@ export interface WithdrawalSuggestion {
   entry_day: string;
   description: string;
   amount: number;
+  /** Gusto pays back a payroll that is now lower. */
+  is_deposit: boolean;
   kinds: PayableKind[] | null;
 }
 
@@ -56,6 +58,7 @@ export interface PayrollAccrual {
   uses_daily_cost: boolean;
   departments: AccrualDepartment[];
   total: number;
+  nothing_owed: boolean;
   posted: boolean;
   posted_total: number | null;
   posted_departments: AccrualDepartment[];

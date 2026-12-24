@@ -145,7 +145,7 @@ describe('parseGustoJournal', () => {
   it('warns when the file has no total row', () => {
     const { payrolls, warnings } = parseGustoJournal(CSV.trim().split('\n').slice(0, -1).join('\n'));
     expect(payrolls).toHaveLength(1);
-    expect(warnings).toEqual(['The file has no total row. Check that the file is complete.']);
+    expect(warnings).toEqual(['The file does not end with a total row. Check that the file is complete.']);
   });
 
   it('refuses a row that a comma moved into different columns', () => {
@@ -166,5 +166,30 @@ describe('parseGustoJournal', () => {
   it('puts "Kitchen" and "kitchen" in one department', () => {
     const { payrolls } = parseGustoJournal(CSV.replace('Ida,Front', 'Ida,front'));
     expect(payrolls[0].departments.map((d) => d.department)).toEqual(['Front', 'Kitchen']);
+  });
+
+  it('warns when rows follow the last total row', () => {
+    const rows = CSV.trim().split('\n');
+    const { payrolls, warnings } = parseGustoJournal([...rows, rows[3].replace('03/20/2026', '03/27/2026')].join('\n'));
+    expect(payrolls).toHaveLength(2);
+    expect(warnings).toEqual(['The file does not end with a total row. Check that the file is complete.']);
+  });
+
+  it('finds a total label in the department column', () => {
+    const dated = CSV.replace('Total,,,,,,,', ',,Total,,03/02/2026,03/15/2026,03/20/2026,');
+    expect(parseGustoJournal(dated).payrolls).toEqual(parseGustoJournal(CSV).payrolls);
+  });
+
+  it('accepts two levels of totals after one payroll', () => {
+    const rows = CSV.trim().split('\n');
+    const later = rows.slice(3, 6).map((row) => row.replace('03/20/2026', '03/27/2026'));
+    const total = rows[6];
+    expect(parseGustoJournal([...rows, ...later, total, total.replace('Total', 'Payroll Total')].join('\n')).errors).toEqual([]);
+  });
+
+  it('accepts a department that is also a last name', () => {
+    const { payrolls, errors } = parseGustoJournal(CSV.replace('Quill,Zelda,Kitchen', 'Cook,Zelda,Cook'));
+    expect(errors).toEqual([]);
+    expect(payrolls[0].departments.map((d) => d.department)).toEqual(['Cook', 'Front']);
   });
 });

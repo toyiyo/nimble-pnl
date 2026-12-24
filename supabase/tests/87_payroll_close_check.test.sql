@@ -1,6 +1,6 @@
 -- Payroll close check and the report of old lines. Criteria: docs/accounting/packages/07-payroll.md. Invented data only.
 BEGIN;
-SELECT plan(17);
+SELECT plan(19);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -67,6 +67,8 @@ SELECT is(pg_temp.chk('2026-03-01'), 'payroll not_applicable 0', 'a restaurant w
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.payroll());
 SELECT is(pg_temp.chk('2026-03-01'), 'payroll open 1', 'a missing month end entry is open');
 SELECT is(pg_temp.chk('2026-01-01'), 'payroll not_applicable 0', 'a month before the first payroll has no check');
+SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-01', '[]');
+SELECT is(pg_temp.chk('2026-03-01'), 'payroll ok 0', 'a month with nothing owed is complete');
 SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-01');
 SELECT is(pg_temp.chk('2026-03-01'), 'payroll ok 0', 'the month end entry closes the check');
 INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name) VALUES
@@ -83,6 +85,15 @@ SELECT post_bank_transaction_entry('87000000-0000-0000-0000-0000000000d3', '[{"a
 UPDATE bank_transactions SET is_categorized = true WHERE id IN ('87000000-0000-0000-0000-0000000000d1','87000000-0000-0000-0000-0000000000d3');
 SELECT is((SELECT array_agg(description || ' ' || amount || ' ' || account_name || ' ' || line_kind) FROM report_old_payroll_lines('87000000-0000-0000-0000-0000000000a1')), array['GUSTO NET TEST 700.00 Kitchen Wages net_pay'], 'the report lists the old line in a cost account');
 SELECT is((SELECT count(*)::int FROM journal_entries WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND reference_type='bank_transaction'), 2, 'the report changes nothing');
+
+-- the older model moved a line with a second entry. The report uses the net amount.
+SELECT post_journal_entry('87000000-0000-0000-0000-0000000000a1', '2026-03-18', 'Old move', jsonb_build_array(
+  jsonb_build_object('account_id', get_ledger_account('87000000-0000-0000-0000-0000000000a1','net_pay_payable'), 'debit', 700),
+  jsonb_build_object('account_id', '87000000-0000-0000-0000-00000000ac04', 'credit', 700)),
+  'reclassification', '87000000-0000-0000-0000-0000000000e9');
+INSERT INTO transaction_reclassifications (restaurant_id, bank_transaction_id, original_category_id, new_category_id, reclass_journal_entry_id)
+SELECT '87000000-0000-0000-0000-0000000000a1', '87000000-0000-0000-0000-0000000000d1', '87000000-0000-0000-0000-00000000ac04', get_ledger_account('87000000-0000-0000-0000-0000000000a1','net_pay_payable'), id FROM journal_entries WHERE description = 'Old move';
+SELECT is((SELECT count(*)::int FROM report_old_payroll_lines('87000000-0000-0000-0000-0000000000a1')), 0, 'a line that an older entry moved out of the cost account is not in the report');
 SELECT match_payroll_bank_transaction('87000000-0000-0000-0000-0000000000d1', jsonb_build_array(jsonb_build_object('payroll_import_id', pg_temp.imp(), 'kind', 'net_pay', 'amount', 700)));
 SELECT match_payroll_bank_transaction('87000000-0000-0000-0000-0000000000d2', jsonb_build_array(jsonb_build_object('payroll_import_id', pg_temp.imp(), 'kind', 'taxes', 'amount', 300)));
 SELECT is((SELECT count(*)::int FROM report_old_payroll_lines('87000000-0000-0000-0000-0000000000a1')), 0, 'a match takes the line out of the report');

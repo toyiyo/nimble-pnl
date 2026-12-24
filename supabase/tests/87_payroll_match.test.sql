@@ -1,6 +1,6 @@
 -- Payroll bank match. Criteria: docs/accounting/packages/07-payroll.md. Invented data only.
 BEGIN;
-SELECT plan(48);
+SELECT plan(50);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -131,6 +131,17 @@ SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(-100
 SELECT is((SELECT kinds FROM suggest_payroll_withdrawals(pg_temp.imp2('2026-05-01')) WHERE bank_transaction_id=pg_temp.t('e5')), array['net_pay'], 'a refund has a suggestion');
 SELECT lives_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('e5'), pg_temp.b(pg_temp.imp2('2026-05-01'), 'net_pay', 80))$$, 'a deposit clears a negative payroll');
 SELECT is((SELECT net_pay_open FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE id=pg_temp.imp2('2026-05-01')), 0.00, 'the refund clears to zero');
+
+-- the source corrects a paid payroll down: the bank gets a deposit
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1000,'2026-08-01','2026-08-14','2026-08-20'));
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount) VALUES
+  (pg_temp.t('f1'), '87000000-0000-0000-0000-0000000000a1', '87000000-0000-0000-0000-0000000000c1', 'pay_f1', '2026-08-18 12:00+00', 'GUSTO NET TEST', -800),
+  (pg_temp.t('f2'), '87000000-0000-0000-0000-0000000000a1', '87000000-0000-0000-0000-0000000000c1', 'pay_f2', '2026-08-25 12:00+00', 'GUSTO REFUND TEST', 80);
+SELECT match_payroll_bank_transaction(pg_temp.t('f1'), pg_temp.b(pg_temp.imp2('2026-08-20'), 'net_pay', 800));
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(900,'2026-08-01','2026-08-14','2026-08-20'), 1);
+SELECT is((SELECT kinds::text || is_deposit FROM suggest_payroll_withdrawals(pg_temp.imp2('2026-08-20')) WHERE bank_transaction_id=pg_temp.t('f2')), '{net_pay}true', 'the refund of a corrected payroll has a suggestion');
+SELECT match_payroll_bank_transaction(pg_temp.t('f2'), pg_temp.b(pg_temp.imp2('2026-08-20'), 'net_pay', 80));
+SELECT is((SELECT net_pay_open FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE id=pg_temp.imp2('2026-08-20')), 0.00, 'the refund clears the difference');
 
 -- one line for two payrolls
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(100,'2026-06-01','2026-06-14','2026-07-01'));

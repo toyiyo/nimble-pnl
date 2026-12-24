@@ -94,7 +94,7 @@ A negative amount uses the other side.
 
 - The id of the source (`source_payroll_id`) is the identity when the source gives it.
 - Without an id, the identity is restaurant, provider, pay period, check date and run
-  type. The company is the restaurant.
+  type. Two names of a run that is not regular join when the totals are equal. The company is the restaurant.
 - A payroll with an id also finds a row from a file with the same dates. That row
   then keeps the id. Two different ids are always two payrolls.
 - No unique key can hold this rule across the two sources. One import lock for each
@@ -118,6 +118,8 @@ A negative amount uses the other side.
 - Lock order: payroll rows by `id`, then the bank line, then the kernel.
 - The payroll row keeps its three payable accounts. A later change of a role does
   not split the credit and the debit between two accounts.
+- A deposit pays back a negative open amount. This occurs for a negative payroll, and
+  when the source corrects a paid payroll down.
 - The bank lines post through `post_bank_transaction_entry` (package 1).
 
 ### Month end entry
@@ -126,9 +128,11 @@ The estimate has two parts, for each department:
 
 1. An imported payroll with work in the month and a check date after the month end:
    its cost x (its days up to the month end / its days).
-2. Days after the last imported regular period: the daily cost of that payroll x days.
+2. Days after the last imported regular period of each pay schedule: the daily cost of
+   that payroll x days. The function finds a second schedule only when its payrolls
+   ran at the same time as the first.
 
-The user can change the amounts. Two entries post together: `payroll_accrual` on the
+The user can change the amounts. The user can also record that nothing is owed. Two entries post together: `payroll_accrual` on the
 last day, and `payroll_accrual_reversal` on the first day of the next month.
 Tips are not in the estimate.
 
@@ -166,8 +170,6 @@ counted as wages. The report changes nothing.
 
 ### Limits
 
-- A negative payroll gets a deposit from Gusto. The match does not accept a deposit.
-  Give that deposit the category `Net Pay Payable` or `Payroll Taxes Payable`.
 - `view:transactions` shows wages by department in the entry lines. The history holds
   no department amounts apart from those lines.
 
@@ -208,3 +210,33 @@ Error: Failed to resolve import "@/lib/payrollImport/gustoJournal"
  Test Files  2 failed (2)
       Tests  no tests
 ```
+
+## Green output
+
+```text
+$ .claude/skills/run-tla/tlc.sh all specs/tla/ledger-payroll
+---- 6/6 configs matched their EXPECT
+$ dev-tools/accounting-db.sh test '87*'     4 of 4 files pass (83 + 50 + 45 + 19 = 197 tests)
+$ dev-tools/accounting-db.sh test           279 of 279 files pass
+$ npm run test                              1150 files pass, 1 skipped
+$ npm run typecheck                         exit 0
+$ npm run lint                              exit 0 (0 errors, 140 warnings)
+$ npm run build                             exit 0
+$ npx playwright test payroll deposit-match bank-transaction-filtering income-statement
+29 passed
+```
+
+Six sessions imported one payroll at the same time, three from a file and three with
+a source id. The result was one row and one entry.
+
+Not run: the full E2E suite, and the edge functions. The edge runtime cannot start
+behind the proxy of the container. This package changes no edge function.
+
+Tests changed after the red commit, for these reasons:
+
+- The payload changed: the master session made the Gusto totals the main input.
+- One test compared arrays of different sizes, which `array_agg` cannot do.
+- The parser now refuses a file with no "Employer Taxes" column, and warns when the
+  file does not end with a total row.
+- `get_payroll_imports` got a page size, so the hook test expects `p_limit`.
+- A refund match is now correct, so the tests expect it.

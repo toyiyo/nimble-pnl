@@ -225,7 +225,7 @@ function PayrollPreview({ item, isPending, onPost }: { item: PreviewItem; isPend
           <>
             {preview.similar_check_date && (
               <p className="text-[13px] text-foreground p-2.5 rounded-lg bg-warning/10 border border-warning/20">
-                The books already have a payroll for this period, with check date {formatDay(preview.similar_check_date)}.
+                The books already have a similar payroll for this period, with check date {formatDay(preview.similar_check_date)}.
                 If this is the same payroll, undo that one first.
               </p>
             )}

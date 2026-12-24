@@ -76,7 +76,7 @@ export function MatchWithdrawalDialog({ restaurantId, payroll, payrolls, canEdit
       <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40">
         <LedgerDialogHeader
           icon={Landmark}
-          title="Match withdrawals"
+          title="Match bank lines"
           description={`Payroll with check date ${formatDay(payroll.check_date)}`}
         />
         <div className="px-6 py-5 space-y-5">
@@ -129,7 +129,7 @@ export function MatchWithdrawalDialog({ restaurantId, payroll, payrolls, canEdit
                   <div className="min-w-0">
                     <p className="text-[14px] font-medium text-foreground truncate">{line.description}</p>
                     <p className="text-[13px] text-muted-foreground">
-                      {formatDay(line.entry_day)} · {formatCurrency(line.amount)}
+                      {formatDay(line.entry_day)} · {line.is_deposit ? 'Deposit ' : ''}{formatCurrency(line.amount)}
                       {line.kinds && ` · ${line.kinds.map((kind) => KIND_LABEL[kind]).join(' + ')}`}
                     </p>
                   </div>

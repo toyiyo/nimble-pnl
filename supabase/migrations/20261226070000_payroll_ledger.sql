@@ -67,6 +67,16 @@ CREATE INDEX idx_payroll_bank_matches_import ON public.payroll_bank_matches (pay
 CREATE INDEX idx_payroll_bank_matches_entry ON public.payroll_bank_matches (journal_entry_id);
 CREATE INDEX idx_payroll_bank_matches_restaurant ON public.payroll_bank_matches (restaurant_id);
 
+-- The user says that nothing is owed at the end of this month.
+CREATE TABLE public.payroll_accrual_waivers (
+  restaurant_id uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  month         text NOT NULL CHECK (month ~ '^\d{4}-\d{2}$'),
+  created_by    uuid,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (restaurant_id, month)
+);
+
+ALTER TABLE public.payroll_accrual_waivers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payroll_imports      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payroll_bank_matches ENABLE ROW LEVEL SECURITY;
 -- No write policy: only the functions below write.
@@ -76,6 +86,8 @@ CREATE POLICY "Members view payroll imports" ON public.payroll_imports FOR SELEC
 CREATE POLICY "Members view payroll bank matches" ON public.payroll_bank_matches FOR SELECT TO authenticated
   USING (public.user_has_capability(restaurant_id, 'view:payroll')
      AND public.user_has_capability(restaurant_id, 'view:transactions'));
+-- Clients read the waivers through get_payroll_accrual only.
+REVOKE ALL ON public.payroll_accrual_waivers FROM anon, authenticated;
 REVOKE ALL ON public.payroll_imports, public.payroll_bank_matches FROM anon;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.payroll_imports, public.payroll_bank_matches FROM authenticated;
 
@@ -388,7 +400,8 @@ END $$;
 
 -- Find the row of a payroll. The id of the source wins. A file has no id, so
 -- its dates and run type find the row. A payroll with an id also finds the row
--- that a file made before.
+-- that a file made before. Gusto's totals say only "off-cycle", and a file can
+-- say "bonus". Equal totals join two names of a run that is not regular.
 CREATE FUNCTION public.find_payroll_import(p_restaurant_id uuid, p_payroll jsonb)
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -403,12 +416,14 @@ BEGIN
   END IF;
   -- A posted row wins over an undone row. One of many posted rows is the answer
   -- when it is the only one with the same totals.
-  SELECT (array_agg(id ORDER BY status = 'posted' DESC, totals = p_payroll->'totals' DESC, id))[1],
+  SELECT (array_agg(id ORDER BY status = 'posted' DESC, run_type = p_payroll->>'run_type' DESC, totals = p_payroll->'totals' DESC, id))[1],
          CASE WHEN count(*) FILTER (WHERE status = 'posted') > 1
               THEN count(*) FILTER (WHERE status = 'posted' AND totals = p_payroll->'totals') ELSE 1 END
     INTO v_id, v_count
   FROM payroll_imports
-  WHERE restaurant_id = p_restaurant_id AND provider = p_payroll->>'provider' AND run_type = p_payroll->>'run_type'
+  WHERE restaurant_id = p_restaurant_id AND provider = p_payroll->>'provider'
+    AND (run_type = p_payroll->>'run_type'
+         OR (run_type <> 'regular' AND p_payroll->>'run_type' <> 'regular' AND totals = p_payroll->'totals'))
     AND period_start = (p_payroll->>'period_start')::date AND period_end = (p_payroll->>'period_end')::date
     AND check_date = (p_payroll->>'check_date')::date
     AND (v_source IS NULL OR source_payroll_id IS NULL);
@@ -431,6 +446,7 @@ DECLARE
   v_new        jsonb;
   v_totals     jsonb;
   v_split      jsonb;
+  v_id         uuid;
   v_row        payroll_imports%ROWTYPE;
   v_active     boolean;
   v_action     text;
@@ -455,7 +471,8 @@ BEGIN
   IF NOT COALESCE(p_dry_run, false) THEN
     PERFORM ledger_lock_reference(p_restaurant_id, 'payroll_import', NULL, 'import');
   END IF;
-  SELECT * INTO v_row FROM payroll_imports WHERE id = find_payroll_import(p_restaurant_id, v_new) FOR UPDATE;
+  v_id := find_payroll_import(p_restaurant_id, v_new);
+  SELECT * INTO v_row FROM payroll_imports WHERE id = v_id FOR UPDATE;
   -- An entry that somebody reversed on a different screen is not active.
   v_active := v_row.status = 'posted' AND EXISTS (
     SELECT 1 FROM journal_entries WHERE id = v_row.journal_entry_id AND reversed_by_entry_id IS NULL);
@@ -514,9 +531,9 @@ BEGIN
     v_action := CASE WHEN v_row.id IS NOT NULL AND p_expected_revision <> v_row.revision
                      THEN 'needs_confirm' ELSE 'new' END;
     SELECT p.check_date INTO v_similar FROM payroll_imports p
-    WHERE p.restaurant_id = p_restaurant_id AND p.provider = v_new->>'provider' AND p.run_type = v_new->>'run_type'
+    WHERE p.restaurant_id = p_restaurant_id AND p.provider = v_new->>'provider' AND p.status = 'posted'
       AND p.period_start = (v_new->>'period_start')::date AND p.period_end = (v_new->>'period_end')::date
-      AND p.check_date <> v_check AND p.status = 'posted'
+      AND (p.totals = v_totals OR (p.run_type = 'regular') = (v_new->>'run_type' = 'regular'))
     ORDER BY p.check_date DESC LIMIT 1;
     -- A first post, or a post after a reversal, uses the accounts of today.
     v_row.net_pay_account_id    := NULL;
@@ -561,7 +578,9 @@ BEGIN
     v_row.id := gen_random_uuid();
     v_row.revision := 0;
   END IF;
-  IF v_action = 'replaced' AND v_row.check_date = v_check AND v_lines = payroll_entry_lines(
+  IF v_action = 'replaced' AND v_row.check_date = v_check
+     AND v_row.period_start = (v_new->>'period_start')::date AND v_row.period_end = (v_new->>'period_end')::date
+     AND v_lines = payroll_entry_lines(
        p_restaurant_id, payroll_split(v_row.totals, v_row.departments),
        v_row.net_pay_account_id, v_row.taxes_account_id, v_row.deductions_account_id) THEN
     -- Only data outside the entry changed, for example the paper checks.
@@ -789,51 +808,54 @@ END $$;
 -- Bank lines that can pay a payroll. kinds is set when the open amounts of
 -- those kinds add up to the line. A paper check can clear many weeks later.
 CREATE FUNCTION public.suggest_payroll_withdrawals(p_import_id uuid)
-RETURNS TABLE (bank_transaction_id uuid, entry_day date, description text, amount numeric, kinds text[])
+RETURNS TABLE (bank_transaction_id uuid, entry_day date, description text, amount numeric, is_deposit boolean, kinds text[])
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_row      payroll_imports%ROWTYPE;
   v_timezone text;
-  v_sign     integer;
 BEGIN
   SELECT * INTO v_row FROM payroll_imports WHERE id = p_import_id;
   PERFORM payroll_assert_access(v_row.restaurant_id, 'view:transactions');
   SELECT timezone INTO v_timezone FROM restaurants WHERE id = v_row.restaurant_id;
-  v_sign := CASE WHEN v_row.net_pay + v_row.paper_checks + v_row.taxes < 0 THEN -1 ELSE 1 END;
 
   RETURN QUERY
+  -- A withdrawal pays a positive open amount. A deposit pays back a negative one,
+  -- for example after the source corrects a paid payroll down.
   WITH RECURSIVE open_amounts AS (
-    SELECT o.n, o.kind, v_sign * (o.payable - payroll_paid_amount(p_import_id, o.kind)) AS amount
-    FROM (VALUES (1, 'net_pay', v_row.net_pay), (2, 'paper_checks', v_row.paper_checks),
-                 (3, 'taxes', v_row.taxes), (4, 'deductions', v_row.deductions)) o(n, kind, payable)
+    SELECT o.n, o.kind, sign(o.amount) AS side, abs(o.amount) AS amount
+    FROM (SELECT v.n, v.kind, v.payable - payroll_paid_amount(p_import_id, v.kind) AS amount
+          FROM (VALUES (1, 'net_pay', v_row.net_pay), (2, 'paper_checks', v_row.paper_checks),
+                       (3, 'taxes', v_row.taxes), (4, 'deductions', v_row.deductions)) v(n, kind, payable)) o
+    WHERE o.amount <> 0
   ), sets AS (
-    SELECT n AS last_n, ARRAY[kind] AS kinds, o.amount FROM open_amounts o WHERE o.amount > 0
+    SELECT o.n AS last_n, o.side, ARRAY[o.kind] AS kinds, o.amount FROM open_amounts o
     UNION ALL
-    SELECT o.n, s.kinds || o.kind, s.amount + o.amount
-    FROM sets s JOIN open_amounts o ON o.n > s.last_n AND o.amount > 0
+    SELECT o.n, s.side, s.kinds || o.kind, s.amount + o.amount
+    FROM sets s JOIN open_amounts o ON o.n > s.last_n AND o.side = s.side
   )
-  SELECT t.id, bank_txn_entry_day(t.transaction_date, v_timezone), t.description, abs(t.amount), x.kinds
+  SELECT t.id, bank_txn_entry_day(t.transaction_date, v_timezone), t.description, abs(t.amount), t.amount > 0, x.kinds
   FROM bank_transactions t
   CROSS JOIN LATERAL (SELECT concat_ws(' ', t.description, t.merchant_name) ILIKE '%' || v_row.provider || '%' AS is_named) n
   LEFT JOIN LATERAL (
     -- A line from the provider is never a paper check. A TAX line is for taxes first.
     SELECT s.kinds FROM sets s
-    WHERE s.amount = -v_sign * t.amount AND NOT (n.is_named AND 'paper_checks' = ANY (s.kinds))
+    WHERE s.side * s.amount = -t.amount AND NOT (n.is_named AND 'paper_checks' = ANY (s.kinds))
     ORDER BY (t.description ~* '\mtax(es)?\M' AND s.kinds = ARRAY['taxes']) DESC, cardinality(s.kinds), s.last_n
     LIMIT 1
   ) x ON true
-  WHERE t.restaurant_id = v_row.restaurant_id AND v_sign * t.amount < 0
+  WHERE t.restaurant_id = v_row.restaurant_id AND t.amount <> 0
     AND NOT t.is_reconciled AND NOT t.is_transfer AND t.excluded_reason IS NULL
     AND t.transaction_date >= v_row.check_date - 11
     AND t.transaction_date <  v_row.check_date + 91
     AND NOT EXISTS (
       SELECT 1 FROM payroll_bank_matches m JOIN journal_entries e ON e.id = m.journal_entry_id
       WHERE m.bank_transaction_id = t.id AND e.reversed_by_entry_id IS NULL)
-    AND EXISTS (SELECT 1 FROM sets)
+    AND EXISTS (SELECT 1 FROM open_amounts o WHERE o.side = -sign(t.amount))
     AND (((x.kinds IS NOT NULL OR n.is_named)
           AND t.transaction_date < v_row.check_date + 12)
          OR (concat_ws(' ', t.description, t.merchant_name) ~* '\m(check|chk)\M'
-             AND -v_sign * t.amount <= (SELECT max(o.amount) FROM open_amounts o WHERE o.kind IN ('net_pay', 'paper_checks'))))
+             AND -t.amount <= (SELECT max(o.amount) FROM open_amounts o WHERE o.side = 1 AND o.kind IN ('net_pay', 'paper_checks'))
+             AND t.amount < 0))
   ORDER BY (x.kinds IS NULL), abs(t.transaction_date::date - v_row.check_date), t.id
   LIMIT 50;
 END $$;
@@ -861,7 +883,9 @@ BEGIN
 
   -- Part 1: a payroll with work before the month end and a later check date.
   -- Part 2: the days after the last regular payroll of each pay schedule, at its
-  -- daily cost. A later payroll of about the same length is the same schedule.
+  -- daily cost. A later payroll replaces an older one, except when it belongs to a
+  -- second schedule. A second schedule has a different length, and one of its
+  -- payrolls ran at the same time as the older one.
   WITH regular AS (
     SELECT *, period_end - period_start + 1 AS period_days FROM payroll_imports
     WHERE restaurant_id = p_restaurant_id AND status = 'posted' AND run_type = 'regular' AND period_start <= v_end
@@ -875,7 +899,12 @@ BEGIN
     FROM regular r
     WHERE v_end - r.period_end BETWEEN 1 AND 31 AND NOT EXISTS (
       SELECT 1 FROM regular later
-      WHERE later.period_start > r.period_end AND abs(later.period_days - r.period_days) <= 3)
+      WHERE later.period_start > r.period_end AND (
+        abs(later.period_days - r.period_days) <= 3
+        OR NOT EXISTS (
+          SELECT 1 FROM regular o
+          WHERE o.id <> r.id AND abs(o.period_days - later.period_days) <= 3
+            AND o.period_start <= r.period_end AND o.period_end >= r.period_start)))
   ), costs AS (
     SELECT d->>'department' AS department,
            round(sum((SELECT COALESCE(sum(w.value::numeric), 0) FROM jsonb_each_text(d->'wages') w)
@@ -909,6 +938,8 @@ BEGIN
     'basis', CASE WHEN v_last IS NULL THEN 'none' WHEN v_end - v_last > 31 THEN 'stale' ELSE 'estimate' END,
     'last_period_end', v_last, 'uses_daily_cost', v_gap_parts > 0,
     'departments', v_departments, 'total', v_total,
+    'nothing_owed', EXISTS (SELECT 1 FROM payroll_accrual_waivers
+                            WHERE restaurant_id = p_restaurant_id AND month = to_char(v_end, 'YYYY-MM')),
     'posted', v_entry IS NOT NULL, 'posted_total', v_posted_sum, 'posted_departments', v_posted);
 END $$;
 
@@ -920,7 +951,8 @@ BEGIN
 END $$;
 
 -- Post the month end entry and its reversal on the first day of the next month.
--- Both stay active. p_departments replaces the estimate.
+-- Both stay active. p_departments replaces the estimate. When it has no amount, the
+-- function records that nothing is owed for the month.
 CREATE FUNCTION public.post_payroll_accrual(p_restaurant_id uuid, p_month date, p_departments jsonb DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -930,6 +962,8 @@ DECLARE
   v_lines       jsonb;
   v_total       numeric;
   v_account     uuid;
+  v_split       jsonb;
+  v_old         jsonb;
   v_entry       jsonb;
   v_reversal    jsonb;
 BEGIN
@@ -952,6 +986,7 @@ BEGIN
     RAISE EXCEPTION 'The payroll has a field that is not permitted' USING ERRCODE = 'LG001';
   END IF;
 
+  v_old := payroll_accrual_estimate(p_restaurant_id, p_month);
   SELECT jsonb_agg(jsonb_build_object(
            'account_id', x.account_id, 'description', x.department || ': ' || x.label, 'debit', x.amount, 'credit', 0,
            'segment_id', resolve_segment(p_restaurant_id, x.account_id))
@@ -968,8 +1003,30 @@ BEGIN
     ) a WHERE a.amount <> 0
   ) x;
   IF v_lines IS NULL THEN
-    RAISE EXCEPTION 'There is no amount to post' USING ERRCODE = 'LG001';
+    IF p_departments IS NULL THEN
+      RAISE EXCEPTION 'There is no amount to post' USING ERRCODE = 'LG001';
+    END IF;
+    PERFORM reverse_payroll_accrual(p_restaurant_id, p_month, 'Nothing is owed at the end of the month');
+    INSERT INTO payroll_accrual_waivers (restaurant_id, month, created_by) VALUES (p_restaurant_id, v_key, auth.uid())
+    ON CONFLICT DO NOTHING;
+    PERFORM log_ledger_event(p_restaurant_id, 'payroll_nothing_owed', 'payroll_accrual', NULL, NULL,
+                             jsonb_build_object('month', v_key));
+    RETURN jsonb_build_object('action', 'nothing_owed', 'total', 0);
   END IF;
+
+  -- replace_journal_entry does not compare the line text. The text holds the
+  -- department, so a move between departments reverses the old pair here.
+  SELECT jsonb_agg(jsonb_build_object('department', x.department, 'wages', x.wages, 'employer_taxes', x.employer_taxes)
+                   ORDER BY x.department COLLATE "C") INTO v_split
+  FROM (SELECT btrim(d->>'department') AS department, sum(payroll_amount(d->'wages')) AS wages,
+               sum(payroll_amount(d->'employer_taxes')) AS employer_taxes
+        FROM jsonb_array_elements(v_departments) d GROUP BY 1) x
+  WHERE x.wages <> 0 OR x.employer_taxes <> 0;
+  IF (v_old->>'posted')::boolean AND v_old->'posted_departments' <> v_split THEN
+    PERFORM reverse_payroll_accrual(p_restaurant_id, p_month, 'The month end payroll amount changed');
+  END IF;
+  DELETE FROM payroll_accrual_waivers WHERE restaurant_id = p_restaurant_id AND month = v_key;
+
   v_account := payroll_account(p_restaurant_id, 'accrued_payroll');
   v_lines := v_lines || jsonb_build_array(jsonb_build_object(
     'account_id', v_account, 'description', 'Payroll not yet paid', 'debit', 0, 'credit', v_total));
@@ -980,7 +1037,9 @@ BEGIN
   FROM jsonb_array_elements(v_lines) l;
   v_reversal := replace_journal_entry(p_restaurant_id, v_end + 1, 'Reverse payroll not yet paid, ' || v_key, v_lines,
     'payroll_accrual_reversal', NULL, v_key, 'user', 'adjusting', 'The month end payroll amount changed');
-  RETURN jsonb_build_object('action', v_entry->'action', 'journal_entry_id', v_entry->'journal_entry_id',
+  RETURN jsonb_build_object('action', CASE WHEN (v_old->>'posted')::boolean AND v_entry->>'action' = 'posted'
+                                           THEN 'replaced' ELSE v_entry->>'action' END,
+                            'journal_entry_id', v_entry->'journal_entry_id',
                             'reversal_entry_id', v_reversal->'journal_entry_id', 'total', v_total);
 END $$;
 
@@ -1007,6 +1066,7 @@ BEGIN
     PERFORM reverse_journal_entry(v_entry, p_reason);
     v_count := v_count + 1;
   END LOOP;
+  DELETE FROM payroll_accrual_waivers WHERE restaurant_id = p_restaurant_id AND month = v_key;
   RETURN v_count;
 END $$;
 
@@ -1044,7 +1104,7 @@ BEGIN
                        AND p.period_start <= p_end AND p.period_end >= p_start - 92);
   IF v_known THEN
     v_estimate := payroll_accrual_estimate(p_restaurant_id, p_end);
-    IF NOT (v_estimate->>'posted')::boolean
+    IF NOT (v_estimate->>'posted')::boolean AND NOT (v_estimate->>'nothing_owed')::boolean
        AND ((v_estimate->>'total')::numeric > 0 OR v_estimate->>'basis' = 'stale') THEN
       v_accrual := 1;
     END IF;
@@ -1071,17 +1131,24 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' 
 BEGIN
   PERFORM payroll_assert_access(p_restaurant_id, 'view:transactions');
   RETURN QUERY
-  SELECT t.id, e.entry_date, t.description, l.debit_amount - l.credit_amount, a.account_name,
-         CASE WHEN t.description ~* '\mtax(es)?\M' THEN 'taxes' WHEN t.description ~* '\mnet\M' THEN 'net_pay' END,
-         count(*) OVER (), sum(l.debit_amount - l.credit_amount) OVER ()
-  FROM bank_transactions t
-  JOIN journal_entries e ON e.restaurant_id = t.restaurant_id AND e.reference_type = 'bank_transaction'
-    AND e.reference_id = t.id AND e.reversed_by_entry_id IS NULL AND e.reverses_entry_id IS NULL
-  JOIN journal_entry_lines l ON l.journal_entry_id = e.id
-  JOIN chart_of_accounts a ON a.id = l.account_id AND a.account_type IN ('expense', 'cogs')
-  WHERE t.restaurant_id = p_restaurant_id
-    AND concat_ws(' ', t.description, t.merchant_name) ILIKE '%gusto%'
-  ORDER BY e.entry_date DESC, t.id
+  -- An older entry can move a line to a different account. Use the net amount of
+  -- all the active entries of the line.
+  SELECT x.id, x.entry_date, x.description, x.amount, x.account_name,
+         CASE WHEN x.description ~* '\mtax(es)?\M' THEN 'taxes' WHEN x.description ~* '\mnet\M' THEN 'net_pay' END,
+         count(*) OVER (), sum(x.amount) OVER ()
+  FROM (
+    SELECT t.id, min(e.entry_date) AS entry_date, t.description, a.account_name,
+           sum(l.debit_amount - l.credit_amount) AS amount
+    FROM bank_transactions t
+    CROSS JOIN LATERAL ledger_bank_line_entries(t.restaurant_id, t.id, t.transfer_pair_id) e
+    JOIN journal_entry_lines l ON l.journal_entry_id = e.entry_id
+    JOIN chart_of_accounts a ON a.id = l.account_id AND a.account_type IN ('expense', 'cogs')
+    WHERE t.restaurant_id = p_restaurant_id
+      AND concat_ws(' ', t.description, t.merchant_name) ILIKE '%gusto%'
+    GROUP BY t.id, t.description, a.id, a.account_name
+    HAVING sum(l.debit_amount - l.credit_amount) <> 0
+  ) x
+  ORDER BY x.entry_date DESC, x.id
   LIMIT least(greatest(p_limit, 1), 1000);
 END $$;
 

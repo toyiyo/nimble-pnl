@@ -1,6 +1,6 @@
 -- Payroll import. Criteria: docs/accounting/packages/07-payroll.md. Invented data only.
 BEGIN;
-SELECT plan(79);
+SELECT plan(83);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -125,6 +125,15 @@ SELECT is((SELECT array[net_pay, paper_checks] FROM get_payroll_imports('8700000
 SELECT is((SELECT sum(credit_amount) FROM journal_entry_lines l JOIN payroll_imports p USING (journal_entry_id) WHERE p.check_date='2026-06-19' AND l.account_id=p.net_pay_account_id), 80.00, 'the entry has the full net pay');
 SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(100,'2026-07-01','2026-07-14','2026-07-19','{"check_amount":81}'))$$, 'LG001', NULL, 'paper checks above the net pay are refused');
 SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE check_date='2026-06-19'), 'test');
+
+-- one payroll with a different run type name in each source
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1000,'2026-09-01','2026-09-14','2026-09-18','{"run_type":"bonus"}'));
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1000,'2026-09-01','2026-09-14','2026-09-18','{"run_type":"off_cycle","source_payroll_id":"87000000-0000-0000-0000-0000000000f3"}'))->>'action', 'needs_confirm', 'a bonus file and an off-cycle id with the same totals are one payroll');
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1000,'2026-09-01','2026-09-14','2026-09-18'), NULL, true)->>'similar_check_date', '2026-09-18', 'the preview warns about equal totals with a different run type');
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1000,'2026-09-01','2026-09-14','2026-09-18','{"run_type":"off_cycle","source_payroll_id":"87000000-0000-0000-0000-0000000000f3"}'), 1);
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1000,'2026-08-31','2026-09-13','2026-09-18','{"run_type":"off_cycle","source_payroll_id":"87000000-0000-0000-0000-0000000000f3"}'), 2)->>'action', 'replaced', 'a new pay period of the same source id is a correction');
+SELECT is((SELECT e.description FROM journal_entries e JOIN payroll_imports p ON p.journal_entry_id=e.id WHERE p.check_date='2026-09-18'), 'Payroll 2026-08-31 to 2026-09-13', 'the entry text has the new period');
+SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE check_date='2026-09-18'), 'test');
 
 -- bad files
 SELECT throws_ok($$SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.payroll('2026-04-01','2026-04-14','2026-04-17') #- '{departments}' || '{"totals":{"wages":{"regular":100},"net_pay":99}}')$$, 'LG001', 'The net pay does not agree with the other amounts. The difference is -1.00', 'a net pay that does not agree is refused with the difference');

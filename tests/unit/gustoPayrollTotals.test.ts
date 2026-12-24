@@ -66,4 +66,10 @@ describe('fromGustoTotals', () => {
     });
     expect(payroll).toMatchObject({ run_type: 'off_cycle', totals: { wages: {}, net_pay: 0 } });
   });
+
+  it('omits the paper checks when the field is empty', () => {
+    const { payroll } = fromGustoTotals(change({ check_amount: '', net_pay_debit: '' }));
+    expect(payroll).not.toBeNull();
+    expect(payroll).not.toHaveProperty('check_amount');
+  });
 });

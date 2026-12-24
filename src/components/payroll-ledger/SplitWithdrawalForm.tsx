@@ -31,7 +31,7 @@ export function SplitWithdrawalForm({ line, payrolls, isPending, onMatch }: Spli
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const parts = payrolls.flatMap((payroll) =>
     openAmounts(payroll)
-      .filter(({ open }) => open !== 0)
+      .filter(({ open }) => (line.is_deposit ? open < 0 : open > 0))
       .map(({ kind, open }) => ({ key: `${payroll.id}-${kind}`, payroll, kind, open: Math.abs(open) })));
 
   const lineCents = Math.round(line.amount * 100);

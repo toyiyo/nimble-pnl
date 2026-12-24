@@ -1,6 +1,6 @@
 -- Month end payroll entry. Criteria: docs/accounting/packages/07-payroll.md. Invented data only.
 BEGIN;
-SELECT plan(37);
+SELECT plan(45);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -94,6 +94,27 @@ SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(3200
 SELECT is((get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-08-10')->>'total')::numeric, 4950.00, 'the estimate uses the last payroll of each pay schedule');
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1400,'2026-08-17','2026-08-30','2026-08-31'));
 SELECT is((get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-08-10')->>'total')::numeric, 110.00, 'a later payroll of about the same length replaces the older ones');
+
+-- a change of the pay schedule is not a second schedule
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(600,'2027-03-10','2027-03-15','2027-03-19'));
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1600,'2027-03-16','2027-03-31','2027-03-31'));
+SELECT is((get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2027-03-10')->>'total')::numeric, 0::numeric, 'a short first period does not count paid days again');
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1400,'2027-05-02','2027-05-15','2027-05-20'));
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(700,'2027-05-16','2027-05-22','2027-05-27'));
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(700,'2027-05-23','2027-05-29','2027-05-31'));
+SELECT is((get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2027-05-10')->>'total')::numeric, 220.00, 'a change from two weeks to one week uses the new schedule');
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(350,'2027-05-09','2027-05-15','2027-05-21'));
+SELECT is((get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2027-05-10')->>'total')::numeric, 1980.00, 'a schedule that ran at the same time is a second schedule');
+
+-- a move between departments, and a month with nothing owed
+SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2027-05-10', '[{"department":"Bar","wages":100},{"department":"Host","wages":200}]');
+SELECT is(post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2027-05-10', '[{"department":"Bar","wages":200},{"department":"Host","wages":100}]')->>'action', 'replaced', 'a move between departments replaces the entry');
+SELECT is(get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2027-05-10')->'posted_departments'->0->'wages', '200'::jsonb, 'the books have the new department amounts');
+SELECT is(post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2027-05-10', '[]')->>'action', 'nothing_owed', 'the user can record that nothing is owed');
+SELECT is((SELECT (x->>'posted') || (x->>'nothing_owed') FROM get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2027-05-10') x), 'falsetrue', 'that record undoes the entry');
+SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2027-05-10');
+SELECT is(get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2027-05-10')->>'nothing_owed', 'false', 'a new entry deletes that record');
+
 SELECT is(get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-12-10')->>'basis', 'stale', 'an old payroll gives no estimate');
 UPDATE fiscal_periods SET period_start='2026-03-01', period_end='2026-03-31' WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1';
 SELECT throws_ok($$SELECT reverse_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10', 'x')$$, 'LG002', NULL, 'a closed month refuses the undo');

@@ -177,6 +177,10 @@ each account that the layout leaves out, and the result. `get_franchise_export` 
 all brand layouts and one summary for the restaurant, in one snapshot. The Excel file
 has one sheet for each brand and one sheet with the summary.
 
+A total in a layout does not hold an account that the layout leaves out: an account in
+`not_captured`, or an account with no row when its section has other rows. The section
+total is then equal to its rows. The reconciliation starts from the net income in the books.
+
 The owner edits a layout in the app. The owner can also load a layout file (JSON)
 or a spreadsheet. The browser reads the labels of the spreadsheet and proposes a
 line for each label. The spreadsheet does not go to the repository or to the server.
@@ -249,6 +253,8 @@ seconds for one year. The retag preview takes 1.1 seconds for one month, and a b
 
 Known limits, accepted:
 
+- Shared amounts round in each report. For one brand, two half months can differ from the
+  month by one or two cents. The page and the Excel file say this.
 - The section control needs `edit:chart_of_accounts`. The owner and the accountant have it. The manager role does not.
 - A split line cannot name Shared explicitly.
 - Two split lines with the same account and amount can exchange their descriptions in the

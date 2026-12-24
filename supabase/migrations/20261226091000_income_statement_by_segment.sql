@@ -3,6 +3,26 @@
 -- The section and the sign of each account come from
 -- get_income_statement_accounts (package 3). This file has no copy of them.
 
+-- The sections that each total of the income statement adds. use_effect: add
+-- the change of the income, not the amount of the line.
+CREATE FUNCTION public.ledger_income_total_sections()
+RETURNS TABLE (line_key text, sections text[], use_effect boolean)
+LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+  VALUES
+      ('net_sales',              ARRAY['sales'], false),
+      ('total_cogs',             ARRAY['cogs'], false),
+      ('gross_profit',           ARRAY['sales', 'cogs'], true),
+      ('total_labor',            ARRAY['labor'], false),
+      ('prime_cost',             ARRAY['cogs', 'labor'], false),
+      ('total_controllable',     ARRAY['controllable'], false),
+      ('total_non_controllable', ARRAY['non_controllable'], false),
+      ('operating_income',       ARRAY['sales', 'cogs', 'labor', 'controllable', 'non_controllable'], true),
+      ('total_other',            ARRAY['other'], false),
+      ('net_income',             ARRAY['sales', 'cogs', 'labor', 'controllable', 'non_controllable', 'other'], true);
+$$;
+REVOKE ALL ON FUNCTION public.ledger_income_total_sections() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ledger_income_total_sections() TO service_role;
+
 -- One statement makes all rows, in one snapshot (LedgerBrand_TwoSnapshots.cfg).
 -- amount = direct_amount + shared_amount on each account and total row.
 CREATE FUNCTION public.get_income_statement_by_segment(p_restaurant_id uuid, p_start date, p_end date)
@@ -113,18 +133,7 @@ BEGIN
   ), total_lines AS (
     SELECT st.line_order, st.section, st.line_key, st.account_name, d.sections, d.use_effect
     FROM statement st
-    JOIN (VALUES
-      ('net_sales',              ARRAY['sales'], false),
-      ('total_cogs',             ARRAY['cogs'], false),
-      ('gross_profit',           ARRAY['sales', 'cogs'], true),
-      ('total_labor',            ARRAY['labor'], false),
-      ('prime_cost',             ARRAY['cogs', 'labor'], false),
-      ('total_controllable',     ARRAY['controllable'], false),
-      ('total_non_controllable', ARRAY['non_controllable'], false),
-      ('operating_income',       ARRAY['sales', 'cogs', 'labor', 'controllable', 'non_controllable'], true),
-      ('total_other',            ARRAY['other'], false),
-      ('net_income',             ARRAY['sales', 'cogs', 'labor', 'controllable', 'non_controllable', 'other'], true)
-    ) d(line_key, sections, use_effect) ON d.line_key = st.line_key
+    JOIN ledger_income_total_sections() d ON d.line_key = st.line_key
     WHERE st.line_type = 'total'
   ), all_rows AS (
     SELECT 0 AS total_order, al.section, 'account'::text AS line_type, al.line_key, al.account_id, al.account_code,
@@ -338,6 +347,8 @@ BEGIN
     SELECT jsonb_array_elements_text(COALESCE(v_definition -> 'not_captured', '[]'::jsonb))::uuid AS account_id
   ), placed AS MATERIALIZED (
     SELECT unnest(ids) AS account_id FROM layout
+  ), detailed AS MATERIALIZED (
+    SELECT DISTINCT r.section FROM report r JOIN placed x ON x.account_id = r.account_id
   ), accounts AS MATERIALIZED (
     -- effect: the change of the net income.
     SELECT r.*, r.amount * a.amount_sign AS effect, r.direct_amount * a.amount_sign AS direct_effect,
@@ -345,8 +356,10 @@ BEGIN
              WHEN EXISTS (SELECT 1 FROM not_captured x WHERE x.account_id = r.account_id) THEN 'not_captured'
              WHEN EXISTS (SELECT 1 FROM placed x WHERE x.account_id = r.account_id) THEN 'placed'
              WHEN EXISTS (SELECT 1 FROM layout l WHERE l.type = 'section' AND l.section = r.section) THEN 'section'
-             -- The total of the section holds the amount.
-             WHEN EXISTS (SELECT 1 FROM layout l WHERE l.type = 'total'
+             -- The total of the section holds the amount, if the layout has no
+             -- row for an account of this section.
+             WHEN NOT EXISTS (SELECT 1 FROM detailed d WHERE d.section = r.section)
+              AND EXISTS (SELECT 1 FROM layout l WHERE l.type = 'total'
                           AND l.line_key = CASE r.section WHEN 'sales' THEN 'net_sales' ELSE 'total_' || r.section END) THEN 'total'
              ELSE 'not_in_layout' END AS place
     FROM report r
@@ -356,6 +369,12 @@ BEGIN
     SELECT * FROM accounts r
     WHERE r.place IN ('not_captured', 'not_in_layout')
       AND EXISTS (SELECT 1 FROM accounts z WHERE z.account_id = r.account_id AND (z.amount <> 0 OR z.direct_amount <> 0))
+  ), excluded AS (
+    -- The accounts that no total of the layout holds: the owner left them out,
+    -- or the layout has rows for this section but not for this account.
+    SELECT * FROM accounts r
+    WHERE r.place = 'not_captured'
+       OR (r.place = 'not_in_layout' AND EXISTS (SELECT 1 FROM detailed d WHERE d.section = r.section))
   ), account_rows AS MATERIALIZED (
     -- One row that adds some accounts. With no amount it still shows, with 0.
     SELECT l.n, 0 AS sub, NULL::text AS subcode, l.code, l.label, NULL::uuid AS account_id, NULL::text AS line_key, c.*,
@@ -381,8 +400,14 @@ BEGIN
     FROM account_rows a
     UNION ALL
     SELECT l.n, 0, NULL, 'total', l.code, l.label, NULL, r.line_key, r.column_order, r.column_type, r.segment_id, r.segment_name,
-           l.sign * r.amount, l.sign * r.direct_amount
-    FROM layout l JOIN report r ON r.line_type = 'total' AND r.line_key = l.line_key
+           l.sign * (r.amount - x.amount), l.sign * (r.direct_amount - x.direct_amount)
+    FROM layout l
+    JOIN report r ON r.line_type = 'total' AND r.line_key = l.line_key
+    JOIN ledger_income_total_sections() t ON t.line_key = l.line_key
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(sum(CASE WHEN t.use_effect THEN e.effect ELSE e.amount END), 0) AS amount,
+             COALESCE(sum(CASE WHEN t.use_effect THEN e.direct_effect ELSE e.direct_amount END), 0) AS direct_amount
+      FROM excluded e WHERE e.column_order = r.column_order AND e.section = ANY (t.sections)) x
     WHERE l.type = 'total'
     UNION ALL
     -- The account rows since the last title or subtotal.

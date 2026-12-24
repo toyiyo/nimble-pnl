@@ -14,7 +14,7 @@ import {
 } from '@/hooks/useLedgerSegments';
 import { usePermissions } from '@/hooks/usePermissions';
 
-import type { SegmentLine, SegmentStatementData } from '@/lib/accounting/segmentStatement';
+import { ROUNDING_NOTE, type SegmentLine, type SegmentStatementData } from '@/lib/accounting/segmentStatement';
 import { toDateOnlyString } from '@/lib/dateOnly';
 import { cn } from '@/lib/utils';
 
@@ -202,6 +202,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
           <Notice>Some accounts are not in this layout. They show at the end of the report and of the Excel file.</Notice>
         )}
         <StatementTable statement={statement} divided={divided} />
+        {divided && <p className="text-[13px] text-muted-foreground">{ROUNDING_NOTE}</p>}
       </>
     );
   }

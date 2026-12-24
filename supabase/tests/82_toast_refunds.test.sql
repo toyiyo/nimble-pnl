@@ -53,7 +53,7 @@ UPDATE unified_sales SET total_price = -0.50, unit_price = -0.50 WHERE restauran
 SELECT is((SELECT problem || ':' || booked_amount || ':' || refund_amount FROM get_toast_refund_differences('82800000-0000-0000-0000-0000000000a1', '2026-03-01', '2026-03-31')), 'booked_amount:0.50:50.00', 'an old refund that is 100 times too small is on the list');
 SELECT is((repair_pos_import('82800000-0000-0000-0000-0000000000a1')->>'toast_refunds')::int, 1, 'the preview counts it');
 SELECT is(pg_temp.amt('p1_refund'), -0.50, 'the preview changes nothing');
-SELECT is(repair_pos_import('82800000-0000-0000-0000-0000000000a1', true)->>'changed', 'true', 'the confirm argument makes the change');
+SELECT is(repair_pos_import('82800000-0000-0000-0000-0000000000a1', true, '2000-01-01', repair_pos_import('82800000-0000-0000-0000-0000000000a1')->>'preview_token')->>'changed', 'true', 'the confirm argument makes the change');
 SELECT is(pg_temp.amt('p1_refund'), -50.00, 'the old refund is correct');
 -- The preview shows each change, not only the refunds
 DELETE FROM unified_sales WHERE restaurant_id = '82800000-0000-0000-0000-0000000000a1' AND external_item_id = 'p2_tip';

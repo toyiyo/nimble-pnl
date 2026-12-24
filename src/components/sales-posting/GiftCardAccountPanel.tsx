@@ -16,7 +16,7 @@ import { formatCurrency } from '@/lib/utils';
 interface GiftCardAccountPanelProps {
   preview: GiftCardAccountPreview;
   isSaving: boolean;
-  onRetire: () => void;
+  onRetire: (previewToken: string) => void;
 }
 
 /** Owner only. It shows what uses the old account before the owner turns it off. */
@@ -60,7 +60,7 @@ export function GiftCardAccountPanel({ preview, isSaving, onRetire }: Readonly<G
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={onRetire}>Turn off</AlertDialogAction>
+              <AlertDialogAction onClick={() => onRetire(preview.preview_token)}>Turn off</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

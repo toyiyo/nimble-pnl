@@ -138,7 +138,7 @@ SELECT set_config('request.jwt.claims', '{"sub":"82600000-0000-0000-0000-0000000
 SELECT is((SELECT day_count || ':' || first_day || ':' || last_day || ':' || total || ':' || extra_total FROM get_focus_repeated_checks('82600000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31')), '3:2026-01-05:2026-01-07:60.00:60.00', 'the report shows the check that repeats, its count and its totals');
 SELECT is((repair_pos_import('82600000-0000-0000-0000-0000000000a1')->>'focus_checks')::int, 3, 'the preview counts the rows that the repair deletes');
 SELECT is(pg_temp.days('20'), '01-05,01-06,01-07', 'the preview changes nothing');
-SELECT is(repair_pos_import('82600000-0000-0000-0000-0000000000a1', true)->>'changed', 'true', 'the confirm argument makes the change');
+SELECT is(repair_pos_import('82600000-0000-0000-0000-0000000000a1', true, '2000-01-01', repair_pos_import('82600000-0000-0000-0000-0000000000a1')->>'preview_token')->>'changed', 'true', 'the confirm argument makes the change');
 SELECT is((SELECT day_count || ':' || extra_total FROM get_focus_repeated_checks('82600000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31')), '3:0.00', 'after the repair nothing extra counts');
 SELECT pg_temp.file('2026-01-22', '22', '01/22/2026 08:00:00', '01/25/2026 15:00:00');
 SELECT is((SELECT string_agg(array_to_string(check_ids, ',') || ':' || total, ';') FROM get_focus_repeated_checks('82600000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31') WHERE is_lost), '22:20.00', 'the report shows a closed check that counts on no day');

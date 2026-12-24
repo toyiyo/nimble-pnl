@@ -129,6 +129,8 @@ SELECT pg_temp.pay('2026-06-05', 'tp1', 'CASH', 9);
 SELECT pg_temp.sale('2026-06-05', 't2', 'Pretzel', 7, src => 'shift4');
 INSERT INTO shift4_charges (restaurant_id, charge_id, merchant_id, amount, currency, status, refunded, captured, created_at_ts, created_time, service_date, tip_amount, raw_json) VALUES
   ('82500000-0000-0000-0000-0000000000a1', 'h5', 'm', 700, 'USD', 'successful', false, true, 0, now(), '2026-06-05', 0, '{}');
+-- The owner selects both registers. Without a choice, two registers on one day wait.
+SELECT save_sales_posting_source('82500000-0000-0000-0000-0000000000a1', s, true) FROM (SELECT DISTINCT pos_system AS s FROM unified_sales WHERE restaurant_id = '82500000-0000-0000-0000-0000000000a1') x;
 SELECT is(pg_temp.post('2026-06-05'), 'posted,posted', 'each register has its own day');
 SELECT is((SELECT count(*)::int FROM pg_temp.active('2026-06-05')), 2, 'two registers give two entries');
 

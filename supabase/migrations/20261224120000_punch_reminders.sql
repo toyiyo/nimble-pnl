@@ -1,11 +1,17 @@
--- Punch reminders: tables and the rule function.
--- Spec: docs/superpowers/specs/2026-12-24-punch-reminders-design.md, sections 4 and 6.1.
+-- Punch reminders: tables, rules, claim, health check and cron job.
+-- Spec: docs/superpowers/specs/2026-12-24-punch-reminders-design.md, sections 4, 6.1, 6.2 and 6.3.
 --
 -- Contents:
 --   1. punch_reminders: the ledger. One row for each shift, employee and kind.
 --   2. feature_releases: the release mode of a feature (off, record, on).
 --   3. feature_release_mode(): reads the release mode.
 --   4. punch_reminder_due(): the only place that holds the section 4 rules.
+--   5. get_punch_reminder_candidates(): the due rows that have no ledger row.
+--   6. claim_punch_reminder() and finish_punch_reminder(): write the ledger.
+--   7. get_punch_reminder_managers(): the recipients of the manager message.
+--   8. punch_reminder_health(): the answer of the health endpoint.
+--   9. Two new types in the notification_channel_settings CHECK constraint.
+--  10. dispatch_punch_reminders() and its cron job.
 
 -- ============================================================================
 -- 1. punch_reminders
@@ -32,6 +38,8 @@ CREATE INDEX IF NOT EXISTS idx_punch_reminders_restaurant_due
   ON public.punch_reminders (restaurant_id, due_at);
 CREATE INDEX IF NOT EXISTS idx_punch_reminders_employee
   ON public.punch_reminders (employee_id);
+CREATE INDEX IF NOT EXISTS idx_punch_reminders_claimed_at
+  ON public.punch_reminders (claimed_at);
 
 ALTER TABLE public.punch_reminders ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.punch_reminders FROM anon, authenticated;
@@ -233,3 +241,248 @@ COMMENT ON FUNCTION public.punch_reminder_due(timestamptz, uuid) IS
   'The punch reminders that are due at p_now. Holds all the rules of the spec, section 4. Reads no ledger and no release mode.';
 REVOKE EXECUTE ON FUNCTION public.punch_reminder_due(timestamptz, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.punch_reminder_due(timestamptz, uuid) TO service_role;
+
+-- ============================================================================
+-- 5. get_punch_reminder_candidates
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.get_punch_reminder_candidates(
+  p_now            timestamptz,
+  p_limit          int,
+  p_after_due_at   timestamptz DEFAULT NULL,
+  p_after_shift_id uuid DEFAULT NULL,
+  p_after_kind     text DEFAULT NULL
+)
+RETURNS TABLE (
+  shift_id uuid, restaurant_id uuid, restaurant_name text,
+  employee_id uuid, employee_name text, employee_user_id uuid, employee_email text,
+  kind text, due_at timestamptz, start_time timestamptz, end_time timestamptz,
+  timezone text, has_old_open_punch boolean, mode text
+)
+LANGUAGE sql
+STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT d.*, m.mode
+  FROM public.punch_reminder_due(p_now) d
+  CROSS JOIN LATERAL (
+    SELECT public.feature_release_mode('punch_reminders', d.restaurant_id) AS mode
+  ) m
+  WHERE m.mode <> 'off'
+    AND NOT EXISTS (
+      SELECT 1 FROM public.punch_reminders r
+      WHERE r.shift_id = d.shift_id AND r.employee_id = d.employee_id AND r.kind = d.kind
+    )
+    AND (p_after_due_at IS NULL
+         OR (d.due_at, d.shift_id, d.kind) > (p_after_due_at, p_after_shift_id, p_after_kind))
+  ORDER BY d.due_at, d.shift_id, d.kind
+  LIMIT p_limit;
+$$;
+
+COMMENT ON FUNCTION public.get_punch_reminder_candidates(timestamptz, int, timestamptz, uuid, text) IS
+  'Due punch reminders with no ledger row, for restaurants with release mode record or on. Keyset cursor: due_at, shift_id, kind.';
+REVOKE EXECUTE ON FUNCTION public.get_punch_reminder_candidates(timestamptz, int, timestamptz, uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_punch_reminder_candidates(timestamptz, int, timestamptz, uuid, text) TO service_role;
+
+-- ============================================================================
+-- 6. claim_punch_reminder and finish_punch_reminder
+-- ============================================================================
+-- One statement reads the rules and the release mode again, then inserts.
+-- Thus a clock-in, a trade or a mode change stops the claim. The unique key
+-- lets one worker only get the row.
+CREATE OR REPLACE FUNCTION public.claim_punch_reminder(
+  p_now         timestamptz,
+  p_shift_id    uuid,
+  p_employee_id uuid,
+  p_kind        text
+)
+RETURNS TABLE (id uuid, mode text)
+LANGUAGE sql
+VOLATILE
+SET search_path = public, pg_temp
+AS $$
+  INSERT INTO public.punch_reminders AS r
+    (restaurant_id, shift_id, employee_id, kind, mode, due_at, claimed_at, outcome)
+  SELECT d.restaurant_id, d.shift_id, d.employee_id, d.kind, m.mode, d.due_at, p_now,
+         CASE m.mode WHEN 'on' THEN 'claimed' ELSE 'recorded' END
+  FROM public.punch_reminder_due(p_now, p_shift_id) d
+  CROSS JOIN LATERAL (
+    SELECT public.feature_release_mode('punch_reminders', d.restaurant_id) AS mode
+  ) m
+  WHERE d.employee_id = p_employee_id
+    AND d.kind = p_kind
+    AND m.mode <> 'off'
+  ON CONFLICT (shift_id, employee_id, kind) DO NOTHING
+  RETURNING r.id, r.mode;
+$$;
+
+COMMENT ON FUNCTION public.claim_punch_reminder(timestamptz, uuid, uuid, text) IS
+  'Takes one punch reminder. No row means that the caller must not send.';
+REVOKE EXECUTE ON FUNCTION public.claim_punch_reminder(timestamptz, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_punch_reminder(timestamptz, uuid, uuid, text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.finish_punch_reminder(p_id uuid, p_outcome text)
+RETURNS boolean
+LANGUAGE sql
+VOLATILE
+SET search_path = public, pg_temp
+AS $$
+  WITH done AS (
+    UPDATE public.punch_reminders
+    SET outcome = p_outcome, finished_at = now()
+    WHERE id = p_id
+      AND outcome = 'claimed'
+      AND p_outcome IN ('sent', 'no_channel', 'failed', 'held')
+    RETURNING 1
+  )
+  SELECT EXISTS (SELECT 1 FROM done);
+$$;
+
+COMMENT ON FUNCTION public.finish_punch_reminder(uuid, text) IS
+  'Writes the final outcome of a claimed punch reminder. Returns false if the row is not claimed or the outcome is not final.';
+REVOKE EXECUTE ON FUNCTION public.finish_punch_reminder(uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.finish_punch_reminder(uuid, text) TO service_role;
+
+-- ============================================================================
+-- 7. get_punch_reminder_managers
+-- ============================================================================
+-- SECURITY DEFINER: the function reads auth.users.
+CREATE OR REPLACE FUNCTION public.get_punch_reminder_managers(p_restaurant_id uuid, p_employee_id uuid)
+RETURNS TABLE (user_id uuid, email text)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT ur.user_id, u.email::text
+  FROM public.user_restaurants ur
+  JOIN auth.users u ON u.id = ur.user_id
+  WHERE ur.restaurant_id = p_restaurant_id
+    AND ur.role IN ('owner', 'manager', 'operations_manager', 'collaborator_operations_manager')
+    AND u.email IS NOT NULL
+    AND u.deleted_at IS NULL
+    -- The late employee does not get the manager message.
+    AND ur.user_id IS DISTINCT FROM (SELECT e.user_id FROM public.employees e WHERE e.id = p_employee_id);
+$$;
+
+COMMENT ON FUNCTION public.get_punch_reminder_managers(uuid, uuid) IS
+  'Users with a scheduler role for a restaurant, without the late employee.';
+REVOKE EXECUTE ON FUNCTION public.get_punch_reminder_managers(uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_punch_reminder_managers(uuid, uuid) TO service_role;
+
+-- ============================================================================
+-- 8. punch_reminder_health
+-- ============================================================================
+-- False when one of the three faults of the spec, section 6.3, is true in the
+-- last 60 minutes. It does not depend on a report from the worker, thus it
+-- also finds a worker that does not run.
+CREATE OR REPLACE FUNCTION public.punch_reminder_health(p_now timestamptz)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT NOT EXISTS (
+    -- A reminder is more than 10 minutes past its time with no ledger row.
+    -- The candidates are due in the last 60 minutes by rule.
+    SELECT 1 FROM public.get_punch_reminder_candidates(p_now, NULL) c
+    WHERE c.due_at < p_now - interval '10 minutes'
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM public.punch_reminders r
+    WHERE r.claimed_at >= p_now - interval '60 minutes'
+      AND (r.outcome IN ('failed', 'held')
+           OR (r.outcome = 'claimed' AND r.claimed_at < p_now - interval '5 minutes'))
+  );
+$$;
+
+COMMENT ON FUNCTION public.punch_reminder_health(timestamptz) IS
+  'False when a punch reminder is late, failed, held or stopped at claimed in the last 60 minutes.';
+REVOKE EXECUTE ON FUNCTION public.punch_reminder_health(timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.punch_reminder_health(timestamptz) TO service_role;
+
+-- ============================================================================
+-- 9. Notification types
+-- ============================================================================
+ALTER TABLE public.notification_channel_settings
+  DROP CONSTRAINT IF EXISTS notification_channel_settings_type_check;
+
+ALTER TABLE public.notification_channel_settings
+  ADD CONSTRAINT notification_channel_settings_type_check
+  CHECK (notification_type IN (
+    'schedule_published', 'shift_created', 'shift_modified', 'shift_deleted',
+    'open_shifts_broadcast', 'shift_trade_created', 'shift_trade_accepted',
+    'shift_trade_approved', 'shift_trade_rejected', 'shift_trade_cancelled',
+    'time_off_requested', 'time_off_approved', 'time_off_rejected',
+    'pin_reset', 'availability_reminder', 'open_shift_claim_reviewed',
+    'bank_reauth_required', 'shift_trade_reminder', 'shift_trade_unclaimed',
+    'late_clock_in', 'missed_clock_out'
+  ));
+
+COMMENT ON COLUMN public.notification_channel_settings.notification_type IS
+  'One of the 21 catalog keys in src/lib/notificationTypes.ts. Keep that list, the list in supabase/functions/_shared/resolveChannels.ts and this constraint the same.';
+
+-- ============================================================================
+-- 10. Dispatcher and cron job
+-- ============================================================================
+CREATE EXTENSION IF NOT EXISTS pg_cron;
+CREATE EXTENSION IF NOT EXISTS pg_net;
+
+CREATE OR REPLACE FUNCTION public.dispatch_punch_reminders()
+RETURNS bigint
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  -- The project URL, the same literal that the other cron jobs use.
+  c_url CONSTANT text := 'https://ncdujvdgqtaunuyigflp.supabase.co';
+  v_key text;
+BEGIN
+  v_key := NULLIF(current_setting('app.settings.service_role_key', true), '');
+
+  -- Vault fallback for hosted environments where the GUC is not set.
+  IF v_key IS NULL THEN
+    BEGIN
+      SELECT decrypted_secret INTO v_key
+      FROM vault.decrypted_secrets
+      WHERE name = 'supabase_service_role_key'
+      LIMIT 1;
+    EXCEPTION WHEN OTHERS THEN
+      v_key := NULL;
+    END;
+  END IF;
+
+  IF v_key IS NULL OR v_key = '' THEN
+    RETURN NULL;
+  END IF;
+
+  RETURN net.http_post(
+    url := c_url || '/functions/v1/punch-reminders',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer ' || v_key
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 120000
+  );
+END;
+$$;
+
+COMMENT ON FUNCTION public.dispatch_punch_reminders() IS
+  'pg_cron entry point. Calls the punch-reminders edge function with the service role key.';
+REVOKE EXECUTE ON FUNCTION public.dispatch_punch_reminders() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dispatch_punch_reminders() TO service_role;
+
+DO $$
+BEGIN
+  PERFORM cron.unschedule('punch-reminders');
+EXCEPTION WHEN OTHERS THEN
+  NULL; -- the job does not exist on a first run
+END $$;
+
+SELECT cron.schedule(
+  'punch-reminders',
+  '*/5 * * * *',
+  $$SELECT public.dispatch_punch_reminders();$$
+);

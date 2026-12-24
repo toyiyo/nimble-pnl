@@ -3193,6 +3193,35 @@ export type Database = {
           },
         ]
       }
+      feature_releases: {
+        Row: {
+          feature_key: string
+          mode: string
+          restaurant_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          feature_key: string
+          mode?: string
+          restaurant_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          feature_key?: string
+          mode?: string
+          restaurant_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feature_releases_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       financial_statement_cache: {
         Row: {
           end_date: string
@@ -5589,6 +5618,67 @@ export type Database = {
           user_id?: string
         }
         Relationships: []
+      }
+      punch_reminders: {
+        Row: {
+          claimed_at: string
+          due_at: string
+          employee_id: string
+          finished_at: string | null
+          id: string
+          kind: string
+          mode: string
+          outcome: string
+          restaurant_id: string
+          shift_id: string
+        }
+        Insert: {
+          claimed_at?: string
+          due_at: string
+          employee_id: string
+          finished_at?: string | null
+          id?: string
+          kind: string
+          mode: string
+          outcome?: string
+          restaurant_id: string
+          shift_id: string
+        }
+        Update: {
+          claimed_at?: string
+          due_at?: string
+          employee_id?: string
+          finished_at?: string | null
+          id?: string
+          kind?: string
+          mode?: string
+          outcome?: string
+          restaurant_id?: string
+          shift_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "punch_reminders_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "punch_reminders_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "punch_reminders_shift_id_fkey"
+            columns: ["shift_id"]
+            isOneToOne: false
+            referencedRelation: "shifts"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       purchase_order_lines: {
         Row: {
@@ -11951,6 +12041,18 @@ export type Database = {
         }
         Returns: Json
       }
+      claim_punch_reminder: {
+        Args: {
+          p_employee_id: string
+          p_kind: string
+          p_now: string
+          p_shift_id: string
+        }
+        Returns: {
+          id: string
+          mode: string
+        }[]
+      }
       claim_revel_sync_batch: {
         Args: { p_limit?: number }
         Returns: {
@@ -12361,6 +12463,10 @@ export type Database = {
         Returns: string
       }
       dispatch_bank_reauth_notices: { Args: never; Returns: number }
+      dispatch_punch_reminders: {
+        Args: never
+        Returns: number
+      }
       dispatch_shift_trade_reminders: { Args: never; Returns: number }
       dmetaphone: { Args: { "": string }; Returns: string }
       dmetaphone_alt: { Args: { "": string }; Returns: string }
@@ -12384,6 +12490,13 @@ export type Database = {
       fail:
         | { Args: never; Returns: string }
         | { Args: { "": string }; Returns: string }
+      feature_release_mode: {
+        Args: {
+          p_key: string
+          p_restaurant_id: string
+        }
+        Returns: string
+      }
       find_matching_rules_for_bank_transaction: {
         Args: { p_restaurant_id: string; p_transaction: Json }
         Returns: {
@@ -12419,6 +12532,13 @@ export type Database = {
       }
       findfuncs: { Args: { "": string }; Returns: string[] }
       finish: { Args: { exception_on_failure?: boolean }; Returns: string[] }
+      finish_punch_reminder: {
+        Args: {
+          p_id: string
+          p_outcome: string
+        }
+        Returns: boolean
+      }
       focus_due_sync_count: { Args: never; Returns: number }
       focus_http_request: {
         Args: {
@@ -12734,6 +12854,41 @@ export type Database = {
       get_product_cost_per_recipe_unit: {
         Args: { product_id: string }
         Returns: number
+      }
+      get_punch_reminder_candidates: {
+        Args: {
+          p_after_due_at?: string
+          p_after_kind?: string
+          p_after_shift_id?: string
+          p_limit: number
+          p_now: string
+        }
+        Returns: {
+          due_at: string
+          employee_email: string
+          employee_id: string
+          employee_name: string
+          employee_user_id: string
+          end_time: string
+          has_old_open_punch: boolean
+          kind: string
+          mode: string
+          restaurant_id: string
+          restaurant_name: string
+          shift_id: string
+          start_time: string
+          timezone: string
+        }[]
+      }
+      get_punch_reminder_managers: {
+        Args: {
+          p_employee_id: string
+          p_restaurant_id: string
+        }
+        Returns: {
+          email: string
+          user_id: string
+        }[]
       }
       get_recipe_sales_stats: {
         Args: { p_restaurant_id: string }
@@ -13494,6 +13649,33 @@ export type Database = {
           p_week_start: string
         }
         Returns: string
+      }
+      punch_reminder_due: {
+        Args: {
+          p_now: string
+          p_shift_id?: string
+        }
+        Returns: {
+          due_at: string
+          employee_email: string
+          employee_id: string
+          employee_name: string
+          employee_user_id: string
+          end_time: string
+          has_old_open_punch: boolean
+          kind: string
+          restaurant_id: string
+          restaurant_name: string
+          shift_id: string
+          start_time: string
+          timezone: string
+        }[]
+      }
+      punch_reminder_health: {
+        Args: {
+          p_now: string
+        }
+        Returns: boolean
       }
       reactivate_employee: {
         Args: {

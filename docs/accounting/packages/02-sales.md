@@ -93,8 +93,9 @@ C11 needs `post_bank_transaction_entry` of package 1.
 - Void rows are information. The sale row of a void is already gone, so the void row does not count.
 - Revel refund rows are information. The Revel subtotal already excludes them
   (`supabase/migrations/20260804090400_pos_sync_failure_visibility.sql:475`).
-- `pos_sales_day_facts` returns a `segment_id` for each row. It is NULL until package 9 supplies
-  the map. The line builder also accepts one `p_segment_id` as a default.
+- `pos_sales_day_facts` calls `resolve_segment` one time for each item. The base returns NULL.
+  The line builder also accepts one `p_segment_id` as a default. A new brand map does not make
+  a posted day due. The user action "Post now" applies it.
 
 ### Day status
 

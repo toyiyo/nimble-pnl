@@ -1,0 +1,72 @@
+/** Labels and small rules for the Sales Posting page. No data access here. */
+
+import { formatCurrency } from '@/lib/utils';
+
+export type SalesDayStatus =
+  | 'posted'
+  | 'empty'
+  | 'waiting_setup'
+  | 'waiting_difference'
+  | 'waiting_closed_month'
+  | 'error';
+
+export interface PosSalesDay {
+  sale_date: string;
+  pos_source: string;
+  status: SalesDayStatus;
+  difference: number;
+  message: string | null;
+  journal_entry_id: string | null;
+  totals: Record<string, number>;
+}
+
+export type TenderKind = 'card' | 'cash' | 'delivery' | 'gift_card' | 'discount';
+
+export const SALES_DAY_STATUS_LABELS: Record<SalesDayStatus, string> = {
+  posted: 'Posted',
+  empty: 'No sales',
+  waiting_setup: 'Needs an account',
+  waiting_difference: 'Check the difference',
+  waiting_closed_month: 'Month is closed',
+  error: 'Error',
+};
+
+export const TENDER_KIND_LABELS: Record<TenderKind, string> = {
+  card: 'Card',
+  cash: 'Cash',
+  delivery: 'Delivery partner',
+  gift_card: 'Gift card',
+  discount: 'Discount',
+};
+
+/** The status of post_card_deposits and get_deposits_categorized_as_sales. */
+export const DEPOSIT_STATUS_LABELS: Record<string, string> = {
+  posted: 'Posted',
+  ready: 'Matched to a sales day',
+  no_match: 'No match yet. Open Deposit Match',
+  before_start: 'It pays for days before the start date',
+  split: 'This deposit is split. Change it on the Banks page',
+  no_account: 'Choose the card accounts first',
+  closed_month: 'The month is closed',
+  not_found: 'The deposit does not exist',
+};
+
+const DONE: ReadonlySet<SalesDayStatus> = new Set(['posted', 'empty']);
+
+export function daysThatNeedAPerson(days: readonly PosSalesDay[]): PosSalesDay[] {
+  return days
+    .filter((day) => !DONE.has(day.status))
+    .sort((a, b) => a.sale_date.localeCompare(b.sale_date) || a.pos_source.localeCompare(b.pos_source));
+}
+
+export function differenceLabel(difference: number): string {
+  if (difference === 0) return 'Payments and sales agree';
+  const word = difference < 0 ? 'less' : 'more';
+  return `Payments are ${formatCurrency(Math.abs(difference))} ${word} than sales`;
+}
+
+/** `manual_upload` becomes `Manual upload`. */
+export function sourceLabel(source: string): string {
+  const words = source.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}

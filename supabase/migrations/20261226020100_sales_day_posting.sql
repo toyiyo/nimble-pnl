@@ -75,8 +75,8 @@ $$;
 -- ---------------------------------------------------------------------------
 
 -- One row for each sale, tax, tip, discount, fee and refund that counts.
--- account_id is the category that a person or a rule chose. segment_id is NULL
--- until package 9 supplies the map from an item to a brand.
+-- account_id is the category that a person or a rule chose. resolve_segment gives
+-- the brand of an item. Its base returns NULL. Package 9 replaces it.
 CREATE FUNCTION public.pos_sales_day_facts(p_restaurant_id uuid, p_sale_date date, p_pos_source text)
 RETURNS TABLE (kind text, sale_type text, account_id uuid, segment_id uuid, amount numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -119,13 +119,25 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
         WHEN c.item_name ~* '\mdriver\s+tips?\M' THEN 'tip'
         ELSE 'sale' END AS kind,
       c.pos_category AS sale_type,
+      -- A discount row has the name of its item after a prefix.
+      regexp_replace(c.item_name, '^(Discount|Refund) - ', '') AS item_name,
       CASE WHEN a.is_active AND a.account_type::text IN ('revenue', 'liability') THEN a.id END AS account_id,
       c.amount
     FROM counted c
     LEFT JOIN chart_of_accounts a ON a.id = c.category_id AND a.restaurant_id = p_restaurant_id
   )
-  SELECT t.kind, t.sale_type, CASE WHEN t.kind = 'sale' THEN t.account_id END, NULL::uuid, t.amount
-  FROM typed t WHERE t.kind IS NOT NULL
+  SELECT i.kind, i.sale_type, i.account_id,
+         CASE WHEN i.kind IN ('sale', 'service_charge', 'fee', 'discount', 'refund') THEN
+           resolve_segment(p_restaurant_id, COALESCE(i.account_id, CASE WHEN i.kind = 'sale'
+               THEN sales_role_account(p_restaurant_id, 'sales', i.sale_type) END),
+             p_pos_system => p_pos_source, p_item_name => i.item_name, p_pos_category => NULLIF(i.sale_type, '')) END,
+         i.amount
+  FROM (
+    -- One call of resolve_segment for each item, not for each sale.
+    SELECT t.kind, t.sale_type, t.item_name, CASE WHEN t.kind = 'sale' THEN t.account_id END AS account_id,
+           sum(t.amount) AS amount
+    FROM typed t WHERE t.kind IS NOT NULL GROUP BY 1, 2, 3, 4
+  ) i
   UNION ALL
   -- Square refunds do not reach unified_sales.
   SELECT 'refund', '', NULL, NULL, -r.amount_money

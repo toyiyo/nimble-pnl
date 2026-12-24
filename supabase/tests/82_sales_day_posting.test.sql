@@ -1,7 +1,7 @@
 -- Tests for the daily sales entry. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(60);
+SELECT plan(61);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -171,6 +171,12 @@ SELECT is(pg_temp.post('2026-03-06'), 'waiting_setup', 'a revenue account for ti
 INSERT INTO ledger_segments (id, restaurant_id, name) VALUES ('82100000-0000-0000-0000-00000000005e', '82100000-0000-0000-0000-0000000000a1', 'Test Brand');
 SELECT ok((SELECT bool_and(segment_id = '82100000-0000-0000-0000-00000000005e') FROM jsonb_to_recordset(build_pos_sales_day_lines('82100000-0000-0000-0000-0000000000a1', '2026-03-02', 'toast', '82100000-0000-0000-0000-00000000005e')->'lines') AS x(kind text, segment_id uuid) WHERE kind = 'sale'), 'the sales lines take the brand');
 SELECT ok((SELECT bool_and(segment_id IS NULL) FROM jsonb_to_recordset(build_pos_sales_day_lines('82100000-0000-0000-0000-0000000000a1', '2026-03-02', 'toast')->'lines') AS x(segment_id uuid)), 'the default brand is NULL');
+
+CREATE OR REPLACE FUNCTION public.resolve_segment(p_restaurant_id uuid, p_account_id uuid, p_transaction_id uuid DEFAULT NULL,
+  p_rule_id uuid DEFAULT NULL, p_pos_system text DEFAULT NULL, p_item_name text DEFAULT NULL, p_pos_category text DEFAULT NULL)
+RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT s.id FROM ledger_segments s WHERE s.restaurant_id = p_restaurant_id AND p_item_name = 'Lemonade' $$;
+SELECT is((SELECT sum(credit) FROM jsonb_to_recordset(build_pos_sales_day_lines('82100000-0000-0000-0000-0000000000a1', '2026-03-02', 'toast')->'lines') AS x(credit numeric, segment_id uuid) WHERE segment_id = '82100000-0000-0000-0000-00000000005e'), 20.00, 'the item map of package 9 puts one item in a brand');
 
 -- Suggested accounts and the gift card redemption account
 SELECT is((SELECT suggested_account_id FROM suggest_sales_posting_accounts('82100000-0000-0000-0000-0000000000a1') WHERE role = 'sales_tax_payable'), '82100000-0000-0000-0000-000000000021'::uuid, 'the suggestion finds the tax account by its name');

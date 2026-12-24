@@ -1196,17 +1196,15 @@ const Scheduling = () => {
                       <History className="h-3.5 w-3.5 mr-1.5" />
                       Changes
                     </Button>
-                    {canManageSchedule && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setUnpublishDialogOpen(true)}
-                        className="h-9 text-xs"
-                      >
-                        <Unlock className="h-3.5 w-3.5 mr-1.5" />
-                        Unpublish
-                      </Button>
-                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setUnpublishDialogOpen(true)}
+                      className="h-9 text-xs"
+                    >
+                      <Unlock className="h-3.5 w-3.5 mr-1.5" />
+                      Unpublish
+                    </Button>
                     {staffingSettings.open_shifts_enabled && openShiftCount > 0 && (
                       <Button
                         variant={publication?.open_shifts_broadcast_at ? 'ghost' : 'outline'}
@@ -1232,7 +1230,7 @@ const Scheduling = () => {
                       </Button>
                     )}
                   </>
-                ) : canManageSchedule && (
+                ) : (
                   <Button
                     size="sm"
                     onClick={() => setPublishDialogOpen(true)}
@@ -1265,19 +1263,17 @@ const Scheduling = () => {
                   Import
                 </Button>
 
-                {canManageSchedule && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setCopyDialogOpen(true)}
-                    disabled={shifts.length === 0}
-                    className="h-9 text-xs"
-                    aria-label="Copy week"
-                  >
-                    <Copy className="h-3.5 w-3.5 mr-1.5" />
-                    Copy Week
-                  </Button>
-                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCopyDialogOpen(true)}
+                  disabled={shifts.length === 0}
+                  className="h-9 text-xs"
+                  aria-label="Copy week"
+                >
+                  <Copy className="h-3.5 w-3.5 mr-1.5" />
+                  Copy Week
+                </Button>
 
                 <div className="h-6 w-px bg-border hidden sm:block" />
 

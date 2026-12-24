@@ -1,7 +1,7 @@
 -- Tests for manual entries, self-reversing entries and their reversal.
 -- docs/accounting/packages/05-journal-entries.md. Invented data only.
 BEGIN;
-SELECT plan(56);
+SELECT plan(60);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -93,6 +93,12 @@ SELECT is(pg_temp.bal('ac02','2026-02-28'), 0.00, 'month 2 has no expense after 
 SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_id='85000000-0000-0000-0000-0000000000e2'), 4, 'the pair and its two reversals stay');
 SELECT lives_ok($$SELECT reverse_user_journal_entry((SELECT id FROM journal_entries WHERE reference_id='85000000-0000-0000-0000-0000000000e2' AND reference_type='manual_entry' AND reverses_entry_id IS NULL),'again')$$, 'a second reversal is not an error');
 SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_id='85000000-0000-0000-0000-0000000000e2'), 4, 'a second reversal adds nothing');
+
+-- the label of the year-end entries of the accountant
+SELECT is(create_manual_journal_entry('85000000-0000-0000-0000-0000000000a1','85000000-0000-0000-0000-0000000000e7','2025-12-31','Year end',pg_temp.l(6,6),p_entry_kind => 'adjusting')->>'status', 'posted', 'the function accepts an adjusting entry');
+SELECT is((SELECT string_agg(DISTINCT entry_kind, ',') FROM journal_entries WHERE reference_id='85000000-0000-0000-0000-0000000000e7')||','||(SELECT string_agg(DISTINCT entry_kind, ',') FROM journal_entries WHERE reference_id='85000000-0000-0000-0000-0000000000e2'), 'adjusting,standard', 'only the entry that asks for it has the label');
+SELECT throws_ok($$SELECT create_manual_journal_entry('85000000-0000-0000-0000-0000000000a1','85000000-0000-0000-0000-0000000000e7','2025-12-31','Year end',pg_temp.l(6,6))$$, 'LG005', NULL, 'the same id with a different label is different content');
+SELECT throws_ok($$SELECT create_manual_journal_entry('85000000-0000-0000-0000-0000000000a1','85000000-0000-0000-0000-0000000000e8','2025-12-31','x',pg_temp.l(6,6),p_entry_kind => 'opening')$$, '22023', NULL, 'a manual entry cannot use the opening label');
 
 -- closed month
 SELECT create_manual_journal_entry('85000000-0000-0000-0000-0000000000a1','85000000-0000-0000-0000-0000000000e3','2026-04-30','April bill',pg_temp.l(20,20),true);

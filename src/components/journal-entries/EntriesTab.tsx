@@ -103,6 +103,7 @@ export function EntriesTab({ restaurantId, today, canEdit }: Readonly<TabProps>)
                   <span className="flex flex-wrap items-center gap-2 mt-1 text-[13px] text-muted-foreground">
                     {entry.entry_date}
                     <span className={badgeClass}>{entryTypeLabel(entry.reference_type)}</span>
+                    {entry.entry_kind === 'adjusting' && <span className={badgeClass}>Adjusting</span>}
                     {entryStatus(entry) !== 'Active' && <span className={badgeClass}>{entryStatus(entry)}</span>}
                   </span>
                 </span>

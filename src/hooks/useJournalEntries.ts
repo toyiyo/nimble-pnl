@@ -123,6 +123,8 @@ export interface NewJournalEntry {
   memo: string;
   lines: PostLine[];
   autoReverse: boolean;
+  /** A year-end entry of the accountant. */
+  isAdjusting: boolean;
 }
 
 export interface PostedEntry {
@@ -142,6 +144,7 @@ export function useCreateJournalEntry(restaurantId: string | undefined) {
         p_memo: entry.memo,
         p_lines: entry.lines as unknown as Json,
         p_auto_reverse: entry.autoReverse,
+        p_entry_kind: entry.isAdjusting ? 'adjusting' : 'standard',
       })),
     // A lost reply can also mean a posted entry, so an error refreshes too.
     onSettled: () => invalidateLedger(queryClient),

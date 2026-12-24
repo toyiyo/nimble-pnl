@@ -46,7 +46,8 @@ of a different system, and see who changed what.
 ### 3.1 Manual entries
 
 `create_manual_journal_entry(p_restaurant_id, p_request_id, p_entry_date, p_memo,
-p_lines, p_auto_reverse = false, p_source = 'user', p_dry_run = false) RETURNS jsonb`
+p_lines, p_auto_reverse = false, p_source = 'user', p_dry_run = false,
+p_entry_kind = 'standard') RETURNS jsonb`
 
 - `p_request_id` is a uuid that the client makes one time for each draft. It is the
   `reference_id`. There is no table of manual entries: the ledger entry is the record.
@@ -55,6 +56,8 @@ p_lines, p_auto_reverse = false, p_source = 'user', p_dry_run = false) RETURNS j
   content raises `LG005`.
 - `p_auto_reverse` posts a second entry on the first day of the next month in the
   same transaction. Its type is `auto_reversal`. The two entries post, or none.
+- `p_entry_kind` is `standard` or `adjusting`. Package 11 reads `adjusting` for the
+  year-end entries of the accountant. A self-reversing entry has no special label.
 - `p_dry_run` calls the kernel and then rolls back. The kernel is thus the only
   code that checks an entry. The connector preview uses it.
 
@@ -199,7 +202,7 @@ Vitest gives `Test Files  4 failed (4)`. Three files fail at
 | Command | Result |
 |---|---|
 | `tlc.sh all specs/tla/ledger-journal-entries` | `10/10 configs matched their EXPECT` |
-| `accounting-db.sh test '85*'` | 4 files, 171 tests, all pass |
+| `accounting-db.sh test '85*'` | 4 files, 175 tests, all pass |
 | `accounting-db.sh test` | `275 of 279 files pass` |
 | `npx vitest run` | `1151 passed \| 1 skipped` files, `15118 passed \| 2 skipped` tests |
 | `playwright` on 3 specs (journal entries, balance sheet, income statement) | `6 passed` |

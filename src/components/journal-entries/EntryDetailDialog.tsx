@@ -35,13 +35,12 @@ export function EntryDetailDialog({ restaurantId, entry, today, canEdit, onClose
 
   const isActive = !entry.reversed_by_entry_id && !entry.reverses_entry_id;
   const canReverse = canEdit && isActive && OWN_ENTRY_TYPES.includes(entry.reference_type ?? '');
-  const isPair = entry.entry_kind === 'adjusting';
   const needsDate = isClosedMonth(reverse.error);
 
   const submit = () =>
     reverse.mutate({ entryId: entry.id, reason: reason.trim(), closedMonthDate: closedMonthDate || undefined }, {
-      onSuccess: () => {
-        toast({ title: isPair ? 'The two entries are reversed' : 'Entry reversed' });
+      onSuccess: (result) => {
+        toast({ title: result.reversal_ids.length > 1 ? 'The two entries are reversed' : 'Entry reversed' });
         onClose();
       },
       onError: (error) => {
@@ -77,9 +76,8 @@ export function EntryDetailDialog({ restaurantId, entry, today, canEdit, onClose
               }}
             >
               <p className="text-[13px] text-muted-foreground">
-                {isPair
-                  ? 'This entry is one half of a pair. The two halves reverse together.'
-                  : 'The books keep this entry and add an opposite entry. The two net to zero.'}
+                The books keep this entry and add an opposite entry. The two net to zero.
+                An entry and its automatic reversal of the next month reverse together.
               </p>
               <div className="space-y-1.5">
                 <Label htmlFor="reverse-reason" className={labelClass}>Reason</Label>

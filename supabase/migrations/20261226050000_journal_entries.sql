@@ -77,13 +77,13 @@ CREATE FUNCTION public.create_manual_journal_entry(
   p_lines         jsonb,
   p_auto_reverse  boolean DEFAULT false,
   p_source        text    DEFAULT 'user',
-  p_dry_run       boolean DEFAULT false)
+  p_dry_run       boolean DEFAULT false,
+  p_entry_kind    text    DEFAULT 'standard')
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_first   journal_entries%ROWTYPE;
   v_second  journal_entries%ROWTYPE;
   v_next    date := (date_trunc('month', p_entry_date) + interval '1 month')::date;
-  v_kind    text := CASE WHEN p_auto_reverse THEN 'adjusting' ELSE 'standard' END;
   v_id      uuid;
   v_next_id uuid;
 BEGIN
@@ -96,6 +96,10 @@ BEGIN
   END IF;
   IF p_source IS NULL OR p_source NOT IN ('user', 'connector') THEN
     RAISE EXCEPTION 'The source must be user or connector' USING ERRCODE = '22023';
+  END IF;
+  -- 'adjusting' marks a year-end entry of the accountant (package 11).
+  IF p_entry_kind IS NULL OR p_entry_kind NOT IN ('standard', 'adjusting') THEN
+    RAISE EXCEPTION 'The kind must be standard or adjusting' USING ERRCODE = '22023';
   END IF;
   IF p_entry_date > CURRENT_DATE + 366 THEN
     RAISE EXCEPTION 'The date % is more than one year in the future', p_entry_date USING ERRCODE = '22023';
@@ -124,6 +128,7 @@ BEGIN
     WHERE restaurant_id = p_restaurant_id AND reference_type = 'auto_reversal'
       AND reference_id = p_request_id AND reverses_entry_id IS NULL;
     IF v_first.entry_date <> p_entry_date OR v_first.description <> btrim(p_memo)
+       OR v_first.entry_kind <> p_entry_kind
        OR (v_second.id IS NOT NULL) <> COALESCE(p_auto_reverse, false)
        OR NOT ledger_entry_has_lines(v_first.id, p_lines) THEN
       RAISE EXCEPTION 'This entry is already posted with different content' USING ERRCODE = 'LG005';
@@ -133,11 +138,11 @@ BEGIN
   END IF;
 
   v_id := post_journal_entry(p_restaurant_id, p_entry_date, btrim(p_memo), p_lines, 'manual_entry',
-                             p_request_id, '', p_source, v_kind, true);
+                             p_request_id, '', p_source, p_entry_kind, true);
   IF p_auto_reverse THEN
     v_next_id := post_journal_entry(p_restaurant_id, v_next, 'Automatic reversal: ' || btrim(p_memo),
                                     ledger_opposite_lines(p_lines), 'auto_reversal', p_request_id, '',
-                                    p_source, v_kind, true);
+                                    p_source, p_entry_kind, true);
   END IF;
   PERFORM ledger_refresh_balances(ARRAY(
     SELECT DISTINCT account_id FROM journal_entry_lines WHERE journal_entry_id = v_id));

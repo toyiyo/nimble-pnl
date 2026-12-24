@@ -28,6 +28,7 @@ export function NewEntryDialog({ restaurantId, today, onClose }: Readonly<NewEnt
   const [date, setDate] = useState(today);
   const [memo, setMemo] = useState('');
   const [autoReverse, setAutoReverse] = useState(false);
+  const [isAdjusting, setIsAdjusting] = useState(false);
   const [lines, setLines] = useState(() => [newDraftLine(), newDraftLine()]);
   const create = useCreateJournalEntry(restaurantId);
   const { toast } = useToast();
@@ -35,7 +36,7 @@ export function NewEntryDialog({ restaurantId, today, onClose }: Readonly<NewEnt
   const problems = checkDraft({ date, memo, lines });
 
   const save = () =>
-    create.mutate({ requestId, date, memo: memo.trim(), lines: toPostLines(lines), autoReverse }, {
+    create.mutate({ requestId, date, memo: memo.trim(), lines: toPostLines(lines), autoReverse, isAdjusting }, {
       onSuccess: (result) => {
         toast({
           title: result.status === 'duplicate' ? 'This entry was already posted' : 'Entry posted',
@@ -75,6 +76,13 @@ export function NewEntryDialog({ restaurantId, today, onClose }: Readonly<NewEnt
               </p>
             </div>
             <Switch id="entry-auto-reverse" checked={autoReverse} onCheckedChange={setAutoReverse} className="data-[state=checked]:bg-foreground" />
+          </div>
+          <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-border/40 bg-muted/30">
+            <div>
+              <Label htmlFor="entry-adjusting" className="text-[14px] font-medium text-foreground">Year-end adjusting entry</Label>
+              <p className="text-[13px] text-muted-foreground">Marks an entry that your accountant gave you at the end of the year.</p>
+            </div>
+            <Switch id="entry-adjusting" checked={isAdjusting} onCheckedChange={setIsAdjusting} className="data-[state=checked]:bg-foreground" />
           </div>
           {create.error && <p role="alert" className="text-[13px] text-destructive">{errorText(create.error)}</p>}
           <div className="flex flex-wrap items-center justify-end gap-3">

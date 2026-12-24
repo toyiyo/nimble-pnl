@@ -62,8 +62,8 @@ describe('the writes', () => {
   it('posts with the request id and refreshes the reports', async () => {
     db.rpc.mockResolvedValue({ data: { status: 'posted' }, error: null });
     const { result, invalidated } = setup(() => useCreateJournalEntry('r1'));
-    await act(() => result.current.mutateAsync({ requestId: 'q1', date: '2026-03-31', memo: 'Bill', lines: [], autoReverse: true }));
-    expect(db.rpc).toHaveBeenCalledWith('create_manual_journal_entry', expect.objectContaining({ p_restaurant_id: 'r1', p_request_id: 'q1', p_auto_reverse: true }));
+    await act(() => result.current.mutateAsync({ requestId: 'q1', date: '2026-03-31', memo: 'Bill', lines: [], autoReverse: true, isAdjusting: true }));
+    expect(db.rpc).toHaveBeenCalledWith('create_manual_journal_entry', expect.objectContaining({ p_restaurant_id: 'r1', p_request_id: 'q1', p_auto_reverse: true, p_entry_kind: 'adjusting' }));
     expect(invalidated()).toEqual(expect.arrayContaining(['journal-entries', 'balance-sheet', 'income-statement', 'trial-balance', 'chart-of-accounts', 'ledger-history']));
   });
   it('refreshes the list after an error, because the reply can be lost', async () => {

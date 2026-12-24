@@ -672,7 +672,8 @@ describe('Permission Regression Snapshots', () => {
 
   it('collaborator roles should have focused capabilities', () => {
     // Collaborators should have limited, scoped access
-    expect(ROLE_CAPABILITIES['collaborator_accountant'].length).toBeLessThan(22);
+    // 23 with view:assets and edit:assets, which user_has_capability already grants.
+    expect(ROLE_CAPABILITIES['collaborator_accountant'].length).toBeLessThan(24);
     expect(ROLE_CAPABILITIES['collaborator_inventory'].length).toBeLessThan(14);
     expect(ROLE_CAPABILITIES['collaborator_chef'].length).toBeLessThan(12);
   });

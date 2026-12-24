@@ -32,6 +32,11 @@ Model: `specs/tla/ledger-sales-day/`.
 | C24 | Two registers with sales on one day wait until the owner selects. | `82_sales_review` |
 | C25 | The owner sees each deposit that cannot post, with the reason and the amounts. | `82_card_deposit_life`, `82_sales_review` |
 | C26 | A repair needs the owner and the token of its preview (`LG043`). | `82_sales_review` |
+| C27 | A new card account applies to new days. A deposit clears the account that its sales day used. | `82_card_deposit_review`, TLC `SameAccount` |
+| C28 | A line that waits is on the list of the owner. When the wait ends, the rule sweep reads the line again. | `82_card_deposit_review`, TLC `NoSilentWait`, `NoLostLine` |
+| C29 | Cron does not post again after a person clears the category. | `82_card_deposit_review`, TLC `PersonAndCloseStay` |
+| C30 | The books follow the register choice, also when the poster runs at the same time. | `82_card_deposit_review`, TLC `BooksFollowChoice` |
+| C31 | A sales day with a reconciled line does not change. | `82_card_deposit_review` |
 | C14 | A user of a different restaurant, a staff member and an anonymous caller cannot post, approve or read the queue. | `82_sales_access` |
 
 C11 needs `post_bank_transaction_entry` of package 1.
@@ -121,7 +126,7 @@ not change an account that the owner chose. The owner can change the account on 
 
 ### Day status
 
-`posted`, `empty`, `not_selected`, `waiting_source`, `waiting_setup`, `waiting_acceptance`, `waiting_difference`, `waiting_closed_month`, `error`.
+`posted`, `empty`, `not_selected`, `waiting_source`, `waiting_setup`, `waiting_acceptance`, `waiting_difference`, `waiting_reconciled`, `waiting_closed_month`, `error`.
 A waiting day keeps its old entry. The screen shows both.
 
 ### Two registers on one day
@@ -168,7 +173,15 @@ switch for each register. A register that is off reverses its old entries. A new
   agree. When they do not agree, it deletes the link and sets `released`.
 - The refresh and the poster of one restaurant use one advisory lock. Without it, a refresh can delete a match
   between the read and the commit of the poster. TLC found this case (`CardDepositLife_NoMatchLock`).
-- A bank rule and the AI leave a line that fits an open sales day, or that no refresh read yet (1 day at most).
+- **The account.** A posted day keeps its card account while that account is active. The deposit uses the account of
+  its day. The comparison reads the amounts and that account, not the fee account and not the brand.
+- **A choice of a person.** When a person clears the category, or `automation_hold` is set, cron leaves the line. The list shows it with a button.
+- **The register choice.** A deposit does not post when its register is off, or when its day waits for the choice. When the
+  sales day reverses, the deposit reverses too.
+- **What cron reads.** Triggers set `needs_check` when the match, the sales day or the bank line changes. Cron reads only these rows.
+- A bank rule and the AI leave a line that fits an open sales day, or that no refresh read yet (1 day at most). They
+  also leave a line whose entry reversed. A line for days before the start does not wait. When the wait ends, the refresh clears
+  `rules_evaluated_at`, so that the rule sweep reads the line again.
   The cron job can replace a category that a rule or the AI set. This needs one new condition in two functions of package 1.
 - Two deposits can pay one day. A deposit that is reconciled or in a closed month keeps its fee. The others take the rest.
 - "Card deposits to check" on the "Deposits" tab shows each deposit that needs the owner.
@@ -195,6 +208,9 @@ A match that a person made stays, but its difference can change. The refresh mak
 automatic matches again, but it keeps the match of a posted deposit. Two limits apply before the confirmed repair of old days: an old Toast refund is still 100
 times too small, and an old Focus day still has its open checks. When no payment of a day stays,
 the refresh does not change its old expected amount.
+
+**A refund on a day with no card sales.** Such a day has a negative amount, and the processor takes it from the next
+deposit. So the next day with enough sales takes the refund, and the refund day shows 0.00.
 
 ### Gift Card Redemptions
 
@@ -458,3 +474,18 @@ Tests that changed, with the reason:
 | `npx vitest run` | `1179 passed, 1 skipped (1180)` files, `15316 passed, 2 skipped (15318)` tests |
 | `tlc.sh all specs/tla/ledger-card-deposit` | `7/7 configs matched their EXPECT` |
 | 6 rounds: the cron job and two users post 30 new days at the same time | 30 entries in each round, no deadlock |
+
+### After the second review of the deposits
+
+Models: `specs/tla/ledger-card-deposit` 13 of 13 and `specs/tla/ledger-sales-day` 9 of 9 configs as expected.
+
+Red: 27 tests of `82_card_deposit_review` failed on the old code, and 2 stopped with an error. Green: 36 of 36.
+
+| Check with real sessions | Old code | New code |
+|---|---|---|
+| Cron run with 7,300 posted deposits and no change | 14,194 ms | 7 ms |
+| Cron run with 14 changed deposits | 15,209 ms | 88 ms |
+| The owner turns a register off while the poster runs (2 cases) | the entry stays in 2 of 2 | the entry reverses in 2 of 2 |
+| 25 match refreshes against 400 batches of bank line locks | 38 deadlocks | 0 |
+
+Tests that changed: three assertions of `82_card_deposits` stated that cron posts again after a person clears the category.

@@ -71,7 +71,79 @@ Details that a caller must know:
 A batch must lock all its rows first. If it takes the period between two rows,
 it can deadlock with a close (counterfactual `PeriodBeforeRows`).
 
-### 3.2 Model
+### 3.2 The writers (migration `20261226011000`)
+
+One function builds the category lines: `ledger_category_lines`. Categorize,
+split, the rule sweep, the expense match, the connector and the repair use it.
+So the page and the connector produce the same entry by construction.
+
+| Writer | Change |
+|---|---|
+| `categorize_bank_transaction` (5 arguments) | A category change reverses the entry and posts a new one. A split line can get one category |
+| `categorize_bank_transaction` (3 arguments) | The same entry. It refuses a split and a transfer, because a background job calls it |
+| `split_bank_transaction`, `categorize_bank_transaction_split` | The parts must match to the cent. Local date |
+| `bulk_categorize_bank_transactions` | New argument `p_source` (`user`, `ai`, `connector`). It locks all lines first |
+| Rule sweep | A percentage rule gives the last cents to the largest part. It does not change a transfer |
+| `mark_as_transfer` | One entry with the outflow line as its reference. Each side uses `ledger_account_for_bank` |
+| Expense match and its undo | The undo reverses the entry. It does not delete it |
+| `set_opening_balance` (new) | One line for each bank. The browser writes nothing |
+| `apply_reconciliation_adjustment` | One line for each bank. A zero adjustment posts no entry |
+| `post_asset_depreciation` | Whole cents. The last month takes the rest. An overlap is refused |
+
+The opening balance uses the role `opening_balance_equity`. Until package 5 sets
+that role, it uses account `3000`, as `ledger_account_for_bank` does with `1000`.
+
+### 3.3 Delete, exclude and undo
+
+A `BEFORE DELETE` trigger on `bank_transactions` reverses the entries. It covers
+the RPCs, a direct delete, a job and the cascade. A trigger on `connected_banks`
+does the whole bank in one step. A restaurant delete skips both, because the
+ledger goes away too.
+
+The delete of one side of a transfer reverses the transfer. The other side goes
+back to For Review. The foreign key `transfer_pair_id` is now `ON DELETE SET NULL`.
+
+`uncategorize_bank_transaction` (new) undoes a category, a split or a transfer.
+
+**What the user sees for a closed month.** Nothing changes, and the message is:
+
+| Action | Message |
+|---|---|
+| Categorize | `Cannot categorize transaction in closed fiscal period. The date 2020-01-15 is in a closed fiscal period` |
+| Split | `Cannot split transaction in closed fiscal period. ...` |
+| Transfer | `Cannot record a transfer in closed fiscal period. ...` |
+| Delete | `Cannot delete a transaction in closed fiscal period. ...` |
+| Exclude | `Cannot exclude a transaction in closed fiscal period. ...` |
+| Bulk categorize | The line is in the "skipped" list, with the reason `closed_period` |
+| Bank disconnect with "delete the data" | The lines of the closed month stay. The dialog and the reply say so |
+
+### 3.4 The database rules (migrations `20261226012000` and `20261226013000`)
+
+- A deferred constraint trigger checks each entry at commit: two or more lines,
+  debits equal credits, and the header has the same totals.
+- `journal_entry_lines_one_side` is `NOT VALID`. It checks new rows only, so an
+  old row does not block the migration.
+- Clients can read the two ledger tables. They cannot write them.
+- The access check is now in each function that posts, and also in
+  `split_asset`, `rebuild_account_balances`, `check_reconciliation_boundary` and
+  eight functions that write sales or daily results. The anonymous role lost
+  `EXECUTE` on all of them.
+
+### 3.5 The check and the repair (migration `20261226014000`)
+
+`get_ledger_check(restaurant_id)` is for owners. It lists six faults: `no_entry`,
+`bank_line_gone`, `not_balanced`, `more_than_one_entry`, `entry_without_category`
+and `category_differs`. The last two are not in the plan. The older split undo
+and the older connector make them. The page is
+Financial Statements, "Check ledger". It shows the repair preview too.
+
+`repair_ledger(restaurant_id, rows, confirm = false)` takes those rows. The
+default is a preview, and a preview writes nothing. The app never sends
+`confirm = true`. The repair skips a closed month. It asks for a person when the
+data does not say what is correct: a reconciled line, an inactive category, or a
+manual entry.
+
+### 3.6 Model
 
 `specs/tla/ledger-bank-posting/BankPosting.tla`, ten configs, all as expected:
 
@@ -163,3 +235,28 @@ Error: Failed to resolve import "../../supabase/functions/_shared/accounting/del
 TypeError: Cannot read properties of undefined (reading 'select')
 ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
 ```
+
+## 5. Old tests that change
+
+| Test | Change | Reason |
+|---|---|---|
+| `22_bulk_categorize_bank_transactions`, test 10 | It checks for one active `bank_transaction` entry on the new category, not for a `RECLASS-` entry | Rule 4 |
+| `23_backfill_bank_transaction_journal_entries` | The same fixtures and row rules run on `repair_ledger`. The four result tests use its result shape | The repair replaces the backfill |
+| `66_categorize_local_entry_day`, heal | It reads the active entry | The old entry stays, with a reversal |
+| `69_auto_link_pending_outflows`, scenarios 21 and 23 | It counts active entries, and it expects no `RECLASS-` entry | Rule 4 |
+| `70_unlink_pending_outflow`, full revert | It counts active entries | The undo reverses the entry |
+| `70_unlink_pending_outflow`, scenario E | The setup clears the user claims before the sweep | The setup only. The sweep runs as a job, and the kernel now checks a signed-in user |
+| `23_asset_quantity` | The setup gives the test user a role | The setup only. `split_asset` checks the access |
+| `useCalculateOpeningBalance.test.ts` | It checks the call of `set_opening_balance` | The browser writes nothing. `81_other_posting` has the date and amount tests |
+| `useRevertSplit.rulesEvaluatedAt.test.tsx` | It checks the call of `uncategorize_bank_transaction` | `81_bank_line_removal` checks `rules_evaluated_at` |
+| `highVolumeQueryGuard.test.ts` | One file leaves the allowlist | The guard asks for it |
+
+## 6. Notes for other packages
+
+- **Package 4.** "Mark as transfer" for many lines (`src/hooks/useBulkTransactionActions.tsx`,
+  `useBulkMarkAsTransfer`) writes `is_transfer` directly. It posts no entry, and it
+  keeps the entry of the old category. The import code writes a random
+  `transfer_pair_id` (`src/hooks/useBankStatementImport.tsx:819-821`), which the foreign
+  key refuses, and the code ignores that error.
+- **Package 6.** The reconciliation adjustment counts only the older lines that have
+  a category at that time. An older line that gets a category later is not in it.

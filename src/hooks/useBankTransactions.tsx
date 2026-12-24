@@ -625,32 +625,13 @@ export function useRevertBankTransactionSplit() {
 
   return useMutation({
     mutationFn: async ({ transactionId }: { transactionId: string }) => {
-      // Delete child splits
-      const { error: deleteSplitsError } = await supabase
-        .from('bank_transaction_splits')
-        .delete()
-        .eq('transaction_id', transactionId);
+      // One SQL function deletes the splits, reverses the ledger entry and
+      // puts the transaction back in For Review.
+      const { error } = await supabase.rpc('uncategorize_bank_transaction', {
+        p_transaction_id: transactionId,
+      });
 
-      if (deleteSplitsError) throw deleteSplitsError;
-
-      // Update parent to mark as not split
-      // rules_evaluated_at: reverting a split flips is_categorized/category_id
-      // without touching any of the negative-cache trigger's watched columns
-      // (description/amount/supplier_id), so the row would otherwise stay
-      // stamped at its pre-revert watermark and never re-enter the sweep's
-      // candidate set. Reset it explicitly so the row gets re-evaluated.
-      const { error: updateError } = await supabase
-        .from('bank_transactions')
-        .update({
-          is_split: false,
-          is_categorized: false,
-          category_id: null,
-          rules_evaluated_at: '-infinity',
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', transactionId);
-
-      if (updateError) throw updateError;
+      if (error) throw error;
 
       return { success: true };
     },

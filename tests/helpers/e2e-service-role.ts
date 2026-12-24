@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { Database } from '../../src/integrations/supabase/types';
+import type { Database, Json } from '../../src/integrations/supabase/types';
 import type { SubscriptionTier, SubscriptionStatus } from '@/lib/subscriptionPlans';
 
 export type { SubscriptionTier, SubscriptionStatus };
@@ -258,4 +258,33 @@ export async function runAutoLinkPendingOutflows(
     linkedCount: row?.linked_count ?? 0,
     candidateCount: row?.candidate_count ?? 0,
   };
+}
+
+export interface SeedJournalLine {
+  account_id: string;
+  debit?: number;
+  credit?: number;
+}
+
+/**
+ * Post one balanced journal entry as the service role. Only the kernel
+ * function `post_journal_entry` writes the ledger, and clients cannot call it
+ * (supabase/migrations/20261225100000_ledger_kernel.sql).
+ */
+export async function postSeedJournalEntry(
+  restaurantId: string,
+  entryDate: string,
+  description: string,
+  lines: SeedJournalLine[]
+): Promise<void> {
+  const { error } = await getServiceRoleClient().rpc('post_journal_entry', {
+    p_restaurant_id: restaurantId,
+    p_entry_date: entryDate,
+    p_description: description,
+    p_lines: lines as unknown as Json,
+    p_reference_type: 'e2e_seed',
+  });
+  if (error) {
+    throw new Error(`Failed to seed a journal entry: ${error.message}`);
+  }
 }

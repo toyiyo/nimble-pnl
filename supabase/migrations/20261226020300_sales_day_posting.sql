@@ -104,7 +104,7 @@ $$;
 
 -- One row for each sale, tax, tip, discount, fee and refund that counts.
 -- account_id is the category that a person or a rule chose. resolve_segment gives
--- the brand of an item. Its base returns NULL. Package 9 replaces it.
+-- the brand of an item. A restaurant with no brands gets NULL.
 CREATE FUNCTION public.pos_sales_day_facts(p_restaurant_id uuid, p_sale_date date, p_pos_source text)
 RETURNS TABLE (kind text, sale_type text, account_id uuid, segment_id uuid, amount numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -159,8 +159,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   )
   SELECT i.kind, i.sale_type, i.account_id,
          CASE WHEN i.kind IN ('sale', 'service_charge', 'fee', 'delivery_markup', 'discount', 'refund') THEN
-           resolve_segment(p_restaurant_id, COALESCE(i.account_id, CASE WHEN i.kind = 'sale'
-               THEN sales_role_account(p_restaurant_id, 'sales', i.sale_type) END),
+           -- resolve_segment gives no brand without an account, so each kind has one.
+           resolve_segment(p_restaurant_id, COALESCE(i.account_id, CASE i.kind
+               WHEN 'sale'     THEN sales_role_account(p_restaurant_id, 'sales', i.sale_type)
+               WHEN 'discount' THEN sales_role_account(p_restaurant_id, 'discounts')
+               WHEN 'refund'   THEN sales_role_account(p_restaurant_id, 'refunds')
+               ELSE sales_role_account(p_restaurant_id, 'sales', i.kind) END),
              p_pos_system => p_pos_source, p_item_name => i.item_name, p_pos_category => NULLIF(i.sale_type, '')) END,
          -- The manual sale form writes a discount as a positive amount.
          CASE WHEN i.kind IN ('discount', 'refund') THEN -abs(i.amount) ELSE i.amount END
@@ -708,7 +712,8 @@ CREATE FUNCTION public.save_sales_posting_settings(
   p_restaurant_id uuid, p_start_date date, p_difference_limit numeric DEFAULT 5.00)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
-  v_old date;
+  v_old  date;
+  v_tips uuid;
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'edit:chart_of_accounts');
   -- The settings start entries, so the person must also be able to post.
@@ -744,6 +749,17 @@ BEGIN
   FROM unified_sales us
   WHERE us.restaurant_id = p_restaurant_id AND us.sale_date >= p_start_date
     AND (v_old IS NULL OR us.sale_date < v_old);
+
+  -- Payroll also reads this role, and stops without it (LG007). Use the account that
+  -- the name suggests, or add one. The owner can change it on the Accounts tab.
+  IF v_old IS NULL AND sales_role_account(p_restaurant_id, 'tips_payable') IS NULL THEN
+    SELECT s.suggested_account_id INTO v_tips FROM suggest_sales_posting_accounts(p_restaurant_id) s WHERE s.role = 'tips_payable';
+    IF v_tips IS NULL THEN
+      PERFORM add_sales_posting_account(p_restaurant_id, 'tips_payable');
+    ELSE
+      PERFORM save_sales_posting_account(p_restaurant_id, 'tips_payable', '', v_tips);
+    END IF;
+  END IF;
 
   PERFORM log_ledger_event(p_restaurant_id, 'settings_changed', 'sales_posting_settings', NULL,
     CASE WHEN v_old IS NOT NULL THEN jsonb_build_object('start_date', v_old) END,

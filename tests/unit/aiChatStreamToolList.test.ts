@@ -52,6 +52,12 @@ describe('ai-chat-stream prompt names the new tools and the rules', () => {
     expect(prompt).toMatch(/Never call line items orders/);
   });
 
+  it('names the order count path of each sales tool', () => {
+    expect(prompt).toMatch(/get_sales_summary: order_count/);
+    expect(prompt).toMatch(/get_daily_sales_totals: summary\.total_orders, or daily_totals\[\]\.orders/);
+    expect(prompt).toMatch(/get_kpis: revenue\.order_count/);
+  });
+
   it('names get_item_sales for item and modifier sales', () => {
     expect(prompt).toMatch(/get_item_sales/);
   });

@@ -5,6 +5,7 @@ import { previewRows, MAX_PREVIEW_ROWS, MAX_VALUE_LENGTH } from '@/lib/aiWritePr
 import type { PendingWrite } from '@/types/ai-chat';
 
 const write = (overrides: Partial<PendingWrite> = {}): PendingWrite => ({
+  key: 'msg_a:call_p',
   callId: 'call_p',
   toolName: 'delete_time_punch',
   args: { punch_id: 'p-1', reason: 'Duplicate' },
@@ -35,6 +36,18 @@ describe('previewRows', () => {
     const [row] = previewRows(write({ args: { note: long }, result: { ok: true, data: {} } }));
     expect(row.value).toHaveLength(MAX_VALUE_LENGTH + 1);
     expect(row.value.endsWith('…')).toBe(true);
+  });
+
+  it.each([
+    ['an empty string', '', ''],
+    ['null', null, 'null'],
+    ['zero', 0, '0'],
+    ['a negative number', -12.5, '-12.5'],
+  ])('gives the exact text for %s', (_name, value, text) => {
+    expect(previewRows(write({ args: { note: value }, result: { ok: true, data: { delta: value } } }))).toEqual([
+      { label: 'Note', value: text },
+      { label: 'Delta', value: text },
+    ]);
   });
 
   it('accepts a result with no data object', () => {
@@ -69,7 +82,7 @@ describe('WritePreviewCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve Delete time punch' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel Delete time punch' }));
 
-    expect(onApprove).toHaveBeenCalledWith('call_p');
-    expect(onCancel).toHaveBeenCalledWith('call_p');
+    expect(onApprove).toHaveBeenCalledWith('msg_a:call_p');
+    expect(onCancel).toHaveBeenCalledWith('msg_a:call_p');
   });
 });

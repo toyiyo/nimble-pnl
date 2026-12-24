@@ -77,4 +77,6 @@ functions.
 
 `npm run test`, `npm run test:db` (needs local Supabase; Docker exists, the CLI
 comes from `npx supabase`), `npm run typecheck`, `npm run lint`, `npm run build`.
-E2E: justified exception (the chat needs a live LLM).
+E2E: run `npm run test:e2e`. The chat specs in `tests/e2e/ai-chat.spec.ts`
+mock the stream and the tool endpoints, so they do not need a live LLM. They
+include the Approve card. A test against a live model is out of scope.

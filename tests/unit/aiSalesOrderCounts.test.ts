@@ -52,6 +52,26 @@ describe('summarizeDailySales', () => {
     expect(result.days[0].orders).toBe(0);
   });
 
+  it('keeps undefined numeric values as 0', () => {
+    const result = summarizeDailySales([
+      { sale_date: '2026-12-19', total_revenue: undefined, transaction_count: undefined, order_count: undefined },
+    ]);
+    expect(result.days).toEqual([{ date: '2026-12-19', revenue: 0, orders: 0, items_sold: 0 }]);
+    expect(result.total_revenue).toBe(0);
+    expect(result.total_orders).toBe(0);
+    expect(result.total_items_sold).toBe(0);
+  });
+
+  it('keeps negative daily revenue in the total', () => {
+    const result = summarizeDailySales([
+      { sale_date: '2026-12-18', total_revenue: '-40.25', transaction_count: 1, order_count: 1 },
+      { sale_date: '2026-12-19', total_revenue: 100, transaction_count: 3, order_count: 2 },
+    ]);
+    expect(result.days[0].revenue).toBe(-40.25);
+    expect(result.total_revenue).toBeCloseTo(59.75, 2);
+    expect(result.total_orders).toBe(3);
+  });
+
   it('throws when a row has no order_count key (migration not applied)', () => {
     expect(() =>
       summarizeDailySales([

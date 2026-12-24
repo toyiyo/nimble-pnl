@@ -128,6 +128,7 @@ function renderPanel() {
 }
 
 const PENDING: PendingWrite = {
+  key: 'msg_a:call_p',
   callId: 'call_p',
   toolName: 'delete_time_punch',
   args: { punch_id: 'p-1' },
@@ -152,7 +153,7 @@ describe('AiChatPanel write preview card', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve Delete time punch' }));
 
-    expect(spies.approveWrite).toHaveBeenCalledWith('call_p');
+    expect(spies.approveWrite).toHaveBeenCalledWith('msg_a:call_p');
   });
 
   it('sends a click on Cancel to cancelWrite', () => {
@@ -160,7 +161,7 @@ describe('AiChatPanel write preview card', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel Delete time punch' }));
 
-    expect(spies.cancelWrite).toHaveBeenCalledWith('call_p');
+    expect(spies.cancelWrite).toHaveBeenCalledWith('msg_a:call_p');
   });
 
   it('does not show the card while a turn streams', () => {

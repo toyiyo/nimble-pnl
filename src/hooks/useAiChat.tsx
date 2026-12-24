@@ -22,9 +22,9 @@ export interface UseAiChatReturn {
   /** Write previews of the last turn that the user did not approve or cancel. */
   pendingWrites: readonly PendingWrite[];
   /** Approves one previewed write and sends "Approve: <tool title> (<arguments>)". */
-  approveWrite: (callId: string) => Promise<void>;
+  approveWrite: (key: string) => Promise<void>;
   /** Hides one preview card and sends "Cancel: <tool title> (<arguments>)". */
-  cancelWrite: (callId: string) => Promise<void>;
+  cancelWrite: (key: string) => Promise<void>;
 }
 
 /** Maximum number of stream requests in one turn. Round 1 counts. */
@@ -267,6 +267,11 @@ function successfulResult(message: ChatMessage | undefined): PendingWrite['resul
   }
 }
 
+/** True when a tool result is a write preview: the server sets preview: true. */
+function isPreviewData(data: unknown): boolean {
+  return Boolean(data) && typeof data === 'object' && (data as { preview?: unknown }).preview === true;
+}
+
 /**
  * Gives the successful write previews of the last assistant turn. The last
  * assistant turn is the rows after the last typed user row. A user row in
@@ -286,18 +291,22 @@ export function lastTurnWritePreviews(
   });
   const turn = history.slice(lastUser + 1);
   const previews: PendingWrite[] = [];
-  for (const m of turn) {
-    if (m.role !== 'assistant') continue;
+  turn.forEach((m, i) => {
+    if (m.role !== 'assistant') return;
     for (const call of m.tool_calls ?? []) {
       const name = call.function?.name;
       if (!name || !isWriteTool(name) || !liveCallIds.has(call.id)) continue;
       const args = parseToolArguments(call.function.arguments);
-      if (!args || !args.preview) continue;
-      const result = successfulResult(turn.find((t) => t.role === 'tool' && t.tool_call_id === call.id));
-      if (!result) continue;
-      previews.push({ callId: call.id, toolName: name, args: stripControlKeys(args), result });
+      if (!args || args.confirmed) continue;
+      // The result of this call is the first tool row with its id after this
+      // assistant row. A later response can use the same id again.
+      const result = successfulResult(turn.slice(i + 1).find((t) => t.role === 'tool' && t.tool_call_id === call.id));
+      // The server gives a preview for a write call with no confirm, also when
+      // the call has no preview flag. The result then has preview: true.
+      if (!result || !(args.preview || isPreviewData(result.data))) continue;
+      previews.push({ key: `${m.id}:${call.id}`, callId: call.id, toolName: name, args: stripControlKeys(args), result });
     }
-  }
+  });
   return previews;
 }
 
@@ -440,7 +449,8 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
           if (!approved) return CONFIRMATION_REQUIRED_RESULT;
           // One preview approves one write.
           keys?.delete(key);
-        } else if (args?.preview) {
+        } else {
+          // A write call with no confirm gives a preview, also with no preview flag.
           roundPreviews.add(name);
         }
       }
@@ -719,7 +729,7 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
     () =>
       isStreaming
         ? NO_PENDING_WRITES
-        : lastTurnWritePreviews(messages, liveCallIdsRef.current, answerIdsRef.current).filter((w) => !handledWriteIds.has(w.callId)),
+        : lastTurnWritePreviews(messages, liveCallIdsRef.current, answerIdsRef.current).filter((w) => !handledWriteIds.has(w.key)),
     [messages, handledWriteIds, isStreaming]
   );
 
@@ -731,11 +741,11 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
 
   /** Marks a preview card as handled and sends the answer of the user. */
   const answerWrite = useCallback(
-    async (callId: string, answer: WriteAnswer) => {
+    async (cardKey: string, answer: WriteAnswer) => {
       if (isStreamingRef.current) return;
-      const write = pendingWritesRef.current.find((w) => w.callId === callId);
+      const write = pendingWritesRef.current.find((w) => w.key === cardKey);
       if (!write) return;
-      setHandledWriteIds((prev) => new Set(prev).add(callId));
+      setHandledWriteIds((prev) => new Set(prev).add(cardKey));
       const key = writePayloadKey(write.args);
       // One click approves one write: this key, for this tool.
       const approvals = new Map<string, Set<string>>(
@@ -752,7 +762,7 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
       if (approvals.get(write.toolName)?.has(key)) {
         setHandledWriteIds((prev) => {
           const next = new Set(prev);
-          next.delete(callId);
+          next.delete(cardKey);
           return next;
         });
       }
@@ -760,8 +770,8 @@ export function useAiChat({ restaurantId }: UseAiChatOptions): UseAiChatReturn {
     [sendTurn]
   );
 
-  const approveWrite = useCallback((callId: string) => answerWrite(callId, 'Approve'), [answerWrite]);
-  const cancelWrite = useCallback((callId: string) => answerWrite(callId, 'Cancel'), [answerWrite]);
+  const approveWrite = useCallback((key: string) => answerWrite(key, 'Approve'), [answerWrite]);
+  const cancelWrite = useCallback((key: string) => answerWrite(key, 'Cancel'), [answerWrite]);
 
   const abortStream = useCallback(() => {
     abortControllerRef.current?.abort(new DOMException('The user stopped the response.', 'AbortError'));

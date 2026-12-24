@@ -11,8 +11,8 @@ import { writeToolTitle } from '@/lib/aiWriteToolTitle';
 
 interface WritePreviewCardProps {
   write: PendingWrite;
-  onApprove: (callId: string) => void;
-  onCancel: (callId: string) => void;
+  onApprove: (key: string) => void;
+  onCancel: (key: string) => void;
 }
 
 /**
@@ -66,7 +66,7 @@ export const WritePreviewCard = memo(function WritePreviewCard({
         <Button
           type="button"
           variant="ghost"
-          onClick={() => onCancel(write.callId)}
+          onClick={() => onCancel(write.key)}
           aria-label={`Cancel ${title}`}
           className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
         >
@@ -74,7 +74,7 @@ export const WritePreviewCard = memo(function WritePreviewCard({
         </Button>
         <Button
           type="button"
-          onClick={() => onApprove(write.callId)}
+          onClick={() => onApprove(write.key)}
           aria-label={`Approve ${title}`}
           className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
         >

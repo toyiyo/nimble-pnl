@@ -330,7 +330,7 @@ export function AiChatPanel() {
                       <div className="space-y-3">
                         {pendingWrites.map((write) => (
                           <WritePreviewCard
-                            key={write.callId}
+                            key={write.key}
                             write={write}
                             onApprove={approveWrite}
                             onCancel={cancelWrite}

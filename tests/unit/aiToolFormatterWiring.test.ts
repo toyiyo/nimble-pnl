@@ -46,7 +46,25 @@ describe('ai-execute-tool uses aiToolFormatters', () => {
   });
 
   it('types the fetchDailySalesSummary client, not any', () => {
-    expect(src).toMatch(/async function fetchDailySalesSummary\(\s*supabase: Parameters<typeof fetchNetSales>\[0\]/);
+    expect(src).toMatch(/async function fetchDailySalesSummary\(\s*supabase: ReturnType<typeof createClient>/);
+  });
+
+  it('reads every page of get_daily_sales_totals, so max_rows does not cut a long range', () => {
+    const body = src.slice(src.indexOf('async function fetchDailySalesSummary('), src.indexOf('async function fetchItemsSoldCount('));
+    expect(body).toMatch(/fetchAllRows<DailySalesTotalsRow>/);
+    expect(body).toMatch(/\.range\(from, to\)/);
+    expect(body).toMatch(/paged\.capped/);
+  });
+
+  it('counts items sold as original sale items, not split children', () => {
+    const start = src.indexOf('async function fetchItemsSoldCount(');
+    const body = src.slice(start, src.indexOf('\n}\n', start));
+    expect(body).toMatch(/count: 'exact', head: true/);
+    expect(body).toMatch(/\.is\('parent_sale_id', null\)/);
+    expect(body).toMatch(/\.or\('item_type\.is\.null,item_type\.eq\.sale'\)/);
+    expect(src).toMatch(/items_sold_count: itemsSold,/);
+    expect(src).toMatch(/items_sold_count: currentItemsSold,/);
+    expect(src).not.toMatch(/items_sold_count: dailySales\.total_items_sold/);
   });
 
 });

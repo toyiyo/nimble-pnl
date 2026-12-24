@@ -322,10 +322,22 @@ describe('useAiChat', () => {
       });
     }
 
+    /** The card key of one preview call, or the call id when no card has it. */
+    function cardKey(result: { current: ReturnType<typeof useAiChat> }, callId: string): string {
+      return result.current.pendingWrites.find((w) => w.callId === callId)?.key ?? callId;
+    }
+
     /** Clicks Approve on the card of one preview call. */
     async function approve(result: { current: ReturnType<typeof useAiChat> }, callId: string) {
       await act(async () => {
-        await result.current.approveWrite(callId);
+        await result.current.approveWrite(cardKey(result, callId));
+      });
+    }
+
+    /** Clicks Cancel on the card of one preview call. */
+    async function cancel(result: { current: ReturnType<typeof useAiChat> }, callId: string) {
+      await act(async () => {
+        await result.current.cancelWrite(cardKey(result, callId));
       });
     }
 
@@ -456,6 +468,7 @@ describe('useAiChat', () => {
 
       expect(result.current.pendingWrites).toEqual([
         {
+          key: expect.stringMatching(/:call_p$/),
           callId: 'call_p',
           toolName: WRITE_TOOL,
           args: { ids: ['a', 'b'], category_id: 'c1' },
@@ -515,9 +528,7 @@ describe('useAiChat', () => {
 
       await previewTurn(result);
       expect(result.current.pendingWrites).toHaveLength(1);
-      await act(async () => {
-        await result.current.cancelWrite('call_p');
-      });
+      await cancel(result, 'call_p');
 
       expect(result.current.pendingWrites).toEqual([]);
       expect(streamBodies[2].messages.at(-1)).toEqual({
@@ -582,11 +593,55 @@ describe('useAiChat', () => {
       const { result } = renderChat();
 
       await previewTurn(result);
-      await act(async () => {
-        await result.current.cancelWrite('call_p');
-      });
+      await cancel(result, 'call_p');
 
       expect(result.current.pendingWrites).toEqual([]);
+    });
+
+    it('shows a card for a server preview of a call with no preview flag', async () => {
+      toolResponder = () => jsonResponse(200, { ok: true, data: { preview: true, preview_token: 'tok', count: 2 } });
+      streamResponder = (n) =>
+        n === 1
+          ? sseResponse([start(), toolCall('call_p', WRITE_TOOL, { category_id: 'c1' }), end()])
+          : sseResponse([start(), delta('Please approve.'), end()]);
+      const { result } = renderChat();
+
+      await previewTurn(result);
+
+      expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_p']);
+    });
+
+    it('shows no card for a write result with no preview marker and no preview flag', async () => {
+      streamResponder = (n) =>
+        n === 1
+          ? sseResponse([start(), toolCall('call_p', WRITE_TOOL, { category_id: 'c1' }), end()])
+          : sseResponse([start(), delta('Done.'), end()]);
+      const { result } = renderChat();
+
+      await previewTurn(result);
+
+      expect(result.current.pendingWrites).toEqual([]);
+    });
+
+    it('shows a card for a call id that a later turn uses again', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true, ids: ['a'] }), end()]);
+        if (n === 4) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true, ids: ['b'] }), end()]);
+        return sseResponse([start(), delta('OK.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      const firstKey = result.current.pendingWrites[0].key;
+      await cancel(result, 'call_p');
+      expect(result.current.pendingWrites).toEqual([]);
+
+      await act(async () => {
+        await result.current.sendMessage('Categorize the other one');
+      });
+
+      expect(result.current.pendingWrites.map((w) => [w.callId, w.args])).toEqual([['call_p', { ids: ['b'] }]]);
+      expect(result.current.pendingWrites[0].key).not.toBe(firstKey);
     });
 
     it('names the approved payload and keeps the other card with 2 previews of the same tool', async () => {
@@ -637,9 +692,7 @@ describe('useAiChat', () => {
       const { result } = renderChat();
 
       await previewTurn(result);
-      await act(async () => {
-        await result.current.cancelWrite('call_p');
-      });
+      await cancel(result, 'call_p');
 
       expect(streamBodies[2].messages.at(-1)).toEqual({
         role: 'user',

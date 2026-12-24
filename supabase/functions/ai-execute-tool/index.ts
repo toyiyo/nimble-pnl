@@ -180,7 +180,7 @@ async function executeGetKpis(
   // front of an already-sequential fetch chain in a CPU-limited edge function.
   // ====== FETCH DATA FROM DATABASE ======
 
-  const [hasLaborCapability, hasPayRates, salesTotals, usageResult, dailySales] = await Promise.all([
+  const [hasLaborCapability, hasPayRates, salesTotals, usageResult, dailySales, itemsSold] = await Promise.all([
     hasSchedulingOrPayrollCapability(restaurantId, supabase),
     // employees_secure returns NULL pay without view:pay_rates, so labor would
     // compute as $0. Omit it instead (see _shared/payHidden.ts).
@@ -193,8 +193,10 @@ async function executeGetKpis(
       p_start_date: startDateStr,
       p_end_date: endDateStr,
     }),
-    // Orders and items sold, the same source as get_sales_summary.
+    // Orders, the same source as get_sales_summary.
     fetchDailySalesSummary(supabase, restaurantId, startDateStr, endDateStr),
+    // Items sold, the same count as get_sales_summary.
+    fetchItemsSoldCount(supabase, restaurantId, startDateStr, endDateStr),
   ]);
 
   const { data: usageRows, error: usageError } = usageResult;
@@ -303,7 +305,7 @@ async function executeGetKpis(
     tips: salesTotals.tips,
     other_liabilities: salesTotals.otherLiabilities,
     order_count: dailySales.total_orders,
-    items_sold_count: dailySales.total_items_sold,
+    items_sold_count: itemsSold,
   };
 
   return {
@@ -1269,20 +1271,60 @@ async function executeGetFinancialStatement(
 /**
  * Fetch get_daily_sales_totals and shape it into orders and items sold.
  * summarizeDailySales throws when the order_count column is missing.
+ * The RPC gives 1 row for each sale date. PostgREST max_rows cuts a long
+ * range at 1000 rows, so this function reads the rows in pages.
  */
 async function fetchDailySalesSummary(
-  supabase: Parameters<typeof fetchNetSales>[0],
+  supabase: ReturnType<typeof createClient>,
   restaurantId: string,
   startDateStr: string,
   endDateStr: string
 ): Promise<DailySalesSummary> {
-  const { data, error } = await supabase.rpc('get_daily_sales_totals', {
-    p_restaurant_id: restaurantId,
-    p_date_from: startDateStr,
-    p_date_to: endDateStr,
-  });
-  if (error) throw new Error(`get_daily_sales_totals failed: ${error.message}`);
-  return summarizeDailySales(data as DailySalesTotalsRow[] | null);
+  let paged;
+  try {
+    paged = await fetchAllRows<DailySalesTotalsRow>((from, to) =>
+      asPagedRows<DailySalesTotalsRow>(
+        supabase
+          .rpc('get_daily_sales_totals', {
+            p_restaurant_id: restaurantId,
+            p_date_from: startDateStr,
+            p_date_to: endDateStr,
+          })
+          .range(from, to),
+      ),
+    );
+  } catch (error: unknown) {
+    const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error);
+    throw new Error(`get_daily_sales_totals failed: ${message}`);
+  }
+  if (paged.capped) throw new Error('get_daily_sales_totals failed: the date range has too many days.');
+  return summarizeDailySales(paged.rows);
+}
+
+/**
+ * Count the original sale items in the period. A split sale counts as 1
+ * item: its parent row counts, and its split children (rows with a
+ * parent_sale_id) do not. This is the items sold count that the tools gave
+ * before the order count change. head: true is a server count, so max_rows
+ * does not cut it.
+ */
+async function fetchItemsSoldCount(
+  supabase: ReturnType<typeof createClient>,
+  restaurantId: string,
+  startDateStr: string,
+  endDateStr: string
+): Promise<number> {
+  const { count, error } = await supabase
+    .from('unified_sales')
+    .select('*', { count: 'exact', head: true })
+    .eq('restaurant_id', restaurantId)
+    .gte('sale_date', startDateStr)
+    .lte('sale_date', endDateStr)
+    .is('adjustment_type', null)
+    .is('parent_sale_id', null)
+    .or('item_type.is.null,item_type.eq.sale');
+  if (error) throw new Error(`unified_sales items sold count failed: ${error.message}`);
+  return count ?? 0;
 }
 
 /**
@@ -1358,6 +1400,7 @@ async function executeGetSalesSummary(
   // same gross - discounts - refunds definition as every other financial
   // tool. The order count comes from get_daily_sales_totals: the sum of the
   // per-day distinct orders, the same method as the Sales Trends panel.
+  // The items sold count is the count of original sale items (fetchItemsSoldCount).
   // The item breakdown, when requested, comes from get_top_sold_items.
   // The previous-period fetches start now, so all 4 RPCs run in 1 wave.
   // allSettled never rejects: a failed previous fetch only drops its fields.
@@ -1367,14 +1410,14 @@ async function executeGetSalesSummary(
         fetchDailySalesSummary(supabase, restaurantId, toLocalYMD(prevStartDate), toLocalYMD(prevEndDate)),
       ])
     : null;
-  const [salesTotals, currentDaily] = await Promise.all([
+  const [salesTotals, currentDaily, currentItemsSold] = await Promise.all([
     fetchNetSales(supabase, restaurantId, startDateStr, endDateStr),
     fetchDailySalesSummary(supabase, restaurantId, startDateStr, endDateStr),
+    fetchItemsSoldCount(supabase, restaurantId, startDateStr, endDateStr),
   ]);
 
   const currentTotal = salesTotals.net;
   const currentOrders = currentDaily.total_orders;
-  const currentItemsSold = currentDaily.total_items_sold;
 
   // Get items breakdown if requested
   let itemsBreakdown = null;

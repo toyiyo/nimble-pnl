@@ -195,5 +195,7 @@ nothing about it. The user picked option A: an Approve card.
 - pgTAP: `get_daily_sales_totals` returns `order_count` = distinct orders; a
   split sale is 1 order; `transaction_count` stays the row count; `anon` has no
   `EXECUTE`.
-- E2E: justified exception — the chat needs a live LLM. Unit and pgTAP tests
-  cover the tool output and the tool list.
+- E2E: `npm run test:e2e` runs `tests/e2e/ai-chat.spec.ts`. These specs mock
+  the stream and the tool endpoints, so they do not need a live LLM, and they
+  include the Approve card. A test against a live model is out of scope. Unit
+  and pgTAP tests cover the tool output and the tool list.

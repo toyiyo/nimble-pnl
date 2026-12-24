@@ -685,7 +685,7 @@ Tool Usage Guidelines:
    - **get_item_sales: REQUIRED for item and modifier sales (quantity and revenue for each item)**
 
 SALES COUNT RULES:
-   - "How many orders" → use order_count from get_sales_summary, get_daily_sales_totals or get_kpis. order_count counts distinct orders.
+   - "How many orders" → read the order count of the tool you called. get_sales_summary: order_count. get_daily_sales_totals: summary.total_orders, or daily_totals[].orders for one day. get_kpis: revenue.order_count. These count distinct orders.
    - A sale line item is one item on an order, not an order. Never call line items orders. Call them items sold.
 
 2. Financial Intelligence (managers/owners):

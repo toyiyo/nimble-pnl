@@ -50,7 +50,8 @@ export const WritePreviewCard = memo(function WritePreviewCard({
                   {row.label}
                   <span aria-hidden="true">:</span>
                 </dt>
-                <dd className="min-w-0 break-words text-foreground">{row.value}</dd>
+                {/* overflow-wrap: anywhere lets a long value with no spaces wrap. The card then stays as wide as the panel. */}
+                <dd className="min-w-0 [overflow-wrap:anywhere] text-foreground">{row.value}</dd>
               </div>
             ))}
           </dl>

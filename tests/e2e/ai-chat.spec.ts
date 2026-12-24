@@ -181,4 +181,72 @@ test.describe('AI chat', () => {
     await page.getByRole('button', { name: 'Go to POS Sales' }).click();
     await expect(page).toHaveURL(/\/pos-sales$/);
   });
+
+  test('keeps the Approve card buttons inside the panel when a preview value has no spaces', async ({ page }) => {
+    // QA bug QA-1: a long value with no spaces made the card wider than the
+    // panel, so the Approve and Cancel buttons were out of view.
+    const longValue = 'x'.repeat(250);
+    await page.route(STREAM_GLOB, async (route: Route) => {
+      if (route.request().method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: CORS_HEADERS });
+      }
+      const body = route.request().postDataJSON() as { messages: StreamMessage[] };
+      const last = body.messages[body.messages.length - 1];
+      const events =
+        last.role === 'tool'
+          ? [
+              { type: 'message_start', id: 'm2' },
+              { type: 'message_delta', delta: 'Check the preview.' },
+              { type: 'message_end', id: 'm2' },
+            ]
+          : [
+              { type: 'message_start', id: 'm1' },
+              {
+                type: 'tool_call',
+                id: 'call_preview',
+                tool: { name: 'update_employee', arguments: { employee_id: 'emp-1', notes: longValue, preview: true } },
+              },
+              { type: 'message_end', id: 'm1' },
+            ];
+      return route.fulfill({
+        status: 200,
+        headers: { ...CORS_HEADERS, 'Content-Type': 'text/event-stream' },
+        body: sse(events),
+      });
+    });
+    await page.route(TOOL_GLOB, async (route: Route) => {
+      if (route.request().method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: CORS_HEADERS });
+      }
+      return route.fulfill({
+        status: 200,
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ok: true, data: { old_notes: longValue } }),
+      });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const user = generateTestUser('ai-chat-card');
+    await signUpAndCreateRestaurant(page, user);
+    await page.evaluate(() => localStorage.setItem('onboarding_drawer_dismissed', 'true'));
+    await page.reload();
+    await closeOnboardingDrawer(page);
+
+    await page.getByRole('button', { name: 'Open Chef Assistant' }).click();
+    const input = page.getByRole('textbox', { name: 'Chat message input' });
+    await expect(input).toBeVisible({ timeout: 10000 });
+    await input.fill('Change the notes of emp-1');
+    await page.getByRole('button', { name: 'Send message' }).click();
+
+    const card = page.getByRole('region', { name: 'Preview of Update employee' });
+    await expect(card).toBeVisible({ timeout: 20000 });
+    const geometry = await card.evaluate((el) => {
+      const panel = el.closest('[role="dialog"]')?.getBoundingClientRect();
+      const approve = el.querySelector('button[aria-label="Approve Update employee"]')?.getBoundingClientRect();
+      return { cardRight: el.getBoundingClientRect().right, approveRight: approve?.right, panelRight: panel?.right };
+    });
+    expect(geometry.panelRight).toBeDefined();
+    expect(geometry.cardRight).toBeLessThanOrEqual(geometry.panelRight!);
+    expect(geometry.approveRight).toBeLessThanOrEqual(geometry.panelRight!);
+  });
 });

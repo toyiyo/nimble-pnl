@@ -1,10 +1,7 @@
 -- File: supabase/tests/23_backfill_bank_transaction_journal_entries.sql
--- Description: RED-phase pgTAP tests for the kept, rerunnable
--- backfill_bank_transaction_journal_entries() function. The function does
--- not exist yet (it lands in the next task); every assertion below must
--- fail against the current schema. See
--- docs/superpowers/specs/2026-08-19-bulk-categorize-journal-entries-design.md
--- section 7 for the candidate predicate and insert shape this pins.
+-- repair_ledger() replaces backfill_bank_transaction_journal_entries(). The
+-- fixtures and the rules for each row are the same as before. The result shape
+-- differs: the repair returns one row for each fault, for one restaurant.
 
 BEGIN;
 SELECT plan(20);
@@ -120,34 +117,40 @@ ON CONFLICT (id) DO UPDATE SET
 -- ---------------------------------------------------------------------------
 -- First call: runs the backfill once against every fixture above.
 -- ---------------------------------------------------------------------------
-CREATE TEMP TABLE backfill_call_1 AS
-SELECT backfill_bank_transaction_journal_entries() AS result;
+CREATE FUNCTION pg_temp.repair_all() RETURNS TABLE (restaurant_id uuid, action text, result text) LANGUAGE sql AS $$
+  WITH fault AS (
+    SELECT r.id, COALESCE((SELECT jsonb_agg(to_jsonb(c)) FROM get_ledger_check(r.id) c), '[]') AS rows
+    FROM unnest(ARRAY['00000000-0000-0000-0000-000000000810', '00000000-0000-0000-0000-000000000820']::uuid[]) AS r(id))
+  SELECT f.id, x.action, x.result FROM fault f
+  CROSS JOIN LATERAL repair_ledger(f.id, f.rows, true, (SELECT max(p.preview_token) FROM repair_ledger(f.id, f.rows) p)) x $$;
+CREATE TEMP TABLE backfill_call_1 AS SELECT * FROM pg_temp.repair_all();
 
 -- ---------------------------------------------------------------------------
--- Test 7: the function returns entries_created, lines_created,
--- restaurants_rebuilt.
+-- Test 7: the repair says what it did.
 -- ---------------------------------------------------------------------------
-SELECT ok(
-  (SELECT result FROM backfill_call_1) ?& ARRAY['entries_created', 'lines_created', 'restaurants_rebuilt'],
-  'Result jsonb has keys entries_created, lines_created, restaurants_rebuilt'
+SELECT is(
+  (SELECT string_agg(DISTINCT action, ',' ORDER BY action) FROM backfill_call_1),
+  'closed_month,needs_person,post',
+  'Result has the actions closed_month, needs_person and post'
 );
 
 SELECT is(
-  (SELECT (result ->> 'entries_created')::int FROM backfill_call_1),
+  (SELECT COUNT(*)::int FROM backfill_call_1 WHERE result = 'done'),
   3,
-  'First call reports entries_created = 3 (two negative and one positive eligible row)'
+  'First call posts 3 entries (two negative and one positive eligible row)'
 );
 
 SELECT is(
-  (SELECT (result ->> 'lines_created')::int FROM backfill_call_1),
+  (SELECT COUNT(*)::int FROM journal_entry_lines jel JOIN journal_entries je ON je.id = jel.journal_entry_id
+     WHERE je.restaurant_id = '00000000-0000-0000-0000-000000000810'::uuid),
   6,
-  'First call reports lines_created = 6 (three entries, two lines each)'
+  'First call posts 6 lines (three entries, two lines each)'
 );
 
 SELECT is(
-  (SELECT (result ->> 'restaurants_rebuilt')::int FROM backfill_call_1),
+  (SELECT COUNT(DISTINCT restaurant_id)::int FROM backfill_call_1 WHERE result = 'done'),
   1,
-  'First call reports restaurants_rebuilt = 1 (only R_BF_MAIN gained entries)'
+  'First call changes 1 restaurant (only R_BF_MAIN gained entries)'
 );
 
 -- ---------------------------------------------------------------------------
@@ -182,13 +185,12 @@ SELECT is(
 -- ---------------------------------------------------------------------------
 -- Test 2: a second call creates nothing (idempotent).
 -- ---------------------------------------------------------------------------
-CREATE TEMP TABLE backfill_call_2 AS
-SELECT backfill_bank_transaction_journal_entries() AS result;
+CREATE TEMP TABLE backfill_call_2 AS SELECT * FROM pg_temp.repair_all();
 
 SELECT is(
-  (SELECT (result ->> 'entries_created')::int FROM backfill_call_2),
+  (SELECT COUNT(*)::int FROM backfill_call_2 WHERE result = 'done'),
   0,
-  'Second call reports entries_created = 0 (idempotent)'
+  'Second call posts 0 entries (idempotent)'
 );
 
 SELECT is(
@@ -307,7 +309,7 @@ SELECT is(
    WHERE reference_type = 'bank_transaction'
      AND reference_id = '00000000-0000-0000-0000-000000000910'::uuid),
   DATE '2026-02-01',
-  'backfill writes the restaurant-local entry day');
+  'the repair writes the restaurant-local entry day');
 
 SELECT * FROM finish();
 ROLLBACK;

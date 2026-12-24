@@ -18,7 +18,7 @@ $$;
 
 CREATE FUNCTION public.is_gift_card_item(p_name text)
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT COALESCE(p_name ~* '\mgift\s*-?\s*(cards?|certificates?|crd)\M'
+  SELECT COALESCE(p_name ~* '\m(e-?)?gift\s*-?\s*(cards?|certificates?|crd)\M'
               AND p_name !~* '\m(box|holder|sleeve|envelope)\M', false);
 $$;
 

@@ -143,12 +143,15 @@ BEGIN
       SELECT bt.id, p.lines, card_deposit_lines(bt.id) AS built
       FROM sales_posting_settings s
       JOIN bank_transactions bt ON bt.restaurant_id = s.restaurant_id AND bt.amount > 0
-        AND bt.transaction_date >= GREATEST(s.start_date - 1, CURRENT_DATE - 120)
+        AND bt.transaction_date >= s.start_date - 1
       LEFT JOIN card_deposit_postings p ON p.bank_transaction_id = bt.id
       WHERE bt.is_transfer IS NOT TRUE AND bt.excluded_reason IS NULL AND bt.status <> 'void'
-        AND EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.bank_transaction_id = bt.id AND l.state = 'confirmed')
-        AND (bt.is_categorized IS NOT TRUE
-             OR bt.category_id = (p.lines->0->>'account_id')::uuid)
+        AND (bt.is_categorized IS NOT TRUE OR bt.category_id = (p.lines->0->>'account_id')::uuid)
+        -- Read a posted deposit again only after a change of its match. The hour
+        -- covers a match transaction that started before the post.
+        AND EXISTS (SELECT 1 FROM deposit_match_links l JOIN deposit_match_items i ON i.id = l.item_id
+                    WHERE l.bank_transaction_id = bt.id AND l.state = 'confirmed'
+                      AND GREATEST(l.updated_at, i.updated_at) > COALESCE(p.posted_at - interval '1 hour', '-infinity'))
     ) c
     WHERE c.built->>'status' = 'ready' AND c.lines IS DISTINCT FROM c.built->'lines'
     ORDER BY c.id LIMIT p_limit

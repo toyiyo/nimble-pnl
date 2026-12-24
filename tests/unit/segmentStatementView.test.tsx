@@ -51,6 +51,13 @@ describe('SegmentStatement', () => {
     expect(screen.getByRole('status')).toHaveTextContent('2026-05');
   });
 
+  it('says that Shared amounts round in each report, only when they are divided', () => {
+    render(<SegmentStatement {...props} />);
+    expect(screen.getByText(/round to cents in each report/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: 'Divide Shared amounts by net sales' }));
+    expect(screen.queryByText(/round to cents in each report/)).not.toBeInTheDocument();
+  });
+
   it('offers the first brand only to a user who can add it', () => {
     state.segments = [];
     const { unmount } = render(<SegmentStatement {...props} />);

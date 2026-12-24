@@ -15037,6 +15037,10 @@ export type Database = {
         }
         Returns: string
       }
+      confirm_card_deposit_match: {
+        Args: { p_restaurant_id: string; p_transaction_id: string }
+        Returns: string
+      }
       confirm_pending_outflow_match: {
         Args: {
           p_bank_transaction_id: string

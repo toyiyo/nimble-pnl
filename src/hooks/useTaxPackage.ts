@@ -1,0 +1,193 @@
+import { useCallback, useState } from 'react';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { supabase } from '@/integrations/supabase/client';
+import { buildArchiveInWorker, loadTaxPackage, saveFile } from '@/lib/taxPackage/download';
+import type { ReportRow, TaxPackageHeader, TaxPackagePage, TaxSectionKey } from '@/lib/taxPackage/types';
+
+const STALE_TIME = 30_000;
+export const LEDGER_PAGE_SIZE = 50;
+export const HISTORY_PAGE_SIZE = 50;
+
+export interface TaxPeriod {
+  start: string;
+  end: string;
+}
+
+/** The functions of the page that return report rows. */
+async function callReport(name: string, args: Record<string, unknown>): Promise<ReportRow[]> {
+  const { data, error } = await supabase.rpc(name as never, args as never);
+  if (error) throw error;
+  return (data ?? []) as ReportRow[];
+}
+
+type LiveSection = Exclude<TaxSectionKey, 'general_ledger' | 'equipment' | 'loans' | 'bank_reconciliations'>;
+
+/** The same functions as tax_package_build in 20261226110400_tax_package.sql. */
+const REPORT_FUNCTIONS: Record<LiveSection, { name: string; asOf?: boolean }> = {
+  adjusted_trial_balance: { name: 'get_adjusted_trial_balance' },
+  trial_balance: { name: 'get_trial_balance', asOf: true },
+  income_statement: { name: 'get_income_statement' },
+  balance_sheet: { name: 'get_balance_sheet', asOf: true },
+  cash_flow: { name: 'get_cash_flow_statement' },
+  sales_tax: { name: 'get_sales_tax_report' },
+  tax_lines: { name: 'get_tax_line_report' },
+};
+
+export function useTaxReport(restaurantId: string, section: LiveSection, period: TaxPeriod) {
+  const { name, asOf } = REPORT_FUNCTIONS[section];
+  return useQuery({
+    queryKey: ['tax-report', restaurantId, section, period.start, period.end],
+    queryFn: () => callReport(name, asOf
+      ? { p_restaurant_id: restaurantId, p_as_of: period.end }
+      : { p_restaurant_id: restaurantId, p_start: period.start, p_end: period.end }),
+    enabled: !!restaurantId && !!period.start && !!period.end && period.start <= period.end,
+    staleTime: STALE_TIME,
+  });
+}
+
+export function useSalesTaxDifferences(restaurantId: string, period: TaxPeriod) {
+  return useQuery({
+    queryKey: ['tax-report', restaurantId, 'sales_tax_differences', period.start, period.end],
+    queryFn: () => callReport('get_sales_tax_differences', { p_restaurant_id: restaurantId, p_start: period.start, p_end: period.end }),
+    enabled: !!restaurantId && !!period.start && !!period.end && period.start <= period.end,
+    staleTime: STALE_TIME,
+  });
+}
+
+export function useGeneralLedger(restaurantId: string, period: TaxPeriod, accountId: string | null, page: number) {
+  return useQuery({
+    queryKey: ['tax-report', restaurantId, 'general_ledger', period.start, period.end, accountId, page],
+    queryFn: () => callReport('get_general_ledger', {
+      p_restaurant_id: restaurantId, p_start: period.start, p_end: period.end,
+      p_account_id: accountId, p_limit: LEDGER_PAGE_SIZE, p_offset: page * LEDGER_PAGE_SIZE,
+    }),
+    enabled: !!restaurantId,
+    staleTime: STALE_TIME,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export interface HistoryEvent {
+  id: number;
+  event_type: string;
+  entity_type: string;
+  reason: string | null;
+  source: string;
+  created_at: string;
+  old_values: ReportRow | null;
+  new_values: ReportRow | null;
+}
+
+/** The newest events first. The last id is the cursor, so a new event moves no page. */
+export function useLedgerHistory(restaurantId: string) {
+  return useInfiniteQuery({
+    queryKey: ['ledger-history', restaurantId],
+    initialPageParam: null as number | null,
+    queryFn: async ({ pageParam }): Promise<HistoryEvent[]> => {
+      let query = supabase
+        .from('ledger_history' as never)
+        .select('id, event_type, entity_type, reason, source, created_at, old_values, new_values')
+        .eq('restaurant_id', restaurantId)
+        .order('id', { ascending: false })
+        .limit(HISTORY_PAGE_SIZE);
+      if (pageParam !== null) query = query.lt('id', pageParam);
+      const { data, error } = await query;
+      if (error) throw error;
+      return (data ?? []) as unknown as HistoryEvent[];
+    },
+    getNextPageParam: (last) => (last.length === HISTORY_PAGE_SIZE ? last[last.length - 1].id : undefined),
+    enabled: !!restaurantId,
+    staleTime: STALE_TIME,
+  });
+}
+
+/** The newest package of the period, and the number of changes after its build. */
+export function useLatestTaxPackage(restaurantId: string, period: TaxPeriod) {
+  return useQuery({
+    queryKey: ['tax-package', restaurantId, period.start, period.end],
+    queryFn: async (): Promise<{ header: TaxPackageHeader; changes: number } | null> => {
+      const { data, error } = await supabase
+        .from('tax_packages' as never)
+        .select('id, restaurant_name, period_start, period_end, created_at, manifest')
+        .eq('restaurant_id', restaurantId)
+        .eq('period_start', period.start)
+        .eq('period_end', period.end)
+        .order('package_number', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) return null;
+      const header = data as unknown as TaxPackageHeader;
+      const { data: changes, error: changesError } = await supabase.rpc('get_tax_package_changes' as never, { p_package_id: header.id } as never);
+      if (changesError) throw changesError;
+      return { header, changes: Number(changes) };
+    },
+    enabled: !!restaurantId,
+    staleTime: STALE_TIME,
+  });
+}
+
+export function useCreateTaxPackage(restaurantId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (period: TaxPeriod) => {
+      const { error } = await supabase.rpc('create_tax_package' as never, {
+        p_restaurant_id: restaurantId, p_start: period.start, p_end: period.end,
+      } as never);
+      if (error) throw error;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tax-package', restaurantId] }),
+  });
+}
+
+export async function fetchTaxPage(packageId: string, section: TaxSectionKey, page: number): Promise<TaxPackagePage | null> {
+  const { data, error } = await supabase
+    .from('tax_package_pages' as never)
+    .select('rows')
+    .eq('package_id', packageId)
+    .eq('section', section)
+    .eq('page', page)
+    .maybeSingle();
+  if (error) throw error;
+  return data as unknown as TaxPackagePage | null;
+}
+
+export type DownloadState = { step: 'idle' } | { step: 'read'; done: number; total: number } | { step: 'files' };
+
+/** Get the pages, make the files in the worker and save the ZIP file. */
+export function useTaxPackageDownload() {
+  const [state, setState] = useState<DownloadState>({ step: 'idle' });
+  const download = useCallback(async (header: TaxPackageHeader) => {
+    setState({ step: 'read', done: 0, total: 0 });
+    try {
+      const loaded = await loadTaxPackage(header, fetchTaxPage, (done, total) => setState({ step: 'read', done, total }));
+      setState({ step: 'files' });
+      saveFile(await buildArchiveInWorker(loaded));
+    } finally {
+      setState({ step: 'idle' });
+    }
+  }, []);
+  return { state, download };
+}
+
+export interface TaxLineValues {
+  tax_line: string;
+  tax_form: string;
+  note: string;
+}
+
+export function useSaveTaxLine(restaurantId: string) {
+  const queryClient = useQueryClient();
+  return useCallback(async (accountId: string, values: TaxLineValues) => {
+    const { error } = await supabase.rpc('set_tax_line' as never, {
+      p_restaurant_id: restaurantId, p_account_id: accountId,
+      p_tax_line: values.tax_line, p_tax_form: values.tax_form, p_note: values.note,
+    } as never);
+    if (error) throw error;
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['tax-report', restaurantId, 'tax_lines'] }),
+      queryClient.invalidateQueries({ queryKey: ['tax-package', restaurantId] }),
+      queryClient.invalidateQueries({ queryKey: ['ledger-history', restaurantId] }),
+    ]);
+  }, [queryClient, restaurantId]);
+}

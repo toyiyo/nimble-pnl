@@ -128,8 +128,9 @@ describe('the ZIP file of the tax package', () => {
     const { fileName, bytes } = buildTaxArchive(makePackage());
     expect(fileName).toBe('tax-package-test-taqueria-2025-01-01-to-2025-12-31.zip');
     const zip = XLSX.CFB.read(bytes, { type: 'array' });
-    const names = zip.FileIndex.filter((f) => f.size > 0).map((f) => f.name);
-    expect(names).toEqual(['tax-package-test-taqueria-2025-01-01-to-2025-12-31.xlsx', 'tax-package-test-taqueria-2025-01-01-to-2025-12-31.pdf']);
+    // The reader adds a marker entry that is not in the file, and it sorts the names.
+    const names = zip.FileIndex.filter((f) => f.size > 0 && f.name !== '\u0001Sh33tJ5').map((f) => f.name);
+    expect(names.sort()).toEqual(['tax-package-test-taqueria-2025-01-01-to-2025-12-31.pdf', 'tax-package-test-taqueria-2025-01-01-to-2025-12-31.xlsx']);
     const xlsx = zip.FileIndex.find((f) => f.name.endsWith('.xlsx'))!;
     expect(read(new Uint8Array(xlsx.content as Uint8Array)).SheetNames).toHaveLength(12);
   });

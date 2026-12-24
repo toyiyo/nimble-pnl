@@ -22,26 +22,51 @@ The pgTAP files are in `supabase/tests/`. The Vitest files are in `tests/unit/`.
 | C11 | The month end entry posts on the last day and reverses on the first day of the next month | `87_payroll_accrual` |
 | C12 | No name, address, tax number or bank detail reaches the request, the database, the history or a log | `gustoPayrollJournal`, `usePayrollLedger`, `87_payroll_import` |
 | C13 | A user of a different restaurant, a staff member and an anonymous caller are refused | all three SQL files |
-| C14 | Two imports, a retry and a bank match at the same time keep one entry and no blind change | `specs/tla/ledger-payroll` |
+| C14 | A payroll with a paper check: the NET line clears the direct deposits, and the check line clears the check | `87_payroll_match` |
+| C15 | A payroll with all totals zero posts nothing | `87_payroll_import` |
+| C16 | One payroll from a file and from Gusto's id posts one time. Two ids with the same dates are two payrolls | `87_payroll_import` |
+| C17 | The department split adds up to the payroll totals, or the payroll is refused with the difference | `87_payroll_import` |
+| C18 | The close check gives one row: `ok`, `open` or `not_applicable` | `87_payroll_close_check` |
+| C19 | A read-only report lists the old bank lines that a cost account holds | `87_payroll_close_check` |
+| C20 | Two imports, a retry and a bank match at the same time keep one entry and no blind change | `specs/tla/ledger-payroll` |
 
 ## Design
 
 ### Normalized payroll
 
-An adapter makes this shape. The Gusto file is the first adapter. A Gusto API
-adapter can make the same shape later. The server accepts only these keys.
+The source is the processed payroll in Gusto. Gusto calculates and pays the taxes.
+The ledger records the result. `src/utils/payrollGustoExport.ts:8` makes the file
+that goes INTO Gusto. That file has no taxes and no net pay, so it is not a source.
+
+This shape is the main input. The server accepts only these keys.
 
 ```json
-{"provider": "gusto", "run_type": "regular",
+{"provider": "gusto", "source_payroll_id": "<uuid, optional>", "run_type": "regular",
  "period_start": "2026-03-02", "period_end": "2026-03-15", "check_date": "2026-03-20",
- "departments": [{"department": "Kitchen", "wages": {"regular": 1000, "overtime": 100},
-   "paycheck_tips": 0, "cash_tips": 0, "employer_taxes": 90, "employee_taxes": 200,
-   "employer_contributions": 0, "deductions": 50, "reimbursements": 0, "net_pay": 850}]}
+ "check_amount": 0,
+ "totals": {"wages": {"regular": 1000, "overtime": 100}, "paycheck_tips": 0, "cash_tips": 0,
+   "employer_taxes": 90, "employee_taxes": 200, "employer_contributions": 0,
+   "deductions": 50, "reimbursements": 0, "net_pay": 850},
+ "departments": [{"department": "Kitchen", "...": "the same fields as totals"}]}
 ```
 
-Rule for each department:
-`net_pay = wages + paycheck_tips + reimbursements - employee_taxes - deductions`.
-Cash tips are for information only. The employee already has that money.
+- `departments` is optional. When it is there, each field adds up to `totals`.
+- `net_pay = wages + paycheck_tips + reimbursements - employee_taxes - deductions`.
+  The server refuses a difference and shows it.
+- `check_amount` is the part of the net pay on paper checks.
+- Cash tips are for information only. The employee already has that money.
+
+Two adapters make the shape:
+
+| Adapter | Input | State |
+|---|---|---|
+| `gustoTotals.ts` | The payroll totals of Gusto, with the names of its API. The user types them today. An API reader can use the same function later. | Relations checked by the other chat, only for payrolls with no benefits, deductions or reimbursements |
+| `gustoJournal.ts` | The Payroll Journal CSV | Column names not confirmed |
+
+`gustoTotals.ts` uses `wages = gross_pay - employee_paycheck_tips` and
+`tax_debit = employee_taxes + employer_taxes` and `net_pay = net_pay_debit + check_amount`.
+It reads `benefits` as the part that the company pays. That is not confirmed. If it is
+wrong, the net pay does not agree and the server refuses the payroll.
 
 ### The entry, dated on the check date
 
@@ -67,20 +92,27 @@ A negative amount uses the other side.
 
 ### Identity and corrections
 
-- One `payroll_imports` row for each restaurant, provider, pay period, check date
-  and run type. A unique constraint holds this rule. The company is the restaurant.
-- `import_payroll` inserts or locks that row first. It then compares the content.
+- The id of the source (`source_payroll_id`) is the identity when the source gives it.
+- Without an id, the identity is restaurant, provider, pay period, check date and run
+  type. The company is the restaurant.
+- A payroll with an id also finds a row from a file with the same dates. That row
+  then keeps the id. Two different ids are always two payrolls.
+- No unique key can hold this rule across the two sources. One import lock for each
+  restaurant holds it. Two unique indexes are a second guard.
+- `import_payroll` takes that lock, then locks the row, then compares the content.
 - Different content returns `needs_confirm` with the differences and the `revision`.
   The caller sends that `revision` back to confirm. An old `revision` is refused.
 - The change uses `replace_journal_entry`
   (`supabase/migrations/20261225100000_ledger_kernel.sql`).
-- Limit: two runs of the same type, period and check date look like a correction.
-  The preview shows this before a change.
+- Limit: two runs from files with the same type, period and check date look like a
+  correction. The preview shows this before a change.
+- Limit: a correction in a closed month needs an open month. An undo can use a date
+  in an open month.
 
 ### Bank match
 
 - `payroll_bank_matches` links a bank line to a payroll and a kind: `net_pay`,
-  `taxes` or `deductions`. The rows of one bank line add up to the full line.
+  `paper_checks`, `taxes` or `deductions`. The rows of one bank line add up to the full line.
 - A match counts only while its bank entry is active. A new category on the bank
   line therefore opens the amount again.
 - Lock order: payroll rows by `id`, then the bank line, then the kernel.
@@ -105,14 +137,39 @@ Tips are not in the estimate.
 - The browser reads the file and adds up the departments. Only totals leave the browser.
 - A parser message gives a row number and a column name. It never gives a cell value.
 - The app does not send the file name.
-- The server refuses an unknown key. It also refuses a department that has the name
-  of an employee.
+- The parser refuses a row that has more cells than the header. A comma in an address
+  can move an address into a different column.
+- The browser and the server refuse a department with the words of an employee name,
+  in any order. They also refuse a department with four or more digits.
+- The server refuses an unknown key.
 
 ### Access
 
 Write: `edit:transactions` and `view:payroll`. Read: `view:transactions` and
 `view:payroll`. The bookkeeper role has these, and has no `edit:payroll`
 (`src/lib/permissions/definitions.ts:258`).
+
+### Close check and old lines
+
+`ledger_close_check_payroll` returns `open` for each of these items:
+
+- A payroll of the month has no active entry.
+- A Gusto withdrawal of the month has no category.
+- The estimate for the month end is not zero, and the month end entry is missing.
+- The last payroll is too old for an estimate.
+
+It returns `not_applicable` when the restaurant has no payroll near the month.
+
+`report_old_payroll_lines` lists the bank lines with "Gusto" that a cost account holds.
+Before this package, NET went to wages and TAX went to payroll tax cost. Tips then
+counted as wages. The report changes nothing.
+
+### Limits
+
+- A negative payroll gets a deposit from Gusto. The match does not accept a deposit.
+  Give that deposit the category `Net Pay Payable` or `Payroll Taxes Payable`.
+- `view:transactions` shows wages by department in the entry lines. The history holds
+  no department amounts apart from those lines.
 
 ## Gusto column names: not confirmed
 
@@ -125,11 +182,11 @@ changes only that map.
 ## TLC result
 
 `.claude/skills/run-tla/tlc.sh all specs/tla/ledger-payroll`: 6/6 configs matched
-their EXPECT. The planned design passes with 110,368 distinct states.
+their EXPECT. The planned design passes with 121,486 distinct states.
 
 | Config without one guard | Invariant that breaks |
 |---|---|
-| `NoUniqueKey` (also no row lock) | `OneActiveEntry` |
+| `NoImportLock` (a file and a source id at the same time) | `OneActiveEntry` |
 | `NoRowLock` | `NoOverMatch` |
 | `NoRevision` | `NoBlindReplace` |
 | `NoConfirm` | `NoBlindReplace` |

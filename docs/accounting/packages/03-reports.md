@@ -127,3 +127,13 @@ FAIL 83_ledger_reports.test.sql
 ERROR:  function get_income_statement(unknown, date, date) does not exist
 0 of 1 files pass
 ```
+
+Page and connector tests, before the build:
+
+```text
+FAIL 83_ledger_reports.test.sql
+ERROR:  function get_ledger_expense_health(unknown, unknown, unknown, text[]) does not exist
+FAIL  tests/unit/ledgerReportDates.test.ts    Failed to resolve import "@/lib/reportDates"
+FAIL  tests/unit/ledgerReportsParity.test.tsx Failed to resolve import ".../_shared/accounting/ledgerReports"
+ Test Files  4 failed (4)
+```

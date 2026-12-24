@@ -1,7 +1,7 @@
 -- Tests for the report functions: docs/accounting/CONTRACTS.md, section 2.
 -- Criteria: docs/accounting/packages/03-reports.md. Invented data only.
 BEGIN;
-SELECT plan(76);
+SELECT plan(81);
 SET LOCAL role TO postgres;
 
 -- ids: a = restaurant A, b = restaurant B, 1.. = users
@@ -215,6 +215,19 @@ SELECT is((SELECT count(*)::int FROM pg_proc WHERE pronamespace='public'::regnam
   ('get_income_statement','get_balance_sheet','get_cash_flow_statement','get_trial_balance','get_general_ledger','get_uncategorized_bank_summary','get_financial_statements')), 7,
   'each report function is STABLE SECURITY DEFINER');
 
+-- expense health: costs from the ledger, bank facts from the bank lines
+SELECT is(j->>'prime_cost', '700.00', 'expense health has the prime cost of the income statement') FROM
+  get_ledger_expense_health('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31',ARRAY['%fee%']) j;
+SELECT is(j->>'net_sales', '990.00', 'expense health has the net sales of the income statement') FROM
+  get_ledger_expense_health('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31',ARRAY['%fee%']) j;
+UPDATE bank_transactions SET description = 'Test FEE' WHERE id = '83000000-0000-0000-0000-0000000000d3';
+SELECT is(j->>'processing_fees', '45.00', 'a fee of the last evening is in the month') FROM
+  get_ledger_expense_health('83000000-0000-0000-0000-0000000000a1','2026-05-01','2026-05-31',ARRAY['%fee%']) j;
+SELECT is(j->>'total_outflows', '175.00', 'outflows leave out transfer, excluded and void lines') FROM
+  get_ledger_expense_health('83000000-0000-0000-0000-0000000000a1','2026-05-01','2026-05-31',ARRAY['%fee%']) j;
+SELECT is(j->>'uncategorized_spend', '45.00', 'uncategorized spend equals the outflow of the notice') FROM
+  get_ledger_expense_health('83000000-0000-0000-0000-0000000000a1','2026-05-01','2026-05-31',ARRAY['%fee%']) j;
+
 -- access
 CREATE FUNCTION pg_temp.refused() RETURNS int LANGUAGE plpgsql AS $$
 DECLARE q text; n int := 0;
@@ -222,7 +235,8 @@ BEGIN
   FOREACH q IN ARRAY ARRAY['get_income_statement(%L,''2026-03-01'',''2026-03-31'')','get_balance_sheet(%L,''2026-03-31'')',
     'get_cash_flow_statement(%L,''2026-03-01'',''2026-03-31'')','get_trial_balance(%L,''2026-03-31'')',
     'get_general_ledger(%L,''2026-03-01'',''2026-03-31'')','get_uncategorized_bank_summary(%L,''2026-03-01'',''2026-03-31'')',
-    'get_financial_statements(%L,''2026-03-01'',''2026-03-31'')'] LOOP
+    'get_financial_statements(%L,''2026-03-01'',''2026-03-31'')',
+    'get_ledger_expense_health(%L,''2026-03-01'',''2026-03-31'',''{}'')'] LOOP
     BEGIN
       EXECUTE 'SELECT count(*) FROM ' || format(q, '83000000-0000-0000-0000-0000000000a1');
     EXCEPTION WHEN insufficient_privilege THEN n := n + 1;
@@ -231,11 +245,11 @@ BEGIN
   RETURN n;
 END $$;
 SELECT set_config('request.jwt.claims', '{"sub":"83000000-0000-0000-0000-000000000002","role":"authenticated"}', true);
-SELECT is(pg_temp.refused(), 7, 'a user of a different restaurant reads no report');
+SELECT is(pg_temp.refused(), 8, 'a user of a different restaurant reads no report');
 SELECT set_config('request.jwt.claims', '{"sub":"83000000-0000-0000-0000-000000000003","role":"authenticated"}', true);
-SELECT is(pg_temp.refused(), 7, 'a staff member reads no report');
+SELECT is(pg_temp.refused(), 8, 'a staff member reads no report');
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
-SELECT is(pg_temp.refused(), 7, 'an anonymous caller reads no report');
+SELECT is(pg_temp.refused(), 8, 'an anonymous caller reads no report');
 SELECT set_config('request.jwt.claims', '{"sub":"83000000-0000-0000-0000-000000000004","role":"authenticated"}', true);
 SELECT is(pg_temp.refused(), 0, 'an accountant reads each report');
 SELECT ok(NOT has_function_privilege('anon','get_financial_statements(uuid,date,date)','execute'), 'anon has no EXECUTE');

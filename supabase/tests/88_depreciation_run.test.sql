@@ -1,7 +1,7 @@
 -- Tests for the monthly depreciation run.
 -- Criteria: docs/accounting/packages/08-loan-assets.md. Invented data only.
 BEGIN;
-SELECT plan(46);
+SELECT plan(48);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('88000000-0000-0000-0000-000000000001', 'loan-owner@example.com'),
@@ -161,6 +161,14 @@ SELECT throws_ok($$INSERT INTO asset_depreciation_schedule (asset_id, restaurant
 SET LOCAL role TO postgres;
 SELECT throws_ok($$INSERT INTO asset_depreciation_schedule (asset_id, restaurant_id, period_start_date, period_end_date, depreciation_amount, accumulated_after, net_book_value)
   VALUES ('88000000-0000-0000-0000-000000000213', '88000000-0000-0000-0000-0000000000b1', '2026-01-01', '2026-01-31', 1, 1, 1)$$, '23503', NULL, 'a posted month and its asset have the same restaurant');
+
+SELECT pg_temp.login(1);
+-- a split with a share that is not a whole cent
+SELECT pg_temp.new_asset('88000000-0000-0000-0000-000000000220', 'Dozen', 100.02, 12, 12);
+SELECT pg_temp.post('88000000-0000-0000-0000-000000000220', '2026-01-01');
+SELECT split_asset('88000000-0000-0000-0000-000000000220', 1, '88000000-0000-0000-0000-0000000000a1');
+SELECT lives_ok($$SELECT undo_monthly_entry('asset', '88000000-0000-0000-0000-000000000220', '2026-01-01', 'x')$$, 'an undo works after a split with a rounded share');
+SELECT is((SELECT sum(accumulated_depreciation) FROM assets WHERE name LIKE 'Dozen%'), 0.00, 'no cent is left');
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { LoanPaymentDialog } from '@/components/loans/LoanPaymentDialog';
 import type { LoanPaymentCandidate } from '@/hooks/useLoans';
 
-const candidate: LoanPaymentCandidate = {
+const base: LoanPaymentCandidate = {
   loan_id: 'loan-1',
   lender: 'Test Lender',
   transaction_id: 'tx-1',
@@ -15,11 +15,13 @@ const candidate: LoanPaymentCandidate = {
   interest: 580,
   principal: 1000,
   unassigned: 0,
+  interest_from: '2026-03-01',
+  interest_months: 1,
   has_fee_account: false,
   has_escrow_account: false,
 };
 
-function setup() {
+function setup(candidate = base) {
   const onSave = vi.fn().mockResolvedValue(undefined);
   render(<LoanPaymentDialog open onOpenChange={vi.fn()} candidate={candidate} onSave={onSave} isSaving={false} />);
   return { onSave, user: userEvent.setup() };
@@ -30,6 +32,15 @@ describe('LoanPaymentDialog', () => {
     setup();
     expect(screen.getByLabelText('Interest')).toHaveValue('580.00');
     expect(screen.getByLabelText('Principal')).toHaveValue('1000.00');
+  });
+
+  it.each([
+    [1, 'The interest is for 1 month from Mar 1, 2026.'],
+    [2, 'The interest is for 2 months from Mar 1, 2026.'],
+    [0, 'An earlier payment paid the interest of this month, so this payment has none.'],
+  ])('shows the interest period for %i months', (interest_months, text) => {
+    setup({ ...base, interest_months });
+    expect(screen.getByText(new RegExp(text))).toBeInTheDocument();
   });
 
   it('sends the amounts that the user typed from the statement', async () => {

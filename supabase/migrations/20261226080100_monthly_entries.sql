@@ -164,7 +164,7 @@ BEGIN
   SELECT * INTO v_asset FROM assets WHERE id = p_asset_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'Asset not found'; END IF;
   PERFORM ledger_assert_access(v_asset.restaurant_id, 'view:assets');
-  IF v_asset.status = 'disposed' THEN
+  IF v_asset.status = 'disposed' AND p_period_end > v_asset.disposal_date THEN
     RAISE EXCEPTION 'Cannot calculate depreciation for disposed asset';
   END IF;
   IF p_period_end < p_period_start THEN
@@ -256,6 +256,19 @@ CREATE TRIGGER zz_assets_check_remaining
                    in_service_date, depreciation_from_month
   ON public.assets FOR EACH ROW EXECUTE FUNCTION public.assets_check_remaining();
 
+-- The last month of a disposed asset completes its depreciation. The asset stays
+-- disposed.
+CREATE FUNCTION public.assets_keep_disposed()
+RETURNS trigger LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  NEW.status := OLD.status;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER assets_keep_disposed
+  BEFORE UPDATE OF status ON public.assets FOR EACH ROW
+  WHEN (OLD.status = 'disposed' AND NEW.status = 'fully_depreciated')
+  EXECUTE FUNCTION public.assets_keep_disposed();
+
 -- The entries stay in the books. A deleted asset would leave them with no source.
 CREATE FUNCTION public.assets_keep_posted()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -263,8 +276,7 @@ BEGIN
   -- The restaurant row is gone when the delete comes from the restaurant.
   IF EXISTS (SELECT 1 FROM restaurants WHERE id = OLD.restaurant_id) AND (
        EXISTS (SELECT 1 FROM asset_depreciation_schedule WHERE asset_id = OLD.id AND restaurant_id = OLD.restaurant_id)
-    OR EXISTS (SELECT 1 FROM asset_purchases p JOIN journal_entries e ON e.id = p.journal_entry_id
-               WHERE p.asset_id = OLD.id AND e.reversed_by_entry_id IS NULL)) THEN
+    OR EXISTS (SELECT 1 FROM active_asset_purchases p WHERE p.asset_id = OLD.id)) THEN
     RAISE EXCEPTION 'This asset has entries in the books. Dispose of it instead' USING ERRCODE = 'LG006';
   END IF;
   RETURN OLD;
@@ -360,7 +372,6 @@ RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_
 DECLARE
   v_asset       assets%ROWTYPE;
   v_new_id      uuid;
-  v_ratio       numeric;
   v_months      numeric;
   v_moved       numeric;
   v_accumulated numeric;
@@ -382,7 +393,8 @@ BEGIN
     RAISE EXCEPTION 'Split quantity must be less than total quantity (%)', v_asset.quantity;
   END IF;
 
-  v_ratio   := p_split_quantity::numeric / v_asset.quantity;
+  -- Each share is round(amount * split quantity / quantity, 2). The original part
+  -- keeps the rest, so no cent is lost.
   v_salvage := round(v_asset.salvage_value * p_split_quantity / v_asset.quantity, 2);
   SELECT COALESCE(sum(depreciation_amount), 0),
          COALESCE(sum(round(depreciation_amount * p_split_quantity / v_asset.quantity, 2)), 0)
@@ -390,9 +402,9 @@ BEGIN
   FROM asset_depreciation_schedule WHERE asset_id = p_asset_id AND restaurant_id = p_restaurant_id;
   -- An older split divided the total but not the months. Those months stay.
   IF v_months > v_asset.accumulated_depreciation THEN
-    v_accumulated := round(v_asset.accumulated_depreciation * v_ratio, 2);
+    v_accumulated := round(v_asset.accumulated_depreciation * p_split_quantity / v_asset.quantity, 2);
   ELSE
-    v_accumulated := v_moved + round((v_asset.accumulated_depreciation - v_months) * v_ratio, 2);
+    v_accumulated := v_moved + round((v_asset.accumulated_depreciation - v_months) * p_split_quantity / v_asset.quantity, 2);
   END IF;
 
   INSERT INTO assets (
@@ -417,8 +429,8 @@ BEGIN
     INSERT INTO asset_depreciation_schedule (
       asset_id, restaurant_id, period_start_date, period_end_date, depreciation_amount,
       accumulated_after, net_book_value, journal_entry_id, posted_by, posted_at)
-    SELECT v_new_id, restaurant_id, period_start_date, period_end_date, round(depreciation_amount * v_ratio, 2),
-           round(accumulated_after * v_ratio, 2), round(net_book_value * v_ratio, 2), journal_entry_id, posted_by, posted_at
+    SELECT v_new_id, restaurant_id, period_start_date, period_end_date, round(depreciation_amount * p_split_quantity / v_asset.quantity, 2),
+           round(accumulated_after * p_split_quantity / v_asset.quantity, 2), round(net_book_value * p_split_quantity / v_asset.quantity, 2), journal_entry_id, posted_by, posted_at
     FROM asset_depreciation_schedule WHERE asset_id = p_asset_id AND restaurant_id = p_restaurant_id;
     UPDATE asset_depreciation_schedule o SET
       depreciation_amount = o.depreciation_amount - n.depreciation_amount,
@@ -429,13 +441,13 @@ BEGIN
   END IF;
 
   WITH shares AS (
-    SELECT p.id, round(p.amount * v_ratio, 2) AS share
+    SELECT p.id, round(p.amount * p_split_quantity / v_asset.quantity, 2) AS share
     FROM asset_purchases p
     WHERE p.asset_id = p_asset_id AND p.restaurant_id = p_restaurant_id
-      AND round(p.amount * v_ratio, 2) BETWEEN 0.01 AND p.amount - 0.01
+      AND round(p.amount * p_split_quantity / v_asset.quantity, 2) BETWEEN 0.01 AND p.amount - 0.01
   ), moved AS (
-    INSERT INTO asset_purchases (restaurant_id, asset_id, amount, bank_transaction_id, disbursement_id, journal_entry_id)
-    SELECT p.restaurant_id, v_new_id, x.share, p.bank_transaction_id, p.disbursement_id, p.journal_entry_id
+    INSERT INTO asset_purchases (restaurant_id, asset_id, account_id, amount, bank_transaction_id, disbursement_id, journal_entry_id)
+    SELECT p.restaurant_id, v_new_id, p.account_id, x.share, p.bank_transaction_id, p.disbursement_id, p.journal_entry_id
     FROM asset_purchases p JOIN shares x ON x.id = p.id
   )
   UPDATE asset_purchases p SET amount = p.amount - x.share FROM shares x WHERE x.id = p.id;
@@ -501,8 +513,7 @@ BEGIN
   END IF;
   IF p_entry_id IS NULL THEN
     IF EXISTS (SELECT 1 FROM asset_depreciation_schedule WHERE asset_id = p_asset_id)
-       OR EXISTS (SELECT 1 FROM asset_purchases p JOIN journal_entries e ON e.id = p.journal_entry_id
-                  WHERE p.asset_id = p_asset_id AND e.reversed_by_entry_id IS NULL) THEN
+       OR EXISTS (SELECT 1 FROM active_asset_purchases p WHERE p.asset_id = p_asset_id) THEN
       RAISE EXCEPTION 'This asset has entries in the books. Make a journal entry for the disposal' USING ERRCODE = 'LG006';
     END IF;
   ELSIF NOT EXISTS (SELECT 1 FROM get_asset_disposal_entries(p_asset_id) d WHERE d.journal_entry_id = p_entry_id) THEN
@@ -534,9 +545,16 @@ BEGIN
          d.is_disposed AND asset_needs_disposal_entry(a), a.asset_account_id
   FROM assets a
   CROSS JOIN LATERAL (
-    SELECT a.accumulated_depreciation - COALESCE(sum(s.depreciation_amount), 0) AS accumulated
-    FROM asset_depreciation_schedule s LEFT JOIN journal_entries e ON e.id = s.journal_entry_id
-    WHERE s.asset_id = a.id AND COALESCE(e.entry_date, s.period_end_date) > v_as_of) x
+    SELECT a.accumulated_depreciation
+      -- posted after the date
+      - COALESCE((SELECT sum(s.depreciation_amount)
+          FROM asset_depreciation_schedule s LEFT JOIN journal_entries e ON e.id = s.journal_entry_id
+          WHERE s.asset_id = a.id AND COALESCE(e.entry_date, s.period_end_date) > v_as_of), 0)
+      -- posted before the date and undone after it
+      + COALESCE((SELECT sum(e.total_debit)
+          FROM journal_entries e JOIN journal_entries back ON back.id = e.reversed_by_entry_id
+          WHERE e.restaurant_id = a.restaurant_id AND e.reference_type = 'asset_depreciation' AND e.reference_id = a.id
+            AND e.entry_date <= v_as_of AND back.entry_date > v_as_of), 0) AS accumulated) x
   CROSS JOIN LATERAL (SELECT a.status = 'disposed' AND a.disposal_date <= v_as_of AS is_disposed) d
   WHERE a.restaurant_id = p_restaurant_id AND a.purchase_date <= v_as_of
   ORDER BY a.purchase_date, a.name, a.id;
@@ -672,8 +690,13 @@ BEGIN
     FROM assets a
     CROSS JOIN LATERAL asset_depreciation_window(a.id) w
     CROSS JOIN LATERAL ledger_open_months(w.from_month, w.last_month, w.posted,
-      a.purchase_cost - a.salvage_value, a.accumulated_depreciation, v_through) m
-    WHERE a.restaurant_id = p_restaurant_id AND a.status = 'active'
+      a.purchase_cost - a.salvage_value, a.accumulated_depreciation,
+      -- A disposed asset has the full months before its disposal, until the
+      -- owner links the journal entry of the disposal.
+      CASE WHEN a.status = 'disposed'
+        THEN LEAST(v_through, (date_trunc('month', (a.disposal_date + 1)::timestamp) - interval '1 month')::date)
+        ELSE v_through END) m
+    WHERE a.restaurant_id = p_restaurant_id AND (a.status = 'active' OR asset_needs_disposal_entry(a))
     UNION ALL
     SELECT 'schedule', s.id, s.name, m.entry_month, m.amount, true
     FROM amortization_schedules s
@@ -1009,7 +1032,7 @@ BEGIN
            WHERE p.pronamespace = 'public'::regnamespace
              AND p.proname IN ('ledger_spread_amount', 'ledger_open_months', 'asset_depreciation_window',
                'ledger_open_monthly_items', 'ledger_post_month', 'ledger_auto_months_due',
-               'ledger_last_complete_month', 'assets_check_remaining', 'asset_needs_disposal_entry',
+               'ledger_last_complete_month', 'assets_check_remaining', 'assets_keep_disposed', 'asset_needs_disposal_entry',
                'ledger_close_check_depreciation', 'run_all_monthly_entries', 'assets_check_accounts', 'assets_keep_posted',
                'asset_depreciation_reversed')
   LOOP

@@ -1,6 +1,6 @@
 -- The account block for AI and rules: docs/accounting/packages/10-ai.md. Invented data only.
 BEGIN;
-SELECT plan(24);
+SELECT plan(28);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES ('90000000-0000-0000-0000-000000000001', 'aiblock-owner@example.com');
@@ -17,16 +17,20 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
   ('90000000-0000-0000-0000-00000000ac06', '90000000-0000-0000-0000-0000000000a1', '3002', 'Retained Earnings', 'equity', 'retained_earnings', 'credit'),
   ('90000000-0000-0000-0000-00000000ac07', '90000000-0000-0000-0000-0000000000a1', '3003', 'Owner Draws', 'equity', 'distributions', 'debit'),
   ('90000000-0000-0000-0000-00000000ac08', '90000000-0000-0000-0000-0000000000a1', '1061', 'Holding', 'asset', 'cash', 'debit'),
-  ('90000000-0000-0000-0000-00000000ac09', '90000000-0000-0000-0000-0000000000a1', '7100', 'Depreciation', 'expense', 'depreciation', 'debit')
+  ('90000000-0000-0000-0000-00000000ac09', '90000000-0000-0000-0000-0000000000a1', '7100', 'Depreciation', 'expense', 'depreciation', 'debit'),
+  ('90000000-0000-0000-0000-0000000ac010', '90000000-0000-0000-0000-0000000000a1', '1062', 'Clearing Checking', 'asset', 'cash', 'debit'),
+  ('90000000-0000-0000-0000-0000000ac011', '90000000-0000-0000-0000-0000000000a1', '6900', 'Snow Clearing', 'expense', 'operating_expenses', 'debit')
 ON CONFLICT (restaurant_id, account_code) DO NOTHING;
 INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES
   ('90000000-0000-0000-0000-0000000000a1', 'transfer_clearing', '90000000-0000-0000-0000-00000000ac08');
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, ledger_account_id) VALUES
+  ('90000000-0000-0000-0000-0000000000c1', '90000000-0000-0000-0000-0000000000a1', 'fa_aiblock_1', 'Test Bank', '90000000-0000-0000-0000-0000000ac010');
 SELECT set_config('request.jwt.claims', '{"sub":"90000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 
 CREATE FUNCTION pg_temp.post(acct int, src text, ref text DEFAULT 'bank_transaction', kind text DEFAULT 'standard') RETURNS uuid LANGUAGE sql AS $$
   SELECT post_journal_entry('90000000-0000-0000-0000-0000000000a1', '2026-03-05', src || acct,
     jsonb_build_array(
-      jsonb_build_object('account_id', '90000000-0000-0000-0000-00000000ac0' || acct, 'debit', 10),
+      jsonb_build_object('account_id', '90000000-0000-0000-0000-0000000' || CASE WHEN acct < 10 THEN '0ac0' ELSE 'ac0' END || acct, 'debit', 10),
       jsonb_build_object('account_id', '90000000-0000-0000-0000-00000000ac01', 'credit', 10)),
     ref, gen_random_uuid(), '', src, kind) $$;
 
@@ -48,6 +52,13 @@ SELECT lives_ok($$SELECT pg_temp.post(3, 'system', 'asset_depreciation')$$, 'the
 SELECT lives_ok($$SELECT pg_temp.post(3, 'system', 'recurring_entry', 'recurring')$$, 'a recurring entry can post');
 SELECT lives_ok($$SELECT pg_temp.post(8, 'ai', 'bank_transfer')$$, 'an accepted transfer can use the transfer clearing account');
 SELECT throws_ok($$SELECT pg_temp.post(7, 'ai', 'bank_transfer')$$, 'LG008', NULL, 'the transfer exception does not open owner equity');
+SELECT lives_ok($$SELECT pg_temp.post(10, 'ai')$$, 'a linked bank account passes, also with the word clearing in its name');
+SELECT lives_ok($$SELECT pg_temp.post(11, 'ai')$$, 'the name check does not apply to an expense account');
+SELECT lives_ok($$SELECT pg_temp.post(7, 'connector')$$, 'the connector passes, because a person confirms the preview');
+SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname IN ('accept_bank_proposal', 'undo_bank_automation')
+    AND 'p_source' = ANY (proargnames))
+  AND (SELECT count(*) FROM pg_proc WHERE proname IN ('accept_bank_proposal', 'undo_bank_automation')) = 2,
+  'a client cannot give the source to a wrapper function');
 
 -- No other path goes around the block.
 SELECT throws_ok($$INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount)

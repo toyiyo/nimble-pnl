@@ -1,7 +1,7 @@
 -- Tests for Focus checks that repeat in daily files. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(31);
+SELECT plan(32);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES ('82600000-0000-0000-0000-000000000001', 'import-owner@example.com'), ('82600000-0000-0000-0000-000000000002', 'import-outsider@example.com'), ('82600000-0000-0000-0000-000000000003', 'import-staff@example.com');
@@ -109,6 +109,7 @@ SELECT is((SELECT day_count || ':' || first_day || ':' || last_day || ':' || tot
 SELECT is((repair_pos_import('82600000-0000-0000-0000-0000000000a1')->>'focus_checks')::int, 3, 'the preview counts the rows that the repair deletes');
 SELECT is(pg_temp.days('20'), '01-05,01-06,01-07', 'the preview changes nothing');
 SELECT is(repair_pos_import('82600000-0000-0000-0000-0000000000a1', true)->>'changed', 'true', 'the confirm argument makes the change');
+SELECT is((SELECT day_count || ':' || extra_total FROM get_focus_repeated_checks('82600000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31')), '3:0.00', 'after the repair nothing extra counts');
 SELECT ok(pg_temp.days('20') IS NULL AND pg_temp.days('21') = '01-06', 'the repair deletes the open check and keeps the normal check');
 SELECT set_config('request.jwt.claims', '{"sub":"82600000-0000-0000-0000-000000000002","role":"authenticated"}', true);
 SELECT throws_ok($$SELECT * FROM get_focus_repeated_checks('82600000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31')$$, '42501', NULL, 'a user of a different restaurant cannot read the report');

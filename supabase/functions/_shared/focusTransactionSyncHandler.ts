@@ -177,6 +177,7 @@ async function upsertOrder(
         focus_check_id: check.checkId,
         opened_at_local: check.openedAt,
         closed_at_local: check.closedAt,
+        station_opened_id: check.stationOpenedId,
         order_type_id: check.orderTypeId,
         revenue_center_id: check.revenueCenterId,
         guests: check.guests,
@@ -274,6 +275,40 @@ async function upsertPayments(
   }
 }
 
+/**
+ * Store the keys of the lines in this file. The unified_sales rollup deletes a
+ * line or a check that left the file, because the upserts above only add and
+ * change rows. `fetchedAt` is the time before the fetch: the rollup never
+ * deletes a row that a newer import wrote.
+ */
+async function recordFeedKeys(
+  supabase: TransactionSupabaseDeps,
+  checks: FocusCheck[],
+  restaurantId: string,
+  businessDate: string,
+  fetchedAt: string,
+): Promise<void> {
+  const keys = Object.fromEntries(
+    checks.map((check) => [
+      check.checkId,
+      {
+        items: check.items.filter((item) => !item.isKitchenComment).map((item) => item.key),
+        payments: check.payments.map((payment) => payment.key),
+      },
+    ]),
+  );
+  const { error } = await supabase
+    .from('focus_day_feeds')
+    .upsert(
+      { restaurant_id: restaurantId, business_date: businessDate, fetched_at: fetchedAt, checks: keys },
+      { onConflict: 'restaurant_id,business_date' },
+    )
+    .select();
+  if (error) {
+    throw new Error(`focus_day_feeds upsert failed: ${error.message}`);
+  }
+}
+
 // ── Main export ───────────────────────────────────────────────────────────────
 
 /**
@@ -302,6 +337,7 @@ export async function processDayTransactions(
 
     // ── 2. Fetch the datafeed XML ─────────────────────────────────────────────
 
+    const fetchedAt = new Date().toISOString();
     const lynkDeps: FocusLynkDeps = { fetch: globalThis.fetch };
     const result = await deps.fetchDatafeed(lynkDeps, lynkConfig, businessDate);
 
@@ -394,6 +430,9 @@ export async function processDayTransactions(
       await upsertOrder(deps.supabase, check, config.restaurantId, businessDate);
       await upsertItems(deps.supabase, check, config.restaurantId, businessDate);
       await upsertPayments(deps.supabase, check, config.restaurantId, businessDate);
+    }
+    if (checks.length > 0) {
+      await recordFeedKeys(deps.supabase, checks, config.restaurantId, businessDate, fetchedAt);
     }
 
     // ── 6. Sync to unified_sales ──────────────────────────────────────────────

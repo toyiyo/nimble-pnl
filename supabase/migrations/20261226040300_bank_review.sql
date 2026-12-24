@@ -141,6 +141,7 @@ DECLARE
   v_line       bank_transactions%ROWTYPE;
   v_notes      text;
   v_category   uuid;
+  v_has_entry  boolean;
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM pending_outflows WHERE id = p_pending_outflow_id;
   IF v_restaurant IS NULL THEN
@@ -176,10 +177,16 @@ BEGIN
       THEN v_line.notes
     ELSE NULLIF(concat_ws(E'\n\n', v_line.notes, v_expense.notes), '') END;
 
-  IF v_expense.category_id IS NOT NULL AND v_expense.category_id IS DISTINCT FROM v_line.category_id THEN
-    PERFORM categorize_bank_transaction(v_line.id, v_expense.category_id, v_notes, NULL::text, NULL::uuid);
-  END IF;
+  -- An old write path can leave a category with no entry. Post the entry then.
+  v_has_entry := EXISTS (SELECT 1 FROM ledger_bank_line_entries(v_restaurant, v_line.id));
   v_category := COALESCE(v_expense.category_id, v_line.category_id);
+  IF v_category IS DISTINCT FROM v_line.category_id THEN
+    PERFORM categorize_bank_transaction(v_line.id, v_category, v_notes, NULL::text, NULL::uuid);
+  ELSIF v_category IS NOT NULL AND NOT v_has_entry THEN
+    PERFORM post_bank_transaction_entry(v_line.id, jsonb_build_array(
+      jsonb_build_object('account_id', v_category, 'debit', -v_line.amount)));
+    UPDATE bank_transactions SET is_categorized = true WHERE id = v_line.id AND NOT is_categorized;
+  END IF;
 
   UPDATE bank_transactions
   SET notes = v_notes, matched_at = now(), matched_by = auth.uid(),

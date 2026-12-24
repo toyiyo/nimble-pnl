@@ -369,7 +369,7 @@ export function useBankStatementImport() {
     return true;
   };
 
-  const importStatementLines = async (statementUploadId: string) => {
+  const importStatementLines = async (statementUploadId: string, bankId?: string) => {
     if (!selectedRestaurant?.restaurant_id) {
       toast({
         title: "Error",
@@ -413,19 +413,26 @@ export function useBankStatementImport() {
         return true;
       }
 
-      // Determine connected_bank_id: use from upload record (CSV import) or create Manual Upload bank
-      let connectedBankId: string;
       const isCSVImport = statement.source_type === 'csv' || statement.source_type === 'excel';
 
-      if (isCSVImport && statement.connected_bank_id) {
-        connectedBankId = statement.connected_bank_id;
-        await ensureBankBalanceExists(connectedBankId, statement.bank_name || 'CSV Import Account');
-      } else {
-        connectedBankId = await resolveManualUploadBankId(
-          selectedRestaurant.restaurant_id,
-          statement.bank_name || 'Manual Upload Account'
-        );
+      // One bank row is one account. A PDF has no account until the user picks one.
+      const connectedBankId = statement.connected_bank_id ?? bankId;
+      if (!connectedBankId) {
+        toast({
+          title: "Choose the bank account",
+          description: "Pick the account of this statement, then import the transactions.",
+          variant: "destructive",
+        });
+        return false;
       }
+      if (!statement.connected_bank_id) {
+        const { error: accountError } = await supabase
+          .from('bank_statement_uploads')
+          .update({ connected_bank_id: connectedBankId })
+          .eq('id', statementUploadId);
+        if (accountError) throw accountError;
+      }
+      await ensureBankBalanceExists(connectedBankId, statement.bank_name || 'Imported Account');
 
       let importedCount = 0;
       let skippedCount = 0;
@@ -777,62 +784,6 @@ export function useBankStatementImport() {
     }
   };
 
-  /**
-   * After importing multiple uploads (multi-account), detect transfer pairs
-   * across different connected_bank_ids and flag them.
-   */
-  const detectTransfersPostImport = async (uploadIds: string[]): Promise<number> => {
-    if (!selectedRestaurant?.restaurant_id || uploadIds.length < 2) return 0;
-
-    try {
-      // Fetch all recently imported transactions for these uploads
-      const { data: txns, error } = await supabase
-        .from('bank_transactions')
-        .select('id, connected_bank_id, transaction_date, amount')
-        .in('statement_upload_id', uploadIds)
-        .eq('restaurant_id', selectedRestaurant.restaurant_id)
-        .limit(10000);
-
-      if (error || !txns || txns.length === 0) return 0;
-
-      let flaggedCount = 0;
-      const usedIds = new Set<string>();
-
-      // Find matching debit/credit pairs across different banks
-      const debits = txns.filter((t) => t.amount < 0);
-      const credits = txns.filter((t) => t.amount > 0);
-
-      for (const debit of debits) {
-        if (usedIds.has(debit.id)) continue;
-
-        for (const credit of credits) {
-          if (usedIds.has(credit.id)) continue;
-          if (credit.connected_bank_id === debit.connected_bank_id) continue;
-          if (credit.transaction_date !== debit.transaction_date) continue;
-          if (Math.abs(credit.amount + debit.amount) >= 0.01) continue;
-
-          // Match found — flag both
-          const pairId = crypto.randomUUID();
-          usedIds.add(debit.id);
-          usedIds.add(credit.id);
-
-          await supabase
-            .from('bank_transactions')
-            .update({ is_transfer: true, transfer_pair_id: pairId } as any)
-            .in('id', [debit.id, credit.id]);
-
-          flaggedCount++;
-          break;
-        }
-      }
-
-      return flaggedCount;
-    } catch (err) {
-      if (import.meta.env.DEV) console.error('Error detecting transfers post-import:', err);
-      return 0;
-    }
-  };
-
   const recalculateBankBalance = async (connectedBankId: string) => {
     try {
       // Fetch the bank's name and all transactions in parallel
@@ -881,7 +832,6 @@ export function useBankStatementImport() {
     importStatementLines,
     stageCSVStatement,
     detectDuplicates,
-    detectTransfersPostImport,
     recalculateBankBalance,
     isUploading,
     isProcessing
@@ -920,44 +870,6 @@ interface MappingLookups {
 }
 
 // --- Helper functions ---
-
-/** Find or create the "Manual Upload" connected bank and ensure its balance row exists. */
-async function resolveManualUploadBankId(
-  restaurantId: string,
-  accountName: string
-): Promise<string> {
-  const { data: existingBank } = await supabase
-    .from('connected_banks')
-    .select('id')
-    .eq('restaurant_id', restaurantId)
-    .eq('institution_name', 'Manual Upload')
-    .maybeSingle();
-
-  if (existingBank) {
-    await ensureBankBalanceExists(existingBank.id, accountName);
-    return existingBank.id;
-  }
-
-  // Create a virtual bank for manual uploads
-  const { data: newBank, error: bankError } = await supabase
-    .from('connected_banks')
-    .insert({
-      restaurant_id: restaurantId,
-      stripe_financial_account_id: `manual_${restaurantId}`,
-      institution_name: 'Manual Upload',
-      status: 'connected',
-      connected_at: new Date().toISOString(),
-    })
-    .select()
-    .single();
-
-  if (bankError || !newBank) {
-    throw new Error('Failed to create manual upload bank connection');
-  }
-
-  await ensureBankBalanceExists(newBank.id, accountName);
-  return newBank.id;
-}
 
 /** Ensure a bank_account_balances row exists for the given bank. Creates one if missing. */
 async function ensureBankBalanceExists(

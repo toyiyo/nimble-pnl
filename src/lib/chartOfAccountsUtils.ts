@@ -26,7 +26,6 @@ export const DEFAULT_ACCOUNTS = [
   { account_code: '1020', account_name: 'Checking Account', account_type: 'asset', account_subtype: 'cash', normal_balance: 'debit', description: 'Operating checking account' },
   { account_code: '1030', account_name: 'Savings Account', account_type: 'asset', account_subtype: 'cash', normal_balance: 'debit', description: 'Business savings' },
   { account_code: '1040', account_name: 'Undeposited Funds', account_type: 'asset', account_subtype: 'cash', normal_balance: 'debit', description: 'Deposits not yet banked' },
-  { account_code: '1050', account_name: 'Transfer Clearing Account', account_type: 'asset', account_subtype: 'cash', normal_balance: 'debit', description: 'Temporary holding for internal transfers' },
   { account_code: '1200', account_name: 'Accounts Receivable', account_type: 'asset', account_subtype: 'accounts_receivable', normal_balance: 'debit', description: 'Customer balances owed' },
   { account_code: '1202', account_name: 'Prepaid Expenses', account_type: 'asset', account_subtype: 'prepaid_expenses', normal_balance: 'debit', description: 'Paid expenses not yet incurred' },
   { account_code: '1203', account_name: 'Inventory – Food', account_type: 'asset', account_subtype: 'inventory', normal_balance: 'debit', description: 'Inventory for food items' },
@@ -71,7 +70,6 @@ export const DEFAULT_ACCOUNTS = [
   { account_code: '3002', account_name: 'Retained Earnings', account_type: 'equity', account_subtype: 'retained_earnings', normal_balance: 'credit', description: 'Cumulative profit retained' },
   { account_code: '3003', account_name: "Owner's Draws / Partner Distributions", account_type: 'equity', account_subtype: 'distributions', normal_balance: 'debit', description: 'Withdrawals by owner' },
   { account_code: '3004', account_name: 'Owner Contributions', account_type: 'equity', account_subtype: 'owners_equity', normal_balance: 'credit', description: 'Cash or asset injections' },
-  { account_code: '3010', account_name: 'Inter-Account Transfer', account_type: 'equity', account_subtype: 'owners_equity', normal_balance: 'credit', description: 'Equity offset for internal transfers (non-P&L)' },
   { account_code: '3100', account_name: 'Additional Paid-In Capital', account_type: 'equity', account_subtype: 'owners_equity', normal_balance: 'credit', description: 'Equity over par value' },
   
   // REVENUE (4000-4999)

@@ -76,8 +76,10 @@ RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'publ
 $$;
 
 -- 20261226040100_bank_transfers.sql uses this column. The repair reads it here.
+-- WARNING: do not add a foreign key to connected_banks. A second link between
+-- the two tables makes each REST embed of connected_banks fail (PGRST201).
 ALTER TABLE public.bank_transactions
-  ADD COLUMN transfer_counter_bank_id uuid REFERENCES public.connected_banks(id) ON DELETE SET NULL;
+  ADD COLUMN transfer_counter_bank_id uuid;
 COMMENT ON COLUMN public.bank_transactions.transfer_counter_bank_id IS
   'The other account of a transfer that the user started from one line. The transfer waits for the other line while transfer_pair_id is NULL.';
 

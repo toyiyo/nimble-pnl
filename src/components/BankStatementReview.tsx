@@ -5,6 +5,9 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { StatementAccountSelect } from '@/components/banking/StatementAccountSelect';
+import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { useBankLedgerLinks } from '@/hooks/useBankLedgerLinks';
 import { useBankStatementImport, isLineImportable, type BankStatementLine, type BankStatementUpload } from '@/hooks/useBankStatementImport';
 import { FileText, Check, Edit, Building2, Loader2, AlertCircle, AlertTriangle, X, Plus, Copy, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
@@ -31,6 +34,9 @@ export const BankStatementReview: React.FC<BankStatementReviewProps> = ({
   const [statement, setStatement] = useState<BankStatementUpload | null>(null);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
+  const [bankId, setBankId] = useState('');
+  const { selectedRestaurant } = useRestaurantContext();
+  const { data: banks = [] } = useBankLedgerLinks(selectedRestaurant?.restaurant_id);
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<{
     transaction_date: string | null;
@@ -102,7 +108,7 @@ export const BankStatementReview: React.FC<BankStatementReviewProps> = ({
   const handleImport = async () => {
     setImporting(true);
     try {
-      const success = await importStatementLines(statementUploadId);
+      const success = await importStatementLines(statementUploadId, bankId || undefined);
       if (success) {
         onImportComplete();
       }
@@ -277,6 +283,21 @@ export const BankStatementReview: React.FC<BankStatementReviewProps> = ({
         </CardContent>
       </Card>
 
+      {/* A PDF statement has no account until the user picks one */}
+      {!statement.connected_bank_id && selectedRestaurant && validLines.length > 0 && (
+        <div className="rounded-xl border border-border/40 bg-muted/30 p-4 max-w-md">
+          <StatementAccountSelect
+            key={statement.id}
+            id="statement-account"
+            restaurantId={selectedRestaurant.restaurant_id}
+            banks={banks}
+            value={bankId}
+            suggestedName={statement.bank_name}
+            onChange={setBankId}
+          />
+        </div>
+      )}
+
       {/* Transactions Table */}
       <Card>
         <CardHeader>
@@ -291,7 +312,7 @@ export const BankStatementReview: React.FC<BankStatementReviewProps> = ({
             </div>
             <Button
               onClick={handleImport}
-              disabled={validLines.length === 0 || importing}
+              disabled={validLines.length === 0 || importing || (!statement.connected_bank_id && !bankId)}
               className="gap-2"
             >
               {importing ? (

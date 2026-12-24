@@ -1,6 +1,6 @@
 -- Bank account links. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(25);
+SELECT plan(26);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -123,6 +123,8 @@ SELECT is(pg_temp.call($$SELECT to_jsonb(upload_count) FROM get_bank_ledger_link
 SELECT is((SELECT COALESCE(string_agg(proname, ', ' ORDER BY proname), '') FROM pg_proc
            WHERE pronamespace = 'public'::regnamespace AND prosrc ~ $$'1000'$$
              AND proname NOT IN ('ledger_account_for_bank', 'bank_prior_ledger_accounts')), '', 'no posting function reads account 1000');
+
+SELECT is((SELECT count(*)::int FROM pg_constraint WHERE contype = 'f' AND conrelid = 'bank_transactions'::regclass AND confrelid = 'connected_banks'::regclass), 1, 'one foreign key links the lines to the banks, so the REST embeds work');
 
 -- C18: access
 SELECT pg_temp.sign_in('2');

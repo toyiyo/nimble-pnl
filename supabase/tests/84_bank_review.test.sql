@@ -1,6 +1,6 @@
 -- Exclude, duplicates and expense matches. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(38);
+SELECT plan(46);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -159,6 +159,29 @@ SELECT is(pg_temp.bal('ac07') - (SELECT n FROM start_repairs), 25.00, 'the refus
 SELECT ok(pg_temp.call($$SELECT exclude_bank_transaction(pg_temp.id('0121'), 'Personal')$$) ? 'error', 'a matched line cannot be excluded');
 UPDATE bank_transactions SET excluded_reason = 'Personal' WHERE id = pg_temp.id('0122');
 SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f2'), pg_temp.id('0122'))$$)->>'error', 'LG010', 'an excluded line cannot match');
+
+INSERT INTO pending_outflows (id, restaurant_id, vendor_name, category_id, payment_method, amount, issue_date) VALUES
+  (pg_temp.id('f3'), pg_temp.id('a1'), 'Vendor Three', NULL, 'ach', 17, '2026-03-18');
+SELECT pg_temp.line('0131', 'c1', '2026-03-18', -17);
+UPDATE bank_transactions SET category_id = pg_temp.id('ac07'), is_categorized = true WHERE id = pg_temp.id('0131');
+SELECT pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f3'), pg_temp.id('0131'))$$);
+SELECT is(pg_temp.covers('0131'), 1, 'a line with a category and no entry gets its entry');
+SELECT is((SELECT category_id FROM pending_outflows WHERE id = pg_temp.id('f3')), pg_temp.id('ac07'), 'the expense takes the category of the line');
+
+-- C15: lines that cannot match, and the notes
+INSERT INTO pending_outflows (id, restaurant_id, vendor_name, category_id, payment_method, amount, issue_date, notes) VALUES
+  (pg_temp.id('f4'), pg_temp.id('a1'), 'Vendor Four', pg_temp.id('ac07'), 'ach', 18, '2026-03-18', 'Invoice note');
+SELECT pg_temp.line('0132', 'c1', '2026-03-18', -18);
+UPDATE bank_transactions SET is_split = true WHERE id = pg_temp.id('0132');
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f4'), pg_temp.id('0132'))$$)->>'error', 'LG010', 'a split line cannot match');
+UPDATE bank_transactions SET is_split = false, is_transfer = true WHERE id = pg_temp.id('0132');
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f4'), pg_temp.id('0132'))$$)->>'error', 'LG010', 'a transfer line cannot match');
+UPDATE bank_transactions SET is_transfer = false, is_reconciled = true WHERE id = pg_temp.id('0132');
+SELECT ok(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f4'), pg_temp.id('0132'))$$) ? 'error', 'a reconciled line with no category cannot match');
+SELECT is((SELECT status FROM pending_outflows WHERE id = pg_temp.id('f4')), 'pending', 'a refused match leaves the expense open');
+UPDATE bank_transactions SET is_reconciled = false, notes = 'Bank note, Invoice note' WHERE id = pg_temp.id('0132');
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f4'), pg_temp.id('0132'))$$)->>'categorized', 'true', 'the line matches when it is open');
+SELECT is((SELECT notes FROM bank_transactions WHERE id = pg_temp.id('0132')), 'Bank note, Invoice note', 'the match does not add the same note twice');
 
 -- C18: access
 SELECT pg_temp.sign_in('2');

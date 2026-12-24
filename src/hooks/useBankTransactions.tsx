@@ -652,6 +652,7 @@ export interface BankTransactionSplit {
   category_id: string;
   amount: number;
   description: string | null;
+  segment_id: string | null;
   chart_account?: {
     id: string;
     account_name: string;
@@ -673,6 +674,7 @@ export function useBankTransactionSplits(transactionId: string | null) {
           category_id,
           amount,
           description,
+          segment_id,
           chart_account:chart_of_accounts!category_id(
             id,
             account_name,

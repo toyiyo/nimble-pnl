@@ -732,7 +732,7 @@ export function getTools(
       },
       {
         name: 'get_bank_transactions',
-        description: 'Query and analyze bank transactions with filters',
+        description: 'Query and analyze bank transactions with filters. Each transaction has a brands list: the brand (or Shared) of each category in the ledger.',
         parameters: {
           type: 'object',
           properties: {
@@ -795,6 +795,10 @@ export function getTools(
               type: 'string',
               format: 'date',
               description: 'End date for the statement (YYYY-MM-DD)'
+            },
+            by_brand: {
+              type: 'boolean',
+              description: 'Only for income_statement. true returns the ledger income statement with one amount for each brand, location or department, plus Shared and Total.'
             }
           },
           required: ['statement_type', 'start_date', 'end_date']

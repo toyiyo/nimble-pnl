@@ -11,6 +11,7 @@ import { IncomeStatement } from '@/components/financial-statements/IncomeStateme
 import { BalanceSheet } from '@/components/financial-statements/BalanceSheet';
 import { CashFlowStatement } from '@/components/financial-statements/CashFlowStatement';
 import { TrialBalance } from '@/components/financial-statements/TrialBalance';
+import { SegmentStatement } from '@/components/ledger-segments/SegmentStatement';
 import { LedgerCheckDialog } from '@/components/accounting/LedgerCheckDialog';
 import { OperationsView } from '@/components/financial-statements/OperationsView';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
@@ -153,8 +154,9 @@ const FinancialStatements = () => {
 
       {/* Financial Statement Tabs */}
       <Tabs defaultValue="income-statement" className="space-y-6">
-        <TabsList className="grid w-full h-auto grid-cols-2 md:grid-cols-5">
+        <TabsList className="grid h-auto w-full grid-cols-2 md:grid-cols-6">
           <TabsTrigger value="income-statement">Income Statement</TabsTrigger>
+          <TabsTrigger value="by-segment">By Brand</TabsTrigger>
           <TabsTrigger value="balance-sheet">Balance Sheet</TabsTrigger>
           <TabsTrigger value="cash-flow">Cash Flow</TabsTrigger>
           <TabsTrigger value="trial-balance">Trial Balance</TabsTrigger>
@@ -164,6 +166,16 @@ const FinancialStatements = () => {
         <TabsContent value="income-statement">
           <IncomeStatement
             restaurantId={selectedRestaurant.restaurant_id}
+            dateFrom={dateRange.from}
+            dateTo={dateRange.to}
+          />
+        </TabsContent>
+
+        <TabsContent value="by-segment">
+          <SegmentStatement
+            key={selectedRestaurant.restaurant_id}
+            restaurantId={selectedRestaurant.restaurant_id}
+            restaurantName={selectedRestaurant.restaurant.name}
             dateFrom={dateRange.from}
             dateTo={dateRange.to}
           />

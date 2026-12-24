@@ -63,6 +63,7 @@ import {
   redactTimePunchShifts,
 } from "../_shared/payHidden.ts";
 import { fetchNetSales, sumMonthlyFoodCost } from "../_shared/financialAggregates.ts";
+import { addTransactionSegments, runSegmentIncomeStatementTool } from "../_shared/accounting/segments.ts";
 import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
 import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, normalizeAccountType, resolveCategoryRef, type CategoryRow } from "../_shared/categoryLookup.ts";
 import type { LaborEmployee } from "../_shared/labor/types.ts";
@@ -1038,7 +1039,7 @@ async function executeGetBankTransactions(
             }
           : {}),
       },
-      transactions: transactions?.map((t: any) => ({
+      transactions: await addTransactionSegments(supabase, restaurantId, (transactions ?? []).map((t: any) => ({
         id: t.id,
         date: t.transaction_date,
         amount: t.amount,
@@ -1048,7 +1049,7 @@ async function executeGetBankTransactions(
         category: t.category?.account_name || 'Uncategorized',
         is_categorized: t.is_categorized,
         ai_confidence: t.ai_confidence,
-      })) || [],
+      }))),
     },
     evidence: [
       { table: 'bank_transactions', summary: `${transactions?.length || 0} transactions from ${start_date} to ${end_date}` },
@@ -3681,7 +3682,9 @@ serve(async (req) => {
         result = await executeGetBankTransactions(args, restaurant_id, supabase);
         break;
       case 'get_financial_statement':
-        result = await runFinancialStatementTool(supabase, restaurant_id, args);
+        result = args.statement_type === 'income_statement' && args.by_brand === true
+          ? await runSegmentIncomeStatementTool(supabase, restaurant_id, args)
+          : await runFinancialStatementTool(supabase, restaurant_id, args);
         break;
       case 'get_ai_insights':
         result = await executeGetAiInsights(args, restaurant_id, supabase, restaurantNow, restaurantTimeZone);

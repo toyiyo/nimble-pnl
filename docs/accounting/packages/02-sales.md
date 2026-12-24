@@ -304,7 +304,7 @@ Other checks:
 
 ## 7. Open points
 
-1. **Delivery markup.** The default is the sales account. Jose confirms the account.
+1. **Delivery markup.** The default is the sales account. Jose confirmed on 2026-12-24 that it counts as sales.
 2. **Square deposit match.** The adapter leaves out tips and uses the UTC date. Its tests fix the UTC
    date, and the rule is off by default. Do not turn it on before a fix.
 3. **Package 9:** a new brand map does not post old days again. "Post now" does.

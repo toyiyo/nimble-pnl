@@ -14,8 +14,10 @@ CLI=(npx --yes supabase@2.65.5)
 export PGPASSWORD=postgres
 
 sync_work() {
-  mkdir -p "$WORK/supabase"
-  rm -rf "$WORK/supabase/migrations" "$WORK/supabase/functions"
+  mkdir -p "$WORK/supabase/migrations" "$WORK/supabase/functions"
+  # Keep the two folders. The edge runtime mounts them, and it loses the files
+  # when a folder is deleted and made again.
+  find "$WORK/supabase/migrations" "$WORK/supabase/functions" -mindepth 1 -delete
   cp -r "$ROOT/supabase/migrations" "$ROOT/supabase/functions" "$WORK/supabase/"
   sed '/^\[realtime\]/,/^enabled/s/^enabled = true/enabled = false/' \
     "$ROOT/supabase/config.toml" > "$WORK/supabase/config.toml"
@@ -46,6 +48,8 @@ start() {
   sync_work
   case "$1" in *edge-runtime*) ;; *) trust_proxy ;; esac
   (cd "$WORK" && "${CLI[@]}" start -x "$1")
+  # A runtime that already runs keeps the old code. Start it again.
+  docker ps -q --filter name=supabase_edge_runtime | xargs -r docker restart >/dev/null
 }
 
 LIGHT=realtime,storage-api,imgproxy,inbucket,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor

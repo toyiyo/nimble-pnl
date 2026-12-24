@@ -1,7 +1,7 @@
 -- Tests for the change queue, the start date and the closed month. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(43);
+SELECT plan(44);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -123,6 +123,12 @@ SELECT is(pg_temp.cr('2026-04-11', '41'), 21.00, 'the new day has the sale');
 DELETE FROM unified_sales WHERE restaurant_id = '82200000-0000-0000-0000-0000000000a1' AND external_item_id = 'b1';
 SELECT is(pg_temp.marks('2026-04-11'), 1, 'a deleted sale adds a mark');
 SELECT is((SELECT count(*)::int FROM (SELECT unnest(ARRAY['focus_payments','focus_orders','square_payments','square_refunds','revel_payments','shift4_charges','shift4_refunds','toast_payments','unified_sales']) t EXCEPT SELECT event_object_table FROM information_schema.triggers WHERE trigger_name LIKE 'pos_sales_day_change_%') x), 0, 'each payment table has the change trigger');
+
+-- A bulk import of 5,000 rows in one statement
+INSERT INTO unified_sales (restaurant_id, pos_system, external_order_id, external_item_id, item_name, total_price, sale_date)
+SELECT '82200000-0000-0000-0000-0000000000a1', 'toast', 'bulk' || g, 'bulk' || g, 'Bulk', 1, '2026-04-20'::date + g % 2 FROM generate_series(1, 5000) g;
+SELECT ok(pg_temp.marks('2026-04-20') = 1 AND pg_temp.marks('2026-04-21') = 1, 'a statement of 5,000 rows adds one mark for each day');
+DELETE FROM unified_sales WHERE item_name = 'Bulk' AND restaurant_id = '82200000-0000-0000-0000-0000000000a1';
 
 -- A closed month
 SELECT pg_temp.sale('2026-05-04', 'c1', 'Pretzel', 30);

@@ -164,7 +164,7 @@ All paths are under `supabase/`. "High" and "low" say which way the reported sal
 | 6 | The Toast rollup reads orders by `order_date` in a 25 hour window. A late change of an older order does not arrive. | `migrations/20260815090400_toast_rollup_watermark_skip.sql:59` | Either |
 | 7 | A Toast order with no `businessDate` uses the UTC date. An evening sale moves to the next day. | `functions/_shared/toastOrderProcessor.ts:48` | Moves between days and months |
 | 8 | Revel rows never change after the first write. The conflict clause updates only `sold_at`. | `migrations/20260804090400_pos_sync_failure_visibility.sql:381`, `:406`, `:422` | Either |
-| 9 | Clover rows never change after the first write, and have no tax, tip, discount or payment rows. | `migrations/20251031005001_0b5d8830-49d6-4630-9d79-433f354340ab.sql:67` | Either |
+| 9 | Clover item rows never change after the first write. The edge function writes the tax and the service charge, but no payment rows. | `migrations/20251031005001_0b5d8830-49d6-4630-9d79-433f354340ab.sql:67`, `functions/clover-sync-data/index.ts:575` | Either |
 | 10 | Square refunds never reach `unified_sales`. | `migrations/20251109230200_update_square_sync_for_adjustments.sql:25` (no refund step) | High |
 | 11 | A Shift4 charge with a full refund before its first sync gives a refund row and no sale row. | `migrations/20251117143000_shift4_extract_product_info.sql:35`, `:175` | Low |
 | 12 | A Shift4 sale includes the sales tax, and a Shift4 refund has the type `sale`. | `migrations/20251117143000_shift4_extract_product_info.sql:104`, `:201` | High by the tax |
@@ -242,3 +242,70 @@ Other checks:
    date, and the rule is off by default. Do not turn it on before a fix.
 4. **Package 9:** a new brand map does not post old days again. "Post now" does.
 5. **`retire_gift_card_redemption_account`** has no screen. The integration owner runs the preview.
+
+## 8. Import errors (second part)
+
+### Success criteria
+
+| # | Criterion | Test |
+|---|---|---|
+| D1 | An open Focus check is not a sale. The same open check in three daily files gives no sale, tax, tip, discount or payment. | `82_focus_check_days`, `focusRepeatedChecks` |
+| D2 | A closed check counts one time, on its business day, also after an import of an old day again. | `82_focus_check_days`, TLC `AtMostOnce`, `NotLost` |
+| D3 | A line or a check that left the file of a day does not count. | `82_focus_check_days` |
+| D4 | A Toast refund is in dollars. A tip refund reduces the tips, not the sales. | `82_toast_refunds` |
+| D5 | A Toast service charge arrives. A void order does not count. A tip with no payment status counts. | `82_toast_refunds` |
+| D6 | A driver tip is never revenue. The delivery markup has one sale type for each source. | `82_sales_types` |
+| D7 | The day shows the total of the register beside our total. | `82_sales_types` |
+| D8 | The owner sees a read-only report. A repair has a preview and needs a confirm. | `82_focus_check_days`, `82_toast_refunds` |
+
+### The rule for a Focus check
+
+1. A check with no `TimeClosed` is open. It is not a sale.
+2. A check counts in the file of day D when it closes on D, or before noon on D+1.
+3. A check in a different file does not count. It belongs to the file of the day that it closes.
+4. A check that closes before noon can be in two files. Then one file counts. A close before 06:00
+   counts in the earlier file. A later close counts in the file of its own date.
+
+Rule 4 covers a check that crosses midnight, for each type of store. A store whose day ends after
+midnight has the check in the earlier file only. A store whose day ends at midnight has it in the later file only.
+
+**Identity.** The identity is the check ID plus `TimeOpened` to the second. A file does not repeat an ID,
+so the station adds nothing inside a file. Old rows have no station. For a new row, two different
+stations are two checks. Rule 3 does not use the identity, so it also works when Focus gives an old
+check a new ID.
+
+**Old days.** `focus_connections.check_rule_from` is the first day of the rule. The migration sets it to the
+current date for each existing connection. Only `repair_pos_import(..., true)` moves it back.
+
+### The other registers
+
+- **Toast:** one order has one GUID and one row (`toast_orders_restaurant_id_toast_order_guid_key`). It cannot repeat.
+- **Square, Clover, Revel, Shift4:** the key is the restaurant and the ID of the register. They cannot repeat.
+- **Focus daily report** (the older import): it reads totals of the register, not checks.
+
+### Model
+
+`specs/tla/focus-check-days`, command `tlc.sh all specs/tla/focus-check-days`:
+
+```text
+OK    FocusCheckDays: pass (expected pass; 11398 distinct states found)
+OK    FocusCheckDays_NoCloseRule: violation (expected violation; 118 distinct states found)
+OK    FocusCheckDays_NoNeighbors: violation (expected violation; 2907 distinct states found)
+OK    FocusCheckDays_NoOneFileRule: violation (expected violation; 3514 distinct states found)
+---- 4/4 configs matched their EXPECT
+```
+
+### Red
+
+The current code with one open check of 20.00 in three files: 3 sale rows, 60.00 in total.
+
+```text
+FAIL 82_focus_check_days.test.sql
+ERROR:  column "station_opened_id" of relation "focus_orders" does not exist
+FAIL 82_sales_types.test.sql
+ not ok 1 - the Focus import takes the driver tip out of the sales
+FAIL 82_toast_refunds.test.sql
+ not ok 1 - a payment of 50.00 with a FULL refund of 50.00 gives a refund row of -50.00   (have: -0.50, want: -50.00)
+5 of 8 files pass
+focusRepeatedChecks.test.ts: Tests  2 failed (2)
+```

@@ -1,7 +1,7 @@
 ------------------------- MODULE SalesDayPosting -------------------------
 (***************************************************************************)
 (* The daily sales entry for ONE restaurant, day and register source.      *)
-(* SQL: supabase/migrations/20261226020100_sales_day_posting.sql           *)
+(* SQL: supabase/migrations/20261226020300_sales_day_posting.sql           *)
 (*                                                                         *)
 (* Actors that run at the same time:                                       *)
 (*   Syncs   - register syncs. Each changes the source rows and writes one *)

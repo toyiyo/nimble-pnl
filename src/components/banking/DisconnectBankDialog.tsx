@@ -109,7 +109,7 @@ export const DisconnectBankDialog = ({
             <div className="space-y-2 text-sm">
               <p>Deleting this data will permanently remove:</p>
               <ul className="list-disc list-inside space-y-1 ml-2">
-                <li>All bank transactions imported from {bankName}</li>
+                <li>All bank transactions imported from {bankName}, except those in a closed month</li>
                 <li>The effect of these transactions on your books (each ledger entry is reversed)</li>
                 <li>Transaction categorizations and splits</li>
                 <li>Account balance history</li>

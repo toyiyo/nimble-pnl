@@ -21,8 +21,9 @@ const checkRow = (n: number, over: Record<string, unknown> = {}) => ({
 });
 
 function mockRpc(check: unknown[], preview: unknown[] = []) {
-  mocks.rpc.mockImplementation((name: string) =>
-    Promise.resolve({ data: name === 'get_ledger_check' ? check : preview, error: null }));
+  mocks.rpc.mockImplementation((name: string) => name === 'get_ledger_check'
+    ? { range: (from: number, to: number) => Promise.resolve({ data: check.slice(from, to + 1), error: null }) }
+    : Promise.resolve({ data: preview, error: null }));
 }
 
 describe('useLedgerCheck', () => {
@@ -51,6 +52,13 @@ describe('useLedgerCheck', () => {
     expect(mocks.rpc.mock.calls[1][1].p_rows).toHaveLength(500);
     expect(result.current.data).toHaveLength(600);
     expect(result.current.data?.[599].action).toBeNull();
+  });
+
+  it('reads each page of a long report', async () => {
+    mockRpc(Array.from({ length: 1200 }, (_, i) => checkRow(i)));
+    const { result } = renderHook(() => useLedgerCheck('rest-1', true), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toHaveLength(1200);
   });
 
   it('does not call the preview when the report is empty', async () => {
@@ -84,7 +92,7 @@ describe('LedgerCheckDialog', () => {
   });
 
   it('shows an error', async () => {
-    mocks.rpc.mockResolvedValue({ data: null, error: new Error('Unauthorized') });
+    mocks.rpc.mockReturnValue({ range: () => Promise.resolve({ data: null, error: new Error('Unauthorized') }) });
     render(<LedgerCheckDialog restaurantId="rest-1" />, { wrapper });
     fireEvent.click(screen.getByRole('button', { name: 'Check ledger' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The ledger check failed');

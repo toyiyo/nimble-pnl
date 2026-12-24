@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { categorizeBankTransactions } from '../../supabase/functions/_shared/accounting/bankCategorize';
+import { categorizeBankTransactions, describeSkipped } from '../../supabase/functions/_shared/accounting/bankCategorize';
 
 const ok = (n: number, extra: Record<string, unknown> = {}) => ({
   data: { success: true, categorized_count: n, reclassified_count: 0, unchanged_count: 0, skipped: [], ...extra },
@@ -49,5 +49,14 @@ describe('categorizeBankTransactions', () => {
     await expect(categorizeBankTransactions({ rpc }, 'r', ids(600), 'c', 'ai')).rejects.toThrow(
       'Categorized 500 transactions, then failed: timeout');
     expect(rpc).toHaveBeenLastCalledWith('rebuild_account_balances', { p_restaurant_id: 'r' });
+  });
+});
+
+describe('describeSkipped', () => {
+  it('groups the reasons, and hides an unknown database text', () => {
+    expect(describeSkipped([
+      { id: 'a', reason: 'closed_period' }, { id: 'b', reason: 'closed_period' },
+      { id: 'c', reason: 'reconciled' }, { id: 'd', reason: 'duplicate key value' },
+    ])).toBe('2 in a closed month, 1 reconciled, 1 not possible to post');
   });
 });

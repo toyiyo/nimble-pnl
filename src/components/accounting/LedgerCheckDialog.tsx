@@ -18,6 +18,8 @@ import { CheckCircle2, ClipboardCheck } from 'lucide-react';
 import { useLedgerCheck } from '@/hooks/useLedgerCheck';
 import type { LedgerCheckRow, LedgerIssue, LedgerRepairAction } from '@/hooks/useLedgerCheck';
 
+import { formatCurrency } from '@/lib/utils';
+
 const ISSUE_LABEL: Record<LedgerIssue, string> = {
   no_entry: 'Categorized, but no ledger entry',
   bank_line_gone: 'Entry of a deleted transaction',
@@ -25,6 +27,7 @@ const ISSUE_LABEL: Record<LedgerIssue, string> = {
   more_than_one_entry: 'More than one active entry',
   entry_without_category: 'Entry of a transaction with no category',
   category_differs: 'Entry has a different category',
+  automatic_adjustment: 'Automatic adjustment to equity',
 };
 
 const ACTION_LABEL: Record<LedgerRepairAction, string> = {
@@ -34,8 +37,6 @@ const ACTION_LABEL: Record<LedgerRepairAction, string> = {
   closed_month: 'In a closed month',
   needs_person: 'Needs your decision',
 };
-
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 const LedgerCheckRowView = memo(function LedgerCheckRowView({ row }: { row: LedgerCheckRow }) {
   return (
@@ -47,8 +48,10 @@ const LedgerCheckRowView = memo(function LedgerCheckRowView({ row }: { row: Ledg
         </p>
       </div>
       <div className="text-right shrink-0">
-        <p className="text-[14px] font-medium text-foreground">{money.format(row.amount)}</p>
-        {row.action && <p className="text-[13px] text-muted-foreground">{ACTION_LABEL[row.action]}</p>}
+        <p className="text-[14px] font-medium text-foreground">{formatCurrency(row.amount)}</p>
+        <p className="text-[13px] text-muted-foreground">
+          {row.action ? ACTION_LABEL[row.action] : 'Not in the preview'}
+        </p>
       </div>
     </div>
   );
@@ -94,7 +97,8 @@ function LedgerCheckReport({ restaurantId }: { restaurantId: string }) {
 
   if (isLoading) {
     return (
-      <div className="space-y-3" aria-label="The ledger check runs">
+      <div className="space-y-3" role="status">
+        <span className="sr-only">The ledger check runs</span>
         <Skeleton className="h-8 w-full" />
         <Skeleton className="h-8 w-full" />
         <Skeleton className="h-8 w-full" />

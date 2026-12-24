@@ -11,7 +11,8 @@ export type LedgerIssue =
   | 'not_balanced'
   | 'more_than_one_entry'
   | 'entry_without_category'
-  | 'category_differs';
+  | 'category_differs'
+  | 'automatic_adjustment';
 
 export type LedgerRepairAction = 'post' | 'replace' | 'reverse' | 'closed_month' | 'needs_person';
 
@@ -27,6 +28,7 @@ export interface LedgerCheckRow {
 
 /** The limit of repair_ledger. The report can be longer than the preview. */
 const PREVIEW_LIMIT = 500;
+const PAGE_SIZE = 1000;
 
 const targetOf = (row: { bank_transaction_id: string | null; journal_entry_id: string | null }) =>
   row.bank_transaction_id ?? row.journal_entry_id ?? '';
@@ -43,9 +45,16 @@ export function useLedgerCheck(restaurantId: string | undefined, enabled: boolea
     queryFn: async (): Promise<LedgerCheckRow[]> => {
       if (!restaurantId) throw new Error('Restaurant ID required');
 
-      const { data, error } = await supabase.rpc('get_ledger_check', { p_restaurant_id: restaurantId });
-      if (error) throw error;
-      const rows: CheckRow[] = data ?? [];
+      // The API returns a maximum of 1,000 rows for each call.
+      const rows: CheckRow[] = [];
+      for (;;) {
+        const { data, error } = await supabase
+          .rpc('get_ledger_check', { p_restaurant_id: restaurantId })
+          .range(rows.length, rows.length + PAGE_SIZE - 1);
+        if (error) throw error;
+        rows.push(...(data ?? []));
+        if ((data ?? []).length < PAGE_SIZE) break;
+      }
       if (rows.length === 0) return [];
 
       const { data: preview, error: previewError } = await supabase.rpc('repair_ledger', {
@@ -59,7 +68,7 @@ export function useLedgerCheck(restaurantId: string | undefined, enabled: boolea
       const actions = new Map((preview ?? []).map((row) => [targetOf(row), row.action as LedgerRepairAction]));
 
       return rows.map((row) => ({
-        key: `${row.issue}:${targetOf(row)}`,
+        key: `${row.issue}:${row.bank_transaction_id ?? ''}:${row.journal_entry_id ?? ''}`,
         issue: row.issue as LedgerIssue,
         entryDate: row.entry_date,
         amount: Number(row.amount),

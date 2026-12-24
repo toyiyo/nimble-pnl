@@ -16,11 +16,11 @@ sales tax debt on one worksheet. The app does not file anything.
 | 7 | The page tells the user when the books changed after the package. | `91_tax_package.test.sql` "a new entry makes the package old" |
 | 8 | The tax preparer maps an account to a tax line. The app never fills a line. An account with no line shows as "No tax line". | `91_tax_lines.test.sql` |
 | 9 | Each change to a tax line is in the history with the old and the new value. | `91_tax_lines.test.sql` |
-| 10 | The adjusted trial balance has the columns before, adjustments and after. Before plus adjustments equals after. After equals `get_trial_balance`. | `91_adjusted_trial_balance.test.sql` |
+| 10 | The adjusted trial balance has the columns before, adjustments and after. Before plus adjustments equals after. For a balance sheet account, after equals `get_trial_balance`. The income accounts add up to the net income of the year. | `91_adjusted_trial_balance.test.sql` |
 | 11 | On the worksheet, the tax collected in the ledger equals the credits to the sales tax account, net of reversed entries. | `91_sales_tax_report.test.sql` |
 | 12 | The worksheet shows the register side, the ledger side and each difference. | `91_sales_tax_report.test.sql` |
 | 13 | If the POS does not give taxable sales, the line is "not available". It is not zero. | `91_sales_tax_report.test.sql` |
-| 14 | A tax preparer cannot post. This is proved for each function in `pg_proc` that writes the ledger. | `91_tax_preparer_access.test.sql` |
+| 14 | A tax preparer cannot post. This is proved for each function in `pg_proc` that writes the ledger, the bank lines, the accounts, the assets or the periods. | `91_tax_preparer_access.test.sql` |
 | 15 | A tax preparer reads the ledger, the reports, the history and the tax lines, and can change only the tax lines. | `91_tax_preparer_access.test.sql` |
 | 16 | `collaborator_accountant` keeps `edit:transactions`. | `91_tax_preparer_access.test.sql` |
 | 17 | A text cell that starts with `=`, `+`, `-` or `@` is not a formula. | `taxPackageFiles.test.ts` |
@@ -82,9 +82,20 @@ The mark covers the ledger and the tax lines. It does not cover POS rows or asse
 the page also shows the time of the build.
 
 One statement writes both tables: it reads the sections one time, and it writes the
-manifest, the mark and the pages from that read. The build calls `get_general_ledger`
-one time. `create_tax_package` sets `statement_timeout` to 60 seconds.
+manifest, the mark and the pages from that read. The build asks `get_general_ledger`
+for all rows. If the function has a row limit, the build reads the other pages in the
+same statement and stops with an error if a row is missing. A ledger of 50,800 lines
+takes 1.4 seconds with no limit and 19 seconds with a limit of 1,000 rows (local check). `create_tax_package` sets `statement_timeout` to 60 seconds.
 A user reads a package with `view:tax_package` and `view:financial_statements`.
+
+### Balances of a year
+
+The ledger has no closing entries, so `get_trial_balance` gives an income account with
+all earlier years. A tax return needs one year. The adjusted trial balance and the tax
+lines take the balance at the end less the balance on the day before the start. One
+line, "Income of earlier years", has the difference, so the columns still balance.
+
+Equipment that the restaurant disposed of before the end has a book value of zero.
 
 ### Files
 

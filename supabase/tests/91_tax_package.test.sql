@@ -1,6 +1,6 @@
 -- The stored tax package. Criteria 1, 2, 4, 5 and 7 of docs/accounting/packages/11-tax-package.md.
 BEGIN;
-SELECT plan(35);
+SELECT plan(38);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('91500000-0000-0000-0000-000000000001', 'package-owner@example.com'),
@@ -49,6 +49,9 @@ INSERT INTO asset_depreciation_schedule (asset_id, restaurant_id, period_start_d
   ('91500000-0000-0000-0000-0000000000f1', '91500000-0000-0000-0000-0000000000a1', '2025-01-01', '2025-05-31', 500, 1100, 100),
   ('91500000-0000-0000-0000-0000000000f1', '91500000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31', 100, 1200, 0);
 
+INSERT INTO assets (restaurant_id, name, category, purchase_date, purchase_cost, unit_cost, quantity, salvage_value, useful_life_months, status, disposal_date) VALUES
+  ('91500000-0000-0000-0000-0000000000a1', 'Sold Fryer', 'Kitchen Equipment', '2024-01-01', 800, 800, 1, 0, 60, 'disposed', '2025-06-30');
+
 SELECT pg_temp.act_as(2);
 CREATE TEMP TABLE p AS SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') AS id;
 GRANT SELECT ON p TO authenticated;
@@ -69,14 +72,17 @@ SELECT results_eq($$SELECT * FROM pg_temp.rows('trial_balance')$$, $$SELECT to_j
 SELECT results_eq($$SELECT * FROM pg_temp.rows('income_statement')$$, $$SELECT to_jsonb(r) FROM get_income_statement('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') r$$, 'section income_statement equals the report');
 SELECT results_eq($$SELECT * FROM pg_temp.rows('balance_sheet')$$, $$SELECT to_jsonb(r) FROM get_balance_sheet('91500000-0000-0000-0000-0000000000a1','2025-12-31') r$$, 'section balance_sheet equals the report');
 SELECT results_eq($$SELECT * FROM pg_temp.rows('cash_flow')$$, $$SELECT to_jsonb(r) FROM get_cash_flow_statement('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') r$$, 'section cash_flow equals the report');
-SELECT results_eq($$SELECT * FROM pg_temp.rows('general_ledger')$$, $$SELECT to_jsonb(r) FROM get_general_ledger('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31', NULL, 100000, 0) r$$, 'section general_ledger equals the report');
+SELECT results_eq($$SELECT * FROM pg_temp.rows('general_ledger')$$, $$SELECT to_jsonb(r) FROM get_general_ledger('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31', NULL, 1000, 0) r$$, 'section general_ledger equals the report');
 SELECT results_eq($$SELECT * FROM pg_temp.rows('sales_tax')$$, $$SELECT to_jsonb(r) FROM get_sales_tax_report('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') r$$, 'section sales_tax equals the report');
 SELECT results_eq($$SELECT * FROM pg_temp.rows('tax_lines')$$, $$SELECT to_jsonb(r) FROM get_tax_line_report('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') r$$, 'section tax_lines equals the report');
 
 -- Equipment at the end of the year, not at the current day
-SELECT is((SELECT count(*) FROM pg_temp.rows('equipment') r WHERE r->>'line_type' = 'asset')::int, 1, 'equipment from the next year is not in the list');
+SELECT is((SELECT count(*) FROM pg_temp.rows('equipment') r WHERE r->>'line_type' = 'asset')::int, 2, 'equipment from the next year is not in the list');
 SELECT is((SELECT concat_ws('|', round((r->>'purchase_cost')::numeric, 2), round((r->>'depreciation_in_period')::numeric, 2), round((r->>'accumulated_depreciation')::numeric, 2), round((r->>'net_book_value')::numeric, 2))
   FROM pg_temp.rows('equipment') r WHERE r->>'asset_name' = 'Test Oven'), '1200.00|500.00|1100.00|100.00', 'the depreciation is the sum of the schedule up to the end of the year');
+
+SELECT is((SELECT concat_ws('|', r->>'disposal_date', round((r->>'depreciation_in_period')::numeric, 2), round((r->>'net_book_value')::numeric, 2)) FROM pg_temp.rows('equipment') r WHERE r->>'asset_name' = 'Sold Fryer'),
+  '2025-06-30|0.00|0.00', 'equipment that the restaurant disposed of has no book value');
 
 -- Not available
 SELECT is((SELECT count(*) FROM tax_packages t, jsonb_array_elements(t.manifest) m WHERE t.id = (SELECT id FROM p) AND m->>'section' IN ('loans','bank_reconciliations'))::int, 2, 'loans and bank reconciliations are in the manifest');
@@ -106,6 +112,19 @@ SELECT is((SELECT count(*) FROM pg_temp.rows('general_ledger') r WHERE r->>'desc
 SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') FROM generate_series(1, 6);
 SELECT is((SELECT count(*) FROM tax_packages WHERE restaurant_id = '91500000-0000-0000-0000-0000000000a1')::int, 5, 'the app keeps the 5 newest packages');
 SELECT is((SELECT count(*) FROM tax_package_pages WHERE package_id = (SELECT id FROM p))::int, 0, 'the pages go with the oldest package');
+
+-- A ledger of more than one page: the report function gives 1,000 rows at most
+INSERT INTO journal_entries (restaurant_id, entry_number, entry_date, description, reference_type, total_debit, total_credit)
+  SELECT '91500000-0000-0000-0000-0000000000a1', 'BIG-' || g, '2025-07-01', 'Big', 'test', 1, 1 FROM generate_series(1, 1200) g;
+INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount)
+  SELECT e.id, a.id, a.d, a.c FROM journal_entries e CROSS JOIN (VALUES ('91500000-0000-0000-0000-00000000ac01'::uuid, 1, 0), ('91500000-0000-0000-0000-00000000ac03'::uuid, 0, 1)) a(id, d, c)
+  WHERE e.restaurant_id = '91500000-0000-0000-0000-0000000000a1' AND e.description = 'Big';
+CREATE TEMP TABLE big AS SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') AS id;
+SELECT is((SELECT count(DISTINCT r->>'line_id') FROM tax_package_pages g, jsonb_array_elements(g.rows) r WHERE g.package_id = (SELECT id FROM big) AND g.section = 'general_ledger'),
+  (SELECT count(*) FROM journal_entry_lines l JOIN journal_entries e ON e.id = l.journal_entry_id WHERE e.restaurant_id = '91500000-0000-0000-0000-0000000000a1' AND e.entry_date BETWEEN '2025-01-01' AND '2025-12-31'),
+  'the package has each line of a ledger with more than 1,000 lines');
+SELECT is((SELECT (r->>'running_balance')::numeric FROM tax_package_pages g, jsonb_array_elements(g.rows) WITH ORDINALITY x(r, n) WHERE g.package_id = (SELECT id FROM big) AND g.section = 'general_ledger' AND r->>'account_code' = '1000' ORDER BY g.page DESC, n DESC LIMIT 1),
+  (SELECT debit_balance - credit_balance FROM get_trial_balance('91500000-0000-0000-0000-0000000000a1','2025-12-31') WHERE account_code = '1000'), 'the last balance of an account in the ledger equals the trial balance');
 
 -- Arguments and access
 SELECT throws_ok($$SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-12-31','2025-01-01')$$, '22023', NULL, 'the end cannot be before the start');

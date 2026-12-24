@@ -18,14 +18,15 @@ CREATE POLICY "Tax package users view tax lines" ON public.tax_line_map FOR SELE
 REVOKE ALL ON public.tax_line_map FROM anon, authenticated;
 GRANT SELECT ON public.tax_line_map TO authenticated;
 
+-- NULL keeps the value, so two users can change two fields of one account.
 -- An empty line deletes the mapping. The same values write nothing.
 CREATE FUNCTION public.set_tax_line(
-  p_restaurant_id uuid, p_account_id uuid, p_tax_line text, p_tax_form text DEFAULT '', p_note text DEFAULT '')
+  p_restaurant_id uuid, p_account_id uuid, p_tax_line text DEFAULT NULL, p_tax_form text DEFAULT NULL, p_note text DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
-  v_line text := btrim(COALESCE(p_tax_line, ''));
-  v_form text := btrim(COALESCE(p_tax_form, ''));
-  v_note text := btrim(COALESCE(p_note, ''));
+  v_line text;
+  v_form text;
+  v_note text;
   v_old  jsonb;
   v_new  jsonb;
 BEGIN
@@ -40,6 +41,9 @@ BEGIN
 
   SELECT jsonb_build_object('tax_line', tax_line, 'tax_form', tax_form, 'note', note) INTO v_old
   FROM tax_line_map WHERE restaurant_id = p_restaurant_id AND account_id = p_account_id;
+  v_line := btrim(COALESCE(p_tax_line, v_old->>'tax_line', ''));
+  v_form := btrim(COALESCE(p_tax_form, v_old->>'tax_form', ''));
+  v_note := btrim(COALESCE(p_note, v_old->>'note', ''));
   IF v_line <> '' THEN
     v_new := jsonb_build_object('tax_line', v_line, 'tax_form', v_form, 'note', v_note);
   END IF;

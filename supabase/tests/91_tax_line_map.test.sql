@@ -1,6 +1,6 @@
 -- The tax line map. Criteria 8 and 9 of docs/accounting/packages/11-tax-package.md.
 BEGIN;
-SELECT plan(14);
+SELECT plan(15);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('91200000-0000-0000-0000-000000000001', 'map-preparer@example.com');
@@ -27,9 +27,11 @@ SELECT is(pg_temp.events(), 1::bigint, 'the same value adds no history');
 SELECT set_tax_line('91200000-0000-0000-0000-0000000000a1','91200000-0000-0000-0000-00000000ac01','Line 20', 'Form 1120-S');
 SELECT is((SELECT (old_values->>'tax_line') || '>' || (new_values->>'tax_line') FROM ledger_history
   WHERE event_type = 'tax_line_changed' AND entity_id = '91200000-0000-0000-0000-00000000ac01' ORDER BY id DESC LIMIT 1), 'Line 26>Line 20', 'the history has the old and the new line');
+SELECT set_tax_line('91200000-0000-0000-0000-0000000000a1','91200000-0000-0000-0000-00000000ac01', NULL, NULL, 'New note');
+SELECT is((SELECT tax_line || '|' || tax_form || '|' || note FROM tax_line_map WHERE account_id = '91200000-0000-0000-0000-00000000ac01'), 'Line 20|Form 1120-S|New note', 'NULL keeps the value, so two users can change two fields');
 SELECT set_tax_line('91200000-0000-0000-0000-0000000000a1','91200000-0000-0000-0000-00000000ac01','');
 SELECT is((SELECT count(*) FROM tax_line_map WHERE account_id = '91200000-0000-0000-0000-00000000ac01')::int, 0, 'an empty line deletes the mapping');
-SELECT is(pg_temp.events(), 3::bigint, 'the delete is in the history');
+SELECT is(pg_temp.events(), 4::bigint, 'the delete is in the history');
 SELECT throws_ok($$SELECT set_tax_line('91200000-0000-0000-0000-0000000000a1','91200000-0000-0000-0000-00000000bc01','Line 1')$$, 'LG004', NULL, 'an account of a different restaurant is refused');
 SELECT throws_ok($$SELECT set_tax_line('91200000-0000-0000-0000-0000000000b1','91200000-0000-0000-0000-00000000bc01','Line 1')$$, '42501', NULL, 'a different restaurant is refused');
 SELECT throws_ok($$SELECT set_tax_line('91200000-0000-0000-0000-0000000000a1','91200000-0000-0000-0000-00000000ac01',repeat('x', 201))$$, '22001', NULL, 'a line of more than 200 characters is refused');

@@ -93,15 +93,16 @@ SELECT ok(NOT user_has_capability('91100000-0000-0000-0000-0000000000a1', 'view:
 SELECT pg_temp.act_as(4);
 SELECT is(pg_temp.caps(), NULL, 'a tax preparer of a different restaurant has nothing here');
 
--- Each function that a signed-in user can call and that writes the ledger.
--- "Writes" is direct SQL on the ledger tables, or a call of such a function.
+-- Each function that a signed-in user can call and that writes the books: the
+-- ledger, the bank lines, the accounts, the assets or the periods.
+-- "Writes" is direct SQL on these tables, or a call of such a function.
 CREATE TEMP TABLE ledger_writers AS
 WITH RECURSIVE f AS (
   SELECT p.oid, p.proname, p.prosrc FROM pg_proc p
   WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f' AND p.prorettype <> 'trigger'::regtype
 ), w AS (
   SELECT oid, proname FROM f
-  WHERE prosrc ~* '(insert\s+into|update|delete\s+from)\s+(public\.)?journal_entr(ies|y_lines)'
+  WHERE prosrc ~* '(insert\s+into|update|delete\s+from)\s+(public\.)?(journal_entries|journal_entry_lines|bank_transactions|bank_transaction_splits|deleted_bank_transactions|chart_of_accounts|assets|asset_depreciation_schedule|pending_outflows|fiscal_periods|connected_banks|ledger_account_roles|ledger_segments)\M'
   UNION
   SELECT f.oid, f.proname FROM f JOIN w ON f.prosrc ~ ('\m' || w.proname || '\s*\(')
 )
@@ -123,6 +124,8 @@ CREATE FUNCTION pg_temp.call_sql(p_oid oid) RETURNS text LANGUAGE sql AS $$
       WHEN a.typ = 'jsonb'::regtype THEN '''[{"category_id":"91100000-0000-0000-0000-00000000ac02","account_id":"91100000-0000-0000-0000-00000000ac02","amount":40,"debit":40},{"account_id":"91100000-0000-0000-0000-00000000ac01","credit":40}]''::jsonb'
       WHEN a.typ = 'boolean'::regtype THEN 'true'
       WHEN a.typ = 'text'::regtype THEN '''test'''
+      WHEN a.typ = 'numeric'::regtype THEN '40'
+      WHEN a.typ = 'integer'::regtype THEN '1'
       ELSE 'NULL::' || format_type(a.typ, NULL) END), ', ' ORDER BY a.i))
   FROM pg_proc p
   CROSS JOIN LATERAL unnest(p.proargnames[1:p.pronargs], p.proargtypes::oid[]) WITH ORDINALITY a(name, typ, i)
@@ -135,18 +138,28 @@ INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, cre
   ('91100000-0000-0000-0000-00000000ee01', '91100000-0000-0000-0000-00000000ac02', 5, 0),
   ('91100000-0000-0000-0000-00000000ee01', '91100000-0000-0000-0000-00000000ac01', 0, 5);
 
-SELECT cmp_ok((SELECT count(*) FROM ledger_writers)::int, '>=', 5, 'the search finds the functions that write the ledger');
+SELECT cmp_ok((SELECT count(*) FROM ledger_writers)::int, '>=', 5, 'the search finds the functions that write the books');
+-- One call, then a rollback, so that a call cannot change the data of the next one.
+CREATE FUNCTION pg_temp.probe(p_oid oid, OUT result text, OUT added bigint) LANGUAGE plpgsql AS $$
+DECLARE v_before bigint := pg_temp.ledger_size();
+BEGIN
+  BEGIN
+    result := pg_temp.try(2, pg_temp.call_sql(p_oid));
+    added := pg_temp.ledger_size() - v_before;
+    RAISE EXCEPTION USING ERRCODE = 'PT999';
+  EXCEPTION WHEN SQLSTATE 'PT999' THEN NULL;
+  END;
+END $$;
 CREATE TEMP TABLE calls AS
-  SELECT w.oid::regprocedure::text AS f, pg_temp.ledger_size() AS before,
-         pg_temp.try(2, pg_temp.call_sql(w.oid)) AS result, pg_temp.ledger_size() AS after
-  FROM ledger_writers w;
+  SELECT w.oid::regprocedure::text AS f, c.result, c.added FROM ledger_writers w CROSS JOIN LATERAL pg_temp.probe(w.oid) c;
 SELECT is((SELECT string_agg(f || ' -> ' || result, E'\n' ORDER BY f) FROM calls
            WHERE result !~* '^42501|unauthorized|access denied|permission|not allowed'),
-  NULL, 'each function that writes the ledger refuses the tax preparer');
-SELECT is(pg_temp.ledger_size(), (SELECT min(before) FROM calls), 'the calls of the tax preparer add no ledger row');
+  NULL, 'each function that writes the books refuses the tax preparer');
+CREATE TEMP TABLE size AS SELECT pg_temp.ledger_size() AS n;
+SELECT is((SELECT sum(abs(added)) FROM calls)::int, 0, 'the calls of the tax preparer add no ledger row');
 SELECT matches(pg_temp.try(3, $$SELECT categorize_bank_transaction(p_transaction_id => '91100000-0000-0000-0000-0000000000d1',
     p_category_id => '91100000-0000-0000-0000-00000000ac02')$$), '^ok', 'the same call works for the accountant');
-SELECT cmp_ok(pg_temp.ledger_size(), '>', (SELECT min(before) FROM calls), 'and it adds ledger rows');
+SELECT cmp_ok(pg_temp.ledger_size(), '>', (SELECT n FROM size), 'and it adds ledger rows');
 
 -- The kernel itself, and direct SQL
 SELECT matches(pg_temp.try(2, $$SELECT post_journal_entry('91100000-0000-0000-0000-0000000000a1','2025-03-05','x','[]','test')$$), '^42501', 'the tax preparer cannot call the kernel');

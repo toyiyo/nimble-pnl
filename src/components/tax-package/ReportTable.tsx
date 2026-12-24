@@ -34,7 +34,7 @@ export const ReportTable = memo(function ReportTable({ section, rows, hide = [] 
         <tbody>
           {rows.map((row, index) => (
             <tr
-              key={String(row.line_id ?? row.line_order ?? index)}
+              key={String(row.line_id ?? index)}
               className={cn('border-t border-border/40', isTotalRow(row) && 'bg-muted/30 font-semibold')}
             >
               {shown.map((column) => (

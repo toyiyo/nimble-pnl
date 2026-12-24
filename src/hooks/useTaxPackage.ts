@@ -178,12 +178,20 @@ export interface TaxLineValues {
 
 export function useSaveTaxLine(restaurantId: string) {
   const queryClient = useQueryClient();
-  return useCallback(async (accountId: string, values: TaxLineValues) => {
+  return useCallback(async (accountId: string, values: TaxLineValues, old: TaxLineValues) => {
+    // Send only the changed fields. NULL keeps the value of a different user.
+    const changed = (key: keyof TaxLineValues) => (values[key].trim() === old[key].trim() ? null : values[key]);
     const { error } = await supabase.rpc('set_tax_line' as never, {
       p_restaurant_id: restaurantId, p_account_id: accountId,
-      p_tax_line: values.tax_line, p_tax_form: values.tax_form, p_note: values.note,
+      p_tax_line: changed('tax_line'), p_tax_form: changed('tax_form'), p_note: changed('note'),
     } as never);
     if (error) throw error;
+    // Put the new value in the cache, so the input does not show the old one
+    // before the next read.
+    queryClient.setQueriesData<ReportRow[]>({ queryKey: ['tax-report', restaurantId, 'tax_lines'] }, (rows) =>
+      rows?.map((row) => (row.account_id === accountId
+        ? { ...row, tax_line: values.tax_line.trim() || null, tax_form: values.tax_form.trim() || null, note: values.note.trim() || null }
+        : row)));
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['tax-report', restaurantId, 'tax_lines'] }),
       queryClient.invalidateQueries({ queryKey: ['tax-package', restaurantId] }),

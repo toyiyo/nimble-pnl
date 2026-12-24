@@ -54,9 +54,9 @@ RETURNS TABLE (line_order int, line_type text, asset_id uuid, asset_name text, c
                purchase_date date, useful_life_months int, salvage_value numeric, disposal_date date,
                purchase_cost numeric, depreciation_in_period numeric, accumulated_depreciation numeric, net_book_value numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  WITH a AS (
+  WITH s0 AS (
     SELECT s.id, s.name, s.category, s.serial_number, s.purchase_date, s.useful_life_months, s.salvage_value,
-           s.disposal_date, s.purchase_cost AS cost,
+           CASE WHEN s.disposal_date <= p_end THEN s.disposal_date END AS disposal_date, s.purchase_cost AS cost,
            COALESCE(sum(d.depreciation_amount) FILTER (WHERE d.period_end_date >= p_start), 0) AS in_period,
            COALESCE(sum(d.depreciation_amount), 0) AS accumulated
     FROM assets s
@@ -64,14 +64,17 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     WHERE s.restaurant_id = p_restaurant_id AND s.purchase_date <= p_end
       AND (s.disposal_date IS NULL OR s.disposal_date >= p_start)
     GROUP BY s.id
+  ), a AS (
+    -- Equipment that the restaurant disposed of has no book value at p_end.
+    SELECT s0.*, CASE WHEN s0.disposal_date IS NULL THEN s0.cost - s0.accumulated ELSE 0 END AS book FROM s0
   )
   SELECT (row_number() OVER (ORDER BY a.purchase_date, a.name, a.id))::int, 'asset'::text, a.id, a.name, a.category,
          a.serial_number, a.purchase_date, a.useful_life_months, a.salvage_value, a.disposal_date,
-         a.cost, a.in_period, a.accumulated, a.cost - a.accumulated
+         a.cost, a.in_period, a.accumulated, a.book
   FROM a
   UNION ALL
   SELECT count(*)::int + 1, 'total', NULL, 'Total', NULL, NULL, NULL, NULL, NULL, NULL,
-         sum(a.cost), sum(a.in_period), sum(a.accumulated), sum(a.cost - a.accumulated)
+         sum(a.cost), sum(a.in_period), sum(a.accumulated), sum(a.book)
   FROM a HAVING count(*) > 0
   ORDER BY 1;
 $$;
@@ -95,7 +98,14 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' 
 #variable_conflict use_column
 BEGIN
   RETURN QUERY
-  WITH raw(o, n, v) AS (
+  -- get_general_ledger can have a row limit. Ask for all rows, then use the
+  -- number of rows that came back as the step for the other calls. With no limit
+  -- there is one call. All calls are in this statement and use one snapshot.
+  WITH gl_first AS MATERIALIZED (
+    SELECT * FROM get_general_ledger(p_restaurant_id, p_start, p_end, NULL, 2147483647, 0) WITH ORDINALITY
+  ), gl_step AS (
+    SELECT count(*) AS step, max(f.total_count) AS total FROM gl_first f
+  ), raw(o, n, v) AS (
     SELECT 1, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_adjusted_trial_balance(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
     UNION ALL
     SELECT 2, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_trial_balance(p_restaurant_id, p_end) WITH ORDINALITY r
@@ -106,8 +116,12 @@ BEGIN
     UNION ALL
     SELECT 5, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_cash_flow_statement(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
     UNION ALL
-    -- One call for the full period. A call for each page calculates the balances again.
-    SELECT 6, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_general_ledger(p_restaurant_id, p_start, p_end, NULL, 2147483647, 0) WITH ORDINALITY r
+    SELECT 6, r.ordinality, to_jsonb(r) - 'ordinality' FROM gl_first r
+    UNION ALL
+    SELECT 6, k.page_start + r.ordinality, to_jsonb(r) - 'ordinality'
+    FROM (SELECT * FROM gl_step WHERE step > 0) c
+    CROSS JOIN LATERAL generate_series(c.step, c.total - 1, c.step) k(page_start)
+    CROSS JOIN LATERAL get_general_ledger(p_restaurant_id, p_start, p_end, NULL, 2147483647, k.page_start::int) WITH ORDINALITY r
     UNION ALL
     SELECT 7, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_sales_tax_report(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
     UNION ALL
@@ -170,6 +184,17 @@ BEGIN
   )
   INSERT INTO tax_package_pages (package_id, restaurant_id, section, page, rows)
   SELECT package.id, p_restaurant_id, b.section, b.page, b.rows FROM built b CROSS JOIN package;
+
+  -- Each ledger row has the count of all rows. Stop if the build lost a row.
+  IF EXISTS (
+    SELECT 1 FROM tax_package_pages g
+    WHERE g.package_id = v_id AND g.section = 'general_ledger' AND g.page = 0 AND jsonb_array_length(g.rows) > 0
+      AND (g.rows->0->>'total_count')::bigint <> (
+        SELECT sum(jsonb_array_length(a.rows)) FROM tax_package_pages a
+        WHERE a.package_id = v_id AND a.section = 'general_ledger')
+  ) THEN
+    RAISE EXCEPTION 'The package does not have each ledger line';
+  END IF;
 
   -- Keep the 5 newest. A download in progress then shows an error, not a short file.
   DELETE FROM tax_packages WHERE id IN (

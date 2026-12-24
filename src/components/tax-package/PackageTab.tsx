@@ -97,7 +97,7 @@ export function PackageTab({ restaurantId, period, downloadState, onDownload }: 
                 <div>
                   <p className="text-[14px] font-medium text-foreground">{taxSection(entry.section).title}</p>
                   <p className="text-[13px] text-muted-foreground">
-                    {entry.status === 'ready' ? `${formatCount(entry.row_count)} rows` : `Not available: ${entry.reason}`}
+                    {entry.status === 'ready' ? `${formatCount(entry.row_count)} ${entry.row_count === 1 ? 'row' : 'rows'}` : `Not available: ${entry.reason}`}
                   </p>
                 </div>
               </li>

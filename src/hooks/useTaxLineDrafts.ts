@@ -3,10 +3,14 @@ import type { TaxLineValues } from '@/hooks/useTaxPackage';
 
 export type TaxLineStatus = 'saving' | 'saved' | 'error';
 
-type Save = (accountId: string, values: TaxLineValues) => Promise<void>;
+/** `old` is the value that the user saw before the change. */
+type Save = (accountId: string, values: TaxLineValues, old: TaxLineValues) => Promise<void>;
 
 const same = (a: TaxLineValues, b: TaxLineValues) =>
   a.tax_line.trim() === b.tax_line.trim() && a.tax_form.trim() === b.tax_form.trim() && a.note.trim() === b.note.trim();
+
+export const needsTaxLine = (values: TaxLineValues) =>
+  !values.tax_line.trim() && !!(values.tax_form.trim() || values.note.trim());
 
 /**
  * The text that the user typed and that the server does not have yet. The page
@@ -43,15 +47,16 @@ export function useTaxLineDrafts(save: Save) {
       const draft = draftsRef.current[accountId];
       if (!draft) return;
       const old = stored.current[accountId];
-      // A form or a note needs a line. Keep the draft until the user types one.
-      if (!draft.tax_line.trim() && !old?.tax_line && (draft.tax_form.trim() || draft.note.trim())) return;
-      if (old && same(draft, old)) {
+      if (same(draft, old)) {
         discard(accountId);
         return;
       }
+      // The server deletes the form and the note with an empty line. Keep the
+      // draft until the user types a line or clears all fields.
+      if (needsTaxLine(draft)) return;
       setStatus((all) => ({ ...all, [accountId]: 'saving' }));
       try {
-        await save(accountId, draft);
+        await save(accountId, draft, old);
         stored.current[accountId] = draft;
         if (draftsRef.current[accountId] === draft) discard(accountId);
         setStatus((all) => ({ ...all, [accountId]: 'saved' }));

@@ -87,7 +87,7 @@ BEGIN
     FROM pos CROSS JOIN focus f
   ), tot AS (
     SELECT s.p, s.gross, s.disc, s.refund, s.net, s.tax, s.taxable,
-           CASE WHEN s.taxable IS NULL THEN s.p || ' gives no taxable sales for all days of this period' ELSE '' END AS why
+           CASE WHEN s.taxable IS NULL THEN initcap(s.p) || ' gives no taxable sales for all days of this period' ELSE '' END AS why
     FROM src s
     UNION ALL
     SELECT '', COALESCE(sum(s.gross), 0), COALESCE(sum(s.disc), 0), COALESCE(sum(s.refund), 0),
@@ -95,7 +95,7 @@ BEGIN
            CASE WHEN count(*) > 0 AND count(*) = count(s.taxable) THEN sum(s.taxable) END,
            CASE WHEN count(*) = 0 THEN 'No POS sales in this period'
                 WHEN count(*) > count(s.taxable) THEN 'No taxable sales from: '
-                     || string_agg(s.p, ', ' ORDER BY s.p) FILTER (WHERE s.taxable IS NULL)
+                     || string_agg(initcap(s.p), ', ' ORDER BY s.p) FILTER (WHERE s.taxable IS NULL)
                 ELSE '' END
     FROM src s
   ), led AS (

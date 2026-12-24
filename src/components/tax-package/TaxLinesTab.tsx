@@ -4,7 +4,7 @@ import { Input } from '@/components/ui/input';
 import { ReportState } from '@/components/tax-package/ReportState';
 import { inputClass } from '@/components/tax-package/shared';
 import { ReportTable } from '@/components/tax-package/ReportTable';
-import type { TaxLineStatus, useTaxLineDrafts } from '@/hooks/useTaxLineDrafts';
+import { needsTaxLine, type TaxLineStatus, type useTaxLineDrafts } from '@/hooks/useTaxLineDrafts';
 import { useTaxReport, type TaxLineValues, type TaxPeriod } from '@/hooks/useTaxPackage';
 import type { ReportRow } from '@/lib/taxPackage/types';
 
@@ -39,8 +39,7 @@ const TaxLineRow = memo(function TaxLineRow({ row, draft, status, onChange, onSa
   const id = String(row.account_id);
   const account = `${row.account_code} ${row.account_name}`;
   const values = draft ?? storedValues(row);
-  const needsLine = !!draft && !values.tax_line.trim() && !row.tax_line && !!(values.tax_form.trim() || values.note.trim());
-  const message = needsLine ? 'Type a tax line to save.' : status ? STATUS_TEXT[status] : '';
+  const message = draft && needsTaxLine(draft) ? 'Type a tax line to save, or clear all fields.' : status ? STATUS_TEXT[status] : '';
   return (
     <li className="grid grid-cols-1 gap-2 px-4 py-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)] md:items-start">
       <div className="min-w-0">

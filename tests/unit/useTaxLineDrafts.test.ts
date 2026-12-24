@@ -10,7 +10,7 @@ describe('useTaxLineDrafts', () => {
     const { result } = renderHook(() => useTaxLineDrafts(save));
     act(() => result.current.change('a', EMPTY, { tax_line: 'Line 26' }));
     await act(() => result.current.saveAll());
-    expect(save).toHaveBeenCalledExactlyOnceWith('a', { ...EMPTY, tax_line: 'Line 26' });
+    expect(save).toHaveBeenCalledExactlyOnceWith('a', { ...EMPTY, tax_line: 'Line 26' }, EMPTY);
     expect(result.current.drafts).toEqual({});
     expect(result.current.status.a).toBe('saved');
   });
@@ -46,6 +46,16 @@ describe('useTaxLineDrafts', () => {
     await act(async () => { const second = result.current.saveDraft('a'); release(); await first; await second; });
     expect(save.mock.calls.map(([, values]) => values.tax_line)).toEqual(['Line 2', 'Line 25']);
     expect(result.current.drafts).toEqual({});
+  });
+
+  it('does not delete the form and the note when the user clears the line', async () => {
+    const save = vi.fn();
+    const old = { tax_line: 'Line 26', tax_form: 'Form 1120-S', note: 'Ask the owner' };
+    const { result } = renderHook(() => useTaxLineDrafts(save));
+    act(() => result.current.change('a', old, { tax_line: '' }));
+    await act(() => result.current.saveDraft('a'));
+    expect(save).not.toHaveBeenCalled();
+    expect(result.current.drafts.a).toEqual({ ...old, tax_line: '' });
   });
 
   it('keeps a form with no line in the draft and sends nothing', async () => {

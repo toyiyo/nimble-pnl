@@ -1,7 +1,7 @@
 -- Tests for the report functions: docs/accounting/CONTRACTS.md, section 2.
 -- Criteria: docs/accounting/packages/03-reports.md. Invented data only.
 BEGIN;
-SELECT plan(76);
+SELECT plan(115);
 SET LOCAL role TO postgres;
 
 -- ids: a = restaurant A, b = restaurant B, 1.. = users
@@ -132,6 +132,17 @@ SELECT is(pg_temp.inc('total_controllable'), 50.00, 'no override means the subty
 SELECT throws_ok($$UPDATE chart_of_accounts SET report_section='investing' WHERE id=pg_temp.a('6010')$$, '23514', NULL, 'an expense account cannot use a cash flow section');
 SELECT throws_ok($$UPDATE chart_of_accounts SET report_section='labor' WHERE id=pg_temp.a('2500')$$, '23514', NULL, 'a loan account cannot use an income statement section');
 
+-- health insurance is an employee benefit
+INSERT INTO chart_of_accounts (restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  ('83000000-0000-0000-0000-0000000000a1', '6012', 'Health Insurance', 'expense', 'insurance', 'debit'),
+  ('83000000-0000-0000-0000-0000000000a1', '6041', 'Property Insurance', 'expense', 'insurance', 'debit')
+ON CONFLICT (restaurant_id, account_code) DO NOTHING;
+SELECT pg_temp.post('2024-05-05', '6012 +30, 6041 +20, 1000 -50');
+SELECT is(pg_temp.inc('total_labor','2024-05-01','2024-05-31'), 30.00, 'health insurance is in labor');
+SELECT is(pg_temp.inc('prime_cost','2024-05-01','2024-05-31'), 30.00, 'health insurance is in prime cost');
+SELECT is(pg_temp.inc('total_non_controllable','2024-05-01','2024-05-31'), 20.00, 'other insurance stays in the costs you do not control');
+SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE restaurant_id = '83000000-0000-0000-0000-0000000000a1' AND entry_date = '2024-05-05'), 'test');
+
 -- balance sheet
 SELECT is(pg_temp.bs('total_assets'), 5575.00, 'total assets');
 SELECT is(pg_temp.bs('1510'), -40.00, 'accumulated depreciation is negative');
@@ -168,12 +179,33 @@ SELECT is((SELECT sum(debit_balance) FROM get_trial_balance('83000000-0000-0000-
 SELECT is((SELECT credit_balance FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2026-03-31') WHERE account_code='1510'), 40.00, 'a contra asset has a credit balance');
 SELECT is((SELECT count(*)::int FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2026-03-31') WHERE account_code IN ('6999','6010')), 1, 'the inactive account shows and the zero account does not');
 
+-- the trial balance has one fiscal year of income, and a line for the earlier years
+SELECT is((SELECT debit_balance FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2026-03-31') WHERE account_code='6000'), 400.00, 'a cost account starts at the first day of the fiscal year');
+SELECT is((SELECT debit_balance FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2025-12-31') WHERE account_code='6000'), 1400.00, 'the earlier year has its own cost');
+SELECT is((SELECT debit_balance - credit_balance FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2026-03-31') WHERE account_id IS NULL), 400.00, 'the loss of the earlier year is one debit line');
+SELECT is((SELECT credit_balance - debit_balance FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2026-03-31') WHERE account_id IS NULL), pg_temp.bs('retained_earnings_prior'), 'the line equals the balance sheet');
+SELECT is((SELECT count(*)::int FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2025-12-31') WHERE account_id IS NULL), 0, 'the first year has no line for earlier years');
+SELECT is((SELECT sum(debit_balance - credit_balance) FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2025-12-31')), 0::numeric, 'debits equal credits in the first year');
+SELECT is(get_financial_statements('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31')->>'fiscal_year_start', '2026-01-01', 'the snapshot has the start of the fiscal year');
+
 -- general ledger
 SELECT is((SELECT sum(debit - credit) FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31',pg_temp.a('5000'))), pg_temp.inc('5000'), 'the lines of a cost add up to its statement line');
 SELECT is((SELECT running_balance FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31',pg_temp.a('6000'))), 400.00, 'the balance of a cost account starts at zero in each period');
 SELECT is((SELECT running_balance FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-08','2026-03-31',pg_temp.a('2500'))), 900.00, 'the balance of a loan account includes the earlier lines');
 SELECT is((SELECT count(*)::int FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31',(SELECT id FROM chart_of_accounts WHERE restaurant_id='83000000-0000-0000-0000-0000000000b1' LIMIT 1))
            WHERE account_id NOT IN (SELECT id FROM chart_of_accounts WHERE restaurant_id='83000000-0000-0000-0000-0000000000a1')), 0, 'no line comes from a different restaurant');
+
+-- a total opens the lines of its accounts
+SELECT is((SELECT sum(credit - debit) FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31', p_account_ids => ARRAY[pg_temp.a('4000'), pg_temp.a('4100')])), pg_temp.inc('net_sales'), 'a list of accounts gives the lines of a total');
+SELECT is((SELECT count(*)::int FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31', p_account_ids => '{}')), 0, 'an empty list gives no lines');
+SELECT is((SELECT sum(l.credit - l.debit) FROM get_financial_statements('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31') s,
+    get_general_ledger('83000000-0000-0000-0000-0000000000a1','1900-01-01','2025-12-31', NULL, NULL, 0, ARRAY(SELECT jsonb_array_elements_text(s->'account_ids'->'income')::uuid)) l),
+  pg_temp.bs('retained_earnings_prior'), 'the income accounts of earlier years give the retained earnings');
+SELECT is((SELECT sum(l.debit - l.credit) FROM get_financial_statements('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31') s,
+    get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31', NULL, NULL, 0, ARRAY(SELECT jsonb_array_elements_text(s->'account_ids'->'cash')::uuid)) l),
+  pg_temp.cf('net_change'), 'the cash accounts give the net change in cash');
+SELECT ok(has_function_privilege('authenticated','get_general_ledger(uuid,date,date,uuid,int,int,uuid[])','execute')
+  AND NOT has_function_privilege('anon','get_general_ledger(uuid,date,date,uuid,int,int,uuid[])','execute'), 'only signed-in users can call the ledger');
 
 -- more than 1,000 lines in a month
 SELECT count(pg_temp.post('2026-04-15', '5000 +1, 1000 -1')) AS many FROM generate_series(1, 1200);
@@ -182,6 +214,54 @@ SELECT is((SELECT count(DISTINCT line_id)::int FROM (
     SELECT * FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-04-01','2026-04-30',pg_temp.a('5000'),1000,0)
     UNION ALL SELECT * FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-04-01','2026-04-30',pg_temp.a('5000'),1000,1000)) p), 1200, 'the pages hold each line once');
 SELECT is((SELECT max(total_count)::int FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-04-01','2026-04-30',pg_temp.a('5000'),10,0)), 1200, 'total_count counts all lines, not the page');
+
+SELECT is((SELECT count(*)::int FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-04-01','2026-04-30',pg_temp.a('5000'),100000,0)), 1200, 'one SQL call reads more than 1,000 lines');
+SELECT is((SELECT count(*)::int FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-04-01','2026-04-30',pg_temp.a('5000'),NULL,0)), 1200, 'a NULL limit reads all lines');
+SELECT is((SELECT count(*)::int FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-04-01','2026-04-30',pg_temp.a('5000'))), 500, 'the default page has 500 lines');
+
+-- one classification for package 9
+SELECT is((SELECT count(*)::int FROM get_income_statement('83000000-0000-0000-0000-0000000000a1','2025-01-01','2026-12-31') i
+    LEFT JOIN get_income_statement_accounts('83000000-0000-0000-0000-0000000000a1') a USING (account_id)
+    WHERE i.line_type = 'account' AND (a.section IS DISTINCT FROM i.section OR i.amount IS DISTINCT FROM a.amount_sign * (
+      SELECT sum(l.credit_amount - l.debit_amount) FROM journal_entry_lines l WHERE l.account_id = i.account_id))), 0,
+  'each income statement line has the section and the sign of the classification');
+SELECT is((SELECT array_agg(i.account_code ORDER BY i.line_order) FROM get_income_statement('83000000-0000-0000-0000-0000000000a1','2025-01-01','2026-12-31') i WHERE i.line_type = 'account'),
+  (SELECT array_agg(a.account_code ORDER BY a.line_order) FROM get_income_statement_accounts('83000000-0000-0000-0000-0000000000a1') a
+   WHERE a.account_id IN (SELECT l.account_id FROM journal_entry_lines l GROUP BY 1 HAVING sum(l.debit_amount - l.credit_amount) <> 0)), 'the lines have the order of the classification');
+SELECT is((SELECT a.is_active FROM get_income_statement_accounts('83000000-0000-0000-0000-0000000000a1') a WHERE a.account_code = '6010'), false, 'the classification includes an inactive account');
+SELECT ok(NOT has_function_privilege('authenticated','get_income_statement_accounts(uuid)','execute')
+      AND NOT has_function_privilege('anon','get_income_statement_accounts(uuid)','execute'), 'clients cannot call the classification');
+
+-- a transfer in clearing, and money that a card processor owes
+INSERT INTO chart_of_accounts (restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  ('83000000-0000-0000-0000-0000000000a1', '1050', 'Test Clearing', 'asset', 'other_current_assets', 'debit'),
+  ('83000000-0000-0000-0000-0000000000a1', '1060', 'Test Card Receivable', 'asset', 'cash', 'debit')
+ON CONFLICT (restaurant_id, account_code) DO UPDATE SET account_subtype = EXCLUDED.account_subtype;
+INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES
+  ('83000000-0000-0000-0000-0000000000a1', 'transfer_clearing', pg_temp.a('1050')),
+  ('83000000-0000-0000-0000-0000000000a1', 'card_receivable', pg_temp.a('1060'))
+ON CONFLICT (restaurant_id, role, qualifier) DO UPDATE SET account_id = EXCLUDED.account_id;
+SELECT pg_temp.post('2026-07-30', '1050 +500, 1000 -500');
+SELECT is(pg_temp.cf('net_change','2026-07-01','2026-07-31'), 0::numeric, 'a transfer that waits in clearing is not a cash flow');
+SELECT is(pg_temp.cf('closing_cash','2026-07-01','2026-07-31'), pg_temp.bs('1000','2026-07-31') + pg_temp.bs('1021','2026-07-31') + pg_temp.bs('1025','2026-07-31') + 500, 'cash in transit stays in closing cash');
+SELECT pg_temp.post('2026-08-05', '1060 +300, 4000 -300');
+SELECT is(pg_temp.cf('net_change','2026-08-01','2026-08-31'), 0::numeric, 'a card sale is not cash before the deposit');
+SELECT pg_temp.post('2026-09-02', '1021 +300, 1060 -300');
+SELECT is(pg_temp.cf('1060','2026-09-01','2026-09-30'), 300.00, 'the deposit of the processor is an operating cash flow');
+SELECT is(pg_temp.cf('closing_cash','2026-09-01','2026-09-30') - pg_temp.cf('opening_cash','2026-09-01','2026-09-30'), 300.00, 'the cash accounts change by the deposit');
+
+-- an opening balance is not a cash flow
+INSERT INTO journal_entries (id, restaurant_id, entry_number, entry_date, description, reference_type, total_debit, total_credit) VALUES
+  ('83000000-0000-0000-0000-0000000000f0', '83000000-0000-0000-0000-0000000000a1', 'OPEN-1', '2024-02-01', 'Test opening', 'opening_balance', 10000, 10000);
+INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount) VALUES
+  ('83000000-0000-0000-0000-0000000000f0', pg_temp.a('1000'), 10000, 0),
+  ('83000000-0000-0000-0000-0000000000f0', pg_temp.a('3000'), 0, 10000);
+SELECT is(pg_temp.cf('net_change','2024-02-01','2024-02-29'), 0::numeric, 'an opening balance is not a cash flow');
+SELECT is(pg_temp.cf('opening_cash','2024-02-01','2024-02-29'), 10000.00, 'an opening balance is cash at the start');
+SELECT is(pg_temp.cf('closing_cash','2024-02-01','2024-02-29'), 10000.00, 'an opening balance is in the closing cash');
+SELECT is((SELECT running_balance FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31',pg_temp.a('4300'))), pg_temp.inc('4300'), 'the last ledger balance has the sign of the statement line');
+SELECT lives_ok($$UPDATE chart_of_accounts SET account_type = 'liability' WHERE id = pg_temp.a('9000')$$, 'an account type can change when a section is set');
+UPDATE chart_of_accounts SET account_type = 'expense' WHERE id = pg_temp.a('9000');
 
 -- bank lines: split, last evening of the month, uncategorized notice
 INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status, is_transfer, excluded_reason)
@@ -215,6 +295,33 @@ SELECT is((SELECT count(*)::int FROM pg_proc WHERE pronamespace='public'::regnam
   ('get_income_statement','get_balance_sheet','get_cash_flow_statement','get_trial_balance','get_general_ledger','get_uncategorized_bank_summary','get_financial_statements')), 7,
   'each report function is STABLE SECURITY DEFINER');
 
+-- expense health: costs from the ledger, bank facts from the bank lines
+SELECT is(j->>'prime_cost', '700.00', 'expense health has the prime cost of the income statement') FROM
+  get_ledger_expense_health('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31',ARRAY['%fee%']) j;
+SELECT is(j->>'net_sales', '990.00', 'expense health has the net sales of the income statement') FROM
+  get_ledger_expense_health('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31',ARRAY['%fee%']) j;
+UPDATE bank_transactions SET description = 'Test FEE' WHERE id = '83000000-0000-0000-0000-0000000000d3';
+SELECT is(j->>'processing_fees', '45.00', 'a fee of the last evening is in the month') FROM
+  get_ledger_expense_health('83000000-0000-0000-0000-0000000000a1','2026-05-01','2026-05-31',ARRAY['%fee%']) j;
+SELECT is(j->>'total_outflows', '175.00', 'outflows leave out transfer, excluded and void lines') FROM
+  get_ledger_expense_health('83000000-0000-0000-0000-0000000000a1','2026-05-01','2026-05-31',ARRAY['%fee%']) j;
+SELECT is(j->>'uncategorized_spend', '45.00', 'uncategorized spend equals the outflow of the notice') FROM
+  get_ledger_expense_health('83000000-0000-0000-0000-0000000000a1','2026-05-01','2026-05-31',ARRAY['%fee%']) j;
+
+-- an account of a different restaurant never shows
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  ('83000000-0000-0000-0000-00000000bc01', '83000000-0000-0000-0000-0000000000b1', '7777', 'Account of B', 'expense', 'rent', 'debit');
+INSERT INTO journal_entries (id, restaurant_id, entry_number, entry_date, description, total_debit, total_credit) VALUES
+  ('83000000-0000-0000-0000-0000000000f1', '83000000-0000-0000-0000-0000000000a1', 'BAD-1', '2026-10-01', 'Test bad entry', 9, 9);
+INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount) VALUES
+  ('83000000-0000-0000-0000-0000000000f1', '83000000-0000-0000-0000-00000000bc01', 9, 0),
+  ('83000000-0000-0000-0000-0000000000f1', pg_temp.a('1000'), 0, 9);
+SELECT ok(get_financial_statements('83000000-0000-0000-0000-0000000000a1','2026-10-01','2026-10-31')::text NOT LIKE '%Account of B%'
+  AND NOT EXISTS (SELECT 1 FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-10-01','2026-10-31') WHERE account_code = '7777'),
+  'no report shows an account of a different restaurant');
+SELECT is(get_financial_statements('83000000-0000-0000-0000-0000000000a1','2026-10-01','2026-10-31')->'checks',
+  '{"balance_sheet_difference": -9.00, "trial_balance_difference": -9.00, "cash_difference": -9.00}'::jsonb, 'the checks show the bad line');
+
 -- access
 CREATE FUNCTION pg_temp.refused() RETURNS int LANGUAGE plpgsql AS $$
 DECLARE q text; n int := 0;
@@ -222,7 +329,8 @@ BEGIN
   FOREACH q IN ARRAY ARRAY['get_income_statement(%L,''2026-03-01'',''2026-03-31'')','get_balance_sheet(%L,''2026-03-31'')',
     'get_cash_flow_statement(%L,''2026-03-01'',''2026-03-31'')','get_trial_balance(%L,''2026-03-31'')',
     'get_general_ledger(%L,''2026-03-01'',''2026-03-31'')','get_uncategorized_bank_summary(%L,''2026-03-01'',''2026-03-31'')',
-    'get_financial_statements(%L,''2026-03-01'',''2026-03-31'')'] LOOP
+    'get_financial_statements(%L,''2026-03-01'',''2026-03-31'')',
+    'get_ledger_expense_health(%L,''2026-03-01'',''2026-03-31'',''{}'')'] LOOP
     BEGIN
       EXECUTE 'SELECT count(*) FROM ' || format(q, '83000000-0000-0000-0000-0000000000a1');
     EXCEPTION WHEN insufficient_privilege THEN n := n + 1;
@@ -231,11 +339,11 @@ BEGIN
   RETURN n;
 END $$;
 SELECT set_config('request.jwt.claims', '{"sub":"83000000-0000-0000-0000-000000000002","role":"authenticated"}', true);
-SELECT is(pg_temp.refused(), 7, 'a user of a different restaurant reads no report');
+SELECT is(pg_temp.refused(), 8, 'a user of a different restaurant reads no report');
 SELECT set_config('request.jwt.claims', '{"sub":"83000000-0000-0000-0000-000000000003","role":"authenticated"}', true);
-SELECT is(pg_temp.refused(), 7, 'a staff member reads no report');
+SELECT is(pg_temp.refused(), 8, 'a staff member reads no report');
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
-SELECT is(pg_temp.refused(), 7, 'an anonymous caller reads no report');
+SELECT is(pg_temp.refused(), 8, 'an anonymous caller reads no report');
 SELECT set_config('request.jwt.claims', '{"sub":"83000000-0000-0000-0000-000000000004","role":"authenticated"}', true);
 SELECT is(pg_temp.refused(), 0, 'an accountant reads each report');
 SELECT ok(NOT has_function_privilege('anon','get_financial_statements(uuid,date,date)','execute'), 'anon has no EXECUTE');

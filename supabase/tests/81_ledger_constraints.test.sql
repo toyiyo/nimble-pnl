@@ -73,8 +73,12 @@ SELECT is(pg_temp.raw('e4', 11, 11, 10, 10), 'LG001', 'header totals that differ
 SELECT is(pg_temp.raw('e5', 10, 10, -10, -10), '23514', 'a negative line is refused');
 SELECT is(pg_temp.raw('e6', 0, 0, 0, 0), '23514', 'a line with no amount is refused');
 SELECT is(pg_temp.err($$INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount) VALUES (pg_temp.u('e1'), pg_temp.u('ac06'), 5, 5)$$), '23514', 'a line with two sides is refused');
+-- The lock of package 5 refuses these two changes first. Turn it off here, so
+-- that the test reaches the balance constraint.
+ALTER TABLE journal_entry_lines DISABLE TRIGGER journal_entry_lines_no_change;
 SELECT is(pg_temp.err($$DELETE FROM journal_entry_lines WHERE journal_entry_id = pg_temp.u('e1') AND debit_amount > 0; SET CONSTRAINTS ALL IMMEDIATE$$), 'LG001', 'the delete of one line fails at commit');
 SELECT is(pg_temp.err($$UPDATE journal_entry_lines SET debit_amount = 9 WHERE journal_entry_id = pg_temp.u('e1') AND debit_amount > 0; SET CONSTRAINTS ALL IMMEDIATE$$), 'LG001', 'a change of one line fails at commit');
+ALTER TABLE journal_entry_lines ENABLE TRIGGER journal_entry_lines_no_change;
 SET CONSTRAINTS ALL DEFERRED;
 
 -- An old entry that does not balance: write it with the triggers off.

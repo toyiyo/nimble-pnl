@@ -1,16 +1,20 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { BankTransaction } from "@/hooks/useBankTransactions";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Edit, Trash2, FileText, Split, CheckCircle2, Settings2 } from "lucide-react";
+import { Edit, Trash2, FileText, Split, Settings2, ArrowLeftRight, EyeOff, Undo2 } from "lucide-react";
 import { BankAccountInfo } from "./BankAccountInfo";
 import { TransactionBadges } from "./TransactionBadges";
+import { ExcludeTransactionDialog } from "./ExcludeTransactionDialog";
+import { RecordTransferDialog } from "./RecordTransferDialog";
 import { TransactionDialogs } from "./TransactionDialogs";
 import { LinkedInfoSubtitle } from "./LinkedInfoSubtitle";
 import { ProposalPanel } from "./ProposalPanel";
 import { ChartAccount } from "@/hooks/useChartOfAccounts";
+import { useBankReviewMutations } from "@/hooks/useBankReview";
 import { useBankTransactionActions } from "@/hooks/useBankTransactionActions";
+import { useBankTransferMutations } from "@/hooks/useBankTransfers";
 import { computeLinkedInfo } from "@/lib/bankTransactionLinkedInfo";
 
 interface BankTransactionCardProps {
@@ -34,7 +38,10 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
   const { isDetailOpen, isSplitOpen, showRulesDialog, showDeleteConfirm, setIsDetailOpen, setIsSplitOpen, setShowRulesDialog, setShowDeleteConfirm } = state;
   const { isNegative, formattedAmount, currentCategory, hasSuggestion } = computed;
   const linkedInfo = useMemo(() => computeLinkedInfo(transaction), [transaction]);
-  const { deleteTransaction, reconcile, unreconcile } = mutations;
+  const { deleteTransaction } = mutations;
+  const [openAction, setOpenAction] = useState<'transfer' | 'exclude' | null>(null);
+  const { undo: undoTransfer } = useBankTransferMutations();
+  const { undoExclude } = useBankReviewMutations();
 
   return (
     <>
@@ -165,6 +172,14 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
                   <Settings2 className="h-4 w-4 mr-2" />
                   Rule
                 </Button>
+                <Button onClick={() => setOpenAction('transfer')} size="sm" variant="outline" className="flex-1">
+                  <ArrowLeftRight className="h-4 w-4 mr-2" />
+                  Transfer
+                </Button>
+                <Button onClick={() => setOpenAction('exclude')} size="sm" variant="outline" className="flex-1">
+                  <EyeOff className="h-4 w-4 mr-2" />
+                  Exclude
+                </Button>
                 <Button
                   onClick={handleDeleteClick}
                   disabled={deleteTransaction.isPending}
@@ -200,46 +215,59 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
                     Edit Split
                   </Button>
                 )}
-                {transaction.is_reconciled ? (
+                {!transaction.is_reconciled && (transaction.is_transfer ? (
                   <Button
-                    onClick={() => unreconcile.mutate({ transactionId: transaction.id })}
-                    disabled={unreconcile.isPending}
+                    onClick={() => undoTransfer.mutate({ transactionId: transaction.id, reason: 'Undo by the user' })}
+                    disabled={undoTransfer.isPending}
                     size="sm"
                     variant="outline"
                     className="flex-1"
                   >
-                    <CheckCircle2 className="h-4 w-4 mr-2" />
-                    Unreconcile
+                    <Undo2 className="h-4 w-4 mr-2" />
+                    Undo Transfer
                   </Button>
                 ) : (
-                  <Button
-                    onClick={() => reconcile.mutate({ transactionId: transaction.id })}
-                    disabled={reconcile.isPending}
-                    size="sm"
-                    variant="outline"
-                    className="flex-1"
-                  >
-                    <CheckCircle2 className="h-4 w-4 mr-2" />
-                    Reconcile
-                  </Button>
-                )}
+                  <>
+                <Button onClick={() => setOpenAction('transfer')} size="sm" variant="outline" className="flex-1">
+                  <ArrowLeftRight className="h-4 w-4 mr-2" />
+                  Transfer
+                </Button>
+                <Button onClick={() => setOpenAction('exclude')} size="sm" variant="outline" className="flex-1">
+                  <EyeOff className="h-4 w-4 mr-2" />
+                  Exclude
+                </Button>
+                  </>
+                ))}
               </>
             )}
             {status === 'excluded' && (
-              <Button
-                onClick={() => setIsDetailOpen(true)}
-                size="sm"
-                variant="outline"
-                className="w-full"
-              >
-                <FileText className="h-4 w-4 mr-2" />
-                View Details
-              </Button>
+              <>
+                <Button onClick={() => setIsDetailOpen(true)} size="sm" variant="outline" className="flex-1">
+                  <FileText className="h-4 w-4 mr-2" />
+                  View Details
+                </Button>
+                <Button
+                  onClick={() => undoExclude.mutate(transaction.id)}
+                  disabled={undoExclude.isPending}
+                  size="sm"
+                  variant="outline"
+                  className="flex-1"
+                >
+                  <Undo2 className="h-4 w-4 mr-2" />
+                  Undo Exclude
+                </Button>
+              </>
             )}
           </div>
         </CardContent>
       </Card>
 
+      {openAction === 'transfer' && (
+        <RecordTransferDialog transaction={transaction} onClose={() => setOpenAction(null)} />
+      )}
+      {openAction === 'exclude' && (
+        <ExcludeTransactionDialog transaction={transaction} onClose={() => setOpenAction(null)} />
+      )}
       <TransactionDialogs
         transaction={transaction}
         isDetailOpen={isDetailOpen}

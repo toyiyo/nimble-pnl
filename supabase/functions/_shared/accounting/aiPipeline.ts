@@ -20,6 +20,8 @@ export interface ProposalAccount {
   /** SQL refuses this account for AI and rules (LG008). */
   needsPerson: boolean;
   isBank: boolean;
+  /** The default brand of the account. */
+  brand?: string | null;
 }
 
 export interface SplitLine {

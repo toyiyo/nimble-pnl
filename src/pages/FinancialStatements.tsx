@@ -1,30 +1,32 @@
 import { useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Link } from 'react-router-dom';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { RestaurantSelector } from '@/components/RestaurantSelector';
 import { MetricIcon } from '@/components/MetricIcon';
-import { FileText, Download, Calendar, RefreshCw, AlertCircle } from 'lucide-react';
+import { FileText, Calendar, RefreshCw, AlertCircle } from 'lucide-react';
 import { IncomeStatement } from '@/components/financial-statements/IncomeStatement';
 import { BalanceSheet } from '@/components/financial-statements/BalanceSheet';
 import { CashFlowStatement } from '@/components/financial-statements/CashFlowStatement';
 import { TrialBalance } from '@/components/financial-statements/TrialBalance';
+import { SegmentStatement } from '@/components/ledger-segments/SegmentStatement';
 import { LedgerCheckDialog } from '@/components/accounting/LedgerCheckDialog';
+import { OperationsView } from '@/components/financial-statements/OperationsView';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
-import { addMonths, startOfMonth, endOfMonth } from 'date-fns';
+import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 import { useReconcileBalances } from '@/hooks/useReconcileBalances';
-import { useCalculateOpeningBalance } from '@/hooks/useCalculateOpeningBalance';
 import { useReconciliationCheck } from '@/hooks/useReconciliationCheck';
+import { monthRange } from '@/lib/reportDates';
 
 const FinancialStatements = () => {
   const { selectedRestaurant, setSelectedRestaurant, restaurants, loading: restaurantsLoading, createRestaurant, canCreateRestaurant } = useRestaurantContext();
-  const [dateRange, setDateRange] = useState({
-    from: startOfMonth(new Date()),
-    to: endOfMonth(new Date()),
-  });
+  const { tz } = useRestaurantClock();
+  const [pickedRange, setDateRange] = useState<{ from: Date; to: Date } | null>(null);
+  // The current month of the restaurant, until the user picks a range.
+  const dateRange = pickedRange ?? monthRange(tz);
   const { mutate: reconcileBalances, isPending: isReconciling } = useReconcileBalances();
-  const { mutate: calculateOpeningBalance, isPending: isCalculating } = useCalculateOpeningBalance();
   const { check } = useReconciliationCheck(selectedRestaurant?.restaurant_id);
 
   const handleRestaurantSelect = (restaurant: any) => {
@@ -94,10 +96,7 @@ const FinancialStatements = () => {
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setDateRange({
-                    from: startOfMonth(addMonths(new Date(), -1)),
-                    to: endOfMonth(addMonths(new Date(), -1)),
-                  });
+                  setDateRange(monthRange(tz, -1));
                 }}
               >
                 Last Month
@@ -106,22 +105,13 @@ const FinancialStatements = () => {
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setDateRange({
-                    from: startOfMonth(new Date()),
-                    to: endOfMonth(new Date()),
-                  });
+                  setDateRange(monthRange(tz));
                 }}
               >
                 This Month
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => calculateOpeningBalance(selectedRestaurant.restaurant_id)}
-                disabled={isCalculating}
-              >
-                <RefreshCw className={`h-4 w-4 mr-2 ${isCalculating ? 'animate-spin' : ''}`} />
-                Calculate Opening Balance
+              <Button variant="outline" size="sm" asChild>
+                <Link to="/journal-entries?tab=opening">Opening Balances</Link>
               </Button>
               <Button
                 variant="outline"
@@ -164,11 +154,13 @@ const FinancialStatements = () => {
 
       {/* Financial Statement Tabs */}
       <Tabs defaultValue="income-statement" className="space-y-6">
-        <TabsList className="grid w-full grid-cols-2 md:grid-cols-4">
+        <TabsList className="grid h-auto w-full grid-cols-2 md:grid-cols-6">
           <TabsTrigger value="income-statement">Income Statement</TabsTrigger>
+          <TabsTrigger value="by-segment">By Brand</TabsTrigger>
           <TabsTrigger value="balance-sheet">Balance Sheet</TabsTrigger>
           <TabsTrigger value="cash-flow">Cash Flow</TabsTrigger>
           <TabsTrigger value="trial-balance">Trial Balance</TabsTrigger>
+          <TabsTrigger value="operations">Operations</TabsTrigger>
         </TabsList>
 
         <TabsContent value="income-statement">
@@ -179,10 +171,21 @@ const FinancialStatements = () => {
           />
         </TabsContent>
 
+        <TabsContent value="by-segment">
+          <SegmentStatement
+            key={selectedRestaurant.restaurant_id}
+            restaurantId={selectedRestaurant.restaurant_id}
+            restaurantName={selectedRestaurant.restaurant.name}
+            dateFrom={dateRange.from}
+            dateTo={dateRange.to}
+          />
+        </TabsContent>
+
         <TabsContent value="balance-sheet">
           <BalanceSheet
             restaurantId={selectedRestaurant.restaurant_id}
-            asOfDate={dateRange.to}
+            dateFrom={dateRange.from}
+            dateTo={dateRange.to}
           />
         </TabsContent>
 
@@ -197,7 +200,16 @@ const FinancialStatements = () => {
         <TabsContent value="trial-balance">
           <TrialBalance
             restaurantId={selectedRestaurant.restaurant_id}
-            asOfDate={dateRange.to}
+            dateFrom={dateRange.from}
+            dateTo={dateRange.to}
+          />
+        </TabsContent>
+
+        <TabsContent value="operations">
+          <OperationsView
+            restaurantId={selectedRestaurant.restaurant_id}
+            dateFrom={dateRange.from}
+            dateTo={dateRange.to}
           />
         </TabsContent>
       </Tabs>

@@ -5,7 +5,7 @@ integration owner reads the diff and runs its tests and TLC again.
 
 | # | Package | Depends on | Criteria | TLC | Red test | Green test | Integrated |
 |---|---|---|---|---|---|---|---|
-| 0 | Kernel and contracts | | yes | 4/4 | yes | 35/35 | yes |
+| 0 | Kernel and contracts | | yes | 6/6 | yes | 35/35 | yes |
 | 1 | Ledger | 0 | yes | 10/10 | yes | shared functions | shared functions |
 | 2 | Sales, tax, tips, gift cards | 1 | yes | 6/6 | yes |  |  |
 | 3 | Reports | 2 | yes | 4/4 | yes | SQL functions | SQL functions |

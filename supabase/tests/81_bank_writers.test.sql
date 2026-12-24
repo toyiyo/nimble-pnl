@@ -1,7 +1,7 @@
 -- Tests for each function that posts a bank line.
 -- Design: docs/accounting/packages/01-ledger.md. Invented data only.
 BEGIN;
-SELECT plan(84);
+SELECT plan(88);
 SET LOCAL role TO postgres;
 -- u('101') is the test id 8a000000-0000-0000-0000-000000000101.
 CREATE FUNCTION pg_temp.u(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
@@ -104,7 +104,7 @@ SELECT split_bank_transaction(pg_temp.u('130'), jsonb_build_array(
 SELECT results_eq($$SELECT segment_id, amount FROM bank_transaction_splits WHERE transaction_id = pg_temp.u('130') ORDER BY amount$$, $$VALUES (pg_temp.u('5e1'), 20.00), (pg_temp.u('5e2'), 30.00)$$, 'a caller that sends no brand keeps the brand of each part');
 CREATE OR REPLACE FUNCTION public.resolve_segment(p_restaurant_id uuid, p_account_id uuid, p_transaction_id uuid DEFAULT NULL, p_rule_id uuid DEFAULT NULL,
   p_pos_system text DEFAULT NULL, p_item_name text DEFAULT NULL, p_pos_category text DEFAULT NULL) RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT CASE WHEN p_transaction_id IS NOT NULL AND right(p_transaction_id::text, 3) IN ('130', '131') THEN right_seg.id END FROM (SELECT id FROM ledger_segments WHERE restaurant_id = p_restaurant_id AND name = 'Brand Two') right_seg $$;
+  SELECT CASE WHEN p_rule_id IS NOT NULL AND right(p_transaction_id::text, 3) = '112' THEN (SELECT id FROM ledger_segments WHERE restaurant_id = p_restaurant_id AND name = 'Brand One') WHEN p_transaction_id IS NOT NULL AND right(p_transaction_id::text, 3) IN ('130', '131') THEN right_seg.id END FROM (SELECT id FROM ledger_segments WHERE restaurant_id = p_restaurant_id AND name = 'Brand Two') right_seg $$;
 SELECT pg_temp.txn('131', 'c1', '2026-03-12 12:00:00+00', -5);
 SELECT categorize_bank_transaction(pg_temp.u('131'), pg_temp.u('ac08'));
 SELECT results_eq($$SELECT * FROM pg_temp.brands('131')$$, $$VALUES (pg_temp.u('5e2'), 5.00, 0.00), (NULL::uuid, 0.00, 5.00)$$, 'a category line gets the brand of resolve_segment, and the bank line has none');
@@ -151,6 +151,7 @@ SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_type = 'ban
 -- the rule sweep
 SELECT pg_temp.txn('110', 'c1', '2026-03-10 12:00:00+00', -10.01);
 SELECT pg_temp.txn('111', 'c1', '2026-03-10 12:00:00+00', -0.02);
+SELECT pg_temp.txn('112', 'c1', '2026-03-10 12:00:00+00', -3);
 INSERT INTO categorization_rules (restaurant_id, rule_name, applies_to, description_pattern, description_match_type, is_split_rule, split_categories, is_active, auto_apply)
 SELECT pg_temp.u('a1'), 'Half and half', 'bank_transactions', 'Test line 110', 'exact', true, jsonb_build_array(
   jsonb_build_object('category_id', pg_temp.u('ac06'), 'percentage', 50), jsonb_build_object('category_id', pg_temp.u('ac07'), 'percentage', 50)), true, true
@@ -158,12 +159,22 @@ UNION ALL SELECT pg_temp.u('a1'), 'Four parts', 'bank_transactions', 'Test line 
   jsonb_build_object('category_id', pg_temp.u('ac06'), 'percentage', 25), jsonb_build_object('category_id', pg_temp.u('ac07'), 'percentage', 25),
   jsonb_build_object('category_id', pg_temp.u('ac08'), 'percentage', 25), jsonb_build_object('category_id', pg_temp.u('ac08'), 'percentage', 25)), true, true;
 INSERT INTO categorization_rules (restaurant_id, rule_name, applies_to, description_pattern, description_match_type, category_id, is_active, auto_apply)
-SELECT pg_temp.u('a1'), 'Any test line', 'bank_transactions', 'Test line 10', 'starts_with', pg_temp.u('ac08'), true, true;
+SELECT pg_temp.u('a1'), 'Any test line', 'bank_transactions', 'Test line 10', 'starts_with', pg_temp.u('ac08'), true, true
+UNION ALL SELECT pg_temp.u('a1'), 'Brand rule', 'bank_transactions', 'Test line 112', 'exact', pg_temp.u('ac07'), true, true;
 SELECT lives_ok($$SELECT * FROM apply_rules_to_bank_transactions_internal(pg_temp.u('a1'), 100)$$, 'the rule sweep runs');
 SELECT results_eq($$SELECT sum(l.debit_amount), sum(l.credit_amount), max(e.entry_source) FROM journal_entries e JOIN journal_entry_lines l ON l.journal_entry_id = e.id WHERE e.reference_id = pg_temp.u('110')$$, $$VALUES (10.01, 10.01, 'rule'::text)$$, 'a percentage split balances to the cent');
 SELECT results_eq($$SELECT sum(l.debit_amount), sum(l.credit_amount), min(greatest(l.debit_amount, l.credit_amount)) > 0 FROM journal_entries e JOIN journal_entry_lines l ON l.journal_entry_id = e.id WHERE e.reference_id = pg_temp.u('111')$$, $$VALUES (0.02, 0.02, true)$$, 'a very small percentage split has no zero line');
 SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_type = 'bank_transfer' AND restaurant_id = pg_temp.u('a1') AND reversed_by_entry_id IS NULL), 1, 'the rule sweep does not change a transfer');
 SELECT is(pg_temp.active('103'), 0, 'the rule sweep does not post into a closed month');
+
+SELECT results_eq($$SELECT l.segment_id FROM journal_entries e JOIN journal_entry_lines l ON l.journal_entry_id = e.id WHERE e.reference_id = pg_temp.u('112') AND l.account_id = pg_temp.u('ac07')$$, $$SELECT pg_temp.u('5e1')$$, 'the rule sweep sends the rule to resolve_segment');
+
+-- a category with no entry
+SELECT pg_temp.txn('140', 'c1', '2026-03-13 12:00:00+00', -9), pg_temp.txn('141', 'c1', '2026-03-13 12:00:00+00', -9);
+UPDATE bank_transactions SET is_categorized = true, category_id = pg_temp.u('ac07') WHERE id IN (pg_temp.u('140'), pg_temp.u('141'));
+SELECT categorize_bank_transaction(pg_temp.u('140'), pg_temp.u('ac07'));
+SELECT categorize_bank_transaction(pg_temp.u('141'), pg_temp.u('ac07'), pg_temp.u('a1'));
+SELECT results_eq($$SELECT pg_temp.active('140'), pg_temp.active('141')$$, $$VALUES (1, 1)$$, 'a save of the same category posts the missing entry');
 
 -- one side of a transfer gets a category
 UPDATE bank_transactions SET is_reconciled = true WHERE id = pg_temp.u('106');
@@ -171,6 +182,7 @@ SELECT is(pg_temp.err($$SELECT categorize_bank_transaction(pg_temp.u('105'), pg_
 UPDATE bank_transactions SET is_reconciled = false WHERE id = pg_temp.u('106');
 SELECT lives_ok($$SELECT categorize_bank_transaction(pg_temp.u('105'), pg_temp.u('ac07'))$$, 'one side of a transfer can get a category');
 SELECT results_eq($$SELECT is_transfer, is_categorized, category_id FROM bank_transactions WHERE id IN (pg_temp.u('105'), pg_temp.u('106')) ORDER BY id$$, $$VALUES (false, true, pg_temp.u('ac07')), (false, false, NULL::uuid)$$, 'the other side goes back to For Review');
+SELECT is((SELECT rules_evaluated_at FROM bank_transactions WHERE id = pg_temp.u('106')), '-infinity'::timestamptz, 'the rules see the other side again');
 
 -- the closed month
 SELECT throws_like($$SELECT categorize_bank_transaction(pg_temp.u('103'), pg_temp.u('ac06'))$$, 'Cannot categorize transaction in closed fiscal period%', 'categorize names the closed month');
@@ -211,6 +223,7 @@ SELECT is(pg_temp.err(q), '42501', 'an anonymous caller is refused: ' || q) FROM
 SELECT pg_temp.login('1');
 
 SELECT is((SELECT count(*)::int FROM chart_of_accounts WHERE restaurant_id = pg_temp.u('a1') AND current_balance <> compute_account_balance(id)), 0, 'the cached account balances are current');
+SELECT ok((SELECT count(*) < 2500 FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'), 'the lock count of one transaction has a limit');
 SELECT is((SELECT count(*)::int FROM (SELECT l.journal_entry_id FROM journal_entry_lines l JOIN journal_entries e ON e.id = l.journal_entry_id WHERE e.restaurant_id = pg_temp.u('a1') GROUP BY 1 HAVING sum(l.debit_amount) <> sum(l.credit_amount)) x), 0, 'each entry balances');
 SELECT is((SELECT count(*)::int FROM unnest(ARRAY[
   'categorize_bank_transaction(uuid,uuid,uuid)',

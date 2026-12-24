@@ -31,6 +31,10 @@ describe('buildModelRequest', () => {
     for (const part of ['Use for case 1', 'Test Bank 0001', 'Demo Brand', 'money_in', '41']) expect(user).toContain(part);
   });
 
+  it('sends the brand of an account', () => {
+    expect(text({ accounts: [acc(1, { brand: 'Second Brand' })], lines: [line(1)] }).user).toContain('Second Brand');
+  });
+
   it('does not offer an account that needs a person, or a bank account', () => {
     const { user } = text({ accounts: [acc(1), acc(2, { needsPerson: true }), acc(3, { isBank: true })], lines: [line(1)] });
     expect(user).toContain('5001');

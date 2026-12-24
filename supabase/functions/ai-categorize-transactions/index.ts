@@ -56,6 +56,25 @@ serve(async (req) => {
         if (error) throw error;
         return data;
       },
+      // This function checks the membership of the caller, so the user client calls it.
+      loadOpenItems: async () => {
+        const { data: matches, error } = await userClient.rpc('suggest_pending_outflow_matches', { p_restaurant_id: restaurantId });
+        if (error) throw error;
+        const same = matches.filter((match: { amount_delta: number }) => Math.abs(match.amount_delta) < 0.005);
+        if (same.length === 0) return [];
+        const ids = [...new Set(same.map((match: { pending_outflow_id: string }) => match.pending_outflow_id))].slice(0, 200);
+        const { data: expenses, error: expenseError } = await userClient
+          .from('pending_outflows').select('id, vendor_name, issue_date, amount').eq('restaurant_id', restaurantId).in('id', ids);
+        if (expenseError) throw expenseError;
+        const byId = new Map(expenses.map((expense) => [expense.id, expense]));
+        return same.flatMap((match: { pending_outflow_id: string; bank_transaction_id: string; amount_delta: number; match_score: number }) => {
+          const expense = byId.get(match.pending_outflow_id);
+          return expense ? [{
+            lineId: match.bank_transaction_id, id: expense.id, name: expense.vendor_name, date: expense.issue_date,
+            amount: Number(expense.amount), amountDifference: Number(match.amount_delta), score: match.match_score,
+          }] : [];
+        });
+      },
       callModel: (body) =>
         callAIWithFallbackStreaming<unknown>(body, openRouterApiKey, 'ai-categorize-transactions', restaurantId),
       saveProposals: async (rows, model) => {

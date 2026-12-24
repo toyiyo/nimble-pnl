@@ -1,7 +1,7 @@
 -- Tests for each path that deletes, excludes or resets a bank line.
 -- Design: docs/accounting/packages/01-ledger.md. Invented data only.
 BEGIN;
-SELECT plan(61);
+SELECT plan(64);
 SET LOCAL role TO postgres;
 -- u('101') is the test id 8b000000-0000-0000-0000-000000000101.
 CREATE FUNCTION pg_temp.u(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
@@ -97,8 +97,10 @@ CREATE TEMP TABLE cash AS SELECT pg_temp.bal('ac01') AS c1, pg_temp.bal('ac02') 
 SELECT is(delete_bank_transaction(pg_temp.u('108'), pg_temp.u('a1'))->>'success', 'true', 'one side of a transfer can be deleted');
 SELECT results_eq($$SELECT pg_temp.bal('ac01') - c1, pg_temp.bal('ac02') - c2 FROM cash$$, $$VALUES (10.00, -10.00)$$, 'the delete reverses the transfer');
 SELECT results_eq($$SELECT is_transfer, transfer_pair_id, is_categorized FROM bank_transactions WHERE id = pg_temp.u('201')$$, $$VALUES (false, NULL::uuid, false)$$, 'the other side goes back to For Review');
+UPDATE bank_transactions SET rules_evaluated_at = now() WHERE id = pg_temp.u('202');
 SELECT lives_ok($$DELETE FROM bank_transactions WHERE id = pg_temp.u('109')$$, 'one side of a transfer can be deleted directly');
 SELECT results_eq($$SELECT is_transfer, transfer_pair_id, is_categorized FROM bank_transactions WHERE id = pg_temp.u('202')$$, $$VALUES (false, NULL::uuid, false)$$, 'a direct delete also frees the other side');
+SELECT is((SELECT rules_evaluated_at FROM bank_transactions WHERE id = pg_temp.u('202')), '-infinity'::timestamptz, 'the rules see the other side after the delete');
 SELECT pg_temp.txn('109', 'c1', '2026-03-05 12:00:00+00', -10);
 SELECT mark_as_transfer(pg_temp.u('109'), pg_temp.u('202'));
 SELECT lives_ok($$DELETE FROM bank_transactions WHERE id IN (pg_temp.u('109'), pg_temp.u('202'))$$, 'both sides of a transfer can be deleted in one statement');
@@ -108,6 +110,7 @@ SELECT is((SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_te
 SELECT is(exclude_bank_transaction(pg_temp.u('107'), 'Personal')->>'success', 'true', 'a categorized line can be excluded');
 SELECT is(pg_temp.bal('ac06'), 120.00, 'the exclude reverses the entry');
 SELECT results_eq($$SELECT is_categorized, category_id, excluded_reason FROM bank_transactions WHERE id = pg_temp.u('107')$$, $$VALUES (true, pg_temp.u('ac06'), 'Personal'::text)$$, 'the excluded line keeps its category, so an undo can post it again');
+SELECT is(pg_temp.err($$SELECT uncategorize_bank_transaction(pg_temp.u('107'))$$), 'LG042', 'an excluded line has no category to undo');
 SELECT is(pg_temp.err($$SELECT exclude_bank_transaction(pg_temp.u('110'), NULL)$$), 'P0001', 'an exclude needs a reason');
 SELECT is(pg_temp.err($$SELECT exclude_bank_transaction(pg_temp.u('110'), '  ')$$), 'P0001', 'an empty reason is refused');
 INSERT INTO pending_outflows (restaurant_id, vendor_name, payment_method, amount, issue_date, status, linked_bank_transaction_id)
@@ -162,9 +165,11 @@ SELECT is((SELECT count(*)::int FROM unnest(ARRAY[
   'exclude_bank_transaction(uuid,text)',
   'uncategorize_bank_transaction(uuid)',
   'delete_connected_bank_data(uuid,integer)',
-  'restore_deleted_transaction(uuid,uuid)']) f WHERE has_function_privilege('anon', f, 'execute')), 0, 'the anonymous role cannot execute these functions');
+  'restore_deleted_transaction(uuid,uuid)',
+  'permanently_delete_tombstone(uuid,uuid)']) f WHERE has_function_privilege('anon', f, 'execute')), 0, 'the anonymous role cannot execute these functions');
 
 -- the bank disconnect
+SELECT ok(NOT has_function_privilege('authenticated', 'delete_connected_bank_data(uuid,integer)', 'execute'), 'only the server can delete the data of a bank');
 SELECT pg_temp.login('service');
 SELECT is(delete_connected_bank_data(pg_temp.u('c2'), 1)->>'deleted', '1', 'the disconnect deletes one batch');
 SELECT ok((delete_connected_bank_data(pg_temp.u('c2'), 100)->>'remaining')::int = 0, 'the next batch deletes the rest');

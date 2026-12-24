@@ -24,6 +24,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { BankTransaction, useSplitTransaction, useRevertBankTransactionSplit, useUpdateBankTransactionSplit, useBankTransactionSplits } from "@/hooks/useBankTransactions";
+import { SEGMENT_KIND_LABELS, segmentKind, useLedgerSegments } from "@/hooks/useLedgerSegments";
+import { SegmentSelect } from "@/components/ledger-segments/SegmentSelect";
 import { SearchableAccountSelector } from "./SearchableAccountSelector";
 import { SplitFormData } from "@/hooks/useSplitTransactionHelpers";
 
@@ -45,7 +47,7 @@ export function SplitTransactionDialog({
 
   const [showRevertDialog, setShowRevertDialog] = useState(false);
 
-  const { register, control, handleSubmit, watch, reset } = useForm<SplitFormData>({
+  const { register, control, handleSubmit, watch, reset, setValue } = useForm<SplitFormData>({
     defaultValues: {
       splits: [
         { category_id: '', amount: 0, description: '' },
@@ -59,6 +61,8 @@ export function SplitTransactionDialog({
     name: "splits",
   });
 
+  const { data: segments = [] } = useLedgerSegments(isOpen ? transaction.restaurant_id : null);
+  const segmentLabel = SEGMENT_KIND_LABELS[segmentKind(segments)].one;
   const splitTransaction = useSplitTransaction();
   const updateSplit = useUpdateBankTransactionSplit();
   const revertSplit = useRevertBankTransactionSplit();
@@ -79,6 +83,7 @@ export function SplitTransactionDialog({
         category_id: split.category_id,
         amount: split.amount,
         description: split.description || '',
+        segment_id: split.segment_id,
       }));
       reset({ splits: loadedSplits });
       
@@ -246,6 +251,21 @@ export function SplitTransactionDialog({
                         placeholder="0.00"
                       />
                     </div>
+
+                    {segments.length > 0 && (
+                      <div className="space-y-2">
+                        <Label htmlFor={`splits.${index}.segment_id`}>{segmentLabel}</Label>
+                        <SegmentSelect
+                          id={`splits.${index}.segment_id`}
+                          segments={segments}
+                          value={watchSplits[index]?.segment_id ?? undefined}
+                          onChange={(segmentId) => setValue(`splits.${index}.segment_id`, segmentId ?? null)}
+                          ariaLabel={`${segmentLabel} of split line ${index + 1}`}
+                          noneLabel="Automatic"
+                          allowShared={false}
+                        />
+                      </div>
+                    )}
 
                     <div className="space-y-2">
                       <Label htmlFor={`splits.${index}.description`}>Description (optional)</Label>

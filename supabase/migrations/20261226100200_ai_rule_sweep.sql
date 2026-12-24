@@ -15,6 +15,7 @@ DECLARE
   v_line       record;
   v_parts      jsonb;
   v_proposal   bank_transaction_proposals%ROWTYPE;
+  v_pairs      uuid[] := '{}';
   v_applied    integer := 0;
 BEGIN
   IF p_batch_limit IS NULL OR p_batch_limit < 1 THEN
@@ -52,6 +53,13 @@ BEGIN
   -- The shared lock function of package 1. It also takes the other side of a transfer.
   PERFORM ledger_lock_bank_lines(v_batch);
 
+  IF cardinality(v_batch) > 0 THEN
+    SELECT COALESCE(array_agg(x.line_id), '{}') INTO v_pairs
+    FROM suggest_bank_transfers(p_restaurant_id, 1000) s
+    CROSS JOIN LATERAL (VALUES (s.outflow_id), (s.inflow_id)) x(line_id)
+    WHERE s.other_choices = 0;
+  END IF;
+
   FOR v_line IN
     SELECT bt.id, bt AS txn, m.rule_id, m.rule_name, m.category_id, m.is_split_rule, m.split_categories, cr.auto_apply
     FROM bank_transactions bt
@@ -59,6 +67,8 @@ BEGIN
     JOIN categorization_rules cr ON cr.id = m.rule_id
     -- A transfer or a zero line has nothing to categorize.
     WHERE bt.id = ANY (v_batch) AND bt.amount <> 0 AND NOT bt.is_transfer
+      -- The step "exact transfer" comes before the rules. A person accepts it.
+      AND NOT bt.id = ANY (v_pairs)
     ORDER BY bt.transaction_date DESC
   LOOP
     BEGIN

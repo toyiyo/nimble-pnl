@@ -106,6 +106,7 @@ export function buildModelRequest(context: CategorizationContext) {
   const accountText = accounts.map((account) => encode({
     code: account.code, name: cleanText(account.name, 80), type: account.type,
     use: cleanText(account.description, 120) || undefined,
+    brand: cleanText(account.brand, 60) || undefined,
   })).join(',\n');
   const head = `<bank_data>\n{"accounts":[\n${accountText}\n],\n"lines":[\n`;
   const tail = '\n]}\n</bank_data>';

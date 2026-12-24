@@ -21,6 +21,7 @@ import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
 import { SupplierSuggestion } from "./SupplierSuggestion";
+import { TransactionSegmentField } from "@/components/ledger-segments/TransactionSegmentField";
 import { SearchableSupplierSelector } from "@/components/SearchableSupplierSelector";
 import { useSuppliers } from "@/hooks/useSuppliers";
 import { toast } from "sonner";
@@ -338,6 +339,13 @@ export function TransactionDetailSheet({
             )}
           </div>
 
+          <TransactionSegmentField
+            key={transaction.id}
+            restaurantId={selectedRestaurant?.restaurant_id}
+            transactionId={transaction.id}
+            isSplit={transaction.is_split}
+          />
+
           <Separator />
 
           {/* Attachment Rail */}
@@ -428,6 +436,12 @@ export function TransactionDetailSheet({
           {/* Actions */}
           {!transaction.is_split ? (
             <div className="space-y-3">
+              {transaction.is_transfer && transaction.is_categorized && selectedCategoryId && (
+                <p className="text-[13px] text-destructive" role="alert">
+                  This transaction is a transfer. If you save a category, the transfer ends and its other transaction
+                  returns to For Review.
+                </p>
+              )}
               <div className="flex gap-3">
                 <Button
                   onClick={handleSave}

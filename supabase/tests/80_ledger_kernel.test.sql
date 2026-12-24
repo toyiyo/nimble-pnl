@@ -1,6 +1,6 @@
 -- Tests for the ledger kernel: docs/accounting/CONTRACTS.md. Invented data only.
 BEGIN;
-SELECT plan(35);
+SELECT plan(38);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -43,6 +43,8 @@ SELECT is((SELECT current_balance FROM chart_of_accounts WHERE id='80000000-0000
 SELECT throws_ok($$SELECT post_journal_entry('80000000-0000-0000-0000-0000000000a1','2026-03-05','x',pg_temp.l(50,49.99),'test')$$, 'LG001', NULL, 'an unbalanced entry is refused');
 SELECT throws_ok($$SELECT post_journal_entry('80000000-0000-0000-0000-0000000000a1','2026-03-05','x','[]','test')$$, 'LG001', NULL, 'an entry with no lines is refused');
 SELECT throws_ok($$SELECT post_journal_entry('80000000-0000-0000-0000-0000000000a1','2026-03-05','x',pg_temp.l(-5,-5),'test')$$, 'LG001', NULL, 'a negative line is refused');
+SELECT throws_ok($$SELECT post_journal_entry('80000000-0000-0000-0000-0000000000a1','2026-03-05','x','[{"account_id":"80000000-0000-0000-0000-00000000ac02","debit":"NaN"},{"account_id":"80000000-0000-0000-0000-00000000ac01","credit":"NaN"}]','test')$$, 'LG001', NULL, 'an amount that is not a number is refused');
+SELECT throws_ok($$SELECT post_journal_entry('80000000-0000-0000-0000-0000000000a1','2026-03-05','x','[{"account_id":"80000000-0000-0000-0000-00000000ac02","debit":"Infinity"},{"account_id":"80000000-0000-0000-0000-00000000ac01","credit":"Infinity"}]','test')$$, 'LG001', NULL, 'an infinite amount is refused');
 SELECT throws_ok($$SELECT post_journal_entry('80000000-0000-0000-0000-0000000000a1','2026-03-05','x',pg_temp.l(1.005,1.005),'test')$$, 'LG001', NULL, 'a fraction of a cent is refused');
 SELECT throws_ok($$SELECT post_journal_entry('80000000-0000-0000-0000-0000000000a1','2026-03-05','x','[{"account_id":"80000000-0000-0000-0000-00000000ac02","debit":5,"credit":5},{"account_id":"80000000-0000-0000-0000-00000000ac01","debit":5,"credit":5}]','test')$$, 'LG001', NULL, 'a line with two sides is refused');
 SELECT throws_ok($$SELECT post_journal_entry('80000000-0000-0000-0000-0000000000a1','2026-03-05','x','[{"account_id":"80000000-0000-0000-0000-00000000ac02","debit":5},{"account_id":"80000000-0000-0000-0000-00000000bc01","credit":5}]','test')$$, 'LG004', NULL, 'an account of a different restaurant is refused');
@@ -91,8 +93,16 @@ INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES ('8000
 SELECT is(get_ledger_account('80000000-0000-0000-0000-0000000000a1','tips_payable'), '80000000-0000-0000-0000-00000000ac03'::uuid, 'a role returns its account');
 
 -- history
-SELECT is((SELECT count(*)::int FROM ledger_history WHERE restaurant_id='80000000-0000-0000-0000-0000000000a1'),
+SELECT is((SELECT count(*)::int FROM ledger_history WHERE restaurant_id='80000000-0000-0000-0000-0000000000a1' AND entity_type='journal_entry'),
           (SELECT count(*)::int FROM journal_entries WHERE restaurant_id='80000000-0000-0000-0000-0000000000a1'), 'each posting and each reversal writes one history row');
+
+-- The posting functions look for the active entry one time for each line of a
+-- batch. Without the index, 1,000 lines take more than the API time limit.
+SELECT is(
+  (SELECT count(*)::int FROM pg_proc
+   WHERE pronamespace = 'public'::regnamespace AND proname IN ('post_journal_entry', 'replace_journal_entry')
+     AND prosrc LIKE '%ledger_active_entry(%' AND prosrc NOT LIKE '%reference_id IS NOT DISTINCT FROM%'),
+  2, 'both posting functions use the indexed lookup');
 
 SELECT * FROM finish();
 ROLLBACK;

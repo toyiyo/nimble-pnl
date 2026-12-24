@@ -21,6 +21,22 @@ sync_work() {
     "$ROOT/supabase/config.toml" > "$WORK/supabase/config.toml"
 }
 
+# The edge runtime downloads modules at boot. In a cloud container the traffic
+# goes through a proxy with its own certificate. Build the same image tag with
+# that certificate and the system certificate store.
+trust_proxy() {
+  local ca=/root/.ccr/ca-bundle.crt image
+  [ -f "$ca" ] || return 0
+  image="$(grep -rhoE 'supabase/edge-runtime:v[0-9.]+' "$WORK/supabase/.temp" 2>/dev/null | head -1 || true)"
+  image="public.ecr.aws/${image:-supabase/edge-runtime:v1.69.28}"
+  [ "$(docker image inspect -f '{{index .Config.Labels "accounting.ca"}}' "$image" 2>/dev/null)" = yes ] && return 0
+  mkdir -p "$WORK/edge-ca"
+  cp "$ca" "$WORK/edge-ca/ca.crt"
+  printf 'FROM %s\nCOPY ca.crt /etc/ssl/certs/ca-certificates.crt\nENV DENO_TLS_CA_STORE=system\nLABEL accounting.ca=yes\n' \
+    "$image" > "$WORK/edge-ca/Dockerfile"
+  docker build -q -t "$image" "$WORK/edge-ca" >/dev/null
+}
+
 start() {
   docker info >/dev/null 2>&1 || {
     nohup dockerd >"$WORK.dockerd.log" 2>&1 &
@@ -28,6 +44,7 @@ start() {
     docker info >/dev/null
   }
   sync_work
+  case "$1" in *edge-runtime*) ;; *) trust_proxy ;; esac
   (cd "$WORK" && "${CLI[@]}" start -x "$1")
 }
 

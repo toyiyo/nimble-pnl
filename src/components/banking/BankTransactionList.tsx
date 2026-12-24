@@ -4,17 +4,20 @@ import { BankTransaction, useDeleteTransaction } from "@/hooks/useBankTransactio
 import { MemoizedTransactionRow, TransactionDisplayValues } from "./MemoizedTransactionRow";
 import { BankTransactionCard } from "./BankTransactionCard";
 import { TransactionDialogs } from "./TransactionDialogs";
+import { ExcludeTransactionDialog } from "./ExcludeTransactionDialog";
+import { RecordTransferDialog } from "./RecordTransferDialog";
 import { TransactionTableSkeleton } from "./TransactionSkeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ChartAccount } from "@/hooks/useChartOfAccounts";
 import { useAcceptProposal, useUndoAutomation } from "@/hooks/useBankProposals";
 import { canAccept, postedLabel, proposalTitle } from "@/lib/bankProposals";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { useReconcileTransaction, useUnreconcileTransaction } from "@/hooks/useBankReconciliation";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { useDateFormat } from "@/hooks/useDateFormat";
 import { computeLinkedInfo } from "@/lib/bankTransactionLinkedInfo";
 import { usePendingOutflows, usePendingOutflowMatches, usePendingOutflowMutations } from "@/hooks/usePendingOutflows";
+import { useBankReviewMutations } from "@/hooks/useBankReview";
+import { useBankTransferMutations } from "@/hooks/useBankTransfers";
 import { selectBestMatchPerTransaction } from "@/lib/pendingOutflowMatching";
 
 interface BankTransactionListProps {
@@ -45,7 +48,7 @@ const COLUMN_WIDTHS = {
 };
 
 // Dialog types for single dialog instance pattern
-type DialogType = 'detail' | 'split' | 'delete' | 'rules' | null;
+type DialogType = 'detail' | 'split' | 'delete' | 'rules' | 'transfer' | 'exclude' | null;
 
 // Helper to generate rule name from merchant
 function generateRuleName(merchantName: string | null | undefined): string {
@@ -113,9 +116,9 @@ export function BankTransactionList({
   const acceptProposal = useAcceptProposal();
   const undoAutomation = useUndoAutomation();
   const deleteTransaction = useDeleteTransaction();
-  const reconcile = useReconcileTransaction();
-  const unreconcile = useUnreconcileTransaction();
   const { confirmMatch } = usePendingOutflowMutations();
+  const { mutate: undoTransfer } = useBankTransferMutations().undo;
+  const { mutate: undoExclude } = useBankReviewMutations().undoExclude;
   // Match suggestions show only on the For Review tab. The other tabs
   // never read these values, so they skip both queries (the match RPC
   // runs fuzzy scoring over the whole restaurant).
@@ -223,17 +226,27 @@ export function BankTransactionList({
     setDialogType('rules');
   }, []);
 
-  const handleReconcile = useCallback((transactionId: string) => {
-    reconcile.mutate({ transactionId });
-  }, [reconcile]);
-
-  const handleUnreconcile = useCallback((transactionId: string) => {
-    unreconcile.mutate({ transactionId });
-  }, [unreconcile]);
-
   const handleConfirmMatch = useCallback((transactionId: string, pendingOutflowId: string) => {
     confirmMatch.mutate({ pendingOutflowId, bankTransactionId: transactionId });
   }, [confirmMatch]);
+
+  const handleRecordTransfer = useCallback((transaction: BankTransaction) => {
+    setActiveTransaction(transaction);
+    setDialogType('transfer');
+  }, []);
+
+  const handleExclude = useCallback((transaction: BankTransaction) => {
+    setActiveTransaction(transaction);
+    setDialogType('exclude');
+  }, []);
+
+  const handleUndoTransfer = useCallback((transactionId: string) => {
+    undoTransfer({ transactionId, reason: 'Undo by the user' });
+  }, [undoTransfer]);
+
+  const handleUndoExclude = useCallback((transactionId: string) => {
+    undoExclude(transactionId);
+  }, [undoExclude]);
 
   const handleCloseDialog = useCallback(() => {
     setDialogType(null);
@@ -350,9 +363,11 @@ export function BankTransactionList({
                     onOpenSplit={handleOpenSplit}
                     onOpenDelete={handleOpenDelete}
                     onCreateRule={handleCreateRule}
-                    onReconcile={handleReconcile}
-                    onUnreconcile={handleUnreconcile}
                     onConfirmMatch={handleConfirmMatch}
+                    onRecordTransfer={handleRecordTransfer}
+                    onUndoTransfer={handleUndoTransfer}
+                    onExclude={handleExclude}
+                    onUndoExclude={handleUndoExclude}
                   />
                 </div>
               );
@@ -362,6 +377,12 @@ export function BankTransactionList({
       </div>
 
       {/* Single dialog instance for the entire list */}
+      {activeTransaction && dialogType === 'transfer' && (
+        <RecordTransferDialog transaction={activeTransaction} onClose={handleCloseDialog} />
+      )}
+      {activeTransaction && dialogType === 'exclude' && (
+        <ExcludeTransactionDialog transaction={activeTransaction} onClose={handleCloseDialog} />
+      )}
       {activeTransaction && (
         <TransactionDialogs
           transaction={activeTransaction}

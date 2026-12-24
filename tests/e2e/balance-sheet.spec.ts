@@ -29,6 +29,6 @@ test('Balance Sheet, Cash Flow and Trial Balance agree with each other', async (
 
   await page.getByRole('tab', { name: 'Trial Balance' }).click();
   const trial = page.getByRole('region', { name: 'Trial Balance' });
-  await expect(trial.getByRole('button', { name: /1000 Cash, \$7,800\.00/ })).toBeVisible();
+  await expect(trial.getByRole('button', { name: /1000 Cash, Debit \$7,800\.00/ })).toBeVisible();
   await expect(trial.getByRole('alert')).toHaveCount(0);
 });

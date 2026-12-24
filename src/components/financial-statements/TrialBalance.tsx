@@ -1,16 +1,19 @@
 import { useState } from 'react';
+import Papa from 'papaparse';
 
 import { useFinancialStatements } from '@/hooks/useFinancialStatements';
 import { useRestaurant } from '@/hooks/useRestaurant';
 
-import { toReportDate } from '@/lib/reportDates';
+import { periodLabel, toReportDate } from '@/lib/reportDates';
+import { downloadCsvText } from '@/utils/csvExport';
 import { generateFinancialReportPDF, generateStandardFilename } from '@/utils/pdfExport';
-import Papa from 'papaparse';
 import { GeneralLedgerSheet, LEDGER_START, type LedgerSelection } from './GeneralLedgerSheet';
 import { LineRow } from './shared/LineRow';
-import { csvText, downloadCsv } from './shared/statementExport';
+import { csvText } from './shared/statementExport';
 import { StatementFrame } from './shared/StatementFrame';
-import { periodLabel, type StatementProps } from './shared/StatementView';
+import type { StatementProps } from './shared/StatementView';
+
+const AMOUNT_NAMES = ['Debit', 'Credit'];
 
 export function TrialBalance({ restaurantId, dateFrom, dateTo }: StatementProps) {
   const { data: statements, isLoading, error } = useFinancialStatements(restaurantId, dateFrom, dateTo);
@@ -24,13 +27,13 @@ export function TrialBalance({ restaurantId, dateFrom, dateTo }: StatementProps)
   const filename = () => generateStandardFilename('trial-balance', restaurant?.name || 'restaurant', undefined, undefined, dateTo);
   const sides = (debit: number, credit: number): (number | null)[] => [Number(debit) || null, Number(credit) || null];
 
-  const exportCsv = () => downloadCsv(Papa.unparse([
+  const exportCsv = () => downloadCsvText(Papa.unparse([
     ['Trial Balance'],
     [subtitle],
     ['Code', 'Name', 'Debit', 'Credit'],
     ...accounts.map((a) => [csvText(a.account_code), csvText(a.account_name), Number(a.debit_balance).toFixed(2), Number(a.credit_balance).toFixed(2)]),
     ['', 'Total', totalDebit.toFixed(2), totalCredit.toFixed(2)],
-  ]), filename());
+  ]), `${filename()}.csv`);
 
   const exportPdf = () => generateFinancialReportPDF({
     title: 'Trial Balance',
@@ -59,7 +62,7 @@ export function TrialBalance({ restaurantId, dateFrom, dateTo }: StatementProps)
       onExportPDF={exportPdf}
     >
       <div>
-        <div className="flex justify-between px-3 pb-2 text-[12px] font-medium text-muted-foreground uppercase tracking-wider">
+        <div aria-hidden="true" className="flex justify-between px-3 pb-2 text-[12px] font-medium text-muted-foreground uppercase tracking-wider">
           <span>Account</span>
           <span className="flex gap-2 sm:gap-4">
             <span className="w-20 sm:w-32 text-right">Debit</span>
@@ -73,6 +76,7 @@ export function TrialBalance({ restaurantId, dateFrom, dateTo }: StatementProps)
             code={a.account_code}
             name={a.account_name}
             isActive={a.is_active}
+            amountNames={AMOUNT_NAMES}
             amounts={sides(a.debit_balance, a.credit_balance)}
             onOpen={() => setSelection({
               title: `${a.account_code} ${a.account_name}`,
@@ -81,7 +85,7 @@ export function TrialBalance({ restaurantId, dateFrom, dateTo }: StatementProps)
           />
         ))}
         {accounts.length === 0 && <p className="px-3 py-2 text-[13px] text-muted-foreground">The ledger has no lines up to this date.</p>}
-        <LineRow lineKey="total" code={null} name="Total" isActive={null} amounts={[totalDebit, totalCredit]} variant="highlight" />
+        <LineRow lineKey="total" code={null} name="Total" isActive={null} amountNames={AMOUNT_NAMES} amounts={[totalDebit, totalCredit]} variant="highlight" />
       </div>
       {selection && <GeneralLedgerSheet selection={selection} onClose={() => setSelection(null)} />}
     </StatementFrame>

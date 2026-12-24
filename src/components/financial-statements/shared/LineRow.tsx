@@ -8,13 +8,15 @@ interface LineRowProps {
   isActive: boolean | null;
   /** One amount, or a debit and a credit. NULL shows a dash. */
   amounts: (number | null)[];
+  /** The names of the amounts, for a screen reader. */
+  amountNames?: string[];
   percent?: string;
   variant?: 'account' | 'total' | 'highlight';
   /** An account row opens its general ledger lines. */
   onOpen?: () => void;
 }
 
-export function LineRow({ lineKey, code, name, isActive, amounts, percent, variant = 'account', onOpen }: LineRowProps) {
+export function LineRow({ lineKey, code, name, isActive, amounts, amountNames, percent, variant = 'account', onOpen }: LineRowProps) {
   const content = (
     <>
       <span className="flex items-center gap-3 min-w-0">
@@ -27,6 +29,7 @@ export function LineRow({ lineKey, code, name, isActive, amounts, percent, varia
       <span className="flex items-center gap-2 sm:gap-4 shrink-0 tabular-nums">
         {amounts.map((amount, i) => (
           <span key={i === 0 ? 'first' : 'second'} className={cn('text-right', amounts.length > 1 && 'w-20 sm:w-32', amount !== null && amount < 0 && 'text-destructive')}>
+            {amountNames && <span className="sr-only">{amountNames[i]} </span>}
             {amount === null ? '—' : formatCurrency(amount)}
           </span>
         ))}
@@ -34,6 +37,9 @@ export function LineRow({ lineKey, code, name, isActive, amounts, percent, varia
       </span>
     </>
   );
+  const spoken = amounts
+    .map((a, i) => (a === null ? null : [amountNames?.[i], formatCurrency(a)].filter(Boolean).join(' ')))
+    .filter(Boolean).join(', ');
   const className = cn(
     'flex w-full items-center justify-between gap-3 px-3 py-2 text-[14px] text-left',
     variant === 'account' && 'rounded-lg text-foreground',
@@ -47,7 +53,7 @@ export function LineRow({ lineKey, code, name, isActive, amounts, percent, varia
       data-testid={`line-${lineKey}`}
       className={cn(className, 'hover:bg-muted/50 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring')}
       onClick={onOpen}
-      aria-label={`${code} ${name}${isActive === false ? ', inactive' : ''}, ${amounts.filter((a) => a !== null).map((a) => formatCurrency(a!)).join(', ')}. Open the ledger lines`}
+      aria-label={`${code} ${name}${isActive === false ? ', inactive' : ''}, ${spoken}. Open the ledger lines`}
     >
       {content}
     </button>

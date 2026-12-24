@@ -3,13 +3,14 @@ import { useState } from 'react';
 import { useFinancialStatements } from '@/hooks/useFinancialStatements';
 import { useRestaurant } from '@/hooks/useRestaurant';
 
-import { toReportDate } from '@/lib/reportDates';
-import { generateFinancialReportPDF, generateStandardFilename } from '@/utils/pdfExport';
-import { format } from 'date-fns';
 import type { FinancialStatements, StatementLine, StatementType } from '../../../../supabase/functions/_shared/accounting/ledgerReports';
+
+import { periodLabel, toReportDate } from '@/lib/reportDates';
+import { downloadCsvText } from '@/utils/csvExport';
+import { generateFinancialReportPDF, generateStandardFilename } from '@/utils/pdfExport';
 import { GeneralLedgerSheet, LEDGER_START, type LedgerSelection } from '../GeneralLedgerSheet';
 import { LineRow } from './LineRow';
-import { downloadCsv, statementCsv } from './statementExport';
+import { statementCsv } from './statementExport';
 import { StatementFrame } from './StatementFrame';
 
 export interface StatementProps {
@@ -32,10 +33,9 @@ export interface StatementConfig {
   ledgerNote?: string;
 }
 
-const DAY = 'MMM d, yyyy';
-
-export function periodLabel(dateFrom: Date, dateTo: Date, balance?: boolean): string {
-  return balance ? `As of ${format(dateTo, DAY)}` : `${format(dateFrom, DAY)} to ${format(dateTo, DAY)}`;
+function lineVariant(line: StatementLine, highlights: string[]) {
+  if (highlights.includes(line.line_key)) return 'highlight';
+  return line.line_type === 'total' ? 'total' : 'account';
 }
 
 export function StatementView({ config, restaurantId, dateFrom, dateTo }: StatementProps & { config: StatementConfig }) {
@@ -88,9 +88,12 @@ export function StatementView({ config, restaurantId, dateFrom, dateTo }: Statem
       error={error}
       statements={statements}
       difference={config.check && statements && Number(statements.checks[config.check])}
-      onExportCSV={() => downloadCsv(statementCsv(config.title, subtitle, lines), filename())}
+      onExportCSV={() => downloadCsvText(statementCsv(config.title, subtitle, lines), `${filename()}.csv`)}
       onExportPDF={exportPdf}
     >
+      {!lines.some((l) => l.account_id) && (
+        <p className="text-[13px] text-muted-foreground">The ledger has no lines for this statement in this period.</p>
+      )}
       {config.sections.map(([section, label]) => (
         <div key={section}>
           <h3 className="text-[13px] font-semibold text-foreground px-3 mb-1">{label}</h3>
@@ -104,7 +107,7 @@ export function StatementView({ config, restaurantId, dateFrom, dateTo }: Statem
                 isActive={line.is_active}
                 amounts={[Number(line.amount)]}
                 percent={config.percentOf ? percent(Number(line.amount)) : undefined}
-                variant={config.highlights.includes(line.line_key) ? 'highlight' : line.line_type === 'total' ? 'total' : 'account'}
+                variant={lineVariant(line, config.highlights)}
                 onOpen={line.account_id ? () => openLedger(line) : undefined}
               />
             ))}

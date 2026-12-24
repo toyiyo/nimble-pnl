@@ -1,7 +1,7 @@
 -- Tests for the report functions: docs/accounting/CONTRACTS.md, section 2.
 -- Criteria: docs/accounting/packages/03-reports.md. Invented data only.
 BEGIN;
-SELECT plan(95);
+SELECT plan(100);
 SET LOCAL role TO postgres;
 
 -- ids: a = restaurant A, b = restaurant B, 1.. = users
@@ -217,6 +217,19 @@ SELECT is(pg_temp.cf('net_change','2026-08-01','2026-08-31'), 0::numeric, 'a car
 SELECT pg_temp.post('2026-09-02', '1021 +300, 1060 -300');
 SELECT is(pg_temp.cf('1060','2026-09-01','2026-09-30'), 300.00, 'the deposit of the processor is an operating cash flow');
 SELECT is(pg_temp.cf('closing_cash','2026-09-01','2026-09-30') - pg_temp.cf('opening_cash','2026-09-01','2026-09-30'), 300.00, 'the cash accounts change by the deposit');
+
+-- an opening balance is not a cash flow
+INSERT INTO journal_entries (id, restaurant_id, entry_number, entry_date, description, reference_type, total_debit, total_credit) VALUES
+  ('83000000-0000-0000-0000-0000000000f0', '83000000-0000-0000-0000-0000000000a1', 'OPEN-1', '2024-02-01', 'Test opening', 'opening_balance', 10000, 10000);
+INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount) VALUES
+  ('83000000-0000-0000-0000-0000000000f0', pg_temp.a('1000'), 10000, 0),
+  ('83000000-0000-0000-0000-0000000000f0', pg_temp.a('3000'), 0, 10000);
+SELECT is(pg_temp.cf('net_change','2024-02-01','2024-02-29'), 0::numeric, 'an opening balance is not a cash flow');
+SELECT is(pg_temp.cf('opening_cash','2024-02-01','2024-02-29'), 10000.00, 'an opening balance is cash at the start');
+SELECT is(pg_temp.cf('closing_cash','2024-02-01','2024-02-29'), 10000.00, 'an opening balance is in the closing cash');
+SELECT is((SELECT running_balance FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31',pg_temp.a('4300'))), pg_temp.inc('4300'), 'the last ledger balance has the sign of the statement line');
+SELECT lives_ok($$UPDATE chart_of_accounts SET account_type = 'liability' WHERE id = pg_temp.a('9000')$$, 'an account type can change when a section is set');
+UPDATE chart_of_accounts SET account_type = 'expense' WHERE id = pg_temp.a('9000');
 
 -- bank lines: split, last evening of the month, uncategorized notice
 INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status, is_transfer, excluded_reason)

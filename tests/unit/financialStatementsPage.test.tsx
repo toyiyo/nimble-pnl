@@ -8,7 +8,7 @@ import { IncomeStatement } from '@/components/financial-statements/IncomeStateme
 import { BalanceSheet } from '@/components/financial-statements/BalanceSheet';
 import { CashFlowStatement } from '@/components/financial-statements/CashFlowStatement';
 import { OperationsView } from '@/components/financial-statements/OperationsView';
-import { statementCsv } from '@/components/financial-statements/shared/statementExport';
+import { generalLedgerCsv, statementCsv } from '@/components/financial-statements/shared/statementExport';
 
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc: (...a: unknown[]) => rpc(...a) } }));
@@ -96,6 +96,14 @@ describe('income statement', () => {
   });
 });
 
+describe('empty ledger', () => {
+  it('says that the period has no lines', async () => {
+    data = { ...statements, income_statement: statements.income_statement.filter((l) => l.line_type === 'total') };
+    show(<IncomeStatement {...props} />);
+    expect(await screen.findByText(/no lines for this statement/)).toBeInTheDocument();
+  });
+});
+
 describe('balance sheet', () => {
   it('shows the true sign, and this year on its own line', async () => {
     show(<BalanceSheet {...props} />);
@@ -145,6 +153,14 @@ describe('CSV export', () => {
   it('holds each line with cents, and quotes a name with a comma', () => {
     const csv = statementCsv('Income Statement', 'Period', [{ ...statements.income_statement[0], account_name: 'Food, hot', amount: 1000.5 }]);
     expect(csv).toContain('4000,"Food, hot",1000.50');
+  });
+
+  it('holds the ledger lines with cents, and guards the text', () => {
+    const csv = generalLedgerCsv([{ ...ledgerRow, description: '=1+1' }]);
+    expect(csv.split('\r\n')).toEqual([
+      'Account code,Account,Date,Entry,Description,Source,Debit,Credit,Balance',
+      "6000,Wages,2026-03-31,JE-1,'=1+1,test,401.00,0.00,401.00",
+    ]);
   });
 
   it('does not let a name start a formula', () => {

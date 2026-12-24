@@ -11,6 +11,8 @@ DECLARE
   v_open   numeric;
 BEGIN
   PERFORM ledger_assert_report(p_restaurant_id, p_start, p_end);
+  -- The caller sends the patterns, so the result tells facts about bank text.
+  PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
   SELECT r.timezone INTO v_tz FROM restaurants r WHERE r.id = p_restaurant_id;
 
   SELECT jsonb_object_agg(i.line_key, i.amount) INTO v_income

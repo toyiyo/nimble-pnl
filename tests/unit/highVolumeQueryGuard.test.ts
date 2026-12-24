@@ -65,7 +65,6 @@ const ALLOWLIST = new Set([
   'src/hooks/useSplitPosSale.tsx',
   'src/hooks/useSupplierPriceAnalytics.tsx',
   'src/hooks/useTopVendors.tsx',
-  'src/hooks/useUncategorizedTotals.tsx',
   'src/hooks/useUnifiedSales.tsx',
   'src/hooks/useWeekStaffingSuggestions.ts',
   'src/lib/expenseDataFetcher.ts',

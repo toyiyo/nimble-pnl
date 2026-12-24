@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { format } from 'date-fns';
 
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -11,10 +12,10 @@ import { GENERAL_LEDGER_VIEW_SIZE, ledgerClient, useGeneralLedgerPage } from '@/
 import { useToast } from '@/hooks/use-toast';
 
 import { parseDateLocal } from '@/lib/dateUtils';
+import { downloadCsvText } from '@/utils/csvExport';
 import { formatCurrency } from '@/utils/pdfExport';
-import { format } from 'date-fns';
 import { fetchGeneralLedger, type GeneralLedgerQuery } from '../../../supabase/functions/_shared/accounting/ledgerReports';
-import { downloadCsv, generalLedgerCsv } from './shared/statementExport';
+import { generalLedgerCsv } from './shared/statementExport';
 
 /** A balance includes all lines to date. This start is before each ledger line. */
 export const LEDGER_START = '1900-01-01';
@@ -44,7 +45,7 @@ export function GeneralLedgerSheet({ selection, onClose }: GeneralLedgerSheetPro
   const handleExport = async () => {
     setIsExporting(true);
     try {
-      downloadCsv(generalLedgerCsv(await fetchGeneralLedger(ledgerClient, query)), `general-ledger-${query.end}`);
+      downloadCsvText(generalLedgerCsv(await fetchGeneralLedger(ledgerClient, query)), `general-ledger-${query.end}.csv`);
     } catch (e) {
       toast({ title: 'Export failed', description: (e as Error).message, variant: 'destructive' });
     } finally {
@@ -63,7 +64,7 @@ export function GeneralLedgerSheet({ selection, onClose }: GeneralLedgerSheetPro
           </SheetDescription>
         </SheetHeader>
         <div className="mt-4 space-y-3">
-          {isLoading && <Skeleton className="h-40 w-full" />}
+          {isLoading && <div role="status" aria-label="The ledger lines load"><Skeleton className="h-40 w-full" /></div>}
           {error && <p role="alert" className="text-[13px] text-destructive">The lines did not load. {error.message}</p>}
           {rows && rows.length === 0 && <p className="text-[13px] text-muted-foreground">This account has no lines in this period.</p>}
           {rows && rows.length > 0 && (

@@ -84,8 +84,10 @@ insert trigger for new accounts. The reports do not read names.
 
 ### Cash flow
 
-A cash account is an asset with subtype `cash` or `bank`, account `1000`, or an
-asset that `connected_banks.ledger_account_id` links. The function reads each entry
+A cash account is an asset with subtype `cash` or `bank`, account `1000`, an asset
+that `connected_banks.ledger_account_id` links, or the account with the role
+`transfer_clearing`. An account with the role `card_receivable` or
+`delivery_receivable` is not cash. An opening balance entry is in `opening_cash`. The function reads each entry
 that has a cash line. The other lines of that entry show where the cash went.
 Depreciation and a card purchase have no cash line, so they do not show.
 
@@ -96,9 +98,9 @@ when each entry balances.
 ### General ledger
 
 - The balance of a sales or cost account starts at zero on `p_start`. The last
-  balance equals the statement line.
+  balance equals the statement line, with the same sign.
 - The balance of other accounts includes the lines before `p_start`.
-- `p_limit` has a maximum of 1,000, because PostgREST stops there.
+- SQL has no cap. PostgREST stops at 1,000 rows, so a client reads pages.
 - An export starts again if `total_count` changes between two pages. The ledger only
   gets more rows, so the same count means the same rows.
 
@@ -137,3 +139,31 @@ FAIL  tests/unit/ledgerReportDates.test.ts    Failed to resolve import "@/lib/re
 FAIL  tests/unit/ledgerReportsParity.test.tsx Failed to resolve import ".../_shared/accounting/ledgerReports"
  Test Files  4 failed (4)
 ```
+
+## Green output
+
+```text
+accounting-db.sh test      275 of 275 files pass (file 83 has 100 tests)
+tlc.sh all                 4/4 configs matched their EXPECT
+npm run test               Test Files  1148 passed | 1 skipped    Tests  15047 passed | 2 skipped
+npm run typecheck, build   exit 0
+npm run lint               0 errors
+playwright, 2 specs        2 passed
+```
+
+Not run: `ai-execute-tool` in the edge runtime. That container cannot download its
+imports in the cloud session. Vitest covers the shared module, and a source check
+covers the calls in `index.ts`.
+
+## Open points
+
+- `report_section` has no control in the app. The owner cannot change a section yet.
+- Total lines and the two computed equity lines do not open the ledger. Only account
+  lines do.
+- Health insurance has the subtype `insurance`, so it is in "Costs you do not control"
+  and not in labor or prime cost.
+- `categorize_bank_transaction` still deletes and adds lines until package 1 is
+  complete. During that time, an export can miss a line that moves at the same moment.
+- `generate_report` with the type `cash_flow` does not have the daily bank list now.
+- No app code calls `get_journal_expense_total` and `get_expense_health_metrics`. A
+  later migration can delete them.

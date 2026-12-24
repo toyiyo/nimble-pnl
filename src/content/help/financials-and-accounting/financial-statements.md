@@ -122,7 +122,7 @@ If historical bank transactions were imported after your opening balance was set
 - The percentage-of-revenue column on the Income Statement is the fastest way to see if any cost category is running high relative to your sales.
 - If you see the notice about transactions with no category, give them a category first. The statements do not include them.
 - Export a PDF for your records and a CSV if you want to do additional calculations in a spreadsheet.
-- Run **Rebuild Balances** any time you make a large batch of corrections to keep all four statements in sync.
+- The statements always read the current ledger. **Rebuild Balances** refreshes only the balances on the Chart of Accounts page.
 
 ---
 
@@ -132,7 +132,7 @@ If historical bank transactions were imported after your opening balance was set
 No restaurant is selected. Choose your location from the selector that appears and the reports will load.
 
 **Numbers look wrong or totals don't add up.**
-Click **Rebuild Balances** to force a recalculation of all account balances from the underlying journal entries. If the problem persists after rebuilding, check whether a **Reconciliation Issue Detected** banner is visible and use **Fix Reconciliation** to correct it.
+Look for the notice about transactions with no category and give them a category. Then click a line to check its ledger entries. If a **Reconciliation Issue Detected** banner shows, use **Fix Reconciliation**.
 
 **"Opening balance already set" error when clicking Calculate Opening Balance.**
 The opening balance can only be set once. To recalculate all balances going forward, use **Rebuild Balances** instead.

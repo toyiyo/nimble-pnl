@@ -5,8 +5,9 @@ import { useLaborCostsFromTimeTracking } from '@/hooks/useLaborCostsFromTimeTrac
 import { usePermissions } from '@/hooks/usePermissions';
 import { useRevenueBreakdown } from '@/hooks/useRevenueBreakdown';
 
+import { periodLabel } from '@/lib/reportDates';
 import { formatCurrency } from '@/utils/pdfExport';
-import { periodLabel, type StatementProps } from './shared/StatementView';
+import type { StatementProps } from './shared/StatementView';
 
 /** Register sales, inventory usage and labor. These numbers never go in a statement. */
 export function OperationsView({ restaurantId, dateFrom, dateTo }: StatementProps) {
@@ -53,7 +54,7 @@ export function OperationsView({ restaurantId, dateFrom, dateTo }: StatementProp
 
 function OperationsAmount({ amount, isLoading, error, hidden }: { amount: number; isLoading: boolean; error: Error | null; hidden: boolean }) {
   if (hidden) return <span className="text-[13px] text-muted-foreground">Your role cannot see pay rates</span>;
-  if (isLoading) return <Skeleton className="h-5 w-20" />;
+  if (isLoading) return <span role="status" aria-label="Loads"><Skeleton className="h-5 w-20" /></span>;
   if (error) return <span role="alert" className="text-[13px] text-destructive">Did not load</span>;
   return <span className="text-[14px] font-medium tabular-nums">{formatCurrency(amount)}</span>;
 }

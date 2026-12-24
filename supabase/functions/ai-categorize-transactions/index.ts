@@ -64,7 +64,8 @@ serve(async (req) => {
         if (same.length === 0) return [];
         const ids = [...new Set(same.map((match: { pending_outflow_id: string }) => match.pending_outflow_id))].slice(0, 200);
         const { data: expenses, error: expenseError } = await userClient
-          .from('pending_outflows').select('id, vendor_name, issue_date, amount').eq('restaurant_id', restaurantId).in('id', ids);
+          .from('pending_outflows').select('id, vendor_name, issue_date, amount').eq('restaurant_id', restaurantId)
+          .not('category_id', 'is', null).in('id', ids);
         if (expenseError) throw expenseError;
         const byId = new Map(expenses.map((expense) => [expense.id, expense]));
         return same.flatMap((match: { pending_outflow_id: string; bank_transaction_id: string; amount_delta: number; match_score: number }) => {

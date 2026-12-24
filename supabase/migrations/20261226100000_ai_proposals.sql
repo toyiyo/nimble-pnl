@@ -445,7 +445,8 @@ BEGIN
       WHEN 'match' THEN v_item.candidate_kind = 'pending_outflow' AND EXISTS (
         SELECT 1 FROM pending_outflows po
         WHERE po.id = v_item.candidate_id AND po.restaurant_id = p_restaurant_id
-          AND po.linked_bank_transaction_id IS NULL AND po.amount = -v_txn.amount)
+          -- With no category the match posts nothing, so a person does it.
+          AND po.linked_bank_transaction_id IS NULL AND po.category_id IS NOT NULL AND po.amount = -v_txn.amount)
       WHEN 'transfer' THEN EXISTS (
         SELECT 1 FROM bank_transactions other
         WHERE other.id = v_item.candidate_id AND other.restaurant_id = p_restaurant_id
@@ -525,6 +526,17 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
   SELECT NOT EXISTS ((TABLE actual EXCEPT ALL TABLE proposed) UNION ALL (TABLE proposed EXCEPT ALL TABLE actual));
 $$;
 
+-- A proposal that does not exist has the restaurant NULL. It gets the answer of
+-- a different restaurant, so the answer does not tell which ids exist.
+CREATE FUNCTION public.assert_proposal_access(p_restaurant_id uuid)
+RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  IF p_restaurant_id IS NULL THEN
+    RAISE EXCEPTION 'Unauthorized: you cannot change the books of this restaurant' USING ERRCODE = '42501';
+  END IF;
+  PERFORM ledger_assert_access(p_restaurant_id);
+END $$;
+
 -- Take the locks of package 4 in its order: the transfer lock or the expense
 -- comes before the bank line.
 CREATE FUNCTION public.lock_proposal_partner(p_proposal public.bank_transaction_proposals)
@@ -545,13 +557,11 @@ RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pub
 DECLARE
   v_proposal bank_transaction_proposals%ROWTYPE;
   v_txn      bank_transactions%ROWTYPE;
+  v_match    jsonb;
   v_entry    uuid;
 BEGIN
   SELECT * INTO v_proposal FROM bank_transaction_proposals WHERE id = p_proposal_id;
-  IF v_proposal.id IS NULL THEN
-    RAISE EXCEPTION 'Proposal not found' USING ERRCODE = 'LG009';
-  END IF;
-  PERFORM ledger_assert_access(v_proposal.restaurant_id);
+  PERFORM assert_proposal_access(v_proposal.restaurant_id);
   PERFORM lock_proposal_partner(v_proposal);
 
   SELECT * INTO v_txn FROM bank_transactions WHERE id = v_proposal.transaction_id FOR UPDATE;
@@ -577,7 +587,14 @@ BEGIN
   IF v_proposal.action = 'transfer' THEN
     v_entry := (accept_bank_transfer(v_txn.id, v_proposal.candidate_id)->>'journal_entry_id')::uuid;
   ELSIF v_proposal.action = 'match' THEN
-    PERFORM confirm_pending_outflow_match(v_proposal.candidate_id, v_txn.id);
+    v_match := confirm_pending_outflow_match(v_proposal.candidate_id, v_txn.id);
+    -- An error returns the proposal to pending. The expense changed after it.
+    IF v_match->>'action' = 'amount_differs' THEN
+      RAISE EXCEPTION 'The expense is % and the bank line is %. Match them by hand',
+        v_match->>'expense_amount', v_match->>'bank_amount' USING ERRCODE = 'LG009';
+    ELSIF (v_match->>'categorized')::boolean IS NOT TRUE THEN
+      RAISE EXCEPTION 'The expense has no category. Match it by hand' USING ERRCODE = 'LG009';
+    END IF;
     SELECT entry_id INTO v_entry FROM ledger_bank_line_entries(v_proposal.restaurant_id, v_txn.id) LIMIT 1;
   ELSE
     v_entry := post_bank_proposal(v_proposal);
@@ -598,10 +615,7 @@ DECLARE
   v_prior    uuid;
 BEGIN
   SELECT * INTO v_proposal FROM bank_transaction_proposals WHERE id = p_proposal_id;
-  IF v_proposal.id IS NULL THEN
-    RAISE EXCEPTION 'Proposal not found' USING ERRCODE = 'LG009';
-  END IF;
-  PERFORM ledger_assert_access(v_proposal.restaurant_id);
+  PERFORM assert_proposal_access(v_proposal.restaurant_id);
   PERFORM lock_proposal_partner(v_proposal);
 
   SELECT * INTO v_txn FROM bank_transactions WHERE id = v_proposal.transaction_id FOR UPDATE;
@@ -752,8 +766,8 @@ BEGIN
       RETURN NULL;
     END IF;
     v_status := 'agreed';
-  ELSIF auth.uid() IS NULL THEN
-    v_status := 'superseded';  -- A job changed the line, not a person.
+  ELSIF auth.uid() IS NULL OR (NEW.is_transfer AND NOT NEW.is_categorized) THEN
+    v_status := 'superseded';  -- A job changed the line, or it waits for its other side.
   ELSE
     v_status := 'corrected';
   END IF;
@@ -781,7 +795,7 @@ CREATE TRIGGER bank_transactions_settle_proposal
 CREATE FUNCTION public.assert_rule_editor(p_restaurant_id uuid)
 RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
-  PERFORM ledger_assert_access(p_restaurant_id);
+  PERFORM assert_proposal_access(p_restaurant_id);
   IF auth.uid() IS NOT NULL AND NOT user_has_role(p_restaurant_id, ARRAY['owner', 'manager']) THEN
     RAISE EXCEPTION 'Only an owner or a manager can change rules' USING ERRCODE = '42501';
   END IF;
@@ -793,11 +807,9 @@ DECLARE
   v_proposal categorization_rule_proposals%ROWTYPE;
   v_rule     uuid;
 BEGIN
-  SELECT * INTO v_proposal FROM categorization_rule_proposals WHERE id = p_rule_proposal_id FOR UPDATE;
-  IF v_proposal.id IS NULL THEN
-    RAISE EXCEPTION 'Rule proposal not found' USING ERRCODE = 'LG009';
-  END IF;
+  SELECT * INTO v_proposal FROM categorization_rule_proposals WHERE id = p_rule_proposal_id;
   PERFORM assert_rule_editor(v_proposal.restaurant_id);
+  SELECT * INTO v_proposal FROM categorization_rule_proposals WHERE id = p_rule_proposal_id FOR UPDATE;
   IF v_proposal.status <> 'open' THEN
     RAISE EXCEPTION 'This rule suggestion is already closed. Refresh the list' USING ERRCODE = 'LG009';
   END IF;
@@ -823,9 +835,6 @@ DECLARE
   v_restaurant uuid;
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM categorization_rule_proposals WHERE id = p_rule_proposal_id;
-  IF v_restaurant IS NULL THEN
-    RAISE EXCEPTION 'Rule proposal not found' USING ERRCODE = 'LG009';
-  END IF;
   PERFORM assert_rule_editor(v_restaurant);
   UPDATE categorization_rule_proposals SET status = 'dismissed', decided_by = auth.uid(), decided_at = now()
   WHERE id = p_rule_proposal_id AND status = 'open';
@@ -846,7 +855,7 @@ BEGIN
              'ledger_account_needs_person', 'ledger_automation_blocked', 'ledger_block_automation_line',
              'ledger_block_automation_entry', 'bank_txn_is_open', 'ledger_account_can_be_proposed',
              'get_ai_categorization_context', 'save_bank_proposals', 'post_bank_proposal',
-             'assert_rule_editor', 'bank_splits_match', 'lock_proposal_partner', 'propose_rule_from_corrections', 'settle_bank_proposal'])
+             'assert_rule_editor', 'assert_proposal_access', 'bank_splits_match', 'lock_proposal_partner', 'propose_rule_from_corrections', 'settle_bank_proposal'])
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f.signature);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f.signature);

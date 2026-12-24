@@ -83,6 +83,18 @@ describe('chartOfAccountsUtils', () => {
         .rejects.toThrow('Fetch failed');
     });
     
+    it('has no revenue account for gift card redemptions', () => {
+        // A redemption is a payment. It reduces the gift card liability.
+        expect(DEFAULT_ACCOUNTS.filter(a => /gift/i.test(a.account_name)).map(a => a.account_type)).toEqual(['liability']);
+    });
+
+    it('has an account for each part of the daily sales entry', () => {
+        const names = DEFAULT_ACCOUNTS.map(a => a.account_name as string);
+        expect(names).toEqual(expect.arrayContaining([
+          'Card Payments Receivable', 'Delivery Partner Receivable', 'Cash Over / Short',
+        ]));
+    });
+
     it('should contain expected default accounts', () => {
         expect(DEFAULT_ACCOUNTS.length).toBeGreaterThan(0);
         const cashAccount = DEFAULT_ACCOUNTS.find(a => a.account_code === '1000');

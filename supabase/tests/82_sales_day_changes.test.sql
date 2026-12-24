@@ -1,7 +1,7 @@
 -- Tests for the change queue, the start date and the closed month. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(36);
+SELECT plan(38);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -159,6 +159,26 @@ SELECT is(pg_temp.st('2026-05-05'), 'waiting_setup', 'a day with no account wait
 INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES ('82200000-0000-0000-0000-0000000000a1', 'cash_receivable', '82200000-0000-0000-0000-000000000012');
 SELECT pg_temp.cron();
 SELECT is(pg_temp.st('2026-05-05'), 'posted', 'a new account makes the day due again');
+
+-- An error in one day does not stop the other days, and the day is not lost
+CREATE FUNCTION pg_temp.fail_one_day() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'test failure'; END $$;
+CREATE TRIGGER sales_test_fail BEFORE INSERT ON journal_entries FOR EACH ROW
+  WHEN (NEW.entry_date = '2026-05-06') EXECUTE FUNCTION pg_temp.fail_one_day();
+DELETE FROM ledger_account_roles WHERE restaurant_id = '82200000-0000-0000-0000-0000000000a1' AND role = 'cash_receivable';
+SELECT pg_temp.sale('2026-05-06', 'f1', 'Pretzel', 7);
+SELECT pg_temp.pay('2026-05-06', 'pf1', 'CASH', 7);
+SELECT pg_temp.sale('2026-05-07', 'f2', 'Pretzel', 8);
+SELECT pg_temp.pay('2026-05-07', 'pf2', 'CASH', 8);
+SELECT pg_temp.age();
+SELECT pg_temp.cron();
+INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES ('82200000-0000-0000-0000-0000000000a1', 'cash_receivable', '82200000-0000-0000-0000-000000000012');
+SELECT pg_temp.cron();
+SELECT ok(pg_temp.st('2026-05-06') = 'error' AND pg_temp.st('2026-05-07') = 'posted', 'an error in one day does not stop a different day');
+DROP TRIGGER sales_test_fail ON journal_entries;
+UPDATE pos_sales_days SET last_attempt_at = now() - interval '2 hours' WHERE status = 'error';
+SELECT pg_temp.cron();
+SELECT is(pg_temp.st('2026-05-06'), 'posted', 'the day with the error posts later, also with no queue row');
 
 -- The current day
 SELECT pg_temp.sale((now() AT TIME ZONE 'America/Chicago')::date, 'e1', 'Pretzel', 5);

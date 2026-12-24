@@ -1,0 +1,196 @@
+-- The stored tax package. One statement reads all sections, so they come from
+-- one ledger state. The browser then downloads the stored pages.
+-- Design: docs/accounting/packages/11-tax-package.md.
+-- Model: specs/tla/ledger-tax-package/TaxPackage.tla.
+
+CREATE TABLE public.tax_packages (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id   uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  package_number  bigint GENERATED ALWAYS AS IDENTITY,
+  restaurant_name text NOT NULL,
+  period_start    date NOT NULL,
+  period_end      date NOT NULL CHECK (period_end >= period_start),
+  -- [{section, status: ready | not_available, reason, page_count, row_count}]
+  manifest        jsonb NOT NULL,
+  -- The number of ledger events that the package has. Refer to tax_package_mark.
+  ledger_events   bigint NOT NULL,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  created_by      uuid,
+  UNIQUE (id, restaurant_id)
+);
+CREATE INDEX idx_tax_packages_restaurant ON public.tax_packages (restaurant_id, package_number DESC);
+
+CREATE TABLE public.tax_package_pages (
+  package_id    uuid NOT NULL,
+  restaurant_id uuid NOT NULL,
+  section       text NOT NULL,
+  page          integer NOT NULL,
+  rows          jsonb NOT NULL,
+  PRIMARY KEY (package_id, section, page),
+  FOREIGN KEY (package_id, restaurant_id) REFERENCES public.tax_packages (id, restaurant_id) ON DELETE CASCADE
+);
+
+ALTER TABLE public.tax_packages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tax_package_pages ENABLE ROW LEVEL SECURITY;
+-- A page has the statements, so it needs both capabilities.
+CREATE POLICY "Tax package users view packages" ON public.tax_packages FOR SELECT TO authenticated
+  USING (public.user_has_capability(restaurant_id, 'view:tax_package')
+     AND public.user_has_capability(restaurant_id, 'view:financial_statements'));
+CREATE POLICY "Tax package users view pages" ON public.tax_package_pages FOR SELECT TO authenticated
+  USING (public.user_has_capability(restaurant_id, 'view:tax_package')
+     AND public.user_has_capability(restaurant_id, 'view:financial_statements'));
+REVOKE ALL ON public.tax_packages, public.tax_package_pages FROM anon, authenticated;
+GRANT SELECT ON public.tax_packages, public.tax_package_pages TO authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Section providers. Each one is STABLE: a VOLATILE function would read a
+-- different snapshot.
+-- ---------------------------------------------------------------------------
+
+-- Equipment at p_end. assets.accumulated_depreciation is the value of the
+-- current day, so the depreciation comes from the schedule.
+CREATE FUNCTION public.tax_package_equipment(p_restaurant_id uuid, p_start date, p_end date)
+RETURNS TABLE (line_order int, line_type text, asset_id uuid, asset_name text, category text, serial_number text,
+               purchase_date date, useful_life_months int, salvage_value numeric, disposal_date date,
+               purchase_cost numeric, depreciation_in_period numeric, accumulated_depreciation numeric, net_book_value numeric)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  WITH a AS (
+    SELECT s.id, s.name, s.category, s.serial_number, s.purchase_date, s.useful_life_months, s.salvage_value,
+           s.disposal_date, s.purchase_cost AS cost,
+           COALESCE(sum(d.depreciation_amount) FILTER (WHERE d.period_end_date >= p_start), 0) AS in_period,
+           COALESCE(sum(d.depreciation_amount), 0) AS accumulated
+    FROM assets s
+    LEFT JOIN asset_depreciation_schedule d ON d.asset_id = s.id AND d.period_end_date <= p_end
+    WHERE s.restaurant_id = p_restaurant_id AND s.purchase_date <= p_end
+      AND (s.disposal_date IS NULL OR s.disposal_date >= p_start)
+    GROUP BY s.id
+  )
+  SELECT (row_number() OVER (ORDER BY a.purchase_date, a.name, a.id))::int, 'asset'::text, a.id, a.name, a.category,
+         a.serial_number, a.purchase_date, a.useful_life_months, a.salvage_value, a.disposal_date,
+         a.cost, a.in_period, a.accumulated, a.cost - a.accumulated
+  FROM a
+  UNION ALL
+  SELECT count(*)::int + 1, 'total', NULL, 'Total', NULL, NULL, NULL, NULL, NULL, NULL,
+         sum(a.cost), sum(a.in_period), sum(a.accumulated), sum(a.cost - a.accumulated)
+  FROM a HAVING count(*) > 0
+  ORDER BY 1;
+$$;
+
+-- Package 8 replaces the source of the loans, package 6 the reconciliations.
+CREATE FUNCTION public.tax_package_loans(p_restaurant_id uuid, p_start date, p_end date)
+RETURNS TABLE (is_available boolean, reason text, rows jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT false, 'The app has no loan register yet'::text, '[]'::jsonb;
+$$;
+CREATE FUNCTION public.tax_package_reconciliations(p_restaurant_id uuid, p_start date, p_end date)
+RETURNS TABLE (is_available boolean, reason text, rows jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT false, 'The app has no bank reconciliation reports yet'::text, '[]'::jsonb;
+$$;
+
+-- All sections, in pages of 1,000 rows. A section with no rows has one empty page.
+CREATE FUNCTION public.tax_package_build(p_restaurant_id uuid, p_start date, p_end date)
+RETURNS TABLE (section_order int, section text, is_available boolean, reason text, page int, rows jsonb)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+#variable_conflict use_column
+BEGIN
+  RETURN QUERY
+  WITH raw(o, n, v) AS (
+    SELECT 1, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_adjusted_trial_balance(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
+    UNION ALL
+    SELECT 2, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_trial_balance(p_restaurant_id, p_end) WITH ORDINALITY r
+    UNION ALL
+    SELECT 3, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_income_statement(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
+    UNION ALL
+    SELECT 4, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_balance_sheet(p_restaurant_id, p_end) WITH ORDINALITY r
+    UNION ALL
+    SELECT 5, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_cash_flow_statement(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
+    UNION ALL
+    -- One call for the full period. A call for each page calculates the balances again.
+    SELECT 6, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_general_ledger(p_restaurant_id, p_start, p_end, NULL, 2147483647, 0) WITH ORDINALITY r
+    UNION ALL
+    SELECT 7, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_sales_tax_report(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
+    UNION ALL
+    SELECT 8, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_tax_line_report(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
+    UNION ALL
+    SELECT 9, r.ordinality, to_jsonb(r) - 'ordinality' FROM tax_package_equipment(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
+  ), paged AS (
+    SELECT o, ((n - 1) / 1000)::int AS page, jsonb_agg(v ORDER BY n) AS rows FROM raw GROUP BY 1, 2
+  )
+  SELECT s.o, s.section, true, ''::text, COALESCE(p.page, 0), COALESCE(p.rows, '[]'::jsonb)
+  FROM (VALUES (1, 'adjusted_trial_balance'), (2, 'trial_balance'), (3, 'income_statement'), (4, 'balance_sheet'),
+               (5, 'cash_flow'), (6, 'general_ledger'), (7, 'sales_tax'), (8, 'tax_lines'), (9, 'equipment')) s(o, section)
+  LEFT JOIN paged p ON p.o = s.o
+  UNION ALL
+  SELECT 10, 'loans', l.is_available, l.reason, 0, l.rows FROM tax_package_loans(p_restaurant_id, p_start, p_end) l
+  UNION ALL
+  SELECT 11, 'bank_reconciliations', b.is_available, b.reason, 0, b.rows FROM tax_package_reconciliations(p_restaurant_id, p_start, p_end) b;
+END $$;
+
+-- The count of the events that can change a package of this period. The table
+-- only grows, so the same count means the same events. The maximum id does not
+-- work: an entry can commit after an entry with a higher id.
+CREATE FUNCTION public.tax_package_mark(p_restaurant_id uuid, p_end date)
+RETURNS bigint LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT count(*) FROM ledger_history
+  WHERE restaurant_id = p_restaurant_id
+    AND (event_type = 'tax_line_changed'
+         OR (entity_type = 'journal_entry' AND event_type IN ('posted', 'reversed')
+             AND (new_values->>'entry_date')::date <= p_end));
+$$;
+
+-- PostgREST applies the statement_timeout of the function to the call.
+CREATE FUNCTION public.create_tax_package(p_restaurant_id uuid, p_start date, p_end date)
+RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path TO 'public', 'pg_temp' SET statement_timeout TO '60s' AS $$
+DECLARE
+  v_id uuid := gen_random_uuid();
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'view:tax_package');
+  PERFORM ledger_assert_access(p_restaurant_id, 'view:financial_statements');
+  IF p_start IS NULL OR p_end IS NULL OR p_end < p_start OR p_end >= p_start + interval '1 year' THEN
+    RAISE EXCEPTION 'Choose a period of one year or less' USING ERRCODE = '22023';
+  END IF;
+
+  -- WARNING: keep the read, the mark and both inserts in ONE statement. Two
+  -- statements read two ledger states. Refer to TaxPackage_PerStatement.cfg.
+  WITH built AS MATERIALIZED (
+    SELECT * FROM tax_package_build(p_restaurant_id, p_start, p_end)
+  ), sections AS (
+    SELECT b.section_order AS o, jsonb_build_object(
+      'section', b.section, 'status', CASE WHEN b.is_available THEN 'ready' ELSE 'not_available' END,
+      'reason', b.reason, 'page_count', count(*), 'row_count', sum(jsonb_array_length(b.rows))) AS entry
+    FROM built b GROUP BY b.section_order, b.section, b.is_available, b.reason
+  ), package AS (
+    INSERT INTO tax_packages (id, restaurant_id, restaurant_name, period_start, period_end, manifest, ledger_events, created_by)
+    SELECT v_id, r.id, r.name, p_start, p_end, (SELECT jsonb_agg(s.entry ORDER BY s.o) FROM sections s),
+           tax_package_mark(p_restaurant_id, p_end), auth.uid()
+    FROM restaurants r WHERE r.id = p_restaurant_id
+    RETURNING id
+  )
+  INSERT INTO tax_package_pages (package_id, restaurant_id, section, page, rows)
+  SELECT package.id, p_restaurant_id, b.section, b.page, b.rows FROM built b CROSS JOIN package;
+
+  -- Keep the 5 newest. A download in progress then shows an error, not a short file.
+  DELETE FROM tax_packages WHERE id IN (
+    SELECT id FROM tax_packages WHERE restaurant_id = p_restaurant_id ORDER BY package_number DESC OFFSET 5);
+  RETURN v_id;
+END $$;
+
+-- The number of ledger and tax line changes after the build.
+CREATE FUNCTION public.get_tax_package_changes(p_package_id uuid)
+RETURNS integer LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_package tax_packages%ROWTYPE;
+BEGIN
+  SELECT * INTO v_package FROM tax_packages WHERE id = p_package_id;
+  -- The same error for a package that does not exist and for no access.
+  PERFORM ledger_assert_access(v_package.restaurant_id, 'view:tax_package');
+  RETURN (tax_package_mark(v_package.restaurant_id, v_package.period_end) - v_package.ledger_events)::int;
+END $$;
+
+REVOKE ALL ON FUNCTION public.tax_package_equipment(uuid, date, date), public.tax_package_loans(uuid, date, date),
+  public.tax_package_reconciliations(uuid, date, date), public.tax_package_build(uuid, date, date),
+  public.tax_package_mark(uuid, date) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.create_tax_package(uuid, date, date), public.get_tax_package_changes(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.create_tax_package(uuid, date, date), public.get_tax_package_changes(uuid) TO authenticated, service_role;

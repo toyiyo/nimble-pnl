@@ -1,7 +1,7 @@
 -- The tax preparer role: read the books, change only the tax lines, never post.
 -- Criteria 14 to 16 of docs/accounting/packages/11-tax-package.md. Invented data only.
 BEGIN;
-SELECT plan(37);
+SELECT plan(35);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES

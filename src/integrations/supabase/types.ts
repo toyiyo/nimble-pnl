@@ -13564,7 +13564,11 @@ export type Database = {
       }
       accept_bank_proposal: { Args: { p_proposal_id: string }; Returns: Json }
       accept_bank_transfer: {
-        Args: { p_transaction_id_1: string; p_transaction_id_2: string }
+        Args: {
+          p_source?: string
+          p_transaction_id_1: string
+          p_transaction_id_2: string
+        }
         Returns: Json
       }
       accept_my_invitation: {
@@ -13739,6 +13743,7 @@ export type Database = {
         Args: { p_restaurant_id: string; p_user_id: string }
         Returns: number
       }
+      assert_accept_source: { Args: { p_source: string }; Returns: undefined }
       assert_line_can_transfer: {
         Args: {
           p_line: Database["public"]["Tables"]["bank_transactions"]["Row"]
@@ -14238,7 +14243,7 @@ export type Database = {
       cleanup_old_audit_logs: { Args: never; Returns: undefined }
       cleanup_rate_limit_logs: { Args: never; Returns: undefined }
       clear_bank_line_for_transfer: {
-        Args: { p_transaction_id: string }
+        Args: { p_source?: string; p_transaction_id: string }
         Returns: string[]
       }
       clear_check_bank_account_secrets: {
@@ -14356,6 +14361,7 @@ export type Database = {
           p_bank_transaction_id: string
           p_confirm_amount?: boolean
           p_pending_outflow_id: string
+          p_source?: string
         }
         Returns: Json
       }
@@ -17247,6 +17253,7 @@ export type Database = {
           p_out_account: string
           p_reference_id: string
           p_restaurant_id: string
+          p_source?: string
         }
         Returns: string
       }
@@ -17514,6 +17521,10 @@ export type Database = {
       record_pos_sync_error: {
         Args: { p_message: string; p_pos: string; p_restaurant_id: string }
         Returns: undefined
+      }
+      record_transfer_pair: {
+        Args: { p_in_id: string; p_out_id: string; p_source?: string }
+        Returns: string
       }
       recurring_occurrence_date: {
         Args: { p_frequency: string; p_index: number; p_start: string }

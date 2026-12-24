@@ -6,6 +6,8 @@ CREATE TABLE public.sales_posting_settings (
   restaurant_id    uuid PRIMARY KEY REFERENCES public.restaurants(id) ON DELETE CASCADE,
   start_date       date NOT NULL,
   difference_limit numeric(12,2) NOT NULL DEFAULT 5.00 CHECK (difference_limit >= 0),
+  -- {"toast": true, "shift4": false}. A source that is absent has no choice yet.
+  sources          jsonb NOT NULL DEFAULT '{}'::jsonb,
   setup_version    bigint NOT NULL DEFAULT 1,
   updated_at       timestamptz NOT NULL DEFAULT now(),
   updated_by       uuid
@@ -41,7 +43,7 @@ CREATE TABLE public.pos_sales_days (
   sale_date           date NOT NULL,
   pos_source          text NOT NULL,
   status              text NOT NULL CHECK (status IN
-    ('new', 'posted', 'empty', 'waiting_setup', 'waiting_acceptance', 'waiting_difference', 'waiting_closed_month', 'error')),
+    ('new', 'posted', 'empty', 'not_selected', 'waiting_source', 'waiting_setup', 'waiting_acceptance', 'waiting_difference', 'waiting_closed_month', 'error')),
   message             text,
   difference          numeric(14,2) NOT NULL DEFAULT 0,
   totals              jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -72,9 +74,23 @@ CREATE TABLE public.card_deposit_postings (
   status              text NOT NULL,
   message             text,
   lines               jsonb,
+  -- {match item: fee}. It stays after a reversal, so that the owner list can show the day.
+  fees                jsonb NOT NULL DEFAULT '{}'::jsonb,
+  -- The match refresh deleted the link, because the amounts no longer agree.
+  released            boolean NOT NULL DEFAULT false,
   last_attempt_at     timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX idx_card_deposit_postings_restaurant ON public.card_deposit_postings (restaurant_id);
+
+-- A sales day that posted again. Its deposit match is due. Append only.
+CREATE TABLE public.deposit_match_due (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  restaurant_id uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  sale_date     date NOT NULL
+);
+CREATE INDEX idx_deposit_match_due_restaurant ON public.deposit_match_due (restaurant_id);
+ALTER TABLE public.deposit_match_due ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.deposit_match_due FROM anon, authenticated;
 
 ALTER TABLE public.sales_posting_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pos_tender_kinds       ENABLE ROW LEVEL SECURITY;

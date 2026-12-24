@@ -78,4 +78,24 @@ describe('useSalesPostingActions', () => {
       p_restaurant_id: 'r1', p_sale_date: '2026-03-04', p_pos_source: 'toast', p_difference: -40,
     });
   });
+
+  it('sends the token of the preview that the owner saw', async () => {
+    rpc.mockResolvedValue({ error: null });
+    const { result } = renderHook(() => useSalesPostingActions('r1'), { wrapper });
+    act(() => result.current.retireGiftCardAccount.mutate('token-1'));
+    await waitFor(() => expect(result.current.retireGiftCardAccount.isSuccess).toBe(true));
+    expect(rpc).toHaveBeenCalledWith('retire_gift_card_redemption_account', {
+      p_restaurant_id: 'r1', p_confirm: true, p_preview_token: 'token-1',
+    });
+  });
+
+  it('saves the choice of one register', async () => {
+    rpc.mockResolvedValue({ error: null });
+    const { result } = renderHook(() => useSalesPostingActions('r1'), { wrapper });
+    act(() => result.current.saveSource.mutate({ pos_source: 'shift4', is_on: false }));
+    await waitFor(() => expect(result.current.saveSource.isSuccess).toBe(true));
+    expect(rpc).toHaveBeenCalledWith('save_sales_posting_source', {
+      p_restaurant_id: 'r1', p_pos_source: 'shift4', p_is_on: false,
+    });
+  });
 });

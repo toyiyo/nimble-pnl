@@ -208,7 +208,6 @@ RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pub
 DECLARE
   v_ids   uuid[];
   v_pairs uuid[];
-  v_pair  record;
   v_accounts uuid[];
   v_n     integer;
 BEGIN
@@ -232,23 +231,10 @@ BEGIN
   v_accounts := ledger_bank_line_accounts(ARRAY(SELECT unnest(v_pairs)));
   PERFORM ledger_reverse_bank_lines(ARRAY(SELECT unnest(v_pairs)), 'The lines are one transfer', 'system', true);
   FOR v_n IN 1 .. COALESCE(array_length(v_pairs, 1), 0) LOOP
-    SELECT o.id AS out_id, i.id AS in_id, i.amount, ledger_account_for_bank(o.connected_bank_id) AS out_account,
-           ledger_account_for_bank(i.connected_bank_id) AS in_account,
-           greatest(bank_txn_entry_day(o.transaction_date, r.timezone), bank_txn_entry_day(i.transaction_date, r.timezone)) AS day
-      INTO v_pair
-    FROM bank_transactions o
-    JOIN bank_transactions i ON i.id = v_pairs[v_n][2]
-    JOIN restaurants r ON r.id = o.restaurant_id
-    WHERE o.id = v_pairs[v_n][1];
-    PERFORM post_transfer_entry(p_restaurant_id, v_pair.day, 'Transfer between accounts', v_pair.amount,
-      v_pair.in_account, v_pair.out_account, v_pair.out_id);
-    UPDATE bank_transactions
-    SET is_transfer = true, is_categorized = true, category_id = NULL, updated_at = now(),
-        transfer_pair_id = CASE id WHEN v_pair.out_id THEN v_pair.in_id ELSE v_pair.out_id END
-    WHERE id IN (v_pair.out_id, v_pair.in_id);
-    v_accounts := v_accounts || v_pair.in_account || v_pair.out_account;
+    PERFORM record_transfer_pair(v_pairs[v_n][1], v_pairs[v_n][2]);
   END LOOP;
-  PERFORM ledger_refresh_balances(v_accounts);
+  PERFORM ledger_refresh_balances(v_accounts || ARRAY(
+    SELECT DISTINCT ledger_account_for_bank(connected_bank_id) FROM bank_transactions WHERE id = ANY (v_pairs)));
   RETURN jsonb_build_object('moved', COALESCE(array_length(v_pairs, 1), 0))
     || (SELECT jsonb_build_object('remaining', x->'pair_count', 'next_token', x->'token')
         FROM preview_transfer_clearing_repair(p_restaurant_id, 0) x);

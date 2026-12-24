@@ -26,6 +26,12 @@ Model: `specs/tla/ledger-sales-day/`.
 | C18 | A new match arrives and its deposit posts with no person. | `82_card_deposits` |
 | C19 | With two brands, each sale, discount, refund, service charge and delivery markup has the brand of its item. | `82_sales_brands` |
 | C20 | The start of sales posting sets the account for tips owed. Payroll reads the same role. | `82_sales_brands` |
+| C21 | A posted deposit reverses only when its amounts no longer agree, and never when it is reconciled. An outage or a second similar day changes nothing. | `82_card_deposit_life`, TLC `CorrectStays`, `ReconciledStays` |
+| C22 | A bank rule and the AI leave a line that can match a sales day. A choice of a person stays. | `82_card_deposit_life`, TLC `NoDoubleSales`, `PersonAndCloseStay` |
+| C23 | A late refund makes the match due again. No balance stays with no message. | `82_sales_review`, TLC `NoSilentBalance` |
+| C24 | Two registers with sales on one day wait until the owner selects. | `82_sales_review` |
+| C25 | The owner sees each deposit that cannot post, with the reason and the amounts. | `82_card_deposit_life`, `82_sales_review` |
+| C26 | A repair needs the owner and the token of its preview (`LG043`). | `82_sales_review` |
 | C14 | A user of a different restaurant, a staff member and an anonymous caller cannot post, approve or read the queue. | `82_sales_access` |
 
 C11 needs `post_bank_transaction_entry` of package 1.
@@ -58,7 +64,8 @@ C11 needs `post_bank_transaction_entry` of package 1.
 | `pos_tender_kinds` | The kind of each register payment name: `card`, `cash`, `delivery`, `gift_card` or `discount`. An empty name is the kind for a register that sends no payments. |
 | `pos_sales_day_changes` | The queue. One row for each change of a day. Append only. |
 | `pos_sales_days` | The state of each day and register: status, difference, totals, entry. |
-| `card_deposit_postings` | The lines of each deposit that this package posted, or the last error. |
+| `card_deposit_postings` | The lines and the fees of each deposit that this package posted, or the reason why it did not. |
+| `deposit_match_due` | The sales days that posted again. Their deposit match is due. Append only. |
 
 ### The account for tips owed
 
@@ -114,8 +121,14 @@ not change an account that the owner chose. The owner can change the account on 
 
 ### Day status
 
-`posted`, `empty`, `waiting_setup`, `waiting_acceptance`, `waiting_difference`, `waiting_closed_month`, `error`.
+`posted`, `empty`, `not_selected`, `waiting_source`, `waiting_setup`, `waiting_acceptance`, `waiting_difference`, `waiting_closed_month`, `error`.
 A waiting day keeps its old entry. The screen shows both.
+
+### Two registers on one day
+
+A store can send the same sales from two sources, for example Toast and its card processor. When two sources
+have sales on one day and the owner did not choose, the days wait (`waiting_source`). The "Settings" tab has one
+switch for each register. A register that is off reverses its old entries. A new register also waits.
 
 ### Sales that a chef adds
 
@@ -149,13 +162,21 @@ A waiting day keeps its old entry. The screen shows both.
 - Lines: credit `card_receivable` for the deposit plus the fee, debit `card_fees` for the fee.
   `post_bank_transaction_entry` adds the bank line.
 - The cron job posts only a deposit with no category. It does not change the choice of a person.
-- When the match of a posted deposit goes away, the cron job reverses the entry. It does not do
-  this for a bank that is not connected, because the match refresh deletes those links.
+- **The rule for a posted deposit.** It reverses only when its amounts no longer agree, and never when it is
+  reconciled. An absent link alone is no reason. `card_deposit_plan` makes this decision in one place.
+- The match refresh keeps the links of a bank that is offline, and the links of a posted deposit whose amounts
+  agree. When they do not agree, it deletes the link and sets `released`.
+- The refresh and the poster of one restaurant use one advisory lock. Without it, a refresh can delete a match
+  between the read and the commit of the poster. TLC found this case (`CardDepositLife_NoMatchLock`).
+- A bank rule and the AI leave a line that fits an open sales day, or that no refresh read yet (1 day at most).
+  The cron job can replace a category that a rule or the AI set. This needs one new condition in two functions of package 1.
+- Two deposits can pay one day. A deposit that is reconciled or in a closed month keeps its fee. The others take the rest.
+- "Card deposits to check" on the "Deposits" tab shows each deposit that needs the owner.
 - A fee above the maximum of the rule waits for a person.
 - `refresh_deposit_matches` now also runs with no user. `ledger_assert_access` permits only the service
   role and a cron job. A signed-in user still needs `view:banking` and `view:pos_sales`.
-- `refresh_due_deposit_matches` runs each hour at minute 27. It reads the last 14 days of each
-  restaurant that posts its sales and has an active match rule.
+- `refresh_due_deposit_matches` runs each hour at minute 27. It reads the last 14 days, each older day that
+  posted again, and the days of an outage after the reconnect.
 - A deposit in a closed month gives an error (`LG002`). The entry, the category and the match do not change.
 - The screen lists each deposit that is still in a sales account. The user posts it from there.
 
@@ -163,15 +184,15 @@ A waiting day keeps its old entry. The screen shows both.
 
 The expected deposit of a sales day now uses the same payments as the daily entry. Without this
 rule, a matched deposit cannot clear the card receivable. **Toast:** the expected amount is lower by each
-card refund and each tip refund of that day, because Toast takes them from the deposit. **Focus:** the amount no
+card refund and each tip refund, on the business day of the refund, because Toast takes them from that deposit. **Focus:** the amount no
 longer has the payments of a void check, an open check, or a check that belongs to a different
 day, because no card money comes for them on that day. **Revel:** the amount no longer has a declined
 payment, because the bank does not pay it. **Square, Shift4 and Clover:** no change. The change
 applies when the match refresh runs for a day. Then a day with one of these payments shows a
 lower expected amount, and a day without them stays the same. The hourly job refreshes the last
-14 days of a restaurant that posts its sales. An older day changes when a person refreshes it.
-A match that a person made stays, but its difference can change. The refresh makes the automatic
-matches again. Two limits apply before the confirmed repair of old days: an old Toast refund is still 100
+14 days of a restaurant that posts its sales. An older day changes when it posts again or when a person refreshes it.
+A match that a person made stays, but its difference can change. The refresh makes the other
+automatic matches again, but it keeps the match of a posted deposit. Two limits apply before the confirmed repair of old days: an old Toast refund is still 100
 times too small, and an old Focus day still has its open checks. When no payment of a day stays,
 the refresh does not change its old expected amount.
 
@@ -180,7 +201,7 @@ the refresh does not change its old expected amount.
 A redemption is a payment, not a sale. New charts do not get the account. For a chart that has
 it, the "Accounts" tab shows a panel to the owner only. The panel shows the count and the total of the ledger
 lines, the sales and the bank lines that use the account. The owner then confirms in a dialog.
-`retire_gift_card_redemption_account` changes the account to inactive only with `p_confirm => true`.
+`retire_gift_card_redemption_account` changes the account to inactive only with `p_confirm => true` and the token of the preview.
 The old entries do not change. Nobody ran it on real data.
 
 ## 4. TLA+ check
@@ -283,7 +304,7 @@ Other checks:
 
 ## 7. Open points
 
-1. **Delivery markup.** The default is the sales account. Jose confirms the account.
+1. **Delivery markup.** The default is the sales account. Jose confirmed on 2026-12-24 that it counts as sales.
 2. **Square deposit match.** The adapter leaves out tips and uses the UTC date. Its tests fix the UTC
    date, and the rule is off by default. Do not turn it on before a fix.
 3. **Package 9:** a new brand map does not post old days again. "Post now" does.
@@ -334,6 +355,13 @@ current date for each existing connection. Only `repair_pos_import(..., true)` m
 **Preview of the repair.** The preview makes the change, reads the totals and rolls all of it back. So it
 shows what the confirm does: the total before and after, for each sale type. It is slow for a
 large restaurant. Give a late `p_from` first, and then go back in steps. Nobody ran it on real data.
+
+**The day of a Toast refund.** Toast sends `refundBusinessDate`. The refund counts on that day, also for a payment of an
+older month. Without a correct date it counts on the day of the payment. When the rollup reads an old
+payment again, its refund moves from the day of the payment to the day of the refund.
+
+**Toast payments.** A payment with the status DENIED, VOIDED, AUTHORIZED, CANCELLED, ERROR, OPEN or PROCESSING_VOID is not
+money to collect, and its tip is not owed. A cash payment has no status and counts.
 
 **Toast refunds.** `refundAmount` does not include the tip. `tipRefundAmount` reduces the tips owed, not the sales.
 Three old pgTAP files gave the refund in cents. Only their input changed to dollars.
@@ -408,3 +436,25 @@ a brand item gave `have: 0`, `want: -10.00`. One of the 10 also had a wrong expe
 
 **Edge runtime.** The real Focus sync code ran in the local edge runtime with an invented file. The same open check
 in three files gave one sale at each step. After the close, it stayed one sale on the closing day.
+
+### After the review of the life of a deposit
+
+Model: `specs/tla/ledger-card-deposit`, 7 of 7 configs as expected.
+
+Red: 18 of the first 23 tests of `82_card_deposit_life` failed on the old code. The old code also gave these results:
+a balance of -1.00 after a late refund, `before_start` for a deposit that crosses the start date, and a fee of 3.50 in
+place of 4.00 after a close.
+
+Tests that changed, with the reason:
+
+- `82_card_deposits`: four tests stated the old rule "a deposit with no match is reversed". That rule was the error.
+- `82_sales_registers`: the owner now selects both registers before the post.
+- `82_focus_check_days`, `82_toast_refunds`, `82_sales_day_posting`: the confirm now sends the token of a preview.
+
+| Command | Result |
+|---|---|
+| `dev-tools/accounting-db.sh test '82_*'` | `11 of 11 files pass` |
+| `dev-tools/accounting-db.sh test` | `308 of 312 files pass`. The 4 files are the same as before: `84_bank_account_links`, `86_closed_month_posting`, `86_reconcile`, `86_reconcile_changes`. |
+| `npx vitest run` | `1179 passed, 1 skipped (1180)` files, `15316 passed, 2 skipped (15318)` tests |
+| `tlc.sh all specs/tla/ledger-card-deposit` | `7/7 configs matched their EXPECT` |
+| 6 rounds: the cron job and two users post 30 new days at the same time | 30 entries in each round, no deadlock |

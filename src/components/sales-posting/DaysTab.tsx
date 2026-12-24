@@ -24,6 +24,7 @@ interface DaysTabProps {
   isApproving: boolean;
   onApprove: (day: PosSalesDay) => void;
   onOpenAccounts: () => void;
+  onOpenSources: () => void;
   onAcceptSales: (day: PosSalesDay) => void;
 }
 
@@ -35,7 +36,7 @@ function waitingTitle(count: number): string {
   return count < WAITING_DAYS_LIMIT ? `${count} days need you` : `${count} or more days need you`;
 }
 
-export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts, onAcceptSales }: Readonly<DaysTabProps>) {
+export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts, onOpenSources, onAcceptSales }: Readonly<DaysTabProps>) {
   const [dayToApprove, setDayToApprove] = useState<PosSalesDay | null>(null);
   const waiting = useMemo(() => daysThatNeedAPerson(days), [days]);
   const newestFirst = useMemo(() => [...days].sort((a, b) => b.sale_date.localeCompare(a.sale_date)), [days]);
@@ -101,6 +102,15 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts,
                       Accept sales
                     </Button>
                   </div>
+                )}
+                {day.status === 'waiting_source' && (
+                  <Button
+                    variant="outline"
+                    className="h-9 px-4 rounded-lg text-[13px] font-medium shrink-0"
+                    onClick={onOpenSources}
+                  >
+                    Choose the register
+                  </Button>
                 )}
                 {day.status === 'waiting_setup' && (
                   <Button

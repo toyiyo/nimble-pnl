@@ -101,6 +101,35 @@ export function useDepositsCategorizedAsSales(restaurantId: string | null, enabl
   });
 }
 
+/** Card deposits that did not post, or that no longer agree with the sales. */
+export function useCardDepositsToCheck(restaurantId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: keyOf(restaurantId, 'deposits-to-check'),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_card_deposits_to_check', { p_restaurant_id: restaurantId! });
+      if (error) throw error;
+      return data;
+    },
+    enabled: Boolean(restaurantId) && enabled,
+    ...QUERY_OPTIONS,
+  });
+}
+
+/** Each register with sales. is_on is null when the owner did not choose. */
+export function useSalesPostingSources(restaurantId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: keyOf(restaurantId, 'sources'),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_sales_posting_sources', { p_restaurant_id: restaurantId! });
+      if (error) throw error;
+      // The generated type does not know that the column can be null.
+      return data as (Omit<(typeof data)[number], 'is_on'> & { is_on: boolean | null })[];
+    },
+    enabled: Boolean(restaurantId) && enabled,
+    ...QUERY_OPTIONS,
+  });
+}
+
 /** Read-only: import errors that are still in old rows. The repair has no button. */
 export function useImportCheck(restaurantId: string | null, startDate: string, endDate: string, enabled: boolean) {
   return useQuery({
@@ -128,6 +157,8 @@ export interface GiftCardAccountPreview {
   sales_total: number;
   categorized_bank_lines: number;
   bank_total: number;
+  /** The confirm needs it. It changes when the data changes. */
+  preview_token: string;
 }
 
 /** The old "Gift Card Redemptions" account. This read is a preview: it changes nothing. */
@@ -169,6 +200,18 @@ export function useSalesPostingActions(restaurantId: string | null) {
         p_restaurant_id: restaurantId!,
         p_start_date: input.start_date,
         p_difference_limit: input.difference_limit,
+      });
+      if (error) throw error;
+    },
+    ...options,
+  });
+
+  const saveSource = useMutation({
+    mutationFn: async (input: { pos_source: string; is_on: boolean }) => {
+      const { error } = await supabase.rpc('save_sales_posting_source', {
+        p_restaurant_id: restaurantId!,
+        p_pos_source: input.pos_source,
+        p_is_on: input.is_on,
       });
       if (error) throw error;
     },
@@ -258,10 +301,11 @@ export function useSalesPostingActions(restaurantId: string | null) {
   });
 
   const retireGiftCardAccount = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (previewToken: string) => {
       const { error } = await supabase.rpc('retire_gift_card_redemption_account', {
         p_restaurant_id: restaurantId!,
         p_confirm: true,
+        p_preview_token: previewToken,
       });
       if (error) throw error;
       await queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
@@ -281,5 +325,5 @@ export function useSalesPostingActions(restaurantId: string | null) {
     ...options,
   });
 
-  return { saveSettings, saveAccounts, addAccount, saveTenderKind, postDays, approveDay, acceptAddedSales, retireGiftCardAccount, postDeposits };
+  return { saveSettings, saveSource, saveAccounts, addAccount, saveTenderKind, postDays, approveDay, acceptAddedSales, retireGiftCardAccount, postDeposits };
 }

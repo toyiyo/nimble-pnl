@@ -192,10 +192,12 @@ export function useSaveTaxLine(restaurantId: string) {
       rows?.map((row) => (row.account_id === accountId
         ? { ...row, tax_line: values.tax_line.trim() || null, tax_form: values.tax_form.trim() || null, note: values.note.trim() || null }
         : row)));
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['tax-report', restaurantId, 'tax_lines'] }),
-      queryClient.invalidateQueries({ queryKey: ['tax-package', restaurantId] }),
-      queryClient.invalidateQueries({ queryKey: ['ledger-history', restaurantId] }),
-    ]);
+    // An invalidate does not start a new read while the first read of a query
+    // runs. That read can be older than this save, so cancel it first.
+    const keys = [['tax-report', restaurantId, 'tax_lines'], ['tax-package', restaurantId], ['ledger-history', restaurantId]];
+    await Promise.all(keys.map(async (queryKey) => {
+      await queryClient.cancelQueries({ queryKey });
+      await queryClient.invalidateQueries({ queryKey });
+    }));
   }, [queryClient, restaurantId]);
 }

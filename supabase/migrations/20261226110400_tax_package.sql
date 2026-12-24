@@ -79,17 +79,69 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   ORDER BY 1;
 $$;
 
--- Package 8 replaces the source of the loans, package 6 the reconciliations.
+-- Package 8 replaces the source of the loans.
 CREATE FUNCTION public.tax_package_loans(p_restaurant_id uuid, p_start date, p_end date)
 RETURNS TABLE (is_available boolean, reason text, rows jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT false, 'The app has no loan register yet'::text, '[]'::jsonb;
 $$;
+
+-- The completed bank reconciliation reports of the period: one row for each
+-- report, then its open items. The cleared lines are in the general ledger. An
+-- account with no report has its own row. The functions come from package 6.
 CREATE FUNCTION public.tax_package_reconciliations(p_restaurant_id uuid, p_start date, p_end date)
 RETURNS TABLE (is_available boolean, reason text, rows jsonb)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT false, 'The app has no bank reconciliation reports yet'::text, '[]'::jsonb;
-$$;
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+#variable_conflict use_column
+DECLARE
+  v_rows jsonb;
+BEGIN
+  IF to_regclass('public.bank_reconciliations') IS NULL THEN
+    RETURN QUERY SELECT false, 'The app has no bank reconciliation reports yet'::text, '[]'::jsonb;
+    RETURN;
+  END IF;
+  -- A custom role can have the tax package and not the transactions.
+  IF auth.uid() IS NOT NULL AND NOT user_has_capability(p_restaurant_id, 'view:transactions') THEN
+    RETURN QUERY SELECT false, 'The user who made the package cannot view the transactions'::text, '[]'::jsonb;
+    RETURN;
+  END IF;
+
+  WITH accounts AS MATERIALIZED (
+    SELECT a.account_id, COALESCE(a.account_name, a.institution_name) AS name,
+           concat_ws(' ', a.institution_name, a.account_mask) AS bank, a.problem
+    FROM get_reconciliation_accounts(p_restaurant_id) a
+  ), reports AS MATERIALIZED (
+    SELECT r.id, r.account_id, r.statement_date, get_bank_reconciliation(r.id) AS doc
+    FROM bank_reconciliations r
+    WHERE r.restaurant_id = p_restaurant_id AND r.status = 'completed' AND r.statement_date BETWEEN p_start AND p_end
+  ), changes AS (
+    SELECT c.reconciliation_id, count(*) AS n FROM get_reconciliation_changes(p_restaurant_id) c GROUP BY 1
+  ), lines AS (
+    SELECT r.doc->>'account_name' AS name, r.statement_date AS d, r.id, 0 AS k, NULL::text AS entry_date, jsonb_build_object(
+      'line_type', 'report', 'account_name', r.doc->>'account_name', 'statement_date', r.statement_date,
+      'bank', (SELECT concat_ws(' ', cb.institution_name, cb.account_mask) FROM connected_banks cb WHERE cb.id = (r.doc->>'connected_bank_id')::uuid),
+      'start_balance', r.doc->'start_balance', 'cleared_total', r.doc->'cleared_total', 'end_balance', r.doc->'end_balance',
+      'uncleared_total', r.doc->'uncleared_total', 'ledger_balance', r.doc->'ledger_balance',
+      'changes_after', COALESCE((SELECT c.n FROM changes c WHERE c.reconciliation_id = r.id), 0),
+      'completed_at', r.doc->'completed_at') AS v
+    FROM reports r
+    UNION ALL
+    SELECT r.doc->>'account_name', r.statement_date, r.id, 1, l->>'entry_date', jsonb_build_object(
+      'line_type', 'open_item', 'account_name', r.doc->>'account_name', 'statement_date', r.statement_date,
+      'entry_date', l->>'entry_date', 'note', l->>'description', 'uncleared_total', l->'amount')
+    FROM reports r CROSS JOIN LATERAL jsonb_array_elements(r.doc->'lines') l
+    WHERE l->>'state' = 'uncleared'
+    UNION ALL
+    SELECT a.name, NULL, NULL, 2, NULL, jsonb_build_object(
+      'line_type', 'missing', 'account_name', a.name, 'bank', a.bank,
+      'note', 'No completed reconciliation in this period')
+    FROM accounts a WHERE a.problem IS NOT NULL OR NOT EXISTS (SELECT 1 FROM reports r WHERE r.account_id = a.account_id)
+  )
+  SELECT jsonb_agg(l.v ORDER BY l.name, l.d, l.id, l.k, l.entry_date, l.v->>'note') INTO v_rows FROM lines l;
+
+  RETURN QUERY SELECT v_rows IS NOT NULL,
+    CASE WHEN v_rows IS NULL THEN 'No bank account is connected' ELSE '' END, COALESCE(v_rows, '[]'::jsonb);
+END $$;
 
 -- All sections, in pages of 1,000 rows. A section with no rows has one empty page.
 CREATE FUNCTION public.tax_package_build(p_restaurant_id uuid, p_start date, p_end date)

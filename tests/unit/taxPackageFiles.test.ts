@@ -14,7 +14,6 @@ const KEYS: TaxSectionKey[] = [
 function makePackage(): LoadedTaxPackage {
   const missing: Partial<Record<TaxSectionKey, string>> = {
     loans: 'No loan register exists',
-    bank_reconciliations: 'No bank reconciliation exists',
   };
   const rows: LoadedTaxPackage['rows'] = {
     adjusted_trial_balance: [
@@ -38,7 +37,10 @@ function makePackage(): LoadedTaxPackage {
     ],
     equipment: [{ line_type: 'asset', asset_name: 'Test Oven', purchase_date: '2024-07-01', purchase_cost: 1200, depreciation_in_period: 500, accumulated_depreciation: 1100, net_book_value: 100 }],
     loans: [],
-    bank_reconciliations: [],
+    bank_reconciliations: [
+      { line_type: 'report', account_name: 'Test Checking', bank: 'Test Bank 1111', statement_date: '2025-11-30', start_balance: 0, cleared_total: 100, end_balance: 100, uncleared_total: 30, ledger_balance: 130, changes_after: null },
+      { line_type: 'missing', account_name: 'Test Savings', bank: 'Test Bank 2222', note: 'No completed reconciliation in this period' },
+    ],
   };
   return {
     header: {
@@ -116,7 +118,7 @@ describe('the PDF file of the tax package', () => {
   });
   it('names the sections that are not available', () => {
     expect(text).toContain('Not available: No loan register exists');
-    expect(text).toContain('Not available: No bank reconciliation exists');
+    expect(text).toMatch(/Test Savings|Savings/);
   });
   it('sends the reader to the Excel file for the general ledger lines', () => {
     expect(text).toContain('The Excel file has the 1 lines of this section.');

@@ -118,6 +118,7 @@ CREATE FUNCTION pg_temp.call_sql(p_oid oid) RETURNS text LANGUAGE sql AS $$
         WHEN a.name ~ 'restaurant' THEN '91100000-0000-0000-0000-0000000000a1'
         WHEN a.name ~ '(categor|account)' THEN '91100000-0000-0000-0000-00000000ac02'
         WHEN a.name ~ 'id_2' THEN '91100000-0000-0000-0000-0000000000d2'
+        WHEN a.name ~ 'bank_id' THEN '91100000-0000-0000-0000-0000000000c1'
         WHEN a.name ~ 'outflow' THEN '91100000-0000-0000-0000-0000000000e1'
         WHEN a.name ~ 'receipt' THEN '91100000-0000-0000-0000-0000000000b9'
         WHEN a.name ~ 'asset' THEN '91100000-0000-0000-0000-0000000000f1'

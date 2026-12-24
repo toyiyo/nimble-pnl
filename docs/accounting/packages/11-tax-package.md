@@ -140,8 +140,13 @@ The tax year is in the URL. The tabs use Radix `Tabs` with `activationMode="manu
 
 ### Sections that other packages supply
 
-`tax_package_loans` and `tax_package_reconciliations` each return a state, a reason
-and rows. Now they return "not available". Packages 8 and 6 replace the source.
+`tax_package_loans` returns "not available" until package 8 supplies the balances.
+
+`tax_package_reconciliations` calls the functions of package 6. It has one row for each
+completed report with a statement date in the period, then the open items of that
+report. The cleared lines are in the general ledger. An account with no completed
+report has its own row. Without the tables of package 6 the section is "not available".
+Test: `91_tax_package_reconciliations.test.sql`.
 
 ## 4. TLA+ check
 

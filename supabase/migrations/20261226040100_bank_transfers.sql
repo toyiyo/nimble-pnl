@@ -11,37 +11,58 @@ CREATE INDEX idx_bank_transactions_open_transfer
   WHERE is_transfer AND transfer_pair_id IS NULL AND transfer_counter_bank_id IS NOT NULL;
 
 -- Each function that ends a transfer sets is_transfer = false. The waiting
--- account must not stay behind.
-CREATE FUNCTION public.bank_transactions_clear_counter_bank()
+-- account and the open check must not stay behind.
+CREATE FUNCTION public.bank_transactions_clear_transfer_state()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
-  NEW.transfer_counter_bank_id := NULL;
+  IF NOT NEW.is_transfer THEN
+    NEW.transfer_counter_bank_id := NULL;
+  END IF;
+  NEW.transfer_check_pending := false;
   RETURN NEW;
 END $$;
-CREATE TRIGGER bank_transactions_clear_counter_bank
+CREATE TRIGGER bank_transactions_clear_transfer_state
   BEFORE UPDATE ON public.bank_transactions
-  FOR EACH ROW WHEN (NOT NEW.is_transfer AND NEW.transfer_counter_bank_id IS NOT NULL)
-  EXECUTE FUNCTION public.bank_transactions_clear_counter_bank();
+  FOR EACH ROW WHEN ((NOT NEW.is_transfer AND (NEW.transfer_counter_bank_id IS NOT NULL OR NEW.transfer_check_pending))
+                  OR (NEW.is_categorized AND NEW.transfer_check_pending))
+  EXECUTE FUNCTION public.bank_transactions_clear_transfer_state();
 
--- Clients can update bank_transactions directly. Only the functions here can
--- set the two transfer links, because each link needs an entry.
-CREATE FUNCTION public.bank_transactions_guard_transfer_links()
+-- Clients can update bank_transactions directly. These columns decide the
+-- ledger entry, so only the database functions change them. A client can still
+-- add an open line (the statement import) and change the notes, the payee, the
+-- suggestion and the links to documents.
+CREATE FUNCTION public.bank_transactions_guard_client_writes()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   IF current_user IN ('anon', 'authenticated') THEN
-    RAISE EXCEPTION 'Use the transfer functions to link two bank lines' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'Use the banking functions for this change' USING ERRCODE = '42501';
   END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER bank_transactions_guard_transfer_links_update
+CREATE TRIGGER bank_transactions_guard_client_update
   BEFORE UPDATE ON public.bank_transactions
-  FOR EACH ROW WHEN (NEW.transfer_pair_id IS DISTINCT FROM OLD.transfer_pair_id
-                  OR NEW.transfer_counter_bank_id IS DISTINCT FROM OLD.transfer_counter_bank_id)
-  EXECUTE FUNCTION public.bank_transactions_guard_transfer_links();
-CREATE TRIGGER bank_transactions_guard_transfer_links_insert
+  FOR EACH ROW WHEN (
+    (NEW.id, NEW.statement_upload_id, NEW.restaurant_id, NEW.connected_bank_id, NEW.amount, NEW.currency, NEW.transaction_date,
+     NEW.category_id, NEW.is_categorized, NEW.is_split, NEW.is_transfer, NEW.excluded_reason,
+     NEW.transfer_pair_id, NEW.transfer_counter_bank_id, NEW.transfer_check_pending)
+    IS DISTINCT FROM
+    (OLD.id, OLD.statement_upload_id, OLD.restaurant_id, OLD.connected_bank_id, OLD.amount, OLD.currency, OLD.transaction_date,
+     OLD.category_id, OLD.is_categorized, OLD.is_split, OLD.is_transfer, OLD.excluded_reason,
+     OLD.transfer_pair_id, OLD.transfer_counter_bank_id, OLD.transfer_check_pending))
+  EXECUTE FUNCTION public.bank_transactions_guard_client_writes();
+CREATE TRIGGER bank_transactions_guard_client_insert
   BEFORE INSERT ON public.bank_transactions
-  FOR EACH ROW WHEN (NEW.transfer_pair_id IS NOT NULL OR NEW.transfer_counter_bank_id IS NOT NULL)
-  EXECUTE FUNCTION public.bank_transactions_guard_transfer_links();
+  FOR EACH ROW WHEN (NEW.category_id IS NOT NULL OR NEW.is_categorized OR NEW.is_split OR NEW.is_transfer
+                     OR NEW.excluded_reason IS NOT NULL OR NEW.transfer_pair_id IS NOT NULL
+                     OR NEW.transfer_counter_bank_id IS NOT NULL OR NEW.transfer_check_pending)
+  EXECUTE FUNCTION public.bank_transactions_guard_client_writes();
+-- The prefix of this id shows a row that holds more than one account.
+CREATE TRIGGER connected_banks_guard_client_update
+  BEFORE UPDATE ON public.connected_banks
+  FOR EACH ROW WHEN (NEW.stripe_financial_account_id IS DISTINCT FROM OLD.stripe_financial_account_id)
+  EXECUTE FUNCTION public.bank_transactions_guard_client_writes();
+-- No screen writes the split rows. split_bank_transaction does.
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.bank_transaction_splits FROM anon, authenticated;
 
 CREATE FUNCTION public.ledger_lock_transfers(p_restaurant_id uuid)
 RETURNS void LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -55,8 +76,9 @@ BEGIN
   UPDATE bank_transactions SET transfer_pair_id = p_other_id, updated_at = now() WHERE id = p_waiting_id;
   UPDATE bank_transactions
   SET is_transfer = true, transfer_pair_id = p_waiting_id, is_categorized = true,
-      category_id = NULL, updated_at = now()
+      is_split = false, category_id = NULL, updated_at = now()
   WHERE id = p_other_id;
+  DELETE FROM bank_transaction_splits WHERE transaction_id = p_other_id;
 END $$;
 
 -- The other line of a waiting transfer joins in the transaction of its
@@ -64,35 +86,43 @@ END $$;
 --
 -- The trigger never waits and never stops an import. The writer can hold rows
 -- of an upsert, and a wait here can deadlock with a user. If a user has the
--- lock, or an error occurs, the line gets is_transfer with no entry. A person
--- then decides, because the rules skip a line with that flag.
+-- lock, or an error occurs, the line gets is_transfer with no entry, and
+-- transfer_check_pending. The rules skip it. A job looks again each 5 minutes.
 -- Two imports share the lock, so they do not stop each other.
+-- A reconciled line, or a line that pays an expense, is not a transfer.
+CREATE FUNCTION public.find_waiting_transfer(p_line public.bank_transactions, p_any_date boolean DEFAULT false)
+RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  WITH here AS MATERIALIZED (
+    SELECT bank_rows_of_account(p_line.connected_bank_id) AS banks, r.timezone,
+           bank_txn_entry_day(p_line.transaction_date, r.timezone) AS day
+    FROM restaurants r WHERE r.id = p_line.restaurant_id)
+  SELECT t.id
+  FROM bank_transactions t CROSS JOIN here h
+  WHERE t.restaurant_id = p_line.restaurant_id AND NOT p_line.is_reconciled
+    AND NOT EXISTS (SELECT 1 FROM pending_outflows o WHERE o.linked_bank_transaction_id = p_line.id)
+    AND t.is_transfer AND t.transfer_pair_id IS NULL AND t.transfer_counter_bank_id = ANY (h.banks)
+    AND t.amount = -p_line.amount AND lower(t.currency) = lower(p_line.currency)
+    AND (p_any_date OR h.day BETWEEN bank_txn_entry_day(t.transaction_date, h.timezone) - 5
+                                 AND bank_txn_entry_day(t.transaction_date, h.timezone) + 30)
+  ORDER BY t.transaction_date, t.id
+  LIMIT 1;
+$$;
+
 CREATE FUNCTION public.join_waiting_transfer(p_line public.bank_transactions)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
-  v_timezone text;
-  v_day      date;
-  v_waiting  uuid;
-  v_banks    uuid[] := bank_rows_of_account(p_line.connected_bank_id);
+  v_waiting uuid;
 BEGIN
   IF NOT pg_try_advisory_xact_lock_shared(hashtextextended('ledger_transfer:' || p_line.restaurant_id, 0)) THEN
     RAISE EXCEPTION 'The transfer lock is busy' USING ERRCODE = 'lock_not_available';
   END IF;
-  SELECT timezone INTO v_timezone FROM restaurants WHERE id = p_line.restaurant_id;
-  v_day := bank_txn_entry_day(p_line.transaction_date, v_timezone);
-
-  SELECT t.id INTO v_waiting
-  FROM bank_transactions t
-  WHERE t.restaurant_id = p_line.restaurant_id
-    AND t.is_transfer AND t.transfer_pair_id IS NULL
-    AND t.transfer_counter_bank_id = ANY (v_banks)
-    AND t.amount = -p_line.amount
-    AND v_day BETWEEN bank_txn_entry_day(t.transaction_date, v_timezone) - 5
-                  AND bank_txn_entry_day(t.transaction_date, v_timezone) + 30
-  ORDER BY t.transaction_date, t.id
-  LIMIT 1
-  FOR UPDATE NOWAIT;
-
+  v_waiting := find_waiting_transfer(p_line);
+  IF v_waiting IS NOT NULL THEN
+    PERFORM 1 FROM bank_transactions WHERE id = v_waiting FOR UPDATE NOWAIT;
+    -- A different insert can take the transfer before the row lock.
+    v_waiting := find_waiting_transfer(p_line);
+    PERFORM 1 FROM bank_transactions WHERE id = v_waiting FOR UPDATE NOWAIT;
+  END IF;
   IF v_waiting IS NOT NULL THEN
     PERFORM join_bank_transfer(v_waiting, p_line.id);
     PERFORM log_ledger_event(p_line.restaurant_id, 'transfer_joined', 'bank_transaction', v_waiting,
@@ -100,11 +130,65 @@ BEGIN
   END IF;
 EXCEPTION WHEN OTHERS THEN
   BEGIN
-    UPDATE bank_transactions SET is_transfer = true WHERE id = p_line.id;
+    UPDATE bank_transactions SET is_transfer = true, transfer_check_pending = true WHERE id = p_line.id;
   EXCEPTION WHEN OTHERS THEN
     RAISE WARNING 'The bank line % has no transfer check: %', p_line.id, SQLERRM;
   END;
 END $$;
+
+-- Look again at each line that had no check. A line with no waiting transfer
+-- returns to the review list, and the rules can use it. A mark that a person
+-- set stays.
+CREATE FUNCTION public.resolve_pending_transfer_checks(p_limit integer DEFAULT 1000)
+RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_line  bank_transactions%ROWTYPE;
+  v_count integer := 0;
+BEGIN
+  FOR v_line IN
+    SELECT * FROM bank_transactions WHERE transfer_check_pending
+    ORDER BY id LIMIT p_limit FOR UPDATE SKIP LOCKED
+  LOOP
+    UPDATE bank_transactions
+    SET is_transfer = false, transfer_check_pending = false, rules_evaluated_at = '-infinity'
+    WHERE id = v_line.id;
+    -- This sets the two marks again when the lock is still busy. The undo of an
+    -- exclude does its own check.
+    IF v_line.excluded_reason IS NULL AND v_line.amount <> 0 THEN
+      PERFORM join_waiting_transfer(v_line);
+    END IF;
+    v_count := v_count + 1;
+  END LOOP;
+  RETURN v_count;
+END $$;
+CREATE INDEX idx_bank_transactions_transfer_check_pending
+  ON public.bank_transactions (id) WHERE transfer_check_pending;
+SELECT cron.schedule('resolve-pending-transfer-checks', '*/5 * * * *', 'SELECT public.resolve_pending_transfer_checks()');
+
+-- A new link can show that a line and a waiting transfer use one account.
+CREATE FUNCTION public.connected_banks_join_after_link()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_line bank_transactions%ROWTYPE;
+BEGIN
+  -- An insert that did not see the link must commit first.
+  PERFORM ledger_lock_transfers(NEW.restaurant_id);
+  -- The row lock reads the line again, so a line that a rule took is not here.
+  FOR v_line IN
+    SELECT t.* FROM bank_transactions t
+    WHERE t.connected_bank_id = ANY (bank_rows_of_account(NEW.id))
+      AND NOT t.is_categorized AND NOT t.is_transfer AND NOT t.is_split AND t.excluded_reason IS NULL AND t.amount <> 0
+      AND find_waiting_transfer(t) IS NOT NULL
+    ORDER BY t.id FOR UPDATE OF t
+  LOOP
+    PERFORM join_waiting_transfer(v_line);
+  END LOOP;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER connected_banks_join_after_link
+  AFTER UPDATE OF ledger_account_id ON public.connected_banks
+  FOR EACH ROW WHEN (NEW.ledger_account_id IS NOT NULL AND NEW.ledger_account_id IS DISTINCT FROM OLD.ledger_account_id)
+  EXECUTE FUNCTION public.connected_banks_join_after_link();
 
 CREATE FUNCTION public.bank_transactions_join_transfer()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -134,7 +218,7 @@ BEGIN
   SELECT timezone INTO v_timezone FROM restaurants WHERE id = p_restaurant_id;
   RETURN QUERY
   WITH open_lines AS MATERIALIZED (
-    SELECT t.id, t.amount, t.connected_bank_id, bank_row_label(b) AS bank_name, t.description,
+    SELECT t.id, t.amount, lower(t.currency) AS currency, t.connected_bank_id, bank_row_label(b) AS bank_name, t.description,
            COALESCE(b.ledger_account_id, b.id) AS account_key,
            bank_txn_entry_day(t.transaction_date, v_timezone) AS entry_day
     FROM bank_transactions t
@@ -147,7 +231,7 @@ BEGIN
            i.id AS i_id, i.bank_name AS i_bank, i.entry_day AS i_day, i.description AS i_text,
            i.amount AS amt, abs(i.entry_day - o.entry_day) AS days
     FROM open_lines o
-    JOIN open_lines i ON i.amount = -o.amount AND i.account_key <> o.account_key
+    JOIN open_lines i ON i.amount = -o.amount AND i.currency = o.currency AND i.account_key <> o.account_key
       AND i.entry_day BETWEEN o.entry_day - 5 AND o.entry_day + 5
     WHERE o.amount < 0
   ), ranked AS (
@@ -177,9 +261,10 @@ BEGIN
          bank_txn_entry_day(t.transaction_date, r.timezone), t.description, t.amount,
          (SELECT o.id FROM bank_transactions o
           WHERE o.restaurant_id = p_restaurant_id AND o.connected_bank_id = ANY (bank_rows_of_account(t.transfer_counter_bank_id))
-            AND o.amount = -t.amount AND NOT o.is_categorized AND o.excluded_reason IS NULL
+            AND o.amount = -t.amount AND lower(o.currency) = lower(t.currency)
+            AND NOT (o.is_transfer AND o.is_categorized) AND NOT o.is_reconciled AND o.excluded_reason IS NULL
             AND o.transaction_date >= t.transaction_date - interval '6 days'
-          ORDER BY o.transaction_date, o.id LIMIT 1)
+          ORDER BY o.is_categorized, o.transaction_date, o.id LIMIT 1)
   FROM bank_transactions t
   JOIN restaurants r ON r.id = t.restaurant_id
   JOIN connected_banks b ON b.id = t.connected_bank_id AND b.restaurant_id = p_restaurant_id
@@ -205,16 +290,31 @@ BEGIN
   END IF;
 END $$;
 
--- A past card payment can have an expense category. Reverse that entry.
+-- A past card payment can have an expense category. Reverse that entry. The
+-- caller refreshes the returned accounts one time, after its own post.
 CREATE FUNCTION public.clear_bank_line_for_transfer(p_transaction_id uuid)
-RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+RETURNS uuid[] LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_accounts uuid[] := ledger_bank_line_accounts(ARRAY[p_transaction_id]);
 BEGIN
-  PERFORM reverse_bank_transaction_entries(p_transaction_id, 'The line is a transfer');
+  PERFORM ledger_reverse_bank_lines(ARRAY[p_transaction_id], 'The line is a transfer', 'user', true);
   DELETE FROM bank_transaction_splits WHERE transaction_id = p_transaction_id;
   UPDATE bank_transactions
   SET is_transfer = false, is_split = false, is_categorized = false, category_id = NULL, updated_at = now()
   WHERE id = p_transaction_id;
+  RETURN v_accounts;
 END $$;
+
+-- The one entry of a transfer. It does not refresh the balances.
+CREATE FUNCTION public.post_transfer_entry(
+  p_restaurant_id uuid, p_day date, p_description text, p_amount numeric,
+  p_in_account uuid, p_out_account uuid, p_reference_id uuid)
+RETURNS uuid LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT post_journal_entry(p_restaurant_id, p_day, p_description, jsonb_build_array(
+    jsonb_build_object('account_id', p_in_account, 'debit', p_amount, 'credit', 0, 'description', 'Transfer in'),
+    jsonb_build_object('account_id', p_out_account, 'debit', 0, 'credit', p_amount, 'description', 'Transfer out')),
+    'bank_transfer', p_reference_id, p_skip_rebuild => true);
+$$;
 
 -- Post a transfer from one line. The other line joins later and posts nothing.
 CREATE FUNCTION public.create_one_sided_transfer(
@@ -229,6 +329,7 @@ DECLARE
   v_other      uuid;
   v_other_line uuid;
   v_entry      uuid;
+  v_accounts   uuid[];
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id;
   IF v_restaurant IS NULL THEN
@@ -265,7 +366,7 @@ BEGIN
     SELECT t.id INTO v_other_line
     FROM bank_transactions t
     WHERE t.restaurant_id = v_restaurant AND t.connected_bank_id = ANY (bank_rows_of_account(p_counter_bank_id))
-      AND t.amount = -v_line.amount AND t.excluded_reason IS NULL
+      AND t.amount = -v_line.amount AND lower(t.currency) = lower(v_line.currency) AND t.excluded_reason IS NULL
       AND CASE WHEN t.is_transfer AND t.is_categorized
         -- A transfer that waits for this account is the other side at any date.
         THEN t.transfer_pair_id IS NULL
@@ -278,15 +379,11 @@ BEGIN
     END IF;
   END IF;
 
-  PERFORM clear_bank_line_for_transfer(v_line.id);
-
-  v_entry := post_journal_entry(v_restaurant, v_day, 'Transfer: ' || v_line.description,
-    jsonb_build_array(
-      jsonb_build_object('account_id', CASE WHEN v_line.amount > 0 THEN v_own ELSE v_other END,
-                         'debit', abs(v_line.amount), 'credit', 0, 'description', 'Transfer in'),
-      jsonb_build_object('account_id', CASE WHEN v_line.amount > 0 THEN v_other ELSE v_own END,
-                         'debit', 0, 'credit', abs(v_line.amount), 'description', 'Transfer out')),
-    'bank_transfer', v_line.id);
+  v_accounts := clear_bank_line_for_transfer(v_line.id);
+  v_entry := post_transfer_entry(v_restaurant, v_day, 'Transfer: ' || v_line.description, abs(v_line.amount),
+    CASE WHEN v_line.amount > 0 THEN v_own ELSE v_other END,
+    CASE WHEN v_line.amount > 0 THEN v_other ELSE v_own END, v_line.id);
+  PERFORM ledger_refresh_balances(v_accounts || v_own || v_other);
 
   UPDATE bank_transactions
   SET is_transfer = true, transfer_counter_bank_id = p_counter_bank_id, transfer_pair_id = NULL,
@@ -329,6 +426,9 @@ BEGIN
   IF v_a.amount <> -v_b.amount THEN
     RAISE EXCEPTION 'The two amounts must be opposite' USING ERRCODE = 'LG042';
   END IF;
+  IF lower(v_a.currency) <> lower(v_b.currency) THEN
+    RAISE EXCEPTION 'The two lines have different currencies' USING ERRCODE = 'LG042';
+  END IF;
   PERFORM assert_line_can_transfer(v_a);
   PERFORM assert_line_can_transfer(v_b);
   IF ledger_account_for_bank(v_a.connected_bank_id) = ledger_account_for_bank(v_b.connected_bank_id) THEN
@@ -341,15 +441,16 @@ BEGIN
   END IF;
   IF v_a.is_transfer AND v_a.transfer_counter_bank_id = ANY (bank_rows_of_account(v_b.connected_bank_id)) AND NOT
      (v_b.is_transfer AND v_b.transfer_counter_bank_id IS NOT NULL) THEN
-    PERFORM clear_bank_line_for_transfer(v_b.id);
+    PERFORM ledger_refresh_balances(clear_bank_line_for_transfer(v_b.id));
     PERFORM join_bank_transfer(v_a.id, v_b.id);
     RETURN jsonb_build_object('action', 'joined');
   END IF;
 
-  -- Reverse each earlier category or waiting transfer, so that no line
-  -- counts twice.
-  PERFORM clear_bank_line_for_transfer(v_a.id);
-  PERFORM clear_bank_line_for_transfer(v_b.id);
+  IF (v_a.is_transfer AND v_a.transfer_counter_bank_id IS NOT NULL)
+     OR (v_b.is_transfer AND v_b.transfer_counter_bank_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'One line is already a transfer to a different account. Undo it first' USING ERRCODE = 'LG005';
+  END IF;
+  -- mark_as_transfer reverses each earlier category.
   v_result := mark_as_transfer(v_a.id, v_b.id);
   RETURN jsonb_build_object('action', 'posted', 'journal_entry_id', v_result->'journal_entry_id');
 END $$;
@@ -363,6 +464,7 @@ DECLARE
   v_line       bank_transactions%ROWTYPE;
   v_entry      record;
   v_reversed   boolean := false;
+  v_accounts   uuid[];
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id;
   IF v_restaurant IS NULL THEN
@@ -380,13 +482,15 @@ BEGIN
     RAISE EXCEPTION 'A line of this transfer is reconciled' USING ERRCODE = 'LG042';
   END IF;
 
+  v_accounts := ledger_bank_line_accounts(ARRAY[v_line.id]);
   FOR v_entry IN
     SELECT e.entry_id FROM ledger_bank_line_entries(v_restaurant, v_line.id, v_line.transfer_pair_id) e
     WHERE e.reference_type = 'bank_transfer'
   LOOP
-    PERFORM reverse_journal_entry(v_entry.entry_id, COALESCE(NULLIF(btrim(p_reason), ''), 'Undo of a transfer'), p_reversal_date);
+    PERFORM reverse_journal_entry(v_entry.entry_id, COALESCE(NULLIF(btrim(p_reason), ''), 'Undo of a transfer'), p_reversal_date, 'user', true);
     v_reversed := true;
   END LOOP;
+  PERFORM ledger_refresh_balances(v_accounts);
   IF NOT v_reversed THEN
     -- An older action set only the flag. Keep the category and its entry.
     UPDATE bank_transactions
@@ -404,7 +508,10 @@ END $$;
 REVOKE ALL ON FUNCTION public.ledger_lock_transfers(uuid), public.join_bank_transfer(uuid, uuid),
   public.clear_bank_line_for_transfer(uuid), public.join_waiting_transfer(public.bank_transactions),
   public.assert_line_can_transfer(public.bank_transactions), public.bank_transactions_join_transfer(),
-  public.bank_transactions_clear_counter_bank(), public.bank_transactions_guard_transfer_links() FROM PUBLIC, anon, authenticated;
+  public.bank_transactions_clear_transfer_state(), public.bank_transactions_guard_client_writes(),
+  public.find_waiting_transfer(public.bank_transactions, boolean), public.resolve_pending_transfer_checks(integer),
+  public.connected_banks_join_after_link(),
+  public.post_transfer_entry(uuid, date, text, numeric, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
 DO $$
 DECLARE f regprocedure;
 BEGIN

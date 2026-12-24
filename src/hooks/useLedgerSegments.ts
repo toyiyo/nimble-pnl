@@ -35,6 +35,8 @@ export interface SegmentAccount {
   is_active: boolean;
   default_segment_id: string | null;
   shared_segment_id: string | null;
+  /** null: the account type and subtype decide the section. */
+  report_section: string | null;
 }
 
 export interface SegmentRule {
@@ -202,7 +204,7 @@ export function useSegmentAccounts(restaurantId: string) {
     queryKey: [ROOT, 'accounts', restaurantId],
     queryFn: async () => {
       const { data, error } = await supabase.from('chart_of_accounts')
-        .select('id, account_code, account_name, is_active, default_segment_id, shared_segment_id')
+        .select('id, account_code, account_name, is_active, default_segment_id, shared_segment_id, report_section')
         .eq('restaurant_id', restaurantId).in('account_type', [...PNL_TYPES])
         .order('account_code');
       if (error) throw error;
@@ -212,12 +214,17 @@ export function useSegmentAccounts(restaurantId: string) {
   });
 }
 
+type AccountSettings = Pick<SegmentAccount, 'default_segment_id' | 'shared_segment_id' | 'report_section'>;
+
 export function useSetAccountSegment(restaurantId: string) {
-  return useSegmentMutation(async ({ id, ...values }: { id: string } & Partial<Pick<SegmentAccount, 'default_segment_id' | 'shared_segment_id'>>) => {
+  const queryClient = useQueryClient();
+  return useSegmentMutation(async ({ id, ...values }: { id: string } & Partial<AccountSettings>) => {
     const { data, error } = await supabase.from('chart_of_accounts')
       .update(values).eq('id', id).eq('restaurant_id', restaurantId).select('id');
     if (error) throw error;
     assertChanged(data);
+    // The section also moves the account on the statements of package 3.
+    if ('report_section' in values) void queryClient.invalidateQueries({ queryKey: ['balance-sheet', restaurantId] });
   }, 'Could not save the account', ['accounts', 'retag', 'statement']);
 }
 

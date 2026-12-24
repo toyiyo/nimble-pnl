@@ -27,6 +27,7 @@ Database tests: `supabase/tests/89_ledger_segments.test.sql` (T89) and
 | 17 | One bill, two split lines, one account: the ledger has two brands. A retag keeps them. | T89 "split", `supabase/tests/89_split_brand.test.sql` (needs package 1) |
 | 18 | One account has a different line for each brand. The result ties to the net income in the books, for each layout and column. | R89 "brand layout", "reconciliation", "franchise export" |
 | 19 | The owner can give the Shared amounts of one account to one brand. | R89 "direct" |
+| 20 | The owner sets the statement section of an account. Automatic uses the account type. A user without `edit:chart_of_accounts` changes nothing. | `supabase/tests/89_account_section.test.sql`, `tests/unit/segmentAccountsPanel.test.tsx` |
 | 15 | A user of a different restaurant, a staff member and an anonymous caller get no data and change nothing. | T89 and R89 "access" |
 | 16 | The connector gives the brand on the income statement and on bank transactions. | `tests/unit/accountingSegmentsTool.test.ts` |
 
@@ -236,17 +237,11 @@ ERROR:  function get_income_statement_by_segment(uuid, date, date) does not exis
 `npx vitest run` on the two new unit files: `Test Files  2 failed (2)`, because the
 modules do not exist.
 
-## Current state: waits on packages 1 and 3
+## Green state
 
-All migrations apply to an empty database. `dev-tools/accounting-db.sh test`:
-`276 of 278 files pass`. The two red files wait for a different package:
-
-| File | Waits for |
-|---|---|
-| `89_segment_reports.test.sql` | `get_income_statement_accounts` of package 3. With a local stub of it, all 59 tests pass. The stub is not in the repository. |
-| `89_split_brand.test.sql` | `split_bank_transaction` of package 1 must store `segment_id` from `p_splits` in the split row and in the ledger line. |
-
-`89_ledger_segments.test.sql` passes with 64 tests.
+With packages 1 (`ef2fe25`) and 3 (`7a504d3`) merged, all migrations apply to an empty
+database. `dev-tools/accounting-db.sh test`: `284 of 284 files pass`. The parity test
+uses the real functions of package 3. The split test uses the real function of package 1.
 
 Size check with 20,000 bank entries, 150 accounts and 6 brands: the report takes 0.2
 seconds for one year. The retag preview takes 1.1 seconds for one month, and a batch of
@@ -254,6 +249,7 @@ seconds for one year. The retag preview takes 1.1 seconds for one month, and a b
 
 Known limits, accepted:
 
+- The section control needs `edit:chart_of_accounts`. The owner and the accountant have it. The manager role does not.
 - A split line cannot name Shared explicitly.
 - Two split lines with the same account and amount can exchange their descriptions in the
   ledger. The amounts of each brand are correct.

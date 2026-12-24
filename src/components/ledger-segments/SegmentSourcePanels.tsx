@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
@@ -8,12 +9,47 @@ import {
   type LedgerSegment,
 } from '@/hooks/useLedgerSegments';
 
+import type { LayoutSection } from '@/lib/accounting/exportLayout';
+import { cn } from '@/lib/utils';
+
 import { PanelState } from './PanelState';
 import { SegmentSelect } from './SegmentSelect';
 
 /** The lists show this number of rows. The search finds the other rows. */
 const MAX_ROWS = 75;
 const SEARCH_DELAY_MS = 300;
+const AUTOMATIC = 'automatic';
+const SECTION_NAMES: Record<LayoutSection, string> = {
+  sales: 'Sales',
+  cogs: 'Cost of goods sold',
+  labor: 'Labor',
+  controllable: 'Controllable expenses',
+  non_controllable: 'Non-controllable expenses',
+  other: 'Other income and expenses',
+};
+
+interface SectionSelectProps {
+  accountName: string;
+  value: string | null;
+  onChange: (section: string | null) => void;
+}
+
+function SectionSelect({ accountName, value, onChange }: SectionSelectProps) {
+  return (
+    <Select value={value ?? AUTOMATIC} onValueChange={(next) => onChange(next === AUTOMATIC ? null : next)}>
+      <SelectTrigger
+        aria-label={`Statement section of ${accountName}`}
+        className="h-9 w-full text-[13px] bg-muted/30 border-border/40 rounded-lg sm:w-44 shrink-0"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={AUTOMATIC}>Automatic (from the account type)</SelectItem>
+        {Object.entries(SECTION_NAMES).map(([section, name]) => <SelectItem key={section} value={section}>{name}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  );
+}
 
 interface SourcePanelProps {
   restaurantId: string;
@@ -49,9 +85,22 @@ function SearchList({ intro, search, onSearch, placeholder, count, children }: S
   );
 }
 
-function SourceRow({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
+interface SourceRowProps {
+  title: string;
+  detail?: string;
+  /** Put the controls below the title. */
+  stacked?: boolean;
+  children: ReactNode;
+}
+
+function SourceRow({ title, detail, stacked = false, children }: SourceRowProps) {
   return (
-    <li className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-border/40 bg-background p-3">
+    <li
+      className={cn(
+        'flex flex-col gap-2 rounded-lg border border-border/40 bg-background p-3',
+        !stacked && 'sm:flex-row sm:items-center sm:justify-between',
+      )}
+    >
       <div className="min-w-0">
         <p className="truncate text-[14px] font-medium text-foreground">{title}</p>
         {detail && <p className="truncate text-[13px] text-muted-foreground">{detail}</p>}
@@ -67,7 +116,7 @@ export function SegmentItemsPanel({ restaurantId, segments }: SourcePanelProps) 
   const setItem = useSetItemSegment(restaurantId);
   return (
     <SearchList
-      intro="Set a register category first. Then set the items that differ from their category."
+      intro="Set a register category first. Then set the items that differ from their category. A change applies to new sales days. To apply it to past days, use Post now for the sales. It covers the last 31 days."
       search={search} onSearch={setSearch} placeholder="Search register items" count={data.length}
     >
       <PanelState isLoading={isLoading} error={error} isEmpty={data.length === 0} emptyText="No register items in the last 90 days.">
@@ -103,13 +152,13 @@ export function SegmentAccountsPanel({ restaurantId, segments }: SourcePanelProp
   }, [data, search]);
   return (
     <SearchList
-      intro="The first choice sets new lines, if no user, rule or register item sets them. The second choice tells the report what to do with the Shared amounts of the account. It does not change the ledger."
+      intro="The first choice sets new lines, if no user, rule or register item sets them. The second choice tells the report what to do with the Shared amounts of the account. It does not change the ledger. The third choice sets the section of the income statement."
       search={search} onSearch={setSearch} placeholder="Search accounts" count={rows.length}
     >
       <PanelState isLoading={isLoading} error={error} isEmpty={rows.length === 0} emptyText="No accounts found.">
         <ul className="space-y-2">
           {rows.map((account) => (
-            <SourceRow key={account.id} title={account.account_name} detail={account.account_code}>
+            <SourceRow key={account.id} title={account.account_name} detail={account.account_code} stacked>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <SegmentSelect
                   segments={segments} noneLabel="New lines: Shared" allowShared={false} ariaLabel={`New lines of ${account.account_name}`}
@@ -120,6 +169,10 @@ export function SegmentAccountsPanel({ restaurantId, segments }: SourcePanelProp
                   segments={segments} noneLabel="Divide by sales" allowShared={false} ariaLabel={`Shared amounts of ${account.account_name}`}
                   value={account.shared_segment_id}
                   onChange={(segmentId) => setAccount.mutate({ id: account.id, shared_segment_id: segmentId ?? null })}
+                />
+                <SectionSelect
+                  accountName={account.account_name} value={account.report_section}
+                  onChange={(section) => setAccount.mutate({ id: account.id, report_section: section })}
                 />
               </div>
             </SourceRow>

@@ -118,6 +118,7 @@ export function useAssetDepreciation({ assetId }: UseAssetDepreciationOptions) {
       queryClient.invalidateQueries({ queryKey: ['asset-depreciation-history', assetId] });
       queryClient.invalidateQueries({ queryKey: ['assets', restaurantId] });
       queryClient.invalidateQueries({ queryKey: ['journal-entries'] });
+      queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
 
       toast({
         title: 'Depreciation Posted',

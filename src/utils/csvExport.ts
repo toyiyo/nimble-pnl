@@ -36,6 +36,11 @@ export const exportToCSV = (options: CSVExportOptions): void => {
     ? Papa.unparse({ fields: headers, data: (csvData as Record<string, any>[]).map(r => headers.map(h => r[h])) })
     : Papa.unparse(csvData);
   
+  downloadCsvText(csv, filename);
+};
+
+/** Download CSV text as a file. */
+export const downloadCsvText = (csv: string, filename: string): void => {
   // Add BOM for better Excel compatibility
   const csvWithBOM = '\uFEFF' + csv;
   const blob = new Blob([csvWithBOM], { type: "text/csv;charset=utf-8;" });

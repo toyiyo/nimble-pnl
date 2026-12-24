@@ -11835,10 +11835,6 @@ export type Database = {
         Args: { p_restaurant_id: string; p_user_id: string }
         Returns: number
       }
-      assert_restaurant_member: {
-        Args: { p_restaurant_id: string }
-        Returns: undefined
-      }
       assign_membership_role: {
         Args: { p_membership_id: string; p_role: string; p_role_id?: string }
         Returns: undefined
@@ -11878,6 +11874,7 @@ export type Database = {
         }
         Returns: string
       }
+      backfill_bank_transaction_journal_entries: { Args: never; Returns: Json }
       backfill_employee_availability_local: { Args: never; Returns: number }
       backfill_user_restaurants_role_id: { Args: never; Returns: undefined }
       bank_reauth_cohort_a_candidates: {
@@ -11926,7 +11923,6 @@ export type Database = {
           p_category_id: string
           p_restaurant_id: string
           p_skip_rebuild?: boolean
-          p_source?: string
           p_transaction_ids: string[]
         }
         Returns: Json
@@ -12403,10 +12399,6 @@ export type Database = {
         Args: { p_restaurant_id: string; p_transaction_id: string }
         Returns: Json
       }
-      delete_connected_bank_data: {
-        Args: { p_connected_bank_id: string; p_limit?: number }
-        Returns: Json
-      }
       delete_schedule_plan_template: {
         Args: { p_restaurant_id: string; p_template_id: string }
         Returns: undefined
@@ -12867,6 +12859,18 @@ export type Database = {
           section: string
         }[]
       }
+      get_income_statement_accounts: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          amount_sign: number
+          is_active: boolean
+          line_order: number
+          section: string
+        }[]
+      }
       get_inventory_usage_by_day: {
         Args: {
           p_end_date: string
@@ -12937,16 +12941,15 @@ export type Database = {
         }
         Returns: string
       }
-      get_ledger_check: {
-        Args: { p_restaurant_id: string }
-        Returns: {
-          amount: number
-          bank_transaction_id: string
-          description: string
-          entry_date: string
-          issue: string
-          journal_entry_id: string
-        }[]
+      get_ledger_expense_health: {
+        Args: {
+          p_connected_bank_id?: string
+          p_end: string
+          p_fee_patterns: string[]
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: Json
       }
       get_monthly_sales_metrics: {
         Args: {
@@ -13394,16 +13397,8 @@ export type Database = {
         Args: { p_capability?: string; p_restaurant_id: string }
         Returns: undefined
       }
-      ledger_assert_cash_account: {
-        Args: { p_restaurant_id: string }
-        Returns: undefined
-      }
       ledger_assert_open_date: {
         Args: { p_date: string; p_restaurant_id: string }
-        Returns: undefined
-      }
-      ledger_assert_owner: {
-        Args: { p_restaurant_id: string }
         Returns: undefined
       }
       ledger_assert_report: {
@@ -13430,22 +13425,7 @@ export type Database = {
         Args: { p_override: string; p_subtype: string; p_type: string }
         Returns: string
       }
-      ledger_category_lines: {
-        Args: {
-          p_amount: number
-          p_parts: Json
-          p_restaurant_id: string
-          p_rule_id?: string
-          p_transaction_id?: string
-        }
-        Returns: Json
-      }
-      ledger_check_entry: { Args: { p_entry_id: string }; Returns: undefined }
       ledger_entry_is_clean: { Args: { p_entry_id: string }; Returns: boolean }
-      ledger_expected_parts: {
-        Args: { p_transaction_id: string }
-        Returns: Json
-      }
       ledger_fiscal_year_start: {
         Args: { p_date: string; p_restaurant_id: string }
         Returns: string
@@ -13453,10 +13433,6 @@ export type Database = {
       ledger_income_section: {
         Args: { p_override: string; p_subtype: string; p_type: string }
         Returns: string
-      }
-      ledger_keep_split_brands: {
-        Args: { p_parts: Json; p_transaction_id: string }
-        Returns: Json
       }
       ledger_lock_bank_lines: {
         Args: { p_transaction_ids: string[] }
@@ -13489,45 +13465,12 @@ export type Database = {
         }
         Returns: string
       }
-      ledger_reverse_bank_lines: {
-        Args: {
-          p_reason: string
-          p_source?: string
-          p_transaction_ids: string[]
-        }
-        Returns: number
-      }
       ledger_reverse_legacy_entry: {
         Args: {
           p_entry_id: string
           p_reason: string
           p_skip_rebuild?: boolean
           p_source?: string
-        }
-        Returns: string
-      }
-      ledger_rule_parts: {
-        Args: { p_amount: number; p_rule: Json }
-        Returns: Json
-      }
-      ledger_set_bank_category: {
-        Args: {
-          p_category_id: string
-          p_description: string
-          p_rule_id?: string
-          p_skip_rebuild: boolean
-          p_source: string
-          p_transaction_id: string
-        }
-        Returns: Json
-      }
-      ledger_set_bank_split: {
-        Args: {
-          p_parts: Json
-          p_rule_id?: string
-          p_skip_rebuild: boolean
-          p_source: string
-          p_transaction_id: string
         }
         Returns: string
       }
@@ -13942,11 +13885,8 @@ export type Database = {
       post_asset_depreciation: {
         Args: {
           p_asset_id: string
-          p_entry_date?: string
           p_period_end: string
           p_period_start: string
-          p_skip_rebuild?: boolean
-          p_source?: string
         }
         Returns: string
       }
@@ -14133,18 +14073,6 @@ export type Database = {
           p_trade_id: string
         }
         Returns: Json
-      }
-      repair_ledger: {
-        Args: { p_confirm?: boolean; p_restaurant_id: string; p_rows: Json }
-        Returns: {
-          action: string
-          bank_transaction_id: string
-          entry_date: string
-          issues: string[]
-          journal_entry_id: string
-          lines: Json
-          result: string
-        }[]
       }
       replace_journal_entry: {
         Args: {
@@ -14537,10 +14465,6 @@ export type Database = {
         | { Args: never; Returns: boolean[] }
       trigger_square_periodic_sync: { Args: never; Returns: undefined }
       unaccent: { Args: { "": string }; Returns: string }
-      uncategorize_bank_transaction: {
-        Args: { p_transaction_id: string }
-        Returns: Json
-      }
       undo_template_hours_cascade: {
         Args: { p_batch_id: string; p_restaurant_id: string }
         Returns: Json

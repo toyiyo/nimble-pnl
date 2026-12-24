@@ -95,6 +95,17 @@ export async function buildSegmentIncomeStatement(
   };
 }
 
+/** get_financial_statement with by_brand: true. */
+export async function runSegmentIncomeStatementTool(
+  supabase: RpcClient, restaurantId: string, args: { start_date: string; end_date: string },
+) {
+  return {
+    ok: true as const,
+    data: await buildSegmentIncomeStatement(supabase, restaurantId, args.start_date, args.end_date),
+    evidence: [{ table: 'journal_entry_lines', summary: `Income statement by brand ${args.start_date} to ${args.end_date}` }],
+  };
+}
+
 /** Add the brand of each P&L category to bank transactions. An empty list means that nothing is posted. */
 export async function addTransactionSegments<T extends { id: string }>(
   supabase: RpcClient, restaurantId: string, transactions: T[],

@@ -888,27 +888,43 @@ END $$;
 -- fee limits.
 CREATE FUNCTION public.deposit_open_days(p_transaction_id uuid)
 RETURNS TABLE (item_id uuid, days integer, gap numeric)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT a.id, n + 1, abs(g.total * (1 - (r.fee_pct_min + r.fee_pct_max) / 200.0) - bt.amount)
-  FROM bank_transactions bt
-  JOIN sales_posting_settings s ON s.restaurant_id = bt.restaurant_id
-  JOIN deposit_match_rules r ON r.restaurant_id = bt.restaurant_id AND r.connected_bank_id = bt.connected_bank_id AND r.active
-    AND (r.descriptor_pattern IS NULL OR bt.description ~* r.descriptor_pattern)
-  JOIN deposit_match_items a ON a.rule_id = r.id AND a.restaurant_id = r.restaurant_id
-    AND a.business_date BETWEEN bt.transaction_date::date - 30 AND bt.transaction_date::date
-  CROSS JOIN generate_series(0, 2) AS n
-  CROSS JOIN LATERAL (
-    SELECT count(*) AS days, sum(b.expected_amount) AS total FROM deposit_match_items b
-    WHERE b.restaurant_id = r.restaurant_id AND b.rule_id = r.id AND b.business_date BETWEEN a.business_date AND a.business_date + n AND b.expected_amount > 0
-      AND NOT EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.item_id = b.id AND l.state = 'confirmed')) g
-  WHERE bt.id = p_transaction_id AND bt.amount > 0
-    AND a.business_date + n >= s.start_date AND g.days = n + 1
-    AND bt.transaction_date >= deposit_match_lag_window_start(a.business_date, r.lag_days_min)
-    AND bt.transaction_date < deposit_match_lag_window_end(a.business_date + n, r.lag_days_max)
-    AND CASE WHEN r.settlement = 'gross'
-          THEN abs(g.total - bt.amount) <= GREATEST(r.amount_tolerance, g.total * r.amount_tolerance_pct)
-          ELSE g.total - bt.amount BETWEEN g.total * r.fee_pct_min / 100.0 AND g.total * r.fee_pct_max / 100.0 END;
-$$;
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_txn   bank_transactions%ROWTYPE;
+  v_start date;
+  r       deposit_match_rules%ROWTYPE;
+BEGIN
+  -- Read the line and the rule first. Then the search reads the items of 30 days only.
+  SELECT * INTO v_txn FROM bank_transactions WHERE id = p_transaction_id AND amount > 0;
+  SELECT s.start_date INTO v_start FROM sales_posting_settings s WHERE s.restaurant_id = v_txn.restaurant_id;
+  IF v_start IS NULL THEN
+    RETURN;
+  END IF;
+  FOR r IN
+    SELECT * FROM deposit_match_rules x WHERE x.restaurant_id = v_txn.restaurant_id AND x.connected_bank_id = v_txn.connected_bank_id AND x.active
+      AND (x.descriptor_pattern IS NULL OR v_txn.description ~* x.descriptor_pattern)
+  LOOP
+    RETURN QUERY
+    WITH open_items AS MATERIALIZED (
+      SELECT i.id, i.business_date, i.expected_amount,
+             v_txn.transaction_date >= deposit_match_lag_window_start(i.business_date, r.lag_days_min) AS can_start,
+             v_txn.transaction_date < deposit_match_lag_window_end(i.business_date, r.lag_days_max) AS can_end
+      FROM deposit_match_items i
+      WHERE i.restaurant_id = r.restaurant_id AND i.rule_id = r.id AND i.expected_amount > 0
+        AND i.business_date BETWEEN v_txn.transaction_date::date - 30 AND v_txn.transaction_date::date + 2
+        AND NOT EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.item_id = i.id AND l.state = 'confirmed')
+    )
+    SELECT a.id, n + 1, abs(g.total * (1 - (r.fee_pct_min + r.fee_pct_max) / 200.0) - v_txn.amount)
+    FROM open_items a
+    CROSS JOIN generate_series(0, 2) AS n
+    CROSS JOIN LATERAL (SELECT count(*) AS n_days, sum(b.expected_amount) AS total, bool_or(b.can_end AND b.business_date = a.business_date + n) AS can_end
+                        FROM open_items b WHERE b.business_date BETWEEN a.business_date AND a.business_date + n) g
+    WHERE a.can_start AND g.can_end AND g.n_days = n + 1 AND a.business_date + n >= v_start
+      AND CASE WHEN r.settlement = 'gross'
+            THEN abs(g.total - v_txn.amount) <= GREATEST(r.amount_tolerance, g.total * r.amount_tolerance_pct)
+            ELSE g.total - v_txn.amount BETWEEN g.total * r.fee_pct_min / 100.0 AND g.total * r.fee_pct_max / 100.0 END;
+  END LOOP;
+END $$;
 
 -- True while a deposit rule can still match this bank line. A bank rule and the AI
 -- leave it: the sale is already in the books. The owner list shows each such line.
@@ -1114,7 +1130,7 @@ $n$);
   -- A day whose card sales went away must not keep its old amount: a deposit can match it.
   PERFORM replace_in_function(f, $o$      -- Add the items that Step 1 just created in the margins.$o$, $n$      UPDATE public.deposit_match_items
       SET expected_amount = 0, parts = NULL, source_row_count = 0, computed_at = now()
-      WHERE id = ANY(v_scope_items) AND expected_amount <> 0 AND NOT (business_date = ANY(v_read_dates));
+      WHERE id = ANY(v_scope_items) AND source_row_count > 0 AND NOT (business_date = ANY(v_read_dates));
 
       -- Add the items that Step 1 just created in the margins.$n$);
   PERFORM replace_in_function(f, $o$        SELECT i.id FROM public.deposit_match_items i

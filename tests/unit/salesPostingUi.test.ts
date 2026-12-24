@@ -6,6 +6,7 @@ import {
   differenceLabel,
   SALES_DAY_STATUS_LABELS,
   type PosSalesDay,
+  depositReasonLabel,
 } from '@/lib/salesPostingUi';
 
 const day = (over: Partial<PosSalesDay>): PosSalesDay => ({
@@ -47,5 +48,22 @@ describe('salesPostingUi', () => {
     expect(differenceLabel(0)).toBe('Payments and sales agree');
     expect(differenceLabel(-40)).toBe('Payments are $40.00 less than sales');
     expect(differenceLabel(2.5)).toBe('Payments are $2.50 more than sales');
+  });
+});
+
+describe('depositReasonLabel', () => {
+  // The reasons of get_card_deposits_to_check in 20261226020400_card_deposit_posting.sql.
+  const REASONS = [
+    'reconciled', 'amount_changed', 'person_cleared', 'closed_month', 'crosses_start', 'before_start', 'source_off',
+    'account_inactive', 'suggested', 'fits_day', 'fits_days', 'next_run', 'checking', 'check_fee', 'check_match',
+    'no_account', 'error',
+  ];
+
+  it.each(REASONS)('has a text for %s', (reason) => {
+    expect(depositReasonLabel(reason)).not.toBe(reason);
+  });
+
+  it('names the account that is not active', () => {
+    expect(depositReasonLabel('account_inactive', 'Old Card Account')).toContain('(Old Card Account)');
   });
 });

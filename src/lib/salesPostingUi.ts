@@ -67,11 +67,12 @@ export const DEPOSIT_STATUS_LABELS: Record<string, string> = {
   amount_changed: 'The sales changed. Match the deposit again',
   source_off: 'The register is off, or the day waits for your choice of the register',
   person_cleared: 'A person cleared the category',
+  account_inactive: 'A card account is not active',
 };
 
 /** The reasons of get_card_deposits_to_check. */
 export const DEPOSIT_REASON_LABELS: Record<string, string> = {
-  reconciled: 'The sales changed after you reconciled this deposit. The entry did not change',
+  reconciled: 'The sales or the bank line changed after you reconciled this deposit. The entry did not change',
   amount_changed: 'The sales changed, so the deposit is no longer in the books. Match it again',
   person_cleared: 'A person cleared its category, so it does not post again',
   source_off: 'Its register is off, or the sales day waits for your choice of the register',
@@ -82,8 +83,19 @@ export const DEPOSIT_REASON_LABELS: Record<string, string> = {
   check_fee: 'The fee is outside the limits of the rule',
   check_match: 'The match does not cover the full deposit',
   no_account: 'Choose the card accounts first',
+  account_inactive: 'An account is not active. Make it active, or choose a different account on the Accounts tab',
+  fits_day: 'It fits a sales day that has no deposit yet. Confirm it, or choose a category on the Banks page',
+  fits_days: 'It fits 2 or 3 sales days together. Match it in Deposit Match, or choose a category on the Banks page',
+  next_run: 'It has its match. It posts in the next 10 minutes',
+  checking: 'It is new. The system looks for its sales day, 1 day at most',
   error: 'The last try failed. The system tries again each hour',
 };
+
+/** detail is the name of an account, or the text of an error. */
+export function depositReasonLabel(reason: string, detail?: string | null): string {
+  const label = DEPOSIT_REASON_LABELS[reason] ?? reason;
+  return detail ? `${label} (${detail})` : label;
+}
 
 /** A day with one of these statuses needs a person. */
 export const WAITING_STATUSES = ['waiting_source', 'waiting_setup', 'waiting_acceptance', 'waiting_difference', 'waiting_reconciled', 'waiting_closed_month', 'error'] as const;

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import type { useCardDepositsToCheck, useDepositsCategorizedAsSales } from '@/hooks/useSalesPosting';
 import { formatDateOnly } from '@/lib/dateOnly';
-import { DEPOSIT_REASON_LABELS, DEPOSIT_STATUS_LABELS } from '@/lib/salesPostingUi';
+import { DEPOSIT_STATUS_LABELS, depositReasonLabel } from '@/lib/salesPostingUi';
 import { formatCurrency } from '@/lib/utils';
 
 type DepositRow = NonNullable<ReturnType<typeof useDepositsCategorizedAsSales>['data']>[number];
@@ -33,6 +33,9 @@ function MoreRows({ rows }: Readonly<{ rows: { total_count: number }[] }>) {
 }
 
 function amountsOf(row: CheckRow): string | null {
+  if (row.before_start_amount && row.before_start_amount < 0) {
+    return `${formatCurrency(-row.before_start_amount)} of refunds is from before the start date`;
+  }
   if (row.before_start_amount) return `${formatCurrency(row.before_start_amount)} is for days before the start date`;
   if (row.expected_amount === null) return null;
   const expected = `Card sales now: ${formatCurrency(row.expected_amount)}`;
@@ -40,6 +43,46 @@ function amountsOf(row: CheckRow): string | null {
 }
 
 type DepositsToCheckProps = Pick<DepositsTabProps, 'canEdit' | 'isPosting' | 'onPost' | 'onConfirmMatch'> & { rows: CheckRow[] };
+
+const ACTION_CLASS = 'h-9 px-4 rounded-lg text-[13px] font-medium';
+
+type CheckActionProps = Pick<DepositsTabProps, 'isPosting' | 'onPost' | 'onConfirmMatch'> & { row: CheckRow };
+
+/** The database gives one action for each row, so each deposit that waits has a next step. */
+function CheckAction({ row, isPosting, onPost, onConfirmMatch }: Readonly<CheckActionProps>) {
+  const name = `${row.description} of ${row.entry_day}`;
+  if (row.action === 'post') {
+    return (
+      <Button
+        variant="outline"
+        className={ACTION_CLASS}
+        disabled={isPosting}
+        onClick={() => onPost([row.bank_transaction_id])}
+        aria-label={`Post ${name} as a card payout`}
+      >
+        Use as card payout
+      </Button>
+    );
+  }
+  if (row.action === 'confirm') {
+    return (
+      <Button
+        variant="outline"
+        className={ACTION_CLASS}
+        disabled={isPosting}
+        onClick={() => onConfirmMatch(row.bank_transaction_id)}
+        aria-label={`Confirm the match of ${name}`}
+      >
+        Confirm match
+      </Button>
+    );
+  }
+  return (
+    <Button asChild variant="outline" className={ACTION_CLASS}>
+      <Link to="/banking" aria-label={`Open ${name} on the Banks page`}>Open Banks page</Link>
+    </Button>
+  );
+}
 
 function DepositsToCheck({ rows, canEdit, isPosting, onPost, onConfirmMatch }: Readonly<DepositsToCheckProps>) {
   if (rows.length === 0) return null;
@@ -52,33 +95,14 @@ function DepositsToCheck({ rows, canEdit, isPosting, onPost, onConfirmMatch }: R
             <div className="min-w-0">
               <p className="text-[14px] font-medium text-foreground truncate">{row.description}</p>
               <p className="text-[13px] text-muted-foreground">
-                {formatDateOnly(row.entry_day, 'MMM d, yyyy')} · {DEPOSIT_REASON_LABELS[row.reason] ?? row.reason}
+                {formatDateOnly(row.entry_day, 'MMM d, yyyy')} · {depositReasonLabel(row.reason, row.detail)}
               </p>
               {amountsOf(row) && <p className="text-[13px] text-muted-foreground">{amountsOf(row)}</p>}
             </div>
             <div className="flex items-center gap-3 shrink-0">
               <span className="text-[14px] font-medium text-foreground">{formatCurrency(row.amount)}</span>
-              {canEdit && row.reason === 'person_cleared' && (
-                <Button
-                  variant="outline"
-                  className="h-9 px-4 rounded-lg text-[13px] font-medium"
-                  disabled={isPosting}
-                  onClick={() => onPost([row.bank_transaction_id])}
-                  aria-label={`Post ${row.description} of ${row.entry_day} as a card payout`}
-                >
-                  Use as card payout
-                </Button>
-              )}
-              {canEdit && row.reason === 'suggested' && (
-                <Button
-                  variant="outline"
-                  className="h-9 px-4 rounded-lg text-[13px] font-medium"
-                  disabled={isPosting}
-                  onClick={() => onConfirmMatch(row.bank_transaction_id)}
-                  aria-label={`Confirm the match of ${row.description} of ${row.entry_day}`}
-                >
-                  Confirm match
-                </Button>
+              {canEdit && (
+                <CheckAction row={row} isPosting={isPosting} onPost={onPost} onConfirmMatch={onConfirmMatch} />
               )}
             </div>
           </li>

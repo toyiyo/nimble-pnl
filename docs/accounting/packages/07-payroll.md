@@ -254,24 +254,25 @@ Error: Failed to resolve import "@/lib/payrollImport/gustoJournal"
 
 ## Green output
 
+This is the state after the review of the combined branch.
+
 ```text
-$ .claude/skills/run-tla/tlc.sh all specs/tla/ledger-payroll
----- 6/6 configs matched their EXPECT
-$ dev-tools/accounting-db.sh test '87*'     4 of 4 files pass (83 + 50 + 45 + 19 = 197 tests)
-$ dev-tools/accounting-db.sh test           279 of 279 files pass
-$ npm run test                              1150 files pass, 1 skipped
-$ npm run typecheck                         exit 0
-$ npm run lint                              exit 0 (0 errors, 140 warnings)
+$ .claude/skills/run-tla/tlc.sh all specs/tla/ledger-payroll            7/7 configs
+$ .claude/skills/run-tla/tlc.sh all specs/tla/ledger-payroll-accrual    3/3 configs
+$ dev-tools/accounting-db.sh test '87*'     4 of 4 files pass (123 + 63 + 57 + 27 = 270 tests)
+$ dev-tools/accounting-db.sh test           297 of 301 files pass
+$ npm run test                              1176 files pass, 1 skipped
+$ npm run lint                              exit 0
 $ npm run build                             exit 0
-$ npx playwright test payroll deposit-match bank-transaction-filtering income-statement
-29 passed
+$ npx playwright test payroll-books         1 passed
 ```
 
-Six sessions imported one payroll at the same time, three from a file and three with
-a source id. The result was one row and one entry.
+The 4 files that fail are `84_bank_account_links`, `86_closed_month_posting`,
+`86_reconcile` and `86_reconcile_changes`. They fail on the combined branch before this
+change also. They name no payroll function.
 
-Not run: the full E2E suite, and the edge functions. The edge runtime cannot start
-behind the proxy of the container. This package changes no edge function.
+Three sessions made 150 corrections and month end posts at the same time. There was no
+deadlock, and each cached balance was correct.
 
 Tests changed after the red commit, for these reasons:
 

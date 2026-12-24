@@ -40,7 +40,8 @@ CREATE TABLE public.tax_package_pages (
 ALTER TABLE public.tax_packages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tax_package_pages ENABLE ROW LEVEL SECURITY;
 -- A page has the statements, so it needs both capabilities. The loans and the
--- reconciliations also need view:transactions, as on their own pages.
+-- reconciliations also need view:transactions, and the equipment needs
+-- view:assets, as on their own pages.
 CREATE POLICY "Tax package users view packages" ON public.tax_packages FOR SELECT TO authenticated
   USING (public.user_has_capability(restaurant_id, 'view:tax_package')
      AND public.user_has_capability(restaurant_id, 'view:financial_statements'));
@@ -48,7 +49,8 @@ CREATE POLICY "Tax package users view pages" ON public.tax_package_pages FOR SEL
   USING (public.user_has_capability(restaurant_id, 'view:tax_package')
      AND public.user_has_capability(restaurant_id, 'view:financial_statements')
      AND (section NOT IN ('loans', 'bank_reconciliations')
-          OR public.user_has_capability(restaurant_id, 'view:transactions')));
+          OR public.user_has_capability(restaurant_id, 'view:transactions'))
+     AND (section <> 'equipment' OR public.user_has_capability(restaurant_id, 'view:assets')));
 REVOKE ALL ON public.tax_packages, public.tax_package_pages FROM anon, authenticated;
 GRANT SELECT ON public.tax_packages, public.tax_package_pages TO authenticated;
 
@@ -57,34 +59,29 @@ GRANT SELECT ON public.tax_packages, public.tax_package_pages TO authenticated;
 -- different snapshot.
 -- ---------------------------------------------------------------------------
 
--- Equipment at p_end. assets.accumulated_depreciation is the value of the
--- current day, so the depreciation comes from the schedule.
+-- Equipment at p_end, from the asset register of package 8. The register has the
+-- depreciation from before the first month in the app, and the schedule does not.
 CREATE FUNCTION public.tax_package_equipment(p_restaurant_id uuid, p_start date, p_end date)
 RETURNS TABLE (line_order int, line_type text, asset_id uuid, asset_name text, category text, serial_number text,
                purchase_date date, useful_life_months int, salvage_value numeric, disposal_date date,
                purchase_cost numeric, depreciation_in_period numeric, accumulated_depreciation numeric, net_book_value numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  WITH s0 AS (
-    SELECT s.id, s.name, s.category, s.serial_number, s.purchase_date, s.useful_life_months, s.salvage_value,
-           CASE WHEN s.disposal_date <= p_end THEN s.disposal_date END AS disposal_date, s.purchase_cost AS cost,
-           COALESCE(sum(d.depreciation_amount) FILTER (WHERE d.period_end_date >= p_start), 0) AS in_period,
-           COALESCE(sum(d.depreciation_amount), 0) AS accumulated
-    FROM assets s
-    LEFT JOIN asset_depreciation_schedule d ON d.asset_id = s.id AND d.period_end_date <= p_end
-    WHERE s.restaurant_id = p_restaurant_id AND s.purchase_date <= p_end
-      AND (s.disposal_date IS NULL OR s.disposal_date >= p_start)
-    GROUP BY s.id
-  ), a AS (
+  WITH a AS (
     -- Equipment that the restaurant disposed of has no book value at p_end.
-    SELECT s0.*, CASE WHEN s0.disposal_date IS NULL THEN s0.cost - s0.accumulated ELSE 0 END AS book FROM s0
+    SELECT g.*, s.serial_number, g.accumulated_depreciation - COALESCE(b.accumulated_depreciation, 0) AS in_period,
+           CASE WHEN g.is_disposed THEN 0 ELSE g.net_value END AS book
+    FROM get_asset_register(p_restaurant_id, p_end) g
+    JOIN assets s ON s.id = g.asset_id
+    LEFT JOIN get_asset_register(p_restaurant_id, p_start - 1) b ON b.asset_id = g.asset_id
+    WHERE g.is_disposed IS NOT TRUE OR g.disposal_date >= p_start
   )
-  SELECT (row_number() OVER (ORDER BY a.purchase_date, a.name, a.id))::int, 'asset'::text, a.id, a.name, a.category,
-         a.serial_number, a.purchase_date, a.useful_life_months, a.salvage_value, a.disposal_date,
-         a.cost, a.in_period, a.accumulated, a.book
+  SELECT (row_number() OVER (ORDER BY a.purchase_date, a.asset_name, a.asset_id))::int, 'asset'::text, a.asset_id, a.asset_name,
+         a.category, a.serial_number, a.purchase_date, a.useful_life_months, a.salvage_value, a.disposal_date,
+         a.cost, a.in_period, a.accumulated_depreciation, a.book
   FROM a
   UNION ALL
   SELECT count(*)::int + 1, 'total', NULL, 'Total', NULL, NULL, NULL, NULL, NULL, NULL,
-         sum(a.cost), sum(a.in_period), sum(a.accumulated), sum(a.book)
+         sum(a.cost), sum(a.in_period), sum(a.accumulated_depreciation), sum(a.book)
   FROM a HAVING count(*) > 0
   ORDER BY 1;
 $$;
@@ -100,11 +97,6 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' 
 DECLARE
   v_rows jsonb;
 BEGIN
-  IF (SELECT count(DISTINCT proname) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
-      AND proname IN ('get_loans', 'get_loan_activity')) < 2 THEN
-    RETURN QUERY SELECT false, 'The app has no loan register yet'::text, '[]'::jsonb;
-    RETURN;
-  END IF;
   -- A custom role can have the tax package and not the transactions.
   IF auth.uid() IS NOT NULL AND NOT user_has_capability(p_restaurant_id, 'view:transactions') THEN
     RETURN QUERY SELECT false, 'The user who made the package cannot view the transactions'::text, '[]'::jsonb;
@@ -159,10 +151,6 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' 
 DECLARE
   v_rows jsonb;
 BEGIN
-  IF to_regclass('public.bank_reconciliations') IS NULL THEN
-    RETURN QUERY SELECT false, 'The app has no bank reconciliation reports yet'::text, '[]'::jsonb;
-    RETURN;
-  END IF;
   -- A custom role can have the tax package and not the transactions.
   IF auth.uid() IS NOT NULL AND NOT user_has_capability(p_restaurant_id, 'view:transactions') THEN
     RETURN QUERY SELECT false, 'The user who made the package cannot view the transactions'::text, '[]'::jsonb;
@@ -211,6 +199,9 @@ CREATE FUNCTION public.tax_package_build(p_restaurant_id uuid, p_start date, p_e
 RETURNS TABLE (section_order int, section text, is_available boolean, reason text, page int, rows jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 #variable_conflict use_column
+DECLARE
+  -- A custom role can have the tax package and not the equipment.
+  v_assets boolean := auth.uid() IS NULL OR user_has_capability(p_restaurant_id, 'view:assets');
 BEGIN
   RETURN QUERY
   -- get_general_ledger can have a row limit. Ask for all rows, then use the
@@ -242,11 +233,13 @@ BEGIN
     UNION ALL
     SELECT 8, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_tax_line_report(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
     UNION ALL
-    SELECT 9, r.ordinality, to_jsonb(r) - 'ordinality' FROM tax_package_equipment(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
+    SELECT 9, r.ordinality, to_jsonb(r) - 'ordinality' FROM (SELECT WHERE v_assets) c
+    CROSS JOIN LATERAL tax_package_equipment(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
   ), paged AS (
     SELECT o, ((n - 1) / 1000)::int AS page, jsonb_agg(v ORDER BY n) AS rows FROM raw GROUP BY 1, 2
   )
-  SELECT s.o, s.section, true, ''::text, COALESCE(p.page, 0), COALESCE(p.rows, '[]'::jsonb)
+  SELECT s.o, s.section, s.o <> 9 OR v_assets,
+         CASE WHEN s.o <> 9 OR v_assets THEN '' ELSE 'The user who made the package cannot view the equipment' END, COALESCE(p.page, 0), COALESCE(p.rows, '[]'::jsonb)
   FROM (VALUES (1, 'adjusted_trial_balance'), (2, 'trial_balance'), (3, 'income_statement'), (4, 'balance_sheet'),
                (5, 'cash_flow'), (6, 'general_ledger'), (7, 'sales_tax'), (8, 'tax_lines'), (9, 'equipment')) s(o, section)
   LEFT JOIN paged p ON p.o = s.o

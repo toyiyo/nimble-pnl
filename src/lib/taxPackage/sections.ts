@@ -176,6 +176,6 @@ export function cellText(row: ReportRow, column: ReportColumn): string {
 /** The policy of tax_package_pages refuses the hidden sections, so show why. */
 export function visibleManifest(header: TaxPackageHeader, hidden: readonly TaxSectionKey[]): TaxPackageHeader['manifest'] {
   return header.manifest.map((entry) => (hidden.includes(entry.section)
-    ? { ...entry, status: 'not_available', reason: 'You cannot view the transactions', page_count: 0, row_count: 0 }
+    ? { ...entry, status: 'not_available', reason: `You cannot view the ${entry.section === 'equipment' ? 'equipment' : 'transactions'}`, page_count: 0, row_count: 0 }
     : entry));
 }

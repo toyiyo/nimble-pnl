@@ -1,6 +1,6 @@
 -- The stored tax package. Criteria 1, 2, 4, 5 and 7 of docs/accounting/packages/11-tax-package.md.
 BEGIN;
-SELECT plan(56);
+SELECT plan(58);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('91500000-0000-0000-0000-000000000001', 'package-owner@example.com'),
@@ -51,6 +51,9 @@ INSERT INTO asset_depreciation_schedule (asset_id, restaurant_id, period_start_d
 
 INSERT INTO assets (restaurant_id, name, category, purchase_date, purchase_cost, unit_cost, quantity, salvage_value, useful_life_months, status, disposal_date) VALUES
   ('91500000-0000-0000-0000-0000000000a1', 'Sold Fryer', 'Kitchen Equipment', '2024-01-01', 800, 800, 1, 0, 60, 'disposed', '2025-06-30');
+-- Depreciation from before the first month in the app. The schedule does not have it.
+INSERT INTO assets (restaurant_id, name, category, purchase_date, purchase_cost, unit_cost, quantity, salvage_value, useful_life_months, accumulated_depreciation) VALUES
+  ('91500000-0000-0000-0000-0000000000a1', 'Old Walk-in', 'Kitchen Equipment', '2022-01-01', 6000, 6000, 1, 0, 60, 2400);
 
 SELECT pg_temp.act_as(2);
 CREATE TEMP TABLE p AS SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') AS id;
@@ -83,12 +86,19 @@ SELECT is((SELECT jsonb_build_object('i', (SELECT jsonb_agg(r) FROM pg_temp.rows
    FROM get_financial_statements('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') f), 'the four statements equal the statements page');
 
 -- Equipment at the end of the year, not at the current day
-SELECT is((SELECT count(*) FROM pg_temp.rows('equipment') r WHERE r->>'line_type' = 'asset')::int, 2, 'equipment from the next year is not in the list');
+SELECT is((SELECT count(*) FROM pg_temp.rows('equipment') r WHERE r->>'line_type' = 'asset')::int, 3, 'equipment from the next year is not in the list');
 SELECT is((SELECT concat_ws('|', round((r->>'purchase_cost')::numeric, 2), round((r->>'depreciation_in_period')::numeric, 2), round((r->>'accumulated_depreciation')::numeric, 2), round((r->>'net_book_value')::numeric, 2))
   FROM pg_temp.rows('equipment') r WHERE r->>'asset_name' = 'Test Oven'), '1200.00|500.00|1100.00|100.00', 'the depreciation is the sum of the schedule up to the end of the year');
 
 SELECT is((SELECT concat_ws('|', r->>'disposal_date', round((r->>'depreciation_in_period')::numeric, 2), round((r->>'net_book_value')::numeric, 2)) FROM pg_temp.rows('equipment') r WHERE r->>'asset_name' = 'Sold Fryer'),
   '2025-06-30|0.00|0.00', 'equipment that the restaurant disposed of has no book value');
+SELECT is((SELECT concat_ws('|', round((r->>'depreciation_in_period')::numeric, 2), round((r->>'accumulated_depreciation')::numeric, 2), round((r->>'net_book_value')::numeric, 2)) FROM pg_temp.rows('equipment') r WHERE r->>'asset_name' = 'Old Walk-in'),
+  '0.00|2400.00|3600.00', 'the depreciation from before the app is in the total to date, and not in the period');
+SELECT is((SELECT string_agg(g.asset_name, ', ') FROM get_asset_register('91500000-0000-0000-0000-0000000000a1', '2025-12-31') g
+  FULL JOIN (SELECT r FROM pg_temp.rows('equipment') r WHERE r->>'line_type' = 'asset') p ON (p.r->>'asset_id')::uuid = g.asset_id
+  WHERE (g.cost, g.accumulated_depreciation, CASE WHEN g.is_disposed THEN 0 ELSE g.net_value END)
+    IS DISTINCT FROM ((p.r->>'purchase_cost')::numeric, (p.r->>'accumulated_depreciation')::numeric, (p.r->>'net_book_value')::numeric)),
+  NULL, 'the equipment section and the asset register agree');
 
 -- Not available
 SELECT is((SELECT count(*) FROM tax_packages t, jsonb_array_elements(t.manifest) m WHERE t.id = (SELECT id FROM p) AND m->>'section' IN ('loans','bank_reconciliations'))::int, 2, 'loans and bank reconciliations are in the manifest');
@@ -180,7 +190,7 @@ INSERT INTO user_restaurants (user_id, restaurant_id, role, role_id) VALUES ('91
 GRANT SELECT ON acc TO authenticated;
 SELECT pg_temp.act_as(5);
 SET LOCAL ROLE authenticated;
-SELECT is((SELECT string_agg(section, ' ' ORDER BY section) FROM tax_package_pages WHERE package_id = (SELECT id FROM acc) AND section IN ('loans','bank_reconciliations','trial_balance')), 'trial_balance', 'a user with no view:transactions does not read the loans and the reconciliations');
+SELECT is((SELECT string_agg(section, ' ' ORDER BY section) FROM tax_package_pages WHERE package_id = (SELECT id FROM acc) AND section IN ('equipment','loans','bank_reconciliations','trial_balance')), 'trial_balance', 'a user with no view:transactions and no view:assets does not read the loans and the reconciliations');
 SET LOCAL ROLE postgres;
 SELECT pg_temp.act_as(1);
 

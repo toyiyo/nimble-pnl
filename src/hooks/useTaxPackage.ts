@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { buildArchiveInWorker, loadTaxPackage, saveFile } from '@/lib/taxPackage/download';
+import type { Capability } from '@/lib/permissions/types';
 import type { ReportRow, StoredTaxPackage, TaxPackageHeader, TaxPackagePage, TaxSectionKey } from '@/lib/taxPackage/types';
 
 const STALE_TIME = 30_000;
@@ -176,9 +177,13 @@ export async function fetchTaxPage(packageId: string, section: TaxSectionKey, pa
 
 export type DownloadState = { step: 'idle' } | { step: 'read'; done: number; total: number } | { step: 'files' };
 
-/** The sections that need view:transactions, as in the policy of tax_package_pages. */
-export const TRANSACTION_SECTIONS: readonly TaxSectionKey[] = ['loans', 'bank_reconciliations'];
-export const NO_HIDDEN_SECTIONS: readonly TaxSectionKey[] = [];
+/** The sections that need one more right, as in the policy of tax_package_pages. */
+export function hiddenTaxSections(hasCapability: (capability: Capability) => boolean): TaxSectionKey[] {
+  return [
+    ...(hasCapability('view:assets') ? [] : ['equipment' as const]),
+    ...(hasCapability('view:transactions') ? [] : ['loans' as const, 'bank_reconciliations' as const]),
+  ];
+}
 
 /** Get the pages, make the files in the worker and save the ZIP file. */
 export function useTaxPackageDownload() {

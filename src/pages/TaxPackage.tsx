@@ -16,7 +16,8 @@ import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 import { useTaxLineDrafts } from '@/hooks/useTaxLineDrafts';
-import { NO_HIDDEN_SECTIONS, TRANSACTION_SECTIONS, useSaveTaxLine, useTaxPackageDownload, type TaxPeriod } from '@/hooks/useTaxPackage';
+import { hiddenTaxSections, useSaveTaxLine, useTaxPackageDownload, type TaxPeriod } from '@/hooks/useTaxPackage';
+import type { TaxSectionKey } from '@/lib/taxPackage/types';
 
 const TABS = [
   ['package', 'Package'], ['reports', 'Reports'], ['ledger', 'Ledger'], ['tax-lines', 'Tax lines'], ['sales-tax', 'Sales tax'], ['history', 'History'],
@@ -29,9 +30,10 @@ interface TaxPackageTabsProps {
   canEditLines: boolean;
   canViewTransactions: boolean;
   isOwner: boolean;
+  hiddenSections: readonly TaxSectionKey[];
 }
 
-function TaxPackageTabs({ restaurantId, canEditLines, canViewTransactions, isOwner }: TaxPackageTabsProps) {
+function TaxPackageTabs({ restaurantId, canEditLines, canViewTransactions, isOwner, hiddenSections }: TaxPackageTabsProps) {
   const [params, setParams] = useSearchParams();
   const { today } = useRestaurantClock();
   const thisYear = Number(today.slice(0, 4));
@@ -86,7 +88,7 @@ function TaxPackageTabs({ restaurantId, canEditLines, canViewTransactions, isOwn
             period={period}
             downloadState={downloadState}
             onDownload={download}
-            hiddenSections={canViewTransactions ? NO_HIDDEN_SECTIONS : TRANSACTION_SECTIONS}
+            hiddenSections={hiddenSections}
             canLock={isOwner}
           />
         </TabsContent>
@@ -124,6 +126,7 @@ export default function TaxPackage() {
         canEditLines={hasCapability('edit:tax_line_map')}
         canViewTransactions={hasCapability('view:transactions')}
         isOwner={role === 'owner'}
+        hiddenSections={hiddenTaxSections(hasCapability)}
       />
     );
   }

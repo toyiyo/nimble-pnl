@@ -178,6 +178,8 @@ switch for each register. A register that is off reverses its old entries. A new
 - **A choice of a person.** When a person clears the category, or `automation_hold` is set, cron leaves the line. The list shows it with a button.
 - **The register choice.** A deposit does not post when its register is off, or when its day waits for the choice. When the
   sales day reverses, the deposit reverses too.
+- **A suggested match.** When more than one match is possible, the deposit waits. Deposit Match has no button to confirm it, so the
+  list has one (`confirm_card_deposit_match`). The link becomes manual, and a later refresh keeps it.
 - **What cron reads.** Triggers set `needs_check` when the match, the sales day or the bank line changes. Cron reads only these rows.
 - A bank rule and the AI leave a line that fits an open sales day, or that no refresh read yet (1 day at most). They
   also leave a line whose entry reversed. A line for days before the start does not wait. When the wait ends, the refresh clears
@@ -479,7 +481,7 @@ Tests that changed, with the reason:
 
 Models: `specs/tla/ledger-card-deposit` 13 of 13 and `specs/tla/ledger-sales-day` 9 of 9 configs as expected.
 
-Red: 27 tests of `82_card_deposit_review` failed on the old code, and 2 stopped with an error. Green: 36 of 36.
+Red: 27 tests of `82_card_deposit_review` failed on the old code, and 2 stopped with an error. Green: 44 of 44.
 
 | Check with real sessions | Old code | New code |
 |---|---|---|

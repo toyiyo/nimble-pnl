@@ -72,6 +72,7 @@ The kernel also checks `edit:transactions`. The wrapper can require more.
 | `LG062` | The bank has no ledger account of its own (package 6) |
 | `LG063` | The reconciliation is in the wrong state (package 6) |
 | `LG064` | The reconciliation difference is not 0.00 (package 6) |
+| `LG065` | The months must close or reopen in order (package 6) |
 | `42501` | The caller has no access |
 
 **Lock order:** source row, period, reference, entry row, account rows. Sort
@@ -146,8 +147,9 @@ must show a warning for a blocked account.
 
 - Package 6 ships a trigger that calls `ledger_assert_open_date` for direct writes
   to `journal_entries` and `journal_entry_lines`. No other package adds one.
-- Months close in order. A month closes only when each earlier month with entries
-  is closed. A month reopens only when each later month is open.
+- Months close in order. A month closes only when each earlier month with entries,
+  or with bank lines that have no category, is closed. The first close also closes
+  the empty days before it. An older opening balance then needs a reopen. A month reopens only when each later month is open.
 - `ledger_close_check_payroll` (package 7) and `ledger_close_check_depreciation`
   (package 8) take `(p_restaurant_id uuid, p_start date, p_end date)`. They return
   one row `(check_key text, status text, count integer, detail text)`. `status` is
@@ -204,8 +206,10 @@ reverses each active entry of a bank line. This includes the older
   from NULL to the reversal. No code deletes ledger rows.
 - Package 5 makes `journal_entry_lines_account_id_fkey` deferred. No other package
   changes that key.
-- Triggers of package 5 log `categorized` on bank lines, and `closed` and `reopened`
-  on fiscal periods. Do not log these events again.
+- A trigger of package 5 logs `categorized` on bank lines. Do not log it again.
+- `close_fiscal_month` and `reopen_fiscal_month` (package 6) log `closed` and
+  `reopened`, one row for each month, with the reason. Only they write
+  `fiscal_periods`. No trigger logs these events.
 - A new posting function needs one row in `pg_temp.cases` in
   `supabase/tests/86_closed_month_posting.test.sql`.
 

@@ -10,6 +10,7 @@ import { IncomeStatement } from '@/components/financial-statements/IncomeStateme
 import { BalanceSheet } from '@/components/financial-statements/BalanceSheet';
 import { CashFlowStatement } from '@/components/financial-statements/CashFlowStatement';
 import { TrialBalance } from '@/components/financial-statements/TrialBalance';
+import { LedgerCheckDialog } from '@/components/accounting/LedgerCheckDialog';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
 import { addMonths, startOfMonth, endOfMonth } from 'date-fns';
 import { useReconcileBalances } from '@/hooks/useReconcileBalances';
@@ -131,6 +132,9 @@ const FinancialStatements = () => {
                 <RefreshCw className={`h-4 w-4 mr-2 ${isReconciling ? 'animate-spin' : ''}`} />
                 Rebuild Balances
               </Button>
+              {selectedRestaurant.role === 'owner' && (
+                <LedgerCheckDialog restaurantId={selectedRestaurant.restaurant_id} />
+              )}
               
               {check?.has_violation && (
                 <Button

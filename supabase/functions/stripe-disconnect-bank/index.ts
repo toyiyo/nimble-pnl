@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import Stripe from 'https://esm.sh/stripe@14.21.0?target=deno';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 import { parseDisconnectBankInput, recordBankDisconnectEvent } from '../_shared/disconnectBankInput.ts';
+import { deleteBankData } from '../_shared/accounting/deleteBankData.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -10,7 +11,7 @@ const corsHeaders = {
 
 interface DisconnectBankRequest {
   bankId: string;
-  deleteData?: boolean; // Whether to delete transactions and journal entries
+  deleteData?: boolean; // Delete the transactions and reverse their ledger entries
   reason?: string;
   reasonText?: string;
   recordEvent?: boolean;
@@ -151,82 +152,9 @@ serve(async (req) => {
         try {
           logStep("Starting background deletion");
 
-          // First, get all transaction IDs for this bank
-          const { data: transactions, error: txFetchError } = await supabaseClient
-            .from('bank_transactions')
-            .select('id')
-            .eq('connected_bank_id', bankId);
-
-          if (txFetchError) {
-            logStep("Error fetching transaction IDs", { error: txFetchError.message });
-            return;
-          }
-
-          const transactionIds = transactions?.map(tx => tx.id) || [];
-          logStep("Found transactions to delete", { count: transactionIds.length });
-
-          // Only proceed with deletions if there are transactions
-          if (transactionIds.length > 0) {
-            // Delete journal entries associated with bank transactions
-            const { error: journalDeleteError } = await supabaseClient
-              .from('journal_entries')
-              .delete()
-              .eq('reference_type', 'bank_transaction')
-              .in('reference_id', transactionIds);
-
-            if (journalDeleteError) {
-              logStep("Error deleting journal entries", { error: journalDeleteError.message });
-            } else {
-              logStep("Journal entries deleted");
-            }
-
-            // Delete transaction splits
-            const { error: splitsDeleteError } = await supabaseClient
-              .from('bank_transaction_splits')
-              .delete()
-              .in('transaction_id', transactionIds);
-
-            if (splitsDeleteError) {
-              logStep("Error deleting transaction splits", { error: splitsDeleteError.message });
-            } else {
-              logStep("Transaction splits deleted");
-            }
-          }
-
-          // Delete bank transactions
-          const { error: transactionsDeleteError } = await supabaseClient
-            .from('bank_transactions')
-            .delete()
-            .eq('connected_bank_id', bankId);
-
-          if (transactionsDeleteError) {
-            logStep("Error deleting bank transactions", { error: transactionsDeleteError.message });
-          } else {
-            logStep("Bank transactions deleted");
-          }
-
-          // Delete bank account balances
-          const { error: balancesDeleteError } = await supabaseClient
-            .from('bank_account_balances')
-            .delete()
-            .eq('connected_bank_id', bankId);
-
-          if (balancesDeleteError) {
-            logStep("Error deleting balances", { error: balancesDeleteError.message });
-          } else {
-            logStep("Bank account balances deleted");
-          }
-
-          // Rebuild account balances to reflect deleted journal entries
-          const { error: rebuildError } = await supabaseClient.rpc('rebuild_account_balances', {
-            p_restaurant_id: bank.restaurant_id
-          });
-
-          if (rebuildError) {
-            logStep("Error rebuilding account balances", { error: rebuildError.message });
-          } else {
-            logStep("Account balances rebuilt");
-          }
+          // The SQL function reverses each ledger entry, then deletes the line.
+          const result = await deleteBankData(supabaseClient, bankId);
+          logStep("Bank data deleted", { ...result });
 
           logStep("Background deletion completed successfully");
         } catch (error) {
@@ -243,7 +171,7 @@ serve(async (req) => {
         JSON.stringify({
           eventId,
           success: true,
-          message: 'Bank disconnected. All related data is being deleted in the background.',
+          message: 'Bank disconnected. The transactions are being deleted in the background. Transactions in a closed month stay, because the books of that month are closed.',
           dataDeleted: true,
           background: true,
         }),

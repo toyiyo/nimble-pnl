@@ -93,8 +93,8 @@ export const DisconnectBankDialog = ({
             Delete all transaction data
           </Label>
           <p className="text-[13px] text-muted-foreground leading-relaxed">
-            Remove all imported transactions, journal entries, and categorizations
-            associated with this bank account from your system.
+            Delete all imported transactions and categorizations of this bank account.
+            Their ledger entries are reversed. Transactions in a closed month stay.
           </p>
         </div>
       </div>
@@ -110,7 +110,7 @@ export const DisconnectBankDialog = ({
               <p>Deleting this data will permanently remove:</p>
               <ul className="list-disc list-inside space-y-1 ml-2">
                 <li>All bank transactions imported from {bankName}</li>
-                <li>Associated journal entries and accounting records</li>
+                <li>The effect of these transactions on your books (each ledger entry is reversed)</li>
                 <li>Transaction categorizations and splits</li>
                 <li>Account balance history</li>
               </ul>

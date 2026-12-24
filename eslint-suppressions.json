@@ -69,11 +69,6 @@
       "count": 7
     }
   },
-  "src/hooks/useCashFlowStatement.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "src/hooks/useCategorizationRulesV2.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 6

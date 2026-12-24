@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { BankTransaction, useCategorizeTransaction, useDeleteTransaction } from '@/hooks/useBankTransactions';
 import { ChartAccount } from '@/hooks/useChartOfAccounts';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
-import { useReconcileTransaction, useUnreconcileTransaction } from '@/hooks/useBankReconciliation';
 import { useDateFormat } from '@/hooks/useDateFormat';
 
 export interface TransactionActionsState {
@@ -27,8 +26,6 @@ export interface TransactionComputedValues {
 export interface TransactionMutations {
   categorize: ReturnType<typeof useCategorizeTransaction>;
   deleteTransaction: ReturnType<typeof useDeleteTransaction>;
-  reconcile: ReturnType<typeof useReconcileTransaction>;
-  unreconcile: ReturnType<typeof useUnreconcileTransaction>;
 }
 
 export interface PrefilledRuleData {
@@ -69,8 +66,6 @@ export function useBankTransactionActions(
   const { selectedRestaurant } = useRestaurantContext();
   const categorize = useCategorizeTransaction();
   const deleteTransaction = useDeleteTransaction();
-  const reconcile = useReconcileTransaction();
-  const unreconcile = useUnreconcileTransaction();
   const { formatTransactionDate } = useDateFormat();
 
   // Computed values
@@ -172,8 +167,6 @@ export function useBankTransactionActions(
     mutations: {
       categorize,
       deleteTransaction,
-      reconcile,
-      unreconcile,
     },
     formatTransactionDate,
     handleQuickAccept,

@@ -2,8 +2,8 @@
  * The definitions and the gates of the web-only MCP tools.
  * Design: docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md D3.
  *
- * This file has one runtime import: `mcpWebToolLimits.ts`, which has no
- * imports. `tools-registry.ts` imports this file, and the tool modules import
+ * This file has two runtime imports: `mcpWebToolLimits.ts` and
+ * `accounting/journalEntryToolDefs.ts`, which have no runtime imports. `tools-registry.ts` imports this file, and the tool modules import
  * `tools-registry.ts`. A runtime import of a tool module here would make a
  * cycle (see `mcpScheduleWriteToolDefs.ts`).
  */
@@ -25,16 +25,19 @@ import {
   TEMPLATE_MAX_NAME,
   TRADE_STATUSES,
 } from './mcpWebToolLimits.ts';
+import { journalEntryToolDefinitions } from './accounting/journalEntryToolDefs.ts';
 
 /** A capability gate (`user_has_capability`) or a role gate (`user_restaurants.role`). */
 export type WebToolGate =
-  | { capability: 'view:scheduling' | 'edit:scheduling' | 'edit:tips' | 'view:pos_sales' }
+  | { capability: 'view:scheduling' | 'edit:scheduling' | 'edit:tips' | 'view:pos_sales' | 'view:transactions' | 'edit:transactions' }
   | { roles: readonly string[] };
 
 const VIEW_SCHEDULING: WebToolGate = { capability: 'view:scheduling' };
 const EDIT_SCHEDULING: WebToolGate = { capability: 'edit:scheduling' };
 const EDIT_TIPS: WebToolGate = { capability: 'edit:tips' };
 const VIEW_POS_SALES: WebToolGate = { capability: 'view:pos_sales' };
+const VIEW_TRANSACTIONS: WebToolGate = { capability: 'view:transactions' };
+const EDIT_TRANSACTIONS: WebToolGate = { capability: 'edit:transactions' };
 /** The roles of the `time_punches` UPDATE and DELETE policies, and of the history INSERT policy. */
 const OWNER_MANAGER: WebToolGate = { roles: ['owner', 'manager'] };
 
@@ -598,10 +601,11 @@ const ALL_DEFINITIONS: ToolDefinition[] = [
   ...EMPLOYEE_TOOL_DEFINITIONS,
   ...TIME_PUNCH_TOOL_DEFINITIONS,
   ...SHIFT_BATCH_TOOL_DEFINITIONS,
+  ...journalEntryToolDefinitions(FLOW_PROPERTIES, WRITE_STEPS),
 ];
 
 /** The tool modules. mcpWebTools.ts maps each group to the runner of its module. */
-export type WebToolGroup = 'week_template' | 'employee' | 'time_punch' | 'shift_batch' | 'tip' | 'attendance' | 'item_sales';
+export type WebToolGroup = 'week_template' | 'employee' | 'time_punch' | 'shift_batch' | 'tip' | 'attendance' | 'item_sales' | 'journal_entry';
 
 /** The one table of the web tools: the gate and the module of each tool. */
 export const WEB_TOOLS: Readonly<Record<string, { gate: WebToolGate; group: WebToolGroup }>> = {
@@ -627,6 +631,8 @@ export const WEB_TOOLS: Readonly<Record<string, { gate: WebToolGate; group: WebT
   get_attendance_exceptions: { gate: OWNER_MANAGER, group: 'attendance' },
   get_coverage_gaps: { gate: OWNER_MANAGER, group: 'attendance' },
   get_item_sales: { gate: VIEW_POS_SALES, group: 'item_sales' },
+  list_journal_entries: { gate: VIEW_TRANSACTIONS, group: 'journal_entry' },
+  create_journal_entry: { gate: EDIT_TRANSACTIONS, group: 'journal_entry' },
 };
 
 export const WEB_TOOL_GATES: Readonly<Record<string, WebToolGate>> = Object.fromEntries(
@@ -650,13 +656,14 @@ export const WEB_WRITE_TOOL_NAMES: readonly string[] = [
   'set_tip_pool_participants',
   'allocate_tips',
   'reopen_tip_split',
+  'create_journal_entry',
 ];
 
 export function isWebTool(name: string): boolean {
   return Object.prototype.hasOwnProperty.call(WEB_TOOL_GATES, name);
 }
 
-/** The roles that never see a capability-gated web tool: they hold no scheduling and no POS sales capability. */
+/** The roles that never see a capability-gated web tool: they hold no scheduling, no POS sales and no transactions capability. */
 const NO_CAPABILITY_ROLES = new Set(['staff', 'kiosk']);
 
 /** The web tool definitions that a role can see. The dispatcher checks the gate again. */

@@ -69,6 +69,8 @@ Claude ──(1) POST /functions/v1/mcp, no token──────────�
 | `approve_shift_trade`, `decline_shift_trade` | **write** | Need `edit:scheduling`. Two steps. The employees get the same notification as in the app. |
 | `cancel_shift_trade` | **write** | Needs `edit:scheduling`. Two steps. Only an open trade. The shift stays with the holder. The offerer gets a `withdrawn` notification. |
 | `set_tip_pool_participants`, `allocate_tips`, `reopen_tip_split` | **write** | Need `edit:tips`. Two steps. See "Tip tools" below. |
+| `list_journal_entries` | read | Needs `view:transactions`. Lists the entries with their lines, newest first. |
+| `create_journal_entry` | **write** | Needs `edit:transactions`. Two steps. The preview runs the checks of the ledger and posts nothing. A repeated confirm with the same `preview_token` posts one entry. |
 | `get_attendance_exceptions`, `get_coverage_gaps` | read | Owner or manager. See "Attendance reports" below. |
 
 Every tool except `list_restaurants` requires `restaurant_id`. The schema lists

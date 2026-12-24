@@ -3,7 +3,7 @@ import { BankTransaction } from "@/hooks/useBankTransactions";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Check, Edit, Trash2, FileText, Split, CheckCircle2, MoreVertical, Sparkles, Settings2 } from "lucide-react";
+import { Check, Edit, Trash2, FileText, Split, CheckCircle2, MoreVertical, Sparkles, Settings2, ArrowLeftRight, EyeOff, Undo2 } from "lucide-react";
 import { LinkedInfoResult } from "@/lib/bankTransactionLinkedInfo";
 import { BankAccountInfo } from "./BankAccountInfo";
 import { TransactionBadges } from "./TransactionBadges";
@@ -50,9 +50,11 @@ export interface MemoizedTransactionRowProps {
   onOpenSplit: (transaction: BankTransaction) => void;
   onOpenDelete: (transaction: BankTransaction) => void;
   onCreateRule: (transaction: BankTransaction) => void;
-  onReconcile: (transactionId: string) => void;
-  onUnreconcile: (transactionId: string) => void;
   onConfirmMatch: (transactionId: string, pendingOutflowId: string) => void;
+  onRecordTransfer: (transaction: BankTransaction) => void;
+  onUndoTransfer: (transactionId: string) => void;
+  onExclude: (transaction: BankTransaction) => void;
+  onUndoExclude: (transactionId: string) => void;
 }
 
 // Column widths - must match BankTransactionList header
@@ -82,9 +84,11 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
   onOpenSplit,
   onOpenDelete,
   onCreateRule,
-  onReconcile,
-  onUnreconcile,
   onConfirmMatch,
+  onRecordTransfer,
+  onUndoTransfer,
+  onExclude,
+  onUndoExclude,
 }: MemoizedTransactionRowProps) {
   const {
     isNegative,
@@ -301,6 +305,14 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
                   <Settings2 className="h-4 w-4 mr-2" />
                   Create Rule
                 </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onRecordTransfer(transaction)}>
+                  <ArrowLeftRight className="h-4 w-4 mr-2" />
+                  Record Transfer
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onExclude(transaction)}>
+                  <EyeOff className="h-4 w-4 mr-2" />
+                  Exclude
+                </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => onOpenDelete(transaction)}
                   className="text-destructive focus:text-destructive"
@@ -316,24 +328,36 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
                   <FileText className="h-4 w-4 mr-2" />
                   View Details
                 </DropdownMenuItem>
-                {transaction.is_reconciled ? (
-                  <DropdownMenuItem onClick={() => onUnreconcile(transaction.id)}>
-                    <CheckCircle2 className="h-4 w-4 mr-2 text-success" />
-                    Unreconcile
+                {!transaction.is_reconciled && (transaction.is_transfer ? (
+                  <DropdownMenuItem onClick={() => onUndoTransfer(transaction.id)}>
+                    <Undo2 className="h-4 w-4 mr-2" />
+                    Undo Transfer
                   </DropdownMenuItem>
                 ) : (
-                  <DropdownMenuItem onClick={() => onReconcile(transaction.id)}>
-                    <CheckCircle2 className="h-4 w-4 mr-2" />
-                    Mark as Reconciled
-                  </DropdownMenuItem>
-                )}
+                  <>
+                    <DropdownMenuItem onClick={() => onRecordTransfer(transaction)}>
+                      <ArrowLeftRight className="h-4 w-4 mr-2" />
+                      Record Transfer
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => onExclude(transaction)}>
+                      <EyeOff className="h-4 w-4 mr-2" />
+                      Exclude
+                    </DropdownMenuItem>
+                  </>
+                ))}
               </>
             )}
             {status === 'excluded' && (
-              <DropdownMenuItem onClick={() => onOpenDetail(transaction)}>
-                <FileText className="h-4 w-4 mr-2" />
-                View Details
-              </DropdownMenuItem>
+              <>
+                <DropdownMenuItem onClick={() => onOpenDetail(transaction)}>
+                  <FileText className="h-4 w-4 mr-2" />
+                  View Details
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onUndoExclude(transaction.id)}>
+                  <Undo2 className="h-4 w-4 mr-2" />
+                  Undo Exclude
+                </DropdownMenuItem>
+              </>
             )}
           </DropdownMenuContent>
         </DropdownMenu>

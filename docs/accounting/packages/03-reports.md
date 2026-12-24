@@ -35,7 +35,7 @@ The SQL tests are in `supabase/tests/83_ledger_reports.test.sql`.
 | 9 | A zero account is hidden. An inactive account with a balance shows. | pgTAP: two tests |
 | 10 | The uncategorized notice leaves out split and excluded lines. | pgTAP: "the notice leaves out split, excluded, transfer and void lines" |
 | 11 | The page sends local calendar dates. | Vitest: `tests/unit/ledgerReportDates.test.ts` |
-| 12 | Each account number opens its general ledger lines. | Vitest: `tests/unit/financialStatementsPage.test.tsx` |
+| 12 | Each number opens its general ledger lines. | Vitest: `tests/unit/financialStatementsPage.test.tsx` |
 | 13 | An export has each ledger line once, also during a post. | TLC `ExportComplete`; Vitest: `tests/unit/fetchGeneralLedger.test.ts` |
 | 14 | The operations view has the label "Estimates, not the books". | Vitest: `tests/unit/financialStatementsPage.test.tsx` |
 | 15 | A user of a different restaurant, a staff member and an anonymous caller read nothing. | pgTAP: access tests |
@@ -71,7 +71,8 @@ the calling statement. Thus a post cannot come between two statements.
 | loans, long-term liabilities, equity | `financing` |
 | all others | `operating` |
 
-Royalties, amortization and interest have no subtype. `suggest_report_section`
+Royalties, amortization and interest have no subtype. Health insurance has the subtype
+`insurance`, but it is an employee benefit, so its section is `labor`. `suggest_report_section`
 reads the account name **one time**: in the migration for old accounts, and in an
 insert trigger for new accounts. The reports do not read names.
 
@@ -84,8 +85,10 @@ insert trigger for new accounts. The reports do not read names.
 
 ### Cash flow
 
-A cash account is an asset with subtype `cash` or `bank`, account `1000`, or an
-asset that `connected_banks.ledger_account_id` links. The function reads each entry
+A cash account is an asset with subtype `cash` or `bank`, account `1000`, an asset
+that `connected_banks.ledger_account_id` links, or the account with the role
+`transfer_clearing`. An account with the role `card_receivable` or
+`delivery_receivable` is not cash. An opening balance entry is in `opening_cash`. The function reads each entry
 that has a cash line. The other lines of that entry show where the cash went.
 Depreciation and a card purchase have no cash line, so they do not show.
 
@@ -96,11 +99,23 @@ when each entry balances.
 ### General ledger
 
 - The balance of a sales or cost account starts at zero on `p_start`. The last
-  balance equals the statement line.
+  balance equals the statement line, with the same sign.
 - The balance of other accounts includes the lines before `p_start`.
-- `p_limit` has a maximum of 1,000, because PostgREST stops there.
+- SQL has no cap. PostgREST stops at 1,000 rows, so a client reads pages.
 - An export starts again if `total_count` changes between two pages. The ledger only
   gets more rows, so the same count means the same rows.
+
+### Lines behind a total
+
+A total opens the lines of the accounts in its sections. The two computed equity
+lines open the income accounts of the earlier years or of this year. The cash totals
+open the cash accounts. `shared/ledgerSelection.ts` has the rules.
+
+### Trial balance
+
+Sales and cost accounts start on the first day of the fiscal year. One computed
+line, "Retained earnings from earlier years", holds the years before. It equals
+`retained_earnings_prior` of the balance sheet.
 
 ### Fiscal year
 
@@ -127,3 +142,37 @@ FAIL 83_ledger_reports.test.sql
 ERROR:  function get_income_statement(unknown, date, date) does not exist
 0 of 1 files pass
 ```
+
+Page and connector tests, before the build:
+
+```text
+FAIL 83_ledger_reports.test.sql
+ERROR:  function get_ledger_expense_health(unknown, unknown, unknown, text[]) does not exist
+FAIL  tests/unit/ledgerReportDates.test.ts    Failed to resolve import "@/lib/reportDates"
+FAIL  tests/unit/ledgerReportsParity.test.tsx Failed to resolve import ".../_shared/accounting/ledgerReports"
+ Test Files  4 failed (4)
+```
+
+## Green output
+
+```text
+accounting-db.sh test      275 of 275 files pass (file 83 has 115 tests)
+tlc.sh all                 4/4 configs matched their EXPECT
+npm run test               Test Files  1148 passed | 1 skipped    Tests  15061 passed | 2 skipped
+npm run typecheck, build   exit 0
+npm run lint               0 errors
+playwright, 2 specs        2 passed
+```
+
+Not run: `ai-execute-tool` in the edge runtime. That container cannot download its
+imports in the cloud session. Vitest covers the shared module, and a source check
+covers the calls in `index.ts`.
+
+## Open points
+
+- `report_section` has no control in the app. Package 9 adds it.
+- `categorize_bank_transaction` still deletes and adds lines until package 1 is
+  complete. During that time, an export can miss a line that moves at the same moment.
+- `generate_report` with the type `cash_flow` does not have the daily bank list now.
+- No app code calls `get_journal_expense_total` and `get_expense_health_metrics`. A
+  later migration can delete them.

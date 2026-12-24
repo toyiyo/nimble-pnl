@@ -7,7 +7,7 @@
 --
 -- All data is invented and exists only in this transaction.
 BEGIN;
-SELECT no_plan();
+SELECT plan(342);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures: restaurant A (...a1) and restaurant B (...b1).
@@ -275,7 +275,56 @@ FROM (VALUES ('owner','ok:1'), ('chef','ok:1'), ('staff','ok:1'), ('service_role
              ('kiosk','42501'), ('outsider','42501')) v(who, expected);
 
 -- ---------------------------------------------------------------------------
--- 6. A database session with no JWT (pg_cron, a migration) is a server call.
+-- 6. Functions that need a signed-in user. The arguments name the restaurant
+--    or a row that does not exist, so a permitted call gives a value or an
+--    error of the function itself. It does not give 42501.
+-- ---------------------------------------------------------------------------
+CREATE TEMP TABLE signed_in_call (sig text PRIMARY KEY, sql text);
+INSERT INTO signed_in_call VALUES
+  ('aggregate_inventory_usage_to_daily_food_costs(uuid,date)', $q$ SELECT count(*) FROM aggregate_inventory_usage_to_daily_food_costs('fac00000-0000-4000-8000-0000000000a1'::uuid, '2031-03-04'::date) $q$),
+  ('aggregate_unified_sales_to_daily(uuid,date)', $q$ SELECT count(*) FROM aggregate_unified_sales_to_daily('fac00000-0000-4000-8000-0000000000a1'::uuid, '2031-03-04'::date) $q$),
+  ('apply_reconciliation_adjustment(uuid)', $q$ SELECT count(*) FROM apply_reconciliation_adjustment('fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('calculate_asset_depreciation(uuid,date,date)', $q$ SELECT count(*) FROM calculate_asset_depreciation('fac00000-0000-4000-8000-0000000000a1'::uuid, '2031-03-04'::date, '2031-03-04'::date) $q$),
+  ('calculate_daily_pnl(uuid,date)', $q$ SELECT count(*) FROM calculate_daily_pnl('fac00000-0000-4000-8000-0000000000a1'::uuid, '2031-03-04'::date) $q$),
+  ('calculate_square_daily_pnl(uuid,date)', $q$ SELECT count(*) FROM calculate_square_daily_pnl('fac00000-0000-4000-8000-0000000000a1'::uuid, '2031-03-04'::date) $q$),
+  ('categorize_bank_transaction(uuid,uuid,text,text,uuid)', $q$ SELECT count(*) FROM categorize_bank_transaction('fac00000-0000-4000-8000-0000000000a1'::uuid, 'fac00000-0000-4000-8000-0000000000a1'::uuid, 'fac'::text, 'fac'::text, 'fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('categorize_bank_transaction(uuid,uuid,uuid)', $q$ SELECT count(*) FROM categorize_bank_transaction('fac00000-0000-4000-8000-0000000000a1'::uuid, 'fac00000-0000-4000-8000-0000000000a1'::uuid, 'fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('categorize_bank_transaction_split(uuid,jsonb,uuid)', $q$ SELECT count(*) FROM categorize_bank_transaction_split('fac00000-0000-4000-8000-0000000000a1'::uuid, '[]'::jsonb, 'fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('check_reconciliation_boundary(uuid)', $q$ SELECT count(*) FROM check_reconciliation_boundary('fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('compute_account_balance(uuid,date)', $q$ SELECT count(*) FROM compute_account_balance('fac00000-0000-4000-8000-0000000000a1'::uuid, '2031-03-04'::date) $q$),
+  ('exclude_bank_transaction(uuid,text)', $q$ SELECT count(*) FROM exclude_bank_transaction('fac00000-0000-4000-8000-0000000000a1'::uuid, 'fac'::text) $q$),
+  ('get_pass_through_totals(uuid,date,date)', $q$ SELECT count(*) FROM get_pass_through_totals('fac00000-0000-4000-8000-0000000000a1'::uuid, '2031-03-04'::date, '2031-03-04'::date) $q$),
+  ('get_revenue_by_account(uuid,date,date)', $q$ SELECT count(*) FROM get_revenue_by_account('fac00000-0000-4000-8000-0000000000a1'::uuid, '2031-03-04'::date, '2031-03-04'::date) $q$),
+  ('get_uncovered_bank_patterns(uuid,integer)', $q$ SELECT count(*) FROM get_uncovered_bank_patterns('fac00000-0000-4000-8000-0000000000a1'::uuid, 2) $q$),
+  ('get_uncovered_pos_patterns(uuid,integer)', $q$ SELECT count(*) FROM get_uncovered_pos_patterns('fac00000-0000-4000-8000-0000000000a1'::uuid, 2) $q$),
+  ('log_security_event(text,uuid,jsonb,text)', $q$ SELECT count(*) FROM log_security_event('fac'::text, 'fac00000-0000-4000-8000-0000000000a1'::uuid, '[]'::jsonb, 'fac'::text) $q$),
+  ('mark_as_transfer(uuid,uuid)', $q$ SELECT count(*) FROM mark_as_transfer('fac00000-0000-4000-8000-0000000000a1'::uuid, 'fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('post_asset_depreciation(uuid,date,date)', $q$ SELECT count(*) FROM post_asset_depreciation('fac00000-0000-4000-8000-0000000000a1'::uuid, '2031-03-04'::date, '2031-03-04'::date) $q$),
+  ('rebuild_account_balances(uuid)', $q$ SELECT count(*) FROM rebuild_account_balances('fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('revel_backfill_sold_at_for_restaurant(uuid)', $q$ SELECT count(*) FROM revel_backfill_sold_at_for_restaurant('fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('revel_sync_financial_breakdown(text,uuid)', $q$ SELECT count(*) FROM revel_sync_financial_breakdown('fac'::text, 'fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('split_asset(uuid,integer,uuid)', $q$ SELECT count(*) FROM split_asset('fac00000-0000-4000-8000-0000000000a1'::uuid, 2, 'fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('split_bank_transaction(uuid,jsonb)', $q$ SELECT count(*) FROM split_bank_transaction('fac00000-0000-4000-8000-0000000000a1'::uuid, '[]'::jsonb) $q$),
+  ('split_pos_sale(uuid,jsonb)', $q$ SELECT count(*) FROM split_pos_sale('fac00000-0000-4000-8000-0000000000a1'::uuid, '[]'::jsonb) $q$),
+  ('sync_clover_to_unified_sales(uuid)', $q$ SELECT count(*) FROM sync_clover_to_unified_sales('fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('sync_focus_transactions_to_unified_sales(uuid)', $q$ SELECT count(*) FROM sync_focus_transactions_to_unified_sales('fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('sync_focus_transactions_to_unified_sales(uuid,date,date)', $q$ SELECT count(*) FROM sync_focus_transactions_to_unified_sales('fac00000-0000-4000-8000-0000000000a1'::uuid, '2031-03-04'::date, '2031-03-04'::date) $q$),
+  ('sync_shift4_to_unified_sales(uuid)', $q$ SELECT count(*) FROM sync_shift4_to_unified_sales('fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('sync_square_to_unified_sales(uuid)', $q$ SELECT count(*) FROM sync_square_to_unified_sales('fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('sync_toast_to_unified_sales(uuid)', $q$ SELECT count(*) FROM sync_toast_to_unified_sales('fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('sync_toast_to_unified_sales(uuid,date,date)', $q$ SELECT count(*) FROM sync_toast_to_unified_sales('fac00000-0000-4000-8000-0000000000a1'::uuid, '2031-03-04'::date, '2031-03-04'::date) $q$),
+  ('toast_sync_financial_breakdown(text,uuid)', $q$ SELECT count(*) FROM toast_sync_financial_breakdown('fac'::text, 'fac00000-0000-4000-8000-0000000000a1'::uuid) $q$),
+  ('verify_employee_pin(uuid,text)', $q$ SELECT count(*) FROM verify_employee_pin('fac00000-0000-4000-8000-0000000000a1'::uuid, 'fac'::text) $q$);
+
+SELECT is(pg_temp.run_as('anon', sql), '42501', sig || ' refuses anon') FROM signed_in_call ORDER BY sig;
+SELECT isnt(pg_temp.run_as('service_role', sql), '42501', sig || ' accepts the service role') FROM signed_in_call ORDER BY sig;
+SELECT isnt(pg_temp.run_as('owner', sql), '42501', sig || ' accepts an owner')
+FROM signed_in_call WHERE sig NOT LIKE 'log_security_event(%' ORDER BY sig;
+SELECT is(pg_temp.run_as('owner', sql), '42501', sig || ' refuses a signed-in user')
+FROM signed_in_call WHERE sig LIKE 'log_security_event(%';
+
+-- ---------------------------------------------------------------------------
+-- 7. A database session with no JWT (pg_cron, a migration) is a server call.
 -- ---------------------------------------------------------------------------
 SELECT set_config('request.jwt.claims', '', true);
 SELECT ok(is_server_call(), 'a session with no JWT is a server call');

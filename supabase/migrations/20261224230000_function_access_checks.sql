@@ -1544,3 +1544,77 @@ REVOKE EXECUTE ON FUNCTION public.cleanup_rate_limit_logs() FROM PUBLIC, anon, a
 GRANT EXECUTE ON FUNCTION public.cleanup_rate_limit_logs() TO service_role;
 REVOKE EXECUTE ON FUNCTION public.trigger_square_periodic_sync() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.trigger_square_periodic_sync() TO service_role;
+
+-- --------------------------------------------------------------------------
+-- The older functions need a signed-in user. Only the grants change here.
+-- --------------------------------------------------------------------------
+REVOKE EXECUTE ON FUNCTION public.aggregate_inventory_usage_to_daily_food_costs(uuid,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.aggregate_inventory_usage_to_daily_food_costs(uuid,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.aggregate_unified_sales_to_daily(uuid,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.aggregate_unified_sales_to_daily(uuid,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.apply_reconciliation_adjustment(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.apply_reconciliation_adjustment(uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.calculate_asset_depreciation(uuid,date,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.calculate_asset_depreciation(uuid,date,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.calculate_daily_pnl(uuid,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.calculate_daily_pnl(uuid,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.calculate_square_daily_pnl(uuid,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.calculate_square_daily_pnl(uuid,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.categorize_bank_transaction(uuid,uuid,text,text,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.categorize_bank_transaction(uuid,uuid,text,text,uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.categorize_bank_transaction(uuid,uuid,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.categorize_bank_transaction(uuid,uuid,uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.categorize_bank_transaction_split(uuid,jsonb,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.categorize_bank_transaction_split(uuid,jsonb,uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.check_reconciliation_boundary(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.check_reconciliation_boundary(uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.compute_account_balance(uuid,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.compute_account_balance(uuid,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.exclude_bank_transaction(uuid,text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.exclude_bank_transaction(uuid,text) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.get_pass_through_totals(uuid,date,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_pass_through_totals(uuid,date,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.get_revenue_by_account(uuid,date,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_revenue_by_account(uuid,date,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.get_uncovered_bank_patterns(uuid,integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_uncovered_bank_patterns(uuid,integer) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.get_uncovered_pos_patterns(uuid,integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_uncovered_pos_patterns(uuid,integer) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.mark_as_transfer(uuid,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.mark_as_transfer(uuid,uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.post_asset_depreciation(uuid,date,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.post_asset_depreciation(uuid,date,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.rebuild_account_balances(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.rebuild_account_balances(uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.revel_backfill_sold_at_for_restaurant(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.revel_backfill_sold_at_for_restaurant(uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.revel_sync_financial_breakdown(text,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.revel_sync_financial_breakdown(text,uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.split_asset(uuid,integer,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.split_asset(uuid,integer,uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.split_bank_transaction(uuid,jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.split_bank_transaction(uuid,jsonb) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.split_pos_sale(uuid,jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.split_pos_sale(uuid,jsonb) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.sync_clover_to_unified_sales(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sync_clover_to_unified_sales(uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid,date,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid,date,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.sync_shift4_to_unified_sales(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sync_shift4_to_unified_sales(uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.sync_square_to_unified_sales(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sync_square_to_unified_sales(uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.sync_toast_to_unified_sales(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sync_toast_to_unified_sales(uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.sync_toast_to_unified_sales(uuid,date,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sync_toast_to_unified_sales(uuid,date,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.toast_sync_financial_breakdown(text,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.toast_sync_financial_breakdown(text,uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.verify_employee_pin(uuid,text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.verify_employee_pin(uuid,text) TO authenticated, service_role;
+
+-- The server only.
+REVOKE EXECUTE ON FUNCTION public.log_security_event(text,uuid,jsonb,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.log_security_event(text,uuid,jsonb,text) TO service_role;

@@ -52,6 +52,15 @@ table check the sale, so the function accepts a call from a trigger.
 `suggest_supplier_for_payee` accepts each member because the SELECT policy of
 `public.suppliers` does the same.
 
+## Execute grants
+
+The older functions need a signed-in user. The last section of the migration
+changes only the grants of these functions, and no body. A trigger function that
+runs with the rights of the user calls one of them, so `authenticated` keeps
+its grant. The kiosk uses a signed-in service account
+(`src/App.tsx:425`), and it reads `employee_pins`
+(`src/hooks/useKioskPins.tsx`).
+
 ## user_restaurants
 
 A `BEFORE UPDATE` trigger compares the old row with the new row.

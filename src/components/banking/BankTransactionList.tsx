@@ -1,6 +1,6 @@
 import { useRef, useState, useCallback, useMemo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { BankTransaction, useCategorizeTransaction, useDeleteTransaction } from "@/hooks/useBankTransactions";
+import { BankTransaction, useDeleteTransaction } from "@/hooks/useBankTransactions";
 import { MemoizedTransactionRow, TransactionDisplayValues } from "./MemoizedTransactionRow";
 import { BankTransactionCard } from "./BankTransactionCard";
 import { TransactionDialogs } from "./TransactionDialogs";
@@ -9,6 +9,8 @@ import { RecordTransferDialog } from "./RecordTransferDialog";
 import { TransactionTableSkeleton } from "./TransactionSkeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ChartAccount } from "@/hooks/useChartOfAccounts";
+import { useAcceptProposal, useUndoAutomation } from "@/hooks/useBankProposals";
+import { canAccept, postedLabel, proposalTitle } from "@/lib/bankProposals";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { useDateFormat } from "@/hooks/useDateFormat";
@@ -84,7 +86,7 @@ function getPrefilledRuleData(transaction: BankTransaction) {
     transactionType,
     categoryId: transaction.category_id || transaction.suggested_category_id || '',
     priority: '5',
-    autoApply: true,
+    autoApply: false,
     minAmount: shouldSuggestAmountRange ? (amount * 0.95).toFixed(2) : '',
     maxAmount: shouldSuggestAmountRange ? (amount * 1.05).toFixed(2) : '',
   };
@@ -111,7 +113,8 @@ export function BankTransactionList({
   const [dialogType, setDialogType] = useState<DialogType>(null);
 
   // Mutations hoisted to list level (shared across all rows)
-  const categorize = useCategorizeTransaction();
+  const acceptProposal = useAcceptProposal();
+  const undoAutomation = useUndoAutomation();
   const deleteTransaction = useDeleteTransaction();
   const { confirmMatch } = usePendingOutflowMutations();
   const { mutate: undoTransfer } = useBankTransferMutations().undo;
@@ -152,8 +155,8 @@ export function BankTransactionList({
     });
 
     for (const txn of transactions) {
-      const suggestedCategory = accounts?.find(a => a.id === txn.suggested_category_id);
       const currentCategory = accounts?.find(a => a.id === txn.category_id);
+      const proposal = txn.proposals?.[0] ?? null;
 
       const bestMatch = status === 'for_review' ? bestMatchByTransactionId.get(txn.id) : undefined;
       const matchedOutflow = bestMatch ? outflowById.get(bestMatch.pending_outflow_id) : undefined;
@@ -162,9 +165,10 @@ export function BankTransactionList({
         isNegative: txn.amount < 0,
         formattedAmount: currencyFormatter.format(Math.abs(txn.amount)),
         formattedDate: formatTransactionDate(txn.transaction_date, 'MMM dd, yyyy'),
-        suggestedCategoryName: suggestedCategory?.account_name,
+        suggestedCategoryName: proposal?.status === 'pending' ? proposalTitle(proposal, accounts ?? []) : undefined,
         currentCategoryName: currentCategory?.account_name,
-        hasSuggestion: !txn.is_categorized && !!suggestedCategory,
+        hasSuggestion: canAccept(proposal),
+        postedLabel: postedLabel(proposal),
         linkedInfo: computeLinkedInfo(txn),
         pendingOutflowMatch: matchedOutflow
           ? {
@@ -191,9 +195,16 @@ export function BankTransactionList({
     onSelectionToggle?.(id, event);
   }, [onSelectionToggle]);
 
-  const handleQuickAccept = useCallback((transactionId: string, categoryId: string) => {
-    categorize.mutate({ transactionId, categoryId });
-  }, [categorize]);
+  const handleQuickAccept = useCallback((transaction: BankTransaction) => {
+    const proposal = transaction.proposals?.[0] ?? null;
+    if (canAccept(proposal)) {
+      acceptProposal.mutate(proposal.id);
+    }
+  }, [acceptProposal]);
+
+  const handleUndo = useCallback((proposalId: string) => {
+    undoAutomation.mutate(proposalId);
+  }, [undoAutomation]);
 
   const handleOpenDetail = useCallback((transaction: BankTransaction) => {
     setActiveTransaction(transaction);
@@ -337,7 +348,7 @@ export function BankTransactionList({
                     displayValues={displayValues}
                     isSelectionMode={isSelectionMode}
                     isSelected={selectedIds.has(transaction.id)}
-                    isCategorizing={categorize.isPending}
+                    isCategorizing={acceptProposal.isPending || undoAutomation.isPending}
                     isConfirmingMatch={
                       // Disable EVERY Match button while one confirm runs,
                       // not only the clicked row's. Two rows can suggest the
@@ -347,6 +358,7 @@ export function BankTransactionList({
                     }
                     onSelectionToggle={handleSelectionToggle}
                     onQuickAccept={handleQuickAccept}
+                    onUndo={handleUndo}
                     onOpenDetail={handleOpenDetail}
                     onOpenSplit={handleOpenSplit}
                     onOpenDelete={handleOpenDelete}

@@ -47,9 +47,9 @@ ON CONFLICT (restaurant_id, toast_order_guid, toast_item_guid) DO UPDATE SET tot
 
 INSERT INTO toast_payments (toast_payment_guid, toast_order_guid, restaurant_id, payment_date, payment_type, amount, tip_amount, payment_status, raw_json) VALUES
   ('toast-payment-101', 'toast-order-101', '00000000-0000-0000-0000-200000000011', '2026-01-05', 'CREDIT', 162.00, 15.00, 'PAID', '{"refundStatus": "NONE"}'),
-  ('toast-payment-102', 'toast-order-101', '00000000-0000-0000-0000-200000000011', '2026-01-06', 'CREDIT', 50.00, 0, 'REFUNDED', '{"refundStatus": "FULL", "refund": {"refundAmount": 5000}}'),
+  ('toast-payment-102', 'toast-order-101', '00000000-0000-0000-0000-200000000011', '2026-01-06', 'CREDIT', 50.00, 0, 'REFUNDED', '{"refundStatus": "FULL", "refund": {"refundAmount": 50.00}}'),
   ('toast-payment-103', 'toast-order-102', '00000000-0000-0000-0000-200000000011', '2026-01-05', 'CASH', 0.00, 0.00, 'PAID', '{"refundStatus": "NONE"}'),
-  ('toast-payment-104', 'toast-order-103', '00000000-0000-0000-0000-200000000011', '2026-01-05', 'CREDIT', 220.00, 20.00, 'PAID', '{"refundStatus": "PARTIAL", "refund": {"refundAmount": 3000}}')
+  ('toast-payment-104', 'toast-order-103', '00000000-0000-0000-0000-200000000011', '2026-01-05', 'CREDIT', 220.00, 20.00, 'PAID', '{"refundStatus": "PARTIAL", "refund": {"refundAmount": 30.00}}')
 ON CONFLICT (restaurant_id, toast_payment_guid) DO UPDATE 
   SET amount = EXCLUDED.amount, tip_amount = EXCLUDED.tip_amount, raw_json = EXCLUDED.raw_json;
 

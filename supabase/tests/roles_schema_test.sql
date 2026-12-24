@@ -382,16 +382,17 @@ SELECT throws_ok(
 RESET row_security;
 
 -- ============================================================================
--- 14. area_catalog shape: thirty-three areas (one per gateable sidebar page)
+-- 14. area_catalog shape: thirty-four areas (one per gateable sidebar page)
 --     that collapse onto the five ui_groups of the approved design.
 --     20260915120000_decommission_weekly_brief_ops_inbox.sql deletes the
 --     ops_inbox and weekly_brief rows, so the returning_guests area then adds one, so the count is 32.
 --     20261213120000_goals_area.sql adds the goals area, so the count is 33.
+--     20261226110000_tax_preparer_role.sql adds the tax_package area, so the count is 34.
 -- ============================================================================
 SELECT is(
   (SELECT count(*)::int FROM public.area_catalog),
-  33,
-  'area_catalog holds thirty-three areas'
+  34,
+  'area_catalog holds thirty-four areas'
 );
 
 SELECT is(

@@ -59,6 +59,8 @@ export default defineConfig(async ({ mode }) => {
   }
 
   return {
+    // The tax package worker loads the PDF library in separate chunks.
+    worker: { format: 'es' as const },
     base: process.env.CAPACITOR_BUILD === 'true' ? './' : '/',
     server: {
       host: "::",

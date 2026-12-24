@@ -13,6 +13,7 @@ import { CashFlowStatement } from '@/components/financial-statements/CashFlowSta
 import { TrialBalance } from '@/components/financial-statements/TrialBalance';
 import { SegmentStatement } from '@/components/ledger-segments/SegmentStatement';
 import { LedgerCheckDialog } from '@/components/accounting/LedgerCheckDialog';
+import { OpeningOverlapNotice } from '@/components/journal-entries/OpeningOverlapNotice';
 import { OperationsView } from '@/components/financial-statements/OperationsView';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
@@ -128,6 +129,7 @@ const FinancialStatements = () => {
             </div>
           </div>
           
+          <OpeningOverlapNotice restaurantId={selectedRestaurant.restaurant_id} />
           {check?.has_violation && (
             <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4 mt-4">
               <div className="flex items-start gap-3">

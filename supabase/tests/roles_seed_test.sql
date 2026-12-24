@@ -48,7 +48,7 @@ BEGIN;
 SELECT plan(25);
 
 -- ----------------------------------------------------------------------------
--- Fixture 1: area_key/level -> legacy capability bundle (84 rows, 27 areas).
+-- Fixture 1: area_key/level -> legacy capability bundle (87 rows, 28 areas).
 -- Re-derived from 20260805120000_page_areas.sql's user_has_capability VALUES
 -- map (Step 4) plus its two hardcoded special cases (view:ai_assistant off
 -- reports:manage, view:financial_intelligence off its own area at either
@@ -110,6 +110,9 @@ INSERT INTO test_area_capability_at_level (area_key, level, capability) VALUES
   ('expenses', 'manage', 'edit:expenses'),
   ('financial_statements', 'view', 'view:financial_statements'),
   ('financial_statements', 'manage', 'view:financial_statements'),
+  ('tax_package', 'view', 'view:tax_package'),
+  ('tax_package', 'manage', 'view:tax_package'),
+  ('tax_package', 'manage', 'edit:tax_line_map'),
   ('invoices', 'view', 'view:invoices'),
   ('invoices', 'manage', 'view:invoices'),
   ('invoices', 'manage', 'edit:invoices'),
@@ -169,6 +172,8 @@ INSERT INTO test_expected_capabilities (role_name, capability) VALUES
   ('Owner', 'view:expenses'),
   ('Owner', 'edit:expenses'),
   ('Owner', 'view:financial_statements'),
+  ('Owner', 'view:tax_package'),
+  ('Owner', 'edit:tax_line_map'),
   ('Owner', 'view:chart_of_accounts'),
   ('Owner', 'edit:chart_of_accounts'),
   ('Owner', 'view:invoices'),
@@ -229,6 +234,8 @@ INSERT INTO test_expected_capabilities (role_name, capability) VALUES
   ('Manager', 'view:expenses'),
   ('Manager', 'edit:expenses'),
   ('Manager', 'view:financial_statements'),
+  ('Manager', 'view:tax_package'),
+  ('Manager', 'edit:tax_line_map'),
   ('Manager', 'view:chart_of_accounts'),
   ('Manager', 'view:invoices'),
   ('Manager', 'edit:invoices'),
@@ -346,6 +353,15 @@ INSERT INTO test_expected_capabilities (role_name, capability) VALUES
   ('Accountant', 'view:expenses'),
   ('Accountant', 'edit:expenses'),
   ('Accountant', 'view:financial_statements'),
+  ('Accountant', 'view:tax_package'),
+  ('Accountant', 'edit:tax_line_map'),
+  ('Tax Preparer', 'view:transactions'),
+  ('Tax Preparer', 'view:chart_of_accounts'),
+  ('Tax Preparer', 'view:financial_statements'),
+  ('Tax Preparer', 'view:assets'),
+  ('Tax Preparer', 'view:settings'),
+  ('Tax Preparer', 'view:tax_package'),
+  ('Tax Preparer', 'edit:tax_line_map'),
   ('Accountant', 'view:chart_of_accounts'),
   ('Accountant', 'edit:chart_of_accounts'),
   ('Accountant', 'view:invoices'),
@@ -434,13 +450,13 @@ JOIN public.role_flags rf ON rf.role_id = r.id
 WHERE r.builtin = true AND r.restaurant_id IS NULL;
 
 -- ============================================================================
--- 1. Shape: exactly ten global builtins, split six platform / four
+-- 1. Shape: exactly eleven global builtins, split six platform / five
 --    collaborator, per the plan's flavor assignment.
 -- ============================================================================
 SELECT is(
   (SELECT count(*)::int FROM public.roles WHERE builtin = true AND restaurant_id IS NULL),
-  10,
-  'exactly ten builtin roles are seeded, all global (restaurant_id IS NULL)'
+  11,
+  'exactly eleven builtin roles are seeded, all global (restaurant_id IS NULL)'
 );
 
 SELECT is(
@@ -453,8 +469,8 @@ SELECT is(
 SELECT is(
   (SELECT count(*)::int FROM public.roles
    WHERE builtin = true AND restaurant_id IS NULL AND flavor = 'collaborator'),
-  4,
-  'four builtins are flavor=collaborator (the four collaborator presets)'
+  5,
+  'five builtins are flavor=collaborator (the five collaborator presets)'
 );
 
 SELECT set_eq(
@@ -462,9 +478,9 @@ SELECT set_eq(
   ARRAY[
     'Owner', 'Manager', 'Operations Manager', 'Chef',
     'Employee (self-service)', 'Kiosk', 'Accountant', 'Inventory Helper',
-    'Recipe Consultant', 'Operations Manager (Collaborator)'
+    'Recipe Consultant', 'Operations Manager (Collaborator)', 'Tax Preparer'
   ],
-  'the ten builtin display names match ROLE_METADATA labels exactly'
+  'the eleven builtin display names match ROLE_METADATA labels exactly'
 );
 
 -- ============================================================================

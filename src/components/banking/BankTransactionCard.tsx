@@ -3,18 +3,18 @@ import { BankTransaction } from "@/hooks/useBankTransactions";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Check, Edit, Trash2, FileText, Split, Sparkles, Settings2, ArrowLeftRight, EyeOff, Undo2 } from "lucide-react";
+import { Edit, Trash2, FileText, Split, Settings2, ArrowLeftRight, EyeOff, Undo2 } from "lucide-react";
 import { BankAccountInfo } from "./BankAccountInfo";
 import { TransactionBadges } from "./TransactionBadges";
 import { ExcludeTransactionDialog } from "./ExcludeTransactionDialog";
 import { RecordTransferDialog } from "./RecordTransferDialog";
 import { TransactionDialogs } from "./TransactionDialogs";
 import { LinkedInfoSubtitle } from "./LinkedInfoSubtitle";
+import { ProposalPanel } from "./ProposalPanel";
 import { ChartAccount } from "@/hooks/useChartOfAccounts";
 import { useBankReviewMutations } from "@/hooks/useBankReview";
 import { useBankTransactionActions } from "@/hooks/useBankTransactionActions";
 import { useBankTransferMutations } from "@/hooks/useBankTransfers";
-import { AIConfidenceBadge } from "./AIConfidenceBadge";
 import { computeLinkedInfo } from "@/lib/bankTransactionLinkedInfo";
 
 interface BankTransactionCardProps {
@@ -29,7 +29,6 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
     computed,
     mutations,
     formatTransactionDate,
-    handleQuickAccept,
     handleDeleteClick,
     handleDeleteConfirm,
     handleCreateRule,
@@ -37,9 +36,9 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
   } = useBankTransactionActions(transaction, accounts);
 
   const { isDetailOpen, isSplitOpen, showRulesDialog, showDeleteConfirm, setIsDetailOpen, setIsSplitOpen, setShowRulesDialog, setShowDeleteConfirm } = state;
-  const { isNegative, formattedAmount, suggestedCategory, currentCategory, hasSuggestion } = computed;
+  const { isNegative, formattedAmount, currentCategory, hasSuggestion } = computed;
   const linkedInfo = useMemo(() => computeLinkedInfo(transaction), [transaction]);
-  const { categorize, deleteTransaction } = mutations;
+  const { deleteTransaction } = mutations;
   const [openAction, setOpenAction] = useState<'transfer' | 'exclude' | null>(null);
   const { undo: undoTransfer } = useBankTransferMutations();
   const { undoExclude } = useBankReviewMutations();
@@ -91,35 +90,9 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
             className="mb-3"
           />
 
-          {/* AI Suggestion Section - Prominent */}
-          {hasSuggestion && suggestedCategory && (
-            <div className="bg-amber-50 dark:bg-amber-950/30 border-2 border-amber-400 dark:border-amber-600 rounded-lg p-3 mb-3">
-              <div className="flex items-start gap-2 mb-2">
-                <Sparkles className="h-5 w-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
-                <div className="flex-1">
-                  <div className="font-semibold text-amber-900 dark:text-amber-50 text-sm mb-1">
-                    AI Suggestion - Needs Review
-                  </div>
-                  <div className="text-sm text-amber-900 dark:text-amber-100 mb-2">
-                    Suggested category: <span className="font-semibold">{suggestedCategory.account_name}</span>
-                  </div>
-                  {transaction.ai_confidence && (
-                    <AIConfidenceBadge
-                      confidence={transaction.ai_confidence}
-                      reasoning={transaction.ai_reasoning}
-                    />
-                  )}
-                </div>
-              </div>
-              <Button
-                onClick={handleQuickAccept}
-                disabled={categorize.isPending}
-                size="sm"
-                className="w-full bg-amber-600 hover:bg-amber-700 dark:bg-amber-600 dark:hover:bg-amber-500 text-white font-semibold"
-              >
-                <Check className="h-4 w-4 mr-2" />
-                Accept AI Suggestion
-              </Button>
+          {status !== 'excluded' && !!transaction.proposals?.length && (
+            <div className="mb-3">
+              <ProposalPanel transaction={transaction} accounts={accounts} />
             </div>
           )}
 

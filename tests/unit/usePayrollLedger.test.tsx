@@ -10,13 +10,16 @@ import { parseGustoJournal } from '@/lib/payrollImport/gustoJournal';
 import {
   useImportPayroll,
   useMatchPayrollWithdrawal,
+  useDeletePayrollDepartment,
   useOldPayrollLines,
   usePayrollAccrual,
+  usePayrollDepartments,
   usePayrollImports,
   usePayrollWithdrawals,
   usePostPayrollAccrual,
   useReversePayrollAccrual,
   useReversePayrollImport,
+  useSavePayrollDepartment,
   useSetupPayrollAccounts,
   useUnmatchPayrollWithdrawal,
 } from '@/hooks/usePayrollLedger';
@@ -45,7 +48,7 @@ describe('usePayrollLedger', () => {
     const [payroll] = parseGustoJournal(CSV).payrolls;
     await act(async () => { await result.current.mutateAsync({ payroll, dryRun: true }); });
     expect(rpc).toHaveBeenCalledWith('import_payroll', {
-      p_restaurant_id: 'r1', p_payroll: payroll, p_expected_revision: null, p_dry_run: true,
+      p_restaurant_id: 'r1', p_payroll: payroll, p_expected_revision: null, p_dry_run: true, p_new_import_id: null,
     });
     expect(JSON.stringify(rpc.mock.calls)).not.toMatch(
       /quill|zelda|fennimore|otto|brambleby|invented|000-00|xxxx|gusto-payroll-journal/i,
@@ -93,6 +96,7 @@ describe('usePayrollLedger', () => {
     const { result } = renderHook(() => ({
       setup: useSetupPayrollAccounts('r1'), undo: useReversePayrollImport('r1'), match: useMatchPayrollWithdrawal('r1'),
       unmatch: useUnmatchPayrollWithdrawal('r1'), post: usePostPayrollAccrual('r1'), reverse: useReversePayrollAccrual('r1'),
+      save: useSavePayrollDepartment('r1'), remove: useDeletePayrollDepartment('r1'),
     }), { wrapper });
     const allocations = [{ payroll_import_id: 'p1', kind: 'paper_checks' as const, amount: 5 }];
     const departments = [{ department: 'Kitchen', wages: 8, employer_taxes: 1 }];
@@ -104,11 +108,16 @@ describe('usePayrollLedger', () => {
         { p_bank_transaction_id: 'b1', p_allocations: allocations }],
       [() => result.current.unmatch.mutateAsync({ bankTransactionId: 'b1', reason: 'x' }), 'unmatch_payroll_bank_transaction',
         { p_bank_transaction_id: 'b1', p_reason: 'x' }],
-      [() => result.current.post.mutateAsync({ month: '2026-03-01', departments }), 'post_payroll_accrual',
-        { p_restaurant_id: 'r1', p_month: '2026-03-01', p_departments: departments }],
+      [() => result.current.post.mutateAsync({ month: '2026-03-01', departments, estimate: [] }), 'post_payroll_accrual',
+        { p_restaurant_id: 'r1', p_month: '2026-03-01', p_departments: departments, p_estimate: [] }],
       [() => result.current.reverse.mutateAsync({ month: '2026-03-01', reason: 'x' }), 'reverse_payroll_accrual',
         { p_restaurant_id: 'r1', p_month: '2026-03-01', p_reason: 'x' }],
     ];
+    calls.push(
+      [() => result.current.save.mutateAsync({ name: 'Bar', wages_account_id: 'a1', is_private: true }), 'save_payroll_department',
+        { p_restaurant_id: 'r1', p_name: 'Bar', p_wages_account_id: 'a1', p_is_private: true }],
+      [() => result.current.remove.mutateAsync({ name: 'Bar' }), 'delete_payroll_department', { p_restaurant_id: 'r1', p_name: 'Bar' }],
+    );
     for (const [run, name, args] of calls) {
       rpc.mockClear();
       invalidate.mockClear();
@@ -128,10 +137,12 @@ describe('usePayrollLedger', () => {
       usePayrollWithdrawals('r1', 'p1');
       usePayrollAccrual('r1', '2026-03-01');
       useOldPayrollLines('r1');
+      usePayrollDepartments('r1');
     }, { wrapper });
-    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(4));
     expect(rpc).toHaveBeenCalledWith('suggest_payroll_withdrawals', { p_import_id: 'p1' });
     expect(rpc).toHaveBeenCalledWith('get_payroll_accrual', { p_restaurant_id: 'r1', p_month: '2026-03-01' });
+    expect(rpc).toHaveBeenCalledWith('get_payroll_departments', { p_restaurant_id: 'r1' });
     expect(rpc).toHaveBeenCalledWith('report_old_payroll_lines', { p_restaurant_id: 'r1' });
   });
 });

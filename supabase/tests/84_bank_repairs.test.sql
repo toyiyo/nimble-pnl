@@ -164,20 +164,20 @@ SELECT pg_temp.line('0121', 'c5', '2026-03-02', -10);
 SELECT pg_temp.line('0122', 'c5', '2026-03-03', 20);
 UPDATE bank_transactions SET statement_upload_id = pg_temp.id('e1') WHERE id = pg_temp.id('0121');
 UPDATE bank_transactions SET statement_upload_id = pg_temp.id('e2') WHERE id = pg_temp.id('0122');
-SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e1'), pg_temp.id('c3'))$$), '{"action": "preview", "line_count": 1, "total": -10.00}'::jsonb, 'the upload repair shows a preview first');
+SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e1'), pg_temp.id('c3')) - 'token'$$), '{"action": "preview", "line_count": 1, "total": -10.00, "problems": []}'::jsonb, 'the upload repair shows a preview first');
 SELECT is((SELECT connected_bank_id FROM bank_transactions WHERE id = pg_temp.id('0121')), pg_temp.id('c5'), 'the preview moves nothing');
-SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e1'), pg_temp.id('c3'), true)$$)->>'action', 'moved', 'the owner moves the upload to its account');
+SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e1'), pg_temp.id('c3'), true, move_statement_upload(pg_temp.id('e1'), pg_temp.id('c3'))->>'token')$$)->>'action', 'moved', 'the owner moves the upload to its account');
 SELECT is((SELECT connected_bank_id FROM bank_transactions WHERE id = pg_temp.id('0121')), pg_temp.id('c3'), 'the lines are in the correct account');
 
 SELECT is(pg_temp.bal('ac00'), -84.00, 'the move of a line with no entry posts nothing');
 SELECT categorize_bank_transaction(pg_temp.id('0122'), pg_temp.id('ac07'));
 SELECT is(pg_temp.bal('ac00'), -64.00, 'a line in the shared row uses account 1000');
-SELECT pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e2'), pg_temp.id('c1'), true)$$);
+SELECT pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e2'), pg_temp.id('c1'), true, move_statement_upload(pg_temp.id('e2'), pg_temp.id('c1'))->>'token')$$);
 SELECT is(pg_temp.bal('ac00'), -84.00, 'the move replaces the entry on account 1000');
 SELECT is(pg_temp.covers('0122'), 1, 'the moved line has one entry');
 INSERT INTO bank_statement_uploads (id, restaurant_id, file_name) VALUES (pg_temp.id('e3'), pg_temp.id('a1'), 'closed.pdf');
 UPDATE bank_transactions SET statement_upload_id = pg_temp.id('e3') WHERE id = pg_temp.id('0103');
-SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e3'), pg_temp.id('c2'), true)$$)->>'error', 'LG002', 'a line in a closed month stops the move');
+SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e3'), pg_temp.id('c2'), true, move_statement_upload(pg_temp.id('e3'), pg_temp.id('c2'))->>'token')$$)->>'error', 'LG002', 'a line in a closed month stops the move');
 SELECT is((SELECT connected_bank_id FROM bank_transactions WHERE id = pg_temp.id('0103')), pg_temp.id('c1'), 'the refused move changes nothing');
 
 -- C4: a transfer entry that used account 1000 for a bank with no link
@@ -193,7 +193,7 @@ SELECT is((SELECT count(*)::int FROM chart_of_accounts WHERE restaurant_id = pg_
 SELECT pg_temp.sign_in('2');
 SELECT is(pg_temp.call($$SELECT preview_bank_ledger_repair(pg_temp.id('a1'))$$)->>'error', '42501', 'a user of a different restaurant cannot read the bank repair');
 SELECT is(pg_temp.call($$SELECT preview_transfer_clearing_repair(pg_temp.id('a1'))$$)->>'error', '42501', 'a user of a different restaurant cannot read the clearing repair');
-SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e2'), pg_temp.id('c3'), true)$$)->>'error', '42501', 'a user of a different restaurant cannot move an upload');
+SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e2'), pg_temp.id('c3'), true, move_statement_upload(pg_temp.id('e2'), pg_temp.id('c3'))->>'token')$$)->>'error', '42501', 'a user of a different restaurant cannot move an upload');
 SELECT pg_temp.sign_in('3');
 SELECT is(pg_temp.call($$SELECT stop_transfer_clearing(pg_temp.id('a1'), true)$$)->>'error', '42501', 'a staff member cannot stop the clearing accounts');
 SELECT pg_temp.sign_in('anon');

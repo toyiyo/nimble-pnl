@@ -1,6 +1,6 @@
 -- Month end payroll entry. Criteria: docs/accounting/packages/07-payroll.md. Invented data only.
 BEGIN;
-SELECT plan(45);
+SELECT plan(57);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -24,6 +24,7 @@ ON CONFLICT (restaurant_id, account_code) DO NOTHING;
 INSERT INTO ledger_account_roles (restaurant_id, role, qualifier, account_id) VALUES
   ('87000000-0000-0000-0000-0000000000a1', 'tips_payable', '', '87000000-0000-0000-0000-00000000ac03'),
   ('87000000-0000-0000-0000-0000000000a1', 'wages', 'Kitchen', '87000000-0000-0000-0000-00000000ac04');
+INSERT INTO payroll_departments (restaurant_id, name) SELECT '87000000-0000-0000-0000-0000000000a1', unnest(ARRAY['Kitchen', 'Front', 'Bar', 'Host']);
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
   ('87000000-0000-0000-0000-0000000000a1', '2020-01-01', '2020-01-31', true, now());
 
@@ -35,8 +36,8 @@ CREATE FUNCTION pg_temp.payroll(p_from date DEFAULT '2026-03-02', p_to date DEFA
     'period_start',p_from,'period_end',p_to,'check_date',p_check,
     'totals', '{"wages":{"regular":1500,"overtime":100},"paycheck_tips":300,"cash_tips":40,"employer_taxes":150,"employee_taxes":350,"deductions":50,"reimbursements":20,"net_pay":1520}'::jsonb,
     'departments',
-    '[{"department":"Kitchen","wages":{"regular":1000,"overtime":100},"employer_taxes":90,"employee_taxes":200,"deductions":50,"net_pay":850},
-      {"department":"Front","wages":{"regular":500},"paycheck_tips":300,"cash_tips":40,"employer_taxes":60,"employee_taxes":150,"reimbursements":20,"net_pay":670}]'::jsonb) $$;
+    '[{"department":"Kitchen","employees":[1,2],"wages":{"regular":1000,"overtime":100},"employer_taxes":90,"employee_taxes":200,"deductions":50,"net_pay":850},
+      {"department":"Front","employees":[3,4,5],"wages":{"regular":500},"paycheck_tips":300,"cash_tips":40,"employer_taxes":60,"employee_taxes":150,"reimbursements":20,"net_pay":670}]'::jsonb) $$;
 -- The same payroll with Kitchen overtime 150 and net pay 900.
 CREATE FUNCTION pg_temp.fixed() RETURNS jsonb LANGUAGE sql AS $$
   SELECT pg_temp.payroll() || jsonb_build_object(
@@ -81,12 +82,54 @@ SELECT is((SELECT sum(l.credit_amount) FROM journal_entry_lines l JOIN journal_e
 SELECT is(get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10')->'posted_departments', '[{"department":"Kitchen","wages":800,"employer_taxes":80}]'::jsonb, 'the estimate shows the amounts that are in the books');
 
 -- a payroll that crosses the month end: 16 of its 17 days are in March.
-SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1700,'2026-03-16','2026-04-01','2026-04-10','{"departments":[{"department":"Kitchen","wages":{"regular":1700},"employer_taxes":170,"employee_taxes":340,"net_pay":1360}]}'));
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1700,'2026-03-16','2026-04-01','2026-04-10','{"departments":[{"department":"Kitchen","employees":[1,2],"wages":{"regular":1700},"employer_taxes":170,"employee_taxes":340,"net_pay":1360}]}'));
 SELECT is(get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10')->'departments', '[{"department":"Kitchen","wages":1600,"employer_taxes":160}]'::jsonb, 'a payroll that crosses the month end gives the estimate');
 SELECT ok((get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10')->>'posted')::boolean, 'the estimate says that an entry exists');
 
 SELECT lives_ok($$SELECT reverse_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10', 'Not necessary')$$, 'the month end entry can be undone');
 SELECT is((SELECT count(*)::int FROM journal_entries WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND reference_type LIKE 'payroll_accrual%' AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL), 0, 'the undo reverses both entries');
+
+-- the real payroll arrives after the month end entry
+CREATE FUNCTION pg_temp.old(p_month date) RETURNS boolean LANGUAGE sql AS $$ SELECT (get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', p_month)->>'is_outdated')::boolean $$;
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1400,'2028-03-02','2028-03-15','2028-03-20'));
+SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2028-03-01', '[{"department":"Kitchen","wages":2000}]');
+SELECT is(pg_temp.old('2028-03-01'), false, 'an amount that the user changed is current');
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1600,'2028-03-16','2028-03-31','2028-03-31'))->'outdated_months', '["2028-03"]'::jsonb, 'the import names the month with an old estimate');
+SELECT is(pg_temp.old('2028-03-01'), true, 'the entry is out of date after the real payroll');
+SELECT is(get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2028-07-01')->'outdated_months', '["2028-03"]'::jsonb, 'each month shows the list of old months');
+SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2028-03-01', '[]');
+SELECT is(pg_temp.old('2028-03-01'), false, 'a new decision makes the month current');
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1700,'2028-03-17','2028-04-02','2028-04-07'));
+SELECT is(pg_temp.old('2028-03-01'), true, 'a "nothing is owed" record is out of date after a later check date');
+SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2028-03-01', NULL, '[]');
+SELECT is(pg_temp.old('2028-03-01'), true, 'the database keeps the estimate that the user saw');
+SELECT reverse_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2028-03-01', 'test');
+SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date > '2028-01-01';
+
+-- the balances refresh one time for each account
+CREATE TABLE pg_temp.touched (id uuid);
+CREATE FUNCTION pg_temp.touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO touched VALUES (NEW.id); RETURN NEW; END $$;
+CREATE TRIGGER zz_touch AFTER UPDATE ON chart_of_accounts FOR EACH ROW EXECUTE FUNCTION pg_temp.touch();
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1400,'2028-05-02','2028-05-15','2028-05-20'));
+SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2028-05-01', '[{"department":"Bar","wages":100},{"department":"Host","wages":200}]');
+TRUNCATE touched;
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1500,'2028-05-02','2028-05-15','2028-05-20'), 1);
+SELECT is((SELECT max(n)::int FROM (SELECT count(*) n FROM touched GROUP BY id) x), 1, 'a correction refreshes each balance one time');
+TRUNCATE touched;
+SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2028-05-01', '[{"department":"Bar","wages":200},{"department":"Host","wages":100}]');
+SELECT is((SELECT max(n)::int FROM (SELECT count(*) n FROM touched GROUP BY id) x), 1, 'a changed month end entry refreshes each balance one time');
+TRUNCATE touched;
+SELECT reverse_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2028-05-01', 'test');
+SELECT is((SELECT max(n)::int FROM (SELECT count(*) n FROM touched GROUP BY id) x), 1, 'an undone month end entry refreshes each balance one time');
+SELECT is((SELECT count(*)::int FROM chart_of_accounts WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND current_balance <> compute_account_balance(id)), 0, 'each balance is correct');
+DROP TRIGGER zz_touch ON chart_of_accounts;
+SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date = '2028-05-20';
+
+-- an employee gets the name of a department
+INSERT INTO employees (restaurant_id, name, position) VALUES ('87000000-0000-0000-0000-0000000000a1', 'Kitchen', 'Cook');
+SELECT lives_ok($$SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-06-01', '[{"department":"Kitchen","wages":8}]')$$, 'a new employee does not block a department of the list');
+SELECT reverse_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-06-01', 'test');
+DELETE FROM employees WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1';
 
 -- two pay schedules: 14 days to 2026-08-16 (15 days open) and 16 days to 2026-08-16.
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1400,'2026-08-03','2026-08-16','2026-08-21'));

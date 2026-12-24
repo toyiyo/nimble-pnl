@@ -169,3 +169,16 @@ dev-tools/accounting-db.sh test '91*'      0 of 5 files pass
 dev-tools/accounting-db.sh test 'roles_*'  0 of 3 files pass (the new counts of roles and areas)
 npx vitest run (13 files)                  Test Files 8 failed | 5 passed, Tests 12 failed | 274 passed
 ```
+
+## 6. State before package 3
+
+```text
+tlc.sh all specs/tla/ledger-tax-package    5/5 configs matched their EXPECT
+dev-tools/accounting-db.sh test            274 of 277 files pass
+  91_adjusted_trial_balance, 91_tax_package   wait for the report functions of package 3
+  91_tax_preparer_access                      waits for the access checks of older functions
+```
+
+With the package 3 branch in a local database, 91_adjusted_trial_balance and
+91_tax_package pass too. Do not give the tax preparer role to a user before
+91_tax_preparer_access passes.

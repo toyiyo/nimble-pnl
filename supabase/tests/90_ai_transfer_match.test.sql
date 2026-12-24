@@ -1,6 +1,6 @@
 -- The transfer and match steps of the proposals: docs/accounting/packages/10-ai.md. Invented data only.
 BEGIN;
-SELECT plan(27);
+SELECT plan(37);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('97000000-0000-0000-0000-000000000001', 'aitransfer-owner@example.com');
 INSERT INTO restaurants (id, name, timezone) VALUES ('97000000-0000-0000-0000-0000000000a1', 'AI Transfer', 'America/Chicago');
@@ -89,6 +89,37 @@ SELECT is((SELECT is_categorized FROM bank_transactions WHERE id = pg_temp.id(11
 SELECT pg_temp.txn(12, 1, -60, 'DEMO OWNER');
 SELECT is(pg_temp.propose(12, 'match', '97000000-0000-0000-0000-0000000000f2'), 1, 'a match can point to an expense with an equity account');
 SELECT throws_ok($$SELECT accept_bank_proposal(pg_temp.pid(12))$$, 'LG008', NULL, 'a match is not a way around the account block');
+
+-- the expense changes after the suggestion
+SELECT pg_temp.txn(13, 1, -210, 'DEMO LINEN');
+INSERT INTO pending_outflows (id, restaurant_id, vendor_name, category_id, payment_method, amount, issue_date) VALUES
+  ('97000000-0000-0000-0000-0000000000f4', '97000000-0000-0000-0000-0000000000a1', 'Demo Linen', '97000000-0000-0000-0000-00000000ac04', 'check', 210, '2026-03-03'),
+  ('97000000-0000-0000-0000-0000000000f5', '97000000-0000-0000-0000-0000000000a1', 'No Category', NULL, 'check', 210, '2026-03-03');
+SELECT pg_temp.propose(13, 'match', '97000000-0000-0000-0000-0000000000f4');
+UPDATE pending_outflows SET amount = 215.5 WHERE id = '97000000-0000-0000-0000-0000000000f4';
+SELECT throws_ok($$SELECT accept_bank_proposal(pg_temp.pid(13))$$, 'LG009',
+  'The expense is 215.50 and the bank line is 210.00. Match them by hand', 'a match with two amounts is refused and shows both');
+SELECT is((SELECT status FROM bank_transaction_proposals WHERE id = pg_temp.pid(13)), 'pending', 'the proposal stays pending');
+SELECT is((SELECT is_categorized FROM bank_transactions WHERE id = pg_temp.id(13)), false, 'the line stays open');
+SELECT is((SELECT count(*)::int FROM ledger_bank_line_entries('97000000-0000-0000-0000-0000000000a1', pg_temp.id(13))), 0, 'the ledger does not change');
+SELECT is(pg_temp.propose(13, 'match', '97000000-0000-0000-0000-0000000000f5'), 0, 'an expense with no category gets no match proposal');
+UPDATE pending_outflows SET amount = 210, category_id = NULL WHERE id = '97000000-0000-0000-0000-0000000000f4';
+SELECT throws_ok($$SELECT accept_bank_proposal(pg_temp.pid(13))$$, 'LG009', NULL, 'an expense that lost its category is refused');
+
+-- a line whose transfer check did not run yet
+SELECT pg_temp.txn(14, 1, -55, 'DEMO MOVE');
+UPDATE bank_transactions SET is_transfer = true, transfer_check_pending = true WHERE id = pg_temp.id(14);
+SELECT set_config('request.jwt.claims', '', true);
+SELECT drain_categorization_backlog();
+SELECT is((SELECT is_categorized FROM bank_transactions WHERE id = pg_temp.id(14)), false, 'no rule posts a line that waits for its transfer check');
+SELECT set_config('request.jwt.claims', '{"sub":"97000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+SELECT is(pg_temp.line(14), NULL, 'AI does not see a line that waits for its transfer check');
+SELECT is(pg_temp.propose(14, 'transfer', pg_temp.id(6)), 0, 'that line gets no proposal');
+SELECT set_config('request.jwt.claims', '', true);
+SELECT resolve_pending_transfer_checks();
+SELECT drain_categorization_backlog();
+SELECT is((SELECT is_categorized FROM bank_transactions WHERE id = pg_temp.id(14)), true, 'the rule posts the line after the check');
+SELECT set_config('request.jwt.claims', '{"sub":"97000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 
 -- the brand
 SELECT is(get_ai_categorization_context('97000000-0000-0000-0000-0000000000a1', 1)->'accounts'->0->'brand', 'null'::jsonb, 'an account with no brand has a null brand');

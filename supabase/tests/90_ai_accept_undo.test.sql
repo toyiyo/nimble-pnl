@@ -1,7 +1,7 @@
 -- Accept, automatic rules and undo: docs/accounting/packages/10-ai.md. Invented data only.
 -- Needs post_bank_transaction_entry and reverse_bank_transaction_entries (package 1).
 BEGIN;
-SELECT plan(51);
+SELECT plan(55);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -54,6 +54,13 @@ CREATE TEMP TABLE before1 AS SELECT to_jsonb(b) - 'updated_at' - 'automation_hol
 -- access
 SELECT pg_temp.jwt(2);
 SELECT throws_ok($$SELECT accept_bank_proposal(pg_temp.pid(1))$$, '42501', NULL, 'a user of a different restaurant cannot accept');
+-- The answer must not tell if a proposal exists in a different restaurant.
+CREATE FUNCTION pg_temp.answer(q text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN EXECUTE q; RETURN 'no error'; EXCEPTION WHEN OTHERS THEN RETURN SQLSTATE || ' ' || SQLERRM; END $$;
+SELECT is(pg_temp.answer(format('SELECT accept_bank_proposal(%L)', gen_random_uuid())), pg_temp.answer('SELECT accept_bank_proposal(pg_temp.pid(1))'), 'accept: an unknown id has the same answer as a different restaurant');
+SELECT is(pg_temp.answer(format('SELECT undo_bank_automation(%L)', gen_random_uuid())), pg_temp.answer('SELECT undo_bank_automation(pg_temp.pid(1))'), 'undo: an unknown id has the same answer as a different restaurant');
+SELECT throws_ok($$SELECT accept_rule_proposal(gen_random_uuid())$$, '42501', NULL, 'accept of an unknown rule proposal has the access error');
+SELECT throws_ok($$SELECT dismiss_rule_proposal(gen_random_uuid())$$, '42501', NULL, 'dismiss of an unknown rule proposal has the access error');
 SELECT pg_temp.jwt(3);
 SELECT throws_ok($$SELECT accept_bank_proposal(pg_temp.pid(1))$$, '42501', NULL, 'a staff member cannot accept');
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);

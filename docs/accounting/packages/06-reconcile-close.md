@@ -43,6 +43,10 @@ and a closed month stays closed.
 | C7 | A closed row of a different shape is split. The days outside the month keep their state. | `86_close_month` |
 | C9 | A close after an open month with activity is refused, and a reopen before a closed month is refused (`LG065`). One action closes the earlier months. | `86_close_month` |
 | R10 | An old automatic adjustment shows in the list with its own type. | `86_reconcile` |
+| K1 | A card with a statement on the 15th closes three months in order. The next statement starts from the last one. | `86_reconcile_card` |
+| K2 | The card lines after the statement are a warning with a count and a total, also in the history. | `86_reconcile_card` |
+| K3 | A line of a closed month can clear in the next statement, and nothing posts. | `86_reconcile_card` |
+| K4 | A statement 32 days back does not prove the month. A bank keeps the strict rule. An undo cannot delete the proof of a closed month. | `86_reconcile_card` |
 | C8 | A client cannot write `fiscal_periods`, `reconciliation_boundaries`, the reconciliation tables or the reconciled columns of `bank_transactions`. | `86_close_month`, `86_reconcile` |
 | P1 | Each posting function refuses a date in a closed month and works after a reopen. The test finds the functions in `pg_proc`. A function without a case fails the test. | `86_closed_month_posting` |
 | P2 | An insert, a delete or a date change that does not use the kernel is also refused in a closed month. | `86_closed_month_posting` |
@@ -87,10 +91,16 @@ total breaks the proof and opens the checklist item.
 - Months close in order, and reopen in the opposite order (`LG065`). One action can
   close all earlier open months. A close also closes the empty days before the
   month, from 1900-01-01. A reopen of the first closed month opens them again.
-- An account is proved when two conditions are true. Its last completed
+- A bank account is proved when two conditions are true. Its last completed
   reconciliation ends on or after the last day of the month. No changed line breaks
-  the balance. A card with
-  a statement in the middle of the month is thus proved by its next statement.
+  the balance.
+- A card is proved by a statement date in the last 31 days before the end of the
+  month, with the last day included. The card lines after that date are a warning:
+  the item is `ok`, `count` is the number of lines, and `detail` has the total.
+  The next statement clears them, also when their month is closed. A clear mark is
+  not a ledger entry.
+- An undo is refused when a closed month needs that statement (`LG002`). For a card
+  this includes a closed month that ends after the statement date.
 - A clearing account is an account with one of the roles `transfer_clearing`,
   `card_receivable`, `cash_receivable`, `delivery_receivable` or `net_pay_payable`.
   A balance that is not 0.00 is open until the owner writes the reason.
@@ -109,7 +119,8 @@ total breaks the proof and opens the checklist item.
 ## 4. TLA+ check
 
 Spec: `specs/tla/ledger-reconcile-close/LedgerReconcileClose.tla`. Actors: two
-posters, the finish, the undo, the close and the reopen, each with two runs.
+posters, the finish, the undo, the close, the reopen and the next statement, each
+with two runs. The model is a card: its statement ends before the month.
 `LedgerMonthOrder.tla` checks the order of two months with a poster, a close and a reopen.
 
 ```text
@@ -117,12 +128,13 @@ OK    LedgerMonthOrder: pass (expected pass; 4189 distinct states found)
 OK    LedgerMonthOrder_CheckBeforeLock: violation (expected violation; 1593 distinct states found)
 OK    LedgerMonthOrder_NoCloseOrder: violation (expected violation; 72 distinct states found)
 OK    LedgerMonthOrder_NoReopenOrder: violation (expected violation; 1010 distinct states found)
-OK    LedgerReconcileClose: pass (expected pass; 54774 distinct states found)
+OK    LedgerReconcileClose: pass (expected pass; 758693 distinct states found)
 OK    LedgerReconcileClose_CheckBeforeLock: violation (expected violation; 2363 distinct states found)
 OK    LedgerReconcileClose_NoFinishLock: violation (expected violation; 250 distinct states found)
 OK    LedgerReconcileClose_NoPosterLock: violation (expected violation; 332 distinct states found)
+OK    LedgerReconcileClose_NoUndoGuard: violation (expected violation; 2991 distinct states found)
 OK    LedgerReconcileClose_NoUndoLock: violation (expected violation; 2200 distinct states found)
----- 9/9 configs matched their EXPECT
+---- 10/10 configs matched their EXPECT
 ```
 
 ## 5. Red output

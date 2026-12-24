@@ -33,8 +33,6 @@ INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, ins
   ('86f00000-0000-0000-0000-0000000000c2', '86f00000-0000-0000-0000-0000000000a1', 'fa_86f_2', 'Test Card Co', '0002', '86f00000-0000-0000-0000-00000000ac03'),
   ('86f00000-0000-0000-0000-0000000000c3', '86f00000-0000-0000-0000-0000000000a1', 'fa_86f_3', 'Test Bank', '0003', NULL),
   ('86f00000-0000-0000-0000-0000000000c4', '86f00000-0000-0000-0000-0000000000a1', 'fa_86f_4', 'Test Bank', '0004', NULL);
-INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, is_categorized)
-VALUES ('86f00000-0000-0000-0000-000000000101', '86f00000-0000-0000-0000-0000000000a1', '86f00000-0000-0000-0000-0000000000c1', 'tx_86f_1', '2025-01-10 12:00+00', 'supplies', -200, true);
 
 -- Helpers. An amount is positive when it increases the checking account.
 CREATE FUNCTION pg_temp.login(n int) RETURNS text LANGUAGE sql AS $$

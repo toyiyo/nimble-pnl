@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ReasonForm } from '@/components/banking/ReasonForm';
 
-import { CheckCircle2, Circle, Loader2, Lock, MinusCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Circle, Loader2, Lock, MinusCircle } from 'lucide-react';
 
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { useCloseChecklist, useCloseMonths, useMonthCloseMutations } from '@/hooks/useMonthClose';
@@ -27,6 +27,7 @@ const TITLES: Record<string, string> = {
 };
 const STATES = {
   open: { Icon: Circle, text: 'open', className: 'text-destructive' },
+  warning: { Icon: AlertTriangle, text: 'done, with a warning', className: 'text-foreground' },
   done: { Icon: CheckCircle2, text: 'done', className: 'text-muted-foreground' },
   not_applicable: { Icon: MinusCircle, text: 'does not apply', className: 'text-muted-foreground' },
 };
@@ -35,7 +36,7 @@ const monthName = (day: string) => formatDateOnly(day, 'MMMM yyyy');
 interface ChecklistItem {
   key: string;
   canWaive: boolean;
-  state: 'open' | 'done' | 'not_applicable';
+  state: 'open' | 'warning' | 'done' | 'not_applicable';
   /** One line for each month that is open, or one line in total. */
   details: string[];
 }
@@ -48,6 +49,8 @@ function groupChecks(checks: CloseCheck[], showMonth: boolean): ChecklistItem[] 
     let state: ChecklistItem['state'] = 'done';
     if (open.length > 0) state = 'open';
     else if (rows.every((c) => c.status === 'not_applicable')) state = 'not_applicable';
+    // An item that is ok can still have a count, for example late card lines.
+    else if (rows.some((c) => c.count > 0)) state = 'warning';
     return {
       key,
       state,

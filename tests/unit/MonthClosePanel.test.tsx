@@ -68,6 +68,16 @@ describe('MonthClosePanel', () => {
     expect(h.close).toHaveBeenCalledWith({ month: '2025-02-01', reasons: { uncategorized: 'Two small lines' }, includeEarlier: false });
   });
 
+  it('shows the late card lines as a warning that does not block', async () => {
+    h.checks = allDone.map((c) => (c.check_key === 'reconciliations' ? { ...c, count: 2, detail: 'Test Card: 2 lines, total 37.00' } : c));
+    render(<MonthClosePanel />);
+    await userEvent.click(screen.getByRole('button', { name: /review february 2025/i }));
+    expect(screen.getByText('Test Card: 2 lines, total 37.00')).toBeInTheDocument();
+    expect(screen.getByText(/done, with a warning/i)).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByRole('button', { name: /^close february 2025/i })).toBeEnabled();
+  });
+
   it('gives no reason field for an open reconciliation', async () => {
     h.checks = allDone.map((c) => (c.check_key === 'reconciliations' ? item('reconciliations', 'open', false) : c));
     render(<MonthClosePanel />);

@@ -131,7 +131,8 @@ A closed month accepts no new entry, so your reports for that month do not chang
 
 1. Open the **Reconciliation** tab and find **Month close**.
 2. Click **Review** next to the month. The checklist shows what is not done.
-3. Reconcile each account through the last day of the month. The trial balance must also agree. You cannot skip these two items.
+3. Reconcile each bank account through the last day of the month. A card needs a statement from the last 31 days of that month. The trial balance must also agree. You cannot skip these items.
+   - Card lines after the statement date show as a warning. They go in the next card statement, also when the month is closed.
 4. For a different open item, write a reason to continue.
 5. Click **Close**. Months close in order, so this can close earlier months in the same step.
 

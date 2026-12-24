@@ -1540,6 +1540,7 @@ export type Database = {
           last_attempt_at: string
           lines: Json | null
           message: string | null
+          needs_check: boolean
           released: boolean
           restaurant_id: string
           status: string
@@ -1550,6 +1551,7 @@ export type Database = {
           last_attempt_at?: string
           lines?: Json | null
           message?: string | null
+          needs_check?: boolean
           released?: boolean
           restaurant_id: string
           status: string
@@ -1560,6 +1562,7 @@ export type Database = {
           last_attempt_at?: string
           lines?: Json | null
           message?: string | null
+          needs_check?: boolean
           released?: boolean
           restaurant_id?: string
           status?: string
@@ -14039,6 +14042,7 @@ export type Database = {
         Args: { p_employee_id: string; p_trade_id: string }
         Returns: Json
       }
+      card_deposit_amounts: { Args: { p_lines: Json }; Returns: Json }
       card_deposit_is_frozen: {
         Args: { p_transaction_id: string }
         Returns: boolean
@@ -14534,6 +14538,20 @@ export type Database = {
           p_end: string
           p_restaurant_id: string
           p_source: string
+          p_start: string
+        }
+        Returns: {
+          business_date: string
+          expected_amount: number
+          row_count: number
+        }[]
+      }
+      deposit_match_expected: {
+        Args: {
+          p_config: Json
+          p_end: string
+          p_pos_source: string
+          p_restaurant_id: string
           p_start: string
         }
         Returns: {
@@ -16329,6 +16347,10 @@ export type Database = {
         Returns: boolean
       }
       ledger_entry_is_clean: { Args: { p_entry_id: string }; Returns: boolean }
+      ledger_entry_is_reconciled: {
+        Args: { p_entry_id: string }
+        Returns: boolean
+      }
       ledger_expected_parts: {
         Args: { p_transaction_id: string }
         Returns: Json

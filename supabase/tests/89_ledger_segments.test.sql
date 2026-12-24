@@ -1,6 +1,6 @@
 -- Tests for the brand of a ledger line: docs/accounting/packages/09-brand.md. Invented data only.
 BEGIN;
-SELECT plan(52);
+SELECT plan(61);
 SET LOCAL role TO postgres;
 
 SELECT has_function('public', 'resolve_segment', 'resolve_segment exists');
@@ -141,6 +141,51 @@ INSERT INTO unified_sales (restaurant_id, pos_system, external_order_id, item_na
   (pg_temp.rest(), 'square', 'brand-o1', 'Ramen', 12, current_date - 1, 'Bowls'), (pg_temp.rest(), 'square', 'brand-o2', ' ramen', 12, current_date - 1, 'Bowls');
 SELECT results_eq($$SELECT match_type, match_value, sale_count, is_set, segment_id FROM get_segment_pos_candidates(pg_temp.rest())$$,
   $$VALUES ('category'::text, 'bowls'::text, 2::bigint, true, pg_temp.s('2')), ('item', 'ramen', 2, true, pg_temp.s('1'))$$, 'lists: each register category and item, with its brand');
+
+-- one bill, two split lines, one account, two brands
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status, is_split, is_categorized)
+SELECT pg_temp.t(n::text), pg_temp.rest(), '89000000-0000-0000-0000-0000000000c1', 'brand_split_' || n, '2026-04-05 12:00+00', 'PAPER SHOP', -100, 'posted', true, true FROM generate_series(6, 7) n;
+INSERT INTO bank_transaction_splits (transaction_id, category_id, amount, segment_id) VALUES
+  (pg_temp.t('6'), pg_temp.a('2'), 50, pg_temp.s('2')), (pg_temp.t('6'), pg_temp.a('2'), 50, pg_temp.s('3')),
+  (pg_temp.t('7'), pg_temp.a('2'), 70, pg_temp.s('2')), (pg_temp.t('7'), pg_temp.a('2'), 30, NULL);
+SELECT post_bank_transaction_entry(pg_temp.t('6'), jsonb_build_array(
+  jsonb_build_object('account_id', pg_temp.a('2'), 'debit', 50, 'segment_id', pg_temp.s('2')), jsonb_build_object('account_id', pg_temp.a('2'), 'debit', 50, 'segment_id', pg_temp.s('3'))));
+SELECT post_bank_transaction_entry(pg_temp.t('7'), jsonb_build_array(
+  jsonb_build_object('account_id', pg_temp.a('2'), 'debit', 70, 'segment_id', pg_temp.s('2')), jsonb_build_object('account_id', pg_temp.a('2'), 'debit', 30)));
+CREATE FUNCTION pg_temp.brands(n text) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(l.debit_amount::int || ' ' || COALESCE(s.name, 'Shared'), ', ' ORDER BY l.debit_amount DESC, s.name)
+  FROM journal_entry_lines l LEFT JOIN ledger_segments s ON s.id = l.segment_id WHERE l.journal_entry_id = pg_temp.active(n) AND l.account_id = pg_temp.a('2') $$;
+SELECT is(retag_ledger_segments(pg_temp.rest(), '2026-04-01', '2026-04-30', true)->>'changed', '1', 'split: the retag changes only the line with no brand of its own');
+SELECT is(pg_temp.brands('6'), '50 Salad Example, 50 Taco Example', 'split: two lines on one account keep two brands');
+SELECT is(pg_temp.brands('7'), '70 Taco Example, 30 Noodle Example', 'split: a rule sets only the line with no brand of its own');
+UPDATE bank_transaction_splits SET amount = 60 WHERE transaction_id = pg_temp.t('6') AND segment_id = pg_temp.s('2');
+SELECT is(retag_ledger_segments(pg_temp.rest(), '2026-04-01', '2026-04-30')->>'blocked', '1', 'split: an entry that does not agree with its split rows is not changed');
+UPDATE bank_transaction_splits SET amount = 50 WHERE transaction_id = pg_temp.t('6');
+SELECT set_transaction_segment(pg_temp.t('6'), pg_temp.a('2'), pg_temp.s('1'));
+SELECT is(pg_temp.brands('6'), '50 Noodle Example, 50 Noodle Example', 'split: a choice for the account replaces the brands of its split lines');
+
+-- a clear for one account, when the choice is for the full transaction
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status)
+VALUES (pg_temp.t('8'), pg_temp.rest(), '89000000-0000-0000-0000-0000000000c1', 'brand_tx_8', '2026-04-06 12:00+00', 'PAPER SHOP', -10, 'posted');
+SELECT post_journal_entry(pg_temp.rest(), '2026-04-06', 'Two accounts', jsonb_build_array(
+  jsonb_build_object('account_id', pg_temp.a('2'), 'debit', 6), jsonb_build_object('account_id', pg_temp.a('3'), 'debit', 4),
+  jsonb_build_object('account_id', pg_temp.a('1'), 'credit', 10)), 'bank_transaction', pg_temp.t('8'));
+SELECT set_transaction_segment(pg_temp.t('8'), NULL, pg_temp.s('2'));
+SELECT set_transaction_segment(pg_temp.t('8'), pg_temp.a('2'), p_clear => true);
+SELECT is(pg_temp.brand('8', pg_temp.a('2')), pg_temp.s('1'), 'clear: the account goes back to its rule');
+SELECT is(pg_temp.brand('8', pg_temp.a('3')), pg_temp.s('2'), 'clear: the other account keeps the choice');
+
+-- the matcher gets the vendor and the bank account (package 10 uses them)
+SAVEPOINT matcher;
+DROP FUNCTION find_matching_rules_for_bank_transaction(uuid, jsonb);
+CREATE FUNCTION find_matching_rules_for_bank_transaction(p_restaurant_id uuid, p_transaction jsonb)
+RETURNS TABLE (rule_id uuid, rule_name text, category_id uuid, priority integer, is_split_rule boolean, split_categories jsonb, supplier_id uuid) LANGUAGE sql STABLE AS $$
+  SELECT '89000000-0000-0000-0000-0000000000d2'::uuid, ''::text, pg_temp.a('2'), 1, false, NULL::jsonb, NULL::uuid
+  WHERE p_transaction ->> 'merchant_name' = 'Paper Vendor' AND p_transaction ->> 'connected_bank_id' = '89000000-0000-0000-0000-0000000000c1' $$;
+UPDATE bank_transactions SET merchant_name = 'Paper Vendor' WHERE id = pg_temp.t('2');
+SELECT is(resolve_segment(pg_temp.rest(), pg_temp.a('2'), pg_temp.t('2')), pg_temp.s('1'), 'the matcher gets merchant_name and connected_bank_id');
+ROLLBACK TO matcher;
+SELECT throws_ok($$INSERT INTO ledger_segments (restaurant_id, name) VALUES (pg_temp.rest(), 'shared ')$$, '23514', NULL, 'a brand cannot have the name of a report column');
 
 -- access
 SELECT set_config('request.jwt.claims', '{"sub":"89000000-0000-0000-0000-000000000002","role":"authenticated"}', true);

@@ -1,6 +1,6 @@
 -- Tests for the income statement by brand: docs/accounting/packages/09-brand.md. Invented data only.
 BEGIN;
-SELECT plan(42);
+SELECT plan(58);
 SET LOCAL role TO postgres;
 
 SELECT has_function('public', 'get_income_statement_by_segment', 'get_income_statement_by_segment exists');
@@ -128,7 +128,7 @@ INSERT INTO ledger_export_layouts (id, restaurant_id, name, definition) VALUES
     jsonb_build_object('type', 'total', 'label', 'Profit', 'line_key', 'net_income'))));
 SELECT is((SELECT amount FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f1') WHERE label = 'Labor and marketing' AND segment_id = pg_temp.s('1')), 65.00, 'export: one row adds two accounts');
 SELECT is((SELECT amount FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f1') WHERE label = 'Food' AND column_type = 'total'), -150.00, 'export: a row can change its sign');
-SELECT is((SELECT row_type || ' ' || label FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f1') WHERE column_type = 'total' ORDER BY row_order DESC LIMIT 1), 'not_in_layout Test Rent', 'not in the layout: the account shows at the end');
+SELECT is((SELECT row_type || ' ' || label FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f1') WHERE column_type = 'total' AND row_type NOT IN ('share', 'reconciliation') ORDER BY row_order DESC LIMIT 1), 'not_in_layout Test Rent', 'not in the layout: the account shows at the end');
 INSERT INTO ledger_export_layouts (id, restaurant_id, name, definition) VALUES ('89100000-0000-0000-0000-0000000000f2', pg_temp.rest(), 'Totals',
   '{"version":1,"rows":[{"type":"total","label":"Net sales","line_key":"net_sales"},{"type":"total","label":"Rent and more","line_key":"total_non_controllable"}]}');
 SELECT is((SELECT array_agg(label ORDER BY row_order) FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f2') WHERE column_type = 'total' AND row_type = 'not_in_layout'), ARRAY['Test Food Cost', 'Test Labor', 'Test Marketing'], 'not in the layout: a section total holds the accounts of its section');
@@ -137,10 +137,54 @@ SELECT throws_ok($$INSERT INTO ledger_export_layouts (restaurant_id, name, defin
     jsonb_build_object('type', 'accounts', 'label', 'a', 'account_ids', jsonb_build_array(pg_temp.a('4'))),
     jsonb_build_object('type', 'accounts', 'label', 'b', 'account_ids', jsonb_build_array(pg_temp.a('4'))))))$$, '23514', NULL, 'export: a layout that uses one account two times is refused');
 
+SELECT is((SELECT count(*)::int FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f2') WHERE row_type = 'share' AND column_type = 'total'), 1, 'export: a layout with no share row still gives the percentages');
+
+-- a Shared amount that goes to one brand
+UPDATE chart_of_accounts SET shared_segment_id = pg_temp.s('2') WHERE id = pg_temp.a('6');
+SELECT is(pg_temp.v('2026-03-01', '2026-03-31', '6', '2'), 100.00, 'direct: all Shared rent goes to the brand of the account');
+SELECT is(pg_temp.v('2026-05-01', '2026-05-31', '6', '2'), 100.00, 'direct: this does not need net sales');
+SELECT is(pg_temp.v('2026-03-01', '2026-03-31', '4', '1'), 60.00, 'direct: the other accounts still use the share of net sales');
+UPDATE chart_of_accounts SET shared_segment_id = NULL WHERE id = pg_temp.a('6');
+
+-- one chart of lines for each brand
+INSERT INTO ledger_export_layouts (id, restaurant_id, name, segment_id, definition) VALUES
+  ('89100000-0000-0000-0000-0000000000f3', pg_temp.rest(), 'Noodle lines', pg_temp.s('1'), jsonb_build_object('version', 1,
+    'not_captured', jsonb_build_array(pg_temp.a('6')), 'rows', jsonb_build_array(
+    jsonb_build_object('type', 'heading', 'label', 'Income'),
+    jsonb_build_object('type', 'accounts', 'label', 'Revenue', 'code', 'N1', 'account_ids', jsonb_build_array(pg_temp.a('2'))),
+    jsonb_build_object('type', 'heading', 'label', 'Costs'),
+    jsonb_build_object('type', 'accounts', 'label', 'Ingredients', 'code', 'N2', 'account_ids', jsonb_build_array(pg_temp.a('3'))),
+    jsonb_build_object('type', 'accounts', 'label', 'Crew', 'code', 'N3', 'account_ids', jsonb_build_array(pg_temp.a('4'))),
+    jsonb_build_object('type', 'subtotal', 'label', 'All costs'),
+    jsonb_build_object('type', 'result', 'label', 'Result')))),
+  ('89100000-0000-0000-0000-0000000000f4', pg_temp.rest(), 'Taco lines', pg_temp.s('2'), jsonb_build_object('version', 1, 'rows', jsonb_build_array(
+    jsonb_build_object('type', 'accounts', 'label', 'Sales and labor', 'code', 'T1', 'account_ids', jsonb_build_array(pg_temp.a('2'))),
+    jsonb_build_object('type', 'accounts', 'label', 'Rent and labor', 'code', 'T2', 'account_ids', jsonb_build_array(pg_temp.a('4'), pg_temp.a('6'))))));
+CREATE FUNCTION pg_temp.x(layout text, lbl text) RETURNS numeric LANGUAGE sql AS $$
+  SELECT amount FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', ('89100000-0000-0000-0000-0000000000' || layout)::uuid) WHERE label = lbl $$;
+SELECT is((SELECT array_agg(DISTINCT segment_name) FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f3') WHERE column_type IS NOT NULL), ARRAY['Noodle Example'], 'brand layout: only the column of its brand');
+SELECT is(ARRAY[pg_temp.x('f3', 'Crew'), pg_temp.x('f4', 'Rent and labor')], ARRAY[60.00, 63.33], 'brand layout: one account has a different line for each brand');
+SELECT is(pg_temp.x('f3', 'All costs'), 210.00, 'brand layout: a subtotal adds the account rows since the last title');
+SELECT is(pg_temp.x('f3', 'Result'), 390.00, 'brand layout: the result holds only the captured accounts');
+SELECT results_eq($$SELECT line_key, label, amount FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f3') WHERE row_type = 'reconciliation' ORDER BY row_order$$,
+  $$VALUES ('book_net_income'::text, 'Net income in the books'::text, 318.33), ('not_captured', 'Test Rent', 66.67), ('not_in_layout', 'Test Marketing', 5.00), ('franchise_result', 'Result in the franchise report', 390.00)$$, 'reconciliation: from the books to the franchise result, one row for each account that is left out');
+SELECT is_empty($$SELECT l FROM unnest(ARRAY['f1', 'f2', 'f3', 'f4']) l
+  CROSS JOIN LATERAL get_segment_export(pg_temp.rest(), '2026-03-01', '2026-08-31', ('89100000-0000-0000-0000-0000000000' || l)::uuid) e
+  WHERE e.row_type = 'reconciliation' GROUP BY l, e.column_order
+  HAVING sum(e.amount) FILTER (WHERE e.line_key <> 'franchise_result') IS DISTINCT FROM sum(e.amount) FILTER (WHERE e.line_key = 'franchise_result')$$, 'reconciliation: it ties for each layout and column');
+SELECT is((SELECT array_agg((r->>'amount')::numeric ORDER BY (r->>'column_order')::int) FROM jsonb_array_elements(get_franchise_export(pg_temp.rest(), '2026-03-01', '2026-03-31') -> 'reconciliation') r WHERE r->>'line_key' = 'franchise_result'),
+  ARRAY[390.00, 236.67, 0, 0, 626.67], 'franchise export: the summary gives the result of each brand, Shared and the total');
+SELECT is((SELECT jsonb_agg(l->>'name') FROM jsonb_array_elements(get_franchise_export(pg_temp.rest(), '2026-03-01', '2026-03-31') -> 'layouts') l), '["Noodle lines", "Taco lines"]'::jsonb, 'franchise export: one part for each brand layout');
+SELECT throws_ok($$INSERT INTO ledger_export_layouts (restaurant_id, name, segment_id, definition) VALUES (pg_temp.rest(), 'Second', pg_temp.s('1'), '{"version":1,"rows":[{"type":"blank"}]}')$$, '23505', NULL, 'a brand has one layout');
+SELECT throws_ok($$INSERT INTO ledger_export_layouts (restaurant_id, name, definition) VALUES (pg_temp.rest(), 'Both', jsonb_build_object('version', 1, 'not_captured', jsonb_build_array(pg_temp.a('4')), 'rows', jsonb_build_array(
+    jsonb_build_object('type', 'accounts', 'label', 'a', 'account_ids', jsonb_build_array(pg_temp.a('4'))))))$$, '23514', NULL, 'an account cannot be in a row and also be not captured');
+SELECT throws_ok($$SELECT * FROM get_income_statement_by_segment(pg_temp.rest(), '2000-01-01', '2026-03-31')$$, '22023', NULL, 'the period has a maximum of 5 years');
+
 -- access
 SELECT set_config('request.jwt.claims', '{"sub":"89100000-0000-0000-0000-000000000002","role":"authenticated"}', true);
 SELECT throws_ok($$SELECT * FROM get_income_statement_by_segment(pg_temp.rest(), '2026-03-01', '2026-03-31')$$, '42501', NULL, 'access: a user of a different restaurant gets no report');
 SELECT throws_ok($$SELECT * FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31')$$, '42501', NULL, 'access: a user of a different restaurant gets no export');
+SELECT throws_ok($$SELECT get_franchise_export(pg_temp.rest(), '2026-03-01', '2026-03-31')$$, '42501', NULL, 'access: a user of a different restaurant gets no franchise export');
 SELECT set_config('request.jwt.claims', '{"sub":"89100000-0000-0000-0000-000000000003","role":"authenticated"}', true);
 SELECT throws_ok($$SELECT * FROM get_income_statement_by_segment(pg_temp.rest(), '2026-03-01', '2026-03-31')$$, '42501', NULL, 'access: a staff member gets no report');
 SELECT throws_ok($$SELECT get_segment_export_json(pg_temp.rest(), '2026-03-01', '2026-03-31')$$, '42501', NULL, 'access: a staff member gets no JSON export');

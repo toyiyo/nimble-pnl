@@ -64,6 +64,11 @@ and "Repairs" is `84_bank_repairs.test.sql`.
   when the other line joins.
 - The trigger `bank_transactions_join_transfer` joins the line in the
   transaction of its insert. It covers the Stripe sync, CSV, PDF and restore.
+- The trigger never waits and never stops an import. If a user has the transfer
+  lock, or an error occurs, the line gets `is_transfer` with no entry. It stays in
+  the review list, and the rules must skip it. A person then joins it.
+- Two imports share the lock. A user takes it alone.
+- Clients cannot write `transfer_pair_id` or `transfer_counter_bank_id`.
 - The trigger joins a line with the exact opposite amount in the chosen account,
   from 5 days before to 30 days after the first line. The oldest transfer is first.
 - After 30 days the transfer stays open. The screen lists it, and the user joins
@@ -87,6 +92,9 @@ period, reference, entry row, account rows.
 
 Nobody runs a repair without the owner.
 
+Run them in this order: 3, 1, 2. The clearing repair stops accounts. The kernel
+then refuses to post an old entry again when it uses such an account.
+
 1. Bank repair: moves the bank line of each entry to the linked account.
 2. Clearing repair: changes two clearing lines into one transfer. It lists each
    line with no partner. The user finishes these with a one-sided transfer.
@@ -100,16 +108,18 @@ Nobody runs a repair without the owner.
 - `LedgerExpenseMatch`: three callers, two expenses and two bank lines.
 
 ```text
-OK    LedgerBankTransfers: pass (expected pass; 482236 distinct states found)
-OK    LedgerBankTransfers_LateJoin: violation (expected violation; 19802 distinct states found)
-OK    LedgerBankTransfers_NoOtherSideCheck: violation (expected violation; 5396 distinct states found)
-OK    LedgerBankTransfers_NoRowLock: violation (expected violation; 3492 distinct states found)
-OK    LedgerBankTransfers_NoTransferCheck: violation (expected violation; 20306 distinct states found)
-OK    LedgerBankTransfers_NoTransferLock: violation (expected violation; 6858 distinct states found)
+OK    LedgerBankTransfers: pass (expected pass; 911565 distinct states found)
+OK    LedgerBankTransfers_LateJoin: violation (expected violation; 33584 distinct states found)
+OK    LedgerBankTransfers_NoHold: violation (expected violation; 2098 distinct states found)
+OK    LedgerBankTransfers_NoOtherSideCheck: violation (expected violation; 10050 distinct states found)
+OK    LedgerBankTransfers_NoRowLock: violation (expected violation; 4130 distinct states found)
+OK    LedgerBankTransfers_NoTransferCheck: violation (expected violation; 19261 distinct states found)
+OK    LedgerBankTransfers_NoTransferLock: violation (expected violation; 6393 distinct states found)
+OK    LedgerBankTransfers_TriggerWaits: violation (expected violation; 1545 distinct states found)
 OK    LedgerExpenseMatch: pass (expected pass; 125532 distinct states found)
-OK    LedgerExpenseMatch_NoLineCheck: violation (expected violation; 10833 distinct states found)
-OK    LedgerExpenseMatch_NoLocks: violation (expected violation; 14758 distinct states found)
----- 9/9 configs matched their EXPECT
+OK    LedgerExpenseMatch_NoLineCheck: violation (expected violation; 10710 distinct states found)
+OK    LedgerExpenseMatch_NoLocks: violation (expected violation; 14697 distinct states found)
+---- 11/11 configs matched their EXPECT
 ```
 
 The model assumes that the other side arrives inside the join window. A line

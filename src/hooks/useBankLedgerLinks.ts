@@ -18,6 +18,8 @@ export interface BankLedgerLink {
   account_type: string | null;
   /** More than 1 means that the row holds more than one statement upload. */
   upload_count: number;
+  /** The names of other rows that use the same ledger account. */
+  shares_account_with: string | null;
 }
 
 export interface LinkBankInput {
@@ -38,6 +40,7 @@ export interface BankLedgerRepairPreview {
   closed_month_count: number;
   review_count: number;
   moves: Array<{
+    bank_id: string;
     bank_name: string;
     account_mask: string | null;
     from_name: string;

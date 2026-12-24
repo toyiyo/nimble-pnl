@@ -1,65 +1,24 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { FileText } from 'lucide-react';
-import { toast } from 'sonner';
-
-import { supabase } from '@/integrations/supabase/client';
-import type { BankLedgerLink } from '@/hooks/useBankLedgerLinks';
-
-import { invalidateBankLedgerQueries } from '@/lib/bankLedgerQueries';
+import { useMoveStatementUpload, useSharedStatementUploads } from '@/hooks/useStatementUploads';
 
 import { BankDialogShell, GHOST_BUTTON_CLASS } from './BankDialogShell';
 import { StatementAccountSelect } from './StatementAccountSelect';
 
 interface MoveStatementUploadsDialogProps {
   restaurantId: string;
-  banks: BankLedgerLink[];
   onClose: () => void;
 }
 
-/** Older PDF imports share one bank row. The owner picks the account of each. */
-export function MoveStatementUploadsDialog({ restaurantId, banks, onClose }: MoveStatementUploadsDialogProps) {
-  const queryClient = useQueryClient();
+/** Older PDF imports share one bank row. The owner chooses the account of each. */
+export function MoveStatementUploadsDialog({ restaurantId, onClose }: MoveStatementUploadsDialogProps) {
   const [choices, setChoices] = useState<Record<string, string>>({});
-  const queryKey = ['shared-statement-uploads', restaurantId];
-
-  const { data: uploads = [], isLoading, error } = useQuery({
-    queryKey,
-    queryFn: async () => {
-      const { data, error: loadError } = await supabase
-        .from('bank_statement_uploads')
-        .select('id, file_name, bank_name, transaction_count')
-        .eq('restaurant_id', restaurantId)
-        .eq('status', 'imported')
-        .is('connected_bank_id', null)
-        .order('created_at');
-      if (loadError) throw loadError;
-      return data;
-    },
-    staleTime: 30000,
-  });
-
-  const move = useMutation({
-    mutationFn: async ({ uploadId, bankId }: { uploadId: string; bankId: string }) => {
-      const { data, error: moveError } = await supabase.rpc('move_statement_upload', {
-        p_upload_id: uploadId,
-        p_bank_id: bankId,
-        p_confirm: true,
-      });
-      if (moveError) throw moveError;
-      return data as unknown as { line_count: number };
-    },
-    onSuccess: ({ line_count }) => toast.success(`${line_count} transactions moved to the account`),
-    onError: (moveError: Error) => toast.error('The upload did not move', { description: moveError.message }),
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey });
-      invalidateBankLedgerQueries(queryClient);
-    },
-  });
+  const { data: uploads = [], isLoading, error } = useSharedStatementUploads(restaurantId);
+  const move = useMoveStatementUpload();
 
   return (
     <BankDialogShell
@@ -76,24 +35,23 @@ export function MoveStatementUploadsDialog({ restaurantId, banks, onClose }: Mov
         <p className="text-[14px] text-foreground">Each upload has an account.</p>
       )}
       {uploads.map((upload) => (
-        <div key={upload.id} className="p-3 rounded-lg border border-border/40 space-y-3">
+        <div key={upload.upload_id} className="p-3 rounded-lg border border-border/40 space-y-3">
           <p className="text-[14px] font-medium text-foreground">{upload.bank_name || upload.file_name}</p>
-          <p className="text-[13px] text-muted-foreground">{upload.file_name} · {upload.transaction_count ?? 0} transactions</p>
+          <p className="text-[13px] text-muted-foreground">{upload.file_name} · {upload.line_count} transactions</p>
           <StatementAccountSelect
-            id={`upload-${upload.id}`}
+            id={`upload-${upload.upload_id}`}
             restaurantId={restaurantId}
-            banks={banks}
-            value={choices[upload.id] ?? ''}
+            value={choices[upload.upload_id] ?? ''}
             suggestedName={upload.bank_name}
-            onChange={(bankId) => setChoices((current) => ({ ...current, [upload.id]: bankId }))}
+            onChange={(bankId) => setChoices((current) => ({ ...current, [upload.upload_id]: bankId }))}
           />
           <Button
             variant="outline"
             className="h-8 px-3 rounded-lg text-[13px] font-medium"
-            disabled={!choices[upload.id] || move.isPending}
-            onClick={() => move.mutate({ uploadId: upload.id, bankId: choices[upload.id] })}
+            disabled={!choices[upload.upload_id] || move.isPending}
+            onClick={() => move.mutate({ uploadId: upload.upload_id, bankId: choices[upload.upload_id] })}
           >
-            Move {upload.transaction_count ?? 0} transactions
+            Move {upload.line_count} transactions
           </Button>
         </div>
       ))}

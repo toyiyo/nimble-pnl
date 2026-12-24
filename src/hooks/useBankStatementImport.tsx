@@ -415,12 +415,12 @@ export function useBankStatementImport() {
 
       const isCSVImport = statement.source_type === 'csv' || statement.source_type === 'excel';
 
-      // One bank row is one account. A PDF has no account until the user picks one.
+      // One bank row is one account. A PDF has no account until the user chooses one.
       const connectedBankId = statement.connected_bank_id ?? bankId;
       if (!connectedBankId) {
         toast({
           title: "Choose the bank account",
-          description: "Pick the account of this statement, then import the transactions.",
+          description: "Choose the account of this statement, then import the transactions.",
           variant: "destructive",
         });
         return false;
@@ -553,14 +553,20 @@ export function useBankStatementImport() {
 
       const totalBalance = allTransactions?.reduce((sum, t) => sum + t.amount, 0) || 0;
 
-      // Update the bank account balance
-      await supabase
-        .from('bank_account_balances')
-        .update({
-          current_balance: totalBalance,
-          as_of_date: new Date().toISOString(),
-        })
-        .eq('connected_bank_id', connectedBankId);
+      // Update the balance of an account with no connection. A connected account
+      // keeps the balance that the bank reports.
+      const { data: bankRow } = await supabase
+        .from('connected_banks')
+        .select('stripe_financial_account_id')
+        .eq('id', connectedBankId)
+        .single();
+      const isUnconnected = /^(csv_import|manual)_/.test(bankRow?.stripe_financial_account_id ?? '');
+      if (isUnconnected) {
+        await supabase
+          .from('bank_account_balances')
+          .update({ current_balance: totalBalance, as_of_date: new Date().toISOString() })
+          .eq('connected_bank_id', connectedBankId);
+      }
 
       // Mark statement as imported
       await supabase
@@ -568,9 +574,12 @@ export function useBankStatementImport() {
         .update({ status: 'imported' })
         .eq('id', statementUploadId);
 
-      const message = skippedCount > 0 
-        ? `Successfully imported ${importedCount} transactions. ${skippedCount} transactions with validation errors were skipped. Balance updated to ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(totalBalance)}`
-        : `Successfully imported ${importedCount} transactions. Balance updated to ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(totalBalance)}`;
+      const formattedBalance = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(totalBalance);
+      const message = [
+        `Successfully imported ${importedCount} transactions.`,
+        skippedCount > 0 && `${skippedCount} transactions with validation errors were skipped.`,
+        isUnconnected && `Balance updated to ${formattedBalance}`,
+      ].filter(Boolean).join(' ');
 
       toast({
         title: "Import Complete",

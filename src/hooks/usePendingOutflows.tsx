@@ -5,11 +5,6 @@ import { toast } from "sonner";
 import { useMemo } from "react";
 import type { PendingOutflow, PendingOutflowMatch, CreatePendingOutflowInput, UpdatePendingOutflowInput } from "@/types/pending-outflows";
 
-// The statuses a match can claim. The list mirrors the WHERE clause of
-// suggest_pending_outflow_matches (migration 20260830100400) and the check in
-// confirm_pending_outflow_match.
-export const MATCHABLE_OUTFLOW_STATUSES = ['pending', 'stale_30', 'stale_60', 'stale_90'];
-
 export function usePendingOutflows(options?: { enabled?: boolean }) {
   const { selectedRestaurant } = useRestaurantContext();
 

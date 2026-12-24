@@ -1,6 +1,6 @@
 -- Bank account links. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(26);
+SELECT plan(30);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -115,14 +115,24 @@ UPDATE bank_transactions SET statement_upload_id = pg_temp.id('e1') WHERE id = p
 UPDATE bank_transactions SET statement_upload_id = pg_temp.id('e2') WHERE id = pg_temp.id('0102');
 SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c5'), pg_temp.id('ac02'))$$)->>'error', 'LG041', 'a row with the lines of two statement uploads cannot link');
 
+SELECT throws_ok($$UPDATE connected_banks SET ledger_account_id = pg_temp.id('ac02') WHERE id = pg_temp.id('c5')$$, 'LG041', NULL, 'a direct update cannot link the shared row');
+
 -- the list for the screen
 SELECT is(pg_temp.call($$SELECT to_jsonb(count(*)) FROM get_bank_ledger_links(pg_temp.id('a1'))$$), '5'::jsonb, 'the list shows each bank row');
 SELECT is(pg_temp.call($$SELECT to_jsonb(upload_count) FROM get_bank_ledger_links(pg_temp.id('a1')) WHERE connected_bank_id = pg_temp.id('c5')$$), '2'::jsonb, 'the list shows the number of uploads in the shared row');
 
--- C3: posting functions. Two of these look up the fallback account. The third is for reports.
+SELECT is(pg_temp.call($$SELECT to_jsonb(shares_account_with) FROM get_bank_ledger_links(pg_temp.id('a1')) WHERE connected_bank_id = pg_temp.id('c1')$$), '"Test Bank"'::jsonb, 'the list shows a second row that uses the same ledger account');
+
+-- A reconnect keeps a valid link and never fails
+UPDATE connected_banks SET status = 'disconnected' WHERE id = pg_temp.id('c2');
+UPDATE chart_of_accounts SET is_active = false WHERE id = (SELECT ledger_account_id FROM connected_banks WHERE id = pg_temp.id('c2'));
+SELECT lives_ok($$UPDATE connected_banks SET status = 'connected' WHERE id = pg_temp.id('c2')$$, 'a reconnect works when the linked account is not active');
+SELECT is((SELECT ledger_account_id FROM connected_banks WHERE id = pg_temp.id('c2')), NULL, 'the link that is not valid goes away');
+
+-- C3: posting functions. The four exceptions find the fallback account or read a report. They do not post.
 SELECT is((SELECT COALESCE(string_agg(proname, ', ' ORDER BY proname), '') FROM pg_proc
            WHERE pronamespace = 'public'::regnamespace AND prosrc ~ $$'1000'$$
-             AND proname NOT IN ('ledger_account_for_bank', 'bank_prior_ledger_accounts', 'ledger_cash_accounts')), '', 'no posting function reads account 1000');
+             AND proname NOT IN ('ledger_account_for_bank', 'bank_prior_ledger_accounts', 'ledger_cash_accounts', 'transfer_clearing_repair_rows')), '', 'no posting function reads account 1000');
 
 SELECT is((SELECT count(*)::int FROM pg_constraint WHERE contype = 'f' AND conrelid = 'bank_transactions'::regclass AND confrelid = 'connected_banks'::regclass), 1, 'one foreign key links the lines to the banks, so the REST embeds work');
 

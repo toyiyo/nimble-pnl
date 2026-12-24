@@ -27,6 +27,8 @@ export interface OpenTransfer {
   entry_date: string;
   description: string;
   amount: number;
+  /** A line that fits and did not join by itself. */
+  other_side_id: string | null;
 }
 
 export type OneSidedTransferResult =

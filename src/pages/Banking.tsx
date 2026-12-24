@@ -315,8 +315,6 @@ export default function Banking() {
     
     bulkMarkTransfer.mutate({
       transactionIds: Array.from(bulkSelection.selectedIds),
-      isTransfer: true,
-      restaurantId: selectedRestaurant.restaurant_id,
     }, {
       onSuccess: () => {
         bulkSelection.exitSelectionMode();

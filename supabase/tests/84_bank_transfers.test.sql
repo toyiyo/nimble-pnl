@@ -1,6 +1,6 @@
 -- Bank transfers. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(54);
+SELECT plan(64);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -161,6 +161,7 @@ SELECT pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0131'), pg_te
 SELECT pg_temp.line('0132', 'c2', '2026-04-20', 33);
 SELECT ok((SELECT NOT is_transfer FROM bank_transactions WHERE id = pg_temp.id('0132')), 'a line after 30 days does not join by itself');
 DELETE FROM before_join; INSERT INTO before_join SELECT pg_temp.entries();
+SELECT is(pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0132'), pg_temp.id('c1'))$$)->>'other_side_id', pg_temp.id('0131')::text, 'a transfer from the late line finds the transfer that waits');
 SELECT is(pg_temp.call($$SELECT accept_bank_transfer(pg_temp.id('0131'), pg_temp.id('0132'))$$)->>'action', 'joined', 'the user joins the late line');
 SELECT is(pg_temp.entries(), (SELECT n FROM before_join), 'the late line posts nothing');
 
@@ -196,6 +197,45 @@ SELECT pg_temp.line('0152', 'c1', '2026-03-10', -16);
 SELECT is(pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0152'), pg_temp.id('c1'))$$)->>'error', 'LG004', 'a transfer to the same account is refused');
 UPDATE bank_transactions SET excluded_reason = 'Personal' WHERE id = pg_temp.id('0152');
 SELECT is(pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0152'), pg_temp.id('c2'))$$)->>'error', 'LG042', 'an excluded line is refused');
+
+-- C11: an older action set only the flag
+SELECT pg_temp.line('0165', 'c1', '2026-04-09', -14);
+SELECT categorize_bank_transaction(pg_temp.id('0165'), pg_temp.id('ac07'));
+UPDATE bank_transactions SET is_transfer = true WHERE id = pg_temp.id('0165');
+SELECT pg_temp.call($$SELECT undo_bank_transfer(pg_temp.id('0165'), 'x')$$);
+SELECT is((SELECT jsonb_build_array(is_transfer, is_categorized, category_id) FROM bank_transactions WHERE id = pg_temp.id('0165')), jsonb_build_array(false, true, pg_temp.id('ac07')), 'an undo of a flag with no transfer entry keeps the category');
+
+-- C10: an insert never waits and never fails because of a transfer
+ALTER TABLE bank_transactions DISABLE TRIGGER bank_transactions_join_transfer;
+SELECT pg_temp.line('0171', 'c2', '2026-04-10', 21);
+SELECT pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0171'), pg_temp.id('c1'))$$);
+ALTER TABLE bank_transactions ENABLE TRIGGER bank_transactions_join_transfer;
+CREATE FUNCTION pg_temp.fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure'; END $$;
+CREATE TRIGGER zz_fail BEFORE UPDATE ON bank_transactions FOR EACH ROW WHEN (NEW.transfer_pair_id IS NOT NULL) EXECUTE FUNCTION pg_temp.fail();
+SELECT lives_ok($$SELECT pg_temp.line('0172', 'c1', '2026-04-11', -21)$$, 'an error in the join does not stop the import');
+SELECT ok((SELECT is_transfer AND NOT is_categorized AND transfer_pair_id IS NULL FROM bank_transactions WHERE id = pg_temp.id('0172')), 'the line waits for a person');
+DROP TRIGGER zz_fail ON bank_transactions;
+SELECT is(pg_temp.call($$SELECT to_jsonb(other_side_id) FROM get_open_bank_transfers(pg_temp.id('a1')) WHERE bank_transaction_id = pg_temp.id('0171')$$), to_jsonb(pg_temp.id('0172')), 'the screen shows the line that fits');
+SELECT is(pg_temp.call($$SELECT accept_bank_transfer(pg_temp.id('0171'), pg_temp.id('0172'))$$)->>'action', 'joined', 'the person joins the line');
+-- C10: the rules sweep must skip a transfer line and a line that waits for a person
+SELECT pg_temp.line('0173', 'c1', '2026-04-12', -22);
+UPDATE bank_transactions SET is_transfer = true WHERE id = pg_temp.id('0173');
+INSERT INTO categorization_rules (restaurant_id, rule_name, applies_to, transaction_type, category_id, auto_apply)
+VALUES (pg_temp.id('a1'), 'Test rule', 'bank_transactions', 'any', pg_temp.id('ac06'), true);
+SELECT apply_rules_to_bank_transactions_internal(pg_temp.id('a1'), 100, true);
+SELECT is(pg_temp.covers('0173'), 0, 'a rule does not post a line that waits for a person');
+SELECT is((SELECT count(*)::int FROM bank_transactions WHERE restaurant_id = pg_temp.id('a1') AND is_transfer AND category_id IS NOT NULL), 0, 'a rule does not change a transfer line');
+
+-- C18: a link to a line of a different restaurant
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name) VALUES (pg_temp.id('cb'), pg_temp.id('b1'), 'fa_84_b', 'Other Bank');
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, is_categorized)
+VALUES (pg_temp.id('01b1'), pg_temp.id('b1'), pg_temp.id('cb'), 'txn_84_b', '2026-04-10', 'Other line', 5, true);
+UPDATE bank_transactions SET transfer_pair_id = pg_temp.id('01b1') WHERE id = pg_temp.id('0173');
+SELECT pg_temp.call($$SELECT undo_bank_transfer(pg_temp.id('0173'), 'x')$$);
+SELECT ok((SELECT is_categorized FROM bank_transactions WHERE id = pg_temp.id('01b1')), 'an undo does not change a line of a different restaurant');
+SET LOCAL role TO authenticated;
+SELECT throws_ok($$UPDATE bank_transactions SET transfer_pair_id = '84000000-0000-0000-0000-0000000001b1' WHERE id = '84000000-0000-0000-0000-000000000103'$$, '42501', NULL, 'a client cannot set a transfer link');
+SET LOCAL role TO postgres;
 
 -- C18: access
 SELECT pg_temp.sign_in('2');

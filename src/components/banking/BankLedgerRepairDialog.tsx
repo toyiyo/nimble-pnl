@@ -9,7 +9,7 @@ import { FileSearch } from 'lucide-react';
 import { useApplyBankLedgerRepair, useBankLedgerRepairPreview } from '@/hooks/useBankLedgerLinks';
 
 import { formatBankName } from '@/lib/bankAccountName';
-import { formatDateOnly } from '@/lib/bankReviewFormat';
+import { formatDateOnly } from '@/lib/dateOnly';
 import { formatCurrency } from '@/utils/pdfExport';
 
 import { BankDialogShell, GHOST_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from './BankDialogShell';
@@ -61,7 +61,7 @@ export function BankLedgerRepairDialog({ restaurantId, isOwner, onClose }: BankL
           {preview.moves.length > 0 && (
             <ul className="space-y-2">
               {preview.moves.map((move) => (
-                <li key={`${move.bank_name}|${move.account_mask}|${move.from_name}`} className="p-3 rounded-lg border border-border/40">
+                <li key={`${move.bank_id}|${move.from_name}`} className="p-3 rounded-lg border border-border/40">
                   <p className="text-[14px] font-medium text-foreground">{formatBankName(move.bank_name, move.account_mask)}</p>
                   <p className="text-[13px] text-muted-foreground">
                     {move.line_count} transactions, net {formatCurrency(move.amount)}. From {move.from_name} to {move.to_name}.
@@ -74,6 +74,8 @@ export function BankLedgerRepairDialog({ restaurantId, isOwner, onClose }: BankL
             <div className="space-y-2">
               <p className="text-[13px] font-semibold text-foreground">
                 {preview.closed_month_count + preview.review_count} transactions stay where they are
+                {preview.not_moved.length < preview.closed_month_count + preview.review_count &&
+                  `. The first ${preview.not_moved.length} show here.`}
               </p>
               <ul className="max-h-40 overflow-y-auto space-y-1">
                 {preview.not_moved.map((row) => (

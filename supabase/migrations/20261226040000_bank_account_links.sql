@@ -10,16 +10,40 @@ WHERE (account_code = '1050' AND account_name = 'Transfer Clearing Account' AND 
    OR (account_code = '3010' AND account_name = 'Inter-Account Transfer' AND account_type = 'equity')
 ON CONFLICT DO NOTHING;
 
--- Clients can update connected_banks directly, so a trigger holds the rules.
+-- The older PDF import put each upload of a restaurant in one shared row. The
+-- result is 0 for a normal row.
+CREATE FUNCTION public.bank_row_upload_count(p_connected_bank_id uuid, p_restaurant_id uuid)
+RETURNS integer LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT count(DISTINCT t.statement_upload_id)::int
+  FROM connected_banks b
+  JOIN bank_transactions t ON t.connected_bank_id = b.id AND t.restaurant_id = b.restaurant_id
+  WHERE b.id = p_connected_bank_id AND b.restaurant_id = p_restaurant_id
+    AND b.stripe_financial_account_id LIKE 'manual\_%';
+$$;
+
+-- Clients can update connected_banks directly, so a trigger holds the rules and
+-- writes the history.
 CREATE FUNCTION public.connected_banks_check_ledger_account()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  -- A reconnect keeps the earlier link. It must not fail: a link that is not
+  -- valid goes away, and the user links the row again.
+  v_keep boolean := TG_OP = 'UPDATE' AND NEW.ledger_account_id IS NOT DISTINCT FROM OLD.ledger_account_id;
 BEGIN
   IF NEW.ledger_account_id IS NULL
      OR (TG_OP = 'UPDATE' AND NEW.ledger_account_id IS NOT DISTINCT FROM OLD.ledger_account_id
          AND (NEW.status = OLD.status OR NEW.status = 'disconnected' OR OLD.status <> 'disconnected')) THEN
+    IF TG_OP = 'UPDATE' AND NEW.ledger_account_id IS DISTINCT FROM OLD.ledger_account_id THEN
+      PERFORM log_ledger_event(NEW.restaurant_id, 'bank_linked', 'connected_bank', NEW.id,
+        jsonb_build_object('ledger_account_id', OLD.ledger_account_id), jsonb_build_object('ledger_account_id', NULL));
+    END IF;
     RETURN NEW;
   END IF;
 
+  IF bank_row_upload_count(NEW.id, NEW.restaurant_id) > 1 THEN
+    RAISE EXCEPTION 'This row holds more than one statement upload. Move each upload to its bank account first'
+      USING ERRCODE = 'LG041';
+  END IF;
   IF NOT EXISTS (
     SELECT 1 FROM chart_of_accounts a
     WHERE a.id = NEW.ledger_account_id AND a.restaurant_id = NEW.restaurant_id AND a.is_active
@@ -31,24 +55,31 @@ BEGIN
       AND NOT EXISTS (SELECT 1 FROM ledger_account_roles r
                       WHERE r.account_id = a.id AND r.role = 'transfer_clearing')
   ) THEN
-    RAISE EXCEPTION 'Choose an active cash, bank or credit card account of this restaurant'
-      USING ERRCODE = 'LG004';
+    IF NOT v_keep THEN
+      RAISE EXCEPTION 'Choose an active cash, bank or credit card account of this restaurant'
+        USING ERRCODE = 'LG004';
+    END IF;
+    NEW.ledger_account_id := NULL;
   END IF;
 
   -- A disconnected row can share the account: a reconnect with no account mask
   -- adds a second row for the same bank account.
-  IF NEW.status <> 'disconnected' THEN
+  IF NEW.status <> 'disconnected' AND NEW.ledger_account_id IS NOT NULL THEN
     PERFORM pg_advisory_xact_lock(hashtextextended('ledger_bank_link:' || NEW.ledger_account_id, 0));
     IF EXISTS (SELECT 1 FROM connected_banks b
                WHERE b.ledger_account_id = NEW.ledger_account_id AND b.id <> NEW.id
                  AND b.status <> 'disconnected') THEN
-      IF TG_OP = 'UPDATE' AND NEW.ledger_account_id IS NOT DISTINCT FROM OLD.ledger_account_id THEN
-        -- A reconnect must not fail. The user links the row again.
+      IF v_keep THEN
         NEW.ledger_account_id := NULL;
-        RETURN NEW;
+      ELSE
+        RAISE EXCEPTION 'A different bank account already uses this ledger account' USING ERRCODE = 'LG004';
       END IF;
-      RAISE EXCEPTION 'A different bank account already uses this ledger account' USING ERRCODE = 'LG004';
     END IF;
+  END IF;
+  IF TG_OP = 'UPDATE' AND NEW.ledger_account_id IS DISTINCT FROM OLD.ledger_account_id THEN
+    PERFORM log_ledger_event(NEW.restaurant_id, 'bank_linked', 'connected_bank', NEW.id,
+      jsonb_build_object('ledger_account_id', OLD.ledger_account_id),
+      jsonb_build_object('ledger_account_id', NEW.ledger_account_id));
   END IF;
   RETURN NEW;
 END $$;
@@ -56,6 +87,15 @@ END $$;
 CREATE TRIGGER connected_banks_check_ledger_account
   BEFORE INSERT OR UPDATE OF ledger_account_id, status ON public.connected_banks
   FOR EACH ROW EXECUTE FUNCTION public.connected_banks_check_ledger_account();
+
+-- The rows of one bank account: the row and each row with the same link.
+CREATE FUNCTION public.bank_rows_of_account(p_connected_bank_id uuid)
+RETURNS uuid[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT array_agg(o.id) FROM connected_banks b
+  JOIN connected_banks o ON o.restaurant_id = b.restaurant_id
+    AND (o.id = b.id OR o.ledger_account_id = b.ledger_account_id)
+  WHERE b.id = p_connected_bank_id;
+$$;
 
 -- The accounts that can hold the bank line of an old entry: account 1000 (the
 -- fallback of ledger_account_for_bank), the current link and each earlier link.
@@ -73,6 +113,21 @@ RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'publ
     AND h.old_values->>'ledger_account_id' IS NOT NULL;
 $$;
 
+-- The lines of an entry with no bank line, for post_bank_transaction_entry.
+-- NULL when the bank line is not clear.
+CREATE FUNCTION public.bank_entry_other_lines(p_entry_id uuid, p_connected_bank_id uuid, p_amount numeric)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  WITH bank_line AS (
+    SELECT l.id FROM journal_entry_lines l
+    WHERE l.journal_entry_id = p_entry_id AND l.debit_amount - l.credit_amount = p_amount
+      AND l.account_id IN (SELECT bank_prior_ledger_accounts(p_connected_bank_id)))
+  SELECT jsonb_agg(jsonb_build_object('account_id', l.account_id, 'debit', l.debit_amount,
+           'credit', l.credit_amount, 'description', l.description, 'segment_id', l.segment_id))
+  FROM journal_entry_lines l
+  WHERE l.journal_entry_id = p_entry_id AND (SELECT count(*) FROM bank_line) = 1
+    AND l.id NOT IN (SELECT id FROM bank_line);
+$$;
+
 -- 20261226040100_bank_transfers.sql uses this column. The repair reads it here.
 -- WARNING: do not add a foreign key to connected_banks. A second link between
 -- the two tables makes each REST embed of connected_banks fail (PGRST201).
@@ -85,7 +140,8 @@ COMMENT ON COLUMN public.bank_transactions.transfer_counter_bank_id IS
 -- account. A transfer entry has two bank lines. A bank with no link has no rows.
 --   move          the repair can move it
 --   closed_month  the entry is in a closed month
---   review        the entry has no clear bank line, or it does not balance
+--   review        the entry has no clear bank line, does not balance, or uses an
+--                 account that is not active. The kernel refuses these.
 CREATE FUNCTION public.bank_ledger_repair_rows(p_restaurant_id uuid)
 RETURNS TABLE (journal_entry_id uuid, bank_transaction_id uuid, connected_bank_id uuid,
                entry_date date, description text, amount numeric,
@@ -98,7 +154,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   ), sides AS (
     SELECT je.id, je.entry_date, je.description, t.id AS txn_id, s.bank_id, s.amount
     FROM journal_entries je
-    JOIN bank_transactions t ON t.id = je.reference_id AND t.amount <> 0
+    JOIN bank_transactions t ON t.id = je.reference_id AND t.restaurant_id = p_restaurant_id AND t.amount <> 0
     LEFT JOIN bank_transactions pair ON pair.id = t.transfer_pair_id
     CROSS JOIN LATERAL (
       SELECT t.connected_bank_id, t.amount
@@ -109,20 +165,21 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
       AND je.reference_type IN ('bank_transaction', 'bank_transfer')
       AND je.reversed_by_entry_id IS NULL AND je.reverses_entry_id IS NULL
   ), wrong AS (
-    SELECT s.*, b.ledger_account_id, l.balanced, l.bank_lines
+    SELECT s.*, b.ledger_account_id, l.can_post, l.bank_lines
     FROM sides s
     JOIN banks b ON b.id = s.bank_id
     CROSS JOIN LATERAL (
-      SELECT sum(x.debit_amount) = sum(x.credit_amount) AS balanced,
+      SELECT ledger_entry_is_clean(s.id) AND bool_and(a.is_active OR x.account_id = ANY (b.accounts)) AS can_post,
              bool_or(x.account_id = b.ledger_account_id AND x.debit_amount - x.credit_amount = s.amount) AS correct,
              array_agg(x.id) FILTER (WHERE x.account_id = ANY (b.accounts)
                                        AND x.debit_amount - x.credit_amount = s.amount) AS bank_lines
-      FROM journal_entry_lines x WHERE x.journal_entry_id = s.id) l
+      FROM journal_entry_lines x JOIN chart_of_accounts a ON a.id = x.account_id
+      WHERE x.journal_entry_id = s.id) l
     WHERE NOT COALESCE(l.correct, false)
   )
   SELECT w.id, w.txn_id, w.bank_id, w.entry_date, w.description, w.amount,
          x.account_id, w.ledger_account_id, x.id,
-         CASE WHEN x.id IS NULL OR w.balanced IS NOT TRUE THEN 'review'
+         CASE WHEN x.id IS NULL OR w.can_post IS NOT TRUE THEN 'review'
               WHEN EXISTS (SELECT 1 FROM fiscal_periods f
                            WHERE f.restaurant_id = p_restaurant_id AND f.is_closed
                              AND w.entry_date BETWEEN f.period_start AND f.period_end) THEN 'closed_month'
@@ -151,13 +208,6 @@ BEGIN
   END IF;
   PERFORM ledger_assert_access(v_restaurant, 'edit:banking');
   SELECT * INTO v_bank FROM connected_banks WHERE id = p_connected_bank_id FOR UPDATE;
-
-  IF (SELECT count(DISTINCT statement_upload_id) FROM bank_transactions
-      WHERE connected_bank_id = v_bank.id AND source IS DISTINCT FROM 'csv_import') > 1
-     AND v_bank.stripe_financial_account_id LIKE 'manual\_%' THEN
-    RAISE EXCEPTION 'This row holds more than one statement upload. Move each upload to its bank account first'
-      USING ERRCODE = 'LG041';
-  END IF;
 
   IF v_account IS NULL THEN
     PERFORM ledger_assert_access(v_restaurant, 'edit:chart_of_accounts');
@@ -192,10 +242,6 @@ BEGIN
   END IF;
 
   UPDATE connected_banks SET ledger_account_id = v_account WHERE id = v_bank.id;
-  PERFORM log_ledger_event(v_restaurant, 'bank_linked', 'connected_bank', v_bank.id,
-    jsonb_build_object('ledger_account_id', v_bank.ledger_account_id),
-    jsonb_build_object('ledger_account_id', v_account));
-
   RETURN jsonb_build_object('action', 'linked', 'ledger_account_id', v_account, 'entries_to_move',
     (SELECT count(*) FROM bank_ledger_repair_rows(v_restaurant) r
      WHERE r.connected_bank_id = v_bank.id AND r.status = 'move'));
@@ -205,16 +251,18 @@ END $$;
 CREATE FUNCTION public.get_bank_ledger_links(p_restaurant_id uuid)
 RETURNS TABLE (connected_bank_id uuid, institution_name text, account_mask text, bank_status text,
                account_kind text, ledger_account_id uuid, account_code text, account_name text,
-               account_type text, upload_count integer)
+               account_type text, upload_count integer, shares_account_with text)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:banking');
   RETURN QUERY
   SELECT b.id, b.institution_name, COALESCE(b.account_mask, bal.account_mask), b.status::text,
          bal.account_type, a.id, a.account_code, a.account_name, a.account_type::text,
-         CASE WHEN b.stripe_financial_account_id LIKE 'manual\_%' THEN
-           (SELECT count(DISTINCT t.statement_upload_id)::int FROM bank_transactions t
-            WHERE t.connected_bank_id = b.id) ELSE 0 END
+         bank_row_upload_count(b.id, b.restaurant_id),
+         -- Two rows for one account can hold the same bank line two times.
+         (SELECT string_agg(concat_ws(' ', o.institution_name, o.account_mask), ', ' ORDER BY o.connected_at)
+          FROM connected_banks o
+          WHERE o.restaurant_id = b.restaurant_id AND o.ledger_account_id = b.ledger_account_id AND o.id <> b.id)
   FROM connected_banks b
   LEFT JOIN chart_of_accounts a ON a.id = b.ledger_account_id
   LEFT JOIN LATERAL (
@@ -225,7 +273,8 @@ BEGIN
   ORDER BY (b.status = 'disconnected'), b.institution_name, 3;
 END $$;
 
-REVOKE ALL ON FUNCTION public.bank_prior_ledger_accounts(uuid), public.bank_ledger_repair_rows(uuid),
+REVOKE ALL ON FUNCTION public.bank_rows_of_account(uuid), public.bank_row_upload_count(uuid, uuid), public.bank_prior_ledger_accounts(uuid),
+  public.bank_entry_other_lines(uuid, uuid, numeric), public.bank_ledger_repair_rows(uuid),
   public.connected_banks_check_ledger_account() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.link_bank_ledger_account(uuid, uuid, text, text),
   public.get_bank_ledger_links(uuid) FROM PUBLIC, anon;

@@ -26,7 +26,7 @@ END $$;
 -- 1. Move the bank line of each entry to the linked account
 -- ---------------------------------------------------------------------------
 
-CREATE FUNCTION public.preview_bank_ledger_repair(p_restaurant_id uuid, p_row_limit integer DEFAULT 200)
+CREATE FUNCTION public.preview_bank_ledger_repair(p_restaurant_id uuid, p_row_limit integer DEFAULT 50)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_result jsonb;
@@ -41,7 +41,7 @@ BEGIN
     'review_count', (SELECT count(*) FROM r WHERE status = 'review'),
     'moves', COALESCE((
       SELECT jsonb_agg(to_jsonb(m) ORDER BY m.bank_name, m.from_name)
-      FROM (SELECT b.institution_name AS bank_name, b.account_mask, f.account_name AS from_name,
+      FROM (SELECT b.id AS bank_id, b.institution_name AS bank_name, b.account_mask, f.account_name AS from_name,
                    a.account_name AS to_name, count(*) AS line_count, sum(r.amount) AS amount
             FROM r JOIN connected_banks b ON b.id = r.connected_bank_id
             JOIN chart_of_accounts f ON f.id = r.from_account_id
@@ -114,7 +114,8 @@ END $$;
 --   pair          two lines are one transfer
 --   single        no partner: use a one-sided transfer
 --   closed_month  the entry is in a closed month
---   review        only a part of the entry is on the account, or it has no bank line
+--   review        only a part of the line is on the account, it has no bank line,
+--                 or the line cannot be a transfer
 CREATE FUNCTION public.transfer_clearing_repair_rows(p_restaurant_id uuid)
 RETURNS TABLE (journal_entry_id uuid, bank_transaction_id uuid, partner_id uuid, bank_name text,
                entry_date date, description text, amount numeric, status text)
@@ -122,22 +123,38 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   WITH accounts AS (
     SELECT account_id FROM ledger_account_roles
     WHERE restaurant_id = p_restaurant_id AND role = 'transfer_clearing'
-  ), lines AS MATERIALIZED (
-    SELECT je.id, je.entry_date, je.description, t.id AS txn_id, b.institution_name,
-           COALESCE(b.ledger_account_id, b.id) AS account_key,
-           COALESCE(t.amount, sum(l.credit_amount - l.debit_amount)) AS amount,
-           CASE WHEN EXISTS (SELECT 1 FROM fiscal_periods f
-                             WHERE f.restaurant_id = p_restaurant_id AND f.is_closed
-                               AND je.entry_date BETWEEN f.period_start AND f.period_end) THEN 'closed_month'
-                WHEN t.id IS NULL OR sum(l.credit_amount - l.debit_amount) <> t.amount THEN 'review'
-                ELSE 'open' END AS status
+  ), used AS (
+    -- An older category change is a second entry of the same bank line. Add all
+    -- active entries of a line, so that a line that left the account is 0.
+    SELECT je.id, je.entry_date, je.description, l.credit_amount - l.debit_amount AS net,
+           CASE je.reference_type WHEN 'bank_transaction' THEN je.reference_id
+             WHEN 'reclassification' THEN (SELECT c.bank_transaction_id FROM transaction_reclassifications c
+                                           WHERE c.reclass_journal_entry_id = je.id LIMIT 1) END AS txn_id
     FROM journal_entry_lines l
     JOIN accounts a ON a.account_id = l.account_id
     JOIN journal_entries je ON je.id = l.journal_entry_id
       AND je.reversed_by_entry_id IS NULL AND je.reverses_entry_id IS NULL
-    LEFT JOIN bank_transactions t ON je.reference_type = 'bank_transaction' AND t.id = je.reference_id
-    LEFT JOIN connected_banks b ON b.id = t.connected_bank_id
-    GROUP BY je.id, t.id, b.id
+  ), totals AS (
+    SELECT (array_agg(u.id ORDER BY u.entry_date, u.id))[1] AS id, min(u.entry_date) AS entry_date,
+           min(u.description) AS description, u.txn_id, sum(u.net) AS net
+    FROM used u GROUP BY u.txn_id, CASE WHEN u.txn_id IS NULL THEN u.id END
+    HAVING sum(u.net) <> 0
+  ), lines AS MATERIALIZED (
+    SELECT x.id, x.entry_date, x.description, t.id AS txn_id, b.institution_name,
+           COALESCE(b.ledger_account_id, (SELECT c.id FROM chart_of_accounts c
+              WHERE c.restaurant_id = p_restaurant_id AND c.account_code = '1000')) AS account_key,
+           COALESCE(t.amount, x.net) AS amount,
+           CASE WHEN EXISTS (SELECT 1 FROM fiscal_periods f
+                             WHERE f.restaurant_id = p_restaurant_id AND f.is_closed
+                               AND x.entry_date BETWEEN f.period_start AND f.period_end) THEN 'closed_month'
+                -- assert_line_can_transfer has the same rules.
+                WHEN t.id IS NULL OR x.net <> t.amount OR t.is_reconciled OR t.excluded_reason IS NOT NULL
+                  OR EXISTS (SELECT 1 FROM pending_outflows o WHERE o.linked_bank_transaction_id = t.id
+                               AND o.restaurant_id = p_restaurant_id) THEN 'review'
+                ELSE 'open' END AS status
+    FROM totals x
+    LEFT JOIN bank_transactions t ON t.id = x.txn_id AND t.restaurant_id = p_restaurant_id
+    LEFT JOIN connected_banks b ON b.id = t.connected_bank_id AND b.restaurant_id = p_restaurant_id
   ), pairs AS (
     SELECT o.id AS o_id, i.id AS i_id, o.txn_id AS o_txn, i.txn_id AS i_txn,
            row_number() OVER (PARTITION BY o.id ORDER BY abs(i.entry_date - o.entry_date), i.id) AS o_rank,
@@ -255,14 +272,45 @@ END $$;
 -- 3. Move the lines of one statement upload to its own bank account
 -- ---------------------------------------------------------------------------
 
--- With no confirm the function returns a preview. The entries do not change:
--- link the bank account, then use the repair in part 1.
+-- The uploads that still have lines in the shared row.
+CREATE FUNCTION public.get_shared_statement_uploads(p_restaurant_id uuid)
+RETURNS TABLE (upload_id uuid, file_name text, bank_name text, line_count integer)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'view:banking');
+  RETURN QUERY
+  SELECT u.id, u.file_name, u.bank_name, count(*)::int
+  FROM connected_banks b
+  JOIN bank_transactions t ON t.connected_bank_id = b.id AND t.restaurant_id = p_restaurant_id
+  JOIN bank_statement_uploads u ON u.id = t.statement_upload_id
+  WHERE b.restaurant_id = p_restaurant_id AND b.stripe_financial_account_id LIKE 'manual\_%'
+  GROUP BY u.id
+  ORDER BY u.created_at;
+END $$;
+
+-- The balance of a row with no bank connection is the sum of its lines. A
+-- connected row keeps the balance that the bank reports.
+CREATE FUNCTION public.refresh_imported_bank_balance(p_connected_bank_id uuid)
+RETURNS void LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  UPDATE bank_account_balances x
+  SET current_balance = (SELECT COALESCE(sum(t.amount), 0) FROM bank_transactions t WHERE t.connected_bank_id = b.id),
+      as_of_date = now()
+  FROM connected_banks b
+  WHERE b.id = p_connected_bank_id AND x.connected_bank_id = b.id
+    AND (b.stripe_financial_account_id LIKE 'manual\_%' OR b.stripe_financial_account_id LIKE 'csv\_import\_%');
+$$;
+
+-- With no confirm the function returns a preview. Each line that has an entry
+-- gets a new entry on the ledger account of its new bank. A line in a closed
+-- month stops the move with LG002.
 CREATE FUNCTION public.move_statement_upload(p_upload_id uuid, p_bank_id uuid, p_confirm boolean DEFAULT false)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_restaurant uuid;
   v_ids        uuid[];
   v_total      numeric;
+  v_entry      record;
+  v_old_banks  uuid[];
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_statement_uploads WHERE id = p_upload_id;
   IF v_restaurant IS NULL THEN
@@ -275,10 +323,12 @@ BEGIN
   END IF;
 
   IF p_confirm THEN
-    PERFORM 1 FROM bank_transactions WHERE statement_upload_id = p_upload_id AND restaurant_id = v_restaurant
-    ORDER BY id FOR UPDATE;
+    PERFORM ledger_lock_transfers(v_restaurant);
+    PERFORM ledger_lock_bank_lines(ARRAY(
+      SELECT id FROM bank_transactions WHERE statement_upload_id = p_upload_id AND restaurant_id = v_restaurant));
   END IF;
-  SELECT array_agg(id), COALESCE(sum(amount), 0) INTO v_ids, v_total FROM bank_transactions
+  SELECT array_agg(id), COALESCE(sum(amount), 0), array_agg(DISTINCT connected_bank_id)
+  INTO v_ids, v_total, v_old_banks FROM bank_transactions
   WHERE statement_upload_id = p_upload_id AND restaurant_id = v_restaurant AND connected_bank_id <> p_bank_id;
   IF EXISTS (SELECT 1 FROM bank_transactions WHERE id = ANY (v_ids) AND (is_reconciled
                OR (is_transfer AND (transfer_pair_id IS NOT NULL OR transfer_counter_bank_id IS NOT NULL)))) THEN
@@ -286,7 +336,31 @@ BEGIN
   END IF;
 
   IF p_confirm THEN
-    UPDATE bank_transactions SET connected_bank_id = p_bank_id, updated_at = now() WHERE id = ANY (v_ids);
+    FOR v_entry IN
+      SELECT t.id, je.description,
+             bank_entry_other_lines(je.id, t.connected_bank_id, t.amount) AS other_lines
+      FROM bank_transactions t
+      JOIN journal_entries je ON je.restaurant_id = v_restaurant
+        AND je.reference_type = 'bank_transaction' AND je.reference_id = t.id
+        AND je.reversed_by_entry_id IS NULL AND je.reverses_entry_id IS NULL
+      WHERE t.id = ANY (v_ids)
+      ORDER BY t.id
+    LOOP
+      IF v_entry.other_lines IS NULL THEN
+        RAISE EXCEPTION 'The entry of "%" has no clear bank line. Categorize this line again first', v_entry.description
+          USING ERRCODE = 'LG042';
+      END IF;
+      UPDATE bank_transactions SET connected_bank_id = p_bank_id, updated_at = now() WHERE id = v_entry.id;
+      PERFORM post_bank_transaction_entry(v_entry.id, v_entry.other_lines, v_entry.description, 'system', true);
+    END LOOP;
+    UPDATE bank_transactions SET connected_bank_id = p_bank_id, updated_at = now()
+    WHERE id = ANY (v_ids) AND connected_bank_id <> p_bank_id;
+    PERFORM ledger_refresh_balances(ARRAY(SELECT id FROM chart_of_accounts WHERE restaurant_id = v_restaurant));
+    -- A moved line can be the other side of a transfer that waits.
+    PERFORM join_waiting_transfer(t) FROM bank_transactions t
+    WHERE t.id = ANY (v_ids) AND NOT t.is_categorized AND NOT t.is_transfer
+      AND t.excluded_reason IS NULL AND t.amount <> 0;
+    PERFORM refresh_imported_bank_balance(x) FROM unnest(v_old_banks || p_bank_id) x;
     UPDATE bank_statement_uploads SET connected_bank_id = p_bank_id WHERE id = p_upload_id;
     PERFORM log_ledger_event(v_restaurant, 'upload_moved', 'bank_statement_upload', p_upload_id, NULL,
       jsonb_build_object('connected_bank_id', p_bank_id, 'line_count', cardinality(v_ids)));
@@ -300,7 +374,8 @@ DECLARE f regprocedure;
 BEGIN
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace
-             AND p.proname IN ('ledger_assert_owner', 'assert_repair_confirmed', 'transfer_clearing_repair_rows')
+             AND p.proname IN ('ledger_assert_owner', 'assert_repair_confirmed', 'transfer_clearing_repair_rows',
+                               'refresh_imported_bank_balance')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);
   END LOOP;
@@ -308,7 +383,7 @@ BEGIN
            WHERE p.pronamespace = 'public'::regnamespace
              AND p.proname IN ('preview_bank_ledger_repair', 'apply_bank_ledger_repair',
                'preview_transfer_clearing_repair', 'apply_transfer_clearing_repair',
-               'stop_transfer_clearing', 'move_statement_upload')
+               'stop_transfer_clearing', 'move_statement_upload', 'get_shared_statement_uploads')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon', f);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated, service_role', f);

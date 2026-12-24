@@ -1,6 +1,6 @@
 -- Previewed repairs. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(39);
+SELECT plan(45);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -135,6 +135,15 @@ SELECT pg_temp.line('0113', 'c1', '2026-03-12', -45);
 SELECT categorize_bank_transaction(pg_temp.id('0111'), pg_temp.id('ac08'));
 SELECT categorize_bank_transaction(pg_temp.id('0112'), pg_temp.id('ac09'));
 SELECT categorize_bank_transaction(pg_temp.id('0113'), pg_temp.id('ac08'));
+-- A line that left the clearing account with an older category change. The two
+-- entries are correct together, so the repair must not touch the line.
+SELECT pg_temp.line('0114', 'c1', '2026-03-10', -88);
+SELECT pg_temp.line('0115', 'c2', '2026-03-11', 88);
+SELECT pg_temp.old_entry('0114', jsonb_build_array(jsonb_build_object('account_id', pg_temp.id('ac08'), 'debit', 88)));
+INSERT INTO transaction_reclassifications (restaurant_id, bank_transaction_id, new_category_id, reclass_journal_entry_id)
+SELECT pg_temp.id('a1'), pg_temp.id('0114'), pg_temp.id('ac07'), post_journal_entry(pg_temp.id('a1'), '2026-03-10', 'Older change',
+  jsonb_build_array(jsonb_build_object('account_id', pg_temp.id('ac07'), 'debit', 88), jsonb_build_object('account_id', pg_temp.id('ac08'), 'credit', 88)),
+  'reclassification', gen_random_uuid());
 CREATE TEMP TABLE q AS SELECT pg_temp.call($$SELECT preview_transfer_clearing_repair(pg_temp.id('a1'))$$) AS v;
 SELECT is((SELECT jsonb_build_array(v->'pair_count', v->'single_count') FROM q), '[1, 1]'::jsonb, 'the clearing preview finds one pair and one line with no partner');
 SELECT is(pg_temp.call($$SELECT stop_transfer_clearing(pg_temp.id('a1'), true)$$)->>'error', 'LG042', 'the clearing accounts cannot stop while a line needs a fix');
@@ -160,13 +169,24 @@ SELECT is((SELECT connected_bank_id FROM bank_transactions WHERE id = pg_temp.id
 SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e1'), pg_temp.id('c3'), true)$$)->>'action', 'moved', 'the owner moves the upload to its account');
 SELECT is((SELECT connected_bank_id FROM bank_transactions WHERE id = pg_temp.id('0121')), pg_temp.id('c3'), 'the lines are in the correct account');
 
+SELECT is(pg_temp.bal('ac00'), -84.00, 'the move of a line with no entry posts nothing');
+SELECT categorize_bank_transaction(pg_temp.id('0122'), pg_temp.id('ac07'));
+SELECT is(pg_temp.bal('ac00'), -64.00, 'a line in the shared row uses account 1000');
+SELECT pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e2'), pg_temp.id('c1'), true)$$);
+SELECT is(pg_temp.bal('ac00'), -84.00, 'the move replaces the entry on account 1000');
+SELECT is(pg_temp.covers('0122'), 1, 'the moved line has one entry');
+INSERT INTO bank_statement_uploads (id, restaurant_id, file_name) VALUES (pg_temp.id('e3'), pg_temp.id('a1'), 'closed.pdf');
+UPDATE bank_transactions SET statement_upload_id = pg_temp.id('e3') WHERE id = pg_temp.id('0103');
+SELECT is(pg_temp.call($$SELECT move_statement_upload(pg_temp.id('e3'), pg_temp.id('c2'), true)$$)->>'error', 'LG002', 'a line in a closed month stops the move');
+SELECT is((SELECT connected_bank_id FROM bank_transactions WHERE id = pg_temp.id('0103')), pg_temp.id('c1'), 'the refused move changes nothing');
+
 -- C4: a transfer entry that used account 1000 for a bank with no link
 SELECT pg_temp.line('0131', 'c1', '2026-03-15', -9);
 SELECT is(pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0131'), pg_temp.id('c3'))$$)->>'action', 'posted', 'a transfer to a bank with no link uses account 1000');
 SELECT pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c3'), pg_temp.id('ac03'))$$);
 SELECT pg_temp.call($$SELECT apply_bank_ledger_repair(pg_temp.id('a1'), preview_bank_ledger_repair(pg_temp.id('a1'))->>'token', true)$$);
 SELECT is(pg_temp.bal('ac03'), 9.00, 'the repair moves that side of the transfer to the card');
-SELECT is(pg_temp.bal('ac00'), -7.00, 'account 1000 keeps only the closed month');
+SELECT is(pg_temp.bal('ac00'), -95.00, 'account 1000 keeps the closed month and the line on a stopped account');
 SELECT is((SELECT count(*)::int FROM chart_of_accounts WHERE restaurant_id = pg_temp.id('a1') AND current_balance <> compute_account_balance(id)), 0, 'the cached account balances are current');
 
 -- C18: access

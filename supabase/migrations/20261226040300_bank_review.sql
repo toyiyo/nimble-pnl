@@ -17,6 +17,7 @@ DECLARE
   v_line       bank_transactions%ROWTYPE;
   v_entry      journal_entries%ROWTYPE;
   v_lines      jsonb;
+  v_old_lines  jsonb;
   v_posted     jsonb;
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id;
@@ -33,10 +34,8 @@ BEGIN
 
   IF v_line.is_categorized AND v_line.amount <> 0 THEN
     IF v_line.category_id IS NOT NULL THEN
-      -- One category. The brand comes from the last entry.
-      SELECT jsonb_agg(jsonb_build_object('account_id', v_line.category_id,
-               'debit', greatest(-v_line.amount, 0), 'credit', greatest(v_line.amount, 0)))
-      INTO v_lines;
+      v_lines := jsonb_build_array(jsonb_build_object('account_id', v_line.category_id,
+        'debit', greatest(-v_line.amount, 0), 'credit', greatest(v_line.amount, 0)));
     END IF;
 
     SELECT je.* INTO v_entry
@@ -47,20 +46,11 @@ BEGIN
     ORDER BY h.id DESC LIMIT 1;
 
     IF v_entry.id IS NOT NULL THEN
-      v_lines := COALESCE((
-        WITH bank_line AS (
-          SELECT l.id FROM journal_entry_lines l
-          WHERE l.journal_entry_id = v_entry.id
-            AND l.debit_amount - l.credit_amount = v_line.amount
-            AND l.account_id IN (SELECT bank_prior_ledger_accounts(v_line.connected_bank_id))
-          LIMIT 1)
-        SELECT jsonb_agg(jsonb_build_object('account_id', l.account_id, 'debit', l.debit_amount,
-                 'credit', l.credit_amount, 'description', l.description, 'segment_id', l.segment_id))
-        FROM journal_entry_lines l
-        WHERE l.journal_entry_id = v_entry.id AND EXISTS (SELECT 1 FROM bank_line)
-          AND l.id NOT IN (SELECT id FROM bank_line)
-        -- An older category change can leave a different category here.
-        HAVING v_line.category_id IS NULL OR bool_or(l.account_id = v_line.category_id)), v_lines);
+      v_old_lines := bank_entry_other_lines(v_entry.id, v_line.connected_bank_id, v_line.amount);
+      -- An older category change can leave a different category in the entry.
+      IF v_line.category_id IS NULL OR v_old_lines @> jsonb_build_array(jsonb_build_object('account_id', v_line.category_id)) THEN
+        v_lines := COALESCE(v_old_lines, v_lines);
+      END IF;
     END IF;
     IF v_lines IS NULL THEN
       RAISE EXCEPTION 'The earlier entry of this line is not clear. Clear the category, then undo the exclude'
@@ -97,7 +87,7 @@ BEGIN
            COALESCE(b.ledger_account_id, b.id) AS account_key
     FROM bank_transactions t
     JOIN restaurants r ON r.id = t.restaurant_id
-    JOIN connected_banks b ON b.id = t.connected_bank_id
+    JOIN connected_banks b ON b.id = t.connected_bank_id AND b.restaurant_id = p_restaurant_id
     WHERE t.restaurant_id = p_restaurant_id AND t.excluded_reason IS NULL AND t.amount <> 0
   ), grouped AS (
     SELECT c.*, count(*) OVER w AS lines, count(c.duplicate_dismissed_at) OVER w AS dismissed
@@ -163,7 +153,7 @@ BEGIN
      OR v_expense.linked_bank_transaction_id IS NOT NULL THEN
     RAISE EXCEPTION 'This expense is already matched or voided. Refresh the list and try again.' USING ERRCODE = 'LG042';
   END IF;
-  IF EXISTS (SELECT 1 FROM pending_outflows WHERE linked_bank_transaction_id = v_line.id) THEN
+  IF EXISTS (SELECT 1 FROM pending_outflows WHERE linked_bank_transaction_id = v_line.id AND restaurant_id = v_restaurant) THEN
     RAISE EXCEPTION 'A different expense is already matched to this transaction' USING ERRCODE = 'LG042';
   END IF;
   IF v_line.is_transfer OR v_line.is_split OR v_line.excluded_reason IS NOT NULL OR v_line.amount >= 0 THEN

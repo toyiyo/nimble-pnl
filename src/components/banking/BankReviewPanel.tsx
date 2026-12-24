@@ -7,7 +7,7 @@ import { ArrowLeftRight, Clock, Copy } from 'lucide-react';
 import { useBankReviewMutations, usePossibleDuplicates, type DuplicateLine } from '@/hooks/useBankReview';
 import { useBankTransferMutations, useOpenBankTransfers, useTransferSuggestions } from '@/hooks/useBankTransfers';
 
-import { formatDateOnly } from '@/lib/bankReviewFormat';
+import { formatDateOnly } from '@/lib/dateOnly';
 import { formatCurrency } from '@/utils/pdfExport';
 
 import { ExcludeTransactionDialog } from './ExcludeTransactionDialog';
@@ -51,18 +51,16 @@ export function BankReviewPanel({ restaurantId }: { restaurantId: string | null 
   const openRows = openTransfers.data ?? [];
   const duplicateGroups = duplicates.data ?? [];
 
-  if (hasError) {
-    return (
-      <p className="mb-4 text-[13px] text-destructive" role="alert">
-        The transfer and duplicate suggestions did not load. Your transactions are below.
-      </p>
-    );
-  }
   // The list below has its own loading and empty states.
-  if (!suggestionRows.length && !openRows.length && !duplicateGroups.length) return null;
+  if (!hasError && !suggestionRows.length && !openRows.length && !duplicateGroups.length) return null;
 
   return (
     <div className="mb-6 space-y-4">
+      {hasError && (
+        <p className="text-[13px] text-destructive" role="alert">
+          Some transfer and duplicate suggestions did not load. Your transactions are below.
+        </p>
+      )}
       {suggestionRows.length > 0 && (
         <section className="rounded-xl border border-border/40 bg-muted/30 overflow-hidden" aria-label="Possible transfers">
           <SectionTitle icon={ArrowLeftRight} title="Possible transfers and card payments" count={suggestionRows.length} />
@@ -156,18 +154,31 @@ export function BankReviewPanel({ restaurantId }: { restaurantId: string | null 
                     {formatCurrency(Math.abs(row.amount))} {row.amount < 0 ? 'to' : 'from'} {row.other_bank_name}
                   </p>
                   <p className="text-[13px] text-muted-foreground truncate">
-                    {formatDateOnly(row.entry_date)} {row.description} · {row.bank_name}. It is in your books.
+                    {formatDateOnly(row.entry_date)} {row.description} · {row.bank_name}. {row.other_side_id ? 'A transaction in the other account fits.' : 'It is in your books.'}
                   </p>
                 </div>
-                <Button
-                  variant="ghost"
-                  className={SMALL_BUTTON_CLASS}
-                  disabled={undo.isPending}
-                  aria-label={`Undo the transfer of ${formatCurrency(Math.abs(row.amount))} with ${row.other_bank_name}`}
-                  onClick={() => undo.mutate({ transactionId: row.bank_transaction_id, reason: 'Undo by the user' })}
-                >
-                  Undo
-                </Button>
+                <div className="flex gap-2">
+                  {row.other_side_id && (
+                    <Button
+                      variant="outline"
+                      className={SMALL_BUTTON_CLASS}
+                      disabled={accept.isPending}
+                      aria-label={`Join the other side of the transfer of ${formatCurrency(Math.abs(row.amount))} with ${row.other_bank_name}`}
+                      onClick={() => accept.mutate({ firstId: row.bank_transaction_id, secondId: row.other_side_id! })}
+                    >
+                      Join the other side
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    className={SMALL_BUTTON_CLASS}
+                    disabled={undo.isPending}
+                    aria-label={`Undo the transfer of ${formatCurrency(Math.abs(row.amount))} with ${row.other_bank_name}`}
+                    onClick={() => undo.mutate({ transactionId: row.bank_transaction_id, reason: 'Undo by the user' })}
+                  >
+                    Undo
+                  </Button>
+                </div>
               </div>
             ))}
             <ShowMore

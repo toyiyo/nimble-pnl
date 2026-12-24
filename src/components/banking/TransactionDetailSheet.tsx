@@ -451,6 +451,12 @@ export function TransactionDetailSheet({
           {/* Actions */}
           {!transaction.is_split ? (
             <div className="space-y-3">
+              {transaction.is_transfer && transaction.is_categorized && selectedCategoryId && (
+                <p className="text-[13px] text-destructive" role="alert">
+                  This transaction is a transfer. If you save a category, the transfer ends and its other transaction
+                  returns to For Review.
+                </p>
+              )}
               <div className="flex gap-3">
                 <Button
                   onClick={handleSave}

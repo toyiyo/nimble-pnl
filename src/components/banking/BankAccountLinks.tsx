@@ -29,7 +29,8 @@ import { BankLedgerRepairDialog } from './BankLedgerRepairDialog';
 import { MoveStatementUploadsDialog } from './MoveStatementUploadsDialog';
 
 const NEW_ACCOUNT = 'new';
-// The trigger connected_banks_check_ledger_account has the same rule.
+// The trigger connected_banks_check_ledger_account has the same list. It also
+// refuses the old transfer clearing account.
 const LINKABLE_SUBTYPES: Partial<Record<AccountType, Array<string | null>>> = {
   asset: ['cash', 'bank', 'other_current_assets', 'other_assets', null],
   liability: ['credit_card', 'other_current_liabilities', 'other_liabilities', null],
@@ -50,7 +51,7 @@ interface LinkDialogProps {
 
 function LinkLedgerAccountDialog({ restaurantId, bank, usedAccountIds, onClose, onEntriesToMove }: LinkDialogProps) {
   const name = formatBankName(bank.institution_name, bank.account_mask);
-  const { accounts, loading } = useChartOfAccounts(restaurantId);
+  const { accounts, loading, error } = useChartOfAccounts(restaurantId);
   const link = useLinkBankLedgerAccount();
   const [choice, setChoice] = useState(bank.ledger_account_id ?? NEW_ACCOUNT);
   const [kind, setKind] = useState<NewAccountKind>(/credit/i.test(bank.account_kind ?? '') ? 'credit_card' : 'checking');
@@ -58,6 +59,7 @@ function LinkLedgerAccountDialog({ restaurantId, bank, usedAccountIds, onClose, 
 
   const options = accounts.filter(
     (account) =>
+      account.account_name !== 'Transfer Clearing Account' &&
       LINKABLE_SUBTYPES[account.account_type]?.includes(account.account_subtype) &&
       (account.id === bank.ledger_account_id || !usedAccountIds.has(account.id)),
   );
@@ -87,7 +89,7 @@ function LinkLedgerAccountDialog({ restaurantId, bank, usedAccountIds, onClose, 
           <Button variant="ghost" className={GHOST_BUTTON_CLASS} onClick={onClose}>Cancel</Button>
           <Button
             className={PRIMARY_BUTTON_CLASS}
-            disabled={link.isPending || (choice === NEW_ACCOUNT && !newName.trim())}
+            disabled={link.isPending || loading || !!error || (choice === NEW_ACCOUNT && !newName.trim())}
             onClick={handleSave}
           >
             {link.isPending ? 'Linking...' : 'Link account'}
@@ -110,6 +112,7 @@ function LinkLedgerAccountDialog({ restaurantId, bank, usedAccountIds, onClose, 
             ))}
           </SelectContent>
         </Select>
+        {error && <p className="text-[13px] text-destructive" role="alert">The accounts did not load. Close and try again.</p>}
       </div>
       {choice === NEW_ACCOUNT && (
         <>
@@ -179,6 +182,11 @@ export function BankAccountLinks({ restaurantId, isOwner }: BankAccountLinksProp
               <div className="min-w-0">
                 <p className="text-[14px] font-medium text-foreground truncate">{name}</p>
                 <p className="text-[13px] text-muted-foreground">{detail}</p>
+                {link.shares_account_with && (
+                  <p className="text-[13px] text-muted-foreground">
+                    {link.shares_account_with} uses the same account. Check the possible duplicates in For Review.
+                  </p>
+                )}
               </div>
               {isShared ? (
                 isOwner && (
@@ -209,7 +217,7 @@ export function BankAccountLinks({ restaurantId, isOwner }: BankAccountLinksProp
         />
       )}
       {showRepair && <BankLedgerRepairDialog restaurantId={restaurantId} isOwner={isOwner} onClose={() => setShowRepair(false)} />}
-      {showUploads && <MoveStatementUploadsDialog restaurantId={restaurantId} banks={links} onClose={() => setShowUploads(false)} />}
+      {showUploads && <MoveStatementUploadsDialog restaurantId={restaurantId} onClose={() => setShowUploads(false)} />}
     </section>
   );
 }

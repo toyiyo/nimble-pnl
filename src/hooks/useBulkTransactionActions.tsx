@@ -338,8 +338,6 @@ export function useBulkDeleteTransactions() {
 
 interface BulkMarkTransferParams {
   transactionIds: string[];
-  isTransfer: boolean;
-  restaurantId: string;
 }
 
 /**

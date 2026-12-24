@@ -13,10 +13,12 @@ export const BANK_LEDGER_QUERY_KEYS = [
   'chart-of-accounts',
   'income-statement',
   'balance-sheet',
+  'trial-balance',
+  'connected-banks',
+  'connectedBanks',
+  'shared-statement-uploads',
 ] as const;
 
 export function invalidateBankLedgerQueries(queryClient: QueryClient) {
-  for (const key of BANK_LEDGER_QUERY_KEYS) {
-    queryClient.invalidateQueries({ queryKey: [key] });
-  }
+  return Promise.all(BANK_LEDGER_QUERY_KEYS.map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
 }

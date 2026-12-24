@@ -4,7 +4,8 @@
 # Run `dev-tools/accounting-db.sh start` first. The script leaves its rows, so run
 # `dev-tools/accounting-db.sh reset` after it.
 set -euo pipefail
-export PGPASSWORD=postgres
+export PGPASSWORD=postgres PGOPTIONS='-c statement_timeout=15s -c lock_timeout=10s'
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 q() { psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -qtA "$@"; }
 R=$(q -c "SELECT gen_random_uuid()")
 fail=0

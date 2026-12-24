@@ -1,15 +1,13 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
 
-import { toast } from 'sonner';
-
-import { supabase } from '@/integrations/supabase/client';
-import type { BankLedgerLink } from '@/hooks/useBankLedgerLinks';
+import { useBankLedgerLinks } from '@/hooks/useBankLedgerLinks';
+import { useAddUnconnectedBank } from '@/hooks/useStatementUploads';
 
 import { formatBankName } from '@/lib/bankAccountName';
 
@@ -20,43 +18,32 @@ const NEW_BANK = 'new';
 interface StatementAccountSelectProps {
   id: string;
   restaurantId: string;
-  banks: BankLedgerLink[];
   value: string;
   suggestedName?: string | null;
   onChange: (bankId: string) => void;
 }
 
 /** Choose the bank account of a statement, or add an account with no connection. */
-export function StatementAccountSelect({ id, restaurantId, banks, value, suggestedName, onChange }: StatementAccountSelectProps) {
-  const queryClient = useQueryClient();
+export function StatementAccountSelect({ id, restaurantId, value, suggestedName, onChange }: StatementAccountSelectProps) {
+  const { data: banks = [], isLoading, error } = useBankLedgerLinks(restaurantId);
   const [isNew, setIsNew] = useState(false);
   const [name, setName] = useState(suggestedName ?? '');
   // The shared row of the older PDF imports is not an account.
   const choices = banks.filter((bank) => bank.institution_name !== 'Manual Upload' && bank.bank_status !== 'disconnected');
 
-  const addBank = useMutation({
-    mutationFn: async () => {
-      const { data, error } = await supabase
-        .from('connected_banks')
-        .insert({
-          restaurant_id: restaurantId,
-          stripe_financial_account_id: `csv_import_${crypto.randomUUID()}`,
-          institution_name: name.trim(),
-          status: 'connected',
-        })
-        .select('id')
-        .single();
-      if (error) throw error;
-      return data.id;
-    },
-    onSuccess: async (bankId) => {
-      await queryClient.invalidateQueries({ queryKey: ['bank-ledger-links'] });
-      queryClient.invalidateQueries({ queryKey: ['connected-banks'] });
-      setIsNew(false);
-      onChange(bankId);
-    },
-    onError: (error: Error) => toast.error('The account was not added', { description: error.message }),
-  });
+  const addBank = useAddUnconnectedBank(restaurantId);
+  const handleAdd = () =>
+    addBank.mutate(name.trim(), {
+      onSuccess: (bankId) => {
+        setIsNew(false);
+        onChange(bankId);
+      },
+    });
+
+  if (isLoading) return <Skeleton className="h-16 w-full" />;
+  if (error) {
+    return <p className="text-[13px] text-destructive" role="alert">Your bank accounts did not load. Reload the page.</p>;
+  }
 
   return (
     <div className="space-y-2">
@@ -89,7 +76,7 @@ export function StatementAccountSelect({ id, restaurantId, banks, value, suggest
             onChange={(event) => setName(event.target.value)}
           />
           <Button variant="outline" className="h-10 rounded-lg text-[13px]" disabled={!name.trim() || addBank.isPending}
-            onClick={() => addBank.mutate()}>
+            onClick={handleAdd}>
             {addBank.isPending ? 'Adding...' : 'Add'}
           </Button>
         </div>

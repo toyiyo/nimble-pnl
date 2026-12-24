@@ -513,44 +513,6 @@ export function useDeleteTransaction() {
   });
 }
 
-export function useMarkAsTransfer() {
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
-
-  return useMutation({
-    mutationFn: async ({
-      transactionId1,
-      transactionId2,
-    }: {
-      transactionId1: string;
-      transactionId2: string;
-    }) => {
-      const { data, error } = await supabase.rpc('mark_as_transfer', {
-        p_transaction_id_1: transactionId1,
-        p_transaction_id_2: transactionId2,
-      });
-
-      if (error) throw error;
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
-      toast({
-        title: "Transfer recorded",
-        description: "The transactions have been linked as a transfer.",
-      });
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Error recording transfer",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
-}
-
 export function useCategorizedTransactionsSplit() {
   const { selectedRestaurant } = useRestaurantContext();
 

@@ -13,6 +13,9 @@
 (*   Sweep    -> apply_rules_to_bank_transactions_internal                 *)
 (* A user request takes the transfer lock, then the row locks. It then     *)
 (* reads the rows in a new statement (READ COMMITTED) and commits.         *)
+(* The insert can be a part of an upsert that already holds the row of T.  *)
+(* So the trigger does not wait. With no lock it holds U for a person:     *)
+(* U has the flag is_transfer and no entry. The sweep skips a held line.   *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
@@ -21,6 +24,8 @@ CONSTANTS Users, MaxOps,
   UseRowLock,        \* FOR UPDATE on the bank lines
   JoinInInsert,      \* the join is in the transaction of the insert
   CheckOtherSide,    \* a one-sided transfer refuses when U is there
+  TriggerWaits,      \* the trigger waits for a lock
+  HoldOnFail,        \* the trigger holds the line when it gets no lock
   CheckTransfer      \* a pair looks for an active transfer of EITHER line
 
 Lines == {"T", "U"}
@@ -29,7 +34,7 @@ Nobody == "nobody"
 
 VARIABLES
   present,   \* lines that are committed
-  st,        \* line -> "open" | "cat" | "xfer"
+  st,        \* line -> "open" | "cat" | "xfer" | "held"
   joined,    \* T and U are one pair
   xfer,      \* references of the active transfer entries
   cat,       \* lines with an active category entry
@@ -61,15 +66,18 @@ Start(p) ==
   /\ \E k \in Kinds(p) : op' = [op EXCEPT ![p] = k]
   /\ ops' = [ops EXCEPT ![p] = @ + 1]
   /\ pc' = [pc EXCEPT ![p] = "lock"]
-  /\ UNCHANGED <<present, st, joined, xfer, cat, lock, row, seen>>
+  /\ \/ UNCHANGED row
+     \/ p = "sync" /\ UseRowLock /\ row["T"] = Nobody /\ row' = [row EXCEPT !["T"] = p]
+  /\ UNCHANGED <<present, st, joined, xfer, cat, lock, seen>>
 
 \* The sweep does not know the transfer lock.
 Lock(p) ==
   /\ pc[p] = "lock"
   /\ IF UseTransferLock /\ p # "sweep"
-       THEN lock = Nobody /\ lock' = p
-       ELSE UNCHANGED lock
-  /\ pc' = [pc EXCEPT ![p] = "rows"]
+       THEN \/ lock = Nobody /\ lock' = p /\ pc' = [pc EXCEPT ![p] = "rows"]
+            \/ /\ p = "sync" /\ ~TriggerWaits /\ lock # Nobody
+               /\ UNCHANGED lock /\ pc' = [pc EXCEPT ![p] = "noLock"]
+       ELSE UNCHANGED lock /\ pc' = [pc EXCEPT ![p] = "rows"]
   /\ UNCHANGED <<present, st, joined, xfer, cat, row, op, seen, ops>>
 
 Need(p) == CASE op[p] = "catT" -> {"T"}
@@ -85,10 +93,13 @@ Rows(p) ==
   /\ pc[p] = "rows"
   /\ op[p] = "catU" => "U" \in present  \* a claim locks a row that exists
   /\ IF UseRowLock
-       THEN /\ \A l \in Need(p) : row[l] = Nobody
-            /\ row' = [l \in Lines |-> IF l \in Need(p) THEN p ELSE row[l]]
-       ELSE UNCHANGED row
-  /\ pc' = [pc EXCEPT ![p] = "read"]
+       THEN \/ /\ \A l \in Need(p) : row[l] \in {Nobody, p}
+               /\ row' = [l \in Lines |-> IF l \in Need(p) THEN p ELSE row[l]]
+               /\ pc' = [pc EXCEPT ![p] = "read"]
+            \/ /\ p = "sync" /\ ~TriggerWaits
+               /\ \E l \in Need(p) : row[l] \notin {Nobody, p}
+               /\ UNCHANGED row /\ pc' = [pc EXCEPT ![p] = "noLock"]
+       ELSE UNCHANGED row /\ pc' = [pc EXCEPT ![p] = "read"]
   /\ UNCHANGED <<present, st, joined, xfer, cat, lock, op, seen, ops>>
 
 Read(p) ==
@@ -161,6 +172,14 @@ Insert ==
        ELSE Free("sync") /\ pc' = [pc EXCEPT !["sync"] = "lateJoin"]
             /\ UNCHANGED <<op, seen, ops>>
 
+\* The insert commits also when the trigger gets no lock.
+InsertNoLock ==
+  /\ pc["sync"] = "noLock"
+  /\ present' = present \cup {"U"}
+  /\ st' = [st EXCEPT !["U"] = IF HoldOnFail THEN "held" ELSE "open"]
+  /\ UNCHANGED <<joined, xfer, cat>>
+  /\ Finish("sync")
+
 \* The variant: a second transaction joins the line after the insert.
 LateJoin ==
   /\ pc["sync"] = "lateJoin"
@@ -184,7 +203,7 @@ Done == /\ \A p \in Procs : pc[p] = "idle" /\ ops[p] = Limit(p)
 
 Next == \/ \E p \in Procs : Start(p) \/ Lock(p) \/ Rows(p) \/ Read(p)
         \/ \E p \in Users : OneSided(p) \/ Pair(p) \/ Undo(p)
-        \/ Insert \/ LateJoin \/ Sweep("T", "catT") \/ Sweep("U", "catU")
+        \/ Insert \/ InsertNoLock \/ LateJoin \/ Sweep("T", "catT") \/ Sweep("U", "catU")
         \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -197,8 +216,9 @@ CountsOnce == \A l \in Lines :
 FlagHasEntry == (\E l \in present : st[l] = "xfer") => xfer # {}
 \* Bad outcome 3: an entry stays after the undo.
 EntryHasFlag == xfer # {} => st["T"] = "xfer"
-\* Bad outcome 4: the other side is in the books, but the transfer still
-\* waits for it. A user or a rule can then count it again.
+\* Bad outcome 4: the other side is in the list, but the transfer still
+\* waits for it. A rule can then count it again. A held line is safe from rules.
 NoLostOtherSide ==
-  ("U" \in present /\ st["T"] = "xfer" /\ pc["sync"] = "idle") => joined
+  ("U" \in present /\ st["T"] = "xfer" /\ pc["sync"] = "idle")
+    => joined \/ st["U"] = "held"
 =============================================================================

@@ -348,6 +348,7 @@ export function TransactionDetailSheet({
             key={transaction.id}
             restaurantId={selectedRestaurant?.restaurant_id}
             transactionId={transaction.id}
+            isSplit={transaction.is_split}
           />
 
           <Separator />

@@ -1,5 +1,7 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 
+import { useVirtualizer } from '@tanstack/react-virtual';
+
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -8,14 +10,15 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 
 import { useToast } from '@/hooks/use-toast';
 import {
-  fetchDefaultLayout, useDeleteExportLayout, useExportLayouts, useSaveExportLayout, useSegmentAccounts, type SegmentAccount,
+  fetchDefaultLayout, useDeleteExportLayout, useExportLayouts, useSaveExportLayout, useSegmentAccounts,
+  type LedgerSegment, type SegmentAccount,
 } from '@/hooks/useLedgerSegments';
 
 import {
-  LAYOUT_SECTIONS, LAYOUT_TOTALS, labelsFromWorkbook, layoutFromJson, layoutFromLabels, type LayoutRow,
+  LAYOUT_SECTIONS, LAYOUT_TOTALS, layoutFromJson, layoutFromLabels, type ExportLayout, type LayoutRow,
 } from '@/lib/accounting/exportLayout';
 
-import { LayoutRowEditor } from './LayoutRowEditor';
+import { AccountChips, AccountPicker, LayoutRowEditor, Picker } from './LayoutRowEditor';
 import { PanelState } from './PanelState';
 
 interface DraftRow {
@@ -26,6 +29,8 @@ interface DraftRow {
 interface Draft {
   id: string | null;
   name: string;
+  segmentId: string | null;
+  notCaptured: string[];
   rows: DraftRow[];
 }
 
@@ -36,6 +41,8 @@ function describeRow(row: LayoutRow, accounts: readonly SegmentAccount[]): strin
     case 'section': return LAYOUT_SECTIONS[row.section];
     case 'total': return LAYOUT_TOTALS[row.line_key];
     case 'heading': return 'Title, with no amount';
+    case 'subtotal': return 'Subtotal since the last title';
+    case 'result': return 'Result of all accounts in the layout';
     case 'shares': return 'Share of net sales, for each month';
     case 'blank': return 'Empty row';
     case 'accounts': {
@@ -45,15 +52,36 @@ function describeRow(row: LayoutRow, accounts: readonly SegmentAccount[]): strin
   }
 }
 
-export function ExportLayoutPanel({ restaurantId }: { restaurantId: string }) {
+const ALL_COLUMNS = 'all';
+const ROW_HEIGHT = 62;
+
+const toDraft = (layout: ExportLayout, id: string | null, name: string, segmentId: string | null): Draft => ({
+  id, name, segmentId, notCaptured: layout.not_captured ?? [], rows: withKeys(layout.rows),
+});
+
+interface ExportLayoutPanelProps {
+  restaurantId: string;
+  segments: readonly LedgerSegment[];
+}
+
+export function ExportLayoutPanel({ restaurantId, segments }: ExportLayoutPanelProps) {
   const { toast } = useToast();
   const { data: layouts = [], isLoading, error } = useExportLayouts(restaurantId);
-  const { data: accounts = [] } = useSegmentAccounts(restaurantId);
+  const { data: accounts = [], isLoading: accountsLoading, error: accountsError } = useSegmentAccounts(restaurantId);
   const save = useSaveExportLayout(restaurantId);
   const remove = useDeleteExportLayout(restaurantId);
   const fileInput = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [openKey, setOpenKey] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const draftRows = draft?.rows ?? [];
+  const virtualizer = useVirtualizer({
+    count: draftRows.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    getItemKey: (index) => draftRows[index].key,
+    overscan: 10,
+  });
 
   const fail = (title: string, cause: unknown) => toast({
     title, description: cause instanceof Error ? cause.message : 'Unknown error', variant: 'destructive',
@@ -62,7 +90,7 @@ export function ExportLayoutPanel({ restaurantId }: { restaurantId: string }) {
   const startNew = async () => {
     try {
       const layout = await fetchDefaultLayout();
-      setDraft({ id: null, name: 'New layout', rows: withKeys(layout.rows) });
+      setDraft(toDraft(layout, null, 'New layout', null));
     } catch (cause) {
       fail('Could not load the default layout', cause);
     }
@@ -73,19 +101,22 @@ export function ExportLayoutPanel({ restaurantId }: { restaurantId: string }) {
     event.target.value = '';
     if (!file) return;
     try {
-      let rows: LayoutRow[];
+      let layout: ExportLayout;
       if (file.name.toLowerCase().endsWith('.json')) {
-        rows = layoutFromJson(await file.text()).rows;
+        layout = layoutFromJson(await file.text());
       } else {
-        const XLSX = await import('xlsx');
-        rows = layoutFromLabels(labelsFromWorkbook(XLSX.read(await file.arrayBuffer(), { type: 'array' })), accounts).rows;
+        const { labelsFromWorkbook, readWorkbook } = await import('@/lib/accounting/segmentWorkbook');
+        layout = layoutFromLabels(labelsFromWorkbook(readWorkbook(await file.arrayBuffer())), accounts);
       }
-      if (rows.length === 0) throw new Error('The first sheet has no labels');
-      setDraft({ id: null, name: file.name.replace(/\.[^.]+$/, '').slice(0, 100), rows: withKeys(rows) });
+      if (layout.rows.length === 0) throw new Error('The first sheet has no labels');
+      setDraft(toDraft(layout, null, file.name.replace(/\.[^.]+$/, '').slice(0, 100), null));
     } catch (cause) {
       fail('Could not read the file', cause);
     }
   };
+
+  // Without the accounts, a loaded label cannot find its account.
+  const canEdit = !accountsLoading && !accountsError;
 
   if (!draft) {
     return (
@@ -94,15 +125,20 @@ export function ExportLayoutPanel({ restaurantId }: { restaurantId: string }) {
           A layout sets the rows of the Excel file. You can load a layout file (JSON) or a spreadsheet from your franchise.
           The app reads the labels of the first sheet and proposes a line for each one. It does not keep the amounts.
         </p>
-        <PanelState isLoading={isLoading} error={error} isEmpty={layouts.length === 0} emptyText="No layouts. The export uses the rows of the report.">
+        <PanelState isLoading={isLoading || accountsLoading} error={error ?? accountsError} isEmpty={layouts.length === 0} emptyText="No layouts. The export uses the rows of the report.">
           <ul className="space-y-2">
             {layouts.map((layout) => (
               <li key={layout.id} className="flex items-center justify-between rounded-xl border border-border/40 bg-background p-3">
-                <span className="truncate text-[14px] font-medium text-foreground">{layout.name}</span>
+                <span className="min-w-0">
+                  <span className="block truncate text-[14px] font-medium text-foreground">{layout.name}</span>
+                  <span className="block truncate text-[13px] text-muted-foreground">
+                    {segments.find((segment) => segment.id === layout.segment_id)?.name ?? 'All columns'}
+                  </span>
+                </span>
                 <Button
                   variant="ghost" className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
                   aria-label={`Edit ${layout.name}`}
-                  onClick={() => setDraft({ id: layout.id, name: layout.name, rows: withKeys(layout.definition.rows) })}
+                  onClick={() => setDraft(toDraft(layout.definition, layout.id, layout.name, layout.segment_id))}
                 >
                   Edit
                 </Button>
@@ -111,10 +147,10 @@ export function ExportLayoutPanel({ restaurantId }: { restaurantId: string }) {
           </ul>
         </PanelState>
         <div className="flex flex-wrap gap-2">
-          <Button onClick={startNew} className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium">
+          <Button onClick={startNew} disabled={!canEdit} className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium">
             New layout
           </Button>
-          <Button variant="outline" onClick={() => fileInput.current?.click()} className="h-9 px-4 rounded-lg text-[13px] font-medium">
+          <Button variant="outline" disabled={!canEdit} onClick={() => fileInput.current?.click()} className="h-9 px-4 rounded-lg text-[13px] font-medium">
             Load a file
           </Button>
           <input
@@ -137,16 +173,24 @@ export function ExportLayoutPanel({ restaurantId }: { restaurantId: string }) {
     const [added] = withKeys([{ type: 'accounts', label: 'New row', account_ids: [] }]);
     setRows((rows) => [...rows, added]);
     setOpenKey(added.key);
+    // The list has the new row after the next render.
+    requestAnimationFrame(() => virtualizer.scrollToIndex(draft.rows.length));
   };
   const close = () => {
     setDraft(null);
     setOpenKey(null);
   };
   const submit = () => save.mutate(
-    { id: draft.id, name: draft.name, definition: { version: 1, rows: draft.rows.map(({ row }) => row) } },
+    {
+      id: draft.id, name: draft.name, segmentId: draft.segmentId,
+      definition: { version: 1, not_captured: draft.notCaptured, rows: draft.rows.map(({ row }) => row) },
+    },
     { onSuccess: () => { toast({ title: 'Layout saved' }); close(); } },
   );
-  const usedAccounts = new Set(draft.rows.flatMap(({ row }) => (row.type === 'accounts' ? row.account_ids : [])));
+  const usedAccounts = new Set([
+    ...draft.notCaptured,
+    ...draft.rows.flatMap(({ row }) => (row.type === 'accounts' ? row.account_ids : [])),
+  ]);
 
   return (
     <div className="space-y-4">
@@ -155,15 +199,27 @@ export function ExportLayoutPanel({ restaurantId }: { restaurantId: string }) {
         <Input
           id="layout-name" value={draft.name} maxLength={100}
           onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-          className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg"
+          className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg focus-visible:ring-1 focus-visible:ring-border"
         />
       </div>
-      <ol className="space-y-1.5">
-        {draft.rows.map(({ key, row }, index) => {
+      <Picker
+        label="Columns of this layout" value={draft.segmentId ?? ALL_COLUMNS}
+        options={[[ALL_COLUMNS, 'All columns'], ...segments.map((segment) => [segment.id, `Only ${segment.name}`] as const)]}
+        onChange={(value) => setDraft({ ...draft, segmentId: value === ALL_COLUMNS ? null : value })}
+      />
+      <div ref={listRef} className="max-h-[45vh] overflow-y-auto">
+      <ol className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+        {virtualizer.getVirtualItems().map((item) => {
+          const { index } = item;
+          const { key, row } = draft.rows[index];
           const name = row.label || describeRow(row, accounts);
           const isOpen = openKey === key;
           return (
-            <li key={key} className="rounded-lg border border-border/40 bg-background">
+            <li
+              key={key} data-index={index} ref={virtualizer.measureElement}
+              className="absolute left-0 top-0 w-full pb-1.5" style={{ transform: `translateY(${item.start}px)` }}
+            >
+              <div className="rounded-lg border border-border/40 bg-background">
               <div className="flex items-center gap-1 p-2">
                 <button
                   type="button" aria-expanded={isOpen} onClick={() => setOpenKey(isOpen ? null : key)}
@@ -191,13 +247,26 @@ export function ExportLayoutPanel({ restaurantId }: { restaurantId: string }) {
                   onChange={(next) => setRows((rows) => rows.map((item) => (item.key === key ? { key, row: next } : item)))}
                 />
               )}
+              </div>
             </li>
           );
         })}
       </ol>
+      </div>
       <Button variant="outline" onClick={addRow} className="h-9 px-4 rounded-lg text-[13px] font-medium">
         <Plus className="mr-2 h-4 w-4" />Add a row
       </Button>
+      <div className="space-y-2 rounded-xl border border-border/40 bg-muted/30 p-4">
+        <h3 className="text-[13px] font-semibold text-foreground">Not captured</h3>
+        <p className="text-[13px] text-muted-foreground">
+          Add the accounts that this file has no line for. They show in the reconciliation to the net income in the books.
+        </p>
+        <AccountPicker
+          accounts={accounts} usedAccounts={usedAccounts}
+          onAdd={(id) => setDraft({ ...draft, notCaptured: [...draft.notCaptured, id] })}
+        />
+        <AccountChips ids={draft.notCaptured} accounts={accounts} onChange={(ids) => setDraft({ ...draft, notCaptured: ids })} />
+      </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-border/40 pt-4">
         <Button
           onClick={submit} disabled={!draft.name.trim() || draft.rows.length === 0 || save.isPending}

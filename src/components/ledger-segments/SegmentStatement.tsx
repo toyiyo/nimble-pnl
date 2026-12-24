@@ -10,7 +10,7 @@ import { AlertTriangle, Download, Settings2 } from 'lucide-react';
 
 import { useToast } from '@/hooks/use-toast';
 import {
-  SEGMENT_KIND_LABELS, segmentKind, useExportLayouts, useLedgerSegments, useSegmentStatement,
+  SEGMENT_KIND_LABELS, fetchFranchiseExport, segmentKind, useExportLayouts, useLedgerSegments, useSegmentStatement,
 } from '@/hooks/useLedgerSegments';
 import { usePermissions } from '@/hooks/usePermissions';
 
@@ -55,8 +55,11 @@ function StatementRow({ line, statement, divided }: { line: SegmentLine; stateme
 }
 
 function StatementTable({ statement, divided }: { statement: SegmentStatementData; divided: boolean }) {
-  const lines = statement.lines.filter((line) => line.type !== 'not_in_layout');
-  const missing = statement.lines.filter((line) => line.type === 'not_in_layout');
+  const blocks = [
+    { title: '', lines: statement.lines.filter((line) => line.type !== 'not_in_layout' && line.type !== 'reconciliation') },
+    { title: 'Not in the layout', lines: statement.lines.filter((line) => line.type === 'not_in_layout') },
+    { title: 'Reconciliation', lines: statement.lines.filter((line) => line.type === 'reconciliation') },
+  ];
   return (
     // The scroll area takes the focus, so a keyboard user can scroll it.
     <div className="overflow-x-auto rounded-xl border border-border/40" role="region" aria-label="Income statement by column" tabIndex={0}>
@@ -81,16 +84,17 @@ function StatementTable({ statement, divided }: { statement: SegmentStatementDat
             </tr>
           ))}
         </thead>
-        <tbody>
-          {lines.map((line) => <StatementRow key={line.order} line={line} statement={statement} divided={divided} />)}
-          {missing.length > 0 && (
-            <StatementRow
-              line={{ order: -1, type: 'heading', code: '', label: 'Not in the layout', cells: {} }}
-              statement={statement} divided={divided}
-            />
-          )}
-          {missing.map((line) => <StatementRow key={line.order} line={line} statement={statement} divided={divided} />)}
-        </tbody>
+        {blocks.filter((block) => block.lines.length > 0).map((block) => (
+          <tbody key={block.title}>
+            {block.title && (
+              <StatementRow
+                line={{ order: -1, type: 'heading', code: '', label: block.title, cells: {} }}
+                statement={statement} divided={divided}
+              />
+            )}
+            {block.lines.map((line) => <StatementRow key={line.order} line={line} statement={statement} divided={divided} />)}
+          </tbody>
+        ))}
       </table>
     </div>
   );
@@ -124,7 +128,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
 
   const segmentsQuery = useLedgerSegments(restaurantId);
   const segments = segmentsQuery.data ?? [];
-  const { data: layouts = [] } = useExportLayouts(restaurantId);
+  const { data: layouts = [], error: layoutsError } = useExportLayouts(restaurantId);
   const activeLayoutId = layouts.some((layout) => layout.id === layoutId) ? layoutId : null;
   const { data: statement, isLoading, error } = useSegmentStatement(restaurantId, start, end, activeLayoutId);
 
@@ -132,14 +136,21 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
   const kind = SEGMENT_KIND_LABELS[segmentKind(segments)];
   const problem = segmentsQuery.error ?? error;
 
-  const exportFile = async () => {
-    if (!statement) return;
+  const exportFile = async (source: 'page' | 'franchise') => {
     setIsExporting(true);
     try {
-      const { downloadSegmentWorkbook } = await import('@/lib/accounting/segmentWorkbook');
-      downloadSegmentWorkbook(statement, {
-        title: `Income statement by ${kind.one.toLowerCase()}`, restaurantName, from: start, to: end, divided,
-      });
+      const { buildFranchiseWorkbook, buildSegmentWorkbook, downloadWorkbook } = await import('@/lib/accounting/segmentWorkbook');
+      const options = { restaurantName, from: start, to: end, divided };
+      if (source === 'franchise') {
+        const { layouts: parts, reconciliation } = await fetchFranchiseExport(restaurantId, start, end);
+        const named = { ...options, title: 'Franchise report' };
+        downloadWorkbook(
+          buildFranchiseWorkbook(parts.map((part) => ({ name: part.segment_name, statement: part.statement })), reconciliation, named), named,
+        );
+      } else if (statement) {
+        const named = { ...options, title: `Income statement by ${kind.one.toLowerCase()}` };
+        downloadWorkbook(buildSegmentWorkbook(statement, named), named);
+      }
     } catch (cause) {
       toast({
         title: 'Could not make the Excel file', variant: 'destructive',
@@ -186,6 +197,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
             {`Not divided, because net sales are not positive. The amounts stay in Shared: ${statement.undividedMonths.join(', ')}`}
           </Notice>
         )}
+        {layoutsError && <Notice>{`Could not load the layouts: ${layoutsError.message}`}</Notice>}
         {statement.lines.some((line) => line.type === 'not_in_layout') && (
           <Notice>Some accounts are not in this layout. They show at the end of the report and of the Excel file.</Notice>
         )}
@@ -219,8 +231,16 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
                 <Settings2 className="mr-2 h-4 w-4" />Settings
               </Button>
             )}
+            {layouts.some((layout) => layout.segment_id !== null) && (
+              <Button
+                variant="outline" onClick={() => exportFile('franchise')} disabled={isExporting}
+                className="h-9 px-4 rounded-lg text-[13px] font-medium"
+              >
+                Franchise file
+              </Button>
+            )}
             <Button
-              onClick={exportFile} disabled={!statement || !!problem || isExporting}
+              onClick={() => exportFile('page')} disabled={!statement || !!problem || isExporting}
               className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
             >
               <Download className="mr-2 h-4 w-4" />Export to Excel

@@ -4,7 +4,7 @@
  * puts the rows in a table. It adds nothing up.
  */
 
-export type SegmentRowType = 'heading' | 'account' | 'total' | 'share' | 'blank' | 'not_in_layout';
+export type SegmentRowType = 'heading' | 'account' | 'total' | 'share' | 'blank' | 'not_in_layout' | 'reconciliation';
 export type SegmentColumnType = 'segment' | 'shared' | 'total';
 
 export interface SegmentExportRow {

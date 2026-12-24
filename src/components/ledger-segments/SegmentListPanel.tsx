@@ -74,7 +74,7 @@ export function SegmentListPanel({ restaurantId, segments }: SegmentListPanelPro
               aria-label={`${label} name`}
               defaultValue={segment.name}
               onBlur={(event) => rename(segment, event.currentTarget)}
-              className="h-9 text-[14px] bg-muted/30 border-border/40 rounded-lg"
+              className="h-9 text-[14px] bg-muted/30 border-border/40 rounded-lg focus-visible:ring-1 focus-visible:ring-border"
             />
             <Label htmlFor={`segment-active-${segment.id}`} className="text-[13px] text-muted-foreground">In use</Label>
             <Switch
@@ -93,7 +93,7 @@ export function SegmentListPanel({ restaurantId, segments }: SegmentListPanelPro
           placeholder={`New ${label.toLowerCase()} name`}
           value={newName}
           onChange={(event) => setNewName(event.target.value)}
-          className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg"
+          className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg focus-visible:ring-1 focus-visible:ring-border"
         />
         <Button
           type="submit"

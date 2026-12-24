@@ -1,10 +1,11 @@
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 
 import { useToast } from '@/hooks/use-toast';
 
 import { supabase } from '@/integrations/supabase/client';
 import type { Json } from '@/integrations/supabase/types';
 import type { ExportLayout } from '@/lib/accounting/exportLayout';
+import { monthRanges } from '@/lib/accounting/monthRanges';
 import { pivotSegmentRows, type SegmentExportRow, type SegmentStatementData } from '@/lib/accounting/segmentStatement';
 
 export type SegmentKind = 'brand' | 'location' | 'department';
@@ -31,7 +32,9 @@ export interface SegmentAccount {
   id: string;
   account_code: string;
   account_name: string;
+  is_active: boolean;
   default_segment_id: string | null;
+  shared_segment_id: string | null;
 }
 
 export interface SegmentRule {
@@ -43,7 +46,14 @@ export interface SegmentRule {
 export interface ExportLayoutRecord {
   id: string;
   name: string;
+  /** The brand of this chart of lines. null: one layout for all columns. */
+  segment_id: string | null;
   definition: ExportLayout;
+}
+
+export interface FranchiseExport {
+  layouts: { name: string; segment_name: string; statement: SegmentStatementData }[];
+  reconciliation: SegmentStatementData;
 }
 
 export interface TransactionSegment {
@@ -64,7 +74,7 @@ export interface RetagResult {
 
 const STALE_TIME = 30_000;
 const RETAG_BATCH = 200;
-/** A stop for the retag loop: 50 batches of 200 entries. */
+/** A stop for the retag loop of one month: 50 batches of 200 entries. */
 const MAX_RETAG_BATCHES = 50;
 const PNL_TYPES = ['revenue', 'cogs', 'expense'] as const;
 const ROOT = 'ledger-segments';
@@ -85,13 +95,17 @@ function assertChanged(rows: unknown[] | null): void {
   if (!rows || rows.length === 0) throw new Error('You cannot change this setting.');
 }
 
-/** Each change refreshes the settings, the report and the transactions. */
-function useSegmentMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>, failTitle: string) {
+/** The parts of the cache that a change makes old. A setting does not change a posted entry. */
+type CachePart = 'list' | 'items' | 'accounts' | 'rules' | 'transaction' | 'retag' | 'statement' | 'layouts';
+
+function useSegmentMutation<TInput, TResult>(
+  mutationFn: (input: TInput) => Promise<TResult>, failTitle: string, stale: readonly CachePart[],
+) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   return useMutation({
     mutationFn,
-    onSettled: () => queryClient.invalidateQueries({ queryKey: [ROOT] }),
+    onSettled: () => Promise.all(stale.map((part) => queryClient.invalidateQueries({ queryKey: [ROOT, part] }))),
     onError: (error: Error) => toast({ title: failTitle, description: error.message, variant: 'destructive' }),
   });
 }
@@ -116,10 +130,14 @@ export function useLedgerSegments(restaurantId: string | null | undefined): UseQ
   });
 }
 
+type SegmentInput =
+  | Pick<LedgerSegment, 'name' | 'kind' | 'sort_order'>
+  | ({ id: string } & Partial<Pick<LedgerSegment, 'name' | 'is_active'>>);
+
 export function useSaveSegment(restaurantId: string) {
-  return useSegmentMutation(async (segment: Partial<LedgerSegment> & { id?: string }) => {
-    const { id, ...values } = segment;
-    if (id) {
+  return useSegmentMutation(async (segment: SegmentInput) => {
+    if ('id' in segment) {
+      const { id, ...values } = segment;
       const { data, error } = await supabase.from('ledger_segments')
         .update({ ...values, updated_at: new Date().toISOString() })
         .eq('id', id).eq('restaurant_id', restaurantId).select('id');
@@ -128,9 +146,9 @@ export function useSaveSegment(restaurantId: string) {
       return;
     }
     const { error } = await supabase.from('ledger_segments')
-      .insert({ ...values, name: values.name ?? '', restaurant_id: restaurantId });
+      .insert({ ...segment, restaurant_id: restaurantId });
     if (error) throw error;
-  }, 'Could not save');
+  }, 'Could not save', ['list', 'statement']);
 }
 
 export function useSetSegmentKind(restaurantId: string) {
@@ -139,22 +157,24 @@ export function useSetSegmentKind(restaurantId: string) {
       .update({ kind, updated_at: new Date().toISOString() }).eq('restaurant_id', restaurantId).select('id');
     if (error) throw error;
     assertChanged(data);
-  }, 'Could not save');
+  }, 'Could not save', ['list']);
 }
 
 // ---- where a brand comes from ---------------------------------------------
 
-export function useSegmentCandidates(restaurantId: string, search: string) {
+export function useSegmentCandidates(restaurantId: string, search: string, limit: number) {
   return useQuery({
-    queryKey: [ROOT, 'items', restaurantId, search],
+    queryKey: [ROOT, 'items', restaurantId, search, limit],
     queryFn: async () => {
       const { data, error } = await supabase.rpc('get_segment_pos_candidates', {
-        p_restaurant_id: restaurantId, p_search: search,
+        p_restaurant_id: restaurantId, p_search: search, p_limit: limit,
       });
       if (error) throw error;
       return data as SegmentCandidate[];
     },
     staleTime: STALE_TIME,
+    // Keep the old rows while a new search loads.
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -173,7 +193,7 @@ export function useSetItemSegment(restaurantId: string) {
         { onConflict: 'restaurant_id,match_type,match_value,pos_system' },
       );
       if (error) throw error;
-    }, 'Could not save the register item',
+    }, 'Could not save the register item', ['items'],
   );
 }
 
@@ -182,8 +202,8 @@ export function useSegmentAccounts(restaurantId: string) {
     queryKey: [ROOT, 'accounts', restaurantId],
     queryFn: async () => {
       const { data, error } = await supabase.from('chart_of_accounts')
-        .select('id, account_code, account_name, default_segment_id')
-        .eq('restaurant_id', restaurantId).eq('is_active', true).in('account_type', [...PNL_TYPES])
+        .select('id, account_code, account_name, is_active, default_segment_id, shared_segment_id')
+        .eq('restaurant_id', restaurantId).in('account_type', [...PNL_TYPES])
         .order('account_code');
       if (error) throw error;
       return data as SegmentAccount[];
@@ -193,12 +213,12 @@ export function useSegmentAccounts(restaurantId: string) {
 }
 
 export function useSetAccountSegment(restaurantId: string) {
-  return useSegmentMutation(async ({ id, segmentId }: { id: string; segmentId: string | null }) => {
+  return useSegmentMutation(async ({ id, ...values }: { id: string } & Partial<Pick<SegmentAccount, 'default_segment_id' | 'shared_segment_id'>>) => {
     const { data, error } = await supabase.from('chart_of_accounts')
-      .update({ default_segment_id: segmentId }).eq('id', id).eq('restaurant_id', restaurantId).select('id');
+      .update(values).eq('id', id).eq('restaurant_id', restaurantId).select('id');
     if (error) throw error;
     assertChanged(data);
-  }, 'Could not save the account');
+  }, 'Could not save the account', ['accounts', 'retag', 'statement']);
 }
 
 export function useSegmentRules(restaurantId: string) {
@@ -222,7 +242,7 @@ export function useSetRuleSegment(restaurantId: string) {
       .update({ segment_id: segmentId }).eq('id', id).eq('restaurant_id', restaurantId).select('id');
     if (error) throw error;
     assertChanged(data);
-  }, 'Could not save the rule');
+  }, 'Could not save the rule', ['rules', 'retag']);
 }
 
 // ---- posted entries --------------------------------------------------------
@@ -271,7 +291,17 @@ async function callRetag(restaurantId: string, start: string, end: string, confi
 export function useRetagPreview(restaurantId: string, start: string, end: string) {
   return useQuery({
     queryKey: [ROOT, 'retag', restaurantId, start, end],
-    queryFn: () => callRetag(restaurantId, start, end, false),
+    queryFn: async () => {
+      const total: RetagResult = { to_change: 0, changed: 0, remaining: 0, closed: 0, blocked: 0 };
+      // One month for each call: the plan of a full year can be too slow for one request.
+      for (const month of monthRanges(start, end)) {
+        const result = await callRetag(restaurantId, month.start, month.end, false);
+        total.to_change += result.to_change;
+        total.closed += result.closed;
+        total.blocked += result.blocked;
+      }
+      return total;
+    },
     staleTime: STALE_TIME,
   });
 }
@@ -279,13 +309,15 @@ export function useRetagPreview(restaurantId: string, start: string, end: string
 export function useRetag(restaurantId: string, start: string, end: string) {
   return useSegmentMutation(async () => {
     let changed = 0;
-    for (let batch = 0; batch < MAX_RETAG_BATCHES; batch += 1) {
-      const result = await callRetag(restaurantId, start, end, true);
-      changed += result.changed;
-      if (result.remaining === 0) break;
+    for (const month of monthRanges(start, end)) {
+      for (let batch = 0; batch < MAX_RETAG_BATCHES; batch += 1) {
+        const result = await callRetag(restaurantId, month.start, month.end, true);
+        changed += result.changed;
+        if (result.remaining === 0) break;
+      }
     }
     return changed;
-  }, 'Could not change the past entries');
+  }, 'Could not change the past entries', ['retag', 'transaction', 'statement']);
 }
 
 // ---- the report and the export ---------------------------------------------
@@ -311,12 +343,27 @@ export function useExportLayouts(restaurantId: string) {
     queryKey: [ROOT, 'layouts', restaurantId],
     queryFn: async () => {
       const { data, error } = await supabase.from('ledger_export_layouts')
-        .select('id, name, definition').eq('restaurant_id', restaurantId).order('name');
+        .select('id, name, segment_id, definition').eq('restaurant_id', restaurantId).order('name');
       if (error) throw error;
       return data as unknown as ExportLayoutRecord[];
     },
     staleTime: STALE_TIME,
   });
+}
+
+export async function fetchFranchiseExport(restaurantId: string, start: string, end: string): Promise<FranchiseExport> {
+  const { data, error } = await supabase.rpc('get_franchise_export', {
+    p_restaurant_id: restaurantId, p_start: start, p_end: end,
+  });
+  if (error) throw error;
+  const result = data as unknown as {
+    layouts: { name: string; segment_name: string; rows: SegmentExportRow[] }[];
+    reconciliation: SegmentExportRow[];
+  };
+  return {
+    layouts: result.layouts.map(({ rows, ...layout }) => ({ ...layout, statement: pivotSegmentRows(rows) })),
+    reconciliation: pivotSegmentRows(result.reconciliation),
+  };
 }
 
 export async function fetchDefaultLayout(): Promise<ExportLayout> {
@@ -325,20 +372,27 @@ export async function fetchDefaultLayout(): Promise<ExportLayout> {
   return data as unknown as ExportLayout;
 }
 
+interface LayoutInput {
+  id: string | null;
+  name: string;
+  segmentId: string | null;
+  definition: ExportLayout;
+}
+
 export function useSaveExportLayout(restaurantId: string) {
-  return useSegmentMutation(async ({ id, name, definition }: { id: string | null; name: string; definition: ExportLayout }) => {
+  return useSegmentMutation(async ({ id, name, segmentId, definition }: LayoutInput) => {
     const json = definition as unknown as Json;
     const { data: problem, error: checkError } = await supabase.rpc('ledger_export_layout_error', { p_definition: json });
     if (checkError) throw checkError;
     if (problem) throw new Error(problem);
-    const values = { name: name.trim(), definition: json, updated_at: new Date().toISOString() };
+    const values = { name: name.trim(), segment_id: segmentId, definition: json, updated_at: new Date().toISOString() };
     const { data, error } = id
       ? await supabase.from('ledger_export_layouts').update(values).eq('id', id).eq('restaurant_id', restaurantId).select('id')
       : await supabase.from('ledger_export_layouts').insert({ ...values, restaurant_id: restaurantId }).select('id');
+    if (error?.code === '23505') throw new Error('This name or this brand already has a layout.');
     if (error) throw error;
     assertChanged(data);
-    return data![0].id;
-  }, 'Could not save the layout');
+  }, 'Could not save the layout', ['layouts', 'statement']);
 }
 
 export function useDeleteExportLayout(restaurantId: string) {
@@ -347,5 +401,5 @@ export function useDeleteExportLayout(restaurantId: string) {
       .delete().eq('id', id).eq('restaurant_id', restaurantId).select('id');
     if (error) throw error;
     assertChanged(data);
-  }, 'Could not delete the layout');
+  }, 'Could not delete the layout', ['layouts', 'statement']);
 }

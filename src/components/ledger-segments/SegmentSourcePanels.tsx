@@ -1,7 +1,8 @@
-import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 
 import { Input } from '@/components/ui/input';
 
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
   useSegmentAccounts, useSegmentCandidates, useSegmentRules, useSetAccountSegment, useSetItemSegment, useSetRuleSegment,
   type LedgerSegment,
@@ -11,7 +12,8 @@ import { PanelState } from './PanelState';
 import { SegmentSelect } from './SegmentSelect';
 
 /** The lists show this number of rows. The search finds the other rows. */
-const MAX_ROWS = 100;
+const MAX_ROWS = 75;
+const SEARCH_DELAY_MS = 300;
 
 interface SourcePanelProps {
   restaurantId: string;
@@ -37,7 +39,7 @@ function SearchList({ intro, search, onSearch, placeholder, count, children }: S
         placeholder={placeholder}
         value={search}
         onChange={(event) => onSearch(event.target.value)}
-        className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg"
+        className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg focus-visible:ring-1 focus-visible:ring-border"
       />
       {children}
       {count >= MAX_ROWS && (
@@ -61,7 +63,7 @@ function SourceRow({ title, detail, children }: { title: string; detail?: string
 
 export function SegmentItemsPanel({ restaurantId, segments }: SourcePanelProps) {
   const [search, setSearch] = useState('');
-  const { data = [], isLoading, error } = useSegmentCandidates(restaurantId, useDeferredValue(search.trim()));
+  const { data = [], isLoading, error } = useSegmentCandidates(restaurantId, useDebouncedValue(search.trim(), SEARCH_DELAY_MS), MAX_ROWS);
   const setItem = useSetItemSegment(restaurantId);
   return (
     <SearchList
@@ -96,23 +98,30 @@ export function SegmentAccountsPanel({ restaurantId, segments }: SourcePanelProp
   const rows = useMemo(() => {
     const text = search.trim().toLowerCase();
     return (data ?? [])
-      .filter((account) => `${account.account_code} ${account.account_name}`.toLowerCase().includes(text))
+      .filter((account) => account.is_active && `${account.account_code} ${account.account_name}`.toLowerCase().includes(text))
       .slice(0, MAX_ROWS);
   }, [data, search]);
   return (
     <SearchList
-      intro="An account uses this default only if no user, rule or register item sets the line."
+      intro="The first choice sets new lines, if no user, rule or register item sets them. The second choice tells the report what to do with the Shared amounts of the account. It does not change the ledger."
       search={search} onSearch={setSearch} placeholder="Search accounts" count={rows.length}
     >
       <PanelState isLoading={isLoading} error={error} isEmpty={rows.length === 0} emptyText="No accounts found.">
         <ul className="space-y-2">
           {rows.map((account) => (
             <SourceRow key={account.id} title={account.account_name} detail={account.account_code}>
-              <SegmentSelect
-                segments={segments} noneLabel="Shared" allowShared={false} ariaLabel={`Default of ${account.account_name}`}
-                value={account.default_segment_id}
-                onChange={(segmentId) => setAccount.mutate({ id: account.id, segmentId: segmentId ?? null })}
-              />
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <SegmentSelect
+                  segments={segments} noneLabel="New lines: Shared" allowShared={false} ariaLabel={`New lines of ${account.account_name}`}
+                  value={account.default_segment_id}
+                  onChange={(segmentId) => setAccount.mutate({ id: account.id, default_segment_id: segmentId ?? null })}
+                />
+                <SegmentSelect
+                  segments={segments} noneLabel="Divide by sales" allowShared={false} ariaLabel={`Shared amounts of ${account.account_name}`}
+                  value={account.shared_segment_id}
+                  onChange={(segmentId) => setAccount.mutate({ id: account.id, shared_segment_id: segmentId ?? null })}
+                />
+              </div>
             </SourceRow>
           ))}
         </ul>

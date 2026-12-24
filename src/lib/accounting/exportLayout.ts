@@ -1,5 +1,3 @@
-import * as XLSX from 'xlsx';
-
 /**
  * The layout of the franchise export. The database checks each layout again
  * (ledger_export_layout_error in 20261226091000_income_statement_by_segment.sql).
@@ -41,6 +39,8 @@ export type LayoutRow = LayoutRowBase & (
   | { type: 'section'; section: LayoutSection }
   | { type: 'accounts'; account_ids: string[] }
   | { type: 'total'; line_key: LayoutTotal }
+  | { type: 'subtotal' }
+  | { type: 'result' }
   | { type: 'shares' }
   | { type: 'blank' }
 );
@@ -49,6 +49,8 @@ export type LayoutRowType = LayoutRow['type'];
 export interface ExportLayout {
   version: 1;
   rows: LayoutRow[];
+  /** Accounts that the franchise file has no line for. They show in the reconciliation. */
+  not_captured?: string[];
 }
 
 export interface LayoutLabel {
@@ -65,12 +67,13 @@ interface LayoutAccount {
 const MAX_ROWS = 500;
 const MAX_LABEL = 200;
 const MAX_CODE = 50;
-const ROW_TYPES: readonly string[] = ['heading', 'section', 'accounts', 'total', 'shares', 'blank'];
+const ROW_TYPES: readonly string[] = ['heading', 'section', 'accounts', 'total', 'subtotal', 'result', 'shares', 'blank'];
 const NOT_A_LAYOUT = 'This file is not an export layout';
 
 function isLayout(value: unknown): value is ExportLayout {
   if (typeof value !== 'object' || value === null) return false;
-  const { rows } = value as { rows?: unknown };
+  const { rows, not_captured: notCaptured } = value as { rows?: unknown; not_captured?: unknown };
+  if (notCaptured !== undefined && !Array.isArray(notCaptured)) return false;
   return Array.isArray(rows) && rows.length > 0 && rows.every((row: unknown) => {
     if (typeof row !== 'object' || row === null) return false;
     const { type, account_ids: accountIds } = row as { type?: unknown; account_ids?: unknown };
@@ -107,22 +110,4 @@ export function layoutFromLabels(labels: readonly LayoutLabel[], accounts: reado
     return { type: 'accounts', ...base, account_ids: [account.id] };
   });
   return { version: 1, rows };
-}
-
-/**
- * Read the code and the label of each row of the first sheet. The amounts stay
- * in the browser: the app does not keep them.
- */
-export function labelsFromWorkbook(workbook: XLSX.WorkBook): LayoutLabel[] {
-  const sheet = workbook.Sheets[workbook.SheetNames[0]];
-  if (!sheet) return [];
-  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
-  const labels: LayoutLabel[] = [];
-  for (const row of rows) {
-    const index = row.findIndex((cell) => typeof cell === 'string' && /[a-z]/i.test(cell));
-    if (index === -1) continue;
-    const before = row.slice(0, index).map((cell) => String(cell).trim()).find((cell) => cell !== '');
-    labels.push({ code: before ?? '', label: String(row[index]).trim() });
-  }
-  return labels;
 }

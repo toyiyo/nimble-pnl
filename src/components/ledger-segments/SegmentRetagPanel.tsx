@@ -47,6 +47,7 @@ export function SegmentRetagPanel({ restaurantId, start, end }: SegmentRetagPane
         <Button
           onClick={run}
           disabled={count === 0 || retag.isPending || isFetching}
+          aria-busy={retag.isPending}
           className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
         >
           {retag.isPending ? 'The change runs…' : `Change ${entries(count)}`}

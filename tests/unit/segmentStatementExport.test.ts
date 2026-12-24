@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import * as XLSX from 'xlsx';
 import { pivotSegmentRows, type SegmentExportRow } from '@/lib/accounting/segmentStatement';
-import { buildSegmentSheet, buildSegmentWorkbook } from '@/lib/accounting/segmentWorkbook';
-import { layoutFromJson, layoutFromLabels, labelsFromWorkbook } from '@/lib/accounting/exportLayout';
+import { buildFranchiseWorkbook, buildSegmentSheet, buildSegmentWorkbook, labelsFromWorkbook } from '@/lib/accounting/segmentWorkbook';
+import { layoutFromJson, layoutFromLabels } from '@/lib/accounting/exportLayout';
 
 const COLUMNS = [
   { column_order: 1, column_type: 'segment', segment_id: 's1', segment_name: 'Noodle Example' },
@@ -92,6 +92,29 @@ describe('the Excel export', () => {
     const cells = Object.entries(sheet).filter(([ref]) => !ref.startsWith('!')).map(([, cell]) => cell as XLSX.CellObject);
     expect(cells.find((c) => c.v === 66.67)).toMatchObject({ t: 'n', z: '#,##0.00;(#,##0.00)' });
     expect(cells.find((c) => c.v === 0.6667)).toMatchObject({ t: 'n', z: '0.00%' });
+  });
+});
+
+describe('the franchise workbook', () => {
+  const statement = pivotSegmentRows([
+    ...line(1, 'account', 'Revenue', [600, 0, 0, 600], [600, 0, 0, 600], { code: 'N1' }),
+    ...line(2, 'reconciliation', 'Net income in the books', [500, 0, 0, 500], [500, 0, 0, 500], { line_key: 'book_net_income' }),
+  ]);
+
+  it('has one sheet for each brand and one reconciliation sheet, with legal names', () => {
+    const long = 'A very long brand name / with a slash and more';
+    const workbook = buildFranchiseWorkbook(
+      [{ name: long, statement }, { name: long, statement }, { name: 'Reconciliation', statement }], statement, options,
+    );
+    expect(workbook.SheetNames).toHaveLength(4);
+    expect(new Set(workbook.SheetNames.map((n) => n.toLowerCase())).size).toBe(4);
+    expect(workbook.SheetNames.every((n) => n.length <= 31 && !/[[\]:*?/\\]/.test(n))).toBe(true);
+    expect(workbook.SheetNames[3]).toBe('Reconciliation');
+  });
+
+  it('puts a title above the reconciliation rows', () => {
+    const labels = buildSegmentSheet(statement, options).map((r) => r[1]);
+    expect(labels.indexOf('Reconciliation')).toBe(labels.indexOf('Net income in the books') - 1);
   });
 });
 

@@ -30,7 +30,7 @@ export function SegmentSettingsDialog({ open, onOpenChange, restaurantId, segmen
     { value: 'accounts', label: 'Accounts', content: <SegmentAccountsPanel restaurantId={restaurantId} segments={segments} /> },
     { value: 'rules', label: 'Rules', content: <SegmentRulesPanel restaurantId={restaurantId} segments={segments} /> },
     { value: 'past', label: 'Past entries', content: <SegmentRetagPanel restaurantId={restaurantId} start={start} end={end} /> },
-    { value: 'layout', label: 'Export layout', content: <ExportLayoutPanel restaurantId={restaurantId} /> },
+    { value: 'layout', label: 'Export layout', content: <ExportLayoutPanel restaurantId={restaurantId} segments={segments} /> },
   ];
 
   return (

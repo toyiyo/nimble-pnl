@@ -1,4 +1,5 @@
 import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
 
 import {
   SEGMENT_KIND_LABELS, segmentKind, useLedgerSegments, useSetTransactionSegment, useTransactionSegments,
@@ -10,26 +11,40 @@ import { SegmentSelect } from './SegmentSelect';
 interface TransactionSegmentFieldProps {
   restaurantId: string | undefined;
   transactionId: string;
+  isSplit: boolean;
 }
 
 /**
  * The brand of a posted bank transaction. It saves at once, apart from the
- * category. It shows nothing for a restaurant with no brands.
+ * category. It shows nothing for a restaurant with no brands. The split screen
+ * sets the brand of each split line, because two lines can use one account.
  */
-export function TransactionSegmentField({ restaurantId, transactionId }: TransactionSegmentFieldProps) {
+export function TransactionSegmentField({ restaurantId, transactionId, isSplit }: TransactionSegmentFieldProps) {
   const { hasCapability } = usePermissions();
-  const { data: segments = [] } = useLedgerSegments(restaurantId);
-  const { data: lines = [], error } = useTransactionSegments(restaurantId, transactionId, segments.length > 0);
+  const { data: segments = [], error: segmentsError } = useLedgerSegments(restaurantId);
+  const { data: lines = [], error: linesError, isLoading } = useTransactionSegments(restaurantId, transactionId, segments.length > 0);
   const setSegment = useSetTransactionSegment(transactionId);
 
-  if (segments.length === 0 || (lines.length === 0 && !error)) return null;
+  const problem = setSegment.error ?? segmentsError ?? linesError;
+  if (isLoading) return <Skeleton className="h-14 w-44 rounded-lg" role="status" aria-label="Loading" />;
+  if (lines.length === 0 && !problem) return null;
   const label = SEGMENT_KIND_LABELS[segmentKind(segments)].one;
-  const problem = setSegment.error ?? error;
 
   return (
     <section className="space-y-2" aria-label={label}>
-      {lines.map((line) => {
-        const id = `transaction-segment-${line.account_id}-${line.segment_id ?? 'shared'}`;
+      {isSplit && lines.length > 0 && (
+        <>
+          <p className="text-[14px] font-medium text-foreground">{label}</p>
+          <ul className="space-y-1 text-[13px] text-muted-foreground">
+            {lines.map((line) => (
+              <li key={`${line.account_id}-${line.segment_id ?? 'shared'}`}>{line.account_name}: {line.segment_name ?? 'Shared'}</li>
+            ))}
+          </ul>
+          <p className="text-[13px] text-muted-foreground">Change it on the split screen.</p>
+        </>
+      )}
+      {!isSplit && lines.map((line) => {
+        const id = `transaction-segment-${line.account_id}`;
         return (
           <div key={id} className="space-y-1.5">
             <Label htmlFor={id}>{lines.length > 1 ? `${label}: ${line.account_name}` : label}</Label>

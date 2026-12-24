@@ -24,6 +24,9 @@ Database tests: `supabase/tests/89_ledger_segments.test.sql` (T89) and
 | 12 | The total column equals `get_income_statement` to the cent. | R89 "parity" (needs package 3) |
 | 13 | The export has the same rows and totals as the report. | R89 "export", `tests/unit/segmentStatementExport.test.ts` |
 | 14 | An account that the layout does not hold shows at the end of the export. No amount disappears. | R89 "not in the layout" |
+| 17 | One bill, two split lines, one account: the ledger has two brands. A retag keeps them. | T89 "split", `supabase/tests/89_split_brand.test.sql` (needs package 1) |
+| 18 | One account has a different line for each brand. The result ties to the net income in the books, for each layout and column. | R89 "brand layout", "reconciliation", "franchise export" |
+| 19 | The owner can give the Shared amounts of one account to one brand. | R89 "direct" |
 | 15 | A user of a different restaurant, a staff member and an anonymous caller get no data and change nothing. | T89 and R89 "access" |
 | 16 | The connector gives the brand on the income statement and on bank transactions. | `tests/unit/accountingSegmentsTool.test.ts` |
 
@@ -88,9 +91,14 @@ hides it from the lists for a new choice.
   amount. The caller can send `p_rule_id`.
 - The retag skips these entries and counts them: an entry in a closed month
   (`closed`), and an entry that the kernel refuses or that has an old
-  `reclassification` entry (`blocked`). The batch limit counts only entries that change.
-- One bank transaction has one brand for each account. Two split lines on one
-  account cannot have two brands. The owner can keep the line Shared.
+  `reclassification` entry, or that does not agree with its split rows (`blocked`).
+  The batch limit counts only entries that change. The app calls the retag one month at a time.
+- `categorization_rules` keeps its own write policy (owner and manager). An accountant
+  gets an error on the Rules tab. Package 10 owns the rules.
+- `bank_transaction_splits.segment_id` is an explicit brand of one split line. It wins
+  over all other sources. One bill can hold two brands on one account. NULL means that
+  the order below decides, so a split line cannot name Shared explicitly.
+- A choice for an account, or for the full transaction, replaces the brands of its split lines.
 - A rule change applies to new entries. The owner runs the retag for old entries.
 - The retag covers `bank_transaction` entries. Package 2 posts a sales day again
   from its own source, with the new brand.
@@ -126,6 +134,10 @@ brand with negative net sales has a share of zero.
 One SQL statement makes all rows, in one snapshot. The page does not ask for the
 shares in a second request.
 
+`chart_of_accounts.shared_segment_id` gives all Shared amounts of one account to one
+brand in the report. NULL divides them by net sales. The ledger does not change. This
+also covers lines that no rule can reach, for example payroll and depreciation.
+
 The section and the sign of each account come from
 `get_income_statement_accounts` of package 3. This package has no copy of them.
 
@@ -149,6 +161,17 @@ in SQL, because no caller adds up lines (LEDGER_RULES.md, rule 8). With no layou
 uses `ledger_default_export_layout()`: the same rows as the page. An account with
 an amount that no row and no section total holds goes to the end, in rows of the type
 `not_in_layout`.
+
+A franchise can use a different chart of lines for each brand. A layout with a
+`segment_id` holds the chart of one brand, so one account can go to a different line
+for each brand. The key `not_captured` lists the accounts that the franchise file has
+no line for. Two more row types exist: `subtotal` adds the account rows since the last
+title, and `result` adds the effect of all accounts in the layout.
+
+Each stored layout ends with a reconciliation: the net income in the books, one row for
+each account that the layout leaves out, and the result. `get_franchise_export` returns
+all brand layouts and one summary for the restaurant, in one snapshot. The Excel file
+has one sheet for each brand and one sheet with the summary.
 
 The owner edits a layout in the app. The owner can also load a layout file (JSON)
 or a spreadsheet. The browser reads the labels of the spreadsheet and proposes a

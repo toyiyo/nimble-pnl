@@ -7,6 +7,8 @@ export interface SplitLine {
   category_id: string;
   amount: number;
   description?: string;
+  /** The brand of a bank split line. null: the brand rules decide. */
+  segment_id?: string | null;
 }
 
 /**

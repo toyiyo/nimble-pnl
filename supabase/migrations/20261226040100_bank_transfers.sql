@@ -290,14 +290,23 @@ BEGIN
   END IF;
 END $$;
 
+-- A person, the Claude connector, or an AI suggestion that a person accepted.
+CREATE FUNCTION public.assert_accept_source(p_source text)
+RETURNS void LANGUAGE plpgsql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  IF p_source IS NULL OR p_source NOT IN ('user', 'connector', 'ai') THEN
+    RAISE EXCEPTION 'p_source must be user, connector or ai' USING ERRCODE = '22023';
+  END IF;
+END $$;
+
 -- A past card payment can have an expense category. Reverse that entry. The
 -- caller refreshes the returned accounts one time, after its own post.
-CREATE FUNCTION public.clear_bank_line_for_transfer(p_transaction_id uuid)
+CREATE FUNCTION public.clear_bank_line_for_transfer(p_transaction_id uuid, p_source text DEFAULT 'user')
 RETURNS uuid[] LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_accounts uuid[] := ledger_bank_line_accounts(ARRAY[p_transaction_id]);
 BEGIN
-  PERFORM ledger_reverse_bank_lines(ARRAY[p_transaction_id], 'The line is a transfer', 'user', true);
+  PERFORM ledger_reverse_bank_lines(ARRAY[p_transaction_id], 'The line is a transfer', p_source, true);
   DELETE FROM bank_transaction_splits WHERE transaction_id = p_transaction_id;
   UPDATE bank_transactions
   SET is_transfer = false, is_split = false, is_categorized = false, category_id = NULL, updated_at = now()
@@ -308,13 +317,37 @@ END $$;
 -- The one entry of a transfer. It does not refresh the balances.
 CREATE FUNCTION public.post_transfer_entry(
   p_restaurant_id uuid, p_day date, p_description text, p_amount numeric,
-  p_in_account uuid, p_out_account uuid, p_reference_id uuid)
+  p_in_account uuid, p_out_account uuid, p_reference_id uuid, p_source text DEFAULT 'user')
 RETURNS uuid LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT post_journal_entry(p_restaurant_id, p_day, p_description, jsonb_build_array(
     jsonb_build_object('account_id', p_in_account, 'debit', p_amount, 'credit', 0, 'description', 'Transfer in'),
     jsonb_build_object('account_id', p_out_account, 'debit', 0, 'credit', p_amount, 'description', 'Transfer out')),
-    'bank_transfer', p_reference_id, p_skip_rebuild => true);
+    'bank_transfer', p_reference_id, p_source => p_source, p_skip_rebuild => true);
 $$;
+
+-- Post one entry for two lines and pair them. The caller holds the row locks,
+-- reverses the earlier entries, and refreshes the balances. The later date is
+-- the entry date.
+CREATE FUNCTION public.record_transfer_pair(p_out_id uuid, p_in_id uuid, p_source text DEFAULT 'user')
+RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_entry uuid;
+BEGIN
+  SELECT post_transfer_entry(o.restaurant_id,
+           greatest(bank_txn_entry_day(o.transaction_date, r.timezone), bank_txn_entry_day(i.transaction_date, r.timezone)),
+           'Transfer between accounts', i.amount, ledger_account_for_bank(i.connected_bank_id),
+           ledger_account_for_bank(o.connected_bank_id), o.id, p_source)
+    INTO v_entry
+  FROM bank_transactions o
+  JOIN bank_transactions i ON i.id = p_in_id
+  JOIN restaurants r ON r.id = o.restaurant_id
+  WHERE o.id = p_out_id;
+  UPDATE bank_transactions
+  SET is_transfer = true, is_categorized = true, category_id = NULL, updated_at = now(),
+      transfer_pair_id = CASE id WHEN p_out_id THEN p_in_id ELSE p_out_id END
+  WHERE id IN (p_out_id, p_in_id);
+  RETURN v_entry;
+END $$;
 
 -- Post a transfer from one line. The other line joins later and posts nothing.
 CREATE FUNCTION public.create_one_sided_transfer(
@@ -394,15 +427,17 @@ END $$;
 
 -- Accept two lines as one transfer. If one line already waits for the other
 -- account, the second line joins and posts nothing.
-CREATE FUNCTION public.accept_bank_transfer(p_transaction_id_1 uuid, p_transaction_id_2 uuid)
+CREATE FUNCTION public.accept_bank_transfer(p_transaction_id_1 uuid, p_transaction_id_2 uuid, p_source text DEFAULT 'user')
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_restaurant uuid;
   v_a          bank_transactions%ROWTYPE;
   v_b          bank_transactions%ROWTYPE;
   v_swap       bank_transactions%ROWTYPE;
-  v_result     jsonb;
+  v_accounts   uuid[];
+  v_entry      uuid;
 BEGIN
+  PERFORM assert_accept_source(p_source);
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id_1;
   IF v_restaurant IS NULL THEN
     RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG042';
@@ -441,8 +476,10 @@ BEGIN
   END IF;
   IF v_a.is_transfer AND v_a.transfer_counter_bank_id = ANY (bank_rows_of_account(v_b.connected_bank_id)) AND NOT
      (v_b.is_transfer AND v_b.transfer_counter_bank_id IS NOT NULL) THEN
-    PERFORM ledger_refresh_balances(clear_bank_line_for_transfer(v_b.id));
+    PERFORM ledger_refresh_balances(clear_bank_line_for_transfer(v_b.id, p_source));
     PERFORM join_bank_transfer(v_a.id, v_b.id);
+    PERFORM log_ledger_event(v_restaurant, 'transfer_joined', 'bank_transaction', v_a.id,
+      NULL, jsonb_build_object('other_side_id', v_b.id), NULL, p_source);
     RETURN jsonb_build_object('action', 'joined');
   END IF;
 
@@ -450,9 +487,18 @@ BEGIN
      OR (v_b.is_transfer AND v_b.transfer_counter_bank_id IS NOT NULL) THEN
     RAISE EXCEPTION 'One line is already a transfer to a different account. Undo it first' USING ERRCODE = 'LG005';
   END IF;
-  -- mark_as_transfer reverses each earlier category.
-  v_result := mark_as_transfer(v_a.id, v_b.id);
-  RETURN jsonb_build_object('action', 'posted', 'journal_entry_id', v_result->'journal_entry_id');
+  IF EXISTS (
+    SELECT 1 FROM (VALUES (v_a.id, v_a.transfer_pair_id), (v_b.id, v_b.transfer_pair_id)) l(id, pair_id)
+    CROSS JOIN LATERAL ledger_bank_line_entries(v_restaurant, l.id, l.pair_id) e
+    WHERE e.reference_type = 'bank_transfer') THEN
+    RAISE EXCEPTION 'One line is already part of a transfer. Undo it first' USING ERRCODE = 'LG042';
+  END IF;
+  v_accounts := clear_bank_line_for_transfer(v_a.id, p_source) || clear_bank_line_for_transfer(v_b.id, p_source)
+    || ledger_account_for_bank(v_a.connected_bank_id) || ledger_account_for_bank(v_b.connected_bank_id);
+  v_entry := record_transfer_pair(CASE WHEN v_a.amount < 0 THEN v_a.id ELSE v_b.id END,
+                                  CASE WHEN v_a.amount < 0 THEN v_b.id ELSE v_a.id END, p_source);
+  PERFORM ledger_refresh_balances(v_accounts);
+  RETURN jsonb_build_object('action', 'posted', 'journal_entry_id', v_entry);
 END $$;
 
 -- End a transfer. Each line returns to the review list.
@@ -506,12 +552,13 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION public.ledger_lock_transfers(uuid), public.join_bank_transfer(uuid, uuid),
-  public.clear_bank_line_for_transfer(uuid), public.join_waiting_transfer(public.bank_transactions),
+  public.clear_bank_line_for_transfer(uuid, text), public.assert_accept_source(text),
+  public.record_transfer_pair(uuid, uuid, text), public.join_waiting_transfer(public.bank_transactions),
   public.assert_line_can_transfer(public.bank_transactions), public.bank_transactions_join_transfer(),
   public.bank_transactions_clear_transfer_state(), public.bank_transactions_guard_client_writes(),
   public.find_waiting_transfer(public.bank_transactions, boolean), public.resolve_pending_transfer_checks(integer),
   public.connected_banks_join_after_link(),
-  public.post_transfer_entry(uuid, date, text, numeric, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
+  public.post_transfer_entry(uuid, date, text, numeric, uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
 DO $$
 DECLARE f regprocedure;
 BEGIN
@@ -524,3 +571,7 @@ BEGIN
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated, service_role', f);
   END LOOP;
 END $$;
+
+-- accept_bank_transfer checks the currency and the matched expenses, and it
+-- takes the transfer lock. Clients use only that function.
+REVOKE ALL ON FUNCTION public.mark_as_transfer(uuid, uuid) FROM PUBLIC, anon, authenticated;

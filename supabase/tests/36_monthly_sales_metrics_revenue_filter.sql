@@ -6,7 +6,7 @@
 BEGIN;
 SELECT plan(8);
 
--- get_monthly_sales_metrics now runs as SECURITY INVOKER and checks
+-- get_monthly_sales_metrics runs as SECURITY DEFINER and checks
 -- user_restaurants membership. The test caller must be an authenticated
 -- member of the restaurant it queries, so simulate a signed-in member.
 SET LOCAL role TO postgres;

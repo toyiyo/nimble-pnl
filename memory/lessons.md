@@ -3690,6 +3690,11 @@
 - **Correction:** Make the function `SECURITY DEFINER` with an owner that has `rolbypassrls`. Add an explicit `public.user_has_capability(p_restaurant_id, ...)` check. The planner runs it as a One-Time Filter. The production probe went to about 21 ms per call.
 - **Rule:** To prove the cause of a slow RPC, compare three plans: the real call, the body with a literal, and the body with `$1` under `plan_cache_mode = force_generic_plan`. If the generic plan matches the real call, look for a correlated RLS subplan.
 
+### [2026-12-24] The RLS per-row subplan also occurs only for recent dates
+- **Mistake:** PR #844 fixed one RPC. `get_monthly_sales_metrics` had the same fault, and it timed out only for the current month. A full year worked for the same tenant.
+- **Correction:** For dates after the last `ANALYZE`, the planner estimates 1 row and selects the correlated RLS subplan. Migration `20261224120000` makes the function `SECURITY DEFINER` and keeps the member check.
+- **Rule:** When a short recent period times out and a long period works, look for a `rows=1` estimate. To show it locally, run `ANALYZE` before you insert the recent rows, and fill `user_restaurants` and `chart_of_accounts` for many tenants. When you change an invoker to a definer, add the `restaurant_id` filter to each join that RLS scoped before.
+
 ### [2026-10-06] Two PRs can each pass CI with the same migration version (PR #844)
 - **Mistake:** Main merged `20261006120000_editable_week_templates.sql` while this branch had `20261006120000_get_recipe_sales_stats_definer.sql`. Every CI database job failed with `duplicate key value violates unique constraint "schema_migrations_pkey"`.
 - **Rule:** Before the push that opens a PR, fetch `origin/main` and compare the migration prefixes. Use a prefix later than every migration on main.

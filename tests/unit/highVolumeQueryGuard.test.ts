@@ -26,7 +26,6 @@ const ALLOWLIST = new Set([
   'src/components/ReceiptMappingReview.tsx',
   'src/components/ReconciliationItemDetail.tsx',
   'src/components/VarianceAnalysis.tsx',
-  'src/components/financial-statements/BalanceSheet.tsx',
   'src/hooks/adapters/useCloverSalesAdapter.tsx',
   'src/hooks/adapters/useRevelSalesAdapter.tsx',
   'src/hooks/adapters/useShift4SalesAdapter.tsx',

@@ -108,13 +108,13 @@ SELECT pg_temp.login(1);
 -- C5, C6: close and reopen
 SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-17','{"uncategorized":"Two small lines","clearing_accounts":"Paid in February","depreciation":"Posted at year end"}') ->> 'action', 'closed', 'the owner closes the month');
 SELECT is(pg_temp.closed(), '1900-01-01..2024-12-31 2025-01-01..2025-01-31', 'the close uses the whole month and closes the empty time before it');
-SELECT is((SELECT new_values -> 'reasons' ->> 'clearing_accounts' FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000a1' AND event_type = 'period_closed'), 'Paid in February', 'the reasons go to the history');
+SELECT is((SELECT new_values -> 'reasons' ->> 'clearing_accounts' FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000a1' AND event_type = 'closed'), 'Paid in February', 'the reasons go to the history');
 SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01') ->> 'action', 'unchanged', 'a second close changes nothing');
 SELECT throws_ok($$SELECT pg_temp.post('2025-01-31','late',1)$$, 'LG002', NULL, 'the closed month refuses an entry');
 SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000a1',(now() AT TIME ZONE 'America/Chicago')::date)$$, '22023', NULL, 'the current month cannot close');
 SELECT throws_ok($$SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01','')$$, '22023', NULL, 'a reopen needs a reason');
 SELECT is(reopen_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01','Missing invoice') ->> 'action', 'reopened', 'the owner reopens the month');
-SELECT is((SELECT reason FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000a1' AND event_type = 'period_reopened'), 'Missing invoice', 'the reason goes to the history');
+SELECT is((SELECT reason FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000a1' AND event_type = 'reopened'), 'Missing invoice', 'the reason goes to the history');
 SELECT lives_ok($$SELECT pg_temp.post('2025-01-31','late',1)$$, 'the open month accepts an entry');
 SELECT is(reopen_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01','again') ->> 'action', 'unchanged', 'a second reopen changes nothing');
 
@@ -150,7 +150,7 @@ SELECT throws_like($$SELECT close_fiscal_month('86b00000-0000-0000-0000-00000000
 SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-11-01')$$, 'LG065', NULL, 'a close after an open month is refused');
 SELECT is((SELECT count(*)::int FROM get_close_checklist('86b00000-0000-0000-0000-0000000000b1','2024-11-01', true)), 18, 'the checklist of the earlier months has six items for each month');
 SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-11-01','{}', true) -> 'months', '["2024-08-01", "2024-09-01", "2024-11-01"]'::jsonb, 'one action closes the earlier months');
-SELECT is((SELECT count(*)::int FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000b1' AND event_type = 'period_closed' AND new_values ->> 'period_start' >= '2024-08-01'), 3, 'each closed month has its own history row');
+SELECT is((SELECT count(*)::int FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000b1' AND event_type = 'closed' AND new_values ->> 'period_start' >= '2024-08-01'), 3, 'each closed month has its own history row');
 SELECT throws_ok($$SELECT post_journal_entry('86b00000-0000-0000-0000-0000000000b1','2024-10-10','x','[{"account_id":"86b00000-0000-0000-0000-00000000bc01","debit":5},{"account_id":"86b00000-0000-0000-0000-00000000bc04","credit":5}]','test')$$, 'LG002', NULL, 'an empty month before a closed month refuses an entry');
 SELECT throws_like($$SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-09-01','x')$$, '%2024-10, 2024-11%', 'a reopen names the later closed months');
 SELECT throws_ok($$SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-09-01','x')$$, 'LG065', NULL, 'a reopen before a closed month is refused');

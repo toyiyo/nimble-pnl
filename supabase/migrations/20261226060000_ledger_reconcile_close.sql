@@ -975,8 +975,9 @@ BEGIN
                                   FILTER (WHERE c ->> 'status' = 'open'), '{}')
       INTO v_items, v_reasons
     FROM jsonb_array_elements(v_checks) c WHERE (c ->> 'period_start')::date = v_month;
-    PERFORM log_ledger_event(p_restaurant_id, 'period_closed', 'fiscal_period', NULL, NULL,
-      jsonb_build_object('period_start', v_month, 'checklist', v_items, 'reasons', v_reasons),
+    PERFORM log_ledger_event(p_restaurant_id, 'closed', 'fiscal_period', NULL, NULL,
+      jsonb_build_object('period_start', v_month, 'period_end', (v_month + interval '1 month - 1 day')::date,
+                         'is_closed', true, 'checklist', v_items, 'reasons', v_reasons),
       (SELECT string_agg(key || ': ' || value, '; ' ORDER BY key) FROM jsonb_each_text(v_reasons)));
   END LOOP;
 
@@ -1030,8 +1031,8 @@ BEGIN
   VALUES (p_restaurant_id, v_start, v_end, false)
   ON CONFLICT (restaurant_id, period_start, period_end)
   DO UPDATE SET is_closed = false, closed_at = NULL, closed_by = NULL, updated_at = now();
-  PERFORM log_ledger_event(p_restaurant_id, 'period_reopened', 'fiscal_period', NULL, v_old,
-    jsonb_build_object('period_start', v_start), btrim(p_reason));
+  PERFORM log_ledger_event(p_restaurant_id, 'reopened', 'fiscal_period', NULL, jsonb_build_object('rows', v_old),
+    jsonb_build_object('period_start', v_start, 'period_end', v_end, 'is_closed', false), btrim(p_reason));
   RETURN jsonb_build_object('action', 'reopened');
 END $$;
 

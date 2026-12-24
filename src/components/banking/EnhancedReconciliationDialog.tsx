@@ -14,6 +14,7 @@ import { AlertTriangle, CheckCircle2, Loader2, Scale } from 'lucide-react';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { useChartOfAccounts } from '@/hooks/useChartOfAccounts';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 import {
   useBankPostingRoles, useReconciliation, useReconciliationAccounts, useReconciliationMutations,
 } from '@/hooks/useBankReconciliations';
@@ -60,6 +61,7 @@ function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
   const { selectedRestaurant } = useRestaurantContext();
   const restaurantId = selectedRestaurant?.restaurant_id;
   const { hasCapability } = usePermissions();
+  const { today } = useRestaurantClock();
   const { accounts: chart } = useChartOfAccounts(restaurantId ?? null);
   const { data: roles } = useBankPostingRoles(restaurantId);
   const { start, setPostingRole } = useReconciliationMutations(restaurantId);
@@ -126,7 +128,7 @@ function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
           <Label className={LABEL}>Statement ending date</Label>
-          <DatePicker value={date} onChange={setDate} disabled={{ after: new Date() }} aria-label="Select statement ending date" triggerClassName={cn(INPUT, 'w-full')} />
+          <DatePicker value={date} onChange={setDate} disabled={{ after: parseDateOnly(today) }} aria-label="Select statement ending date" triggerClassName={cn(INPUT, 'w-full')} />
         </div>
         <div className="space-y-2">
           <Label htmlFor="reconcile-balance" className={LABEL}>{isCard ? 'Balance owed' : 'Statement ending balance'}</Label>

@@ -11330,8 +11330,12 @@ export type Database = {
           created_at: string
           created_by: string | null
           id: string
+          is_period_over: boolean
           ledger_events: number
+          locked_at: string | null
+          locked_by: string | null
           manifest: Json
+          months: Json
           package_number: number
           period_end: string
           period_start: string
@@ -11342,8 +11346,12 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           id?: string
+          is_period_over: boolean
           ledger_events: number
+          locked_at?: string | null
+          locked_by?: string | null
           manifest: Json
+          months: Json
           package_number?: never
           period_end: string
           period_start: string
@@ -11354,8 +11362,12 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           id?: string
+          is_period_over?: boolean
           ledger_events?: number
+          locked_at?: string | null
+          locked_by?: string | null
           manifest?: Json
+          months?: Json
           package_number?: never
           period_end?: string
           period_start?: string
@@ -13719,6 +13731,10 @@ export type Database = {
         Returns: undefined
       }
       assert_sales_access: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      assert_sales_write_access: {
         Args: { p_restaurant_id: string }
         Returns: undefined
       }
@@ -17453,6 +17469,10 @@ export type Database = {
         Args: { p_connected_bank_id: string }
         Returns: undefined
       }
+      refuse_tax_preparer: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
       reject_open_shift_claim: {
         Args: { p_claim_id: string; p_reviewer_note?: string }
         Returns: Json
@@ -17727,6 +17747,7 @@ export type Database = {
           entry_date: string
           entry_kind: string
           on_sales: number
+          other: number
           paid: number
           returned: number
         }[]
@@ -17919,6 +17940,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      set_tax_package_lock: {
+        Args: { p_locked: boolean; p_package_id: string }
+        Returns: undefined
+      }
       set_transaction_segment: {
         Args: {
           p_account_id?: string
@@ -17931,6 +17956,10 @@ export type Database = {
       setup_payroll_accounts: {
         Args: { p_restaurant_id: string }
         Returns: number
+      }
+      shares_restaurant_beyond_tax_role: {
+        Args: { p_user_id: string }
+        Returns: boolean
       }
       shift_template_assigned_count: {
         Args: {
@@ -18235,6 +18264,10 @@ export type Database = {
         Args: { p_end: string; p_restaurant_id: string }
         Returns: number
       }
+      tax_package_months: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: Json
+      }
       tax_package_reconciliations: {
         Args: { p_end: string; p_restaurant_id: string; p_start: string }
         Returns: {
@@ -18243,6 +18276,7 @@ export type Database = {
           rows: Json
         }[]
       }
+      tax_preparer_restaurant_ids: { Args: never; Returns: string[] }
       text_soundex: { Args: { "": string }; Returns: string }
       throws_ok: { Args: { "": string }; Returns: string }
       time_within_window: {

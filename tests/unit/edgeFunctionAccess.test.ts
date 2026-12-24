@@ -25,7 +25,7 @@ type Kind =
 const FUNCTIONS: Record<string, { kind: Kind; proof: RegExp; file?: string }> = {
   // The books, the bank and the POS data
   'ai-categorize-pos-sales': { kind: 'books', proof: MANAGER },
-  'ai-categorize-transactions': { kind: 'books', proof: MANAGER },
+  'ai-categorize-transactions': { kind: 'books', proof: /p_capability: 'edit:transactions'/ },
   'ai-suggest-categorization-rules': { kind: 'books', proof: MANAGER },
   'apply-categorization-rules': { kind: 'books', proof: MANAGER },
   'categorize-uncategorized-transactions': { kind: 'books', proof: MANAGER },

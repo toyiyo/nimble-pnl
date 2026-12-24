@@ -171,12 +171,16 @@ BEGIN
   END;
   EXECUTE 'SET LOCAL ROLE postgres';
 END $$;
-CREATE TEMP TABLE called AS
-SELECT p.proname::text AS name, p.oid::regprocedure::text AS f, p.prosecdef, c.v AS result, c.written
-FROM pg_proc p CROSS JOIN LATERAL pg_temp.call(pg_temp.call_sql(p.oid)) c
+-- First the list, then the calls. In one statement the planner can call a function that is not in the list.
+CREATE TEMP TABLE callable AS
+SELECT p.oid, p.proname::text AS name, p.oid::regprocedure::text AS f, p.prosecdef
+FROM pg_proc p
 WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f' AND p.prorettype <> 'trigger'::regtype
   AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e');
+CREATE TEMP TABLE called AS
+SELECT p.name, p.f, p.prosecdef, c.v AS result, c.written
+FROM callable p CROSS JOIN LATERAL pg_temp.call(pg_temp.call_sql(p.oid)) c;
 SELECT cmp_ok((SELECT count(*) FROM called WHERE prosecdef)::int, '>=', 240, 'the test calls each function');
 SELECT is((SELECT string_agg(f || ' -> ' || left(result, 90), E'\n' ORDER BY f) FROM called
   WHERE prosecdef AND result !~* '(42501|unauthorized|not authorized|permission denied|access denied|^P0001.* caller lacks)'
@@ -185,10 +189,10 @@ SELECT is((SELECT string_agg(f || ' -> ' || left(result, 90), E'\n' ORDER BY f) 
     'calculate_asset_depreciation', 'check_reconciliation_boundary', 'count_assets_due', 'create_tax_package',
     'get_account_subtypes', 'get_accumulated_depreciation_purchases', 'get_adjusted_trial_balance', 'get_amortization_schedules',
     'get_asset_disposal_entries', 'get_asset_ledger_status', 'get_asset_register', 'get_balance_sheet', 'get_bank_reconciliation',
-    'get_cash_flow_metrics', 'get_cash_flow_statement', 'get_close_checklist', 'get_close_months', 'get_financial_statements',
+    'get_cash_flow_metrics', 'get_cash_flow_statement', 'get_close_checklist', 'get_close_months', 'get_deposits_categorized_as_sales', 'get_financial_statements', 'get_focus_repeated_checks', 'get_toast_refund_differences',
     'get_franchise_export', 'get_general_ledger', 'get_income_statement', 'get_income_statement_by_segment',
     'get_income_statement_by_segment_json', 'get_ledger_expense_health', 'get_ledger_history', 'get_loan_activity',
-    'get_loan_payment_candidates', 'get_loans', 'get_monthly_entries', 'get_monthly_entry_summary', 'get_open_bank_transfers',
+    'get_loan_payment_candidates', 'get_loans', 'get_monthly_entries', 'get_monthly_entry_summary', 'get_open_bank_transfers', 'get_pos_tender_names', 'suggest_sales_posting_accounts',
     'get_opening_balance_overlap', 'get_pass_through_totals', 'get_possible_duplicate_bank_lines', 'get_reconciliation_accounts',
     'get_reconciliation_changes', 'get_revenue_by_account', 'get_sales_tax_differences', 'get_sales_tax_report',
     'get_segment_export', 'get_segment_export_json', 'get_tax_line_report', 'get_tax_package_changes', 'get_transaction_segments',

@@ -457,7 +457,7 @@ SELECT is(
 -- (CodeRabbit finding, Phase 7c).
 SELECT is(
   (SELECT count(*)::int FROM pg_policies
-   WHERE schemaname = 'public' AND tablename = 'check_audit_log' AND cmd IN ('UPDATE', 'DELETE', 'ALL')),
+   WHERE schemaname = 'public' AND tablename = 'check_audit_log' AND permissive = 'PERMISSIVE' AND cmd IN ('UPDATE', 'DELETE', 'ALL')),
   0,
   'check_audit_log still has no UPDATE/DELETE/ALL policy (immutability preserved)'
 );

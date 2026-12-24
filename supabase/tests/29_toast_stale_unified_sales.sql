@@ -111,7 +111,7 @@ SELECT lives_ok(
 SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-290000000002"}';
 SELECT throws_ok(
   $$SELECT sync_toast_to_unified_sales('00000000-0000-0000-0000-290000000011')$$,
-  'P0001',
+  '42501',
   'Unauthorized: user does not have access to this restaurant',
   'Unauthorized user blocked from single-arg overload'
 );
@@ -119,7 +119,7 @@ SELECT throws_ok(
 -- Test 4: Unauthorized user is blocked (date-range)
 SELECT throws_ok(
   $$SELECT sync_toast_to_unified_sales('00000000-0000-0000-0000-290000000011', '2026-02-01'::date, '2026-02-28'::date)$$,
-  'P0001',
+  '42501',
   'Unauthorized: user does not have access to this restaurant',
   'Unauthorized user blocked from date-range overload'
 );

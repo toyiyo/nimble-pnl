@@ -29,19 +29,27 @@ DECLARE
     'loans', 'loan_disbursements', 'loan_payments', 'amortization_schedules',
     'tax_line_map', 'tax_packages', 'tax_package_pages'];
   r record;
+  w record;
 BEGIN
   FOR r IN
-    SELECT c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+    SELECT c.oid, c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND c.relrowsecurity
       AND a.attname = 'restaurant_id' AND NOT a.attisdropped
+      -- With no rule that permits an access, each client is refused already.
+      AND EXISTS (SELECT 1 FROM pg_policy q WHERE q.polrelid = c.oid AND q.polpermissive)
       -- The app reads this table to find the role. Its own rules refuse each write.
       AND c.relname <> 'user_restaurants'
     ORDER BY c.relname
   LOOP
     IF r.relname = ANY (v_readable) THEN
-      EXECUTE format('CREATE POLICY tax_preparer_no_insert ON public.%I AS RESTRICTIVE FOR INSERT TO authenticated WITH CHECK (%s)', r.relname, v_rule);
-      EXECUTE format('CREATE POLICY tax_preparer_no_update ON public.%I AS RESTRICTIVE FOR UPDATE TO authenticated USING (%s)', r.relname, v_rule);
-      EXECUTE format('CREATE POLICY tax_preparer_no_delete ON public.%I AS RESTRICTIVE FOR DELETE TO authenticated USING (%s)', r.relname, v_rule);
+      -- Only for a command that a different rule permits.
+      FOR w IN
+        SELECT * FROM (VALUES ('a', 'insert', 'WITH CHECK'), ('w', 'update', 'USING'), ('d', 'delete', 'USING')) v(cmd, word, clause)
+        WHERE EXISTS (SELECT 1 FROM pg_policy q WHERE q.polrelid = r.oid AND q.polpermissive AND q.polcmd::text IN (v.cmd, '*'))
+      LOOP
+        EXECUTE format('CREATE POLICY tax_preparer_no_%s ON public.%I AS RESTRICTIVE FOR %s TO authenticated %s (%s)',
+          w.word, r.relname, w.word, w.clause, v_rule);
+      END LOOP;
     ELSE
       EXECUTE format('CREATE POLICY tax_preparer_no_access ON public.%I AS RESTRICTIVE FOR ALL TO authenticated USING (%s)', r.relname, v_rule);
     END IF;

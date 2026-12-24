@@ -1,6 +1,6 @@
 -- Findings of the independent review. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(55);
+SELECT plan(57);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -163,6 +163,19 @@ SELECT categorize_bank_transaction(pg_temp.id('0124'), pg_temp.id('ac06'));
 UPDATE bank_transactions SET connected_bank_id = pg_temp.id('c6') WHERE id = pg_temp.id('0124');
 SELECT is(pg_temp.call($$SELECT to_jsonb(other_side_id) FROM get_open_bank_transfers(pg_temp.id('a1')) WHERE bank_transaction_id = pg_temp.id('0123')$$), to_jsonb(pg_temp.id('0124')), 'the screen shows a fitting line that already has a category');
 
+-- A line that pays an expense is not the other side of a transfer
+SELECT pg_temp.line('0125', 'c1', '2026-03-12', 82);
+SELECT pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0125'), pg_temp.id('c3'))$$);
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name) VALUES (pg_temp.id('c7'), pg_temp.id('a1'), 'fa_84_7', 'Test Card Two');
+SELECT pg_temp.line('0126', 'c7', '2026-03-13', -82);
+INSERT INTO pending_outflows (id, restaurant_id, vendor_name, payment_method, amount, issue_date) VALUES (pg_temp.id('f7'), pg_temp.id('a1'), 'Vendor Seven', 'ach', 82, '2026-03-12');
+SELECT pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f7'), pg_temp.id('0126'))$$);
+UPDATE connected_banks SET status = 'disconnected' WHERE id = pg_temp.id('c6');
+SELECT pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c7'), pg_temp.id('ac03'))$$);
+SELECT is((SELECT jsonb_build_array(b.ledger_account_id, t.is_transfer) FROM bank_transactions t JOIN connected_banks b ON b.id = t.connected_bank_id WHERE t.id = pg_temp.id('0126')), jsonb_build_array(pg_temp.id('ac03'), false), 'a link does not join a line that pays an expense');
+UPDATE connected_banks SET status = 'disconnected' WHERE id = pg_temp.id('c7');
+UPDATE connected_banks SET status = 'connected' WHERE id = pg_temp.id('c6');
+
 -- 4. An exclude always has an undo
 SELECT pg_temp.line('0131', 'c1', '2026-03-14', -30);
 SELECT categorize_bank_transaction(pg_temp.id('0131'), pg_temp.id('ac07'));
@@ -253,6 +266,7 @@ SELECT is((SELECT l.segment_id FROM journal_entry_lines l JOIN journal_entries e
 -- 9. An account with a different job
 INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES (pg_temp.id('a1'), 'tips_payable', pg_temp.id('ac02'));
 SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c2'), pg_temp.id('ac02'))$$)->>'error', 'LG004', 'an account with a role cannot be the account of a bank');
+SELECT throws_ok($$SELECT link_bank_ledger_account('84000000-0000-0000-0000-0000000000c2', '84000000-0000-0000-0000-00000000ac02')$$, 'LG004', 'The books use this account for a different job. Choose a different account', 'the error gives the reason');
 
 -- 10. A match with two amounts
 SELECT pg_temp.line('0181', 'c1', '2026-03-21', -20);

@@ -20,8 +20,6 @@ CREATE FUNCTION pg_temp.section() RETURNS TABLE (r jsonb, m jsonb) LANGUAGE sql 
   SELECT x.r, (SELECT m FROM jsonb_array_elements(p.manifest) m WHERE m->>'section' = 'loans')
   FROM p JOIN tax_package_pages g ON g.package_id = p.id AND g.section = 'loans'
   LEFT JOIN LATERAL jsonb_array_elements(g.rows) x(r) ON true $$;
-CREATE FUNCTION pg_temp.post(d date, a jsonb) RETURNS uuid LANGUAGE sql AS $$
-  SELECT post_journal_entry('91700000-0000-0000-0000-0000000000a1', d, 'Loan', a, 'test') $$;
 
 SELECT pg_temp.act_as(2);
 SELECT create_tax_package('91700000-0000-0000-0000-0000000000a1', '2025-01-01', '2025-12-31');
@@ -31,12 +29,17 @@ SELECT pg_temp.act_as(1);
 INSERT INTO loans (id, restaurant_id, lender, liability_account_id, interest_account_id, start_date, annual_rate_pct, opening_principal, opening_date) VALUES
   ('91700000-0000-0000-0000-0000000000f1', '91700000-0000-0000-0000-0000000000a1', 'Test Lender', '91700000-0000-0000-0000-00000000ac02', '91700000-0000-0000-0000-00000000ac03', '2024-06-01', 6, 0, NULL),
   ('91700000-0000-0000-0000-0000000000f2', '91700000-0000-0000-0000-0000000000a1', 'Later Lender', '91700000-0000-0000-0000-00000000ac02', '91700000-0000-0000-0000-00000000ac03', '2026-02-01', 6, 700, '2026-02-01');
-INSERT INTO loan_disbursements (loan_id, restaurant_id, disbursement_date, principal_amount, lines, journal_entry_id) VALUES
-  ('91700000-0000-0000-0000-0000000000f1', '91700000-0000-0000-0000-0000000000a1', '2024-06-01', 10000, '[]', pg_temp.post('2024-06-01', '[{"account_id":"91700000-0000-0000-0000-00000000ac01","debit":10000},{"account_id":"91700000-0000-0000-0000-00000000ac02","credit":10000}]')),
-  ('91700000-0000-0000-0000-0000000000f1', '91700000-0000-0000-0000-0000000000a1', '2025-02-01', 2000, '[]', pg_temp.post('2025-02-01', '[{"account_id":"91700000-0000-0000-0000-00000000ac01","debit":2000},{"account_id":"91700000-0000-0000-0000-00000000ac02","credit":2000}]'));
-INSERT INTO loan_payments (loan_id, restaurant_id, payment_date, amount, interest, principal, split_source, journal_entry_id) VALUES
-  ('91700000-0000-0000-0000-0000000000f1', '91700000-0000-0000-0000-0000000000a1', '2025-03-01', 550, 50, 500, 'statement', pg_temp.post('2025-03-01', '[{"account_id":"91700000-0000-0000-0000-00000000ac02","debit":500},{"account_id":"91700000-0000-0000-0000-00000000ac03","debit":50},{"account_id":"91700000-0000-0000-0000-00000000ac01","credit":550}]')),
-  ('91700000-0000-0000-0000-0000000000f1', '91700000-0000-0000-0000-0000000000a1', '2026-01-01', 540, 40, 500, 'statement', pg_temp.post('2026-01-01', '[{"account_id":"91700000-0000-0000-0000-00000000ac02","debit":500},{"account_id":"91700000-0000-0000-0000-00000000ac03","debit":40},{"account_id":"91700000-0000-0000-0000-00000000ac01","credit":540}]'));
+-- The posting functions make the draws and the payments. A loan record counts
+-- only with an entry of its own type.
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name) VALUES
+  ('91700000-0000-0000-0000-0000000000c1', '91700000-0000-0000-0000-0000000000a1', 'fa_917_1', 'Test Bank');
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount) VALUES
+  ('91700000-0000-0000-0000-0000000000e1', '91700000-0000-0000-0000-0000000000a1', '91700000-0000-0000-0000-0000000000c1', 'tx_917_1', '2025-03-01 18:00+00', 'Test payment', -550),
+  ('91700000-0000-0000-0000-0000000000e2', '91700000-0000-0000-0000-0000000000a1', '91700000-0000-0000-0000-0000000000c1', 'tx_917_2', '2026-01-01 18:00+00', 'Test payment', -540);
+SELECT record_loan_disbursement('91700000-0000-0000-0000-0000000000f1', gen_random_uuid(), d::date, jsonb_build_array(jsonb_build_object('account_id', '91700000-0000-0000-0000-00000000ac01', 'amount', a)))
+FROM (VALUES ('2024-06-01', 10000), ('2025-02-01', 2000)) v(d, a);
+SELECT record_loan_payment('91700000-0000-0000-0000-0000000000f1', '91700000-0000-0000-0000-0000000000e1', 50, 500);
+SELECT record_loan_payment('91700000-0000-0000-0000-0000000000f1', '91700000-0000-0000-0000-0000000000e2', 40, 500);
 SELECT pg_temp.act_as(2);
 SELECT lives_ok($$SELECT create_tax_package('91700000-0000-0000-0000-0000000000a1', '2025-01-01', '2025-12-31')$$, 'a tax preparer makes a package with loans');
 SELECT is((SELECT DISTINCT m->>'status' FROM pg_temp.section()), 'ready', 'the section is available');

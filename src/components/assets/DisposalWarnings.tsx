@@ -32,8 +32,8 @@ function DisposalEntryDialog({ asset, onOpenChange }: Readonly<{ asset: Disposal
       }}
     >
       <p className="text-[13px] text-muted-foreground">
-        First make a <Link to="/journal-entries" className="underline">journal entry</Link>: debit accumulated depreciation, credit
-        the equipment account for the cost, and put the difference and the sale amount on the accounts that you choose. Then select it here.
+        First post the open months of this asset in Monthly entries. Then make a <Link to="/journal-entries" className="underline">journal entry</Link>: debit accumulated depreciation, credit
+        the equipment account for the cost, and put the difference and the sale amount on the accounts that you choose. Select it here.
       </p>
       <ChoiceField
         id="disposal-entry" label="Journal entry" value={choice} onChange={setChoice}

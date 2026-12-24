@@ -92,7 +92,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-200000000002
 
 SELECT throws_ok(
   $$SELECT sync_toast_to_unified_sales('00000000-0000-0000-0000-200000000011')$$,
-  'P0001',
+  '42501',
   'Unauthorized: user does not have access to this restaurant',
   'Unauthorized user should be blocked from calling sync function'
 );

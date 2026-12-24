@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { checkCaller } from "../_shared/callerAccess.ts";
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   getValidSlingToken,
@@ -308,6 +309,17 @@ serve(async (req) => {
     );
     if (dateRangeValidation.error) {
       return jsonResponse({ error: dateRangeValidation.error }, 400);
+    }
+
+    const caller = await checkCaller({
+      authHeader,
+      serviceRoleKey: supabaseServiceKey,
+      restaurantId,
+      capabilities: ['edit:scheduling'],
+      userClient: () => userSupabase,
+    });
+    if (!caller.ok) {
+      return jsonResponse({ error: caller.error }, caller.status);
     }
 
     // Authorization gate: verify user has access via RLS

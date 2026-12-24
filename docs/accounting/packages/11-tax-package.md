@@ -25,6 +25,13 @@ sales tax debt on one worksheet. The app does not file anything.
 | 16 | `collaborator_accountant` keeps `edit:transactions`. | `91_tax_preparer_access.test.sql` |
 | 17 | A text cell that starts with `=`, `+`, `-` or `@` is not a formula. | `taxPackageFiles.test.ts` |
 | 18 | A general ledger of 50,000 lines does not stop the browser. | The worker in `src/lib/taxPackage/worker.ts`; one page for each request |
+| 19 | The tax preparer reads only the tables of the books, and writes no table. The test puts a row in each table and tries it. | `91_tax_preparer_tables.test.sql` |
+| 20 | Each function with the rights of its owner refuses the tax preparer, or is in the list of the test. | `91_tax_preparer_tables.test.sql` |
+| 21 | Each edge function has a check of the caller. A function that writes sales or bank data asks for the right to change them. | `edgeFunctionAccess.test.ts`, `callerAccess.test.ts` |
+| 22 | The equipment section agrees with the asset register. | `91_tax_package.test.sql` |
+| 23 | The tax owed at the start, plus and less the lines of the year, equals the tax owed at the end. A tax refund is not tax on sales. | `91_sales_tax_report.test.sql` |
+| 24 | The package shows if each month is closed, and if the year is not over. | `91_tax_package.test.sql`, `taxPackageFiles.test.ts`, `PackageTab.test.tsx` |
+| 25 | The app keeps the 5 newest packages of each year, and each package that the owner locked. | `91_tax_package.test.sql` |
 
 ## 2. Facts about the current code
 
@@ -62,6 +69,22 @@ The new builtin role is `collaborator_tax_preparer` ("Tax Preparer").
   reports, the ledger and the history. The statements page has buttons that change the
   books (`src/pages/FinancialStatements.tsx:116`).
 
+### What the tax preparer can use
+
+Many older rules ask only for a membership. `20261226110500_tax_preparer_limits.sql`
+adds rules for this role alone:
+
+- Each table with a `restaurant_id` gets a restrictive rule. The role reads only the
+  tables of the books, and writes no table directly.
+- The files in storage, the profiles of the team and the view `employees_secure` are closed.
+- A function that asked only for a membership starts with `refuse_tax_preparer`.
+- A function that writes sales needs `edit:transactions` or `view:pos_sales`
+  (`assert_sales_write_access`). This rule is for all roles.
+
+For a user with a different role, `tax_preparer_restaurant_ids()` is empty and the
+restrictive rules are always true. A custom role is not in these rules.
+A new table or function must follow them, or `91_tax_preparer_tables.test.sql` fails.
+
 ### One snapshot
 
 `create_tax_package` runs one `INSERT ... SELECT` statement. All report functions
@@ -70,15 +93,16 @@ stores each section in pages of 1,000 rows. The browser then reads stored pages.
 A post during the download cannot change them.
 
 `tax_packages.manifest` holds the page count and the row count of each section. The
-browser compares them with the pages that it got. The app keeps the 5 newest
-packages of a restaurant. If a newer build deletes a package during a download, the
+browser compares them with the pages that it got. A package is for one calendar year.
+The app keeps the 5 newest packages of each year. The owner can lock a package, and
+the app does not delete a locked package. If a newer build deletes a package during a download, the
 browser shows an error and makes no file.
 
 The mark is the **count** of `ledger_history` rows, not the maximum id. An entry
 gets its id at the insert and can commit after an entry with a higher id. Then the
 maximum id does not change. The count has only the entries up to the end of the
-period and the tax line changes. An entry of the next year does not make the package old.
-The mark covers the ledger and the tax lines. It does not cover POS rows or assets, so
+period, the tax line changes and the account changes. An entry of the next year does not make the package old.
+The mark covers the ledger, the accounts and the tax lines. It does not cover POS rows or assets, so
 the page also shows the time of the build.
 
 One statement writes both tables: it reads the sections one time, and it writes the
@@ -86,7 +110,9 @@ manifest, the mark and the pages from that read. The build asks `get_general_led
 for all rows. If the function has a row limit, the build reads the other pages in the
 same statement and stops with an error if a row is missing. A ledger of 50,000 lines
 takes 1.7 seconds (local check). `create_tax_package` sets `statement_timeout` to 60 seconds.
-A user reads a package with `view:tax_package` and `view:financial_statements`.
+A user reads a package with `view:tax_package` and `view:financial_statements`. The
+loans and the reconciliations also need `view:transactions`. The equipment also needs
+`view:assets`. For a different user these sections show "not available".
 
 ### Balances of a year
 
@@ -94,6 +120,10 @@ The ledger has no closing entries, so `get_trial_balance` gives an income accoun
 all earlier years. A tax return needs one year. The adjusted trial balance and the tax
 lines use only the movement of the period for an income account. One line, "Retained
 earnings from earlier years", has the earlier years, so the columns still balance.
+
+The equipment comes from `get_asset_register`. The register has the depreciation from
+before the first month in the app. The depreciation of the period is the register at
+the end less the register on the day before the start.
 
 Equipment that the restaurant disposed of before the end has a book value of zero.
 
@@ -109,13 +139,14 @@ the Excel file. A web worker makes both files.
 | Side | Lines |
 |---|---|
 | Register | gross sales, discounts, refunds, net sales, taxable sales, sales with no tax, tax collected |
-| Ledger | tax owed at the start, tax on sales, tax returned, net tax collected, tax paid, tax owed at the end |
+| Ledger | tax owed at the start, tax on sales, tax returned, net tax collected, tax paid, other changes, tax owed at the end |
 | Difference | register tax less ledger tax, tax collected less tax paid |
 
-A credit is tax on sales. A debit of a `pos_sales_day` entry is tax that went back to
-customers. Each other debit is tax paid. The net tax collected is the tax on sales less
+A `pos_sales_day` entry is a register day. Its credit is tax on sales. Its debit is tax
+that went back to customers. In each other entry a debit is tax paid, and a credit is a
+different change, for example a refund from the state. The net tax collected is the tax on sales less
 the tax returned. A reversal subtracts from the side of its original entry. Then:
-start + net collected - paid = end. An entry of the kind `opening` is tax owed at the start.
+start + net collected - paid + other changes = end. An entry of the kind `opening` is tax owed at the start.
 
 Taxable sales come from Focus. "Sales with no tax" is the net sales less the
 taxable sales. The feed does not give the reason, so the name is not "exempt". For each other POS both lines are "not
@@ -143,13 +174,12 @@ The tax year is in the URL. The tabs use Radix `Tabs` with `activationMode="manu
 `tax_package_loans` calls `get_loans` and `get_loan_activity` of package 8. It has one row
 for each loan with the balance at the start, the new borrowing, the payments and the
 balance at the end. One row for each loan account shows the difference to the ledger.
-Without these functions the section is "not available".
 Test: `91_tax_package_loans.test.sql`.
 
 `tax_package_reconciliations` calls the functions of package 6. It has one row for each
 completed report with a statement date in the period, then the open items of that
 report. The cleared lines are in the general ledger. An account with no completed
-report has its own row. Without the tables of package 6 the section is "not available".
+report has its own row.
 Test: `91_tax_package_reconciliations.test.sql`.
 
 ## 4. TLA+ check
@@ -180,18 +210,24 @@ dev-tools/accounting-db.sh test 'roles_*'  0 of 3 files pass (the new counts of 
 npx vitest run (13 files)                  Test Files 8 failed | 5 passed, Tests 12 failed | 274 passed
 ```
 
-## 6. State on the merged branch (packages 1, 3, 4, 5, 6, 7 and 9)
+## 6. State on the combined branch
+
+All packages are in this branch. The red state of the review:
 
 ```text
-tlc.sh all specs/tla/ledger-tax-package    5/5 configs matched their EXPECT
-dev-tools/accounting-db.sh test            302 of 308 files pass
-npx vitest run (4 shards)                  15323 passed, 2 skipped
+npx vitest run callerAccess edgeFunctionAccess   18 failed | 86 passed
+npx vitest run taxPackage*                       7 failed | 22 passed
+npx vitest run PackageTab                        6 failed
+91_sales_tax_report                              3 of 47 tests fail
+91_tax_package                                   stops at the missing column locked_at; 2 equipment tests fail
 ```
 
-Two of the six files are from this package:
+The green state:
 
-- `91_tax_package_loans` waits for the functions of package 8.
-- `91_tax_preparer_access` waits for one access check of package 1.
-
-The other four also fail on the integration branch without this package.
-Do not give the tax preparer role to a user before 91_tax_preparer_access passes.
+```text
+dev-tools/accounting-db.sh test            333 of 333 files pass
+npx vitest run (4 shards)                  15641 passed, 2 skipped
+npm run typecheck                          0 errors
+npm run lint                               0 errors
+tlc.sh all specs/tla/ledger-tax-package    5/5 configs matched their EXPECT
+```

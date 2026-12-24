@@ -33,18 +33,22 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
 $$;
 
 -- The lines of the sales tax accounts up to p_end. Internal.
--- A reversal subtracts from the side of its original entry. A debit of a
--- register day is tax that went back to customers. Each other debit is tax paid.
+-- A reversal subtracts from the side of its original entry. A register day has
+-- the tax on sales (credit) and the tax that went back to customers (debit). In
+-- each other entry a debit is tax paid, and a credit is a different change, for
+-- example a refund from the state.
 CREATE FUNCTION public.sales_tax_ledger_rows(p_restaurant_id uuid, p_end date)
-RETURNS TABLE (entry_date date, entry_kind text, on_sales numeric, returned numeric, paid numeric)
+RETURNS TABLE (entry_date date, entry_kind text, on_sales numeric, returned numeric, paid numeric, other numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT je.entry_date, je.entry_kind,
-         sum(CASE WHEN je.reverses_entry_id IS NULL THEN l.credit_amount ELSE -l.debit_amount END),
-         COALESCE(sum(x.debit) FILTER (WHERE je.reference_type = 'pos_sales_day'), 0),
-         COALESCE(sum(x.debit) FILTER (WHERE je.reference_type IS DISTINCT FROM 'pos_sales_day'), 0)
+         COALESCE(sum(x.credit) FILTER (WHERE x.is_register), 0), COALESCE(sum(x.debit) FILTER (WHERE x.is_register), 0),
+         COALESCE(sum(x.debit) FILTER (WHERE NOT x.is_register), 0), COALESCE(sum(x.credit) FILTER (WHERE NOT x.is_register), 0)
   FROM journal_entry_lines l
   JOIN journal_entries je ON je.id = l.journal_entry_id
-  CROSS JOIN LATERAL (SELECT CASE WHEN je.reverses_entry_id IS NULL THEN l.debit_amount ELSE -l.credit_amount END AS debit) x
+  CROSS JOIN LATERAL (
+    SELECT je.reference_type IS NOT DISTINCT FROM 'pos_sales_day' AS is_register,
+           CASE WHEN je.reverses_entry_id IS NULL THEN l.debit_amount ELSE -l.credit_amount END AS debit,
+           CASE WHEN je.reverses_entry_id IS NULL THEN l.credit_amount ELSE -l.debit_amount END AS credit) x
   WHERE je.restaurant_id = p_restaurant_id AND je.entry_date <= p_end
     AND l.account_id IN (SELECT account_id FROM ledger_account_roles
                          WHERE restaurant_id = p_restaurant_id AND role = 'sales_tax_payable')
@@ -102,10 +106,11 @@ BEGIN
                 ELSE '' END
     FROM src s
   ), moves AS (
-    SELECT COALESCE(sum(l.on_sales - l.returned - l.paid) FILTER (WHERE l.entry_date < p_start OR l.entry_kind = 'opening'), 0) AS opening,
+    SELECT COALESCE(sum(l.on_sales - l.returned - l.paid + l.other) FILTER (WHERE l.entry_date < p_start OR l.entry_kind = 'opening'), 0) AS opening,
            COALESCE(sum(l.on_sales) FILTER (WHERE l.entry_date >= p_start AND l.entry_kind <> 'opening'), 0) AS on_sales,
            COALESCE(sum(l.returned) FILTER (WHERE l.entry_date >= p_start AND l.entry_kind <> 'opening'), 0) AS returned,
-           COALESCE(sum(l.paid) FILTER (WHERE l.entry_date >= p_start AND l.entry_kind <> 'opening'), 0) AS paid
+           COALESCE(sum(l.paid) FILTER (WHERE l.entry_date >= p_start AND l.entry_kind <> 'opening'), 0) AS paid,
+           COALESCE(sum(l.other) FILTER (WHERE l.entry_date >= p_start AND l.entry_kind <> 'opening'), 0) AS other
     FROM sales_tax_ledger_rows(p_restaurant_id, p_end) l
   ), led AS (
     SELECT m.*, m.on_sales - m.returned AS collected FROM moves m
@@ -126,7 +131,8 @@ BEGIN
       (3, 'ledger', 'tax_returned', led.returned),
       (4, 'ledger', 'tax_collected', led.collected),
       (5, 'ledger', 'tax_paid', led.paid),
-      (6, 'ledger', 'closing_tax_owed', led.opening + led.collected - led.paid),
+      (6, 'ledger', 'other_changes', led.other),
+      (7, 'ledger', 'closing_tax_owed', led.opening + led.collected - led.paid + led.other),
       (101, 'difference', 'tax_register_less_ledger', t.tax - led.collected),
       (102, 'difference', 'tax_collected_less_paid', led.collected - led.paid)) v(n, s, k, a)
     WHERE t.p = ''

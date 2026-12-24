@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { cellValue, safeText, TAX_PACKAGE_SECTIONS, type CellValue, type TaxSection } from './sections';
+import { cellValue, NOT_OVER_WARNING, safeText, TAX_PACKAGE_SECTIONS, type CellValue, type TaxSection } from './sections';
 import type { LoadedTaxPackage, TaxManifestEntry } from './types';
 
 const MONEY_FORMAT = '#,##0.00;-#,##0.00';
@@ -37,6 +37,8 @@ export function buildTaxWorkbook(pkg: LoadedTaxPackage): Uint8Array {
     const entry = entries.get(section.key)!;
     contents.push(entry.status === 'ready' ? [section.title, 'Ready', '', entry.row_count] : [section.title, 'Not available', entry.reason]);
   }
+  if (!pkg.header.is_period_over) contents.push([], [NOT_OVER_WARNING]);
+  contents.push([], ['Month', 'State'], ...pkg.header.months.map((month) => [month.month, month.is_closed ? 'Closed' : 'Open']));
   XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(contents), 'Contents');
   for (const section of TAX_PACKAGE_SECTIONS) {
     XLSX.utils.book_append_sheet(book, sectionSheet(pkg, section, entries.get(section.key)!), section.sheetName);

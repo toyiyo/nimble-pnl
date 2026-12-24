@@ -3,6 +3,7 @@ import { getNavigationForRole } from '@/components/AppSidebar.nav';
 import { COLLABORATOR_ROUTES } from '@/App';
 import { expandAreas } from '@/lib/permissions/areas';
 import { COLLABORATOR_PRESETS, ROLE_CAPABILITIES, ROLE_METADATA } from '@/lib/permissions/definitions';
+import { canUseTool, getTools } from '../../supabase/functions/_shared/tools-registry';
 import { getInvitableRoles } from '@/lib/permissions/invitations';
 
 const ROLE = 'collaborator_tax_preparer' as const;
@@ -31,5 +32,13 @@ describe('the tax preparer role', () => {
     expect(getInvitableRoles('manager')).toContain(ROLE);
     expect(getInvitableRoles('collaborator_accountant')).toEqual([]);
     expect(getInvitableRoles(ROLE)).toEqual([]);
+  });
+
+  it('has no AI tool that reads the sales, the inventory or the KPIs', () => {
+    // The table rules hide those rows from this role. A tool would report zero.
+    const names = getTools('r1', ROLE).map((tool) => tool.name);
+    expect(names).toEqual(['navigate']);
+    for (const name of ['get_kpis', 'get_sales_summary', 'get_daily_sales_totals', 'get_inventory_status']) expect(canUseTool(name, ROLE)).toBe(false);
+    expect(canUseTool('get_sales_summary', 'collaborator_accountant')).toBe(true);
   });
 });

@@ -12,13 +12,20 @@ CREATE TABLE public.tax_packages (
   period_end      date NOT NULL CHECK (period_end >= period_start),
   -- [{section, status: ready | not_available, reason, page_count, row_count}]
   manifest        jsonb NOT NULL,
+  -- [{month: 'YYYY-MM', is_closed}], at the time of the build
+  months          jsonb NOT NULL,
+  -- FALSE: the year was not over at the time of the build
+  is_period_over  boolean NOT NULL,
+  -- The app does not delete a locked package.
+  locked_at       timestamptz,
+  locked_by       uuid,
   -- The number of ledger events that the package has. Refer to tax_package_mark.
   ledger_events   bigint NOT NULL,
   created_at      timestamptz NOT NULL DEFAULT now(),
   created_by      uuid,
   UNIQUE (id, restaurant_id)
 );
-CREATE INDEX idx_tax_packages_restaurant ON public.tax_packages (restaurant_id, package_number DESC);
+CREATE INDEX idx_tax_packages_restaurant ON public.tax_packages (restaurant_id, period_start, package_number DESC);
 
 CREATE TABLE public.tax_package_pages (
   package_id    uuid NOT NULL,
@@ -32,13 +39,18 @@ CREATE TABLE public.tax_package_pages (
 
 ALTER TABLE public.tax_packages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tax_package_pages ENABLE ROW LEVEL SECURITY;
--- A page has the statements, so it needs both capabilities.
+-- A page has the statements, so it needs both capabilities. The loans and the
+-- reconciliations also need view:transactions, and the equipment needs
+-- view:assets, as on their own pages.
 CREATE POLICY "Tax package users view packages" ON public.tax_packages FOR SELECT TO authenticated
   USING (public.user_has_capability(restaurant_id, 'view:tax_package')
      AND public.user_has_capability(restaurant_id, 'view:financial_statements'));
 CREATE POLICY "Tax package users view pages" ON public.tax_package_pages FOR SELECT TO authenticated
   USING (public.user_has_capability(restaurant_id, 'view:tax_package')
-     AND public.user_has_capability(restaurant_id, 'view:financial_statements'));
+     AND public.user_has_capability(restaurant_id, 'view:financial_statements')
+     AND (section NOT IN ('loans', 'bank_reconciliations')
+          OR public.user_has_capability(restaurant_id, 'view:transactions'))
+     AND (section <> 'equipment' OR public.user_has_capability(restaurant_id, 'view:assets')));
 REVOKE ALL ON public.tax_packages, public.tax_package_pages FROM anon, authenticated;
 GRANT SELECT ON public.tax_packages, public.tax_package_pages TO authenticated;
 
@@ -47,34 +59,29 @@ GRANT SELECT ON public.tax_packages, public.tax_package_pages TO authenticated;
 -- different snapshot.
 -- ---------------------------------------------------------------------------
 
--- Equipment at p_end. assets.accumulated_depreciation is the value of the
--- current day, so the depreciation comes from the schedule.
+-- Equipment at p_end, from the asset register of package 8. The register has the
+-- depreciation from before the first month in the app, and the schedule does not.
 CREATE FUNCTION public.tax_package_equipment(p_restaurant_id uuid, p_start date, p_end date)
 RETURNS TABLE (line_order int, line_type text, asset_id uuid, asset_name text, category text, serial_number text,
                purchase_date date, useful_life_months int, salvage_value numeric, disposal_date date,
                purchase_cost numeric, depreciation_in_period numeric, accumulated_depreciation numeric, net_book_value numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  WITH s0 AS (
-    SELECT s.id, s.name, s.category, s.serial_number, s.purchase_date, s.useful_life_months, s.salvage_value,
-           CASE WHEN s.disposal_date <= p_end THEN s.disposal_date END AS disposal_date, s.purchase_cost AS cost,
-           COALESCE(sum(d.depreciation_amount) FILTER (WHERE d.period_end_date >= p_start), 0) AS in_period,
-           COALESCE(sum(d.depreciation_amount), 0) AS accumulated
-    FROM assets s
-    LEFT JOIN asset_depreciation_schedule d ON d.asset_id = s.id AND d.period_end_date <= p_end
-    WHERE s.restaurant_id = p_restaurant_id AND s.purchase_date <= p_end
-      AND (s.disposal_date IS NULL OR s.disposal_date >= p_start)
-    GROUP BY s.id
-  ), a AS (
+  WITH a AS (
     -- Equipment that the restaurant disposed of has no book value at p_end.
-    SELECT s0.*, CASE WHEN s0.disposal_date IS NULL THEN s0.cost - s0.accumulated ELSE 0 END AS book FROM s0
+    SELECT g.*, s.serial_number, g.accumulated_depreciation - COALESCE(b.accumulated_depreciation, 0) AS in_period,
+           CASE WHEN g.is_disposed THEN 0 ELSE g.net_value END AS book
+    FROM get_asset_register(p_restaurant_id, p_end) g
+    JOIN assets s ON s.id = g.asset_id
+    LEFT JOIN get_asset_register(p_restaurant_id, p_start - 1) b ON b.asset_id = g.asset_id
+    WHERE g.is_disposed IS NOT TRUE OR g.disposal_date >= p_start
   )
-  SELECT (row_number() OVER (ORDER BY a.purchase_date, a.name, a.id))::int, 'asset'::text, a.id, a.name, a.category,
-         a.serial_number, a.purchase_date, a.useful_life_months, a.salvage_value, a.disposal_date,
-         a.cost, a.in_period, a.accumulated, a.book
+  SELECT (row_number() OVER (ORDER BY a.purchase_date, a.asset_name, a.asset_id))::int, 'asset'::text, a.asset_id, a.asset_name,
+         a.category, a.serial_number, a.purchase_date, a.useful_life_months, a.salvage_value, a.disposal_date,
+         a.cost, a.in_period, a.accumulated_depreciation, a.book
   FROM a
   UNION ALL
   SELECT count(*)::int + 1, 'total', NULL, 'Total', NULL, NULL, NULL, NULL, NULL, NULL,
-         sum(a.cost), sum(a.in_period), sum(a.accumulated), sum(a.book)
+         sum(a.cost), sum(a.in_period), sum(a.accumulated_depreciation), sum(a.book)
   FROM a HAVING count(*) > 0
   ORDER BY 1;
 $$;
@@ -90,11 +97,6 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' 
 DECLARE
   v_rows jsonb;
 BEGIN
-  IF (SELECT count(DISTINCT proname) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
-      AND proname IN ('get_loans', 'get_loan_activity')) < 2 THEN
-    RETURN QUERY SELECT false, 'The app has no loan register yet'::text, '[]'::jsonb;
-    RETURN;
-  END IF;
   -- A custom role can have the tax package and not the transactions.
   IF auth.uid() IS NOT NULL AND NOT user_has_capability(p_restaurant_id, 'view:transactions') THEN
     RETURN QUERY SELECT false, 'The user who made the package cannot view the transactions'::text, '[]'::jsonb;
@@ -149,10 +151,6 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' 
 DECLARE
   v_rows jsonb;
 BEGIN
-  IF to_regclass('public.bank_reconciliations') IS NULL THEN
-    RETURN QUERY SELECT false, 'The app has no bank reconciliation reports yet'::text, '[]'::jsonb;
-    RETURN;
-  END IF;
   -- A custom role can have the tax package and not the transactions.
   IF auth.uid() IS NOT NULL AND NOT user_has_capability(p_restaurant_id, 'view:transactions') THEN
     RETURN QUERY SELECT false, 'The user who made the package cannot view the transactions'::text, '[]'::jsonb;
@@ -201,6 +199,9 @@ CREATE FUNCTION public.tax_package_build(p_restaurant_id uuid, p_start date, p_e
 RETURNS TABLE (section_order int, section text, is_available boolean, reason text, page int, rows jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 #variable_conflict use_column
+DECLARE
+  -- A custom role can have the tax package and not the equipment.
+  v_assets boolean := auth.uid() IS NULL OR user_has_capability(p_restaurant_id, 'view:assets');
 BEGIN
   RETURN QUERY
   -- get_general_ledger can have a row limit. Ask for all rows, then use the
@@ -232,11 +233,13 @@ BEGIN
     UNION ALL
     SELECT 8, r.ordinality, to_jsonb(r) - 'ordinality' FROM get_tax_line_report(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
     UNION ALL
-    SELECT 9, r.ordinality, to_jsonb(r) - 'ordinality' FROM tax_package_equipment(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
+    SELECT 9, r.ordinality, to_jsonb(r) - 'ordinality' FROM (SELECT WHERE v_assets) c
+    CROSS JOIN LATERAL tax_package_equipment(p_restaurant_id, p_start, p_end) WITH ORDINALITY r
   ), paged AS (
     SELECT o, ((n - 1) / 1000)::int AS page, jsonb_agg(v ORDER BY n) AS rows FROM raw GROUP BY 1, 2
   )
-  SELECT s.o, s.section, true, ''::text, COALESCE(p.page, 0), COALESCE(p.rows, '[]'::jsonb)
+  SELECT s.o, s.section, s.o <> 9 OR v_assets,
+         CASE WHEN s.o <> 9 OR v_assets THEN '' ELSE 'The user who made the package cannot view the equipment' END, COALESCE(p.page, 0), COALESCE(p.rows, '[]'::jsonb)
   FROM (VALUES (1, 'adjusted_trial_balance'), (2, 'trial_balance'), (3, 'income_statement'), (4, 'balance_sheet'),
                (5, 'cash_flow'), (6, 'general_ledger'), (7, 'sales_tax'), (8, 'tax_lines'), (9, 'equipment')) s(o, section)
   LEFT JOIN paged p ON p.o = s.o
@@ -253,9 +256,19 @@ CREATE FUNCTION public.tax_package_mark(p_restaurant_id uuid, p_end date)
 RETURNS bigint LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT count(*) FROM ledger_history
   WHERE restaurant_id = p_restaurant_id
-    AND (event_type = 'tax_line_changed'
+    AND (event_type IN ('tax_line_changed', 'account_changed')
          OR (entity_type = 'journal_entry' AND event_type IN ('posted', 'reversed')
              AND (new_values->>'entry_date')::date <= p_end));
+$$;
+
+-- A month is closed when a closed period covers each of its days.
+CREATE FUNCTION public.tax_package_months(p_restaurant_id uuid, p_start date, p_end date)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT jsonb_agg(jsonb_build_object('month', to_char(m, 'YYYY-MM'), 'is_closed', NOT EXISTS (
+    SELECT 1 FROM generate_series(m, m + interval '1 month - 1 day', interval '1 day') d
+    WHERE NOT EXISTS (SELECT 1 FROM fiscal_periods f WHERE f.restaurant_id = p_restaurant_id AND f.is_closed
+                        AND d::date BETWEEN f.period_start AND f.period_end))) ORDER BY m)
+  FROM generate_series(p_start::timestamp, p_end::timestamp, interval '1 month') m;
 $$;
 
 -- PostgREST applies the statement_timeout of the function to the call.
@@ -267,8 +280,9 @@ DECLARE
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:tax_package');
   PERFORM ledger_assert_access(p_restaurant_id, 'view:financial_statements');
-  IF p_start IS NULL OR p_end IS NULL OR p_end < p_start OR p_end >= p_start + interval '1 year' THEN
-    RAISE EXCEPTION 'Choose a period of one year or less' USING ERRCODE = '22023';
+  IF p_start IS NULL OR p_end IS NULL OR p_start <> date_trunc('year', p_start)::date
+     OR p_end <> (p_start + interval '1 year - 1 day')::date THEN
+    RAISE EXCEPTION 'A tax package is for one calendar year, January 1 to December 31' USING ERRCODE = '22023';
   END IF;
 
   -- WARNING: keep the read, the mark and both inserts in ONE statement. Two
@@ -281,8 +295,11 @@ BEGIN
       'reason', b.reason, 'page_count', count(*), 'row_count', sum(jsonb_array_length(b.rows))) AS entry
     FROM built b GROUP BY b.section_order, b.section, b.is_available, b.reason
   ), package AS (
-    INSERT INTO tax_packages (id, restaurant_id, restaurant_name, period_start, period_end, manifest, ledger_events, created_by)
+    INSERT INTO tax_packages (id, restaurant_id, restaurant_name, period_start, period_end, manifest, months,
+                              is_period_over, ledger_events, created_by)
     SELECT v_id, r.id, r.name, p_start, p_end, (SELECT jsonb_agg(s.entry ORDER BY s.o) FROM sections s),
+           tax_package_months(p_restaurant_id, p_start, p_end),
+           p_end < (now() AT TIME ZONE COALESCE(r.timezone, 'America/Chicago'))::date,
            tax_package_mark(p_restaurant_id, p_end), auth.uid()
     FROM restaurants r WHERE r.id = p_restaurant_id
     RETURNING id
@@ -301,13 +318,35 @@ BEGIN
     RAISE EXCEPTION 'The package does not have each ledger line';
   END IF;
 
-  -- Keep the 5 newest. A download in progress then shows an error, not a short file.
-  DELETE FROM tax_packages WHERE id IN (
-    SELECT id FROM tax_packages WHERE restaurant_id = p_restaurant_id ORDER BY package_number DESC OFFSET 5);
+  -- Keep the 5 newest of this year, and each locked package. A download in
+  -- progress then shows an error, not a short file.
+  DELETE FROM tax_packages WHERE locked_at IS NULL AND id IN (
+    SELECT id FROM tax_packages
+    WHERE restaurant_id = p_restaurant_id AND period_start = p_start AND locked_at IS NULL
+    ORDER BY package_number DESC OFFSET 5);
   RETURN v_id;
 END $$;
 
--- The number of ledger and tax line changes after the build.
+-- The owner locks the package that the tax return uses.
+CREATE FUNCTION public.set_tax_package_lock(p_package_id uuid, p_locked boolean)
+RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_package tax_packages%ROWTYPE;
+BEGIN
+  SELECT * INTO v_package FROM tax_packages WHERE id = p_package_id FOR UPDATE;
+  IF auth.uid() IS NULL OR v_package.id IS NULL OR NOT is_restaurant_owner(v_package.restaurant_id, auth.uid()) THEN
+    RAISE EXCEPTION 'Unauthorized: only an owner can lock a tax package' USING ERRCODE = '42501';
+  END IF;
+  IF p_locked IS NOT DISTINCT FROM (v_package.locked_at IS NOT NULL) THEN
+    RETURN;
+  END IF;
+  UPDATE tax_packages SET locked_at = CASE WHEN p_locked THEN now() END, locked_by = CASE WHEN p_locked THEN auth.uid() END
+  WHERE id = p_package_id;
+  PERFORM log_ledger_event(v_package.restaurant_id, CASE WHEN p_locked THEN 'tax_package_locked' ELSE 'tax_package_unlocked' END,
+    'tax_package', p_package_id, NULL, jsonb_build_object('period_start', v_package.period_start, 'period_end', v_package.period_end));
+END $$;
+
+-- The number of ledger, account and tax line changes after the build.
 CREATE FUNCTION public.get_tax_package_changes(p_package_id uuid)
 RETURNS integer LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -321,6 +360,8 @@ END $$;
 
 REVOKE ALL ON FUNCTION public.tax_package_equipment(uuid, date, date), public.tax_package_loans(uuid, date, date),
   public.tax_package_reconciliations(uuid, date, date), public.tax_package_build(uuid, date, date),
-  public.tax_package_mark(uuid, date) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.create_tax_package(uuid, date, date), public.get_tax_package_changes(uuid) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.create_tax_package(uuid, date, date), public.get_tax_package_changes(uuid) TO authenticated, service_role;
+  public.tax_package_mark(uuid, date), public.tax_package_months(uuid, date, date) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.create_tax_package(uuid, date, date), public.get_tax_package_changes(uuid),
+  public.set_tax_package_lock(uuid, boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.create_tax_package(uuid, date, date), public.get_tax_package_changes(uuid),
+  public.set_tax_package_lock(uuid, boolean) TO authenticated, service_role;

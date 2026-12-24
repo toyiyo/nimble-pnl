@@ -75,7 +75,7 @@ export function AssetDepreciationSheet({
   } = useAssetDepreciation({ assetId: asset?.id || null });
 
   const { hasCapability } = usePermissions();
-  const canUndo = hasCapability('edit:assets') && hasCapability('edit:transactions') && asset?.status !== 'disposed';
+  const canUndo = hasCapability('edit:assets') && hasCapability('edit:transactions');
   const undoEntry = useUndoMonthlyEntry();
   const [undoMonth, setUndoMonth] = useState<string | null>(null);
 

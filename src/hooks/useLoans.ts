@@ -144,6 +144,8 @@ export function useLoans(restaurantId: string | undefined) {
     loans: loans.data ?? [],
     candidates: candidates.data ?? [],
     isLoading: loans.isLoading || candidates.isLoading,
+    /** After a draw or a payment, the old suggestions are wrong until the new list arrives. */
+    isRefreshingCandidates: candidates.isFetching,
     error: loans.error ?? candidates.error,
     saveLoan,
     recordDraw,

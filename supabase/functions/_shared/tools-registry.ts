@@ -1037,6 +1037,10 @@ export function getTools(
     return true;
   });
 
+  if (userRole === 'collaborator_tax_preparer') {
+    return visible.filter((tool) => tool.name === 'navigate');
+  }
+
   if (userRole === 'collaborator_operations_manager') {
     return visible.filter((tool) => tool.name !== 'get_kpis');
   }
@@ -1067,6 +1071,10 @@ export const WRITE_TOOLS: readonly string[] = [
  * Check if user has permission to use a tool
  */
 export function canUseTool(toolName: string, userRole: string): boolean {
+  // The table rules hide the sales and the inventory from this role, so the
+  // tools would report zero (20261226110500_tax_preparer_limits.sql).
+  if (userRole === 'collaborator_tax_preparer') return toolName === 'navigate';
+
   // get_kpis returns revenue, COGS, labor, prime cost, and margin/profitability
   // data — the same P&L surface that collaborator_operations_manager is
   // explicitly excluded from (no view:financial_intelligence, kept off the

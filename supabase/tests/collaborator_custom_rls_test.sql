@@ -467,7 +467,7 @@ SELECT is(
 --    check, no RLS session needed.
 -- ============================================================================
 SELECT is(
-  (SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public' AND tablename = 'receipt_imports'),
+  (SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public' AND tablename = 'receipt_imports' AND permissive = 'PERMISSIVE'),
   3,
   'receipt_imports still carries exactly its three original policies'
 );

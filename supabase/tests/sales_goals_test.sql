@@ -47,7 +47,7 @@ SELECT ok(
 
 SELECT is(
   (SELECT count(*)::int FROM pg_policies
-    WHERE schemaname = 'public' AND tablename = 'sales_goals' AND cmd IN ('DELETE', 'ALL')),
+    WHERE schemaname = 'public' AND tablename = 'sales_goals' AND permissive = 'PERMISSIVE' AND cmd IN ('DELETE', 'ALL')),
   0,
   'sales_goals has no DELETE policy and no ALL policy'
 );

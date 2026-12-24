@@ -822,9 +822,9 @@ SELECT is((SELECT array_agg(n.attempts ORDER BY n.attempts) FROM schedule_notifi
 -- RLS: the owner of R1 sees the ledger rows of R1 in both tables; staff and
 -- the owner of R2 see none.
 SET LOCAL role TO postgres;
-SELECT policies_are('public', 'schedule_notifications', ARRAY['Schedule viewers can read notifications'],
+SELECT policies_are('public', 'schedule_notifications', ARRAY['Schedule viewers can read notifications', 'tax_preparer_no_access'],
   'schedule_notifications has only the viewer SELECT policy');
-SELECT policies_are('public', 'schedule_notification_changes', ARRAY['Schedule viewers can read notification changes'],
+SELECT policies_are('public', 'schedule_notification_changes', ARRAY['Schedule viewers can read notification changes', 'tax_preparer_no_access'],
   'schedule_notification_changes has only the viewer SELECT policy');
 SET LOCAL role TO authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"5c000000-0000-0000-0000-000000000001","role":"authenticated"}', true);

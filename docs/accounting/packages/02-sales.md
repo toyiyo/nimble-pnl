@@ -26,14 +26,14 @@ Model: `specs/tla/ledger-sales-day/`.
 | C18 | A new match arrives and its deposit posts with no person. | `82_card_deposits` |
 | C19 | With two brands, each sale, discount, refund, service charge and delivery markup has the brand of its item. | `82_sales_brands` |
 | C20 | The start of sales posting sets the account for tips owed. Payroll reads the same role. | `82_sales_brands` |
-| C21 | A posted deposit reverses only when its amounts no longer agree, and never when it is reconciled. An outage or a second similar day changes nothing. | `82_card_deposit_life`, TLC `CorrectStays`, `ReconciledStays` |
+| C21 | A posted deposit changes only when a sale, a refund, the fee or the bank line of the days that it paid changed, and never when it is reconciled. A new limit, a different range, a deleted rule, an absent link, an outage or a second similar day changes nothing. | `82_card_deposit_snapshot`, `82_card_deposit_random`, `82_card_deposit_life`, TLC `OwnChangeOnly`, `ReconciledStays` |
 | C22 | A bank rule and the AI leave a line that can match a sales day. A choice of a person stays. | `82_card_deposit_life`, TLC `NoDoubleSales`, `PersonAndCloseStay` |
 | C23 | A late refund makes the match due again. No balance stays with no message. | `82_sales_review`, TLC `NoSilentBalance` |
 | C24 | Two registers with sales on one day wait until the owner selects. | `82_sales_review` |
 | C25 | The owner sees each deposit that cannot post, with the reason and the amounts. | `82_card_deposit_life`, `82_sales_review` |
 | C26 | A repair needs the owner and the token of its preview (`LG043`). | `82_sales_review` |
 | C27 | A new card account applies to new days. A deposit clears the account that its sales day used. | `82_card_deposit_review`, TLC `SameAccount` |
-| C28 | A line that waits is on the list of the owner. When the wait ends, the rule sweep reads the line again. | `82_card_deposit_review`, TLC `NoSilentWait`, `NoLostLine` |
+| C28 | Each line that waits is on the list of the owner, with a reason and an action. When the wait ends, the rule sweep reads the line again. | `82_card_deposit_snapshot`, `82_card_deposit_random`, `82_card_deposit_review`, TLC `NoSilentWait`, `NoLostLine` |
 | C29 | Cron does not post again after a person clears the category. | `82_card_deposit_review`, TLC `PersonAndCloseStay` |
 | C30 | The books follow the register choice, also when the poster runs at the same time. | `82_card_deposit_review`, TLC `BooksFollowChoice` |
 | C31 | A sales day with a reconciled line does not change. | `82_card_deposit_review` |
@@ -70,6 +70,7 @@ C11 needs `post_bank_transaction_entry` of package 1.
 | `pos_sales_day_changes` | The queue. One row for each change of a day. Append only. |
 | `pos_sales_days` | The state of each day and register: status, difference, totals, entry. |
 | `card_deposit_postings` | The lines and the fees of each deposit that this package posted, or the reason why it did not. |
+| `card_deposit_paid_days` | What each posted deposit paid: the sales day, the amount of each source day, the fee, the refunds of earlier days and the rule at the post. |
 | `deposit_match_due` | The sales days that posted again. Their deposit match is due. Append only. |
 
 ### The account for tips owed
@@ -167,10 +168,13 @@ switch for each register. A register that is off reverses its old entries. A new
 - Lines: credit `card_receivable` for the deposit plus the fee, debit `card_fees` for the fee.
   `post_bank_transaction_entry` adds the bank line.
 - The cron job posts only a deposit with no category. It does not change the choice of a person.
-- **The rule for a posted deposit.** It reverses only when its amounts no longer agree, and never when it is
-  reconciled. An absent link alone is no reason. `card_deposit_plan` makes this decision in one place.
-- The match refresh keeps the links of a bank that is offline, and the links of a posted deposit whose amounts
-  agree. When they do not agree, it deletes the link and sets `released`.
+- **The rule for a posted deposit.** The post saves what the deposit paid in `card_deposit_paid_days`. After the post, only a
+  change of these sales, refunds, the fee or the bank line changes the entry. It never changes when it is reconciled.
+  The match engine finds the first match, and has no say after the post. `card_deposit_plan` makes this decision in one place.
+- **The amounts of now.** The match item has them, and it keeps the days and the payment types of the post. When the rule does not
+  exist, `card_deposit_parts_now` reads the register rows with the saved rule.
+- The match refresh keeps the links of a bank that is offline and the links of each posted deposit. It adds an absent link
+  again, so that a paid day does not go to a second deposit.
 - The refresh and the poster of one restaurant use one advisory lock. Without it, a refresh can delete a match
   between the read and the commit of the poster. TLC found this case (`CardDepositLife_NoMatchLock`).
 - **The account.** A posted day keeps its card account while that account is active. The deposit uses the account of
@@ -178,14 +182,20 @@ switch for each register. A register that is off reverses its old entries. A new
 - **A choice of a person.** When a person clears the category, or `automation_hold` is set, cron leaves the line. The list shows it with a button.
 - **The register choice.** A deposit does not post when its register is off, or when its day waits for the choice. When the
   sales day reverses, the deposit reverses too.
-- **A suggested match.** When more than one match is possible, the deposit waits. Deposit Match has no button to confirm it, so the
-  list has one (`confirm_card_deposit_match`). The link becomes manual, and a later refresh keeps it.
+- **An open category.** `Uncategorized Income` is no choice, the same as in package 10. A category that a person accepted from a
+  proposal is the choice of that person. The list "These deposits are in a sales account" shows it.
+- **The list of the owner.** Its lines come from `bank_line_waits_for_deposit` itself, so a line cannot wait with no message.
+  Each row has a reason and one action: confirm the match, post, or choose a category on the Banks page.
+- **A suggested match.** When more than one match is possible, the deposits wait. `confirm_card_deposit_match` also takes a deposit
+  with no suggestion that fits an open day. The link becomes manual, and a later refresh keeps it.
+- **An account that is not active.** The message names it. The open days of the account are due, and move to the new account.
 - **What cron reads.** Triggers set `needs_check` when the match, the sales day or the bank line changes. Cron reads only these rows.
 - A bank rule and the AI leave a line that fits an open sales day, or that no refresh read yet (1 day at most). They
   also leave a line whose entry reversed. A line for days before the start does not wait. When the wait ends, the refresh clears
   `rules_evaluated_at`, so that the rule sweep reads the line again.
   The cron job can replace a category that a rule or the AI set. This needs one new condition in two functions of package 1.
-- Two deposits can pay one day. A deposit that is reconciled or in a closed month keeps its fee. The others take the rest.
+- Two deposits can pay one day. Each one takes its part of the fee and keeps it. When the sales change, a deposit that is reconciled or in a
+  closed month keeps its fee, and the others take the rest.
 - "Card deposits to check" on the "Deposits" tab shows each deposit that needs the owner.
 - A fee above the maximum of the rule waits for a person.
 - `refresh_deposit_matches` now also runs with no user. `ledger_assert_access` permits only the service
@@ -209,10 +219,13 @@ lower expected amount, and a day without them stays the same. The hourly job ref
 A match that a person made stays, but its difference can change. The refresh makes the other
 automatic matches again, but it keeps the match of a posted deposit. Two limits apply before the confirmed repair of old days: an old Toast refund is still 100
 times too small, and an old Focus day still has its open checks. When no payment of a day stays,
-the refresh does not change its old expected amount.
+the expected amount becomes 0.00.
 
 **A refund on a day with no card sales.** Such a day has a negative amount, and the processor takes it from the next
-deposit. So the next day with enough sales takes the refund, and the refund day shows 0.00.
+deposit. So the next day with enough sales takes the refund, and the refund day shows 0.00. The result does not depend on the
+range of the refresh. A refund waits 45 days at most. A day that a posted deposit paid does not take a later refund: the next
+unpaid day takes it. The refund clears the card account of its own day. A deposit with a refund from before the start date
+waits, and the list shows the amount.
 
 ### Gift Card Redemptions
 
@@ -491,3 +504,28 @@ Red: 27 tests of `82_card_deposit_review` failed on the old code, and 2 stopped 
 | 25 match refreshes against 400 batches of bank line locks | 38 deadlocks | 0 |
 
 Tests that changed: three assertions of `82_card_deposits` stated that cron posts again after a person clears the category.
+
+### After the third review of the deposits
+
+Three reviews found the same class of fault: a later refresh reversed a correct deposit. The cause was one design choice. The
+plan compared a posted deposit with the match of now. The post now saves its own facts, and the plan compares with these.
+
+Models: `specs/tla/ledger-card-deposit` 13 of 13 configs as expected. `CardDepositLife_EngineDecides` is the old design, and
+TLC finds the fault in it (`OwnChangeOnly`).
+
+Red: 29 of 35 tests of `82_card_deposit_snapshot` failed on the old code. Green: 35 of 35.
+
+`82_card_deposit_random` runs 4 random series of 15 events on 28 sales days, and checks 4 rules after each event. 48 more series
+passed. The random events found one more fault: a day whose register rows went away kept its old expected amount.
+
+| Check | First version | Now |
+|---|---|---|
+| The list of the owner with 1,000 open lines | 67 s | 1.8 s |
+| A refresh of 14 days, with 200 payments on each day | not measured | 39 ms |
+| Refresh, two posters, the settings, the register choice and bank writes at the same time | not measured | 0 deadlocks |
+
+Tests that changed:
+
+- `82_card_deposit_review` counted only one of two deposits that wait. It now needs both on the list.
+- `82_card_deposits` expected that a cleared line with no match leaves the list. The line still waits, so it stays.
+- `82_card_deposits` gets card sales for one hand-made day, because a deposit reverses when its sales are gone.

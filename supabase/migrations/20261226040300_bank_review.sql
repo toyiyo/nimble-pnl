@@ -21,7 +21,7 @@ DECLARE
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id;
   IF v_restaurant IS NULL THEN
-    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG042';
   END IF;
   PERFORM ledger_assert_access(v_restaurant);
   SELECT * INTO v_line FROM bank_transactions WHERE id = p_transaction_id FOR UPDATE;
@@ -145,7 +145,7 @@ DECLARE
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM pending_outflows WHERE id = p_pending_outflow_id;
   IF v_restaurant IS NULL THEN
-    RAISE EXCEPTION 'Expense not found' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'Expense not found' USING ERRCODE = 'LG042';
   END IF;
   PERFORM ledger_assert_access(v_restaurant);
   PERFORM ledger_assert_access(v_restaurant, 'edit:pending_outflows');
@@ -153,7 +153,7 @@ BEGIN
   SELECT * INTO v_line FROM bank_transactions
   WHERE id = p_bank_transaction_id AND restaurant_id = v_restaurant FOR UPDATE;
   IF v_line.id IS NULL THEN
-    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG042';
   END IF;
 
   IF v_expense.status = 'cleared' AND v_expense.linked_bank_transaction_id = v_line.id THEN
@@ -161,14 +161,14 @@ BEGIN
   END IF;
   IF v_expense.status NOT IN ('pending', 'stale_30', 'stale_60', 'stale_90')
      OR v_expense.linked_bank_transaction_id IS NOT NULL THEN
-    RAISE EXCEPTION 'This expense is already matched or voided. Refresh the list and try again.' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'This expense is already matched or voided. Refresh the list and try again.' USING ERRCODE = 'LG042';
   END IF;
   IF EXISTS (SELECT 1 FROM pending_outflows WHERE linked_bank_transaction_id = v_line.id) THEN
-    RAISE EXCEPTION 'A different expense is already matched to this transaction' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'A different expense is already matched to this transaction' USING ERRCODE = 'LG042';
   END IF;
   IF v_line.is_transfer OR v_line.is_split OR v_line.excluded_reason IS NOT NULL OR v_line.amount >= 0 THEN
     RAISE EXCEPTION 'This transaction is a transfer, a split, a deposit, or excluded and cannot be matched here.'
-      USING ERRCODE = 'LG010';
+      USING ERRCODE = 'LG042';
   END IF;
 
   -- A retry of an older match can hold the notes already.

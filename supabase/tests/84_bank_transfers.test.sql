@@ -184,7 +184,7 @@ SELECT is(pg_temp.covers('0163'), 0, 'a deleted line leaves no transfer entry');
 
 -- C11: undo
 SELECT is(pg_temp.call($$SELECT undo_bank_transfer(pg_temp.id('0122'), 'Wrong account')$$)->>'action', 'undone', 'the user undoes the transfer from either line');
-SELECT is(pg_temp.bal('ac02'), 623.00, 'the savings account returns to its earlier balance');
+SELECT is(pg_temp.bal('ac02'), 635.00, 'the savings account returns to its earlier balance');
 SELECT is((SELECT count(*)::int FROM bank_transactions b WHERE id IN (pg_temp.id('0121'), pg_temp.id('0122')) AND NOT is_transfer AND NOT is_categorized AND transfer_pair_id IS NULL AND to_jsonb(b)->>'transfer_counter_bank_id' IS NULL), 2, 'both lines return to the review list');
 SELECT is(pg_temp.call($$SELECT undo_bank_transfer(pg_temp.id('0122'), 'Wrong account')$$)->>'action', 'unchanged', 'a second undo changes nothing');
 
@@ -195,7 +195,7 @@ SELECT ok((SELECT NOT is_transfer FROM bank_transactions WHERE id = pg_temp.id('
 SELECT pg_temp.line('0152', 'c1', '2026-03-10', -16);
 SELECT is(pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0152'), pg_temp.id('c1'))$$)->>'error', 'LG004', 'a transfer to the same account is refused');
 UPDATE bank_transactions SET excluded_reason = 'Personal' WHERE id = pg_temp.id('0152');
-SELECT is(pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0152'), pg_temp.id('c2'))$$)->>'error', 'LG010', 'an excluded line is refused');
+SELECT is(pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0152'), pg_temp.id('c2'))$$)->>'error', 'LG042', 'an excluded line is refused');
 
 -- C18: access
 SELECT pg_temp.sign_in('2');

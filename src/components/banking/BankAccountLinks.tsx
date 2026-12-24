@@ -14,7 +14,7 @@ import {
   type BankLedgerLink,
   type NewAccountKind,
 } from '@/hooks/useBankLedgerLinks';
-import { useChartOfAccounts } from '@/hooks/useChartOfAccounts';
+import { useChartOfAccounts, type AccountType } from '@/hooks/useChartOfAccounts';
 
 import { formatBankName } from '@/lib/bankAccountName';
 
@@ -29,6 +29,11 @@ import { BankLedgerRepairDialog } from './BankLedgerRepairDialog';
 import { MoveStatementUploadsDialog } from './MoveStatementUploadsDialog';
 
 const NEW_ACCOUNT = 'new';
+// The trigger connected_banks_check_ledger_account has the same rule.
+const LINKABLE_SUBTYPES: Partial<Record<AccountType, Array<string | null>>> = {
+  asset: ['cash', 'bank', 'other_current_assets', 'other_assets', null],
+  liability: ['credit_card', 'other_current_liabilities', 'other_liabilities', null],
+};
 const KIND_LABELS: Record<NewAccountKind, string> = {
   checking: 'Checking (asset)',
   savings: 'Savings (asset)',
@@ -53,8 +58,7 @@ function LinkLedgerAccountDialog({ restaurantId, bank, usedAccountIds, onClose, 
 
   const options = accounts.filter(
     (account) =>
-      ((account.account_type === 'asset' && ['cash', 'bank'].includes(account.account_subtype ?? '')) ||
-        (account.account_type === 'liability' && account.account_subtype === 'credit_card')) &&
+      LINKABLE_SUBTYPES[account.account_type]?.includes(account.account_subtype) &&
       (account.id === bank.ledger_account_id || !usedAccountIds.has(account.id)),
   );
 

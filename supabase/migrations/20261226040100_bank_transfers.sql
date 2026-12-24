@@ -146,13 +146,13 @@ CREATE FUNCTION public.assert_line_can_transfer(p_line public.bank_transactions)
 RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   IF p_line.excluded_reason IS NOT NULL THEN
-    RAISE EXCEPTION 'This line is excluded. Undo the exclude first' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'This line is excluded. Undo the exclude first' USING ERRCODE = 'LG042';
   ELSIF p_line.is_reconciled THEN
-    RAISE EXCEPTION 'This line is reconciled' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'This line is reconciled' USING ERRCODE = 'LG042';
   ELSIF p_line.amount = 0 THEN
-    RAISE EXCEPTION 'A line of 0.00 cannot be a transfer' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'A line of 0.00 cannot be a transfer' USING ERRCODE = 'LG042';
   ELSIF EXISTS (SELECT 1 FROM pending_outflows WHERE linked_bank_transaction_id = p_line.id) THEN
-    RAISE EXCEPTION 'An expense is matched to this line. Undo the match first' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'An expense is matched to this line. Undo the match first' USING ERRCODE = 'LG042';
   END IF;
 END $$;
 
@@ -183,7 +183,7 @@ DECLARE
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id;
   IF v_restaurant IS NULL THEN
-    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG042';
   END IF;
   PERFORM ledger_assert_access(v_restaurant);
   PERFORM ledger_lock_transfers(v_restaurant);
@@ -256,7 +256,7 @@ DECLARE
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id_1;
   IF v_restaurant IS NULL THEN
-    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG042';
   END IF;
   PERFORM ledger_assert_access(v_restaurant);
   PERFORM ledger_lock_transfers(v_restaurant);
@@ -264,7 +264,7 @@ BEGIN
   SELECT * INTO v_a FROM bank_transactions WHERE id = p_transaction_id_1;
   SELECT * INTO v_b FROM bank_transactions WHERE id = p_transaction_id_2 AND restaurant_id = v_restaurant;
   IF v_b.id IS NULL THEN
-    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG042';
   END IF;
 
   IF v_a.is_transfer AND v_a.transfer_pair_id = v_b.id AND v_b.transfer_pair_id = v_a.id THEN
@@ -275,7 +275,7 @@ BEGIN
     RAISE EXCEPTION 'One line is already in a different transfer. Undo it first' USING ERRCODE = 'LG005';
   END IF;
   IF v_a.amount <> -v_b.amount THEN
-    RAISE EXCEPTION 'The two amounts must be opposite' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'The two amounts must be opposite' USING ERRCODE = 'LG042';
   END IF;
   PERFORM assert_line_can_transfer(v_a);
   PERFORM assert_line_can_transfer(v_b);
@@ -313,7 +313,7 @@ DECLARE
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id;
   IF v_restaurant IS NULL THEN
-    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG042';
   END IF;
   PERFORM ledger_assert_access(v_restaurant);
   PERFORM ledger_lock_transfers(v_restaurant);
@@ -324,7 +324,7 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM bank_transactions
              WHERE id IN (v_line.id, v_line.transfer_pair_id) AND is_reconciled) THEN
-    RAISE EXCEPTION 'A line of this transfer is reconciled' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'A line of this transfer is reconciled' USING ERRCODE = 'LG042';
   END IF;
 
   FOR v_entry IN

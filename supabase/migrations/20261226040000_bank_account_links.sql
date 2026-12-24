@@ -1,13 +1,8 @@
 -- Link each bank or card account to one ledger account.
 -- Design: docs/accounting/packages/04-bank-accounts.md. Contract: docs/accounting/CONTRACTS.md.
---
--- New error codes:
---   LG009 the bank row holds the lines of more than one account
---   LG010 the state of the line does not permit this action
---   LG011 a repair needs p_confirm and the token of the current preview
 
--- The account that this package owns: the old transfer clearing accounts. New
--- restaurants do not get them.
+-- The role of the old transfer clearing accounts. New restaurants do not get
+-- these accounts.
 INSERT INTO public.ledger_account_roles (restaurant_id, role, qualifier, account_id)
 SELECT restaurant_id, 'transfer_clearing', CASE account_code WHEN '1050' THEN '' ELSE 'equity' END, id
 FROM public.chart_of_accounts
@@ -28,8 +23,11 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM chart_of_accounts a
     WHERE a.id = NEW.ledger_account_id AND a.restaurant_id = NEW.restaurant_id AND a.is_active
-      AND ((a.account_type = 'asset' AND a.account_subtype IN ('cash', 'bank'))
-        OR (a.account_type = 'liability' AND a.account_subtype = 'credit_card'))
+      -- A chart can have a bank account with a general subtype, or with none.
+      AND ((a.account_type = 'asset' AND COALESCE(a.account_subtype::text, 'bank')
+              IN ('cash', 'bank', 'other_current_assets', 'other_assets'))
+        OR (a.account_type = 'liability' AND COALESCE(a.account_subtype::text, 'credit_card')
+              IN ('credit_card', 'other_current_liabilities', 'other_liabilities')))
       AND NOT EXISTS (SELECT 1 FROM ledger_account_roles r
                       WHERE r.account_id = a.id AND r.role = 'transfer_clearing')
   ) THEN
@@ -158,7 +156,7 @@ BEGIN
       WHERE connected_bank_id = v_bank.id AND source IS DISTINCT FROM 'csv_import') > 1
      AND v_bank.stripe_financial_account_id LIKE 'manual\_%' THEN
     RAISE EXCEPTION 'This row holds more than one statement upload. Move each upload to its bank account first'
-      USING ERRCODE = 'LG009';
+      USING ERRCODE = 'LG041';
   END IF;
 
   IF v_account IS NULL THEN

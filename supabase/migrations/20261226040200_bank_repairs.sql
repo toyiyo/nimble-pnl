@@ -16,9 +16,9 @@ CREATE FUNCTION public.assert_repair_confirmed(p_confirm boolean, p_token text, 
 RETURNS void LANGUAGE plpgsql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   IF p_confirm IS NOT TRUE THEN
-    RAISE EXCEPTION 'Read the preview, then confirm the repair' USING ERRCODE = 'LG011';
+    RAISE EXCEPTION 'Read the preview, then confirm the repair' USING ERRCODE = 'LG043';
   ELSIF p_token IS DISTINCT FROM p_current THEN
-    RAISE EXCEPTION 'The books changed after the preview. Read the new preview' USING ERRCODE = 'LG011';
+    RAISE EXCEPTION 'The books changed after the preview. Read the new preview' USING ERRCODE = 'LG043';
   END IF;
 END $$;
 
@@ -229,7 +229,7 @@ BEGIN
   SELECT count(*) INTO v_open FROM transfer_clearing_repair_rows(p_restaurant_id) WHERE status <> 'closed_month';
   IF v_open > 0 THEN
     RAISE EXCEPTION '% lines are still on the transfer clearing accounts. Change them to transfers first', v_open
-      USING ERRCODE = 'LG010';
+      USING ERRCODE = 'LG042';
   END IF;
   SELECT array_agg(account_id) INTO v_accounts FROM ledger_account_roles
   WHERE restaurant_id = p_restaurant_id AND role = 'transfer_clearing';
@@ -266,7 +266,7 @@ DECLARE
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_statement_uploads WHERE id = p_upload_id;
   IF v_restaurant IS NULL THEN
-    RAISE EXCEPTION 'Statement upload not found' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'Statement upload not found' USING ERRCODE = 'LG042';
   END IF;
   PERFORM ledger_assert_owner(v_restaurant);
   IF NOT EXISTS (SELECT 1 FROM connected_banks WHERE id = p_bank_id AND restaurant_id = v_restaurant
@@ -282,7 +282,7 @@ BEGIN
   WHERE statement_upload_id = p_upload_id AND restaurant_id = v_restaurant AND connected_bank_id <> p_bank_id;
   IF EXISTS (SELECT 1 FROM bank_transactions WHERE id = ANY (v_ids) AND (is_reconciled
                OR (is_transfer AND (transfer_pair_id IS NOT NULL OR transfer_counter_bank_id IS NOT NULL)))) THEN
-    RAISE EXCEPTION 'A line of this upload is reconciled or is a transfer' USING ERRCODE = 'LG010';
+    RAISE EXCEPTION 'A line of this upload is reconciled or is a transfer' USING ERRCODE = 'LG042';
   END IF;
 
   IF p_confirm THEN

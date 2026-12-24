@@ -153,12 +153,12 @@ SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f1'), 
 SELECT is((SELECT status || ' ' || linked_bank_transaction_id FROM pending_outflows WHERE id = pg_temp.id('f1')), 'cleared ' || pg_temp.id('0121'), 'the expense closes');
 SELECT is(pg_temp.bal('ac07') - (SELECT n FROM start_repairs), 25.00, 'the expense counts once');
 SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f1'), pg_temp.id('0121'))$$)->>'action', 'unchanged', 'a retry changes nothing');
-SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f1'), pg_temp.id('0122'))$$)->>'error', 'LG010', 'a second bank line cannot use the same expense');
-SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f2'), pg_temp.id('0121'))$$)->>'error', 'LG010', 'a second expense cannot use the same bank line');
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f1'), pg_temp.id('0122'))$$)->>'error', 'LG042', 'a second bank line cannot use the same expense');
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f2'), pg_temp.id('0121'))$$)->>'error', 'LG042', 'a second expense cannot use the same bank line');
 SELECT is(pg_temp.bal('ac07') - (SELECT n FROM start_repairs), 25.00, 'the refused matches count nothing');
 SELECT ok(pg_temp.call($$SELECT exclude_bank_transaction(pg_temp.id('0121'), 'Personal')$$) ? 'error', 'a matched line cannot be excluded');
 UPDATE bank_transactions SET excluded_reason = 'Personal' WHERE id = pg_temp.id('0122');
-SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f2'), pg_temp.id('0122'))$$)->>'error', 'LG010', 'an excluded line cannot match');
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f2'), pg_temp.id('0122'))$$)->>'error', 'LG042', 'an excluded line cannot match');
 
 INSERT INTO pending_outflows (id, restaurant_id, vendor_name, category_id, payment_method, amount, issue_date) VALUES
   (pg_temp.id('f3'), pg_temp.id('a1'), 'Vendor Three', NULL, 'ach', 17, '2026-03-18');
@@ -173,9 +173,9 @@ INSERT INTO pending_outflows (id, restaurant_id, vendor_name, category_id, payme
   (pg_temp.id('f4'), pg_temp.id('a1'), 'Vendor Four', pg_temp.id('ac07'), 'ach', 18, '2026-03-18', 'Invoice note');
 SELECT pg_temp.line('0132', 'c1', '2026-03-18', -18);
 UPDATE bank_transactions SET is_split = true WHERE id = pg_temp.id('0132');
-SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f4'), pg_temp.id('0132'))$$)->>'error', 'LG010', 'a split line cannot match');
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f4'), pg_temp.id('0132'))$$)->>'error', 'LG042', 'a split line cannot match');
 UPDATE bank_transactions SET is_split = false, is_transfer = true WHERE id = pg_temp.id('0132');
-SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f4'), pg_temp.id('0132'))$$)->>'error', 'LG010', 'a transfer line cannot match');
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f4'), pg_temp.id('0132'))$$)->>'error', 'LG042', 'a transfer line cannot match');
 UPDATE bank_transactions SET is_transfer = false, is_reconciled = true WHERE id = pg_temp.id('0132');
 SELECT ok(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f4'), pg_temp.id('0132'))$$) ? 'error', 'a reconciled line with no category cannot match');
 SELECT is((SELECT status FROM pending_outflows WHERE id = pg_temp.id('f4')), 'pending', 'a refused match leaves the expense open');

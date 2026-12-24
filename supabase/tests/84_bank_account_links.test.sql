@@ -113,16 +113,16 @@ SELECT pg_temp.line('0101', 'c5', '2026-03-02', -10);
 SELECT pg_temp.line('0102', 'c5', '2026-03-03', -20);
 UPDATE bank_transactions SET statement_upload_id = pg_temp.id('e1') WHERE id = pg_temp.id('0101');
 UPDATE bank_transactions SET statement_upload_id = pg_temp.id('e2') WHERE id = pg_temp.id('0102');
-SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c5'), pg_temp.id('ac02'))$$)->>'error', 'LG009', 'a row with the lines of two statement uploads cannot link');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c5'), pg_temp.id('ac02'))$$)->>'error', 'LG041', 'a row with the lines of two statement uploads cannot link');
 
 -- the list for the screen
 SELECT is(pg_temp.call($$SELECT to_jsonb(count(*)) FROM get_bank_ledger_links(pg_temp.id('a1'))$$), '5'::jsonb, 'the list shows each bank row');
 SELECT is(pg_temp.call($$SELECT to_jsonb(upload_count) FROM get_bank_ledger_links(pg_temp.id('a1')) WHERE connected_bank_id = pg_temp.id('c5')$$), '2'::jsonb, 'the list shows the number of uploads in the shared row');
 
--- C3: posting functions. The two functions here look up the fallback account.
+-- C3: posting functions. Two of these look up the fallback account. The third is for reports.
 SELECT is((SELECT COALESCE(string_agg(proname, ', ' ORDER BY proname), '') FROM pg_proc
            WHERE pronamespace = 'public'::regnamespace AND prosrc ~ $$'1000'$$
-             AND proname NOT IN ('ledger_account_for_bank', 'bank_prior_ledger_accounts')), '', 'no posting function reads account 1000');
+             AND proname NOT IN ('ledger_account_for_bank', 'bank_prior_ledger_accounts', 'ledger_cash_accounts')), '', 'no posting function reads account 1000');
 
 SELECT is((SELECT count(*)::int FROM pg_constraint WHERE contype = 'f' AND conrelid = 'bank_transactions'::regclass AND confrelid = 'connected_banks'::regclass), 1, 'one foreign key links the lines to the banks, so the REST embeds work');
 

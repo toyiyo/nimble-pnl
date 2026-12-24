@@ -1,6 +1,6 @@
 -- Findings of the independent review. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(57);
+SELECT plan(69);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -275,6 +275,44 @@ SELECT is((SELECT v FROM m), '{"action": "amount_differs", "expense_amount": 500
 SELECT is((SELECT status FROM pending_outflows WHERE id = pg_temp.id('f2')), 'pending', 'the expense stays open');
 SELECT is(pg_temp.covers('0181'), 0, 'the line has no entry');
 SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f2'), pg_temp.id('0181'), true)$$)->>'action', 'matched', 'the user confirms the difference');
+
+-- 13. The source of an accepted suggestion
+CREATE FUNCTION pg_temp.sources(p_n text) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(entry_source, ',' ORDER BY reverses_entry_id IS NOT NULL) FROM journal_entries e
+  WHERE e.reference_id = pg_temp.id(p_n) OR e.reverses_entry_id IN (SELECT id FROM journal_entries WHERE reference_id = pg_temp.id(p_n)) $$;
+SELECT pg_temp.line('0191', 'c1', '2026-03-22', -61);
+SELECT pg_temp.line('0192', 'c6', '2026-03-22', 61);
+SELECT is(pg_temp.call($$SELECT accept_bank_transfer(pg_temp.id('0191'), pg_temp.id('0192'), 'ai')$$)->>'action', 'posted', 'an accepted suggestion can name its source');
+SELECT is(pg_temp.sources('0191'), 'ai', 'the transfer entry has the source ai');
+SELECT pg_temp.line('0193', 'c1', '2026-03-22', -62);
+SELECT pg_temp.line('0194', 'c6', '2026-03-22', 62);
+SELECT categorize_bank_transaction(pg_temp.id('0194'), pg_temp.id('ac07'));
+SELECT pg_temp.call($$SELECT accept_bank_transfer(pg_temp.id('0193'), pg_temp.id('0194'), 'connector')$$);
+SELECT is(pg_temp.sources('0194'), 'user,connector', 'the reversal of the earlier category has the source connector');
+SELECT pg_temp.line('0195', 'c1', '2026-03-22', -63);
+SELECT pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0195'), pg_temp.id('c6'))$$);
+SELECT pg_temp.line('0196', 'c6', '2026-05-22', 63);
+SELECT pg_temp.call($$SELECT accept_bank_transfer(pg_temp.id('0195'), pg_temp.id('0196'), 'ai')$$);
+SELECT is((SELECT source FROM ledger_history WHERE event_type = 'transfer_joined' AND entity_id = pg_temp.id('0195')), 'ai', 'a join posts no entry, so the history has the source');
+SELECT pg_temp.line('0197', 'c1', '2026-03-22', -64);
+SELECT pg_temp.line('0198', 'c6', '2026-03-22', 64);
+SELECT is(pg_temp.call($$SELECT accept_bank_transfer(pg_temp.id('0197'), pg_temp.id('0198'), 'system')$$)->>'error', '22023', 'a transfer refuses a different source');
+SELECT is(pg_temp.call($$SELECT accept_bank_transfer(pg_temp.id('0197'), pg_temp.id('0198'), NULL)$$)->>'error', '22023', 'a transfer refuses an empty source');
+SELECT pg_temp.call($$SELECT accept_bank_transfer(pg_temp.id('0197'), pg_temp.id('0198'))$$);
+SELECT is(pg_temp.sources('0197'), 'user', 'the call with two arguments has the source user');
+INSERT INTO pending_outflows (id, restaurant_id, vendor_name, category_id, payment_method, amount, issue_date)
+SELECT pg_temp.id(f), pg_temp.id('a1'), 'Vendor ' || f, pg_temp.id('ac07'), 'ach', 18, '2026-03-21' FROM unnest(ARRAY['f3', 'f4', 'f5', 'f6']) f;
+SELECT pg_temp.line(n, 'c1', '2026-03-23', -18) FROM unnest(ARRAY['0201', '0202', '0203', '0204']) n;
+SELECT pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f3'), pg_temp.id('0201'), false, 'ai')$$);
+SELECT is(pg_temp.sources('0201'), 'ai', 'the entry of a match has the source ai');
+UPDATE bank_transactions SET is_categorized = true, category_id = pg_temp.id('ac07') WHERE id = pg_temp.id('0202');
+SELECT pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f4'), pg_temp.id('0202'), p_source => 'connector')$$);
+SELECT is(pg_temp.sources('0202'), 'connector', 'a missing entry has the source of the match');
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f5'), pg_temp.id('0203'), false, 'rule')$$)->>'error', '22023', 'a match refuses a different source');
+SELECT pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f5'), pg_temp.id('0203'))$$);
+SELECT is(pg_temp.sources('0203'), 'user', 'the match with two arguments has the source user');
+UPDATE bank_transactions SET is_reconciled = true WHERE id = pg_temp.id('0204');
+SELECT throws_ok($$SELECT confirm_pending_outflow_match('84000000-0000-0000-0000-0000000000f6', '84000000-0000-0000-0000-000000000204', false, 'ai')$$, 'LG042', 'Cannot categorize a reconciled transaction', 'a reconciled line with no category cannot match');
 
 -- 12. Direct writes of a client
 SELECT set_config('request.jwt.claims', json_build_object('sub', pg_temp.id('1'), 'role', 'authenticated')::text, true);

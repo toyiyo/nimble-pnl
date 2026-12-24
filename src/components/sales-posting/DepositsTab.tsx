@@ -1,22 +1,70 @@
 import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
-import type { useDepositsCategorizedAsSales } from '@/hooks/useSalesPosting';
+import type { useCardDepositsToCheck, useDepositsCategorizedAsSales } from '@/hooks/useSalesPosting';
 import { formatDateOnly } from '@/lib/dateOnly';
-import { DEPOSIT_STATUS_LABELS } from '@/lib/salesPostingUi';
+import { DEPOSIT_REASON_LABELS, DEPOSIT_STATUS_LABELS } from '@/lib/salesPostingUi';
 import { formatCurrency } from '@/lib/utils';
 
 type DepositRow = NonNullable<ReturnType<typeof useDepositsCategorizedAsSales>['data']>[number];
+type CheckRow = NonNullable<ReturnType<typeof useCardDepositsToCheck>['data']>[number];
+
+const ROW_CLASS =
+  'flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-border/40 bg-background';
 
 interface DepositsTabProps {
   deposits: DepositRow[];
+  toCheck: CheckRow[];
   canEdit: boolean;
   isPosting: boolean;
   onPost: (transactionIds: string[]) => void;
 }
 
-export function DepositsTab({ deposits, canEdit, isPosting, onPost }: Readonly<DepositsTabProps>) {
+/** The lists stop at 90 rows. Tell the person when more rows exist. */
+function MoreRows({ rows }: Readonly<{ rows: { total_count: number }[] }>) {
+  const total = rows[0]?.total_count ?? 0;
+  if (total <= rows.length) return null;
+  return (
+    <p role="status" className="text-[13px] text-muted-foreground">
+      This list shows the newest {rows.length} of {total} deposits.
+    </p>
+  );
+}
+
+function amountsOf(row: CheckRow): string | null {
+  if (row.before_start_amount) return `${formatCurrency(row.before_start_amount)} is for days before the start date`;
+  if (row.expected_amount === null) return null;
+  const expected = `Card sales now: ${formatCurrency(row.expected_amount)}`;
+  return row.posted_amount === null ? expected : `Posted: ${formatCurrency(row.posted_amount)}. ${expected}`;
+}
+
+function DepositsToCheck({ rows }: Readonly<{ rows: CheckRow[] }>) {
+  if (rows.length === 0) return null;
+  return (
+    <section aria-labelledby="deposits-to-check" className="space-y-2">
+      <h2 id="deposits-to-check" className="text-[17px] font-semibold text-foreground">Card deposits to check</h2>
+      <ul className="space-y-2">
+        {rows.map((row) => (
+          <li key={row.bank_transaction_id} className={ROW_CLASS}>
+            <div className="min-w-0">
+              <p className="text-[14px] font-medium text-foreground truncate">{row.description}</p>
+              <p className="text-[13px] text-muted-foreground">
+                {formatDateOnly(row.entry_day, 'MMM d, yyyy')} · {DEPOSIT_REASON_LABELS[row.reason] ?? row.reason}
+              </p>
+              {amountsOf(row) && <p className="text-[13px] text-muted-foreground">{amountsOf(row)}</p>}
+            </div>
+            <span className="text-[14px] font-medium text-foreground shrink-0">{formatCurrency(row.amount)}</span>
+          </li>
+        ))}
+      </ul>
+      <MoreRows rows={rows} />
+    </section>
+  );
+}
+
+export function DepositsTab({ deposits, toCheck, canEdit, isPosting, onPost }: Readonly<DepositsTabProps>) {
   if (deposits.length === 0) {
+    if (toCheck.length > 0) return <DepositsToCheck rows={toCheck} />;
     return (
       <div className="rounded-xl border border-border/40 bg-muted/30 p-8 text-center">
         <p className="text-[14px] font-medium text-foreground">No deposit counts as sales.</p>
@@ -29,6 +77,7 @@ export function DepositsTab({ deposits, canEdit, isPosting, onPost }: Readonly<D
 
   return (
     <div className="space-y-4">
+      <DepositsToCheck rows={toCheck} />
       <p className="text-[13px] text-muted-foreground">
         These deposits are in a sales account, and the register already posted the same sales. Each one counts two times
         until you change it. For a card deposit, open{' '}
@@ -38,7 +87,7 @@ export function DepositsTab({ deposits, canEdit, isPosting, onPost }: Readonly<D
         {deposits.map((row) => (
           <li
             key={row.row_key}
-            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-border/40 bg-background"
+            className={ROW_CLASS}
           >
             <div className="min-w-0">
               <p className="text-[14px] font-medium text-foreground truncate">{row.description}</p>
@@ -63,6 +112,7 @@ export function DepositsTab({ deposits, canEdit, isPosting, onPost }: Readonly<D
           </li>
         ))}
       </ul>
+      <MoreRows rows={deposits} />
     </div>
   );
 }

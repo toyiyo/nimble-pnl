@@ -7,6 +7,7 @@ import { DepositsTab } from '@/components/sales-posting/DepositsTab';
 import { GiftCardAccountPanel } from '@/components/sales-posting/GiftCardAccountPanel';
 import { ImportCheckTab } from '@/components/sales-posting/ImportCheckTab';
 import { SettingsForm } from '@/components/sales-posting/SettingsForm';
+import { SourcesPanel } from '@/components/sales-posting/SourcesPanel';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -16,6 +17,7 @@ import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 import {
+  useCardDepositsToCheck,
   useDepositsCategorizedAsSales,
   useGiftCardAccountPreview,
   useImportCheck,
@@ -24,6 +26,7 @@ import {
   useSalesPostingAccounts,
   useSalesPostingActions,
   useSalesPostingSettings,
+  useSalesPostingSources,
 } from '@/hooks/useSalesPosting';
 import { useToast } from '@/hooks/use-toast';
 import { addDaysToDateStr } from '@/lib/restaurantClock';
@@ -32,7 +35,7 @@ import { DEPOSIT_STATUS_LABELS, needsAPerson } from '@/lib/salesPostingUi';
 const TABS = [
   { id: 'days', label: 'Days' },
   { id: 'accounts', label: 'Accounts' },
-  { id: 'deposits', label: 'Deposits in sales' },
+  { id: 'deposits', label: 'Deposits' },
   { id: 'imports', label: 'Import check' },
   { id: 'settings', label: 'Settings' },
 ] as const;
@@ -58,6 +61,8 @@ export default function SalesPosting() {
   const deposits = useDepositsCategorizedAsSales(restaurantId, isOn && tab === 'deposits');
   // The database function also accepts only the owner.
   const giftCardAccount = useGiftCardAccountPreview(restaurantId, isOn && tab === 'accounts' && role === 'owner');
+  const toCheck = useCardDepositsToCheck(restaurantId, isOn && tab === 'deposits');
+  const sources = useSalesPostingSources(restaurantId, isOn && tab === 'settings');
   const imports = useImportCheck(restaurantId, addDaysToDateStr(today, -365), today, isOn && tab === 'imports');
   const actions = useSalesPostingActions(restaurantId);
 
@@ -189,6 +194,7 @@ export default function SalesPosting() {
                   onAcceptSales={actions.acceptAddedSales.mutate}
                   onApprove={actions.approveDay.mutate}
                   onOpenAccounts={() => setTab('accounts')}
+                  onOpenSources={() => setTab('settings')}
                 />
               </TabState>
             )}
@@ -205,9 +211,10 @@ export default function SalesPosting() {
               </div>
             )}
             {tab === 'deposits' && (
-              <TabState queries={[deposits]}>
+              <TabState queries={[deposits, toCheck]}>
                 <DepositsTab
                   deposits={deposits.data ?? []}
+                  toCheck={toCheck.data ?? []}
                   canEdit={canPost}
                   isPosting={actions.postDeposits.isPending}
                   onPost={postDeposits}
@@ -219,7 +226,19 @@ export default function SalesPosting() {
                 <ImportCheckTab checks={imports.data?.checks ?? []} refunds={imports.data?.refunds ?? []} />
               </TabState>
             )}
-            {tab === 'settings' && settingsForm}
+            {tab === 'settings' && (
+              <div className="space-y-6">
+                {settingsForm}
+                <TabState queries={[sources]}>
+                  <SourcesPanel
+                    sources={sources.data ?? []}
+                    canEdit={canSetUp && canPost}
+                    isSaving={actions.saveSource.isPending}
+                    onSave={actions.saveSource.mutate}
+                  />
+                </TabState>
+              </div>
+            )}
           </div>
         </div>
       )}

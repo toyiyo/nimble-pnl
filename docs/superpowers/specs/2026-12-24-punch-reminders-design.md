@@ -1,6 +1,6 @@
 # Punch reminders, and the software factory that ships them
 
-Date: 2026-12-24. Status: design, revision 1. Branch: `feature/punch-reminders`.
+Date: 2026-12-24. Status: design, revision 2 (after the builder check). Branch: `feature/punch-reminders`.
 Text is STE-aligned (ASD-STE100), not certified.
 
 Each decision has a label. **[Owner]** = the owner said it. **[Proposal]** = a
@@ -29,9 +29,16 @@ lessons become one skill. **[Owner]**
 | Published shifts with a clock-in more than 15 minutes late | 19 |
 | Employees on those shifts with a push subscription | 4 of 17 |
 | Active employees with an email address | 19 of 19 |
+| Punches that the employee made with their own login | 1,048 of 1,090 |
+| Punches from the kiosk | 2 |
+| Published shifts that start with an old open punch (under 16 hours) | 2 of 168 |
 
 The 19 draft cases are all before the restaurant started to publish. Since
 then, each late entry matches a published shift.
+
+In 20 of the late clock-outs, a staff member clocked out late and someone
+changed the time afterwards. So a late entry is the sign of a forgotten
+clock-out.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -76,7 +83,14 @@ Text (English, times in the restaurant time zone):
 To the employee, clock-in
   Did you clock in?
   Your shift started at 4:00 PM. We have no clock-in for you.
+  Clock in when you are at work.
   [Clock in]                                   -> /employee/clock
+
+To the employee, clock-in, with an old punch still open
+  Your last shift is still open
+  Clock out of it, then clock in for your 9:00 AM shift.
+  Ask your manager to correct the last clock-out time.
+  [Open the time clock]                        -> /employee/clock
 
 To the managers, clock-in
   Maria has not clocked in
@@ -93,6 +107,10 @@ To the employee, clock-out
 
 The last text matters. A clock-out from home records the time of the tap, not
 the time that the work ended. The manager must correct it.
+
+**Clock-in from home.** This restaurant has the location check on `warn`. A
+person who is not at work gets a warning, but can still clock in. The reminder
+does not change that rule. The text says "when you are at work".
 
 **Quiet hours do not apply.** Shifts end at night, and the message is about the
 present moment. The trade reminders stop from 22:00 to 08:00; these do not.
@@ -122,6 +140,11 @@ All kinds need these conditions:
 from 2 hours before the start. A person who clocked in and left early gets no
 reminder.
 
+**An old open punch does not count.** A person can forget to clock out at night
+and start again in the morning. The open punch is old when its published shift
+ended more than 60 minutes before this shift starts. The person is then not
+clocked in for this shift. The reminder uses the text for an open punch.
+
 **Clock-out is due** when the person is clocked in, the `clock_in` is before the
 shift end, and no other published shift of that person starts less than 60
 minutes after the end. Back-to-back shifts thus give one reminder, after the
@@ -134,7 +157,8 @@ time is not sent. After an outage, old messages do not go out.
 manager moves the shift time after the message, no second message goes out.
 
 **Offline punches.** `src/utils/offlineQueue.ts` can send a punch late. The
-server cannot know about it, so a wrong reminder is possible. The text says
+server cannot know about it, so a wrong reminder is possible. Only the kiosk
+(`src/pages/KioskMode.tsx`) uses this queue. The text says
 "We have no clock-in for you", which stays true.
 
 **Why not `matchShifts`.** That function pairs punches with shifts for a past
@@ -241,14 +265,24 @@ sets the mode to `off`, fixes the cause and starts the step again.
 
 | Step | Mode | Gate to go on |
 |---|---|---|
-| 1. Replay | none | The rules run on the last 24 days, read-only. Wrong reminders ≤ 5% |
-| 2. Record | `record`, all restaurants | 7 days, 10 records or more, health ≥ 99%, wrong ≤ 5% |
+| 1. Replay | none | The rules run on the last 24 days, read-only. No wrong reminder |
+| 2. Record | `record`, all restaurants | 7 days, 10 records or more, health ≥ 99%, no wrong reminder |
 | 3. Demo | `on`, "Home" only | Each of the 3 messages arrives once with the correct text |
-| 4. First restaurant | `on`, the restaurant with the evidence | 7 days, health ≥ 99%, wrong ≤ 5% |
+| 4. First restaurant | `on`, the restaurant with the evidence | 7 days, health ≥ 99%, no wrong reminder |
 | 5. All | `on`, null row | The SLO stays in budget for 28 days |
 
-"Wrong" means that a punch entered later shows that the person had already
-clocked in or out before the reminder.
+"Wrong" means that the person had already punched before the reminder, and the
+server did not know it. Only a kiosk punch that arrived late from the offline
+queue proves this. These punches do not prove it:
+
+- A punch that a manager entered or changed later. It is a correction, so the
+  reminder was right.
+- A late punch by the employee. The reminder was right.
+
+A manager can also enter a punch that the person could not make. That reminder
+counts as "not known". Claude lists these cases in the demo. The volume is about
+14 each week, so a percentage has no use here. One wrong reminder stops the
+release until Claude finds the cause.
 
 A mode change is a small migration in a PR. The repository then shows each
 change, and a cloud session can do it with no database write access. Claude also
@@ -276,17 +310,35 @@ threads are closed, the migration only adds, and the new behavior is `off`.
 Claude asks the owner about anything that deletes data, changes money, payroll
 or access rules, or costs money.
 
+GitHub cannot check these rules itself. So the factory adds one mandatory check,
+`factory-gate`. It runs from the `main` version of its workflow, so a PR cannot
+change it. It fails when a migration deletes or changes data, when a new
+`feature_releases` row is not `off` or `record`, or when the PR touches the
+payroll, access or money paths. A later PR that changes a mode to `on` must
+contain the result of the gate in section 7. A PR that fails `factory-gate`
+waits for the owner.
+
+**Access.** The gates need read access to production data. In this session,
+Claude has it. A cloud session needs the same read-only Supabase connection.
+This is not verified. Check it before stage 6. If it is not available, add the
+gate numbers to a private report endpoint.
+
 ### What the owner must do once
 
 1. Approve the merge rules for `main`. Today `main` needs 1 review and no green
    check. The proposal is: checks become mandatory, and a PR that obeys the merge
-   rules does not need a human review. Claude asks before the first merge.
-2. Approve a test employee and test shifts on "Home". Claude asks before step 3.
+   rules does not need a human review. `factory-gate` replaces the review. Claude asks
+   before the first merge.
+2. Approve a test employee and test shifts on "Home". The test employee uses the
+   email and the phone of the owner, so the owner receives the 3 messages. That
+   is the demo. Claude asks before step 3.
 
 ## 9. Left to the builder
 
 - File and column details that section 6 does not fix.
 - The exact email layout. Use the trade reminder email as the base.
 - Whether the health endpoint needs a rate limit in addition to the cache.
-- **Check first:** the Grafana connection can create a Synthetic Monitoring check
-  and an SLO. This is not verified. If it cannot, stop and report it.
+- **Check first:** the Synthetic Monitoring check. The Grafana account has the
+  permission to create an SLO and a check. But Grafana refused the read of the
+  check list through the data source proxy. Nothing is created yet. Try the other
+  API routes. If all of them refuse, the owner creates this one check by hand.

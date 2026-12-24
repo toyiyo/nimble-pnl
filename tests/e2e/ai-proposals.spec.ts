@@ -21,7 +21,7 @@ async function seed(restaurantId: string) {
   }).select('id').single();
   if (bankError) throw bankError;
 
-  const names = ['SAMPLE PRODUCE 1', 'DEMO LINEN 1', 'DEMO LINEN 2', 'UNKNOWN DEPOSIT'];
+  const names = ['SAMPLE PRODUCE 1', 'DEMO LINEN 1', 'DEMO LINEN 2', 'UNKNOWN DEPOSIT', 'DEMO LENDER'];
   const { error: txnError } = await db.from('bank_transactions').insert(names.map((description, i) => ({
     restaurant_id: restaurantId, connected_bank_id: bank.id, stripe_transaction_id: `test-${crypto.randomUUID()}`,
     description, amount: description === 'UNKNOWN DEPOSIT' ? 500 : -(50 + i), transaction_date: new Date().toISOString(),
@@ -35,11 +35,13 @@ async function seed(restaurantId: string) {
     transaction_id: line.id, source: 'ai', fingerprint: line.fingerprint, confidence: 'low', similar_ids: [],
     ...(line.description === 'UNKNOWN DEPOSIT'
       ? { action: 'ask', reason: 'Is this deposit a loan or a transfer?' }
+      : line.description === 'DEMO LENDER'
+      ? { action: 'ask', candidate_kind: 'loan', reason: 'A loan payment also has interest.' }
       : { action: 'categorize', account_id: account('Food Cost'), reason: 'A vendor of food.' }),
   }));
   const { data: saved, error: saveError } = await db.rpc('save_bank_proposals', { p_restaurant_id: restaurantId, p_proposals: proposals });
   if (saveError) throw saveError;
-  expect(saved).toBe(4);
+  expect(saved).toBe(5);
   return { linen: lines.filter((line) => line.description.startsWith('DEMO LINEN')).map((line) => line.id), supplies: account('Kitchen Supplies') };
 }
 
@@ -56,6 +58,13 @@ test('accept, undo and create a rule from suggestions', async ({ page }) => {
   await openMenu(page, 'UNKNOWN DEPOSIT');
   await expect(page.getByRole('menuitem', { name: 'Edit' })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Accept Suggestion' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menuitem')).toHaveCount(0);
+
+  // A loan payment has a link to the loan screen.
+  await openMenu(page, 'DEMO LENDER');
+  await page.getByRole('menuitem', { name: 'Edit' }).click();
+  await expect(page.getByRole('link', { name: 'Open Assets, then Loans' })).toHaveAttribute('href', '/assets');
   await page.keyboard.press('Escape');
 
   // Accept.

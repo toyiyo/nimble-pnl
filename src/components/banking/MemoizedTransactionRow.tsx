@@ -286,7 +286,8 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
 
       {/* Actions column */}
       <div className={COLUMN_WIDTHS.actions}>
-        <DropdownMenu>
+        {/* Not modal: a dialog that opens from a modal menu leaves the page with no clicks. */}
+        <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button size="sm" variant="ghost" className="h-8 w-8 p-0" aria-label="Transaction actions">
               <MoreVertical className="h-4 w-4" />

@@ -1,6 +1,6 @@
 -- The transfer and match steps of the proposals: docs/accounting/packages/10-ai.md. Invented data only.
 BEGIN;
-SELECT plan(52);
+SELECT plan(51);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('97000000-0000-0000-0000-000000000001', 'aitransfer-owner@example.com');
 INSERT INTO restaurants (id, name, timezone) VALUES ('97000000-0000-0000-0000-0000000000a1', 'AI Transfer', 'America/Chicago');

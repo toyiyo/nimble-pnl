@@ -15,7 +15,7 @@ DECLARE
   v_line       record;
   v_parts      jsonb;
   v_proposal   bank_transaction_proposals%ROWTYPE;
-  v_pairs      uuid[] := '{}';
+  v_before     uuid[] := '{}';  -- lines that an earlier step takes
   v_applied    integer := 0;
 BEGIN
   IF p_batch_limit IS NULL OR p_batch_limit < 1 THEN
@@ -54,10 +54,12 @@ BEGIN
   PERFORM ledger_lock_bank_lines(v_batch);
 
   IF cardinality(v_batch) > 0 THEN
-    SELECT COALESCE(array_agg(x.line_id), '{}') INTO v_pairs
-    FROM suggest_bank_transfers(p_restaurant_id, 1000) s
-    CROSS JOIN LATERAL (VALUES (s.outflow_id), (s.inflow_id)) x(line_id)
-    WHERE s.other_choices = 0;
+    SELECT COALESCE(array_agg(x.line_id), '{}') INTO v_before
+    FROM (
+      SELECT unnest(ARRAY[outflow_id, inflow_id]) AS line_id
+      FROM suggest_bank_transfers(p_restaurant_id, 1000) WHERE other_choices = 0
+      UNION ALL
+      SELECT line_id FROM bank_open_expense_matches(p_restaurant_id) WHERE is_exact) x;
   END IF;
 
   FOR v_line IN
@@ -67,8 +69,9 @@ BEGIN
     JOIN categorization_rules cr ON cr.id = m.rule_id
     -- A transfer or a zero line has nothing to categorize.
     WHERE bt.id = ANY (v_batch) AND bt.amount <> 0 AND NOT bt.is_transfer
-      -- The step "exact transfer" comes before the rules. A person accepts it.
-      AND NOT bt.id = ANY (v_pairs)
+      -- An exact transfer and an exact open expense come before the rules. A
+      -- person accepts them.
+      AND NOT bt.id = ANY (v_before)
     ORDER BY bt.transaction_date DESC
   LOOP
     BEGIN
@@ -80,6 +83,18 @@ BEGIN
         END IF;
       END IF;
 
+      -- LG008 also stops this posting. The proposal sends the person to the loan screen.
+      IF EXISTS (
+        SELECT 1 FROM (SELECT v_line.category_id AS id WHERE NOT v_line.is_split_rule
+                       UNION ALL SELECT (part->>'account_id')::uuid FROM jsonb_array_elements(v_parts) part) used
+        WHERE ledger_account_is_loan(used.id)) THEN
+        PERFORM save_bank_proposals(p_restaurant_id, jsonb_build_array(jsonb_build_object(
+          'transaction_id', v_line.id, 'source', 'rule', 'action', 'ask', 'candidate_kind', 'loan', 'rule_id', v_line.rule_id,
+          'confidence', 'low', 'fingerprint', bank_txn_fingerprint(v_line.txn),
+          'reason', format('The rule "%s" uses a loan account. A loan payment also has interest. Record it on the loan screen.', v_line.rule_name))));
+        CONTINUE;
+      END IF;
+
       IF v_user IS NULL AND NOT v_line.auto_apply THEN
         PERFORM save_bank_proposals(p_restaurant_id, jsonb_build_array(jsonb_build_object(
           'transaction_id', v_line.id, 'source', 'rule', 'action', CASE WHEN v_line.is_split_rule THEN 'split' ELSE 'categorize' END,
@@ -88,8 +103,9 @@ BEGIN
         CONTINUE;
       END IF;
 
-      UPDATE bank_transaction_proposals SET status = 'superseded', decided_at = now()
-      WHERE transaction_id = v_line.id AND status = 'pending';
+      UPDATE bank_transaction_proposals
+      SET status = CASE status WHEN 'posted' THEN 'undone' ELSE 'superseded' END, decided_at = now()
+      WHERE transaction_id = v_line.id AND status IN ('pending', 'posted');
       INSERT INTO bank_transaction_proposals (
         restaurant_id, transaction_id, source, action, account_id, split_lines, rule_id, confidence, reason,
         fingerprint, vendor_key, direction, status, prior, decided_by, decided_at)

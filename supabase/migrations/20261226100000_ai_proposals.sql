@@ -9,10 +9,28 @@
 -- 1. The accounts that AI and rules cannot use
 -- ---------------------------------------------------------------------------
 
+-- A loan payment has principal and interest. A posting of the full amount to the
+-- loan account hides the interest, so only the loan screen or a person posts it.
+CREATE FUNCTION public.ledger_account_is_loan(p_account_id uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_used boolean := false;
+BEGIN
+  IF EXISTS (SELECT 1 FROM chart_of_accounts WHERE id = p_account_id AND account_subtype = 'loan') THEN
+    RETURN true;
+  END IF;
+  -- Package 8 makes this table. Its migrations can run after this one.
+  IF to_regclass('public.loans') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM public.loans WHERE liability_account_id = $1)' INTO v_used USING p_account_id;
+  END IF;
+  RETURN v_used;
+END $$;
+
 CREATE FUNCTION public.ledger_account_needs_person(p_account_id uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT COALESCE((
     SELECT coa.account_type = 'equity'
+        OR (coa.account_type = 'liability' AND ledger_account_is_loan(coa.id))
         OR COALESCE(coa.account_subtype = 'accumulated_depreciation', false)
         OR EXISTS (
           SELECT 1 FROM ledger_account_roles r
@@ -45,11 +63,27 @@ BEGIN
   SELECT * INTO v_entry FROM journal_entries WHERE id = NEW.journal_entry_id;
   -- A reversal always passes. Undo must work.
   IF v_entry.entry_source IN ('ai', 'rule') AND v_entry.reverses_entry_id IS NULL
-     AND ledger_automation_blocked(v_entry.reference_type, NEW.account_id) THEN
+     AND ledger_automation_blocked(v_entry.reference_type, NEW.account_id)
+     AND NOT ledger_is_same_posting(v_entry, NEW) THEN
     RAISE EXCEPTION 'A person must pick this account' USING ERRCODE = 'LG008';
   END IF;
   RETURN NEW;
 END $$;
+
+-- True when a job posts a line of an entry again, for example with a new brand.
+-- The old entry of the same record has the same account and amount, and the same
+-- transaction reversed it. This places nothing new.
+CREATE FUNCTION public.ledger_is_same_posting(p_entry public.journal_entries, p_line public.journal_entry_lines)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT p_entry.entry_source = 'rule' AND EXISTS (
+    SELECT 1 FROM journal_entries old
+    JOIN journal_entries reversal ON reversal.id = old.reversed_by_entry_id AND reversal.created_at = now()
+    JOIN journal_entry_lines l ON l.journal_entry_id = old.id
+    WHERE old.restaurant_id = p_entry.restaurant_id AND old.reference_type = p_entry.reference_type
+      AND old.reference_id = p_entry.reference_id AND old.reference_key = p_entry.reference_key
+      AND l.account_id = p_line.account_id AND l.debit_amount = COALESCE(p_line.debit_amount, 0)
+      AND l.credit_amount = COALESCE(p_line.credit_amount, 0));
+$$;
 
 -- An accepted transfer needs the account with the role transfer_clearing.
 CREATE FUNCTION public.ledger_automation_blocked(p_reference_type text, p_account_id uuid)
@@ -103,6 +137,7 @@ CREATE TABLE public.bank_transaction_proposals (
   similar_ids       uuid[] NOT NULL DEFAULT '{}' CHECK (cardinality(similar_ids) <= 3),
   model             text,
   fingerprint       text NOT NULL,
+  candidate_fingerprint text,  -- the other bank line of a transfer
   vendor_key        text,
   direction         text NOT NULL CHECK (direction IN ('debit', 'credit')),
   -- pending; posted: accepted, or a rule posted it; agreed: a person picked the
@@ -111,6 +146,7 @@ CREATE TABLE public.bank_transaction_proposals (
     CHECK (status IN ('pending', 'posted', 'agreed', 'corrected', 'superseded', 'undone')),
   chosen_account_id uuid,
   prior             jsonb,   -- the line before the posting, for undo
+  journal_entry_id  uuid REFERENCES public.journal_entries(id) ON DELETE SET NULL,  -- the entry of the posting
   decided_by        uuid,    -- NULL: a rule posted it with no approval
   decided_at        timestamptz,
   created_at        timestamptz NOT NULL DEFAULT now(),
@@ -127,6 +163,7 @@ CREATE INDEX idx_bank_transaction_proposals_restaurant ON public.bank_transactio
 CREATE INDEX idx_bank_transaction_proposals_transaction ON public.bank_transaction_proposals (transaction_id);
 CREATE INDEX idx_bank_transaction_proposals_account ON public.bank_transaction_proposals (account_id);
 CREATE INDEX idx_bank_transaction_proposals_chosen ON public.bank_transaction_proposals (chosen_account_id);
+CREATE INDEX idx_bank_transaction_proposals_entry ON public.bank_transaction_proposals (journal_entry_id);
 CREATE INDEX idx_bank_transaction_proposals_rule ON public.bank_transaction_proposals (rule_id);
 CREATE INDEX idx_bank_transaction_proposals_corrected
   ON public.bank_transaction_proposals (restaurant_id, vendor_key, direction, decided_at DESC) WHERE status = 'corrected';
@@ -206,6 +243,37 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
       AND coa.account_name NOT IN ('Uncategorized Expense', 'Uncategorized Income')
       AND NOT ledger_account_needs_person(coa.id)
       AND NOT EXISTS (SELECT 1 FROM connected_banks cb WHERE cb.ledger_account_id = coa.id));
+$$;
+
+-- True when a transfer can take the line without the loss of an earlier choice.
+CREATE FUNCTION public.bank_txn_is_free(p_txn public.bank_transactions)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT bank_txn_is_open(p_txn) AND NOT p_txn.is_categorized
+     AND NOT EXISTS (SELECT 1 FROM ledger_bank_line_entries(p_txn.restaurant_id, p_txn.id, p_txn.transfer_pair_id));
+$$;
+
+-- The open expenses with the same amount as an open bank line. An exact match has
+-- a similar name, or a date in the same 7 days. The AI context and the rule sweep
+-- use this one definition. An expense with no category posts nothing, so a person
+-- matches it.
+CREATE FUNCTION public.bank_open_expense_matches(p_restaurant_id uuid)
+RETURNS TABLE (line_id uuid, expense_id uuid, vendor_name text, issue_date date, amount numeric, is_exact boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT bt.id, po.id, po.vendor_name, po.issue_date, po.amount,
+         COALESCE(abs(d.day - po.issue_date) <= 7
+           OR vendor_text_match(po.vendor_name, bt.merchant_name)
+           OR vendor_text_match(po.vendor_name, bt.description), false)
+  FROM pending_outflows po
+  JOIN restaurants r ON r.id = po.restaurant_id
+  JOIN bank_transactions bt ON bt.restaurant_id = po.restaurant_id AND bt.amount = -po.amount
+   AND bt.transaction_date BETWEEN po.issue_date - interval '32 days' AND po.issue_date + interval '32 days'
+  CROSS JOIN LATERAL (SELECT bank_txn_entry_day(bt.transaction_date, r.timezone) AS day) d
+  WHERE po.restaurant_id = p_restaurant_id
+    AND po.status IN ('pending', 'stale_30', 'stale_60', 'stale_90')
+    AND po.linked_bank_transaction_id IS NULL AND po.category_id IS NOT NULL AND po.amount > 0
+    AND abs(d.day - po.issue_date) <= 30
+    AND bank_txn_is_open(bt)
+    AND NOT EXISTS (SELECT 1 FROM pending_outflows linked WHERE linked.linked_bank_transaction_id = bt.id);
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -311,6 +379,7 @@ BEGIN
       'id', coa.id, 'code', coa.account_code, 'name', coa.account_name, 'type', coa.account_type,
       'description', coa.description, 'brand', (SELECT name FROM ledger_segments WHERE id = coa.default_segment_id),
       'needsPerson', ledger_account_needs_person(coa.id),
+      'isLoan', coa.account_type = 'liability' AND ledger_account_is_loan(coa.id),
       'isBank', EXISTS (SELECT 1 FROM connected_banks cb WHERE cb.ledger_account_id = coa.id))
     ORDER BY coa.account_code), '[]')
     INTO v_accounts
@@ -344,6 +413,11 @@ BEGIN
     UNION ALL
     SELECT inflow_id, jsonb_build_object('id', outflow_id, 'amount', -amount, 'date', outflow_date,
                                          'bankName', outflow_bank, 'exact', is_exact) FROM pair
+  ), item AS (
+    SELECT line_id, jsonb_agg(jsonb_build_object(
+        'id', expense_id, 'kind', 'pending_outflow', 'amount', m.amount, 'date', issue_date,
+        'name', vendor_name, 'exact', is_exact) ORDER BY is_exact DESC, issue_date DESC, expense_id) AS items
+    FROM bank_open_expense_matches(p_restaurant_id) m GROUP BY line_id
   ), past AS MATERIALIZED (
     SELECT v.vendor_key, v.money_in, h.id, h.description, h.amount, h.connected_bank_id,
            bank_txn_entry_day(h.transaction_date, v_timezone) AS day,
@@ -382,12 +456,11 @@ BEGIN
       'id', o.id, 'date', bank_txn_entry_day(o.transaction_date, v_timezone), 'amount', (o.txn).amount,
       'description', (o.txn).description, 'merchantName', (o.txn).merchant_name,
       'bankId', cb.id, 'bankName', concat_ws(' ', cb.institution_name, cb.account_mask),
-      -- A line has a brand only when the user chose one. The open items come from
-      -- suggest_pending_outflow_matches, which the edge function calls as the user.
+      -- A line has a brand only when the user chose one.
       'brand', (SELECT s.name FROM ledger_segment_choices ch JOIN ledger_segments s ON s.id = ch.segment_id
                 WHERE ch.transaction_id = o.id AND ch.account_id IS NULL),
       'transfers', COALESCE((SELECT jsonb_agg(t.other) FROM transfer t WHERE t.line_id = o.id), '[]'),
-      'openItems', '[]'::jsonb,
+      'openItems', COALESCE((SELECT item.items FROM item WHERE item.line_id = o.id), '[]'),
       'rule', (
         SELECT jsonb_build_object('id', m.rule_id, 'name', m.rule_name, 'accountId', m.category_id, 'splitLines', (
             SELECT jsonb_agg(jsonb_build_object('accountId', s->'account_id', 'amount', s->'amount'))
@@ -417,66 +490,76 @@ END $$;
 CREATE FUNCTION public.save_bank_proposals(p_restaurant_id uuid, p_proposals jsonb, p_model text DEFAULT NULL)
 RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
+  v_json  jsonb;
   v_item  record;
   v_txn   bank_transactions%ROWTYPE;
+  v_other text;  -- the fingerprint of the other line of a transfer
   v_ok    boolean;
   v_count integer := 0;
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id);
-  FOR v_item IN
-    SELECT DISTINCT ON (x.transaction_id) x.*
-    FROM jsonb_to_recordset(p_proposals) AS x(
-      transaction_id uuid, source text, action text, account_id uuid, split_lines jsonb, candidate_id uuid,
-      candidate_kind text, rule_id uuid, confidence text, agree integer, total integer, reason text,
-      similar_ids uuid[], fingerprint text)
-    ORDER BY x.transaction_id
+  FOR v_json IN
+    SELECT DISTINCT ON (x->>'transaction_id') x FROM jsonb_array_elements(p_proposals) x
+    ORDER BY x->>'transaction_id'
   LOOP
-    SELECT * INTO v_txn FROM bank_transactions
-    WHERE id = v_item.transaction_id AND restaurant_id = p_restaurant_id FOR UPDATE;
-    CONTINUE WHEN v_txn.id IS NULL OR v_txn.automation_hold OR NOT bank_txn_is_open(v_txn)
-      OR v_item.fingerprint IS DISTINCT FROM bank_txn_fingerprint(v_txn);
+    -- One bad line must not stop the others.
+    BEGIN
+      SELECT * INTO v_item FROM jsonb_to_record(v_json) AS x(
+        transaction_id uuid, source text, action text, account_id uuid, split_lines jsonb, candidate_id uuid,
+        candidate_kind text, rule_id uuid, confidence text, agree integer, total integer, reason text,
+        similar_ids uuid[], fingerprint text);
+      SELECT * INTO v_txn FROM bank_transactions
+      WHERE id = v_item.transaction_id AND restaurant_id = p_restaurant_id FOR UPDATE;
+      CONTINUE WHEN v_txn.id IS NULL OR v_txn.automation_hold OR NOT bank_txn_is_open(v_txn)
+        OR v_item.fingerprint IS DISTINCT FROM bank_txn_fingerprint(v_txn);
 
-    v_ok := CASE v_item.action
-      WHEN 'categorize' THEN ledger_account_can_be_proposed(p_restaurant_id, v_item.account_id)
-      WHEN 'split' THEN (
-        SELECT count(*) >= 2 AND sum(s.amount) = abs(v_txn.amount) AND bool_and(COALESCE(s.amount, 0) > 0)
-           AND bool_and(ledger_account_can_be_proposed(p_restaurant_id, s.account_id))
-        FROM jsonb_to_recordset(v_item.split_lines) AS s(account_id uuid, amount numeric))
-      WHEN 'match' THEN v_item.candidate_kind = 'pending_outflow' AND EXISTS (
-        SELECT 1 FROM pending_outflows po
-        WHERE po.id = v_item.candidate_id AND po.restaurant_id = p_restaurant_id
-          -- With no category the match posts nothing, so a person does it.
-          AND po.linked_bank_transaction_id IS NULL AND po.category_id IS NOT NULL AND po.amount = -v_txn.amount)
-      WHEN 'transfer' THEN EXISTS (
-        SELECT 1 FROM bank_transactions other
-        WHERE other.id = v_item.candidate_id AND other.restaurant_id = p_restaurant_id
-          AND other.amount = -v_txn.amount AND bank_txn_is_open(other))
-      WHEN 'ask' THEN true
-      ELSE false END;
-    CONTINUE WHEN v_ok IS NOT TRUE;
+      SELECT bank_txn_fingerprint(other) INTO v_other FROM bank_transactions other
+      WHERE v_item.action = 'transfer' AND other.id = v_item.candidate_id AND other.restaurant_id = p_restaurant_id
+        AND other.amount = -v_txn.amount AND bank_txn_is_free(other);
+      v_ok := CASE v_item.action
+        WHEN 'categorize' THEN ledger_account_can_be_proposed(p_restaurant_id, v_item.account_id)
+        WHEN 'split' THEN (
+          SELECT count(*) >= 2 AND sum(s.amount) = abs(v_txn.amount) AND bool_and(COALESCE(s.amount, 0) > 0)
+             AND bool_and(ledger_account_can_be_proposed(p_restaurant_id, s.account_id))
+          FROM jsonb_to_recordset(v_item.split_lines) AS s(account_id uuid, amount numeric))
+        WHEN 'match' THEN v_item.candidate_kind = 'pending_outflow' AND EXISTS (
+          SELECT 1 FROM pending_outflows po
+          WHERE po.id = v_item.candidate_id AND po.restaurant_id = p_restaurant_id
+            -- With no category the match posts nothing, so a person does it.
+            AND po.linked_bank_transaction_id IS NULL AND po.category_id IS NOT NULL AND po.amount = -v_txn.amount)
+        WHEN 'transfer' THEN v_other IS NOT NULL AND bank_txn_is_free(v_txn)
+        WHEN 'ask' THEN true
+        ELSE false END;
+      CONTINUE WHEN v_ok IS NOT TRUE;
 
-    UPDATE bank_transaction_proposals SET status = 'superseded', decided_at = now()
-    WHERE transaction_id = v_txn.id AND status = 'pending';
-    INSERT INTO bank_transaction_proposals (
-      restaurant_id, transaction_id, source, action, account_id, split_lines, candidate_id, candidate_kind, rule_id,
-      confidence, agree_count, total_count, reason, similar_ids, model, fingerprint, vendor_key, direction)
-    VALUES (
-      p_restaurant_id, v_txn.id, v_item.source, v_item.action,
-      CASE WHEN v_item.action = 'categorize' THEN v_item.account_id END,
-      CASE WHEN v_item.action = 'split' THEN v_item.split_lines END,
-      CASE WHEN v_item.action IN ('match', 'transfer') THEN v_item.candidate_id END, v_item.candidate_kind,
-      (SELECT id FROM categorization_rules WHERE id = v_item.rule_id AND restaurant_id = p_restaurant_id),
-      v_item.confidence, COALESCE(v_item.agree, 0), COALESCE(v_item.total, 0), left(COALESCE(v_item.reason, ''), 300),
-      ARRAY(SELECT id FROM bank_transactions WHERE id = ANY (v_item.similar_ids) AND restaurant_id = p_restaurant_id LIMIT 3),
-      p_model, v_item.fingerprint, bank_vendor_key(v_txn.merchant_name, v_txn.description),
-      CASE WHEN v_txn.amount > 0 THEN 'credit' ELSE 'debit' END);
+      -- The line is open, so a live 'posted' proposal has no posting now. The next
+      -- insert would raise a duplicate key error.
+      UPDATE bank_transaction_proposals
+      SET status = CASE status WHEN 'posted' THEN 'undone' ELSE 'superseded' END, decided_at = now()
+      WHERE transaction_id = v_txn.id AND status IN ('pending', 'posted');
+      INSERT INTO bank_transaction_proposals (
+        restaurant_id, transaction_id, source, action, account_id, split_lines, candidate_id, candidate_kind, rule_id,
+        confidence, agree_count, total_count, reason, similar_ids, model, fingerprint, candidate_fingerprint, vendor_key, direction)
+      VALUES (
+        p_restaurant_id, v_txn.id, v_item.source, v_item.action,
+        CASE WHEN v_item.action = 'categorize' THEN v_item.account_id END,
+        CASE WHEN v_item.action = 'split' THEN v_item.split_lines END,
+        CASE WHEN v_item.action IN ('match', 'transfer') THEN v_item.candidate_id END, v_item.candidate_kind,
+        (SELECT id FROM categorization_rules WHERE id = v_item.rule_id AND restaurant_id = p_restaurant_id),
+        v_item.confidence, COALESCE(v_item.agree, 0), COALESCE(v_item.total, 0), left(COALESCE(v_item.reason, ''), 300),
+        ARRAY(SELECT id FROM bank_transactions WHERE id = ANY (v_item.similar_ids) AND restaurant_id = p_restaurant_id LIMIT 3),
+        p_model, v_item.fingerprint, v_other, bank_vendor_key(v_txn.merchant_name, v_txn.description),
+        CASE WHEN v_txn.amount > 0 THEN 'credit' ELSE 'debit' END);
 
-    -- The transaction list reads these columns.
-    UPDATE bank_transactions
-    SET suggested_category_id = CASE WHEN v_item.action = 'categorize' THEN v_item.account_id END,
-        ai_confidence = v_item.confidence, ai_reasoning = left(v_item.reason, 300)
-    WHERE id = v_txn.id;
-    v_count := v_count + 1;
+      -- The transaction list reads these columns.
+      UPDATE bank_transactions
+      SET suggested_category_id = CASE WHEN v_item.action = 'categorize' THEN v_item.account_id END,
+          ai_confidence = v_item.confidence, ai_reasoning = left(v_item.reason, 300)
+      WHERE id = v_txn.id;
+      v_count := v_count + 1;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'The proposal for the line % was not saved: %', v_json->>'transaction_id', SQLERRM;
+    END;
   END LOOP;
   RETURN v_count;
 END $$;
@@ -488,6 +571,53 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path TO 'pg_catalog' AS $$
     'category_id', p_txn.category_id, 'is_categorized', p_txn.is_categorized, 'is_split', p_txn.is_split,
     'supplier_id', p_txn.supplier_id, 'notes', p_txn.notes);
 $$;
+
+-- Keep the entry of a posting. A proposal with no entry must not be live: it
+-- blocks each later proposal for the line.
+CREATE FUNCTION public.record_proposal_entry(p_proposal_id uuid, p_entry_id uuid)
+RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  IF p_entry_id IS NULL THEN
+    RAISE EXCEPTION 'The suggestion made no journal entry. Place this transaction by hand' USING ERRCODE = 'LG009';
+  END IF;
+  UPDATE bank_transaction_proposals SET journal_entry_id = p_entry_id WHERE id = p_proposal_id;
+END $$;
+
+-- True while the ledger still has the posting of the proposal: the stored entry,
+-- or a new entry with the same accounts and amounts (a brand change, a bank
+-- repair). False when a person posted something else on one of the lines.
+CREATE FUNCTION public.proposal_posting_is_active(
+  p_proposal public.bank_transaction_proposals, p_txn public.bank_transactions)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_active uuid[];
+  v_type   text;
+BEGIN
+  SELECT array_agg(e.entry_id), min(e.reference_type) INTO v_active, v_type
+  FROM ledger_bank_line_entries(p_txn.restaurant_id, p_txn.id, p_txn.transfer_pair_id) e;
+  IF p_proposal.journal_entry_id IS NULL OR cardinality(v_active) IS DISTINCT FROM 1 THEN
+    RETURN false;
+  END IF;
+  IF p_proposal.action = 'transfer' THEN
+    RETURN v_type = 'bank_transfer' AND EXISTS (
+      SELECT 1 FROM bank_transactions other
+      WHERE other.id = p_proposal.candidate_id AND other.id = p_txn.transfer_pair_id
+        AND other.transfer_pair_id = p_txn.id AND other.is_transfer);
+  END IF;
+  RETURN v_active[1] = p_proposal.journal_entry_id OR NOT EXISTS (
+    WITH part AS (
+      -- Ignore the bank side: a repair can move it to a different bank account.
+      SELECT l.journal_entry_id AS entry, l.account_id, l.debit_amount, l.credit_amount
+      FROM journal_entry_lines l
+      WHERE l.journal_entry_id IN (v_active[1], p_proposal.journal_entry_id)
+        AND NOT (l.debit_amount = greatest(p_txn.amount, 0) AND l.credit_amount = greatest(-p_txn.amount, 0))
+    ), old AS (
+      SELECT account_id, debit_amount, credit_amount FROM part WHERE entry = p_proposal.journal_entry_id
+    ), new AS (
+      SELECT account_id, debit_amount, credit_amount FROM part WHERE entry = v_active[1]
+    )
+    (TABLE old EXCEPT ALL TABLE new) UNION ALL (TABLE new EXCEPT ALL TABLE old));
+END $$;
 
 -- Post a proposal of the kind categorize or split. The caller holds the row
 -- lock, did the checks, and set the status. The source is a constant of the caller.
@@ -512,6 +642,7 @@ BEGIN
   FROM categorization_rules r
   WHERE bt.id = p_proposal.transaction_id AND r.id = p_proposal.rule_id
     AND bt.supplier_id IS NULL AND r.supplier_id IS NOT NULL;
+  PERFORM record_proposal_entry(p_proposal.id, v_entry);
   RETURN v_entry;
 END $$;
 
@@ -571,6 +702,13 @@ BEGIN
      OR v_proposal.fingerprint <> bank_txn_fingerprint(v_txn) THEN
     RAISE EXCEPTION 'This transaction changed after the suggestion. Refresh the list' USING ERRCODE = 'LG009';
   END IF;
+  -- A transfer replaces the entry of each line, so both lines must have none.
+  IF v_proposal.action = 'transfer' AND NOT (bank_txn_is_free(v_txn) AND EXISTS (
+    SELECT 1 FROM bank_transactions other
+    WHERE other.id = v_proposal.candidate_id AND bank_txn_is_free(other)
+      AND bank_txn_fingerprint(other) = v_proposal.candidate_fingerprint)) THEN
+    RAISE EXCEPTION 'The other side of this transfer changed after the suggestion. Refresh the list' USING ERRCODE = 'LG009';
+  END IF;
   IF v_proposal.action = 'ask' THEN
     RAISE EXCEPTION 'This transaction needs your choice of an account' USING ERRCODE = 'LG008';
   END IF;
@@ -586,6 +724,7 @@ BEGIN
   WHERE id = p_proposal_id;
   IF v_proposal.action = 'transfer' THEN
     v_entry := (accept_bank_transfer(v_txn.id, v_proposal.candidate_id)->>'journal_entry_id')::uuid;
+    PERFORM record_proposal_entry(p_proposal_id, v_entry);
   ELSIF v_proposal.action = 'match' THEN
     v_match := confirm_pending_outflow_match(v_proposal.candidate_id, v_txn.id);
     -- An error returns the proposal to pending. The expense changed after it.
@@ -596,6 +735,7 @@ BEGIN
       RAISE EXCEPTION 'The expense has no category. Match it by hand' USING ERRCODE = 'LG009';
     END IF;
     SELECT entry_id INTO v_entry FROM ledger_bank_line_entries(v_proposal.restaurant_id, v_txn.id) LIMIT 1;
+    PERFORM record_proposal_entry(p_proposal_id, v_entry);
   ELSE
     v_entry := post_bank_proposal(v_proposal);
   END IF;
@@ -620,8 +760,9 @@ BEGIN
 
   SELECT * INTO v_txn FROM bank_transactions WHERE id = v_proposal.transaction_id FOR UPDATE;
   SELECT * INTO v_proposal FROM bank_transaction_proposals WHERE id = p_proposal_id FOR UPDATE;
-  -- A change of the split parts does not change the line, so compare the parts.
-  IF v_txn.id IS NULL OR v_proposal.status <> 'posted'
+  -- The status alone is not sufficient: a loan payment or a split can keep it. A
+  -- change of the split parts does not always change the entry, so compare both.
+  IF v_txn.id IS NULL OR v_proposal.status <> 'posted' OR NOT proposal_posting_is_active(v_proposal, v_txn)
      OR (v_proposal.action = 'split' AND NOT bank_splits_match(v_txn.id, v_proposal.split_lines)) THEN
     RAISE EXCEPTION 'This transaction changed after the posting. Refresh the list' USING ERRCODE = 'LG009';
   END IF;
@@ -634,8 +775,8 @@ BEGIN
   v_prior := (v_proposal.prior->>'category_id')::uuid;
   BEGIN
     IF v_proposal.action = 'transfer' THEN
+      -- The trigger bank_transactions_hold sets the hold on both lines.
       PERFORM undo_bank_transfer(v_txn.id, 'Undo of an accepted suggestion');
-      UPDATE bank_transactions SET automation_hold = true WHERE id = v_proposal.candidate_id;
     ELSE
       IF v_proposal.action = 'match' AND EXISTS (
         SELECT 1 FROM pending_outflows WHERE id = v_proposal.candidate_id AND linked_bank_transaction_id = v_txn.id) THEN
@@ -749,7 +890,8 @@ BEGIN
     WHEN 'categorize' THEN NOT NEW.is_split AND NOT NEW.is_transfer AND NEW.category_id IS NOT DISTINCT FROM v_proposal.account_id
     WHEN 'split' THEN NEW.is_split AND bank_splits_match(NEW.id, v_proposal.split_lines)
     WHEN 'transfer' THEN NEW.is_transfer
-    WHEN 'match' THEN v_proposal.status = 'posted'
+    WHEN 'match' THEN NOT NEW.is_split AND NOT NEW.is_transfer AND NEW.category_id IS NOT DISTINCT FROM (
+      SELECT category_id FROM pending_outflows WHERE id = v_proposal.candidate_id)
     ELSE false END AND NEW.is_categorized AND NEW.excluded_reason IS NULL;
 
   IF bank_txn_is_open(NEW) THEN
@@ -757,10 +899,6 @@ BEGIN
       RETURN NULL;
     END IF;
     v_status := 'undone';
-    -- A person opened the line with a different button. This is also an undo.
-    IF auth.uid() IS NOT NULL THEN
-      UPDATE bank_transactions SET automation_hold = true WHERE id = NEW.id;
-    END IF;
   ELSIF v_same THEN
     IF v_proposal.status = 'posted' THEN
       RETURN NULL;
@@ -789,6 +927,27 @@ CREATE TRIGGER bank_transactions_settle_proposal
   WHEN ((OLD.category_id, OLD.is_categorized, OLD.is_split, OLD.is_transfer, OLD.excluded_reason)
         IS DISTINCT FROM (NEW.category_id, NEW.is_categorized, NEW.is_split, NEW.is_transfer, NEW.excluded_reason))
   EXECUTE FUNCTION public.settle_bank_proposal();
+
+-- A person who clears a line does not want the same posting again. The hold does
+-- not depend on a proposal. The check for a transfer is a job, also when a user
+-- starts it, so it sets no hold.
+CREATE FUNCTION public.hold_cleared_bank_line()
+RETURNS trigger LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  -- Package 4 adds the column transfer_check_pending. to_jsonb also works before that.
+  NEW.automation_hold := NEW.automation_hold OR OLD.is_categorized OR OLD.is_split
+    OR (to_jsonb(OLD)->>'transfer_check_pending')::boolean IS NOT TRUE;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER bank_transactions_hold
+  BEFORE UPDATE OF is_categorized, is_split, is_transfer ON public.bank_transactions
+  FOR EACH ROW
+  WHEN (auth.uid() IS NOT NULL
+    AND (OLD.is_categorized OR OLD.is_split OR OLD.is_transfer)
+    AND NOT (NEW.is_categorized OR NEW.is_split OR NEW.is_transfer)
+    AND NEW.excluded_reason IS NULL)
+  EXECUTE FUNCTION public.hold_cleared_bank_line();
 
 -- The rules table permits a write only by an owner or a manager. These
 -- functions go around its policy, so they check the same roles.
@@ -855,7 +1014,10 @@ BEGIN
              'ledger_account_needs_person', 'ledger_automation_blocked', 'ledger_block_automation_line',
              'ledger_block_automation_entry', 'bank_txn_is_open', 'ledger_account_can_be_proposed',
              'get_ai_categorization_context', 'save_bank_proposals', 'post_bank_proposal',
-             'assert_rule_editor', 'assert_proposal_access', 'bank_splits_match', 'lock_proposal_partner', 'propose_rule_from_corrections', 'settle_bank_proposal'])
+             'assert_rule_editor', 'assert_proposal_access', 'bank_splits_match', 'lock_proposal_partner',
+             'ledger_account_is_loan', 'bank_txn_is_free', 'bank_open_expense_matches', 'record_proposal_entry',
+             'proposal_posting_is_active', 'hold_cleared_bank_line',
+             'ledger_is_same_posting', 'propose_rule_from_corrections', 'settle_bank_proposal'])
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f.signature);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f.signature);

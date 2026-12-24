@@ -1,6 +1,6 @@
 -- The account block for AI and rules: docs/accounting/packages/10-ai.md. Invented data only.
 BEGIN;
-SELECT plan(33);
+SELECT plan(36);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES ('90000000-0000-0000-0000-000000000001', 'aiblock-owner@example.com');
@@ -78,6 +78,17 @@ SELECT throws_ok($$SELECT replace_journal_entry('90000000-0000-0000-0000-0000000
   '[{"account_id":"90000000-0000-0000-0000-00000000ac07","debit":10},{"account_id":"90000000-0000-0000-0000-00000000ac01","credit":10}]',
   'bank_transaction', (SELECT reference_id FROM journal_entries WHERE description = 'ai2'), '', 'ai')$$,
   'LG008', NULL, 'replace_journal_entry is refused');
+
+-- A job that posts the entry of a person again (a new brand) places nothing.
+SELECT pg_temp.post(5, 'user');
+CREATE FUNCTION pg_temp.again(amt int, src text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT replace_journal_entry('90000000-0000-0000-0000-0000000000a1', '2026-03-06', 'user5',
+    jsonb_build_array(jsonb_build_object('account_id', '90000000-0000-0000-0000-00000000ac05', 'debit', amt),
+                      jsonb_build_object('account_id', '90000000-0000-0000-0000-00000000ac01', 'credit', amt)),
+    'bank_transaction', (SELECT reference_id FROM journal_entries WHERE description = 'user5' LIMIT 1), '', src) $$;
+SELECT throws_ok($$SELECT pg_temp.again(11, 'rule')$$, 'LG008', NULL, 'a job cannot change the amount on a blocked account');
+SELECT throws_ok($$SELECT pg_temp.again(10, 'ai')$$, 'LG008', NULL, 'AI cannot post a blocked account again');
+SELECT lives_ok($$SELECT pg_temp.again(10, 'rule')$$, 'a job can post the same account and amount again');
 
 -- An entry from before the block must still reverse.
 SELECT lives_ok($$SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE description = 'user7'), 'undo', NULL, 'rule')$$,

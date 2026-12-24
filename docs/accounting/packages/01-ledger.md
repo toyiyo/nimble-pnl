@@ -287,5 +287,21 @@ TypeError: Cannot read properties of undefined (reading 'select')
 | `npm run typecheck`, `npm run lint` | rc=0 |
 | Playwright: income statement, balance sheet, expense match, auto-link, bank delete | 5 of 5 pass |
 
-Not checked at run time: the edge functions. The edge container cannot load its
-imports in the cloud container.
+The edge functions ran later: see part 8.
+
+## 8. Access review and the run of the edge functions
+
+- Each reader of sales and bank patterns checks its view right. The server
+  functions are closed to signed-in users. `81_access_review` has the tests.
+- `post_asset_depreciation` accepts the sources `user` and `connector` from a
+  signed-in user. A job can send each source.
+- **New rule for the bulk save.** The same category on a line with no active entry
+  posts the missing entry. Test 9 of `22_bulk_categorize_bank_transactions` asserts
+  the exact entry. Before, it asserted that no entry exists.
+- `20261226120000_ledger_last_rights.sql` runs after all packages, because it
+  changes the rights of objects of packages 3, 8 and 9.
+- `ai-execute-tool`, `mcp` and `categorize-uncategorized-transactions` ran on the
+  local stack with real local users. Their entries equal the entries of the page.
+- That run found one fault: a batch of 560 lines failed with `URI too long`. The
+  tool now reads 150 ids in each request.
+- `stripe-disconnect-bank` did not run to its end: it needs a Stripe key.

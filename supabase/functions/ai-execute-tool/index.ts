@@ -73,7 +73,7 @@ import { omitIdleInactive } from "../_shared/labor/omitIdleInactive.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { LEDGER_BASIS, monthlyPnlReport, runFinancialStatementTool } from "../_shared/accounting/ledgerReports.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
-import { categorizeBankTransactions, describeSkipped } from "../_shared/accounting/bankCategorize.ts";
+import { categorizeBankTransactions, describeSkipped, fetchInChunks } from "../_shared/accounting/bankCategorize.ts";
 import {
   POS_SALE_PREVIEW_COLUMNS,
   mapTopSoldItems,
@@ -3186,17 +3186,14 @@ async function executeBatchCategorizeTransactions(
   const category = categoryRef.category;
 
   // Fetch the transactions
-  const { data: transactions, error: txnError } = await supabase
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the client of this file has no type
+  const transactions = await fetchInChunks<any>(transaction_ids, (ids) => supabase
     .from('bank_transactions')
     .select('id, description, amount, transaction_date, merchant_name')
     .eq('restaurant_id', restaurantId)
-    .in('id', transaction_ids);
+    .in('id', ids));
 
-  if (txnError) {
-    throw new Error(`Failed to fetch transactions: ${txnError.message}`);
-  }
-
-  if (!transactions || transactions.length === 0) {
+  if (transactions.length === 0) {
     return { ok: false, error: { code: 'NO_TRANSACTIONS', message: 'No matching transactions found' } };
   }
 

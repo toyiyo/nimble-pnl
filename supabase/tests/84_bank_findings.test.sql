@@ -1,6 +1,6 @@
 -- Findings of the independent review. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(51);
+SELECT plan(55);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -267,6 +267,7 @@ SELECT set_config('request.jwt.claims', json_build_object('sub', pg_temp.id('1')
 CREATE TEMP TABLE writes AS SELECT * FROM (VALUES
   ('amount', 'amount = -1'), ('date', 'transaction_date = now()'), ('category', 'category_id = NULL'),
   ('categorized flag', 'is_categorized = false'), ('bank', 'connected_bank_id = ''84000000-0000-0000-0000-0000000000c1'''),
+  ('id', 'id = gen_random_uuid()'), ('upload', 'statement_upload_id = ''84000000-0000-0000-0000-0000000000e1'''),
   ('split flag', 'is_split = true'), ('transfer flag', 'is_transfer = false'), ('exclude reason', 'excluded_reason = ''x''')) v(name, change);
 GRANT SELECT ON writes TO authenticated;
 SET LOCAL role TO authenticated;
@@ -277,9 +278,17 @@ SELECT throws_ok($$INSERT INTO bank_transactions (restaurant_id, connected_bank_
 SELECT lives_ok($$INSERT INTO bank_transactions (restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, is_categorized)
   VALUES ('84000000-0000-0000-0000-0000000000a1', '84000000-0000-0000-0000-0000000000c1', 'txn_84_import', '2026-03-25', 'x', -1, false)$$, 'the statement import can add a line');
 SELECT lives_ok($$UPDATE bank_transactions SET notes = 'A note', suggested_category_id = '84000000-0000-0000-0000-00000000ac06' WHERE id = '84000000-0000-0000-0000-000000000181'$$, 'a client can change the notes and the suggestion');
+SELECT throws_ok($$UPDATE connected_banks SET stripe_financial_account_id = 'other' WHERE id = '84000000-0000-0000-0000-0000000000c1'$$, '42501', NULL, 'a client cannot change the bank id of a row');
 SELECT throws_ok($$INSERT INTO bank_transaction_splits (transaction_id, category_id, amount) VALUES ('84000000-0000-0000-0000-000000000181', '84000000-0000-0000-0000-00000000bc01', 20)$$, '42501', NULL, 'a client cannot write a split row');
 SET LOCAL role TO postgres;
 SET CONSTRAINTS ALL IMMEDIATE;
+-- A line that names the upload of a different restaurant
+INSERT INTO restaurants (id, name) VALUES (pg_temp.id('a9'), 'Other Test');
+INSERT INTO bank_statement_uploads (id, restaurant_id, file_name) VALUES (pg_temp.id('e9'), pg_temp.id('a9'), 'other.pdf');
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name) VALUES (pg_temp.id('c9'), pg_temp.id('a1'), 'manual_84_9', 'Manual Upload');
+INSERT INTO bank_transactions (restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, statement_upload_id)
+VALUES (pg_temp.id('a1'), pg_temp.id('c9'), 'txn_84_foreign', '2026-03-25', 'x', -1, pg_temp.id('e9'));
+SELECT is(pg_temp.call($$SELECT to_jsonb(count(*)) FROM get_shared_statement_uploads(pg_temp.id('a1')) WHERE file_name = 'other.pdf'$$), '0'::jsonb, 'the list never shows the upload of a different restaurant');
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -166,6 +166,8 @@ CREATE FUNCTION pg_temp.fail_one() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN 
 CREATE TRIGGER sales_test_fail BEFORE INSERT ON journal_entries FOR EACH ROW WHEN (NEW.reference_id = '82400000-0000-0000-0000-0000000000e8') EXECUTE FUNCTION pg_temp.fail_one();
 SELECT pg_temp.dep('e8', '2026-03-26 12:00+00', 48);
 SELECT pg_temp.dep('e9', '2026-03-27 12:00+00', 49);
+-- The register must have the card sales of a paid day. If not, a later refresh reverses its deposit.
+SELECT pg_temp.pay('2026-03-26', 'pf9', 'CREDIT', 50);
 INSERT INTO deposit_match_items (id, restaurant_id, rule_id, business_date, expected_amount, received_amount, fee_amount, status) VALUES
   ('82400000-0000-0000-0000-0000000000f8', '82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000d1', '2026-03-25', 50, 48, 2, 'matched_net'), ('82400000-0000-0000-0000-0000000000f9', '82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000d1', '2026-03-26', 50, 49, 1, 'matched_net');
 INSERT INTO deposit_match_links (restaurant_id, item_id, bank_transaction_id, allocated_amount, method, state) VALUES

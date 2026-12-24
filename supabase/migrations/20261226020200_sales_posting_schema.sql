@@ -76,15 +76,44 @@ CREATE TABLE public.card_deposit_postings (
   lines               jsonb,
   -- {match item: fee}. It stays after a reversal, so that the owner list can show the day.
   fees                jsonb NOT NULL DEFAULT '{}'::jsonb,
-  -- The match refresh deleted the link, because the amounts no longer agree.
-  released            boolean NOT NULL DEFAULT false,
+  -- The entry day and the bank at the post. A bank can correct both.
+  entry_day           date,
+  connected_bank_id   uuid,
   -- The match, the sales day or the bank line changed. Cron reads only these rows.
   needs_check         boolean NOT NULL DEFAULT false,
   last_attempt_at     timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX idx_card_deposit_postings_restaurant ON public.card_deposit_postings (restaurant_id);
 CREATE INDEX idx_card_deposit_postings_check ON public.card_deposit_postings (bank_transaction_id)
-  WHERE needs_check OR status IN ('error', 'no_account');
+  WHERE needs_check OR status IN ('error', 'no_account', 'account_inactive');
+
+-- What a posted deposit paid, saved at the post. The match engine finds the first
+-- match. After the post, only a change of these sales changes the deposit (model:
+-- PaidSnapshot). A row goes away when the entry reverses.
+CREATE TABLE public.card_deposit_paid_days (
+  bank_transaction_id uuid NOT NULL REFERENCES public.bank_transactions(id) ON DELETE CASCADE,
+  restaurant_id       uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  pos_source          text NOT NULL,
+  sale_date           date NOT NULL,
+  -- No foreign key: the item goes away with its rule, and the deposit stays.
+  item_id             uuid NOT NULL,
+  amount              numeric NOT NULL,
+  fee                 numeric NOT NULL,
+  -- The card sales of the day, and the refunds of earlier days: [{"d": day, "a": amount}].
+  parts               jsonb NOT NULL,
+  -- The refunds of earlier days that this deposit cleared: {day: amount}.
+  carried             jsonb NOT NULL DEFAULT '{}'::jsonb,
+  -- The rule at the post: the payment types and the fee limits.
+  rule                jsonb NOT NULL,
+  PRIMARY KEY (bank_transaction_id, pos_source, sale_date)
+);
+CREATE INDEX idx_card_deposit_paid_days_day ON public.card_deposit_paid_days (restaurant_id, sale_date);
+ALTER TABLE public.card_deposit_paid_days ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.card_deposit_paid_days FROM anon, authenticated;
+
+ALTER TABLE public.deposit_match_items ADD COLUMN parts jsonb;
+COMMENT ON COLUMN public.deposit_match_items.parts IS
+  'The days in expected_amount when refunds of earlier days are in it: [{"d": day, "a": amount}]. NULL: only business_date.';
 
 -- A sales day that posted again. Its deposit match is due. Append only.
 CREATE TABLE public.deposit_match_due (

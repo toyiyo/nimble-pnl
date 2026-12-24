@@ -209,6 +209,8 @@ SELECT is(pg_temp.card('e4'), '11 -80.00, 14 1000.00', 'F5: the refund clears th
 -- F1. The list has each line that waits, with an action
 SELECT pg_temp.day('2026-04-07', 'b3', 500);
 SELECT pg_temp.dep('b3', '2026-04-08 12:00+00', 485); SELECT pg_temp.dep('b4', '2026-04-08 13:00+00', 486);
+-- One transaction has one time, so the lines must be older than the refresh.
+UPDATE bank_transactions SET created_at = now() - interval '1 hour' WHERE restaurant_id = '82d00000-0000-0000-0000-0000000000a1';
 SELECT pg_temp.refresh('2026-04-07');
 SELECT is((SELECT string_agg(reason || ' ' || (to_jsonb(x)->>'action'), ', ' ORDER BY reason) FROM get_card_deposits_to_check('82d00000-0000-0000-0000-0000000000a1') x WHERE amount IN (485, 486)), 'fits_day confirm, suggested confirm', 'F1: two deposits fit one day, and the owner sees both');
 CREATE TEMP TABLE pick AS SELECT right(b.id::text, 2) AS n FROM bank_transactions b WHERE b.restaurant_id = '82d00000-0000-0000-0000-0000000000a1' AND b.amount IN (485, 486)

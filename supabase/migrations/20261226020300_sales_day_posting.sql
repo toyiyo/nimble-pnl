@@ -496,7 +496,10 @@ BEGIN
     v_message := 'A person who cannot edit transactions added sales to this day';
   ELSIF jsonb_array_length(v_built->'missing') > 0 THEN
     v_status  := 'waiting_setup';
-    v_message := 'Choose these: ' || (SELECT string_agg(m, ', ' ORDER BY m) FROM jsonb_array_elements_text(v_built->'missing') m);
+    v_message := 'Choose these: ' || (SELECT string_agg(m, ', ' ORDER BY m) FROM jsonb_array_elements_text(v_built->'missing') m)
+      || COALESCE('. These accounts are not active: ' || (
+        SELECT string_agg(DISTINCT a.account_name, ', ') FROM ledger_account_roles lr JOIN chart_of_accounts a ON a.id = lr.account_id
+        WHERE lr.restaurant_id = p_restaurant_id AND NOT a.is_active AND lr.role IN (SELECT role FROM sales_posting_roles())), '');
   ELSE
     -- The shared period lock stays until commit when the month is open.
     BEGIN
@@ -540,9 +543,12 @@ BEGIN
     v_message := 'You turned this register off';
   END IF;
 
-  -- The expected deposit of this day can change too (model: RefreshRepost).
-  IF v_status IN ('posted', 'empty', 'not_selected') AND NOT v_same AND EXISTS (
-    SELECT 1 FROM deposit_match_rules r WHERE r.restaurant_id = p_restaurant_id AND r.pos_source = p_pos_source AND r.active) THEN
+  -- The expected deposit of this day can change too (model: MarkDue). A deposit that
+  -- paid this day must read it again, also when its rule does not exist now.
+  IF v_status IN ('posted', 'empty', 'not_selected') AND NOT v_same AND (EXISTS (
+    SELECT 1 FROM deposit_match_rules r WHERE r.restaurant_id = p_restaurant_id AND r.pos_source = p_pos_source AND r.active)
+    OR EXISTS (SELECT 1 FROM card_deposit_paid_days d WHERE d.restaurant_id = p_restaurant_id AND d.pos_source = p_pos_source
+                 AND d.sale_date >= p_sale_date AND d.parts @> jsonb_build_array(jsonb_build_object('d', p_sale_date)))) THEN
     INSERT INTO deposit_match_due (restaurant_id, sale_date) VALUES (p_restaurant_id, p_sale_date);
   END IF;
 
@@ -773,6 +779,20 @@ BEGIN
   RETURN v_result - 'accounts';
 END $$;
 
+-- The days of the deposits that wait with these statuses go in the match queue. The
+-- queue is append only, so a save never waits for a deposit row, and no deadlock is
+-- possible with a refresh or a post.
+CREATE FUNCTION public.queue_deposit_days(p_restaurant_id uuid, p_statuses text[])
+RETURNS void LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  INSERT INTO deposit_match_due (restaurant_id, sale_date)
+  SELECT DISTINCT p_restaurant_id, i.business_date
+  FROM card_deposit_postings p
+  JOIN deposit_match_links l ON l.bank_transaction_id = p.bank_transaction_id
+  JOIN deposit_match_items i ON i.id = l.item_id
+  WHERE p.restaurant_id = p_restaurant_id AND p.status = ANY (p_statuses);
+$$;
+REVOKE ALL ON FUNCTION public.queue_deposit_days(uuid, text[]) FROM PUBLIC, anon, authenticated;
+
 CREATE FUNCTION public.save_sales_posting_settings(
   p_restaurant_id uuid, p_start_date date, p_difference_limit numeric DEFAULT 5.00)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -826,7 +846,7 @@ BEGIN
     END IF;
   END IF;
 
-  UPDATE card_deposit_postings SET needs_check = true WHERE restaurant_id = p_restaurant_id AND status IN ('before_start', 'crosses_start');
+  PERFORM queue_deposit_days(p_restaurant_id, ARRAY['before_start', 'crosses_start']);
 
   PERFORM log_ledger_event(p_restaurant_id, 'settings_changed', 'sales_posting_settings', NULL,
     CASE WHEN v_old IS NOT NULL THEN jsonb_build_object('start_date', v_old) END,
@@ -862,6 +882,7 @@ BEGIN
   SELECT us.restaurant_id, us.sale_date, us.pos_system FROM unified_sales us
   JOIN sales_posting_settings s ON s.restaurant_id = us.restaurant_id AND us.sale_date >= s.start_date
   WHERE us.restaurant_id = p_restaurant_id AND us.pos_system = p_pos_source;
+  PERFORM queue_deposit_days(p_restaurant_id, ARRAY['source_off']);
   PERFORM log_ledger_event(p_restaurant_id, 'settings_changed', 'sales_posting_settings', NULL,
     jsonb_build_object('sources', v_old), jsonb_build_object('sources', v_old || jsonb_build_object(p_pos_source, p_is_on)));
 END $$;

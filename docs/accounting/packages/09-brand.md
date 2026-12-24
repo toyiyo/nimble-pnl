@@ -235,3 +235,26 @@ ERROR:  function get_income_statement_by_segment(uuid, date, date) does not exis
 
 `npx vitest run` on the two new unit files: `Test Files  2 failed (2)`, because the
 modules do not exist.
+
+## Current state: waits on packages 1 and 3
+
+All migrations apply to an empty database. `dev-tools/accounting-db.sh test`:
+`276 of 278 files pass`. The two red files wait for a different package:
+
+| File | Waits for |
+|---|---|
+| `89_segment_reports.test.sql` | `get_income_statement_accounts` of package 3. With a local stub of it, all 59 tests pass. The stub is not in the repository. |
+| `89_split_brand.test.sql` | `split_bank_transaction` of package 1 must store `segment_id` from `p_splits` in the split row and in the ledger line. |
+
+`89_ledger_segments.test.sql` passes with 64 tests.
+
+Size check with 20,000 bank entries, 150 accounts and 6 brands: the report takes 0.2
+seconds for one year. The retag preview takes 1.1 seconds for one month, and a batch of
+200 changes takes 3 seconds.
+
+Known limits, accepted:
+
+- A split line cannot name Shared explicitly.
+- Two split lines with the same account and amount can exchange their descriptions in the
+  ledger. The amounts of each brand are correct.
+- A layout for an inactive brand with no activity shows only its titles.

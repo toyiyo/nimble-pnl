@@ -392,7 +392,8 @@ BEGIN
 
   -- Name the columns: raw_data holds the full bank message.
   FOR v_transaction IN
-    SELECT id, category_id, is_categorized, is_reconciled, is_transfer, excluded_reason, is_split
+    SELECT id, category_id, is_categorized, is_reconciled, is_transfer, excluded_reason, is_split,
+           ledger_bank_entry_missing(id) AS entry_missing
     FROM bank_transactions WHERE id = ANY (v_ids) ORDER BY id
   LOOP
     BEGIN
@@ -404,7 +405,9 @@ BEGIN
         v_skipped := v_skipped || jsonb_build_object('id', v_transaction.id, 'reason', 'split');
         CONTINUE;
       END IF;
-      IF v_transaction.is_categorized AND v_transaction.category_id = p_category_id THEN
+      -- The same category with no active entry: post the missing entry.
+      IF v_transaction.is_categorized AND v_transaction.category_id = p_category_id
+         AND NOT v_transaction.entry_missing THEN
         v_unchanged := v_unchanged + 1;
         CONTINUE;
       END IF;
@@ -659,7 +662,7 @@ CREATE OR REPLACE FUNCTION public.delete_bank_transaction(p_transaction_id uuid,
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'public'
+ SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE
   v_transaction RECORD;
@@ -753,7 +756,7 @@ CREATE OR REPLACE FUNCTION public.bulk_delete_bank_transactions(p_transaction_id
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'public'
+ SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE
   v_deleted_count int := 0;
@@ -850,7 +853,7 @@ CREATE OR REPLACE FUNCTION public.restore_deleted_transaction(p_tombstone_id uui
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'public'
+ SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE
   v_tombstone RECORD;
@@ -1694,11 +1697,21 @@ DECLARE
   v_accumulated numeric;
   v_entry       uuid;
 BEGIN
-  SELECT * INTO v_asset FROM assets WHERE id = p_asset_id;
-  IF v_asset.id IS NULL THEN
-    RAISE EXCEPTION 'Asset not found';
+  -- A job can send each source. A signed-in user cannot say that a rule or the
+  -- system posted the entry.
+  IF auth.uid() IS NOT NULL AND (p_source IS NULL OR p_source NOT IN ('user', 'connector')) THEN
+    RAISE EXCEPTION 'The source must be user or connector' USING ERRCODE = '22023';
   END IF;
-  PERFORM ledger_assert_access(v_asset.restaurant_id, 'edit:assets');
+  -- One message for a missing asset and for an asset of a different restaurant.
+  SELECT * INTO v_asset FROM assets WHERE id = p_asset_id;
+  BEGIN
+    PERFORM ledger_assert_access(v_asset.restaurant_id, 'edit:assets');
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_asset.id := NULL;
+  END;
+  IF v_asset.id IS NULL THEN
+    RAISE EXCEPTION 'Asset not found' USING ERRCODE = '42501';
+  END IF;
   SELECT * INTO v_asset FROM assets WHERE id = p_asset_id FOR UPDATE;
 
   IF EXISTS (

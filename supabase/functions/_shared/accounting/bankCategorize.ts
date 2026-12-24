@@ -76,6 +76,24 @@ export async function categorizeBankTransactions(
   return result;
 }
 
+/** The ids go into the URL of a read. 150 UUIDs stay below the 8 KB limit of the gateway. */
+const FETCH_CHUNK_SIZE = 150;
+
+/** Read rows by id with short requests. The result has each row one time. */
+export async function fetchInChunks<Row>(
+  ids: string[],
+  fetchChunk: (ids: string[]) => PromiseLike<{ data: Row[] | null; error: { message: string } | null }>,
+): Promise<Row[]> {
+  const unique = [...new Set(ids)];
+  const rows: Row[] = [];
+  for (let i = 0; i < unique.length; i += FETCH_CHUNK_SIZE) {
+    const { data, error } = await fetchChunk(unique.slice(i, i + FETCH_CHUNK_SIZE));
+    if (error) throw new Error(error.message);
+    rows.push(...(data ?? []));
+  }
+  return rows;
+}
+
 const SKIP_TEXT: Record<string, string> = {
   closed_period: 'in a closed month',
   excluded: 'excluded or a transfer',

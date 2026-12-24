@@ -10,6 +10,7 @@ export type SalesDayStatus =
   | 'waiting_setup'
   | 'waiting_acceptance'
   | 'waiting_difference'
+  | 'waiting_reconciled'
   | 'waiting_closed_month'
   | 'error';
 
@@ -35,6 +36,7 @@ export const SALES_DAY_STATUS_LABELS: Record<SalesDayStatus, string> = {
   waiting_setup: 'Needs an account',
   waiting_acceptance: 'Check the added sales',
   waiting_difference: 'Check the difference',
+  waiting_reconciled: 'Bank is reconciled',
   waiting_closed_month: 'Month is closed',
   error: 'Error',
 };
@@ -63,12 +65,18 @@ export const DEPOSIT_STATUS_LABELS: Record<string, string> = {
   crosses_start: 'It also pays for days before the start date',
   reconciled: 'It is reconciled, so it does not change',
   amount_changed: 'The sales changed. Match the deposit again',
+  source_off: 'The register is off, or the day waits for your choice of the register',
+  person_cleared: 'A person cleared the category',
 };
 
 /** The reasons of get_card_deposits_to_check. */
 export const DEPOSIT_REASON_LABELS: Record<string, string> = {
   reconciled: 'The sales changed after you reconciled this deposit. The entry did not change',
   amount_changed: 'The sales changed, so the deposit is no longer in the books. Match it again',
+  person_cleared: 'A person cleared its category, so it does not post again',
+  source_off: 'Its register is off, or the sales day waits for your choice of the register',
+  before_start: 'It pays for days before the start date. Choose its category on the Banks page',
+  suggested: 'More than one match is possible. Confirm one in Deposit Match',
   closed_month: 'It waits, because its month is closed',
   crosses_start: 'It also pays for days before the start date. Split it on the Banks page',
   check_fee: 'The fee is outside the limits of the rule',
@@ -78,7 +86,7 @@ export const DEPOSIT_REASON_LABELS: Record<string, string> = {
 };
 
 /** A day with one of these statuses needs a person. */
-export const WAITING_STATUSES = ['waiting_source', 'waiting_setup', 'waiting_acceptance', 'waiting_difference', 'waiting_closed_month', 'error'] as const;
+export const WAITING_STATUSES = ['waiting_source', 'waiting_setup', 'waiting_acceptance', 'waiting_difference', 'waiting_reconciled', 'waiting_closed_month', 'error'] as const;
 
 export function needsAPerson(status: string): boolean {
   return WAITING_STATUSES.some((waiting) => waiting === status);

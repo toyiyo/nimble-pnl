@@ -1,6 +1,6 @@
 -- Exclude, duplicates and expense matches. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(53);
+SELECT plan(55);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -205,6 +205,15 @@ SELECT reverse_bank_transaction_entries(pg_temp.id('0136'), 'Test');
 SELECT is(pg_temp.covers('0136'), 0, 'the line has a category and only a reversed entry');
 SELECT pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f8'), pg_temp.id('0136'))$$);
 SELECT is(pg_temp.covers('0136'), 1, 'a reversed entry does not count, so the match posts the entry');
+
+-- The line already has the category of the expense and its entry
+INSERT INTO pending_outflows (id, restaurant_id, vendor_name, category_id, payment_method, amount, issue_date) VALUES
+  (pg_temp.id('f9'), pg_temp.id('a1'), 'Vendor Nine', pg_temp.id('ac07'), 'ach', 27, '2026-03-18');
+SELECT pg_temp.line('0137', 'c1', '2026-03-18', -27);
+SELECT categorize_bank_transaction(pg_temp.id('0137'), pg_temp.id('ac07'));
+CREATE TEMP TABLE same_category AS SELECT pg_temp.entries() AS n;
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f9'), pg_temp.id('0137'))$$)->>'action', 'matched', 'a line with the same category matches');
+SELECT is(pg_temp.entries(), (SELECT n FROM same_category), 'a match with the same category keeps the entry and adds none');
 
 -- C18: access
 SELECT pg_temp.sign_in('2');

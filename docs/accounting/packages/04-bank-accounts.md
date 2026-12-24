@@ -158,7 +158,7 @@ expenseUploadDate.test.ts: 1 failed file, "Failed to resolve import @/lib/expens
 The branch contains package 1 (`91f7ef80`). All results use its real functions.
 
 ```text
-84_bank_account_links 39 ok, 84_bank_repairs 45 ok, 84_bank_review 53 ok, 84_bank_transfers 64 ok
+84_bank_account_links 39 ok, 84_bank_repairs 45 ok, 84_bank_review 55 ok, 84_bank_transfers 64 ok
 all pgTAP files: 283 of 284 pass. 80_ledger_kernel test 35 fails (see below)
 TLC: 11/11 configs matched their EXPECT
 dev-tools/bank-transfer-race.sh: 10 ok
@@ -195,7 +195,7 @@ The match is now one database function. "Review" is `84_bank_review.test.sql`.
 | sends a metadata-only update | Not necessary: the browser writes no table. Hook: "matches with one database call and no direct table write" |
 | keeps the bank notes unchanged when they contain the notes | Review: "the match does not add the same note twice" |
 | blocks a same-category match with no journal entry | Changed: Review: "a reversed entry does not count, so the match posts the entry" |
-| allows a same-category match with a journal entry | Review: "a retry changes nothing" covers only the retry. The entry check is "a reversed entry does not count..." |
+| allows a same-category match with a journal entry | Review: "a match with the same category keeps the entry and adds none" |
 | marks a no-category outflow as categorized | Review: "the expense takes the category of the line" |
 | does not copy the category with no journal entry | Changed: the match posts the entry, then copies the category. Same test as above |
 | skips the RPC when the outflow has no category | Review: "a match with no category posts nothing" |

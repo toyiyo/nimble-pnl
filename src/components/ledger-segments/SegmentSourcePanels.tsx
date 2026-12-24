@@ -39,12 +39,12 @@ function SectionSelect({ accountName, value, onChange }: SectionSelectProps) {
     <Select value={value ?? AUTOMATIC} onValueChange={(next) => onChange(next === AUTOMATIC ? null : next)}>
       <SelectTrigger
         aria-label={`Statement section of ${accountName}`}
-        className="h-9 w-full text-[13px] bg-muted/30 border-border/40 rounded-lg sm:w-44 shrink-0"
+        className="h-9 w-full text-left text-[13px] bg-muted/30 border-border/40 rounded-lg sm:min-w-0 sm:flex-1"
       >
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value={AUTOMATIC}>Automatic (from the account type)</SelectItem>
+        <SelectItem value={AUTOMATIC}>Section: automatic</SelectItem>
         {Object.entries(SECTION_NAMES).map(([section, name]) => <SelectItem key={section} value={section}>{name}</SelectItem>)}
       </SelectContent>
     </Select>

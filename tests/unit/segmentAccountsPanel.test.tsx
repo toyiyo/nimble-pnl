@@ -38,7 +38,7 @@ describe('the account settings', () => {
 
   it('Automatic stores an empty value', () => {
     render(<SegmentAccountsPanel restaurantId="r1" segments={[]} />);
-    pick('Statement section of Test Rent', 'Automatic (from the account type)');
+    pick('Statement section of Test Rent', 'Section: automatic');
     expect(mutate).toHaveBeenCalledWith({ id: 'a1', report_section: null });
   });
 

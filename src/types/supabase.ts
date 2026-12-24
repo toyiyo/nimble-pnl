@@ -3344,6 +3344,7 @@ export type Database = {
         Row: {
           api_key: string | null
           api_secret_encrypted: string | null
+          check_rule_from: string
           connection_status: string
           consecutive_failures: number
           created_at: string
@@ -3376,6 +3377,7 @@ export type Database = {
         Insert: {
           api_key?: string | null
           api_secret_encrypted?: string | null
+          check_rule_from?: string
           connection_status?: string
           consecutive_failures?: number
           created_at?: string
@@ -3408,6 +3410,7 @@ export type Database = {
         Update: {
           api_key?: string | null
           api_secret_encrypted?: string | null
+          check_rule_from?: string
           connection_status?: string
           consecutive_failures?: number
           created_at?: string
@@ -3544,11 +3547,41 @@ export type Database = {
           },
         ]
       }
+      focus_day_feeds: {
+        Row: {
+          business_date: string
+          checks: Json
+          fetched_at: string
+          restaurant_id: string
+        }
+        Insert: {
+          business_date: string
+          checks: Json
+          fetched_at: string
+          restaurant_id: string
+        }
+        Update: {
+          business_date?: string
+          checks?: Json
+          fetched_at?: string
+          restaurant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "focus_day_feeds_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       focus_order_items: {
         Row: {
           business_date: string
           created_at: string
           discount_amount: number
+          feed_fetched_at: string | null
           focus_check_id: string
           id: string
           is_modifier: boolean
@@ -3568,6 +3601,7 @@ export type Database = {
           business_date: string
           created_at?: string
           discount_amount?: number
+          feed_fetched_at?: string | null
           focus_check_id: string
           id?: string
           is_modifier?: boolean
@@ -3587,6 +3621,7 @@ export type Database = {
           business_date?: string
           created_at?: string
           discount_amount?: number
+          feed_fetched_at?: string | null
           focus_check_id?: string
           id?: string
           is_modifier?: boolean
@@ -3626,9 +3661,12 @@ export type Database = {
       focus_orders: {
         Row: {
           business_date: string
+          check_status: string
+          check_status_at: string | null
           closed_at_local: string | null
           created_at: string
           discount_total: number
+          feed_fetched_at: string | null
           focus_check_id: string
           guests: number | null
           id: string
@@ -3637,6 +3675,7 @@ export type Database = {
           order_type_id: string | null
           restaurant_id: string
           revenue_center_id: string | null
+          station_opened_id: string | null
           tax_amount: number
           taxable_sales: number
           total: number
@@ -3645,9 +3684,12 @@ export type Database = {
         }
         Insert: {
           business_date: string
+          check_status?: string
+          check_status_at?: string | null
           closed_at_local?: string | null
           created_at?: string
           discount_total?: number
+          feed_fetched_at?: string | null
           focus_check_id: string
           guests?: number | null
           id?: string
@@ -3656,6 +3698,7 @@ export type Database = {
           order_type_id?: string | null
           restaurant_id: string
           revenue_center_id?: string | null
+          station_opened_id?: string | null
           tax_amount?: number
           taxable_sales?: number
           total?: number
@@ -3664,9 +3707,12 @@ export type Database = {
         }
         Update: {
           business_date?: string
+          check_status?: string
+          check_status_at?: string | null
           closed_at_local?: string | null
           created_at?: string
           discount_total?: number
+          feed_fetched_at?: string | null
           focus_check_id?: string
           guests?: number | null
           id?: string
@@ -3675,6 +3721,7 @@ export type Database = {
           order_type_id?: string | null
           restaurant_id?: string
           revenue_center_id?: string | null
+          station_opened_id?: string | null
           tax_amount?: number
           taxable_sales?: number
           total?: number
@@ -3697,6 +3744,7 @@ export type Database = {
           business_date: string
           card_last4: string | null
           created_at: string
+          feed_fetched_at: string | null
           focus_check_id: string
           id: string
           name: string | null
@@ -3711,6 +3759,7 @@ export type Database = {
           business_date: string
           card_last4?: string | null
           created_at?: string
+          feed_fetched_at?: string | null
           focus_check_id: string
           id?: string
           name?: string | null
@@ -3725,6 +3774,7 @@ export type Database = {
           business_date?: string
           card_last4?: string | null
           created_at?: string
+          feed_fetched_at?: string | null
           focus_check_id?: string
           id?: string
           name?: string | null
@@ -5275,8 +5325,10 @@ export type Database = {
           journal_entry_id: string | null
           last_attempt_at: string | null
           message: string | null
+          our_total: number | null
           pos_source: string
           posted_lines: Json | null
+          register_total: number | null
           restaurant_id: string
           sale_date: string
           setup_version: number | null
@@ -5292,8 +5344,10 @@ export type Database = {
           journal_entry_id?: string | null
           last_attempt_at?: string | null
           message?: string | null
+          our_total?: number | null
           pos_source: string
           posted_lines?: Json | null
+          register_total?: number | null
           restaurant_id: string
           sale_date: string
           setup_version?: number | null
@@ -5309,8 +5363,10 @@ export type Database = {
           journal_entry_id?: string | null
           last_attempt_at?: string | null
           message?: string | null
+          our_total?: number | null
           pos_source?: string
           posted_lines?: Json | null
+          register_total?: number | null
           restaurant_id?: string
           sale_date?: string
           setup_version?: number | null
@@ -11385,6 +11441,7 @@ export type Database = {
           suggested_category_id: string | null
           synced_at: string
           total_price: number | null
+          unaccepted_by: string | null
           unit_price: number | null
           updated_at: string | null
         }
@@ -11414,6 +11471,7 @@ export type Database = {
           suggested_category_id?: string | null
           synced_at?: string
           total_price?: number | null
+          unaccepted_by?: string | null
           unit_price?: number | null
           updated_at?: string | null
         }
@@ -11443,6 +11501,7 @@ export type Database = {
           suggested_category_id?: string | null
           synced_at?: string
           total_price?: number | null
+          unaccepted_by?: string | null
           unit_price?: number | null
           updated_at?: string | null
         }
@@ -11878,6 +11937,7 @@ export type Database = {
       }
       _focus_is_fee_item: { Args: { p_name: string }; Returns: boolean }
       _focus_parse_local_time: { Args: { p_raw: string }; Returns: string }
+      _focus_parse_local_ts: { Args: { p_raw: string }; Returns: string }
       _get: { Args: { "": string }; Returns: number }
       _get_latest: { Args: { "": string }; Returns: number[] }
       _get_note: { Args: { "": string }; Returns: string }
@@ -11925,6 +11985,14 @@ export type Database = {
       _table_privs: { Args: never; Returns: unknown[] }
       _temptypes: { Args: { "": string }; Returns: string }
       _todo: { Args: never; Returns: string }
+      accept_added_sales: {
+        Args: {
+          p_pos_source: string
+          p_restaurant_id: string
+          p_sale_date: string
+        }
+        Returns: Json
+      }
       accept_my_invitation: {
         Args: { p_invitation_id: string }
         Returns: {
@@ -12339,6 +12407,7 @@ export type Database = {
         Returns: {
           api_key: string | null
           api_secret_encrypted: string | null
+          check_rule_from: string
           connection_status: string
           consecutive_failures: number
           created_at: string
@@ -12853,7 +12922,19 @@ export type Database = {
       }
       findfuncs: { Args: { "": string }; Returns: string[] }
       finish: { Args: { exception_on_failure?: boolean }; Returns: string[] }
+      focus_check_statuses: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          business_date: string
+          order_id: string
+          status: string
+        }[]
+      }
       focus_due_sync_count: { Args: never; Returns: number }
+      focus_has_no_close_times: {
+        Args: { p_restaurant_id: string }
+        Returns: boolean
+      }
       focus_http_request: {
         Args: {
           p_body?: string
@@ -12862,6 +12943,10 @@ export type Database = {
           p_url: string
         }
         Returns: Json
+      }
+      focus_refresh_check_status: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: undefined
       }
       focus_slug: { Args: { p_text: string }; Returns: string }
       fulltext_product_search: {
@@ -13057,6 +13142,20 @@ export type Database = {
       get_financial_statements: {
         Args: { p_end: string; p_restaurant_id: string; p_start: string }
         Returns: Json
+      }
+      get_focus_repeated_checks: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          check_ids: string[]
+          closed_at_local: string
+          day_count: number
+          extra_total: number
+          first_day: string
+          is_lost: boolean
+          last_day: string
+          opened_at_local: string
+          total: number
+        }[]
       }
       get_general_ledger: {
         Args: {
@@ -13464,6 +13563,18 @@ export type Database = {
           day: string
         }[]
       }
+      get_toast_refund_differences: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          booked_amount: number
+          payment_amount: number
+          payment_date: string
+          problem: string
+          refund_amount: number
+          refund_status: string
+          toast_payment_guid: string
+        }[]
+      }
       get_top_sold_items: {
         Args: {
           p_end_date: string
@@ -13622,6 +13733,8 @@ export type Database = {
         Args: { p_employee_id: string }
         Returns: boolean
       }
+      is_delivery_markup_item: { Args: { p_name: string }; Returns: boolean }
+      is_driver_tip_item: { Args: { p_name: string }; Returns: boolean }
       is_empty: { Args: { "": string }; Returns: string }
       is_gift_card_item: { Args: { p_name: string }; Returns: boolean }
       is_gift_redemption_account: {
@@ -14128,6 +14241,10 @@ export type Database = {
       pg_version: { Args: never; Returns: string }
       pg_version_num: { Args: never; Returns: number }
       pgtap_version: { Args: never; Returns: number }
+      pos_import_totals: {
+        Args: { p_from: string; p_restaurant_id: string }
+        Returns: Json
+      }
       pos_payment_day: {
         Args: { p_row: Json; p_table: string }
         Returns: string
@@ -14145,6 +14262,14 @@ export type Database = {
           sale_type: string
           segment_id: string
         }[]
+      }
+      pos_sales_day_register_total: {
+        Args: {
+          p_pos_source: string
+          p_restaurant_id: string
+          p_sale_date: string
+        }
+        Returns: number
       }
       pos_sales_day_tenders: {
         Args: {
@@ -14361,6 +14486,7 @@ export type Database = {
         }
         Returns: undefined
       }
+      refresh_due_deposit_matches: { Args: never; Returns: number }
       reject_open_shift_claim: {
         Args: { p_claim_id: string; p_reviewer_note?: string }
         Returns: Json
@@ -14371,6 +14497,10 @@ export type Database = {
           p_manager_user_id: string
           p_trade_id: string
         }
+        Returns: Json
+      }
+      repair_pos_import: {
+        Args: { p_confirm?: boolean; p_from?: string; p_restaurant_id: string }
         Returns: Json
       }
       replace_journal_entry: {
@@ -14829,6 +14959,7 @@ export type Database = {
         }
         Returns: boolean
       }
+      toast_order_service_charge: { Args: { p_order: Json }; Returns: number }
       toast_sync_financial_breakdown: {
         Args: { p_order_guid: string; p_restaurant_id: string }
         Returns: number

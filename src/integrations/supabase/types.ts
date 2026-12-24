@@ -13302,6 +13302,7 @@ export type Database = {
           adjustment_type: string | null
           ai_confidence: string | null
           ai_reasoning: string | null
+          all_rules_evaluated_at: string
           category_id: string | null
           created_at: string
           external_item_id: string | null
@@ -13332,6 +13333,7 @@ export type Database = {
           adjustment_type?: string | null
           ai_confidence?: string | null
           ai_reasoning?: string | null
+          all_rules_evaluated_at?: string
           category_id?: string | null
           created_at?: string
           external_item_id?: string | null
@@ -13362,6 +13364,7 @@ export type Database = {
           adjustment_type?: string | null
           ai_confidence?: string | null
           ai_reasoning?: string | null
+          all_rules_evaluated_at?: string
           category_id?: string | null
           created_at?: string
           external_item_id?: string | null
@@ -14292,7 +14295,11 @@ export type Database = {
         Returns: Json
       }
       apply_rules_to_bank_transactions: {
-        Args: { p_batch_limit?: number; p_restaurant_id: string }
+        Args: {
+          p_batch_limit?: number
+          p_only_auto?: boolean
+          p_restaurant_id: string
+        }
         Returns: {
           applied_count: number
           total_count: number
@@ -14730,7 +14737,11 @@ export type Database = {
         Returns: boolean
       }
       categorization_rules_watermark: {
-        Args: { p_restaurant_id: string; p_scope: string }
+        Args: {
+          p_only_auto?: boolean
+          p_restaurant_id: string
+          p_scope: string
+        }
         Returns: string
       }
       categorize_bank_transaction:
@@ -15389,7 +15400,7 @@ export type Database = {
         }[]
       }
       find_matching_rules_for_pos_sale: {
-        Args: { p_restaurant_id: string; p_sale: Json }
+        Args: { p_only_auto?: boolean; p_restaurant_id: string; p_sale: Json }
         Returns: {
           category_id: string
           is_split_rule: boolean
@@ -18535,6 +18546,18 @@ export type Database = {
         Args: { p_amount: number; p_split_categories: Json }
         Returns: Json
       }
+      run_bank_rules: {
+        Args: {
+          p_approved_by: string
+          p_batch_limit: number
+          p_restaurant_id: string
+          p_skip_rebuild: boolean
+        }
+        Returns: {
+          applied_count: number
+          total_count: number
+        }[]
+      }
       run_monthly_entries: {
         Args: {
           p_entry_date?: string
@@ -18551,6 +18574,17 @@ export type Database = {
           journal_entry_id: string
           message: string
           status: string
+        }[]
+      }
+      run_pos_rules: {
+        Args: {
+          p_batch_limit: number
+          p_only_auto: boolean
+          p_restaurant_id: string
+        }
+        Returns: {
+          applied_count: number
+          total_count: number
         }[]
       }
       run_recurring_journal_entries: {

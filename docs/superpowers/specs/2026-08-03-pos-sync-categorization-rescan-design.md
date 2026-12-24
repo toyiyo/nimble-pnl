@@ -154,6 +154,12 @@ watermark — so every existing row is a candidate exactly once, then drains.
 
 ### 3.2 Invalidation — rule watermark, no invalidation write
 
+> **Changed by `20261226100300_pos_rule_auto_apply.sql`.** In the background only a rule
+> with `auto_apply` on runs, for sales too. The watermark and the matcher of a background
+> run both read `auto_apply`. A run by hand reads all active rules and has its own stamp,
+> `all_rules_evaluated_at`. The rule below stays: the watermark must never be narrower
+> than the matcher of the same run. Test 16 in section 5 changed in the same way.
+
 ```sql
 SELECT max(GREATEST(cr.created_at, COALESCE(cr.updated_at, cr.created_at)))
   INTO v_rules_changed_at

@@ -451,6 +451,9 @@ export const EnhancedCategoryRulesDialog = ({
               <DialogDescription className="text-[13px] text-muted-foreground mt-0.5">
                 Set up automatic categorization rules for bank transactions and POS sales.
               </DialogDescription>
+              <p className="text-[13px] text-muted-foreground mt-0.5">
+                Auto on: the rule runs on new records in the background. Auto off: it runs only when you select "Apply to existing".
+              </p>
             </div>
           </div>
         </DialogHeader>
@@ -747,8 +750,8 @@ export const EnhancedCategoryRulesDialog = ({
                                 itemNameMatchType: suggestion.item_name_pattern ? (suggestion.item_name_match_type as MatchType) : undefined,
                                 categoryId: suggestion.category_id,
                                 priority: suggestion.priority || 0,
-                                // A bank rule posts to the ledger only after the user turns it on.
-                                autoApply: suggestion.applies_to === 'pos_sales',
+                                // A rule runs in the background only after the user turns it on.
+                                autoApply: false,
                               });
                               setSuggestedRules(suggestedRules.filter((_, i) => i !== idx));
                               toast.success(`Rule created`);

@@ -27,6 +27,7 @@ import { SearchableSupplierSelector } from "@/components/SearchableSupplierSelec
 import { SearchableAccountSelector } from "@/components/banking/SearchableAccountSelector";
 import { SplitCategoryInput } from "@/components/banking/SplitCategoryInput";
 import { Badge } from "@/components/ui/badge";
+import { canChangeRules } from "@/lib/ruleAccess";
 import { useConnectedBanks } from "@/hooks/useConnectedBanks";
 import { useAISuggestRules, type SuggestedRule } from "@/hooks/useAISuggestRules";
 
@@ -101,6 +102,7 @@ export const EnhancedCategoryRulesDialog = ({
   prefilledRule
 }: EnhancedCategoryRulesDialogProps) => {
   const { selectedRestaurant } = useRestaurantContext();
+  const canEdit = canChangeRules(selectedRestaurant?.role);
   const [activeTab, setActiveTab] = useState<'bank' | 'pos'>(defaultTab);
   const [showNewRule, setShowNewRule] = useState(false);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
@@ -485,6 +487,11 @@ export const EnhancedCategoryRulesDialog = ({
           </div>
 
           <div className="space-y-5">
+            {!canEdit && (
+              <p className="text-[13px] text-muted-foreground p-3 rounded-lg bg-muted/30 border border-border/40">
+                Only an owner or a manager can change rules. You can read them here.
+              </p>
+            )}
             {/* Action bar */}
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2">
@@ -497,7 +504,7 @@ export const EnhancedCategoryRulesDialog = ({
                   </span>
                 )}
               </div>
-              <div className="flex gap-2">
+              {canEdit && <div className="flex gap-2">
                 <Button
                   size="sm"
                   variant="ghost"
@@ -535,7 +542,7 @@ export const EnhancedCategoryRulesDialog = ({
                     {applyRules.isPending ? 'Applying...' : 'Apply to existing'}
                   </Button>
                 )}
-              </div>
+              </div>}
             </div>
 
             {/* Existing Rules List */}
@@ -606,7 +613,7 @@ export const EnhancedCategoryRulesDialog = ({
                             id={`active-${rule.id}`}
                             checked={rule.is_active}
                             onCheckedChange={() => handleToggleActive(rule.id, rule.is_active)}
-                            disabled={updateRule.isPending}
+                            disabled={!canEdit || updateRule.isPending}
                             className="data-[state=checked]:bg-foreground"
                           />
                           <Label htmlFor={`active-${rule.id}`} className="text-[11px] text-muted-foreground">
@@ -618,7 +625,7 @@ export const EnhancedCategoryRulesDialog = ({
                             id={`auto-${rule.id}`}
                             checked={rule.auto_apply}
                             onCheckedChange={() => handleToggleAutoApply(rule.id, rule.auto_apply)}
-                            disabled={updateRule.isPending}
+                            disabled={!canEdit || updateRule.isPending}
                             className="data-[state=checked]:bg-foreground"
                           />
                           <Label htmlFor={`auto-${rule.id}`} className="text-[11px] text-muted-foreground">
@@ -626,6 +633,7 @@ export const EnhancedCategoryRulesDialog = ({
                           </Label>
                         </div>
                       </div>
+                      {canEdit && <>
                       <Button
                         size="icon"
                         variant="ghost"
@@ -645,6 +653,7 @@ export const EnhancedCategoryRulesDialog = ({
                       >
                         <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
                       </Button>
+                      </>}
                     </div>
                   </div>
                 ))}
@@ -655,7 +664,7 @@ export const EnhancedCategoryRulesDialog = ({
                   <Settings2 className="h-6 w-6 text-muted-foreground/50" />
                 </div>
                 <p className="text-[15px] font-medium text-foreground mb-1">No rules yet</p>
-                <p className="text-[13px] text-muted-foreground">Create your first categorization rule below.</p>
+                <p className="text-[13px] text-muted-foreground">{canEdit ? 'Create your first categorization rule below.' : 'An owner or a manager can create one.'}</p>
               </div>
             )}
 
@@ -773,7 +782,7 @@ export const EnhancedCategoryRulesDialog = ({
             )}
 
             {/* Add/Edit Rule Form */}
-            {!showNewRule ? (
+            {canEdit && (!showNewRule ? (
               <Button
                 variant="outline"
                 className="w-full h-11 rounded-xl border-dashed border-border/60 text-[14px] font-medium text-muted-foreground hover:text-foreground hover:border-border hover:bg-muted/30"
@@ -1148,7 +1157,7 @@ export const EnhancedCategoryRulesDialog = ({
                   </div>
                 </div>
               </div>
-            )}
+            ))}
           </div>
         </div>
       </DialogContent>

@@ -71,6 +71,7 @@ import { fetchPunchPages } from "../_shared/labor/fetchPunchPages.ts";
 import { omitIdleInactive } from "../_shared/labor/omitIdleInactive.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
+import { accountWarning } from "../_shared/accounting/accountWarning.ts";
 import { categorizeBankTransactions, describeSkipped } from "../_shared/accounting/bankCategorize.ts";
 import {
   POS_SALE_PREVIEW_COLUMNS,
@@ -3537,6 +3538,7 @@ async function executeBatchCategorizeTransactions(
   }
 
   if (preview === true) {
+    const warning = await accountWarning(supabase, restaurantId, category, source);
     return {
       ok: true,
       data: {
@@ -3550,7 +3552,8 @@ async function executeBatchCategorizeTransactions(
           date: t.transaction_date,
         })),
         count: transactions.length,
-        message: `Will categorize ${transactions.length} transaction(s) as "${category.account_name}". Please confirm to proceed.`,
+        ...(warning && { warning }),
+        message: `${warning ? `${warning} ` : ''}Will categorize ${transactions.length} transaction(s) as "${category.account_name}". Please confirm to proceed.`,
       },
       evidence: [
         { table: 'bank_transactions', summary: `${transactions.length} transactions to categorize` },

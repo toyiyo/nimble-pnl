@@ -1,6 +1,6 @@
 -- The account block for AI and rules: docs/accounting/packages/10-ai.md. Invented data only.
 BEGIN;
-SELECT plan(28);
+SELECT plan(30);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES ('90000000-0000-0000-0000-000000000001', 'aiblock-owner@example.com');
@@ -79,6 +79,10 @@ SELECT throws_ok($$SELECT replace_journal_entry('90000000-0000-0000-0000-0000000
 SELECT lives_ok($$SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE description = 'user7'), 'undo', NULL, 'rule')$$,
   'a reversal passes, also with source rule');
 SELECT ok(NOT has_function_privilege('anon', 'ledger_account_needs_person(uuid)', 'execute'), 'an anonymous caller cannot read the block list');
+
+SELECT is(account_needs_person('90000000-0000-0000-0000-0000000000a1', '90000000-0000-0000-0000-00000000ac07'), true, 'the preview can ask if an account needs a person');
+SELECT set_config('request.jwt.claims', '{"sub":"90000000-0000-0000-0000-0000000000ff","role":"authenticated"}', true);
+SELECT throws_ok($$SELECT account_needs_person('90000000-0000-0000-0000-0000000000a1', '90000000-0000-0000-0000-00000000ac07')$$, '42501', NULL, 'a different user cannot ask');
 
 SELECT * FROM finish();
 ROLLBACK;

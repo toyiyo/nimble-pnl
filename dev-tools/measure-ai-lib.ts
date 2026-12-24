@@ -31,6 +31,7 @@ export function localPsqlEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * the answer of the hidden month.
  */
 export const EXPORT_SQL = `
+BEGIN READ ONLY;
 WITH line AS (
   SELECT bt AS txn, bt.id, bank_txn_entry_day(bt.transaction_date, r.timezone) AS day,
          -- A rule posted the line and no person approved it, so it has no approved answer.
@@ -73,4 +74,5 @@ SELECT jsonb_build_object(
           bank_txn_rule_input(l.txn) - 'supplier_id') m
         JOIN categorization_rules cr ON cr.id = m.rule_id WHERE NOT m.is_split_rule))), '[]')
     FROM line l));
+ROLLBACK;
 `;

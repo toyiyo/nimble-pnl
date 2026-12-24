@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { measureMonth, formatReport, type MeasureInput, type MeasureLine } from '../../supabase/functions/_shared/accounting/aiMeasure';
-import { assertLocalDatabase, localPsqlEnv, resolveReportPath } from '../../dev-tools/measure-ai-lib';
+import { assertLocalDatabase, EXPORT_SQL, localPsqlEnv, resolveReportPath } from '../../dev-tools/measure-ai-lib';
 
 const accounts = [
   { id: 'food', code: '5100', name: 'Food Cost', type: 'cogs', description: null, needsPerson: false, isBank: false },
@@ -88,6 +88,16 @@ describe('resolveReportPath', () => {
   it('accepts a path outside the repository', () => {
     expect(resolveReportPath('/work/reports/r.txt', '/work/repo', '/work/repo')).toBe('/work/reports/r.txt');
     expect(resolveReportPath('../repo-reports/r.txt', '/work/repo', '/work/repo')).toBe('/work/repo-reports/r.txt');
+  });
+});
+
+describe('EXPORT_SQL', () => {
+  it('reads in one read-only transaction and writes nothing', () => {
+    const statements = EXPORT_SQL.split(';').map((part) => part.trim()).filter(Boolean);
+    expect(statements).toHaveLength(3);
+    expect(statements[0]).toBe('BEGIN READ ONLY');
+    expect(statements[2]).toBe('ROLLBACK');
+    expect(EXPORT_SQL).not.toMatch(/\b(insert|update|delete|truncate|alter|create|drop|copy|call|do)\b/i);
   });
 });
 

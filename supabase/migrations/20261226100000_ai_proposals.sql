@@ -27,6 +27,15 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
     FROM chart_of_accounts coa WHERE coa.id = p_account_id), false);
 $$;
 
+-- The connector and the AI chat ask this before a preview.
+CREATE FUNCTION public.account_needs_person(p_restaurant_id uuid, p_account_id uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id);
+  RETURN EXISTS (SELECT 1 FROM chart_of_accounts WHERE id = p_account_id AND restaurant_id = p_restaurant_id)
+     AND ledger_account_needs_person(p_account_id);
+END $$;
+
 -- The check is on the table, so no function and no direct write goes around it.
 CREATE FUNCTION public.ledger_block_automation_line()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -273,27 +282,13 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path TO 'pg_catalog' AS $$
     'supplier_id', p_txn.supplier_id, 'connected_bank_id', p_txn.connected_bank_id);
 $$;
 
--- The amounts of a split rule for one line: [{"account_id": uuid, "amount": n}].
--- The last percentage line takes the cents that remain. NULL when the parts
--- do not add up to the amount.
+-- The parts of a split rule for one line: [{"account_id": uuid, "amount": n}].
+-- NULL when the parts do not add up to the amount.
 CREATE FUNCTION public.rule_split_lines(p_split_categories jsonb, p_amount numeric)
-RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path TO 'pg_catalog' AS $$
-  WITH part AS (
-    SELECT position, value->>'category_id' AS account_id, (value->>'percentage')::numeric AS percentage,
-           CASE WHEN value->>'percentage' IS NULL THEN (value->>'amount')::numeric
-                ELSE round(abs(p_amount) * (value->>'percentage')::numeric / 100, 2) END AS amount
-    FROM jsonb_array_elements(p_split_categories) WITH ORDINALITY AS t(value, position)
-  ), total AS (
-    SELECT abs(p_amount) - sum(amount) AS rest, bool_and(percentage IS NOT NULL) AND sum(percentage) = 100 AS is_full
-    FROM part
-  ), fixed AS (
-    SELECT part.position, part.account_id,
-           part.amount + CASE WHEN total.is_full AND part.position = max(part.position) OVER () THEN total.rest ELSE 0 END AS amount
-    FROM part CROSS JOIN total
-  )
-  SELECT CASE WHEN sum(amount) = abs(p_amount) AND bool_and(amount > 0)
-    THEN jsonb_agg(jsonb_build_object('account_id', account_id, 'amount', amount) ORDER BY position) END
-  FROM fixed;
+RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT CASE WHEN sum(x.amount) = abs(p_amount) AND bool_and(x.amount > 0)
+    THEN jsonb_agg(jsonb_build_object('account_id', x.category_id, 'amount', x.amount)) END
+  FROM jsonb_to_recordset(ledger_rule_parts(p_amount, p_split_categories)) AS x(category_id uuid, amount numeric);
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -473,44 +468,28 @@ $$;
 
 -- Post a proposal of the kind categorize or split. The caller holds the row
 -- lock, did the checks, and set the status. The source is a constant of the caller.
-CREATE FUNCTION public.post_bank_proposal(p_proposal public.bank_transaction_proposals, p_skip_rebuild boolean DEFAULT false)
+CREATE FUNCTION public.post_bank_proposal(
+  p_proposal public.bank_transaction_proposals, p_description text DEFAULT NULL, p_skip_rebuild boolean DEFAULT false)
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
-  v_txn    bank_transactions%ROWTYPE;
-  v_parts  jsonb := p_proposal.split_lines;
-  v_rule   categorization_rules%ROWTYPE;
-  v_lines  jsonb;
-  v_result jsonb;
+  v_source text := CASE WHEN p_proposal.source = 'rule' THEN 'rule' ELSE 'ai' END;
+  v_entry  uuid;
 BEGIN
-  SELECT * INTO v_txn FROM bank_transactions WHERE id = p_proposal.transaction_id;
-  SELECT * INTO v_rule FROM categorization_rules WHERE id = p_proposal.rule_id;
-  IF p_proposal.action = 'categorize' THEN
-    v_parts := jsonb_build_array(jsonb_build_object('account_id', p_proposal.account_id, 'amount', abs(v_txn.amount)));
-  END IF;
-
-  SELECT jsonb_agg(jsonb_build_object(
-      'account_id', s.account_id, 'description', coa.account_name,
-      -- The caller holds the row lock, so this reads the latest choice of brand.
-      'segment_id', resolve_segment(p_proposal.restaurant_id, s.account_id, v_txn.id, p_proposal.rule_id),
-      'debit', CASE WHEN v_txn.amount < 0 THEN s.amount ELSE 0 END,
-      'credit', CASE WHEN v_txn.amount > 0 THEN s.amount ELSE 0 END))
-    INTO v_lines
-  FROM jsonb_to_recordset(v_parts) AS s(account_id uuid, amount numeric)
-  LEFT JOIN chart_of_accounts coa ON coa.id = s.account_id;
-
-  v_result := post_bank_transaction_entry(
-    v_txn.id, v_lines, NULL, CASE WHEN p_proposal.source = 'rule' THEN 'rule' ELSE 'ai' END, p_skip_rebuild);
-
   IF p_proposal.action = 'split' THEN
-    INSERT INTO bank_transaction_splits (transaction_id, category_id, amount, description)
-    SELECT v_txn.id, s.account_id, s.amount, ''
-    FROM jsonb_to_recordset(v_parts) AS s(account_id uuid, amount numeric);
+    v_entry := ledger_set_bank_split(p_proposal.transaction_id, (
+      SELECT jsonb_agg(jsonb_build_object('category_id', s.account_id, 'amount', s.amount, 'description', ''))
+      FROM jsonb_to_recordset(p_proposal.split_lines) AS s(account_id uuid, amount numeric)),
+      v_source, p_skip_rebuild, p_proposal.rule_id);
+  ELSE
+    v_entry := (ledger_set_bank_category(p_proposal.transaction_id, p_proposal.account_id, p_description,
+      v_source, p_skip_rebuild, p_proposal.rule_id)->>'journal_entry_id')::uuid;
   END IF;
-  UPDATE bank_transactions
-  SET category_id = p_proposal.account_id, is_categorized = true, is_split = (p_proposal.action = 'split'),
-      supplier_id = COALESCE(supplier_id, v_rule.supplier_id), updated_at = now()
-  WHERE id = v_txn.id;
-  RETURN (v_result->>'journal_entry_id')::uuid;
+  -- The supplier of the transaction wins. The rule fills an empty one.
+  UPDATE bank_transactions bt SET supplier_id = r.supplier_id
+  FROM categorization_rules r
+  WHERE bt.id = p_proposal.transaction_id AND r.id = p_proposal.rule_id
+    AND bt.supplier_id IS NULL AND r.supplier_id IS NOT NULL;
+  RETURN v_entry;
 END $$;
 
 -- True when the split rows of the line are the parts of the proposal.
@@ -596,9 +575,7 @@ BEGIN
     PERFORM reverse_bank_transaction_entries(v_txn.id, 'Undo of an automatic posting', 'user');
     -- The line was in "Uncategorized" before, and that also has an entry.
     IF v_prior IS NOT NULL AND (v_proposal.prior->>'is_categorized')::boolean THEN
-      PERFORM post_bank_transaction_entry(v_txn.id, jsonb_build_array(jsonb_build_object(
-        'account_id', v_prior, 'segment_id', resolve_segment(v_proposal.restaurant_id, v_prior, v_txn.id),
-        'debit', greatest(-v_txn.amount, 0), 'credit', greatest(v_txn.amount, 0))), NULL, 'user');
+      PERFORM ledger_set_bank_category(v_txn.id, v_prior, NULL, 'user', false);
     END IF;
   EXCEPTION WHEN SQLSTATE 'LG002' THEN
     RAISE EXCEPTION 'This month is closed. Reopen the month, then undo the posting' USING ERRCODE = 'LG002';
@@ -801,7 +778,8 @@ END $$;
 DO $$
 DECLARE
   f      record;
-  v_open text[] := ARRAY['accept_bank_proposal', 'undo_bank_automation', 'accept_rule_proposal', 'dismiss_rule_proposal'];
+  v_open text[] := ARRAY['accept_bank_proposal', 'undo_bank_automation', 'accept_rule_proposal', 'dismiss_rule_proposal',
+                          'account_needs_person'];
 BEGIN
   FOR f IN SELECT p.oid::regprocedure AS signature, p.proname FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY (v_open || ARRAY[

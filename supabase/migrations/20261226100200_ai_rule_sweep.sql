@@ -20,6 +20,7 @@ BEGIN
   IF p_batch_limit IS NULL OR p_batch_limit < 1 THEN
     RAISE EXCEPTION 'p_batch_limit must be a positive integer, got %', p_batch_limit;
   END IF;
+  PERFORM ledger_assert_cash_account(p_restaurant_id);
   v_changed_at := categorization_rules_watermark(p_restaurant_id, 'bank_transactions');
   IF v_changed_at IS NULL THEN
     RETURN QUERY SELECT 0, 0;
@@ -90,7 +91,7 @@ BEGIN
         CASE WHEN (v_line.txn).amount > 0 THEN 'credit' ELSE 'debit' END,
         'posted', bank_txn_state(v_line.txn), v_user, now())
       RETURNING * INTO v_proposal;
-      PERFORM post_bank_proposal(v_proposal, true);
+      PERFORM post_bank_proposal(v_proposal, 'Auto-categorized by rule: ' || v_line.rule_name, true);
       UPDATE bank_transactions SET notes = COALESCE(notes, 'Auto-categorized by rule: ' || v_line.rule_name) WHERE id = v_line.id;
       UPDATE categorization_rules SET apply_count = apply_count + 1, last_applied_at = now() WHERE id = v_line.rule_id;
       v_applied := v_applied + 1;

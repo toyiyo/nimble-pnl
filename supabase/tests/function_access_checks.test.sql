@@ -1,0 +1,244 @@
+-- pgTAP coverage for 20261225100000_function_access_checks.sql.
+--
+-- The callers are anon, a member of a different restaurant, a member with no
+-- right, a permitted user, and the service role.
+-- pg_temp.run_as() rolls back the effect of each call, so the cases do not
+-- depend on each other. It returns 'ok:<value>' or the SQLSTATE of the error.
+--
+-- All data is invented and exists only in this transaction.
+BEGIN;
+SELECT no_plan();
+
+-- ---------------------------------------------------------------------------
+-- Fixtures: restaurant A (...a1) and restaurant B (...b1).
+-- ---------------------------------------------------------------------------
+CREATE TEMP TABLE persona (name text PRIMARY KEY, uid uuid, role text, restaurant uuid);
+INSERT INTO persona VALUES
+  ('owner',              'fac00000-0000-4000-8000-000000000001', 'owner',                  'fac00000-0000-4000-8000-0000000000a1'),
+  ('manager',            'fac00000-0000-4000-8000-000000000002', 'manager',                'fac00000-0000-4000-8000-0000000000a1'),
+  ('operations_manager', 'fac00000-0000-4000-8000-000000000003', 'operations_manager',     'fac00000-0000-4000-8000-0000000000a1'),
+  ('chef',               'fac00000-0000-4000-8000-000000000004', 'chef',                   'fac00000-0000-4000-8000-0000000000a1'),
+  ('staff',              'fac00000-0000-4000-8000-000000000005', 'staff',                  'fac00000-0000-4000-8000-0000000000a1'),
+  ('kiosk',              'fac00000-0000-4000-8000-000000000006', 'kiosk',                  'fac00000-0000-4000-8000-0000000000a1'),
+  ('accountant',         'fac00000-0000-4000-8000-000000000007', 'collaborator_accountant','fac00000-0000-4000-8000-0000000000a1'),
+  ('collab_inventory',   'fac00000-0000-4000-8000-000000000008', 'collaborator_inventory', 'fac00000-0000-4000-8000-0000000000a1'),
+  ('collab_chef',        'fac00000-0000-4000-8000-000000000009', 'collaborator_chef',      'fac00000-0000-4000-8000-0000000000a1'),
+  ('collab_operations',  'fac00000-0000-4000-8000-000000000011', 'collaborator_operations_manager', 'fac00000-0000-4000-8000-0000000000a1'),
+  ('custom_scheduler',   'fac00000-0000-4000-8000-000000000012', 'collaborator_custom',    'fac00000-0000-4000-8000-0000000000a1'),
+  ('outsider',           'fac00000-0000-4000-8000-000000000010', 'owner',                  'fac00000-0000-4000-8000-0000000000b1');
+
+INSERT INTO auth.users (id, email) SELECT uid, 'fac-' || name || '@example.test' FROM persona;
+INSERT INTO public.restaurants (id, name) VALUES
+  ('fac00000-0000-4000-8000-0000000000a1', 'Access Check Restaurant A'),
+  ('fac00000-0000-4000-8000-0000000000b1', 'Access Check Restaurant B');
+INSERT INTO public.user_restaurants (user_id, restaurant_id, role)
+  SELECT uid, restaurant, role FROM persona;
+
+
+-- A custom role: scheduling at the manage level and no other area.
+INSERT INTO public.roles (id, restaurant_id, name, flavor, builtin) VALUES
+  ('fac00000-0000-4000-8000-000000000201', 'fac00000-0000-4000-8000-0000000000a1', 'Invented Scheduler', 'collaborator', false);
+INSERT INTO public.role_areas (role_id, area_key, level) VALUES
+  ('fac00000-0000-4000-8000-000000000201', 'scheduling', 'manage');
+UPDATE public.user_restaurants SET role_id = 'fac00000-0000-4000-8000-000000000201' WHERE role = 'collaborator_custom'
+  AND restaurant_id = 'fac00000-0000-4000-8000-0000000000a1';
+
+INSERT INTO public.employees (id, restaurant_id, name, position) VALUES
+  ('fac00000-0000-4000-8000-0000000000e1', 'fac00000-0000-4000-8000-0000000000a1', 'Employee A', 'Server'),
+  ('fac00000-0000-4000-8000-0000000000e2', 'fac00000-0000-4000-8000-0000000000b1', 'Employee B', 'Server');
+INSERT INTO public.shifts (id, restaurant_id, employee_id, start_time, end_time, position) VALUES
+  ('fac00000-0000-4000-8000-0000000000f1', 'fac00000-0000-4000-8000-0000000000a1', 'fac00000-0000-4000-8000-0000000000e1', '2031-03-04 15:00+00', '2031-03-04 20:00+00', 'Server'),
+  ('fac00000-0000-4000-8000-0000000000f2', 'fac00000-0000-4000-8000-0000000000b1', 'fac00000-0000-4000-8000-0000000000e2', '2031-03-04 15:00+00', '2031-03-04 20:00+00', 'Server');
+INSERT INTO public.products (id, restaurant_id, sku, name, cost_per_unit) VALUES
+  ('fac00000-0000-4000-8000-0000000000c1', 'fac00000-0000-4000-8000-0000000000a1', 'FAC-1', 'Zanzibar Pepper', 7),
+  ('fac00000-0000-4000-8000-0000000000c2', 'fac00000-0000-4000-8000-0000000000b1', 'FAC-2', 'Zanzibar Pepper', 9);
+INSERT INTO public.suppliers (id, restaurant_id, name) VALUES
+  ('fac00000-0000-4000-8000-0000000000d1', 'fac00000-0000-4000-8000-0000000000a1', 'Invented Foods'),
+  ('fac00000-0000-4000-8000-0000000000d2', 'fac00000-0000-4000-8000-0000000000b1', 'Invented Foods');
+INSERT INTO public.inventory_transactions (restaurant_id, product_id, transaction_type, quantity, reference_id) VALUES
+  ('fac00000-0000-4000-8000-0000000000a1', 'fac00000-0000-4000-8000-0000000000c1', 'usage', -1, 'Soup_2031-03-04');
+
+CREATE FUNCTION pg_temp.run_as(p_who text, p_sql text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_uid    uuid;
+  v_role   text := CASE p_who WHEN 'anon' THEN 'anon' WHEN 'service_role' THEN 'service_role' ELSE 'authenticated' END;
+  v_claims jsonb := jsonb_build_object('role', v_role);
+  v_value  text;
+BEGIN
+  IF v_role = 'authenticated' THEN
+    SELECT uid INTO STRICT v_uid FROM persona WHERE name = p_who;
+    v_claims := v_claims || jsonb_build_object('sub', v_uid);
+  END IF;
+  BEGIN
+    PERFORM set_config('request.jwt.claims', v_claims::text, true);
+    EXECUTE format('SET LOCAL ROLE %I', v_role);
+    EXECUTE p_sql INTO v_value;
+    RAISE EXCEPTION USING ERRCODE = 'P0T01', MESSAGE = COALESCE(v_value, '');
+  EXCEPTION
+    WHEN SQLSTATE 'P0T01' THEN RETURN 'ok:' || SQLERRM;
+    WHEN OTHERS THEN RETURN SQLSTATE;
+  END;
+END;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 1. The matrix. `expected` is a LIKE pattern.
+-- ---------------------------------------------------------------------------
+CREATE TEMP TABLE call (fn text PRIMARY KEY, sql text);
+INSERT INTO call VALUES
+  ('copy_week_shifts', $q$ SELECT (copy_week_shifts('fac00000-0000-4000-8000-0000000000a1', '2031-03-03 00:00+00', '2031-03-09 23:59+00',
+      '[{"employee_id":"fac00000-0000-4000-8000-0000000000e1","start_time":"2031-03-05T15:00:00Z","end_time":"2031-03-05T20:00:00Z","break_duration":0,"position":"Server"}]'))->>'copied_count' $q$),
+  ('delete_shift_series', $q$ SELECT deleted_count FROM delete_shift_series('fac00000-0000-4000-8000-0000000000f1', 'fac00000-0000-4000-8000-0000000000a1', 'all') $q$),
+  ('publish_schedule', $q$ SELECT publish_schedule('fac00000-0000-4000-8000-0000000000a1', '2031-03-03', '2031-03-09') IS NOT NULL $q$),
+  ('unpublish_schedule', $q$ SELECT unpublish_schedule('fac00000-0000-4000-8000-0000000000a1', '2031-03-03', '2031-03-09') $q$),
+  ('upsert_product_supplier', $q$ SELECT upsert_product_supplier('fac00000-0000-4000-8000-0000000000a1', 'fac00000-0000-4000-8000-0000000000c1', 'fac00000-0000-4000-8000-0000000000d1', 3, 1) $q$),
+  ('bulk_set_employee_availability', $q$ SELECT rows_inserted FROM bulk_set_employee_availability('fac00000-0000-4000-8000-0000000000a1', ARRAY['fac00000-0000-4000-8000-0000000000e1']::uuid[],
+      '[{"day_of_week":1,"is_available":true,"start_time":"09:00","end_time":"17:00","start_time_local":"09:00","end_time_local":"17:00"}]') $q$),
+  ('bulk_process_historical_sales', $q$ SELECT bulk_process_historical_sales('fac00000-0000-4000-8000-0000000000a1', '2031-03-01', '2031-03-02')->>'done' $q$),
+  ('generate_po_number', $q$ SELECT generate_po_number('fac00000-0000-4000-8000-0000000000a1') LIKE 'PO-____-______' $q$),
+  ('search_products_by_name', $q$ SELECT count(*) FROM search_products_by_name('fac00000-0000-4000-8000-0000000000a1', 'Zanzibar') $q$),
+  ('fulltext_product_search', $q$ SELECT count(*) > 0 FROM fulltext_product_search('fac00000-0000-4000-8000-0000000000a1', 'Zanzibar') $q$),
+  ('advanced_product_search', $q$ SELECT count(*) FROM advanced_product_search('fac00000-0000-4000-8000-0000000000a1', 'Zanzibar Pepper') $q$),
+  ('get_product_cost_per_recipe_unit', $q$ SELECT get_product_cost_per_recipe_unit('fac00000-0000-4000-8000-0000000000c1') > 0 $q$),
+  ('check_sale_already_processed', $q$ SELECT check_sale_already_processed('fac00000-0000-4000-8000-0000000000a1', 'Soup', 1, '2031-03-04') $q$),
+  ('suggest_supplier_for_payee', $q$ SELECT count(*) > 0 FROM suggest_supplier_for_payee('fac00000-0000-4000-8000-0000000000a1', 'Invented Foods') $q$),
+  ('get_shift_series_info', $q$ SELECT series_count FROM get_shift_series_info('fac00000-0000-4000-8000-0000000000f1', 'fac00000-0000-4000-8000-0000000000a1') $q$),
+  ('shift_template_assigned_count', $q$ SELECT shift_template_assigned_count('fac00000-0000-4000-8000-0000000000a1', gen_random_uuid(), '2031-03-04', 'UTC') $q$),
+  ('sync_sling_to_shifts_and_punches', $q$ SELECT sync_sling_to_shifts_and_punches('fac00000-0000-4000-8000-0000000000a1', '2031-03-01', '2031-03-02') $q$),
+  ('archive_old_ai_chat_sessions', $q$ SELECT archive_old_ai_chat_sessions('fac00000-0000-4000-8000-0000000000a1', 'fac00000-0000-4000-8000-000000000001') $q$),
+  ('cleanup_expired_invitations', $q$ SELECT cleanup_expired_invitations() $q$),
+  ('cleanup_old_audit_logs', $q$ SELECT cleanup_old_audit_logs() $q$),
+  ('cleanup_rate_limit_logs', $q$ SELECT cleanup_rate_limit_logs() $q$),
+  ('has_subscription_feature', $q$ SELECT has_subscription_feature('fac00000-0000-4000-8000-0000000000a1', 'basic_pnl') $q$),
+  ('get_effective_subscription_tier', $q$ SELECT get_effective_subscription_tier('fac00000-0000-4000-8000-0000000000a1') IS NOT NULL $q$),
+  ('get_owner_restaurant_count', $q$ SELECT get_owner_restaurant_count() $q$);
+
+CREATE TEMP TABLE expectation (fn text, who text, expected text);
+
+-- anon executes none of them.
+INSERT INTO expectation SELECT fn, 'anon', '42501' FROM call;
+
+-- Permitted users, per function.
+INSERT INTO expectation
+SELECT fn, unnest(ok_roles), ok_value FROM (VALUES
+  ('copy_week_shifts',                 ARRAY['owner','manager','operations_manager','service_role'], 'ok:1'),
+  ('delete_shift_series',              ARRAY['owner','manager','operations_manager','service_role'], 'ok:1'),
+  ('publish_schedule',                 ARRAY['owner','manager','operations_manager'], 'ok:t%'),
+  ('unpublish_schedule',               ARRAY['owner','manager','operations_manager'], 'ok:0'),
+  ('upsert_product_supplier',          ARRAY['owner','manager','operations_manager','chef','collab_inventory','service_role'], 'ok:'),
+  ('bulk_set_employee_availability',   ARRAY['owner','manager'], 'ok:1'),
+  ('bulk_process_historical_sales',    ARRAY['owner','manager','operations_manager','chef','collab_inventory','collab_chef','service_role'], 'ok:t%'),
+  ('generate_po_number',               ARRAY['owner','manager','operations_manager','collab_inventory','service_role'], 'ok:t%'),
+  ('search_products_by_name',          ARRAY['owner','chef','collab_inventory','collab_chef','service_role'], 'ok:1'),
+  ('fulltext_product_search',          ARRAY['owner','chef','collab_inventory','collab_chef','service_role'], 'ok:t%'),
+  ('advanced_product_search',          ARRAY['owner','chef','collab_inventory','collab_chef','service_role'], 'ok:1'),
+  ('get_product_cost_per_recipe_unit', ARRAY['owner','chef','collab_inventory','collab_chef','service_role'], 'ok:t%'),
+  ('check_sale_already_processed',     ARRAY['owner','chef','collab_inventory','collab_chef','service_role'], 'ok:t%'),
+  ('suggest_supplier_for_payee',       ARRAY['owner','manager','accountant','service_role'], 'ok:t%'),
+  ('get_shift_series_info',            ARRAY['owner','manager','operations_manager','service_role'], 'ok:1'),
+  ('shift_template_assigned_count',    ARRAY['service_role'], 'ok:0'),
+  ('sync_sling_to_shifts_and_punches', ARRAY['service_role'], 'ok:%'),
+  ('archive_old_ai_chat_sessions',     ARRAY['service_role'], 'ok:0'),
+  ('cleanup_expired_invitations',      ARRAY['service_role'], 'ok:'),
+  ('cleanup_old_audit_logs',           ARRAY['service_role'], 'ok:'),
+  ('cleanup_rate_limit_logs',          ARRAY['service_role'], 'ok:'),
+  ('has_subscription_feature',         ARRAY['owner','service_role'], 'ok:t%'),
+  ('get_effective_subscription_tier',  ARRAY['owner','service_role'], 'ok:t%'),
+  ('get_owner_restaurant_count',       ARRAY['owner'], 'ok:1')
+) AS v(fn, ok_roles, ok_value);
+
+-- A member of a different restaurant and a member with no right.
+INSERT INTO expectation
+SELECT fn, who, CASE fn WHEN 'search_products_by_name' THEN 'ok:0' ELSE '42501' END
+FROM call CROSS JOIN unnest(ARRAY['outsider','staff','kiosk']) AS who
+WHERE fn NOT IN ('has_subscription_feature','get_effective_subscription_tier','get_owner_restaurant_count')
+  AND NOT (fn = 'suggest_supplier_for_payee' AND who <> 'outsider');
+INSERT INTO expectation VALUES
+  ('copy_week_shifts', 'custom_scheduler', 'ok:1'),
+  ('publish_schedule', 'custom_scheduler', 'ok:t%'),
+  ('get_shift_series_info', 'custom_scheduler', 'ok:1'),
+  ('upsert_product_supplier', 'custom_scheduler', '42501'),
+  ('advanced_product_search', 'custom_scheduler', '42501'),
+  ('copy_week_shifts', 'collab_operations', 'ok:1'),
+  ('upsert_product_supplier', 'collab_operations', 'ok:'),
+  ('generate_po_number', 'collab_operations', 'ok:t%'),
+  ('copy_week_shifts', 'chef', '42501'),
+  ('publish_schedule', 'chef', '42501'),
+  ('unpublish_schedule', 'collab_inventory', '42501'),
+  ('generate_po_number', 'chef', '42501'),
+  ('bulk_process_historical_sales', 'accountant', '42501'),
+  ('advanced_product_search', 'accountant', '42501');
+
+SELECT alike(pg_temp.run_as(e.who, c.sql), e.expected, e.fn || ' as ' || e.who || ' gives ' || e.expected)
+FROM expectation e JOIN call c USING (fn) ORDER BY e.fn, e.who;
+
+-- The HTTP call of this function must not run in a test, so check the grant.
+SELECT is(
+  (SELECT string_agg(r, ',' ORDER BY r) FROM unnest(ARRAY['anon','authenticated','service_role']) r
+   WHERE has_function_privilege(r, 'public.trigger_square_periodic_sync()', 'EXECUTE')),
+  'service_role', 'only the service role executes trigger_square_periodic_sync');
+
+-- ---------------------------------------------------------------------------
+-- 2. The ids in the input must belong to the restaurant.
+-- ---------------------------------------------------------------------------
+SELECT is(pg_temp.run_as('owner', $q$ SELECT copy_week_shifts('fac00000-0000-4000-8000-0000000000a1', '2031-03-03 00:00+00', '2031-03-09 23:59+00',
+  '[{"employee_id":"fac00000-0000-4000-8000-0000000000e2","start_time":"2031-03-05T15:00:00Z","end_time":"2031-03-05T20:00:00Z","break_duration":0,"position":"Server"}]') $q$),
+  '42501', 'copy_week_shifts refuses an employee of a different restaurant');
+SELECT is(pg_temp.run_as('owner', $q$ SELECT deleted_count FROM delete_shift_series('fac00000-0000-4000-8000-0000000000f2', 'fac00000-0000-4000-8000-0000000000a1', 'all') $q$),
+  'ok:0', 'delete_shift_series deletes no shift of a different restaurant');
+SELECT is(pg_temp.run_as('owner', $q$ SELECT upsert_product_supplier('fac00000-0000-4000-8000-0000000000a1', 'fac00000-0000-4000-8000-0000000000c2', 'fac00000-0000-4000-8000-0000000000d1', 3, 1) $q$),
+  '42501', 'upsert_product_supplier refuses a product of a different restaurant');
+SELECT is(pg_temp.run_as('owner', $q$ SELECT upsert_product_supplier('fac00000-0000-4000-8000-0000000000a1', 'fac00000-0000-4000-8000-0000000000c1', 'fac00000-0000-4000-8000-0000000000d2', 3, 1) $q$),
+  '42501', 'upsert_product_supplier refuses a supplier of a different restaurant');
+
+-- ---------------------------------------------------------------------------
+-- 3. Purchase order numbers.
+-- ---------------------------------------------------------------------------
+SELECT is(pg_temp.run_as('collab_inventory', $q$ INSERT INTO purchase_orders (restaurant_id) VALUES ('fac00000-0000-4000-8000-0000000000a1') RETURNING po_number LIKE 'PO-____-______' $q$),
+  'ok:true', 'a new purchase order still gets its number');
+SELECT is(pg_temp.run_as('service_role', $q$ INSERT INTO purchase_orders (restaurant_id) VALUES ('fac00000-0000-4000-8000-0000000000a1') RETURNING po_number LIKE 'PO-____-______' $q$),
+  'ok:true', 'a purchase order from the server still gets its number');
+SELECT is(pg_temp.run_as(who, $q$ INSERT INTO po_number_counters (restaurant_id, year, counter) VALUES ('fac00000-0000-4000-8000-0000000000a1', 2031, 5) RETURNING counter $q$),
+  expected, 'po_number_counters as ' || who)
+FROM (VALUES ('anon','42501'), ('owner','42501'), ('outsider','42501'), ('service_role','ok:5')) v(who, expected);
+
+-- ---------------------------------------------------------------------------
+-- 4. user_restaurants.
+-- ---------------------------------------------------------------------------
+SELECT is(pg_temp.run_as('staff', $q$ UPDATE user_restaurants SET restaurant_id = 'fac00000-0000-4000-8000-0000000000b1' WHERE user_id = auth.uid() RETURNING role $q$),
+  '42501', 'a member cannot change restaurant_id');
+SELECT is(pg_temp.run_as('owner', $q$ UPDATE user_restaurants SET user_id = 'fac00000-0000-4000-8000-000000000010' WHERE user_id = 'fac00000-0000-4000-8000-000000000005' RETURNING role $q$),
+  '42501', 'an owner cannot change user_id');
+SELECT is(pg_temp.run_as('service_role', $q$ UPDATE user_restaurants SET restaurant_id = 'fac00000-0000-4000-8000-0000000000b1' WHERE user_id = 'fac00000-0000-4000-8000-000000000005' RETURNING role $q$),
+  'ok:staff', 'the server can still change restaurant_id');
+SELECT is(pg_temp.run_as('staff', $q$ UPDATE user_restaurants SET role = 'kiosk' WHERE user_id = auth.uid() RETURNING role $q$),
+  '42501', 'a member cannot change the own role');
+SELECT is(pg_temp.run_as('manager', $q$ UPDATE user_restaurants SET role = 'staff' WHERE user_id = auth.uid() RETURNING role $q$),
+  '42501', 'a manager cannot change the own role directly');
+SELECT is(pg_temp.run_as('staff', $q$ UPDATE user_restaurants SET role_id = builtin_role_id_for('staff') WHERE user_id = auth.uid() RETURNING role $q$),
+  '42501', 'a member cannot change the own role_id');
+SELECT is(pg_temp.run_as('staff', $q$ UPDATE user_restaurants SET role = 'staff' WHERE user_id = auth.uid() RETURNING role $q$),
+  'ok:staff', 'an update that changes nothing still works');
+SELECT is(pg_temp.run_as('owner', $q$ UPDATE user_restaurants SET role = 'chef' WHERE user_id = 'fac00000-0000-4000-8000-000000000005' RETURNING role $q$),
+  'ok:chef', 'an owner can change the role of a member');
+SELECT is(pg_temp.run_as('owner', $q$ UPDATE user_restaurants SET role = 'manager' WHERE user_id = auth.uid() RETURNING role $q$),
+  'ok:manager', 'an owner can change the own role');
+SELECT is(pg_temp.run_as('manager', $q$ SELECT assign_membership_role((SELECT id FROM user_restaurants WHERE user_id = 'fac00000-0000-4000-8000-000000000005'), 'chef') $q$),
+  'ok:', 'a manager can change a role through assign_membership_role');
+SELECT is(pg_temp.run_as('service_role', $q$ INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES ('fac00000-0000-4000-8000-000000000006', 'fac00000-0000-4000-8000-0000000000a1', 'kiosk')
+  ON CONFLICT (user_id, restaurant_id) DO UPDATE SET user_id = EXCLUDED.user_id, restaurant_id = EXCLUDED.restaurant_id, role = EXCLUDED.role RETURNING role $q$),
+  'ok:kiosk', 'the kiosk upsert of the server still works');
+SELECT is(pg_temp.run_as('owner', $q$ DELETE FROM user_restaurants WHERE user_id = 'fac00000-0000-4000-8000-000000000005' RETURNING role $q$),
+  'ok:staff', 'an owner can still delete a membership');
+
+-- ---------------------------------------------------------------------------
+-- 5. A database session with no JWT (pg_cron, a migration) is a server call.
+-- ---------------------------------------------------------------------------
+SELECT set_config('request.jwt.claims', '', true);
+SELECT ok(is_server_call(), 'a session with no JWT is a server call');
+SELECT is(delete_shift_series('fac00000-0000-4000-8000-0000000000f1', 'fac00000-0000-4000-8000-0000000000a1', 'all')::text,
+  '(1,0)', 'a session with no JWT can call a checked function');
+
+SELECT * FROM finish();
+ROLLBACK;

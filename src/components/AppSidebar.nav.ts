@@ -5,6 +5,7 @@
  * rendering the full sidebar (which depends on React context).
  */
 import {
+  BookOpen,
   ChefHat,
   Package,
   ClipboardCheck,
@@ -46,6 +47,7 @@ export const collaboratorAccountantNav: NavGroup[] = [
       { path: '/assets', label: 'Assets', icon: Building2 },
       { path: '/invoices', label: 'Invoices', icon: FileText },
       { path: '/customers', label: 'Customers', icon: Users },
+      { path: '/journal-entries', label: 'Journal Entries', icon: BookOpen },
       { path: '/chart-of-accounts', label: 'Chart of Accounts', icon: FileText },
       { path: '/financial-statements', label: 'Statements', icon: FileText },
       { path: '/financial-intelligence', label: 'Intelligence', icon: TrendingUp },

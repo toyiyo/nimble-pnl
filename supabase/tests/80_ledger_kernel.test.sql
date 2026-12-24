@@ -93,7 +93,7 @@ INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES ('8000
 SELECT is(get_ledger_account('80000000-0000-0000-0000-0000000000a1','tips_payable'), '80000000-0000-0000-0000-00000000ac03'::uuid, 'a role returns its account');
 
 -- history
-SELECT is((SELECT count(*)::int FROM ledger_history WHERE restaurant_id='80000000-0000-0000-0000-0000000000a1'),
+SELECT is((SELECT count(*)::int FROM ledger_history WHERE restaurant_id='80000000-0000-0000-0000-0000000000a1' AND entity_type='journal_entry'),
           (SELECT count(*)::int FROM journal_entries WHERE restaurant_id='80000000-0000-0000-0000-0000000000a1'), 'each posting and each reversal writes one history row');
 
 -- The posting functions look for the active entry one time for each line of a

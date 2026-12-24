@@ -7,31 +7,6 @@ export type Json =
   | Json[]
 
 export type Database = {
-  graphql_public: {
-    Tables: {
-      [_ in never]: never
-    }
-    Views: {
-      [_ in never]: never
-    }
-    Functions: {
-      graphql: {
-        Args: {
-          extensions?: Json
-          operationName?: string
-          query?: string
-          variables?: Json
-        }
-        Returns: Json
-      }
-    }
-    Enums: {
-      [_ in never]: never
-    }
-    CompositeTypes: {
-      [_ in never]: never
-    }
-  }
   public: {
     Tables: {
       ai_chat_messages: {
@@ -4491,6 +4466,75 @@ export type Database = {
           },
         ]
       }
+      ledger_occurrences: {
+        Row: {
+          created_at: string
+          description: string
+          entry_date: string
+          id: string
+          journal_entry_id: string | null
+          lines: Json
+          reason: string | null
+          reference_id: string
+          reference_key: string
+          reference_type: string
+          restaurant_id: string
+          source: string
+          status: string
+          updated_at: string
+          version: number
+        }
+        Insert: {
+          created_at?: string
+          description: string
+          entry_date: string
+          id?: string
+          journal_entry_id?: string | null
+          lines: Json
+          reason?: string | null
+          reference_id: string
+          reference_key: string
+          reference_type: string
+          restaurant_id: string
+          source?: string
+          status?: string
+          updated_at?: string
+          version?: number
+        }
+        Update: {
+          created_at?: string
+          description?: string
+          entry_date?: string
+          id?: string
+          journal_entry_id?: string | null
+          lines?: Json
+          reason?: string | null
+          reference_id?: string
+          reference_key?: string
+          reference_type?: string
+          restaurant_id?: string
+          source?: string
+          status?: string
+          updated_at?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ledger_occurrences_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ledger_occurrences_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       ledger_segments: {
         Row: {
           created_at: string
@@ -6363,6 +6407,62 @@ export type Database = {
             columns: ["reconciliation_id"]
             isOneToOne: false
             referencedRelation: "inventory_reconciliations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      recurring_journal_entries: {
+        Row: {
+          auto_post: boolean
+          created_at: string
+          created_by: string | null
+          end_date: string | null
+          frequency: string
+          id: string
+          is_active: boolean
+          lines: Json
+          memo: string
+          next_index: number
+          restaurant_id: string
+          start_date: string
+          updated_at: string
+        }
+        Insert: {
+          auto_post?: boolean
+          created_at?: string
+          created_by?: string | null
+          end_date?: string | null
+          frequency: string
+          id: string
+          is_active?: boolean
+          lines: Json
+          memo: string
+          next_index?: number
+          restaurant_id: string
+          start_date: string
+          updated_at?: string
+        }
+        Update: {
+          auto_post?: boolean
+          created_at?: string
+          created_by?: string | null
+          end_date?: string | null
+          frequency?: string
+          id?: string
+          is_active?: boolean
+          lines?: Json
+          memo?: string
+          next_index?: number
+          restaurant_id?: string
+          start_date?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "recurring_journal_entries_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
         ]
@@ -11818,6 +11918,14 @@ export type Database = {
         }
         Returns: boolean
       }
+      approve_ledger_occurrence: {
+        Args: {
+          p_entry_date?: string
+          p_occurrence_id: string
+          p_version: number
+        }
+        Returns: Json
+      }
       approve_open_shift_claim: {
         Args: { p_claim_id: string; p_reviewer_note?: string }
         Returns: Json
@@ -12322,6 +12430,20 @@ export type Database = {
           p_vendor_name: string
         }
         Returns: string
+      }
+      create_manual_journal_entry: {
+        Args: {
+          p_auto_reverse?: boolean
+          p_dry_run?: boolean
+          p_entry_date: string
+          p_entry_kind?: string
+          p_lines: Json
+          p_memo: string
+          p_request_id: string
+          p_restaurant_id: string
+          p_source?: string
+        }
+        Returns: Json
       }
       create_restaurant_with_owner: {
         Args: {
@@ -12948,6 +13070,27 @@ export type Database = {
           journal_entry_id: string
         }[]
       }
+      get_ledger_history: {
+        Args: {
+          p_before_id?: number
+          p_entity_id?: string
+          p_limit?: number
+          p_restaurant_id: string
+        }
+        Returns: {
+          actor_name: string
+          created_at: string
+          entity_id: string
+          entity_type: string
+          entry_number: string
+          event_type: string
+          id: number
+          new_values: Json
+          old_values: Json
+          reason: string
+          source: string
+        }[]
+      }
       get_monthly_sales_metrics: {
         Args: {
           p_date_from: string
@@ -12999,6 +13142,10 @@ export type Database = {
           template_id: string
           template_name: string
         }[]
+      }
+      get_opening_balance_overlap: {
+        Args: { p_opening_date: string; p_restaurant_id: string }
+        Returns: Json
       }
       get_owner_restaurant_count: {
         Args: { p_user_id?: string }
@@ -13394,6 +13541,7 @@ export type Database = {
         Args: { p_capability?: string; p_restaurant_id: string }
         Returns: undefined
       }
+      ledger_assert_amounts: { Args: { p_lines: Json }; Returns: undefined }
       ledger_assert_cash_account: {
         Args: { p_restaurant_id: string }
         Returns: undefined
@@ -13449,6 +13597,14 @@ export type Database = {
         Returns: Json
       }
       ledger_check_entry: { Args: { p_entry_id: string }; Returns: undefined }
+      ledger_dry_run_entry: {
+        Args: { p_entry_date: string; p_lines: Json; p_restaurant_id: string }
+        Returns: undefined
+      }
+      ledger_entry_has_lines: {
+        Args: { p_entry_id: string; p_lines: Json }
+        Returns: boolean
+      }
       ledger_entry_is_clean: { Args: { p_entry_id: string }; Returns: boolean }
       ledger_expected_parts: {
         Args: { p_transaction_id: string }
@@ -13470,6 +13626,32 @@ export type Database = {
         Args: { p_transaction_ids: string[] }
         Returns: undefined
       }
+      ledger_lock_occurrence: {
+        Args: { p_occurrence_id: string; p_version: number }
+        Returns: {
+          created_at: string
+          description: string
+          entry_date: string
+          id: string
+          journal_entry_id: string | null
+          lines: Json
+          reason: string | null
+          reference_id: string
+          reference_key: string
+          reference_type: string
+          restaurant_id: string
+          source: string
+          status: string
+          updated_at: string
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "ledger_occurrences"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       ledger_lock_periods: {
         Args: { p_restaurant_id: string }
         Returns: undefined
@@ -13482,6 +13664,11 @@ export type Database = {
           p_restaurant_id: string
         }
         Returns: undefined
+      }
+      ledger_opposite_lines: { Args: { p_lines: Json }; Returns: Json }
+      ledger_post_occurrence_row: {
+        Args: { p_occurrence_id: string; p_skip_rebuild: boolean }
+        Returns: Json
       }
       ledger_refresh_balances: {
         Args: { p_account_ids: string[] }
@@ -13996,6 +14183,31 @@ export type Database = {
         }
         Returns: string
       }
+      post_ledger_occurrence: {
+        Args: {
+          p_auto_post?: boolean
+          p_description: string
+          p_entry_date: string
+          p_lines: Json
+          p_reference_id: string
+          p_reference_key: string
+          p_reference_type: string
+          p_restaurant_id: string
+          p_skip_rebuild?: boolean
+          p_source?: string
+        }
+        Returns: Json
+      }
+      post_opening_balances: {
+        Args: {
+          p_lines: Json
+          p_opening_date: string
+          p_overlap_seen?: string
+          p_restaurant_id: string
+          p_source?: string
+        }
+        Returns: Json
+      }
       process_inventory_deduction: {
         Args: {
           p_pos_item_name: string
@@ -14135,6 +14347,10 @@ export type Database = {
         Args: { p_message: string; p_pos: string; p_restaurant_id: string }
         Returns: undefined
       }
+      recurring_occurrence_date: {
+        Args: { p_frequency: string; p_index: number; p_start: string }
+        Returns: string
+      }
       refresh_deposit_matches: {
         Args: {
           p_end_date: string
@@ -14255,6 +14471,15 @@ export type Database = {
         }
         Returns: string
       }
+      reverse_user_journal_entry: {
+        Args: {
+          p_closed_month_date?: string
+          p_entry_id: string
+          p_reason: string
+          p_source?: string
+        }
+        Returns: Json
+      }
       review_page_stats: {
         Args: { p_restaurant_id: string }
         Returns: {
@@ -14294,11 +14519,30 @@ export type Database = {
           role_id: string
         }[]
       }
+      run_recurring_journal_entries: {
+        Args: { p_restaurant_id?: string; p_template_id?: string }
+        Returns: number
+      }
       runtests:
         | { Args: never; Returns: string[] }
         | { Args: { "": string }; Returns: string[] }
       safe_cast_timestamptz: { Args: { p_text: string }; Returns: string }
       safe_restaurant_tz: { Args: { p_tz: string }; Returns: string }
+      save_recurring_journal_entry: {
+        Args: {
+          p_auto_post?: boolean
+          p_end_date?: string
+          p_expected_updated_at?: string
+          p_frequency: string
+          p_is_active?: boolean
+          p_lines: Json
+          p_memo: string
+          p_restaurant_id: string
+          p_start_date: string
+          p_template_id: string
+        }
+        Returns: string
+      }
       save_schedule_plan_template: {
         Args: { p_name: string; p_restaurant_id: string; p_shifts: Json }
         Returns: Json
@@ -14408,6 +14652,10 @@ export type Database = {
       skip:
         | { Args: { how_many: number; why: string }; Returns: string }
         | { Args: { "": string }; Returns: string }
+      skip_ledger_occurrence: {
+        Args: { p_occurrence_id: string; p_reason: string; p_version: number }
+        Returns: Json
+      }
       soundex: { Args: { "": string }; Returns: string }
       split_asset: {
         Args: {
@@ -14969,9 +15217,6 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
-  graphql_public: {
-    Enums: {},
-  },
   public: {
     Enums: {
       account_subtype_enum: [

@@ -11,6 +11,8 @@ BEGIN;
 SELECT plan(9);
 
 SET LOCAL role TO postgres;
+-- This file repeats an old one-time migration, which changed posted entries.
+ALTER TABLE journal_entries DISABLE TRIGGER journal_entries_no_change;
 SET LOCAL timezone TO 'Asia/Tokyo';
 
 -- Fixtures -----------------------------------------------------------------

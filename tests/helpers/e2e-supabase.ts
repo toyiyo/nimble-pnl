@@ -18,7 +18,7 @@ import { wallClockToInstant, formatLocalDateInTz } from '@/lib/shiftInterval';
 // The billing-column guard trigger blocks a normal browser-session update to
 // `restaurants.subscription_tier` (supabase/migrations/20260809100000_guard_restaurant_billing_columns.sql).
 // Use the Node-side service-role helper instead of a browser-exposed function.
-import { postSeedJournalEntry, setSubscriptionTier } from './e2e-service-role';
+import { setSubscriptionTier } from './e2e-service-role';
 
 /**
  * The helpers that `exposeSupabaseHelpers` attaches to `window`.
@@ -32,7 +32,6 @@ import { postSeedJournalEntry, setSubscriptionTier } from './e2e-service-role';
  */
 export interface E2EHelperWindow extends Window {
   __supabase: SupabaseClient<Database>;
-  __postSeedJournalEntry: typeof postSeedJournalEntry;
   __getAuthUser: () => Promise<{ id: string } | null>;
   __getRestaurantId: (userId?: string) => Promise<string | null>;
   __insertEmployees: (
@@ -58,22 +57,11 @@ export type ApprovedSplitRow = {
   appliedRule: { mode: string; percentage: number } | null;
 };
 
-// page.exposeFunction raises an error when a page already has the function.
-const pagesWithLedgerSeed = new WeakSet<Page>();
-
 /**
  * Expose Supabase helper functions to browser context
  * This avoids dynamic imports from /src/ which Vite doesn't serve
  */
 export async function exposeSupabaseHelpers(page: Page) {
-  // A browser session cannot write the ledger tables
-  // (supabase/migrations/20261226012000_ledger_constraints.sql), so the seed
-  // helpers below post through Node and the service role.
-  if (!pagesWithLedgerSeed.has(page)) {
-    pagesWithLedgerSeed.add(page);
-    await page.exposeFunction('__postSeedJournalEntry', postSeedJournalEntry);
-  }
-
   // Inject helpers into the browser so they share the same Supabase client/session as the app
   const injectHelpers = async () => {
     if ((window as any).__supabaseHelpersReady) return;
@@ -501,10 +489,18 @@ export async function exposeSupabaseHelpers(page: Page) {
         creditAccountId: string;
         creditAmount: number;
       }) => {
-        await (window as unknown as E2EHelperWindow).__postSeedJournalEntry(restaurantId, saleDate, `${entryNumber}: ${description}`, [
-          { account_id: debitAccountId, debit: debitAmount },
-          { account_id: creditAccountId, credit: creditAmount },
-        ]);
+        // A client cannot insert into the ledger tables. This is the function of the Journal Entries page.
+        const { error: jeError } = await supabase.rpc('create_manual_journal_entry', {
+          p_restaurant_id: restaurantId,
+          p_request_id: crypto.randomUUID(),
+          p_entry_date: saleDate,
+          p_memo: `${entryNumber} ${description}`,
+          p_lines: [
+            { account_id: debitAccountId, debit: debitAmount, credit: 0 },
+            { account_id: creditAccountId, debit: 0, credit: creditAmount },
+          ],
+        });
+        if (jeError) throw new Error(`JE insert failed: ${jeError.message}`);
       };
 
       await insertJE({
@@ -585,12 +581,14 @@ export async function exposeSupabaseHelpers(page: Page) {
       const payrollExpId = getId('6100');
 
       const insertJE = async (entryNumber: string, description: string, lines: any[]) => {
-        await (window as unknown as E2EHelperWindow).__postSeedJournalEntry(
-          restaurantId, asOfDate, `${entryNumber}: ${description}`,
-          lines.map(({ account_id, debit_amount, credit_amount }) => ({
-            account_id, debit: debit_amount, credit: credit_amount,
-          })),
-        );
+        const { error: jeError } = await supabase.rpc('create_manual_journal_entry', {
+          p_restaurant_id: restaurantId,
+          p_request_id: crypto.randomUUID(),
+          p_entry_date: asOfDate,
+          p_memo: `${entryNumber} ${description}`,
+          p_lines: lines.map((l) => ({ account_id: l.account_id, debit: l.debit_amount, credit: l.credit_amount })),
+        });
+        if (jeError) throw new Error(`JE insert failed: ${jeError.message}`);
       };
 
       // Opening equity and assets

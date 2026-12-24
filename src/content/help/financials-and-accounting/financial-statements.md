@@ -89,15 +89,18 @@ You can export any of the four statements independently.
    - **Export as PDF** — downloads a formatted PDF with the restaurant name and date range in the header.
 3. The file downloads automatically. A confirmation message will appear when the export is complete.
 
-## Recalculate the opening balance
+## Set the opening balances
 
-Use this when you have just connected your bank account for the first time and want EasyShiftHQ to set your starting cash balance automatically.
+Use this when you move your books from a different system, such as Wave or QuickBooks.
 
-1. Click **Calculate Opening Balance** in the Report Period toolbar.
-2. EasyShiftHQ reads your current bank balance, subtracts the net total of all categorized transactions on file, and creates the opening balance journal entry.
-3. A success message confirms the opening balance amount that was set.
+1. Click **Opening Balances** in the Report Period toolbar. The **Journal Entries** page opens.
+2. Choose the date of your trial balance.
+3. Click **Import a CSV file**, or type each account and its debit or credit.
+4. Choose an account for each row that has none. The debits and the credits must be equal.
+5. If a warning shows entries before the date, check the total by account.
+6. Click **Post opening balances**.
 
-> **Note:** The opening balance can only be created once. If one already exists, clicking this button will show an error message telling you to use **Rebuild Balances** instead.
+> **Note:** You can post the opening balances again. The new balances replace the old ones.
 
 ## Rebuild all account balances
 
@@ -135,9 +138,6 @@ No restaurant is selected. Choose your location from the selector that appears a
 **Numbers look wrong or totals don't add up.**
 Look for the notice about transactions with no category and give them a category. Then click a line to check its ledger entries. If a **Reconciliation Issue Detected** banner shows, use **Fix Reconciliation**.
 
-**"Opening balance already set" error when clicking Calculate Opening Balance.**
-The opening balance can only be set once. To recalculate all balances going forward, use **Rebuild Balances** instead.
-
 **A statement shows that the books do not balance.**
 A ledger entry has debits that do not equal its credits. Contact support and give the difference that the notice shows.
 
@@ -154,8 +154,8 @@ Both the Balance Sheet and Trial Balance show balances *as of* the **end date** 
 **Why do the sales differ from my register?**
 The statements show the sales that are posted to the ledger. The **Operations** tab shows the sales from the register.
 
-**When should I use Calculate Opening Balance vs. Rebuild Balances?**
-Use **Calculate Opening Balance** once, the first time you connect your bank account. It creates the initial starting point for your books. Use **Rebuild Balances** any time after that to refresh all account totals from your existing journal entries without changing the opening balance.
+**When should I use Opening Balances vs. Rebuild Balances?**
+Use **Opening Balances** one time, when you move your books from a different system. Use **Rebuild Balances** to refresh the account totals from your entries.
 
 **Can I export all four statements at once?**
 No. Each statement has its own **Export** button. You need to export them one at a time from the respective tab.

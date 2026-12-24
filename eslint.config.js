@@ -202,7 +202,6 @@ export default tseslint.config(
       "src/hooks/useAssetDepreciation.ts",
       "src/hooks/useBreakEvenAnalysis.tsx",
       "src/hooks/useCOGSFromFinancials.tsx",
-      "src/hooks/useCalculateOpeningBalance.tsx",
       "src/hooks/useCashFlowMetrics.tsx",
       "src/hooks/useConsumptionIntelligence.tsx",
       "src/hooks/useCopyWeekShifts.ts",

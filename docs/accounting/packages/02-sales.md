@@ -393,3 +393,18 @@ In the same bad state, the file fails without this line (2 of 2 runs) and passes
 
 **Browser.** A chef adds a sale, the day waits, and the owner accepts it. The day then posts. The owner turns off the old
 gift card account after the dialog. A manager does not see that panel. The page fits 390 pixels.
+
+### After the merge of packages 1, 3, 4, 5, 6, 7 and 9
+
+Red, `82_sales_brands.test.sql` with the real `resolve_segment`: 10 of 14 tests failed. For example, the discount of
+a brand item gave `have: 0`, `want: -10.00`. One of the 10 also had a wrong expected column (`amount`, not `direct_amount`).
+
+| Command | Result |
+|---|---|
+| `dev-tools/accounting-db.sh test '82_*'` | `9 of 9 files pass` |
+| `dev-tools/accounting-db.sh test` | `306 of 310 files pass`. The same 4 files fail on the integration branch without this package. |
+| `npx vitest run` | `1179 passed, 1 skipped (1180)` files, `15314 passed, 2 skipped (15316)` tests |
+| `tlc.sh all`, both models | `6/6` and `4/4 configs matched their EXPECT` |
+
+**Edge runtime.** The real Focus sync code ran in the local edge runtime with an invented file. The same open check
+in three files gave one sale at each step. After the close, it stayed one sale on the closing day.

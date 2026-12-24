@@ -59,6 +59,8 @@ INSERT INTO bank_statement_uploads (id, restaurant_id) VALUES ('91100000-0000-00
 INSERT INTO ledger_occurrences (id, restaurant_id, reference_type, reference_id, reference_key, entry_date, description, lines) VALUES
   ('91100000-0000-0000-0000-0000000000b7', '91100000-0000-0000-0000-0000000000a1', 'recurring_entry', gen_random_uuid(), '2025-03-01', '2025-03-01', 'Test month',
    '[{"account_id":"91100000-0000-0000-0000-00000000ac02","debit":5},{"account_id":"91100000-0000-0000-0000-00000000ac01","credit":5}]');
+INSERT INTO bank_transaction_proposals (id, restaurant_id, transaction_id, source, action, confidence, fingerprint, direction) VALUES
+  ('91100000-0000-0000-0000-0000000000b6', '91100000-0000-0000-0000-0000000000a1', '91100000-0000-0000-0000-0000000000d1', 'ai', 'ask', 'low', 'x', 'debit');
 INSERT INTO receipt_imports (id, restaurant_id) VALUES ('91100000-0000-0000-0000-0000000000b9', '91100000-0000-0000-0000-0000000000a1');
 
 CREATE FUNCTION pg_temp.act_as(n int) RETURNS void LANGUAGE sql AS $$
@@ -143,6 +145,7 @@ CREATE FUNCTION pg_temp.call_sql(p_oid oid) RETURNS text LANGUAGE sql AS $$
         WHEN a.name ~ 'payment' THEN '91100000-0000-0000-0000-0000000000b3'
         WHEN a.name ~ 'upload' THEN '91100000-0000-0000-0000-0000000000b8'
         WHEN a.name ~ 'occurrence' THEN '91100000-0000-0000-0000-0000000000b7'
+        WHEN a.name ~ 'proposal' THEN '91100000-0000-0000-0000-0000000000b6'
         WHEN a.name ~ 'receipt' THEN '91100000-0000-0000-0000-0000000000b9'
         WHEN a.name ~ '(asset|item)' THEN '91100000-0000-0000-0000-0000000000f1'
         WHEN a.name ~ 'entry' THEN '91100000-0000-0000-0000-00000000ee01'

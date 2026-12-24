@@ -23,8 +23,13 @@ Current code (all claims cite the current source):
 | F8 | All payroll and labor-cost callers go through `calculateEmployeePay` and `calculateEmployeeOvertime`. No SQL function computes OT pay. | `supabase/functions/_shared/labor/payrollCalculations.ts:631`, `supabase/functions/_shared/labor/payrollCalculations.ts:833`, `supabase/functions/_shared/labor/laborCalculations.ts:940`, `supabase/functions/_shared/labor/laborCalculations.ts:986` |
 
 Because of F1, F2 and F4, each OT hour gets `multiplier * tipRate` on top of
-tips that are already paid in full. The FLSA regular-rate method
-(29 CFR 778.110 and following) adds only `(multiplier - 1) * tipRate`.
+tips that are already paid in full.
+
+Legal basis: federal law (29 CFR 531.60) excludes tips from the regular rate.
+That is the default ON behavior (F6). The OFF setting puts the tips into the
+regular rate. For pay that is in the regular rate and is paid in full
+elsewhere, the regular-rate method (29 CFR 778.110 and 778.115) adds only
+`(multiplier - 1) * tipRate` for each OT hour.
 
 Example (confirmed by a unit test): 45 h, $10/h, $450 weekly tips, 1.5x weekly
 OT, setting OFF. Tip rate = $10/h.
@@ -87,6 +92,18 @@ callers in F8 get the fix through the shared function.
   A difference of 1 cent against the old per-bucket rounding is possible.
 - **Past payroll.** Past payroll runs are not recomputed. The fix applies to
   each new calculation.
+- **Tips for each week.** `calculateEmployeePay` divides the period tips by
+  the hours share of each week (`supabase/functions/_shared/labor/payrollCalculations.ts:627-629`).
+  The law uses the actual tips of each workweek. This behavior exists today,
+  and this change keeps it. A later change can use the tips of each week.
+- **Multiplier CHECK in the DB.** Owners and managers can write
+  `overtime_rules` through the API, so the page check is not the only path.
+  A later change can add `CHECK (... >= 1)` to the three multipliers.
+- **OT label on the employee page.** `src/pages/EmployeePay.tsx:319` shows
+  `hourlyRate * 1.5` "(1.5×)". It ignores the rules and the tip premium. This
+  behavior exists today and is out of scope.
+- **Tip credit.** The code does not model a tip credit (for example $2.13/h).
+  This is out of scope.
 
 ## TLA+ check
 

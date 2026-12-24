@@ -54,12 +54,20 @@ function LinkLedgerAccountDialog({ restaurantId, bank, usedAccountIds, onClose, 
   const { accounts, loading, error } = useChartOfAccounts(restaurantId);
   const link = useLinkBankLedgerAccount();
   const [choice, setChoice] = useState(bank.ledger_account_id ?? NEW_ACCOUNT);
-  const [kind, setKind] = useState<NewAccountKind>(/credit/i.test(bank.account_kind ?? '') ? 'credit_card' : 'checking');
+  // The bank can give the kind. The database then refuses the wrong type.
+  const isCard = /credit/i.test(bank.account_kind ?? '');
+  const isBank = /^(checking|savings)$/i.test(bank.account_kind ?? '');
+  const kinds = (Object.keys(KIND_LABELS) as NewAccountKind[]).filter((key) =>
+    key === 'credit_card' ? !isBank : !isCard,
+  );
+  const [kind, setKind] = useState<NewAccountKind>(isCard ? 'credit_card' : 'checking');
   const [newName, setNewName] = useState(name);
 
   const options = accounts.filter(
     (account) =>
       account.account_name !== 'Transfer Clearing Account' &&
+      !(isCard && account.account_type === 'asset') &&
+      !(isBank && account.account_type === 'liability') &&
       LINKABLE_SUBTYPES[account.account_type]?.includes(account.account_subtype) &&
       (account.id === bank.ledger_account_id || !usedAccountIds.has(account.id)),
   );
@@ -121,7 +129,7 @@ function LinkLedgerAccountDialog({ restaurantId, bank, usedAccountIds, onClose, 
             <Select value={kind} onValueChange={(value) => setKind(value as NewAccountKind)}>
               <SelectTrigger id="ledger-account-kind" className={FIELD_CLASS}><SelectValue /></SelectTrigger>
               <SelectContent>
-                {(Object.keys(KIND_LABELS) as NewAccountKind[]).map((key) => (
+                {kinds.map((key) => (
                   <SelectItem key={key} value={key}>{KIND_LABELS[key]}</SelectItem>
                 ))}
               </SelectContent>

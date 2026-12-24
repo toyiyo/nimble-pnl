@@ -118,6 +118,7 @@ CREATE TRIGGER bank_transactions_join_transfer
                      AND NEW.excluded_reason IS NULL AND NEW.amount <> 0)
   EXECUTE FUNCTION public.bank_transactions_join_transfer();
 
+-- A nested loop reads each pair of lines here, so the function does not permit it.
 -- Two open lines with opposite amounts in two accounts, five days apart or
 -- less. Each line is in one suggestion only: the nearest partner in both
 -- directions.
@@ -125,7 +126,7 @@ CREATE FUNCTION public.suggest_bank_transfers(p_restaurant_id uuid, p_limit inte
 RETURNS TABLE (outflow_id uuid, outflow_bank text, outflow_date date, outflow_description text,
                inflow_id uuid, inflow_bank text, inflow_date date, inflow_description text,
                amount numeric, days_apart integer, other_choices integer)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET enable_nestloop TO off SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_timezone text;
 BEGIN

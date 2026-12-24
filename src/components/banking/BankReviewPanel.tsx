@@ -6,11 +6,13 @@ import { ArrowLeftRight, Clock, Copy } from 'lucide-react';
 
 import { useBankReviewMutations, usePossibleDuplicates, type DuplicateLine } from '@/hooks/useBankReview';
 import { useBankTransferMutations, useOpenBankTransfers, useTransferSuggestions } from '@/hooks/useBankTransfers';
+import { useTransferClearingPreview } from '@/hooks/useTransferClearingRepair';
 
 import { formatDateOnly } from '@/lib/dateOnly';
 import { formatCurrency } from '@/utils/pdfExport';
 
 import { ExcludeTransactionDialog } from './ExcludeTransactionDialog';
+import { TransferClearingRepairDialog } from './TransferClearingRepairDialog';
 
 const PAGE = 5;
 const ROW_CLASS =
@@ -36,23 +38,32 @@ function ShowMore({ total, shown, onClick }: { total: number; shown: number; onC
   );
 }
 
+interface BankReviewPanelProps {
+  restaurantId: string | null | undefined;
+  isOwner?: boolean;
+}
+
 /** Suggestions above the review list. Nothing changes until the user accepts. */
-export function BankReviewPanel({ restaurantId }: { restaurantId: string | null | undefined }) {
+export function BankReviewPanel({ restaurantId, isOwner = false }: BankReviewPanelProps) {
   const suggestions = useTransferSuggestions(restaurantId);
   const openTransfers = useOpenBankTransfers(restaurantId);
   const duplicates = usePossibleDuplicates(restaurantId);
+  const clearing = useTransferClearingPreview(restaurantId, isOwner);
   const { accept, undo } = useBankTransferMutations();
   const { dismissDuplicates } = useBankReviewMutations();
   const [shown, setShown] = useState({ suggestions: PAGE, open: PAGE, duplicates: PAGE });
+  const [showClearing, setShowClearing] = useState(false);
   const [lineToExclude, setLineToExclude] = useState<DuplicateLine | null>(null);
 
-  const hasError = suggestions.error || openTransfers.error || duplicates.error;
+  const hasError = suggestions.error || openTransfers.error || duplicates.error || clearing.error;
   const suggestionRows = suggestions.data ?? [];
   const openRows = openTransfers.data ?? [];
   const duplicateGroups = duplicates.data ?? [];
 
+  const hasClearing = isOwner && !!clearing.data?.accounts.some((account) => account.is_active);
+
   // The list below has its own loading and empty states.
-  if (!hasError && !suggestionRows.length && !openRows.length && !duplicateGroups.length) return null;
+  if (!hasError && !hasClearing && !suggestionRows.length && !openRows.length && !duplicateGroups.length) return null;
 
   return (
     <div className="mb-6 space-y-4">
@@ -190,6 +201,23 @@ export function BankReviewPanel({ restaurantId }: { restaurantId: string | null 
         </section>
       )}
 
+      {hasClearing && (
+        <div className={ROW_CLASS}>
+          <p className="text-[13px] text-muted-foreground">
+            Your books use old transfer accounts. Check them and record the transfers correctly.
+          </p>
+          <Button variant="outline" className={SMALL_BUTTON_CLASS} onClick={() => setShowClearing(true)}>Check</Button>
+        </div>
+      )}
+
+      {showClearing && restaurantId && clearing.data && (
+        <TransferClearingRepairDialog
+          restaurantId={restaurantId}
+          preview={clearing.data}
+          isFetching={clearing.isFetching}
+          onClose={() => setShowClearing(false)}
+        />
+      )}
       {lineToExclude && (
         <ExcludeTransactionDialog
           transaction={{ id: lineToExclude.bank_transaction_id, description: lineToExclude.description }}

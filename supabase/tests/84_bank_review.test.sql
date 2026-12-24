@@ -1,6 +1,6 @@
 -- Exclude, duplicates and expense matches. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(46);
+SELECT plan(53);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -182,6 +182,29 @@ SELECT is((SELECT status FROM pending_outflows WHERE id = pg_temp.id('f4')), 'pe
 UPDATE bank_transactions SET is_reconciled = false, notes = 'Bank note, Invoice note' WHERE id = pg_temp.id('0132');
 SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f4'), pg_temp.id('0132'))$$)->>'categorized', 'true', 'the line matches when it is open');
 SELECT is((SELECT notes FROM bank_transactions WHERE id = pg_temp.id('0132')), 'Bank note, Invoice note', 'the match does not add the same note twice');
+
+INSERT INTO pending_outflows (id, restaurant_id, vendor_name, category_id, payment_method, amount, issue_date, notes) VALUES
+  (pg_temp.id('f5'), pg_temp.id('a1'), 'Vendor Five', pg_temp.id('ac07'), 'ach', 19, '2026-03-18', 'Expense note'),
+  (pg_temp.id('f6'), pg_temp.id('a1'), 'Vendor Six', pg_temp.id('ac07'), 'ach', 23, '2026-01-10', NULL),
+  (pg_temp.id('f7'), pg_temp.id('a1'), 'Vendor Seven', NULL, 'ach', 24, '2026-03-18', NULL),
+  (pg_temp.id('f8'), pg_temp.id('a1'), 'Vendor Eight', NULL, 'ach', 26, '2026-03-18', NULL);
+SELECT pg_temp.line('0133', 'c1', '2026-03-18', -19);
+UPDATE bank_transactions SET notes = 'Bank note' WHERE id = pg_temp.id('0133');
+SELECT pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f5'), pg_temp.id('0133'))$$);
+SELECT is((SELECT notes FROM bank_transactions WHERE id = pg_temp.id('0133')), E'Bank note\n\nExpense note', 'the line keeps its notes and gets the notes of the expense');
+SELECT pg_temp.line('0134', 'c1', '2026-01-11', -23);
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f6'), pg_temp.id('0134'))$$)->>'error', 'LG002', 'a closed month refuses the match');
+SELECT is((SELECT status || COALESCE(linked_bank_transaction_id::text, '') FROM pending_outflows WHERE id = pg_temp.id('f6')), 'pending', 'the expense of the closed month stays open');
+SELECT pg_temp.line('0135', 'c1', '2026-03-18', -24);
+SELECT is(pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f7'), pg_temp.id('0135'))$$)->>'categorized', 'false', 'a match with no category asks for a category later');
+SELECT is(pg_temp.covers('0135'), 0, 'a match with no category posts nothing');
+-- A reversed entry is not an entry. The match must post a new one.
+SELECT pg_temp.line('0136', 'c1', '2026-03-18', -26);
+SELECT categorize_bank_transaction(pg_temp.id('0136'), pg_temp.id('ac07'));
+SELECT reverse_bank_transaction_entries(pg_temp.id('0136'), 'Test');
+SELECT is(pg_temp.covers('0136'), 0, 'the line has a category and only a reversed entry');
+SELECT pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f8'), pg_temp.id('0136'))$$);
+SELECT is(pg_temp.covers('0136'), 1, 'a reversed entry does not count, so the match posts the entry');
 
 -- C18: access
 SELECT pg_temp.sign_in('2');

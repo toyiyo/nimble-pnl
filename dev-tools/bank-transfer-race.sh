@@ -28,8 +28,11 @@ entries() { q -c "SELECT count(*) FROM journal_entries WHERE restaurant_id = '$R
 # 1. The other line arrives while a user posts the one-sided transfer.
 T=$(uuid); U=$(uuid); q -c "$(line "$T" "$A" -50)"
 q -c "BEGIN" -c "SELECT create_one_sided_transfer('$T', '$B')" -c "SELECT pg_sleep(1.5)" -c "COMMIT" >/dev/null & p=$!
-sleep 0.5; q -c "$(line "$U" "$B" 50)"; wait $p
-check "the late insert joins the transfer" "$(q -c "SELECT transfer_pair_id FROM bank_transactions WHERE id = '$U'")" "$T"
+sleep 0.5; PGOPTIONS="-c statement_timeout=1s" q -c "$(line "$U" "$B" 50)"; wait $p
+# The insert does not wait for the user, so the line waits for a person.
+check "the import does not wait, and a rule cannot take the line" "$(q -c "SELECT is_transfer AND NOT is_categorized FROM bank_transactions WHERE id = '$U'")" t
+check "the screen offers the line" "$(q -c "SELECT other_side_id FROM get_open_bank_transfers('$R')")" "$U"
+check "the person joins the line" "$(q -c "SELECT accept_bank_transfer('$T', '$U')->>'action'")" joined
 check "one entry is active" "$(entries)" 1
 
 # 2. A user posts while the insert of the other line is not committed.

@@ -134,3 +134,35 @@ describe('BankLedgerRepairDialog', () => {
     expect(screen.queryByRole('button', { name: /^Move/ })).toBeNull();
   });
 });
+
+describe('old transfer accounts', () => {
+  const clearing = {
+    token: 'c1', pair_count: 1, pair_total: 300, single_count: 1, closed_month_count: 0, review_count: 0,
+    accounts: [{ account_code: '1050', account_name: 'Old transfers', is_active: true, balance: 45 }],
+    rows: [{ journal_entry_id: 'e1', bank_name: 'Test Bank', entry_date: '2026-03-08', description: 'Move', amount: -300, status: 'pair' }],
+  };
+
+  it('does not load for a user who is not the owner', async () => {
+    show(<BankReviewPanel restaurantId="r1" />);
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(3));
+    expect(rpc).not.toHaveBeenCalledWith('preview_transfer_clearing_repair', expect.anything());
+  });
+
+  it('shows the list and the total, and runs only after the confirm', async () => {
+    results.preview_transfer_clearing_repair = { data: clearing, error: null };
+    results.apply_transfer_clearing_repair = { data: { moved: 1, remaining: 0, next_token: '' }, error: null };
+    show(<BankReviewPanel restaurantId="r1" isOwner />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check' }));
+    expect(screen.getByText('1 transfers, total $300.00')).toBeTruthy();
+
+    const button = screen.getByRole('button', { name: 'Record 1 transfers' });
+    expect(button).toHaveProperty('disabled', true);
+    expect(rpc).not.toHaveBeenCalledWith('apply_transfer_clearing_repair', expect.anything());
+
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(button);
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('apply_transfer_clearing_repair', {
+      p_restaurant_id: 'r1', p_preview_token: 'c1', p_confirm: true,
+    }));
+  });
+});

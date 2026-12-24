@@ -21,6 +21,16 @@ RETURNS integer LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
     AND b.stripe_financial_account_id LIKE 'manual\_%';
 $$;
 
+-- asset, liability, or NULL when the bank did not give the kind.
+CREATE FUNCTION public.bank_ledger_account_type(p_connected_bank_id uuid)
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT CASE WHEN x.account_type ILIKE '%credit%' THEN 'liability'
+              WHEN lower(x.account_type) IN ('checking', 'savings') THEN 'asset' END
+  FROM bank_account_balances x
+  WHERE x.connected_bank_id = p_connected_bank_id AND x.account_type IS NOT NULL
+  ORDER BY (x.stripe_financial_account_id IS NOT NULL) DESC, x.as_of_date DESC LIMIT 1;
+$$;
+
 -- Clients can update connected_banks directly, so a trigger holds the rules and
 -- writes the history.
 CREATE FUNCTION public.connected_banks_check_ledger_account()
@@ -52,11 +62,13 @@ BEGIN
               IN ('cash', 'bank', 'other_current_assets', 'other_assets'))
         OR (a.account_type = 'liability' AND COALESCE(a.account_subtype::text, 'credit_card')
               IN ('credit_card', 'other_current_liabilities', 'other_liabilities')))
+      -- A bank uses an asset. A card uses a liability.
+      AND a.account_type::text = COALESCE(bank_ledger_account_type(NEW.id), a.account_type::text)
       AND NOT EXISTS (SELECT 1 FROM ledger_account_roles r
                       WHERE r.account_id = a.id AND r.role = 'transfer_clearing')
   ) THEN
     IF NOT v_keep THEN
-      RAISE EXCEPTION 'Choose an active cash, bank or credit card account of this restaurant'
+      RAISE EXCEPTION 'Choose an active account of this restaurant: an asset for a bank, a liability for a card'
         USING ERRCODE = 'LG004';
     END IF;
     NEW.ledger_account_id := NULL;
@@ -138,6 +150,8 @@ COMMENT ON COLUMN public.bank_transactions.transfer_counter_bank_id IS
 
 -- One row for each bank line of an active entry that is not on the linked
 -- account. A transfer entry has two bank lines. A bank with no link has no rows.
+-- With no statistics the planner can choose a nested loop of 30 seconds, so the
+-- function does not permit it.
 --   move          the repair can move it
 --   closed_month  the entry is in a closed month
 --   review        the entry has no clear bank line, does not balance, or uses an
@@ -146,7 +160,7 @@ CREATE FUNCTION public.bank_ledger_repair_rows(p_restaurant_id uuid)
 RETURNS TABLE (journal_entry_id uuid, bank_transaction_id uuid, connected_bank_id uuid,
                entry_date date, description text, amount numeric,
                from_account_id uuid, to_account_id uuid, line_id uuid, status text)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+LANGUAGE sql STABLE SECURITY DEFINER SET enable_nestloop TO off SET search_path TO 'public', 'pg_temp' AS $$
   WITH banks AS MATERIALIZED (
     SELECT b.id, b.ledger_account_id, ARRAY(SELECT bank_prior_ledger_accounts(b.id)) AS accounts
     FROM connected_banks b
@@ -165,20 +179,20 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
       AND je.reference_type IN ('bank_transaction', 'bank_transfer')
       AND je.reversed_by_entry_id IS NULL AND je.reverses_entry_id IS NULL
   ), wrong AS (
-    SELECT s.*, b.ledger_account_id, l.can_post, l.bank_lines
+    -- One join and one group for all entries. A subquery for each entry is slow.
+    SELECT s.id, s.entry_date, s.description, s.txn_id, s.bank_id, s.amount, b.ledger_account_id,
+           -- The rules of the kernel for an entry.
+           count(*) >= 2 AND sum(x.debit_amount) = sum(x.credit_amount)
+             AND bool_and(x.debit_amount >= 0 AND x.credit_amount >= 0 AND (x.debit_amount > 0) <> (x.credit_amount > 0))
+             AND bool_and(a.is_active OR x.account_id = ANY (b.accounts)) AS can_post,
+           array_agg(x.id) FILTER (WHERE x.account_id = ANY (b.accounts)
+                                     AND x.debit_amount - x.credit_amount = s.amount) AS bank_lines
     FROM sides s
     JOIN banks b ON b.id = s.bank_id
-    CROSS JOIN LATERAL (
-      -- The rules of the kernel for an entry. A function call here is slow.
-      SELECT count(*) >= 2 AND sum(x.debit_amount) = sum(x.credit_amount)
-               AND bool_and(x.debit_amount >= 0 AND x.credit_amount >= 0 AND (x.debit_amount > 0) <> (x.credit_amount > 0))
-               AND bool_and(a.is_active OR x.account_id = ANY (b.accounts)) AS can_post,
-             bool_or(x.account_id = b.ledger_account_id AND x.debit_amount - x.credit_amount = s.amount) AS correct,
-             array_agg(x.id) FILTER (WHERE x.account_id = ANY (b.accounts)
-                                       AND x.debit_amount - x.credit_amount = s.amount) AS bank_lines
-      FROM journal_entry_lines x JOIN chart_of_accounts a ON a.id = x.account_id
-      WHERE x.journal_entry_id = s.id) l
-    WHERE NOT COALESCE(l.correct, false)
+    LEFT JOIN journal_entry_lines x ON x.journal_entry_id = s.id
+    LEFT JOIN chart_of_accounts a ON a.id = x.account_id
+    GROUP BY s.id, s.entry_date, s.description, s.txn_id, s.bank_id, s.amount, b.ledger_account_id
+    HAVING NOT COALESCE(bool_or(x.account_id = b.ledger_account_id AND x.debit_amount - x.credit_amount = s.amount), false)
   )
   SELECT w.id, w.txn_id, w.bank_id, w.entry_date, w.description, w.amount,
          x.account_id, w.ledger_account_id, x.id,
@@ -276,7 +290,7 @@ BEGIN
   ORDER BY (b.status = 'disconnected'), b.institution_name, 3;
 END $$;
 
-REVOKE ALL ON FUNCTION public.bank_rows_of_account(uuid), public.bank_row_upload_count(uuid, uuid), public.bank_prior_ledger_accounts(uuid),
+REVOKE ALL ON FUNCTION public.bank_ledger_account_type(uuid), public.bank_rows_of_account(uuid), public.bank_row_upload_count(uuid, uuid), public.bank_prior_ledger_accounts(uuid),
   public.bank_entry_other_lines(uuid, uuid, numeric), public.bank_ledger_repair_rows(uuid),
   public.connected_banks_check_ledger_account() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.link_bank_ledger_account(uuid, uuid, text, text),

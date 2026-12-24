@@ -3,15 +3,7 @@
 -- WARNING: these functions change posted books. Nobody runs them without the
 -- owner. This migration runs none of them.
 
-CREATE FUNCTION public.ledger_assert_owner(p_restaurant_id uuid)
-RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-BEGIN
-  PERFORM ledger_assert_access(p_restaurant_id);
-  IF auth.uid() IS NOT NULL AND NOT user_has_role(p_restaurant_id, ARRAY['owner']) THEN
-    RAISE EXCEPTION 'Only the owner can run a repair' USING ERRCODE = '42501';
-  END IF;
-END $$;
-
+-- ledger_assert_owner is in 20261226014000_ledger_check_and_repair.sql.
 CREATE FUNCTION public.assert_repair_confirmed(p_confirm boolean, p_token text, p_current text)
 RETURNS void LANGUAGE plpgsql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
@@ -181,7 +173,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET enable_nestloop TO off SET search_path 
     SELECT i_id, o_txn FROM pairs WHERE o_rank = 1 AND i_rank = 1) p ON p.id = l.id;
 $$;
 
-CREATE FUNCTION public.preview_transfer_clearing_repair(p_restaurant_id uuid, p_row_limit integer DEFAULT 200)
+CREATE FUNCTION public.preview_transfer_clearing_repair(p_restaurant_id uuid, p_row_limit integer DEFAULT 50)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_result jsonb;
@@ -192,6 +184,7 @@ BEGIN
     'token', md5(COALESCE((SELECT string_agg(journal_entry_id::text || partner_id, ',' ORDER BY journal_entry_id)
                            FROM r WHERE status = 'pair'), '')),
     'pair_count', (SELECT count(*) / 2 FROM r WHERE status = 'pair'),
+    'pair_total', (SELECT COALESCE(sum(amount), 0) FROM r WHERE status = 'pair' AND amount > 0),
     'single_count', (SELECT count(*) FROM r WHERE status = 'single'),
     'closed_month_count', (SELECT count(*) FROM r WHERE status = 'closed_month'),
     'review_count', (SELECT count(*) FROM r WHERE status = 'review'),
@@ -210,12 +203,12 @@ BEGIN
 END $$;
 
 CREATE FUNCTION public.apply_transfer_clearing_repair(
-  p_restaurant_id uuid, p_preview_token text, p_confirm boolean DEFAULT false, p_limit integer DEFAULT 50)
+  p_restaurant_id uuid, p_preview_token text, p_confirm boolean DEFAULT false, p_limit integer DEFAULT 20)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_ids   uuid[];
-  v_pair  record;
-  v_moved integer := 0;
+  v_pairs uuid[];
+  v_n     integer;
 BEGIN
   PERFORM ledger_assert_owner(p_restaurant_id);
   PERFORM assert_repair_confirmed(p_confirm, p_preview_token,
@@ -229,16 +222,19 @@ BEGIN
               ORDER BY r.bank_transaction_id LIMIT greatest(p_limit, 1)) y) x;
   PERFORM ledger_lock_bank_lines(v_ids);
 
-  FOR v_pair IN
-    SELECT r.bank_transaction_id, r.partner_id FROM transfer_clearing_repair_rows(p_restaurant_id) r
-    WHERE r.status = 'pair' AND r.amount < 0
-      AND r.bank_transaction_id = ANY (v_ids) AND r.partner_id = ANY (v_ids)
-  LOOP
-    PERFORM accept_bank_transfer(v_pair.bank_transaction_id, v_pair.partner_id);
-    v_moved := v_moved + 1;
+  -- This statement starts after the locks, so it reads the current entries.
+  SELECT array_agg(ARRAY[r.bank_transaction_id, r.partner_id]) INTO v_pairs
+  FROM transfer_clearing_repair_rows(p_restaurant_id) r
+  WHERE r.status = 'pair' AND r.amount < 0
+    AND r.bank_transaction_id = ANY (v_ids) AND r.partner_id = ANY (v_ids);
+  -- One call reverses all lines, so the balances refresh one time.
+  PERFORM ledger_reverse_bank_lines(ARRAY(SELECT unnest(v_pairs)), 'The lines are one transfer', 'system');
+  FOR v_n IN 1 .. COALESCE(array_length(v_pairs, 1), 0) LOOP
+    PERFORM accept_bank_transfer(v_pairs[v_n][1], v_pairs[v_n][2]);
   END LOOP;
-  RETURN jsonb_build_object('moved', v_moved, 'remaining',
-    (SELECT count(*) / 2 FROM transfer_clearing_repair_rows(p_restaurant_id) WHERE status = 'pair'));
+  RETURN jsonb_build_object('moved', COALESCE(array_length(v_pairs, 1), 0))
+    || (SELECT jsonb_build_object('remaining', x->'pair_count', 'next_token', x->'token')
+        FROM preview_transfer_clearing_repair(p_restaurant_id, 0) x);
 END $$;
 
 -- Stop the use of the clearing accounts. The history stays. The kernel
@@ -384,7 +380,7 @@ DECLARE f regprocedure;
 BEGIN
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace
-             AND p.proname IN ('ledger_assert_owner', 'assert_repair_confirmed', 'transfer_clearing_repair_rows',
+             AND p.proname IN ('assert_repair_confirmed', 'transfer_clearing_repair_rows',
                                'refresh_imported_bank_balance')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);

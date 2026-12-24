@@ -8,6 +8,7 @@ export const BANK_LEDGER_QUERY_KEYS = [
   'possible-duplicates',
   'bank-ledger-links',
   'bank-ledger-repair',
+  'transfer-clearing-repair',
   'pending-outflows',
   'pending-outflow-matches',
   'chart-of-accounts',

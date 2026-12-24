@@ -650,7 +650,10 @@ export default function Banking() {
           </TabsList>
 
           <TabsContent value="for_review">
-            <BankReviewPanel restaurantId={selectedRestaurant?.restaurant_id} />
+            <BankReviewPanel
+              restaurantId={selectedRestaurant?.restaurant_id}
+              isOwner={selectedRestaurant?.role === 'owner'}
+            />
             <Card>
               <div className="p-6">
                 {/* Select button (top right) */}

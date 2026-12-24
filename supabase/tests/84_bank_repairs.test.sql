@@ -145,7 +145,7 @@ SELECT pg_temp.id('a1'), pg_temp.id('0114'), pg_temp.id('ac07'), post_journal_en
   jsonb_build_array(jsonb_build_object('account_id', pg_temp.id('ac07'), 'debit', 88), jsonb_build_object('account_id', pg_temp.id('ac08'), 'credit', 88)),
   'reclassification', gen_random_uuid());
 CREATE TEMP TABLE q AS SELECT pg_temp.call($$SELECT preview_transfer_clearing_repair(pg_temp.id('a1'))$$) AS v;
-SELECT is((SELECT jsonb_build_array(v->'pair_count', v->'single_count') FROM q), '[1, 1]'::jsonb, 'the clearing preview finds one pair and one line with no partner');
+SELECT is((SELECT jsonb_build_array(v->'pair_count', v->'pair_total', v->'single_count') FROM q), '[1, 300.00, 1]'::jsonb, 'the clearing preview finds one pair, its total, and one line with no partner');
 SELECT is(pg_temp.call($$SELECT stop_transfer_clearing(pg_temp.id('a1'), true)$$)->>'error', 'LG042', 'the clearing accounts cannot stop while a line needs a fix');
 SELECT is(pg_temp.call($$SELECT apply_transfer_clearing_repair(pg_temp.id('a1'), (SELECT v->>'token' FROM q))$$)->>'error', 'LG043', 'the clearing repair needs an explicit confirm');
 SELECT is(pg_temp.call($$SELECT apply_transfer_clearing_repair(pg_temp.id('a1'), (SELECT v->>'token' FROM q), true)$$)->>'moved', '1', 'the owner runs the clearing repair');

@@ -13,9 +13,9 @@ and a closed month stays closed.
 | Fact | Source |
 |---|---|
 | The finish writes `is_reconciled` on bank rows from the browser. It does not read the ledger. | `src/hooks/useReconcileTransactions.tsx:33` |
-| The finish then writes a typed balance as a bank balance snapshot. | `src/hooks/useReconcileTransactions.tsx:45` |
-| Interest and charges only change the target number. Nothing posts. | `src/components/banking/EnhancedReconciliationDialog.tsx:159` |
-| A difference of 0.01 can finish. | `src/components/banking/EnhancedReconciliationDialog.tsx:190` |
+| The finish then writes a typed balance as a bank balance snapshot. | `src/hooks/useReconcileTransactions.tsx:43` |
+| Interest and charges only change the target number. Nothing posts. | `src/components/banking/EnhancedReconciliationDialog.tsx:154` |
+| A difference of 0.01 can finish. | `src/components/banking/EnhancedReconciliationDialog.tsx:191` |
 | The "set boundary" dialog calls `set_reconciliation_boundary`. No migration creates that function. | `src/hooks/useBankReconciliation.tsx:40` |
 | An owner or a manager can write `fiscal_periods` from the browser. | `supabase/migrations/20251019172809_45007ba4-6037-4521-b9e9-ca59cb31e1ac.sql:52` |
 | No code in `src/` or `supabase/functions/` writes `fiscal_periods`, so no screen can close a month. | `grep -rn fiscal_periods src supabase/functions` finds only the generated types |
@@ -114,4 +114,25 @@ OK    LedgerReconcileClose_NoUndoLock: violation (expected violation; 2200 disti
 
 ## 5. Red output
 
-Not run yet.
+`dev-tools/accounting-db.sh test '86*'` gives `0 of 3 files pass`.
+
+```text
+86_reconcile            ERROR:  relation "bank_reconciliations" does not exist
+86_close_month          ERROR:  function get_close_checklist(unknown, date) does not exist
+86_closed_month_posting
+  not ok 1 - two reconciliations start
+  not ok 2 - the lines clear
+  not ok 3 - one reconciliation completes before the close
+  ok 4 - each posting function has a closed month case in this file
+  not ok 5 - no posting function adds an entry to the closed month
+  not ok 6 - a direct insert in the closed month is refused
+  not ok 7 - a direct delete in the closed month is refused
+  not ok 8 - the owner reopens the month
+  not ok 9 - each posting function posts after the reopen
+```
+
+Without the new functions, test 5 fails because four older functions post in a
+closed month: `apply_reconciliation_adjustment`, `categorize_bank_transaction_split`,
+`categorize_bank_transaction(uuid,uuid,uuid)` and `post_asset_depreciation`.
+Test 9 also fails for `mark_as_transfer`: it writes the status `categorized`,
+which is not in `transaction_status_enum`. Package 4 owns that function.

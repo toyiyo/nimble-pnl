@@ -1,6 +1,6 @@
 -- The account block for AI and rules: docs/accounting/packages/10-ai.md. Invented data only.
 BEGIN;
-SELECT plan(30);
+SELECT plan(33);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES ('90000000-0000-0000-0000-000000000001', 'aiblock-owner@example.com');
@@ -19,6 +19,7 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
   ('90000000-0000-0000-0000-00000000ac08', '90000000-0000-0000-0000-0000000000a1', '1061', 'Holding', 'asset', 'cash', 'debit'),
   ('90000000-0000-0000-0000-00000000ac09', '90000000-0000-0000-0000-0000000000a1', '7100', 'Depreciation', 'expense', 'depreciation', 'debit'),
   ('90000000-0000-0000-0000-0000000ac010', '90000000-0000-0000-0000-0000000000a1', '1062', 'Clearing Checking', 'asset', 'cash', 'debit'),
+  ('90000000-0000-0000-0000-0000000ac012', '90000000-0000-0000-0000-0000000000a1', '2500', 'Equipment Note', 'liability', 'loan', 'credit'),
   ('90000000-0000-0000-0000-0000000ac011', '90000000-0000-0000-0000-0000000000a1', '6900', 'Snow Clearing', 'expense', 'operating_expenses', 'debit')
 ON CONFLICT (restaurant_id, account_code) DO NOTHING;
 INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES
@@ -52,6 +53,9 @@ SELECT lives_ok($$SELECT pg_temp.post(3, 'system', 'asset_depreciation')$$, 'the
 SELECT lives_ok($$SELECT pg_temp.post(3, 'system', 'recurring_entry', 'recurring')$$, 'a recurring entry can post');
 SELECT lives_ok($$SELECT pg_temp.post(8, 'ai', 'bank_transfer')$$, 'an accepted transfer can use the transfer clearing account');
 SELECT throws_ok($$SELECT pg_temp.post(7, 'ai', 'bank_transfer')$$, 'LG008', NULL, 'the transfer exception does not open owner equity');
+SELECT throws_ok($$SELECT pg_temp.post(12, 'ai')$$, 'LG008', NULL, 'AI cannot post to a loan account, because the interest is not on the P&L then');
+SELECT throws_ok($$SELECT pg_temp.post(12, 'rule')$$, 'LG008', NULL, 'a rule cannot post to a loan account');
+SELECT lives_ok($$SELECT pg_temp.post(12, 'user')$$, 'a person can post to a loan account');
 SELECT lives_ok($$SELECT pg_temp.post(10, 'ai')$$, 'a linked bank account passes, also with the word clearing in its name');
 SELECT lives_ok($$SELECT pg_temp.post(11, 'ai')$$, 'the name check does not apply to an expense account');
 SELECT lives_ok($$SELECT pg_temp.post(7, 'connector')$$, 'the connector passes, because a person confirms the preview');

@@ -1,7 +1,7 @@
 -- Accept, automatic rules and undo: docs/accounting/packages/10-ai.md. Invented data only.
 -- Needs post_bank_transaction_entry and reverse_bank_transaction_entries (package 1).
 BEGIN;
-SELECT plan(55);
+SELECT plan(57);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -218,6 +218,19 @@ SELECT is((SELECT sum(l.debit_amount - l.credit_amount) FROM journal_entry_lines
   WHERE e.reference_id = pg_temp.id(15) AND l.account_id = '92000000-0000-0000-0000-00000000ac01'), -80.00, 'the bank account has the amount once after undo and a new choice');
 SELECT is((SELECT COALESCE(sum(l.debit_amount - l.credit_amount), 0) FROM journal_entry_lines l JOIN journal_entries e ON e.id = l.journal_entry_id
   WHERE e.reference_id = pg_temp.id(15) AND l.account_id = '92000000-0000-0000-0000-00000000ac02'), 0.00, 'the undone account stays at zero');
+
+-- a person clears a line that has no proposal
+SELECT pg_temp.txn(16, 'DEMO LANDLORD by hand');
+SELECT categorize_bank_transaction(pg_temp.id(16), '92000000-0000-0000-0000-00000000ac02'::uuid, NULL::text);
+SELECT uncategorize_bank_transaction(pg_temp.id(16));
+SELECT set_config('request.jwt.claims', '', true);
+SELECT drain_categorization_backlog();
+SELECT is(pg_temp.active(16), NULL, 'a rule does not post again after a person cleared a line with no proposal');
+-- a job that clears a line sets no hold
+SELECT pg_temp.txn(17, 'SAMPLE JOB');
+UPDATE bank_transactions SET is_categorized = true, category_id = '92000000-0000-0000-0000-00000000ac02' WHERE id = pg_temp.id(17);
+UPDATE bank_transactions SET is_categorized = false, category_id = NULL WHERE id = pg_temp.id(17);
+SELECT is((SELECT automation_hold FROM bank_transactions WHERE id = pg_temp.id(17)), false, 'a job that clears a line sets no hold');
 
 SELECT * FROM finish();
 ROLLBACK;

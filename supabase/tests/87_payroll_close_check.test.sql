@@ -103,7 +103,7 @@ SELECT is(pg_temp.chk('2026-03-01'), 'payroll ok 0', 'all lines have a match');
 -- the month end entry is out of date
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1600,'2026-03-16','2026-03-31','2026-03-31'));
 SELECT is(pg_temp.chk('2026-03-01'), 'payroll open 1', 'an entry with an old estimate is open');
-SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE check_date='2026-03-31'), 'test');
+SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date='2026-03-31'), 'test');
 
 -- a tax line in a cost account. The amount to pay is open, so the cost counts two times.
 SELECT unmatch_payroll_bank_transaction('87000000-0000-0000-0000-0000000000d2', 'test');

@@ -104,7 +104,7 @@ SELECT is(pg_temp.old('2028-03-01'), true, 'a "nothing is owed" record is out of
 SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2028-03-01', NULL, '[]');
 SELECT is(pg_temp.old('2028-03-01'), true, 'the database keeps the estimate that the user saw');
 SELECT reverse_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2028-03-01', 'test');
-SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE check_date > '2028-01-01';
+SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date > '2028-01-01';
 
 -- the balances refresh one time for each account
 CREATE TABLE pg_temp.touched (id uuid);
@@ -123,7 +123,7 @@ SELECT reverse_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2028-05-
 SELECT is((SELECT max(n)::int FROM (SELECT count(*) n FROM touched GROUP BY id) x), 1, 'an undone month end entry refreshes each balance one time');
 SELECT is((SELECT count(*)::int FROM chart_of_accounts WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND current_balance <> compute_account_balance(id)), 0, 'each balance is correct');
 DROP TRIGGER zz_touch ON chart_of_accounts;
-SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE check_date = '2028-05-20';
+SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date = '2028-05-20';
 
 -- two pay schedules: 14 days to 2026-08-16 (15 days open) and 16 days to 2026-08-16.
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1400,'2026-08-03','2026-08-16','2026-08-21'));

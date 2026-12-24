@@ -112,7 +112,7 @@ SELECT is(pg_temp.open(), array[50.00,500.00,50.00], 'the difference is open');
 
 -- a paper check: net pay 160, with 60 on a check
 SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(200,'2026-04-01','2026-04-14','2026-04-17','{"check_amount":60}'));
-CREATE FUNCTION pg_temp.imp2(p_check date) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM payroll_imports WHERE check_date = p_check AND restaurant_id = '87000000-0000-0000-0000-0000000000a1' $$;
+CREATE FUNCTION pg_temp.imp2(p_check date) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM payroll_imports WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND check_date = p_check AND restaurant_id = '87000000-0000-0000-0000-0000000000a1' $$;
 INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount)
 SELECT ('87000000-0000-0000-0000-0000000000' || k)::uuid, '87000000-0000-0000-0000-0000000000a1', '87000000-0000-0000-0000-0000000000c1', 'pay_' || k, d::timestamptz, n, a
 FROM (VALUES ('e1','2026-04-15 12:00+00','GUSTO NET TEST',-100.00), ('e2','2026-04-15 12:00+00','GUSTO TAX TEST',-60.00),

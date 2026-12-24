@@ -28,7 +28,13 @@ The pgTAP files are in `supabase/tests/`. The Vitest files are in `tests/unit/`.
 | C17 | The department split adds up to the payroll totals, or the payroll is refused with the difference | `87_payroll_import` |
 | C18 | The close check gives one row: `ok`, `open` or `not_applicable` | `87_payroll_close_check` |
 | C19 | A read-only report lists the old bank lines that a cost account holds | `87_payroll_close_check` |
-| C20 | Two imports, a retry and a bank match at the same time keep one entry and no blind change | `specs/tla/ledger-payroll` |
+| C20 | A repair, the undo of an exclude and the move of an upload keep the match of a bank line | `87_payroll_match` |
+| C21 | The close check opens when a payroll changes the days of a month end entry or of a "nothing is owed" record | `87_payroll_accrual`, `87_payroll_close_check`, `specs/tla/ledger-payroll-accrual` |
+| C22 | The close check finds a payroll payment in a cost account, and an amount that is open after its usual pay date | `87_payroll_close_check` |
+| C23 | An off-cycle payroll with no id and with the dates of a posted one asks the user | `87_payroll_import`, `payroll-books.spec.ts` |
+| C24 | A department comes from the list of the restaurant. The pay of one person is not a department | `87_payroll_import`, `payrollDepartments` |
+| C25 | A correction refreshes each balance one time | `87_payroll_accrual` |
+| C26 | Two imports, a retry and a bank match at the same time keep one entry and no blind change | `specs/tla/ledger-payroll` |
 
 ## Design
 
@@ -113,8 +119,10 @@ A negative amount uses the other side.
 
 - `payroll_bank_matches` links a bank line to a payroll and a kind: `net_pay`,
   `paper_checks`, `taxes` or `deductions`. The rows of one bank line add up to the full line.
-- A match counts only while its bank entry is active. A new category on the bank
-  line therefore opens the amount again.
+- A match counts while the bank line has an active entry that debits the payable
+  account for the matched amount (`payroll_active_matches`). It does not use the id of
+  the entry, because package 4 posts a bank line again with a new id. A new category
+  on the bank line opens the amount again.
 - Lock order: payroll rows by `id`, then the bank line, then the kernel.
 - The payroll row keeps its three payable accounts. A later change of a role does
   not split the credit and the debit between two accounts.
@@ -132,9 +140,23 @@ The estimate has two parts, for each department:
    that payroll x days. The function finds a second schedule only when its payrolls
    ran at the same time as the first.
 
-The user can change the amounts. The user can also record that nothing is owed. Two entries post together: `payroll_accrual` on the
+The user can change the amounts. The user can also record that nothing is owed. The database keeps the estimate
+that the user saw (`payroll_accrual_reviews`). When the present estimate is different,
+the decision is out of date. The card, the import and the close check then show it.
+An amount that the user changed by hand stays current. Two entries post together: `payroll_accrual` on the
 last day, and `payroll_accrual_reversal` on the first day of the next month.
 Tips are not in the estimate.
+
+### Departments
+
+- `payroll_departments` is the list of the restaurant. The owner or the accountant
+  changes it on `/payroll/books`. The server refuses each other name.
+- The browser compares the labels of the file with the list before a request. A label
+  that is not in the list goes to "Other departments" until the user maps or adds it.
+- A department that is private, or that has one employee, posts under
+  "Other departments". When that line has one person, the smallest department joins it.
+  When no other department is left, the books get no split.
+- `employee_count` is in the request. The books do not keep it.
 
 ### Privacy
 
@@ -146,6 +168,8 @@ Tips are not in the estimate.
 - The browser and the server refuse a department with the words of an employee name,
   in any order. They also refuse a department with four or more digits.
 - The server refuses an unknown key.
+- The kernel logs the lines of each entry in `ledger_history`. The rule for one person
+  runs before the entry, so it also covers the history.
 
 ### Access
 
@@ -159,6 +183,11 @@ Write: `edit:transactions` and `view:payroll`. Read: `view:transactions` and
 
 - A payroll of the month has no active entry.
 - A Gusto withdrawal of the month has no category.
+- A payroll payment of the month is in a cost account. A fee is not a payment.
+- Net pay or taxes are open 7 days after the check date. Deductions are open after
+  30 days. A paper check can stay open. A restaurant with no bank lines has no such item.
+- A bank line pays a payroll that somebody undid.
+- The month end decision is out of date.
 - The estimate for the month end is not zero, and the month end entry is missing.
 - The last payroll is too old for an estimate.
 
@@ -183,8 +212,10 @@ changes only that map.
 
 ## TLC result
 
-`.claude/skills/run-tla/tlc.sh all specs/tla/ledger-payroll`: 6/6 configs matched
-their EXPECT. The planned design passes with 121,486 distinct states.
+- `specs/tla/ledger-payroll`: 7/7 configs matched their EXPECT. 121,486 distinct states.
+- `specs/tla/ledger-payroll-accrual`: 3/3 configs matched their EXPECT. 133 distinct
+  states. The model showed that the server must keep the estimate that the user saw.
+  An import between the read and the post hides the old decision without it.
 
 | Config without one guard | Invariant that breaks |
 |---|---|
@@ -193,6 +224,9 @@ their EXPECT. The planned design passes with 121,486 distinct states.
 | `NoRevision` | `NoBlindReplace` |
 | `NoConfirm` | `NoBlindReplace` |
 | `NoMatchKey` | `LineCountsOnce` |
+| `NoContentMatch` (a match with the entry id) | `PaymentStaysMatched` |
+| `PayrollAccrual_NoBaseline` | `OkMeansCurrent` |
+| `PayrollAccrual_ServerEstimate` | `OkMeansCurrent` |
 
 The model does not cover the closed month. `specs/tla/ledger-kernel` covers it.
 

@@ -4,6 +4,8 @@ import Papa from 'papaparse';
 import { useFinancialStatements } from '@/hooks/useFinancialStatements';
 import { useRestaurant } from '@/hooks/useRestaurant';
 
+import type { TrialBalanceAccount } from '../../../supabase/functions/_shared/accounting/ledgerReports';
+
 import { periodLabel, toReportDate } from '@/lib/reportDates';
 import { downloadCsvText } from '@/utils/csvExport';
 import { generateFinancialReportPDF, generateStandardFilename } from '@/utils/pdfExport';
@@ -14,6 +16,9 @@ import { StatementFrame } from './shared/StatementFrame';
 import type { StatementProps } from './shared/StatementView';
 
 const AMOUNT_NAMES = ['Debit', 'Credit'];
+const INCOME_TYPES = ['revenue', 'cogs', 'expense'];
+const PRIOR_YEARS = 'retained_earnings_prior';
+const accountLabel = (a: TrialBalanceAccount) => [a.account_code, a.account_name].filter(Boolean).join(' - ');
 
 export function TrialBalance({ restaurantId, dateFrom, dateTo }: StatementProps) {
   const { data: statements, isLoading, error } = useFinancialStatements(restaurantId, dateFrom, dateTo);
@@ -41,10 +46,10 @@ export function TrialBalance({ restaurantId, dateFrom, dateTo }: StatementProps)
     asOfDate: subtitle,
     data: [
       { label: 'Debit balances', isBold: true },
-      ...accounts.filter((a) => Number(a.debit_balance)).map((a) => ({ label: `${a.account_code} - ${a.account_name}`, amount: Number(a.debit_balance), indent: 1 })),
+      ...accounts.filter((a) => Number(a.debit_balance)).map((a) => ({ label: accountLabel(a), amount: Number(a.debit_balance), indent: 1 })),
       { label: 'Total debits', amount: totalDebit, isTotal: true },
       { label: 'Credit balances', isBold: true },
-      ...accounts.filter((a) => Number(a.credit_balance)).map((a) => ({ label: `${a.account_code} - ${a.account_name}`, amount: Number(a.credit_balance), indent: 1 })),
+      ...accounts.filter((a) => Number(a.credit_balance)).map((a) => ({ label: accountLabel(a), amount: Number(a.credit_balance), indent: 1 })),
       { label: 'Total credits', amount: totalCredit, isTotal: true },
     ],
     filename: `${filename()}.pdf`,
@@ -71,16 +76,16 @@ export function TrialBalance({ restaurantId, dateFrom, dateTo }: StatementProps)
         </div>
         {accounts.map((a) => (
           <LineRow
-            key={a.account_id}
-            lineKey={a.account_id}
+            key={a.account_id ?? PRIOR_YEARS}
+            lineKey={a.account_id ?? PRIOR_YEARS}
             code={a.account_code}
             name={a.account_name}
             isActive={a.is_active}
             amountNames={AMOUNT_NAMES}
             amounts={sides(a.debit_balance, a.credit_balance)}
-            onOpen={() => setSelection({
+            onOpen={a.account_id === null ? undefined : () => setSelection({
               title: `${a.account_code} ${a.account_name}`,
-              query: { restaurantId, start: LEDGER_START, end: toReportDate(dateTo), accountId: a.account_id },
+              query: { restaurantId, start: INCOME_TYPES.includes(a.account_type) ? statements!.fiscal_year_start : LEDGER_START, end: toReportDate(dateTo), accountId: a.account_id },
             })}
           />
         ))}

@@ -49,9 +49,9 @@ describe('the page and the connector show the same numbers', () => {
 
   it('trial_balance: each account and both totals are the same', async () => {
     show(<TrialBalance restaurantId="r1" dateFrom={from} dateTo={to} />);
-    const answer = await connector('trial_balance') as unknown as { accounts: { account_id: string; debit: number; credit: number }[]; total_debits: number; total_credits: number };
+    const answer = await connector('trial_balance') as unknown as { accounts: { account_id: string | null; debit: number; credit: number }[]; total_debits: number; total_credits: number };
     for (const a of answer.accounts) {
-      expect((await screen.findByTestId(`line-${a.account_id}`)).textContent).toContain(usd(a.debit || a.credit));
+      expect((await screen.findByTestId(`line-${a.account_id ?? 'retained_earnings_prior'}`)).textContent).toContain(usd(a.debit || a.credit));
     }
     expect(screen.getByTestId('line-total').textContent).toContain(usd(answer.total_debits));
     expect(screen.getByTestId('line-total').textContent).toContain(usd(answer.total_credits));

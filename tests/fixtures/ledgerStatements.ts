@@ -11,6 +11,7 @@ const lines = (rows: Row[], accountKeys: string[] = []): StatementLine[] =>
 export const statements: FinancialStatements = {
   start_date: '2026-03-01',
   end_date: '2026-03-31',
+  fiscal_year_start: '2026-01-01',
   income_statement: lines([
     ['sales', 'id-4000', 'Food Sales', 1000, '4000'],
     ['sales', 'id-4100', 'Discounts Given', -10, '4100'],
@@ -57,6 +58,8 @@ export const statements: FinancialStatements = {
     accounts: [
       { account_id: 'id-1000', account_code: '1000', account_name: 'Cash', account_type: 'asset', account_subtype: 'cash', is_active: true, debit_balance: 5013, credit_balance: 0 },
       { account_id: 'id-2500', account_code: '2500', account_name: 'Test Loan', account_type: 'liability', account_subtype: 'loan', is_active: true, debit_balance: 0, credit_balance: 902 },
+      { account_id: 'id-6000', account_code: '6000', account_name: 'Wages', account_type: 'expense', account_subtype: 'labor', is_active: true, debit_balance: 403, credit_balance: 0 },
+      { account_id: null, account_code: null, account_name: 'Retained earnings from earlier years', account_type: 'equity', account_subtype: null, is_active: null, debit_balance: 404, credit_balance: 0 },
     ],
     total_debit: 8001,
     total_credit: 8002,

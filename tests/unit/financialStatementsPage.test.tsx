@@ -7,6 +7,7 @@ import { statements } from '../fixtures/ledgerStatements';
 import { IncomeStatement } from '@/components/financial-statements/IncomeStatement';
 import { BalanceSheet } from '@/components/financial-statements/BalanceSheet';
 import { CashFlowStatement } from '@/components/financial-statements/CashFlowStatement';
+import { TrialBalance } from '@/components/financial-statements/TrialBalance';
 import { OperationsView } from '@/components/financial-statements/OperationsView';
 import { generalLedgerCsv, statementCsv } from '@/components/financial-statements/shared/statementExport';
 
@@ -123,6 +124,20 @@ describe('balance sheet', () => {
     data = { ...statements, checks: { ...statements.checks, balance_sheet_difference: 12 } };
     show(<BalanceSheet {...props} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('$12.00');
+  });
+});
+
+describe('trial balance', () => {
+  it('opens a cost account from the start of the fiscal year', async () => {
+    show(<TrialBalance {...props} />);
+    fireEvent.click(await screen.findByRole('button', { name: /6000 Wages/ }));
+    await waitFor(() => expect(rpc).toHaveBeenLastCalledWith('get_general_ledger', expect.objectContaining({ p_start: '2026-01-01' })));
+  });
+
+  it('shows the earlier years as a line with no ledger link', async () => {
+    show(<TrialBalance {...props} />);
+    expect(await screen.findByTestId('line-retained_earnings_prior')).toHaveTextContent('$404.00');
+    expect(screen.queryByRole('button', { name: /Retained earnings/ })).not.toBeInTheDocument();
   });
 });
 

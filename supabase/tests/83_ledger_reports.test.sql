@@ -1,7 +1,7 @@
 -- Tests for the report functions: docs/accounting/CONTRACTS.md, section 2.
 -- Criteria: docs/accounting/packages/03-reports.md. Invented data only.
 BEGIN;
-SELECT plan(100);
+SELECT plan(107);
 SET LOCAL role TO postgres;
 
 -- ids: a = restaurant A, b = restaurant B, 1.. = users
@@ -167,6 +167,15 @@ SELECT is((SELECT sum(debit_balance) FROM get_trial_balance('83000000-0000-0000-
           (SELECT sum(credit_balance) FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2026-03-31')), 'debits equal credits');
 SELECT is((SELECT credit_balance FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2026-03-31') WHERE account_code='1510'), 40.00, 'a contra asset has a credit balance');
 SELECT is((SELECT count(*)::int FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2026-03-31') WHERE account_code IN ('6999','6010')), 1, 'the inactive account shows and the zero account does not');
+
+-- the trial balance has one fiscal year of income, and a line for the earlier years
+SELECT is((SELECT debit_balance FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2026-03-31') WHERE account_code='6000'), 400.00, 'a cost account starts at the first day of the fiscal year');
+SELECT is((SELECT debit_balance FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2025-12-31') WHERE account_code='6000'), 1400.00, 'the earlier year has its own cost');
+SELECT is((SELECT debit_balance - credit_balance FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2026-03-31') WHERE account_id IS NULL), 400.00, 'the loss of the earlier year is one debit line');
+SELECT is((SELECT credit_balance - debit_balance FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2026-03-31') WHERE account_id IS NULL), pg_temp.bs('retained_earnings_prior'), 'the line equals the balance sheet');
+SELECT is((SELECT count(*)::int FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2025-12-31') WHERE account_id IS NULL), 0, 'the first year has no line for earlier years');
+SELECT is((SELECT sum(debit_balance - credit_balance) FROM get_trial_balance('83000000-0000-0000-0000-0000000000a1','2025-12-31')), 0::numeric, 'debits equal credits in the first year');
+SELECT is(get_financial_statements('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31')->>'fiscal_year_start', '2026-01-01', 'the snapshot has the start of the fiscal year');
 
 -- general ledger
 SELECT is((SELECT sum(debit - credit) FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31',pg_temp.a('5000'))), pg_temp.inc('5000'), 'the lines of a cost add up to its statement line');

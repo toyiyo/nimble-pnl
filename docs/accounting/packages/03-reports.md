@@ -104,6 +104,12 @@ when each entry balances.
 - An export starts again if `total_count` changes between two pages. The ledger only
   gets more rows, so the same count means the same rows.
 
+### Trial balance
+
+Sales and cost accounts start on the first day of the fiscal year. One computed
+line, "Retained earnings from earlier years", holds the years before. It equals
+`retained_earnings_prior` of the balance sheet.
+
 ### Fiscal year
 
 `restaurants` has no fiscal year setting. `ledger_fiscal_year_start` returns
@@ -143,9 +149,9 @@ FAIL  tests/unit/ledgerReportsParity.test.tsx Failed to resolve import ".../_sha
 ## Green output
 
 ```text
-accounting-db.sh test      275 of 275 files pass (file 83 has 100 tests)
+accounting-db.sh test      275 of 275 files pass (file 83 has 107 tests)
 tlc.sh all                 4/4 configs matched their EXPECT
-npm run test               Test Files  1148 passed | 1 skipped    Tests  15047 passed | 2 skipped
+npm run test               Test Files  1148 passed | 1 skipped    Tests  15049 passed | 2 skipped
 npm run typecheck, build   exit 0
 npm run lint               0 errors
 playwright, 2 specs        2 passed

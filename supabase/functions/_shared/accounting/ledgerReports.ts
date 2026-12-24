@@ -19,12 +19,13 @@ export interface StatementLine {
 }
 
 export interface TrialBalanceAccount {
-  account_id: string;
-  account_code: string;
+  /** NULL for the computed line of the earlier years. */
+  account_id: string | null;
+  account_code: string | null;
   account_name: string;
   account_type: string;
   account_subtype: string | null;
-  is_active: boolean;
+  is_active: boolean | null;
   debit_balance: number;
   credit_balance: number;
 }
@@ -32,6 +33,8 @@ export interface TrialBalanceAccount {
 export interface FinancialStatements {
   start_date: string;
   end_date: string;
+  /** Sales and cost accounts of the trial balance start on this day. */
+  fiscal_year_start: string;
   income_statement: StatementLine[];
   balance_sheet: StatementLine[];
   cash_flow: StatementLine[];

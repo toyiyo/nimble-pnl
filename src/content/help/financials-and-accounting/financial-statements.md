@@ -70,7 +70,8 @@ Click an account line to see its ledger lines. You can export those lines as a C
 
 1. Click the **Trial Balance** tab.
 2. Each account with a balance shows its amount in the **Debit** or the **Credit** column.
-3. The two totals are equal when the books balance.
+3. Sales and cost accounts start on January 1. One line shows the retained earnings from earlier years.
+4. The two totals are equal when the books balance.
 
 An account with a zero balance does not show. An inactive account with a balance shows with the label **Inactive**.
 

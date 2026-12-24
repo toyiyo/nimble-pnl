@@ -27,6 +27,9 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
   ('91100000-0000-0000-0000-00000000ac01', '91100000-0000-0000-0000-0000000000a1', '1000', 'Cash', 'asset', 'cash', 'debit'),
   ('91100000-0000-0000-0000-00000000ac02', '91100000-0000-0000-0000-0000000000a1', '6000', 'Supplies', 'expense', 'operating_expenses', 'debit'),
   ('91100000-0000-0000-0000-00000000ac03', '91100000-0000-0000-0000-0000000000a1', '1500', 'Test Equipment', 'asset', 'fixed_assets', 'debit'),
+  ('91100000-0000-0000-0000-00000000ac05', '91100000-0000-0000-0000-0000000000a1', '1590', 'Test Accumulated Depreciation', 'asset', 'accumulated_depreciation', 'credit'),
+  ('91100000-0000-0000-0000-00000000ac06', '91100000-0000-0000-0000-0000000000a1', '6700', 'Test Depreciation', 'expense', 'depreciation', 'debit'),
+  ('91100000-0000-0000-0000-00000000ac07', '91100000-0000-0000-0000-0000000000a1', '2700', 'Test Loan', 'liability', 'loan', 'credit'),
   ('91100000-0000-0000-0000-00000000ac04', '91100000-0000-0000-0000-0000000000a1', '3000', 'Test Equity', 'equity', 'owners_equity', 'credit')
 ON CONFLICT (restaurant_id, account_code) DO NOTHING;
 INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name) VALUES
@@ -39,8 +42,19 @@ INSERT INTO pending_outflows (id, restaurant_id, vendor_name, payment_method, am
 INSERT INTO assets (id, restaurant_id, name, category, purchase_date, purchase_cost, unit_cost, quantity, salvage_value, useful_life_months,
                     asset_account_id, accumulated_depreciation_account_id, depreciation_expense_account_id) VALUES
   ('91100000-0000-0000-0000-0000000000f1', '91100000-0000-0000-0000-0000000000a1', 'Test Oven', 'Kitchen Equipment', '2025-01-01', 1200, 600, 2, 0, 12,
-   '91100000-0000-0000-0000-00000000ac03', '91100000-0000-0000-0000-00000000ac03', '91100000-0000-0000-0000-00000000ac02');
+   '91100000-0000-0000-0000-00000000ac03', '91100000-0000-0000-0000-00000000ac05', '91100000-0000-0000-0000-00000000ac06');
 
+-- The tables of package 8. This block does nothing before they exist.
+DO $$ BEGIN
+  IF to_regclass('public.loans') IS NOT NULL THEN
+    INSERT INTO loans (id, restaurant_id, lender, liability_account_id, interest_account_id, start_date, annual_rate_pct) VALUES
+      ('91100000-0000-0000-0000-0000000000b1', '91100000-0000-0000-0000-0000000000a1', 'Test Lender', '91100000-0000-0000-0000-00000000ac07', '91100000-0000-0000-0000-00000000ac02', '2025-01-01', 6);
+    INSERT INTO loan_disbursements (id, loan_id, restaurant_id, disbursement_date, principal_amount, lines) VALUES
+      ('91100000-0000-0000-0000-0000000000b2', '91100000-0000-0000-0000-0000000000b1', '91100000-0000-0000-0000-0000000000a1', '2025-01-01', 100, '[]');
+    INSERT INTO loan_payments (id, loan_id, restaurant_id, payment_date, amount, interest, principal, split_source) VALUES
+      ('91100000-0000-0000-0000-0000000000b3', '91100000-0000-0000-0000-0000000000b1', '91100000-0000-0000-0000-0000000000a1', '2025-02-01', 10, 1, 9, 'statement');
+  END IF;
+END $$;
 INSERT INTO bank_statement_uploads (id, restaurant_id) VALUES ('91100000-0000-0000-0000-0000000000b8', '91100000-0000-0000-0000-0000000000a1');
 INSERT INTO ledger_occurrences (id, restaurant_id, reference_type, reference_id, reference_key, entry_date, description, lines) VALUES
   ('91100000-0000-0000-0000-0000000000b7', '91100000-0000-0000-0000-0000000000a1', 'recurring_entry', gen_random_uuid(), '2025-03-01', '2025-03-01', 'Test month',
@@ -124,15 +138,19 @@ CREATE FUNCTION pg_temp.call_sql(p_oid oid) RETURNS text LANGUAGE sql AS $$
         WHEN a.name ~ 'id_2' THEN '91100000-0000-0000-0000-0000000000d2'
         WHEN a.name ~ 'bank_id' THEN '91100000-0000-0000-0000-0000000000c1'
         WHEN a.name ~ 'outflow' THEN '91100000-0000-0000-0000-0000000000e1'
+        WHEN a.name ~ 'loan' THEN '91100000-0000-0000-0000-0000000000b1'
+        WHEN a.name ~ 'disbursement' THEN '91100000-0000-0000-0000-0000000000b2'
+        WHEN a.name ~ 'payment' THEN '91100000-0000-0000-0000-0000000000b3'
         WHEN a.name ~ 'upload' THEN '91100000-0000-0000-0000-0000000000b8'
         WHEN a.name ~ 'occurrence' THEN '91100000-0000-0000-0000-0000000000b7'
         WHEN a.name ~ 'receipt' THEN '91100000-0000-0000-0000-0000000000b9'
-        WHEN a.name ~ 'asset' THEN '91100000-0000-0000-0000-0000000000f1'
+        WHEN a.name ~ '(asset|item)' THEN '91100000-0000-0000-0000-0000000000f1'
         WHEN a.name ~ 'entry' THEN '91100000-0000-0000-0000-00000000ee01'
         ELSE '91100000-0000-0000-0000-0000000000d1' END) || '::uuid'
       WHEN a.typ = 'date'::regtype THEN CASE WHEN a.name ~ 'end' THEN '''2025-03-31''::date' ELSE '''2025-03-01''::date' END
       WHEN a.typ = 'jsonb'::regtype THEN '''[{"category_id":"91100000-0000-0000-0000-00000000ac02","account_id":"91100000-0000-0000-0000-00000000ac02","amount":20,"debit":40},{"category_id":"91100000-0000-0000-0000-00000000ac04","account_id":"91100000-0000-0000-0000-00000000ac01","amount":20,"credit":40}]''::jsonb'
       WHEN a.typ = 'boolean'::regtype THEN 'true'
+      WHEN a.name = 'p_item_type' THEN '''asset'''
       WHEN a.typ = 'text'::regtype THEN '''test'''
       WHEN a.typ = 'numeric'::regtype THEN '40'
       WHEN a.typ = 'integer'::regtype THEN '1'

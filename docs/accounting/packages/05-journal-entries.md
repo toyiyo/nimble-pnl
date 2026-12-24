@@ -162,3 +162,29 @@ transfer functions, `post_asset_depreciation`, `unlink_pending_outflow`,
 `useCalculateOpeningBalance.tsx` and `stripe-disconnect-bank`.
 
 ## 6. Results
+
+### TLC
+
+```text
+OK    LedgerManualEntry: pass (expected pass; 475 distinct states found)
+OK    LedgerManualEntry_ActiveOnly: violation (expected violation; 215 distinct states found)
+OK    LedgerManualEntry_NoRefLock: violation (expected violation; 457 distinct states found)
+OK    LedgerManualEntry_OneHalf: violation (expected violation; 45 distinct states found)
+OK    LedgerRecurring: pass (expected pass; 329 distinct states found)
+OK    LedgerRecurring_Auto: pass (expected pass; 2874 distinct states found)
+OK    LedgerRecurring_NoPeriodLock: violation (expected violation; 82 distinct states found)
+OK    LedgerRecurring_NoRetry: violation (expected violation; 898 distinct states found)
+OK    LedgerRecurring_NoRowLock: violation (expected violation; 963 distinct states found)
+OK    LedgerRecurring_NoVersionCheck: violation (expected violation; 63 distinct states found)
+---- 10/10 configs matched their EXPECT
+```
+
+### Red
+
+`dev-tools/accounting-db.sh test '8[5-8]*'` gives `0 of 4 files pass` (159 planned tests).
+Files 85 to 87 stop at `ERROR: function ... does not exist`. File 88 fails because the
+guards do not exist: `not ok 1 - an update of a posted entry fails for the table owner`.
+
+Vitest gives `Test Files  4 failed (4)`. Three files fail at
+`Failed to resolve import`. `csvSafeCell.test.ts` fails 13 of 13 tests with
+`TypeError: csvSafeCell is not a function`.

@@ -127,6 +127,8 @@ NewState(p) ==
 \* The function finds no line, or the month is closed: nothing changes.
 Refused(p) ==
   \/ \E l \in Targets(p) : seen[p].rows[l] = "gone"
+  \* mark_as_transfer refuses a line of an active transfer (LG042).
+  \/ Job(p) \in {"xfer", "xfer2"} /\ \E l \in Lines : seen[p].rows[l] = "xfer"
   \/ (period = "closed" /\ p \in shared)
 
 Finish(p) ==

@@ -566,8 +566,9 @@ SELECT is(
   (unlink_pending_outflow('00000000-0000-0000-0000-000000069180'::uuid)->>'category_kept')::boolean,
   false, 'unlink after original-path link: category_kept is false, the marker pins the revert');
 SELECT is(
-  (SELECT count(*)::int FROM journal_entries WHERE reference_type = 'bank_transaction' AND reference_id = '00000000-0000-0000-0000-000000069181'::uuid),
-  0, 'unlink after original-path link: journal entry is deleted');
+  (SELECT count(*)::int FROM journal_entries WHERE reference_type = 'bank_transaction' AND reference_id = '00000000-0000-0000-0000-000000069181'::uuid
+     AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL),
+  0, 'unlink after original-path link: journal entry is reversed');
 SELECT is(
   (SELECT is_categorized FROM bank_transactions WHERE id = '00000000-0000-0000-0000-000000069181'::uuid),
   false, 'unlink after original-path link: transaction is uncategorized');
@@ -611,10 +612,9 @@ SELECT is(
   (SELECT current_balance FROM chart_of_accounts WHERE id = '00000000-0000-0000-0000-000000069002'::uuid),
   0::numeric, 'rebuild skip (Case A only): current_balance is not rebuilt');
 
--- Scenario 23: the marker survives bulk_categorize_bank_transactions --
--- the reclassification branch does not touch the original entry, and the
--- resulting category mismatch (not the marker) blocks the later unlink
--- from reverting a category bulk_categorize now owns (design §6,
+-- Scenario 23: bulk_categorize_bank_transactions reverses the marked entry and
+-- posts a new one. The original keeps its marker description. The new category
+-- blocks the later unlink from reverting it (design §6,
 -- supabase-design-review finding).
 INSERT INTO pending_outflows (id, restaurant_id, vendor_name, category_id, payment_method, amount, issue_date, status) VALUES
   ('00000000-0000-0000-0000-000000069203'::uuid, '00000000-0000-0000-0000-000000069000'::uuid,
@@ -646,14 +646,16 @@ SELECT is(
   (SELECT category_id FROM bank_transactions WHERE id = '00000000-0000-0000-0000-000000069204'::uuid),
   '00000000-0000-0000-0000-000000069004'::uuid, 'bulk-categorize marker: transaction category changes');
 SELECT is(
-  (SELECT description FROM journal_entries WHERE reference_type = 'bank_transaction' AND reference_id = '00000000-0000-0000-0000-000000069204'::uuid),
-  'Matched pending outflow: Bulk Marker Co', 'bulk-categorize marker: the reclassification branch leaves the original entry untouched');
+  (SELECT description FROM journal_entries WHERE reference_type = 'bank_transaction' AND reference_id = '00000000-0000-0000-0000-000000069204'::uuid
+     AND reversed_by_entry_id IS NOT NULL),
+  'Matched pending outflow: Bulk Marker Co', 'bulk-categorize marker: the original entry is reversed and keeps its description');
 SELECT is(
-  (SELECT count(*)::int FROM journal_entries WHERE reference_type = 'bank_transaction' AND reference_id = '00000000-0000-0000-0000-000000069204'::uuid),
-  1, 'bulk-categorize marker: no duplicate bank_transaction entry');
+  (SELECT count(*)::int FROM journal_entries WHERE reference_type = 'bank_transaction' AND reference_id = '00000000-0000-0000-0000-000000069204'::uuid
+     AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL),
+  1, 'bulk-categorize marker: no duplicate active bank_transaction entry');
 SELECT is(
   (SELECT count(*)::int FROM journal_entries WHERE reference_type = 'reclassification' AND entry_number LIKE 'RECLASS-00000000-0000-0000-0000-000000069204-%'),
-  1, 'bulk-categorize marker: a separate reclassification entry is inserted');
+  0, 'bulk-categorize marker: no separate reclassification entry is inserted');
 
 SET LOCAL role TO postgres;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000069090","role":"authenticated"}', true);
@@ -662,8 +664,9 @@ SELECT is(
   (unlink_pending_outflow('00000000-0000-0000-0000-000000069203'::uuid)->>'category_kept')::boolean,
   true, 'bulk-categorize marker: unlink keeps the category (mismatch blocks the revert, not the marker)');
 SELECT is(
-  (SELECT count(*)::int FROM journal_entries WHERE reference_type = 'bank_transaction' AND reference_id = '00000000-0000-0000-0000-000000069204'::uuid),
-  1, 'bulk-categorize marker: unlink does not delete the marked entry');
+  (SELECT count(*)::int FROM journal_entries WHERE reference_type = 'bank_transaction' AND reference_id = '00000000-0000-0000-0000-000000069204'::uuid
+     AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL),
+  1, 'bulk-categorize marker: unlink does not reverse the active entry');
 SELECT is(
   (SELECT category_id FROM bank_transactions WHERE id = '00000000-0000-0000-0000-000000069204'::uuid),
   '00000000-0000-0000-0000-000000069004'::uuid, 'bulk-categorize marker: unlink leaves the bulk-categorized category in place');

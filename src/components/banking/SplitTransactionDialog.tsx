@@ -71,7 +71,8 @@ export function SplitTransactionDialog({
   const totalAmount = Math.abs(transaction.amount);
   const allocatedAmount = watchSplits.reduce((sum, split) => sum + (Number(split.amount) || 0), 0);
   const remainingAmount = totalAmount - allocatedAmount;
-  const isBalanced = Math.abs(remainingAmount) < 0.01;
+  // The database needs an exact match. Less than half a cent is a float error.
+  const isBalanced = Math.abs(remainingAmount) < 0.005;
 
   const [categorySelections, setCategorySelections] = useState<Record<number, string>>({});
 

@@ -11,6 +11,7 @@ import { BalanceSheet } from '@/components/financial-statements/BalanceSheet';
 import { CashFlowStatement } from '@/components/financial-statements/CashFlowStatement';
 import { TrialBalance } from '@/components/financial-statements/TrialBalance';
 import { SegmentStatement } from '@/components/ledger-segments/SegmentStatement';
+import { LedgerCheckDialog } from '@/components/accounting/LedgerCheckDialog';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
 import { addMonths, startOfMonth, endOfMonth } from 'date-fns';
 import { useReconcileBalances } from '@/hooks/useReconcileBalances';
@@ -25,7 +26,7 @@ const FinancialStatements = () => {
   });
   const { mutate: reconcileBalances, isPending: isReconciling } = useReconcileBalances();
   const { mutate: calculateOpeningBalance, isPending: isCalculating } = useCalculateOpeningBalance();
-  const { check, isChecking, applyAdjustment, isApplying } = useReconciliationCheck(selectedRestaurant?.restaurant_id);
+  const { check } = useReconciliationCheck(selectedRestaurant?.restaurant_id);
 
   const handleRestaurantSelect = (restaurant: any) => {
     setSelectedRestaurant(restaurant);
@@ -132,17 +133,8 @@ const FinancialStatements = () => {
                 <RefreshCw className={`h-4 w-4 mr-2 ${isReconciling ? 'animate-spin' : ''}`} />
                 Rebuild Balances
               </Button>
-              
-              {check?.has_violation && (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => applyAdjustment(selectedRestaurant.restaurant_id)}
-                  disabled={isApplying}
-                >
-                  <RefreshCw className={`h-4 w-4 mr-2 ${isApplying ? 'animate-spin' : ''}`} />
-                  Fix Reconciliation
-                </Button>
+              {selectedRestaurant.role === 'owner' && (
+                <LedgerCheckDialog restaurantId={selectedRestaurant.restaurant_id} />
               )}
             </div>
           </div>
@@ -152,7 +144,7 @@ const FinancialStatements = () => {
               <div className="flex items-start gap-3">
                 <AlertCircle className="h-5 w-5 text-destructive mt-0.5 flex-shrink-0" />
                 <div className="flex-1">
-                  <h4 className="font-semibold text-destructive mb-1">Reconciliation Issue Detected</h4>
+                  <h4 className="font-semibold text-destructive mb-1">Opening balance difference</h4>
                   <p className="text-sm text-muted-foreground mb-2">
                     Historical transactions from {new Date(check.earliest_transaction_date || '').toLocaleDateString()} 
                     {' '}were imported after opening balance was set for {new Date(check.boundary_date || '').toLocaleDateString()}.
@@ -162,13 +154,7 @@ const FinancialStatements = () => {
                     }).format(Math.abs(check.adjustment_needed || 0))} discrepancy.
                   </p>
                   <p className="text-sm text-muted-foreground">
-                    Opening balance will be adjusted from {new Intl.NumberFormat('en-US', { 
-                      style: 'currency', 
-                      currency: 'USD' 
-                    }).format(check.current_opening_balance || 0)} to {new Intl.NumberFormat('en-US', { 
-                      style: 'currency', 
-                      currency: 'USD' 
-                    }).format(check.new_opening_balance || 0)}.
+                    Your books do not change automatically. Check these transactions and the opening balance.
                   </p>
                 </div>
               </div>

@@ -230,6 +230,9 @@ export function usePendingOutflowMutations() {
           .eq('reference_type', 'bank_transaction')
           .eq('reference_id', bankTransactionId)
           .eq('restaurant_id', restaurantId)
+          // A changed transaction has several entries. One is active.
+          .is('reversed_by_entry_id', null)
+          .is('reverses_entry_id', null)
           .maybeSingle();
 
         if (journalCheckError) throw journalCheckError;

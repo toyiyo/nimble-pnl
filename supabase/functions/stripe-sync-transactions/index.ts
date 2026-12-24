@@ -495,7 +495,7 @@ serve(async (req) => {
         // (auth.uid() is NULL). Batch limit 1000 keeps a single call inside edge-fn
         // statement budget; the sync runs frequently so large imports drain over cycles.
         // p_skip_rebuild=true: this function already calls rebuild_account_balances
-        // explicitly below (after check_reconciliation_boundary), so skipping the
+        // explicitly below, so skipping the
         // internal engine's default rebuild avoids a redundant second call.
         const { data: rulesResult, error: rulesError } = await supabaseAdmin.rpc('apply_rules_to_bank_transactions_internal', {
           p_restaurant_id: bank.restaurant_id,
@@ -541,36 +541,13 @@ serve(async (req) => {
       // Skip default categorization - let rules and AI handle it
       console.log("[SYNC-TRANSACTIONS] Skipping default categorization - transactions will be processed by rules/AI");
       
-      // Check for reconciliation boundary violations and auto-fix
-      try {
-        console.log("[SYNC-TRANSACTIONS] Checking reconciliation boundary");
-        const { data: checkData, error: checkError } = await supabaseAdmin.rpc('check_reconciliation_boundary', {
-          p_restaurant_id: bank.restaurant_id
-        });
-
-        if (checkError) {
-          console.error("[SYNC-TRANSACTIONS] Error checking reconciliation:", checkError.message);
-        } else if (checkData && checkData.has_violation) {
-          console.log("[SYNC-TRANSACTIONS] Reconciliation violation detected, applying adjustment");
-          const { error: adjustError } = await supabaseAdmin.rpc('apply_reconciliation_adjustment', {
-            p_restaurant_id: bank.restaurant_id
-          });
-          
-          if (adjustError) {
-            console.error("[SYNC-TRANSACTIONS] Error applying adjustment:", adjustError.message);
-          } else {
-            console.log("[SYNC-TRANSACTIONS] Reconciliation adjustment applied successfully");
-          }
-        } else {
-          // No violation, just rebuild balances
-          console.log("[SYNC-TRANSACTIONS] No reconciliation issues, rebuilding account balances");
-          await supabaseAdmin.rpc('rebuild_account_balances', {
-            p_restaurant_id: bank.restaurant_id
-          });
-          console.log("[SYNC-TRANSACTIONS] Account balances rebuilt successfully");
-        }
-      } catch (error: any) {
-        console.error("[SYNC-TRANSACTIONS] Error in reconciliation check/fix:", error.message);
+      // The sync posts no adjustment. An older line can change the opening balance
+      // difference: the Financial Statements page shows it, and a person decides.
+      const { error: rebuildError } = await supabaseAdmin.rpc('rebuild_account_balances', {
+        p_restaurant_id: bank.restaurant_id
+      });
+      if (rebuildError) {
+        console.error("[SYNC-TRANSACTIONS] Error rebuilding account balances:", rebuildError.message);
       }
     }
 

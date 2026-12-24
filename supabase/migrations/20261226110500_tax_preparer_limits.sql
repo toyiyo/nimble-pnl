@@ -28,6 +28,8 @@ DECLARE
     'assets', 'asset_photos', 'asset_purchases', 'asset_depreciation_schedule', 'monthly_entry_settings',
     'loans', 'loan_disbursements', 'loan_payments', 'amortization_schedules',
     'tax_line_map', 'tax_packages', 'tax_package_pages'];
+  -- A rule for a signed-in user is for PUBLIC (0) or for authenticated.
+  v_users constant oid[] := ARRAY[0, 'authenticated'::regrole::oid];
   r record;
   w record;
 BEGIN
@@ -36,7 +38,7 @@ BEGIN
     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND c.relrowsecurity
       AND a.attname = 'restaurant_id' AND NOT a.attisdropped
       -- With no rule that permits an access, each client is refused already.
-      AND EXISTS (SELECT 1 FROM pg_policy q WHERE q.polrelid = c.oid AND q.polpermissive)
+      AND EXISTS (SELECT 1 FROM pg_policy q WHERE q.polrelid = c.oid AND q.polpermissive AND q.polroles && v_users)
       -- The app reads this table to find the role. Its own rules refuse each write.
       AND c.relname <> 'user_restaurants'
     ORDER BY c.relname
@@ -45,7 +47,8 @@ BEGIN
       -- Only for a command that a different rule permits.
       FOR w IN
         SELECT * FROM (VALUES ('a', 'insert', 'WITH CHECK'), ('w', 'update', 'USING'), ('d', 'delete', 'USING')) v(cmd, word, clause)
-        WHERE EXISTS (SELECT 1 FROM pg_policy q WHERE q.polrelid = r.oid AND q.polpermissive AND q.polcmd::text IN (v.cmd, '*'))
+        WHERE EXISTS (SELECT 1 FROM pg_policy q WHERE q.polrelid = r.oid AND q.polpermissive AND q.polroles && v_users
+                      AND q.polcmd::text IN (v.cmd, '*'))
       LOOP
         EXECUTE format('CREATE POLICY tax_preparer_no_%s ON public.%I AS RESTRICTIVE FOR %s TO authenticated %s (%s)',
           w.word, r.relname, w.word, w.clause, v_rule);

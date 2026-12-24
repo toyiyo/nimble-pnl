@@ -85,7 +85,7 @@ export function PackageTab({ restaurantId, period, downloadState, onDownload, hi
               <p className="text-[13px] text-muted-foreground">{selected.period_start} to {selected.period_end}</p>
               <p className="text-[13px] text-muted-foreground">{monthSummary(selected.months)}</p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 md:shrink-0 md:justify-end">
               <span role="status" className="text-[13px] text-muted-foreground">{progressText(downloadState)}</span>
               {canLock && (
                 <Button

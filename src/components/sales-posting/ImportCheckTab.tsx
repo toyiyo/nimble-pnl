@@ -28,7 +28,7 @@ export function ImportCheckTab({ checks, refunds }: Readonly<ImportCheck>) {
       </p>
       {checks.length > 0 && (
         <section aria-labelledby="repeated-checks" className="space-y-2">
-          <h2 id="repeated-checks" className="text-[17px] font-semibold text-foreground">Checks on more than one day</h2>
+          <h2 id="repeated-checks" className="text-[17px] font-semibold text-foreground">Checks on a wrong day</h2>
           <ul className="space-y-2">
             {checks.map((row) => (
               <li key={row.opened_at_local} className={ROW_CLASS}>
@@ -37,11 +37,15 @@ export function ImportCheckTab({ checks, refunds }: Readonly<ImportCheck>) {
                     Check {row.check_ids.join(', ')}, opened {row.opened_at_local}
                   </p>
                   <p className="text-[13px] text-muted-foreground">
-                    {row.day_count} days, {showDate(row.first_day)} to {showDate(row.last_day)}
+                    {row.day_count === 1
+                      ? showDate(row.first_day)
+                      : `${row.day_count} days, ${showDate(row.first_day)} to ${showDate(row.last_day)}`}
                   </p>
                 </div>
                 <p className="text-[14px] text-foreground shrink-0">
-                  {formatCurrency(row.extra_total)} too much in {formatCurrency(row.total)}
+                  {row.is_lost
+                    ? `${formatCurrency(row.total)} counts on no day`
+                    : `${formatCurrency(row.extra_total)} too much in ${formatCurrency(row.total)}`}
                 </p>
               </li>
             ))}

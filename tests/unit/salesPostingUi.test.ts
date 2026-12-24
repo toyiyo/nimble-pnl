@@ -16,7 +16,7 @@ const day = (over: Partial<PosSalesDay>): PosSalesDay => ({
 describe('salesPostingUi', () => {
   it('has a label for each status', () => {
     expect(Object.keys(SALES_DAY_STATUS_LABELS).sort()).toEqual([
-      'empty', 'error', 'posted', 'waiting_closed_month', 'waiting_difference', 'waiting_setup',
+      'empty', 'error', 'posted', 'waiting_acceptance', 'waiting_closed_month', 'waiting_difference', 'waiting_setup',
     ]);
   });
 

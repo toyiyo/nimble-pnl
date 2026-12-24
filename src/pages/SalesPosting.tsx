@@ -4,6 +4,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { AccountsTab } from '@/components/sales-posting/AccountsTab';
 import { DaysTab } from '@/components/sales-posting/DaysTab';
 import { DepositsTab } from '@/components/sales-posting/DepositsTab';
+import { GiftCardAccountPanel } from '@/components/sales-posting/GiftCardAccountPanel';
 import { ImportCheckTab } from '@/components/sales-posting/ImportCheckTab';
 import { SettingsForm } from '@/components/sales-posting/SettingsForm';
 import { Button } from '@/components/ui/button';
@@ -16,6 +17,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 import {
   useDepositsCategorizedAsSales,
+  useGiftCardAccountPreview,
   useImportCheck,
   usePosSalesDays,
   usePosTenderNames,
@@ -38,7 +40,7 @@ type TabId = (typeof TABS)[number]['id'];
 
 export default function SalesPosting() {
   const { selectedRestaurant } = useRestaurantContext();
-  const { hasCapability, isResolved } = usePermissions();
+  const { hasCapability, isResolved, role } = usePermissions();
   const { today } = useRestaurantClock();
   const { toast } = useToast();
   const [tab, setTab] = useState<TabId>('days');
@@ -54,6 +56,8 @@ export default function SalesPosting() {
   const accounts = useSalesPostingAccounts(restaurantId, tab === 'accounts' || !isOn);
   const tenders = usePosTenderNames(restaurantId, tab === 'accounts' || !isOn);
   const deposits = useDepositsCategorizedAsSales(restaurantId, isOn && tab === 'deposits');
+  // The database function also accepts only the owner.
+  const giftCardAccount = useGiftCardAccountPreview(restaurantId, isOn && tab === 'accounts' && role === 'owner');
   const imports = useImportCheck(restaurantId, addDaysToDateStr(today, -365), today, isOn && tab === 'imports');
   const actions = useSalesPostingActions(restaurantId);
 
@@ -181,13 +185,25 @@ export default function SalesPosting() {
                 <DaysTab
                   days={days.data ?? []}
                   canEdit={canPost}
-                  isApproving={actions.approveDay.isPending}
+                  isApproving={actions.approveDay.isPending || actions.acceptAddedSales.isPending}
+                  onAcceptSales={actions.acceptAddedSales.mutate}
                   onApprove={actions.approveDay.mutate}
                   onOpenAccounts={() => setTab('accounts')}
                 />
               </TabState>
             )}
-            {tab === 'accounts' && accountsTab}
+            {tab === 'accounts' && (
+              <div className="space-y-6">
+                {accountsTab}
+                {giftCardAccount.data && giftCardAccount.data.accounts > 0 && (
+                  <GiftCardAccountPanel
+                    preview={giftCardAccount.data}
+                    isSaving={actions.retireGiftCardAccount.isPending}
+                    onRetire={actions.retireGiftCardAccount.mutate}
+                  />
+                )}
+              </div>
+            )}
             {tab === 'deposits' && (
               <TabState queries={[deposits]}>
                 <DepositsTab

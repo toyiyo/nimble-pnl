@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import {
   AlertDialog,
@@ -23,6 +24,7 @@ interface DaysTabProps {
   isApproving: boolean;
   onApprove: (day: PosSalesDay) => void;
   onOpenAccounts: () => void;
+  onAcceptSales: (day: PosSalesDay) => void;
 }
 
 const showDate = (date: string) => formatDateOnly(date, 'MMM d, yyyy');
@@ -33,7 +35,7 @@ function waitingTitle(count: number): string {
   return count < WAITING_DAYS_LIMIT ? `${count} days need you` : `${count} or more days need you`;
 }
 
-export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts }: Readonly<DaysTabProps>) {
+export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts, onAcceptSales }: Readonly<DaysTabProps>) {
   const [dayToApprove, setDayToApprove] = useState<PosSalesDay | null>(null);
   const waiting = useMemo(() => daysThatNeedAPerson(days), [days]);
   const newestFirst = useMemo(() => [...days].sort((a, b) => b.sale_date.localeCompare(a.sale_date)), [days]);
@@ -83,6 +85,22 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts 
                   >
                     Accept difference
                   </Button>
+                )}
+                {day.status === 'waiting_acceptance' && canEdit && (
+                  <div className="flex gap-2 shrink-0">
+                    <Button asChild variant="ghost" className="h-9 px-4 rounded-lg text-[13px] font-medium">
+                      <Link to="/pos-sales">Read the sales</Link>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      className="h-9 px-4 rounded-lg text-[13px] font-medium"
+                      onClick={() => onAcceptSales(day)}
+                      disabled={isApproving}
+                      aria-label={`Accept the added sales of ${showDate(day.sale_date)}, ${sourceLabel(day.pos_source)}`}
+                    >
+                      Accept sales
+                    </Button>
+                  </div>
                 )}
                 {day.status === 'waiting_setup' && (
                   <Button

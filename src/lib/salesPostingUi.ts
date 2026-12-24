@@ -6,6 +6,7 @@ export type SalesDayStatus =
   | 'posted'
   | 'empty'
   | 'waiting_setup'
+  | 'waiting_acceptance'
   | 'waiting_difference'
   | 'waiting_closed_month'
   | 'error';
@@ -28,6 +29,7 @@ export const SALES_DAY_STATUS_LABELS: Record<SalesDayStatus, string> = {
   posted: 'Posted',
   empty: 'No sales',
   waiting_setup: 'Needs an account',
+  waiting_acceptance: 'Check the added sales',
   waiting_difference: 'Check the difference',
   waiting_closed_month: 'Month is closed',
   error: 'Error',
@@ -57,7 +59,7 @@ export const DEPOSIT_STATUS_LABELS: Record<string, string> = {
 };
 
 /** A day with one of these statuses needs a person. */
-export const WAITING_STATUSES = ['waiting_setup', 'waiting_difference', 'waiting_closed_month', 'error'] as const;
+export const WAITING_STATUSES = ['waiting_setup', 'waiting_acceptance', 'waiting_difference', 'waiting_closed_month', 'error'] as const;
 
 export function needsAPerson(status: string): boolean {
   return WAITING_STATUSES.some((waiting) => waiting === status);

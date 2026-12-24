@@ -108,12 +108,39 @@ export function useImportCheck(restaurantId: string | null, startDate: string, e
     queryFn: async () => {
       const range = { p_restaurant_id: restaurantId!, p_start: startDate, p_end: endDate };
       const [checks, refunds] = await Promise.all([
-        supabase.rpc('get_focus_repeated_checks', range).gt('extra_total', 0).limit(IMPORT_CHECK_LIMIT),
+        supabase.rpc('get_focus_repeated_checks', range).or('extra_total.gt.0,is_lost.is.true').limit(IMPORT_CHECK_LIMIT),
         supabase.rpc('get_toast_refund_differences', range).limit(IMPORT_CHECK_LIMIT),
       ]);
       if (checks.error) throw checks.error;
       if (refunds.error) throw refunds.error;
       return { checks: checks.data, refunds: refunds.data };
+    },
+    enabled: Boolean(restaurantId) && enabled,
+    ...QUERY_OPTIONS,
+  });
+}
+
+export interface GiftCardAccountPreview {
+  accounts: number;
+  ledger_lines: number;
+  ledger_balance: number;
+  categorized_sales: number;
+  sales_total: number;
+  categorized_bank_lines: number;
+  bank_total: number;
+}
+
+/** The old "Gift Card Redemptions" account. This read is a preview: it changes nothing. */
+export function useGiftCardAccountPreview(restaurantId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: keyOf(restaurantId, 'gift-card-account'),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('retire_gift_card_redemption_account', {
+        p_restaurant_id: restaurantId!,
+        p_confirm: false,
+      });
+      if (error) throw error;
+      return data as unknown as GiftCardAccountPreview;
     },
     enabled: Boolean(restaurantId) && enabled,
     ...QUERY_OPTIONS,
@@ -218,6 +245,30 @@ export function useSalesPostingActions(restaurantId: string | null) {
     ...options,
   });
 
+  const acceptAddedSales = useMutation({
+    mutationFn: async (day: Pick<PosSalesDay, 'sale_date' | 'pos_source'>) => {
+      const { error } = await supabase.rpc('accept_added_sales', {
+        p_restaurant_id: restaurantId!,
+        p_sale_date: day.sale_date,
+        p_pos_source: day.pos_source,
+      });
+      if (error) throw error;
+    },
+    ...options,
+  });
+
+  const retireGiftCardAccount = useMutation({
+    mutationFn: async () => {
+      const { error } = await supabase.rpc('retire_gift_card_redemption_account', {
+        p_restaurant_id: restaurantId!,
+        p_confirm: true,
+      });
+      if (error) throw error;
+      await queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
+    },
+    ...options,
+  });
+
   const postDeposits = useMutation({
     mutationFn: async (transactionIds: string[]) => {
       const { data, error } = await supabase.rpc('post_card_deposits', {
@@ -230,5 +281,5 @@ export function useSalesPostingActions(restaurantId: string | null) {
     ...options,
   });
 
-  return { saveSettings, saveAccounts, addAccount, saveTenderKind, postDays, approveDay, postDeposits };
+  return { saveSettings, saveAccounts, addAccount, saveTenderKind, postDays, approveDay, acceptAddedSales, retireGiftCardAccount, postDeposits };
 }

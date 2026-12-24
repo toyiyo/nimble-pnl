@@ -14298,6 +14298,14 @@ export type Database = {
           through: string
         }[]
       }
+      reconciliation_covers: {
+        Args: {
+          p_is_card: boolean
+          p_month_end: string
+          p_statement_date: string
+        }
+        Returns: boolean
+      }
       reconciliation_ledger_lines: {
         Args: { p_account_id: string; p_through: string }
         Returns: {

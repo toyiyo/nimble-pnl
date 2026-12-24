@@ -165,9 +165,8 @@ Spec: `specs/tla/ledger-journal-entries/`. TLC output is in section 6.
 
 ## 5. Dependencies
 
-The lock (migration `20261226050200`) needs package 1. Until then these functions
-still update or delete ledger rows: the bank category functions, the split and
-transfer functions, `post_asset_depreciation`, `unlink_pending_outflow` and `stripe-disconnect-bank`.
+The lock (migration `20261226050200`) needs package 1, which moves the old direct
+writers. This branch contains package 1.
 
 ## 6. Results
 
@@ -203,13 +202,18 @@ Vitest gives `Test Files  4 failed (4)`. Three files fail at
 |---|---|
 | `tlc.sh all specs/tla/ledger-journal-entries` | `10/10 configs matched their EXPECT` |
 | `accounting-db.sh test '85*'` | 4 files, 175 tests, all pass |
-| `accounting-db.sh test` | `275 of 279 files pass` |
-| `npx vitest run` | `1151 passed \| 1 skipped` files, `15118 passed \| 2 skipped` tests |
-| `playwright` on 3 specs (journal entries, balance sheet, income statement) | `6 passed` |
+| `accounting-db.sh test`, with package 1 | `282 of 284 files pass` |
+| `tlc.sh all specs/tla` | `96/96 configs matched their EXPECT` |
+| `npx vitest run` | `1155 passed \| 1 skipped` files, `15134 passed \| 2 skipped` tests |
+| `playwright` on 4 specs (journal entries, balance sheet, income statement, pending outflow match) | `7 passed` |
 | `npm run typecheck`, `npm run lint` | 0 errors |
 
-The 4 files that fail are 66, 67, 69 and 70. Their functions change or delete posted
-rows. Package 1 moves them.
+With package 1, files 66, 69 and 70 pass. Two files fail because the lock is correct:
+
+- `67_redate_bank_journal_entries.sql` runs the `UPDATE` of an old one-time migration.
+  It passes when the test turns off the trigger `journal_entries_no_change`.
+- `81_ledger_constraints.test.sql` expects `LG001` for a direct delete and a direct
+  change of a line. The lock refuses them first, with `LG006`.
 
 Two-session check: 12 sessions sent one request id at the same time. The result was
 1 `posted`, 11 `duplicate` and one pair of entries. 12 sessions called the occurrence

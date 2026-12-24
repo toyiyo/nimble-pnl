@@ -32,7 +32,7 @@ END $$;
 -- Run the kernel, then roll back. The kernel is the only code that checks an
 -- entry. The function returns when the entry is correct. It raises the kernel
 -- error when it is not.
-CREATE FUNCTION public.ledger_check_entry(p_restaurant_id uuid, p_entry_date date, p_lines jsonb)
+CREATE FUNCTION public.ledger_dry_run_entry(p_restaurant_id uuid, p_entry_date date, p_lines jsonb)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   PERFORM ledger_assert_amounts(p_lines);
@@ -108,7 +108,7 @@ BEGIN
   PERFORM ledger_assert_amounts(p_lines);
 
   IF p_dry_run THEN
-    PERFORM ledger_check_entry(p_restaurant_id, p_entry_date, p_lines);
+    PERFORM ledger_dry_run_entry(p_restaurant_id, p_entry_date, p_lines);
     IF p_auto_reverse THEN
       PERFORM ledger_assert_open_date(p_restaurant_id, v_next);
     END IF;
@@ -543,7 +543,7 @@ BEGIN
   END IF;
   -- A date that no closed month contains: the state of a month is not an error
   -- of the template.
-  PERFORM ledger_check_entry(p_restaurant_id, DATE '9999-12-31', p_lines);
+  PERFORM ledger_dry_run_entry(p_restaurant_id, DATE '9999-12-31', p_lines);
 
   IF v_old.id IS NOT NULL THEN
     v_index := CASE WHEN v_old.start_date = p_start_date AND v_old.frequency = p_frequency THEN v_old.next_index ELSE 0 END;
@@ -646,7 +646,7 @@ BEGIN
   -- The exclusive lock comes first. It waits for each open posting transaction,
   -- so the overlap contains each entry that commits before this one.
   PERFORM ledger_lock_periods(p_restaurant_id);
-  PERFORM ledger_check_entry(p_restaurant_id, p_opening_date, p_lines);
+  PERFORM ledger_dry_run_entry(p_restaurant_id, p_opening_date, p_lines);
 
   v_overlap := get_opening_balance_overlap(p_restaurant_id, p_opening_date);
   IF v_overlap->>'fingerprint' IS DISTINCT FROM p_overlap_seen THEN
@@ -717,7 +717,7 @@ DECLARE f record;
 BEGIN
   FOR f IN SELECT p.oid::regprocedure AS sig, p.proname FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace
-             AND p.proname IN ('ledger_assert_amounts', 'ledger_check_entry', 'ledger_opposite_lines', 'ledger_entry_has_lines',
+             AND p.proname IN ('ledger_assert_amounts', 'ledger_dry_run_entry', 'ledger_opposite_lines', 'ledger_entry_has_lines',
                'recurring_occurrence_date', 'ledger_post_occurrence_row', 'post_ledger_occurrence',
                'ledger_lock_occurrence', 'run_recurring_journal_entries',
                'create_manual_journal_entry', 'reverse_user_journal_entry', 'save_recurring_journal_entry',

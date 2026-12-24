@@ -71,6 +71,7 @@ import { fetchPunchPages } from "../_shared/labor/fetchPunchPages.ts";
 import { omitIdleInactive } from "../_shared/labor/omitIdleInactive.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
+import { categorizeBankTransactions, describeSkipped } from "../_shared/accounting/bankCategorize.ts";
 import {
   POS_SALE_PREVIEW_COLUMNS,
   mapTopSoldItems,
@@ -3501,7 +3502,8 @@ async function executeGetBreakEvenProgress(
 async function executeBatchCategorizeTransactions(
   args: any,
   restaurantId: string,
-  supabase: any
+  supabase: any,
+  source: 'ai' | 'connector'
 ): Promise<any> {
   const { transaction_ids, category_id, preview = false, confirmed = false } = args;
 
@@ -3558,27 +3560,26 @@ async function executeBatchCategorizeTransactions(
   }
 
   if (confirmed === true) {
-    const { error: updateError } = await supabase
-      .from('bank_transactions')
-      .update({ category_id: category.id, is_categorized: true })
-      .eq('restaurant_id', restaurantId)
-      .in('id', transaction_ids);
-
-    if (updateError) {
-      throw new Error(`Failed to categorize transactions: ${updateError.message}`);
-    }
+    // The same SQL function as the Banking page: it posts the ledger entries.
+    const result = await categorizeBankTransactions(supabase, restaurantId, transaction_ids, category.id, source);
+    const skippedText = result.skipped.length > 0
+      ? ` Skipped ${result.skipped.length}: ${describeSkipped(result.skipped)}.`
+      : '';
+    const unchangedText = result.unchanged > 0 ? ` ${result.unchanged} already had this category.` : '';
 
     return {
       ok: true,
       data: {
         action: 'batch_categorize_transactions',
         confirmed: true,
-        count: transactions.length,
+        count: result.changed,
+        unchanged: result.unchanged,
+        skipped: result.skipped,
         category: { id: category.id, name: category.account_name },
-        message: `Successfully categorized ${transactions.length} transaction(s) as "${category.account_name}".`,
+        message: `Categorized ${result.changed} transaction(s) as "${category.account_name}".${unchangedText}${skippedText}`,
       },
       evidence: [
-        { table: 'bank_transactions', summary: `${transactions.length} transactions categorized as ${category.account_name}` },
+        { table: 'bank_transactions', summary: `${result.changed} transactions categorized as ${category.account_name}` },
       ],
     };
   }
@@ -4076,7 +4077,10 @@ serve(async (req) => {
         result = await executeListCategories(args, restaurant_id, supabase);
         break;
       case 'batch_categorize_transactions':
-        result = await executeBatchCategorizeTransactions(args, restaurant_id, supabase);
+        result = await executeBatchCategorizeTransactions(
+          args, restaurant_id, supabase,
+          // supabase/functions/mcp sets this header. It is a label for the books, not a permission.
+          req.headers.get('x-ledger-source') === 'connector' ? 'connector' : 'ai');
         break;
       case 'batch_categorize_pos_sales':
         result = await executeBatchCategorizePosSales(args, restaurant_id, supabase);

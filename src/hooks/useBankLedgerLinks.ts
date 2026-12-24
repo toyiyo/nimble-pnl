@@ -106,26 +106,36 @@ export function useBankLedgerRepairPreview(restaurantId: string | null | undefin
   });
 }
 
-/** Moves one part. The result says how many entries remain. */
+/**
+ * Moves all entries of the report, in parts. Each part gives the token of the
+ * next part. If a different user changes the books, the token is old and the
+ * next part stops.
+ */
 export function useApplyBankLedgerRepair(restaurantId: string | null | undefined) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (token: string) => {
-      const { data, error } = await supabase.rpc('apply_bank_ledger_repair', {
-        p_restaurant_id: restaurantId!,
-        p_preview_token: token,
-        p_confirm: true,
-      });
-      if (error) throw error;
-      return data as unknown as { moved: number; remaining: number };
+    mutationFn: async (previewToken: string) => {
+      let token = previewToken;
+      let total = 0;
+      for (;;) {
+        const { data, error } = await supabase.rpc('apply_bank_ledger_repair', {
+          p_restaurant_id: restaurantId!,
+          p_preview_token: token,
+          p_confirm: true,
+        });
+        if (error) {
+          throw total > 0 ? new Error(`${total} entries moved. Then the move stopped: ${error.message}`) : error;
+        }
+        const part = data as unknown as { moved: number; remaining: number; next_token: string };
+        total += part.moved;
+        // A part that moves nothing must also stop the loop.
+        if (part.remaining === 0 || part.moved === 0) return total;
+        token = part.next_token;
+      }
     },
-    onSuccess: ({ moved, remaining }) => {
-      toast.success(`${moved} entries moved`, {
-        description: remaining > 0 ? `${remaining} entries remain. Run the next part.` : undefined,
-      });
-    },
-    onError: (error: Error) => toast.error('The entries did not move', { description: error.message }),
+    onSuccess: (total) => toast.success(`${total} entries moved`),
+    onError: (error: Error) => toast.error('The move is not complete', { description: error.message }),
     // An old token raises an error. The new preview then shows.
     onSettled: () => invalidateBankLedgerQueries(queryClient),
   });

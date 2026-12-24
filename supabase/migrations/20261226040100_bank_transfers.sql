@@ -73,6 +73,7 @@ DECLARE
   v_timezone text;
   v_day      date;
   v_waiting  uuid;
+  v_banks    uuid[] := bank_rows_of_account(p_line.connected_bank_id);
 BEGIN
   IF NOT pg_try_advisory_xact_lock_shared(hashtextextended('ledger_transfer:' || p_line.restaurant_id, 0)) THEN
     RAISE EXCEPTION 'The transfer lock is busy' USING ERRCODE = 'lock_not_available';
@@ -84,7 +85,7 @@ BEGIN
   FROM bank_transactions t
   WHERE t.restaurant_id = p_line.restaurant_id
     AND t.is_transfer AND t.transfer_pair_id IS NULL
-    AND t.transfer_counter_bank_id = ANY (bank_rows_of_account(p_line.connected_bank_id))
+    AND t.transfer_counter_bank_id = ANY (v_banks)
     AND t.amount = -p_line.amount
     AND v_day BETWEEN bank_txn_entry_day(t.transaction_date, v_timezone) - 5
                   AND bank_txn_entry_day(t.transaction_date, v_timezone) + 30

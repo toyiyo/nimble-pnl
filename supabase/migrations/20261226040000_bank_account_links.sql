@@ -169,7 +169,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     FROM sides s
     JOIN banks b ON b.id = s.bank_id
     CROSS JOIN LATERAL (
-      SELECT ledger_entry_is_clean(s.id) AND bool_and(a.is_active OR x.account_id = ANY (b.accounts)) AS can_post,
+      -- The rules of the kernel for an entry. A function call here is slow.
+      SELECT count(*) >= 2 AND sum(x.debit_amount) = sum(x.credit_amount)
+               AND bool_and(x.debit_amount >= 0 AND x.credit_amount >= 0 AND (x.debit_amount > 0) <> (x.credit_amount > 0))
+               AND bool_and(a.is_active OR x.account_id = ANY (b.accounts)) AS can_post,
              bool_or(x.account_id = b.ledger_account_id AND x.debit_amount - x.credit_amount = s.amount) AS correct,
              array_agg(x.id) FILTER (WHERE x.account_id = ANY (b.accounts)
                                        AND x.debit_amount - x.credit_amount = s.amount) AS bank_lines

@@ -113,10 +113,18 @@ describe('BankLedgerRepairDialog', () => {
     expect(button).toHaveProperty('disabled', true);
     expect(screen.getByText(/The month is closed/)).toBeTruthy();
 
+    results.apply_bank_ledger_repair = { data: { moved: 1, remaining: 1, next_token: 'token-2' }, error: null };
+    rpc.mockImplementation((name: string, args: { p_preview_token?: string }) =>
+      Promise.resolve(args.p_preview_token === 'token-2'
+        ? { data: { moved: 1, remaining: 0, next_token: '' }, error: null }
+        : results[name]));
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(button);
     await waitFor(() => expect(rpc).toHaveBeenCalledWith('apply_bank_ledger_repair', {
       p_restaurant_id: 'r1', p_preview_token: 'token-1', p_confirm: true,
+    }));
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('apply_bank_ledger_repair', {
+      p_restaurant_id: 'r1', p_preview_token: 'token-2', p_confirm: true,
     }));
   });
 

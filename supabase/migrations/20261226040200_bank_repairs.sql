@@ -57,29 +57,32 @@ BEGIN
   RETURN v_result;
 END $$;
 
--- Moves p_limit entries in one call. Call it again with a new preview while
--- remaining is more than 0.
+-- Moves p_limit entries in one call. While remaining is more than 0, call it
+-- again with next_token. A change of the books by a different user stops it.
 CREATE FUNCTION public.apply_bank_ledger_repair(
   p_restaurant_id uuid, p_preview_token text, p_confirm boolean DEFAULT false, p_limit integer DEFAULT 200)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_ids      uuid[];
+  v_token    text;
   v_accounts uuid[];
   v_entry    record;
   v_result   jsonb;
   v_moved    integer := 0;
 BEGIN
   PERFORM ledger_assert_owner(p_restaurant_id);
-  PERFORM assert_repair_confirmed(p_confirm, p_preview_token,
-    preview_bank_ledger_repair(p_restaurant_id, 0)->>'token');
-
-  SELECT array_agg(x.bank_transaction_id) INTO v_ids
-  FROM (SELECT DISTINCT bank_transaction_id FROM bank_ledger_repair_rows(p_restaurant_id)
-        WHERE status = 'move' ORDER BY 1 LIMIT greatest(p_limit, 1)) x;
+  WITH r AS MATERIALIZED (SELECT * FROM bank_ledger_repair_rows(p_restaurant_id) WHERE status = 'move')
+  SELECT (SELECT md5(COALESCE(string_agg(line_id::text || to_account_id, ',' ORDER BY line_id), '')) FROM r),
+         ARRAY(SELECT DISTINCT bank_transaction_id FROM r ORDER BY 1 LIMIT greatest(p_limit, 1))
+  INTO v_token, v_ids;
+  PERFORM assert_repair_confirmed(p_confirm, p_preview_token, v_token);
   PERFORM ledger_lock_bank_lines(v_ids);
 
   -- This statement starts after the locks, so it reads the current entries.
   FOR v_entry IN
+    WITH r AS MATERIALIZED (
+      SELECT * FROM bank_ledger_repair_rows(p_restaurant_id)
+      WHERE status = 'move' AND bank_transaction_id = ANY (v_ids))
     SELECT je.id, je.entry_date, je.description, je.reference_type, je.reference_id,
            je.reference_key, je.entry_kind,
            jsonb_agg(jsonb_build_object('account_id', COALESCE(r.to_account_id, l.account_id),
@@ -87,11 +90,10 @@ BEGIN
              'description', l.description, 'segment_id', l.segment_id)) AS lines,
            array_agg(DISTINCT l.account_id) || array_agg(DISTINCT r.to_account_id)
              FILTER (WHERE r.to_account_id IS NOT NULL) AS accounts
-    FROM (SELECT DISTINCT journal_entry_id FROM bank_ledger_repair_rows(p_restaurant_id)
-          WHERE status = 'move' AND bank_transaction_id = ANY (v_ids)) e
+    FROM (SELECT DISTINCT journal_entry_id FROM r) e
     JOIN journal_entries je ON je.id = e.journal_entry_id
     JOIN journal_entry_lines l ON l.journal_entry_id = je.id
-    LEFT JOIN bank_ledger_repair_rows(p_restaurant_id) r ON r.line_id = l.id AND r.status = 'move'
+    LEFT JOIN r ON r.line_id = l.id
     GROUP BY je.id
     ORDER BY je.id
   LOOP
@@ -103,8 +105,10 @@ BEGIN
   END LOOP;
   PERFORM ledger_refresh_balances(ARRAY(SELECT DISTINCT unnest(v_accounts)));
 
-  RETURN jsonb_build_object('moved', v_moved, 'remaining',
-    (SELECT count(DISTINCT journal_entry_id) FROM bank_ledger_repair_rows(p_restaurant_id) WHERE status = 'move'));
+  RETURN (
+    SELECT jsonb_build_object('moved', v_moved, 'remaining', count(DISTINCT journal_entry_id),
+      'next_token', md5(COALESCE(string_agg(line_id::text || to_account_id, ',' ORDER BY line_id), '')))
+    FROM bank_ledger_repair_rows(p_restaurant_id) WHERE status = 'move');
 END $$;
 
 -- ---------------------------------------------------------------------------
@@ -116,10 +120,14 @@ END $$;
 --   closed_month  the entry is in a closed month
 --   review        only a part of the line is on the account, it has no bank line,
 --                 or the line cannot be a transfer
+-- The planner expects few rows here. A nested loop then reads each pair of
+-- lines: 25 seconds for 20,000 lines, and 0.1 seconds with a hash join.
+CREATE INDEX IF NOT EXISTS idx_transaction_reclassifications_entry
+  ON public.transaction_reclassifications (reclass_journal_entry_id);
 CREATE FUNCTION public.transfer_clearing_repair_rows(p_restaurant_id uuid)
 RETURNS TABLE (journal_entry_id uuid, bank_transaction_id uuid, partner_id uuid, bank_name text,
                entry_date date, description text, amount numeric, status text)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+LANGUAGE sql STABLE SECURITY DEFINER SET enable_nestloop TO off SET search_path TO 'public', 'pg_temp' AS $$
   WITH accounts AS (
     SELECT account_id FROM ledger_account_roles
     WHERE restaurant_id = p_restaurant_id AND role = 'transfer_clearing'
@@ -164,11 +172,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
       AND i.entry_date BETWEEN o.entry_date - 5 AND o.entry_date + 5
     WHERE o.status = 'open' AND o.amount < 0
   )
-  SELECT l.id, l.txn_id, CASE WHEN p.o_id = l.id THEN p.i_txn ELSE p.o_txn END, l.institution_name,
-         l.entry_date, l.description, l.amount,
-         CASE WHEN l.status <> 'open' THEN l.status WHEN p.o_id IS NULL THEN 'single' ELSE 'pair' END
+  SELECT l.id, l.txn_id, p.partner, l.institution_name, l.entry_date, l.description, l.amount,
+         CASE WHEN l.status <> 'open' THEN l.status WHEN p.id IS NULL THEN 'single' ELSE 'pair' END
   FROM lines l
-  LEFT JOIN pairs p ON l.id IN (p.o_id, p.i_id) AND p.o_rank = 1 AND p.i_rank = 1;
+  LEFT JOIN (
+    SELECT o_id AS id, i_txn AS partner FROM pairs WHERE o_rank = 1 AND i_rank = 1
+    UNION ALL
+    SELECT i_id, o_txn FROM pairs WHERE o_rank = 1 AND i_rank = 1) p ON p.id = l.id;
 $$;
 
 CREATE FUNCTION public.preview_transfer_clearing_repair(p_restaurant_id uuid, p_row_limit integer DEFAULT 200)

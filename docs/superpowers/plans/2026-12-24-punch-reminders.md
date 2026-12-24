@@ -38,7 +38,7 @@
 
 | File | Responsibility |
 |---|---|
-| `specs/tla/punch-reminders/PunchReminders.tla`, `.cfg`, `SendBeforeClaim.cfg` | Model of claim, send and mode |
+| `specs/tla/punch-reminders/PunchReminders.tla`, `.cfg`, `PunchReminders_SendBeforeClaim.cfg` | Model of claim, send and mode |
 | `supabase/migrations/20261224120000_punch_reminders.sql` | Tables, rule function, RPCs, cron |
 | `supabase/tests/79_punch_reminder_rules.test.sql` | Section 4 rules and the shared case table |
 | `supabase/tests/80_punch_reminder_claim.test.sql` | Schema, RLS, mode, claim, recipients, health, dispatcher |
@@ -57,9 +57,9 @@
 
 **Interfaces:** Produces the order that Task 5 must follow: Read → Claim (checks mode and punch) → Send → Finish.
 
-- [ ] **Step 1: Write the counterfactual config.** `SendBeforeClaim.cfg` starts with `\* EXPECT: violation.` and sets `ClaimFirst = FALSE`. `PunchReminders.cfg` sets `ClaimFirst = TRUE`. Both use `Workers = {w1, w2}`.
+- [ ] **Step 1: Write the counterfactual config.** `PunchReminders_SendBeforeClaim.cfg` starts with `\* EXPECT: violation.` and sets `ClaimFirst = FALSE`. `PunchReminders.cfg` sets `ClaimFirst = TRUE`. Both use `Workers = {w1, w2}`.
 - [ ] **Step 2: Write the model.** Variables: `mode`, `clockedIn`, `holder`, `ledger`, `pc`, `sends`, `badClaim`, `badSend`. Actions: `Read(w)`, `Claim(w)`, `Send(w)`, `Finish(w)`, `Crash(w)`, `ClockIn`, `ClockOut`, `Trade`, `ChangeMode`. Invariants: `TypeOK`, `AtMostOneSendPerKey` (`sends <= 1` for each key), `NoSendUnlessOnAtClaim`, `NoClaimAfterVisiblePunch`. A mode change after the claim does not stop that one send.
-- [ ] **Step 3: Run both configs.** Run: `.claude/skills/run-tla/tlc.sh all specs/tla/punch-reminders`. Expected: the main config passes; `SendBeforeClaim.cfg` gives the expected violation.
+- [ ] **Step 3: Run both configs.** Run: `.claude/skills/run-tla/tlc.sh all specs/tla/punch-reminders`. Expected: the main config passes; `PunchReminders_SendBeforeClaim.cfg` gives the expected violation.
 - [ ] **Step 4: Commit** `test(tla): model the punch reminder claim`.
 
 ### Task 2: Tables and the rule function

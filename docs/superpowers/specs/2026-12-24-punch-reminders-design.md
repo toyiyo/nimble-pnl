@@ -323,6 +323,17 @@ Claude has it. A cloud session needs the same read-only Supabase connection.
 This is not verified. Check it before stage 6. If it is not available, add the
 gate numbers to a private report endpoint.
 
+**Continue without the owner.** A run must not need the word "continue".
+
+- The run keeps its state on disk: the plan, the ledger and the commits.
+- A fresh agent builds each task. The main session checks the results.
+- After a compaction or a crash, the run reads the ledger and starts the next
+  open task.
+- The run stops only for an owner decision that this document lists, or for a
+  permission that the system refuses.
+- A test proves this rule before the factory is done. The test stops a run in
+  the middle of a task. The run must then finish with no message from the owner.
+
 ### What the owner must do once
 
 1. Approve the merge rules for `main`. Today `main` needs 1 review and no green

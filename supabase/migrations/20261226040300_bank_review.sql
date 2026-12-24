@@ -8,8 +8,10 @@
 -- ---------------------------------------------------------------------------
 
 -- The exclude keeps the category and the split on the row and reverses the
--- entry. The undo posts the lines of that entry again. The bank line uses the
--- current link of the bank.
+-- entry. The action of the undo is one of:
+--   restored      the lines of that entry are posted again, with the current link
+--   joined        a transfer waits for the line, so the undo posts nothing
+--   needs_review  the line returns with no category, and a person decides
 CREATE FUNCTION public.undo_exclude_bank_transaction(p_transaction_id uuid)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -19,20 +21,35 @@ DECLARE
   v_lines      jsonb;
   v_old_lines  jsonb;
   v_posted     jsonb;
+  v_waiting    uuid;
+  v_action     text := 'restored';
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id;
   IF v_restaurant IS NULL THEN
     RAISE EXCEPTION 'Transaction not found' USING ERRCODE = 'LG042';
   END IF;
   PERFORM ledger_assert_access(v_restaurant);
-  SELECT * INTO v_line FROM bank_transactions WHERE id = p_transaction_id FOR UPDATE;
+  PERFORM ledger_lock_transfers(v_restaurant);
+  SELECT * INTO v_line FROM bank_transactions WHERE id = p_transaction_id;
+  v_waiting := find_waiting_transfer(v_line, true);
+  PERFORM ledger_lock_bank_lines(array_remove(ARRAY[p_transaction_id, v_waiting], NULL));
+  SELECT * INTO v_line FROM bank_transactions WHERE id = p_transaction_id;
   IF v_line.excluded_reason IS NULL THEN
     RETURN jsonb_build_object('action', 'unchanged');
   END IF;
 
   UPDATE bank_transactions SET excluded_reason = NULL, updated_at = now() WHERE id = v_line.id;
 
-  IF v_line.is_categorized AND v_line.amount <> 0 THEN
+  -- The transfer lock stops each new transfer and each join. A category can
+  -- still end the transfer, so read again after the row locks.
+  v_waiting := find_waiting_transfer(v_line);
+  IF v_waiting IS NOT NULL THEN
+    PERFORM join_bank_transfer(v_waiting, v_line.id);
+    v_action := 'joined';
+  ELSIF find_waiting_transfer(v_line, true) IS NOT NULL THEN
+    -- A line far from the date of the transfer. A person decides.
+    v_action := 'needs_review';
+  ELSIF v_line.is_categorized AND v_line.amount <> 0 THEN
     IF v_line.category_id IS NOT NULL THEN
       v_lines := jsonb_build_array(jsonb_build_object('account_id', v_line.category_id,
         'debit', greatest(-v_line.amount, 0), 'credit', greatest(v_line.amount, 0)));
@@ -53,15 +70,27 @@ BEGIN
       END IF;
     END IF;
     IF v_lines IS NULL THEN
-      RAISE EXCEPTION 'The earlier entry of this line is not clear. Clear the category, then undo the exclude'
-        USING ERRCODE = 'LG006';
+      v_action := 'needs_review';
+    ELSE
+      BEGIN
+        v_posted := post_bank_transaction_entry(v_line.id, v_lines, v_entry.description);
+      EXCEPTION WHEN SQLSTATE 'LG001' OR SQLSTATE 'LG004' OR SQLSTATE 'LG007' THEN
+        -- For example, the category is off now.
+        v_action := 'needs_review';
+      END;
     END IF;
-    v_posted := post_bank_transaction_entry(v_line.id, v_lines, v_entry.description);
+  END IF;
+
+  IF v_action = 'needs_review' THEN
+    DELETE FROM bank_transaction_splits WHERE transaction_id = v_line.id;
+    UPDATE bank_transactions
+    SET is_categorized = false, category_id = NULL, is_split = false, updated_at = now()
+    WHERE id = v_line.id;
   END IF;
 
   PERFORM log_ledger_event(v_restaurant, 'exclude_undone', 'bank_transaction', v_line.id,
-    jsonb_build_object('excluded_reason', v_line.excluded_reason), NULL);
-  RETURN jsonb_build_object('action', 'restored', 'journal_entry_id', v_posted->'journal_entry_id');
+    jsonb_build_object('excluded_reason', v_line.excluded_reason), jsonb_build_object('action', v_action));
+  RETURN jsonb_build_object('action', v_action, 'journal_entry_id', v_posted->'journal_entry_id');
 END $$;
 
 -- ---------------------------------------------------------------------------
@@ -122,8 +151,10 @@ END $$;
 -- ---------------------------------------------------------------------------
 
 -- One transaction does the full match. Lock order: the expense, then the bank
--- line. This is the order of auto_link_pending_outflows_internal.
-CREATE FUNCTION public.confirm_pending_outflow_match(p_pending_outflow_id uuid, p_bank_transaction_id uuid)
+-- line. This is the order of auto_link_pending_outflows_internal. When the two
+-- amounts differ, the function changes nothing until the caller confirms.
+CREATE FUNCTION public.confirm_pending_outflow_match(p_pending_outflow_id uuid, p_bank_transaction_id uuid,
+  p_confirm_amount boolean DEFAULT false)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_restaurant uuid;
@@ -161,6 +192,11 @@ BEGIN
       USING ERRCODE = 'LG042';
   END IF;
 
+  IF v_expense.amount <> -v_line.amount AND p_confirm_amount IS NOT TRUE THEN
+    RETURN jsonb_build_object('action', 'amount_differs',
+      'expense_amount', v_expense.amount, 'bank_amount', -v_line.amount);
+  END IF;
+
   -- A retry of an older match can hold the notes already.
   v_notes := CASE
     WHEN v_line.notes IS NOT NULL AND v_expense.notes IS NOT NULL AND strpos(v_line.notes, v_expense.notes) > 0
@@ -173,8 +209,8 @@ BEGIN
   IF v_category IS DISTINCT FROM v_line.category_id THEN
     PERFORM categorize_bank_transaction(v_line.id, v_category, v_notes, NULL::text, NULL::uuid);
   ELSIF v_category IS NOT NULL AND NOT v_has_entry THEN
-    PERFORM post_bank_transaction_entry(v_line.id, jsonb_build_array(
-      jsonb_build_object('account_id', v_category, 'debit', -v_line.amount)));
+    PERFORM post_bank_transaction_entry(v_line.id, ledger_category_lines(v_restaurant, v_line.amount,
+      jsonb_build_array(jsonb_build_object('category_id', v_category, 'amount', -v_line.amount)), v_line.id));
     UPDATE bank_transactions SET is_categorized = true WHERE id = v_line.id AND NOT is_categorized;
   END IF;
 

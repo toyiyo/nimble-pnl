@@ -3280,17 +3280,14 @@ async function executeBatchCategorizePosSales(
   }
   const category = categoryRef.category;
 
-  const { data: sales, error: salesError } = await supabase
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the client of this file has no type
+  const sales = await fetchInChunks<any>(sale_ids, (ids) => supabase
     .from('unified_sales')
     .select(POS_SALE_PREVIEW_COLUMNS)
     .eq('restaurant_id', restaurantId)
-    .in('id', sale_ids);
+    .in('id', ids));
 
-  if (salesError) {
-    throw new Error(`Failed to fetch sales: ${salesError.message}`);
-  }
-
-  if (!sales || sales.length === 0) {
+  if (sales.length === 0) {
     return { ok: false, error: { code: 'NO_SALES', message: 'No matching sales found' } };
   }
 
@@ -3322,15 +3319,14 @@ async function executeBatchCategorizePosSales(
       };
     },
     confirm: async () => {
-      const { error: updateError } = await supabase
+      // A long list of ids does not fit in one URL. A second run is safe, because
+      // each part sets the same values.
+      await fetchInChunks<{ id: string }>(sale_ids, (ids) => supabase
         .from('unified_sales')
         .update({ category_id: category.id, is_categorized: true })
         .eq('restaurant_id', restaurantId)
-        .in('id', sale_ids);
-
-      if (updateError) {
-        throw new Error(`Failed to categorize POS sales: ${updateError.message}`);
-      }
+        .in('id', ids)
+        .select('id'));
 
       return {
         data: {

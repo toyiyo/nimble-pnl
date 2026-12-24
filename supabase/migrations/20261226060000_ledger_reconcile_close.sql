@@ -222,22 +222,25 @@ $$;
 
 -- One row for each bank that a user can reconcile. A disconnected bank is in
 -- the list only when no open bank uses its account.
--- problem: not_linked (no account), shared (two open banks use the account).
+-- problem: not_linked (no account), shared (open banks without a link fall back
+-- to one account). Two rows with an explicit link to one account are correct:
+-- for example a bank connection and a file import of the same account.
 CREATE FUNCTION public.reconciliation_banks(p_restaurant_id uuid)
 RETURNS TABLE (connected_bank_id uuid, account_id uuid, is_open boolean, problem text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   WITH banks AS (
     -- The same rule as ledger_account_for_bank, with NULL instead of an error.
     SELECT cb.id, COALESCE(cb.ledger_account_id, coa.id) AS account_id,
-           cb.status <> 'disconnected' AS is_open, cb.created_at
+           cb.ledger_account_id IS NULL AS is_fallback, cb.status <> 'disconnected' AS is_open, cb.created_at
     FROM connected_banks cb
     LEFT JOIN chart_of_accounts coa ON coa.restaurant_id = cb.restaurant_id AND coa.account_code = '1000'
     WHERE cb.restaurant_id = p_restaurant_id
   )
   SELECT b.id, b.account_id, true,
          CASE WHEN b.account_id IS NULL THEN 'not_linked'
-              WHEN count(*) OVER (PARTITION BY b.account_id) > 1 THEN 'shared' END
+              WHEN count(*) OVER w > 1 AND bool_or(b.is_fallback) OVER w THEN 'shared' END
   FROM banks b WHERE b.is_open
+  WINDOW w AS (PARTITION BY b.account_id)
   UNION ALL
   (SELECT DISTINCT ON (b.account_id) b.id, b.account_id, false, NULL
    FROM banks b
@@ -350,7 +353,9 @@ BEGIN
     SELECT x.account_id, count(*)::int AS n, sum(x.balance_effect) AS effect
     FROM reconciliation_changes(p_restaurant_id) x GROUP BY x.account_id
   )
-  SELECT b.connected_bank_id, b.account_id, cb.institution_name, cb.account_mask, a.account_name,
+  -- One row for each account. A bank with a problem keeps its own row.
+  SELECT DISTINCT ON (CASE WHEN b.problem IS NULL THEN b.account_id ELSE b.connected_bank_id END)
+         b.connected_bank_id, b.account_id, cb.institution_name, cb.account_mask, a.account_name,
          COALESCE(a.account_type = 'liability', false), b.problem, last.statement_date, last.end_balance,
          open.id, COALESCE(c.n, 0), COALESCE(c.effect, 0)
   FROM reconciliation_banks(p_restaurant_id) b
@@ -361,7 +366,7 @@ BEGIN
                      ORDER BY r.statement_date DESC LIMIT 1) last ON true
   LEFT JOIN bank_reconciliations open ON open.account_id = b.account_id AND open.status = 'in_progress'
   LEFT JOIN c ON c.account_id = b.account_id
-  ORDER BY cb.institution_name, cb.account_mask;
+  ORDER BY CASE WHEN b.problem IS NULL THEN b.account_id ELSE b.connected_bank_id END, cb.created_at;
 END $$;
 
 CREATE FUNCTION public.get_reconciliation_changes(p_restaurant_id uuid)

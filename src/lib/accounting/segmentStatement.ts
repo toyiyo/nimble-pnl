@@ -56,6 +56,10 @@ export interface SegmentStatementData {
   undividedMonths: string[];
 }
 
+/** The page and the Excel file show this text with divided amounts. */
+export const ROUNDING_NOTE = 'Shared amounts round to cents in each report. '
+  + 'For one brand, the reports of two parts of a month can differ from the full month by one or two cents.';
+
 const SHARE_PREFIX = 'share:';
 
 export function pivotSegmentRows(rows: readonly SegmentExportRow[]): SegmentStatementData {

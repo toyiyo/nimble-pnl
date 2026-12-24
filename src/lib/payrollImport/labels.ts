@@ -1,10 +1,12 @@
 import { format, parseISO } from 'date-fns';
 
-import type { PayableKind, PayrollImportRow } from '@/hooks/usePayrollLedger';
+import { PAYABLE_KINDS, type PayableKind, type PayrollImportResult, type PayrollImportRow } from '@/hooks/usePayrollLedger';
 import type { RunType } from './types';
+import { formatCurrency } from '@/lib/utils';
 
 export const KIND_LABEL: Record<PayableKind, string> = {
   net_pay: 'Net pay',
+  paper_checks: 'Paper checks',
   taxes: 'Payroll taxes',
   deductions: 'Deductions',
 };
@@ -24,19 +26,29 @@ export function fieldLabel(field: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-export function openAmounts(row: PayrollImportRow): { kind: PayableKind; amount: number }[] {
-  return [
-    { kind: 'net_pay', amount: row.net_pay_open },
-    { kind: 'taxes', amount: row.taxes_open },
-    { kind: 'deductions', amount: row.deductions_open },
-  ];
+export function openAmounts(row: PayrollImportRow): { kind: PayableKind; amount: number; open: number }[] {
+  return PAYABLE_KINDS.map((kind) => ({ kind, amount: row[kind], open: row[`${kind}_open`] }));
 }
 
-/** `open` has money to match, `over` has a bank amount above the payroll, `cleared` is zero. */
-export function clearedState(row: PayrollImportRow): 'open' | 'over' | 'cleared' {
-  const amounts = openAmounts(row).map(({ amount }) => amount);
-  if (amounts.some((amount) => amount < 0)) return 'over';
-  return amounts.some((amount) => amount > 0) ? 'open' : 'cleared';
+/**
+ * `cleared`: each open amount is zero. `over`: the bank paid more than the
+ * payroll. `refund`: a negative payroll waits for a deposit. `open`: the rest.
+ */
+export function clearedState(row: PayrollImportRow): 'open' | 'over' | 'refund' | 'cleared' {
+  const waiting = openAmounts(row).filter(({ open }) => open !== 0);
+  if (waiting.length === 0) return 'cleared';
+  if (waiting.some(({ amount, open }) => amount >= 0 && open < 0)) return 'over';
+  return waiting.every(({ amount, open }) => amount < 0 && open < 0) ? 'refund' : 'open';
+}
+
+/** One line of the preview of a change. A date and a run type are text. */
+export function changeText({ department, field, old, new: next }: PayrollImportResult['changes'][number]): string {
+  const show = (value: number | string) => {
+    if (field === 'departments') return `${value}`;
+    if (typeof value === 'number') return formatCurrency(value);
+    return field === 'run_type' ? RUN_LABEL[value as RunType] : formatDay(value);
+  };
+  return `${department ? `${department}, ` : ''}${fieldLabel(field)}: ${show(old)} → ${show(next)}`;
 }
 
 const ERROR_TEXT: Record<string, string> = {

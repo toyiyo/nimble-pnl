@@ -12,8 +12,9 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('parseGustoJournal', () => {
   it('reduces the file to department totals', () => {
-    const { payrolls, errors } = parseGustoJournal(CSV);
+    const { payrolls, errors, warnings } = parseGustoJournal(CSV);
     expect(errors).toEqual([]);
+    expect(warnings).toEqual([]);
     expect(payrolls).toEqual([
       {
         provider: 'gusto',
@@ -21,6 +22,11 @@ describe('parseGustoJournal', () => {
         period_start: '2026-03-02',
         period_end: '2026-03-15',
         check_date: '2026-03-20',
+        totals: {
+          wages: { regular: 1500, overtime: 100 }, paycheck_tips: 300, cash_tips: 40,
+          employer_taxes: 150, employee_taxes: 350, employer_contributions: 0,
+          deductions: 50, reimbursements: 20, net_pay: 1520,
+        },
         departments: [
           {
             department: 'Front', wages: { regular: 500 }, paycheck_tips: 300, cash_tips: 40,
@@ -91,19 +97,74 @@ describe('parseGustoJournal', () => {
     ].join('\n');
     const { payrolls, errors } = parseGustoJournal(csv);
     expect(errors).toEqual([]);
-    expect(payrolls.map((p) => [p.period_start, p.check_date, p.departments[0].department, p.departments[0].net_pay])).toEqual([
-      ['2026-03-02', '2026-03-20', 'No department', 90],
-      ['2026-03-16', '2026-04-03', 'No department', -90],
+    expect(payrolls.map((p) => [p.period_start, p.check_date, p.departments.length, p.totals.net_pay])).toEqual([
+      ['2026-03-02', '2026-03-20', 0, 90],
+      ['2026-03-16', '2026-04-03', 0, -90],
     ]);
   });
 
   it('has no rounding error in the totals', () => {
-    const header = 'Employee,Pay Period Start,Pay Period End,Check Date,Regular Earnings,Employee Taxes,Net Pay';
-    const rows = Array.from({ length: 30 }, () => 'A,03/02/2026,03/15/2026,03/20/2026,0.10,0.00,0.10');
-    expect(parseGustoJournal([header, ...rows].join('\n')).payrolls[0].departments[0].wages.regular).toBe(3);
+    const header = 'Employee,Pay Period Start,Pay Period End,Check Date,Regular Earnings,Employee Taxes,Employer Taxes,Net Pay';
+    const rows = Array.from({ length: 30 }, () => 'A,03/02/2026,03/15/2026,03/20/2026,0.10,0.00,0.00,0.10');
+    expect(parseGustoJournal([header, ...rows].join('\n')).payrolls[0].totals.wages.regular).toBe(3);
   });
 
   it('refuses a file with no payroll', () => {
     expect(parseGustoJournal('').errors).toEqual(['This is not a payroll journal. The file has no header row with "Net Pay".']);
+  });
+
+  it('refuses a file with a quote that does not close', () => {
+    const { payrolls, errors } = parseGustoJournal(CSV.replace('1 Invented Way', '"1 Invented Way'));
+    expect(payrolls).toEqual([]);
+    expect(errors[0]).toMatch(/^Row \d+: a quote is not correct\./);
+  });
+
+  it('does not count a total row with a check date as an employee', () => {
+    const dated = CSV.replace('Total,,,,,,,', 'Total,,,,03/02/2026,03/15/2026,03/20/2026,');
+    expect(parseGustoJournal(dated).payrolls).toEqual(parseGustoJournal(CSV).payrolls);
+  });
+
+  it('accepts a total row for each payroll and one for the file', () => {
+    const rows = CSV.trim().split('\n');
+    const later = rows.slice(3).map((row) => row.replace(/03\/20\/2026/, '03/21/2026'));
+    const grand = 'Grand Total,,,,,,,,"$3,000.00",,$200.00,$600.00,$80.00,$40.00,$700.00,$100.00,$300.00,,"$3,040.00",,,';
+    const { payrolls, errors } = parseGustoJournal([...rows, ...later, grand].join('\n'));
+    expect(errors).toEqual([]);
+    expect(payrolls).toHaveLength(2);
+  });
+
+  it('names the employer tax column when it is missing, and warns about each unknown amount', () => {
+    expect(parseGustoJournal(CSV.replace('Employer Taxes', 'Employer Social Security Total')).errors)
+      .toEqual(['The file has no "Employer Taxes" column.']);
+    const { warnings } = parseGustoJournal(CSV.replace('Employer Contributions', 'Total Employer Contributions')
+      .replace('$90.00,,', '$90.00,$75.00,'));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('"Total Employer Contributions"');
+  });
+
+  it('warns when the file has no total row', () => {
+    const { payrolls, warnings } = parseGustoJournal(CSV.trim().split('\n').slice(0, -1).join('\n'));
+    expect(payrolls).toHaveLength(1);
+    expect(warnings).toEqual(['The file has no total row. Check that the file is complete.']);
+  });
+
+  it('refuses a row that a comma moved into different columns', () => {
+    const header = 'Employee,Pay Period,Check Date,Regular Earnings,Employee Taxes,Employer Taxes,Net Pay,Home Address,Department';
+    const row = 'A,2026-03-02 - 2026-03-15,2026-03-20,100.00,10.00,5.00,90.00,1 Invented Way, Apt 4,Kitchen';
+    expect(parseGustoJournal(`${header}\n${row}`)).toMatchObject({ payrolls: [], errors: ['Row 2: the row has more cells than the header.'] });
+  });
+
+  it('refuses a department with the name of an employee or with a long number', () => {
+    for (const name of ['Zelda Quill', '"Quill, Zelda"', 'zelda  quill']) {
+      expect(parseGustoJournal(CSV.replace('Zelda,Kitchen', `Zelda,${name}`)).errors)
+        .toEqual(['Row 4: the department has the name of an employee.']);
+    }
+    expect(parseGustoJournal(CSV.replace('Zelda,Kitchen', 'Zelda,000-00-0000')).errors)
+      .toEqual(['Row 4: the department has four or more digits.']);
+  });
+
+  it('puts "Kitchen" and "kitchen" in one department', () => {
+    const { payrolls } = parseGustoJournal(CSV.replace('Ida,Front', 'Ida,front'));
+    expect(payrolls[0].departments.map((d) => d.department)).toEqual(['Front', 'Kitchen']);
   });
 });

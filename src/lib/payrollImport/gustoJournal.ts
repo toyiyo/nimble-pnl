@@ -1,17 +1,9 @@
 import Papa from 'papaparse';
 
-import {
-  AMOUNT_FIELDS,
-  WAGE_TYPES,
-  type AmountField,
-  type NormalizedPayroll,
-  type PayrollFileResult,
-  type RunType,
-  type WageType,
-} from './types';
+import { emptyCents, MONEY_FIELDS, netPayDifference, toAmounts, toCents, type Cents, type MoneyField } from './amounts';
+import type { NormalizedPayroll, PayrollFileResult, RunType } from './types';
 
 type TextField = 'period' | 'period_start' | 'period_end' | 'check_date' | 'run_type' | 'department';
-type MoneyField = WageType | AmountField;
 type Field = TextField | MoneyField;
 
 /**
@@ -47,8 +39,12 @@ export const GUSTO_COLUMNS: Record<Field, readonly string[]> = {
   net_pay: ['Net Pay'],
 };
 
-/** Columns that hold numbers but are not part of the entry. */
-const NOT_PAY = /hours|rate|gross|total|employer cost|check amount|check number|zip|ssn|social security number|phone|account|\bid\b/i;
+/** These columns hold numbers that are not part of the entry. Each other unknown amount gives a warning. */
+const NOT_PAY = /\b(hours|rate|ssn|zip|phone|id)\b|^gross (pay|earnings)$|^(bank )?account( number)?$|^check number$|^social security number$|address/i;
+/** The import cannot make a correct entry without these columns. */
+const REQUIRED: readonly Field[] = ['check_date', 'employee_taxes', 'employer_taxes', 'net_pay'];
+/** The parser uses these columns only to keep a name out of the department. */
+const NAME_COLUMN = /\bname\b|^employee$/i;
 const RUN_TYPES: Record<string, RunType> = {
   '': 'regular',
   regular: 'regular',
@@ -59,22 +55,12 @@ const RUN_TYPES: Record<string, RunType> = {
   dismissal: 'termination',
   termination: 'termination',
 };
-const TOTAL_ROW = /^(grand |payroll |company )?totals?$/i;
-const MONEY_FIELDS: readonly MoneyField[] = [...WAGE_TYPES, ...AMOUNT_FIELDS];
+const TOTAL_ROW = /^(grand |payroll |company )?totals?:?$/i;
 const FIELDS = Object.keys(GUSTO_COLUMNS) as Field[];
 const NO_DEPARTMENT = 'No department';
 
-const isWage = (field: MoneyField): field is WageType => (WAGE_TYPES as readonly string[]).includes(field);
-
-/** "$1,234.50" or "(12.00)" to cents. An empty cell is 0. Null means "not an amount". */
-function toCents(cell: string): number | null {
-  const text = cell.replace(/[$,\s]/g, '');
-  if (text === '' || text === '-') return 0;
-  const match = /^(\()?(-)?(\d*)(?:\.(\d{1,2}))?(\))?$/.exec(text);
-  if (!match || Boolean(match[1]) !== Boolean(match[5]) || (!match[3] && !match[4])) return null;
-  const cents = Number(match[3] || '0') * 100 + Number((match[4] ?? '').padEnd(2, '0'));
-  return cents !== 0 && (match[1] || match[2]) ? -cents : cents;
-}
+/** The words of a name in one fixed order. The server uses the same rule. */
+const nameWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(' ');
 
 /** "03/02/2026" or "2026-03-02" to "2026-03-02". Null means "not a date". */
 function toDate(cell: string): string | null {
@@ -96,12 +82,12 @@ function findColumns(header: string[]): Partial<Record<Field, number>> {
   return columns;
 }
 
-type Cents = Record<MoneyField, number>;
-const emptyCents = () => Object.fromEntries(MONEY_FIELDS.map((field) => [field, 0])) as Cents;
-
-interface PayrollTotals extends Omit<NormalizedPayroll, 'departments'> {
-  departments: Map<string, Cents>;
+interface PayrollTotals extends Omit<NormalizedPayroll, 'departments' | 'totals'> {
+  departments: Map<string, { name: string; cents: Cents }>;
 }
+
+/** The rows of the screen text: the import needs these columns. */
+export const REQUIRED_COLUMN_LABELS = ['Pay Period', ...REQUIRED.map((field) => GUSTO_COLUMNS[field][0])];
 
 /**
  * Read a Gusto payroll journal in the browser and reduce it to department
@@ -112,14 +98,18 @@ export function parseGustoJournal(text: string): PayrollFileResult {
   const warnings: string[] = [];
   const fail = (...messages: string[]): PayrollFileResult => ({ payrolls: [], errors: messages, warnings });
 
-  const { data: rows } = Papa.parse<string[]>(text.replace(/^\uFEFF/, ''), { delimiter: ',' });
+  const { data: rows, errors: fileErrors } = Papa.parse<string[]>(text.replace(/^\uFEFF/, ''), { delimiter: ',' });
+  // A quote that does not close hides all the rows after it.
+  if (fileErrors.length > 0) {
+    return fail(...fileErrors.map(({ row }) => `Row ${(row ?? 0) + 1}: a quote is not correct. Export the file again.`));
+  }
   const headerIndex = rows.findIndex((row) => findColumns(row).net_pay !== undefined);
   if (headerIndex < 0) return fail('This is not a payroll journal. The file has no header row with "Net Pay".');
 
   const header = rows[headerIndex];
   const columns = findColumns(header);
   const cell = (row: string[], field: Field) => (columns[field] === undefined ? '' : (row[columns[field]] ?? ''));
-  const missing: Field[] = columns.check_date === undefined ? ['check_date'] : [];
+  const missing = REQUIRED.filter((field) => columns[field] === undefined);
   if (columns.period === undefined) {
     if (columns.period_start === undefined) missing.push('period_start');
     if (columns.period_end === undefined) missing.push('period_end');
@@ -130,18 +120,41 @@ export function parseGustoJournal(text: string): PayrollFileResult {
   const known = new Set(Object.values(columns));
   const unknownWithAmount = new Set<number>();
   const payrolls = new Map<string, PayrollTotals>();
+  const nameColumns = header.flatMap((name, column) => (NAME_COLUMN.test(name.trim()) ? [column] : []));
+  const names = new Set<string>();
+  for (const row of rows.slice(headerIndex + 1)) {
+    names.add(nameWords(nameColumns.map((column) => row[column] ?? '').join(' ')));
+    for (const column of nameColumns) names.add(nameWords(row[column] ?? ''));
+  }
+  names.delete('');
+  // A total row holds the sum of the file, or the sum since the total row before it.
   const fileTotals = emptyCents();
-  let totalRow: string[] | null = null;
+  let sectionTotals = emptyCents();
+  let hasTotalRow = false;
 
   for (let index = headerIndex + 1; index < rows.length; index++) {
     const row = rows[index];
     if (row.every((value) => value.trim() === '')) continue;
-    if (row.some((value, column) => !known.has(column) && TOTAL_ROW.test(value.trim()))
-        && cell(row, 'check_date').trim() === '') {
-      totalRow = row;
+    const line = index + 1;
+    if (row.some((value, column) => !known.has(column) && TOTAL_ROW.test(value.trim()))) {
+      hasTotalRow = true;
+      const section = sectionTotals;
+      // A row with an error also breaks the sum. Show only the first cause.
+      if (errors.length > 0) continue;
+      for (const field of moneyFields) {
+        const total = toCents(cell(row, field));
+        if (cell(row, field).trim() !== '' && total !== fileTotals[field] && total !== section[field]) {
+          errors.push(`The rows do not add up to the total row for "${header[columns[field] as number].trim()}".`);
+        }
+      }
+      sectionTotals = emptyCents();
       continue;
     }
-    const line = index + 1;
+    // A comma with no quotes moves each later cell into a wrong column.
+    if (row.slice(header.length).some((value) => value.trim() !== '')) {
+      errors.push(`Row ${line}: the row has more cells than the header.`);
+      continue;
+    }
     const rowErrors: string[] = [];
 
     const combined = cell(row, 'period').split(/\s+(?:-|–|to)\s+/);
@@ -163,12 +176,16 @@ export function parseGustoJournal(text: string): PayrollFileResult {
       if (!known.has(column) && !NOT_PAY.test(header[column] ?? '') && toCents(value)) unknownWithAmount.add(column);
     });
 
-    if (rowErrors.length === 0) {
-      const wages = WAGE_TYPES.reduce((sum, type) => sum + amounts[type], 0);
-      const net = wages + amounts.paycheck_tips + amounts.reimbursements - amounts.employee_taxes - amounts.deductions;
-      if (net !== amounts.net_pay) rowErrors.push(`Row ${line}: the net pay does not agree with the other amounts.`);
+    if (rowErrors.length === 0 && netPayDifference(amounts) !== 0) {
+      rowErrors.push(`Row ${line}: the net pay does not agree with the other amounts.`);
     }
-    for (const field of moneyFields) fileTotals[field] += amounts[field];
+    const department = cell(row, 'department').trim() || NO_DEPARTMENT;
+    if (names.has(nameWords(department))) rowErrors.push(`Row ${line}: the department has the name of an employee.`);
+    if (department.replace(/\D/g, '').length >= 4) rowErrors.push(`Row ${line}: the department has four or more digits.`);
+    for (const field of moneyFields) {
+      fileTotals[field] += amounts[field];
+      sectionTotals[field] += amounts[field];
+    }
     if (rowErrors.length > 0 || !start || !end || !check || !runType) {
       errors.push(...rowErrors);
       continue;
@@ -177,26 +194,19 @@ export function parseGustoJournal(text: string): PayrollFileResult {
     const key = [start, end, check, runType].join('|');
     const payroll = payrolls.get(key) ?? {
       provider: 'gusto' as const, run_type: runType, period_start: start, period_end: end, check_date: check,
-      departments: new Map<string, Cents>(),
+      departments: new Map(),
     };
     payrolls.set(key, payroll);
-    const department = cell(row, 'department').trim() || NO_DEPARTMENT;
-    const totals = payroll.departments.get(department) ?? emptyCents();
-    for (const field of moneyFields) totals[field] += amounts[field];
-    payroll.departments.set(department, totals);
+    const departmentKey = department.toLowerCase();
+    const group = payroll.departments.get(departmentKey) ?? { name: department, cents: emptyCents() };
+    for (const field of moneyFields) group.cents[field] += amounts[field];
+    payroll.departments.set(departmentKey, group);
   }
 
-  if (errors.length === 0 && totalRow) {
-    for (const field of moneyFields) {
-      const total = cell(totalRow, field);
-      if (total.trim() !== '' && toCents(total) !== fileTotals[field]) {
-        errors.push(`The rows do not add up to the total row for "${header[columns[field] as number].trim()}".`);
-      }
-    }
-  }
-  if (errors.length > 0) return fail(...errors);
+  if (errors.length > 0) return fail(...new Set(errors));
   if (payrolls.size === 0) return fail('The file has no payroll rows.');
 
+  if (!hasTotalRow) warnings.push('The file has no total row. Check that the file is complete.');
   for (const column of unknownWithAmount) {
     warnings.push(`The import does not use the column "${header[column].trim()}". Check that it is not part of the pay.`);
   }
@@ -204,16 +214,11 @@ export function parseGustoJournal(text: string): PayrollFileResult {
 }
 
 function toPayroll({ departments, ...payroll }: PayrollTotals): NormalizedPayroll {
-  return {
-    ...payroll,
-    departments: [...departments.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([department, cents]) => ({
-        department,
-        wages: Object.fromEntries(
-          MONEY_FIELDS.filter((field) => isWage(field) && cents[field] !== 0).map((field) => [field, cents[field] / 100]),
-        ),
-        ...(Object.fromEntries(AMOUNT_FIELDS.map((field) => [field, cents[field] / 100])) as Record<AmountField, number>),
-      })),
-  };
+  const totals = emptyCents();
+  for (const { cents } of departments.values()) for (const field of MONEY_FIELDS) totals[field] += cents[field];
+  const split = [...departments.values()]
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .map(({ name, cents }) => ({ department: name, ...toAmounts(cents) }));
+  const isSplit = split.length > 1 || split[0].department !== NO_DEPARTMENT;
+  return { ...payroll, totals: toAmounts(totals), departments: isSplit ? split : [] };
 }

@@ -2,7 +2,6 @@ import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { Landmark } from 'lucide-react';
@@ -12,43 +11,58 @@ import {
   useMatchPayrollWithdrawal,
   usePayrollWithdrawals,
   useUnmatchPayrollWithdrawal,
-  type PayableKind,
   type PayrollImportRow,
   type WithdrawalSuggestion,
 } from '@/hooks/usePayrollLedger';
 
 import { formatDay, KIND_LABEL, openAmounts, payrollErrorText } from '@/lib/payrollImport/labels';
+import { daysBetweenDateStrs } from '@/lib/restaurantClock';
 import { formatCurrency } from '@/lib/utils';
 
 import { LedgerDialogHeader } from './LedgerDialogHeader';
+import { SplitWithdrawalForm, type Allocation } from './SplitWithdrawalForm';
+import { DANGER_CLASS, GHOST_CLASS, PRIMARY_CLASS } from './styles';
+
+/** One bank line can pay payrolls with check dates that are this near. */
+const NEAR_DAYS = 14;
 
 interface MatchWithdrawalDialogProps {
   restaurantId: string;
   payroll: PayrollImportRow;
+  payrolls: PayrollImportRow[];
   canEdit: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-export function MatchWithdrawalDialog({ restaurantId, payroll, canEdit, onOpenChange }: MatchWithdrawalDialogProps) {
+export function MatchWithdrawalDialog({ restaurantId, payroll, payrolls, canEdit, onOpenChange }: MatchWithdrawalDialogProps) {
   const { data: suggestions, isLoading, error } = usePayrollWithdrawals(restaurantId, payroll.id);
   const match = useMatchPayrollWithdrawal(restaurantId);
   const unmatch = useUnmatchPayrollWithdrawal(restaurantId);
-  const [chosenKind, setChosenKind] = useState<Record<string, PayableKind>>({});
-  const open = openAmounts(payroll);
-  const openByKind = new Map(open.map(({ kind, amount }) => [kind, amount]));
+  const [splitId, setSplitId] = useState<string | null>(null);
+  const amounts = openAmounts(payroll);
+  const nearPayrolls = [payroll, ...payrolls.filter((other) =>
+    other.id !== payroll.id && Math.abs(daysBetweenDateStrs(payroll.check_date, other.check_date)) <= NEAR_DAYS)];
   const isPending = match.isPending || unmatch.isPending;
 
-  const handleMatch = (line: WithdrawalSuggestion) => {
-    const chosen = chosenKind[line.bank_transaction_id];
-    // An exact line pays each open amount in full. A different line pays a part of one amount.
-    const allocations = line.kinds
-      ? line.kinds.map((kind) => ({ payroll_import_id: payroll.id, kind, amount: openByKind.get(kind) ?? 0 }))
-      : [{ payroll_import_id: payroll.id, kind: chosen, amount: line.amount }];
-    match.mutate({ bankTransactionId: line.bank_transaction_id, allocations }, {
-      onSuccess: () => toast.success('The withdrawal pays this payroll.'),
+  // One bank line can pay more than one amount. "Undo" frees the full line.
+  const matchedLines = new Map<string, PayrollImportRow['matches']>();
+  for (const item of payroll.matches) {
+    matchedLines.set(item.bank_transaction_id, [...(matchedLines.get(item.bank_transaction_id) ?? []), item]);
+  }
+
+  const handleMatch = (bankTransactionId: string, allocations: Allocation[]) => {
+    match.mutate({ bankTransactionId, allocations }, {
+      onSuccess: () => {
+        setSplitId(null);
+        toast.success('The bank line pays this payroll.');
+      },
       onError: (cause) => toast.error(payrollErrorText(cause)),
     });
   };
+
+  const exactAllocations = (line: WithdrawalSuggestion): Allocation[] => amounts
+    .filter(({ kind }) => line.kinds?.includes(kind))
+    .map(({ kind, open }) => ({ payroll_import_id: payroll.id, kind, amount: Math.abs(open) }));
 
   const handleUnmatch = (bankTransactionId: string) => {
     unmatch.mutate({ bankTransactionId, reason: 'The user undid the payroll match' }, {
@@ -66,31 +80,32 @@ export function MatchWithdrawalDialog({ restaurantId, payroll, canEdit, onOpenCh
           description={`Payroll with check date ${formatDay(payroll.check_date)}`}
         />
         <div className="px-6 py-5 space-y-5">
-          <dl className="grid grid-cols-3 gap-3">
-            {open.map(({ kind, amount }) => (
+          <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {amounts.map(({ kind, open }) => (
               <div key={kind}>
                 <dt className="text-[13px] text-muted-foreground">{KIND_LABEL[kind]} open</dt>
-                <dd className="text-[14px] font-medium text-foreground tabular-nums">{formatCurrency(amount)}</dd>
+                <dd className="text-[14px] font-medium text-foreground tabular-nums">{formatCurrency(open)}</dd>
               </div>
             ))}
           </dl>
 
           {payroll.matches.length > 0 && (
             <section className="space-y-2">
-              <h3 className="text-[13px] font-semibold text-foreground">Matched withdrawals</h3>
+              <h3 className="text-[13px] font-semibold text-foreground">Matched bank lines</h3>
               <ul className="space-y-2">
-                {payroll.matches.map((item) => (
-                  <li key={`${item.bank_transaction_id}-${item.kind}`} className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border/40">
+                {[...matchedLines].map(([bankTransactionId, parts]) => (
+                  <li key={bankTransactionId} className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border/40">
                     <span className="text-[14px] text-foreground">
-                      {formatDay(item.entry_date)} · {KIND_LABEL[item.kind]} · {formatCurrency(item.amount)}
+                      {formatDay(parts[0].entry_date)}
+                      {parts.map(({ kind, amount }) => ` · ${KIND_LABEL[kind]} ${formatCurrency(amount)}`)}
                     </span>
                     {canEdit && (
                       <Button
                         variant="ghost"
                         disabled={isPending}
-                        onClick={() => handleUnmatch(item.bank_transaction_id)}
-                        aria-label={`Undo the match of ${formatCurrency(item.amount)} on ${formatDay(item.entry_date)}`}
-                        className="h-9 px-3 rounded-lg text-[13px] font-medium text-destructive hover:text-destructive/80"
+                        onClick={() => handleUnmatch(bankTransactionId)}
+                        aria-label={`Undo the match of the bank line on ${formatDay(parts[0].entry_date)}`}
+                        className={DANGER_CLASS}
                       >
                         Undo
                       </Button>
@@ -102,11 +117,11 @@ export function MatchWithdrawalDialog({ restaurantId, payroll, canEdit, onOpenCh
           )}
 
           <section className="space-y-2">
-            <h3 className="text-[13px] font-semibold text-foreground">Withdrawals near the check date</h3>
+            <h3 className="text-[13px] font-semibold text-foreground">Bank lines that can pay this payroll</h3>
             {isLoading && <Skeleton className="h-16 w-full rounded-xl" />}
             {error && <p role="alert" className="text-[13px] text-destructive">{payrollErrorText(error)}</p>}
             {suggestions?.length === 0 && (
-              <p className="text-[13px] text-muted-foreground">There is no withdrawal that can pay this payroll.</p>
+              <p className="text-[13px] text-muted-foreground">There is no bank line that can pay this payroll.</p>
             )}
             <ul className="space-y-2">
               {suggestions?.map((line) => (
@@ -120,34 +135,34 @@ export function MatchWithdrawalDialog({ restaurantId, payroll, canEdit, onOpenCh
                   </div>
                   {canEdit && (
                     <div className="flex items-center gap-2">
-                      {!line.kinds && (
-                        <Select
-                          value={chosenKind[line.bank_transaction_id] ?? ''}
-                          onValueChange={(kind) =>
-                            setChosenKind((current) => ({ ...current, [line.bank_transaction_id]: kind as PayableKind }))}
-                        >
-                          <SelectTrigger
-                            aria-label={`Amount that ${line.description} pays`}
-                            className="h-9 w-[150px] text-[13px] bg-muted/30 border-border/40 rounded-lg"
-                          >
-                            <SelectValue placeholder="Part of…" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {open.filter(({ amount }) => amount >= line.amount).map(({ kind }) => (
-                              <SelectItem key={kind} value={kind}>{KIND_LABEL[kind]}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      )}
                       <Button
-                        onClick={() => handleMatch(line)}
-                        disabled={isPending || (!line.kinds && !chosenKind[line.bank_transaction_id])}
-                        aria-label={`Match ${formatCurrency(line.amount)} on ${formatDay(line.entry_day)}`}
-                        className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+                        variant="ghost"
+                        aria-expanded={splitId === line.bank_transaction_id}
+                        aria-label={`Split ${formatCurrency(line.amount)} on ${formatDay(line.entry_day)}`}
+                        onClick={() => setSplitId((current) => (current === line.bank_transaction_id ? null : line.bank_transaction_id))}
+                        className={GHOST_CLASS}
                       >
-                        Match
+                        Split
                       </Button>
+                      {line.kinds && (
+                        <Button
+                          onClick={() => handleMatch(line.bank_transaction_id, exactAllocations(line))}
+                          disabled={isPending}
+                          aria-label={`Match ${formatCurrency(line.amount)} on ${formatDay(line.entry_day)}`}
+                          className={PRIMARY_CLASS}
+                        >
+                          Match
+                        </Button>
+                      )}
                     </div>
+                  )}
+                  {canEdit && splitId === line.bank_transaction_id && (
+                    <SplitWithdrawalForm
+                      line={line}
+                      payrolls={nearPayrolls}
+                      isPending={isPending}
+                      onMatch={(allocations) => handleMatch(line.bank_transaction_id, allocations)}
+                    />
                   )}
                 </li>
               ))}

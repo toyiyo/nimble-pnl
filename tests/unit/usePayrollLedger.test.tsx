@@ -7,7 +7,19 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { parseGustoJournal } from '@/lib/payrollImport/gustoJournal';
-import { useImportPayroll, useMatchPayrollWithdrawal, usePayrollImports } from '@/hooks/usePayrollLedger';
+import {
+  useImportPayroll,
+  useMatchPayrollWithdrawal,
+  useOldPayrollLines,
+  usePayrollAccrual,
+  usePayrollImports,
+  usePayrollWithdrawals,
+  usePostPayrollAccrual,
+  useReversePayrollAccrual,
+  useReversePayrollImport,
+  useSetupPayrollAccounts,
+  useUnmatchPayrollWithdrawal,
+} from '@/hooks/usePayrollLedger';
 
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc } }));
@@ -72,6 +84,54 @@ describe('usePayrollLedger', () => {
     expect(rpc).not.toHaveBeenCalled();
     const { result } = renderHook(() => usePayrollImports('r1'), { wrapper });
     await waitFor(() => expect(result.current.data).toHaveLength(1));
-    expect(rpc).toHaveBeenCalledWith('get_payroll_imports', { p_restaurant_id: 'r1' });
+    expect(rpc).toHaveBeenCalledWith('get_payroll_imports', { p_restaurant_id: 'r1', p_limit: 50 });
+  });
+
+  it('refreshes the reports and the bank lines after each write', async () => {
+    rpc.mockResolvedValue({ data: 1, error: null });
+    const { wrapper, invalidate } = setup();
+    const { result } = renderHook(() => ({
+      setup: useSetupPayrollAccounts('r1'), undo: useReversePayrollImport('r1'), match: useMatchPayrollWithdrawal('r1'),
+      unmatch: useUnmatchPayrollWithdrawal('r1'), post: usePostPayrollAccrual('r1'), reverse: useReversePayrollAccrual('r1'),
+    }), { wrapper });
+    const allocations = [{ payroll_import_id: 'p1', kind: 'paper_checks' as const, amount: 5 }];
+    const departments = [{ department: 'Kitchen', wages: 8, employer_taxes: 1 }];
+    const calls: [() => Promise<unknown>, string, Record<string, unknown>][] = [
+      [() => result.current.setup.mutateAsync(undefined), 'setup_payroll_accounts', { p_restaurant_id: 'r1' }],
+      [() => result.current.undo.mutateAsync({ importId: 'p1', reason: 'x', date: '2026-05-01' }), 'reverse_payroll_import',
+        { p_import_id: 'p1', p_reason: 'x', p_reversal_date: '2026-05-01' }],
+      [() => result.current.match.mutateAsync({ bankTransactionId: 'b1', allocations }), 'match_payroll_bank_transaction',
+        { p_bank_transaction_id: 'b1', p_allocations: allocations }],
+      [() => result.current.unmatch.mutateAsync({ bankTransactionId: 'b1', reason: 'x' }), 'unmatch_payroll_bank_transaction',
+        { p_bank_transaction_id: 'b1', p_reason: 'x' }],
+      [() => result.current.post.mutateAsync({ month: '2026-03-01', departments }), 'post_payroll_accrual',
+        { p_restaurant_id: 'r1', p_month: '2026-03-01', p_departments: departments }],
+      [() => result.current.reverse.mutateAsync({ month: '2026-03-01', reason: 'x' }), 'reverse_payroll_accrual',
+        { p_restaurant_id: 'r1', p_month: '2026-03-01', p_reason: 'x' }],
+    ];
+    for (const [run, name, args] of calls) {
+      rpc.mockClear();
+      invalidate.mockClear();
+      await act(async () => { await run(); });
+      expect(rpc).toHaveBeenCalledWith(name, args);
+      const keys = invalidate.mock.calls.map(([filter]) => filter?.queryKey?.[0]);
+      expect(keys).toEqual(expect.arrayContaining([
+        'payroll-ledger', 'bank-transactions', 'bank-transaction-splits', 'income-statement', 'balance-sheet',
+      ]));
+    }
+  });
+
+  it('calls the read function of each query', async () => {
+    rpc.mockResolvedValue({ data: [], error: null });
+    const { wrapper } = setup();
+    renderHook(() => {
+      usePayrollWithdrawals('r1', 'p1');
+      usePayrollAccrual('r1', '2026-03-01');
+      useOldPayrollLines('r1');
+    }, { wrapper });
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(3));
+    expect(rpc).toHaveBeenCalledWith('suggest_payroll_withdrawals', { p_import_id: 'p1' });
+    expect(rpc).toHaveBeenCalledWith('get_payroll_accrual', { p_restaurant_id: 'r1', p_month: '2026-03-01' });
+    expect(rpc).toHaveBeenCalledWith('report_old_payroll_lines', { p_restaurant_id: 'r1' });
   });
 });

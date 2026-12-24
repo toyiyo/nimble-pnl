@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
@@ -10,12 +10,14 @@ import { toast } from 'sonner';
 
 import { useImportPayroll, type PayrollImportResult } from '@/hooks/usePayrollLedger';
 
-import { parseGustoJournal } from '@/lib/payrollImport/gustoJournal';
-import { fieldLabel, formatDay, payrollErrorText, RUN_LABEL } from '@/lib/payrollImport/labels';
+import { parseGustoJournal, REQUIRED_COLUMN_LABELS } from '@/lib/payrollImport/gustoJournal';
+import { changeText, formatDay, payrollErrorText, RUN_LABEL } from '@/lib/payrollImport/labels';
 import type { NormalizedPayroll } from '@/lib/payrollImport/types';
 import { formatCurrency } from '@/lib/utils';
 
 import { LedgerDialogHeader } from './LedgerDialogHeader';
+import { PayrollTotalsForm } from './PayrollTotalsForm';
+import { INPUT_CLASS, LABEL_CLASS, PRIMARY_CLASS } from './styles';
 
 interface PreviewItem {
   payroll: NormalizedPayroll;
@@ -30,17 +32,29 @@ interface ImportPayrollDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
+const SOURCES = [
+  { key: 'totals', label: 'Type the totals' },
+  { key: 'file', label: 'Journal file' },
+] as const;
+
 export function ImportPayrollDialog({ restaurantId, open, onOpenChange }: ImportPayrollDialogProps) {
   const importPayroll = useImportPayroll(restaurantId);
+  const [source, setSource] = useState<'totals' | 'file'>('totals');
   const [items, setItems] = useState<PreviewItem[]>([]);
   const [messages, setMessages] = useState<{ errors: string[]; warnings: string[] }>({ errors: [], warnings: [] });
   const [isReading, setIsReading] = useState(false);
+  // A preview that ends after a close, or after a newer one starts, is stale.
+  const runId = useRef(0);
+
+  const reset = () => {
+    runId.current += 1;
+    setItems([]);
+    setMessages({ errors: [], warnings: [] });
+    setIsReading(false);
+  };
 
   const close = (next: boolean) => {
-    if (!next) {
-      setItems([]);
-      setMessages({ errors: [], warnings: [] });
-    }
+    if (!next) reset();
     onOpenChange(next);
   };
 
@@ -53,43 +67,54 @@ export function ImportPayrollDialog({ restaurantId, open, onOpenChange }: Import
     }
   };
 
-  // The browser reads the file here. Only the department totals leave it.
+  const showPreviews = async (payrolls: NormalizedPayroll[], run: number) => {
+    const next = await Promise.all(payrolls.map(loadPreview));
+    if (run === runId.current) setItems(next);
+  };
+
+  // The browser reads the file here. Only the totals leave it.
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
+    reset();
+    const run = runId.current;
     setIsReading(true);
-    setItems([]);
     try {
       const { payrolls, errors, warnings } = parseGustoJournal(await file.text());
+      if (run !== runId.current) return;
       setMessages({ errors, warnings });
-      const next: PreviewItem[] = [];
-      for (const payroll of payrolls) next.push(await loadPreview(payroll));
-      setItems(next);
+      await showPreviews(payrolls, run);
     } catch {
-      setMessages({ errors: ['The browser cannot read this file.'], warnings: [] });
+      if (run === runId.current) setMessages({ errors: ['The browser cannot read this file.'], warnings: [] });
     } finally {
-      setIsReading(false);
+      if (run === runId.current) setIsReading(false);
     }
   };
 
-  const update = (index: number, item: Partial<PreviewItem>) =>
-    setItems((current) => current.map((old, i) => (i === index ? { ...old, ...item } : old)));
+  const handleTotals = (payroll: NormalizedPayroll) => {
+    reset();
+    void showPreviews([payroll], runId.current);
+  };
 
   const post = async (index: number) => {
+    const run = runId.current;
     const { payroll, preview } = items[index];
+    const update = (item: Partial<PreviewItem>) => {
+      if (run === runId.current) setItems((current) => current.map((old, i) => (i === index ? { ...old, ...item } : old)));
+    };
     try {
       const result = await importPayroll.mutateAsync({
         payroll,
         expectedRevision: preview?.action === 'needs_confirm' ? preview.revision : undefined,
       });
       if (result.action === 'needs_confirm') {
-        update(index, { preview: result });
+        update({ preview: result, error: null });
         toast.warning('Another user changed this payroll. Read the new difference.');
         return;
       }
-      update(index, { done: true, error: null });
+      update({ done: true, error: null });
       toast.success(result.action === 'unchanged' ? 'This payroll is already in the books.' : 'The payroll is in the books.');
     } catch (error) {
-      update(index, { error: payrollErrorText(error) });
+      update({ error: payrollErrorText(error) });
     }
   };
 
@@ -99,22 +124,49 @@ export function ImportPayrollDialog({ restaurantId, open, onOpenChange }: Import
         <LedgerDialogHeader
           icon={FileSpreadsheet}
           title="Import payroll"
-          description="Your browser reads the file. Only department totals go to the books."
+          description="Only totals go to the books. No name leaves your browser."
         />
+        <div className="px-6 border-b border-border/40">
+          {SOURCES.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={source === key}
+              onClick={() => { reset(); setSource(key); }}
+              className={`relative px-0 py-3 mr-6 text-[14px] font-medium transition-colors ${
+                source === key ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {label}
+              {source === key && <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-foreground" />}
+            </button>
+          ))}
+        </div>
         <div className="px-6 py-5 space-y-5">
-          <div className="space-y-1.5">
-            <Label htmlFor="payroll-file" className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider">
-              Gusto payroll journal (CSV)
-            </Label>
-            <Input
-              id="payroll-file"
-              type="file"
-              accept=".csv,text/csv"
-              disabled={isReading}
-              onChange={(event) => void handleFile(event.target.files?.[0])}
-              className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg"
+          {source === 'totals' ? (
+            <PayrollTotalsForm
+              isPending={importPayroll.isPending}
+              onPayroll={handleTotals}
+              onErrors={(errors) => { reset(); setMessages({ errors, warnings: [] }); }}
             />
-          </div>
+          ) : (
+            <div className="space-y-1.5">
+              <Label htmlFor="payroll-file" className={LABEL_CLASS}>Gusto payroll journal (CSV)</Label>
+              <Input
+                id="payroll-file"
+                type="file"
+                accept=".csv,text/csv"
+                aria-describedby="payroll-file-help"
+                disabled={isReading}
+                onChange={(event) => void handleFile(event.target.files?.[0])}
+                className={INPUT_CLASS}
+              />
+              <p id="payroll-file-help" className="text-[13px] text-muted-foreground">
+                The column names of this file are not confirmed yet. The import needs these columns:{' '}
+                {REQUIRED_COLUMN_LABELS.join(', ')}. If one is missing, the import names it and posts nothing.
+              </p>
+            </div>
+          )}
 
           {isReading && <p role="status" className="text-[13px] text-muted-foreground">Reading the file…</p>}
           {messages.errors.length > 0 && (
@@ -124,14 +176,14 @@ export function ImportPayrollDialog({ restaurantId, open, onOpenChange }: Import
             </ul>
           )}
           {messages.warnings.length > 0 && (
-            <ul className="text-[13px] text-foreground space-y-1 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20">
+            <ul className="text-[13px] text-foreground space-y-1 p-2.5 rounded-lg bg-warning/10 border border-warning/20">
               {messages.warnings.map((message) => <li key={message}>{message}</li>)}
             </ul>
           )}
 
           {items.map((item, index) => (
             <PayrollPreview
-              key={`${item.payroll.period_start}-${item.payroll.check_date}-${item.payroll.run_type}`}
+              key={[item.payroll.period_start, item.payroll.period_end, item.payroll.check_date, item.payroll.run_type].join('|')}
               item={item}
               isPending={importPayroll.isPending}
               onPost={() => void post(index)}
@@ -143,10 +195,18 @@ export function ImportPayrollDialog({ restaurantId, open, onOpenChange }: Import
   );
 }
 
+/** The text for a payroll that needs no post. */
+function closedText({ preview, done }: PreviewItem): string | null {
+  if (done) return 'This payroll is now in the books.';
+  if (preview?.action === 'unchanged') return 'This payroll is already in the books. There is no change.';
+  if (preview?.action === 'nothing_to_post') return 'All totals of this payroll are zero. There is nothing to post.';
+  return null;
+}
+
 function PayrollPreview({ item, isPending, onPost }: { item: PreviewItem; isPending: boolean; onPost: () => void }) {
-  const { payroll, preview, error, done } = item;
+  const { payroll, preview, error } = item;
+  const closed = closedText(item);
   const isChange = preview?.action === 'needs_confirm';
-  const isKnown = done || preview?.action === 'unchanged';
 
   return (
     <section className="rounded-xl border border-border/40 bg-muted/30 overflow-hidden">
@@ -160,57 +220,65 @@ function PayrollPreview({ item, isPending, onPost }: { item: PreviewItem; isPend
       </div>
       <div className="p-4 space-y-4">
         {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
-        {isKnown && <p className="text-[13px] text-muted-foreground">This payroll is in the books. There is no change.</p>}
-        {isChange && !done && (
-          <div className="space-y-1">
-            <p className="text-[14px] font-medium text-foreground">This payroll is already in the books. The file is different:</p>
-            <ul className="text-[13px] text-foreground space-y-1">
-              {preview.changes.map((change) => (
-                <li key={`${change.department}-${change.field}`}>
-                  {change.department}, {fieldLabel(change.field)}: {formatCurrency(change.old)} → {formatCurrency(change.new)}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {!isKnown && preview?.lines && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-[13px]">
-              <caption className="sr-only">Entry preview</caption>
-              <thead>
-                <tr className="text-muted-foreground">
-                  <th scope="col" className="text-left font-medium py-1">Account</th>
-                  <th scope="col" className="text-right font-medium py-1">Debit</th>
-                  <th scope="col" className="text-right font-medium py-1">Credit</th>
-                </tr>
-              </thead>
-              <tbody>
-                {preview.lines.map((line) => (
-                  <tr key={`${line.description}-${line.account_code}`} className="border-t border-border/40">
-                    <td className="py-1.5 pr-2">
-                      <span className="text-foreground">{line.account_name}</span>
-                      <span className="block text-muted-foreground">{line.description}</span>
-                    </td>
-                    <td className="py-1.5 text-right tabular-nums">{line.debit ? formatCurrency(line.debit) : ''}</td>
-                    <td className="py-1.5 text-right tabular-nums">{line.credit ? formatCurrency(line.credit) : ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {!isKnown && preview && (
-          <div className="flex justify-end">
-            <Button
-              onClick={onPost}
-              disabled={isPending}
-              className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
-            >
-              {isChange ? 'Replace the entry' : 'Post payroll'}
-            </Button>
-          </div>
+        {closed && <p role="status" className="text-[13px] text-muted-foreground">{closed}</p>}
+        {!closed && preview && (
+          <>
+            {preview.similar_check_date && (
+              <p className="text-[13px] text-foreground p-2.5 rounded-lg bg-warning/10 border border-warning/20">
+                The books already have a payroll for this period, with check date {formatDay(preview.similar_check_date)}.
+                If this is the same payroll, undo that one first.
+              </p>
+            )}
+            {isChange && (preview.changes.length === 0 ? (
+              <p className="text-[14px] font-medium text-foreground">Another user undid this payroll. You can post it again.</p>
+            ) : (
+              <div className="space-y-1">
+                <p className="text-[14px] font-medium text-foreground">This payroll is already in the books. These values are different:</p>
+                <ul className="text-[13px] text-foreground space-y-1">
+                  {preview.changes.map((change) => (
+                    <li key={`${change.department}-${change.field}`}>{changeText(change)}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {preview.lines && <EntryLines lines={preview.lines} />}
+            <div className="flex justify-end">
+              <Button onClick={onPost} disabled={isPending} className={PRIMARY_CLASS}>
+                {isChange && preview.changes.length > 0 ? 'Replace the entry' : 'Post payroll'}
+              </Button>
+            </div>
+          </>
         )}
       </div>
     </section>
+  );
+}
+
+function EntryLines({ lines }: { lines: NonNullable<PayrollImportResult['lines']> }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[13px]">
+        <caption className="sr-only">Entry preview</caption>
+        <thead>
+          <tr className="text-muted-foreground">
+            <th scope="col" className="text-left font-medium py-1">Account</th>
+            <th scope="col" className="text-right font-medium py-1">Debit</th>
+            <th scope="col" className="text-right font-medium py-1">Credit</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((line) => (
+            <tr key={`${line.description}-${line.account_code}`} className="border-t border-border/40">
+              <td className="py-1.5 pr-2">
+                <span className="text-foreground">{line.account_name}</span>
+                <span className="block text-muted-foreground">{line.description}</span>
+              </td>
+              <td className="py-1.5 text-right tabular-nums">{line.debit ? formatCurrency(line.debit) : ''}</td>
+              <td className="py-1.5 text-right tabular-nums">{line.credit ? formatCurrency(line.credit) : ''}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

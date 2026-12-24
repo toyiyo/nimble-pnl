@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { supabase } from '@/integrations/supabase/client';
-import type { NormalizedPayroll, PayrollDepartment, RunType } from '@/lib/payrollImport/types';
+import type { NormalizedPayroll, RunType } from '@/lib/payrollImport/types';
 
-export type PayableKind = 'net_pay' | 'taxes' | 'deductions';
+export const PAYABLE_KINDS = ['net_pay', 'paper_checks', 'taxes', 'deductions'] as const;
+export type PayableKind = (typeof PAYABLE_KINDS)[number];
 
 export interface PayrollImportRow {
   id: string;
@@ -11,22 +12,24 @@ export interface PayrollImportRow {
   period_start: string;
   period_end: string;
   check_date: string;
-  revision: number;
-  departments: PayrollDepartment[];
   net_pay: number;
+  paper_checks: number;
   taxes: number;
   deductions: number;
   net_pay_open: number;
+  paper_checks_open: number;
   taxes_open: number;
   deductions_open: number;
   matches: { bank_transaction_id: string; kind: PayableKind; amount: number; entry_date: string }[];
 }
 
 export interface PayrollImportResult {
-  action: 'new' | 'posted' | 'unchanged' | 'needs_confirm' | 'replaced';
+  action: 'new' | 'posted' | 'unchanged' | 'needs_confirm' | 'replaced' | 'nothing_to_post';
   import_id: string | null;
   revision: number;
-  changes: { department: string; field: string; old: number; new: number }[];
+  changes: { department: string | null; field: string; old: number | string; new: number | string }[];
+  /** A posted payroll has the same period and this different check date. */
+  similar_check_date?: string | null;
   totals?: Record<PayableKind, number>;
   lines?: { account_code: string; account_name: string; description: string; debit: number; credit: number }[];
 }
@@ -50,11 +53,23 @@ export interface PayrollAccrual {
   reversal_date: string;
   basis: 'none' | 'stale' | 'estimate';
   last_period_end: string | null;
-  days_after_last_payroll: number;
+  uses_daily_cost: boolean;
   departments: AccrualDepartment[];
   total: number;
   posted: boolean;
   posted_total: number | null;
+  posted_departments: AccrualDepartment[];
+}
+
+export interface OldPayrollLine {
+  bank_transaction_id: string;
+  entry_date: string;
+  description: string;
+  amount: number;
+  account_name: string;
+  line_kind: 'net_pay' | 'taxes' | null;
+  total_count: number;
+  total_amount: number;
 }
 
 // The generated Supabase types do not have these functions yet. The
@@ -68,12 +83,35 @@ async function callRpc<T>(name: string, args: Record<string, unknown>): Promise<
 }
 
 const rootKey = (restaurantId: string | null) => ['payroll-ledger', restaurantId] as const;
+/** "Show older" keeps the list on the screen. A different restaurant does not. */
+const keepPreviousRestaurant = (restaurantId: string | null) =>
+  <T,>(previous: T | undefined, query: { queryKey: readonly unknown[] } | undefined) =>
+    query?.queryKey[1] === restaurantId ? previous : undefined;
+
+/** Each write posts or reverses an entry. These queries read the entries or the bank lines. */
+const STALE_AFTER_WRITE = [
+  'bank-transactions', 'bank-transactions-split', 'bank-transaction-splits', 'chart-of-accounts', 'journal-entries',
+  'income-statement', 'balance-sheet', 'trial-balance', 'cash-flow',
+] as const;
+
 const QUERY_OPTIONS = { staleTime: 30000, refetchOnWindowFocus: true } as const;
 
-export function usePayrollImports(restaurantId: string | null) {
+export function usePayrollImports(restaurantId: string | null, limit = 50) {
   return useQuery({
-    queryKey: [...rootKey(restaurantId), 'imports'],
-    queryFn: () => callRpc<PayrollImportRow[]>('get_payroll_imports', { p_restaurant_id: restaurantId }),
+    queryKey: [...rootKey(restaurantId), 'imports', limit],
+    queryFn: () =>
+      callRpc<PayrollImportRow[]>('get_payroll_imports', { p_restaurant_id: restaurantId, p_limit: limit }),
+    enabled: Boolean(restaurantId),
+    placeholderData: keepPreviousRestaurant(restaurantId),
+    ...QUERY_OPTIONS,
+  });
+}
+
+/** Read-only. The bank lines that went to a cost account before the payroll import. */
+export function useOldPayrollLines(restaurantId: string | null) {
+  return useQuery({
+    queryKey: [...rootKey(restaurantId), 'old-lines'],
+    queryFn: () => callRpc<OldPayrollLine[]>('report_old_payroll_lines', { p_restaurant_id: restaurantId }),
     enabled: Boolean(restaurantId),
     ...QUERY_OPTIONS,
   });
@@ -109,13 +147,12 @@ function useLedgerMutation<TInput, TResult>(
     onSuccess: (_result, input) => {
       if (!isWrite(input)) return;
       queryClient.invalidateQueries({ queryKey: rootKey(restaurantId) });
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
+      for (const key of STALE_AFTER_WRITE) queryClient.invalidateQueries({ queryKey: [key] });
     },
   });
 }
 
-/** Send department totals only. The file and its name stay in the browser. */
+/** Send totals only. The file and its name stay in the browser. */
 export function useImportPayroll(restaurantId: string | null) {
   return useLedgerMutation(
     restaurantId,
@@ -131,8 +168,12 @@ export function useImportPayroll(restaurantId: string | null) {
 }
 
 export function useReversePayrollImport(restaurantId: string | null) {
-  return useLedgerMutation(restaurantId, (input: { importId: string; reason: string }) =>
-    callRpc<string>('reverse_payroll_import', { p_import_id: input.importId, p_reason: input.reason }));
+  return useLedgerMutation(restaurantId, (input: { importId: string; reason: string; date?: string }) =>
+    callRpc<string>('reverse_payroll_import', {
+      p_import_id: input.importId,
+      p_reason: input.reason,
+      p_reversal_date: input.date ?? null,
+    }));
 }
 
 export function useSetupPayrollAccounts(restaurantId: string | null) {

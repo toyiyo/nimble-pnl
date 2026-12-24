@@ -50,6 +50,11 @@ start() {
     docker info >/dev/null
   }
   sync_work
+  # After a restart of the machine the database is stopped. Make it new, because
+  # an old volume can hold cron jobs with the hosted address.
+  if [ -n "$(docker ps -aq --filter name=supabase_db --filter status=exited)" ]; then
+    (cd "$WORK" && "${CLI[@]}" stop --no-backup)
+  fi
   case "$1" in *edge-runtime*) ;; *) trust_proxy ;; esac
   (cd "$WORK" && "${CLI[@]}" start -x "$1")
   # Docker must not start the database on its own, because an old volume can

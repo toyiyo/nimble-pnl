@@ -41,6 +41,10 @@ INSERT INTO assets (id, restaurant_id, name, category, purchase_date, purchase_c
   ('91100000-0000-0000-0000-0000000000f1', '91100000-0000-0000-0000-0000000000a1', 'Test Oven', 'Kitchen Equipment', '2025-01-01', 1200, 600, 2, 0, 12,
    '91100000-0000-0000-0000-00000000ac03', '91100000-0000-0000-0000-00000000ac03', '91100000-0000-0000-0000-00000000ac02');
 
+INSERT INTO bank_statement_uploads (id, restaurant_id) VALUES ('91100000-0000-0000-0000-0000000000b8', '91100000-0000-0000-0000-0000000000a1');
+INSERT INTO ledger_occurrences (id, restaurant_id, reference_type, reference_id, reference_key, entry_date, description, lines) VALUES
+  ('91100000-0000-0000-0000-0000000000b7', '91100000-0000-0000-0000-0000000000a1', 'recurring_entry', gen_random_uuid(), '2025-03-01', '2025-03-01', 'Test month',
+   '[{"account_id":"91100000-0000-0000-0000-00000000ac02","debit":5},{"account_id":"91100000-0000-0000-0000-00000000ac01","credit":5}]');
 INSERT INTO receipt_imports (id, restaurant_id) VALUES ('91100000-0000-0000-0000-0000000000b9', '91100000-0000-0000-0000-0000000000a1');
 
 CREATE FUNCTION pg_temp.act_as(n int) RETURNS void LANGUAGE sql AS $$
@@ -120,6 +124,8 @@ CREATE FUNCTION pg_temp.call_sql(p_oid oid) RETURNS text LANGUAGE sql AS $$
         WHEN a.name ~ 'id_2' THEN '91100000-0000-0000-0000-0000000000d2'
         WHEN a.name ~ 'bank_id' THEN '91100000-0000-0000-0000-0000000000c1'
         WHEN a.name ~ 'outflow' THEN '91100000-0000-0000-0000-0000000000e1'
+        WHEN a.name ~ 'upload' THEN '91100000-0000-0000-0000-0000000000b8'
+        WHEN a.name ~ 'occurrence' THEN '91100000-0000-0000-0000-0000000000b7'
         WHEN a.name ~ 'receipt' THEN '91100000-0000-0000-0000-0000000000b9'
         WHEN a.name ~ 'asset' THEN '91100000-0000-0000-0000-0000000000f1'
         WHEN a.name ~ 'entry' THEN '91100000-0000-0000-0000-00000000ee01'

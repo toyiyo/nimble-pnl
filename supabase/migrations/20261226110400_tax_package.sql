@@ -79,12 +79,65 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   ORDER BY 1;
 $$;
 
--- Package 8 replaces the source of the loans.
+-- The loans at p_end: one row for each loan, then one row for each loan account
+-- with the difference to the ledger. The functions come from package 8. The
+-- balances come from get_loan_activity, because get_loans has the balance of
+-- the current day.
 CREATE FUNCTION public.tax_package_loans(p_restaurant_id uuid, p_start date, p_end date)
 RETURNS TABLE (is_available boolean, reason text, rows jsonb)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT false, 'The app has no loan register yet'::text, '[]'::jsonb;
-$$;
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+#variable_conflict use_column
+DECLARE
+  v_rows jsonb;
+BEGIN
+  IF (SELECT count(DISTINCT proname) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+      AND proname IN ('get_loans', 'get_loan_activity')) < 2 THEN
+    RETURN QUERY SELECT false, 'The app has no loan register yet'::text, '[]'::jsonb;
+    RETURN;
+  END IF;
+  -- A custom role can have the tax package and not the transactions.
+  IF auth.uid() IS NOT NULL AND NOT user_has_capability(p_restaurant_id, 'view:transactions') THEN
+    RETURN QUERY SELECT false, 'The user who made the package cannot view the transactions'::text, '[]'::jsonb;
+    RETURN;
+  END IF;
+
+  WITH l AS MATERIALIZED (
+    SELECT g.loan_id, g.lender, g.liability_account_id, g.start_date, g.annual_rate_pct, x.*
+    FROM get_loans(p_restaurant_id) g
+    CROSS JOIN LATERAL (
+      SELECT count(*) AS n,
+             (array_agg(a.balance ORDER BY a.o DESC) FILTER (WHERE a.activity_date < p_start))[1] AS start_balance,
+             (array_agg(a.balance ORDER BY a.o DESC))[1] AS end_balance,
+             sum(a.principal) FILTER (WHERE a.activity_date >= p_start AND a.kind <> 'payment') AS borrowed,
+             sum(a.principal) FILTER (WHERE a.activity_date >= p_start AND a.kind = 'payment') AS principal_paid,
+             sum(a.interest) FILTER (WHERE a.activity_date >= p_start) AS interest_paid
+      FROM get_loan_activity(g.loan_id) WITH ORDINALITY
+        AS a(activity_id, kind, activity_date, description, amount, interest, principal, fees, escrow, split_source,
+             has_bank_line, journal_entry_id, balance, o)
+      WHERE a.activity_date <= p_end) x
+    WHERE x.n > 0 OR g.start_date <= p_end
+  ), accounts AS (
+    SELECT c.account_code, c.account_name, s.balance AS register, COALESCE(t.credit_balance - t.debit_balance, 0) AS ledger
+    FROM (SELECT liability_account_id AS id, COALESCE(sum(end_balance), 0) AS balance FROM l GROUP BY 1) s
+    JOIN chart_of_accounts c ON c.id = s.id
+    LEFT JOIN get_trial_balance(p_restaurant_id, p_end) t ON t.account_id = s.id
+  ), lines AS (
+    SELECT 0 AS k, l.start_date::text || l.lender || l.loan_id AS o, jsonb_build_object(
+      'line_type', 'loan', 'lender', l.lender, 'account_name', c.account_name, 'start_date', l.start_date,
+      'annual_rate_pct', l.annual_rate_pct, 'start_balance', COALESCE(l.start_balance, 0), 'borrowed', COALESCE(l.borrowed, 0),
+      'principal_paid', COALESCE(l.principal_paid, 0), 'interest_paid', COALESCE(l.interest_paid, 0),
+      'end_balance', COALESCE(l.end_balance, 0)) AS v
+    FROM l JOIN chart_of_accounts c ON c.id = l.liability_account_id
+    UNION ALL
+    SELECT 1, a.account_code, jsonb_build_object('line_type', 'account', 'account_name', a.account_name,
+      'end_balance', a.register, 'ledger_balance', a.ledger, 'difference', a.register - a.ledger)
+    FROM accounts a
+  )
+  SELECT jsonb_agg(x.v ORDER BY x.k, x.o) INTO v_rows FROM lines x;
+
+  RETURN QUERY SELECT v_rows IS NOT NULL,
+    CASE WHEN v_rows IS NULL THEN 'The app has no loan for this restaurant' ELSE '' END, COALESCE(v_rows, '[]'::jsonb);
+END $$;
 
 -- The completed bank reconciliation reports of the period: one row for each
 -- report, then its open items. The cleared lines are in the general ledger. An

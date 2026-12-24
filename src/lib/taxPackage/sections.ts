@@ -106,8 +106,17 @@ export const TAX_PACKAGE_SECTIONS: readonly TaxSection[] = [
       money('accumulated_depreciation', 'Depreciation to date'), money('net_book_value', 'Book value'),
     ],
   },
-  // Package 8 supplies the rows and the columns.
-  { key: 'loans', title: 'Loan balances', sheetName: 'Loan balances', columns: [] },
+  {
+    key: 'loans', title: 'Loan balances', sheetName: 'Loan balances',
+    columns: [
+      text('line_type', 'Row', (row) => labelOf(row.line_type)),
+      text('lender', 'Lender'), text('account_name', 'Account'), text('start_date', 'Start date'),
+      { key: 'annual_rate_pct', header: 'Rate %', kind: 'number' },
+      money('start_balance', 'Balance at the start'), money('borrowed', 'Borrowed'), money('principal_paid', 'Principal paid'),
+      money('interest_paid', 'Interest paid'), money('end_balance', 'Balance at the end'),
+      money('ledger_balance', 'Ledger balance'), money('difference', 'Difference'),
+    ],
+  },
   {
     key: 'bank_reconciliations', title: 'Bank reconciliation reports', sheetName: 'Bank reconciliations',
     columns: [

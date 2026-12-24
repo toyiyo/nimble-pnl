@@ -140,7 +140,11 @@ The tax year is in the URL. The tabs use Radix `Tabs` with `activationMode="manu
 
 ### Sections that other packages supply
 
-`tax_package_loans` returns "not available" until package 8 supplies the balances.
+`tax_package_loans` calls `get_loans` and `get_loan_activity` of package 8. It has one row
+for each loan with the balance at the start, the new borrowing, the payments and the
+balance at the end. One row for each loan account shows the difference to the ledger.
+Without these functions the section is "not available".
+Test: `91_tax_package_loans.test.sql`.
 
 `tax_package_reconciliations` calls the functions of package 6. It has one row for each
 completed report with a statement date in the period, then the open items of that

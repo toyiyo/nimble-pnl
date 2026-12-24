@@ -1,6 +1,6 @@
 -- The stored tax package. Criteria 1, 2, 4, 5 and 7 of docs/accounting/packages/11-tax-package.md.
 BEGIN;
-SELECT plan(38);
+SELECT plan(39);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('91500000-0000-0000-0000-000000000001', 'package-owner@example.com'),
@@ -76,6 +76,12 @@ SELECT results_eq($$SELECT * FROM pg_temp.rows('general_ledger')$$, $$SELECT to_
 SELECT results_eq($$SELECT * FROM pg_temp.rows('sales_tax')$$, $$SELECT to_jsonb(r) FROM get_sales_tax_report('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') r$$, 'section sales_tax equals the report');
 SELECT results_eq($$SELECT * FROM pg_temp.rows('tax_lines')$$, $$SELECT to_jsonb(r) FROM get_tax_line_report('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') r$$, 'section tax_lines equals the report');
 
+-- The statements page reads get_financial_statements
+SELECT is((SELECT jsonb_build_object('i', (SELECT jsonb_agg(r) FROM pg_temp.rows('income_statement') r), 'b', (SELECT jsonb_agg(r) FROM pg_temp.rows('balance_sheet') r),
+    'c', (SELECT jsonb_agg(r) FROM pg_temp.rows('cash_flow') r), 't', (SELECT jsonb_object_agg(r->>'account_name', r) FROM pg_temp.rows('trial_balance') r))),
+  (SELECT jsonb_build_object('i', f->'income_statement', 'b', f->'balance_sheet', 'c', f->'cash_flow', 't', (SELECT jsonb_object_agg(r->>'account_name', r) FROM jsonb_array_elements(f->'trial_balance'->'accounts') r))
+   FROM get_financial_statements('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') f), 'the four statements equal the statements page');
+
 -- Equipment at the end of the year, not at the current day
 SELECT is((SELECT count(*) FROM pg_temp.rows('equipment') r WHERE r->>'line_type' = 'asset')::int, 2, 'equipment from the next year is not in the list');
 SELECT is((SELECT concat_ws('|', round((r->>'purchase_cost')::numeric, 2), round((r->>'depreciation_in_period')::numeric, 2), round((r->>'accumulated_depreciation')::numeric, 2), round((r->>'net_book_value')::numeric, 2))
@@ -119,6 +125,10 @@ INSERT INTO journal_entries (restaurant_id, entry_number, entry_date, descriptio
 INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount)
   SELECT e.id, a.id, a.d, a.c FROM journal_entries e CROSS JOIN (VALUES ('91500000-0000-0000-0000-00000000ac01'::uuid, 1, 0), ('91500000-0000-0000-0000-00000000ac03'::uuid, 0, 1)) a(id, d, c)
   WHERE e.restaurant_id = '91500000-0000-0000-0000-0000000000a1' AND e.description = 'Big';
+-- A new database has no statistics, so the plan of the ledger report is very slow.
+-- Autovacuum does this in production.
+ANALYZE journal_entries;
+ANALYZE journal_entry_lines;
 CREATE TEMP TABLE big AS SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') AS id;
 SELECT is((SELECT count(DISTINCT r->>'line_id') FROM tax_package_pages g, jsonb_array_elements(g.rows) r WHERE g.package_id = (SELECT id FROM big) AND g.section = 'general_ledger'),
   (SELECT count(*) FROM journal_entry_lines l JOIN journal_entries e ON e.id = l.journal_entry_id WHERE e.restaurant_id = '91500000-0000-0000-0000-0000000000a1' AND e.entry_date BETWEEN '2025-01-01' AND '2025-12-31'),

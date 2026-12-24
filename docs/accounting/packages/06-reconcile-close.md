@@ -1,0 +1,117 @@
+# Package 6: reconcile to the ledger and close the month
+
+Goal: each bank and card account is proved against its statement every month,
+and a closed month stays closed.
+
+- Migration: `supabase/migrations/20261226060000_ledger_reconcile_close.sql`
+- Tests: `supabase/tests/86_reconcile.test.sql`, `supabase/tests/86_close_month.test.sql`,
+  `supabase/tests/86_closed_month_posting.test.sql`
+- Model: `specs/tla/ledger-reconcile-close/`
+
+## 1. What exists today
+
+| Fact | Source |
+|---|---|
+| The finish writes `is_reconciled` on bank rows from the browser. It does not read the ledger. | `src/hooks/useReconcileTransactions.tsx:33` |
+| The finish then writes a typed balance as a bank balance snapshot. | `src/hooks/useReconcileTransactions.tsx:45` |
+| Interest and charges only change the target number. Nothing posts. | `src/components/banking/EnhancedReconciliationDialog.tsx:159` |
+| A difference of 0.01 can finish. | `src/components/banking/EnhancedReconciliationDialog.tsx:190` |
+| The "set boundary" dialog calls `set_reconciliation_boundary`. No migration creates that function. | `src/hooks/useBankReconciliation.tsx:40` |
+| An owner or a manager can write `fiscal_periods` from the browser. | `supabase/migrations/20251019172809_45007ba4-6037-4521-b9e9-ca59cb31e1ac.sql:52` |
+| No code in `src/` or `supabase/functions/` writes `fiscal_periods`, so no screen can close a month. | `grep -rn fiscal_periods src supabase/functions` finds only the generated types |
+| The kernel refuses a date in a closed period, and the close must take the exclusive lock. | `supabase/migrations/20261225100000_ledger_kernel.sql:162`, `:181` |
+
+## 2. Success criteria
+
+| # | Criterion | Test |
+|---|---|---|
+| R1 | A reconciliation is for one ledger account. A bank that shares its account with a different open bank is refused (`LG062`). | `86_reconcile` |
+| R2 | The start balance is the end balance of the last completed reconciliation of that account. The first one starts at 0.00. | `86_reconcile` |
+| R3 | The difference comes from the ledger. A missing line and an extra line each cause a difference. | `86_reconcile` |
+| R4 | A finish with a difference of 0.01 is refused (`LG064`), and nothing posts. | `86_reconcile` |
+| R5 | The typed interest and fee post through the kernel with `reference_type` `reconciliation` and keys `interest` and `fee`. A card posts interest as a cost. | `86_reconcile` |
+| R6 | The report keeps the cleared lines, the uncleared lines, the balances, the user and the date. A later change of the ledger does not change the report. | `86_reconcile` |
+| R7 | Only an owner can undo, with a reason. The undo reverses the interest and the fee and releases the lines. Only the latest one can be undone, and not when a closed month depends on it. | `86_reconcile` |
+| R8 | A change of a reconciled line writes a history row and shows as a warning. The warning ends when the books agree again. | `86_reconcile` |
+| R9 | A reversed pair starts as cleared, with a zero effect. | `86_reconcile` |
+| C1 | The checklist has six items in a fixed shape. | `86_close_month` |
+| C2 | An open reconciliation item or trial balance item always blocks the close (`LG061`). | `86_close_month` |
+| C3 | A different open item needs its own written reason. The reason goes to the history. | `86_close_month` |
+| C4 | Only role `owner` can close or reopen. A manager, an accountant, a staff member, an outsider, the service role and an anonymous caller are refused. | `86_close_month` |
+| C5 | Reopen needs a reason. Close and reopen write the history. | `86_close_month` |
+| C6 | A second close changes nothing. A month that did not end in the local calendar is refused. | `86_close_month` |
+| C7 | A closed row of a different shape is split. The days outside the month keep their state. | `86_close_month` |
+| C8 | A client cannot write `fiscal_periods`, `reconciliation_boundaries`, the reconciliation tables or the reconciled columns of `bank_transactions`. | `86_close_month`, `86_reconcile` |
+| P1 | Each posting function refuses a date in a closed month and works after a reopen. The test finds the functions in `pg_proc`. A function without a case fails the test. | `86_closed_month_posting` |
+| P2 | An insert, a delete or a date change that does not use the kernel is also refused in a closed month. | `86_closed_month_posting` |
+| T1 | No entry commits in a closed month, and no close commits with an old checklist. | TLC, section 4 |
+
+## 3. Design
+
+### Reconciliation
+
+- `bank_reconciliations` has one row for each statement. The key is
+  `account_id`, because a new bank connection for the same account must continue
+  the same chain. One row for each account can be `in_progress`.
+- `bank_reconciliation_lines` holds the clear mark for each `journal_entry_lines`
+  id, plus a copy of the date, the text and the amount. A unique index permits
+  one active mark for each line. There is no foreign key to the ledger line, so
+  the report stays when a line is deleted.
+- An amount is positive when it increases the balance of the account. For a card
+  the balance is the amount owed.
+- `difference = end balance - (ledger balance - uncleared lines) - interest or fee that did not post yet`.
+  The ledger balance and the uncleared lines include all dates up to the
+  statement date. An old reconciled line that changed also causes a difference.
+- Finish and undo take `ledger_lock_periods`. No posting transaction is open
+  during the read.
+- `bank_transactions.is_reconciled` becomes a copy of the ledger mark for the
+  screens. Only the finish and the undo write it.
+
+### Changed lines
+
+For each source record with a cleared line, the function compares two totals: the
+cleared amounts and the amounts in the ledger now. A new category for the same
+bank amount gives a reversal and a new line with a net of 0.00. The proof stays
+correct, and the next reconciliation starts with that pair cleared. A different
+total breaks the proof and opens the checklist item.
+
+### Close
+
+- `get_close_checklist` and `close_fiscal_month` use the same functions. The
+  close runs them again after the lock.
+- An account is proved when its last completed reconciliation ends on or after
+  the last day of the month, and no changed line breaks the balance. A card with
+  a statement in the middle of the month is thus proved by its next statement.
+- A clearing account is an account with one of the roles `transfer_clearing`,
+  `card_receivable`, `cash_receivable`, `delivery_receivable` or `net_pay_payable`.
+  A balance that is not 0.00 is open until the owner writes the reason.
+- `ledger_split_closed_periods` deletes the closed rows that touch the month and
+  adds rows for the days outside it. Close and reopen both use it. It runs in the
+  exclusive lock, and no other code can write the table, so two closed rows cannot
+  overlap after a close.
+- No exclusion constraint: an old overlap in production data would stop the
+  deployment of the migration.
+
+### Limits
+
+- A bank line can arrive after the close. It has no ledger entry, so the closed
+  month does not change. The posting of that line then gives `LG002`.
+- The plan does not require an order of months. This package does not add one.
+
+## 4. TLA+ check
+
+Spec: `specs/tla/ledger-reconcile-close/LedgerReconcileClose.tla`. Actors: two
+posters, the finish, the undo, the close and the reopen, each with two runs.
+
+```text
+OK    LedgerReconcileClose: pass (expected pass; 54774 distinct states found)
+OK    LedgerReconcileClose_CheckBeforeLock: violation (expected violation; 2363 distinct states found)
+OK    LedgerReconcileClose_NoFinishLock: violation (expected violation; 250 distinct states found)
+OK    LedgerReconcileClose_NoPosterLock: violation (expected violation; 332 distinct states found)
+OK    LedgerReconcileClose_NoUndoLock: violation (expected violation; 2200 distinct states found)
+---- 5/5 configs matched their EXPECT
+```
+
+## 5. Red output
+
+Not run yet.

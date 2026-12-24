@@ -29,6 +29,15 @@ vi.mock('@/hooks/useBankReconciliations', () => ({
   useReconciliationMutations: () => ({ undo: { mutateAsync: h.undo, isPending: false } }),
 }));
 
+// jsdom has no layout, so the virtual list shows each row.
+vi.mock('@tanstack/react-virtual', () => ({
+  useVirtualizer: ({ count }: { count: number }) => ({
+    getTotalSize: () => count * 64,
+    getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, key: index, start: index * 64, size: 64 })),
+    measureElement: () => undefined,
+  }),
+}));
+
 import { ReconciliationReport } from '@/components/banking/ReconciliationReport';
 
 describe('ReconciliationReport', () => {

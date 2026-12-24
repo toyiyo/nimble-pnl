@@ -50,8 +50,6 @@ export interface MemoizedTransactionRowProps {
   onOpenSplit: (transaction: BankTransaction) => void;
   onOpenDelete: (transaction: BankTransaction) => void;
   onCreateRule: (transaction: BankTransaction) => void;
-  onReconcile: (transactionId: string) => void;
-  onUnreconcile: (transactionId: string) => void;
   onConfirmMatch: (transactionId: string, pendingOutflowId: string) => void;
 }
 
@@ -82,8 +80,6 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
   onOpenSplit,
   onOpenDelete,
   onCreateRule,
-  onReconcile,
-  onUnreconcile,
   onConfirmMatch,
 }: MemoizedTransactionRowProps) {
   const {
@@ -316,17 +312,6 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
                   <FileText className="h-4 w-4 mr-2" />
                   View Details
                 </DropdownMenuItem>
-                {transaction.is_reconciled ? (
-                  <DropdownMenuItem onClick={() => onUnreconcile(transaction.id)}>
-                    <CheckCircle2 className="h-4 w-4 mr-2 text-success" />
-                    Unreconcile
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem onClick={() => onReconcile(transaction.id)}>
-                    <CheckCircle2 className="h-4 w-4 mr-2" />
-                    Mark as Reconciled
-                  </DropdownMenuItem>
-                )}
               </>
             )}
             {status === 'excluded' && (

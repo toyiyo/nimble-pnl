@@ -1,168 +1,178 @@
-import { Card } from "@/components/ui/card";
-import { useReconciliationBoundary } from "@/hooks/useBankReconciliation";
-import { useBankTransactions } from "@/hooks/useBankTransactions";
-import { format } from "date-fns";
-import { CheckCircle2, XCircle, AlertCircle, TrendingUp } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { useState } from 'react';
 
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Skeleton } from '@/components/ui/skeleton';
+import { MonthClosePanel } from '@/components/banking/MonthClosePanel';
+import { ReasonForm } from '@/components/banking/ReasonForm';
+import { ReconciliationLineList } from '@/components/banking/ReconciliationLineList';
+
+import { AlertTriangle, FileText } from 'lucide-react';
+
+import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import {
+  useReconciliation, useReconciliationChanges, useReconciliationMutations, useReconciliationReports,
+} from '@/hooks/useBankReconciliations';
+import { useRestaurantClock } from '@/hooks/useRestaurantClock';
+
+import type { ReconciliationDetail } from '@/hooks/useBankReconciliations';
+
+import { formatDateOnly } from '@/lib/dateOnly';
+import { formatCurrency } from '@/lib/utils';
+
+function ReportBody({ report, isOwner, onUndone }: Readonly<{ report: ReconciliationDetail; isOwner: boolean; onUndone: () => void }>) {
+  const { selectedRestaurant } = useRestaurantContext();
+  const { undo } = useReconciliationMutations(selectedRestaurant?.restaurant_id);
+  const { formatInstant } = useRestaurantClock();
+  const [isUndoOpen, setIsUndoOpen] = useState(false);
+  const cleared = report.lines.filter((l) => l.state !== 'uncleared');
+  const uncleared = report.lines.filter((l) => l.state === 'uncleared');
+  const totals: [string, number][] = [
+    ['Start balance', report.start_balance],
+    ['Cleared lines', report.cleared_total],
+    ['Statement balance', report.end_balance],
+    ['Open lines', report.uncleared_total],
+    ['Balance in the books', report.ledger_balance],
+  ];
+
+  const handleUndo = async (reason: string) => {
+    try {
+      await undo.mutateAsync({ id: report.id, reason });
+      onUndone();
+    } catch {
+      // The mutation shows the error.
+    }
+  };
+
+  return (
+    <div className="px-6 py-5 space-y-5">
+      <dl className="rounded-xl border border-border/40 bg-muted/30 p-4 space-y-2">
+        {totals.map(([label, value]) => (
+          <div key={label} className="flex justify-between text-[14px]">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="font-medium text-foreground tabular-nums">{formatCurrency(value)}</dd>
+          </div>
+        ))}
+      </dl>
+      {report.completed_at && (
+        <p className="text-[13px] text-muted-foreground">
+          Completed by {report.completed_by_name ?? 'a former user'} on {formatInstant(report.completed_at, "MMM d, yyyy 'at' h:mm a")}.
+        </p>
+      )}
+      {report.undo_reason && <p className="text-[13px] text-foreground">Undone. Reason: {report.undo_reason}</p>}
+
+      <section className="space-y-2" aria-label="Open lines">
+        <h3 className="text-[13px] font-semibold text-foreground">Open lines ({uncleared.length})</h3>
+        {uncleared.length === 0
+          ? <p className="text-[13px] text-muted-foreground">Each line of the books was on the statement.</p>
+          : <ReconciliationLineList lines={uncleared} label="Open lines" className="h-40" />}
+      </section>
+      <section className="space-y-2" aria-label="Cleared lines">
+        <h3 className="text-[13px] font-semibold text-foreground">Cleared lines ({cleared.length})</h3>
+        {cleared.length > 0 && <ReconciliationLineList lines={cleared} label="Cleared lines" className="h-56" />}
+      </section>
+
+      {isOwner && report.status === 'completed' && (isUndoOpen ? (
+        <ReasonForm confirmLabel="Confirm undo" isPending={undo.isPending} onConfirm={handleUndo} onCancel={() => setIsUndoOpen(false)} />
+      ) : (
+        <Button variant="ghost" className="text-[13px] text-destructive hover:text-destructive/80" onClick={() => setIsUndoOpen(true)}>
+          Undo reconciliation
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+/** The Reconciliation tab: changed lines, the month close and the saved reports. */
 export function ReconciliationReport() {
-  const { data: boundary } = useReconciliationBoundary();
-  const { transactions: allTransactions = [] } = useBankTransactions(undefined, { autoLoadAll: true });
-
-  if (!boundary) {
-    return (
-      <Card className="p-6">
-        <div className="text-center text-muted-foreground">
-          <AlertCircle className="h-12 w-12 mx-auto mb-4 opacity-50" />
-          <p className="text-lg font-medium">No Reconciliation Boundary Set</p>
-          <p className="text-sm mt-2">Set a starting date and opening balance to begin reconciliation</p>
-        </div>
-      </Card>
-    );
-  }
-
-  const reconciledTransactions = allTransactions?.filter(t => t.is_reconciled) || [];
-  const unreconciledTransactions = allTransactions?.filter(t => !t.is_reconciled && t.is_categorized) || [];
-  
-  const reconciledTotal = reconciledTransactions.reduce((sum, t) => sum + Number(t.amount), 0);
-  const unreconciledTotal = unreconciledTransactions.reduce((sum, t) => sum + Number(t.amount), 0);
-  
-  const currentBalance = boundary.opening_balance + reconciledTotal;
-  const projectedBalance = currentBalance + unreconciledTotal;
+  const { selectedRestaurant } = useRestaurantContext();
+  const restaurantId = selectedRestaurant?.restaurant_id;
+  const isOwner = selectedRestaurant?.role === 'owner';
+  const { data: reports, isLoading, error } = useReconciliationReports(restaurantId);
+  const { data: changes } = useReconciliationChanges(restaurantId);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const detail = useReconciliation(openId);
 
   return (
     <div className="space-y-6">
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <Card className="p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <CheckCircle2 className="h-4 w-4 text-green-600" />
-            <span className="text-sm font-medium">Opening Balance</span>
+      {!!changes?.length && (
+        <div role="alert" className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-4 space-y-2">
+          <div className="flex items-center gap-2 text-[14px] font-medium text-foreground">
+            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+            Reconciled lines changed
           </div>
-          <p className="text-2xl font-bold">${boundary.opening_balance.toFixed(2)}</p>
-          <p className="text-xs text-muted-foreground mt-1">
-            {format(new Date(boundary.balance_start_date), 'MMM dd, yyyy')}
+          <ul className="space-y-1 text-[13px] text-foreground">
+            {changes.map((c) => (
+              <li key={`${c.reconciliation_id}-${c.entry_date}-${c.description}`}>
+                {c.description}, {formatDateOnly(c.entry_date)}: {formatCurrency(c.cleared_amount)} on the statement,{' '}
+                {formatCurrency(c.current_amount)} in the books now.
+                {c.balance_effect === 0 && ' The balance still agrees.'}
+              </li>
+            ))}
+          </ul>
+          <p className="text-[13px] text-muted-foreground">
+            A change of the balance blocks the month close. Clear the new lines in the next reconciliation, or undo and reconcile again.
           </p>
-        </Card>
-
-        <Card className="p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <CheckCircle2 className="h-4 w-4 text-blue-600" />
-            <span className="text-sm font-medium">Reconciled</span>
-          </div>
-          <p className="text-2xl font-bold">${currentBalance.toFixed(2)}</p>
-          <p className="text-xs text-muted-foreground mt-1">
-            {reconciledTransactions.length} transactions
-          </p>
-        </Card>
-
-        <Card className="p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <XCircle className="h-4 w-4 text-orange-600" />
-            <span className="text-sm font-medium">Unreconciled</span>
-          </div>
-          <p className="text-2xl font-bold">${unreconciledTotal.toFixed(2)}</p>
-          <p className="text-xs text-muted-foreground mt-1">
-            {unreconciledTransactions.length} pending
-          </p>
-        </Card>
-
-        <Card className="p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <TrendingUp className="h-4 w-4 text-purple-600" />
-            <span className="text-sm font-medium">Projected Balance</span>
-          </div>
-          <p className="text-2xl font-bold">${projectedBalance.toFixed(2)}</p>
-          <p className="text-xs text-muted-foreground mt-1">
-            Including pending
-          </p>
-        </Card>
-      </div>
-
-      {/* Running Balance Table */}
-      <Card className="p-6">
-        <h3 className="text-lg font-semibold mb-4">Reconciliation Details</h3>
-        <div className="space-y-2">
-          <div className="flex items-center justify-between py-2 border-b">
-            <span className="text-sm font-medium">Starting Balance</span>
-            <span className="text-sm font-mono">${boundary.opening_balance.toFixed(2)}</span>
-          </div>
-          
-          {reconciledTransactions.length > 0 ? (
-            <>
-              <div className="flex items-center justify-between py-2">
-                <span className="text-sm text-muted-foreground">
-                  + Reconciled Transactions ({reconciledTransactions.length})
-                </span>
-                <span className="text-sm font-mono text-muted-foreground">
-                  {reconciledTotal >= 0 ? '+' : ''}{reconciledTotal.toFixed(2)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-2 border-t font-semibold">
-                <span className="text-sm">Current Reconciled Balance</span>
-                <span className="text-sm font-mono">${currentBalance.toFixed(2)}</span>
-              </div>
-            </>
-          ) : (
-            <div className="py-4 text-center text-sm text-muted-foreground">
-              No reconciled transactions yet
-            </div>
-          )}
-
-          {unreconciledTransactions.length > 0 && (
-            <>
-              <div className="flex items-center justify-between py-2 mt-4">
-                <span className="text-sm text-muted-foreground">
-                  Pending Transactions ({unreconciledTransactions.length})
-                </span>
-                <span className="text-sm font-mono text-muted-foreground">
-                  {unreconciledTotal >= 0 ? '+' : ''}{unreconciledTotal.toFixed(2)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-2 border-t">
-                <span className="text-sm">Projected Balance (if all reconciled)</span>
-                <span className="text-sm font-mono">${projectedBalance.toFixed(2)}</span>
-              </div>
-            </>
-          )}
         </div>
-      </Card>
+      )}
 
-      {/* Status Breakdown */}
-      <Card className="p-6">
-        <h3 className="text-lg font-semibold mb-4">Transaction Status</h3>
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Badge variant="default" className="bg-green-600">Reconciled</Badge>
-              <span className="text-sm text-muted-foreground">
-                Matched with bank statement
-              </span>
-            </div>
-            <span className="font-mono text-sm">{reconciledTransactions.length}</span>
-          </div>
-          
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Badge variant="secondary">Unreconciled</Badge>
-              <span className="text-sm text-muted-foreground">
-                Awaiting reconciliation
-              </span>
-            </div>
-            <span className="font-mono text-sm">{unreconciledTransactions.length}</span>
-          </div>
-          
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Badge variant="outline">Total</Badge>
-              <span className="text-sm text-muted-foreground">
-                All categorized transactions
-              </span>
-            </div>
-            <span className="font-mono text-sm">{allTransactions?.filter(t => t.is_categorized).length || 0}</span>
-          </div>
+      <MonthClosePanel />
+
+      <section className="rounded-xl border border-border/40 overflow-hidden" aria-label="Reconciliation reports">
+        <div className="px-4 py-3 border-b border-border/40 bg-muted/50">
+          <h3 className="text-[13px] font-semibold text-foreground">Reconciliation reports</h3>
         </div>
-      </Card>
+        {error ? (
+          <p role="alert" className="p-4 text-[13px] text-destructive">{error.message}</p>
+        ) : isLoading ? (
+          <div className="p-4 space-y-3" aria-busy="true"><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div>
+        ) : !reports?.length ? (
+          <p className="p-8 text-center text-[14px] text-muted-foreground">No account is reconciled yet. Select Reconcile to start.</p>
+        ) : (
+          <ul>
+            {reports.map((r) => (
+              <li key={r.id} className="border-b border-border/40 last:border-b-0">
+                <button
+                  type="button"
+                  onClick={() => setOpenId(r.id)}
+                  aria-label={`View report: ${r.account_name}, ${formatDateOnly(r.statement_date)}`}
+                  className="w-full flex items-center justify-between gap-4 p-4 text-left hover:bg-muted/30 transition-colors"
+                >
+                  <span>
+                    <span className="block text-[14px] font-medium text-foreground">{r.account_name}</span>
+                    <span className="block text-[13px] text-muted-foreground">{formatDateOnly(r.statement_date)}</span>
+                  </span>
+                  <span className="flex items-center gap-3">
+                    {r.status === 'undone' && <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-muted">Undone</span>}
+                    <span className="text-[14px] font-medium text-foreground tabular-nums">{formatCurrency(r.end_balance)}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <Dialog open={!!openId} onOpenChange={(open) => { if (!open) setOpenId(null); }}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto p-0 gap-0 border-border/40">
+          <DialogHeader className="px-6 pt-6 pb-4 border-b border-border/40">
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 rounded-xl bg-muted/50 flex items-center justify-center">
+                <FileText className="h-5 w-5 text-foreground" aria-hidden="true" />
+              </div>
+              <div className="text-left">
+                <DialogTitle className="text-[17px] font-semibold text-foreground">{detail.data?.account_name ?? 'Reconciliation report'}</DialogTitle>
+                <DialogDescription className="text-[13px] text-muted-foreground mt-0.5">
+                  {detail.data ? `Statement of ${formatDateOnly(detail.data.statement_date)}` : 'The saved report'}
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+          {detail.error && <p role="alert" className="px-6 py-5 text-[13px] text-destructive">{detail.error.message}</p>}
+          {detail.isLoading && <div className="px-6 py-5" aria-busy="true"><Skeleton className="h-40 w-full" /></div>}
+          {detail.data && <ReportBody key={detail.data.id} report={detail.data} isOwner={isOwner} onUndone={() => setOpenId(null)} />}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

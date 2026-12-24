@@ -8,7 +8,6 @@ import { TransactionTableSkeleton } from "./TransactionSkeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ChartAccount } from "@/hooks/useChartOfAccounts";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { useReconcileTransaction, useUnreconcileTransaction } from "@/hooks/useBankReconciliation";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { useDateFormat } from "@/hooks/useDateFormat";
 import { computeLinkedInfo } from "@/lib/bankTransactionLinkedInfo";
@@ -110,8 +109,6 @@ export function BankTransactionList({
   // Mutations hoisted to list level (shared across all rows)
   const categorize = useCategorizeTransaction();
   const deleteTransaction = useDeleteTransaction();
-  const reconcile = useReconcileTransaction();
-  const unreconcile = useUnreconcileTransaction();
   const { confirmMatch } = usePendingOutflowMutations();
   // Match suggestions show only on the For Review tab. The other tabs
   // never read these values, so they skip both queries (the match RPC
@@ -211,14 +208,6 @@ export function BankTransactionList({
     setActiveTransaction(transaction);
     setDialogType('rules');
   }, []);
-
-  const handleReconcile = useCallback((transactionId: string) => {
-    reconcile.mutate({ transactionId });
-  }, [reconcile]);
-
-  const handleUnreconcile = useCallback((transactionId: string) => {
-    unreconcile.mutate({ transactionId });
-  }, [unreconcile]);
 
   const handleConfirmMatch = useCallback((transactionId: string, pendingOutflowId: string) => {
     confirmMatch.mutate({ pendingOutflowId, bankTransactionId: transactionId });
@@ -338,8 +327,6 @@ export function BankTransactionList({
                     onOpenSplit={handleOpenSplit}
                     onOpenDelete={handleOpenDelete}
                     onCreateRule={handleCreateRule}
-                    onReconcile={handleReconcile}
-                    onUnreconcile={handleUnreconcile}
                     onConfirmMatch={handleConfirmMatch}
                   />
                 </div>

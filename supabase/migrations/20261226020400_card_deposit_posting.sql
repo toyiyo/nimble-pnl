@@ -28,22 +28,27 @@ BEGIN
   END IF;
 
   RETURN QUERY
-  SELECT tp.payment_date, SUM(tp.amount + COALESCE(tp.tip_amount, 0) + COALESCE(r.total_price, 0) + COALESCE(t.total_price, 0))::numeric AS expected_amount,
-         COUNT(*)::int AS row_count
-  FROM public.toast_payments tp
-  LEFT JOIN public.unified_sales r ON r.restaurant_id = tp.restaurant_id AND r.pos_system = 'toast'
-    AND r.external_order_id = tp.toast_order_guid AND r.external_item_id = tp.toast_payment_guid || '_refund'
-    AND r.parent_sale_id IS NULL AND r.sale_date = tp.payment_date
-  LEFT JOIN public.unified_sales t ON t.restaurant_id = tp.restaurant_id AND t.pos_system = 'toast'
-    AND t.external_order_id = tp.toast_order_guid AND t.external_item_id = tp.toast_payment_guid || '_tip_refund'
-    AND t.parent_sale_id IS NULL AND t.sale_date = tp.payment_date
-  WHERE tp.restaurant_id = p_restaurant_id
-    AND tp.payment_date BETWEEN p_start AND p_end
-    AND tp.payment_type = v_payment_type
-    -- Only CAPTURED rows settle to the bank. DENIED, VOIDED, AUTHORIZED,
-    -- CANCELLED, ERROR, OPEN, PROCESSING_VOID, and NULL rows do not.
-    AND tp.payment_status = 'CAPTURED'
-  GROUP BY tp.payment_date;
+  SELECT x.day, SUM(x.amount)::numeric AS expected_amount, COUNT(*)::int AS row_count
+  FROM (
+    SELECT tp.payment_date AS day, tp.amount + COALESCE(tp.tip_amount, 0) AS amount
+    FROM public.toast_payments tp
+    WHERE tp.restaurant_id = p_restaurant_id
+      AND tp.payment_date BETWEEN p_start AND p_end
+      AND tp.payment_type = v_payment_type
+      -- Only CAPTURED rows settle to the bank. DENIED, VOIDED, AUTHORIZED,
+      -- CANCELLED, ERROR, OPEN, PROCESSING_VOID, and NULL rows do not.
+      AND tp.payment_status = 'CAPTURED'
+    UNION ALL
+    -- A refund comes from the sales row. Its day is the day of the refund.
+    SELECT us.sale_date, us.total_price
+    FROM public.unified_sales us
+    JOIN public.toast_payments tp ON tp.restaurant_id = us.restaurant_id AND tp.toast_order_guid = us.external_order_id
+      AND us.external_item_id IN (tp.toast_payment_guid || '_refund', tp.toast_payment_guid || '_tip_refund')
+    WHERE us.restaurant_id = p_restaurant_id AND us.pos_system = 'toast' AND us.parent_sale_id IS NULL
+      AND us.sale_date BETWEEN p_start AND p_end
+      AND tp.payment_type = v_payment_type AND tp.payment_status = 'CAPTURED'
+  ) x
+  GROUP BY x.day;
 END;
 $function$;
 

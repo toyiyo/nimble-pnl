@@ -186,7 +186,7 @@ SELECT throws_ok($$SELECT save_sales_posting_account('82100000-0000-0000-0000-00
 SELECT lives_ok($$SELECT save_sales_posting_account('82100000-0000-0000-0000-0000000000a1', 'tips_payable', '', '82100000-0000-0000-0000-000000000022')$$, 'the owner sets an account');
 SELECT is(retire_gift_card_redemption_account('82100000-0000-0000-0000-0000000000a1')->>'changed', 'false', 'the preview changes nothing');
 SELECT is((SELECT is_active FROM chart_of_accounts WHERE id = '82100000-0000-0000-0000-000000000044'), true, 'the account is active after the preview');
-SELECT is(retire_gift_card_redemption_account('82100000-0000-0000-0000-0000000000a1', true)->>'changed', 'true', 'the confirm argument makes the change');
+SELECT is(retire_gift_card_redemption_account('82100000-0000-0000-0000-0000000000a1', true, retire_gift_card_redemption_account('82100000-0000-0000-0000-0000000000a1')->>'preview_token')->>'changed', 'true', 'the confirm argument makes the change');
 SELECT is((SELECT is_active FROM chart_of_accounts WHERE id = '82100000-0000-0000-0000-000000000044'), false, 'the account is inactive');
 SELECT pg_temp.sale('2026-03-08', 'u1', 'Reload', 15, cat => '82100000-0000-0000-0000-000000000044');
 SELECT pg_temp.pay('2026-03-08', 'v1', 'CASH', 15);

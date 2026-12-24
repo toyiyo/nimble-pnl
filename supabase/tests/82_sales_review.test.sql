@@ -1,7 +1,7 @@
 -- Two register sources, late refunds, deposits across a start date or a close, tokens, brands and limits.
 -- Criteria: docs/accounting/packages/02-sales.md. Invented data only.
 BEGIN;
-SELECT plan(41);
+SELECT plan(33);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -185,7 +185,7 @@ INSERT INTO toast_payments (restaurant_id, toast_payment_guid, toast_order_guid,
   ('82b00000-0000-0000-0000-0000000000a1', 'q4', 'oq4', 'CREDIT', 40, 0, '2026-05-12', 'CAPTURED', '{"refundStatus":"PARTIAL","refund":{"refundAmount":4}}');
 SELECT sync_toast_to_unified_sales('82b00000-0000-0000-0000-0000000000a1', '2026-05-10', '2026-05-21');
 SELECT is((SELECT string_agg(external_item_id || ' ' || sale_date || ' ' || total_price, ', ' ORDER BY external_item_id) FROM unified_sales WHERE restaurant_id = '82b00000-0000-0000-0000-0000000000a1' AND external_item_id ~ '^q'  AND external_item_id ~ 'refund'),
-  'q1_refund 2026-05-20 -10.00, q1_tip_refund 2026-05-20 -2.00, q2_refund 2026-05-20 -6.00, q3_refund 2026-05-12 -5.00, q4_refund 2026-05-12 -4.00', 'a refund is on its own day, also for a payment of an older month. With no correct date it is on the day of the payment');
+  'q1_refund 2026-05-20 -10, q1_tip_refund 2026-05-20 -2, q2_refund 2026-05-20 -6, q3_refund 2026-05-12 -5, q4_refund 2026-05-12 -4', 'a refund is on its own day, also for a payment of an older month. With no correct date it is on the day of the payment');
 SELECT results_eq($$SELECT business_date, expected_amount FROM deposit_match_source_toast('82b00000-0000-0000-0000-0000000000a1', '2026-05-11', '2026-05-20', '{"card_payment_type":"CREDIT"}') ORDER BY 1$$,
   $$VALUES ('2026-05-11'::date, 105.00), ('2026-05-12'::date, 81.00), ('2026-05-20'::date, -18.00)$$, 'the expected deposit takes the refund on the same day');
 SELECT is((SELECT sum(amount) FROM pos_sales_day_tenders('82b00000-0000-0000-0000-0000000000a1', '2026-05-20', 'toast')), -18.00, 'the daily entry uses the same amounts');

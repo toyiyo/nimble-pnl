@@ -6,14 +6,14 @@ integration owner reads the diff and runs its tests and TLC again.
 | # | Package | Depends on | Criteria | TLC | Red test | Green test | Integrated |
 |---|---|---|---|---|---|---|---|
 | 0 | Kernel and contracts | | yes | 4/4 | yes | 35/35 | yes |
-| 1 | Ledger | 0 | started | | | | |
-| 2 | Sales, tax, tips, gift cards | 1 | started | | | | |
-| 3 | Reports | 2 | started | | | | |
-| 4 | Bank accounts and transfers | 1 | started | | | | |
-| 5 | Journal entries and history | 1 | started | | | | |
-| 6 | Reconcile and close | 4, 5 | started | | | | |
-| 7 | Payroll | 1, 2, 5 | started | | | | |
-| 8 | Loan and assets | 1, 5 | started | | | | |
-| 9 | Brand and franchise export | 3 | started | | | | |
-| 10 | AI and rules | 4, 9 | started | | | | |
-| 11 | Tax package | 3, 6, 8 | started | | | | |
+| 1 | Ledger | 0 | yes | 10/10 | yes | shared functions | shared functions |
+| 2 | Sales, tax, tips, gift cards | 1 | yes | 6/6 | yes |  |  |
+| 3 | Reports | 2 | yes | 4/4 | yes | SQL functions | SQL functions |
+| 4 | Bank accounts and transfers | 1 | yes | 9/9 | yes |  |  |
+| 5 | Journal entries and history | 1 | yes | 10/10 | yes |  |  |
+| 6 | Reconcile and close | 4, 5 | yes | 5/5 | yes |  |  |
+| 7 | Payroll | 1, 2, 5 | yes | 6/6 | yes |  |  |
+| 8 | Loan and assets | 1, 5 | yes | 6/6 | yes |  |  |
+| 9 | Brand and franchise export | 3 | yes | 4/4 | yes |  |  |
+| 10 | AI and rules | 4, 9 | yes | 5/5 | yes |  |  |
+| 11 | Tax package | 3, 6, 8 | yes | 5/5 | yes |  |  |

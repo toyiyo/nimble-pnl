@@ -65,7 +65,7 @@ CREATE FUNCTION pg_temp.open() RETURNS numeric[] LANGUAGE sql AS $$
   SELECT array[net_pay_open, taxes_open, deductions_open] FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') LIMIT 1 $$;
 
 SELECT is(pg_temp.open(), array[1520.00,500.00,50.00], 'all amounts are open after the import');
-SELECT is((SELECT array_agg(kinds ORDER BY kinds) FROM suggest_payroll_withdrawals(pg_temp.imp()) WHERE kinds IS NOT NULL), array['{net_pay,taxes}','{taxes}'], 'the lines with an exact amount have a suggestion');
+SELECT is((SELECT array_agg(kinds::text ORDER BY kinds::text) FROM suggest_payroll_withdrawals(pg_temp.imp()) WHERE kinds IS NOT NULL), array['{net_pay,taxes}','{taxes}'], 'the lines with an exact amount have a suggestion');
 
 -- one line for two amounts
 SELECT lives_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('d1'), pg_temp.a('net_pay',1520,'taxes',500))$$, 'one withdrawal pays two amounts');

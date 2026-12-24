@@ -117,6 +117,10 @@ function, `ledger_repost_segments`. It reads the brands after the row lock.
 The retag locks all bank rows of the batch first, in `id` order. Only then does it
 call the kernel. A row lock after the period lock can deadlock with a close.
 
+The new entry keeps the source of the entry that it replaces. An old entry with the
+source `rule` or `ai` can hold an account that needs a person. Package 10 refuses that
+(`LG008`), so the new entry gets the source `system`. No account changes.
+
 The amounts of each account do not change. The functions skip the balance refresh.
 
 ### Report

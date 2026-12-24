@@ -226,7 +226,13 @@ $$;
 
 -- The caller holds the row lock on the bank transaction. The amounts of each
 -- account stay the same, so the balance refresh is not necessary.
-CREATE FUNCTION public.ledger_repost_segments(p_transaction_id uuid, p_reason text, p_source text)
+--
+-- The new entry keeps the source of the old one: it says who chose the account,
+-- and a brand change does not choose an account. The guard of package 10 refuses
+-- an account that needs a person when the source is 'rule' or 'ai' (LG008). An
+-- old entry can have such an account. No account changes here, so that entry
+-- gets the source 'system'. ledger_history keeps the reason of the change.
+CREATE FUNCTION public.ledger_repost_segments(p_transaction_id uuid, p_reason text)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_plan  record;
@@ -246,9 +252,15 @@ BEGIN
       USING ERRCODE = 'LG006';
   END IF;
   SELECT * INTO v_entry FROM journal_entries WHERE id = v_plan.entry_id;
-  RETURN replace_journal_entry(
-    v_entry.restaurant_id, v_entry.entry_date, v_entry.description, v_plan.new_lines, 'bank_transaction',
-    p_transaction_id, '', p_source, v_entry.entry_kind, p_reason, true);
+  BEGIN
+    RETURN replace_journal_entry(
+      v_entry.restaurant_id, v_entry.entry_date, v_entry.description, v_plan.new_lines, 'bank_transaction',
+      p_transaction_id, '', v_entry.entry_source, v_entry.entry_kind, p_reason, true);
+  EXCEPTION WHEN SQLSTATE 'LG008' THEN
+    RETURN replace_journal_entry(
+      v_entry.restaurant_id, v_entry.entry_date, v_entry.description, v_plan.new_lines, 'bank_transaction',
+      p_transaction_id, '', 'system', v_entry.entry_kind, p_reason, true);
+  END;
 END $$;
 
 -- p_account_id NULL sets the brand of each P&L account of the transaction.
@@ -301,7 +313,7 @@ BEGIN
     INSERT INTO ledger_segment_choices (restaurant_id, transaction_id, account_id, segment_id, updated_by)
     VALUES (v_restaurant, p_transaction_id, p_account_id, p_segment_id, auth.uid());
   END IF;
-  RETURN ledger_repost_segments(p_transaction_id, 'The user changed the brand', 'user');
+  RETURN ledger_repost_segments(p_transaction_id, 'The user changed the brand');
 END $$;
 
 -- Apply the brand settings of today to old bank entries. The default is a
@@ -344,7 +356,7 @@ BEGIN
     -- after the period lock can deadlock (LedgerBrand_LockPerEntry.cfg).
     PERFORM ledger_lock_bank_lines(v_open[1:v_limit]);
     FOREACH v_id IN ARRAY v_open[1:v_limit] LOOP
-      IF ledger_repost_segments(v_id, 'The brand settings changed', 'rule') ->> 'action' = 'replaced' THEN
+      IF ledger_repost_segments(v_id, 'The brand settings changed') ->> 'action' = 'replaced' THEN
         v_changed := v_changed + 1;
       END IF;
     END LOOP;

@@ -31,6 +31,29 @@ RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', '
   ORDER BY (x.stripe_financial_account_id IS NOT NULL) DESC, x.as_of_date DESC LIMIT 1;
 $$;
 
+-- The name of a bank row on a screen: "Test Bank ••0001".
+CREATE FUNCTION public.bank_row_label(p_bank public.connected_banks)
+RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT concat_ws(' ••', p_bank.institution_name, NULLIF(p_bank.account_mask, ''));
+$$;
+
+-- A bank line and its bank must have the same restaurant. The new key has the
+-- name of the old key, so one key links the two tables and the REST embeds stay
+-- clear. NOT VALID: production can have old rows that break the rule.
+-- count_bank_lines_with_wrong_restaurant() counts them. When the result is 0,
+-- run ALTER TABLE ... VALIDATE CONSTRAINT.
+ALTER TABLE public.bank_transactions
+  DROP CONSTRAINT bank_transactions_connected_bank_id_fkey,
+  ADD CONSTRAINT bank_transactions_connected_bank_id_fkey
+    FOREIGN KEY (connected_bank_id, restaurant_id)
+    REFERENCES public.connected_banks (id, restaurant_id) ON DELETE CASCADE NOT VALID;
+CREATE FUNCTION public.count_bank_lines_with_wrong_restaurant()
+RETURNS bigint LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT count(*) FROM bank_transactions t
+  JOIN connected_banks b ON b.id = t.connected_bank_id
+  WHERE b.restaurant_id <> t.restaurant_id;
+$$;
+
 -- Clients can update connected_banks directly, so a trigger holds the rules and
 -- writes the history.
 CREATE FUNCTION public.connected_banks_check_ledger_account()
@@ -277,7 +300,7 @@ BEGIN
          bal.account_type, a.id, a.account_code, a.account_name, a.account_type::text,
          bank_row_upload_count(b.id, b.restaurant_id),
          -- Two rows for one account can hold the same bank line two times.
-         (SELECT string_agg(concat_ws(' ', o.institution_name, o.account_mask), ', ' ORDER BY o.connected_at)
+         (SELECT string_agg(bank_row_label(o), ', ' ORDER BY o.connected_at)
           FROM connected_banks o
           WHERE o.restaurant_id = b.restaurant_id AND o.ledger_account_id = b.ledger_account_id AND o.id <> b.id)
   FROM connected_banks b
@@ -290,7 +313,9 @@ BEGIN
   ORDER BY (b.status = 'disconnected'), b.institution_name, 3;
 END $$;
 
-REVOKE ALL ON FUNCTION public.bank_ledger_account_type(uuid), public.bank_rows_of_account(uuid), public.bank_row_upload_count(uuid, uuid), public.bank_prior_ledger_accounts(uuid),
+REVOKE ALL ON FUNCTION public.count_bank_lines_with_wrong_restaurant(),
+  public.bank_row_label(public.connected_banks),
+  public.bank_ledger_account_type(uuid), public.bank_rows_of_account(uuid), public.bank_row_upload_count(uuid, uuid), public.bank_prior_ledger_accounts(uuid),
   public.bank_entry_other_lines(uuid, uuid, numeric), public.bank_ledger_repair_rows(uuid),
   public.connected_banks_check_ledger_account() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.link_bank_ledger_account(uuid, uuid, text, text),

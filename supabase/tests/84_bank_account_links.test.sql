@@ -1,6 +1,6 @@
 -- Bank account links. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(37);
+SELECT plan(39);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -148,6 +148,11 @@ SELECT is((SELECT COALESCE(string_agg(proname, ', ' ORDER BY proname), '') FROM 
              AND proname NOT IN ('ledger_account_for_bank', 'bank_prior_ledger_accounts', 'ledger_cash_accounts', 'ledger_assert_cash_account', 'transfer_clearing_repair_rows')), '', 'no posting function reads account 1000');
 
 SELECT is((SELECT count(*)::int FROM pg_constraint WHERE contype = 'f' AND conrelid = 'bank_transactions'::regclass AND confrelid = 'connected_banks'::regclass), 1, 'one foreign key links the lines to the banks, so the REST embeds work');
+
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name) VALUES (pg_temp.id('cb'), pg_temp.id('b1'), 'fa_84_b', 'Other Bank');
+SELECT throws_ok($$INSERT INTO bank_transactions (restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount)
+  VALUES (pg_temp.id('a1'), pg_temp.id('cb'), 'txn_84_x', '2026-03-01', 'x', 1)$$, '23503', NULL, 'a line cannot use a bank of a different restaurant');
+SELECT is(count_bank_lines_with_wrong_restaurant(), 0::bigint, 'the count finds no line with a wrong restaurant');
 
 -- C18: access
 SELECT pg_temp.sign_in('2');

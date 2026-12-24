@@ -50,8 +50,21 @@ and "Repairs" is `84_bank_repairs.test.sql`.
 - `link_bank_ledger_account` links a row, or adds a new account and links it.
 - A trigger on `connected_banks` checks the account type. A direct client update
   cannot skip the check.
+- **The rule for the account.** First version: an asset with subtype `cash` or
+  `bank`, or a liability with subtype `credit_card`. Now also permitted: an asset
+  with subtype `other_current_assets`, `other_assets` or none, and a liability with
+  subtype `other_current_liabilities`, `other_liabilities` or none. Real charts have
+  bank accounts with these subtypes. The rule stays safe for four reasons:
+  - It refuses each specific subtype, for example inventory, loan, receivable or
+    fixed assets. It refuses income, expense and equity accounts.
+  - When the bank gives the kind, a card needs a liability and a bank needs an asset.
+  - It refuses the old transfer clearing accounts.
+  - When the bank does not give the kind (CSV and PDF), the user chooses the type.
+- `count_bank_lines_with_wrong_restaurant()` is a read-only count for the owner of
+  the database. Validate the new foreign key when the result is 0.
 - Two live rows cannot share one account. A disconnected row can share it,
-  because a reconnect with no mask adds a second row for the same account.
+  because a reconnect with no mask adds a second row for the same account. The
+  screen shows such rows, because one bank line can then exist two times.
 - A new link does not move old entries. The function returns the number of
   entries on the old account, and the screen offers the repair.
 
@@ -139,3 +152,55 @@ check that a refused action or a preview changes nothing.
 84_bank_transfers: exit 0, 12 ok, 40 not ok, # Looks like you failed 40 tests of 52
 expenseUploadDate.test.ts: 1 failed file, "Failed to resolve import @/lib/expenseUploadDate"
 ```
+
+## 6. Green state
+
+The branch contains package 1 (`91f7ef80`). All results use its real functions.
+
+```text
+84_bank_account_links 39 ok, 84_bank_repairs 45 ok, 84_bank_review 53 ok, 84_bank_transfers 64 ok
+all pgTAP files: 283 of 284 pass. 80_ledger_kernel test 35 fails (see below)
+TLC: 11/11 configs matched their EXPECT
+dev-tools/bank-transfer-race.sh: 10 ok
+Vitest: 15048 passed, 2 skipped
+typecheck: no error. ESLint: 0 errors
+```
+
+- `80_ledger_kernel` test 35 counts all rows of `ledger_history`. The test also
+  links a bank, and that link now has a history row. The test must count only the
+  rows with `entity_type = 'journal_entry'`. The integration owner has that file.
+- Browser check on the local stack: link, bank report, transfer, card payment,
+  duplicates, exclude and undo, old transfer accounts, and a width of 390 pixels.
+  The PDF import and the edge functions were not in this check, because the edge
+  runtime does not start in this container.
+- Speed with 20,000 invented lines: suggestions 0.1 s, bank report 0.2 s, clearing
+  report 0.2 s, 200 moved entries 1.5 s, 20 recorded pairs 1.1 s. The time of
+  `move_statement_upload` was not measured.
+
+## 7. The old match tests and their replacements
+
+The match is now one database function. "Review" is `84_bank_review.test.sql`.
+"Hook" is `tests/unit/usePendingOutflows.test.ts`.
+
+| Deleted test in `usePendingOutflows.test.ts` | Replacement |
+|---|---|
+| blocks a match onto a transfer | Review: "a transfer line cannot match" |
+| blocks a match onto a split parent | Review: "a split line cannot match" |
+| blocks a match onto an excluded row | Review: "an excluded line cannot match" |
+| should copy expense data to bank transaction | Review: "the expense closes", "the line keeps its notes and gets the notes of the expense" |
+| blocks a different-category match with no journal entry | Changed: the match posts the missing entry. Review: "a line with a category and no entry gets its entry" |
+| allows a different-category match with a journal entry | Package 1 `81_bank_writers`: a category change keeps one entry. The match calls that function |
+| calls `categorize_bank_transaction` with the category and the merged notes | Review: "the expense counts once", "the line keeps its notes..." |
+| calls the RPC before the `bank_transactions` update | Not necessary: one transaction. Review: "the refused matches count nothing" |
+| sends a metadata-only update | Not necessary: the browser writes no table. Hook: "matches with one database call and no direct table write" |
+| keeps the bank notes unchanged when they contain the notes | Review: "the match does not add the same note twice" |
+| blocks a same-category match with no journal entry | Changed: Review: "a reversed entry does not count, so the match posts the entry" |
+| allows a same-category match with a journal entry | Review: "a retry changes nothing" covers only the retry. The entry check is "a reversed entry does not count..." |
+| marks a no-category outflow as categorized | Review: "the expense takes the category of the line" |
+| does not copy the category with no journal entry | Changed: the match posts the entry, then copies the category. Same test as above |
+| skips the RPC when the outflow has no category | Review: "a match with no category posts nothing" |
+| shows the categorize reminder, shows the cleared toast | Hook: "shows the correct message when categorized is ..." |
+| invalidates the ledger queries | Hook: "refreshes the ledger queries on success" |
+| handles errors, reconciled guard, closed-period guard, generic copy | Hook: `maps the error "..."` (three cases). Review: "a closed month refuses the match", "the expense of the closed month stays open" |
+| rejects an already-cleared outflow | Review: "a second bank line cannot use the same expense" |
+| surfaces a lost compare-and-set race | `bank-transfer-race.sh`: "the second match is refused" |

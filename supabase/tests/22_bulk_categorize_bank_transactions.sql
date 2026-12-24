@@ -362,8 +362,8 @@ SELECT is(
 );
 
 -- ---------------------------------------------------------------------------
--- Test 10: different category on a categorized row -> RECLASS- entry +
--- transaction_reclassifications row, reclassified_count = 1
+-- Test 10: different category on a categorized row -> one active entry on the
+-- new category + transaction_reclassifications row, reclassified_count = 1
 -- ---------------------------------------------------------------------------
 SELECT is(
   (SELECT bulk_categorize_bank_transactions(
@@ -375,15 +375,15 @@ SELECT is(
   'Reclassifying to a different category reports reclassified_count = 1'
 );
 
-SELECT ok(
-  EXISTS (
-    SELECT 1 FROM journal_entries
-    WHERE reference_type = 'reclassification'
-      AND entry_number LIKE 'RECLASS-%'
-      AND restaurant_id = '00000000-0000-0000-0000-000000000610'::uuid
-      AND description LIKE '%' || (SELECT description FROM bank_transactions WHERE id = '00000000-0000-0000-0000-000000000705'::uuid) || '%'
-  ),
-  'Reclassification creates a RECLASS- journal entry'
+SELECT is(
+  (SELECT string_agg(je.reference_type || ' ' || jel.debit_amount, ',') FROM journal_entries je
+     JOIN journal_entry_lines jel ON jel.journal_entry_id = je.id
+     WHERE je.restaurant_id = '00000000-0000-0000-0000-000000000610'::uuid
+       AND je.reversed_by_entry_id IS NULL AND je.reverses_entry_id IS NULL
+       AND je.description LIKE '%' || (SELECT description FROM bank_transactions WHERE id = '00000000-0000-0000-0000-000000000705'::uuid) || '%'
+       AND jel.account_id = '00000000-0000-0000-0000-000000000613'::uuid),
+  'bank_transaction 30.00',
+  'A category change leaves one active bank_transaction entry on the new category'
 );
 
 SELECT is(

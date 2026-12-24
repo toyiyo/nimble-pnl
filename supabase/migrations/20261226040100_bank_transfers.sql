@@ -134,7 +134,7 @@ BEGIN
   SELECT timezone INTO v_timezone FROM restaurants WHERE id = p_restaurant_id;
   RETURN QUERY
   WITH open_lines AS MATERIALIZED (
-    SELECT t.id, t.amount, t.connected_bank_id, b.institution_name, t.description,
+    SELECT t.id, t.amount, t.connected_bank_id, bank_row_label(b) AS bank_name, t.description,
            COALESCE(b.ledger_account_id, b.id) AS account_key,
            bank_txn_entry_day(t.transaction_date, v_timezone) AS entry_day
     FROM bank_transactions t
@@ -143,8 +143,8 @@ BEGIN
       AND NOT t.is_categorized AND NOT t.is_split AND NOT t.is_reconciled
       AND t.excluded_reason IS NULL AND t.amount <> 0
   ), pairs AS (
-    SELECT o.id AS o_id, o.institution_name AS o_bank, o.entry_day AS o_day, o.description AS o_text,
-           i.id AS i_id, i.institution_name AS i_bank, i.entry_day AS i_day, i.description AS i_text,
+    SELECT o.id AS o_id, o.bank_name AS o_bank, o.entry_day AS o_day, o.description AS o_text,
+           i.id AS i_id, i.bank_name AS i_bank, i.entry_day AS i_day, i.description AS i_text,
            i.amount AS amt, abs(i.entry_day - o.entry_day) AS days
     FROM open_lines o
     JOIN open_lines i ON i.amount = -o.amount AND i.account_key <> o.account_key
@@ -173,7 +173,7 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' 
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
   RETURN QUERY
-  SELECT t.id, b.institution_name, c.id, c.institution_name,
+  SELECT t.id, bank_row_label(b), c.id, bank_row_label(c),
          bank_txn_entry_day(t.transaction_date, r.timezone), t.description, t.amount,
          (SELECT o.id FROM bank_transactions o
           WHERE o.restaurant_id = p_restaurant_id AND o.connected_bank_id = ANY (bank_rows_of_account(t.transfer_counter_bank_id))

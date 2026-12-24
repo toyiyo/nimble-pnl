@@ -140,7 +140,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET enable_nestloop TO off SET search_path 
     FROM used u GROUP BY u.txn_id, CASE WHEN u.txn_id IS NULL THEN u.id END
     HAVING sum(u.net) <> 0
   ), lines AS MATERIALIZED (
-    SELECT x.id, x.entry_date, x.description, t.id AS txn_id, b.institution_name,
+    SELECT x.id, x.entry_date, x.description, t.id AS txn_id, bank_row_label(b) AS bank_name,
            COALESCE(b.ledger_account_id, (SELECT c.id FROM chart_of_accounts c
               WHERE c.restaurant_id = p_restaurant_id AND c.account_code = '1000')) AS account_key,
            COALESCE(t.amount, x.net) AS amount,
@@ -164,7 +164,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET enable_nestloop TO off SET search_path 
       AND i.entry_date BETWEEN o.entry_date - 5 AND o.entry_date + 5
     WHERE o.status = 'open' AND o.amount < 0
   )
-  SELECT l.id, l.txn_id, p.partner, l.institution_name, l.entry_date, l.description, l.amount,
+  SELECT l.id, l.txn_id, p.partner, l.bank_name, l.entry_date, l.description, l.amount,
          CASE WHEN l.status <> 'open' THEN l.status WHEN p.id IS NULL THEN 'single' ELSE 'pair' END
   FROM lines l
   LEFT JOIN (

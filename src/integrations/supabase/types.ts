@@ -1031,10 +1031,10 @@ export type Database = {
           },
           {
             foreignKeyName: "bank_transactions_connected_bank_id_fkey"
-            columns: ["connected_bank_id"]
+            columns: ["connected_bank_id", "restaurant_id"]
             isOneToOne: false
             referencedRelation: "connected_banks"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "restaurant_id"]
           },
           {
             foreignKeyName: "bank_transactions_expense_invoice_upload_id_fkey"
@@ -11985,6 +11985,10 @@ export type Database = {
           user_id: string
         }[]
       }
+      bank_row_label: {
+        Args: { p_bank: Database["public"]["Tables"]["connected_banks"]["Row"] }
+        Returns: string
+      }
       bank_row_upload_count: {
         Args: { p_connected_bank_id: string; p_restaurant_id: string }
         Returns: number
@@ -12396,6 +12400,7 @@ export type Database = {
         }
         Returns: Json
       }
+      count_bank_lines_with_wrong_restaurant: { Args: never; Returns: number }
       create_expense_from_receipt: {
         Args: {
           p_amount: number
@@ -13568,6 +13573,14 @@ export type Database = {
         Args: { p_end: string; p_restaurant_id: string; p_start: string }
         Returns: undefined
       }
+      ledger_bank_entry_missing: {
+        Args: { p_transaction_id: string }
+        Returns: boolean
+      }
+      ledger_bank_line_accounts: {
+        Args: { p_transaction_ids: string[] }
+        Returns: string[]
+      }
       ledger_bank_line_entries: {
         Args: {
           p_restaurant_id: string
@@ -13641,6 +13654,18 @@ export type Database = {
         Args: { p_account_ids: string[] }
         Returns: undefined
       }
+      ledger_repair_plan: {
+        Args: { p_restaurant_id: string; p_rows: Json }
+        Returns: {
+          action: string
+          active_entries: string[]
+          bank_transaction_id: string
+          entry_date: string
+          issues: string[]
+          journal_entry_id: string
+          lines: Json
+        }[]
+      }
       ledger_reverse_bank_entry: {
         Args: {
           p_entry_id: string
@@ -13654,6 +13679,7 @@ export type Database = {
       ledger_reverse_bank_lines: {
         Args: {
           p_reason: string
+          p_skip_rebuild?: boolean
           p_source?: string
           p_transaction_ids: string[]
         }
@@ -14322,7 +14348,12 @@ export type Database = {
         Returns: Json
       }
       repair_ledger: {
-        Args: { p_confirm?: boolean; p_restaurant_id: string; p_rows: Json }
+        Args: {
+          p_confirm?: boolean
+          p_preview_token?: string
+          p_restaurant_id: string
+          p_rows: Json
+        }
         Returns: {
           action: string
           bank_transaction_id: string
@@ -14330,6 +14361,7 @@ export type Database = {
           issues: string[]
           journal_entry_id: string
           lines: Json
+          preview_token: string
           result: string
         }[]
       }

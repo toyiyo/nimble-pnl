@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-const h = vi.hoisted(() => ({ role: 'owner', changes: [] as Record<string, unknown>[], undo: vi.fn() }));
+const h = vi.hoisted(() => ({ role: 'owner', changes: [] as Record<string, unknown>[], marks: [] as Record<string, unknown>[], undo: vi.fn(), clearMarks: vi.fn() }));
 vi.mock('@/contexts/RestaurantContext', () => ({
   useRestaurantContext: () => ({ selectedRestaurant: { restaurant_id: 'r1', role: h.role } }),
 }));
@@ -26,7 +26,10 @@ vi.mock('@/hooks/useBankReconciliations', () => ({
       ],
     } : null,
   }),
-  useReconciliationMutations: () => ({ undo: { mutateAsync: h.undo, isPending: false } }),
+  useOldReconciledMarks: (_: string, enabled: boolean) => ({ data: enabled ? h.marks : undefined, error: null }),
+  useReconciliationMutations: () => ({
+    undo: { mutateAsync: h.undo, isPending: false }, clearOldMarks: { mutateAsync: h.clearMarks, isPending: false },
+  }),
 }));
 
 // jsdom has no layout, so the virtual list shows each row.
@@ -45,6 +48,7 @@ describe('ReconciliationReport', () => {
     vi.clearAllMocks();
     h.role = 'owner';
     h.changes = [];
+    h.marks = [];
   });
   const openReport = () => userEvent.click(screen.getByRole('button', { name: /view report.*test checking/i }));
 
@@ -58,10 +62,41 @@ describe('ReconciliationReport', () => {
   it('warns about a reconciled line that changed', () => {
     h.changes = [{
       reconciliation_id: 'rec-1', account_id: 'acct', statement_date: '2025-01-31', entry_date: '2025-01-05',
-      description: 'Deposit', cleared_amount: 300, current_amount: 250, balance_effect: -50,
+      description: 'Deposit', cleared_amount: 300, current_amount: 250, balance_effect: -50, problem: 'changed_line',
     }];
     render(<ReconciliationReport />);
     expect(screen.getByRole('alert')).toHaveTextContent(/Deposit.*\$300\.00.*\$250\.00/);
+  });
+
+  it('names a new line that no report holds', () => {
+    h.changes = [{
+      reconciliation_id: 'rec-1', account_id: 'acct', statement_date: '2025-01-31', entry_date: '2025-01-20',
+      description: 'Late invoice', cleared_amount: 0, current_amount: 500, balance_effect: 500, problem: 'new_line',
+    }];
+    render(<ReconciliationReport />);
+    expect(screen.getByRole('alert')).toHaveTextContent(/Late invoice.*\$500\.00.*new after the reconciliation/i);
+  });
+
+  const mark = {
+    bank_transaction_id: 't1', entry_date: '2024-05-05', description: 'Old deposit', amount: 80, is_categorized: false,
+    preview_token: 'token-1', total_count: 1200,
+  };
+
+  it('clears the old marks only after the preview and a confirm', async () => {
+    h.marks = [mark];
+    render(<ReconciliationReport />);
+    expect(screen.getByText(/Old deposit/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^clear 1,200 old marks/i }));
+    expect(h.clearMarks).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: /confirm clear/i }));
+    expect(h.clearMarks).toHaveBeenCalledWith('token-1');
+  });
+
+  it('shows no old marks to a manager', () => {
+    h.role = 'manager';
+    h.marks = [mark];
+    render(<ReconciliationReport />);
+    expect(screen.queryByText(/Old deposit/)).toBeNull();
   });
 
   it('lets an owner undo with a reason', async () => {

@@ -38,6 +38,9 @@ export function useCloseChecklist(restaurantId: string | undefined, month: strin
 }
 export type CloseCheck = NonNullable<ReturnType<typeof useCloseChecklist>['data']>[number];
 
+/** The server refuses the reason when the count is different at the close. */
+export type CloseReasons = Record<string, { reason: string; count: number }>;
+
 export function useMonthCloseMutations(restaurantId: string | undefined) {
   const queryClient = useQueryClient();
   // An error can mean that the checklist or the months changed.
@@ -48,7 +51,7 @@ export function useMonthCloseMutations(restaurantId: string | undefined) {
   const onError = (error: Error) => { toast.error(error.message); };
 
   const close = useMutation({
-    mutationFn: async (v: { month: string; reasons: Record<string, string>; includeEarlier: boolean }) => {
+    mutationFn: async (v: { month: string; reasons: CloseReasons; includeEarlier: boolean }) => {
       const { error } = await supabase.rpc('close_fiscal_month', {
         p_restaurant_id: restaurantId!, p_month: v.month, p_reasons: v.reasons, p_include_earlier: v.includeEarlier,
       });

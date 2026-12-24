@@ -1450,13 +1450,15 @@ END $$;
 -- The report for the owner. Each row has the token of this preview.
 CREATE FUNCTION public.get_old_reconciled_marks(p_restaurant_id uuid)
 RETURNS TABLE (bank_transaction_id uuid, entry_date date, description text, amount numeric, is_categorized boolean,
-               preview_token text)
+               preview_token text, total_count integer)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   PERFORM ledger_assert_signed_in_owner(p_restaurant_id);
   RETURN QUERY
   WITH o AS MATERIALIZED (SELECT * FROM old_reconciled_marks(p_restaurant_id))
-  SELECT o.*, (SELECT md5(string_agg(x.bank_transaction_id::text, ',' ORDER BY x.bank_transaction_id)) FROM o x)
+  SELECT o.*, (SELECT md5(string_agg(x.bank_transaction_id::text, ',' ORDER BY x.bank_transaction_id)) FROM o x),
+         -- The API can cut a long list. The user must see how many flags change.
+         (SELECT count(*)::integer FROM o x)
   FROM o ORDER BY o.entry_date, o.bank_transaction_id;
 END $$;
 

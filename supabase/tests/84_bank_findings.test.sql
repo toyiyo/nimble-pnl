@@ -1,6 +1,6 @@
 -- Findings of the independent review. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(49);
+SELECT plan(51);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -183,6 +183,13 @@ SELECT pg_temp.call($$WITH x AS (UPDATE bank_transactions SET is_transfer = true
 SELECT pg_temp.call($$SELECT to_jsonb(resolve_pending_transfer_checks())$$);
 SELECT is((SELECT jsonb_build_array(is_transfer, to_jsonb(b)->'transfer_check_pending') FROM bank_transactions b WHERE id = pg_temp.id('0142')), '[false, false]'::jsonb, 'the next check clears the mark when no transfer waits');
 SELECT ok((SELECT is_transfer FROM bank_transactions WHERE id = pg_temp.id('0141')), 'the check keeps a mark that a person set');
+SELECT pg_temp.line('0143', 'c1', '2026-03-15', -13);
+SELECT pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0143'), pg_temp.id('c6'))$$);
+SELECT pg_temp.line('0144', 'c2', '2026-03-15', 13);
+SELECT exclude_bank_transaction(pg_temp.id('0144'), 'Test');
+UPDATE bank_transactions SET connected_bank_id = pg_temp.id('c6'), is_transfer = true, transfer_check_pending = true WHERE id = pg_temp.id('0144');
+SELECT pg_temp.call($$SELECT to_jsonb(resolve_pending_transfer_checks())$$);
+SELECT is((SELECT jsonb_build_array(is_transfer, transfer_check_pending, transfer_pair_id, excluded_reason) FROM bank_transactions WHERE id = pg_temp.id('0144')), '[false, false, null, "Test"]'::jsonb, 'the check never joins an excluded line');
 SELECT is((SELECT count(*)::int FROM cron.job WHERE jobname = 'resolve-pending-transfer-checks'), 1, 'a job runs the check');
 
 -- 6. Currency
@@ -198,6 +205,10 @@ SELECT pg_temp.call($$SELECT create_one_sided_transfer(pg_temp.id('0153'), pg_te
 INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, currency)
 VALUES (pg_temp.id('0154'), pg_temp.id('a1'), pg_temp.id('c6'), 'txn_84_cad', '2026-03-17 12:00+00', 'Test', 91, 'CAD');
 SELECT is((SELECT transfer_pair_id FROM bank_transactions WHERE id = pg_temp.id('0154')), NULL, 'a line in a different currency does not join');
+SELECT pg_temp.line('0155', 'c1', '2026-03-17', -92);
+SELECT pg_temp.line('0156', 'c1', '2026-03-17', -92);
+UPDATE bank_transactions SET currency = 'cad' WHERE id = pg_temp.id('0156');
+SELECT is(pg_temp.call($$SELECT to_jsonb(count(*)) FROM get_possible_duplicate_bank_lines(pg_temp.id('a1')) WHERE amount = -92$$), '0'::jsonb, 'two currencies are not a duplicate');
 
 -- 7. One refresh of the balances in each request
 -- Each refresh is one UPDATE statement on the accounts.

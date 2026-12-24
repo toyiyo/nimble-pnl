@@ -1,7 +1,7 @@
 -- Tests for Toast refunds, tip refunds, service charges and void orders. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(19);
+SELECT plan(21);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES ('82800000-0000-0000-0000-000000000001', 'refund-owner@example.com'), ('82800000-0000-0000-0000-000000000002', 'refund-outsider@example.com'), ('82800000-0000-0000-0000-000000000003', 'refund-staff@example.com');
@@ -10,7 +10,7 @@ INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES ('82800000-00
 ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role;
 
 INSERT INTO toast_orders (restaurant_id, toast_order_guid, toast_restaurant_guid, order_date, total_amount, tax_amount, raw_json) VALUES
-  ('82800000-0000-0000-0000-0000000000a1', 'o1', 'g', '2026-03-02', 58, 0, '{"checks":[{"appliedServiceCharges":[{"guid":"s1","name":"Large Party","chargeAmount":8.00}]}]}');
+  ('82800000-0000-0000-0000-0000000000a1', 'o1', 'g', '2026-03-02', 58, 0, '{"checks":[{"appliedServiceCharges":[{"guid":"s1","name":"Large Party","chargeAmount":8.00}]},{"voided":true,"appliedServiceCharges":[{"chargeAmount":5.00}]}]}');
 INSERT INTO toast_payments (restaurant_id, toast_payment_guid, toast_order_guid, payment_type, amount, tip_amount, payment_date, payment_status, raw_json) VALUES
   ('82800000-0000-0000-0000-0000000000a1', 'p1', 'o1', 'CREDIT', 50.00, 6.00, '2026-03-02', 'CAPTURED', '{"refundStatus":"FULL","refund":{"refundAmount":50.00,"tipRefundAmount":6.00}}'),
   ('82800000-0000-0000-0000-0000000000a1', 'p2', 'o1', 'CREDIT', 40.00, 4.00, '2026-03-02', NULL, '{"refundStatus":"PARTIAL","refund":{"refundAmount":6.36}}');
@@ -55,6 +55,10 @@ SELECT is((repair_pos_import('82800000-0000-0000-0000-0000000000a1')->>'toast_re
 SELECT is(pg_temp.amt('p1_refund'), -0.50, 'the preview changes nothing');
 SELECT is(repair_pos_import('82800000-0000-0000-0000-0000000000a1', true)->>'changed', 'true', 'the confirm argument makes the change');
 SELECT is(pg_temp.amt('p1_refund'), -50.00, 'the old refund is correct');
+-- The preview shows each change, not only the refunds
+DELETE FROM unified_sales WHERE restaurant_id = '82800000-0000-0000-0000-0000000000a1' AND external_item_id = 'p2_tip';
+SELECT is(repair_pos_import('82800000-0000-0000-0000-0000000000a1')->'changes'->'toast tip', '{"before": 0.00, "after": 4.00}'::jsonb || jsonb_build_object('before', (SELECT COALESCE(sum(total_price), 0) FROM unified_sales WHERE restaurant_id = '82800000-0000-0000-0000-0000000000a1' AND item_type = 'tip'), 'after', (SELECT COALESCE(sum(total_price), 0) + 4 FROM unified_sales WHERE restaurant_id = '82800000-0000-0000-0000-0000000000a1' AND item_type = 'tip')), 'the preview shows a tip that is missing');
+SELECT is(pg_temp.amt('p2_tip'), NULL, 'the preview leaves the row out');
 UPDATE toast_payments SET raw_json = '{"refundStatus":"FULL","refund":{"refundAmount":5000}}' WHERE restaurant_id = '82800000-0000-0000-0000-0000000000a1' AND toast_payment_guid = 'p1';
 SELECT ok(EXISTS (SELECT 1 FROM get_toast_refund_differences('82800000-0000-0000-0000-0000000000a1', '2026-03-01', '2026-03-31') WHERE problem = 'full_refund_is_not_the_payment'), 'a FULL refund that is not the payment is on the list');
 

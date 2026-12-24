@@ -167,6 +167,7 @@ async function upsertOrder(
   check: FocusCheck,
   restaurantId: string,
   businessDate: string,
+  fetchedAt: string,
 ): Promise<void> {
   const { error } = await supabase
     .from('focus_orders')
@@ -178,6 +179,8 @@ async function upsertOrder(
         opened_at_local: check.openedAt,
         closed_at_local: check.closedAt,
         station_opened_id: check.stationOpenedId,
+        // The database keeps the row of the newer file (focus_keep_newer_file).
+        feed_fetched_at: fetchedAt,
         order_type_id: check.orderTypeId,
         revenue_center_id: check.revenueCenterId,
         guests: check.guests,
@@ -210,6 +213,7 @@ async function upsertItems(
   check: FocusCheck,
   restaurantId: string,
   businessDate: string,
+  fetchedAt: string,
 ): Promise<void> {
   const rows = check.items
     .filter((item) => !item.isKitchenComment)
@@ -228,6 +232,7 @@ async function upsertItems(
       discount_amount: item.discountAmount,
       pos_employee_id: item.ownerId,
       pos_employee_name: item.ownerName,
+      feed_fetched_at: fetchedAt,
     }));
 
   if (rows.length === 0) return;
@@ -250,6 +255,7 @@ async function upsertPayments(
   check: FocusCheck,
   restaurantId: string,
   businessDate: string,
+  fetchedAt: string,
 ): Promise<void> {
   const rows = check.payments.map((payment) => ({
     restaurant_id: restaurantId,
@@ -261,6 +267,7 @@ async function upsertPayments(
     amount: payment.amount,
     tip: payment.tip,
     card_last4: payment.cardLast4,
+    feed_fetched_at: fetchedAt,
   }));
 
   if (rows.length === 0) return;
@@ -427,9 +434,9 @@ export async function processDayTransactions(
     // §8.4: replace per-item/per-payment await loops with one array upsert per check.
 
     for (const check of checks) {
-      await upsertOrder(deps.supabase, check, config.restaurantId, businessDate);
-      await upsertItems(deps.supabase, check, config.restaurantId, businessDate);
-      await upsertPayments(deps.supabase, check, config.restaurantId, businessDate);
+      await upsertOrder(deps.supabase, check, config.restaurantId, businessDate, fetchedAt);
+      await upsertItems(deps.supabase, check, config.restaurantId, businessDate, fetchedAt);
+      await upsertPayments(deps.supabase, check, config.restaurantId, businessDate, fetchedAt);
     }
     if (checks.length > 0) {
       await recordFeedKeys(deps.supabase, checks, config.restaurantId, businessDate, fetchedAt);

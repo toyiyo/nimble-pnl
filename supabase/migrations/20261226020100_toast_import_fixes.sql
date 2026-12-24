@@ -6,7 +6,7 @@
 CREATE FUNCTION public.toast_order_service_charge(p_order jsonb)
 RETURNS numeric LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
   SELECT COALESCE(sum((x->>'chargeAmount')::numeric), 0)
-  FROM jsonb_path_query(p_order, 'lax $.checks[*].appliedServiceCharges[*]') x;
+  FROM jsonb_path_query(p_order, 'lax $.checks[*] ? (!(@.voided == true) && !(@.deleted == true)).appliedServiceCharges[*]') x;
 $$;
 
 -- toast_orders.order_voided already reads the flags from raw_json. The two live
@@ -99,7 +99,6 @@ $o$, format($n$  -- 7. SERVICE CHARGE and TIP REFUND entries. refundAmount does 
 $n$, v_order, v_payment));
   END LOOP;
 END $$;
-DROP FUNCTION public.replace_in_function(regprocedure, text, text);
 
 -- ---------------------------------------------------------------------------
 -- The report and the repair. Both registers have old rows with the two errors.
@@ -109,14 +108,14 @@ DROP FUNCTION public.replace_in_function(regprocedure, text, text);
 -- extra_total is the part that counts now and must not. It is 0 after the repair.
 CREATE FUNCTION public.get_focus_repeated_checks(p_restaurant_id uuid, p_start date, p_end date)
 RETURNS TABLE (opened_at_local text, closed_at_local text, check_ids text[], day_count int,
-               first_day date, last_day date, total numeric, extra_total numeric)
+               first_day date, last_day date, total numeric, extra_total numeric, is_lost boolean)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
   RETURN QUERY
   WITH amounts AS (
     SELECT fo.opened_at_local AS opened, fo.closed_at_local AS closed, fo.focus_check_id, fo.business_date,
-           s.status <> 'counted' AND fo.check_status = 'counted' AS is_extra,
+           s.status <> 'counted' AND fo.check_status = 'counted' AS is_extra, s.status = 'other_day' AS is_lost,
       COALESCE((SELECT sum(i.price) FROM focus_order_items i WHERE i.restaurant_id = fo.restaurant_id
         AND i.business_date = fo.business_date AND i.focus_check_id = fo.focus_check_id
         AND NOT _focus_is_fee_item(i.name)), 0) AS amount
@@ -126,10 +125,11 @@ BEGIN
   )
   SELECT a.opened, max(a.closed), array_agg(DISTINCT a.focus_check_id), count(DISTINCT a.business_date)::int,
          min(a.business_date), max(a.business_date), round(sum(a.amount), 2),
-         round(COALESCE(sum(a.amount) FILTER (WHERE a.is_extra), 0), 2)
+         round(COALESCE(sum(a.amount) FILTER (WHERE a.is_extra), 0), 2),
+         bool_and(a.is_lost)  -- a closed check that counts on no day
   FROM amounts a
   GROUP BY a.opened
-  HAVING count(DISTINCT a.business_date) > 1
+  HAVING count(DISTINCT a.business_date) > 1 OR bool_and(a.is_lost)
   ORDER BY 8 DESC, 1;
 END $$;
 
@@ -159,50 +159,76 @@ BEGIN
   ORDER BY 1, 2;
 END $$;
 
--- p_confirm => false is a preview. It changes nothing.
-CREATE FUNCTION public.repair_pos_import(p_restaurant_id uuid, p_confirm boolean DEFAULT false)
+-- The total of each sale type of one restaurant from one day.
+CREATE FUNCTION public.pos_import_totals(p_restaurant_id uuid, p_from date)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT COALESCE(jsonb_object_agg(k, total), '{}') FROM (
+    SELECT pos_system || ' ' || COALESCE(adjustment_type, item_type) AS k, round(sum(total_price), 2) AS total
+    FROM unified_sales
+    WHERE restaurant_id = p_restaurant_id AND sale_date >= p_from AND parent_sale_id IS NULL
+      AND pos_system IN ('focus', 'toast')
+    GROUP BY 1) t;
+$$;
+
+-- p_confirm => false is a preview. It makes the change, reads the totals, and rolls
+-- the change back. So the preview always shows what the confirm does. For a large
+-- restaurant, start with a late p_from and go back in steps.
+CREATE FUNCTION public.repair_pos_import(
+  p_restaurant_id uuid, p_confirm boolean DEFAULT false, p_from date DEFAULT '2000-01-01')
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
-  v_focus  record;
-  v_toast  record;
+  v_focus  integer;
+  v_toast  integer;
+  v_active boolean;
+  v_before jsonb;
+  v_after  jsonb;
   v_result jsonb;
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'edit:transactions');
-  SELECT count(*) AS n, min(fo.business_date) AS first_day, max(fo.business_date) AS last_day,
-         COALESCE(sum((SELECT sum(us.total_price) FROM unified_sales us WHERE us.restaurant_id = p_restaurant_id
-           AND us.pos_system = 'focus' AND us.sale_date = fo.business_date AND us.item_type = 'sale' AND us.parent_sale_id IS NULL
-           AND us.external_order_id LIKE 'focus-%-' || to_char(fo.business_date, 'YYYYMMDD') || '-' || fo.focus_check_id)), 0) AS sales
-    INTO v_focus
-  FROM focus_check_statuses(p_restaurant_id, NULL, NULL) s
-  JOIN focus_orders fo ON fo.id = s.order_id
+  v_active := EXISTS (SELECT 1 FROM focus_connections WHERE restaurant_id = p_restaurant_id AND is_active);
+  SELECT count(*) INTO v_focus
+  FROM focus_check_statuses(p_restaurant_id, p_from, NULL) s JOIN focus_orders fo ON fo.id = s.order_id
   WHERE s.status <> 'counted' AND fo.check_status = 'counted';
-  SELECT count(*) AS n, min(d.payment_date) AS first_day, max(d.payment_date) AS last_day,
-         COALESCE(sum(d.refund_amount - COALESCE(d.booked_amount, 0)), 0) AS refunds
-    INTO v_toast
-  FROM get_toast_refund_differences(p_restaurant_id, '-infinity', 'infinity') d WHERE d.problem = 'booked_amount';
+  SELECT count(*) INTO v_toast
+  FROM get_toast_refund_differences(p_restaurant_id, p_from, 'infinity') d WHERE d.problem = 'booked_amount';
+
+  v_before := pos_import_totals(p_restaurant_id, p_from);
+  BEGIN
+    -- The rollup needs an active connection.
+    IF v_active THEN
+      UPDATE focus_connections SET check_rule_from = LEAST(check_rule_from, p_from)
+      WHERE restaurant_id = p_restaurant_id;
+      PERFORM _sync_focus_transactions_to_unified_sales_impl(p_restaurant_id, p_from, NULL);
+    END IF;
+    IF EXISTS (SELECT 1 FROM toast_orders WHERE restaurant_id = p_restaurant_id AND order_date >= p_from) THEN
+      PERFORM sync_toast_to_unified_sales(p_restaurant_id, p_from, CURRENT_DATE + 1);
+    END IF;
+    v_after := pos_import_totals(p_restaurant_id, p_from);
+    IF NOT COALESCE(p_confirm, false) THEN
+      RAISE EXCEPTION 'preview' USING ERRCODE = 'LGPRV';
+    END IF;
+  EXCEPTION WHEN SQLSTATE 'LGPRV' THEN
+    NULL;  -- The block is rolled back. v_after keeps its value.
+  END;
 
   v_result := jsonb_build_object(
-    'focus_checks', v_focus.n, 'focus_sales', v_focus.sales, 'focus_first_day', v_focus.first_day, 'focus_last_day', v_focus.last_day,
-    'toast_refunds', v_toast.n, 'toast_refund_total', v_toast.refunds, 'toast_first_day', v_toast.first_day, 'toast_last_day', v_toast.last_day,
-    'changed', COALESCE(p_confirm, false));
-  IF NOT COALESCE(p_confirm, false) THEN
-    RETURN v_result;
+    'focus_checks', v_focus, 'focus_connection_active', v_active,
+    'focus_no_close_times', focus_has_no_close_times(p_restaurant_id),
+    'toast_refunds', v_toast, 'from', p_from, 'changed', COALESCE(p_confirm, false),
+    'changes', (SELECT COALESCE(jsonb_object_agg(k, jsonb_build_object(
+                  'before', COALESCE(v_before->k, '0'), 'after', COALESCE(v_after->k, '0'))), '{}')
+                FROM jsonb_object_keys(v_before || v_after) k
+                WHERE v_before->k IS DISTINCT FROM v_after->k));
+  IF p_confirm THEN
+    PERFORM log_ledger_event(p_restaurant_id, 'import_repaired', 'unified_sales', NULL, NULL, v_result);
   END IF;
-
-  IF v_focus.n > 0 THEN
-    UPDATE focus_connections SET check_rule_from = '-infinity' WHERE restaurant_id = p_restaurant_id;
-    PERFORM _sync_focus_transactions_to_unified_sales_impl(p_restaurant_id, v_focus.first_day, v_focus.last_day);
-  END IF;
-  IF v_toast.n > 0 THEN
-    PERFORM sync_toast_to_unified_sales(p_restaurant_id, v_toast.first_day, v_toast.last_day);
-  END IF;
-  PERFORM log_ledger_event(p_restaurant_id, 'import_repaired', 'unified_sales', NULL, NULL, v_result);
   RETURN v_result;
 END $$;
 
+REVOKE ALL ON FUNCTION public.pos_import_totals(uuid, date) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.toast_order_service_charge(jsonb), public.is_driver_tip_item(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.toast_order_service_charge(jsonb), public.is_driver_tip_item(text) TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.get_focus_repeated_checks(uuid, date, date),
-  public.get_toast_refund_differences(uuid, date, date), public.repair_pos_import(uuid, boolean) FROM PUBLIC, anon;
+  public.get_toast_refund_differences(uuid, date, date), public.repair_pos_import(uuid, boolean, date) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_focus_repeated_checks(uuid, date, date),
-  public.get_toast_refund_differences(uuid, date, date), public.repair_pos_import(uuid, boolean) TO authenticated, service_role;
+  public.get_toast_refund_differences(uuid, date, date), public.repair_pos_import(uuid, boolean, date) TO authenticated, service_role;

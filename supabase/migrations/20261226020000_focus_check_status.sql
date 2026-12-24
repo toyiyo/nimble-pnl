@@ -6,6 +6,8 @@
 
 ALTER TABLE public.focus_orders
   ADD COLUMN station_opened_id text,
+  -- The time of the file that wrote the row. An older file never changes it.
+  ADD COLUMN feed_fetched_at timestamptz,
   -- counted:   the check is a sale of this day
   -- open:      it has no close time yet
   -- other_day: it closes on a different day, and the file of that day has it
@@ -40,6 +42,38 @@ REVOKE ALL ON public.focus_day_feeds FROM anon, authenticated;
 COMMENT ON TABLE public.focus_day_feeds IS
   'Only the import and the rollup use this table. No client reads it.';
 
+ALTER TABLE public.focus_order_items ADD COLUMN feed_fetched_at timestamptz;
+ALTER TABLE public.focus_payments    ADD COLUMN feed_fetched_at timestamptz;
+
+-- Two imports of one day can run at the same time. The last write wins without
+-- this rule, also when its file is older. Then a closed check can open again, and
+-- the fingerprint of the newer file stops each later import.
+CREATE FUNCTION public.focus_keep_newer_file()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_new timestamptz := COALESCE(to_jsonb(NEW)->>'feed_fetched_at', to_jsonb(NEW)->>'fetched_at')::timestamptz;
+  v_old timestamptz;
+BEGIN
+  IF v_new IS NULL THEN
+    RETURN NEW;
+  END IF;
+  IF TG_TABLE_NAME IN ('focus_order_items', 'focus_payments') THEN
+    SELECT feed_fetched_at INTO v_old FROM focus_orders
+    WHERE restaurant_id = NEW.restaurant_id AND business_date = NEW.business_date AND focus_check_id = NEW.focus_check_id;
+  ELSE
+    v_old := COALESCE(to_jsonb(OLD)->>'feed_fetched_at', to_jsonb(OLD)->>'fetched_at')::timestamptz;
+  END IF;
+  RETURN CASE WHEN v_new < v_old THEN NULL ELSE NEW END;
+END $$;
+CREATE TRIGGER focus_keep_newer_file BEFORE UPDATE ON public.focus_orders
+  FOR EACH ROW EXECUTE FUNCTION public.focus_keep_newer_file();
+CREATE TRIGGER focus_keep_newer_file BEFORE UPDATE ON public.focus_day_feeds
+  FOR EACH ROW EXECUTE FUNCTION public.focus_keep_newer_file();
+CREATE TRIGGER focus_keep_newer_file BEFORE INSERT OR UPDATE ON public.focus_order_items
+  FOR EACH ROW EXECUTE FUNCTION public.focus_keep_newer_file();
+CREATE TRIGGER focus_keep_newer_file BEFORE INSERT OR UPDATE ON public.focus_payments
+  FOR EACH ROW EXECUTE FUNCTION public.focus_keep_newer_file();
+
 CREATE FUNCTION public._focus_parse_local_ts(p_raw text)
 RETURNS timestamp LANGUAGE plpgsql IMMUTABLE STRICT SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
@@ -53,46 +87,75 @@ EXCEPTION WHEN OTHERS THEN
   RETURN NULL;  -- A bad value must not stop the sync
 END $$;
 
+-- True when no file of the store has a close time. Then "open" has no meaning.
+CREATE FUNCTION public.focus_has_no_close_times(p_restaurant_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT EXISTS (SELECT 1 FROM focus_orders WHERE restaurant_id = p_restaurant_id)
+     AND NOT EXISTS (SELECT 1 FROM focus_orders
+                     WHERE restaurant_id = p_restaurant_id AND btrim(closed_at_local) <> '');
+$$;
+
 -- The correct status of each check in a date range. It writes nothing.
+-- For a store with no close times, a check that repeats counts in its last file.
 CREATE FUNCTION public.focus_check_statuses(p_restaurant_id uuid, p_start date, p_end date)
 RETURNS TABLE (order_id uuid, business_date date, status text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  WITH checks AS (
+  WITH store AS MATERIALIZED (
+    SELECT focus_has_no_close_times(p_restaurant_id) AS no_close_times
+  ),
+  checks AS (
     SELECT fo.id, fo.business_date, fo.focus_check_id, fo.opened_at_local, fo.station_opened_id, fo.is_voided,
            NULLIF(btrim(fo.closed_at_local), '') AS closed_raw,
            _focus_parse_local_ts(btrim(fo.closed_at_local)) AS closed,
-           f.fetched_at IS NOT NULL AND NOT f.checks ? fo.focus_check_id AND fo.updated_at < f.fetched_at AS is_removed
-    FROM focus_orders fo
+           f.fetched_at IS NOT NULL AND NOT f.checks ? fo.focus_check_id AND COALESCE(fo.feed_fetched_at, fo.updated_at) < f.fetched_at AS is_removed
+    FROM focus_orders fo CROSS JOIN store
     LEFT JOIN focus_day_feeds f ON f.restaurant_id = fo.restaurant_id AND f.business_date = fo.business_date
     WHERE fo.restaurant_id = p_restaurant_id
       -- One more day on each side: a close after midnight can be in two files.
-      AND (p_start IS NULL OR fo.business_date >= p_start - 1)
-      AND (p_end   IS NULL OR fo.business_date <= p_end + 1)
+      AND (store.no_close_times
+        OR ((p_start IS NULL OR fo.business_date >= p_start - 1)
+        AND (p_end   IS NULL OR fo.business_date <= p_end + 1)))
   ),
   placed AS (
     SELECT c.*,
       CASE
         WHEN c.is_voided THEN 'counted'      -- The rollup writes the void marker
         WHEN c.is_removed THEN 'removed'
+        WHEN (SELECT no_close_times FROM store) THEN
+          CASE WHEN c.opened_at_local IS NULL OR row_number() OVER (
+              PARTITION BY c.is_voided, c.is_removed, c.focus_check_id, c.opened_at_local
+              ORDER BY c.business_date DESC) = 1
+            THEN 'counted' ELSE 'duplicate' END
         WHEN c.closed_raw IS NULL THEN 'open'
         WHEN c.closed IS NULL THEN 'counted' -- Closed, but the time is not readable
         WHEN c.closed::date = c.business_date
-          OR (c.closed::date = c.business_date + 1 AND c.closed::time < '12:00') THEN 'counted'
+          OR (c.closed::date = c.business_date + 1 AND (c.closed::time < '12:00'
+            -- The next file is there and does not have the check: do not lose it.
+            OR (c.business_date + 1 IN (SELECT k.business_date FROM checks k)
+              AND (c.opened_at_local, c.closed_raw, c.business_date + 1) NOT IN (
+                SELECT k.opened_at_local, k.closed_raw, k.business_date FROM checks k
+                WHERE k.opened_at_local IS NOT NULL AND k.closed_raw IS NOT NULL)))) THEN 'counted'
         ELSE 'other_day' END AS status
     FROM checks c
   )
+  SELECT r.id, r.business_date, r.final FROM (
   SELECT p.id, p.business_date,
-    CASE WHEN p.status = 'counted' AND NOT p.is_voided AND EXISTS (
-      SELECT 1 FROM placed o
-      WHERE o.status = 'counted' AND NOT o.is_voided
-        AND o.focus_check_id = p.focus_check_id AND o.opened_at_local = p.opened_at_local
-        AND (o.station_opened_id = p.station_opened_id) IS NOT FALSE
-        -- A close before 06:00 counts in the earlier file. A later close counts
-        -- in the file of its own date.
-        AND o.business_date = p.business_date + CASE WHEN p.closed::time < '06:00' THEN -1 ELSE 1 END
-    ) THEN 'duplicate' ELSE p.status END
-  FROM placed p
-  WHERE (p_start IS NULL OR p.business_date >= p_start) AND (p_end IS NULL OR p.business_date <= p_end);
+    -- Two files next to each other with the same open time and close time hold the
+    -- same check, also when Focus gave it a new ID. A close before 06:00 counts in
+    -- the earlier file. A later close counts in the file of its own date.
+    CASE WHEN p.status = 'counted' AND NOT p.is_voided AND p.closed IS NOT NULL
+          AND count(*) FILTER (WHERE p.status = 'counted' AND NOT p.is_voided) OVER (
+            PARTITION BY p.opened_at_local, p.closed ORDER BY p.business_date
+            RANGE BETWEEN interval '1 day' PRECEDING AND interval '1 day' PRECEDING) > 0
+          AND p.closed::time < '06:00' THEN 'duplicate'
+         WHEN p.status = 'counted' AND NOT p.is_voided AND p.closed IS NOT NULL
+          AND count(*) FILTER (WHERE p.status = 'counted' AND NOT p.is_voided) OVER (
+            PARTITION BY p.opened_at_local, p.closed ORDER BY p.business_date
+            RANGE BETWEEN interval '1 day' FOLLOWING AND interval '1 day' FOLLOWING) > 0
+          AND p.closed::time >= '06:00' THEN 'duplicate'
+         ELSE p.status END AS final
+  FROM placed p) r
+  WHERE (p_start IS NULL OR r.business_date >= p_start) AND (p_end IS NULL OR r.business_date <= p_end);
 $$;
 
 -- Delete the old lines of each file, and set the status of each check. The range
@@ -100,21 +163,33 @@ $$;
 CREATE FUNCTION public.focus_refresh_check_status(p_restaurant_id uuid, p_start date, p_end date)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
+  v_rule  date;
   v_start date;
   v_end   date := COALESCE(p_end + 1, 'infinity');
 BEGIN
-  SELECT GREATEST(COALESCE(p_start - 1, '-infinity'), max(check_rule_from)) INTO v_start
+  SELECT max(check_rule_from) INTO v_rule
   FROM focus_connections WHERE restaurant_id = p_restaurant_id AND is_active;
+  v_start := GREATEST(COALESCE(p_start - 1, '-infinity'), v_rule);
+  IF focus_has_no_close_times(p_restaurant_id) THEN
+    -- A new file can change the row of a much older file.
+    v_start := v_rule;
+    v_end   := 'infinity';
+  ELSE
+    -- After the first close time of a store, its earlier open checks must change.
+    SELECT LEAST(v_start, min(business_date)) INTO v_start FROM focus_orders
+    WHERE restaurant_id = p_restaurant_id AND business_date >= v_rule
+      AND check_status = 'counted' AND NOT is_voided AND COALESCE(btrim(closed_at_local), '') = '';
+  END IF;
 
   DELETE FROM focus_order_items i USING focus_day_feeds f
   WHERE f.restaurant_id = p_restaurant_id AND f.business_date BETWEEN v_start AND v_end
     AND i.restaurant_id = f.restaurant_id AND i.business_date = f.business_date
-    AND f.checks ? i.focus_check_id AND i.updated_at < f.fetched_at
+    AND f.checks ? i.focus_check_id AND COALESCE(i.feed_fetched_at, i.updated_at) < f.fetched_at
     AND NOT f.checks->i.focus_check_id->'items' ? i.item_key;
   DELETE FROM focus_payments p USING focus_day_feeds f
   WHERE f.restaurant_id = p_restaurant_id AND f.business_date BETWEEN v_start AND v_end
     AND p.restaurant_id = f.restaurant_id AND p.business_date = f.business_date
-    AND f.checks ? p.focus_check_id AND p.updated_at < f.fetched_at
+    AND f.checks ? p.focus_check_id AND COALESCE(p.feed_fetched_at, p.updated_at) < f.fetched_at
     AND NOT f.checks->p.focus_check_id->'payments' ? p.payment_key;
 
   UPDATE focus_orders fo SET check_status = s.status, check_status_at = clock_timestamp()
@@ -201,5 +276,6 @@ BEGIN
   END LOOP;
 END $$;
 
-REVOKE ALL ON FUNCTION public._focus_parse_local_ts(text), public.focus_check_statuses(uuid, date, date),
+REVOKE ALL ON FUNCTION public.focus_has_no_close_times(uuid), public._focus_parse_local_ts(text), public.focus_check_statuses(uuid, date, date),
+  public.focus_keep_newer_file(),
   public.focus_refresh_check_status(uuid, date, date) FROM PUBLIC, anon, authenticated;

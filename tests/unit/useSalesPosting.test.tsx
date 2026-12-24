@@ -98,4 +98,12 @@ describe('useSalesPostingActions', () => {
       p_restaurant_id: 'r1', p_pos_source: 'shift4', p_is_on: false,
     });
   });
+
+  it('confirms the match of one deposit and returns its status', async () => {
+    rpc.mockResolvedValue({ data: 'posted', error: null });
+    const { result } = renderHook(() => useSalesPostingActions('r1'), { wrapper });
+    act(() => result.current.confirmDepositMatch.mutate('t1'));
+    await waitFor(() => expect(result.current.confirmDepositMatch.data).toBe('posted'));
+    expect(rpc).toHaveBeenCalledWith('confirm_card_deposit_match', { p_restaurant_id: 'r1', p_transaction_id: 't1' });
+  });
 });

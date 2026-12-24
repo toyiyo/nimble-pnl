@@ -18,6 +18,7 @@ interface DepositsTabProps {
   canEdit: boolean;
   isPosting: boolean;
   onPost: (transactionIds: string[]) => void;
+  onConfirmMatch: (transactionId: string) => void;
 }
 
 /** The lists stop at 90 rows. Tell the person when more rows exist. */
@@ -38,9 +39,9 @@ function amountsOf(row: CheckRow): string | null {
   return row.posted_amount === null ? expected : `Posted: ${formatCurrency(row.posted_amount)}. ${expected}`;
 }
 
-type DepositsToCheckProps = Pick<DepositsTabProps, 'canEdit' | 'isPosting' | 'onPost'> & { rows: CheckRow[] };
+type DepositsToCheckProps = Pick<DepositsTabProps, 'canEdit' | 'isPosting' | 'onPost' | 'onConfirmMatch'> & { rows: CheckRow[] };
 
-function DepositsToCheck({ rows, canEdit, isPosting, onPost }: Readonly<DepositsToCheckProps>) {
+function DepositsToCheck({ rows, canEdit, isPosting, onPost, onConfirmMatch }: Readonly<DepositsToCheckProps>) {
   if (rows.length === 0) return null;
   return (
     <section aria-labelledby="deposits-to-check" className="space-y-2">
@@ -68,6 +69,17 @@ function DepositsToCheck({ rows, canEdit, isPosting, onPost }: Readonly<Deposits
                   Use as card payout
                 </Button>
               )}
+              {canEdit && row.reason === 'suggested' && (
+                <Button
+                  variant="outline"
+                  className="h-9 px-4 rounded-lg text-[13px] font-medium"
+                  disabled={isPosting}
+                  onClick={() => onConfirmMatch(row.bank_transaction_id)}
+                  aria-label={`Confirm the match of ${row.description} of ${row.entry_day}`}
+                >
+                  Confirm match
+                </Button>
+              )}
             </div>
           </li>
         ))}
@@ -77,8 +89,16 @@ function DepositsToCheck({ rows, canEdit, isPosting, onPost }: Readonly<Deposits
   );
 }
 
-export function DepositsTab({ deposits, toCheck, canEdit, isPosting, onPost }: Readonly<DepositsTabProps>) {
-  const toCheckList = <DepositsToCheck rows={toCheck} canEdit={canEdit} isPosting={isPosting} onPost={onPost} />;
+export function DepositsTab({ deposits, toCheck, canEdit, isPosting, onPost, onConfirmMatch }: Readonly<DepositsTabProps>) {
+  const toCheckList = (
+    <DepositsToCheck
+      rows={toCheck}
+      canEdit={canEdit}
+      isPosting={isPosting}
+      onPost={onPost}
+      onConfirmMatch={onConfirmMatch}
+    />
+  );
 
   if (deposits.length === 0) {
     if (toCheck.length > 0) return toCheckList;

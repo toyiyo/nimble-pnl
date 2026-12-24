@@ -76,7 +76,7 @@ export const DEPOSIT_REASON_LABELS: Record<string, string> = {
   person_cleared: 'A person cleared its category, so it does not post again',
   source_off: 'Its register is off, or the sales day waits for your choice of the register',
   before_start: 'It pays for days before the start date. Choose its category on the Banks page',
-  suggested: 'More than one match is possible. Confirm one in Deposit Match',
+  suggested: 'More than one match is possible. Confirm it only if this deposit pays for that sales day',
   closed_month: 'It waits, because its month is closed',
   crosses_start: 'It also pays for days before the start date. Split it on the Banks page',
   check_fee: 'The fee is outside the limits of the rule',

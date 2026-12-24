@@ -105,6 +105,11 @@ export default function SalesPosting() {
       onSuccess: (rows) => toast({ title: rows.map((row) => DEPOSIT_STATUS_LABELS[row.status] ?? row.status).join(', ') }),
     });
 
+  const confirmDepositMatch = (id: string) =>
+    actions.confirmDepositMatch.mutate(id, {
+      onSuccess: (status) => toast({ title: DEPOSIT_STATUS_LABELS[status] ?? status }),
+    });
+
   const settingsForm = (
     <SettingsForm
       key={`${restaurantId}:${settings.data?.start_date ?? 'new'}`}
@@ -216,8 +221,9 @@ export default function SalesPosting() {
                   deposits={deposits.data ?? []}
                   toCheck={toCheck.data ?? []}
                   canEdit={canPost}
-                  isPosting={actions.postDeposits.isPending}
+                  isPosting={actions.postDeposits.isPending || actions.confirmDepositMatch.isPending}
                   onPost={postDeposits}
+                  onConfirmMatch={confirmDepositMatch}
                 />
               </TabState>
             )}

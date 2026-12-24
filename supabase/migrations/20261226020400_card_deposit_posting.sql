@@ -428,6 +428,43 @@ BEGIN
   PERFORM refresh_card_deposit_balances(v_ids);
 END $$;
 
+-- The person confirms the match that the refresh suggested, and the deposit posts.
+-- The link becomes manual, so a later refresh keeps it. A group of days and deposits
+-- is one suggestion, so all its links become confirmed.
+CREATE FUNCTION public.confirm_card_deposit_match(p_restaurant_id uuid, p_transaction_id uuid)
+RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_links uuid[];
+  v_first date;
+  v_last  date;
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id);
+  PERFORM ledger_assert_access(p_restaurant_id, 'edit:banking');
+  BEGIN
+    PERFORM set_config('lock_timeout', '3s', true);
+    PERFORM pg_advisory_xact_lock(deposit_match_lock_key(p_restaurant_id));
+    PERFORM set_config('lock_timeout', '0', true);
+  EXCEPTION WHEN lock_not_available THEN
+    RAISE EXCEPTION 'The deposit match is busy. Try again in one minute';
+  END;
+
+  WITH RECURSIVE part AS (
+    SELECT l.id, l.item_id, l.bank_transaction_id FROM deposit_match_links l
+    WHERE l.restaurant_id = p_restaurant_id AND l.bank_transaction_id = p_transaction_id AND l.state = 'suggested'
+    UNION
+    SELECT o.id, o.item_id, o.bank_transaction_id FROM part p
+    JOIN deposit_match_links o ON o.state = 'suggested' AND (o.item_id = p.item_id OR o.bank_transaction_id = p.bank_transaction_id)
+  )
+  SELECT array_agg(p.id), min(i.business_date), max(i.business_date) INTO v_links, v_first, v_last
+  FROM part p JOIN deposit_match_items i ON i.id = p.item_id;
+  IF v_links IS NOT NULL THEN
+    UPDATE deposit_match_links SET state = 'confirmed', method = 'manual' WHERE id = ANY (v_links);
+    -- The refresh sets the received amount and the fee of these days.
+    PERFORM refresh_deposit_matches(p_restaurant_id, v_first, v_last);
+  END IF;
+  RETURN (SELECT c.status FROM post_card_deposits(p_restaurant_id, ARRAY[p_transaction_id]) c);
+END $$;
+
 -- The cron job. It posts a matched deposit that has no category, or the category of
 -- a rule. It corrects or reverses a deposit of this package when the amounts changed.
 CREATE FUNCTION public.post_due_card_deposits(p_limit integer DEFAULT 100)
@@ -570,9 +607,10 @@ BEGIN
     FROM lines x
   )
   SELECT x.id, bank_txn_entry_day(x.transaction_date, x.timezone), x.description, x.amount, x.why,
-         (SELECT sum(y.credit) FROM jsonb_to_recordset(x.lines) AS y(kind text, credit numeric) WHERE y.kind = 'card'),
+         -- A person can clear the category before the job reads the row again.
+         (SELECT sum(y.credit) FROM jsonb_to_recordset(CASE WHEN x.is_set THEN x.lines END) AS y(kind text, credit numeric) WHERE y.kind = 'card'),
          (SELECT sum(i.expected_amount) FROM deposit_match_items i
-          WHERE i.id IN (SELECT l.item_id FROM deposit_match_links l WHERE l.bank_transaction_id = x.id AND l.state = 'confirmed'
+          WHERE i.id IN (SELECT l.item_id FROM deposit_match_links l WHERE l.bank_transaction_id = x.id AND (l.state = 'confirmed' OR NOT x.is_confirmed)
                          UNION SELECT k::uuid FROM jsonb_object_keys(COALESCE(x.fees, '{}')) k)),
          (x.plan->>'before_start_amount')::numeric, count(*) OVER ()
   FROM reasons x WHERE x.why IS NOT NULL
@@ -948,12 +986,12 @@ BEGIN
   FOR f IN SELECT p.oid::regprocedure AS sig, p.proname FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
              'deposit_match_lock_key', 'card_deposit_is_frozen', 'card_deposit_lines', 'card_deposit_amounts', 'card_deposit_plan', 'mark_card_deposit_check', 'mark_deposits_of_closed_month', 'deposit_match_expected', 'card_deposit_set_by_rule', '_post_card_deposit',
-             'keep_posted_deposit_links', 'bank_line_waits_for_deposit', 'get_card_deposits_to_check', 'refresh_card_deposit_balances', 'refresh_due_deposit_matches', 'post_card_deposits', 'post_due_card_deposits',
+             'confirm_card_deposit_match', 'keep_posted_deposit_links', 'bank_line_waits_for_deposit', 'get_card_deposits_to_check', 'refresh_card_deposit_balances', 'refresh_due_deposit_matches', 'post_card_deposits', 'post_due_card_deposits',
              'get_deposits_categorized_as_sales')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f.sig);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f.sig);
-    IF f.proname IN ('post_card_deposits', 'get_deposits_categorized_as_sales', 'get_card_deposits_to_check') THEN
+    IF f.proname IN ('post_card_deposits', 'confirm_card_deposit_match', 'get_deposits_categorized_as_sales', 'get_card_deposits_to_check') THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', f.sig);
     END IF;
   END LOOP;

@@ -313,6 +313,19 @@ export function useSalesPostingActions(restaurantId: string | null) {
     ...options,
   });
 
+  const confirmDepositMatch = useMutation({
+    mutationFn: async (transactionId: string) => {
+      const { data, error } = await supabase.rpc('confirm_card_deposit_match', {
+        p_restaurant_id: restaurantId!,
+        p_transaction_id: transactionId,
+      });
+      if (error) throw error;
+      await queryClient.invalidateQueries({ queryKey: ['deposit-match'] });
+      return data;
+    },
+    ...options,
+  });
+
   const postDeposits = useMutation({
     mutationFn: async (transactionIds: string[]) => {
       const { data, error } = await supabase.rpc('post_card_deposits', {
@@ -325,5 +338,5 @@ export function useSalesPostingActions(restaurantId: string | null) {
     ...options,
   });
 
-  return { saveSettings, saveSource, saveAccounts, addAccount, saveTenderKind, postDays, approveDay, acceptAddedSales, retireGiftCardAccount, postDeposits };
+  return { saveSettings, saveSource, saveAccounts, addAccount, saveTenderKind, postDays, approveDay, acceptAddedSales, retireGiftCardAccount, confirmDepositMatch, postDeposits };
 }

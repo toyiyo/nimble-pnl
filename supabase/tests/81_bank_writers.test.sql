@@ -1,7 +1,7 @@
 -- Tests for each function that posts a bank line.
 -- Design: docs/accounting/packages/01-ledger.md. Invented data only.
 BEGIN;
-SELECT plan(79);
+SELECT plan(75);
 SET LOCAL role TO postgres;
 -- u('101') is the test id 8a000000-0000-0000-0000-000000000101.
 CREATE FUNCTION pg_temp.u(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$

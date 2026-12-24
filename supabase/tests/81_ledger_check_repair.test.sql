@@ -1,7 +1,7 @@
 -- Tests for the ledger check and the repair.
 -- Design: docs/accounting/packages/01-ledger.md. Invented data only.
 BEGIN;
-SELECT plan(30);
+SELECT plan(27);
 SET LOCAL role TO postgres;
 -- u('101') is the test id 8e000000-0000-0000-0000-000000000101.
 CREATE FUNCTION pg_temp.u(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$

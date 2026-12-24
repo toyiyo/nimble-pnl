@@ -210,4 +210,6 @@ dev-tools/accounting-db.sh test 'roles_*'  0 of 3 files pass (the new counts of 
 npx vitest run (13 files)                  Test Files 8 failed | 5 passed, Tests 12 failed | 274 passed
 ```
 
-@@STATE@@
+## 6. State on the combined branch
+
+The last full runs are in progress. The next commit adds their output.

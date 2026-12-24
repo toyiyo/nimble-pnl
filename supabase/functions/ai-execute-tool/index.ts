@@ -63,6 +63,7 @@ import {
   redactTimePunchShifts,
 } from "../_shared/payHidden.ts";
 import { fetchNetSales, sumMonthlyFoodCost } from "../_shared/financialAggregates.ts";
+import { addTransactionSegments, buildSegmentIncomeStatement } from "../_shared/accounting/segments.ts";
 import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
 import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, normalizeAccountType, resolveCategoryRef, type CategoryRow } from "../_shared/categoryLookup.ts";
 import type { LaborEmployee } from "../_shared/labor/types.ts";
@@ -1038,7 +1039,7 @@ async function executeGetBankTransactions(
             }
           : {}),
       },
-      transactions: transactions?.map((t: any) => ({
+      transactions: await addTransactionSegments(supabase, restaurantId, (transactions ?? []).map((t: any) => ({
         id: t.id,
         date: t.transaction_date,
         amount: t.amount,
@@ -1048,7 +1049,7 @@ async function executeGetBankTransactions(
         category: t.category?.account_name || 'Uncategorized',
         is_categorized: t.is_categorized,
         ai_confidence: t.ai_confidence,
-      })) || [],
+      }))),
     },
     evidence: [
       { table: 'bank_transactions', summary: `${transactions?.length || 0} transactions from ${start_date} to ${end_date}` },
@@ -1069,6 +1070,13 @@ async function executeGetFinancialStatement(
   try {
     switch (statement_type) {
       case 'income_statement': {
+        if (args.by_brand === true) {
+          return {
+            ok: true,
+            data: await buildSegmentIncomeStatement(supabase, restaurantId, start_date, end_date),
+            evidence: [{ table: 'journal_entry_lines', summary: `Income statement by brand ${start_date} to ${end_date}` }],
+          };
+        }
         // Net sales for the period (gross - discounts - refunds), from the shared RPC.
         const salesTotals = await fetchNetSales(supabase, restaurantId, start_date, end_date);
         const revenue = salesTotals.net;

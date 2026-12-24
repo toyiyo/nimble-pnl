@@ -79,7 +79,7 @@ export const DEPOSIT_REASON_LABELS: Record<string, string> = {
   before_start: 'It pays for days before the start date. Choose its category on the Banks page',
   suggested: 'More than one match is possible. Confirm it only if this deposit pays for that sales day',
   closed_month: 'It waits, because its month is closed',
-  crosses_start: 'It also pays for days before the start date. Split it on the Banks page',
+  crosses_start: 'A part of it belongs to days before the start date. Choose its category on the Banks page',
   check_fee: 'The fee is outside the limits of the rule',
   check_match: 'The match does not cover the full deposit',
   no_account: 'Choose the card accounts first',

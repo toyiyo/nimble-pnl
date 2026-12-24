@@ -1,6 +1,6 @@
 -- Payroll bank match. Criteria: docs/accounting/packages/07-payroll.md. Invented data only.
 BEGIN;
-SELECT plan(38);
+SELECT plan(48);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -32,9 +32,21 @@ INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, 
 CREATE FUNCTION pg_temp.payroll(p_from date DEFAULT '2026-03-02', p_to date DEFAULT '2026-03-15',
                                 p_check date DEFAULT '2026-03-20') RETURNS jsonb LANGUAGE sql AS $$
   SELECT jsonb_build_object('provider','gusto','run_type','regular',
-    'period_start',p_from,'period_end',p_to,'check_date',p_check,'departments',
+    'period_start',p_from,'period_end',p_to,'check_date',p_check,
+    'totals', '{"wages":{"regular":1500,"overtime":100},"paycheck_tips":300,"cash_tips":40,"employer_taxes":150,"employee_taxes":350,"deductions":50,"reimbursements":20,"net_pay":1520}'::jsonb,
+    'departments',
     '[{"department":"Kitchen","wages":{"regular":1000,"overtime":100},"employer_taxes":90,"employee_taxes":200,"deductions":50,"net_pay":850},
       {"department":"Front","wages":{"regular":500},"paycheck_tips":300,"cash_tips":40,"employer_taxes":60,"employee_taxes":150,"reimbursements":20,"net_pay":670}]'::jsonb) $$;
+-- The same payroll with Kitchen overtime 150 and net pay 900.
+CREATE FUNCTION pg_temp.fixed() RETURNS jsonb LANGUAGE sql AS $$
+  SELECT pg_temp.payroll() || jsonb_build_object(
+    'totals', pg_temp.payroll()->'totals' || '{"wages":{"regular":1500,"overtime":150},"net_pay":1570}',
+    'departments', jsonb_set(jsonb_set(pg_temp.payroll()->'departments', '{0,wages,overtime}', '150'), '{0,net_pay}', '900')) $$;
+-- A payroll with totals only.
+CREATE FUNCTION pg_temp.plain(p_wages numeric, p_from date, p_to date, p_check date, p_more jsonb DEFAULT '{}') RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('provider','gusto','run_type','regular','period_start',p_from,'period_end',p_to,'check_date',p_check,
+    'totals', jsonb_build_object('wages', jsonb_build_object('regular', p_wages), 'employer_taxes', p_wages / 10,
+                                 'employee_taxes', p_wages / 5, 'net_pay', p_wages * 4 / 5)) || p_more $$;
 -- Debits less credits for one role.
 CREATE FUNCTION pg_temp.bal(p_role text) RETURNS numeric LANGUAGE sql AS $$
   SELECT COALESCE(sum(l.debit_amount - l.credit_amount), 0) FROM journal_entry_lines l
@@ -62,7 +74,7 @@ CREATE FUNCTION pg_temp.a(k1 text, a1 numeric, k2 text DEFAULT NULL, a2 numeric 
   SELECT jsonb_agg(jsonb_build_object('payroll_import_id', pg_temp.imp(), 'kind', k, 'amount', a))
   FROM (VALUES (k1,a1),(k2,a2)) x(k,a) WHERE k IS NOT NULL $$;
 CREATE FUNCTION pg_temp.open() RETURNS numeric[] LANGUAGE sql AS $$
-  SELECT array[net_pay_open, taxes_open, deductions_open] FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') LIMIT 1 $$;
+  SELECT array[net_pay_open, taxes_open, deductions_open] FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE id = pg_temp.imp() $$;
 
 SELECT is(pg_temp.open(), array[1520.00,500.00,50.00], 'all amounts are open after the import');
 SELECT is((SELECT array_agg(kinds::text ORDER BY kinds::text) FROM suggest_payroll_withdrawals(pg_temp.imp()) WHERE kinds IS NOT NULL), array['{net_pay,taxes}','{taxes}'], 'the lines with an exact amount have a suggestion');
@@ -94,8 +106,40 @@ SELECT is(pg_temp.open(), array[520.00,500.00,50.00], 'a match does not count af
 SELECT lives_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('d3'), pg_temp.a('net_pay',520))$$, 'the line can match again');
 
 -- a corrected payroll after the match
-SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', jsonb_set(jsonb_set(pg_temp.payroll(), '{departments,0,wages,overtime}', '150'), '{departments,0,net_pay}', '900'), 1)->>'action', 'replaced', 'a matched payroll can be corrected');
+SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.fixed(), 1)->>'action', 'replaced', 'a matched payroll can be corrected');
 SELECT is(pg_temp.open(), array[50.00,500.00,50.00], 'the difference is open');
+
+-- a paper check: net pay 160, with 60 on a check
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(200,'2026-04-01','2026-04-14','2026-04-17','{"check_amount":60}'));
+CREATE FUNCTION pg_temp.imp2(p_check date) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM payroll_imports WHERE check_date = p_check AND restaurant_id = '87000000-0000-0000-0000-0000000000a1' $$;
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount)
+SELECT ('87000000-0000-0000-0000-0000000000' || k)::uuid, '87000000-0000-0000-0000-0000000000a1', '87000000-0000-0000-0000-0000000000c1', 'pay_' || k, d::timestamptz, n, a
+FROM (VALUES ('e1','2026-04-15 12:00+00','GUSTO NET TEST',-100.00), ('e2','2026-04-15 12:00+00','GUSTO TAX TEST',-60.00),
+             ('e3','2026-05-12 12:00+00','CHECK TEST',-45.00), ('e4','2026-05-12 12:00+00','CHECK TEST',-15.00),
+             ('e5','2026-04-29 12:00+00','GUSTO REFUND TEST',80.00), ('e6','2026-07-01 12:00+00','GUSTO TEST',-240.00)) x(k,d,n,a);
+SELECT is((SELECT array_agg(right(bank_transaction_id::text, 2) || kinds::text ORDER BY bank_transaction_id) FROM suggest_payroll_withdrawals(pg_temp.imp2('2026-04-17')) WHERE kinds IS NOT NULL AND description LIKE '%TEST'), array['e1{net_pay}','e2{taxes}'], 'the NET line pays the direct deposits only');
+SELECT ok(EXISTS (SELECT 1 FROM suggest_payroll_withdrawals(pg_temp.imp2('2026-04-17')) WHERE bank_transaction_id = pg_temp.t('e3')), 'a check that clears later is in the list');
+CREATE FUNCTION pg_temp.b(p uuid, k text, a numeric) RETURNS jsonb LANGUAGE sql AS $$ SELECT jsonb_build_array(jsonb_build_object('payroll_import_id', p, 'kind', k, 'amount', a)) $$;
+SELECT match_payroll_bank_transaction(pg_temp.t('e1'), pg_temp.b(pg_temp.imp2('2026-04-17'), 'net_pay', 100));
+SELECT is((SELECT paper_checks_open FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE id=pg_temp.imp2('2026-04-17')), 60.00, 'the check stays open after the NET line');
+SELECT match_payroll_bank_transaction(pg_temp.t('e3'), pg_temp.b(pg_temp.imp2('2026-04-17'), 'paper_checks', 45));
+SELECT match_payroll_bank_transaction(pg_temp.t('e4'), pg_temp.b(pg_temp.imp2('2026-04-17'), 'paper_checks', 15));
+SELECT is((SELECT array[net_pay_open, paper_checks_open] FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE id=pg_temp.imp2('2026-04-17')), array[0.00,0.00], 'the check lines clear the paper checks');
+
+-- a negative payroll gets a deposit
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(-100,'2026-04-15','2026-04-28','2026-05-01','{"run_type":"correction"}'));
+SELECT is((SELECT kinds FROM suggest_payroll_withdrawals(pg_temp.imp2('2026-05-01')) WHERE bank_transaction_id=pg_temp.t('e5')), array['net_pay'], 'a refund has a suggestion');
+SELECT lives_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('e5'), pg_temp.b(pg_temp.imp2('2026-05-01'), 'net_pay', 80))$$, 'a deposit clears a negative payroll');
+SELECT is((SELECT net_pay_open FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE id=pg_temp.imp2('2026-05-01')), 0.00, 'the refund clears to zero');
+
+-- one line for two payrolls
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(100,'2026-06-01','2026-06-14','2026-07-01'));
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(200,'2026-06-01','2026-06-14','2026-07-02','{"run_type":"bonus"}'));
+SELECT lives_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('e6'), pg_temp.b(pg_temp.imp2('2026-07-01'), 'net_pay', 80) || pg_temp.b(pg_temp.imp2('2026-07-02'), 'net_pay', 160))$$, 'one line pays two payrolls');
+SELECT throws_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('d4'), '[{"payroll_import_id":"Zelda Quill","kind":"taxes","amount":500}]')$$, 'LG001', 'A match needs a payroll, a kind and an amount for each part', 'a bad id is refused, and the message has no value');
+UPDATE fiscal_periods SET period_start='2026-03-01', period_end='2026-03-31' WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1';
+SELECT throws_ok($$SELECT unmatch_payroll_bank_transaction(pg_temp.t('d2'), 'x')$$, 'LG002', NULL, 'a closed month refuses an unmatch');
+UPDATE fiscal_periods SET period_start='2020-01-01', period_end='2020-01-31' WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1';
 
 -- bad matches
 SELECT throws_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('d4'), pg_temp.a('taxes',499))$$, 'LG001', NULL, 'the amounts must add up to the bank line');

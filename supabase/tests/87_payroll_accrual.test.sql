@@ -1,6 +1,6 @@
 -- Month end payroll entry. Criteria: docs/accounting/packages/07-payroll.md. Invented data only.
 BEGIN;
-SELECT plan(32);
+SELECT plan(37);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -32,9 +32,21 @@ INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, 
 CREATE FUNCTION pg_temp.payroll(p_from date DEFAULT '2026-03-02', p_to date DEFAULT '2026-03-15',
                                 p_check date DEFAULT '2026-03-20') RETURNS jsonb LANGUAGE sql AS $$
   SELECT jsonb_build_object('provider','gusto','run_type','regular',
-    'period_start',p_from,'period_end',p_to,'check_date',p_check,'departments',
+    'period_start',p_from,'period_end',p_to,'check_date',p_check,
+    'totals', '{"wages":{"regular":1500,"overtime":100},"paycheck_tips":300,"cash_tips":40,"employer_taxes":150,"employee_taxes":350,"deductions":50,"reimbursements":20,"net_pay":1520}'::jsonb,
+    'departments',
     '[{"department":"Kitchen","wages":{"regular":1000,"overtime":100},"employer_taxes":90,"employee_taxes":200,"deductions":50,"net_pay":850},
       {"department":"Front","wages":{"regular":500},"paycheck_tips":300,"cash_tips":40,"employer_taxes":60,"employee_taxes":150,"reimbursements":20,"net_pay":670}]'::jsonb) $$;
+-- The same payroll with Kitchen overtime 150 and net pay 900.
+CREATE FUNCTION pg_temp.fixed() RETURNS jsonb LANGUAGE sql AS $$
+  SELECT pg_temp.payroll() || jsonb_build_object(
+    'totals', pg_temp.payroll()->'totals' || '{"wages":{"regular":1500,"overtime":150},"net_pay":1570}',
+    'departments', jsonb_set(jsonb_set(pg_temp.payroll()->'departments', '{0,wages,overtime}', '150'), '{0,net_pay}', '900')) $$;
+-- A payroll with totals only.
+CREATE FUNCTION pg_temp.plain(p_wages numeric, p_from date, p_to date, p_check date, p_more jsonb DEFAULT '{}') RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('provider','gusto','run_type','regular','period_start',p_from,'period_end',p_to,'check_date',p_check,
+    'totals', jsonb_build_object('wages', jsonb_build_object('regular', p_wages), 'employer_taxes', p_wages / 10,
+                                 'employee_taxes', p_wages / 5, 'net_pay', p_wages * 4 / 5)) || p_more $$;
 -- Debits less credits for one role.
 CREATE FUNCTION pg_temp.bal(p_role text) RETURNS numeric LANGUAGE sql AS $$
   SELECT COALESCE(sum(l.debit_amount - l.credit_amount), 0) FROM journal_entry_lines l
@@ -66,13 +78,26 @@ SELECT is(post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-
 SELECT is(post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-01', '[{"department":"Kitchen","wages":800,"employer_taxes":80}]')->>'action', 'replaced', 'the user can change the amounts');
 SELECT is((SELECT sum(l.credit_amount) FROM journal_entry_lines l JOIN journal_entries e ON e.id=l.journal_entry_id WHERE e.reference_type='payroll_accrual' AND e.restaurant_id='87000000-0000-0000-0000-0000000000a1' AND e.reversed_by_entry_id IS NULL AND e.reverses_entry_id IS NULL), 880.00, 'the active entry has the new amounts');
 
--- a payroll that crosses the month end: 16 of its 21 days are in March.
-SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', jsonb_set(pg_temp.payroll('2026-03-16','2026-04-05','2026-04-10'), '{departments}', '[{"department":"Kitchen","wages":{"regular":2100},"employer_taxes":210,"employee_taxes":100,"net_pay":2000}]'));
+SELECT is(get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10')->'posted_departments', '[{"department":"Kitchen","wages":800,"employer_taxes":80}]'::jsonb, 'the estimate shows the amounts that are in the books');
+
+-- a payroll that crosses the month end: 16 of its 17 days are in March.
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1700,'2026-03-16','2026-04-01','2026-04-10','{"departments":[{"department":"Kitchen","wages":{"regular":1700},"employer_taxes":170,"employee_taxes":340,"net_pay":1360}]}'));
 SELECT is(get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10')->'departments', '[{"department":"Kitchen","wages":1600,"employer_taxes":160}]'::jsonb, 'a payroll that crosses the month end gives the estimate');
 SELECT ok((get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10')->>'posted')::boolean, 'the estimate says that an entry exists');
 
 SELECT lives_ok($$SELECT reverse_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10', 'Not necessary')$$, 'the month end entry can be undone');
 SELECT is((SELECT count(*)::int FROM journal_entries WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1' AND reference_type LIKE 'payroll_accrual%' AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL), 0, 'the undo reverses both entries');
+
+-- two pay schedules: 14 days to 2026-08-16 (15 days open) and 16 days to 2026-08-16.
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1400,'2026-08-03','2026-08-16','2026-08-21'));
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(3200,'2026-08-01','2026-08-16','2026-08-22'));
+SELECT is((get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-08-10')->>'total')::numeric, 4950.00, 'the estimate uses the last payroll of each pay schedule');
+SELECT import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(1400,'2026-08-17','2026-08-30','2026-08-31'));
+SELECT is((get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-08-10')->>'total')::numeric, 110.00, 'a later payroll of about the same length replaces the older ones');
+SELECT is(get_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-12-10')->>'basis', 'stale', 'an old payroll gives no estimate');
+UPDATE fiscal_periods SET period_start='2026-03-01', period_end='2026-03-31' WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1';
+SELECT throws_ok($$SELECT reverse_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2026-03-10', 'x')$$, 'LG002', NULL, 'a closed month refuses the undo');
+UPDATE fiscal_periods SET period_start='2020-01-01', period_end='2020-01-31' WHERE restaurant_id='87000000-0000-0000-0000-0000000000a1';
 
 SELECT throws_ok($$SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2020-01-10', '[{"department":"Kitchen","wages":8,"employer_taxes":1}]')$$, 'LG002', NULL, 'a closed month refuses the entry');
 SELECT throws_ok($$SELECT post_payroll_accrual('87000000-0000-0000-0000-0000000000a1', '2019-12-10', '[{"department":"Kitchen","wages":8,"employer_taxes":1}]')$$, 'LG002', NULL, 'a closed next month refuses the entry');

@@ -39,7 +39,6 @@ const ALLOWLIST = new Set([
   'src/hooks/useBankTransactions.tsx',
   'src/hooks/useBreakEvenAnalysis.tsx',
   'src/hooks/useBulkPosSaleActions.tsx',
-  'src/hooks/useBulkTransactionActions.tsx',
   'src/hooks/useCashFlowInsights.tsx',
   'src/hooks/useConsumptionIntelligence.tsx',
   'src/hooks/useExpenseHealth.tsx',

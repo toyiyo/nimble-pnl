@@ -1,0 +1,126 @@
+-- Bank account links. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
+BEGIN;
+SELECT plan(25);
+SET LOCAL role TO postgres;
+
+INSERT INTO auth.users (id, email) VALUES
+  ('84000000-0000-0000-0000-000000000001', 'bank-owner@example.com'),
+  ('84000000-0000-0000-0000-000000000002', 'bank-outsider@example.com'),
+  ('84000000-0000-0000-0000-000000000003', 'bank-staff@example.com'),
+  ('84000000-0000-0000-0000-000000000004', 'bank-manager@example.com');
+INSERT INTO restaurants (id, name, timezone) VALUES
+  ('84000000-0000-0000-0000-0000000000a1', 'Bank Test A', 'America/Chicago'),
+  ('84000000-0000-0000-0000-0000000000b1', 'Bank Test B', 'America/Chicago');
+INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES
+  ('84000000-0000-0000-0000-000000000001', '84000000-0000-0000-0000-0000000000a1', 'owner'),
+  ('84000000-0000-0000-0000-000000000002', '84000000-0000-0000-0000-0000000000b1', 'owner'),
+  ('84000000-0000-0000-0000-000000000003', '84000000-0000-0000-0000-0000000000a1', 'staff'),
+  ('84000000-0000-0000-0000-000000000004', '84000000-0000-0000-0000-0000000000a1', 'manager')
+ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role;
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  ('84000000-0000-0000-0000-00000000ac00', '84000000-0000-0000-0000-0000000000a1', '1000', 'Cash', 'asset', 'cash', 'debit'),
+  ('84000000-0000-0000-0000-00000000ac01', '84000000-0000-0000-0000-0000000000a1', '1021', 'Test Checking', 'asset', 'cash', 'debit'),
+  ('84000000-0000-0000-0000-00000000ac02', '84000000-0000-0000-0000-0000000000a1', '1031', 'Test Savings', 'asset', 'cash', 'debit'),
+  ('84000000-0000-0000-0000-00000000ac03', '84000000-0000-0000-0000-0000000000a1', '2011', 'Test Card', 'liability', 'credit_card', 'credit'),
+  ('84000000-0000-0000-0000-00000000ac06', '84000000-0000-0000-0000-0000000000a1', '6000', 'Supplies', 'expense', 'operating_expenses', 'debit'),
+  ('84000000-0000-0000-0000-00000000ac07', '84000000-0000-0000-0000-0000000000a1', '6100', 'Repairs', 'expense', 'operating_expenses', 'debit'),
+  ('84000000-0000-0000-0000-00000000ac08', '84000000-0000-0000-0000-0000000000a1', '1050', 'Transfer Clearing Account', 'asset', 'cash', 'debit'),
+  ('84000000-0000-0000-0000-00000000ac09', '84000000-0000-0000-0000-0000000000a1', '3010', 'Inter-Account Transfer', 'equity', 'owners_equity', 'credit'),
+  ('84000000-0000-0000-0000-00000000bc01', '84000000-0000-0000-0000-0000000000b1', '1000', 'Cash', 'asset', 'cash', 'debit')
+ON CONFLICT (restaurant_id, account_code) DO NOTHING;
+INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
+  ('84000000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31', true, now());
+-- c1 checking, c2 savings, c3 card, c4 a disconnected row, c5 the shared PDF row
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, status) VALUES
+  ('84000000-0000-0000-0000-0000000000c1', '84000000-0000-0000-0000-0000000000a1', 'fa_84_1', 'Test Bank', '0001', 'connected'),
+  ('84000000-0000-0000-0000-0000000000c2', '84000000-0000-0000-0000-0000000000a1', 'fa_84_2', 'Test Bank', '0002', 'connected'),
+  ('84000000-0000-0000-0000-0000000000c3', '84000000-0000-0000-0000-0000000000a1', 'fa_84_3', 'Test Card Co', '0003', 'connected'),
+  ('84000000-0000-0000-0000-0000000000c4', '84000000-0000-0000-0000-0000000000a1', 'fa_84_4', 'Test Bank', NULL, 'disconnected'),
+  ('84000000-0000-0000-0000-0000000000c5', '84000000-0000-0000-0000-0000000000a1', 'manual_84', 'Manual Upload', NULL, 'connected');
+
+-- A bank line. The time 12:00 UTC marks a date with no time.
+CREATE FUNCTION pg_temp.line(p_n text, p_bank text, p_day date, p_amount numeric) RETURNS uuid LANGUAGE sql AS $$
+  INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount)
+  VALUES (('84000000-0000-0000-0000-00000000' || p_n)::uuid, '84000000-0000-0000-0000-0000000000a1',
+          ('84000000-0000-0000-0000-0000000000' || p_bank)::uuid, 'txn_84_' || p_n,
+          (p_day::text || ' 12:00:00+00')::timestamptz, 'Test line ' || p_n, p_amount)
+  RETURNING id $$;
+CREATE FUNCTION pg_temp.id(p_n text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
+  SELECT ('84000000-0000-0000-0000-00000000' || lpad(p_n, 4, '0'))::uuid $$;
+CREATE FUNCTION pg_temp.bal(p_n text) RETURNS numeric LANGUAGE sql AS $$
+  SELECT COALESCE(sum(debit_amount - credit_amount), 0) FROM journal_entry_lines WHERE account_id = pg_temp.id(p_n) $$;
+CREATE FUNCTION pg_temp.net_income() RETURNS numeric LANGUAGE sql AS $$
+  SELECT COALESCE(sum(l.credit_amount - l.debit_amount), 0) FROM journal_entry_lines l
+  JOIN chart_of_accounts a ON a.id = l.account_id
+  WHERE a.restaurant_id = pg_temp.id('a1') AND a.account_type IN ('revenue', 'expense', 'cogs') $$;
+CREATE FUNCTION pg_temp.active(p_type text) RETURNS integer LANGUAGE sql AS $$
+  SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_temp.id('a1') AND reference_type = p_type
+    AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL $$;
+CREATE FUNCTION pg_temp.entries() RETURNS integer LANGUAGE sql AS $$
+  SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_temp.id('a1') $$;
+-- Run a query that returns one value. An error becomes {"error": code}, so
+-- one missing function does not stop the file.
+CREATE FUNCTION pg_temp.call(p_query text) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v jsonb;
+BEGIN
+  EXECUTE p_query INTO v;
+  RETURN v;
+EXCEPTION WHEN OTHERS THEN
+  RETURN jsonb_build_object('error', SQLSTATE, 'message', SQLERRM);
+END $$;
+CREATE FUNCTION pg_temp.sign_in(p_n text) RETURNS void LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claims', CASE WHEN p_n = 'anon' THEN '{"role":"anon"}'
+    ELSE json_build_object('sub', pg_temp.id(p_n), 'role', 'authenticated')::text END, true) $$;
+
+SELECT pg_temp.sign_in('1');
+
+-- C1: links
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c1'), pg_temp.id('ac01'))$$)->>'action', 'linked', 'a checking account links to an asset account');
+SELECT is(ledger_account_for_bank(pg_temp.id('c1')), pg_temp.id('ac01'), 'the bank then uses its own ledger account');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c1'), pg_temp.id('ac01'))$$)->>'action', 'unchanged', 'the same link again changes nothing');
+SELECT is((SELECT count(*)::int FROM ledger_history WHERE entity_type = 'connected_bank' AND entity_id = pg_temp.id('c1')), 1, 'the link has one history row');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c3'), NULL, 'credit_card', 'Test Card 0003')$$)->>'action', 'linked', 'a card links to a new account');
+SELECT is((SELECT account_type::text || ' ' || account_subtype::text || ' ' || normal_balance FROM chart_of_accounts WHERE id = (SELECT ledger_account_id FROM connected_banks WHERE id = pg_temp.id('c3'))), 'liability credit_card credit', 'the new card account is a liability');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c3'), NULL, 'credit_card', 'Test Card 0003')$$)->>'action', 'unchanged', 'a retry does not add a second account');
+SELECT is((SELECT count(*)::int FROM chart_of_accounts WHERE restaurant_id = pg_temp.id('a1') AND account_name = 'Test Card 0003'), 1, 'one card account exists');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c2'), NULL, 'savings', 'Test Savings 0002')$$)->>'action', 'linked', 'a savings account links to a new account');
+SELECT is((SELECT account_type::text FROM chart_of_accounts WHERE id = (SELECT ledger_account_id FROM connected_banks WHERE id = pg_temp.id('c2'))), 'asset', 'the new savings account is an asset');
+
+-- refused links
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c2'), pg_temp.id('ac06'))$$)->>'error', 'LG004', 'an expense account is refused');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c2'), pg_temp.id('bc01'))$$)->>'error', 'LG004', 'an account of a different restaurant is refused');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c2'), pg_temp.id('ac08'))$$)->>'error', 'LG004', 'the transfer clearing account is refused');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c2'), pg_temp.id('ac01'))$$)->>'error', 'LG004', 'an account that a different live bank uses is refused');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c4'), pg_temp.id('ac01'))$$)->>'action', 'linked', 'a disconnected row can share the account of the same bank account');
+SELECT throws_ok($$UPDATE connected_banks SET ledger_account_id = pg_temp.id('ac06') WHERE id = pg_temp.id('c1')$$, 'LG004', NULL, 'a direct update cannot link an expense account');
+
+-- C2: the shared PDF row
+INSERT INTO bank_statement_uploads (id, restaurant_id, file_name) VALUES
+  (pg_temp.id('e1'), pg_temp.id('a1'), 'checking.pdf'), (pg_temp.id('e2'), pg_temp.id('a1'), 'card.pdf');
+SELECT pg_temp.line('0101', 'c5', '2026-03-02', -10);
+SELECT pg_temp.line('0102', 'c5', '2026-03-03', -20);
+UPDATE bank_transactions SET statement_upload_id = pg_temp.id('e1') WHERE id = pg_temp.id('0101');
+UPDATE bank_transactions SET statement_upload_id = pg_temp.id('e2') WHERE id = pg_temp.id('0102');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c5'), pg_temp.id('ac02'))$$)->>'error', 'LG009', 'a row with the lines of two statement uploads cannot link');
+
+-- the list for the screen
+SELECT is(pg_temp.call($$SELECT to_jsonb(count(*)) FROM get_bank_ledger_links(pg_temp.id('a1'))$$), '5'::jsonb, 'the list shows each bank row');
+SELECT is(pg_temp.call($$SELECT to_jsonb(upload_count) FROM get_bank_ledger_links(pg_temp.id('a1')) WHERE connected_bank_id = pg_temp.id('c5')$$), '2'::jsonb, 'the list shows the number of uploads in the shared row');
+
+-- C3: posting functions. The two functions here look up the fallback account.
+SELECT is((SELECT COALESCE(string_agg(proname, ', ' ORDER BY proname), '') FROM pg_proc
+           WHERE pronamespace = 'public'::regnamespace AND prosrc ~ $$'1000'$$
+             AND proname NOT IN ('ledger_account_for_bank', 'bank_prior_ledger_accounts')), '', 'no posting function reads account 1000');
+
+-- C18: access
+SELECT pg_temp.sign_in('2');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c1'), pg_temp.id('ac02'))$$)->>'error', '42501', 'a user of a different restaurant cannot link');
+SELECT is(pg_temp.call($$SELECT to_jsonb(count(*)) FROM get_bank_ledger_links(pg_temp.id('a1'))$$)->>'error', '42501', 'a user of a different restaurant cannot read the links');
+SELECT pg_temp.sign_in('3');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c1'), pg_temp.id('ac02'))$$)->>'error', '42501', 'a staff member cannot link');
+SELECT pg_temp.sign_in('anon');
+SELECT is(pg_temp.call($$SELECT link_bank_ledger_account(pg_temp.id('c1'), pg_temp.id('ac02'))$$)->>'error', '42501', 'an anonymous caller cannot link');
+SELECT ok(COALESCE(NOT has_function_privilege('anon', to_regprocedure('link_bank_ledger_account(uuid,uuid,text,text)'), 'execute'), false), 'an anonymous caller has no execute right');
+
+SELECT * FROM finish();
+ROLLBACK;

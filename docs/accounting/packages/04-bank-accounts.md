@@ -115,3 +115,17 @@ OK    LedgerExpenseMatch_NoLocks: violation (expected violation; 14758 distinct 
 The model assumes that the other side arrives inside the join window. A line
 that arrives later than 30 days stays in the review list, and a rule can
 categorize it. The open-transfer list is the control for that case.
+
+## 5. Red state
+
+Each failed test needs a function, a column or a rule that does not exist. The
+error code `42883` means "function does not exist". The 26 tests that pass now
+check that a refused action or a preview changes nothing.
+
+```text
+84_bank_account_links: exit 0, 0 ok, 25 not ok, # Looks like you failed 25 tests of 25
+84_bank_repairs: exit 0, 6 ok, 29 not ok, # Looks like you failed 29 tests of 35
+84_bank_review: exit 0, 8 ok, 30 not ok, # Looks like you failed 30 tests of 38
+84_bank_transfers: exit 0, 12 ok, 40 not ok, # Looks like you failed 40 tests of 52
+expenseUploadDate.test.ts: 1 failed file, "Failed to resolve import @/lib/expenseUploadDate"
+```

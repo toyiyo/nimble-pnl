@@ -1647,37 +1647,94 @@ export type Database = {
           },
         ]
       }
+      card_deposit_paid_days: {
+        Row: {
+          amount: number
+          bank_transaction_id: string
+          carried: Json
+          fee: number
+          item_id: string
+          parts: Json
+          pos_source: string
+          restaurant_id: string
+          rule: Json
+          sale_date: string
+        }
+        Insert: {
+          amount: number
+          bank_transaction_id: string
+          carried?: Json
+          fee: number
+          item_id: string
+          parts: Json
+          pos_source: string
+          restaurant_id: string
+          rule: Json
+          sale_date: string
+        }
+        Update: {
+          amount?: number
+          bank_transaction_id?: string
+          carried?: Json
+          fee?: number
+          item_id?: string
+          parts?: Json
+          pos_source?: string
+          restaurant_id?: string
+          rule?: Json
+          sale_date?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "card_deposit_paid_days_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "card_deposit_paid_days_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       card_deposit_postings: {
         Row: {
           bank_transaction_id: string
+          connected_bank_id: string | null
+          entry_day: string | null
           fees: Json
           last_attempt_at: string
           lines: Json | null
           message: string | null
           needs_check: boolean
-          released: boolean
           restaurant_id: string
           status: string
         }
         Insert: {
           bank_transaction_id: string
+          connected_bank_id?: string | null
+          entry_day?: string | null
           fees?: Json
           last_attempt_at?: string
           lines?: Json | null
           message?: string | null
           needs_check?: boolean
-          released?: boolean
           restaurant_id: string
           status: string
         }
         Update: {
           bank_transaction_id?: string
+          connected_bank_id?: string | null
+          entry_day?: string | null
           fees?: Json
           last_attempt_at?: string
           lines?: Json | null
           message?: string | null
           needs_check?: boolean
-          released?: boolean
           restaurant_id?: string
           status?: string
         }
@@ -3018,6 +3075,7 @@ export type Database = {
           expected_amount: number
           fee_amount: number
           id: string
+          parts: Json | null
           received_amount: number
           resolution: string | null
           resolution_note: string | null
@@ -3037,6 +3095,7 @@ export type Database = {
           expected_amount?: number
           fee_amount?: number
           id?: string
+          parts?: Json | null
           received_amount?: number
           resolution?: string | null
           resolution_note?: string | null
@@ -3056,6 +3115,7 @@ export type Database = {
           expected_amount?: number
           fee_amount?: number
           id?: string
+          parts?: Json | null
           received_amount?: number
           resolution?: string | null
           resolution_note?: string | null
@@ -14508,6 +14568,12 @@ export type Database = {
           to_account_id: string
         }[]
       }
+      bank_line_has_category: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: boolean
+      }
       bank_line_waits_for_deposit: {
         Args: { p_transaction_id: string }
         Returns: boolean
@@ -14731,7 +14797,21 @@ export type Database = {
         Args: { p_transaction_id: string }
         Returns: boolean
       }
+      card_deposit_is_ours: {
+        Args: { p_transaction_id: string }
+        Returns: boolean
+      }
       card_deposit_lines: { Args: { p_transaction_id: string }; Returns: Json }
+      card_deposit_parts_now: {
+        Args: {
+          p_parts: Json
+          p_pos_source: string
+          p_restaurant_id: string
+          p_rule: Json
+          p_sale_date: string
+        }
+        Returns: Json
+      }
       card_deposit_plan: {
         Args: { p_source: string; p_transaction_id: string }
         Returns: Json
@@ -15249,6 +15329,8 @@ export type Database = {
         Returns: {
           business_date: string
           expected_amount: number
+          is_linked: boolean
+          parts: Json
           row_count: number
         }[]
       }
@@ -15352,6 +15434,14 @@ export type Database = {
           business_date: string
           expected_amount: number
           row_count: number
+        }[]
+      }
+      deposit_open_days: {
+        Args: { p_transaction_id: string }
+        Returns: {
+          days: number
+          gap: number
+          item_id: string
         }[]
       }
       diag:
@@ -15693,12 +15783,15 @@ export type Database = {
       get_card_deposits_to_check: {
         Args: { p_restaurant_id: string }
         Returns: {
+          action: string
           amount: number
           bank_transaction_id: string
           before_start_amount: number
           description: string
+          detail: string
           entry_day: string
           expected_amount: number
+          is_waiting: boolean
           posted_amount: number
           reason: string
           total_count: number
@@ -18091,6 +18184,10 @@ export type Database = {
         }
         Returns: string
       }
+      queue_deposit_days: {
+        Args: { p_restaurant_id: string; p_statuses: string[] }
+        Returns: undefined
+      }
       reactivate_employee: {
         Args: {
           p_employee_id: string
@@ -18622,6 +18719,14 @@ export type Database = {
         | { Args: { "": string }; Returns: string[] }
       safe_cast_timestamptz: { Args: { p_text: string }; Returns: string }
       safe_restaurant_tz: { Args: { p_tz: string }; Returns: string }
+      sales_day_card_account: {
+        Args: {
+          p_pos_source: string
+          p_restaurant_id: string
+          p_sale_date: string
+        }
+        Returns: string
+      }
       sales_posting_roles: {
         Args: never
         Returns: {

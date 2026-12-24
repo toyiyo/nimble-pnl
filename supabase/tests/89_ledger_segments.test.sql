@@ -1,6 +1,6 @@
 -- Tests for the brand of a ledger line: docs/accounting/packages/09-brand.md. Invented data only.
 BEGIN;
-SELECT plan(64);
+SELECT plan(70);
 SET LOCAL role TO postgres;
 
 SELECT has_function('public', 'resolve_segment', 'resolve_segment exists');
@@ -179,6 +179,35 @@ SELECT retag_ledger_segments(pg_temp.rest(), '2026-04-07', '2026-04-07', true);
 SELECT is(pg_temp.brand('9', pg_temp.a('5')), NULL, 'split: a balance sheet line stays Shared');
 SELECT is(pg_temp.brand('9', pg_temp.a('2')), pg_temp.s('2'), 'split: the cost line gets its brand');
 
+-- a brand change keeps the source, and no blocked account stops it
+SAVEPOINT retag_source;
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  (pg_temp.a('6'), pg_temp.rest(), '3901', 'Test Owner Draws', 'equity', 'distributions', 'debit');
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status)
+SELECT pg_temp.t(x), pg_temp.rest(), '89000000-0000-0000-0000-0000000000c1', 'brand_src_' || x, '2026-04-20 12:00+00', 'PAPER SHOP', -30, 'posted' FROM unnest(ARRAY['a', 'b', 'c']) x;
+SELECT post_bank_transaction_entry(pg_temp.t(x), jsonb_build_array(
+  jsonb_build_object('account_id', pg_temp.a(CASE x WHEN 'b' THEN '2' ELSE '6' END), 'debit', 20), jsonb_build_object('account_id', pg_temp.a('2'), 'debit', 10)), NULL, src)
+FROM (VALUES ('a', 'user'), ('b', 'rule'), ('c', 'rule')) v(x, src);
+-- The guard of package 10: a rule or the AI cannot post to an equity account.
+CREATE FUNCTION pg_temp.guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.journal_entries e WHERE e.id = NEW.journal_entry_id AND e.entry_source IN ('ai', 'rule') AND e.reverses_entry_id IS NULL)
+     AND EXISTS (SELECT 1 FROM public.chart_of_accounts c WHERE c.id = NEW.account_id AND c.account_type = 'equity') THEN
+    RAISE EXCEPTION 'A person must pick this account' USING ERRCODE = 'LG008';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER test_guard BEFORE INSERT ON journal_entry_lines FOR EACH ROW EXECUTE FUNCTION pg_temp.guard();
+CREATE FUNCTION pg_temp.src(n text) RETURNS text LANGUAGE sql AS $$ SELECT entry_source FROM journal_entries WHERE id = pg_temp.active(n) $$;
+SELECT is(retag_ledger_segments(pg_temp.rest(), '2026-04-20', '2026-04-20') - 'confirm' - 'remaining' - 'changed', '{"to_change": 3, "closed": 0, "blocked": 0}'::jsonb, 'source: the preview counts all three entries');
+SELECT lives_ok($$SELECT retag_ledger_segments(pg_temp.rest(), '2026-04-20', '2026-04-20', true)$$, 'source: a blocked account does not stop the retag');
+SELECT is((SELECT count(*)::int FROM unnest(ARRAY['a', 'b', 'c']) x WHERE EXISTS (SELECT 1 FROM journal_entry_lines l WHERE l.journal_entry_id = pg_temp.active(x) AND l.account_id = pg_temp.a('2') AND l.segment_id = pg_temp.s('1'))), 3, 'source: the retag changes the number of entries that the preview gave');
+SELECT is(ARRAY[pg_temp.src('a'), pg_temp.src('b')], ARRAY['user', 'rule'], 'source: each entry keeps the source that it had');
+SELECT set_transaction_segment(pg_temp.t('b'), NULL, pg_temp.s('2'));
+SELECT is(pg_temp.src('b'), 'rule', 'source: a brand that the user picks does not change who chose the account');
+SELECT lives_ok($$SELECT set_transaction_segment(pg_temp.t('c'), NULL, pg_temp.s('2'))$$, 'source: the user can also set the brand of an entry with a blocked account');
+ROLLBACK TO retag_source;
+
 -- a clear for one account, when the choice is for the full transaction
 INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status)
 VALUES (pg_temp.t('8'), pg_temp.rest(), '89000000-0000-0000-0000-0000000000c1', 'brand_tx_8', '2026-04-06 12:00+00', 'PAPER SHOP', -10, 'posted');
@@ -214,7 +243,7 @@ SELECT ok(NOT has_function_privilege('anon', 'set_transaction_segment(uuid,uuid,
   AND NOT has_function_privilege('anon', 'get_transaction_segments(uuid,uuid[])', 'execute')
   AND NOT has_function_privilege('anon', 'get_segment_pos_candidates(uuid,text,integer,integer)', 'execute')
   AND NOT has_function_privilege('authenticated', 'resolve_segment(uuid,uuid,uuid,uuid,text,text,text)', 'execute')
-  AND NOT has_function_privilege('authenticated', 'ledger_repost_segments(uuid,text,text)', 'execute'),
+  AND NOT has_function_privilege('authenticated', 'ledger_repost_segments(uuid,text)', 'execute'),
   'access: anonymous callers have no function, and clients cannot call the private functions');
 SET LOCAL ROLE authenticated;
 SELECT is((SELECT count(*)::int FROM ledger_segment_items), 0, 'access: a staff member sees no register rows');

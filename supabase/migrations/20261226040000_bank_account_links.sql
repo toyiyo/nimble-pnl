@@ -92,6 +92,9 @@ BEGIN
                       WHERE r.account_id = a.id)
   ) THEN
     IF NOT v_keep THEN
+      IF EXISTS (SELECT 1 FROM ledger_account_roles r WHERE r.account_id = NEW.ledger_account_id) THEN
+        RAISE EXCEPTION 'The books use this account for a different job. Choose a different account' USING ERRCODE = 'LG004';
+      END IF;
       RAISE EXCEPTION 'Choose an active account of this restaurant: an asset for a bank, a liability for a card'
         USING ERRCODE = 'LG004';
     END IF;

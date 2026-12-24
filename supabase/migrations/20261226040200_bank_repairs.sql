@@ -305,7 +305,7 @@ BEGIN
   SELECT u.id, u.file_name, u.bank_name, count(*)::int
   FROM connected_banks b
   JOIN bank_transactions t ON t.connected_bank_id = b.id AND t.restaurant_id = p_restaurant_id
-  JOIN bank_statement_uploads u ON u.id = t.statement_upload_id
+  JOIN bank_statement_uploads u ON u.id = t.statement_upload_id AND u.restaurant_id = p_restaurant_id
   WHERE b.restaurant_id = p_restaurant_id AND b.stripe_financial_account_id LIKE 'manual\_%'
   GROUP BY u.id
   ORDER BY u.created_at;

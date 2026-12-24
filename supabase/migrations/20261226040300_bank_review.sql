@@ -31,7 +31,8 @@ BEGIN
   PERFORM ledger_assert_access(v_restaurant);
   PERFORM ledger_lock_transfers(v_restaurant);
   SELECT * INTO v_line FROM bank_transactions WHERE id = p_transaction_id;
-  v_waiting := find_waiting_transfer(v_line, true);
+  -- The transfer that fits, or else one that is far from the date of the line.
+  v_waiting := COALESCE(find_waiting_transfer(v_line), find_waiting_transfer(v_line, true));
   PERFORM ledger_lock_bank_lines(array_remove(ARRAY[p_transaction_id, v_waiting], NULL));
   SELECT * INTO v_line FROM bank_transactions WHERE id = p_transaction_id;
   IF v_line.excluded_reason IS NULL THEN
@@ -42,12 +43,12 @@ BEGIN
 
   -- The transfer lock stops each new transfer and each join. A category can
   -- still end the transfer, so read again after the row locks.
-  v_waiting := find_waiting_transfer(v_line);
-  IF v_waiting IS NOT NULL THEN
+  IF v_waiting IS NOT NULL AND v_waiting = find_waiting_transfer(v_line) THEN
     PERFORM join_bank_transfer(v_waiting, v_line.id);
     v_action := 'joined';
   ELSIF find_waiting_transfer(v_line, true) IS NOT NULL THEN
-    -- A line far from the date of the transfer. A person decides.
+    -- A line far from the date of the transfer, or a transfer that is not
+    -- locked. A person decides.
     v_action := 'needs_review';
   ELSIF v_line.is_categorized AND v_line.amount <> 0 THEN
     IF v_line.category_id IS NOT NULL THEN

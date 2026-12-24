@@ -35,18 +35,18 @@ CREATE FUNCTION public.bank_transactions_guard_client_writes()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   IF current_user IN ('anon', 'authenticated') THEN
-    RAISE EXCEPTION 'Use the banking functions to change this transaction' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'Use the banking functions for this change' USING ERRCODE = '42501';
   END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER bank_transactions_guard_client_update
   BEFORE UPDATE ON public.bank_transactions
   FOR EACH ROW WHEN (
-    (NEW.restaurant_id, NEW.connected_bank_id, NEW.amount, NEW.currency, NEW.transaction_date,
+    (NEW.id, NEW.statement_upload_id, NEW.restaurant_id, NEW.connected_bank_id, NEW.amount, NEW.currency, NEW.transaction_date,
      NEW.category_id, NEW.is_categorized, NEW.is_split, NEW.is_transfer, NEW.excluded_reason,
      NEW.transfer_pair_id, NEW.transfer_counter_bank_id, NEW.transfer_check_pending)
     IS DISTINCT FROM
-    (OLD.restaurant_id, OLD.connected_bank_id, OLD.amount, OLD.currency, OLD.transaction_date,
+    (OLD.id, OLD.statement_upload_id, OLD.restaurant_id, OLD.connected_bank_id, OLD.amount, OLD.currency, OLD.transaction_date,
      OLD.category_id, OLD.is_categorized, OLD.is_split, OLD.is_transfer, OLD.excluded_reason,
      OLD.transfer_pair_id, OLD.transfer_counter_bank_id, OLD.transfer_check_pending))
   EXECUTE FUNCTION public.bank_transactions_guard_client_writes();
@@ -55,6 +55,11 @@ CREATE TRIGGER bank_transactions_guard_client_insert
   FOR EACH ROW WHEN (NEW.category_id IS NOT NULL OR NEW.is_categorized OR NEW.is_split OR NEW.is_transfer
                      OR NEW.excluded_reason IS NOT NULL OR NEW.transfer_pair_id IS NOT NULL
                      OR NEW.transfer_counter_bank_id IS NOT NULL OR NEW.transfer_check_pending)
+  EXECUTE FUNCTION public.bank_transactions_guard_client_writes();
+-- The prefix of this id shows a row that holds more than one account.
+CREATE TRIGGER connected_banks_guard_client_update
+  BEFORE UPDATE ON public.connected_banks
+  FOR EACH ROW WHEN (NEW.stripe_financial_account_id IS DISTINCT FROM OLD.stripe_financial_account_id)
   EXECUTE FUNCTION public.bank_transactions_guard_client_writes();
 -- No screen writes the split rows. split_bank_transaction does.
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.bank_transaction_splits FROM anon, authenticated;
@@ -84,6 +89,7 @@ END $$;
 -- lock, or an error occurs, the line gets is_transfer with no entry, and
 -- transfer_check_pending. The rules skip it. A job looks again each 5 minutes.
 -- Two imports share the lock, so they do not stop each other.
+-- A reconciled line, or a line that pays an expense, is not a transfer.
 CREATE FUNCTION public.find_waiting_transfer(p_line public.bank_transactions, p_any_date boolean DEFAULT false)
 RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   WITH here AS MATERIALIZED (
@@ -92,7 +98,8 @@ RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', '
     FROM restaurants r WHERE r.id = p_line.restaurant_id)
   SELECT t.id
   FROM bank_transactions t CROSS JOIN here h
-  WHERE t.restaurant_id = p_line.restaurant_id
+  WHERE t.restaurant_id = p_line.restaurant_id AND NOT p_line.is_reconciled
+    AND NOT EXISTS (SELECT 1 FROM pending_outflows o WHERE o.linked_bank_transaction_id = p_line.id)
     AND t.is_transfer AND t.transfer_pair_id IS NULL AND t.transfer_counter_bank_id = ANY (h.banks)
     AND t.amount = -p_line.amount AND lower(t.currency) = lower(p_line.currency)
     AND (p_any_date OR h.day BETWEEN bank_txn_entry_day(t.transaction_date, h.timezone) - 5

@@ -1,7 +1,7 @@
 -- Tests for card deposits against the money to collect. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(31);
+SELECT plan(44);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -171,6 +171,54 @@ INSERT INTO deposit_match_links (restaurant_id, item_id, bank_transaction_id, al
   ('82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000f8', '82400000-0000-0000-0000-0000000000e8', 48, 'auto', 'confirmed'), ('82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000f9', '82400000-0000-0000-0000-0000000000e9', 49, 'auto', 'confirmed');
 SELECT is(post_due_card_deposits(), 1, 'the other deposit posts');
 SELECT is((SELECT status FROM card_deposit_postings WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8'), 'error', 'the error is on record');
+
+-- The error goes away: the deposit posts one hour later
+DROP TRIGGER sales_test_fail ON journal_entries;
+UPDATE card_deposit_postings SET last_attempt_at = now() - interval '70 minutes' WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8';
+SELECT is(post_due_card_deposits(), 1, 'the deposit with the error posts later');
+-- A correction that fails, with an old match change
+UPDATE card_deposit_postings SET status = 'error', lines = jsonb_set(lines, '{0,credit}', '51'), last_attempt_at = now() - interval '3 hours' WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8';
+UPDATE deposit_match_links SET created_at = created_at WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8';
+ALTER TABLE deposit_match_links DISABLE TRIGGER USER; ALTER TABLE deposit_match_items DISABLE TRIGGER USER;
+UPDATE deposit_match_links SET updated_at = now() - interval '9 hours' WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8';
+UPDATE deposit_match_items SET updated_at = now() - interval '9 hours' WHERE id = '82400000-0000-0000-0000-0000000000f8';
+ALTER TABLE deposit_match_links ENABLE TRIGGER USER; ALTER TABLE deposit_match_items ENABLE TRIGGER USER;
+SELECT is(post_due_card_deposits(), 1, 'a failed correction is tried again without a new match change');
+-- A person takes the category away
+SELECT reverse_bank_transaction_entries('82400000-0000-0000-0000-0000000000e8', 'test');
+UPDATE bank_transactions SET is_categorized = false, category_id = NULL WHERE id = '82400000-0000-0000-0000-0000000000e8';
+SELECT is(post_due_card_deposits(), 1, 'a deposit that lost its category posts again');
+SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_id = '82400000-0000-0000-0000-0000000000e8' AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL), 1, 'it has one active entry');
+SELECT reverse_bank_transaction_entries('82400000-0000-0000-0000-0000000000e8', 'test');
+UPDATE bank_transactions SET is_categorized = false, category_id = NULL WHERE id = '82400000-0000-0000-0000-0000000000e8';
+DELETE FROM deposit_match_links WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8';
+SELECT post_due_card_deposits();
+SELECT ok(NOT EXISTS (SELECT 1 FROM card_deposit_postings WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e8'), 'a deposit with no category and no match leaves the list');
+
+-- A closed month
+SELECT pg_temp.dep('ea', '2026-06-10 12:00+00', 97);
+INSERT INTO deposit_match_items (id, restaurant_id, rule_id, business_date, expected_amount, received_amount, fee_amount, status) VALUES ('82400000-0000-0000-0000-0000000000fa', '82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000d1', '2026-06-09', 100, 97, 3, 'matched_net');
+INSERT INTO deposit_match_links (restaurant_id, item_id, bank_transaction_id, allocated_amount, method, state) VALUES ('82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000fa', '82400000-0000-0000-0000-0000000000ea', 97, 'manual', 'confirmed');
+INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES ('82400000-0000-0000-0000-0000000000a1', '2026-06-01', '2026-06-30', true, now());
+SELECT is(post_due_card_deposits(), 0, 'the cron job leaves a deposit in a closed month');
+SELECT set_config('request.jwt.claims', '{"sub":"82400000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+SELECT is((SELECT status FROM post_card_deposits('82400000-0000-0000-0000-0000000000a1', ARRAY['82400000-0000-0000-0000-0000000000ea']::uuid[])), 'closed_month', 'the user action refuses it');
+SELECT ok((SELECT is_categorized IS NOT TRUE AND category_id IS NULL FROM bank_transactions WHERE id = '82400000-0000-0000-0000-0000000000ea')
+  AND NOT EXISTS (SELECT 1 FROM journal_entries WHERE reference_id = '82400000-0000-0000-0000-0000000000ea')
+  AND NOT EXISTS (SELECT 1 FROM card_deposit_postings WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000ea' AND status = 'posted'), 'nothing changed');
+
+-- The cron job makes the match. No person opens Deposit Match.
+SELECT set_config('request.jwt.claims', '', true);
+SELECT pg_temp.sale(CURRENT_DATE - 8, 'q1', 'Pretzel', 400);
+SELECT pg_temp.pay(CURRENT_DATE - 8, 'pq1', 'CREDIT', 400);
+SELECT pg_temp.dep('eb', (deposit_match_business_days_after(CURRENT_DATE - 8, 1) + time '12:00') AT TIME ZONE 'UTC', 388);
+SELECT is(refresh_due_deposit_matches(), 1, 'the cron job refreshes the matches of one restaurant');
+SELECT is((SELECT state FROM deposit_match_links WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000eb'), 'confirmed', 'the deposit has a match');
+SELECT is(post_due_card_deposits(), 1, 'the next job posts it');
+SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
+SELECT throws_ok($$SELECT refresh_deposit_matches('82400000-0000-0000-0000-0000000000a1', '2026-03-09', '2026-03-09')$$, NULL, NULL, 'an anonymous caller cannot refresh the matches');
+SELECT set_config('request.jwt.claims', '{"sub":"82400000-0000-0000-0000-000000000002","role":"authenticated"}', true);
+SELECT throws_ok($$SELECT refresh_deposit_matches('82400000-0000-0000-0000-0000000000a1', '2026-03-09', '2026-03-09')$$, NULL, NULL, 'a user of a different restaurant cannot refresh the matches');
 
 SELECT * FROM finish();
 ROLLBACK;

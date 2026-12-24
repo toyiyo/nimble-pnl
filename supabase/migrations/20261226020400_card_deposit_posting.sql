@@ -237,6 +237,9 @@ BEGIN
     UPDATE bank_transactions SET category_id = NULL, is_categorized = false, updated_at = now()
     WHERE id = p_transaction_id;
   ELSE
+    IF NOT v_ours THEN
+      DELETE FROM card_deposit_postings WHERE bank_transaction_id = p_transaction_id;
+    END IF;
     RETURN v_status;
   END IF;
 
@@ -299,7 +302,9 @@ DECLARE
 BEGIN
   -- MATERIALIZED: card_deposit_lines must run only for the few candidates.
   WITH candidates AS MATERIALIZED (
-    SELECT bt.id, bt.restaurant_id, p.lines, p.last_attempt_at, p.status
+    SELECT bt.id, bt.restaurant_id, p.lines, p.last_attempt_at,
+           -- The category of this package is still on the bank line.
+           bt.is_categorized AND bt.category_id IS NOT DISTINCT FROM (p.lines->0->>'account_id')::uuid AS is_ours
     FROM sales_posting_settings s
     JOIN restaurants r ON r.id = s.restaurant_id
     JOIN bank_transactions bt ON bt.restaurant_id = s.restaurant_id AND bt.amount > 0
@@ -314,7 +319,8 @@ BEGIN
       -- Read a posted deposit again only after a change of its match. The hour
       -- covers a match transaction that started before the post. A posted deposit
       -- with no confirmed link is always a candidate.
-      AND (p.lines IS NULL
+      AND (p.lines IS NULL OR p.status = 'error'
+        OR bt.is_categorized IS NOT TRUE OR bt.category_id IS DISTINCT FROM (p.lines->0->>'account_id')::uuid
         OR NOT EXISTS (SELECT 1 FROM deposit_match_links l WHERE l.bank_transaction_id = bt.id AND l.state = 'confirmed')
         OR EXISTS (SELECT 1 FROM deposit_match_links l JOIN deposit_match_items i ON i.id = l.item_id
                    WHERE l.bank_transaction_id = bt.id AND l.state = 'confirmed'
@@ -325,7 +331,7 @@ BEGIN
   SELECT array_agg(x.id ORDER BY x.turn, x.id) INTO v_ids FROM (
     SELECT b.id, row_number() OVER (PARTITION BY b.restaurant_id ORDER BY b.last_attempt_at NULLS FIRST, b.id) AS turn
     FROM built b
-    WHERE (b.result->>'status' = 'ready' AND b.lines IS DISTINCT FROM b.result->'lines')
+    WHERE (b.result->>'status' = 'ready' AND (b.lines IS DISTINCT FROM b.result->'lines' OR NOT b.is_ours))
        OR (b.result->>'status' NOT IN ('ready', 'bank_offline') AND b.lines IS NOT NULL)
     ORDER BY 2, 1 LIMIT p_limit
   ) x;
@@ -383,12 +389,50 @@ BEGIN
   LIMIT 90;
 END $$;
 
+-- The match refresh also runs as a cron job or as the service role. A user still
+-- needs both capabilities.
+DO $$
+BEGIN
+  PERFORM replace_in_function('public.refresh_deposit_matches(uuid, date, date)'::regprocedure, $o$  IF NOT (
+    public.user_has_capability(p_restaurant_id, 'view:banking')$o$, $n$  -- No user: ledger_assert_access permits only the service role and a cron job.
+  IF auth.uid() IS NULL THEN
+    PERFORM public.ledger_assert_access(p_restaurant_id, 'view:banking');
+  ELSIF NOT (
+    public.user_has_capability(p_restaurant_id, 'view:banking')$n$);
+END $$;
+DROP FUNCTION public.replace_in_function(regprocedure, text, text);
+
+-- The cron job for new matches. It reads the last 14 sales days of each
+-- restaurant that posts its sales. The oldest refresh goes first.
+CREATE FUNCTION public.refresh_due_deposit_matches()
+RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_restaurant uuid;
+  v_count      integer := 0;
+  v_started    timestamptz := clock_timestamp();
+BEGIN
+  FOR v_restaurant IN
+    SELECT s.restaurant_id FROM sales_posting_settings s
+    WHERE EXISTS (SELECT 1 FROM deposit_match_rules r WHERE r.restaurant_id = s.restaurant_id AND r.active)
+    ORDER BY (SELECT max(i.computed_at) FROM deposit_match_items i WHERE i.restaurant_id = s.restaurant_id) NULLS FIRST
+  LOOP
+    EXIT WHEN clock_timestamp() - v_started > interval '20 seconds';
+    BEGIN
+      PERFORM refresh_deposit_matches(v_restaurant, CURRENT_DATE - 14, CURRENT_DATE);
+      v_count := v_count + 1;
+    EXCEPTION WHEN query_canceled OR OTHERS THEN
+      RAISE WARNING 'refresh_due_deposit_matches: %: %', v_restaurant, SQLERRM;
+    END;
+  END LOOP;
+  RETURN v_count;
+END $$;
+
 DO $$
 DECLARE f record;
 BEGIN
   FOR f IN SELECT p.oid::regprocedure AS sig, p.proname FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
-             'card_deposit_lines', '_post_card_deposit', 'refresh_card_deposit_balances', 'post_card_deposits', 'post_due_card_deposits',
+             'card_deposit_lines', '_post_card_deposit', 'refresh_card_deposit_balances', 'refresh_due_deposit_matches', 'post_card_deposits', 'post_due_card_deposits',
              'get_deposits_categorized_as_sales')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f.sig);
@@ -399,4 +443,5 @@ BEGIN
   END LOOP;
 END $$;
 
+SELECT cron.schedule('refresh-deposit-matches', '27 * * * *', 'SELECT public.refresh_due_deposit_matches()');
 SELECT cron.schedule('post-card-deposits', '8-59/10 * * * *', 'SELECT public.post_due_card_deposits()');

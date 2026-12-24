@@ -1,7 +1,7 @@
 -- Access tests for the sales posting functions. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(41);
+SELECT plan(42);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -87,6 +87,10 @@ SELECT is((SELECT count(*)::int FROM pg_proc WHERE pronamespace = 'public'::regn
   AND proname IN ('_post_pos_sales_day', 'post_due_pos_sales_days', 'pos_sales_day_facts', 'pos_sales_day_tenders', 'build_pos_sales_day_lines', 'card_deposit_lines', '_post_card_deposit', 'post_due_card_deposits')
   AND (has_function_privilege('authenticated', oid, 'execute') OR has_function_privilege('anon', oid, 'execute'))), 0, 'clients cannot call the internal functions');
 SELECT is((SELECT count(*)::int FROM pg_class WHERE relname IN ('sales_posting_settings', 'pos_tender_kinds', 'pos_sales_day_changes', 'pos_sales_days', 'card_deposit_postings') AND relrowsecurity), 5, 'each table has row security');
+INSERT INTO auth.users (id, email) VALUES ('82300000-0000-0000-0000-000000000005', 'sales3-accountant@example.com');
+INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES ('82300000-0000-0000-0000-000000000005', '82300000-0000-0000-0000-0000000000a1', 'collaborator_accountant') ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = 'collaborator_accountant';
+SELECT set_config('request.jwt.claims', '{"sub":"82300000-0000-0000-0000-000000000005","role":"authenticated"}', true);
+SELECT throws_ok($$SELECT retire_gift_card_redemption_account('82300000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'only the owner can retire the gift card redemption account');
 INSERT INTO sales_posting_settings (restaurant_id, start_date) VALUES ('82300000-0000-0000-0000-0000000000a1', '2026-03-01');
 INSERT INTO pos_sales_days (restaurant_id, sale_date, pos_source, status) VALUES ('82300000-0000-0000-0000-0000000000a1', '2026-03-02', 'toast', 'waiting_difference');
 SELECT set_config('request.jwt.claims', '{"sub":"82300000-0000-0000-0000-000000000001","role":"authenticated"}', true);

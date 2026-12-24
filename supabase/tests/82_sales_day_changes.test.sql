@@ -1,7 +1,7 @@
 -- Tests for the change queue, the start date and the closed month. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(44);
+SELECT plan(51);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -218,6 +218,34 @@ SELECT is(pg_temp.marks('2026-05-11'), 1, 'the payment marks its own day');
 UPDATE square_orders SET service_date = '2026-05-13', state = 'COMPLETED' WHERE restaurant_id = '82200000-0000-0000-0000-0000000000a1' AND order_id = 'sq9';
 SELECT ok(pg_temp.marks('2026-05-11') = 2 AND pg_temp.marks('2026-05-13') = 1, 'the closed order marks the old day and the new day');
 SELECT is((SELECT count(*)::int FROM pos_sales_day_tenders('82200000-0000-0000-0000-0000000000a1', '2026-05-11', 'square')), 0, 'the payment does not count on the old day');
+
+
+-- A sale that a chef adds waits for a person who can edit transactions
+INSERT INTO auth.users (id, email) VALUES ('82200000-0000-0000-0000-000000000004', 'sales2-chef@example.com');
+INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES ('82200000-0000-0000-0000-000000000004', '82200000-0000-0000-0000-0000000000a1', 'chef') ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = 'chef';
+INSERT INTO pos_tender_kinds (restaurant_id, pos_source, tender_name, kind) VALUES ('82200000-0000-0000-0000-0000000000a1', 'manual', '', 'cash');
+SELECT set_config('request.jwt.claims', '{"sub":"82200000-0000-0000-0000-000000000004","role":"authenticated"}', true);
+SET LOCAL role TO authenticated;
+SELECT lives_ok($$INSERT INTO unified_sales (restaurant_id, pos_system, external_order_id, external_item_id, item_name, total_price, sale_date, unaccepted_by)
+  VALUES ('82200000-0000-0000-0000-0000000000a1', 'manual', 'm1', 'm1', 'Catering', 500, '2026-06-15', NULL)$$, 'a chef can still add a sale');
+SET LOCAL role TO postgres;
+SELECT set_config('request.jwt.claims', '', true);
+SELECT pg_temp.age();
+SELECT pg_temp.cron();
+SELECT is(pg_temp.st('2026-06-15'), 'waiting_acceptance', 'the cron job does not post it');
+SELECT is((SELECT count(*)::int FROM pg_temp.active('2026-06-15')), 0, 'the day has no entry');
+SELECT set_config('request.jwt.claims', '{"sub":"82200000-0000-0000-0000-000000000004","role":"authenticated"}', true);
+SELECT throws_ok($$SELECT accept_added_sales('82200000-0000-0000-0000-0000000000a1', '2026-06-15', 'manual')$$, '42501', NULL, 'the chef cannot accept the day');
+SELECT set_config('request.jwt.claims', '{"sub":"82200000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+SELECT is((SELECT status FROM post_pos_sales_days('82200000-0000-0000-0000-0000000000a1', '2026-06-15', '2026-06-15')), 'waiting_acceptance', 'Post now does not accept the day');
+SELECT is(accept_added_sales('82200000-0000-0000-0000-0000000000a1', '2026-06-15', 'manual')->>'status', 'posted', 'the owner accepts the day');
+SET LOCAL role TO authenticated;
+INSERT INTO unified_sales (restaurant_id, pos_system, external_order_id, external_item_id, item_name, total_price, sale_date) VALUES ('82200000-0000-0000-0000-0000000000a1', 'manual', 'm2', 'm2', 'Catering', 40, '2026-06-16');
+SET LOCAL role TO postgres;
+SELECT set_config('request.jwt.claims', '', true);
+SELECT pg_temp.age();
+SELECT pg_temp.cron();
+SELECT is(pg_temp.st('2026-06-16'), 'posted', 'a sale that the owner adds posts');
 
 SELECT lives_ok($$DELETE FROM restaurants WHERE id = '82200000-0000-0000-0000-0000000000b1'$$, 'a restaurant can be deleted');
 

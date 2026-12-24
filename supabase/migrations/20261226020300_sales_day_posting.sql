@@ -446,6 +446,10 @@ BEGIN
 
   IF v_same THEN
     v_status := CASE WHEN v_entry IS NULL THEN 'empty' ELSE 'posted' END;
+  ELSIF EXISTS (SELECT 1 FROM unified_sales us WHERE us.restaurant_id = p_restaurant_id
+                  AND us.sale_date = p_sale_date AND us.pos_system = p_pos_source AND us.unaccepted_by IS NOT NULL) THEN
+    v_status  := 'waiting_acceptance';
+    v_message := 'A person who cannot edit transactions added sales to this day';
   ELSIF jsonb_array_length(v_built->'missing') > 0 THEN
     v_status  := 'waiting_setup';
     v_message := 'Choose these: ' || (SELECT string_agg(m, ', ' ORDER BY m) FROM jsonb_array_elements_text(v_built->'missing') m);
@@ -673,6 +677,33 @@ BEGIN
   RETURN v_result - 'accounts';
 END $$;
 
+-- Accept the sales that a chef added to one day, and post the day.
+CREATE FUNCTION public.accept_added_sales(p_restaurant_id uuid, p_sale_date date, p_pos_source text)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_rows   jsonb;
+  v_result jsonb;
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id);
+  PERFORM 1 FROM pos_sales_days
+  WHERE restaurant_id = p_restaurant_id AND sale_date = p_sale_date AND pos_source = p_pos_source FOR UPDATE;
+  WITH accepted AS (
+    UPDATE unified_sales us SET unaccepted_by = NULL
+    FROM (SELECT id, unaccepted_by FROM unified_sales WHERE restaurant_id = p_restaurant_id
+            AND sale_date = p_sale_date AND pos_system = p_pos_source AND unaccepted_by IS NOT NULL) old
+    WHERE us.id = old.id
+    RETURNING us.id, us.item_name, us.total_price, old.unaccepted_by
+  )
+  SELECT jsonb_agg(jsonb_build_object('id', id, 'item', item_name, 'amount', total_price, 'added_by', unaccepted_by))
+    INTO v_rows FROM accepted;
+  PERFORM log_ledger_event(p_restaurant_id, 'added_sales_accepted', 'pos_sales_day', NULL, NULL,
+    jsonb_build_object('sale_date', p_sale_date, 'pos_source', p_pos_source, 'sales', v_rows));
+
+  v_result := _post_pos_sales_day(p_restaurant_id, p_sale_date, p_pos_source, 'user');
+  PERFORM ledger_refresh_balances(ARRAY(SELECT jsonb_array_elements_text(COALESCE(v_result->'accounts', '[]'))::uuid));
+  RETURN v_result - 'accounts';
+END $$;
+
 CREATE FUNCTION public.save_sales_posting_settings(
   p_restaurant_id uuid, p_start_date date, p_difference_limit numeric DEFAULT 5.00)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -861,13 +892,17 @@ DECLARE
   v_ids    uuid[];
   v_result jsonb;
 BEGIN
-  PERFORM ledger_assert_access(p_restaurant_id, 'edit:chart_of_accounts');
+  -- Only the owner has this capability.
+  PERFORM ledger_assert_access(p_restaurant_id, 'manage:subscription');
   SELECT array_agg(id) INTO v_ids FROM chart_of_accounts
   WHERE restaurant_id = p_restaurant_id AND is_active AND is_gift_redemption_account(account_name, account_type::text);
   v_result := jsonb_build_object(
     'accounts', COALESCE(cardinality(v_ids), 0),
     'ledger_lines', (SELECT count(*) FROM journal_entry_lines WHERE account_id = ANY (v_ids)),
+    'ledger_balance', (SELECT COALESCE(sum(credit_amount - debit_amount), 0) FROM journal_entry_lines WHERE account_id = ANY (v_ids)),
     'categorized_sales', (SELECT count(*) FROM unified_sales WHERE restaurant_id = p_restaurant_id AND category_id = ANY (v_ids)),
+    'sales_total', (SELECT COALESCE(sum(total_price), 0) FROM unified_sales WHERE restaurant_id = p_restaurant_id AND category_id = ANY (v_ids)),
+    'bank_total', (SELECT COALESCE(sum(amount), 0) FROM bank_transactions WHERE restaurant_id = p_restaurant_id AND category_id = ANY (v_ids)),
     'categorized_bank_lines', (SELECT count(*) FROM bank_transactions WHERE restaurant_id = p_restaurant_id AND category_id = ANY (v_ids)),
     'changed', COALESCE(p_confirm, false) AND v_ids IS NOT NULL);
   IF p_confirm AND v_ids IS NOT NULL THEN
@@ -888,13 +923,13 @@ BEGIN
              'default_pos_tender_kind', 'is_gift_card_item', 'is_gift_redemption_account', 'sales_posting_roles',
              'sales_role_account', 'sales_role_allowed_types', 'square_day_refunds', 'is_delivery_markup_item', 'pos_sales_day_register_total', 'pos_sales_day_facts', 'pos_sales_day_tenders', 'build_pos_sales_day_lines',
              '_post_pos_sales_day', 'last_complete_sales_day', 'post_due_pos_sales_days', 'post_pos_sales_days',
-             'approve_pos_sales_day', 'save_sales_posting_settings', 'save_sales_posting_account',
+             'approve_pos_sales_day', 'accept_added_sales', 'save_sales_posting_settings', 'save_sales_posting_account',
              'add_sales_posting_account', 'save_pos_tender_kind', 'suggest_sales_posting_accounts',
              'get_pos_tender_names', 'retire_gift_card_redemption_account')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f.sig);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f.sig);
-    IF f.proname IN ('post_pos_sales_days', 'approve_pos_sales_day', 'save_sales_posting_settings',
+    IF f.proname IN ('post_pos_sales_days', 'approve_pos_sales_day', 'accept_added_sales', 'save_sales_posting_settings',
                      'save_sales_posting_account', 'add_sales_posting_account', 'save_pos_tender_kind',
                      'suggest_sales_posting_accounts', 'get_pos_tender_names', 'retire_gift_card_redemption_account') THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', f.sig);

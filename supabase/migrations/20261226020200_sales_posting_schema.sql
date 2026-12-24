@@ -41,7 +41,7 @@ CREATE TABLE public.pos_sales_days (
   sale_date           date NOT NULL,
   pos_source          text NOT NULL,
   status              text NOT NULL CHECK (status IN
-    ('new', 'posted', 'empty', 'waiting_setup', 'waiting_difference', 'waiting_closed_month', 'error')),
+    ('new', 'posted', 'empty', 'waiting_setup', 'waiting_acceptance', 'waiting_difference', 'waiting_closed_month', 'error')),
   message             text,
   difference          numeric(14,2) NOT NULL DEFAULT 0,
   totals              jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -255,6 +255,25 @@ BEGIN
       REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.%s', t.tbl, t.fn);
   END LOOP;
 END $$;
+
+-- A chef can add a sale on the POS Sales page, but cannot edit transactions. The
+-- day of such a sale waits until a person who can edit transactions accepts it.
+ALTER TABLE public.unified_sales ADD COLUMN unaccepted_by uuid;
+COMMENT ON COLUMN public.unified_sales.unaccepted_by IS
+  'The user who added this row without edit:transactions. NULL when it is accepted, or when a register sync wrote it.';
+CREATE INDEX idx_unified_sales_unaccepted
+  ON public.unified_sales (restaurant_id, sale_date, pos_system) WHERE unaccepted_by IS NOT NULL;
+
+CREATE FUNCTION public.set_unaccepted_sale()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  NEW.unaccepted_by := CASE WHEN NOT user_has_capability(NEW.restaurant_id, 'edit:transactions') THEN auth.uid() END;
+  RETURN NEW;
+END $$;
+-- Only a direct write of a client has this role. A sync function runs as its owner.
+CREATE TRIGGER set_unaccepted_sale BEFORE INSERT ON public.unified_sales
+  FOR EACH ROW WHEN (current_user = 'authenticated') EXECUTE FUNCTION public.set_unaccepted_sale();
+REVOKE ALL ON FUNCTION public.set_unaccepted_sale() FROM PUBLIC, anon, authenticated;
 
 -- An owner can also change ledger_account_roles directly.
 CREATE FUNCTION public.bump_sales_setup_version()

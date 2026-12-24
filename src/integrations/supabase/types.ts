@@ -974,6 +974,139 @@ export type Database = {
           },
         ]
       }
+      bank_transaction_proposals: {
+        Row: {
+          account_id: string | null
+          action: string
+          agree_count: number
+          candidate_fingerprint: string | null
+          candidate_id: string | null
+          candidate_kind: string | null
+          chosen_account_id: string | null
+          confidence: string
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          direction: string
+          fingerprint: string
+          id: string
+          journal_entry_id: string | null
+          model: string | null
+          prior: Json | null
+          reason: string
+          restaurant_id: string
+          rule_id: string | null
+          similar_ids: string[]
+          source: string
+          split_lines: Json | null
+          status: string
+          total_count: number
+          transaction_id: string
+          vendor_key: string | null
+        }
+        Insert: {
+          account_id?: string | null
+          action: string
+          agree_count?: number
+          candidate_fingerprint?: string | null
+          candidate_id?: string | null
+          candidate_kind?: string | null
+          chosen_account_id?: string | null
+          confidence: string
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          direction: string
+          fingerprint: string
+          id?: string
+          journal_entry_id?: string | null
+          model?: string | null
+          prior?: Json | null
+          reason?: string
+          restaurant_id: string
+          rule_id?: string | null
+          similar_ids?: string[]
+          source: string
+          split_lines?: Json | null
+          status?: string
+          total_count?: number
+          transaction_id: string
+          vendor_key?: string | null
+        }
+        Update: {
+          account_id?: string | null
+          action?: string
+          agree_count?: number
+          candidate_fingerprint?: string | null
+          candidate_id?: string | null
+          candidate_kind?: string | null
+          chosen_account_id?: string | null
+          confidence?: string
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          direction?: string
+          fingerprint?: string
+          id?: string
+          journal_entry_id?: string | null
+          model?: string | null
+          prior?: Json | null
+          reason?: string
+          restaurant_id?: string
+          rule_id?: string | null
+          similar_ids?: string[]
+          source?: string
+          split_lines?: Json | null
+          status?: string
+          total_count?: number
+          transaction_id?: string
+          vendor_key?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bank_transaction_proposals_account_id_restaurant_id_fkey"
+            columns: ["account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_chosen_account_id_restaurant_id_fkey"
+            columns: ["chosen_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_rule_id_fkey"
+            columns: ["rule_id"]
+            isOneToOne: false
+            referencedRelation: "categorization_rules"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_transaction_id_fkey"
+            columns: ["transaction_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bank_transaction_splits: {
         Row: {
           amount: number
@@ -1031,6 +1164,7 @@ export type Database = {
           ai_confidence: string | null
           ai_reasoning: string | null
           amount: number
+          automation_hold: boolean
           category_id: string | null
           connected_bank_id: string
           created_at: string
@@ -1075,6 +1209,7 @@ export type Database = {
           ai_confidence?: string | null
           ai_reasoning?: string | null
           amount: number
+          automation_hold?: boolean
           category_id?: string | null
           connected_bank_id: string
           created_at?: string
@@ -1119,6 +1254,7 @@ export type Database = {
           ai_confidence?: string | null
           ai_reasoning?: string | null
           amount?: number
+          automation_hold?: boolean
           category_id?: string | null
           connected_bank_id?: string
           created_at?: string
@@ -1232,6 +1368,77 @@ export type Database = {
           },
         ]
       }
+      categorization_rule_proposals: {
+        Row: {
+          account_id: string
+          connected_bank_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          direction: string
+          id: string
+          restaurant_id: string
+          rule_id: string | null
+          status: string
+          vendor_key: string
+        }
+        Insert: {
+          account_id: string
+          connected_bank_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          direction: string
+          id?: string
+          restaurant_id: string
+          rule_id?: string | null
+          status?: string
+          vendor_key: string
+        }
+        Update: {
+          account_id?: string
+          connected_bank_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          direction?: string
+          id?: string
+          restaurant_id?: string
+          rule_id?: string | null
+          status?: string
+          vendor_key?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "categorization_rule_proposals_account_id_restaurant_id_fkey"
+            columns: ["account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "categorization_rule_proposals_connected_bank_id_restaurant_fkey"
+            columns: ["connected_bank_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "connected_banks"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "categorization_rule_proposals_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "categorization_rule_proposals_rule_id_fkey"
+            columns: ["rule_id"]
+            isOneToOne: false
+            referencedRelation: "categorization_rules"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       categorization_rules: {
         Row: {
           amount_max: number | null
@@ -1240,6 +1447,7 @@ export type Database = {
           apply_count: number
           auto_apply: boolean
           category_id: string | null
+          connected_bank_id: string | null
           created_at: string
           description_match_type: string | null
           description_pattern: string | null
@@ -1258,6 +1466,7 @@ export type Database = {
           supplier_id: string | null
           transaction_type: string | null
           updated_at: string
+          vendor_key: string | null
         }
         Insert: {
           amount_max?: number | null
@@ -1266,6 +1475,7 @@ export type Database = {
           apply_count?: number
           auto_apply?: boolean
           category_id?: string | null
+          connected_bank_id?: string | null
           created_at?: string
           description_match_type?: string | null
           description_pattern?: string | null
@@ -1284,6 +1494,7 @@ export type Database = {
           supplier_id?: string | null
           transaction_type?: string | null
           updated_at?: string
+          vendor_key?: string | null
         }
         Update: {
           amount_max?: number | null
@@ -1292,6 +1503,7 @@ export type Database = {
           apply_count?: number
           auto_apply?: boolean
           category_id?: string | null
+          connected_bank_id?: string | null
           created_at?: string
           description_match_type?: string | null
           description_pattern?: string | null
@@ -1310,6 +1522,7 @@ export type Database = {
           supplier_id?: string | null
           transaction_type?: string | null
           updated_at?: string
+          vendor_key?: string | null
         }
         Relationships: [
           {
@@ -1318,6 +1531,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "categorization_rules_connected_bank_fkey"
+            columns: ["connected_bank_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "connected_banks"
+            referencedColumns: ["id", "restaurant_id"]
           },
           {
             foreignKeyName: "categorization_rules_restaurant_id_fkey"
@@ -12363,6 +12583,7 @@ export type Database = {
       _table_privs: { Args: never; Returns: unknown[] }
       _temptypes: { Args: { "": string }; Returns: string }
       _todo: { Args: never; Returns: string }
+      accept_bank_proposal: { Args: { p_proposal_id: string }; Returns: Json }
       accept_bank_transfer: {
         Args: { p_transaction_id_1: string; p_transaction_id_2: string }
         Returns: Json
@@ -12376,9 +12597,17 @@ export type Database = {
           restaurant_name: string
         }[]
       }
+      accept_rule_proposal: {
+        Args: { p_auto_apply?: boolean; p_rule_proposal_id: string }
+        Returns: string
+      }
       accept_shift_trade: {
         Args: { p_accepting_employee_id: string; p_trade_id: string }
         Returns: Json
+      }
+      account_needs_person: {
+        Args: { p_account_id: string; p_restaurant_id: string }
+        Returns: boolean
       }
       advanced_product_search: {
         Args: {
@@ -12524,11 +12753,19 @@ export type Database = {
         }
         Returns: undefined
       }
+      assert_proposal_access: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
       assert_repair_confirmed: {
         Args: { p_confirm: boolean; p_current: string; p_token: string }
         Returns: undefined
       }
       assert_restaurant_member: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      assert_rule_editor: {
         Args: { p_restaurant_id: string }
         Returns: undefined
       }
@@ -12600,6 +12837,17 @@ export type Database = {
           to_account_id: string
         }[]
       }
+      bank_open_expense_matches: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          amount: number
+          expense_id: string
+          is_exact: boolean
+          issue_date: string
+          line_id: string
+          vendor_name: string
+        }[]
+      }
       bank_prior_ledger_accounts: {
         Args: { p_connected_bank_id: string }
         Returns: string[]
@@ -12652,8 +12900,46 @@ export type Database = {
         Args: { p_connected_bank_id: string }
         Returns: string[]
       }
+      bank_splits_match: {
+        Args: { p_split_lines: Json; p_transaction_id: string }
+        Returns: boolean
+      }
       bank_txn_entry_day: {
         Args: { p_ts: string; p_tz: string }
+        Returns: string
+      }
+      bank_txn_fingerprint: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: string
+      }
+      bank_txn_is_free: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: boolean
+      }
+      bank_txn_is_open: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: boolean
+      }
+      bank_txn_rule_input: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: Json
+      }
+      bank_txn_state: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: Json
+      }
+      bank_vendor_key: {
+        Args: { p_description: string; p_merchant_name: string }
         Returns: string
       }
       builtin_role_id_for: { Args: { p_role: string }; Returns: string }
@@ -13347,6 +13633,10 @@ export type Database = {
         Args: { p_transaction_ids: string[] }
         Returns: Json
       }
+      dismiss_rule_proposal: {
+        Args: { p_rule_proposal_id: string }
+        Returns: undefined
+      }
       dispatch_bank_reauth_notices: { Args: never; Returns: number }
       dispatch_shift_trade_reminders: { Args: never; Returns: number }
       dmetaphone: { Args: { "": string }; Returns: string }
@@ -13446,6 +13736,10 @@ export type Database = {
       }
       generate_po_number: { Args: { p_restaurant_id: string }; Returns: string }
       get_account_subtypes: { Args: never; Returns: Json }
+      get_ai_categorization_context: {
+        Args: { p_limit?: number; p_restaurant_id: string }
+        Returns: Json
+      }
       get_balance_sheet: {
         Args: { p_as_of: string; p_restaurant_id: string }
         Returns: {
@@ -14463,9 +14757,21 @@ export type Database = {
         }
         Returns: undefined
       }
+      ledger_account_can_be_proposed: {
+        Args: { p_account_id: string; p_restaurant_id: string }
+        Returns: boolean
+      }
       ledger_account_for_bank: {
         Args: { p_connected_bank_id: string }
         Returns: string
+      }
+      ledger_account_is_loan: {
+        Args: { p_account_id: string }
+        Returns: boolean
+      }
+      ledger_account_needs_person: {
+        Args: { p_account_id: string }
+        Returns: boolean
       }
       ledger_active_entry: {
         Args: {
@@ -14500,6 +14806,10 @@ export type Database = {
       ledger_assert_signed_in_owner: {
         Args: { p_restaurant_id: string }
         Returns: undefined
+      }
+      ledger_automation_blocked: {
+        Args: { p_account_id: string; p_reference_type: string }
+        Returns: boolean
       }
       ledger_bank_entry_missing: {
         Args: { p_transaction_id: string }
@@ -14618,6 +14928,13 @@ export type Database = {
       ledger_income_section: {
         Args: { p_override: string; p_subtype: string; p_type: string }
         Returns: string
+      }
+      ledger_is_same_posting: {
+        Args: {
+          p_entry: Database["public"]["Tables"]["journal_entries"]["Row"]
+          p_line: Database["public"]["Tables"]["journal_entry_lines"]["Row"]
+        }
+        Returns: boolean
       }
       ledger_is_uuid_list: { Args: { p_list: Json }; Returns: boolean }
       ledger_keep_split_brands: {
@@ -14816,6 +15133,12 @@ export type Database = {
         Returns: Json
       }
       lives_ok: { Args: { "": string }; Returns: string }
+      lock_proposal_partner: {
+        Args: {
+          p_proposal: Database["public"]["Tables"]["bank_transaction_proposals"]["Row"]
+        }
+        Returns: undefined
+      }
       log_ledger_event: {
         Args: {
           p_entity_id: string
@@ -15262,6 +15585,14 @@ export type Database = {
         }
         Returns: string
       }
+      post_bank_proposal: {
+        Args: {
+          p_description?: string
+          p_proposal: Database["public"]["Tables"]["bank_transaction_proposals"]["Row"]
+          p_skip_rebuild?: boolean
+        }
+        Returns: string
+      }
       post_bank_transaction_entry: {
         Args: {
           p_description?: string
@@ -15347,6 +15678,17 @@ export type Database = {
           p_transaction_type?: string
         }
         Returns: Json
+      }
+      proposal_posting_is_active: {
+        Args: {
+          p_proposal: Database["public"]["Tables"]["bank_transaction_proposals"]["Row"]
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: boolean
+      }
+      propose_rule_from_corrections: {
+        Args: { p_proposal_id: string }
+        Returns: undefined
       }
       publish_schedule: {
         Args: {
@@ -15532,6 +15874,10 @@ export type Database = {
       }
       record_pos_sync_error: {
         Args: { p_message: string; p_pos: string; p_restaurant_id: string }
+        Returns: undefined
+      }
+      record_proposal_entry: {
+        Args: { p_entry_id: string; p_proposal_id: string }
         Returns: undefined
       }
       recurring_occurrence_date: {
@@ -15749,6 +16095,10 @@ export type Database = {
           role_id: string
         }[]
       }
+      rule_split_lines: {
+        Args: { p_amount: number; p_split_categories: Json }
+        Returns: Json
+      }
       run_recurring_journal_entries: {
         Args: { p_restaurant_id?: string; p_template_id?: string }
         Returns: number
@@ -15758,6 +16108,10 @@ export type Database = {
         | { Args: { "": string }; Returns: string[] }
       safe_cast_timestamptz: { Args: { p_text: string }; Returns: string }
       safe_restaurant_tz: { Args: { p_tz: string }; Returns: string }
+      save_bank_proposals: {
+        Args: { p_model?: string; p_proposals: Json; p_restaurant_id: string }
+        Returns: number
+      }
       save_recurring_journal_entry: {
         Args: {
           p_auto_post?: boolean
@@ -16121,6 +16475,7 @@ export type Database = {
         Args: { p_transaction_id: string }
         Returns: Json
       }
+      undo_bank_automation: { Args: { p_proposal_id: string }; Returns: Json }
       undo_bank_reconciliation: {
         Args: { p_reason: string; p_reconciliation_id: string }
         Returns: Json

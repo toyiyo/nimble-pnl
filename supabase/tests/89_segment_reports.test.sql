@@ -1,6 +1,6 @@
 -- Tests for the income statement by brand: docs/accounting/packages/09-brand.md. Invented data only.
 BEGIN;
-SELECT plan(41);
+SELECT plan(42);
 SET LOCAL role TO postgres;
 
 SELECT has_function('public', 'get_income_statement_by_segment', 'get_income_statement_by_segment exists');
@@ -129,6 +129,9 @@ INSERT INTO ledger_export_layouts (id, restaurant_id, name, definition) VALUES
 SELECT is((SELECT amount FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f1') WHERE label = 'Labor and marketing' AND segment_id = pg_temp.s('1')), 65.00, 'export: one row adds two accounts');
 SELECT is((SELECT amount FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f1') WHERE label = 'Food' AND column_type = 'total'), -150.00, 'export: a row can change its sign');
 SELECT is((SELECT row_type || ' ' || label FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f1') WHERE column_type = 'total' ORDER BY row_order DESC LIMIT 1), 'not_in_layout Test Rent', 'not in the layout: the account shows at the end');
+INSERT INTO ledger_export_layouts (id, restaurant_id, name, definition) VALUES ('89100000-0000-0000-0000-0000000000f2', pg_temp.rest(), 'Totals',
+  '{"version":1,"rows":[{"type":"total","label":"Net sales","line_key":"net_sales"},{"type":"total","label":"Rent and more","line_key":"total_non_controllable"}]}');
+SELECT is((SELECT array_agg(label ORDER BY row_order) FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', '89100000-0000-0000-0000-0000000000f2') WHERE column_type = 'total' AND row_type = 'not_in_layout'), ARRAY['Test Food Cost', 'Test Labor', 'Test Marketing'], 'not in the layout: a section total holds the accounts of its section');
 SELECT throws_ok($$INSERT INTO ledger_export_layouts (restaurant_id, name, definition) VALUES (pg_temp.rest(), 'Bad', '{"version":1,"rows":[{"type":"total","label":"x","line_key":"nothing"}]}')$$, '23514', NULL, 'export: a layout with an unknown line is refused');
 SELECT throws_ok($$INSERT INTO ledger_export_layouts (restaurant_id, name, definition) VALUES (pg_temp.rest(), 'Twice', jsonb_build_object('version', 1, 'rows', jsonb_build_array(
     jsonb_build_object('type', 'accounts', 'label', 'a', 'account_ids', jsonb_build_array(pg_temp.a('4'))),

@@ -5,6 +5,8 @@ import { useRetag, useRetagPreview } from '@/hooks/useLedgerSegments';
 
 import { PanelState } from './PanelState';
 
+const entries = (count: number) => `${count} ${count === 1 ? 'entry' : 'entries'}`;
+
 interface SegmentRetagPanelProps {
   restaurantId: string;
   /** YYYY-MM-DD */
@@ -19,7 +21,7 @@ export function SegmentRetagPanel({ restaurantId, start, end }: SegmentRetagPane
   const count = preview?.to_change ?? 0;
 
   const run = () => retag.mutate(undefined, {
-    onSuccess: (changed) => toast({ title: `${changed} entries changed` }),
+    onSuccess: (changed) => toast({ title: `${entries(changed)} changed` }),
   });
 
   return (
@@ -47,7 +49,7 @@ export function SegmentRetagPanel({ restaurantId, start, end }: SegmentRetagPane
           disabled={count === 0 || retag.isPending || isFetching}
           className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
         >
-          {retag.isPending ? 'The change runs…' : `Change ${count} entries`}
+          {retag.isPending ? 'The change runs…' : `Change ${entries(count)}`}
         </Button>
       </PanelState>
     </div>

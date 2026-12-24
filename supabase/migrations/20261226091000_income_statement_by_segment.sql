@@ -258,7 +258,8 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $
 $$;
 
 -- Fill a layout. The page and the Excel file use the same rows. An account
--- with an amount that no row holds goes to the end, so no amount disappears.
+-- with an amount that no row and no section total holds goes to the end, so no
+-- amount disappears.
 CREATE FUNCTION public.get_segment_export(p_restaurant_id uuid, p_start date, p_end date, p_layout_id uuid DEFAULT NULL)
 RETURNS TABLE (
   row_order integer, row_type text, code text, label text, account_id uuid, line_key text,
@@ -326,7 +327,11 @@ BEGIN
     FROM report r
     WHERE r.line_type = 'account'
       AND NOT EXISTS (SELECT 1 FROM claimed c WHERE c.account_id = r.account_id)
-      AND NOT EXISTS (SELECT 1 FROM layout l WHERE l.type = 'section' AND l.section = r.section)
+      AND NOT EXISTS (
+        SELECT 1 FROM layout l
+        WHERE (l.type = 'section' AND l.section = r.section)
+           -- The total of the section holds the amount.
+           OR (l.type = 'total' AND l.line_key = CASE r.section WHEN 'sales' THEN 'net_sales' ELSE 'total_' || r.section END))
       AND EXISTS (SELECT 1 FROM report z WHERE z.account_id = r.account_id AND (z.amount <> 0 OR z.direct_amount <> 0))
   )
   SELECT dense_rank() OVER (ORDER BY f.n, f.sub, f.subcode, f.account_id)::int, f.row_type, f.code, f.label, f.account_id, f.line_key,

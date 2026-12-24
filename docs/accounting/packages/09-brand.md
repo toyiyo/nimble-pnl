@@ -147,7 +147,8 @@ The section and the sign of each account come from
 `get_segment_export(p_restaurant_id, p_start, p_end, p_layout_id)` fills the layout
 in SQL, because no caller adds up lines (LEDGER_RULES.md, rule 8). With no layout it
 uses `ledger_default_export_layout()`: the same rows as the page. An account with
-an amount that no row holds goes to the end, in rows of the type `not_in_layout`.
+an amount that no row and no section total holds goes to the end, in rows of the type
+`not_in_layout`.
 
 The owner edits a layout in the app. The owner can also load a layout file (JSON)
 or a spreadsheet. The browser reads the labels of the spreadsheet and proposes a

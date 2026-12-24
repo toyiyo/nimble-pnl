@@ -257,6 +257,8 @@ INSERT INTO cases VALUES
    $$SELECT undo_exclude_bank_transaction('86c00000-0000-0000-0000-000000000180')$$),
   ('unmatch_payroll_bank_transaction(uuid,text)',
    $$SELECT unmatch_payroll_bank_transaction('86c00000-0000-0000-0000-000000000160','x')$$),
+  ('post_transfer_entry(uuid,date,text,numeric,uuid,uuid,uuid)',
+   $$SELECT post_transfer_entry('86c00000-0000-0000-0000-0000000000a1','2025-03-15','x',7,'86c00000-0000-0000-0000-00000000ac08','86c00000-0000-0000-0000-00000000ac09','86c00000-0000-0000-0000-0000000010d2')$$),
   ('ledger_dry_run_entry(uuid,date,jsonb)',
    $$SELECT ledger_dry_run_entry('86c00000-0000-0000-0000-0000000000a1','2025-03-15',pg_temp.l('ac05','ac04',7))$$);
 

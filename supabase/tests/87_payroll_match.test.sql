@@ -185,7 +185,7 @@ UPDATE seen SET id = pg_temp.entry();
 
 INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id) VALUES
   (pg_temp.t('c2'), '87000000-0000-0000-0000-0000000000a1', 'fa_payroll_2', 'Test Bank', '0002', pg_temp.t('ad'));
-SELECT move_statement_upload(pg_temp.t('a9'), pg_temp.t('c2'), true);
+SELECT move_statement_upload(pg_temp.t('a9'), pg_temp.t('c2'), true, move_statement_upload(pg_temp.t('a9'), pg_temp.t('c2'))->>'token');
 SELECT isnt(pg_temp.entry(), (SELECT id FROM seen), 'the move of the upload posts a new entry');
 SELECT is((SELECT net_pay_open FROM get_payroll_imports('87000000-0000-0000-0000-0000000000a1') WHERE id=pg_temp.imp2('2026-10-20')), 0.00, 'move of the upload: the amount stays matched');
 SELECT throws_ok($$SELECT match_payroll_bank_transaction(pg_temp.t('a8'), pg_temp.b(pg_temp.imp2('2026-10-20'), 'net_pay', 800))$$, 'LG001', NULL, 'move of the upload: a second withdrawal cannot pay it again');

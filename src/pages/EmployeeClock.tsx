@@ -14,6 +14,7 @@ import { useToast } from '@/hooks/use-toast';
 import { collectPunchContext, punchContextLocation } from '@/utils/punchContext';
 import type { PunchGeofenceResult } from '@/utils/punchContext';
 import { useGeofenceCheck } from '@/hooks/useGeofenceCheck';
+import { EnableNotificationsBanner } from '@/components/EnableNotificationsBanner';
 import type { GeofenceResult } from '@/hooks/useGeofenceCheck';
 
 // Keeps the geofence position, so the punch still has coordinates when the
@@ -380,6 +381,8 @@ const EmployeeClock = () => {
           </div>
         </CardHeader>
       </Card>
+
+      <EnableNotificationsBanner description="Get a reminder when you forget to clock in or out." />
 
       {/* Current Time Display */}
       <Card>

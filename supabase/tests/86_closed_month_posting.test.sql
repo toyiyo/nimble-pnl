@@ -126,8 +126,9 @@ SELECT lives_ok($$
 SELECT lives_ok($$SELECT finish_bank_reconciliation(to_undo) FROM rec$$, 'one reconciliation completes before the close');
 
 -- Package 10: a rule posted the category of the posted purchase.
-INSERT INTO bank_transaction_proposals (id, restaurant_id, transaction_id, source, action, account_id, confidence, fingerprint, direction, status, prior) VALUES
+INSERT INTO bank_transaction_proposals (id, restaurant_id, transaction_id, source, action, account_id, confidence, fingerprint, direction, status, journal_entry_id, prior) VALUES
   ('86c00000-0000-0000-0000-0000000010d1', '86c00000-0000-0000-0000-0000000000a1', '86c00000-0000-0000-0000-000000000150', 'rule', 'categorize', '86c00000-0000-0000-0000-00000000ac05', 'high', 'x', 'debit', 'posted',
+   (SELECT id FROM journal_entries WHERE reference_id = '86c00000-0000-0000-0000-000000000150'),
    '{"category_id":null,"is_categorized":false,"is_split":false}');
 
 -- Package 2: a sales day with a sale, and a card deposit with its match.

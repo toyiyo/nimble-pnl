@@ -1,6 +1,6 @@
 -- The transfer and match steps of the proposals: docs/accounting/packages/10-ai.md. Invented data only.
 BEGIN;
-SELECT plan(51);
+SELECT plan(53);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('97000000-0000-0000-0000-000000000001', 'aitransfer-owner@example.com');
 INSERT INTO restaurants (id, name, timezone) VALUES ('97000000-0000-0000-0000-0000000000a1', 'AI Transfer', 'America/Chicago');
@@ -45,6 +45,7 @@ SELECT is(pg_temp.propose(1, 'transfer', pg_temp.id(2)), 1, 'the other side has 
 SELECT accept_bank_proposal(pg_temp.pid(2));
 SELECT is(pg_temp.bal('ac01') || '/' || pg_temp.bal('ac02'), '-500.00/500.00', 'the transfer moves the money between the two accounts');
 SELECT is(pg_temp.bal('ac03'), 0::numeric, 'the deposit is not income');
+SELECT is((SELECT entry_source FROM journal_entries WHERE id = (SELECT entry_id FROM ledger_bank_line_entries('97000000-0000-0000-0000-0000000000a1', pg_temp.id(2), pg_temp.id(1)))), 'ai', 'the entry of an accepted transfer has the label ai');
 SELECT is((SELECT array_agg(status ORDER BY transaction_id) FROM bank_transaction_proposals WHERE transaction_id IN (pg_temp.id(1), pg_temp.id(2))), ARRAY['agreed', 'posted'], 'the other proposal is closed');
 SELECT undo_bank_automation(pg_temp.pid(2));
 SELECT is(pg_temp.bal('ac01') || '/' || pg_temp.bal('ac02'), '0.00/0.00', 'undo restores the ledger');
@@ -80,6 +81,7 @@ SELECT is(pg_temp.propose(11, 'match', '97000000-0000-0000-0000-0000000000f1'), 
 SELECT accept_bank_proposal(pg_temp.pid(11));
 SELECT is((SELECT status || '/' || linked_bank_transaction_id FROM pending_outflows WHERE id = '97000000-0000-0000-0000-0000000000f1'), 'cleared/' || pg_temp.id(11), 'the match closes the expense');
 SELECT is(pg_temp.bal('ac04'), 120.00, 'the match posts the expense once');
+SELECT is((SELECT entry_source FROM journal_entries WHERE id = (SELECT entry_id FROM ledger_bank_line_entries('97000000-0000-0000-0000-0000000000a1', pg_temp.id(11)))), 'ai', 'the entry of an accepted match has the label ai');
 SELECT is((SELECT status FROM bank_transaction_proposals WHERE id = pg_temp.pid(11)), 'posted', 'the match proposal is posted');
 SELECT undo_bank_automation(pg_temp.pid(11));
 SELECT is(pg_temp.bal('ac04'), 0.00, 'undo of a match restores the ledger');

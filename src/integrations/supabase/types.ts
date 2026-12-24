@@ -14245,6 +14245,14 @@ export type Database = {
       _prokind: { Args: { p_oid: unknown }; Returns: unknown }
       _query: { Args: { "": string }; Returns: string }
       _refine_vol: { Args: { "": string }; Returns: string }
+      _refresh_deposit_matches: {
+        Args: {
+          p_end_date: string
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: undefined
+      }
       _revel_connection_is_due: {
         Args: { rc: Database["public"]["Tables"]["revel_connections"]["Row"] }
         Returns: boolean
@@ -14574,6 +14582,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      bank_line_is_unread: {
+        Args: { p_transaction_id: string }
+        Returns: boolean
+      }
       bank_line_waits_for_deposit: {
         Args: { p_transaction_id: string }
         Returns: boolean
@@ -14808,7 +14820,6 @@ export type Database = {
           p_pos_source: string
           p_restaurant_id: string
           p_rule: Json
-          p_sale_date: string
         }
         Returns: Json
       }
@@ -15443,6 +15454,10 @@ export type Database = {
           gap: number
           item_id: string
         }[]
+      }
+      deposit_suggested_rule: {
+        Args: { p_transaction_id: string }
+        Returns: string
       }
       diag:
         | {

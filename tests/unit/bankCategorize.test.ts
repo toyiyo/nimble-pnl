@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { categorizeBankTransactions, describeSkipped } from '../../supabase/functions/_shared/accounting/bankCategorize';
+import { categorizeBankTransactions, describeSkipped, fetchInChunks } from '../../supabase/functions/_shared/accounting/bankCategorize';
 
 const ok = (n: number, extra: Record<string, unknown> = {}) => ({
   data: { success: true, categorized_count: n, reclassified_count: 0, unchanged_count: 0, skipped: [], ...extra },
@@ -58,5 +58,19 @@ describe('describeSkipped', () => {
       { id: 'a', reason: 'closed_period' }, { id: 'b', reason: 'closed_period' },
       { id: 'c', reason: 'reconciled' }, { id: 'd', reason: 'duplicate key value' },
     ])).toBe('2 in a closed month, 1 reconciled, 1 not possible to post');
+  });
+});
+
+describe('fetchInChunks', () => {
+  it('keeps each request short, and joins the rows', async () => {
+    const fetchChunk = vi.fn((chunk: string[]) => Promise.resolve({ data: chunk.map((id) => ({ id })), error: null }));
+    const rows = await fetchInChunks([...ids(560), 'txn-0'], fetchChunk);
+    expect(rows).toHaveLength(560);
+    expect(Math.max(...fetchChunk.mock.calls.map(([chunk]) => chunk.length))).toBeLessThanOrEqual(150);
+  });
+
+  it('raises the database error', async () => {
+    await expect(fetchInChunks(['a'], () => Promise.resolve({ data: null, error: { message: 'no access' } })))
+      .rejects.toThrow('no access');
   });
 });

@@ -34,13 +34,16 @@ export function labelOf(key: unknown): string {
 }
 
 const LINE_LABELS: Record<string, string> = {
+  tax_returned: 'Tax returned to customers',
   opening_tax_owed: 'Tax owed at the start',
   closing_tax_owed: 'Tax owed at the end',
   tax_register_less_ledger: 'Register tax less ledger tax',
   tax_collected_less_paid: 'Tax collected less tax paid',
 };
 
-const lineName = (row: ReportRow) => String(row.account_name || LINE_LABELS[String(row.line_key)] || labelOf(row.line_key));
+// The register and the ledger both have tax_collected. In the ledger it is a net amount.
+const lineName = (row: ReportRow) => row.side === 'ledger' && row.line_key === 'tax_collected' ? 'Net tax collected'
+  : String(row.account_name || LINE_LABELS[String(row.line_key)] || labelOf(row.line_key));
 const accountColumns = [text('account_code', 'Code'), text('account_name', 'Account')];
 const typeColumn = text('account_type', 'Type', (row) => labelOf(row.account_type));
 const statementColumns = [

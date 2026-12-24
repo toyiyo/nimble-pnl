@@ -33,15 +33,18 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
 $$;
 
 -- The lines of the sales tax accounts up to p_end. Internal.
--- A reversal subtracts from the side of its original entry.
+-- A reversal subtracts from the side of its original entry. A debit of a
+-- register day is tax that went back to customers. Each other debit is tax paid.
 CREATE FUNCTION public.sales_tax_ledger_rows(p_restaurant_id uuid, p_end date)
-RETURNS TABLE (entry_date date, entry_kind text, collected numeric, paid numeric)
+RETURNS TABLE (entry_date date, entry_kind text, on_sales numeric, returned numeric, paid numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT je.entry_date, je.entry_kind,
          sum(CASE WHEN je.reverses_entry_id IS NULL THEN l.credit_amount ELSE -l.debit_amount END),
-         sum(CASE WHEN je.reverses_entry_id IS NULL THEN l.debit_amount ELSE -l.credit_amount END)
+         COALESCE(sum(x.debit) FILTER (WHERE je.reference_type = 'pos_sales_day'), 0),
+         COALESCE(sum(x.debit) FILTER (WHERE je.reference_type IS DISTINCT FROM 'pos_sales_day'), 0)
   FROM journal_entry_lines l
   JOIN journal_entries je ON je.id = l.journal_entry_id
+  CROSS JOIN LATERAL (SELECT CASE WHEN je.reverses_entry_id IS NULL THEN l.debit_amount ELSE -l.credit_amount END AS debit) x
   WHERE je.restaurant_id = p_restaurant_id AND je.entry_date <= p_end
     AND l.account_id IN (SELECT account_id FROM ledger_account_roles
                          WHERE restaurant_id = p_restaurant_id AND role = 'sales_tax_payable')
@@ -98,17 +101,20 @@ BEGIN
                      || string_agg(initcap(s.p), ', ' ORDER BY s.p) FILTER (WHERE s.taxable IS NULL)
                 ELSE '' END
     FROM src s
-  ), led AS (
-    SELECT COALESCE(sum(l.collected - l.paid) FILTER (WHERE l.entry_date < p_start OR l.entry_kind = 'opening'), 0) AS opening,
-           COALESCE(sum(l.collected) FILTER (WHERE l.entry_date >= p_start AND l.entry_kind <> 'opening'), 0) AS collected,
+  ), moves AS (
+    SELECT COALESCE(sum(l.on_sales - l.returned - l.paid) FILTER (WHERE l.entry_date < p_start OR l.entry_kind = 'opening'), 0) AS opening,
+           COALESCE(sum(l.on_sales) FILTER (WHERE l.entry_date >= p_start AND l.entry_kind <> 'opening'), 0) AS on_sales,
+           COALESCE(sum(l.returned) FILTER (WHERE l.entry_date >= p_start AND l.entry_kind <> 'opening'), 0) AS returned,
            COALESCE(sum(l.paid) FILTER (WHERE l.entry_date >= p_start AND l.entry_kind <> 'opening'), 0) AS paid
     FROM sales_tax_ledger_rows(p_restaurant_id, p_end) l
+  ), led AS (
+    SELECT m.*, m.on_sales - m.returned AS collected FROM moves m
   ), lines AS (
     SELECT 100 + v.n AS o, 'register'::text AS s, v.k, t.p, v.a, v.why
     FROM tot t CROSS JOIN LATERAL (VALUES
       (1, 'gross_sales', t.gross, ''), (2, 'discounts', t.disc, ''), (3, 'refunds', t.refund, ''),
       (4, 'net_sales', t.net, ''), (5, 'taxable_sales', t.taxable, t.why),
-      (6, 'exempt_sales', t.net - t.taxable,
+      (6, 'sales_with_no_tax', t.net - t.taxable,
           CASE WHEN t.taxable IS NULL THEN t.why ELSE 'Net sales less the taxable sales from the POS' END),
       (7, 'tax_collected', t.tax, '')) v(n, k, a, why)
     UNION ALL
@@ -116,9 +122,11 @@ BEGIN
            CASE WHEN v_has_account THEN '' ELSE 'No account is set for sales_tax_payable' END
     FROM led CROSS JOIN tot t CROSS JOIN LATERAL (VALUES
       (1, 'ledger', 'opening_tax_owed', led.opening),
-      (2, 'ledger', 'tax_collected', led.collected),
-      (3, 'ledger', 'tax_paid', led.paid),
-      (4, 'ledger', 'closing_tax_owed', led.opening + led.collected - led.paid),
+      (2, 'ledger', 'tax_on_sales', led.on_sales),
+      (3, 'ledger', 'tax_returned', led.returned),
+      (4, 'ledger', 'tax_collected', led.collected),
+      (5, 'ledger', 'tax_paid', led.paid),
+      (6, 'ledger', 'closing_tax_owed', led.opening + led.collected - led.paid),
       (101, 'difference', 'tax_register_less_ledger', t.tax - led.collected),
       (102, 'difference', 'tax_collected_less_paid', led.collected - led.paid)) v(n, s, k, a)
     WHERE t.p = ''
@@ -138,7 +146,7 @@ BEGIN
     SELECT r.sale_date AS d, r.amount AS reg, 0::numeric AS led
     FROM sales_tax_register_rows(p_restaurant_id, p_start, p_end) r WHERE r.row_class = 'tax'
     UNION ALL
-    SELECT l.entry_date, 0, l.collected
+    SELECT l.entry_date, 0, l.on_sales - l.returned
     FROM sales_tax_ledger_rows(p_restaurant_id, p_end) l
     WHERE l.entry_date >= p_start AND l.entry_kind <> 'opening'
   ) d

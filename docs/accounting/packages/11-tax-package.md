@@ -108,16 +108,17 @@ the Excel file. A web worker makes both files.
 
 | Side | Lines |
 |---|---|
-| Register | gross sales, discounts, refunds, net sales, taxable sales, exempt sales, tax collected |
-| Ledger | tax owed at the start, tax collected, tax paid, tax owed at the end |
+| Register | gross sales, discounts, refunds, net sales, taxable sales, sales with no tax, tax collected |
+| Ledger | tax owed at the start, tax on sales, tax returned, net tax collected, tax paid, tax owed at the end |
 | Difference | register tax less ledger tax, tax collected less tax paid |
 
-For each entry that is not a reversal, a credit is tax collected and a debit is tax
-paid. A reversal subtracts from the side of its original entry. Then: start +
-collected - paid = end. An entry of the kind `opening` is tax owed at the start.
+A credit is tax on sales. A debit of a `pos_sales_day` entry is tax that went back to
+customers. Each other debit is tax paid. The net tax collected is the tax on sales less
+the tax returned. A reversal subtracts from the side of its original entry. Then:
+start + net collected - paid = end. An entry of the kind `opening` is tax owed at the start.
 
-Taxable sales come from Focus. Exempt sales are the net sales less the taxable
-sales, and the note on the line says so. For each other POS both lines are "not
+Taxable sales come from Focus. "Sales with no tax" is the net sales less the
+taxable sales. The feed does not give the reason, so the name is not "exempt". For each other POS both lines are "not
 available". If one POS in the period has no taxable sales, the total is "not
 available" too.
 

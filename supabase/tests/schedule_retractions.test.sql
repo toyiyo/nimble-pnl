@@ -205,7 +205,7 @@ SELECT ok(
 -- mailed; a client-writable notified_at would let one suppress the notice.
 SELECT is(
   (SELECT count(*)::int FROM pg_policies
-    WHERE schemaname = 'public' AND tablename = 'schedule_retractions'
+    WHERE schemaname = 'public' AND tablename = 'schedule_retractions' AND permissive = 'PERMISSIVE'
       AND cmd IN ('UPDATE', 'INSERT', 'DELETE', 'ALL')),
   0,
   'schedule_retractions has no client write policy'
@@ -215,7 +215,7 @@ SELECT is(
 -- cannot "helpfully" add the UPDATE policy the edge function seemed to want.
 SELECT is(
   (SELECT count(*)::int FROM pg_policies
-    WHERE schemaname = 'public' AND tablename = 'schedule_publications'
+    WHERE schemaname = 'public' AND tablename = 'schedule_publications' AND permissive = 'PERMISSIVE'
       AND cmd IN ('UPDATE', 'ALL')),
   0,
   'schedule_publications still has no UPDATE policy'

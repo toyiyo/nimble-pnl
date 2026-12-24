@@ -21,6 +21,7 @@ ACTIONS
 RULES
 - Use only account codes from "accounts".
 - The direction does not give the treatment. money_in can be sales, a transfer from a different account of the owner, a refund from a vendor, a loan, or money from the owner. money_out can be a cost, a transfer, a loan payment, an asset, or money to the owner.
+- A loan payment has principal and interest. Use ask for each loan payment. Do not use one account for it.
 - If money_in has no clear source, use ask. Do not guess income.
 - "history" holds the choices that people approved for this vendor. Prefer them. Say so if you choose a different account.
 - Use the bank account and the brand to select between two accounts.

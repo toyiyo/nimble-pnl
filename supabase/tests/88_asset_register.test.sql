@@ -1,7 +1,7 @@
 -- Tests for the asset list on a date and for a disposal with no entry.
 -- Criteria: docs/accounting/packages/08-loan-assets.md. Invented data only.
 BEGIN;
-SELECT plan(19);
+SELECT plan(25);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('88000000-0000-0000-0000-000000000001', 'loan-owner@example.com'),
@@ -101,6 +101,24 @@ SELECT throws_ok($$SELECT resolve_asset_disposal('88000000-0000-0000-0000-000000
 SELECT throws_ok($$SELECT * FROM get_asset_disposal_entries('88000000-0000-0000-0000-000000000201')$$, '42501', NULL, 'a user of a different restaurant cannot read the entries');
 SELECT pg_temp.login(3);
 SELECT throws_ok($$SELECT resolve_asset_disposal('88000000-0000-0000-0000-000000000203')$$, '42501', NULL, 'a staff member cannot link an entry');
+
+SELECT pg_temp.login(1);
+-- the months before a disposal
+INSERT INTO assets (id, restaurant_id, name, category, purchase_date, unit_cost, quantity, purchase_cost, salvage_value, useful_life_months,
+  asset_account_id, accumulated_depreciation_account_id, depreciation_expense_account_id) VALUES
+  ('88000000-0000-0000-0000-000000000210', '88000000-0000-0000-0000-0000000000a1', 'Mixer', 'Other', '2026-01-02', 400, 1, 400, 0, 4, pg_temp.a('1530'), pg_temp.a('1531'), pg_temp.a('6100'));
+UPDATE assets SET status='disposed', disposal_date='2026-05-02' WHERE id='88000000-0000-0000-0000-000000000210';
+SELECT is((SELECT string_agg(to_char(entry_month,'MM'), ',') FROM get_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-08-01') WHERE item_name='Mixer'), '01,02,03,04', 'the months before the disposal are open');
+SELECT is((SELECT string_agg(r.status, ',') FROM generate_series('2026-01-01'::timestamp, '2026-04-01', interval '1 month') m,
+  LATERAL run_monthly_entries('88000000-0000-0000-0000-0000000000a1', m::date, ARRAY['88000000-0000-0000-0000-000000000210']::uuid[]) r), 'posted,posted,posted,posted', 'they post');
+SELECT is((SELECT status || '/' || accumulated_depreciation FROM assets WHERE id='88000000-0000-0000-0000-000000000210'), 'disposed/400.00', 'the asset stays disposed after its last month');
+UPDATE assets SET disposal_date='2026-03-31' WHERE id='88000000-0000-0000-0000-000000000202';
+UPDATE assets SET status='disposed', disposal_date='2026-03-31' WHERE id='88000000-0000-0000-0000-000000000202';
+SELECT is((SELECT string_agg(to_char(entry_month,'MM'), ',') FROM get_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-08-01') WHERE item_name='Sign'), '03', 'a disposal on the last day includes that month');
+-- an undo with a later date
+SELECT undo_monthly_entry('asset', '88000000-0000-0000-0000-000000000210', '2026-04-01', 'x', '2026-06-15');
+SELECT is(pg_temp.reg('2026-05-31', 'Mixer'), '400.00/400.00/0.00/true/true', 'before the undo date, the list agrees with the ledger');
+SELECT is(pg_temp.reg('2026-06-30', 'Mixer'), '400.00/300.00/100.00/true/true', 'from the undo date, the month is gone');
 
 SELECT * FROM finish();
 ROLLBACK;

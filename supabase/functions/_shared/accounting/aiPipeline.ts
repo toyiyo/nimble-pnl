@@ -19,6 +19,8 @@ export interface ProposalAccount {
   description: string | null;
   /** SQL refuses this account for AI and rules (LG008). */
   needsPerson: boolean;
+  /** A loan balance. The loan screen divides a payment into principal and interest. */
+  isLoan?: boolean;
   isBank: boolean;
   /** The default brand of the account. */
   brand?: string | null;
@@ -110,6 +112,13 @@ function proposal(line: ContextLine, fields: Partial<Proposal> & Pick<Proposal, 
 const ask = (line: ContextLine, source: ProposalSource, reason: string) =>
   proposal(line, { source, action: 'ask', reason });
 
+/** The screen shows a link to the loans for this kind. */
+const askLoan = (line: ContextLine, source: ProposalSource, start: string, ruleId: string | null = null) =>
+  proposal(line, {
+    source, action: 'ask', candidateKind: 'loan', ruleId,
+    reason: `${start} a loan account. A loan payment also has interest. Record it on the loan screen.`,
+  });
+
 /** One exact candidate, or null. Two candidates are not certain. */
 function onlyExact<T extends { exact: boolean }>(items: T[]): T | null {
   const exact = items.filter((item) => item.exact);
@@ -121,6 +130,7 @@ function withoutModel(line: ContextLine, accounts: Map<string, ProposalAccount>)
     const account = id === null ? undefined : accounts.get(id);
     return account !== undefined && !account.needsPerson && !account.isBank;
   };
+  const isLoan = (id: string | null) => id !== null && accounts.get(id)?.isLoan === true;
   const similarIds = line.history.similar.slice(0, 3).map((past) => past.id);
   const { bankId, amount, history } = line;
 
@@ -143,6 +153,8 @@ function withoutModel(line: ContextLine, accounts: Map<string, ProposalAccount>)
   const { rule } = line;
   if (rule) {
     const reason = `The rule "${rule.name}" fits this line.`;
+    const ruleAccounts = rule.splitLines ? rule.splitLines.map((part) => part.accountId) : [rule.accountId];
+    if (ruleAccounts.some(isLoan)) return askLoan(line, 'rule', `The rule "${rule.name}" uses`, rule.id);
     const shared = { source: 'rule', ruleId: rule.id, similarIds, reason } as const;
     if (rule.splitLines) {
       if (!rule.splitLines.every((part) => usable(part.accountId))) {
@@ -170,6 +182,10 @@ function withoutModel(line: ContextLine, accounts: Map<string, ProposalAccount>)
   const result = calculateConfidence({ treatment, source: 'history', amount, bankId, history });
   if (treatment === 'transfer' && result.level !== 'low' && line.transfers.length === 0) {
     return ask(line, 'history', 'Past lines of this vendor are transfers. The other side is not in the bank data.');
+  }
+  // "account:<id>" or "split:<id>+<id>". The amounts of a payment change each month.
+  if (result.level !== 'low' && treatment.split(':').slice(1).join('').split('+').some(isLoan)) {
+    return askLoan(line, 'history', 'Past choices for this vendor use');
   }
   // The model decides when the past choices do not fully agree.
   if (!treatment.startsWith(ACCOUNT) || result.level !== 'high') return null;

@@ -1,5 +1,5 @@
 import type { TaxArchive } from './archive';
-import { TAX_PACKAGE_SECTIONS } from './sections';
+import { TAX_PACKAGE_SECTIONS, visibleManifest } from './sections';
 import type { LoadedTaxPackage, ReportRow, TaxPackageHeader, TaxPackagePage, TaxSectionKey } from './types';
 
 export type FetchTaxPage = (packageId: string, section: TaxSectionKey, page: number) => Promise<TaxPackagePage | null>;
@@ -15,8 +15,11 @@ export async function loadTaxPackage(
   header: TaxPackageHeader,
   fetchPage: FetchTaxPage,
   onProgress?: (done: number, total: number) => void,
+  /** Sections that the policy of tax_package_pages refuses for this user. */
+  hidden: readonly TaxSectionKey[] = [],
 ): Promise<LoadedTaxPackage> {
-  const jobs = header.manifest.flatMap((entry) => Array.from({ length: entry.page_count }, (_, page) => ({ section: entry.section, page })));
+  const manifest = visibleManifest(header, hidden);
+  const jobs = manifest.flatMap((entry) => Array.from({ length: entry.page_count }, (_, page) => ({ section: entry.section, page })));
   const pages: ReportRow[][] = new Array(jobs.length);
   let next = 0;
   let done = 0;
@@ -42,10 +45,10 @@ export async function loadTaxPackage(
   jobs.forEach(({ section }, index) => {
     for (const row of pages[index]) rows[section].push(row);
   });
-  if (header.manifest.some((entry) => rows[entry.section].length !== entry.row_count)) {
+  if (manifest.some((entry) => rows[entry.section].length !== entry.row_count)) {
     throw new Error(NOT_COMPLETE);
   }
-  return { header, rows };
+  return { header: { ...header, manifest }, rows };
 }
 
 /** Make the files in a web worker, so that the page does not stop. */

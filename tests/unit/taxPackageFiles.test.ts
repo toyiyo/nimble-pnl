@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { buildTaxArchive } from '@/lib/taxPackage/archive';
 import { buildTaxPdf } from '@/lib/taxPackage/pdf';
-import { TAX_PACKAGE_SECTIONS } from '@/lib/taxPackage/sections';
+import { safeText, TAX_PACKAGE_SECTIONS } from '@/lib/taxPackage/sections';
 import type { LoadedTaxPackage, TaxSectionKey } from '@/lib/taxPackage/types';
 import { buildTaxWorkbook } from '@/lib/taxPackage/workbook';
 
@@ -44,7 +44,8 @@ function makePackage(): LoadedTaxPackage {
   };
   return {
     header: {
-      id: 'p1', restaurant_name: 'Test Taqueria', period_start: '2025-01-01', period_end: '2025-12-31', created_at: '2026-01-15T10:00:00Z',
+      id: 'p1', restaurant_name: 'Test Taqueria', period_start: '2025-01-01', period_end: '2025-12-31', created_at: '2026-01-15T10:00:00Z', is_period_over: false,
+      months: [{ month: '2025-11', is_closed: true }, { month: '2025-12', is_closed: false }],
       manifest: KEYS.map((section) => ({
         section, status: missing[section] ? 'not_available' : 'ready', reason: missing[section] ?? '',
         page_count: 1, row_count: rows[section].length,
@@ -70,6 +71,13 @@ describe('the Excel file of the tax package', () => {
     const contents = grid(book, 'Contents').flat().join('|');
     expect(contents).toContain('Loan balances|Not available|No loan register exists');
     expect(grid(book, sheetOf('loans')).flat().join('|')).toContain('Not available: No loan register exists');
+  });
+
+  it('shows the state of each month and warns for a period that is not over', () => {
+    const contents = grid(book, 'Contents').flat().join('|');
+    expect(contents).toContain('2025-11|Closed');
+    expect(contents).toContain('2025-12|Open');
+    expect(contents).toContain('Warning: this period is not over');
   });
 
   it('has the same amounts as the section, as numbers', () => {
@@ -107,6 +115,15 @@ describe('the Excel file of the tax package', () => {
   });
 });
 
+describe('safeText', () => {
+  it.each(['=1+1', ' =1+1', '\n=1+1', '\u00a0@x', '\t-1', '+1', '\r\n  +1', '\ufeff=1'])('stops the formula in %j', (value) => {
+    expect(safeText(value)).toBe(`'${value}`);
+  });
+  it.each(['Rent', '1-2', ' a = b', ''])('does not change %j', (value) => {
+    expect(safeText(value)).toBe(value);
+  });
+});
+
 describe('the PDF file of the tax package', () => {
   const text = new TextDecoder('latin1').decode(buildTaxPdf(makePackage()));
 
@@ -115,6 +132,10 @@ describe('the PDF file of the tax package', () => {
   });
   it('has the same amounts as the sections', () => {
     for (const amount of ['1,082.50', '762.50', '1,000.00', '-25.75', '1,200.00', '1,100.00']) expect(text).toContain(amount);
+  });
+  it('shows the open months and the warning', () => {
+    expect(text).toContain('Closed months: 1 of 2. Open: 2025-12');
+    expect(text).toContain('Warning: this period is not over');
   });
   it('names the sections that are not available', () => {
     expect(text).toContain('Not available: No loan register exists');

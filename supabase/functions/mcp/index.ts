@@ -75,8 +75,6 @@ const deps: McpDeps = {
         Authorization: `Bearer ${token}`,
         apikey: SUPABASE_ANON_KEY,
         'Content-Type': 'application/json',
-        // The books show that a change came from the connector.
-        'x-ledger-source': 'connector',
       },
       body: JSON.stringify(request),
       // Stay inside the edge function wall-clock limit. A timeout throws, and

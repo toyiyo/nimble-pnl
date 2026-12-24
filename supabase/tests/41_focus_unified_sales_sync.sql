@@ -291,7 +291,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-f0c000000002
 
 SELECT throws_ok(
   $$SELECT sync_focus_to_unified_sales('00000000-0000-0000-0000-f0c000000011'::uuid)$$,
-  'P0001',
+  '42501',
   NULL,
   'Unauthorized user cannot call sync_focus_to_unified_sales'
 );

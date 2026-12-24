@@ -269,6 +269,27 @@ export type Database = {
             foreignKeyName: "asset_depreciation_schedule_journal_entry_id_fkey"
             columns: ["journal_entry_id"]
             isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_depreciation_schedule_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_depreciation_schedule_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_depreciation_schedule_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
@@ -344,6 +365,7 @@ export type Database = {
       }
       asset_purchases: {
         Row: {
+          account_id: string
           amount: number
           asset_id: string
           bank_transaction_id: string | null
@@ -354,6 +376,7 @@ export type Database = {
           restaurant_id: string
         }
         Insert: {
+          account_id: string
           amount: number
           asset_id: string
           bank_transaction_id?: string | null
@@ -364,6 +387,7 @@ export type Database = {
           restaurant_id: string
         }
         Update: {
+          account_id?: string
           amount?: number
           asset_id?: string
           bank_transaction_id?: string | null
@@ -374,6 +398,13 @@ export type Database = {
           restaurant_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "asset_purchases_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "asset_purchases_asset_id_fkey"
             columns: ["asset_id"]
@@ -392,8 +423,36 @@ export type Database = {
             foreignKeyName: "asset_purchases_disbursement_id_fkey"
             columns: ["disbursement_id"]
             isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_disbursement_id_fkey"
+            columns: ["disbursement_id"]
+            isOneToOne: false
             referencedRelation: "loan_disbursements"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
           },
           {
             foreignKeyName: "asset_purchases_journal_entry_id_fkey"
@@ -526,6 +585,27 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "assets_disposal_entry_id_fkey"
+            columns: ["disposal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "assets_disposal_entry_id_fkey"
+            columns: ["disposal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "assets_disposal_entry_id_fkey"
+            columns: ["disposal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
           },
           {
             foreignKeyName: "assets_disposal_entry_id_fkey"
@@ -1154,6 +1234,7 @@ export type Database = {
           account_id: string | null
           action: string
           agree_count: number
+          candidate_fingerprint: string | null
           candidate_id: string | null
           candidate_kind: string | null
           chosen_account_id: string | null
@@ -1164,6 +1245,7 @@ export type Database = {
           direction: string
           fingerprint: string
           id: string
+          journal_entry_id: string | null
           model: string | null
           prior: Json | null
           reason: string
@@ -1181,6 +1263,7 @@ export type Database = {
           account_id?: string | null
           action: string
           agree_count?: number
+          candidate_fingerprint?: string | null
           candidate_id?: string | null
           candidate_kind?: string | null
           chosen_account_id?: string | null
@@ -1191,6 +1274,7 @@ export type Database = {
           direction: string
           fingerprint: string
           id?: string
+          journal_entry_id?: string | null
           model?: string | null
           prior?: Json | null
           reason?: string
@@ -1208,6 +1292,7 @@ export type Database = {
           account_id?: string | null
           action?: string
           agree_count?: number
+          candidate_fingerprint?: string | null
           candidate_id?: string | null
           candidate_kind?: string | null
           chosen_account_id?: string | null
@@ -1218,6 +1303,7 @@ export type Database = {
           direction?: string
           fingerprint?: string
           id?: string
+          journal_entry_id?: string | null
           model?: string | null
           prior?: Json | null
           reason?: string
@@ -1245,6 +1331,34 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transaction_proposals_restaurant_id_fkey"
@@ -4983,8 +5097,50 @@ export type Database = {
             foreignKeyName: "journal_entries_reversed_by_entry_id_fkey"
             columns: ["reversed_by_entry_id"]
             isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reversed_by_entry_id_fkey"
+            columns: ["reversed_by_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reversed_by_entry_id_fkey"
+            columns: ["reversed_by_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reversed_by_entry_id_fkey"
+            columns: ["reversed_by_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reverses_entry_id_fkey"
+            columns: ["reverses_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reverses_entry_id_fkey"
+            columns: ["reverses_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reverses_entry_id_fkey"
+            columns: ["reverses_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
           },
           {
             foreignKeyName: "journal_entries_reverses_entry_id_fkey"
@@ -5033,6 +5189,27 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "journal_entry_lines_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entry_lines_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entry_lines_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
           },
           {
             foreignKeyName: "journal_entry_lines_journal_entry_id_fkey"
@@ -5279,6 +5456,27 @@ export type Database = {
             foreignKeyName: "ledger_occurrences_journal_entry_id_fkey"
             columns: ["journal_entry_id"]
             isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "ledger_occurrences_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "ledger_occurrences_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "ledger_occurrences_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
@@ -5485,6 +5683,27 @@ export type Database = {
             foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
             columns: ["journal_entry_id"]
             isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
@@ -5513,8 +5732,11 @@ export type Database = {
           fees: number
           id: string
           interest: number
+          interest_months: number | null
+          interest_through: string | null
           journal_entry_id: string | null
           loan_id: string
+          parts: Json
           payment_date: string
           principal: number
           restaurant_id: string
@@ -5530,8 +5752,11 @@ export type Database = {
           fees?: number
           id?: string
           interest: number
+          interest_months?: number | null
+          interest_through?: string | null
           journal_entry_id?: string | null
           loan_id: string
+          parts?: Json
           payment_date: string
           principal: number
           restaurant_id: string
@@ -5547,8 +5772,11 @@ export type Database = {
           fees?: number
           id?: string
           interest?: number
+          interest_months?: number | null
+          interest_through?: string | null
           journal_entry_id?: string | null
           loan_id?: string
+          parts?: Json
           payment_date?: string
           principal?: number
           restaurant_id?: string
@@ -5563,6 +5791,27 @@ export type Database = {
             isOneToOne: true
             referencedRelation: "bank_transactions"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
           },
           {
             foreignKeyName: "loan_payments_journal_entry_id_fkey"
@@ -6353,6 +6602,27 @@ export type Database = {
             foreignKeyName: "payroll_imports_journal_entry_id_fkey"
             columns: ["journal_entry_id"]
             isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "payroll_imports_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "payroll_imports_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "payroll_imports_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
@@ -6712,6 +6982,27 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "pos_sales_days_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "pos_sales_days_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "pos_sales_days_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
           {
             foreignKeyName: "pos_sales_days_journal_entry_id_fkey"
             columns: ["journal_entry_id"]
@@ -7810,6 +8101,27 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "reconciliation_boundaries_opening_balance_journal_entry_id_fkey"
+            columns: ["opening_balance_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "reconciliation_boundaries_opening_balance_journal_entry_id_fkey"
+            columns: ["opening_balance_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "reconciliation_boundaries_opening_balance_journal_entry_id_fkey"
+            columns: ["opening_balance_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
           {
             foreignKeyName: "reconciliation_boundaries_opening_balance_journal_entry_id_fkey"
             columns: ["opening_balance_journal_entry_id"]
@@ -11368,8 +11680,12 @@ export type Database = {
           created_at: string
           created_by: string | null
           id: string
+          is_period_over: boolean
           ledger_events: number
+          locked_at: string | null
+          locked_by: string | null
           manifest: Json
+          months: Json
           package_number: number
           period_end: string
           period_start: string
@@ -11380,8 +11696,12 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           id?: string
+          is_period_over: boolean
           ledger_events: number
+          locked_at?: string | null
+          locked_by?: string | null
           manifest: Json
+          months: Json
           package_number?: never
           period_end: string
           period_start: string
@@ -11392,8 +11712,12 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           id?: string
+          is_period_over?: boolean
           ledger_events?: number
+          locked_at?: string | null
+          locked_by?: string | null
           manifest?: Json
+          months?: Json
           package_number?: never
           period_end?: string
           period_start?: string
@@ -12874,8 +13198,50 @@ export type Database = {
             foreignKeyName: "transaction_reclassifications_original_journal_entry_id_fkey"
             columns: ["original_journal_entry_id"]
             isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_original_journal_entry_id_fkey"
+            columns: ["original_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_original_journal_entry_id_fkey"
+            columns: ["original_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_original_journal_entry_id_fkey"
+            columns: ["original_journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_reclass_journal_entry_id_fkey"
+            columns: ["reclass_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_reclass_journal_entry_id_fkey"
+            columns: ["reclass_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_reclass_journal_entry_id_fkey"
+            columns: ["reclass_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
           },
           {
             foreignKeyName: "transaction_reclassifications_reclass_journal_entry_id_fkey"
@@ -13204,6 +13570,113 @@ export type Database = {
       }
     }
     Views: {
+      active_asset_purchases: {
+        Row: {
+          account_id: string | null
+          amount: number | null
+          asset_id: string | null
+          bank_transaction_id: string | null
+          created_at: string | null
+          disbursement_id: string | null
+          id: string | null
+          journal_entry_id: string | null
+          restaurant_id: string | null
+        }
+        Insert: {
+          account_id?: string | null
+          amount?: number | null
+          asset_id?: string | null
+          bank_transaction_id?: string | null
+          created_at?: string | null
+          disbursement_id?: string | null
+          id?: string | null
+          journal_entry_id?: string | null
+          restaurant_id?: string | null
+        }
+        Update: {
+          account_id?: string | null
+          amount?: number | null
+          asset_id?: string | null
+          bank_transaction_id?: string | null
+          created_at?: string | null
+          disbursement_id?: string | null
+          id?: string | null
+          journal_entry_id?: string | null
+          restaurant_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "asset_purchases_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_asset_id_fkey"
+            columns: ["asset_id"]
+            isOneToOne: false
+            referencedRelation: "assets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_disbursement_id_fkey"
+            columns: ["disbursement_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_disbursement_id_fkey"
+            columns: ["disbursement_id"]
+            isOneToOne: false
+            referencedRelation: "loan_disbursements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       active_employees: {
         Row: {
           allocate_daily: boolean | null
@@ -13304,6 +13777,175 @@ export type Database = {
             columns: ["restaurant_id"]
             isOneToOne: false
             referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      active_loan_disbursements: {
+        Row: {
+          active_entry_id: string | null
+          bank_transaction_id: string | null
+          created_at: string | null
+          description: string | null
+          disbursement_date: string | null
+          entry_date: string | null
+          id: string | null
+          journal_entry_id: string | null
+          lines: Json | null
+          loan_id: string | null
+          principal_amount: number | null
+          restaurant_id: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "loan_disbursements_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: true
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_loan_id_fkey"
+            columns: ["loan_id"]
+            isOneToOne: false
+            referencedRelation: "loans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      active_loan_payments: {
+        Row: {
+          active_entry_id: string | null
+          amount: number | null
+          bank_transaction_id: string | null
+          created_at: string | null
+          entry_date: string | null
+          entry_description: string | null
+          escrow: number | null
+          fees: number | null
+          id: string | null
+          interest: number | null
+          interest_months: number | null
+          interest_through: string | null
+          journal_entry_id: string | null
+          loan_id: string | null
+          parts: Json | null
+          payment_date: string | null
+          principal: number | null
+          restaurant_id: string | null
+          split_source: string | null
+          statement_balance: number | null
+          suggested_interest: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "loan_payments_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: true
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_payments_loan_id_fkey"
+            columns: ["loan_id"]
+            isOneToOne: false
+            referencedRelation: "loans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_payments_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      bank_line_active_lines: {
+        Row: {
+          account_id: string | null
+          bank_transaction_id: string | null
+          entry_date: string | null
+          journal_entry_id: string | null
+          net_debit: number | null
+          restaurant_id: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "journal_entries_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "journal_entry_lines_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
             referencedColumns: ["id"]
           },
         ]
@@ -13409,6 +14051,16 @@ export type Database = {
           amount: number | null
           bank_transaction_id: string | null
           change_date: string | null
+          kind: string | null
+          loan_id: string | null
+        }
+        Relationships: []
+      }
+      loan_principal_history: {
+        Row: {
+          amount: number | null
+          change_date: string | null
+          kind: string | null
           loan_id: string | null
         }
         Relationships: []
@@ -13753,6 +14405,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      assert_proposal_access: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
       assert_repair_confirmed: {
         Args: { p_confirm: boolean; p_current: string; p_token: string }
         Returns: undefined
@@ -13762,6 +14418,10 @@ export type Database = {
         Returns: undefined
       }
       assert_sales_access: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      assert_sales_write_access: {
         Args: { p_restaurant_id: string }
         Returns: undefined
       }
@@ -13845,6 +14505,17 @@ export type Database = {
         Args: { p_transaction_id: string }
         Returns: boolean
       }
+      bank_open_expense_matches: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          amount: number
+          expense_id: string
+          is_exact: boolean
+          issue_date: string
+          line_id: string
+          vendor_name: string
+        }[]
+      }
       bank_prior_ledger_accounts: {
         Args: { p_connected_bank_id: string }
         Returns: string[]
@@ -13910,6 +14581,12 @@ export type Database = {
           p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
         }
         Returns: string
+      }
+      bank_txn_is_free: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: boolean
       }
       bank_txn_is_open: {
         Args: {
@@ -15392,6 +16069,8 @@ export type Database = {
           has_escrow_account: boolean
           has_fee_account: boolean
           interest: number
+          interest_from: string
+          interest_months: number
           lender: string
           loan_id: string
           payment_amount: number
@@ -16185,6 +16864,10 @@ export type Database = {
         Args: { p_connected_bank_id: string }
         Returns: string
       }
+      ledger_account_is_loan: {
+        Args: { p_account_id: string }
+        Returns: boolean
+      }
       ledger_account_needs_person: {
         Args: { p_account_id: string }
         Returns: boolean
@@ -16375,6 +17058,13 @@ export type Database = {
           use_effect: boolean
         }[]
       }
+      ledger_is_same_posting: {
+        Args: {
+          p_entry: Database["public"]["Tables"]["journal_entries"]["Row"]
+          p_line: Database["public"]["Tables"]["journal_entry_lines"]["Row"]
+        }
+        Returns: boolean
+      }
       ledger_is_uuid_list: { Args: { p_list: Json }; Returns: boolean }
       ledger_keep_split_brands: {
         Args: { p_parts: Json; p_transaction_id: string }
@@ -16388,6 +17078,61 @@ export type Database = {
       ledger_lock_bank_lines: {
         Args: { p_transaction_ids: string[] }
         Returns: undefined
+      }
+      ledger_lock_editable_bank_line: {
+        Args: { p_restaurant_id: string; p_transaction_id: string }
+        Returns: {
+          ai_confidence: string | null
+          ai_reasoning: string | null
+          amount: number
+          automation_hold: boolean
+          category_id: string | null
+          connected_bank_id: string
+          created_at: string
+          currency: string
+          description: string
+          duplicate_dismissed_at: string | null
+          excluded_reason: string | null
+          expense_invoice_upload_id: string | null
+          id: string
+          inventory_transaction_id: string | null
+          is_categorized: boolean
+          is_reconciled: boolean
+          is_split: boolean
+          is_transfer: boolean
+          match_confidence: number | null
+          matched_at: string | null
+          matched_by: string | null
+          merchant_name: string | null
+          normalized_payee: string | null
+          notes: string | null
+          posted_date: string | null
+          raw_data: Json | null
+          receipt_id: string | null
+          reconciled_at: string | null
+          reconciled_by: string | null
+          restaurant_id: string
+          rules_evaluated_at: string
+          source: string | null
+          statement_upload_id: string | null
+          status: Database["public"]["Enums"]["transaction_status_enum"]
+          stripe_transaction_id: string
+          suggested_category_id: string | null
+          suggested_payee: string | null
+          supplier_id: string | null
+          transaction_date: string
+          transaction_type: string | null
+          transfer_check_pending: boolean
+          transfer_counter_bank_id: string | null
+          transfer_pair_id: string | null
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "bank_transactions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       ledger_lock_occurrence: {
         Args: { p_occurrence_id: string; p_version: number }
@@ -17311,6 +18056,13 @@ export type Database = {
         }
         Returns: Json
       }
+      proposal_posting_is_active: {
+        Args: {
+          p_proposal: Database["public"]["Tables"]["bank_transaction_proposals"]["Row"]
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: boolean
+      }
       propose_rule_from_corrections: {
         Args: { p_proposal_id: string }
         Returns: undefined
@@ -17544,6 +18296,10 @@ export type Database = {
         Args: { p_message: string; p_pos: string; p_restaurant_id: string }
         Returns: undefined
       }
+      record_proposal_entry: {
+        Args: { p_entry_id: string; p_proposal_id: string }
+        Returns: undefined
+      }
       record_transfer_pair: {
         Args: { p_in_id: string; p_out_id: string; p_source?: string }
         Returns: string
@@ -17567,6 +18323,10 @@ export type Database = {
       refresh_due_deposit_matches: { Args: never; Returns: number }
       refresh_imported_bank_balance: {
         Args: { p_connected_bank_id: string }
+        Returns: undefined
+      }
+      refuse_tax_preparer: {
+        Args: { p_restaurant_id: string }
         Returns: undefined
       }
       reject_open_shift_claim: {
@@ -17852,6 +18612,7 @@ export type Database = {
           entry_date: string
           entry_kind: string
           on_sales: number
+          other: number
           paid: number
           returned: number
         }[]
@@ -18052,6 +18813,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      set_tax_package_lock: {
+        Args: { p_locked: boolean; p_package_id: string }
+        Returns: undefined
+      }
       set_transaction_segment: {
         Args: {
           p_account_id?: string
@@ -18064,6 +18829,10 @@ export type Database = {
       setup_payroll_accounts: {
         Args: { p_restaurant_id: string }
         Returns: number
+      }
+      shares_restaurant_beyond_tax_role: {
+        Args: { p_user_id: string }
+        Returns: boolean
       }
       shift_template_assigned_count: {
         Args: {
@@ -18186,6 +18955,8 @@ export type Database = {
         Returns: {
           balance_before: number
           interest: number
+          interest_from: string
+          interest_months: number
           payment_amount: number
           payment_date: string
           principal: number
@@ -18368,6 +19139,10 @@ export type Database = {
         Args: { p_end: string; p_restaurant_id: string }
         Returns: number
       }
+      tax_package_months: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: Json
+      }
       tax_package_reconciliations: {
         Args: { p_end: string; p_restaurant_id: string; p_start: string }
         Returns: {
@@ -18376,6 +19151,7 @@ export type Database = {
           rows: Json
         }[]
       }
+      tax_preparer_restaurant_ids: { Args: never; Returns: string[] }
       text_soundex: { Args: { "": string }; Returns: string }
       throws_ok: { Args: { "": string }; Returns: string }
       time_within_window: {

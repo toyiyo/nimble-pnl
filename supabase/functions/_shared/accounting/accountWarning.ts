@@ -1,5 +1,5 @@
 // The warning in a preview when the account needs a person: owner equity,
-// accumulated depreciation, clearing. Design: docs/accounting/packages/10-ai.md
+// accumulated depreciation, clearing, a loan. Design: docs/accounting/packages/10-ai.md
 import type { RpcClient } from './bankCategorize.ts';
 
 export async function accountWarning(
@@ -17,6 +17,6 @@ export async function accountWarning(
   // SQL refuses the source 'ai' (LG008). A connector change has a person who confirms it.
   return source === 'ai'
     ? `AI cannot use the account "${account.account_name}". Select it on the Banking page.`
-    : `WARNING: "${account.account_name}" is an equity, clearing or accumulated depreciation account. ` +
+    : `WARNING: "${account.account_name}" is an equity, clearing, loan or accumulated depreciation account. ` +
       'A person must select it. Ask the user to confirm this account by name before you confirm.';
 }

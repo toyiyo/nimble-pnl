@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { cellText, formatCount, isTotalRow, TAX_PACKAGE_SECTIONS } from './sections';
+import { cellText, formatCount, isTotalRow, monthSummary, NOT_OVER_WARNING, TAX_PACKAGE_SECTIONS } from './sections';
 import type { LoadedTaxPackage } from './types';
 
 const MARGIN = 14;
@@ -22,8 +22,10 @@ export function buildTaxPdf(pkg: LoadedTaxPackage): Uint8Array {
   };
 
   title('Tax package');
+  doc.text(monthSummary(header.months), MARGIN, 28);
+  if (!header.is_period_over) doc.text(NOT_OVER_WARNING, MARGIN, 33);
   autoTable(doc, {
-    startY: 28,
+    startY: 38,
     head: [['Section', 'State']],
     body: TAX_PACKAGE_SECTIONS.map((section) => {
       const entry = entries.get(section.key)!;

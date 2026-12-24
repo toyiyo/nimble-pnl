@@ -5,6 +5,8 @@ export interface BankProposal {
   action: 'categorize' | 'split' | 'match' | 'transfer' | 'ask';
   status: 'pending' | 'posted';
   account_id: string | null;
+  /** 'loan': the line is a loan payment for the loan screen. */
+  candidate_kind: string | null;
   split_lines: Array<{ account_id: string; amount: number }> | null;
   confidence: 'high' | 'medium' | 'low';
   agree_count: number;

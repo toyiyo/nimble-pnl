@@ -2,7 +2,7 @@
  * The columns of each section. The page, the Excel file and the PDF file use
  * this one list, so they show the same values. No code here adds up lines.
  */
-import type { ReportRow, TaxSectionKey } from './types';
+import type { ReportRow, TaxPackageHeader, TaxSectionKey } from './types';
 
 export type CellValue = string | number | null;
 
@@ -36,6 +36,7 @@ export function labelOf(key: unknown): string {
 
 const LINE_LABELS: Record<string, string> = {
   tax_returned: 'Tax returned to customers',
+  other_changes: 'Other changes, for example a refund from the state',
   opening_tax_owed: 'Tax owed at the start',
   closing_tax_owed: 'Tax owed at the end',
   tax_register_less_ledger: 'Register tax less ledger tax',
@@ -134,14 +135,22 @@ export function taxSection(key: TaxSectionKey): TaxSection {
   return TAX_PACKAGE_SECTIONS.find((section) => section.key === key)!;
 }
 
+export const NOT_OVER_WARNING = 'Warning: this period is not over. The amounts can change.';
+
+export function monthSummary(months: { month: string; is_closed: boolean }[]): string {
+  const open = months.filter((month) => !month.is_closed).map((month) => month.month);
+  return `Closed months: ${months.length - open.length} of ${months.length}.${open.length ? ` Open: ${open.join(', ')}` : ''}`;
+}
+
 export const isTotalRow = (row: ReportRow) => row.line_type === 'total';
 
 /**
  * A spreadsheet runs a text that starts with one of these characters as a
- * formula, for example after a save as CSV. The quote stops that.
+ * formula, for example after a save as CSV. Some programs delete the white space
+ * in front of it first. The quote stops that.
  */
 export function safeText(value: string): string {
-  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return /^(?:[\t\r]|\s*[=+\-@])/.test(value) ? `'${value}` : value;
 }
 
 /** The value of one cell. A text is safe for a spreadsheet. A number stays a number. */
@@ -162,4 +171,11 @@ export function cellText(row: ReportRow, column: ReportColumn): string {
   const value = column.value ? column.value(row) : row[column.key];
   if (value === null || value === undefined) return '';
   return typeof value === 'number' && column.kind === 'money' ? MONEY.format(value) : String(value);
+}
+
+/** The policy of tax_package_pages refuses the hidden sections, so show why. */
+export function visibleManifest(header: TaxPackageHeader, hidden: readonly TaxSectionKey[]): TaxPackageHeader['manifest'] {
+  return header.manifest.map((entry) => (hidden.includes(entry.section)
+    ? { ...entry, status: 'not_available', reason: `You cannot view the ${entry.section === 'equipment' ? 'equipment' : 'transactions'}`, page_count: 0, row_count: 0 }
+    : entry));
 }

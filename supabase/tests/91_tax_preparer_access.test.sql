@@ -1,7 +1,7 @@
 -- The tax preparer role: read the books, change only the tax lines, never post.
 -- Criteria 14 to 16 of docs/accounting/packages/11-tax-package.md. Invented data only.
 BEGIN;
-SELECT plan(35);
+SELECT plan(38);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -207,6 +207,21 @@ SELECT matches(pg_temp.try(2, format('UPDATE %I SET %I = %I WHERE restaurant_id 
   '^(ok 0|42501)', 'the tax preparer cannot change ' || t)
 FROM unnest(ARRAY['journal_entries','chart_of_accounts','bank_transactions','connected_banks','pending_outflows','assets','tax_line_map']) t;
 SELECT matches(pg_temp.try(2, $$DELETE FROM journal_entries WHERE restaurant_id = '91100000-0000-0000-0000-0000000000a1'$$), '^(ok 0|42501)', 'the tax preparer cannot delete an entry');
+
+-- The functions that write the sales: the transactions right or the POS Sales page, not the statements alone.
+INSERT INTO auth.users (id, email) VALUES ('91100000-0000-0000-0000-000000000006', 'tax-chef@example.com');
+INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES ('91100000-0000-0000-0000-000000000006', '91100000-0000-0000-0000-0000000000a1', 'chef')
+  ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role;
+CREATE TEMP TABLE writer_list AS
+SELECT p.oid FROM pg_proc p
+WHERE p.pronamespace = 'public'::regnamespace AND has_function_privilege('authenticated', p.oid, 'EXECUTE') AND p.prorettype <> 'trigger'::regtype
+  AND (p.proname ~ '^sync_.*_to_unified_sales$' OR p.proname IN ('aggregate_unified_sales_to_daily', 'revel_sync_financial_breakdown'));
+CREATE TEMP TABLE sales_writers AS
+SELECT p.oid::regprocedure::text AS f, u.n, pg_temp.try(u.n, pg_temp.call_sql(p.oid)) AS result
+FROM writer_list p CROSS JOIN unnest(ARRAY[2, 3, 5, 6]) u(n);
+SELECT cmp_ok((SELECT count(DISTINCT f) FROM sales_writers)::int, '>=', 12, 'the search finds the functions that write the sales');
+SELECT is((SELECT string_agg(f || ' ' || result, ', ') FROM sales_writers WHERE n IN (2, 5) AND result !~ '^42501'), NULL, 'they refuse the tax preparer and the staff');
+SELECT is((SELECT string_agg(f || ' ' || result, ', ') FROM sales_writers WHERE n IN (3, 6) AND result !~ '^(ok|P0001 .*no active focus_connections row)'), NULL, 'they work for the accountant and the chef');
 
 -- What the tax preparer reads and changes
 SELECT matches(pg_temp.try(2, $$SELECT id FROM journal_entries WHERE id = '91100000-0000-0000-0000-00000000ee01'$$), '^ok 1', 'the tax preparer reads the ledger');

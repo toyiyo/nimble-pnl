@@ -40,7 +40,7 @@ interface LoansPanelProps {
 }
 
 export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>) {
-  const { loans, candidates, isLoading, error, saveLoan, recordDraw, recordPayment, undoActivity } = useLoans(restaurantId);
+  const { loans, candidates, isLoading, isRefreshingCandidates, error, saveLoan, recordDraw, recordPayment, undoActivity } = useLoans(restaurantId);
   const options = useLedgerAccountOptions(restaurantId);
   const { accounts, accountForRole } = options;
   const assets = useAssetLedgerStatus(restaurantId);
@@ -84,7 +84,7 @@ export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>)
                 <div className="flex items-center gap-3">
                   <span className="text-[14px] font-medium tabular-nums">{formatAssetCurrency(c.payment_amount)}</span>
                   {canEdit && (
-                    <Button variant="outline" size="sm" aria-label={`Split the payment of ${formatDay(c.payment_date)}`} onClick={() => setPayment(c)}>
+                    <Button variant="outline" size="sm" disabled={isRefreshingCandidates} aria-label={`Split the payment of ${formatDay(c.payment_date)}`} onClick={() => setPayment(c)}>
                       Split
                     </Button>
                   )}

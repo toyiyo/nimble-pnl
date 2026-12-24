@@ -17,6 +17,10 @@ export function proposalTitle(proposal: BankProposal, accounts: Pick<ChartAccoun
 export const canAccept = (proposal: BankProposal | null): proposal is BankProposal =>
   proposal?.status === 'pending' && proposal.action !== 'ask';
 
+/** A loan payment also has interest, so the loan screen records it. */
+export const needsLoanScreen = (proposal: BankProposal): boolean =>
+  proposal.action === 'ask' && proposal.candidate_kind === 'loan';
+
 /** The label of an automatic posting, or null when a person posted the line. */
 export function postedLabel(proposal: BankProposal | null): 'AI' | 'Rule' | null {
   if (proposal?.status !== 'posted') return null;

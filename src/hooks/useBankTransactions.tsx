@@ -161,7 +161,7 @@ const buildBaseQuery = (restaurantId: string) =>
       ),
       proposals:bank_transaction_proposals(
         id, source, action, status, account_id, split_lines, confidence,
-        agree_count, total_count, reason, similar_ids
+        agree_count, total_count, reason, similar_ids, candidate_kind
       )
     `, { count: 'exact' })
     .eq('restaurant_id', restaurantId)

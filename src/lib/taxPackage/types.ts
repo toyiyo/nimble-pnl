@@ -20,7 +20,15 @@ export interface TaxPackageHeader {
   period_start: string;
   period_end: string;
   created_at: string;
+  /** FALSE: the year was not over when the user made the package. */
+  is_period_over: boolean;
+  months: { month: string; is_closed: boolean }[];
   manifest: TaxManifestEntry[];
+}
+
+/** A package in the list of the period. A locked package stays. */
+export interface StoredTaxPackage extends TaxPackageHeader {
+  locked_at: string | null;
 }
 
 export interface TaxPackagePage {

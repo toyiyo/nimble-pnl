@@ -13,6 +13,7 @@ const accounts = [
   account('acc-rent', '6020', 'Rent'),
   account('acc-sales', '4000', 'Food Sales', { type: 'revenue' }),
   account('acc-draw', '3003', 'Owner Draws', { type: 'equity', needsPerson: true }),
+  account('acc-loan', '2500', 'Test Loan', { type: 'liability', needsPerson: true, isLoan: true }),
   account('acc-bank', '1020', 'Checking', { type: 'asset', isBank: true }),
 ];
 const line = (id: string, extra: Partial<ContextLine> = {}): ContextLine => ({
@@ -73,6 +74,19 @@ describe('the order of the steps', () => {
     const two = [transfer, { ...transfer, id: 'txn-third' }];
     const [p] = await proposeTreatments(ctx(line('t1', { transfers: two })), model(item({ action: 'ask', account_code: null })));
     expect(p.action).toBe('ask');
+  });
+});
+
+describe('a loan payment', () => {
+  const loan = { action: 'ask', accountId: null, candidateKind: 'loan' };
+  it('goes to the loan screen when the history uses the loan account', async () => {
+    const [p] = await proposeTreatments(ctx(line('t1', { history: agreed('account:acc-loan') })), model());
+    expect(p).toMatchObject({ ...loan, source: 'history' });
+    expect(p.reason).toMatch(/interest/);
+  });
+  it('goes to the loan screen when a rule uses the loan account', async () => {
+    const [p] = await proposeTreatments(ctx(line('t1', { rule: { id: 'r', name: 'Loan', accountId: 'acc-loan', splitLines: null } })), model());
+    expect(p).toMatchObject({ ...loan, source: 'rule' });
   });
 });
 

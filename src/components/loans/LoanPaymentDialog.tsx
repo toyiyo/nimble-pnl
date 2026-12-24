@@ -49,6 +49,11 @@ export function LoanPaymentDialog({ open, onOpenChange, candidate, onSave, isSav
     setPrincipal(principalFromParts(candidate.payment_amount, parts).toFixed(2));
   };
 
+  const months = candidate.interest_months;
+  let period = `The interest counts from ${formatDay(candidate.interest_from)}.`;
+  if (months === 0) period = 'An earlier payment paid the interest of this month, so this payment has none.';
+  else if (months !== null) period = `The interest is for ${months} ${months === 1 ? 'month' : 'months'} from ${formatDay(candidate.interest_from)}.`;
+
   const submit = async () => {
     try {
       await onSave({
@@ -80,6 +85,7 @@ export function LoanPaymentDialog({ open, onOpenChange, candidate, onSave, isSav
     >
       <p className="text-[13px] text-muted-foreground">
         These amounts are a calculation. If you have the statement from the lender, type its amounts. The statement is correct.
+        {candidate.interest_from && ` ${period}`}
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField id="loan-interest" label="Interest" money value={interest} onChange={(text) => change('interest', text)} />

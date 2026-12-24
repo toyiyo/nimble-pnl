@@ -198,18 +198,19 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
       AND (o.service_date = p_sale_date OR o.service_date IS NULL)
   ),
   paid AS (
-    -- The refund comes from the sales row, so the two sides use one amount.
     SELECT COALESCE(NULLIF(p.raw_json->'otherPayment'->>'name', ''), p.payment_type, 'UNKNOWN') AS name,
-           p.amount + COALESCE(p.tip_amount, 0) + COALESCE(r.total_price, 0) + COALESCE(t.total_price, 0) AS amount
+           p.amount + COALESCE(p.tip_amount, 0) AS amount
     FROM toast_payments p
-    LEFT JOIN unified_sales r ON r.restaurant_id = p.restaurant_id AND r.pos_system = 'toast'
-      AND r.external_order_id = p.toast_order_guid AND r.external_item_id = p.toast_payment_guid || '_refund'
-      AND r.parent_sale_id IS NULL AND r.sale_date = p.payment_date
-    LEFT JOIN unified_sales t ON t.restaurant_id = p.restaurant_id AND t.pos_system = 'toast'
-      AND t.external_order_id = p.toast_order_guid AND t.external_item_id = p.toast_payment_guid || '_tip_refund'
-      AND t.parent_sale_id IS NULL AND t.sale_date = p.payment_date
     WHERE p_pos_source = 'toast' AND p.restaurant_id = p_restaurant_id AND p.payment_date = p_sale_date
-      AND COALESCE(p.payment_status, '') NOT IN ('DENIED', 'VOIDED')
+      AND toast_payment_is_settled(p.payment_status)
+    UNION ALL
+    -- The refund comes from the sales row, so the two sides use one amount and one day.
+    SELECT COALESCE(NULLIF(p.raw_json->'otherPayment'->>'name', ''), p.payment_type, 'UNKNOWN'), u.total_price
+    FROM unified_sales u
+    JOIN toast_payments p ON p.restaurant_id = u.restaurant_id AND p.toast_order_guid = u.external_order_id
+      AND u.external_item_id IN (p.toast_payment_guid || '_refund', p.toast_payment_guid || '_tip_refund')
+    WHERE p_pos_source = 'toast' AND u.restaurant_id = p_restaurant_id AND u.sale_date = p_sale_date
+      AND u.pos_system = 'toast' AND u.parent_sale_id IS NULL AND toast_payment_is_settled(p.payment_status)
     UNION ALL
     -- focus_payments.amount includes the tip.
     SELECT COALESCE(p.name, 'UNKNOWN'), p.amount
@@ -361,7 +362,8 @@ BEGIN
     IF v_over_short IS NULL THEN
       v_missing := array_append(v_missing, 'account: cash_over_short');
     END IF;
-    v_rows := v_rows || jsonb_build_object('side', 'difference', 'kind', 'difference', 'account_id', v_over_short, 'signed', -v_diff);
+    v_rows := v_rows || jsonb_build_object('side', 'difference', 'kind', 'difference', 'account_id', v_over_short, 'signed', -v_diff,
+      'segment_id', COALESCE(resolve_segment(p_restaurant_id, v_over_short), p_segment_id));
   END IF;
 
   -- A fixed order, so that equal days give equal arrays.
@@ -419,6 +421,7 @@ DECLARE
   v_result   jsonb;
   v_open     boolean;
   v_same     boolean;
+  v_is_on    boolean;
   v_accounts uuid[] := '{}';
   v_totals   jsonb;
 BEGIN
@@ -439,6 +442,12 @@ BEGIN
   WHERE restaurant_id = p_restaurant_id AND sale_date = p_sale_date AND pos_source = p_pos_source;
 
   v_built := build_pos_sales_day_lines(p_restaurant_id, p_sale_date, p_pos_source);
+  -- NULL: the owner did not choose. A source that is off has no lines, so its old
+  -- entry reverses.
+  v_is_on := (v_settings.sources->>p_pos_source)::boolean;
+  IF NOT v_is_on THEN
+    v_built := v_built || '{"lines": [], "missing": [], "difference": 0}';
+  END IF;
   v_lines := v_built->'lines';
   v_diff  := (v_built->>'difference')::numeric;
 
@@ -450,6 +459,11 @@ BEGIN
 
   IF v_same THEN
     v_status := CASE WHEN v_entry IS NULL THEN 'empty' ELSE 'posted' END;
+  ELSIF v_is_on IS NULL AND EXISTS (
+    SELECT 1 FROM unified_sales us WHERE us.restaurant_id = p_restaurant_id AND us.sale_date = p_sale_date
+      AND us.pos_system <> p_pos_source AND (v_settings.sources->>us.pos_system)::boolean IS NOT FALSE) THEN
+    v_status  := 'waiting_source';
+    v_message := 'Two registers have sales on this day. Choose which one goes in the books';
   ELSIF EXISTS (SELECT 1 FROM unified_sales us WHERE us.restaurant_id = p_restaurant_id
                   AND us.sale_date = p_sale_date AND us.pos_system = p_pos_source AND us.unaccepted_by IS NOT NULL) THEN
     v_status  := 'waiting_acceptance';
@@ -491,6 +505,17 @@ BEGIN
       SELECT (l->>'account_id')::uuid AS a FROM jsonb_array_elements(v_lines || COALESCE(v_day.posted_lines, '[]')) l) x;
   END IF;
 
+  IF v_status = 'empty' AND NOT v_is_on THEN
+    v_status  := 'not_selected';
+    v_message := 'You turned this register off';
+  END IF;
+
+  -- The expected deposit of this day can change too (model: RefreshRepost).
+  IF v_status IN ('posted', 'empty', 'not_selected') AND NOT v_same AND EXISTS (
+    SELECT 1 FROM deposit_match_rules r WHERE r.restaurant_id = p_restaurant_id AND r.pos_source = p_pos_source AND r.active) THEN
+    INSERT INTO deposit_match_due (restaurant_id, sale_date) VALUES (p_restaurant_id, p_sale_date);
+  END IF;
+
   v_totals := v_built->'totals';
   UPDATE pos_sales_days SET
     status = v_status, message = v_message, difference = v_diff, totals = v_totals,
@@ -500,7 +525,7 @@ BEGIN
       FROM jsonb_each_text(v_totals) AS t(k, v)
       WHERE k IN ('sale', 'gift_card_sold', 'fee', 'delivery_markup', 'driver_tip', 'service_charge', 'tax', 'discount')
          OR (k = 'tip' AND p_pos_source = 'square')),
-    posted_lines = CASE WHEN v_status = 'posted' THEN v_lines WHEN v_status = 'empty' THEN NULL ELSE posted_lines END,
+    posted_lines = CASE WHEN v_status = 'posted' THEN v_lines WHEN v_status IN ('empty', 'not_selected') THEN NULL ELSE posted_lines END,
     journal_entry_id = v_entry, setup_version = v_settings.setup_version,
     last_attempt_at = clock_timestamp(), updated_at = now()
   WHERE restaurant_id = p_restaurant_id AND sale_date = p_sale_date AND pos_source = p_pos_source;
@@ -521,6 +546,7 @@ CREATE FUNCTION public.post_due_pos_sales_days(p_limit integer DEFAULT 200)
 RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_due      record;
+  v_days     jsonb := '[]';
   v_locked   jsonb := '[]';
   v_result   jsonb;
   v_accounts uuid[] := '{}';
@@ -537,7 +563,7 @@ BEGIN
       UNION
       SELECT d.restaurant_id, d.sale_date, d.pos_source
       FROM pos_sales_days d JOIN sales_posting_settings s ON s.restaurant_id = d.restaurant_id
-      WHERE (d.status IN ('waiting_setup', 'waiting_difference') AND d.setup_version IS DISTINCT FROM s.setup_version)
+      WHERE (d.status IN ('waiting_source', 'waiting_setup', 'waiting_difference') AND d.setup_version IS DISTINCT FROM s.setup_version)
          -- A failed retry of a waiting day has no queue row. Try it again each hour.
          OR (d.status = 'error' AND d.last_attempt_at < now() - interval '1 hour')
          OR (d.status = 'waiting_closed_month' AND NOT EXISTS (
@@ -557,20 +583,28 @@ BEGIN
     ORDER BY turn, due.restaurant_id
     LIMIT p_limit
   LOOP
-    -- Lock all source rows before the first post (CONTRACTS.md, "Batches").
+    v_days := v_days || jsonb_build_object('r', v_due.restaurant_id, 'd', v_due.sale_date, 's', v_due.pos_source, 'n', jsonb_array_length(v_days));
+  END LOOP;
+
+  -- Lock all source rows before the first post (CONTRACTS.md, "Batches"). The order
+  -- is the same as in post_pos_sales_days: a new day also waits for a second insert.
+  FOR v_due IN
+    SELECT x.r AS restaurant_id, x.d AS sale_date, x.s AS pos_source, x.n
+    FROM jsonb_to_recordset(v_days) AS x(r uuid, d date, s text, n int) ORDER BY x.r, x.d, x.s
+  LOOP
     INSERT INTO pos_sales_days (restaurant_id, sale_date, pos_source, status)
     VALUES (v_due.restaurant_id, v_due.sale_date, v_due.pos_source, 'new') ON CONFLICT DO NOTHING;
     PERFORM 1 FROM pos_sales_days
     WHERE restaurant_id = v_due.restaurant_id AND sale_date = v_due.sale_date AND pos_source = v_due.pos_source
     FOR UPDATE SKIP LOCKED;
     IF FOUND THEN
-      v_locked := v_locked || jsonb_build_object('r', v_due.restaurant_id, 'd', v_due.sale_date, 's', v_due.pos_source);
+      v_locked := v_locked || jsonb_build_object('r', v_due.restaurant_id, 'd', v_due.sale_date, 's', v_due.pos_source, 'n', v_due.n);
     END IF;
   END LOOP;
 
   FOR v_due IN
     SELECT (x->>'r')::uuid AS restaurant_id, (x->>'d')::date AS sale_date, x->>'s' AS pos_source
-    FROM jsonb_array_elements(v_locked) WITH ORDINALITY AS l(x, n) ORDER BY n
+    FROM jsonb_array_elements(v_locked) AS l(x) ORDER BY (x->>'n')::int
   LOOP
     -- A user action waits for these locks, and the API stops after 8 seconds.
     EXIT WHEN clock_timestamp() - v_started > interval '5 seconds';
@@ -766,6 +800,54 @@ BEGIN
     jsonb_build_object('start_date', p_start_date, 'difference_limit', p_difference_limit));
 END $$;
 
+-- The owner selects if one register goes in the books. Two registers can send the
+-- same sales, for example a register and its card processor.
+CREATE FUNCTION public.save_sales_posting_source(p_restaurant_id uuid, p_pos_source text, p_is_on boolean)
+RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_old jsonb;
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'edit:chart_of_accounts');
+  PERFORM ledger_assert_access(p_restaurant_id);
+  IF p_is_on IS NULL OR COALESCE(p_pos_source, '') = '' THEN
+    RAISE EXCEPTION 'Give a register and a choice';
+  END IF;
+  SELECT sources INTO v_old FROM sales_posting_settings WHERE restaurant_id = p_restaurant_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Start sales posting first';
+  END IF;
+  -- The new version makes each waiting day due. The queue makes the other days due.
+  UPDATE sales_posting_settings
+  SET sources = sources || jsonb_build_object(p_pos_source, p_is_on), setup_version = setup_version + 1,
+      updated_at = now(), updated_by = auth.uid()
+  WHERE restaurant_id = p_restaurant_id;
+  INSERT INTO pos_sales_day_changes (restaurant_id, sale_date, pos_source)
+  SELECT restaurant_id, sale_date, pos_source FROM pos_sales_days
+  WHERE restaurant_id = p_restaurant_id AND pos_source = p_pos_source;
+  PERFORM log_ledger_event(p_restaurant_id, 'settings_changed', 'sales_posting_settings', NULL,
+    jsonb_build_object('sources', v_old), jsonb_build_object('sources', v_old || jsonb_build_object(p_pos_source, p_is_on)));
+END $$;
+
+-- Each register with sales from the start date. is_on is NULL without a choice.
+-- shared_days counts the days on which a different register also has sales.
+CREATE FUNCTION public.get_sales_posting_sources(p_restaurant_id uuid)
+RETURNS TABLE (pos_source text, is_on boolean, days integer, shared_days integer)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
+  RETURN QUERY
+  WITH sold AS (
+    SELECT us.pos_system AS src, us.sale_date AS d, s.sources
+    FROM sales_posting_settings s
+    JOIN unified_sales us ON us.restaurant_id = s.restaurant_id AND us.sale_date >= GREATEST(s.start_date, CURRENT_DATE - 365)
+    WHERE s.restaurant_id = p_restaurant_id
+    GROUP BY 1, 2, 3
+  )
+  SELECT x.src, (x.sources->>x.src)::boolean, count(*)::int, (count(*) FILTER (WHERE x.n > 1))::int
+  FROM (SELECT sold.*, count(*) OVER (PARTITION BY sold.d) AS n FROM sold) x
+  GROUP BY x.src, x.sources ORDER BY x.src;
+END $$;
+
 CREATE FUNCTION public.save_sales_posting_account(
   p_restaurant_id uuid, p_role text, p_qualifier text, p_account_id uuid)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -901,15 +983,17 @@ BEGIN
   ORDER BY 1, 2;
 END $$;
 
--- p_confirm => false is a preview. It changes nothing.
-CREATE FUNCTION public.retire_gift_card_redemption_account(p_restaurant_id uuid, p_confirm boolean DEFAULT false)
+-- p_confirm => false is a preview. It changes nothing. The confirm needs the
+-- preview_token of the preview. After a change of the data it raises LG043.
+CREATE FUNCTION public.retire_gift_card_redemption_account(
+  p_restaurant_id uuid, p_confirm boolean DEFAULT false, p_preview_token text DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_ids    uuid[];
+  v_token  text;
   v_result jsonb;
 BEGIN
-  -- Only the owner has this capability.
-  PERFORM ledger_assert_access(p_restaurant_id, 'manage:subscription');
+  PERFORM ledger_assert_owner(p_restaurant_id);
   SELECT array_agg(id) INTO v_ids FROM chart_of_accounts
   WHERE restaurant_id = p_restaurant_id AND is_active AND is_gift_redemption_account(account_name, account_type::text);
   v_result := jsonb_build_object(
@@ -919,8 +1003,13 @@ BEGIN
     'categorized_sales', (SELECT count(*) FROM unified_sales WHERE restaurant_id = p_restaurant_id AND category_id = ANY (v_ids)),
     'sales_total', (SELECT COALESCE(sum(total_price), 0) FROM unified_sales WHERE restaurant_id = p_restaurant_id AND category_id = ANY (v_ids)),
     'bank_total', (SELECT COALESCE(sum(amount), 0) FROM bank_transactions WHERE restaurant_id = p_restaurant_id AND category_id = ANY (v_ids)),
-    'categorized_bank_lines', (SELECT count(*) FROM bank_transactions WHERE restaurant_id = p_restaurant_id AND category_id = ANY (v_ids)),
-    'changed', COALESCE(p_confirm, false) AND v_ids IS NOT NULL);
+    'categorized_bank_lines', (SELECT count(*) FROM bank_transactions WHERE restaurant_id = p_restaurant_id AND category_id = ANY (v_ids)));
+  v_token := md5(concat_ws('|', p_restaurant_id, v_ids, v_result));
+  IF p_confirm AND p_preview_token IS DISTINCT FROM v_token THEN
+    RAISE EXCEPTION 'The data changed after the preview, or there was no preview. Look at the preview again'
+      USING ERRCODE = 'LG043';
+  END IF;
+  v_result := v_result || jsonb_build_object('preview_token', v_token, 'changed', COALESCE(p_confirm, false) AND v_ids IS NOT NULL);
   IF p_confirm AND v_ids IS NOT NULL THEN
     UPDATE chart_of_accounts SET is_active = false, updated_at = now() WHERE id = ANY (v_ids);
     PERFORM log_ledger_event(p_restaurant_id, 'account_retired', 'chart_of_accounts', v_ids[1], NULL, v_result);
@@ -941,12 +1030,13 @@ BEGIN
              '_post_pos_sales_day', 'last_complete_sales_day', 'post_due_pos_sales_days', 'post_pos_sales_days',
              'approve_pos_sales_day', 'accept_added_sales', 'save_sales_posting_settings', 'save_sales_posting_account',
              'add_sales_posting_account', 'save_pos_tender_kind', 'suggest_sales_posting_accounts',
-             'get_pos_tender_names', 'retire_gift_card_redemption_account')
+             'save_sales_posting_source', 'get_sales_posting_sources', 'get_pos_tender_names', 'retire_gift_card_redemption_account')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f.sig);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f.sig);
     IF f.proname IN ('post_pos_sales_days', 'approve_pos_sales_day', 'accept_added_sales', 'save_sales_posting_settings',
                      'save_sales_posting_account', 'add_sales_posting_account', 'save_pos_tender_kind',
+                     'save_sales_posting_source', 'get_sales_posting_sources',
                      'suggest_sales_posting_accounts', 'get_pos_tender_names', 'retire_gift_card_redemption_account') THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', f.sig);
     END IF;

@@ -16,7 +16,8 @@ const day = (over: Partial<PosSalesDay>): PosSalesDay => ({
 describe('salesPostingUi', () => {
   it('has a label for each status', () => {
     expect(Object.keys(SALES_DAY_STATUS_LABELS).sort()).toEqual([
-      'empty', 'error', 'posted', 'waiting_acceptance', 'waiting_closed_month', 'waiting_difference', 'waiting_setup',
+      'empty', 'error', 'not_selected', 'posted', 'waiting_acceptance', 'waiting_closed_month', 'waiting_difference',
+      'waiting_setup', 'waiting_source',
     ]);
   });
 
@@ -26,8 +27,10 @@ describe('salesPostingUi', () => {
       day({ sale_date: '2026-03-03', status: 'posted' }),
       day({ sale_date: '2026-03-01', status: 'waiting_difference', difference: -40 }),
       day({ sale_date: '2026-03-05', status: 'empty' }),
+      day({ sale_date: '2026-03-06', status: 'waiting_source' }),
+      day({ sale_date: '2026-03-07', status: 'not_selected' }),
     ]);
-    expect(list.map((d) => d.sale_date)).toEqual(['2026-03-01', '2026-03-04']);
+    expect(list.map((d) => d.sale_date)).toEqual(['2026-03-01', '2026-03-04', '2026-03-06']);
   });
 
   it('compares the register total to the cent', () => {

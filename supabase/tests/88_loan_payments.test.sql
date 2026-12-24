@@ -1,7 +1,7 @@
 -- Tests for the split of a loan payment into interest and principal.
 -- Criteria: docs/accounting/packages/08-loan-assets.md. Invented data only.
 BEGIN;
-SELECT plan(38);
+SELECT plan(46);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('88000000-0000-0000-0000-000000000001', 'loan-owner@example.com'),
@@ -137,6 +137,27 @@ SELECT is((SELECT string_agg(payment_date::text, ',') FROM get_loan_payment_cand
 SELECT is((SELECT string_agg(line_date::text, ',') FROM search_bank_lines('88000000-0000-0000-0000-0000000000a1', 'out', 'old 300 2025')), '2025-05-01', 'the search finds words in the text, the amount and the date');
 SELECT pg_temp.login(2);
 SELECT throws_ok($$SELECT * FROM search_bank_lines('88000000-0000-0000-0000-0000000000a1', 'out')$$, '42501', NULL, 'a user of a different restaurant cannot search the bank lines');
+
+SELECT pg_temp.login(1);
+-- the months of interest: due on day 28, balance 12000, rate 12
+SELECT save_loan('88000000-0000-0000-0000-0000000000a1', jsonb_build_object('id','88000000-0000-0000-0000-0000000000d8','lender','Late Lender','liability_account_id',pg_temp.a('2500'),
+  'interest_account_id',pg_temp.a('9000'),'start_date','2026-01-28','annual_rate_pct',12,'interest_method','monthly','opening_principal',12000,'opening_date','2026-01-28'));
+CREATE FUNCTION pg_temp.late(id text, d date) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE r record;
+BEGIN
+  PERFORM pg_temp.bank(id, d, -1000, 'LATE');
+  SELECT * INTO r FROM suggest_loan_payment_split('88000000-0000-0000-0000-0000000000d8', id::uuid);
+  PERFORM record_loan_payment('88000000-0000-0000-0000-0000000000d8', id::uuid, r.interest, r.principal);
+  RETURN r.interest_months || '/' || r.interest;
+END $$;
+SELECT is(pg_temp.late('88000000-0000-0000-0000-000000000501', '2026-02-27'), '1/120.00', 'one day early is one month');
+SELECT is(pg_temp.late('88000000-0000-0000-0000-000000000502', '2026-04-01'), '1/111.20', 'some days late is one month');
+SELECT is(pg_temp.late('88000000-0000-0000-0000-000000000503', '2026-04-28'), '1/102.31', 'the second payment of a calendar month has its own month');
+SELECT is(pg_temp.late('88000000-0000-0000-0000-000000000504', '2026-05-10'), '0/0.00', 'an extra payment has no month');
+SELECT is(pg_temp.late('88000000-0000-0000-0000-000000000505', '2026-07-20'), '2/166.67', 'a missed month gives two months');
+SELECT is(pg_temp.late('88000000-0000-0000-0000-000000000506', '2026-08-01'), '1/75.00', 'the next payment counts from the last month that has interest');
+SELECT is((SELECT string_agg(interest_months::text, '' ORDER BY payment_date) FROM loan_payments WHERE loan_id='88000000-0000-0000-0000-0000000000d8'), '111021', 'the record has the months');
+SELECT is((SELECT count(interest_months)::int FROM get_loan_payment_candidates('88000000-0000-0000-0000-0000000000a1') WHERE lender='Late Lender'), 0, 'the list has the number of months');
 
 SELECT * FROM finish();
 ROLLBACK;

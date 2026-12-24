@@ -1,7 +1,7 @@
 -- Tests for the loan record and for money that the lender paid to vendors.
 -- Criteria: docs/accounting/packages/08-loan-assets.md. Invented data only.
 BEGIN;
-SELECT plan(33);
+SELECT plan(35);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('88000000-0000-0000-0000-000000000001', 'loan-owner@example.com'),
@@ -125,6 +125,13 @@ SELECT void_loan_disbursement('88000000-0000-0000-0000-0000000000e5', 'Wrong loa
 SELECT lives_ok($$SELECT pg_temp.bankdraw('88000000-0000-0000-0000-0000000000e6', '88000000-0000-0000-0000-0000000000d2')$$, 'after an undo, the deposit can post to the correct loan');
 SELECT is((SELECT principal_balance FROM get_loans('88000000-0000-0000-0000-0000000000a1') WHERE loan_id='88000000-0000-0000-0000-0000000000d2'), 1000.00, 'the correct loan has the draw');
 SELECT is((SELECT principal_balance FROM get_loans('88000000-0000-0000-0000-0000000000a1') WHERE loan_id='88000000-0000-0000-0000-0000000000d1'), 0.00, 'the wrong loan does not');
+
+SELECT pg_temp.login(1);
+-- a void with a later date: the balance on a date follows the ledger
+SELECT record_loan_disbursement('88000000-0000-0000-0000-0000000000d1', '88000000-0000-0000-0000-0000000000f1', '2026-01-05', jsonb_build_array(jsonb_build_object('account_id',pg_temp.a('1530'),'amount',60000)));
+SELECT void_loan_disbursement('88000000-0000-0000-0000-0000000000f1', 'x', '2026-03-15');
+SELECT is((SELECT principal_balance || '/' || ledger_balance FROM get_loans('88000000-0000-0000-0000-0000000000a1', '2026-01-31') WHERE loan_id='88000000-0000-0000-0000-0000000000d1'), '60000.00/60000.00', 'before the void date, the record has the draw');
+SELECT is((SELECT principal_balance FROM get_loans('88000000-0000-0000-0000-0000000000a1', '2026-03-31') WHERE loan_id='88000000-0000-0000-0000-0000000000d1'), 0.00, 'from the void date, the draw is gone');
 
 SELECT * FROM finish();
 ROLLBACK;

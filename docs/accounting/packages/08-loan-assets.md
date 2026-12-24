@@ -29,6 +29,10 @@ Goal: the balance sheet shows what the business owns and owes. The monthly entri
 | 21 | An asset edit never leaves an amount with no month. A split divides the purchase and the salvage value. | `88_depreciation_run` |
 | 22 | The loan balance and the asset list are available on each date, with the disposed assets. | `88_loan_payments`, `88_asset_register` |
 | 23 | A disposal with no journal entry shows a warning on the asset page and in the close check. | `88_asset_register`, `tests/e2e/loan-assets.spec.ts` |
+| 24 | A brand change, an exclude and its undo, a bank repair and an upload move keep the payment, the draw and the purchase. A new category from a person ends them. | `88_bank_rewrites` |
+| 25 | A reconciled line and a transfer are refused. | `88_bank_rewrites` |
+| 26 | The interest suggestion counts the months since the last month with interest. | `88_loan_payments`, `tests/unit/LoanPaymentDialog.test.tsx` |
+| 27 | A disposed asset has its open months up to the disposal. | `88_asset_register` |
 
 ## 2. What exists
 
@@ -54,8 +58,10 @@ Goal: the balance sheet shows what the business owns and owes. The monthly entri
 
 `assets` gets `in_service_date` and `depreciation_from_month`.
 
-**Active records.** A draw, a payment or a purchase counts only while its journal entry is active.
-A reversal from any screen thus corrects the loan balance. No second status field exists.
+**Active records.** A draw, a payment or a purchase counts while its bank line has an active entry with its
+amount on its account. The id of the entry can change: a brand change, a repair, an upload move and the
+undo of an exclude post the line again. A new category from a person ends the record. The views
+`active_loan_payments`, `active_loan_disbursements` and `active_asset_purchases` hold this rule.
 
 ### Loan interest
 
@@ -68,8 +74,9 @@ A reversal from any screen thus corrects the loan balance. No second status fiel
 | `actual/360` | balance x rate x calendar days / 360 |
 | `actual/365` | balance x rate x calendar days / 365 |
 
+The `monthly` method counts the full months since the last month with interest. A payment can come 7 days
+early. A missed month gives two months, and an extra payment gives none. The screen shows the number.
 The day methods count from the last payment. Each draw counts from its own date.
-With the `monthly` method, an extra payment in the same month has no interest.
 The rate is the current rate of the loan. The user changes it when the lender changes it.
 The result is a suggestion. `record_loan_payment` posts the amounts that the user confirms.
 
@@ -190,3 +197,20 @@ $ .claude/skills/run-tla/tlc.sh all specs/tla/ledger-monthly-run
 
 A race of 6 cron calls and 6 user runs on 60 items and 11 months gave 660 entries, 0 duplicates and
 0 stale balances.
+
+## 8. Second review
+
+An independent review found eight faults. Each one got a test first. The red output of the first run:
+
+```text
+FAIL 88_asset_register.test.sql       not ok 20 to 23: the months before the disposal are open (have: NULL)
+FAIL 88_bank_rewrites.test.sql        not ok 3, 5, 7, 10: 60000.00/60000.00/0/60000.00/0
+                                      want: 60000.00/61000.00/900.00/60000.00/1200.00
+FAIL 88_depreciation_run.test.sql     not ok 47: an undo works after a split with a rounded share
+FAIL 88_loan_disbursements.test.sql   not ok 34: before the void date, the record has the draw (have: 0/60000.00)
+FAIL 88_loan_payments.test.sql        record "r" has no field "interest_months"
+3 of 8 files pass
+```
+
+Green: 8 of 8 files pass, and 333 of 333 files on the combined branch. The rule test fails without the hold
+(`have: true,true`, `want: false,true`). With 50,000 bank lines, the loan and asset lists take 12 to 98 ms.

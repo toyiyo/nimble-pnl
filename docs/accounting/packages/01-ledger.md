@@ -265,3 +265,17 @@ TypeError: Cannot read properties of undefined (reading 'select')
   keeps the entry of the old category. The import code writes a random
   `transfer_pair_id` (`src/hooks/useBankStatementImport.tsx:819-821`), which the foreign
   key refuses, and the code ignores that error.
+
+## 7. Green output
+
+| Check | Result |
+|---|---|
+| `dev-tools/accounting-db.sh test` | 280 of 280 files pass |
+| `tlc.sh all specs/tla/ledger-bank-posting` | 10/10 configs |
+| `dev-tools/ledger-race.sh` | 10 of 10 checks |
+| Vitest, all files | 15040 pass, 2 skipped |
+| `npm run typecheck`, `npm run lint` | rc=0 |
+| Playwright: income statement, balance sheet, expense match, auto-link, bank delete | 5 of 5 pass |
+
+Not checked at run time: the edge functions. The edge container cannot load its
+imports in the cloud container.

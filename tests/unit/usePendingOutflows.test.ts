@@ -27,6 +27,7 @@ vi.mock('sonner', () => ({
     success: vi.fn(),
     error: vi.fn(),
     info: vi.fn(),
+    warning: vi.fn(),
   },
 }));
 
@@ -70,6 +71,7 @@ describe('usePendingOutflowMutations', () => {
       expect(mockSupabase.rpc).toHaveBeenCalledWith('confirm_pending_outflow_match', {
         p_pending_outflow_id: 'outflow-123',
         p_bank_transaction_id: 'bank-456',
+        p_confirm_amount: false,
       });
       expect(mockSupabase.from).not.toHaveBeenCalled();
     });
@@ -91,6 +93,21 @@ describe('usePendingOutflowMutations', () => {
       await waitFor(() => expect(hook.result.current.confirmMatch.isError).toBe(true));
       expect(toast.error).toHaveBeenCalledWith(shown);
       expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('asks before it matches different amounts', async () => {
+      await confirm({ data: { action: 'amount_differs', expense_amount: 500, bank_amount: 20 }, error: null });
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+      const [title, options] = vi.mocked(toast.warning).mock.calls[0];
+      expect(title).toBe('The amounts differ');
+      expect(options?.description).toBe('The expense is $500.00. The bank transaction is $20.00.');
+
+      mockSupabase.rpc.mockResolvedValue({ data: { action: 'matched', categorized: true }, error: null });
+      act(() => (options?.action as { onClick: () => void }).onClick());
+      await waitFor(() => expect(mockSupabase.rpc).toHaveBeenLastCalledWith('confirm_pending_outflow_match', {
+        p_pending_outflow_id: 'outflow-123', p_bank_transaction_id: 'bank-456', p_confirm_amount: true,
+      }));
     });
 
     it('refreshes the ledger queries on success', async () => {

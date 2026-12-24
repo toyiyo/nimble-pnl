@@ -32,6 +32,8 @@ export interface GustoPayroll {
   totals: Partial<Record<GustoTotalField, string>>;
 }
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 const dollars = (cents: number) => (cents / 100).toFixed(2);
 
 /** Gusto calculates the taxes. This function only checks that the totals agree. */
@@ -40,6 +42,8 @@ export function fromGustoTotals(source: GustoPayroll): { payroll: NormalizedPayr
   const { start_date: start, end_date: end } = source.pay_period;
   if (!start || !end || start > end) errors.push('The pay period is not correct.');
   if (!source.check_date) errors.push('The check date is missing.');
+  const payrollId = source.payroll_uuid?.trim() ?? '';
+  if (payrollId && !UUID.test(payrollId)) errors.push('The Gusto payroll id is not correct.');
 
   const amount = {} as Record<GustoTotalField, number>;
   for (const { field, label, required } of GUSTO_TOTALS) {
@@ -83,7 +87,7 @@ export function fromGustoTotals(source: GustoPayroll): { payroll: NormalizedPayr
     errors,
     payroll: {
       provider: 'gusto',
-      ...(source.payroll_uuid ? { source_payroll_id: source.payroll_uuid } : {}),
+      ...(payrollId ? { source_payroll_id: payrollId } : {}),
       run_type: source.off_cycle ? 'off_cycle' : 'regular',
       period_start: start,
       period_end: end,

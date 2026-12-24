@@ -1,7 +1,7 @@
 -- Package 6: a card with a statement in the middle of the month. Criteria K1 to
 -- K4 of docs/accounting/packages/06-reconcile-close.md. Invented data only.
 BEGIN;
-SELECT plan(23);
+SELECT plan(31);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -55,6 +55,9 @@ CREATE FUNCTION pg_temp.val(r uuid, k text) RETURNS numeric LANGUAGE sql AS $$
 CREATE FUNCTION pg_temp.clear(r uuid, VARIADIC labels text[]) RETURNS jsonb LANGUAGE sql AS $$
   SELECT set_reconciliation_lines_cleared(r, ARRAY(SELECT pg_temp.line(x) FROM unnest(labels) x), true) $$;
 
+INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES
+  ('86f00000-0000-0000-0000-0000000000a1', 'bank_fees', '86f00000-0000-0000-0000-00000000ac06')
+ON CONFLICT (restaurant_id, role, qualifier) DO UPDATE SET account_id = EXCLUDED.account_id;
 SELECT pg_temp.login(1);
 -- A card purchase increases the balance owed.
 CREATE FUNCTION pg_temp.buy(d date, label text, amt numeric) RETURNS uuid LANGUAGE sql AS $$ SELECT pg_temp.post(d, label, -amt, 'ac03') $$;
@@ -114,13 +117,29 @@ SELECT reopen_fiscal_month('86f00000-0000-0000-0000-0000000000a1', '2025-03-01',
 SELECT lives_ok($$SELECT undo_bank_reconciliation(pg_temp.rec('2025-03-15', 'ac03'), 'x')$$, 'the undo works when no closed month depends on it');
 SELECT throws_ok($$SELECT undo_bank_reconciliation(pg_temp.rec('2025-02-15', 'ac03'), 'x')$$, 'LG002', NULL, 'the statement of February is still necessary');
 
--- The limit of 31 days, with the last day of the month included
+-- The last day of the earlier month proves a month of 30 days only with a reason
 ROLLBACK TO a;
 SELECT pg_temp.statement('c2', '2025-03-30', 130);
 SELECT is(pg_temp.month('2025-04-01'), 'open 1', 'a statement 32 days back does not prove the month');
 SELECT undo_bank_reconciliation(pg_temp.rec('2025-03-30', 'ac03'), 'x');
 SELECT pg_temp.statement('c2', '2025-03-31', 130);
-SELECT is(pg_temp.month('2025-04-01'), 'ok 0', 'a statement 31 days back proves the month');
+SELECT is(pg_temp.month('2025-04-01'), 'open 1', 'a statement on the last day of March does not prove April alone');
+CREATE FUNCTION pg_temp.waive(d date) RETURNS boolean LANGUAGE sql AS $$
+  SELECT can_waive FROM get_close_checklist('86f00000-0000-0000-0000-0000000000a1', d) WHERE check_key = 'reconciliations' $$;
+SELECT is(pg_temp.waive('2025-04-01'), true, 'the owner can use it with a reason');
+SELECT is(pg_temp.waive('2025-05-01'), false, 'it cannot prove May');
+SELECT throws_ok($$SELECT close_fiscal_month('86f00000-0000-0000-0000-0000000000a1', '2025-04-01', '{}', true)$$, 'LG061', NULL, 'April does not close without the reason');
+SAVEPOINT b;
+SELECT is(close_fiscal_month('86f00000-0000-0000-0000-0000000000a1', '2025-04-01', '{"reconciliations":{"reason":"The April statement comes late","count":1}}', true) ->> 'action', 'closed', 'April closes with the reason');
+SELECT throws_ok($$SELECT undo_bank_reconciliation(pg_temp.rec('2025-03-31', 'ac03'), 'x')$$, 'LG002', NULL, 'the statement that proves April cannot be undone');
+ROLLBACK TO b;
+-- The April statement with interest comes before the close, so the interest can post.
+SELECT lives_ok($$SELECT finish_bank_reconciliation(start_bank_reconciliation('86f00000-0000-0000-0000-0000000000c2', '2025-04-30', 131, 1))$$, 'the statement of 30 April posts its interest');
+SELECT is(pg_temp.month('2025-04-01'), 'ok 0', 'a statement in the month needs no reason');
+SELECT undo_bank_reconciliation(pg_temp.rec('2025-04-30', 'ac03'), 'x');
+SELECT undo_bank_reconciliation(pg_temp.rec('2025-03-31', 'ac03'), 'x');
+SELECT pg_temp.statement('c2', '2025-04-30', 130);
+SELECT is(pg_temp.waive('2025-05-01'), false, 'a statement 32 days back does not prove a month of 31 days, also with a reason');
 
 -- A bank account keeps the strict rule
 SELECT pg_temp.post('2025-01-05', 'bank deposit', 500);

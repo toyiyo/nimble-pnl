@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import { getServiceRoleClient } from '../helpers/e2e-service-role';
 import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } from '../helpers/e2e-supabase';
 
 const getRestaurantId = (page: Page) =>
@@ -301,23 +302,30 @@ test.describe('Financial Intelligence — Cash Flow view', () => {
             status: 'posted',
             is_transfer: false,
           },
-          {
-            // Transfer row: never counts as cash flow, in the hero or the
-            // section. A large amount makes a regression obvious.
-            restaurant_id: rid,
-            connected_bank_id: bank.id,
-            stripe_transaction_id: `txn_hp_3_${timestamp}_${random}`,
-            transaction_date: `${today}T12:00:00.000Z`,
-            description: 'Internal Transfer',
-            amount: 9999,
-            status: 'posted',
-            is_transfer: true,
-          },
         ]);
         if (txError) throw new Error(`Failed to create transactions: ${txError.message}`);
       },
       { rid: restaurantId, today },
     );
+
+    // Transfer row: never counts as cash flow, in the hero or the section. A
+    // large amount makes a regression obvious. Only the server can set
+    // is_transfer, so this insert uses the service role.
+    const admin = getServiceRoleClient();
+    const { data: bankRow, error: bankRowError } = await admin.from('connected_banks')
+      .select('id').eq('restaurant_id', restaurantId).eq('institution_name', 'Hero Parity Test Bank').single();
+    if (bankRowError) throw bankRowError;
+    const { error: transferError } = await admin.from('bank_transactions').insert({
+      restaurant_id: restaurantId,
+      connected_bank_id: bankRow.id,
+      stripe_transaction_id: `txn_hp_3_${crypto.randomUUID()}`,
+      transaction_date: `${today}T12:00:00.000Z`,
+      description: 'Internal Transfer',
+      amount: 9999,
+      status: 'posted',
+      is_transfer: true,
+    });
+    if (transferError) throw transferError;
 
     await page.goto('/financial-intelligence', { timeout: 10000 });
     await page.getByRole('button', { name: 'Today' }).click();

@@ -1,0 +1,90 @@
+/** Labels and small rules for the Sales Posting page. No data access here. */
+
+import { formatCurrency } from '@/lib/utils';
+
+export type SalesDayStatus =
+  | 'posted'
+  | 'empty'
+  | 'waiting_setup'
+  | 'waiting_acceptance'
+  | 'waiting_difference'
+  | 'waiting_closed_month'
+  | 'error';
+
+export interface PosSalesDay {
+  sale_date: string;
+  pos_source: string;
+  status: SalesDayStatus;
+  difference: number;
+  message: string | null;
+  journal_entry_id: string | null;
+  /** The total that the register gives, or null. */
+  register_total: number | null;
+  our_total: number | null;
+}
+
+export type TenderKind = 'card' | 'cash' | 'delivery' | 'gift_card' | 'discount';
+
+export const SALES_DAY_STATUS_LABELS: Record<SalesDayStatus, string> = {
+  posted: 'Posted',
+  empty: 'No sales',
+  waiting_setup: 'Needs an account',
+  waiting_acceptance: 'Check the added sales',
+  waiting_difference: 'Check the difference',
+  waiting_closed_month: 'Month is closed',
+  error: 'Error',
+};
+
+export const TENDER_KIND_LABELS: Record<TenderKind, string> = {
+  card: 'Card',
+  cash: 'Cash',
+  delivery: 'Delivery partner',
+  gift_card: 'Gift card',
+  discount: 'Discount',
+};
+
+/** The status of post_card_deposits and get_deposits_categorized_as_sales. */
+export const DEPOSIT_STATUS_LABELS: Record<string, string> = {
+  posted: 'Posted',
+  ready: 'Matched to a sales day',
+  no_match: 'No match yet. Open Deposit Match',
+  before_start: 'It pays for days before the start date',
+  split: 'This deposit is split. Change it on the Banks page',
+  no_account: 'Choose the card accounts first',
+  closed_month: 'The month is closed',
+  not_found: 'The deposit does not exist',
+  excluded: 'It is a transfer, or a person excluded it',
+  check_fee: 'The fee is larger than the rule permits. Check it in Deposit Match',
+  bank_offline: 'The bank is not connected',
+};
+
+/** A day with one of these statuses needs a person. */
+export const WAITING_STATUSES = ['waiting_setup', 'waiting_acceptance', 'waiting_difference', 'waiting_closed_month', 'error'] as const;
+
+export function needsAPerson(status: string): boolean {
+  return WAITING_STATUSES.some((waiting) => waiting === status);
+}
+
+export function daysThatNeedAPerson(days: readonly PosSalesDay[]): PosSalesDay[] {
+  return days
+    .filter((day) => needsAPerson(day.status))
+    .sort((a, b) => a.sale_date.localeCompare(b.sale_date) || a.pos_source.localeCompare(b.pos_source));
+}
+
+export function differenceLabel(difference: number): string {
+  if (difference === 0) return 'Payments and sales agree';
+  const word = difference < 0 ? 'less' : 'more';
+  return `Payments are ${formatCurrency(Math.abs(difference))} ${word} than sales`;
+}
+
+/** The register total less our total, or null when the register gives none. */
+export function registerDifference(day: Pick<PosSalesDay, 'register_total' | 'our_total'>): number | null {
+  if (day.register_total === null || day.our_total === null) return null;
+  return Math.round((day.register_total - day.our_total) * 100) / 100;
+}
+
+/** `manual_upload` becomes `Manual upload`. */
+export function sourceLabel(source: string): string {
+  const words = source.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}

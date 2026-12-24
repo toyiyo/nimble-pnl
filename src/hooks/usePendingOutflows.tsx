@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { toast } from "sonner";
 import { useMemo } from "react";
+import { MatchAmountDiffersError } from "@/lib/matchAmountDiffers";
 import type { PendingOutflow, PendingOutflowMatch, CreatePendingOutflowInput, UpdatePendingOutflowInput } from "@/types/pending-outflows";
 
 export function usePendingOutflows(options?: { enabled?: boolean }) {
@@ -65,6 +66,15 @@ export function invalidatePendingOutflowMatchQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ['income-statement'] });
   queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
   queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
+}
+
+interface ConfirmMatchInput {
+  pendingOutflowId: string;
+  bankTransactionId: string;
+  /** The user saw that the two amounts differ. */
+  confirmAmount?: boolean;
+  /** The caller shows the difference, so the hook shows no toast. */
+  showsDifference?: boolean;
 }
 
 export function usePendingOutflowMutations() {
@@ -143,21 +153,22 @@ export function usePendingOutflowMutations() {
   });
 
   const confirmMatch = useMutation({
-    mutationFn: async ({ 
-      pendingOutflowId, 
-      bankTransactionId 
-    }: { 
-      pendingOutflowId: string; 
-      bankTransactionId: string;
-    }) => {
+    mutationFn: async ({ pendingOutflowId, bankTransactionId, confirmAmount = false }: ConfirmMatchInput) => {
       // One database transaction checks both rows, posts the entry and closes
       // the expense. A second match of either row fails with no change.
       const { data, error } = await supabase.rpc('confirm_pending_outflow_match', {
         p_pending_outflow_id: pendingOutflowId,
         p_bank_transaction_id: bankTransactionId,
+        p_confirm_amount: confirmAmount,
       });
       if (error) throw error;
-      const { categorized } = data as unknown as { categorized: boolean };
+      const result = data as unknown as
+        | { action: 'amount_differs'; expense_amount: number; bank_amount: number }
+        | { action: 'matched'; categorized: boolean };
+      if (result.action === 'amount_differs') {
+        throw new MatchAmountDiffersError(result.expense_amount, result.bank_amount);
+      }
+      const { categorized } = result;
 
       return {
         pendingOutflowId,
@@ -173,7 +184,19 @@ export function usePendingOutflowMutations() {
           : 'Expense matched. Categorize the transaction on the Banking page.'
       );
     },
-    onError: (error) => {
+    onError: (error, input) => {
+      if (error instanceof MatchAmountDiffersError) {
+        if (input.showsDifference) return;
+        toast.warning('The amounts differ', {
+          description: error.message,
+          duration: 15000,
+          action: {
+            label: 'Match anyway',
+            onClick: () => confirmMatch.mutate({ ...input, confirmAmount: true }),
+          },
+        });
+        return;
+      }
       // The categorize function raises these two messages.
       if (error.message.includes('reconciled')) {
         toast.error('This transaction is reconciled. Reclassify it from the Banking page instead.');

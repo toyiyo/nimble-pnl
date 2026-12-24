@@ -20,7 +20,8 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
   (pg_temp.u('ac03'), pg_temp.u('a1'), '3000', 'Owner Equity', 'equity', 'owners_equity', 'credit'),
   (pg_temp.u('ac06'), pg_temp.u('a1'), '6000', 'Supplies', 'expense', 'operating_expenses', 'debit'),
   (pg_temp.u('ac07'), pg_temp.u('a1'), '6010', 'Repairs', 'expense', 'operating_expenses', 'debit'),
-  (pg_temp.u('ac08'), pg_temp.u('a1'), '6020', 'Cleaning', 'expense', 'operating_expenses', 'debit');
+  (pg_temp.u('ac08'), pg_temp.u('a1'), '6020', 'Cleaning', 'expense', 'operating_expenses', 'debit'),
+  (pg_temp.u('ac09'), pg_temp.u('a1'), '1590', 'Accumulated Depreciation', 'asset', 'accumulated_depreciation', 'credit');
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
   (pg_temp.u('a1'), '2020-01-01', '2020-01-31', true, now());
 INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, ledger_account_id) VALUES
@@ -55,7 +56,7 @@ SELECT pg_temp.login('1');
 INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES (pg_temp.u('3'), pg_temp.u('a1'), 'kiosk')
 ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = 'kiosk';
 INSERT INTO assets (id, restaurant_id, name, category, purchase_date, purchase_cost, unit_cost, quantity, salvage_value, useful_life_months, depreciation_expense_account_id, accumulated_depreciation_account_id) VALUES
-  (pg_temp.u('d1'), pg_temp.u('a1'), 'Test Oven', 'Equipment', '2026-01-01', 1000, 1000, 1, 0, 10, pg_temp.u('ac06'), pg_temp.u('ac01'));
+  (pg_temp.u('d1'), pg_temp.u('a1'), 'Test Oven', 'Equipment', '2026-01-01', 1000, 1000, 1, 0, 10, pg_temp.u('ac06'), pg_temp.u('ac09'));
 CREATE FUNCTION pg_temp.can(r text, f text) RETURNS boolean LANGUAGE sql AS $$ SELECT has_function_privilege(r, f, 'execute') $$;
 
 -- views of sales and bank patterns

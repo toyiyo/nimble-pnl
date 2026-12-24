@@ -8,6 +8,7 @@ import { buildBankSearchFilter } from "@/lib/bankTransactionSearch";
 import { SplitLine, invalidateSplitQueries } from "./useSplitTransactionHelpers";
 import type { BankTransactionSort, TransactionFilters } from "@/types/transactions";
 import type { PaymentMethod } from "@/types/pending-outflows";
+import type { BankProposal } from "@/types/bankProposals";
 
 export type TransactionStatus = 'for_review' | 'categorized' | 'excluded' | 'reconciled';
 
@@ -73,6 +74,8 @@ export interface BankTransaction {
     vendor_name: string | null;
     invoice_number: string | null;
   } | null;
+  /** The live suggestion, or the automatic posting that can be undone. One at most. */
+  proposals?: BankProposal[] | null;
   // Fields below are NOT fetched in list query (fetch on-demand if needed)
   // Kept in interface for compatibility with detail views
   stripe_transaction_id?: string;
@@ -155,9 +158,15 @@ const buildBaseQuery = (restaurantId: string) =>
       expense_invoice_upload:expense_invoice_uploads!expense_invoice_upload_id(
         vendor_name,
         invoice_number
+      ),
+      proposals:bank_transaction_proposals(
+        id, source, action, status, account_id, split_lines, confidence,
+        agree_count, total_count, reason, similar_ids
       )
     `, { count: 'exact' })
-    .eq('restaurant_id', restaurantId);
+    .eq('restaurant_id', restaurantId)
+    // This filters the joined rows. It does not filter the transactions.
+    .or('status.in.(pending,posted)', { referencedTable: 'proposals' });
 
 type SupabaseQuery = ReturnType<typeof buildBaseQuery>;
 type SplitBankTransactionArgs = Database['public']['Functions']['split_bank_transaction']['Args'];
@@ -688,5 +697,32 @@ export function useBankTransactionSplits(transactionId: string | null) {
       return data as BankTransactionSplit[];
     },
     enabled: !!transactionId,
+  });
+}
+
+export interface SimilarTransaction {
+  id: string;
+  transaction_date: string;
+  description: string;
+  amount: number;
+  chart_account: { account_name: string } | null;
+}
+
+/** The past lines that support a proposal. A maximum of three. */
+export function useSimilarTransactions(proposal: BankProposal | null, enabled: boolean) {
+  const ids = proposal?.similar_ids ?? [];
+  return useQuery({
+    queryKey: ['bank-proposal-similar', proposal?.id],
+    queryFn: async (): Promise<SimilarTransaction[]> => {
+      const { data, error } = await supabase
+        .from('bank_transactions')
+        .select('id, transaction_date, description, amount, chart_account:chart_of_accounts!category_id(account_name)')
+        .in('id', ids)
+        .order('transaction_date', { ascending: false });
+      if (error) throw error;
+      return data as unknown as SimilarTransaction[];
+    },
+    enabled: enabled && ids.length > 0,
+    staleTime: 60_000,
   });
 }

@@ -145,7 +145,7 @@ SELECT is((SELECT ledger_account_id FROM connected_banks WHERE id = pg_temp.id('
 -- C3: posting functions. The exceptions find the fallback account, check it, or read a report. They do not post.
 SELECT is((SELECT COALESCE(string_agg(proname, ', ' ORDER BY proname), '') FROM pg_proc
            WHERE pronamespace = 'public'::regnamespace AND prosrc ~ $$'1000'$$
-             AND proname NOT IN ('ledger_account_for_bank', 'bank_prior_ledger_accounts', 'ledger_cash_accounts', 'ledger_assert_cash_account', 'transfer_clearing_repair_rows')), '', 'no posting function reads account 1000');
+             AND proname NOT IN ('ledger_account_for_bank', 'bank_prior_ledger_accounts', 'ledger_cash_accounts', 'ledger_assert_cash_account', 'transfer_clearing_repair_rows', 'reconciliation_bank_accounts')), '', 'no posting function reads account 1000');
 
 SELECT is((SELECT count(*)::int FROM pg_constraint WHERE contype = 'f' AND conrelid = 'bank_transactions'::regclass AND confrelid = 'connected_banks'::regclass), 1, 'one foreign key links the lines to the banks, so the REST embeds work');
 

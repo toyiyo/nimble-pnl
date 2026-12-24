@@ -6,10 +6,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BankLedgerRepairDialog } from '@/components/banking/BankLedgerRepairDialog';
 import { BankReviewPanel } from '@/components/banking/BankReviewPanel';
 import { ExcludeTransactionDialog } from '@/components/banking/ExcludeTransactionDialog';
+import { MoveStatementUploadsDialog } from '@/components/banking/MoveStatementUploadsDialog';
 import { groupDuplicateLines, type DuplicateLine } from '@/hooks/useBankReview';
 
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc } }));
+vi.mock('@/components/banking/StatementAccountSelect', () => ({
+  StatementAccountSelect: ({ onChange }: { onChange: (id: string) => void }) => (
+    <button type="button" onClick={() => onChange('b1')}>Choose b1</button>
+  ),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 let results: Record<string, { data: unknown; error: unknown }>;
@@ -164,5 +170,31 @@ describe('old transfer accounts', () => {
     await waitFor(() => expect(rpc).toHaveBeenCalledWith('apply_transfer_clearing_repair', {
       p_restaurant_id: 'r1', p_preview_token: 'c1', p_confirm: true,
     }));
+  });
+});
+
+describe('MoveStatementUploadsDialog', () => {
+  const line = { bank_transaction_id: 't1', transaction_date: '2026-03-10', description: 'Old line', amount: -41, problem: 'The month is closed' };
+  const open = async (problems: unknown[]) => {
+    results.get_shared_statement_uploads = { data: [{ upload_id: 'u1', file_name: 'a.pdf', bank_name: 'Test Bank', line_count: 2 }], error: null };
+    results.move_statement_upload = { data: { action: 'preview', line_count: 2, total: -81, problems, token: 'k1' }, error: null };
+    show(<MoveStatementUploadsDialog restaurantId="r1" onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose b1' }));
+  };
+
+  it('shows the preview and sends its token', async () => {
+    await open([]);
+    expect(await screen.findByText(/2 transactions move, net/)).toBeInTheDocument();
+    expect(rpc).toHaveBeenLastCalledWith('move_statement_upload', { p_upload_id: 'u1', p_bank_id: 'b1' });
+    fireEvent.click(screen.getByRole('button', { name: 'Move 2 transactions' }));
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('move_statement_upload', {
+      p_upload_id: 'u1', p_bank_id: 'b1', p_confirm: true, p_preview_token: 'k1',
+    }));
+  });
+
+  it('lists the lines that stop the move and gives no button', async () => {
+    await open([line]);
+    expect(await screen.findByText(/Old line/)).toHaveTextContent('The month is closed');
+    expect(screen.queryByRole('button', { name: /^Move/ })).not.toBeInTheDocument();
   });
 });

@@ -4,8 +4,7 @@ Goal: each bank and card account is proved against its statement every month,
 and a closed month stays closed.
 
 - Migration: `supabase/migrations/20261226060000_ledger_reconcile_close.sql`
-- Tests: `supabase/tests/86_reconcile.test.sql`, `supabase/tests/86_close_month.test.sql`,
-  `supabase/tests/86_closed_month_posting.test.sql`
+- Tests: `supabase/tests/86_*.test.sql`
 - Model: `specs/tla/ledger-reconcile-close/`
 
 ## 1. What exists today
@@ -25,7 +24,7 @@ and a closed month stays closed.
 
 | # | Criterion | Test |
 |---|---|---|
-| R1 | A reconciliation is for one ledger account. A bank that shares its account with a different open bank is refused (`LG062`). | `86_reconcile` |
+| R1 | A reconciliation is for one ledger account. A bank with no link, or with an account of a different type, is refused (`LG062`). | `86_reconcile` |
 | R2 | The start balance is the end balance of the last completed reconciliation of that account. The first one starts at 0.00. | `86_reconcile` |
 | R3 | The difference comes from the ledger. A missing line and an extra line each cause a difference. | `86_reconcile` |
 | R4 | A finish with a difference of 0.01 is refused (`LG064`), and nothing posts. | `86_reconcile` |
@@ -46,10 +45,17 @@ and a closed month stays closed.
 | K1 | A card with a statement on the 15th closes three months in order. The next statement starts from the last one. | `86_reconcile_card` |
 | K2 | The card lines after the statement are a warning with a count and a total, also in the history. | `86_reconcile_card` |
 | K3 | A line of a closed month can clear in the next statement, and nothing posts. | `86_reconcile_card` |
-| K4 | A statement 32 days back does not prove the month. A bank keeps the strict rule. An undo cannot delete the proof of a closed month. | `86_reconcile_card` |
+| K4 | A card statement from the last day of the month before needs a written reason. An earlier one does not prove the month. A bank keeps the strict rule. An undo cannot delete the proof of a closed month. | `86_reconcile_card` |
 | C8 | A client cannot write `fiscal_periods`, `reconciliation_boundaries`, the reconciliation tables or the reconciled columns of `bank_transactions`. | `86_close_month`, `86_reconcile` |
 | P1 | Each posting function refuses a date in a closed month and works after a reopen. The test finds the functions in `pg_proc`. A function without a case fails the test. | `86_closed_month_posting` |
 | P2 | An insert, a delete or a date change that does not use the kernel is also refused in a closed month. | `86_closed_month_posting` |
+| N1 | A new line on or before the proof date that no completed report holds blocks the close. A line that the report listed as open is a warning with a count and a total, for a bank too. | `86_reconcile_review` |
+| N2 | An owner reads the old reconciled marks with no report, then clears them with the token of the preview and a confirm. The migration changes no data. | `86_reconcile_review` |
+| N3 | A finished transfer marks the bank row of its own ledger account, from each side, also when the second line arrives later. | `86_reconcile_review` |
+| N4 | A deleted bank row does not remove the need for a proof. | `86_reconcile_review` |
+| N5 | The account type and the normal balance cannot change for an account with lines in a closed month (`LG002`). | `86_reconcile_review` |
+| N6 | A reason holds the count that the user saw. A different count at the close is refused (`LG061`). | `86_reconcile_review` |
+| N7 | Each empty month that a close covers gets its own `closed` history row. | `86_reconcile_review` |
 | T1 | No entry commits in a closed month, and no close commits with an old checklist. | TLC, section 4 |
 
 ## 3. Design
@@ -93,14 +99,19 @@ total breaks the proof and opens the checklist item.
   month, from 1900-01-01. A reopen of the first closed month opens them again.
 - A bank account is proved when two conditions are true. Its last completed
   reconciliation ends on or after the last day of the month. No changed line breaks
-  the balance.
-- A card is proved by a statement date in the last 31 days before the end of the
-  month, with the last day included. The card lines after that date are a warning:
+  the balance, and no new line is on or before the proof date.
+- A card is proved by a statement date inside the month. A statement from the last
+  day of the month before needs a written reason. The lines after the statement
+  date, and the lines that a report listed as open, are a warning:
   the item is `ok`, `count` is the number of lines, and `detail` has the total.
   The next statement clears them, also when their month is closed. A clear mark is
   not a ledger entry.
 - An undo is refused when a closed month needs that statement (`LG002`). For a card
   this includes a closed month that ends after the statement date.
+- `close_fiscal_month` takes each reason as `{"uncategorized": {"reason": "...", "count": 2}}`.
+  The count is the sum for all months of the action.
+- `get_old_reconciled_marks` and `clear_old_reconciled_marks` are the way out for a
+  bank line that has an old flag and no category. The checklist item names the function.
 - A clearing account is an account with one of the roles `transfer_clearing`,
   `card_receivable`, `cash_receivable`, `delivery_receivable` or `net_pay_payable`.
   A balance that is not 0.00 is open until the owner writes the reason.
@@ -125,16 +136,17 @@ with two runs. The model is a card: its statement ends before the month.
 
 ```text
 OK    LedgerMonthOrder: pass (expected pass; 4189 distinct states found)
-OK    LedgerMonthOrder_CheckBeforeLock: violation (expected violation; 1593 distinct states found)
-OK    LedgerMonthOrder_NoCloseOrder: violation (expected violation; 72 distinct states found)
-OK    LedgerMonthOrder_NoReopenOrder: violation (expected violation; 1010 distinct states found)
-OK    LedgerReconcileClose: pass (expected pass; 758693 distinct states found)
-OK    LedgerReconcileClose_CheckBeforeLock: violation (expected violation; 2363 distinct states found)
-OK    LedgerReconcileClose_NoFinishLock: violation (expected violation; 250 distinct states found)
-OK    LedgerReconcileClose_NoPosterLock: violation (expected violation; 332 distinct states found)
-OK    LedgerReconcileClose_NoUndoGuard: violation (expected violation; 2991 distinct states found)
-OK    LedgerReconcileClose_NoUndoLock: violation (expected violation; 2200 distinct states found)
----- 10/10 configs matched their EXPECT
+OK    LedgerMonthOrder_CheckBeforeLock: violation (expected violation; 1761 distinct states found)
+OK    LedgerMonthOrder_NoCloseOrder: violation (expected violation; 114 distinct states found)
+OK    LedgerMonthOrder_NoReopenOrder: violation (expected violation; 704 distinct states found)
+OK    LedgerReconcileClose: pass (expected pass; 1287556 distinct states found)
+OK    LedgerReconcileClose_CheckBeforeLock: violation (expected violation; 5955 distinct states found)
+OK    LedgerReconcileClose_NoFinishLock: violation (expected violation; 371 distinct states found)
+OK    LedgerReconcileClose_NoNewLineCheck: violation (expected violation; 3839 distinct states found)
+OK    LedgerReconcileClose_NoPosterLock: violation (expected violation; 870 distinct states found)
+OK    LedgerReconcileClose_NoUndoGuard: violation (expected violation; 3712 distinct states found)
+OK    LedgerReconcileClose_NoUndoLock: violation (expected violation; 5421 distinct states found)
+---- 11/11 configs matched their EXPECT
 ```
 
 ## 5. Red output
@@ -161,3 +173,11 @@ closed month: `apply_reconciliation_adjustment`, `categorize_bank_transaction_sp
 `categorize_bank_transaction(uuid,uuid,uuid)` and `post_asset_depreciation`.
 Test 9 also fails for `mark_as_transfer`: it writes the status `categorized`,
 which is not in `transaction_status_enum`. Package 4 owns that function.
+
+### Integration review
+
+On the merged branch, before the fix, 32 of the 43 assertions that ran in
+`86_reconcile_review` failed. `86_closed_month_posting` failed 8 of 17,
+`86_reconcile` and `86_reconcile_changes` stopped with an error, and
+`84_bank_account_links` failed test 31. The new assertions for the screens failed
+in 10 of 39 tests.

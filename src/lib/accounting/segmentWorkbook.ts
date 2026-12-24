@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 
 import type { LayoutLabel } from './exportLayout';
-import type { SegmentStatementData } from './segmentStatement';
+import { ROUNDING_NOTE, type SegmentStatementData } from './segmentStatement';
 
 export interface SegmentSheetOptions {
   title: string;
@@ -65,6 +65,7 @@ function sheetRows(statement: SegmentStatementData, options: SegmentSheetOptions
   for (const share of shares) {
     rows.push({ isShare: true, cells: ['', share.label, ...columns.map((column) => share.cells[column.key]?.amount ?? 0)] });
   }
+  if (options.divided && shares.length > 0) rows.push({ cells: ['', ROUNDING_NOTE] });
   if (undividedMonths.length > 0) {
     rows.push({ cells: ['', `Not divided, because net sales are not positive. The amounts stay in Shared: ${undividedMonths.join(', ')}`] });
   }

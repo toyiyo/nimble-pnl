@@ -57,6 +57,7 @@ import FinancialStatements from "./pages/FinancialStatements";
 import Accounting from "./pages/Accounting";
 import Banking from "./pages/Banking";
 import DepositMatch from "./pages/DepositMatch";
+import SalesPosting from "./pages/SalesPosting";
 import FinancialIntelligence from "./pages/FinancialIntelligence";
 import Scheduling from "./pages/Scheduling";
 import Employees from "./pages/Employees";
@@ -451,6 +452,7 @@ const App = () => (
           <Route path="/stripe-account" element={<ProtectedRoute><StripeAccountManagement /></ProtectedRoute>} />
           <Route path="/banking" element={<ProtectedRoute><Banking /></ProtectedRoute>} />
           <Route path="/banking/deposit-match" element={<ProtectedRoute><DepositMatch /></ProtectedRoute>} />
+          <Route path="/banking/sales-posting" element={<ProtectedRoute><SalesPosting /></ProtectedRoute>} />
           <Route path="/expenses" element={<ProtectedRoute><Expenses /></ProtectedRoute>} />
           <Route path="/print-checks" element={<ProtectedRoute><PrintChecks /></ProtectedRoute>} />
           <Route path="/financial-intelligence" element={<ProtectedRoute><FinancialIntelligence /></ProtectedRoute>} />

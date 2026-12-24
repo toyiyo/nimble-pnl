@@ -28,8 +28,9 @@ describe('ai-execute-tool checks required arguments (D10)', () => {
   });
 
   it('writes only when confirmed is the boolean true', () => {
+    // runWithPreviewToken holds the check. accountingPreviewToken.test.ts proves it.
     expect(src).not.toMatch(/\n\s+if \(confirmed\) \{/);
-    expect(src.match(/if \(confirmed === true\) \{/g)?.length).toBe(3);
+    expect(src.match(/return runWithPreviewToken\(\{/g)?.length).toBe(3);
   });
 });
 

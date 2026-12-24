@@ -85,6 +85,23 @@ test('an owner reconciles an account, closes the month and reopens it', async ({
   await report.getByRole('button', { name: 'Confirm undo' }).click();
   await expect(page.getByText('Undone', { exact: true })).toBeVisible();
 
+  // A bank line has an old mark and no report. The owner reads it, then clears it.
+  const { data: banks } = await db.from('connected_banks').select('id').eq('restaurant_id', restaurantId);
+  const { data: oldLine, error: lineError } = await db.from('bank_transactions').insert({
+    restaurant_id: restaurantId, connected_bank_id: banks![0].id, stripe_transaction_id: `tx_e2e_${restaurantId}`,
+    transaction_date: `${day(startOfMonth(lastMonth))}T12:00:00Z`, description: 'Old marked line', amount: -15, is_reconciled: true,
+  }).select('id').single();
+  expect(lineError).toBeNull();
+  await page.reload();
+  await page.getByRole('tab', { name: /reconciliation/i }).click();
+  const marks = page.getByRole('region', { name: 'Old reconciled marks' });
+  await expect(marks.getByText(/old marked line/i)).toBeVisible();
+  await marks.getByRole('button', { name: 'Clear 1 old mark' }).click();
+  await marks.getByRole('button', { name: 'Confirm clear' }).click();
+  await expect(marks).toBeHidden();
+  const { data: cleared } = await db.from('bank_transactions').select('is_reconciled').eq('id', oldLine!.id).single();
+  expect(cleared!.is_reconciled).toBe(false);
+
   const { data: history } = await db.from('ledger_history').select('event_type, reason')
     .eq('restaurant_id', restaurantId).in('event_type', ['reopened', 'reconciliation_undone']);
   expect(history).toEqual(expect.arrayContaining([

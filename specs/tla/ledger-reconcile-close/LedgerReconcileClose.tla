@@ -25,16 +25,17 @@ CONSTANTS Posters, MaxRuns,
   CheckAfterLock,   \* the close reads the checklist after the exclusive lock
   FinishLock,       \* the finish holds the exclusive lock
   UndoLock,         \* the undo holds the exclusive lock
-  UndoGuard         \* the undo refuses when a closed month depends on the statement
+  UndoGuard,        \* the undo refuses when a closed month depends on the statement
+  NewLineCheck      \* the checklist also sees a line that no report holds
 
 Exclusive == {"finisher", "undoer", "closer", "reopener", "next"}
 Actors == Posters \cup Exclusive
 
 VARIABLES pc, runs, shared, excl, period, ledger, recon, proven, seen, bad,
-          late, lateCleared, lateSeen
+          late, lateCleared, lateSeen, newLines
 
-vars == <<pc, runs, shared, excl, period, ledger, recon, proven, seen, bad, late, lateCleared, lateSeen>>
-card == <<late, lateCleared, lateSeen>>
+vars == <<pc, runs, shared, excl, period, ledger, recon, proven, seen, bad, late, lateCleared, lateSeen, newLines>>
+card == <<late, lateCleared, lateSeen, newLines>>
 
 \* The statement agrees with the books: no line changed after the finish.
 Proved == recon = "completed" /\ proven = ledger
@@ -47,7 +48,7 @@ Init ==
   /\ recon = "in_progress" /\ proven = 0
   /\ seen = [a \in Actors |-> 0]
   /\ bad = {}
-  /\ late = 0 /\ lateCleared = 0 /\ lateSeen = 0
+  /\ late = 0 /\ lateCleared = 0 /\ lateSeen = 0 /\ newLines = 0
 
 Begin(a, next) == /\ pc[a] = "idle" /\ runs[a] < MaxRuns
                   /\ runs' = [runs EXCEPT ![a] = @ + 1]
@@ -70,9 +71,11 @@ PostCheck(p) ==
   /\ UNCHANGED <<runs, excl, period, ledger, recon, proven, seen, bad, card>>
 PostCommit(p) ==
   /\ pc[p] = "commit" /\ End(p) /\ shared' = shared \ {p}
-  \* The line is on or before the statement date, or after it.
-  /\ \/ ledger' = ledger + 1 /\ late' = late
-     \/ late' = late + 1 /\ ledger' = ledger
+  \* Change an old line, add a line on or before the statement date, or add a
+  \* line after it.
+  /\ \/ ledger' = ledger + 1 /\ UNCHANGED <<late, newLines>>
+     \/ ledger' = ledger + 1 /\ newLines' = newLines + 1 /\ late' = late
+     \/ late' = late + 1 /\ UNCHANGED <<ledger, newLines>>
   /\ bad' = IF period = "closed" THEN bad \cup {"entryInClosedMonth"} ELSE bad
   /\ UNCHANGED <<runs, excl, period, recon, proven, seen, lateCleared, lateSeen>>
 
@@ -89,9 +92,9 @@ FinishRead ==
   /\ UNCHANGED <<runs, shared, period, ledger, recon, proven, bad, card>>
 FinishCommit ==
   /\ pc["finisher"] = "commit" /\ End("finisher") /\ Free("finisher")
-  /\ recon' = "completed" /\ proven' = seen["finisher"]
+  /\ recon' = "completed" /\ proven' = seen["finisher"] /\ newLines' = 0
   /\ bad' = IF seen["finisher"] # ledger THEN bad \cup {"finishOnOldLedger"} ELSE bad
-  /\ UNCHANGED <<runs, shared, period, ledger, seen, card>>
+  /\ UNCHANGED <<runs, shared, period, ledger, seen, late, lateCleared, lateSeen>>
 
 ---------------------------------------------------------------- \* undoer
 UndoLockStep ==
@@ -111,13 +114,14 @@ UndoCommit ==
 
 ---------------------------------------------------------------- \* closer
 \* seen = 1: each checklist item is done.
-Checklist == IF Proved THEN 1 ELSE 0
+\* Without the new line check, the checklist compares only the lines of the report.
+Checklist == IF recon = "completed" /\ (proven = ledger \/ (~NewLineCheck /\ proven + newLines = ledger)) THEN 1 ELSE 0
 CloseStart ==
   /\ Begin("closer", IF CheckAfterLock THEN "read" ELSE "lock")
   /\ (CheckAfterLock => CanExcl)
   /\ excl' = IF CheckAfterLock THEN "closer" ELSE excl
   /\ seen' = [seen EXCEPT !["closer"] = Checklist] /\ lateSeen' = late - lateCleared
-  /\ UNCHANGED <<shared, period, ledger, recon, proven, bad, late, lateCleared>>
+  /\ UNCHANGED <<shared, period, ledger, recon, proven, bad, late, lateCleared, newLines>>
 CloseLateLock ==
   /\ pc["closer"] = "lock" /\ CanExcl /\ excl' = "closer"
   /\ pc' = [pc EXCEPT !["closer"] = "commit"]
@@ -126,7 +130,7 @@ CloseRead ==
   /\ pc["closer"] = "read"
   /\ seen' = [seen EXCEPT !["closer"] = Checklist] /\ lateSeen' = late - lateCleared
   /\ pc' = [pc EXCEPT !["closer"] = "commit"]
-  /\ UNCHANGED <<runs, shared, excl, period, ledger, recon, proven, bad, late, lateCleared>>
+  /\ UNCHANGED <<runs, shared, excl, period, ledger, recon, proven, bad, late, lateCleared, newLines>>
 CloseCommit ==
   /\ pc["closer"] = "commit" /\ End("closer") /\ Free("closer")
   /\ IF seen["closer"] = 1 /\ period = "open"
@@ -153,7 +157,7 @@ NextLock ==
 NextCommit ==
   /\ pc["next"] = "commit" /\ End("next") /\ Free("next")
   /\ lateCleared' = IF Proved THEN late ELSE lateCleared
-  /\ UNCHANGED <<runs, shared, period, ledger, recon, proven, seen, bad, late, lateSeen>>
+  /\ UNCHANGED <<runs, shared, period, ledger, recon, proven, seen, bad, late, lateSeen, newLines>>
 
 Done == (\A a \in Actors : pc[a] = "idle" /\ runs[a] = MaxRuns) /\ UNCHANGED vars
 

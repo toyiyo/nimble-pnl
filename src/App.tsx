@@ -51,6 +51,7 @@ const Goals = lazy(() => import("./pages/Goals"));
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
 import Transactions from "./pages/Transactions";
 import ChartOfAccounts from "./pages/ChartOfAccounts";
+import JournalEntries from "./pages/JournalEntries";
 import FinancialStatements from "./pages/FinancialStatements";
 import Accounting from "./pages/Accounting";
 import Banking from "./pages/Banking";
@@ -215,6 +216,7 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
       '/invoices',
       '/customers',
       '/chart-of-accounts',
+      '/journal-entries',
       '/financial-statements',
       '/financial-intelligence',
       '/assets', // Asset management
@@ -445,6 +447,7 @@ const App = () => (
           <Route path="/accounting/banks" element={<ProtectedRoute><Accounting /></ProtectedRoute>} />
           <Route path="/transactions" element={<ProtectedRoute><Transactions /></ProtectedRoute>} />
           <Route path="/chart-of-accounts" element={<ProtectedRoute><ChartOfAccounts /></ProtectedRoute>} />
+          <Route path="/journal-entries" element={<ProtectedRoute><JournalEntries /></ProtectedRoute>} />
           <Route path="/financial-statements" element={<ProtectedRoute><FinancialStatements /></ProtectedRoute>} />
             <Route path="/assets" element={<ProtectedRoute><Assets /></ProtectedRoute>} />
             <Route path="/budget" element={<ProtectedRoute><BudgetRunRate /></ProtectedRoute>} />

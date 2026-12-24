@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -13,7 +14,6 @@ import { TrialBalance } from '@/components/financial-statements/TrialBalance';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
 import { addMonths, startOfMonth, endOfMonth } from 'date-fns';
 import { useReconcileBalances } from '@/hooks/useReconcileBalances';
-import { useCalculateOpeningBalance } from '@/hooks/useCalculateOpeningBalance';
 import { useReconciliationCheck } from '@/hooks/useReconciliationCheck';
 
 const FinancialStatements = () => {
@@ -23,7 +23,6 @@ const FinancialStatements = () => {
     to: endOfMonth(new Date()),
   });
   const { mutate: reconcileBalances, isPending: isReconciling } = useReconcileBalances();
-  const { mutate: calculateOpeningBalance, isPending: isCalculating } = useCalculateOpeningBalance();
   const { check, isChecking, applyAdjustment, isApplying } = useReconciliationCheck(selectedRestaurant?.restaurant_id);
 
   const handleRestaurantSelect = (restaurant: any) => {
@@ -113,14 +112,8 @@ const FinancialStatements = () => {
               >
                 This Month
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => calculateOpeningBalance(selectedRestaurant.restaurant_id)}
-                disabled={isCalculating}
-              >
-                <RefreshCw className={`h-4 w-4 mr-2 ${isCalculating ? 'animate-spin' : ''}`} />
-                Calculate Opening Balance
+              <Button variant="outline" size="sm" asChild>
+                <Link to="/journal-entries?tab=opening">Opening Balances</Link>
               </Button>
               <Button
                 variant="outline"

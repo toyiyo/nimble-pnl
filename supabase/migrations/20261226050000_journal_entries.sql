@@ -44,6 +44,10 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
                      (SELECT * FROM b EXCEPT ALL SELECT * FROM a));
 $$;
 
+-- The page and the connector list one restaurant, newest first.
+CREATE INDEX idx_journal_entries_restaurant_newest
+  ON public.journal_entries (restaurant_id, entry_date DESC, created_at DESC, id DESC);
+
 -- p_request_id names one draft. A retry with the same id posts nothing.
 CREATE FUNCTION public.create_manual_journal_entry(
   p_restaurant_id uuid,

@@ -159,7 +159,8 @@ CREATE TEMP TABLE y24 AS SELECT create_tax_package('91500000-0000-0000-0000-0000
 SELECT is((SELECT jsonb_array_length(months) FROM tax_packages WHERE id = (SELECT id FROM y24)), 12, 'the package has the state of each month');
 SELECT is((SELECT string_agg(m->>'month', ',' ORDER BY m->>'month') FROM tax_packages, jsonb_array_elements(months) m WHERE id = (SELECT id FROM y24) AND (m->>'is_closed')::boolean), '2024-01,2024-04', 'a month is closed when each day is closed');
 SELECT ok((SELECT is_period_over FROM tax_packages WHERE id = (SELECT id FROM y24)), 'the year 2024 is over');
-SELECT ok(NOT (SELECT is_period_over FROM tax_packages WHERE id = create_tax_package('91500000-0000-0000-0000-0000000000a1', make_date(extract(year FROM now())::int + 1, 1, 1), make_date(extract(year FROM now())::int + 1, 12, 31))), 'the next year is not over');
+CREATE TEMP TABLE next_year AS SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1', make_date(extract(year FROM now())::int + 1, 1, 1), make_date(extract(year FROM now())::int + 1, 12, 31)) AS id;
+SELECT ok(NOT (SELECT is_period_over FROM tax_packages WHERE id = (SELECT id FROM next_year)), 'the next year is not over');
 
 -- A change of an account changes the package
 CREATE TEMP TABLE acc AS SELECT create_tax_package('91500000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') AS id;

@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { buildArchiveInWorker, loadTaxPackage, saveFile } from '@/lib/taxPackage/download';
-import type { ReportRow, TaxPackageHeader, TaxPackagePage, TaxSectionKey } from '@/lib/taxPackage/types';
+import type { ReportRow, StoredTaxPackage, TaxPackageHeader, TaxPackagePage, TaxSectionKey } from '@/lib/taxPackage/types';
 
 const STALE_TIME = 30_000;
 export const LEDGER_PAGE_SIZE = 50;
@@ -101,29 +101,51 @@ export function useLedgerHistory(restaurantId: string) {
   });
 }
 
-/** The newest package of the period, and the number of changes after its build. */
-export function useLatestTaxPackage(restaurantId: string, period: TaxPeriod) {
+/** The stored packages of the period, the newest first. */
+export function useTaxPackages(restaurantId: string, period: TaxPeriod) {
   return useQuery({
     queryKey: ['tax-package', restaurantId, period.start, period.end],
-    queryFn: async (): Promise<{ header: TaxPackageHeader; changes: number } | null> => {
+    queryFn: async (): Promise<StoredTaxPackage[]> => {
       const { data, error } = await supabase
         .from('tax_packages' as never)
-        .select('id, restaurant_name, period_start, period_end, created_at, manifest')
+        .select('id, restaurant_name, period_start, period_end, created_at, manifest, months, is_period_over, locked_at')
         .eq('restaurant_id', restaurantId)
         .eq('period_start', period.start)
         .eq('period_end', period.end)
-        .order('package_number', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+        .order('package_number', { ascending: false });
       if (error) throw error;
-      if (!data) return null;
-      const header = data as unknown as TaxPackageHeader;
-      const { data: changes, error: changesError } = await supabase.rpc('get_tax_package_changes' as never, { p_package_id: header.id } as never);
-      if (changesError) throw changesError;
-      return { header, changes: Number(changes) };
+      return (data ?? []) as unknown as StoredTaxPackage[];
     },
     enabled: !!restaurantId,
     staleTime: STALE_TIME,
+  });
+}
+
+/** The number of changes to the books after the build of the package. */
+export function useTaxPackageChanges(restaurantId: string, packageId: string | undefined) {
+  return useQuery({
+    queryKey: ['tax-package', restaurantId, 'changes', packageId],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_tax_package_changes' as never, { p_package_id: packageId } as never);
+      if (error) throw error;
+      return Number(data);
+    },
+    enabled: !!packageId,
+    staleTime: STALE_TIME,
+  });
+}
+
+export function useLockTaxPackage(restaurantId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ packageId, locked }: { packageId: string; locked: boolean }) => {
+      const { error } = await supabase.rpc('set_tax_package_lock' as never, { p_package_id: packageId, p_locked: locked } as never);
+      if (error) throw error;
+    },
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['tax-package', restaurantId] }),
+      queryClient.invalidateQueries({ queryKey: ['ledger-history', restaurantId] }),
+    ]),
   });
 }
 
@@ -154,13 +176,17 @@ export async function fetchTaxPage(packageId: string, section: TaxSectionKey, pa
 
 export type DownloadState = { step: 'idle' } | { step: 'read'; done: number; total: number } | { step: 'files' };
 
+/** The sections that need view:transactions, as in the policy of tax_package_pages. */
+export const TRANSACTION_SECTIONS: readonly TaxSectionKey[] = ['loans', 'bank_reconciliations'];
+export const NO_HIDDEN_SECTIONS: readonly TaxSectionKey[] = [];
+
 /** Get the pages, make the files in the worker and save the ZIP file. */
 export function useTaxPackageDownload() {
   const [state, setState] = useState<DownloadState>({ step: 'idle' });
-  const download = useCallback(async (header: TaxPackageHeader) => {
+  const download = useCallback(async (header: TaxPackageHeader, hidden: readonly TaxSectionKey[]) => {
     setState({ step: 'read', done: 0, total: 0 });
     try {
-      const loaded = await loadTaxPackage(header, fetchTaxPage, (done, total) => setState({ step: 'read', done, total }));
+      const loaded = await loadTaxPackage(header, fetchTaxPage, (done, total) => setState({ step: 'read', done, total }), hidden);
       setState({ step: 'files' });
       saveFile(await buildArchiveInWorker(loaded));
     } finally {

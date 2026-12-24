@@ -85,7 +85,7 @@ SELECT lives_ok($$
   SELECT import_payroll('86c00000-0000-0000-0000-0000000000a1', pg_temp.payroll('2025-03-03','2025-03-09','2025-03-14'));
   SELECT match_payroll_bank_transaction('86c00000-0000-0000-0000-000000000160', jsonb_build_array(jsonb_build_object(
     'payroll_import_id', pg_temp.import_of('2025-03-07'), 'kind', 'net_pay', 'amount', 800)));
-  SELECT post_payroll_accrual('86c00000-0000-0000-0000-0000000000a1', '2025-03-10', '[{"department":"Kitchen","wages":100}]') $$, 'the payroll fixture posts');
+  SELECT post_payroll_accrual('86c00000-0000-0000-0000-0000000000a1', '2025-03-10', '[{"department":"Other departments","wages":100}]') $$, 'the payroll fixture posts');
 SELECT lives_ok($$
   SELECT create_one_sided_transfer('86c00000-0000-0000-0000-000000000170', '86c00000-0000-0000-0000-0000000000c4');
   SELECT categorize_bank_transaction('86c00000-0000-0000-0000-000000000180', '86c00000-0000-0000-0000-00000000ac05');
@@ -213,13 +213,13 @@ INSERT INTO cases VALUES
    $$SELECT apply_bank_ledger_repair('86c00000-0000-0000-0000-0000000000a1', preview_bank_ledger_repair('86c00000-0000-0000-0000-0000000000a1')->>'token', true)$$),
   ('clear_bank_line_for_transfer(uuid)',
    $$SELECT clear_bank_line_for_transfer('86c00000-0000-0000-0000-000000000150')$$),
-  ('confirm_pending_outflow_match(uuid,uuid)',
+  ('confirm_pending_outflow_match(uuid,uuid,boolean)',
    $$SELECT confirm_pending_outflow_match((SELECT id FROM pending_outflows WHERE vendor_name = 'Invented Vendor'),'86c00000-0000-0000-0000-000000000140')$$),
   ('create_manual_journal_entry(uuid,uuid,date,text,jsonb,boolean,text,boolean,text)',
    $$SELECT create_manual_journal_entry('86c00000-0000-0000-0000-0000000000a1','86c00000-0000-0000-0000-0000000000e9','2025-03-15','x',pg_temp.l('ac05','ac04',7))$$),
   ('create_one_sided_transfer(uuid,uuid,boolean)',
    $$SELECT create_one_sided_transfer('86c00000-0000-0000-0000-000000000110','86c00000-0000-0000-0000-0000000000c4')$$),
-  ('import_payroll(uuid,jsonb,integer,boolean)',
+  ('import_payroll(uuid,jsonb,integer,boolean,uuid)',
    $$SELECT import_payroll('86c00000-0000-0000-0000-0000000000a1', pg_temp.payroll('2025-03-10','2025-03-16','2025-03-21'))$$),
   ('ledger_post_occurrence_row(uuid,boolean)',
    $$SELECT ledger_post_occurrence_row('86c00000-0000-0000-0000-0000000000d6', false)$$),
@@ -231,16 +231,18 @@ INSERT INTO cases VALUES
    $$SELECT ledger_set_bank_split('86c00000-0000-0000-0000-000000000110','[{"category_id":"86c00000-0000-0000-0000-00000000ac05","amount":10}]','user',false)$$),
   ('match_payroll_bank_transaction(uuid,jsonb)',
    $$SELECT match_payroll_bank_transaction('86c00000-0000-0000-0000-000000000161', jsonb_build_array(jsonb_build_object('payroll_import_id', pg_temp.import_of('2025-03-14'), 'kind', 'net_pay', 'amount', 800)))$$),
-  ('move_statement_upload(uuid,uuid,boolean)',
-   $$SELECT move_statement_upload('86c00000-0000-0000-0000-0000000000d5','86c00000-0000-0000-0000-0000000000c4',true)$$),
+  ('move_statement_upload(uuid,uuid,boolean,text)',
+   $$SELECT move_statement_upload('86c00000-0000-0000-0000-0000000000d5','86c00000-0000-0000-0000-0000000000c4',true, move_statement_upload('86c00000-0000-0000-0000-0000000000d5','86c00000-0000-0000-0000-0000000000c4')->>'token')$$),
   ('post_asset_depreciation(uuid,date,date,date,text,boolean)',
    $$SELECT post_asset_depreciation('86c00000-0000-0000-0000-0000000000f1','2025-03-01','2025-03-31')$$),
   ('post_opening_balances(uuid,date,jsonb,text,text)',
    $$SELECT post_opening_balances('86c00000-0000-0000-0000-0000000000a1','2025-03-01',pg_temp.l('ac08','ac04',50),get_opening_balance_overlap('86c00000-0000-0000-0000-0000000000a1','2025-03-01')->>'fingerprint')$$),
-  ('post_payroll_accrual(uuid,date,jsonb)',
-   $$SELECT post_payroll_accrual('86c00000-0000-0000-0000-0000000000a1','2025-03-10','[{"department":"Kitchen","wages":120}]')$$),
+  ('post_payroll_accrual(uuid,date,jsonb,jsonb)',
+   $$SELECT post_payroll_accrual('86c00000-0000-0000-0000-0000000000a1','2025-03-10','[{"department":"Other departments","wages":120}]')$$),
   ('repair_ledger(uuid,jsonb,boolean,text)',
    $$SELECT * FROM repair_ledger('86c00000-0000-0000-0000-0000000000a1', pg_temp.check_rows(), true, (SELECT max(preview_token) FROM repair_ledger('86c00000-0000-0000-0000-0000000000a1', pg_temp.check_rows())))$$),
+  ('payroll_undo_accrual(uuid,text,text)',
+   $$SELECT payroll_undo_accrual('86c00000-0000-0000-0000-0000000000a1','2025-03','x')$$),
   ('reverse_payroll_accrual(uuid,date,text)',
    $$SELECT reverse_payroll_accrual('86c00000-0000-0000-0000-0000000000a1','2025-03-10','x')$$),
   ('reverse_payroll_import(uuid,text,date)',

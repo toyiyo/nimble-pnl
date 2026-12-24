@@ -23,6 +23,12 @@ export interface PayrollAmounts extends Record<AmountField, number> {
 
 export interface PayrollDepartment extends PayrollAmounts {
   department: string;
+  /**
+   * A number for each employee with pay, in the order of the file. The numbers mean
+   * nothing outside the file. The server uses them to find the pay of one person,
+   * and does not keep them.
+   */
+  employees: number[];
 }
 
 export interface NormalizedPayroll {

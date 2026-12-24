@@ -29,12 +29,12 @@ describe('parseGustoJournal', () => {
         },
         departments: [
           {
-            department: 'Front', wages: { regular: 500 }, paycheck_tips: 300, cash_tips: 40,
+            department: 'Front', employees: [2, 3], wages: { regular: 500 }, paycheck_tips: 300, cash_tips: 40,
             employer_taxes: 60, employee_taxes: 150, employer_contributions: 0,
             deductions: 0, reimbursements: 20, net_pay: 670,
           },
           {
-            department: 'Kitchen', wages: { regular: 1000, overtime: 100 }, paycheck_tips: 0, cash_tips: 0,
+            department: 'Kitchen', employees: [1], wages: { regular: 1000, overtime: 100 }, paycheck_tips: 0, cash_tips: 0,
             employer_taxes: 90, employee_taxes: 200, employer_contributions: 0,
             deductions: 50, reimbursements: 0, net_pay: 850,
           },
@@ -46,7 +46,11 @@ describe('parseGustoJournal', () => {
   it('gives the same result when the rows have a different order', () => {
     const lines = CSV.trim().split('\n');
     const swapped = [...lines.slice(0, 3), lines[5], lines[3], lines[4], lines[6]].join('\n');
-    expect(parseGustoJournal(swapped).payrolls).toEqual(parseGustoJournal(CSV).payrolls);
+    // The employee numbers follow the file. The server does not keep or compare them.
+    const amounts = (csv: string) => parseGustoJournal(csv).payrolls.map((payroll) => ({
+      ...payroll, departments: payroll.departments.map((department) => ({ ...department, employees: department.employees.length })),
+    }));
+    expect(amounts(swapped)).toEqual(amounts(CSV));
   });
 
   it('keeps no private value in the result, a message or the console', () => {
@@ -155,7 +159,7 @@ describe('parseGustoJournal', () => {
   });
 
   it('refuses a department with the name of an employee or with a long number', () => {
-    for (const name of ['Zelda Quill', '"Quill, Zelda"', 'zelda  quill']) {
+    for (const name of ['Zelda Quill', '"Quill, Zelda"', 'zelda  quill', 'Zelda Quill (Manager)']) {
       expect(parseGustoJournal(CSV.replace('Zelda,Kitchen', `Zelda,${name}`)).errors)
         .toEqual(['Row 4: the department has the name of an employee.']);
     }
@@ -191,5 +195,14 @@ describe('parseGustoJournal', () => {
     const { payrolls, errors } = parseGustoJournal(CSV.replace('Quill,Zelda,Kitchen', 'Cook,Zelda,Cook'));
     expect(errors).toEqual([]);
     expect(payrolls[0].departments.map((d) => d.department)).toEqual(['Cook', 'Front']);
+  });
+
+  it('does not count an employee who has no pay', () => {
+    const { payrolls } = parseGustoJournal([
+      'Employee,Department,Pay Period,Payday,Regular Earnings,Employee Taxes,Employer Taxes,Net Pay',
+      'A,Bar,2026-03-02 - 2026-03-15,2026-03-20,777.00,0,0,777.00',
+      'B,Bar,2026-03-02 - 2026-03-15,2026-03-20,0,0,0,0',
+    ].join('\n'));
+    expect(payrolls[0].departments[0].employees).toEqual([1]);
   });
 });

@@ -548,6 +548,7 @@ RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'publ
 DECLARE
   v_links uuid[];
   v_item  uuid;
+  v_reconciled boolean;
   v_first date;
   v_last  date;
 BEGIN
@@ -560,6 +561,14 @@ BEGIN
   EXCEPTION WHEN lock_not_available THEN
     RAISE EXCEPTION 'The deposit match is busy. Try again in one minute';
   END;
+
+  -- Read these after the lock: a second session can confirm a match first.
+  SELECT bt.is_reconciled INTO v_reconciled FROM bank_transactions bt WHERE bt.id = p_transaction_id AND bt.restaurant_id = p_restaurant_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'The deposit does not exist';
+  ELSIF v_reconciled THEN
+    RAISE EXCEPTION 'This deposit is reconciled. Undo the reconciliation first';
+  END IF;
 
   WITH RECURSIVE part AS (
     SELECT l.id, l.item_id, l.bank_transaction_id FROM deposit_match_links l
@@ -581,7 +590,14 @@ BEGIN
       SELECT p_restaurant_id, v_item, bt.id, bt.amount, 'manual', 'confirmed' FROM bank_transactions bt WHERE bt.id = p_transaction_id;
       PERFORM refresh_deposit_matches(p_restaurant_id, v_first, v_first);
     END IF;
+    IF v_item IS NULL THEN
+      RAISE EXCEPTION 'This deposit has no open sales day. A different deposit can already have it. Refresh the list';
+    END IF;
   ELSIF v_links IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM deposit_match_links s JOIN deposit_match_links o ON o.item_id = s.item_id AND o.state = 'confirmed'
+               WHERE s.id = ANY (v_links) AND o.bank_transaction_id <> s.bank_transaction_id) THEN
+      RAISE EXCEPTION 'A different deposit already has this sales day. Refresh the list';
+    END IF;
     UPDATE deposit_match_links SET state = 'confirmed', method = 'manual' WHERE id = ANY (v_links);
     -- The refresh sets the received amount and the fee of these days.
     PERFORM refresh_deposit_matches(p_restaurant_id, v_first, v_last);

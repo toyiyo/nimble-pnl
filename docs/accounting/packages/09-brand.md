@@ -57,13 +57,38 @@ Database tests: `supabase/tests/89_ledger_segments.test.sql` (T89) and
 p_pos_system, p_item_name, p_pos_category)` applies the order. The posting functions
 of packages 1, 2 and 10 call it. With no `p_rule_id` it finds the rule itself. A
 bank rule counts only if its category, or a split category, is the account of the
-line. A repeated call then gives the same brand.
+line. The retag always finds the first rule again, with the rules of today. It does not
+use the `p_rule_id` of the first post.
 
 An inactive brand still counts. A retired brand keeps its history. The app only
 hides it from the lists for a new choice.
 
+### Tables, keys and access
+
+- Each segment link uses the pair `(segment_id, restaurant_id)`. A brand of a
+  different restaurant cannot enter. A brand with links cannot be deleted. The owner
+  makes it inactive.
+- `ledger_segment_choices` is `UNIQUE NULLS NOT DISTINCT (transaction_id, account_id)`.
+  A row for one account wins over the row with `account_id` NULL. Only
+  `set_transaction_segment` writes this table.
+- `ledger_segment_items` and `ledger_export_layouts` have RLS. A read needs
+  `view:transactions` or `view:financial_statements`. A write needs `edit:chart_of_accounts`.
+
+| Function | Capability |
+|---|---|
+| `set_transaction_segment`, `retag_ledger_segments` | `edit:transactions` |
+| `get_transaction_segments` | `view:transactions` |
+| `get_segment_pos_candidates` | `edit:chart_of_accounts` |
+| `get_income_statement_by_segment`, `get_segment_export` | `view:financial_statements` |
+| `resolve_segment`, `ledger_repost_segments` | closed to clients |
+
 ### Decided trade-offs
 
+- A register rule with an amount range does not count, because the caller sends no
+  amount. The caller can send `p_rule_id`.
+- The retag skips these entries and counts them: an entry in a closed month
+  (`closed`), and an entry that the kernel refuses or that has an old
+  `reclassification` entry (`blocked`). The batch limit counts only entries that change.
 - One bank transaction has one brand for each account. Two split lines on one
   account cannot have two brands. The owner can keep the line Shared.
 - A rule change applies to new entries. The owner runs the retag for old entries.
@@ -89,7 +114,7 @@ for each line and column. The columns are each brand, `shared` and `total`.
 
 - `direct_amount` is the amount before the division.
 - `shared_amount` is the part of the Shared lines. It is negative in the `shared` column.
-- `amount` is always `direct_amount + shared_amount`.
+- `amount` is `direct_amount + shared_amount` on each `account` and `total` row.
 - `line_type` is `account`, `total` or `share`. A `share` row has the key
   `share:YYYY-MM`. Its `amount` is a fraction, and its `direct_amount` is the net sales.
 - The `shared` column of a `share` row is 1 when the month is not divided.
@@ -130,10 +155,16 @@ line for each label. The spreadsheet does not go to the repository or to the ser
 
 ### Screens
 
-- A tab `By brand` on the Financial Statements page. A switch shows the amounts
-  before or after the division. The percentages show below the column titles.
+- A tab `By brand` on the Financial Statements page. A labelled switch shows the amounts
+  before or after the division. The percentages show below the column titles. The
+  table scrolls horizontally, and its first column stays in view. With no brands, the
+  tab shows an action to add one. The tab has the export button.
 - A dialog with tabs: Brands, Register items, Accounts, Rules, Past entries, Export layout.
-- A brand field in the detail sheet of a bank transaction.
+  Only a user with `edit:chart_of_accounts` sees it. The lists have a search field and a limit.
+- A brand field in the detail sheet of a bank transaction, one for each account. It
+  shows after the categorization and saves at once, separately from the category. It
+  offers `Automatic`, `Shared` and each brand. An error shows next to the field. A
+  user without `edit:transactions` sees the brand but cannot change it.
 
 ## TLA+ check
 
@@ -156,3 +187,24 @@ Two rules for the code follow from it:
 
 1. Call `resolve_segment` after the row lock on the bank transaction. Packages 1 and 10 must obey this.
 2. Lock all bank rows of a batch before the first kernel call.
+
+## Red state
+
+`dev-tools/accounting-db.sh test '89_*'`, before the build:
+
+```text
+FAIL 89_ledger_segments.test.sql
+ not ok 1 - resolve_segment exists
+ not ok 2 - set_transaction_segment exists
+ not ok 3 - retag_ledger_segments exists
+ERROR:  function resolve_segment(uuid, uuid, p_pos_system => unknown, p_item_name => unknown) does not exist
+FAIL 89_segment_reports.test.sql
+ not ok 1 - get_income_statement_by_segment exists
+ not ok 2 - get_segment_export exists
+ not ok 3 - package 3 gives the section and the sign of each account
+ERROR:  function get_income_statement_by_segment(uuid, date, date) does not exist
+0 of 2 files pass
+```
+
+`npx vitest run` on the two new unit files: `Test Files  2 failed (2)`, because the
+modules do not exist.

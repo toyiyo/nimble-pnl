@@ -5,7 +5,7 @@
 -- function, add one row to pg_temp.cases with a call that posts in March 2025.
 -- A case for a function that does not exist is ignored.
 BEGIN;
-SELECT plan(9);
+SELECT plan(17);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -145,6 +145,8 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN RETURN SQLERRM;
 END $$;
 
+CREATE FUNCTION pg_temp.april_reversal() RETURNS text LANGUAGE sql AS $$
+  SELECT pg_temp.added($q$SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE description = 'to reverse'),'x','2025-04-06')$q$) $$;
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at)
 VALUES ('86c00000-0000-0000-0000-0000000000a1', '2025-03-01', '2025-03-31', true, now());
 SELECT is(
@@ -158,6 +160,19 @@ SELECT throws_ok($$INSERT INTO journal_entries (restaurant_id, entry_number, ent
 SELECT throws_ok($$DELETE FROM journal_entries WHERE description = 'savings'$$,
   'LG002', NULL, 'a direct delete in the closed month is refused');
 
+SELECT throws_ok($$UPDATE journal_entries SET entry_date = '2025-04-02' WHERE description = 'savings'$$,
+  'LG002', NULL, 'an entry cannot move out of the closed month');
+SELECT post_journal_entry('86c00000-0000-0000-0000-0000000000a1', '2025-04-05', 'april', pg_temp.l('ac05','ac04',9), 'test', '86c00000-0000-0000-0000-0000000000e4');
+SELECT throws_ok($$UPDATE journal_entries SET entry_date = '2025-03-02' WHERE description = 'april'$$,
+  'LG002', NULL, 'an entry cannot move into the closed month');
+SELECT throws_ok($$UPDATE journal_entry_lines SET debit_amount = 101 WHERE account_id = '86c00000-0000-0000-0000-00000000ac02' AND debit_amount = 100$$,
+  'LG002', NULL, 'an amount in the closed month cannot change');
+SELECT throws_ok($$UPDATE journal_entry_lines SET account_id = '86c00000-0000-0000-0000-00000000ac01' WHERE account_id = '86c00000-0000-0000-0000-00000000ac02' AND debit_amount = 100$$,
+  'LG002', NULL, 'an account in the closed month cannot change');
+SELECT throws_ok($$DELETE FROM journal_entry_lines WHERE account_id = '86c00000-0000-0000-0000-00000000ac02'$$,
+  'LG002', NULL, 'a line in the closed month cannot be deleted');
+SELECT is(pg_temp.april_reversal(), 'added 0', 'a reversal with a date in an open month links the closed entry');
+
 SELECT lives_ok($$SELECT reopen_fiscal_month('86c00000-0000-0000-0000-0000000000a1','2025-03-01','Test reopen')$$, 'the owner reopens the month');
 SELECT is(
   (SELECT string_agg(p.fn || ': ' || r.result, E'\n' ORDER BY p.fn)
@@ -165,6 +180,22 @@ SELECT is(
    CROSS JOIN LATERAL (SELECT pg_temp.added(c.call) AS result) r
    WHERE r.result !~ '^added [1-9]'),
   NULL, 'each posting function posts after the reopen');
+
+-- The closed month triggers and the reconciliation tables do not block the
+-- cascade from restaurants. The entry has no lines: the older RESTRICT key from
+-- journal_entry_lines to chart_of_accounts already blocks a delete with lines.
+INSERT INTO restaurants (id, name) VALUES ('86c00000-0000-0000-0000-0000000000b1', 'Delete Test');
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, normal_balance) VALUES
+  ('86c00000-0000-0000-0000-00000000bc01', '86c00000-0000-0000-0000-0000000000b1', '1021', 'Test Checking', 'asset', 'debit');
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, ledger_account_id) VALUES
+  ('86c00000-0000-0000-0000-0000000000d1', '86c00000-0000-0000-0000-0000000000b1', 'fa_86c_9', 'Test Bank', '86c00000-0000-0000-0000-00000000bc01');
+INSERT INTO journal_entries (restaurant_id, entry_number, entry_date, description)
+VALUES ('86c00000-0000-0000-0000-0000000000b1', 'DELETE-1', '2025-03-05', 'x');
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
+SELECT finish_bank_reconciliation(start_bank_reconciliation('86c00000-0000-0000-0000-0000000000d1', '2025-03-31', 0));
+INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed) VALUES ('86c00000-0000-0000-0000-0000000000b1', '2025-03-01', '2025-03-31', true);
+SELECT lives_ok($$DELETE FROM restaurants WHERE id = '86c00000-0000-0000-0000-0000000000b1'$$, 'a restaurant with a closed month can be deleted');
+SELECT is((SELECT count(*)::int FROM journal_entries WHERE restaurant_id = '86c00000-0000-0000-0000-0000000000b1'), 0, 'its entries are deleted');
 
 SELECT * FROM finish();
 ROLLBACK;

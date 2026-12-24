@@ -27,12 +27,6 @@ INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, ins
   ('00000000-0000-0000-0000-000000006715'::uuid, '00000000-0000-0000-0000-000000006710'::uuid, 'fa_test_redate_001', 'Test Bank', 'connected')
 ON CONFLICT (id) DO NOTHING;
 
--- Closed period that must protect entry 6904 below.
-INSERT INTO fiscal_periods (id, restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
-  ('00000000-0000-0000-0000-000000006740'::uuid, '00000000-0000-0000-0000-000000006710'::uuid,
-   DATE '2026-03-01', DATE '2026-03-31', true, now())
-ON CONFLICT (id) DO UPDATE SET is_closed = true;
-
 INSERT INTO bank_transactions (
   id, restaurant_id, connected_bank_id, stripe_transaction_id,
   transaction_date, amount, description, status, is_categorized, is_transfer, is_reconciled
@@ -82,6 +76,13 @@ INSERT INTO journal_entries (
   ('00000000-0000-0000-0000-000000006905'::uuid, '00000000-0000-0000-0000-000000006710'::uuid,
    DATE '2026-03-01', 'BANK-txn-redate-closed-2-SEED', 'Closed-period source collision',
    'bank_transaction', '00000000-0000-0000-0000-000000006805'::uuid, 45.00, 45.00);
+
+-- Closed period that must protect entry 6904 above. It comes after the
+-- entries, because a closed month refuses a new entry.
+INSERT INTO fiscal_periods (id, restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
+  ('00000000-0000-0000-0000-000000006740'::uuid, '00000000-0000-0000-0000-000000006710'::uuid,
+   DATE '2026-03-01', DATE '2026-03-31', true, now())
+ON CONFLICT (id) DO UPDATE SET is_closed = true;
 
 -- Lines for 6901 so the report-effect assertion has an amount to sum.
 INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount, description) VALUES

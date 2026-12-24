@@ -29,8 +29,8 @@ sales tax debt on one worksheet. The app does not file anything.
 ## 2. Facts about the current code
 
 - The kernel checks `edit:transactions` in each posting function
-  (`supabase/migrations/20261225100000_ledger_kernel.sql:304`, `:407`, `:488`).
-- `ledger_history` is readable with `view:transactions` (`20261225100000_ledger_kernel.sql:154`).
+  (`supabase/migrations/20261225100000_ledger_kernel.sql:280`, `:383`, `:460`).
+- `ledger_history` is readable with `view:transactions` (`20261225100000_ledger_kernel.sql:137`).
 - A role maps to areas, and an area level maps to capabilities
   (`supabase/migrations/20260806140000_legacy_role_sensitive_flags.sql:223`).
 - `sales_goals` added capabilities with a rewrite of the live function body
@@ -38,7 +38,8 @@ sales tax debt on one worksheet. The app does not file anything.
 - A direct insert into `user_restaurants` can leave `role_id` NULL
   (`supabase/tests/role_member_counts_test.sql:9`).
 - The register side has tax rows with `adjustment_type = 'tax'`
-  (`supabase/migrations/20260814140000_monthly_sales_metrics_refunds.sql`, `monthly_adjustments`).
+  and sale rows with a tax liability category
+  (`supabase/migrations/20260814140000_monthly_sales_metrics_refunds.sql:142`, `:143`).
 - Only the Focus check feed stores taxable sales: `focus_orders.taxable_sales`
   (`supabase/migrations/20260701120000_focus_transactions.sql:30`).
   No POS table stores exempt sales.
@@ -58,7 +59,8 @@ The new builtin role is `collaborator_tax_preparer` ("Tax Preparer").
 - `edit:tax_line_map` lets a user change a tax line.
 - Owner, Manager and Accountant also get `tax_package` at manage.
 - The role opens only `/tax-package`, `/settings` and `/help`. The page has the
-  reports, the ledger and the history. The other accounting pages have edit buttons.
+  reports, the ledger and the history. The statements page has buttons that change the
+  books (`src/pages/FinancialStatements.tsx:116`).
 
 ### One snapshot
 
@@ -74,7 +76,15 @@ browser shows an error and makes no file.
 
 The mark is the **count** of `ledger_history` rows, not the maximum id. An entry
 gets its id at the insert and can commit after an entry with a higher id. Then the
-maximum id does not change.
+maximum id does not change. The count has only the entries up to the end of the
+period and the tax line changes. An entry of the next year does not make the package old.
+The mark covers the ledger and the tax lines. It does not cover POS rows or assets, so
+the page also shows the time of the build.
+
+One statement writes both tables: it reads the sections one time, and it writes the
+manifest, the mark and the pages from that read. The build calls `get_general_ledger`
+one time. `create_tax_package` sets `statement_timeout` to 60 seconds.
+A user reads a package with `view:tax_package` and `view:financial_statements`.
 
 ### Files
 
@@ -93,12 +103,28 @@ the Excel file. A web worker makes both files.
 
 For each entry that is not a reversal, a credit is tax collected and a debit is tax
 paid. A reversal subtracts from the side of its original entry. Then: start +
-collected - paid = end.
+collected - paid = end. An entry of the kind `opening` is tax owed at the start.
 
 Taxable sales come from Focus. Exempt sales are the net sales less the taxable
 sales, and the note on the line says so. For each other POS both lines are "not
 available". If one POS in the period has no taxable sales, the total is "not
 available" too.
+
+If the register has tax and the taxable sales are zero, the feed gave no value. Then
+the line is "not available" too.
+
+### Page
+
+`/tax-package` has the tabs Package, Reports, Ledger, Tax lines, Sales tax and History.
+The tax year is in the URL. The tabs use Radix `Tabs` with `activationMode="manual"`.
+
+| Part | Rule |
+|---|---|
+| Access | The page needs `view:tax_package`. It starts no query without it. The chef and the operations manager do not see the item. |
+| States | Each tab has a loading, an error and an empty state. |
+| Package | States: no package, build, ready, books changed, failed. The build and the download show progress. |
+| Tax lines | A draft stays in the page when the user changes the tab. Blur and Enter save it. The same value sends no request. |
+| Ledger, History | Server pages. The history uses the last id as the cursor. |
 
 ### Sections that other packages supply
 
@@ -116,4 +142,19 @@ OK    TaxPackage_MaxIdMark: violation (expected violation; 78 distinct states fo
 OK    TaxPackage_NoPageCheck: violation (expected violation; 424 distinct states found)
 OK    TaxPackage_PerStatement: violation (expected violation; 536 distinct states found)
 ---- 5/5 configs matched their EXPECT
+```
+
+## 5. Red state
+
+The tests fail because the role, the tables, the functions and the files do not exist.
+
+```text
+dev-tools/accounting-db.sh test '91*'      0 of 5 files pass
+  91_adjusted_trial_balance  ERROR: ... violates check constraint "user_restaurants_role_check"
+  91_sales_tax_report        ERROR: function get_sales_tax_report(unknown, date, date) does not exist
+  91_tax_line_map            ERROR: ... violates check constraint "user_restaurants_role_check"
+  91_tax_package             ERROR: ... violates check constraint "user_restaurants_role_check"
+  91_tax_preparer_access     not ok 1 - a membership can have the role collaborator_tax_preparer
+dev-tools/accounting-db.sh test 'roles_*'  0 of 3 files pass (the new counts of roles and areas)
+npx vitest run (13 files)                  Test Files 8 failed | 5 passed, Tests 12 failed | 274 passed
 ```

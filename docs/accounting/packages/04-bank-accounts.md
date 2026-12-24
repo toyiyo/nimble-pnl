@@ -92,6 +92,7 @@ and "Repairs" is `84_bank_repairs.test.sql`.
   `p_source`: `user` (default), `connector` or `ai`. A different value gives `22023`.
   The new entry and the reversal of an earlier entry have this source. A join posts no
   entry, so its row in `ledger_history` has the source.
+- Clients cannot call `mark_as_transfer`. They use `accept_bank_transfer`, which has more checks.
 - Each transfer uses one currency. Each request refreshes the balances one time.
 - The trigger joins a line with the exact opposite amount in the chosen account,
   from 5 days before to 30 days after the first line. The oldest transfer is first.
@@ -249,7 +250,7 @@ line, the upload of a line, the bank id of a row, and the text of the link error
 Green state after the fixes:
 
 ```text
-84_bank_account_links 39 ok, 84_bank_findings 69 ok, 84_bank_repairs 45 ok,
+84_bank_account_links 39 ok, 84_bank_findings 70 ok, 84_bank_repairs 45 ok,
 84_bank_review 55 ok, 84_bank_transfers 64 ok
 TLC: 14/14 configs matched their EXPECT
 dev-tools/bank-transfer-race.sh: 16 ok. dev-tools/ledger-race.sh: 12 ok

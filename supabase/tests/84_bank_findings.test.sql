@@ -1,6 +1,6 @@
 -- Findings of the independent review. Criteria: docs/accounting/packages/04-bank-accounts.md. Invented data only.
 BEGIN;
-SELECT plan(69);
+SELECT plan(70);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -313,6 +313,11 @@ SELECT pg_temp.call($$SELECT confirm_pending_outflow_match(pg_temp.id('f5'), pg_
 SELECT is(pg_temp.sources('0203'), 'user', 'the match with two arguments has the source user');
 UPDATE bank_transactions SET is_reconciled = true WHERE id = pg_temp.id('0204');
 SELECT throws_ok($$SELECT confirm_pending_outflow_match('84000000-0000-0000-0000-0000000000f6', '84000000-0000-0000-0000-000000000204', false, 'ai')$$, 'LG042', 'Cannot categorize a reconciled transaction', 'a reconciled line with no category cannot match');
+
+-- 14. accept_bank_transfer checks the currency and the expenses. mark_as_transfer does not
+SELECT ok(NOT has_function_privilege('authenticated', 'mark_as_transfer(uuid, uuid)', 'execute')
+      AND NOT has_function_privilege('anon', 'mark_as_transfer(uuid, uuid)', 'execute')
+      AND has_function_privilege('service_role', 'mark_as_transfer(uuid, uuid)', 'execute'), 'a client cannot call mark_as_transfer');
 
 -- 12. Direct writes of a client
 SELECT set_config('request.jwt.claims', json_build_object('sub', pg_temp.id('1'), 'role', 'authenticated')::text, true);

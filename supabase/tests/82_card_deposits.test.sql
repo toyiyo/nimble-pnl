@@ -1,7 +1,7 @@
 -- Tests for card deposits against the money to collect. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(44);
+SELECT plan(45);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -143,14 +143,15 @@ UPDATE connected_banks SET status = 'disconnected' WHERE id = '82400000-0000-000
 DELETE FROM deposit_match_links WHERE bank_transaction_id = '82400000-0000-0000-0000-0000000000e6';
 SELECT is(post_due_card_deposits(), 0, 'a deposit stays when its bank is not connected');
 UPDATE connected_banks SET status = 'connected' WHERE id = '82400000-0000-0000-0000-0000000000c1';
-SELECT is(post_due_card_deposits(), 1, 'a deposit with no match is reversed');
-SELECT is((SELECT is_categorized FROM bank_transactions WHERE id = '82400000-0000-0000-0000-0000000000e6'), false, 'the deposit needs a category again');
-SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_id = '82400000-0000-0000-0000-0000000000e6' AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL), 0, 'it has no active entry');
+SELECT is(post_due_card_deposits(), 0, 'an absent link alone reverses nothing');
+SELECT is((SELECT is_categorized FROM bank_transactions WHERE id = '82400000-0000-0000-0000-0000000000e6'), true, 'the deposit keeps its category');
+SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_id = '82400000-0000-0000-0000-0000000000e6' AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL), 1, 'it has one active entry after the outage');
 SELECT is((SELECT current_balance FROM chart_of_accounts WHERE id = '82400000-0000-0000-0000-000000000011'), pg_temp.bal('11'), 'the cached balance is correct');
 
 -- A fee above the rule, and a line that a person excluded
 UPDATE deposit_match_items SET fee_amount = 50, expected_amount = 147 WHERE id = '82400000-0000-0000-0000-0000000000f6';
 INSERT INTO deposit_match_links (restaurant_id, item_id, bank_transaction_id, allocated_amount, method, state) VALUES ('82400000-0000-0000-0000-0000000000a1', '82400000-0000-0000-0000-0000000000f6', '82400000-0000-0000-0000-0000000000e6', 97, 'manual', 'confirmed');
+SELECT is((SELECT status FROM post_card_deposits('82400000-0000-0000-0000-0000000000a1', ARRAY['82400000-0000-0000-0000-0000000000e6']::uuid[])), 'amount_changed', 'a posted deposit whose amounts no longer agree is reversed');
 SELECT is((SELECT status FROM post_card_deposits('82400000-0000-0000-0000-0000000000a1', ARRAY['82400000-0000-0000-0000-0000000000e6']::uuid[])), 'check_fee', 'a fee above the rule needs a person');
 UPDATE bank_transactions SET excluded_reason = 'duplicate' WHERE id = '82400000-0000-0000-0000-0000000000e6';
 SELECT is((SELECT status FROM post_card_deposits('82400000-0000-0000-0000-0000000000a1', ARRAY['82400000-0000-0000-0000-0000000000e6']::uuid[])), 'excluded', 'an excluded line does not post');

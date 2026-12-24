@@ -1,7 +1,7 @@
 -- The life of a card deposit after it posts: outage, bank rule, similar days, late refund, reconcile.
 -- Model: specs/tla/ledger-card-deposit. Invented data only.
 BEGIN;
-SELECT plan(26);
+SELECT plan(24);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES

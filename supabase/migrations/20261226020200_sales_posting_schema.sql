@@ -72,9 +72,23 @@ CREATE TABLE public.card_deposit_postings (
   status              text NOT NULL,
   message             text,
   lines               jsonb,
+  -- {match item: fee}. It stays after a reversal, so that the owner list can show the day.
+  fees                jsonb NOT NULL DEFAULT '{}'::jsonb,
+  -- The match refresh deleted the link, because the amounts no longer agree.
+  released            boolean NOT NULL DEFAULT false,
   last_attempt_at     timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX idx_card_deposit_postings_restaurant ON public.card_deposit_postings (restaurant_id);
+
+-- A sales day that posted again. Its deposit match is due. Append only.
+CREATE TABLE public.deposit_match_due (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  restaurant_id uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  sale_date     date NOT NULL
+);
+CREATE INDEX idx_deposit_match_due_restaurant ON public.deposit_match_due (restaurant_id);
+ALTER TABLE public.deposit_match_due ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.deposit_match_due FROM anon, authenticated;
 
 ALTER TABLE public.sales_posting_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pos_tender_kinds       ENABLE ROW LEVEL SECURITY;

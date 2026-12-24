@@ -491,6 +491,12 @@ BEGIN
       SELECT (l->>'account_id')::uuid AS a FROM jsonb_array_elements(v_lines || COALESCE(v_day.posted_lines, '[]')) l) x;
   END IF;
 
+  -- The expected deposit of this day can change too (model: RefreshRepost).
+  IF v_status IN ('posted', 'empty') AND NOT v_same AND EXISTS (
+    SELECT 1 FROM deposit_match_rules r WHERE r.restaurant_id = p_restaurant_id AND r.pos_source = p_pos_source AND r.active) THEN
+    INSERT INTO deposit_match_due (restaurant_id, sale_date) VALUES (p_restaurant_id, p_sale_date);
+  END IF;
+
   v_totals := v_built->'totals';
   UPDATE pos_sales_days SET
     status = v_status, message = v_message, difference = v_diff, totals = v_totals,

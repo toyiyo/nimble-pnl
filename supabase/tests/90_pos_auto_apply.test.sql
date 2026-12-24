@@ -2,7 +2,7 @@
 -- applies rules by hand applies all active rules. Invented data only.
 -- Design: docs/accounting/packages/10-ai.md, "Point of sale rules".
 BEGIN;
-SELECT plan(23);
+SELECT plan(24);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('99100000-0000-0000-0000-000000000001', 'posauto-owner@example.com');
 INSERT INTO restaurants (id, name) VALUES
@@ -88,5 +88,11 @@ SELECT pg_temp.rule(7, 'Soda', '2026-01-01', false, false, 0, 'b1');
 SELECT is((SELECT applied_count || '/' || total_count FROM apply_rules_to_pos_sales_internal('99100000-0000-0000-0000-0000000000b1', 100)), '0/0', 'with only rules that are off, the background run claims nothing');
 SELECT is(categorization_rules_watermark('99100000-0000-0000-0000-0000000000b1', 'pos_sales', true), NULL, 'the background watermark reads only the rules that are on');
 SELECT is(categorization_rules_watermark('99100000-0000-0000-0000-0000000000b1', 'pos_sales'), '2026-01-01'::timestamptz, 'the manual watermark reads all active rules');
+
+-- A rule with only a bank condition says nothing about a sale. It must not take each sale.
+INSERT INTO categorization_rules (restaurant_id, rule_name, applies_to, description_pattern, description_match_type, category_id, auto_apply) VALUES
+  ('99100000-0000-0000-0000-0000000000b1', 'Bank text', 'both', 'DEMO RENT', 'contains', '99100000-0000-0000-0000-00000000ac03', true);
+SELECT pg_temp.sale(32, 'Cake', 'b1');
+SELECT is(pg_temp.done(32), 'open', 'a rule with only a bank description takes no sale');
 SELECT * FROM finish();
 ROLLBACK;

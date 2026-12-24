@@ -74,6 +74,7 @@ import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
 import { LEDGER_BASIS, monthlyPnlReport, runFinancialStatementTool } from "../_shared/accounting/ledgerReports.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
 import { previewRows, runWithPreviewToken } from "../_shared/accounting/previewToken.ts";
+import { ruleConditions } from "../_shared/accounting/ruleConditions.ts";
 import { ledgerSourceOf } from "../_shared/accounting/ledgerSource.ts";
 import { accountWarning } from "../_shared/accounting/accountWarning.ts";
 import { categorizeBankTransactions, describeSkipped, fetchInChunks } from "../_shared/accounting/bankCategorize.ts";
@@ -3472,16 +3473,13 @@ async function executeCreateCategorizationRule(
       };
     },
     confirm: async () => {
-      const appliesTo = source === 'bank' ? 'bank_transactions' : source === 'pos' ? 'pos_sales' : 'both';
       const { data: rule, error: ruleError } = await supabase
         .from('categorization_rules')
         .insert({
           restaurant_id: restaurantId,
           rule_name,
-          description_pattern: pattern_value,
-          description_match_type: pattern_type,
+          ...ruleConditions(source, pattern_type, pattern_value),
           category_id: category.id,
-          applies_to: appliesTo,
           is_active: true,
         })
         .select('id, rule_name')

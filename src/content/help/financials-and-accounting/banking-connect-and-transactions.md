@@ -109,28 +109,39 @@ You can also click **AI Suggest** inside the Categorization Rules dialog to have
 
 To apply all active rules to your existing uncategorized transactions immediately, click **Apply to existing** inside the dialog.
 
-## Reconcile transactions with your bank statement
+## Reconcile an account with its statement
 
-Reconciliation lets you confirm that EasyShiftHQ's records match your official bank statement.
+Reconcile proves that your books agree with one bank or card statement. Do it for each account, each month.
 
-1. Click **Reconcile** at the top of the Banking page to open the **Bank Reconciliation** dialog.
-2. In the setup step:
-   - Select the **Bank Account** you are reconciling from the dropdown.
-   - Enter the **Statement Ending Date** (the date printed on your bank statement).
-   - Enter the **Statement Ending Balance** (the closing balance on your statement).
-   - Optionally enter **Interest Earned** and **Service Charges** if they appear on your statement.
-3. Click **Start Reconciling**.
-4. The matching step shows a list of categorized, unreconciled transactions for the selected account up to the ending date. Check the box next to each transaction that appears on your statement.
-5. A running summary at the top shows the **Statement Balance**, the **EasyShift Balance**, and the **Difference**. Keep checking off transactions until the Difference reaches **$0.00**.
-6. Once the difference is zero, click **Finish Reconciliation**. The selected transactions are marked as reconciled.
+1. Click **Reconcile** on the Banking page or on the Transactions page.
+2. Select the **Account**. The start balance is the end balance of the last reconciliation.
+3. Enter the **Statement ending date** and the **Statement ending balance**. For a card, enter the balance that you owe.
+4. If the statement shows interest or fees that are not in your books yet, enter them. They post when you finish.
+5. Click **Start**. The list shows the open lines of your books up to the statement date.
+6. Check each line that is on the statement. EasyShiftHQ saves your work, so you can continue later.
+7. When the **Difference** is **$0.00**, click **Finish**.
 
-After finishing, click **View Report** to close the dialog, then click the **Reconciliation** tab on the Banking page to see a summary showing your opening balance, reconciled total, unreconciled total, and projected balance.
+The finished report stays in the **Reconciliation** tab. It shows the cleared lines, the open lines, the balances, the user and the date. An owner can undo the latest report of an account with a reason.
+
+If a reconciled line changes later, the **Reconciliation** tab shows a warning.
+
+## Close a month
+
+A closed month accepts no new entry, so your reports for that month do not change. Only an owner can close or reopen a month.
+
+1. Open the **Reconciliation** tab and find **Month close**.
+2. Click **Review** next to the month. The checklist shows what is not done.
+3. Reconcile each account through the last day of the month. The trial balance must also agree. You cannot skip these two items.
+4. For a different open item, write a reason to continue.
+5. Click **Close**. Months close in order, so this can close earlier months in the same step.
+
+To change a closed month, click **Reopen** and write a reason. Months reopen from the last one to the first one.
 
 ## View the Reconciliation, Excluded, and Deleted tabs
 
 Beyond **For Review** and **Categorized**, three additional tabs provide visibility into other transaction states:
 
-- **Reconciliation** — a report view showing your opening balance, reconciled and unreconciled transaction totals, and your projected balance.
+- **Reconciliation** — the month close, the saved reconciliation reports, and a warning for each reconciled line that changed.
 - **Excluded** — transactions that have been marked as duplicates, personal items, or otherwise excluded from your financials. The count appears as a badge on the tab.
 - **Deleted** — transactions that were deleted. The count appears as a badge on the tab.
 
@@ -147,7 +158,7 @@ You can download the currently visible transactions as a spreadsheet for use in 
 
 - Categorize transactions regularly — even once a week — so your **For Review** count stays manageable and your financial reports stay accurate.
 - Rules with **Auto-apply to new records** turned on are the most efficient way to stay caught up: set them once and incoming transactions are categorized automatically.
-- You only need to reconcile categorized transactions. If **For Review** has a large backlog, categorize those transactions first, then run reconciliation.
+- A bank line goes to your books when it has a category. If **For Review** has many lines, categorize them first, then reconcile.
 - For PDF bank statements larger than 5 MB, split the file into smaller date ranges before uploading.
 - The **Transactions** page (accessible from the main navigation separately from Banking) gives you a combined all-accounts view with the same search, filter, sort, and export capabilities, plus a quick summary of total debits and credits for the current filtered view.
 

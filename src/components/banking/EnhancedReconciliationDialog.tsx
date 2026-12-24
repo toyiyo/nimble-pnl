@@ -28,8 +28,6 @@ import { cn, formatCurrency } from '@/lib/utils';
 interface EnhancedReconciliationDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  /** Open a reconciliation that is in progress. */
-  initialReconciliationId?: string;
 }
 
 const LABEL = 'text-[12px] font-medium text-muted-foreground uppercase tracking-wider';
@@ -62,17 +60,19 @@ function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
   const restaurantId = selectedRestaurant?.restaurant_id;
   const { hasCapability } = usePermissions();
   const { today } = useRestaurantClock();
-  const { accounts: chart } = useChartOfAccounts(restaurantId ?? null);
-  const { data: roles } = useBankPostingRoles(restaurantId);
+  const { accounts: chart, loading: isChartLoading } = useChartOfAccounts(restaurantId ?? null);
+  const { data: roles, error: rolesError } = useBankPostingRoles(restaurantId);
   const { start, setPostingRole } = useReconciliationMutations(restaurantId);
 
-  const [bankId, setBankId] = useState(() => (detail && accounts.find((a) => a.in_progress_id === detail.id)?.connected_bank_id) ?? '');
+  const [selectedBankId, setSelectedBankId] = useState('');
   const [date, setDate] = useState<Date | undefined>(() => (detail ? parseDateOnly(detail.statement_date) : undefined));
   const [balance, setBalance] = useState(() => detail?.end_balance.toFixed(2) ?? '');
   const [interest, setInterest] = useState(() => (detail?.interest_amount ? detail.interest_amount.toFixed(2) : ''));
   const [fee, setFee] = useState(() => (detail?.fee_amount ? detail.fee_amount.toFixed(2) : ''));
 
-  const account = accounts.find((a) => a.connected_bank_id === bankId);
+  // The account list can load after this step opens, so do not copy it to state.
+  const account = accounts.find((a) => (detail ? a.account_id === detail.account_id : a.connected_bank_id === selectedBankId));
+  const bankId = account?.connected_bank_id ?? '';
   const isCard = account?.is_card ?? false;
   const balanceValue = parseAmount(balance);
   const interestValue = interest.trim() === '' ? 0 : parseAmount(interest);
@@ -83,9 +83,11 @@ function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
   const missingRoles: BankPostingRole[] = [];
   if (roles && (interestValue ?? 0) > 0 && !isCard && !roles.bank_interest_income) missingRoles.push('bank_interest_income');
   if (roles && ((feeValue ?? 0) > 0 || (isCard && (interestValue ?? 0) > 0)) && !roles.bank_fees) missingRoles.push('bank_fees');
+  // Without the roles the form cannot say that an account is missing.
+  const needsRoles = (interestValue ?? 0) > 0 || (feeValue ?? 0) > 0;
   const canSetRoles = hasCapability('edit:chart_of_accounts');
 
-  const canStart = !!account && !account.problem && !!date && amountsAreValid && missingRoles.length === 0 && !start.isPending;
+  const canStart = !!account && !account.problem && !!date && amountsAreValid && missingRoles.length === 0 && (!needsRoles || !!roles) && !start.isPending;
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -103,7 +105,7 @@ function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
     <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
       <div className="space-y-2">
         <Label htmlFor="reconcile-account" className={LABEL}>Account</Label>
-        <Select value={bankId} onValueChange={setBankId} disabled={!!detail}>
+        <Select value={bankId} onValueChange={setSelectedBankId} disabled={!!detail}>
           <SelectTrigger id="reconcile-account" className={INPUT}>
             <SelectValue placeholder="Select a bank or a card" />
           </SelectTrigger>
@@ -127,8 +129,14 @@ function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
-          <Label className={LABEL}>Statement ending date</Label>
-          <DatePicker value={date} onChange={setDate} disabled={{ after: parseDateOnly(today) }} aria-label="Select statement ending date" triggerClassName={cn(INPUT, 'w-full')} />
+          <Label htmlFor="reconcile-date" className={LABEL}>Statement ending date</Label>
+          <DatePicker
+            id="reconcile-date"
+            value={date}
+            onChange={setDate}
+            disabled={{ after: parseDateOnly(today) }}
+            aria-label={`Select statement ending date${date ? `, ${formatDateOnly(toDateOnlyString(date))}` : ''}`}
+            triggerClassName={cn(INPUT, 'w-full')} />
         </div>
         <div className="space-y-2">
           <Label htmlFor="reconcile-balance" className={LABEL}>{isCard ? 'Balance owed' : 'Statement ending balance'}</Label>
@@ -147,15 +155,20 @@ function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
         Type interest and fees only when they are not in your books yet. They post when you finish.
       </p>
 
+      {needsRoles && rolesError && <Warning>{rolesError.message}</Warning>}
       {missingRoles.map((role) => {
         const name = role === 'bank_fees' ? 'bank fees' : 'interest income';
+        const options = chart.filter((c) => c.account_type === (role === 'bank_fees' ? 'expense' : 'revenue'));
+        if (canSetRoles && !isChartLoading && options.length === 0) {
+          return <Warning key={role}>Add an account for {name} to the chart of accounts first.</Warning>;
+        }
         return canSetRoles ? (
           <div key={role} className="space-y-2">
             <Label htmlFor={`role-${role}`} className={LABEL}>Account for {name}</Label>
-            <Select onValueChange={(accountId) => setPostingRole.mutate({ role, accountId })} disabled={setPostingRole.isPending}>
+            <Select onValueChange={(accountId) => setPostingRole.mutate({ role, accountId })} disabled={setPostingRole.isPending || isChartLoading}>
               <SelectTrigger id={`role-${role}`} className={INPUT}><SelectValue placeholder="Select an account" /></SelectTrigger>
               <SelectContent>
-                {chart.filter((c) => c.account_type === (role === 'bank_fees' ? 'expense' : 'revenue')).map((c) => (
+                {options.map((c) => (
                   <SelectItem key={c.id} value={c.id}>{c.account_code} {c.account_name}</SelectItem>
                 ))}
               </SelectContent>
@@ -278,10 +291,10 @@ function MatchStep({ detail, onEdit, onFinished, onCancelled }: Readonly<{
   );
 }
 
-export function EnhancedReconciliationDialog({ isOpen, onClose, initialReconciliationId }: Readonly<EnhancedReconciliationDialogProps>) {
+export function EnhancedReconciliationDialog({ isOpen, onClose }: Readonly<EnhancedReconciliationDialogProps>) {
   const { selectedRestaurant } = useRestaurantContext();
-  const [activeId, setActiveId] = useState<string | null>(initialReconciliationId ?? null);
-  const [step, setStep] = useState<'setup' | 'match' | 'done'>(initialReconciliationId ? 'match' : 'setup');
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [step, setStep] = useState<'setup' | 'match' | 'done'>('setup');
 
   const accountsQuery = useReconciliationAccounts(selectedRestaurant?.restaurant_id, isOpen);
   const detailQuery = useReconciliation(isOpen ? activeId : null);
@@ -293,7 +306,7 @@ export function EnhancedReconciliationDialog({ isOpen, onClose, initialReconcili
     setStep('setup');
   }, []);
   // A reconciliation belongs to one restaurant.
-  useEffect(() => { if (!initialReconciliationId) reset(); }, [selectedRestaurant?.restaurant_id, initialReconciliationId, reset]);
+  useEffect(reset, [selectedRestaurant?.restaurant_id, reset]);
 
   const handleClose = () => {
     reset();
@@ -308,6 +321,12 @@ export function EnhancedReconciliationDialog({ isOpen, onClose, initialReconcili
     body = <div className="px-6 py-5"><Warning>{error.message}</Warning></div>;
   } else if (isLoading) {
     body = <div className="px-6 py-5 space-y-3" aria-busy="true"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-32 w-full" /></div>;
+  } else if (accounts.length === 0) {
+    body = (
+      <p className="px-6 py-10 text-center text-[14px] text-muted-foreground">
+        No bank or card is connected. Connect one on the Banking page, then reconcile it.
+      </p>
+    );
   } else if (step === 'done') {
     body = (
       <div className="px-6 py-10 text-center space-y-3" role="status">

@@ -29,7 +29,7 @@ vi.mock('@/hooks/usePermissions', () => ({ usePermissions: () => ({ hasCapabilit
 const idle = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
 vi.mock('@/hooks/useChartOfAccounts', () => ({ useChartOfAccounts: () => ({ accounts: [], loading: false }) }));
 vi.mock('@/hooks/useBankReconciliations', () => ({
-  useReconciliationAccounts: () => ({ data: [], isLoading: false, error: null }),
+  useReconciliationAccounts: () => ({ data: [{ connected_bank_id: 'b1', institution_name: 'Test Bank' }], isLoading: false, error: null }),
   useReconciliation: () => ({ data: undefined, isLoading: false, error: null }),
   useBankPostingRoles: () => ({ data: {} }),
   useReconciliationMutations: () => ({ start: idle, setCleared: idle, finish: idle, cancel: idle, setPostingRole: idle }),

@@ -25,13 +25,17 @@ const TITLES: Record<string, string> = {
   depreciation: 'Depreciation is posted',
   trial_balance: 'The trial balance agrees',
 };
+const STATES = {
+  open: { Icon: Circle, text: 'open', className: 'text-destructive' },
+  done: { Icon: CheckCircle2, text: 'done', className: 'text-muted-foreground' },
+  not_applicable: { Icon: MinusCircle, text: 'does not apply', className: 'text-muted-foreground' },
+};
 const monthName = (day: string) => formatDateOnly(day, 'MMMM yyyy');
 
 interface ChecklistItem {
   key: string;
   canWaive: boolean;
-  isOpen: boolean;
-  isApplicable: boolean;
+  state: 'open' | 'done' | 'not_applicable';
   /** One line for each month that is open, or one line in total. */
   details: string[];
 }
@@ -41,11 +45,13 @@ function groupChecks(checks: CloseCheck[], showMonth: boolean): ChecklistItem[] 
   return Object.keys(TITLES).map((key) => {
     const rows = checks.filter((c) => c.check_key === key);
     const open = rows.filter((c) => c.status === 'open');
+    let state: ChecklistItem['state'] = 'done';
+    if (open.length > 0) state = 'open';
+    else if (rows.every((c) => c.status === 'not_applicable')) state = 'not_applicable';
     return {
       key,
+      state,
       canWaive: rows.every((c) => c.can_waive),
-      isOpen: open.length > 0,
-      isApplicable: rows.some((c) => c.status !== 'not_applicable'),
       details: open.length > 0
         ? open.map((c) => (showMonth ? `${monthName(c.period_start)}: ${c.detail}` : c.detail))
         : rows.slice(-1).map((c) => c.detail),
@@ -65,7 +71,7 @@ function ChecklistBody({ month, isOwner, onClosed }: Readonly<{ month: string; i
 
   const months = [...new Set(checks.map((c) => c.period_start))];
   const items = groupChecks(checks, months.length > 1);
-  const open = items.filter((i) => i.isOpen);
+  const open = items.filter((i) => i.state === 'open');
   const canClose = open.every((i) => i.canWaive && reasons[i.key]?.trim());
 
   const handleClose = async () => {
@@ -90,17 +96,17 @@ function ChecklistBody({ month, isOwner, onClosed }: Readonly<{ month: string; i
       )}
       <ul className="space-y-4">
         {items.map((item) => {
-          const Icon = item.isOpen ? Circle : item.isApplicable ? CheckCircle2 : MinusCircle;
+          const { Icon, text, className } = STATES[item.state];
           return (
             <li key={item.key} className="flex gap-3">
-              <Icon className={`h-5 w-5 shrink-0 ${item.isOpen ? 'text-destructive' : 'text-muted-foreground'}`} aria-hidden="true" />
+              <Icon className={`h-5 w-5 shrink-0 ${className}`} aria-hidden="true" />
               <div className="flex-1 min-w-0 space-y-1">
                 <p className="text-[14px] font-medium text-foreground">
                   {TITLES[item.key]}
-                  <span className="sr-only">: {item.isOpen ? 'open' : item.isApplicable ? 'done' : 'does not apply'}</span>
+                  <span className="sr-only">: {text}</span>
                 </p>
                 {item.details.map((d) => <p key={d} className="text-[13px] text-muted-foreground break-words">{d}</p>)}
-                {isOwner && item.isOpen && item.canWaive && (
+                {isOwner && item.state === 'open' && item.canWaive && (
                   <div className="pt-1 space-y-1">
                     <Label htmlFor={`reason-${item.key}`} className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider">
                       Reason to continue
@@ -175,7 +181,7 @@ export function MonthClosePanel() {
                 <div>
                   <p className="text-[14px] font-medium text-foreground">{monthName(m.period_start)}</p>
                   <p className="text-[13px] text-muted-foreground">
-                    {m.is_closed && m.closed_at ? `Closed ${formatInstant(m.closed_at, 'MMM d, yyyy')}` : m.is_closed ? 'Closed' : 'Open'}
+                    {m.is_closed ? `Closed${m.closed_at ? ` ${formatInstant(m.closed_at, 'MMM d, yyyy')}` : ''}` : 'Open'}
                   </p>
                 </div>
                 {m.is_closed && isOwner && m.period_start === lastClosed && reopenMonth !== m.period_start && (

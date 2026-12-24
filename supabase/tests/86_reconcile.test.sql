@@ -150,7 +150,7 @@ SELECT is(pg_temp.rec('2025-03-31'), NULL, 'the cancelled reconciliation is gone
 SELECT replace_journal_entry('86a00000-0000-0000-0000-0000000000a1', '2025-01-05', 'deposit', pg_temp.lines(450), 'test', NULL, 'deposit');
 SELECT is((SELECT sum(balance_effect) FROM get_reconciliation_changes('86a00000-0000-0000-0000-0000000000a1')), -50.00, 'a new amount shows its effect on the reconciled balance');
 SELECT is((SELECT amount FROM bank_reconciliation_lines WHERE reconciliation_id = pg_temp.rec('2025-01-31') AND description = 'deposit'), 500.00, 'the old report does not change');
-SELECT is((SELECT change_count FROM get_reconciliation_accounts('86a00000-0000-0000-0000-0000000000a1') WHERE connected_bank_id = '86a00000-0000-0000-0000-0000000000c1'), 2, 'the account list shows the warnings');
+SELECT is((SELECT count(*)::int FROM get_reconciliation_changes('86a00000-0000-0000-0000-0000000000a1')), 2, 'each changed line shows one time');
 
 -- R7: undo
 SELECT throws_ok($$SELECT undo_bank_reconciliation(pg_temp.rec('2025-02-28'), 'wrong')$$, '42501', NULL, 'a manager cannot undo');

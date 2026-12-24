@@ -3,7 +3,7 @@ import { BankTransaction } from "@/hooks/useBankTransactions";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Check, Edit, Trash2, FileText, Split, CheckCircle2, Sparkles, Settings2 } from "lucide-react";
+import { Check, Edit, Trash2, FileText, Split, Sparkles, Settings2 } from "lucide-react";
 import { BankAccountInfo } from "./BankAccountInfo";
 import { TransactionBadges } from "./TransactionBadges";
 import { TransactionDialogs } from "./TransactionDialogs";

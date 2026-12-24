@@ -32,7 +32,7 @@ and a closed month stays closed.
 | R5 | The typed interest and fee post through the kernel with `reference_type` `reconciliation` and keys `interest` and `fee`. A card posts interest as a cost. | `86_reconcile` |
 | R6 | The report keeps the cleared lines, the uncleared lines, the balances, the user and the date. A later change of the ledger does not change the report. | `86_reconcile` |
 | R7 | Only an owner can undo, with a reason. The undo reverses the interest and the fee and releases the lines. Only the latest one can be undone, and not when a closed month depends on it. | `86_reconcile` |
-| R8 | A change of a reconciled line writes a history row and shows as a warning. The warning ends when the books agree again. | `86_reconcile` |
+| R8 | A change of a reconciled line writes a history row and shows as a warning. The warning ends when the books agree again. | `86_reconcile`, `86_reconcile_changes` |
 | R9 | A reversed pair starts as cleared, with a zero effect. | `86_reconcile` |
 | C1 | The checklist has six items in a fixed shape. | `86_close_month` |
 | C2 | An open reconciliation item or trial balance item always blocks the close (`LG061`). | `86_close_month` |
@@ -41,6 +41,8 @@ and a closed month stays closed.
 | C5 | Reopen needs a reason. Close and reopen write the history. | `86_close_month` |
 | C6 | A second close changes nothing. A month that did not end in the local calendar is refused. | `86_close_month` |
 | C7 | A closed row of a different shape is split. The days outside the month keep their state. | `86_close_month` |
+| C9 | A close after an open month with activity is refused, and a reopen before a closed month is refused (`LG065`). One action closes the earlier months. | `86_close_month` |
+| R10 | An old automatic adjustment shows in the list with its own type. | `86_reconcile` |
 | C8 | A client cannot write `fiscal_periods`, `reconciliation_boundaries`, the reconciliation tables or the reconciled columns of `bank_transactions`. | `86_close_month`, `86_reconcile` |
 | P1 | Each posting function refuses a date in a closed month and works after a reopen. The test finds the functions in `pg_proc`. A function without a case fails the test. | `86_closed_month_posting` |
 | P2 | An insert, a delete or a date change that does not use the kernel is also refused in a closed month. | `86_closed_month_posting` |
@@ -69,8 +71,10 @@ and a closed month stays closed.
 
 ### Changed lines
 
-For each source record with a cleared line, the function compares two totals: the
-cleared amounts and the amounts in the ledger now. A new category for the same
+For each source record with a cleared line that changed, the function compares two
+totals at the statement date: the lines that the report knew, and the lines in the
+ledger now. A line that the report saved as open is not a changed line. The close
+uses the last day of the month and the first report that covers it. A new category for the same
 bank amount gives a reversal and a new line with a net of 0.00. The proof stays
 correct, and the next reconciliation starts with that pair cleared. A different
 total breaks the proof and opens the checklist item.
@@ -79,8 +83,12 @@ total breaks the proof and opens the checklist item.
 
 - `get_close_checklist` and `close_fiscal_month` use the same functions. The
   close runs them again after the lock.
-- An account is proved when its last completed reconciliation ends on or after
-  the last day of the month, and no changed line breaks the balance. A card with
+- Months close in order, and reopen in the opposite order (`LG065`). One action can
+  close all earlier open months. A close also closes the empty days before the
+  month, from 1900-01-01. A reopen of the first closed month opens them again.
+- An account is proved when two conditions are true. Its last completed
+  reconciliation ends on or after the last day of the month. No changed line breaks
+  the balance. A card with
   a statement in the middle of the month is thus proved by its next statement.
 - A clearing account is an account with one of the roles `transfer_clearing`,
   `card_receivable`, `cash_receivable`, `delivery_receivable` or `net_pay_payable`.
@@ -96,20 +104,24 @@ total breaks the proof and opens the checklist item.
 
 - A bank line can arrive after the close. It has no ledger entry, so the closed
   month does not change. The posting of that line then gives `LG002`.
-- The plan does not require an order of months. This package does not add one.
 
 ## 4. TLA+ check
 
 Spec: `specs/tla/ledger-reconcile-close/LedgerReconcileClose.tla`. Actors: two
 posters, the finish, the undo, the close and the reopen, each with two runs.
+`LedgerMonthOrder.tla` checks the order of two months with a poster, a close and a reopen.
 
 ```text
+OK    LedgerMonthOrder: pass (expected pass; 4189 distinct states found)
+OK    LedgerMonthOrder_CheckBeforeLock: violation (expected violation; 1593 distinct states found)
+OK    LedgerMonthOrder_NoCloseOrder: violation (expected violation; 72 distinct states found)
+OK    LedgerMonthOrder_NoReopenOrder: violation (expected violation; 1010 distinct states found)
 OK    LedgerReconcileClose: pass (expected pass; 54774 distinct states found)
 OK    LedgerReconcileClose_CheckBeforeLock: violation (expected violation; 2363 distinct states found)
 OK    LedgerReconcileClose_NoFinishLock: violation (expected violation; 250 distinct states found)
 OK    LedgerReconcileClose_NoPosterLock: violation (expected violation; 332 distinct states found)
 OK    LedgerReconcileClose_NoUndoLock: violation (expected violation; 2200 distinct states found)
----- 5/5 configs matched their EXPECT
+---- 9/9 configs matched their EXPECT
 ```
 
 ## 5. Red output

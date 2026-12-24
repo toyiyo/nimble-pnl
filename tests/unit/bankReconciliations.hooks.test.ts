@@ -3,12 +3,15 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 
-const mocks = vi.hoisted(() => ({ rpc: vi.fn() }));
-vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc: mocks.rpc } }));
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn() }));
+vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc: mocks.rpc, from: mocks.from } }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-import { useReconciliation, useReconciliationMutations } from '@/hooks/useBankReconciliations';
-import { useCloseChecklist, useMonthCloseMutations } from '@/hooks/useMonthClose';
+import {
+  useBankPostingRoles, useReconciliation, useReconciliationAccounts, useReconciliationChanges,
+  useReconciliationMutations, useReconciliationReports,
+} from '@/hooks/useBankReconciliations';
+import { useCloseChecklist, useCloseMonths, useMonthCloseMutations } from '@/hooks/useMonthClose';
 
 function wrapper({ children }: { children: React.ReactNode }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -80,5 +83,65 @@ describe('month close hooks', () => {
     expect(mocks.rpc).toHaveBeenCalledWith('reopen_fiscal_month', {
       p_restaurant_id: 'r1', p_month: '2025-03-01', p_reason: 'Late bill',
     });
+  });
+});
+
+describe('read hooks and the other mutations', () => {
+  // Each builder method returns the builder. An await gives the response.
+  function table(response: unknown) {
+    const calls: [string, unknown[]][] = [];
+    const builder: Record<string, unknown> = {
+      then: (resolve: (v: unknown) => unknown) => Promise.resolve(response).then(resolve),
+    };
+    for (const name of ['select', 'eq', 'neq', 'in', 'order', 'limit', 'upsert']) {
+      builder[name] = (...args: unknown[]) => { calls.push([name, args]); return builder; };
+    }
+    mocks.from.mockReturnValue(builder);
+    return calls;
+  }
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.rpc.mockResolvedValue({ data: [], error: null });
+  });
+
+  it.each([
+    ['get_reconciliation_accounts', () => useReconciliationAccounts('r1')],
+    ['get_reconciliation_changes', () => useReconciliationChanges('r1')],
+    ['get_close_months', () => useCloseMonths('r1')],
+  ] as const)('%s reads one restaurant and gives its error', async (fn, hook) => {
+    const ok = renderHook<{ isSuccess: boolean; error: Error | null }, unknown>(hook, { wrapper });
+    await waitFor(() => expect(ok.result.current.isSuccess).toBe(true));
+    expect(mocks.rpc).toHaveBeenCalledWith(fn, { p_restaurant_id: 'r1' });
+    mocks.rpc.mockResolvedValue({ data: null, error: new Error('no access') });
+    const bad = renderHook<{ isSuccess: boolean; error: Error | null }, unknown>(hook, { wrapper });
+    await waitFor(() => expect(bad.result.current.error?.message).toBe('no access'));
+  });
+
+  it('reads the saved reports of the restaurant without the open ones', async () => {
+    const calls = table({ data: [{ id: 'rec-1', account: { account_name: 'Test Checking' } }], error: null });
+    const { result } = renderHook(() => useReconciliationReports('r1'), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual([{ id: 'rec-1', account_name: 'Test Checking' }]));
+    expect(calls).toContainEqual(['eq', ['restaurant_id', 'r1']]);
+    expect(calls).toContainEqual(['neq', ['status', 'in_progress']]);
+  });
+
+  it('gives the posting account of each role', async () => {
+    table({ data: [{ role: 'bank_fees', account_id: 'a2' }], error: null });
+    const { result } = renderHook(() => useBankPostingRoles('r1'), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual({ bank_fees: 'a2' }));
+  });
+
+  it('saves a posting account, finishes and cancels', async () => {
+    const calls = table({ error: null });
+    const { result } = renderHook(() => useReconciliationMutations('r1'), { wrapper });
+    await act(() => result.current.setPostingRole.mutateAsync({ role: 'bank_fees', accountId: 'a2' }));
+    expect(calls[0]).toEqual(['upsert', [
+      { restaurant_id: 'r1', role: 'bank_fees', qualifier: '', account_id: 'a2' },
+      { onConflict: 'restaurant_id,role,qualifier' },
+    ]]);
+    await act(() => result.current.finish.mutateAsync('rec-1'));
+    await act(() => result.current.cancel.mutateAsync('rec-2'));
+    expect(mocks.rpc).toHaveBeenCalledWith('finish_bank_reconciliation', { p_reconciliation_id: 'rec-1' });
+    expect(mocks.rpc).toHaveBeenCalledWith('cancel_bank_reconciliation', { p_reconciliation_id: 'rec-2' });
   });
 });

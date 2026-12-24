@@ -64,8 +64,10 @@ CREATE TABLE public.bank_reconciliation_lines (
 );
 CREATE UNIQUE INDEX bank_reconciliation_lines_one_mark
   ON public.bank_reconciliation_lines (journal_entry_line_id) WHERE state = 'cleared';
+CREATE INDEX idx_bank_reconciliation_lines_source
+  ON public.bank_reconciliation_lines (source_key);
 CREATE INDEX idx_bank_reconciliation_lines_entry
-  ON public.bank_reconciliation_lines (journal_entry_id) WHERE state = 'cleared';
+  ON public.bank_reconciliation_lines (journal_entry_id);
 
 ALTER TABLE public.bank_reconciliations      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bank_reconciliation_lines ENABLE ROW LEVEL SECURITY;
@@ -110,18 +112,21 @@ CREATE TRIGGER guard_bank_reconciled_columns
 -- A closed month stays closed for each writer, also for one that does not use
 -- the kernel. The trigger takes only the shared period lock.
 -- When the restaurant row is gone, this is the cascade of its delete.
+-- An AFTER trigger runs after the RLS check, so a user of a different
+-- restaurant gets the RLS error and cannot learn which months are closed.
 CREATE FUNCTION public.guard_closed_month_entry()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   IF TG_OP <> 'INSERT' AND EXISTS (SELECT 1 FROM restaurants WHERE id = OLD.restaurant_id) THEN
     PERFORM ledger_assert_open_date(OLD.restaurant_id, OLD.entry_date);
   END IF;
-  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
-  PERFORM ledger_assert_open_date(NEW.restaurant_id, NEW.entry_date);
-  RETURN NEW;
+  IF TG_OP <> 'DELETE' THEN
+    PERFORM ledger_assert_open_date(NEW.restaurant_id, NEW.entry_date);
+  END IF;
+  RETURN NULL;
 END $$;
 CREATE TRIGGER guard_closed_month_entry
-  BEFORE INSERT OR DELETE OR UPDATE OF entry_date, restaurant_id ON public.journal_entries
+  AFTER INSERT OR DELETE OR UPDATE OF entry_date, restaurant_id ON public.journal_entries
   FOR EACH ROW EXECUTE FUNCTION public.guard_closed_month_entry();
 
 CREATE FUNCTION public.guard_closed_month_line()
@@ -138,12 +143,33 @@ BEGIN
   LOOP
     PERFORM ledger_assert_open_date(v_entry.restaurant_id, v_entry.entry_date);
   END LOOP;
-  RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  RETURN NULL;
 END $$;
 CREATE TRIGGER guard_closed_month_line
-  BEFORE INSERT OR DELETE OR UPDATE OF journal_entry_id, account_id, debit_amount, credit_amount
+  AFTER INSERT OR DELETE OR UPDATE OF journal_entry_id, account_id, debit_amount, credit_amount
   ON public.journal_entry_lines
   FOR EACH ROW EXECUTE FUNCTION public.guard_closed_month_line();
+
+-- The kernel function with one change: the message names the month to reopen.
+CREATE OR REPLACE FUNCTION public.ledger_assert_open_date(p_restaurant_id uuid, p_date date)
+RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_period record;
+BEGIN
+  IF p_date IS NULL THEN
+    RAISE EXCEPTION 'The entry date is missing' USING ERRCODE = 'LG001';
+  END IF;
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('ledger_period:' || p_restaurant_id, 0));
+  SELECT period_start, period_end INTO v_period FROM fiscal_periods
+  WHERE restaurant_id = p_restaurant_id AND is_closed AND p_date BETWEEN period_start AND period_end
+  LIMIT 1;
+  IF FOUND THEN
+    -- The row from 1900 holds the empty days before the first closed month.
+    RAISE EXCEPTION 'The date % is in a closed fiscal period. Reopen % first', p_date,
+      to_char(CASE WHEN v_period.period_start = DATE '1900-01-01' THEN v_period.period_end + 1 ELSE p_date END, 'YYYY-MM')
+      USING ERRCODE = 'LG002';
+  END IF;
+END $$;
 
 -- One history row for each reconciled line that changes.
 CREATE FUNCTION public.log_reconciled_line_change()
@@ -220,6 +246,18 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   WHERE a.id = p_account_id AND e.restaurant_id = a.restaurant_id AND e.entry_date <= p_through;
 $$;
 
+-- The ledger account of each bank: the rule of ledger_account_for_bank, with NULL
+-- instead of an error.
+CREATE FUNCTION public.reconciliation_bank_accounts(p_restaurant_id uuid)
+RETURNS TABLE (connected_bank_id uuid, account_id uuid, is_fallback boolean, is_open boolean, created_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT cb.id, COALESCE(cb.ledger_account_id, coa.id), cb.ledger_account_id IS NULL,
+         cb.status <> 'disconnected', cb.created_at
+  FROM connected_banks cb
+  LEFT JOIN chart_of_accounts coa ON coa.restaurant_id = cb.restaurant_id AND coa.account_code = '1000'
+  WHERE cb.restaurant_id = p_restaurant_id;
+$$;
+
 -- One row for each bank that a user can reconcile. A disconnected bank is in
 -- the list only when no open bank uses its account.
 -- problem: not_linked (no account), shared (open banks without a link fall back
@@ -228,21 +266,14 @@ $$;
 CREATE FUNCTION public.reconciliation_banks(p_restaurant_id uuid)
 RETURNS TABLE (connected_bank_id uuid, account_id uuid, is_open boolean, problem text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  WITH banks AS (
-    -- The same rule as ledger_account_for_bank, with NULL instead of an error.
-    SELECT cb.id, COALESCE(cb.ledger_account_id, coa.id) AS account_id,
-           cb.ledger_account_id IS NULL AS is_fallback, cb.status <> 'disconnected' AS is_open, cb.created_at
-    FROM connected_banks cb
-    LEFT JOIN chart_of_accounts coa ON coa.restaurant_id = cb.restaurant_id AND coa.account_code = '1000'
-    WHERE cb.restaurant_id = p_restaurant_id
-  )
-  SELECT b.id, b.account_id, true,
+  WITH banks AS (SELECT * FROM reconciliation_bank_accounts(p_restaurant_id))
+  SELECT b.connected_bank_id, b.account_id, true,
          CASE WHEN b.account_id IS NULL THEN 'not_linked'
               WHEN count(*) OVER w > 1 AND bool_or(b.is_fallback) OVER w THEN 'shared' END
   FROM banks b WHERE b.is_open
   WINDOW w AS (PARTITION BY b.account_id)
   UNION ALL
-  (SELECT DISTINCT ON (b.account_id) b.id, b.account_id, false, NULL
+  (SELECT DISTINCT ON (b.account_id) b.connected_bank_id, b.account_id, false, NULL
    FROM banks b
    WHERE NOT b.is_open
      AND EXISTS (SELECT 1 FROM journal_entry_lines l WHERE l.account_id = b.account_id)
@@ -250,41 +281,78 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
    ORDER BY b.account_id, b.created_at DESC);
 $$;
 
--- Reconciled lines that changed after the finish. The comparison is for each
--- source record: the cleared amounts against the ledger now. An effect of 0.00
--- keeps the proof correct, for example after a new category.
-CREATE FUNCTION public.reconciliation_changes(p_restaurant_id uuid)
-RETURNS TABLE (reconciliation_id uuid, account_id uuid, statement_date date, entry_date date,
-               description text, cleared_amount numeric, current_amount numeric, balance_effect numeric)
+-- Reconciled lines that changed after the finish, for each source record.
+-- A report proves the books at its statement date. So the comparison uses that
+-- date, and the lines that the report knew: cleared before, cleared in it, or
+-- saved as open. An effect of 0.00 keeps the proof correct, for example after a
+-- new category.
+-- p_through NULL: each report at its own date.
+-- p_through dates: for each date, the first report that covers it.
+CREATE FUNCTION public.reconciliation_changes(p_restaurant_id uuid, p_through date[] DEFAULT NULL)
+RETURNS TABLE (reconciliation_id uuid, account_id uuid, statement_date date, through date, source_key text,
+               entry_date date, description text, cleared_amount numeric, current_amount numeric,
+               balance_effect numeric, has_new_line boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  WITH marks AS (
-    SELECT r.account_id, m.source_key, sum(m.amount) AS cleared,
-           (array_agg(r.id ORDER BY r.statement_date, m.entry_date, m.journal_entry_line_id))[1] AS rec_id,
-           min(r.statement_date) AS statement_date, min(m.entry_date) AS entry_date,
-           (array_agg(m.description ORDER BY r.statement_date, m.entry_date, m.journal_entry_line_id))[1] AS description
-    FROM bank_reconciliations r
+  WITH recs AS MATERIALIZED (
+    SELECT br.id, br.account_id, br.statement_date FROM bank_reconciliations br
+    WHERE br.restaurant_id = p_restaurant_id AND br.status = 'completed'
+  ), changed AS MATERIALIZED (
+    -- reversal_id is NULL for a direct write: a delete, a new date or amount.
+    SELECT r.account_id, r.statement_date, m.source_key, m.entry_date, m.description,
+           CASE WHEN l.id IS NOT NULL AND l.account_id = r.account_id AND e.entry_date = m.entry_date
+                 AND abs(l.debit_amount - l.credit_amount) = abs(m.amount) THEN e.reversed_by_entry_id END AS reversal_id
+    FROM recs r
     JOIN bank_reconciliation_lines m ON m.reconciliation_id = r.id AND m.state = 'cleared'
-    WHERE r.restaurant_id = p_restaurant_id AND r.status = 'completed'
-    GROUP BY r.account_id, m.source_key
-  ), accounts AS (
-    SELECT r.account_id, max(r.statement_date) AS through
-    FROM bank_reconciliations r
-    WHERE r.restaurant_id = p_restaurant_id AND r.status = 'completed' GROUP BY r.account_id
-  ), ledger AS (
-    SELECT a.account_id, l.source_key, sum(l.amount) AS amount, bool_or(c.journal_entry_line_id IS NULL) AS has_open_line
-    FROM accounts a
+    LEFT JOIN journal_entry_lines l ON l.id = m.journal_entry_line_id
+    LEFT JOIN journal_entries e ON e.id = l.journal_entry_id
+    WHERE l.id IS NULL OR l.account_id <> r.account_id OR e.entry_date <> m.entry_date
+       OR abs(l.debit_amount - l.credit_amount) <> abs(m.amount) OR e.reversed_by_entry_id IS NOT NULL
+  ), targets AS (
+    SELECT r.id, r.account_id, r.statement_date, r.statement_date AS through FROM recs r WHERE p_through IS NULL
+    UNION ALL
+    SELECT f.id, f.account_id, f.statement_date, t.day
+    FROM unnest(p_through) t(day)
+    CROSS JOIN LATERAL (SELECT DISTINCT ON (r.account_id) r.* FROM recs r WHERE r.statement_date >= t.day
+                        ORDER BY r.account_id, r.statement_date) f
+  ), groups AS MATERIALIZED (
+    SELECT t.id, t.account_id, t.statement_date, t.through, c.source_key,
+           min(c.entry_date) AS entry_date, min(c.description) AS description
+    FROM targets t
+    JOIN changed c ON c.account_id = t.account_id AND c.statement_date <= t.statement_date
+    WHERE c.reversal_id IS NULL OR NOT EXISTS (
+      -- The report already knew the reversal.
+      SELECT 1 FROM bank_reconciliation_lines k JOIN recs kr ON kr.id = k.reconciliation_id
+      WHERE k.journal_entry_id = c.reversal_id AND kr.account_id = t.account_id
+        AND (kr.id = t.id OR (k.state = 'cleared' AND kr.statement_date <= t.statement_date)))
+    GROUP BY t.id, t.account_id, t.statement_date, t.through, c.source_key
+  ), ledger AS MATERIALIZED (
+    SELECT a.account_id, l.*
+    FROM (SELECT g.account_id, max(g.through) AS through FROM groups g GROUP BY g.account_id) a
     CROSS JOIN LATERAL reconciliation_ledger_lines(a.account_id, a.through) l
-    LEFT JOIN (SELECT m.journal_entry_line_id FROM bank_reconciliation_lines m
-               JOIN bank_reconciliations r ON r.id = m.reconciliation_id AND r.status = 'completed'
-               WHERE m.state = 'cleared' AND r.restaurant_id = p_restaurant_id) c
-      ON c.journal_entry_line_id = l.line_id
-    GROUP BY a.account_id, l.source_key
+    WHERE l.source_key IN (SELECT g.source_key FROM groups g)
+  ), known AS MATERIALIZED (
+    SELECT kr.id AS rec_id, kr.account_id, kr.statement_date, k.source_key, k.journal_entry_line_id AS line_id,
+           k.entry_date, k.amount, k.state
+    FROM recs kr JOIN bank_reconciliation_lines k ON k.reconciliation_id = kr.id
+    WHERE k.source_key IN (SELECT g.source_key FROM groups g)
+  ), compared AS (
+    SELECT g.*, b.amount AS before, n.amount AS now, n.has_new_line
+    FROM groups g
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(sum(k.amount), 0) AS amount FROM known k
+      WHERE k.account_id = g.account_id AND k.source_key = g.source_key AND k.entry_date <= g.through
+        AND (k.rec_id = g.id OR (k.state = 'cleared' AND k.statement_date <= g.statement_date))) b
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(sum(l.amount), 0) AS amount,
+             COALESCE(bool_or(NOT EXISTS (
+               SELECT 1 FROM known k WHERE k.line_id = l.line_id AND (k.state = 'cleared' OR k.rec_id = g.id))), false) AS has_new_line
+      FROM ledger l
+      WHERE l.account_id = g.account_id AND l.source_key = g.source_key AND l.entry_date <= g.through) n
   )
-  SELECT m.rec_id, m.account_id, m.statement_date, m.entry_date, m.description,
-         m.cleared, COALESCE(g.amount, 0), COALESCE(g.amount, 0) - m.cleared
-  FROM marks m
-  LEFT JOIN ledger g ON g.account_id = m.account_id AND g.source_key = m.source_key
-  WHERE COALESCE(g.amount, 0) <> m.cleared OR COALESCE(g.has_open_line, true);
+  SELECT c.id, c.account_id, c.statement_date, c.through, c.source_key, c.entry_date, c.description,
+         c.before, c.now, c.now - c.before, c.has_new_line
+  FROM compared c
+  WHERE c.now <> c.before OR c.has_new_line;
 $$;
 
 -- The totals of a reconciliation in progress, always from the ledger.
@@ -322,20 +390,57 @@ RETURNS uuid[] LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pu
 DECLARE
   v_ids uuid[];
 BEGIN
+  -- Start from the marks. A search from the bank rows compares each row with
+  -- each mark, and the first reconciliation can have thousands of both.
+  WITH refs AS MATERIALIZED (
+    SELECT DISTINCT e.reference_type, e.reference_id
+    FROM bank_reconciliation_lines m JOIN journal_entries e ON e.id = m.journal_entry_id
+    WHERE m.reconciliation_id = p_reconciliation_id AND m.state = 'cleared'
+      AND e.reference_type IN ('bank_transaction', 'bank_transfer') AND e.reference_id IS NOT NULL
+  ), rows AS MATERIALIZED (
+    SELECT reference_id AS id FROM refs
+    UNION
+    SELECT bt.id FROM refs JOIN bank_transactions bt ON bt.transfer_pair_id = refs.reference_id
+    WHERE refs.reference_type = 'bank_transfer'
+  )
   SELECT COALESCE(array_agg(x.id), '{}') INTO v_ids FROM (
     SELECT bt.id
-    FROM bank_transactions bt
+    FROM rows
+    JOIN bank_transactions bt ON bt.id = rows.id
     JOIN bank_reconciliations r ON r.id = p_reconciliation_id AND r.restaurant_id = bt.restaurant_id
-    JOIN connected_banks cb ON cb.id = bt.connected_bank_id
-    LEFT JOIN chart_of_accounts coa ON coa.restaurant_id = cb.restaurant_id AND coa.account_code = '1000'
-    WHERE COALESCE(cb.ledger_account_id, coa.id) = r.account_id
-      AND EXISTS (SELECT 1 FROM bank_reconciliation_lines m JOIN journal_entries e ON e.id = m.journal_entry_id
-                  WHERE m.reconciliation_id = r.id AND m.state = 'cleared'
-                    AND ((e.reference_type = 'bank_transaction' AND e.reference_id = bt.id)
-                      OR (e.reference_type = 'bank_transfer' AND e.reference_id IN (bt.id, bt.transfer_pair_id))))
+    JOIN reconciliation_bank_accounts(r.restaurant_id) b
+      ON b.connected_bank_id = bt.connected_bank_id AND b.account_id = r.account_id
     ORDER BY bt.id FOR UPDATE OF bt) x;
   RETURN v_ids;
 END $$;
+
+-- A bank row is reconciled when the active marks of its entries have an amount.
+-- A reversed pair has marks with a sum of 0.00, and proves nothing.
+CREATE FUNCTION public.reconciliation_mark_bank_rows(p_account_id uuid, p_bank_rows uuid[])
+RETURNS void LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  WITH proved AS MATERIALIZED (
+    SELECT m.source_key
+    FROM bank_reconciliations r
+    JOIN bank_reconciliation_lines m ON m.reconciliation_id = r.id AND m.state = 'cleared'
+    WHERE r.account_id = p_account_id AND r.status = 'completed'
+      AND m.reference_type IN ('bank_transaction', 'bank_transfer')
+    GROUP BY m.source_key HAVING sum(m.amount) <> 0
+  ), keys AS MATERIALIZED (
+    SELECT b.id, k.source_key
+    FROM bank_transactions b
+    CROSS JOIN LATERAL (VALUES ('bank_transaction|' || b.id || '|'), ('bank_transfer|' || b.id || '|'),
+                               ('bank_transfer|' || b.transfer_pair_id || '|')) AS k(source_key)
+    WHERE b.id = ANY (p_bank_rows)
+  ), state AS MATERIALIZED (
+    SELECT keys.id, bool_or(proved.source_key IS NOT NULL) AS proved
+    FROM keys LEFT JOIN proved ON proved.source_key = keys.source_key GROUP BY keys.id
+  )
+  UPDATE bank_transactions bt
+  SET is_reconciled = p.proved, reconciled_at = CASE WHEN p.proved THEN now() END,
+      reconciled_by = CASE WHEN p.proved THEN auth.uid() END
+  FROM state p
+  WHERE bt.id = p.id AND bt.is_reconciled <> p.proved;
+$$;
 
 -- ---------------------------------------------------------------------------
 -- 4. Reconcile (open to clients)
@@ -344,20 +449,16 @@ END $$;
 CREATE FUNCTION public.get_reconciliation_accounts(p_restaurant_id uuid)
 RETURNS TABLE (connected_bank_id uuid, account_id uuid, institution_name text, account_mask text,
                account_name text, is_card boolean, problem text, last_statement_date date,
-               last_end_balance numeric, in_progress_id uuid, change_count integer, balance_effect numeric)
+               last_end_balance numeric, in_progress_id uuid)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
   RETURN QUERY
-  WITH c AS (
-    SELECT x.account_id, count(*)::int AS n, sum(x.balance_effect) AS effect
-    FROM reconciliation_changes(p_restaurant_id) x GROUP BY x.account_id
-  )
   -- One row for each account. A bank with a problem keeps its own row.
   SELECT DISTINCT ON (CASE WHEN b.problem IS NULL THEN b.account_id ELSE b.connected_bank_id END)
          b.connected_bank_id, b.account_id, cb.institution_name, cb.account_mask, a.account_name,
          COALESCE(a.account_type = 'liability', false), b.problem, last.statement_date, last.end_balance,
-         open.id, COALESCE(c.n, 0), COALESCE(c.effect, 0)
+         open.id
   FROM reconciliation_banks(p_restaurant_id) b
   JOIN connected_banks cb ON cb.id = b.connected_bank_id
   LEFT JOIN chart_of_accounts a ON a.id = b.account_id
@@ -365,7 +466,6 @@ BEGIN
                      WHERE r.account_id = b.account_id AND r.status = 'completed'
                      ORDER BY r.statement_date DESC LIMIT 1) last ON true
   LEFT JOIN bank_reconciliations open ON open.account_id = b.account_id AND open.status = 'in_progress'
-  LEFT JOIN c ON c.account_id = b.account_id
   ORDER BY CASE WHEN b.problem IS NULL THEN b.account_id ELSE b.connected_bank_id END, cb.created_at;
 END $$;
 
@@ -375,7 +475,13 @@ RETURNS TABLE (reconciliation_id uuid, account_id uuid, statement_date date, ent
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
-  RETURN QUERY SELECT * FROM reconciliation_changes(p_restaurant_id) c ORDER BY c.statement_date, c.entry_date;
+  -- A later report repeats an earlier change, so show the first one.
+  RETURN QUERY
+  SELECT f.reconciliation_id, f.account_id, f.statement_date, f.entry_date, f.description,
+         f.cleared_amount, f.current_amount, f.balance_effect
+  FROM (SELECT DISTINCT ON (c.account_id, c.source_key) c.* FROM reconciliation_changes(p_restaurant_id) c
+        ORDER BY c.account_id, c.source_key, c.statement_date) f
+  ORDER BY f.statement_date, f.entry_date, f.description;
 END $$;
 
 -- Start, or change the statement details of the reconciliation in progress.
@@ -408,8 +514,9 @@ BEGIN
     RAISE EXCEPTION 'Link this bank to its own ledger account first' USING ERRCODE = 'LG062';
   END IF;
 
-  -- One start at a time for the account.
-  PERFORM 1 FROM chart_of_accounts WHERE id = v_account FOR NO KEY UPDATE;
+  -- One start at a time for the account. A lock on the account row could
+  -- deadlock with a finish that posts a fee.
+  PERFORM pg_advisory_xact_lock(hashtextextended('ledger_reconcile:' || v_account, 0));
   SELECT id INTO v_id FROM bank_reconciliations
   WHERE account_id = v_account AND status = 'in_progress' FOR UPDATE;
   SELECT statement_date, end_balance INTO v_last, v_last_end FROM bank_reconciliations
@@ -620,8 +727,7 @@ BEGIN
         FROM bank_reconciliation_lines WHERE reconciliation_id = p_reconciliation_id) s
   WHERE r.id = p_reconciliation_id;
 
-  UPDATE bank_transactions SET is_reconciled = true, reconciled_at = now(), reconciled_by = auth.uid()
-  WHERE id = ANY (v_bank_rows);
+  PERFORM reconciliation_mark_bank_rows(v_rec.account_id, v_bank_rows);
   PERFORM log_ledger_event(v_rec.restaurant_id, 'reconciliation_completed', 'bank_reconciliation', p_reconciliation_id,
     NULL, v_totals || jsonb_build_object('statement_date', v_rec.statement_date, 'account_id', v_rec.account_id,
       'interest_amount', v_rec.interest_amount, 'fee_amount', v_rec.fee_amount));
@@ -673,8 +779,7 @@ BEGIN
   FROM journal_entries e
   WHERE e.restaurant_id = v_rec.restaurant_id AND e.reference_type = 'reconciliation'
     AND e.reference_id = p_reconciliation_id AND e.reversed_by_entry_id IS NULL AND e.reverses_entry_id IS NULL;
-  UPDATE bank_transactions SET is_reconciled = false, reconciled_at = NULL, reconciled_by = NULL
-  WHERE id = ANY (v_bank_rows);
+  PERFORM reconciliation_mark_bank_rows(v_rec.account_id, v_bank_rows);
   PERFORM log_ledger_event(v_rec.restaurant_id, 'reconciliation_undone', 'bank_reconciliation', p_reconciliation_id,
     jsonb_build_object('statement_date', v_rec.statement_date, 'end_balance', v_rec.end_balance,
                        'account_id', v_rec.account_id), NULL, btrim(p_reason));
@@ -686,8 +791,8 @@ END $$;
 --    access and holds the period lock. p_start and p_end are one whole month.
 -- ---------------------------------------------------------------------------
 
--- p_broken: the accounts with a changed line that breaks the balance. The
--- caller computes them one time for all months.
+-- p_broken: the accounts with a changed line that breaks the balance on p_end.
+-- The caller computes them one time for all months.
 CREATE FUNCTION public.ledger_close_check_reconciliations(p_restaurant_id uuid, p_start date, p_end date, p_broken uuid[])
 RETURNS TABLE (check_key text, status text, count integer, detail text)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -714,7 +819,8 @@ BEGIN
                     AND (b.is_open OR bank_txn_entry_day(bt.transaction_date, rest.timezone) >= p_start))
     GROUP BY 1
   ), judged AS (
-    SELECT name, has_problem OR broken OR last_date IS NULL OR last_date < p_end AS is_open FROM banks
+    SELECT name || CASE WHEN NOT has_problem AND last_date >= p_end AND broken THEN ' (a reconciled line changed)' ELSE '' END AS name,
+           has_problem OR broken OR last_date IS NULL OR last_date < p_end AS is_open FROM banks
   )
   SELECT count(*), count(*) FILTER (WHERE is_open), string_agg(name, ', ' ORDER BY name) FILTER (WHERE is_open)
     INTO v_total, v_open, v_names FROM judged;
@@ -722,8 +828,21 @@ BEGIN
     CASE WHEN v_total = 0 THEN 'not_applicable' WHEN v_open = 0 THEN 'ok' ELSE 'open' END, v_open,
     CASE WHEN v_total = 0 THEN 'No bank or card has activity.'
          WHEN v_open = 0 THEN 'Each account agrees with its statement.'
-         ELSE 'Reconcile through ' || p_end || ': ' || v_names || '.' END;
+         ELSE 'Not proved through ' || p_end || ': ' || v_names || '.' END;
 END $$;
+
+-- The local day of each bank line without a category, from p_start to p_end.
+CREATE FUNCTION public.ledger_uncategorized_days(p_restaurant_id uuid, p_start date, p_end date)
+RETURNS SETOF date LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT x.day
+  FROM bank_transactions bt JOIN restaurants r ON r.id = bt.restaurant_id
+  CROSS JOIN LATERAL (SELECT bank_txn_entry_day(bt.transaction_date, r.timezone) AS day) x
+  WHERE bt.restaurant_id = p_restaurant_id AND NOT bt.is_categorized AND NOT bt.is_transfer
+    AND bt.excluded_reason IS NULL AND bt.status <> 'void'
+    -- The wide range uses the index. The local day is exact.
+    AND bt.transaction_date >= p_start - 2 AND bt.transaction_date < p_end + 3
+    AND x.day BETWEEN p_start AND p_end;
+$$;
 
 CREATE FUNCTION public.ledger_close_check_uncategorized(p_restaurant_id uuid, p_start date, p_end date)
 RETURNS TABLE (check_key text, status text, count integer, detail text)
@@ -731,41 +850,9 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' 
 DECLARE
   v_open integer;
 BEGIN
-  SELECT count(*) INTO v_open
-  FROM bank_transactions bt JOIN restaurants r ON r.id = bt.restaurant_id
-  WHERE bt.restaurant_id = p_restaurant_id AND NOT bt.is_categorized AND NOT bt.is_transfer
-    AND bt.excluded_reason IS NULL AND bt.status <> 'void'
-    -- The wide range uses the index. The local day is exact.
-    AND bt.transaction_date >= p_start - 2 AND bt.transaction_date < p_end + 3
-    AND bank_txn_entry_day(bt.transaction_date, r.timezone) BETWEEN p_start AND p_end;
+  SELECT count(*) INTO v_open FROM ledger_uncategorized_days(p_restaurant_id, p_start, p_end);
   RETURN QUERY SELECT 'uncategorized', CASE WHEN v_open = 0 THEN 'ok' ELSE 'open' END, v_open,
     CASE WHEN v_open = 0 THEN 'Each bank line has a category.' ELSE v_open || ' bank lines have no category.' END;
-END $$;
-
-CREATE FUNCTION public.ledger_close_check_clearing(p_restaurant_id uuid, p_start date, p_end date)
-RETURNS TABLE (check_key text, status text, count integer, detail text)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-DECLARE
-  v_total integer;
-  v_open  integer;
-  v_names text;
-BEGIN
-  WITH clearing AS (
-    SELECT DISTINCT a.id, a.account_name FROM ledger_account_roles ar JOIN chart_of_accounts a ON a.id = ar.account_id
-    WHERE ar.restaurant_id = p_restaurant_id
-      AND ar.role IN ('transfer_clearing', 'card_receivable', 'cash_receivable', 'delivery_receivable', 'net_pay_payable')
-  ), balances AS (
-    SELECT c.account_name, COALESCE((SELECT sum(l.amount) FROM reconciliation_ledger_lines(c.id, p_end) l), 0) AS balance
-    FROM clearing c
-  )
-  SELECT count(*), count(*) FILTER (WHERE balance <> 0),
-         string_agg(account_name || ' ' || balance, ', ' ORDER BY account_name) FILTER (WHERE balance <> 0)
-    INTO v_total, v_open, v_names FROM balances;
-  RETURN QUERY SELECT 'clearing_accounts',
-    CASE WHEN v_total = 0 THEN 'not_applicable' WHEN v_open = 0 THEN 'ok' ELSE 'open' END, v_open,
-    CASE WHEN v_total = 0 THEN 'No clearing account is set.'
-         WHEN v_open = 0 THEN 'Each clearing account has a balance of 0.00.'
-         ELSE 'Explain the balance on ' || p_end || ': ' || v_names || '.' END;
 END $$;
 
 -- Package 7 replaces this body.
@@ -794,40 +881,63 @@ BEGIN
          WHEN v_open = 0 THEN 'Depreciation is posted.' ELSE v_open || ' assets have no depreciation for the month.' END;
 END $$;
 
-CREATE FUNCTION public.ledger_close_check_trial_balance(p_restaurant_id uuid, p_start date, p_end date)
-RETURNS TABLE (check_key text, status text, count integer, detail text)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-DECLARE
-  v_difference numeric;
-BEGIN
-  SELECT COALESCE(sum(l.debit_amount - l.credit_amount), 0) INTO v_difference
-  FROM journal_entries e JOIN journal_entry_lines l ON l.journal_entry_id = e.id
-  WHERE e.restaurant_id = p_restaurant_id AND e.entry_date <= p_end;
-  RETURN QUERY SELECT 'trial_balance', CASE WHEN v_difference = 0 THEN 'ok' ELSE 'open' END,
-    CASE WHEN v_difference = 0 THEN 0 ELSE 1 END,
-    CASE WHEN v_difference = 0 THEN 'Debits equal credits.'
-         ELSE 'Debits and credits differ by ' || v_difference || '.' END;
-END $$;
-
 -- The six items of each month, in order. The owner cannot waive the proof of an
 -- account or the trial balance.
 CREATE FUNCTION public.ledger_close_checks(p_restaurant_id uuid, p_months date[])
 RETURNS TABLE (period_start date, item_order integer, check_key text, status text, count integer, detail text, can_waive boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  WITH broken AS MATERIALIZED (
-    SELECT COALESCE(array_agg(DISTINCT c.account_id), '{}') AS ids
-    FROM reconciliation_changes(p_restaurant_id) c WHERE c.balance_effect <> 0
+  WITH months AS (
+    SELECT x AS s, (x + interval '1 month - 1 day')::date AS e FROM unnest(p_months) x
+  ), broken AS MATERIALIZED (
+    SELECT c.through, array_agg(DISTINCT c.account_id) AS ids
+    FROM reconciliation_changes(p_restaurant_id, ARRAY(SELECT e FROM months)) c
+    WHERE c.balance_effect <> 0 GROUP BY c.through
   ), m AS (
-    SELECT x AS s, (x + interval '1 month - 1 day')::date AS e, broken.ids FROM unnest(p_months) x CROSS JOIN broken
+    SELECT months.s, months.e, COALESCE(broken.ids, '{}') AS ids
+    FROM months LEFT JOIN broken ON broken.through = months.e
+  ), monthly AS MATERIALIZED (
+    -- One read of the ledger for all months.
+    SELECT l.account_id, date_trunc('month', e.entry_date)::date AS month, sum(l.debit_amount - l.credit_amount) AS net
+    FROM journal_entries e JOIN journal_entry_lines l ON l.journal_entry_id = e.id
+    WHERE e.restaurant_id = p_restaurant_id AND e.entry_date <= (SELECT max(months.e) FROM months)
+    GROUP BY 1, 2
+  ), trial AS (
+    SELECT months.s, COALESCE(sum(monthly.net), 0) AS difference
+    FROM months LEFT JOIN monthly ON monthly.month <= months.s GROUP BY months.s
+  ), clearing AS (
+    SELECT DISTINCT a.id, a.account_name, a.account_type = 'liability' AS is_liability
+    FROM ledger_account_roles ar JOIN chart_of_accounts a ON a.id = ar.account_id
+    WHERE ar.restaurant_id = p_restaurant_id
+      AND ar.role IN ('transfer_clearing', 'card_receivable', 'cash_receivable', 'delivery_receivable', 'net_pay_payable')
+  ), explained AS (
+    SELECT x.s, count(x.id)::int AS total, count(*) FILTER (WHERE x.balance <> 0)::int AS open_count,
+           string_agg(x.account_name || ' ' || x.balance, ', ' ORDER BY x.account_name) FILTER (WHERE x.balance <> 0) AS names
+    FROM (SELECT months.s, c.id, c.account_name,
+                 COALESCE(sum(monthly.net), 0) * CASE WHEN c.is_liability THEN -1 ELSE 1 END AS balance
+          FROM months LEFT JOIN clearing c ON true
+          LEFT JOIN monthly ON monthly.account_id = c.id AND monthly.month <= months.s
+          GROUP BY months.s, c.id, c.account_name, c.is_liability) x
+    GROUP BY x.s
   )
   SELECT m.s, x.n, x.check_key, x.status, x.count, x.detail, x.check_key NOT IN ('reconciliations', 'trial_balance')
   FROM m CROSS JOIN LATERAL (
     SELECT 1 AS n, c.* FROM ledger_close_check_reconciliations(p_restaurant_id, m.s, m.e, m.ids) c
     UNION ALL SELECT 2, c.* FROM ledger_close_check_uncategorized(p_restaurant_id, m.s, m.e) c
-    UNION ALL SELECT 3, c.* FROM ledger_close_check_clearing(p_restaurant_id, m.s, m.e) c
+    UNION ALL
+    SELECT 3, 'clearing_accounts',
+           CASE WHEN c.total = 0 THEN 'not_applicable' WHEN c.open_count = 0 THEN 'ok' ELSE 'open' END, c.open_count,
+           CASE WHEN c.total = 0 THEN 'No clearing account is set.'
+                WHEN c.open_count = 0 THEN 'Each clearing account has a balance of 0.00.'
+                ELSE 'Explain the balance on ' || m.e || ': ' || c.names || '.' END
+    FROM explained c WHERE c.s = m.s
     UNION ALL SELECT 4, c.* FROM ledger_close_check_payroll(p_restaurant_id, m.s, m.e) c
     UNION ALL SELECT 5, c.* FROM ledger_close_check_depreciation(p_restaurant_id, m.s, m.e) c
-    UNION ALL SELECT 6, c.* FROM ledger_close_check_trial_balance(p_restaurant_id, m.s, m.e) c) x
+    UNION ALL
+    SELECT 6, 'trial_balance', CASE WHEN t.difference = 0 THEN 'ok' ELSE 'open' END,
+           CASE WHEN t.difference = 0 THEN 0 ELSE 1 END,
+           CASE WHEN t.difference = 0 THEN 'Debits equal credits.'
+                ELSE 'Debits and credits differ by ' || t.difference || '.' END
+    FROM trial t WHERE t.s = m.s) x
   ORDER BY m.s, x.n;
 $$;
 
@@ -840,10 +950,7 @@ RETURNS date[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public',
     SELECT entry_date AS day FROM journal_entries
     WHERE restaurant_id = p_restaurant_id AND entry_date < p_month GROUP BY entry_date
     UNION
-    SELECT bank_txn_entry_day(bt.transaction_date, r.timezone)
-    FROM bank_transactions bt JOIN restaurants r ON r.id = bt.restaurant_id
-    WHERE bt.restaurant_id = p_restaurant_id AND NOT bt.is_categorized AND NOT bt.is_transfer
-      AND bt.excluded_reason IS NULL AND bt.status <> 'void'
+    SELECT * FROM ledger_uncategorized_days(p_restaurant_id, DATE '1900-01-01', p_month - 1)
   ) d
   WHERE d.day < p_month AND NOT EXISTS (
     SELECT 1 FROM fiscal_periods fp WHERE fp.restaurant_id = p_restaurant_id AND fp.is_closed
@@ -889,17 +996,14 @@ END $$;
 
 -- The months that a user can close or reopen, the latest first.
 CREATE FUNCTION public.get_close_months(p_restaurant_id uuid)
-RETURNS TABLE (period_start date, is_closed boolean, closed_at timestamptz, open_months_before integer)
+RETURNS TABLE (period_start date, is_closed boolean, closed_at timestamptz)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_this_month date := date_trunc('month', ledger_local_today(p_restaurant_id))::date;
-  v_open       date[];
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
-  v_open := ledger_open_months_before(p_restaurant_id, v_this_month);
   RETURN QUERY
-  SELECT m.s, c.all_closed, CASE WHEN c.all_closed THEN c.closed_at END,
-         (SELECT count(*)::int FROM unnest(v_open) o WHERE o < m.s)
+  SELECT m.s, c.all_closed, CASE WHEN c.all_closed THEN c.closed_at END
   FROM (SELECT g::date AS s, (g + interval '1 month - 1 day')::date AS e
         FROM generate_series(
           GREATEST(date_trunc('month', COALESCE(
@@ -1031,6 +1135,10 @@ BEGIN
   VALUES (p_restaurant_id, v_start, v_end, false)
   ON CONFLICT (restaurant_id, period_start, period_end)
   DO UPDATE SET is_closed = false, closed_at = NULL, closed_by = NULL, updated_at = now();
+  -- The first closed month is open again, so the empty days before it open too.
+  DELETE FROM fiscal_periods fp
+  WHERE fp.restaurant_id = p_restaurant_id AND fp.is_closed AND fp.period_start = DATE '1900-01-01'
+    AND fp.period_end = v_start - 1;
   PERFORM log_ledger_event(p_restaurant_id, 'reopened', 'fiscal_period', NULL, jsonb_build_object('rows', v_old),
     jsonb_build_object('period_start', v_start, 'period_end', v_end, 'is_closed', false), btrim(p_reason));
   RETURN jsonb_build_object('action', 'reopened');
@@ -1054,10 +1162,12 @@ BEGIN
       'set_reconciliation_lines_cleared', 'get_bank_reconciliation', 'cancel_bank_reconciliation',
       'finish_bank_reconciliation', 'undo_bank_reconciliation', 'get_close_checklist', 'get_close_months',
       'close_fiscal_month', 'reopen_fiscal_month',
-      'ledger_assert_owner', 'ledger_local_today', 'reconciliation_ledger_lines', 'reconciliation_banks',
+      'ledger_assert_owner', 'ledger_local_today', 'reconciliation_ledger_lines',
+      'reconciliation_bank_accounts', 'ledger_uncategorized_days', 'reconciliation_banks',
       'reconciliation_changes', 'reconciliation_totals', 'reconciliation_lock_bank_rows',
-      'ledger_close_check_reconciliations', 'ledger_close_check_uncategorized', 'ledger_close_check_clearing',
-      'ledger_close_check_payroll', 'ledger_close_check_depreciation', 'ledger_close_check_trial_balance',
+      'reconciliation_mark_bank_rows',
+      'ledger_close_check_reconciliations', 'ledger_close_check_uncategorized',
+      'ledger_close_check_payroll', 'ledger_close_check_depreciation',
       'ledger_close_checks', 'ledger_open_months_before', 'ledger_split_closed_periods',
       'guard_bank_reconciled_columns', 'guard_closed_month_entry', 'guard_closed_month_line',
       'log_reconciled_line_change')

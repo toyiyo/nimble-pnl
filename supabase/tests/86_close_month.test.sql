@@ -1,7 +1,7 @@
 -- Package 6: close and reopen a month. Criteria C1 to C9 of
 -- docs/accounting/packages/06-reconcile-close.md. Invented data only.
 BEGIN;
-SELECT plan(51);
+SELECT plan(57);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -76,6 +76,10 @@ INSERT INTO assets (restaurant_id, name, category, purchase_date, purchase_cost,
 VALUES ('86b00000-0000-0000-0000-0000000000a1', 'Test Oven', 'Kitchen Equipment', '2024-12-01', 1200, 1200, 0, 12);
 SELECT is(pg_temp.item('2025-01-01','depreciation'), 'open 1', 'an asset without depreciation for the month is open');
 
+-- The month list, the latest first
+SELECT is((SELECT array_agg(period_start) FROM (SELECT * FROM get_close_months('86b00000-0000-0000-0000-0000000000a1')) m WHERE period_start < '2025-04-01'),
+  ARRAY['2025-03-01','2025-02-01','2025-01-01']::date[], 'the list has each month from the first entry, the latest first');
+
 -- C2: the items that always block
 SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01',
   '{"reconciliations":"skip","uncategorized":"a","clearing_accounts":"b","depreciation":"c"}')$$, 'LG061', NULL, 'an open reconciliation blocks the close, also with a reason');
@@ -98,6 +102,7 @@ SELECT pg_temp.login(3);
 SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01')$$, '42501', NULL, 'a staff member cannot close');
 SELECT throws_ok($$SELECT * FROM get_close_checklist('86b00000-0000-0000-0000-0000000000a1','2025-01-01')$$, '42501', NULL, 'a staff member cannot read the checklist');
 SELECT pg_temp.login(2);
+SELECT throws_ok($$SELECT * FROM get_close_months('86b00000-0000-0000-0000-0000000000a1')$$, '42501', NULL, 'the owner of a different restaurant cannot read the months');
 SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01')$$, '42501', NULL, 'the owner of a different restaurant cannot close');
 SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
 SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01')$$, '42501', NULL, 'the service role cannot close');
@@ -109,13 +114,16 @@ SELECT pg_temp.login(1);
 SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-17','{"uncategorized":"Two small lines","clearing_accounts":"Paid in February","depreciation":"Posted at year end"}') ->> 'action', 'closed', 'the owner closes the month');
 SELECT is(pg_temp.closed(), '1900-01-01..2024-12-31 2025-01-01..2025-01-31', 'the close uses the whole month and closes the empty time before it');
 SELECT is((SELECT new_values -> 'reasons' ->> 'clearing_accounts' FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000a1' AND event_type = 'closed'), 'Paid in February', 'the reasons go to the history');
+SELECT is((SELECT array_agg(period_start) FROM get_close_months('86b00000-0000-0000-0000-0000000000a1') WHERE is_closed AND closed_at IS NOT NULL), ARRAY['2025-01-01']::date[], 'the list shows the closed month');
 SELECT is(close_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01') ->> 'action', 'unchanged', 'a second close changes nothing');
 SELECT throws_ok($$SELECT pg_temp.post('2025-01-31','late',1)$$, 'LG002', NULL, 'the closed month refuses an entry');
+SELECT throws_ok($$SELECT pg_temp.post('2024-12-31','opening',1)$$, 'LG002', 'The date 2024-12-31 is in a closed fiscal period. Reopen 2025-01 first', 'the empty days before the first closed month name the month to reopen');
 SELECT throws_ok($$SELECT close_fiscal_month('86b00000-0000-0000-0000-0000000000a1',(now() AT TIME ZONE 'America/Chicago')::date)$$, '22023', NULL, 'the current month cannot close');
 SELECT throws_ok($$SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01','')$$, '22023', NULL, 'a reopen needs a reason');
 SELECT is(reopen_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01','Missing invoice') ->> 'action', 'reopened', 'the owner reopens the month');
 SELECT is((SELECT reason FROM ledger_history WHERE restaurant_id = '86b00000-0000-0000-0000-0000000000a1' AND event_type = 'reopened'), 'Missing invoice', 'the reason goes to the history');
 SELECT lives_ok($$SELECT pg_temp.post('2025-01-31','late',1)$$, 'the open month accepts an entry');
+SELECT is(pg_temp.closed(), NULL, 'a reopen of the first closed month opens the empty days before it');
 SELECT is(reopen_fiscal_month('86b00000-0000-0000-0000-0000000000a1','2025-01-01','again') ->> 'action', 'unchanged', 'a second reopen changes nothing');
 
 -- C2: a reconciled line that changed blocks again
@@ -159,8 +167,14 @@ SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-10-01','
 SELECT lives_ok($$SELECT reopen_fiscal_month('86b00000-0000-0000-0000-0000000000b1','2024-09-01','x')$$, 'the months reopen from the last to the first');
 SELECT pg_temp.login(1);
 
--- C8: clients cannot write the periods
+-- A user of a different restaurant gets the RLS error, not the state of the month
+INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed) VALUES ('86b00000-0000-0000-0000-0000000000a1','2022-01-01','2022-01-31',true);
+SELECT pg_temp.login(2);
 SET LOCAL role TO authenticated;
+SELECT throws_ok($$INSERT INTO journal_entries (restaurant_id, entry_number, entry_date, description) VALUES ('86b00000-0000-0000-0000-0000000000a1','X-1','2022-01-05','x')$$, '42501', NULL, 'an outsider cannot learn that a month is closed');
+SELECT pg_temp.login(1);
+
+-- C8: clients cannot write the periods
 SELECT throws_ok($$INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed) VALUES ('86b00000-0000-0000-0000-0000000000a1','2023-01-01','2023-01-31',true)$$, '42501', NULL, 'an owner cannot insert a period directly');
 SELECT throws_ok($$UPDATE fiscal_periods SET is_closed = false$$, '42501', NULL, 'an owner cannot update a period directly');
 SELECT throws_ok($$DELETE FROM reconciliation_boundaries$$, '42501', NULL, 'an owner cannot write the old boundaries directly');

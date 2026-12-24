@@ -39,7 +39,7 @@ import { EnhancedReconciliationDialog } from '@/components/banking/EnhancedRecon
 const account = {
   connected_bank_id: 'b1', account_id: 'acct', institution_name: 'Test Bank', account_mask: '0001',
   account_name: 'Test Checking', is_card: false, problem: null, last_statement_date: '2024-12-31',
-  last_end_balance: 500, in_progress_id: 'rec-1', change_count: 0, balance_effect: 0,
+  last_end_balance: 500, in_progress_id: 'rec-1',
 };
 const line = (id: string, over: object = {}) => ({
   line_id: id, entry_id: `e-${id}`, entry_date: '2025-01-10', description: `Line ${id}`,
@@ -51,7 +51,10 @@ const detail = (over: object = {}) => ({
   interest_amount: 0, fee_amount: 0, start_change: 0, difference: 25, adjustment_count: 0,
   lines: [line('1')], ...over,
 });
-const open = () => render(<MemoryRouter><EnhancedReconciliationDialog isOpen onClose={vi.fn()} initialReconciliationId="rec-1" /></MemoryRouter>);
+const open = async () => {
+  render(<MemoryRouter><EnhancedReconciliationDialog isOpen onClose={vi.fn()} /></MemoryRouter>);
+  await userEvent.click(screen.getByRole('button', { name: /continue/i }));
+};
 
 describe('EnhancedReconciliationDialog', () => {
   beforeEach(() => {
@@ -60,40 +63,40 @@ describe('EnhancedReconciliationDialog', () => {
     h.detail = detail();
   });
 
-  it('shows the server difference and does not permit a finish', () => {
-    open();
+  it('shows the server difference and does not permit a finish', async () => {
+    await open();
     expect(screen.getByTestId('reconciliation-difference')).toHaveTextContent('$25.00');
     expect(screen.getByRole('button', { name: /finish/i })).toBeDisabled();
   });
 
-  it('does not permit a finish with a difference of one cent', () => {
+  it('does not permit a finish with a difference of one cent', async () => {
     h.detail = detail({ difference: 0.01 });
-    open();
+    await open();
     expect(screen.getByRole('button', { name: /finish/i })).toBeDisabled();
   });
 
   it('permits a finish at 0.00, also when no line is cleared', async () => {
     h.detail = detail({ difference: 0 });
-    open();
+    await open();
     await userEvent.click(screen.getByRole('button', { name: /finish/i }));
     expect(h.finish).toHaveBeenCalledWith('rec-1');
   });
 
   it('sends the ledger line id when the user clears a line', async () => {
-    open();
+    await open();
     await userEvent.click(screen.getByRole('checkbox', { name: /line 1/i }));
     expect(h.setCleared).toHaveBeenCalledWith({ id: 'rec-1', lineIds: ['1'], cleared: true });
   });
 
-  it('marks an old automatic adjustment', () => {
+  it('marks an old automatic adjustment', async () => {
     h.detail = detail({ adjustment_count: 1, lines: [line('1', { reference_type: 'reconciliation_adjustment' })] });
-    open();
+    await open();
     expect(screen.getByText('Automatic adjustment')).toBeInTheDocument();
   });
 
-  it('warns when the start balance does not agree with the ledger', () => {
+  it('warns when the start balance does not agree with the ledger', async () => {
     h.detail = detail({ start_change: -50 });
-    open();
+    await open();
     expect(screen.getByRole('alert')).toHaveTextContent(/-\$50\.00/);
   });
 

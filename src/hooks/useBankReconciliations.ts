@@ -89,7 +89,7 @@ export function useReconciliationReports(restaurantId: string | undefined) {
         .neq('status', 'in_progress')
         .order('statement_date', { ascending: false })
         .order('completed_at', { ascending: false })
-        .limit(200);
+        .limit(99);
       if (error) throw error;
       return data.map(({ account, ...row }) => ({ ...row, account_name: account?.account_name ?? '' }));
     },
@@ -112,7 +112,7 @@ export function useReconciliationChanges(restaurantId: string | undefined) {
 }
 
 /** The accounts for typed interest and fees. A missing key means "not set". */
-export function useBankPostingRoles(restaurantId: string | undefined, enabled = true) {
+export function useBankPostingRoles(restaurantId: string | undefined) {
   return useQuery({
     queryKey: ['bank-posting-roles', restaurantId],
     queryFn: async () => {
@@ -125,7 +125,7 @@ export function useBankPostingRoles(restaurantId: string | undefined, enabled = 
       if (error) throw error;
       return Object.fromEntries(data.map((r) => [r.role, r.account_id])) as Partial<Record<BankPostingRole, string>>;
     },
-    enabled: !!restaurantId && enabled,
+    enabled: !!restaurantId,
     ...fresh,
   });
 }
@@ -159,6 +159,8 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
       if (error) throw error;
       return data as unknown as ReconciliationTotals;
     },
+    // An older load must not replace the new totals.
+    onMutate: ({ id }) => queryClient.cancelQueries({ queryKey: ['reconciliation', id] }),
     // The reply has the new totals, so a long list does not load again.
     onSuccess: (totals, { id, lineIds, cleared }) => {
       const changed = new Set(lineIds);

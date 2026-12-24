@@ -35,8 +35,8 @@ describe('MonthClosePanel', () => {
     vi.clearAllMocks();
     h.role = 'owner';
     h.months = [
-      { period_start: '2025-02-01', is_closed: false, closed_at: null, open_months_before: 0 },
-      { period_start: '2025-01-01', is_closed: true, closed_at: '2025-02-03T12:00:00Z', open_months_before: 0 },
+      { period_start: '2025-02-01', is_closed: false, closed_at: null },
+      { period_start: '2025-01-01', is_closed: true, closed_at: '2025-02-03T12:00:00Z' },
     ];
     h.checks = allDone;
   });
@@ -77,7 +77,7 @@ describe('MonthClosePanel', () => {
   });
 
   it('closes the earlier open months in one action', async () => {
-    h.months = [{ period_start: '2025-02-01', is_closed: false, closed_at: null, open_months_before: 1 }];
+    h.months = [{ period_start: '2025-02-01', is_closed: false, closed_at: null }];
     h.checks = [...allDone.map((c) => ({ ...c, period_start: '2025-01-01' })), ...allDone];
     render(<MonthClosePanel />);
     await userEvent.click(screen.getByRole('button', { name: /review february 2025/i }));

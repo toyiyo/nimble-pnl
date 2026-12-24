@@ -20,6 +20,7 @@ Model: `specs/tla/ledger-sales-day/`.
 | C11 | A card deposit less its fee clears the card receivable to zero. | `82_card_deposits` |
 | C12 | The owner sees each deposit after the start date that is still in a sales account. | `82_card_deposits` |
 | C13 | The account "Gift Card Redemptions" gets no new revenue. New charts do not have it. | `82_sales_day_posting`, `chartOfAccountsUtils` unit test |
+| C15 | The payment data of Focus, Square, Revel, Shift4 and Toast balances with the sales. | `82_sales_registers` |
 | C14 | A user of a different restaurant, a staff member and an anonymous caller cannot post, approve or read the queue. | `82_sales_access` |
 
 C11 needs `post_bank_transaction_entry` of package 1.
@@ -52,7 +53,7 @@ C11 needs `post_bank_transaction_entry` of package 1.
 | `pos_tender_kinds` | The kind of each register payment name: `card`, `cash`, `delivery`, `gift_card` or `discount`. An empty name is the kind for a register that sends no payments. |
 | `pos_sales_day_changes` | The queue. One row for each change of a day. Append only. |
 | `pos_sales_days` | The state of each day and register: status, difference, totals, entry. |
-| `card_deposit_postings` | The lines of each deposit that this package posted. |
+| `card_deposit_postings` | The lines of each deposit that this package posted, or the last error. |
 
 ### Change detection
 
@@ -87,9 +88,11 @@ C11 needs `post_bank_transaction_entry` of package 1.
 
 - A category on a sale row is used only when its account is revenue or liability.
 - A gift card item is a liability, also when a rule put it in a revenue account.
-- The split children replace the parent only when they add up to the parent. If not, the parent counts.
+- The split children replace the parent only when `is_split` is true and they add up to the parent.
 - A child takes the type of its parent, because `split_pos_sale` does not copy the type
   (`supabase/migrations/20251122170000_fix_split_pos_sale_cleanup.sql:89`).
+- A discount and a refund always reduce sales. The manual sale form writes a positive discount
+  (`src/hooks/useUnifiedSales.tsx:587`).
 - Void rows are information. The sale row of a void is already gone, so the void row does not count.
 - Revel refund rows are information. The Revel subtotal already excludes them
   (`supabase/migrations/20260804090400_pos_sync_failure_visibility.sql:475`).
@@ -104,7 +107,9 @@ A waiting day keeps its old entry. The screen shows both.
 
 ### The cron job
 
-- `post_due_pos_sales_days` runs every 10 minutes. It stops after 50 days or 20 seconds.
+- `post_due_pos_sales_days` runs every 10 minutes. It stops after 200 days or 5 seconds.
+- It locks all day rows first, as the batch rule in the contracts says.
+- The restaurants take turns, and the newest day goes first.
 - It ignores a day until 6 hours after local midnight. The current day would give a reversal
   every 10 minutes.
 - It waits until the source is quiet for 10 minutes, with a maximum of 2 hours.
@@ -117,6 +122,12 @@ A waiting day keeps its old entry. The screen shows both.
 - Lines: credit `card_receivable` for the deposit plus the fee, debit `card_fees` for the fee.
   `post_bank_transaction_entry` adds the bank line.
 - The cron job posts only a deposit with no category. It does not change the choice of a person.
+- When the match of a posted deposit goes away, the cron job reverses the entry. It does not do
+  this for a bank that is not connected, because the match refresh deletes those links.
+- A fee above the maximum of the rule waits for a person.
+- The match refresh needs a signed-in user. So a new deposit posts after a person opens Deposit Match.
+- This package changes three match adapters, so the expected deposit and the daily entry use the
+  same payments. Toast subtracts refunds. Revel leaves out declined payments. Focus leaves out void checks.
 - The screen lists each deposit that is still in a sales account. The user posts it from there.
 
 ### Gift Card Redemptions
@@ -164,11 +175,12 @@ All paths are under `supabase/`. "High" and "low" say which way the reported sal
 | 17 | A split of a tip, tax or discount row makes children of type `sale`. | `migrations/20251122170000_fix_split_pos_sale_cleanup.sql:89` | High |
 | 18 | A split keeps its old children when the sync changes the parent amount. | `migrations/20251122170000_fix_split_pos_sale_cleanup.sql:73` checks only at the split | Either |
 | 19 | A sale that a rule puts in a liability account leaves the sales total. | `migrations/20260814140000_monthly_sales_metrics_refunds.sql` | Low |
+| 21 | A manual discount is positive in `unified_sales`. A total of all rows adds it. | `src/hooks/useUnifiedSales.tsx:587` | High |
 | 20 | An item of the other brand has no mark. Each row has only the register source. | `unified_sales` has no brand column | Moves between brands |
 
-The daily entry does not depend on causes 1, 5 (the payment side counts it and the difference
-shows it), 10, 13, 14 (driver tip), 16, 17 and 18. The other causes need a fix in the sync.
-The difference line shows causes 2, 4, 6, 8, 11 and 15 for a register that sends payments.
+The daily entry does not depend on causes 1, 10, 13, 16, 17, 18 and 21. For cause 14, it moves
+driver tips out of sales, but not each delivery markup. The other causes need a fix in the sync.
+The difference line shows causes 2, 4, 5, 6, 8, 11 and 15 for a register that sends payments.
 
 ## 6. Test output
 
@@ -195,3 +207,38 @@ ERROR:  function post_pos_sales_days(unknown, date, date) does not exist
  Test Files  3 failed (3)
       Tests  4 failed | 14 passed (18)
 ```
+
+### Green
+
+| Command | Result |
+|---|---|
+| `dev-tools/accounting-db.sh test '8*'` | `9 of 9 files pass` |
+| `dev-tools/accounting-db.sh test` | `280 of 280 files pass` |
+| `tlc.sh all specs/tla/ledger-sales-day` | `6/6 configs matched their EXPECT` |
+| `npm run typecheck` and `npx tsc -p tsconfig.app.json --noEmit` | 0 errors |
+| `npm run lint` | `140 problems (0 errors, 140 warnings)` |
+| `npx vitest run` | @@VITEST@@ |
+
+Other checks:
+
+- **Concurrency:** 40 writes, 2 user loops and 1 cron loop ran at the same time on one day.
+  The result was one active entry, equal to the source, with no deadlock.
+- **Trigger cost:** 0.06 ms for each single-row update (3,000 updates: 535 ms with the trigger, 354 ms without).
+- **Browser:** setup, suggested accounts, post, accept a difference, choose a payment kind, use a
+  deposit as a card payout, and the page at 390 pixels.
+
+### Changes to tests after the red commit
+
+- The red tests have the same expected values. New tests cover the review findings and each register.
+- `salesPostingUi.test.ts` no longer has the field `totals`, because no screen reads it.
+
+## 7. Open points
+
+1. **Toast refund unit (cause 3).** One real refund row answers it.
+2. **Who can add a sale.** The insert policy of `unified_sales` permits staff and chef
+   (`supabase/migrations/20251031010736_41ce38d5-19a1-4945-8e83-c886ebc471f3.sql:26`).
+   From the start date, the cron job posts such a sale. The owner must decide if staff keep this right.
+3. **Square deposit match.** The adapter leaves out tips and uses the UTC date. Its tests fix the UTC
+   date, and the rule is off by default. Do not turn it on before a fix.
+4. **Package 9:** a new brand map does not post old days again. "Post now" does.
+5. **`retire_gift_card_redemption_account`** has no screen. The integration owner runs the preview.

@@ -1,7 +1,7 @@
 -- Tests for the report functions: docs/accounting/CONTRACTS.md, section 2.
 -- Criteria: docs/accounting/packages/03-reports.md. Invented data only.
 BEGIN;
-SELECT plan(107);
+SELECT plan(115);
 SET LOCAL role TO postgres;
 
 -- ids: a = restaurant A, b = restaurant B, 1.. = users
@@ -132,6 +132,17 @@ SELECT is(pg_temp.inc('total_controllable'), 50.00, 'no override means the subty
 SELECT throws_ok($$UPDATE chart_of_accounts SET report_section='investing' WHERE id=pg_temp.a('6010')$$, '23514', NULL, 'an expense account cannot use a cash flow section');
 SELECT throws_ok($$UPDATE chart_of_accounts SET report_section='labor' WHERE id=pg_temp.a('2500')$$, '23514', NULL, 'a loan account cannot use an income statement section');
 
+-- health insurance is an employee benefit
+INSERT INTO chart_of_accounts (restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  ('83000000-0000-0000-0000-0000000000a1', '6012', 'Health Insurance', 'expense', 'insurance', 'debit'),
+  ('83000000-0000-0000-0000-0000000000a1', '6041', 'Property Insurance', 'expense', 'insurance', 'debit')
+ON CONFLICT (restaurant_id, account_code) DO NOTHING;
+SELECT pg_temp.post('2024-05-05', '6012 +30, 6041 +20, 1000 -50');
+SELECT is(pg_temp.inc('total_labor','2024-05-01','2024-05-31'), 30.00, 'health insurance is in labor');
+SELECT is(pg_temp.inc('prime_cost','2024-05-01','2024-05-31'), 30.00, 'health insurance is in prime cost');
+SELECT is(pg_temp.inc('total_non_controllable','2024-05-01','2024-05-31'), 20.00, 'other insurance stays in the costs you do not control');
+SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE restaurant_id = '83000000-0000-0000-0000-0000000000a1' AND entry_date = '2024-05-05'), 'test');
+
 -- balance sheet
 SELECT is(pg_temp.bs('total_assets'), 5575.00, 'total assets');
 SELECT is(pg_temp.bs('1510'), -40.00, 'accumulated depreciation is negative');
@@ -184,6 +195,18 @@ SELECT is((SELECT running_balance FROM get_general_ledger('83000000-0000-0000-00
 SELECT is((SELECT count(*)::int FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31',(SELECT id FROM chart_of_accounts WHERE restaurant_id='83000000-0000-0000-0000-0000000000b1' LIMIT 1))
            WHERE account_id NOT IN (SELECT id FROM chart_of_accounts WHERE restaurant_id='83000000-0000-0000-0000-0000000000a1')), 0, 'no line comes from a different restaurant');
 
+-- a total opens the lines of its accounts
+SELECT is((SELECT sum(credit - debit) FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31', p_account_ids => ARRAY[pg_temp.a('4000'), pg_temp.a('4100')])), pg_temp.inc('net_sales'), 'a list of accounts gives the lines of a total');
+SELECT is((SELECT count(*)::int FROM get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31', p_account_ids => '{}')), 0, 'an empty list gives no lines');
+SELECT is((SELECT sum(l.credit - l.debit) FROM get_financial_statements('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31') s,
+    get_general_ledger('83000000-0000-0000-0000-0000000000a1','1900-01-01','2025-12-31', NULL, NULL, 0, ARRAY(SELECT jsonb_array_elements_text(s->'account_ids'->'income')::uuid)) l),
+  pg_temp.bs('retained_earnings_prior'), 'the income accounts of earlier years give the retained earnings');
+SELECT is((SELECT sum(l.debit - l.credit) FROM get_financial_statements('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31') s,
+    get_general_ledger('83000000-0000-0000-0000-0000000000a1','2026-03-01','2026-03-31', NULL, NULL, 0, ARRAY(SELECT jsonb_array_elements_text(s->'account_ids'->'cash')::uuid)) l),
+  pg_temp.cf('net_change'), 'the cash accounts give the net change in cash');
+SELECT ok(has_function_privilege('authenticated','get_general_ledger(uuid,date,date,uuid,int,int,uuid[])','execute')
+  AND NOT has_function_privilege('anon','get_general_ledger(uuid,date,date,uuid,int,int,uuid[])','execute'), 'only signed-in users can call the ledger');
+
 -- more than 1,000 lines in a month
 SELECT count(pg_temp.post('2026-04-15', '5000 +1, 1000 -1')) AS many FROM generate_series(1, 1200);
 SELECT is(pg_temp.inc('total_cogs','2026-04-01','2026-04-30'), 1200.00, 'a month with more than 1,000 lines gives the full total');
@@ -204,7 +227,7 @@ SELECT is((SELECT count(*)::int FROM get_income_statement('83000000-0000-0000-00
   'each income statement line has the section and the sign of the classification');
 SELECT is((SELECT array_agg(i.account_code ORDER BY i.line_order) FROM get_income_statement('83000000-0000-0000-0000-0000000000a1','2025-01-01','2026-12-31') i WHERE i.line_type = 'account'),
   (SELECT array_agg(a.account_code ORDER BY a.line_order) FROM get_income_statement_accounts('83000000-0000-0000-0000-0000000000a1') a
-   WHERE a.account_id IN (SELECT account_id FROM journal_entry_lines)), 'the lines have the order of the classification');
+   WHERE a.account_id IN (SELECT l.account_id FROM journal_entry_lines l GROUP BY 1 HAVING sum(l.debit_amount - l.credit_amount) <> 0)), 'the lines have the order of the classification');
 SELECT is((SELECT a.is_active FROM get_income_statement_accounts('83000000-0000-0000-0000-0000000000a1') a WHERE a.account_code = '6010'), false, 'the classification includes an inactive account');
 SELECT ok(NOT has_function_privilege('authenticated','get_income_statement_accounts(uuid)','execute')
       AND NOT has_function_privilege('anon','get_income_statement_accounts(uuid)','execute'), 'clients cannot call the classification');

@@ -802,7 +802,7 @@ export function getTools(
       },
       {
         name: 'generate_report',
-        description: 'Generate a financial or operational report in various formats. monthly_pnl, cash_flow and balance_sheet come from the general ledger and equal get_financial_statement. Read their basis object.',
+        description: 'Generate a financial or operational report in various formats. monthly_pnl, cash_flow and balance_sheet come from the general ledger and equal get_financial_statement. Read their basis object. cash_flow has no daily list: use get_bank_transactions for the bank lines of each day.',
         parameters: {
           type: 'object',
           properties: {

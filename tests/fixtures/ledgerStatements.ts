@@ -12,6 +12,7 @@ export const statements: FinancialStatements = {
   start_date: '2026-03-01',
   end_date: '2026-03-31',
   fiscal_year_start: '2026-01-01',
+  account_ids: { cash: ['id-1000'], income: ['id-4000', 'id-9000', 'id-old'] },
   income_statement: lines([
     ['sales', 'id-4000', 'Food Sales', 1000, '4000'],
     ['sales', 'id-4100', 'Discounts Given', -10, '4100'],

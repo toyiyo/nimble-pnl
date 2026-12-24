@@ -14,17 +14,9 @@ import { useToast } from '@/hooks/use-toast';
 import { parseDateLocal } from '@/lib/dateUtils';
 import { downloadCsvText } from '@/utils/csvExport';
 import { formatCurrency } from '@/utils/pdfExport';
-import { fetchGeneralLedger, type GeneralLedgerQuery } from '../../../supabase/functions/_shared/accounting/ledgerReports';
+import { fetchGeneralLedger } from '../../../supabase/functions/_shared/accounting/ledgerReports';
+import { LEDGER_START, type LedgerSelection } from './shared/ledgerSelection';
 import { generalLedgerCsv } from './shared/statementExport';
-
-/** A balance includes all lines to date. This start is before each ledger line. */
-export const LEDGER_START = '1900-01-01';
-
-export interface LedgerSelection {
-  query: GeneralLedgerQuery;
-  title: string;
-  note?: string;
-}
 
 interface GeneralLedgerSheetProps {
   selection: LedgerSelection;
@@ -40,6 +32,7 @@ export function GeneralLedgerSheet({ selection, onClose }: GeneralLedgerSheetPro
   const [isExporting, setIsExporting] = useState(false);
   const { data: rows, isLoading, error } = useGeneralLedgerPage(query, page);
   const total = rows?.[0]?.total_count ?? 0;
+  const manyAccounts = !query.accountId;
   const first = page * GENERAL_LEDGER_VIEW_SIZE;
 
   const handleExport = async () => {
@@ -66,7 +59,7 @@ export function GeneralLedgerSheet({ selection, onClose }: GeneralLedgerSheetPro
         <div className="mt-4 space-y-3">
           {isLoading && <div role="status" aria-label="The ledger lines load"><Skeleton className="h-40 w-full" /></div>}
           {error && <p role="alert" className="text-[13px] text-destructive">The lines did not load. {error.message}</p>}
-          {rows && rows.length === 0 && <p className="text-[13px] text-muted-foreground">This account has no lines in this period.</p>}
+          {rows && rows.length === 0 && <p className="text-[13px] text-muted-foreground">There are no ledger lines in this period.</p>}
           {rows && rows.length > 0 && (
             <>
               <div className="overflow-x-auto">
@@ -77,7 +70,7 @@ export function GeneralLedgerSheet({ selection, onClose }: GeneralLedgerSheetPro
                       <TableHead>Description</TableHead>
                       <TableHead className="text-right">Debit</TableHead>
                       <TableHead className="text-right">Credit</TableHead>
-                      <TableHead className="text-right">Balance</TableHead>
+                      <TableHead className="text-right">{manyAccounts ? 'Account balance' : 'Balance'}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -86,7 +79,9 @@ export function GeneralLedgerSheet({ selection, onClose }: GeneralLedgerSheetPro
                         <TableCell className="whitespace-nowrap">{day(row.entry_date)}</TableCell>
                         <TableCell>
                           <span className="block">{row.description}</span>
-                          <span className="block text-[11px] text-muted-foreground">{row.entry_number}</span>
+                          <span className="block text-[11px] text-muted-foreground">
+                            {manyAccounts && `${row.account_code} ${row.account_name} · `}{row.entry_number}
+                          </span>
                         </TableCell>
                         <TableCell className="text-right tabular-nums">{Number(row.debit) ? formatCurrency(row.debit) : '—'}</TableCell>
                         <TableCell className="text-right tabular-nums">{Number(row.credit) ? formatCurrency(row.credit) : '—'}</TableCell>

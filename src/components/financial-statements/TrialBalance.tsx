@@ -9,7 +9,8 @@ import type { TrialBalanceAccount } from '../../../supabase/functions/_shared/ac
 import { periodLabel, toReportDate } from '@/lib/reportDates';
 import { downloadCsvText } from '@/utils/csvExport';
 import { generateFinancialReportPDF, generateStandardFilename } from '@/utils/pdfExport';
-import { GeneralLedgerSheet, LEDGER_START, type LedgerSelection } from './GeneralLedgerSheet';
+import { GeneralLedgerSheet } from './GeneralLedgerSheet';
+import { computedEquityQuery, LEDGER_START, type LedgerSelection } from './shared/ledgerSelection';
 import { LineRow } from './shared/LineRow';
 import { csvText } from './shared/statementExport';
 import { StatementFrame } from './shared/StatementFrame';
@@ -31,6 +32,19 @@ export function TrialBalance({ restaurantId, dateFrom, dateTo }: StatementProps)
   const subtitle = periodLabel(dateFrom, dateTo, true);
   const filename = () => generateStandardFilename('trial-balance', restaurant?.name || 'restaurant', undefined, undefined, dateTo);
   const sides = (debit: number, credit: number): (number | null)[] => [Number(debit) || null, Number(credit) || null];
+
+  const end = toReportDate(dateTo);
+  const openLedger = (a: TrialBalanceAccount) => {
+    if (!statements) return;
+    const start = INCOME_TYPES.includes(a.account_type) ? statements.fiscal_year_start : LEDGER_START;
+    setSelection({
+      title: [a.account_code, a.account_name].filter(Boolean).join(' '),
+      query: a.account_id
+        ? { restaurantId, start, end, accountId: a.account_id }
+        : computedEquityQuery(PRIOR_YEARS, statements, restaurantId),
+    });
+  };
+  const openAll = () => setSelection({ title: 'All accounts', query: { restaurantId, start: LEDGER_START, end } });
 
   const exportCsv = () => downloadCsvText(Papa.unparse([
     ['Trial Balance'],
@@ -83,14 +97,11 @@ export function TrialBalance({ restaurantId, dateFrom, dateTo }: StatementProps)
             isActive={a.is_active}
             amountNames={AMOUNT_NAMES}
             amounts={sides(a.debit_balance, a.credit_balance)}
-            onOpen={a.account_id === null ? undefined : () => setSelection({
-              title: `${a.account_code} ${a.account_name}`,
-              query: { restaurantId, start: INCOME_TYPES.includes(a.account_type) ? statements!.fiscal_year_start : LEDGER_START, end: toReportDate(dateTo), accountId: a.account_id },
-            })}
+            onOpen={() => openLedger(a)}
           />
         ))}
         {accounts.length === 0 && <p className="px-3 py-2 text-[13px] text-muted-foreground">The ledger has no lines up to this date.</p>}
-        <LineRow lineKey="total" code={null} name="Total" isActive={null} amountNames={AMOUNT_NAMES} amounts={[totalDebit, totalCredit]} variant="highlight" />
+        <LineRow lineKey="total" code={null} name="Total" isActive={null} amountNames={AMOUNT_NAMES} amounts={[totalDebit, totalCredit]} variant="highlight" onOpen={openAll} />
       </div>
       {selection && <GeneralLedgerSheet selection={selection} onClose={() => setSelection(null)} />}
     </StatementFrame>

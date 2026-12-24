@@ -5,10 +5,11 @@ import { useRestaurant } from '@/hooks/useRestaurant';
 
 import type { FinancialStatements, StatementLine, StatementType } from '../../../../supabase/functions/_shared/accounting/ledgerReports';
 
-import { periodLabel, toReportDate } from '@/lib/reportDates';
+import { periodLabel } from '@/lib/reportDates';
 import { downloadCsvText } from '@/utils/csvExport';
 import { generateFinancialReportPDF, generateStandardFilename } from '@/utils/pdfExport';
-import { GeneralLedgerSheet, LEDGER_START, type LedgerSelection } from '../GeneralLedgerSheet';
+import { GeneralLedgerSheet } from '../GeneralLedgerSheet';
+import { ledgerQueryFor, type LedgerSelection } from './ledgerSelection';
 import { LineRow } from './LineRow';
 import { statementCsv } from './statementExport';
 import { StatementFrame } from './StatementFrame';
@@ -69,15 +70,10 @@ export function StatementView({ config, restaurantId, dateFrom, dateTo }: Statem
     filename: `${filename()}.pdf`,
   });
 
-  const openLedger = (line: StatementLine) => setSelection({
-    title: `${line.account_code} ${line.account_name}`,
+  const openLedger = (line: StatementLine) => statements && setSelection({
+    title: [line.account_code, line.account_name].filter(Boolean).join(' '),
     note: config.ledgerNote,
-    query: {
-      restaurantId,
-      start: config.balance ? LEDGER_START : toReportDate(dateFrom),
-      end: toReportDate(dateTo),
-      accountId: line.account_id,
-    },
+    query: ledgerQueryFor(line, lines, statements, restaurantId, config.balance),
   });
 
   return (
@@ -108,7 +104,7 @@ export function StatementView({ config, restaurantId, dateFrom, dateTo }: Statem
                 amounts={[Number(line.amount)]}
                 percent={config.percentOf ? percent(Number(line.amount)) : undefined}
                 variant={lineVariant(line, config.highlights)}
-                onOpen={line.account_id ? () => openLedger(line) : undefined}
+                onOpen={() => openLedger(line)}
               />
             ))}
           </div>

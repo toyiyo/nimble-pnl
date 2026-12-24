@@ -35,7 +35,7 @@ The SQL tests are in `supabase/tests/83_ledger_reports.test.sql`.
 | 9 | A zero account is hidden. An inactive account with a balance shows. | pgTAP: two tests |
 | 10 | The uncategorized notice leaves out split and excluded lines. | pgTAP: "the notice leaves out split, excluded, transfer and void lines" |
 | 11 | The page sends local calendar dates. | Vitest: `tests/unit/ledgerReportDates.test.ts` |
-| 12 | Each account number opens its general ledger lines. | Vitest: `tests/unit/financialStatementsPage.test.tsx` |
+| 12 | Each number opens its general ledger lines. | Vitest: `tests/unit/financialStatementsPage.test.tsx` |
 | 13 | An export has each ledger line once, also during a post. | TLC `ExportComplete`; Vitest: `tests/unit/fetchGeneralLedger.test.ts` |
 | 14 | The operations view has the label "Estimates, not the books". | Vitest: `tests/unit/financialStatementsPage.test.tsx` |
 | 15 | A user of a different restaurant, a staff member and an anonymous caller read nothing. | pgTAP: access tests |
@@ -71,7 +71,8 @@ the calling statement. Thus a post cannot come between two statements.
 | loans, long-term liabilities, equity | `financing` |
 | all others | `operating` |
 
-Royalties, amortization and interest have no subtype. `suggest_report_section`
+Royalties, amortization and interest have no subtype. Health insurance has the subtype
+`insurance`, but it is an employee benefit, so its section is `labor`. `suggest_report_section`
 reads the account name **one time**: in the migration for old accounts, and in an
 insert trigger for new accounts. The reports do not read names.
 
@@ -103,6 +104,12 @@ when each entry balances.
 - SQL has no cap. PostgREST stops at 1,000 rows, so a client reads pages.
 - An export starts again if `total_count` changes between two pages. The ledger only
   gets more rows, so the same count means the same rows.
+
+### Lines behind a total
+
+A total opens the lines of the accounts in its sections. The two computed equity
+lines open the income accounts of the earlier years or of this year. The cash totals
+open the cash accounts. `shared/ledgerSelection.ts` has the rules.
 
 ### Trial balance
 
@@ -149,9 +156,9 @@ FAIL  tests/unit/ledgerReportsParity.test.tsx Failed to resolve import ".../_sha
 ## Green output
 
 ```text
-accounting-db.sh test      275 of 275 files pass (file 83 has 107 tests)
+accounting-db.sh test      275 of 275 files pass (file 83 has 115 tests)
 tlc.sh all                 4/4 configs matched their EXPECT
-npm run test               Test Files  1148 passed | 1 skipped    Tests  15049 passed | 2 skipped
+npm run test               Test Files  1148 passed | 1 skipped    Tests  15061 passed | 2 skipped
 npm run typecheck, build   exit 0
 npm run lint               0 errors
 playwright, 2 specs        2 passed
@@ -163,11 +170,7 @@ covers the calls in `index.ts`.
 
 ## Open points
 
-- `report_section` has no control in the app. The owner cannot change a section yet.
-- Total lines and the two computed equity lines do not open the ledger. Only account
-  lines do.
-- Health insurance has the subtype `insurance`, so it is in "Costs you do not control"
-  and not in labor or prime cost.
+- `report_section` has no control in the app. Package 9 adds it.
 - `categorize_bank_transaction` still deletes and adds lines until package 1 is
   complete. During that time, an export can miss a line that moves at the same moment.
 - `generate_report` with the type `cash_flow` does not have the daily bank list now.

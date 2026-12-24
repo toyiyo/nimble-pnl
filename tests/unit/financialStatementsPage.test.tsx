@@ -9,6 +9,7 @@ import { BalanceSheet } from '@/components/financial-statements/BalanceSheet';
 import { CashFlowStatement } from '@/components/financial-statements/CashFlowStatement';
 import { TrialBalance } from '@/components/financial-statements/TrialBalance';
 import { OperationsView } from '@/components/financial-statements/OperationsView';
+import { ledgerQueryFor } from '@/components/financial-statements/shared/ledgerSelection';
 import { generalLedgerCsv, statementCsv } from '@/components/financial-statements/shared/statementExport';
 
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
@@ -134,10 +135,14 @@ describe('trial balance', () => {
     await waitFor(() => expect(rpc).toHaveBeenLastCalledWith('get_general_ledger', expect.objectContaining({ p_start: '2026-01-01' })));
   });
 
-  it('shows the earlier years as a line with no ledger link', async () => {
+  it('shows the earlier years on one line, and opens their income lines', async () => {
     show(<TrialBalance {...props} />);
-    expect(await screen.findByTestId('line-retained_earnings_prior')).toHaveTextContent('$404.00');
-    expect(screen.queryByRole('button', { name: /Retained earnings/ })).not.toBeInTheDocument();
+    const line = await screen.findByRole('button', { name: /^Retained earnings/ });
+    expect(line).toHaveTextContent('$404.00');
+    fireEvent.click(line);
+    await waitFor(() => expect(rpc).toHaveBeenLastCalledWith('get_general_ledger', expect.objectContaining({
+      p_start: '1900-01-01', p_end: '2025-12-31', p_account_ids: ['id-4000', 'id-9000', 'id-old'],
+    })));
   });
 });
 
@@ -161,6 +166,38 @@ describe('operations view', () => {
     canSeePay.mockReturnValue(false);
     show(<OperationsView {...props} />);
     expect(screen.queryByText('$333.00')).not.toBeInTheDocument();
+  });
+});
+
+describe('ledgerQueryFor', () => {
+  const income = statements.account_ids.income;
+  const query = (type: 'income_statement' | 'balance_sheet' | 'cash_flow', key: string) => {
+    const lines = statements[type];
+    return ledgerQueryFor(lines.find((l) => l.line_key === key)!, lines, statements, 'r1', type === 'balance_sheet');
+  };
+
+  it.each([
+    ['income_statement', 'net_sales', '2026-03-01', '2026-03-31', ['id-4000', 'id-4100']],
+    ['income_statement', 'prime_cost', '2026-03-01', '2026-03-31', ['id-5000', 'id-6000']],
+    ['income_statement', 'operating_income', '2026-03-01', '2026-03-31', ['id-4000', 'id-4100', 'id-5000', 'id-6000', 'id-6010', 'id-6020']],
+    ['balance_sheet', 'total_assets', '1900-01-01', '2026-03-31', ['id-1000', 'id-1510']],
+    ['balance_sheet', 'total_equity', '1900-01-01', '2026-03-31', ['id-3003', ...income]],
+    ['balance_sheet', 'retained_earnings_prior', '1900-01-01', '2025-12-31', income],
+    ['balance_sheet', 'current_year_net_income', '2026-01-01', '2026-03-31', income],
+    ['cash_flow', 'net_financing', '2026-03-01', '2026-03-31', ['id-2500']],
+    ['cash_flow', 'net_change', '2026-03-01', '2026-03-31', ['id-1000']],
+    ['cash_flow', 'opening_cash', '1900-01-01', '2026-02-28', ['id-1000']],
+    ['cash_flow', 'closing_cash', '1900-01-01', '2026-03-31', ['id-1000']],
+  ] as const)('%s %s opens its accounts and dates', (type, key, start, end, accountIds) => {
+    expect(query(type, key)).toEqual({ restaurantId: 'r1', start, end, accountIds });
+  });
+
+  it('has accounts for each total of each statement', () => {
+    for (const type of ['income_statement', 'balance_sheet', 'cash_flow'] as const) {
+      for (const l of statements[type].filter((x) => !x.account_id)) {
+        expect(query(type, l.line_key).accountIds?.length, l.line_key).toBeGreaterThan(0);
+      }
+    }
   });
 });
 

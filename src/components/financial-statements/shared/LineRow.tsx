@@ -12,8 +12,8 @@ interface LineRowProps {
   amountNames?: string[];
   percent?: string;
   variant?: 'account' | 'total' | 'highlight';
-  /** An account row opens its general ledger lines. */
-  onOpen?: () => void;
+  /** Opens the general ledger lines behind the number. */
+  onOpen: () => void;
 }
 
 export function LineRow({ lineKey, code, name, isActive, amounts, amountNames, percent, variant = 'account', onOpen }: LineRowProps) {
@@ -46,14 +46,13 @@ export function LineRow({ lineKey, code, name, isActive, amounts, amountNames, p
     variant === 'total' && 'border-t border-border/40 font-semibold text-foreground',
     variant === 'highlight' && 'rounded-lg bg-muted/50 font-semibold text-foreground',
   );
-  if (!onOpen) return <div data-testid={`line-${lineKey}`} className={className}>{content}</div>;
   return (
     <button
       type="button"
       data-testid={`line-${lineKey}`}
       className={cn(className, 'hover:bg-muted/50 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring')}
       onClick={onOpen}
-      aria-label={`${code} ${name}${isActive === false ? ', inactive' : ''}, ${spoken}. Open the ledger lines`}
+      aria-label={`${code ? `${code} ` : ''}${name}${isActive === false ? ', inactive' : ''}, ${spoken}. Open the ledger lines`}
     >
       {content}
     </button>

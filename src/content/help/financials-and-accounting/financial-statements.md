@@ -36,16 +36,16 @@ The four statements read the general ledger. The ledger holds the entries that y
 
 Bank transactions with no category are not in the statements. A notice shows how many there are and their total amount. Click **Review transactions** to give them a category.
 
-Click an account line to see its ledger lines. You can export those lines as a CSV file.
+Click a line or a total to see its ledger lines. You can export those lines as a CSV file.
 
 ## Read the Income Statement
 
 1. Click the **Income Statement** tab.
 2. **Sales** shows your sales accounts. Discounts and refunds are negative. **Net sales** is the total.
 3. **Cost of goods sold** comes next, then **Gross profit**.
-4. **Labor** shows wages and payroll costs. **Prime cost** is the cost of goods sold plus labor.
+4. **Labor** shows wages, payroll costs and health insurance. **Prime cost** is the cost of goods sold plus labor.
 5. **Costs you control** shows day-to-day costs.
-6. **Costs you do not control** shows rent, royalties, insurance, depreciation and amortization.
+6. **Costs you do not control** shows rent, royalties, other insurance, depreciation and amortization.
 7. **Operating income** shows the profit before interest and other items.
 8. **Interest and other items** shows costs as positive amounts. Interest income is negative here, because it reduces the costs.
 9. **Net income** is the last line. The column on the right shows each amount as a percent of net sales.

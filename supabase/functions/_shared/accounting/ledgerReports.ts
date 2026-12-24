@@ -35,6 +35,8 @@ export interface FinancialStatements {
   end_date: string;
   /** Sales and cost accounts of the trial balance start on this day. */
   fiscal_year_start: string;
+  /** The accounts behind the cash totals and the computed equity lines. */
+  account_ids: { cash: string[]; income: string[] };
   income_statement: StatementLine[];
   balance_sheet: StatementLine[];
   cash_flow: StatementLine[];
@@ -85,6 +87,8 @@ export interface GeneralLedgerQuery {
   start: string;
   end: string;
   accountId?: string | null;
+  /** The accounts of a total. An empty list gives no lines. */
+  accountIds?: string[];
 }
 
 /** PostgREST and get_general_ledger both stop at 1,000 rows. */
@@ -97,6 +101,7 @@ export async function fetchGeneralLedgerPage(
   const { data, error } = await client.rpc('get_general_ledger', {
     p_restaurant_id: query.restaurantId, p_start: query.start, p_end: query.end,
     p_account_id: query.accountId ?? null, p_limit: limit, p_offset: offset,
+    ...(query.accountIds && { p_account_ids: query.accountIds }),
   });
   if (error) throw new Error(`get_general_ledger failed: ${error.message}`);
   return (data ?? []) as GeneralLedgerRow[];

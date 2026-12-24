@@ -252,3 +252,11 @@ describe('get_item_sales (design D4)', () => {
     expect(recorded.rpcs.map((r) => r.name)).toContain('get_item_sales');
   });
 });
+
+describe('cancel_shift_trade registry (shift trade gaps D9)', () => {
+  it('is a write tool with the edit:scheduling gate in the shift_batch group', () => {
+    expect(WEB_WRITE_TOOL_NAMES).toContain('cancel_shift_trade');
+    expect(WEB_TOOL_GATES.cancel_shift_trade).toBe(WEB_TOOL_GATES.decline_shift_trade);
+    expect(WRITE_TOOLS).toContain('cancel_shift_trade');
+  });
+});

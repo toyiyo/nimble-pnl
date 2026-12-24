@@ -25,6 +25,7 @@ export const WEB_WRITE_TOOL_NAMES: readonly string[] = [
   'batch_update_shifts',
   'approve_shift_trade',
   'decline_shift_trade',
+  'cancel_shift_trade',
   'set_tip_pool_participants',
   'allocate_tips',
   'reopen_tip_split',

@@ -104,6 +104,18 @@ const ShiftDateBlock = ({ trade, timezone }: { trade: ShiftTrade; timezone: stri
   );
 };
 
+/**
+ * The manager note shows for a reject and for a manager cancel. An expired
+ * trade carries the system note 'auto_expired', so it does not show.
+ */
+function showsManagerNote(trade: ShiftTrade): trade is ShiftTrade & { manager_note: string } {
+  if (!trade.manager_note) return false;
+  return (
+    trade.status === 'rejected' ||
+    (trade.status === 'cancelled' && trade.cancel_reason === 'manager')
+  );
+}
+
 const ManagerNote = ({ note }: { note: string }) => (
   <div className="rounded-lg border border-border/40 bg-muted/30 p-2.5 text-[13px] text-muted-foreground">
     <span className="font-medium text-foreground">Manager note:</span> {note}
@@ -220,9 +232,7 @@ export const MyShiftTradesCard = ({
                   </div>
                   <TradeStepper progress={progress} />
                   <p className="text-[12px] text-muted-foreground">{progress.summary}</p>
-                  {trade.status === 'rejected' && trade.manager_note && (
-                    <ManagerNote note={trade.manager_note} />
-                  )}
+                  {showsManagerNote(trade) && <ManagerNote note={trade.manager_note} />}
                 </div>
               );
             })}
@@ -234,25 +244,26 @@ export const MyShiftTradesCard = ({
             <h3 className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider">
               Claimed by you
             </h3>
-            {claimedByMe.map((trade) => (
-              <div
-                key={trade.id}
-                className="p-4 rounded-xl border border-border/40 bg-background space-y-2"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                  <ShiftDateBlock trade={trade} timezone={timezone} />
-                  <span className="text-[13px] text-muted-foreground">
-                    From {trade.offered_by?.name ?? 'a teammate'}
-                  </span>
+            {claimedByMe.map((trade) => {
+              const statusLine = getClaimantTradeStatusLine(trade);
+              return (
+                <div
+                  key={trade.id}
+                  className="p-4 rounded-xl border border-border/40 bg-background space-y-2"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <ShiftDateBlock trade={trade} timezone={timezone} />
+                    <span className="text-[13px] text-muted-foreground">
+                      From {trade.offered_by?.name ?? 'a teammate'}
+                    </span>
+                  </div>
+                  {statusLine && (
+                    <p className="text-[12px] text-muted-foreground">{statusLine}</p>
+                  )}
+                  {showsManagerNote(trade) && <ManagerNote note={trade.manager_note} />}
                 </div>
-                <p className="text-[12px] text-muted-foreground">
-                  {getClaimantTradeStatusLine(trade.status)}
-                </p>
-                {trade.status === 'rejected' && trade.manager_note && (
-                  <ManagerNote note={trade.manager_note} />
-                )}
-              </div>
-            ))}
+              );
+            })}
           </section>
         )}
       </CardContent>

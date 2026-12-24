@@ -3,6 +3,20 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { logAICall } from "../_shared/braintrust.ts";
+import { formatModelGroup } from "../_shared/openrouter-models.ts";
+import {
+  ASSET_MODEL_GROUPS,
+  buildOcrRequestBody,
+  callModelGroup,
+  ocrFailureLog,
+  ocrLogMetadata,
+  OpenRouterStreamError,
+  openRouterHeaders,
+  readOpenRouterStream,
+  runModelGroups,
+  type OcrAttachment,
+  type OcrLogContext,
+} from "../_shared/openrouter-ocr.ts";
 
 interface AssetDocumentRequest {
   documentId: string;
@@ -188,146 +202,10 @@ CRITICAL RULES:
 - Match category as closely as possible; use "Other" only as last resort
 - Always include quantity (default 1) and unitCost for every item`;
 
-// Model configurations (same as process-receipt for consistency)
-const MODELS = [
-  {
-    name: "Gemini 2.5 Flash",
-    id: "google/gemini-2.5-flash",
-    systemPrompt: "You are an expert document parser for restaurant equipment purchases. Extract asset details precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Llama 4 Maverick",
-    id: "meta-llama/llama-4-maverick",
-    systemPrompt: "You are an expert document parser for restaurant equipment purchases. Extract asset details precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "Gemma 3 27B",
-    id: "google/gemma-3-27b-it",
-    systemPrompt: "You are an expert document parser for restaurant equipment purchases. Extract asset details precisely and return valid JSON only.",
-    maxRetries: 2,
-  },
-  {
-    name: "GPT-4.1 Nano",
-    id: "openai/gpt-4.1-nano",
-    systemPrompt: "You are an expert document parser for restaurant equipment purchases. Extract asset details precisely and return valid JSON only.",
-    maxRetries: 1,
-  }
-];
+// The system prompt is the same for every model.
+const SYSTEM_PROMPT = "You are an expert document parser for restaurant equipment purchases. Extract asset details precisely and return valid JSON only.";
 
-// Model token limits
-const MODEL_TOKEN_LIMITS: Record<string, number> = {
-  "google/gemini-2.5-flash": 32768,
-  "meta-llama/llama-4-maverick": 8192,
-  "google/gemma-3-27b-it": 16384,
-  "openai/gpt-4.1-nano": 16384,
-};
-
-const DEFAULT_MAX_TOKENS = 8192;
-
-interface BuildRequestOptions {
-  modelId: string;
-  systemPrompt: string;
-  isPDF: boolean;
-  mediaData?: string;
-  textContent?: string;
-  fileName?: string;
-}
-
-function buildRequestBody(options: BuildRequestOptions): Record<string, unknown> {
-  const { modelId, systemPrompt, isPDF, mediaData, textContent, fileName } = options;
-  const modelMaxLimit = MODEL_TOKEN_LIMITS[modelId] || DEFAULT_MAX_TOKENS;
-  const clampedMaxTokens = Math.min(16000, modelMaxLimit);
-
-  // Text-based extraction (CSV, XML, etc.)
-  if (textContent) {
-    const prompt = `${TEXT_EXTRACTION_PROMPT}\n\n--- FILE: ${fileName || 'data.txt'} ---\n${textContent}\n--- END FILE ---`;
-    return {
-      model: modelId,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: prompt },
-      ],
-      max_tokens: clampedMaxTokens,
-      temperature: 0.1,
-      stream: true,
-    };
-  }
-
-  // Image/PDF-based extraction
-  const requestBody: Record<string, unknown> = {
-    model: modelId,
-    messages: [
-      { role: "system", content: systemPrompt },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: ASSET_EXTRACTION_PROMPT },
-          isPDF
-            ? { type: "file", file: { file_data: mediaData, filename: "document.pdf" } }
-            : { type: "image_url", image_url: { url: mediaData } },
-        ],
-      },
-    ],
-    max_tokens: clampedMaxTokens,
-    temperature: 0.1,
-    stream: true,
-  };
-
-  if (isPDF) {
-    requestBody.plugins = [
-      { id: "file-parser", pdf: { engine: "mistral-ocr" } },
-    ];
-  }
-
-  return requestBody;
-}
-
-async function processStreamedResponse(response: Response): Promise<string> {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('Response body is not readable');
-
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let completeContent = '';
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-
-      while (true) {
-        const lineEnd = buffer.indexOf('\n');
-        if (lineEnd === -1) break;
-
-        const line = buffer.slice(0, lineEnd).trim();
-        buffer = buffer.slice(lineEnd + 1);
-
-        if (!line || line.startsWith(':')) continue;
-
-        if (line.startsWith('data: ')) {
-          const data = line.slice(6);
-          if (data === '[DONE]') break;
-
-          try {
-            const parsed = JSON.parse(data);
-            if (parsed.error) throw new Error(parsed.error.message || 'Stream error');
-            const content = parsed.choices?.[0]?.delta?.content;
-            if (content) completeContent += content;
-          } catch (e) {
-            if (!(e instanceof SyntaxError)) throw e;
-          }
-        }
-      }
-    }
-    return completeContent;
-  } finally {
-    reader.cancel();
-  }
-}
+const EDGE_FUNCTION = "process-asset-document";
 
 function repairTruncatedJSON(jsonContent: string): string {
   let repaired = jsonContent.trim();
@@ -348,77 +226,6 @@ function repairTruncatedJSON(jsonContent: string): string {
   }
 
   return repaired;
-}
-
-interface CallModelOptions {
-  modelConfig: typeof MODELS[0];
-  isPDF: boolean;
-  mediaData?: string;
-  textContent?: string;
-  fileName?: string;
-  openRouterApiKey: string;
-  restaurantId: string;
-}
-
-async function callModel(options: CallModelOptions): Promise<Response | null> {
-  const { modelConfig, isPDF, mediaData, textContent, fileName, openRouterApiKey, restaurantId } = options;
-  let retryCount = 0;
-
-  while (retryCount < modelConfig.maxRetries) {
-    try {
-      console.log(`🔄 ${modelConfig.name} attempt ${retryCount + 1}/${modelConfig.maxRetries}...`);
-
-      const requestBody = buildRequestBody({
-        modelId: modelConfig.id,
-        systemPrompt: modelConfig.systemPrompt,
-        isPDF,
-        mediaData,
-        textContent,
-        fileName,
-      });
-
-      const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${openRouterApiKey}`,
-          "HTTP-Referer": "https://app.easyshifthq.com",
-          "X-Title": "EasyShiftHQ Asset Import",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(requestBody),
-      });
-
-      if (response.ok) {
-        console.log(`✅ ${modelConfig.name} succeeded`);
-        logAICall(
-          'process-asset-document:success',
-          { model: modelConfig.id, isPDF },
-          { status: 'success' },
-          { model: modelConfig.id, provider: "openrouter", restaurant_id: restaurantId, edge_function: 'process-asset-document', success: true, status_code: 200, stream: false, attempt: retryCount + 1 },
-          null
-        );
-        return response;
-      }
-
-      if (response.status === 429 && retryCount < modelConfig.maxRetries - 1) {
-        console.log(`🔄 ${modelConfig.name} rate limited, waiting...`);
-        await new Promise(r => setTimeout(r, Math.pow(2, retryCount + 1) * 1000));
-        retryCount++;
-      } else {
-        const errorText = await response.text();
-        console.error(`❌ ${modelConfig.name} failed:`, response.status, errorText);
-        break;
-      }
-    } catch (error) {
-      console.error(`❌ ${modelConfig.name} error:`, error);
-      retryCount++;
-      if (retryCount < modelConfig.maxRetries) {
-        await new Promise(r => setTimeout(r, Math.pow(2, retryCount) * 1000));
-      }
-    }
-  }
-
-  return null;
 }
 
 serve(async (req) => {
@@ -586,37 +393,69 @@ serve(async (req) => {
       }
     }
 
-    // Try models in order
-    let finalResponse: Response | undefined;
+    const logContext: OcrLogContext = { edgeFunction: EDGE_FUNCTION, restaurantId };
 
-    for (const modelConfig of MODELS) {
-      console.log(`🚀 Trying ${modelConfig.name}...`);
-      const response = await callModel({
-        modelConfig,
-        isPDF: isProcessingPDF,
-        mediaData: isTextExtraction ? undefined : pdfBase64Data,
-        textContent: isTextExtraction ? textContent : undefined,
-        fileName,
-        openRouterApiKey,
-        restaurantId,
-      });
-
-      if (response) {
-        finalResponse = response;
-        break;
-      }
-      console.log(`⚠️ ${modelConfig.name} failed, trying next...`);
+    // Text files go in the prompt. A PDF or an image goes as an attachment.
+    let userText = ASSET_EXTRACTION_PROMPT;
+    let attachment: OcrAttachment | undefined;
+    if (isTextExtraction) {
+      userText = `${TEXT_EXTRACTION_PROMPT}\n\n--- FILE: ${fileName || 'data.txt'} ---\n${textContent}\n--- END FILE ---`;
+    } else if (isProcessingPDF) {
+      attachment = { kind: "pdf", data: pdfBase64Data!, filename: "document.pdf" };
+    } else {
+      attachment = { kind: "image", url: pdfBase64Data! };
     }
 
-    if (!finalResponse || !finalResponse.ok) {
+    // Try the request groups in order. OpenRouter tries the ids of a group in order.
+    const finalResult = await runModelGroups(ASSET_MODEL_GROUPS, (group) => {
+      console.log(`🚀 Trying ${formatModelGroup(group.models)} (max_tokens ${group.maxTokens})...`);
+      return callModelGroup({
+        group,
+        body: buildOcrRequestBody({ group, systemPrompt: SYSTEM_PROMPT, userText, attachment }),
+        headers: openRouterHeaders(openRouterApiKey, "EasyShiftHQ Asset Import"),
+        onFailure: (event) => {
+          console.error(`❌ ${formatModelGroup(event.group.models)} attempt ${event.attempt}: ${event.kind}`, event.status ?? "", event.error);
+          const { spanName, metadata } = ocrFailureLog(event, logContext);
+          logAICall(spanName, { models: event.group.models }, null, metadata, null);
+        },
+      });
+    });
+
+    if (!finalResult) {
       return new Response(
         JSON.stringify({ success: false, error: "All AI models failed. Please try again later." }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 }
       );
     }
 
-    // Process streaming response
-    const content = await processStreamedResponse(finalResponse);
+    // Read the stream. A failure here gets its own log, then goes to the outer catch.
+    let content: string;
+    let servedModel: string | null;
+    try {
+      ({ content, servedModel } = await readOpenRouterStream(finalResult.response));
+    } catch (error) {
+      const streamServedModel = error instanceof OpenRouterStreamError ? error.servedModel : null;
+      logAICall(
+        `${EDGE_FUNCTION}:error`,
+        { models: finalResult.group.models },
+        null,
+        {
+          ...ocrLogMetadata(finalResult, streamServedModel, logContext),
+          error: error instanceof Error ? error.message : String(error),
+        },
+        null,
+      );
+      throw error;
+    }
+
+    // Log the success with the served model, because billing uses it
+    logAICall(
+      `${EDGE_FUNCTION}:success`,
+      { model: servedModel ?? finalResult.group.models[0], isPDF: isProcessingPDF },
+      { status: 'success' },
+      { ...ocrLogMetadata(finalResult, servedModel, logContext), success: true, status_code: 200 },
+      null
+    );
 
     if (!content || content.trim().length === 0) {
       return new Response(

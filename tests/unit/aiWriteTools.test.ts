@@ -42,8 +42,8 @@ describe('aiWriteTools', () => {
     expect([...WRITE_TOOL_NAMES].sort()).toEqual(toolsWithConfirmed());
   });
 
-  it('holds the 9 chat writes, the 3 shift writes and the 14 web writes', () => {
-    expect(WRITE_TOOL_NAMES).toHaveLength(26);
+  it('holds the 9 chat writes, the 3 shift writes and the 15 web writes', () => {
+    expect(WRITE_TOOL_NAMES).toHaveLength(27);
     for (const name of [...SCHEDULE_WRITE_TOOL_NAMES, ...WEB_WRITE_TOOL_NAMES]) {
       expect(WRITE_TOOL_NAMES).toContain(name);
     }
@@ -61,7 +61,7 @@ describe('aiWriteTools', () => {
     expect(DEF_SCHEDULE_WRITE_TOOL_NAMES).toBe(SCHEDULE_WRITE_TOOL_NAMES);
     expect(DEF_WEB_WRITE_TOOL_NAMES).toBe(WEB_WRITE_TOOL_NAMES);
     expect([...SCHEDULE_WRITE_TOOL_NAMES].sort()).toEqual(['create_shift', 'delete_shift', 'update_shift']);
-    expect(WEB_WRITE_TOOL_NAMES).toHaveLength(14);
+    expect(WEB_WRITE_TOOL_NAMES).toHaveLength(15);
   });
 
   it('isWriteTool is true only for a write tool', () => {

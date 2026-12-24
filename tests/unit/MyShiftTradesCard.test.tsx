@@ -264,4 +264,70 @@ describe('MyShiftTradesCard', () => {
     expect(within(dialog).getByText(/Fri, Oct 2/)).toBeInTheDocument();
     expect(within(dialog).getByText(/6:00 PM - 12:00 AM/)).toBeInTheDocument();
   });
+
+  describe('cancel reasons (D10)', () => {
+    const claimed = (overrides: Partial<ShiftTrade>) =>
+      makeTrade({
+        offered_by_employee_id: 'emp-other',
+        offered_by: { id: 'emp-other', name: 'Mia', email: null, position: 'Bar', area: null },
+        accepted_by_employee_id: ME,
+        ...overrides,
+      });
+
+    it('shows the manager note on a posted trade that a manager cancelled', () => {
+      setActivity([
+        makeTrade({
+          status: 'cancelled',
+          cancel_reason: 'manager',
+          manager_note: 'We closed early that day',
+          reviewed_at: '2026-07-02T00:00:00Z',
+        }),
+      ]);
+      renderCard();
+      expect(screen.getByText(/Manager note:/)).toBeInTheDocument();
+      expect(screen.getByText(/We closed early that day/)).toBeInTheDocument();
+    });
+
+    it('shows the cancel label and the manager note on a claimed trade that a manager cancelled', () => {
+      setActivity([
+        claimed({
+          status: 'cancelled',
+          cancel_reason: 'manager',
+          manager_note: 'Shift is covered',
+        }),
+      ]);
+      renderCard();
+      expect(screen.getByText('Cancelled by a manager')).toBeInTheDocument();
+      expect(screen.getByText(/Manager note:/)).toBeInTheDocument();
+      expect(screen.getByText(/Shift is covered/)).toBeInTheDocument();
+    });
+
+    it('shows the reassign label on a claimed trade and no manager note', () => {
+      setActivity([
+        claimed({
+          status: 'cancelled',
+          cancel_reason: 'shift_reassigned',
+          manager_note: null,
+        }),
+      ]);
+      renderCard();
+      expect(screen.getByText('Shift moved to another employee')).toBeInTheDocument();
+      expect(screen.queryByText(/Manager note:/)).not.toBeInTheDocument();
+    });
+
+    it('does not show a manager note for a manager cancel with no note', () => {
+      setActivity([claimed({ status: 'cancelled', cancel_reason: 'manager', manager_note: null })]);
+      renderCard();
+      expect(screen.queryByText(/Manager note:/)).not.toBeInTheDocument();
+    });
+
+    it('renders no empty status paragraph when the claimant line is empty', () => {
+      setActivity([claimed({ status: 'cancelled', cancel_reason: null })]);
+      const { container } = renderCard();
+      const emptyParagraphs = Array.from(container.querySelectorAll('p')).filter(
+        (p) => (p.textContent ?? '').trim() === '',
+      );
+      expect(emptyParagraphs).toHaveLength(0);
+    });
+  });
 });

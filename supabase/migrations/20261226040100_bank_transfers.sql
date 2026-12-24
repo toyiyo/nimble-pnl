@@ -571,3 +571,7 @@ BEGIN
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated, service_role', f);
   END LOOP;
 END $$;
+
+-- accept_bank_transfer checks the currency and the matched expenses, and it
+-- takes the transfer lock. Clients use only that function.
+REVOKE ALL ON FUNCTION public.mark_as_transfer(uuid, uuid) FROM PUBLIC, anon, authenticated;

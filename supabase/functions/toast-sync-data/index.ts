@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { checkCaller, POS_SYNC_CAPABILITIES } from "../_shared/callerAccess.ts";
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getEncryptionService, EncryptionService } from "../_shared/encryption.ts";
 import { logSecurityEvent } from "../_shared/securityEvents.ts";
@@ -418,6 +419,17 @@ serve(async (req) => {
       return jsonResponse({ error: dateRangeValidation.error }, 400);
     }
     const isCustomRange = dateRangeValidation.isCustomRange;
+
+    const caller = await checkCaller({
+      authHeader,
+      serviceRoleKey: supabaseServiceKey,
+      restaurantId,
+      capabilities: POS_SYNC_CAPABILITIES,
+      userClient: () => userSupabase,
+    });
+    if (!caller.ok) {
+      return jsonResponse({ error: caller.error }, caller.status);
+    }
 
     // Authorization gate: verify user has access via RLS
     const { data: authorizedConn, error: authorizedConnError } = await userSupabase

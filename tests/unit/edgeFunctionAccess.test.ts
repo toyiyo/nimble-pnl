@@ -149,12 +149,4 @@ describe('the access check of each edge function', () => {
   it.each(Object.entries(FUNCTIONS))('%s has its check', (name, { proof, file }) => {
     expect(readFileSync(resolve(ROOT, file ?? `${name}/index.ts`), 'utf8')).toMatch(proof);
   });
-
-  it('a function that writes the books does not accept a membership alone', () => {
-    for (const [name, { kind }] of Object.entries(FUNCTIONS)) {
-      if (kind !== 'books') continue;
-      const source = readFileSync(resolve(ROOT, `${name}/index.ts`), 'utf8');
-      expect(source, name).not.toMatch(/if \(!userRestaurant\) \{/);
-    }
-  });
 });

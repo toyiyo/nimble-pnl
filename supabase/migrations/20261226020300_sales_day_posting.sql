@@ -406,6 +406,16 @@ END $$;
 
 -- Lock order: day row, period, reference, entry, accounts. A batch locks all its
 -- day rows first. The caller refreshes the balances of the accounts in the result.
+CREATE FUNCTION public.ledger_entry_is_reconciled(p_entry_id uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  -- The two tables come from package 6.
+  RETURN EXISTS (
+    SELECT 1 FROM bank_reconciliation_lines m
+    JOIN bank_reconciliations r ON r.id = m.reconciliation_id AND r.status = 'completed'
+    WHERE m.journal_entry_id = p_entry_id AND m.state = 'cleared');
+END $$;
+
 CREATE FUNCTION public._post_pos_sales_day(
   p_restaurant_id uuid, p_sale_date date, p_pos_source text, p_source text)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -422,10 +432,10 @@ DECLARE
   v_open     boolean;
   v_same     boolean;
   v_is_on    boolean;
+  v_card     uuid;
   v_accounts uuid[] := '{}';
   v_totals   jsonb;
 BEGIN
-  -- Read the version before the accounts. A later change then has a newer version.
   SELECT * INTO v_settings FROM sales_posting_settings WHERE restaurant_id = p_restaurant_id;
   IF v_settings.restaurant_id IS NULL OR p_sale_date < v_settings.start_date THEN
     RETURN jsonb_build_object('status', 'before_start');
@@ -441,6 +451,11 @@ BEGIN
   DELETE FROM pos_sales_day_changes
   WHERE restaurant_id = p_restaurant_id AND sale_date = p_sale_date AND pos_source = p_pos_source;
 
+  -- Read the settings after the delete of the queue rows and before the accounts. The
+  -- save of the owner adds a queue row, so an old choice cannot stay (model:
+  -- RegisterChoice). A later change of an account has a newer version.
+  SELECT * INTO v_settings FROM sales_posting_settings WHERE restaurant_id = p_restaurant_id;
+
   v_built := build_pos_sales_day_lines(p_restaurant_id, p_sale_date, p_pos_source);
   -- NULL: the owner did not choose. A source that is off has no lines, so its old
   -- entry reverses.
@@ -454,6 +469,17 @@ BEGIN
   -- A person can reverse the entry in a different screen. Then it is not active.
   SELECT id INTO v_entry FROM journal_entries
   WHERE id = v_day.journal_entry_id AND reversed_by_entry_id IS NULL;
+
+  -- A new card account applies to new days. A deposit clears the account of its day,
+  -- so a posted day keeps it while the account is active.
+  SELECT x.account_id INTO v_card
+  FROM jsonb_to_recordset(CASE WHEN v_entry IS NOT NULL THEN v_day.posted_lines END) AS x(kind text, account_id uuid)
+  JOIN chart_of_accounts a ON a.id = x.account_id AND a.is_active AND a.account_type = 'asset'
+  WHERE x.kind = 'card' LIMIT 1;
+  IF v_card IS NOT NULL AND jsonb_array_length(v_lines) > 0 THEN
+    SELECT jsonb_agg(CASE WHEN l->>'kind' = 'card' THEN jsonb_set(l, '{account_id}', to_jsonb(v_card)) ELSE l END ORDER BY n)
+      INTO v_lines FROM jsonb_array_elements(v_lines) WITH ORDINALITY AS t(l, n);
+  END IF;
   v_same := jsonb_array_length(v_built->'missing') = 0
     AND CASE WHEN v_entry IS NULL THEN jsonb_array_length(v_lines) = 0 ELSE v_lines = v_day.posted_lines END;
 
@@ -464,7 +490,7 @@ BEGIN
       AND us.pos_system <> p_pos_source AND (v_settings.sources->>us.pos_system)::boolean IS NOT FALSE) THEN
     v_status  := 'waiting_source';
     v_message := 'Two registers have sales on this day. Choose which one goes in the books';
-  ELSIF EXISTS (SELECT 1 FROM unified_sales us WHERE us.restaurant_id = p_restaurant_id
+  ELSIF v_is_on IS NOT FALSE AND EXISTS (SELECT 1 FROM unified_sales us WHERE us.restaurant_id = p_restaurant_id
                   AND us.sale_date = p_sale_date AND us.pos_system = p_pos_source AND us.unaccepted_by IS NOT NULL) THEN
     v_status  := 'waiting_acceptance';
     v_message := 'A person who cannot edit transactions added sales to this day';
@@ -483,6 +509,10 @@ BEGIN
     IF NOT v_open THEN
       v_status  := 'waiting_closed_month';
       v_message := 'The sales changed after the month closed';
+    -- The period lock above stops a reconciliation that finishes now.
+    ELSIF ledger_entry_is_reconciled(v_entry) THEN
+      v_status  := 'waiting_reconciled';
+      v_message := 'This day changed, but a bank reconciliation uses its entry. Undo the reconciliation first';
     ELSIF jsonb_array_length(v_lines) = 0 THEN
       PERFORM reverse_journal_entry(v_entry, 'The day has no sales now', NULL, p_source, true);
       v_status := 'empty';
@@ -566,6 +596,7 @@ BEGIN
       WHERE (d.status IN ('waiting_source', 'waiting_setup', 'waiting_difference') AND d.setup_version IS DISTINCT FROM s.setup_version)
          -- A failed retry of a waiting day has no queue row. Try it again each hour.
          OR (d.status = 'error' AND d.last_attempt_at < now() - interval '1 hour')
+         OR (d.status = 'waiting_reconciled' AND NOT ledger_entry_is_reconciled(d.journal_entry_id))
          OR (d.status = 'waiting_closed_month' AND NOT EXISTS (
               SELECT 1 FROM fiscal_periods f WHERE f.restaurant_id = d.restaurant_id AND f.is_closed
                 AND d.sale_date BETWEEN f.period_start AND f.period_end))
@@ -795,6 +826,8 @@ BEGIN
     END IF;
   END IF;
 
+  UPDATE card_deposit_postings SET needs_check = true WHERE restaurant_id = p_restaurant_id AND status IN ('before_start', 'crosses_start');
+
   PERFORM log_ledger_event(p_restaurant_id, 'settings_changed', 'sales_posting_settings', NULL,
     CASE WHEN v_old IS NOT NULL THEN jsonb_build_object('start_date', v_old) END,
     jsonb_build_object('start_date', p_start_date, 'difference_limit', p_difference_limit));
@@ -822,8 +855,13 @@ BEGIN
       updated_at = now(), updated_by = auth.uid()
   WHERE restaurant_id = p_restaurant_id;
   INSERT INTO pos_sales_day_changes (restaurant_id, sale_date, pos_source)
+  -- The sales, not only the day rows: a poster can have a day row that is not committed.
   SELECT restaurant_id, sale_date, pos_source FROM pos_sales_days
-  WHERE restaurant_id = p_restaurant_id AND pos_source = p_pos_source;
+  WHERE restaurant_id = p_restaurant_id AND pos_source = p_pos_source
+  UNION
+  SELECT us.restaurant_id, us.sale_date, us.pos_system FROM unified_sales us
+  JOIN sales_posting_settings s ON s.restaurant_id = us.restaurant_id AND us.sale_date >= s.start_date
+  WHERE us.restaurant_id = p_restaurant_id AND us.pos_system = p_pos_source;
   PERFORM log_ledger_event(p_restaurant_id, 'settings_changed', 'sales_posting_settings', NULL,
     jsonb_build_object('sources', v_old), jsonb_build_object('sources', v_old || jsonb_build_object(p_pos_source, p_is_on)));
 END $$;
@@ -1027,7 +1065,7 @@ BEGIN
            WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
              'default_pos_tender_kind', 'is_gift_card_item', 'is_gift_redemption_account', 'sales_posting_roles',
              'sales_role_account', 'sales_role_allowed_types', 'square_day_refunds', 'is_delivery_markup_item', 'pos_sales_day_register_total', 'pos_sales_day_facts', 'pos_sales_day_tenders', 'build_pos_sales_day_lines',
-             '_post_pos_sales_day', 'last_complete_sales_day', 'post_due_pos_sales_days', 'post_pos_sales_days',
+             'ledger_entry_is_reconciled', '_post_pos_sales_day', 'last_complete_sales_day', 'post_due_pos_sales_days', 'post_pos_sales_days',
              'approve_pos_sales_day', 'accept_added_sales', 'save_sales_posting_settings', 'save_sales_posting_account',
              'add_sales_posting_account', 'save_pos_tender_kind', 'suggest_sales_posting_accounts',
              'save_sales_posting_source', 'get_sales_posting_sources', 'get_pos_tender_names', 'retire_gift_card_redemption_account')

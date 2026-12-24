@@ -38,7 +38,9 @@ function amountsOf(row: CheckRow): string | null {
   return row.posted_amount === null ? expected : `Posted: ${formatCurrency(row.posted_amount)}. ${expected}`;
 }
 
-function DepositsToCheck({ rows }: Readonly<{ rows: CheckRow[] }>) {
+type DepositsToCheckProps = Pick<DepositsTabProps, 'canEdit' | 'isPosting' | 'onPost'> & { rows: CheckRow[] };
+
+function DepositsToCheck({ rows, canEdit, isPosting, onPost }: Readonly<DepositsToCheckProps>) {
   if (rows.length === 0) return null;
   return (
     <section aria-labelledby="deposits-to-check" className="space-y-2">
@@ -53,7 +55,20 @@ function DepositsToCheck({ rows }: Readonly<{ rows: CheckRow[] }>) {
               </p>
               {amountsOf(row) && <p className="text-[13px] text-muted-foreground">{amountsOf(row)}</p>}
             </div>
-            <span className="text-[14px] font-medium text-foreground shrink-0">{formatCurrency(row.amount)}</span>
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="text-[14px] font-medium text-foreground">{formatCurrency(row.amount)}</span>
+              {canEdit && row.reason === 'person_cleared' && (
+                <Button
+                  variant="outline"
+                  className="h-9 px-4 rounded-lg text-[13px] font-medium"
+                  disabled={isPosting}
+                  onClick={() => onPost([row.bank_transaction_id])}
+                  aria-label={`Post ${row.description} of ${row.entry_day} as a card payout`}
+                >
+                  Use as card payout
+                </Button>
+              )}
+            </div>
           </li>
         ))}
       </ul>
@@ -63,8 +78,10 @@ function DepositsToCheck({ rows }: Readonly<{ rows: CheckRow[] }>) {
 }
 
 export function DepositsTab({ deposits, toCheck, canEdit, isPosting, onPost }: Readonly<DepositsTabProps>) {
+  const toCheckList = <DepositsToCheck rows={toCheck} canEdit={canEdit} isPosting={isPosting} onPost={onPost} />;
+
   if (deposits.length === 0) {
-    if (toCheck.length > 0) return <DepositsToCheck rows={toCheck} />;
+    if (toCheck.length > 0) return toCheckList;
     return (
       <div className="rounded-xl border border-border/40 bg-muted/30 p-8 text-center">
         <p className="text-[14px] font-medium text-foreground">No deposit counts as sales.</p>
@@ -77,7 +94,7 @@ export function DepositsTab({ deposits, toCheck, canEdit, isPosting, onPost }: R
 
   return (
     <div className="space-y-4">
-      <DepositsToCheck rows={toCheck} />
+      {toCheckList}
       <p className="text-[13px] text-muted-foreground">
         These deposits are in a sales account, and the register already posted the same sales. Each one counts two times
         until you change it. For a card deposit, open{' '}

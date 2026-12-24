@@ -17,7 +17,7 @@ describe('salesPostingUi', () => {
   it('has a label for each status', () => {
     expect(Object.keys(SALES_DAY_STATUS_LABELS).sort()).toEqual([
       'empty', 'error', 'not_selected', 'posted', 'waiting_acceptance', 'waiting_closed_month', 'waiting_difference',
-      'waiting_setup', 'waiting_source',
+      'waiting_reconciled', 'waiting_setup', 'waiting_source',
     ]);
   });
 

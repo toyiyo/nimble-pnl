@@ -9,6 +9,28 @@ RETURNS numeric LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS
   FROM jsonb_path_query(p_order, 'lax $.checks[*] ? (!(@.voided == true) && !(@.deleted == true)).appliedServiceCharges[*]') x;
 $$;
 
+-- False for a payment that brings no money. A cash payment has no status. The
+-- deposit match counts only CAPTURED cards (deposit_match_source_toast).
+CREATE FUNCTION public.toast_payment_is_settled(p_status text)
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT COALESCE(p_status, '') NOT IN ('DENIED', 'VOIDED', 'AUTHORIZED', 'CANCELLED', 'ERROR', 'OPEN', 'PROCESSING_VOID');
+$$;
+
+-- The business day of a refund (20200219), or the day of the payment when Toast
+-- gives no correct date. Toast takes the money from the deposit of the refund day.
+CREATE FUNCTION public.toast_refund_date(p_payment jsonb, p_payment_date date)
+RETURNS date LANGUAGE plpgsql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_day text := p_payment->'refund'->>'refundBusinessDate';
+BEGIN
+  IF v_day !~ '^\d{8}$' OR v_day IS NULL THEN
+    RETURN p_payment_date;
+  END IF;
+  RETURN make_date(left(v_day, 4)::int, substr(v_day, 5, 2)::int, right(v_day, 2)::int);
+EXCEPTION WHEN datetime_field_overflow THEN
+  RETURN p_payment_date;
+END $$;
+
 -- toast_orders.order_voided already reads the flags from raw_json. The two live
 -- functions have the same text. The second one also has a date range.
 DO $$
@@ -16,15 +38,23 @@ DECLARE
   f         regprocedure;
   v_order   text;
   v_payment text;
+  v_refund  text;
 BEGIN
   FOR f IN SELECT unnest(ARRAY[
     'public.sync_toast_to_unified_sales(uuid)'::regprocedure,
     'public.sync_toast_to_unified_sales(uuid, date, date)'::regprocedure])
   LOOP
-    v_order := ''; v_payment := '';
+    v_order := ''; v_payment := ''; v_refund := '';
     IF pg_get_function_identity_arguments(f) LIKE '%p_start_date%' THEN
       v_order   := ' AND too.order_date BETWEEN p_start_date AND p_end_date';
       v_payment := ' AND tp.payment_date BETWEEN p_start_date AND p_end_date';
+      -- Also a refund of these days for an older payment. The sync wrote it again.
+      v_refund  := $r$ AND (tp.payment_date BETWEEN p_start_date AND p_end_date OR (tp.synced_at >= p_start_date
+        AND public.toast_refund_date(tp.raw_json, tp.payment_date) BETWEEN p_start_date AND p_end_date))$r$;
+      PERFORM replace_in_function(f, $o$    AND tp.payment_date >= p_start_date
+    AND tp.payment_date <= p_end_date
+    AND tp.raw_json->>'refundStatus' IN$o$, '   ' || v_refund || $n$
+    AND tp.raw_json->>'refundStatus' IN$n$);
     END IF;
 
     -- Toast sends dollars, also for a refund.
@@ -32,7 +62,11 @@ BEGIN
                                    $n$(tp.raw_json->'refund'->>'refundAmount')::NUMERIC$n$);
     -- NULL NOT IN (...) is not true, so a payment with no status lost its tip.
     PERFORM replace_in_function(f, $o$tp.payment_status NOT IN ('DENIED', 'VOIDED')$o$,
-                                   $n$COALESCE(tp.payment_status, '') NOT IN ('DENIED', 'VOIDED')$n$);
+                                   $n$public.toast_payment_is_settled(tp.payment_status)$n$);
+    PERFORM replace_in_function(f, $o$tp.payment_status IN ('DENIED', 'VOIDED')$o$,
+                                   $n$NOT public.toast_payment_is_settled(tp.payment_status)$n$);
+    PERFORM replace_in_function(f, $o$tp.payment_date, NULL, 'refund', tp.raw_json$o$,
+                                   $n$public.toast_refund_date(tp.raw_json, tp.payment_date), NULL, 'refund', tp.raw_json$n$);
     -- The items and the tax of an order that is void or deleted.
     PERFORM replace_in_function(f, $o$AND toi.is_voided = false$o$,
                                    $n$AND toi.is_voided = false AND NOT too.order_voided$n$);
@@ -79,7 +113,7 @@ $o$, format($n$  -- 7. SERVICE CHARGE and TIP REFUND entries. refundAmount does 
   UNION ALL
   SELECT tp.restaurant_id, 'toast', tp.toast_order_guid, tp.toast_payment_guid || '_tip_refund',
     'Tip refund', 1, -(tp.raw_json->'refund'->>'tipRefundAmount')::NUMERIC, -(tp.raw_json->'refund'->>'tipRefundAmount')::NUMERIC,
-    tp.payment_date, 'tip', 'tip', NOW()
+    public.toast_refund_date(tp.raw_json, tp.payment_date), 'tip', 'tip', NOW()
   FROM public.toast_payments tp
   WHERE tp.restaurant_id = p_restaurant_id%2$s
     AND tp.raw_json->>'refundStatus' IN ('PARTIAL', 'FULL')
@@ -96,7 +130,7 @@ $o$, format($n$  -- 7. SERVICE CHARGE and TIP REFUND entries. refundAmount does 
   v_synced_count := v_synced_count + v_row_count;
 
   -- Reset GUC flag to re-enable per-row triggers
-$n$, v_order, v_payment));
+$n$, v_order, v_refund));
   END LOOP;
 END $$;
 
@@ -172,9 +206,11 @@ $$;
 
 -- p_confirm => false is a preview. It makes the change, reads the totals, and rolls
 -- the change back. So the preview always shows what the confirm does. For a large
--- restaurant, start with a late p_from and go back in steps.
+-- restaurant, start with a late p_from and go back in steps. The confirm needs the
+-- preview_token of the preview. After a change of the data it raises LG043.
 CREATE FUNCTION public.repair_pos_import(
-  p_restaurant_id uuid, p_confirm boolean DEFAULT false, p_from date DEFAULT '2000-01-01')
+  p_restaurant_id uuid, p_confirm boolean DEFAULT false, p_from date DEFAULT '2000-01-01',
+  p_preview_token text DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_focus  integer;
@@ -182,9 +218,10 @@ DECLARE
   v_active boolean;
   v_before jsonb;
   v_after  jsonb;
+  v_token  text;
   v_result jsonb;
 BEGIN
-  PERFORM ledger_assert_access(p_restaurant_id, 'edit:transactions');
+  PERFORM ledger_assert_owner(p_restaurant_id);
   v_active := EXISTS (SELECT 1 FROM focus_connections WHERE restaurant_id = p_restaurant_id AND is_active);
   SELECT count(*) INTO v_focus
   FROM focus_check_statuses(p_restaurant_id, p_from, NULL) s JOIN focus_orders fo ON fo.id = s.order_id
@@ -204,6 +241,11 @@ BEGIN
       PERFORM sync_toast_to_unified_sales(p_restaurant_id, p_from, CURRENT_DATE + 1);
     END IF;
     v_after := pos_import_totals(p_restaurant_id, p_from);
+    v_token := md5(concat_ws('|', p_restaurant_id, p_from, v_focus, v_toast, v_before, v_after));
+    IF p_confirm AND p_preview_token IS DISTINCT FROM v_token THEN
+      RAISE EXCEPTION 'The data changed after the preview, or there was no preview. Look at the preview again'
+        USING ERRCODE = 'LG043';
+    END IF;
     IF NOT COALESCE(p_confirm, false) THEN
       RAISE EXCEPTION 'preview' USING ERRCODE = 'LGPRV';
     END IF;
@@ -214,7 +256,7 @@ BEGIN
   v_result := jsonb_build_object(
     'focus_checks', v_focus, 'focus_connection_active', v_active,
     'focus_no_close_times', focus_has_no_close_times(p_restaurant_id),
-    'toast_refunds', v_toast, 'from', p_from, 'changed', COALESCE(p_confirm, false),
+    'toast_refunds', v_toast, 'from', p_from, 'preview_token', v_token, 'changed', COALESCE(p_confirm, false),
     'changes', (SELECT COALESCE(jsonb_object_agg(k, jsonb_build_object(
                   'before', COALESCE(v_before->k, '0'), 'after', COALESCE(v_after->k, '0'))), '{}')
                 FROM jsonb_object_keys(v_before || v_after) k
@@ -226,9 +268,9 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION public.pos_import_totals(uuid, date) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.toast_order_service_charge(jsonb), public.is_driver_tip_item(text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.toast_order_service_charge(jsonb), public.is_driver_tip_item(text) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.toast_order_service_charge(jsonb), public.toast_payment_is_settled(text), public.toast_refund_date(jsonb, date), public.is_driver_tip_item(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.toast_order_service_charge(jsonb), public.toast_payment_is_settled(text), public.toast_refund_date(jsonb, date), public.is_driver_tip_item(text) TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.get_focus_repeated_checks(uuid, date, date),
-  public.get_toast_refund_differences(uuid, date, date), public.repair_pos_import(uuid, boolean, date) FROM PUBLIC, anon;
+  public.get_toast_refund_differences(uuid, date, date), public.repair_pos_import(uuid, boolean, date, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_focus_repeated_checks(uuid, date, date),
-  public.get_toast_refund_differences(uuid, date, date), public.repair_pos_import(uuid, boolean, date) TO authenticated, service_role;
+  public.get_toast_refund_differences(uuid, date, date), public.repair_pos_import(uuid, boolean, date, text) TO authenticated, service_role;

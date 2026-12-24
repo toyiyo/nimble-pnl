@@ -21,6 +21,9 @@ Model: `specs/tla/ledger-sales-day/`.
 | C12 | The owner sees each deposit after the start date that is still in a sales account. | `82_card_deposits` |
 | C13 | The account "Gift Card Redemptions" gets no new revenue. New charts do not have it. | `82_sales_day_posting`, `chartOfAccountsUtils` unit test |
 | C15 | The payment data of Focus, Square, Revel, Shift4 and Toast balances with the sales. | `82_sales_registers` |
+| C16 | A chef can add a sale. The day waits until a person with `edit:transactions` accepts it. | `82_sales_access`, `82_sales_day_changes` |
+| C17 | A deposit in a closed month is refused. Nothing changes. | `82_card_deposits` |
+| C18 | A new match arrives and its deposit posts with no person. | `82_card_deposits` |
 | C14 | A user of a different restaurant, a staff member and an anonymous caller cannot post, approve or read the queue. | `82_sales_access` |
 
 C11 needs `post_bank_transaction_entry` of package 1.
@@ -41,7 +44,7 @@ C11 needs `post_bank_transaction_entry` of package 1.
 - `refresh_deposit_matches` makes `deposit_match_links` with `state = 'confirmed'` and sets
   `deposit_match_items.fee_amount`
   (`supabase/migrations/20260901160000_deposit_match_refresh_engine.sql`). It needs a signed-in
-  user with `view:banking` and `view:pos_sales`. A cron job cannot call it.
+  user with `view:banking` and `view:pos_sales`. Before this package, a cron job cannot call it.
 
 ## 3. Design
 
@@ -102,8 +105,23 @@ C11 needs `post_bank_transaction_entry` of package 1.
 
 ### Day status
 
-`posted`, `empty`, `waiting_setup`, `waiting_difference`, `waiting_closed_month`, `error`.
+`posted`, `empty`, `waiting_setup`, `waiting_acceptance`, `waiting_difference`, `waiting_closed_month`, `error`.
 A waiting day keeps its old entry. The screen shows both.
+
+### Sales that a chef adds
+
+- The insert policy of `unified_sales` permits owner, manager, staff and chef.
+- The only client inserts are on the page `/pos-sales`: the manual sale
+  (`src/hooks/useUnifiedSales.tsx:468`, `:620`) and the file import
+  (`src/components/POSSalesImportReview.tsx:339`).
+- A chef can open that page, and the page does not hide the two actions. A staff member cannot open it.
+  So the chef uses the policy, and the policy stays.
+- The trigger `set_unaccepted_sale` writes the user in `unaccepted_by`, when that user has no
+  `edit:transactions`. The user cannot send a different value.
+- The day then has the status `waiting_acceptance`. Neither the cron job nor "Post now" posts it.
+- `accept_added_sales` needs `edit:transactions`. It writes each accepted row in the event log.
+- A chef cannot change or delete a sale, so a chef cannot accept it.
+- The rows from before this package have no mark. They count as accepted.
 
 ### The cron job
 
@@ -125,16 +143,36 @@ A waiting day keeps its old entry. The screen shows both.
 - When the match of a posted deposit goes away, the cron job reverses the entry. It does not do
   this for a bank that is not connected, because the match refresh deletes those links.
 - A fee above the maximum of the rule waits for a person.
-- The match refresh needs a signed-in user. So a new deposit posts after a person opens Deposit Match.
-- This package changes three match adapters, so the expected deposit and the daily entry use the
-  same payments. Toast subtracts refunds. Revel leaves out declined payments. Focus leaves out void checks.
+- `refresh_deposit_matches` now also runs with no user. `ledger_assert_access` permits only the service
+  role and a cron job. A signed-in user still needs `view:banking` and `view:pos_sales`.
+- `refresh_due_deposit_matches` runs each hour at minute 27. It reads the last 14 days of each
+  restaurant that posts its sales and has an active match rule.
+- A deposit in a closed month gives an error (`LG002`). The entry, the category and the match do not change.
 - The screen lists each deposit that is still in a sales account. The user posts it from there.
+
+### What changes in the Deposit Match amounts
+
+The expected deposit of a sales day now uses the same payments as the daily entry. Without this
+rule, a matched deposit cannot clear the card receivable. **Toast:** the expected amount is lower by each
+card refund and each tip refund of that day, because Toast takes them from the deposit. **Focus:** the amount no
+longer has the payments of a void check, an open check, or a check that belongs to a different
+day, because no card money comes for them on that day. **Revel:** the amount no longer has a declined
+payment, because the bank does not pay it. **Square, Shift4 and Clover:** no change. The change
+applies when the match refresh runs for a day. Then a day with one of these payments shows a
+lower expected amount, and a day without them stays the same. The hourly job refreshes the last
+14 days of a restaurant that posts its sales. An older day changes when a person refreshes it.
+A match that a person made stays, but its difference can change. The refresh makes the automatic
+matches again. Two limits apply before the confirmed repair of old days: an old Toast refund is still 100
+times too small, and an old Focus day still has its open checks. When no payment of a day stays,
+the refresh does not change its old expected amount.
 
 ### Gift Card Redemptions
 
 A redemption is a payment, not a sale. New charts do not get the account. For a chart that has
-it, `retire_gift_card_redemption_account` shows a preview. It changes the account to inactive
-only with `p_confirm => true`.
+it, the "Accounts" tab shows a panel to the owner only. The panel shows the count and the total of the ledger
+lines, the sales and the bank lines that use the account. The owner then confirms in a dialog.
+`retire_gift_card_redemption_account` changes the account to inactive only with `p_confirm => true`.
+The old entries do not change. Nobody ran it on real data.
 
 ## 4. TLA+ check
 
@@ -178,9 +216,11 @@ All paths are under `supabase/`. "High" and "low" say which way the reported sal
 | 21 | A manual discount is positive in `unified_sales`. A total of all rows adds it. | `src/hooks/useUnifiedSales.tsx:587` | High |
 | 20 | An item of the other brand has no mark. Each row has only the register source. | `unified_sales` has no brand column | Moves between brands |
 
-The daily entry does not depend on causes 1, 10, 13, 16, 17, 18 and 21. For cause 14, it moves
-driver tips out of sales, but not each delivery markup. The other causes need a fix in the sync.
-The difference line shows causes 2, 4, 5, 6, 8, 11 and 15 for a register that sends payments.
+This package fixes causes 2, 3, 4, 5, 14 and 15 in the import. Section 8 gives the details. Cause 1 needs no
+code change: each live total leaves out the rows with an `adjustment_type`. The other causes stay open.
+
+The daily entry does not depend on causes 1, 10, 13, 16, 17, 18 and 21. The other causes need a fix in the sync.
+The difference line shows causes 6, 8 and 11 for a register that sends payments.
 
 ## 6. Test output
 
@@ -234,14 +274,13 @@ Other checks:
 
 ## 7. Open points
 
-1. **Toast refund unit (cause 3).** One real refund row answers it.
-2. **Who can add a sale.** The insert policy of `unified_sales` permits staff and chef
-   (`supabase/migrations/20251031010736_41ce38d5-19a1-4945-8e83-c886ebc471f3.sql:26`).
-   From the start date, the cron job posts such a sale. The owner must decide if staff keep this right.
-3. **Square deposit match.** The adapter leaves out tips and uses the UTC date. Its tests fix the UTC
+1. **Delivery markup.** The default is the sales account. Jose confirms the account.
+2. **Square deposit match.** The adapter leaves out tips and uses the UTC date. Its tests fix the UTC
    date, and the rule is off by default. Do not turn it on before a fix.
-4. **Package 9:** a new brand map does not post old days again. "Post now" does.
-5. **`retire_gift_card_redemption_account`** has no screen. The integration owner runs the preview.
+3. **Package 9:** a new brand map does not post old days again. "Post now" does.
+4. **Package 5:** `86_closed_month_posting.test.sql` needs a row for `_post_pos_sales_day` and for `_post_card_deposit`.
+5. **Driver tips of old days.** A full Focus rollup of an old day also moves its driver tips out of sales.
+   It does this without the confirmed repair.
 
 ## 8. Import errors (second part)
 
@@ -262,20 +301,35 @@ Other checks:
 
 1. A check with no `TimeClosed` is open. It is not a sale.
 2. A check counts in the file of day D when it closes on D, or before noon on D+1.
-3. A check in a different file does not count. It belongs to the file of the day that it closes.
-4. A check that closes before noon can be in two files. Then one file counts. A close before 06:00
+3. A check that closes after noon on D+1 counts in the file of D only when the file of D+1 is there
+   and does not have the check. So a late close is not lost.
+4. A check in a different file does not count. It belongs to the file of the day that it closes.
+5. A check can be in two files next to each other. Then one file counts. A close before 06:00
    counts in the earlier file. A later close counts in the file of its own date.
+6. A store with no `TimeClosed` in any file has no open checks. Then each check counts one time, in its
+   last file. The identity is the check ID plus `TimeOpened`. The repair preview shows such a store in
+   `focus_no_close_times`. After the first close time, rules 1 to 5 apply to the store.
 
-Rule 4 covers a check that crosses midnight, for each type of store. A store whose day ends after
+Rule 5 covers a check that crosses midnight, for each type of store. A store whose day ends after
 midnight has the check in the earlier file only. A store whose day ends at midnight has it in the later file only.
 
-**Identity.** The identity is the check ID plus `TimeOpened` to the second. A file does not repeat an ID,
-so the station adds nothing inside a file. Old rows have no station. For a new row, two different
-stations are two checks. Rule 3 does not use the identity, so it also works when Focus gives an old
-check a new ID.
+**Identity.** Between two files, the identity is `TimeOpened` plus `TimeClosed`, to the second. It does not
+use the check ID, because Focus can give an old check a new ID. Inside one file, two checks always
+count as two. The station is stored only as information, because old rows do not have it.
+
+**File order.** Each row keeps the time of its file in `feed_fetched_at`. An older file never writes over
+a newer file, also when two imports run at the same time.
 
 **Old days.** `focus_connections.check_rule_from` is the first day of the rule. The migration sets it to the
 current date for each existing connection. Only `repair_pos_import(..., true)` moves it back.
+
+**Preview of the repair.** The preview makes the change, reads the totals and rolls all of it back. So it
+shows what the confirm does: the total before and after, for each sale type. It is slow for a
+large restaurant. Give a late `p_from` first, and then go back in steps. Nobody ran it on real data.
+
+**Toast refunds.** `refundAmount` does not include the tip. `tipRefundAmount` reduces the tips owed, not the sales.
+Three old pgTAP files gave the refund in cents. Only their input changed to dollars.
+Two old Focus files got a close time in their input, because an open check is not a sale.
 
 ### The other registers
 
@@ -309,3 +363,25 @@ FAIL 82_toast_refunds.test.sql
 5 of 8 files pass
 focusRepeatedChecks.test.ts: Tests  2 failed (2)
 ```
+
+### Green
+
+| Command | Result |
+|---|---|
+| `dev-tools/accounting-db.sh test '82_*'` | `8 of 8 files pass` |
+| `dev-tools/accounting-db.sh test '83_*'`, after a reset | `1 of 1 files pass` |
+| `dev-tools/accounting-db.sh test` | `282 of 283 files pass`, see below |
+| `tlc.sh all specs/tla/focus-check-days` | `4/4 configs matched their EXPECT` |
+| `tlc.sh all specs/tla/ledger-sales-day` | `6/6 configs matched their EXPECT` |
+| `npm run typecheck` and `npx tsc -p tsconfig.app.json --noEmit` | 0 errors |
+| `npm run lint` | `140 problems (0 errors, 140 warnings)` |
+| `npx vitest run` | `1150 passed, 1 skipped (1151)` files, `15040 passed, 2 skipped (15042)` tests |
+
+**The one file that can fail.** `83_ledger_reports.test.sql` (package 3) can become very slow in a full run.
+Autovacuum runs while the ledger tables are empty and records 0 rows. The test then adds 1,200 entries in one
+transaction, and the planner uses a nested loop. The file passes in 2 seconds after a reset. One line after
+the insert of line 179 fixes it: `ANALYZE journal_entries, journal_entry_lines, chart_of_accounts;`.
+In the same bad state, the file fails without this line (2 of 2 runs) and passes with it in 0.8 seconds. Package 2 does not change the file.
+
+**Browser.** A chef adds a sale, the day waits, and the owner accepts it. The day then posts. The owner turns off the old
+gift card account after the dialog. A manager does not see that panel. The page fits 390 pixels.

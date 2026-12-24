@@ -1,6 +1,6 @@
 -- The sales tax worksheet. Criteria 11 to 13 of docs/accounting/packages/11-tax-package.md.
 BEGIN;
-SELECT plan(36);
+SELECT plan(42);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('91300000-0000-0000-0000-000000000001', 'salestax-owner@example.com'),
@@ -51,7 +51,7 @@ SELECT is(pg_temp.line('refunds'), '5.00', 'refunds');
 SELECT is(pg_temp.line('net_sales'), '85.00', 'net sales are gross sales less discounts and refunds');
 SELECT is(pg_temp.line('tax_collected'), '8.25', 'the register tax');
 SELECT is(pg_temp.line('taxable_sales'), 'n/a', 'Toast gives no taxable sales: not available, not zero');
-SELECT is(pg_temp.line('exempt_sales'), 'n/a', 'Toast gives no exempt sales: not available, not zero');
+SELECT is(pg_temp.line('sales_with_no_tax'), 'n/a', 'Toast gives no sales with no tax: not available, not zero');
 SELECT is((SELECT count(*) FROM get_sales_tax_report('91300000-0000-0000-0000-0000000000a1','2025-03-01','2025-03-31') WHERE NOT is_available AND amount IS NOT NULL)::int, 0, 'a line that is not available has no amount');
 
 -- Focus gives the taxable sales of each check
@@ -63,7 +63,7 @@ INSERT INTO focus_orders (restaurant_id, business_date, focus_check_id, total, t
 INSERT INTO focus_orders (restaurant_id, business_date, focus_check_id, total, taxable_sales, is_voided) VALUES
   ('91300000-0000-0000-0000-0000000000a1', '2025-03-07', 'f2', 99.00, 99.00, true);
 SELECT is(pg_temp.line('taxable_sales', 'register', 'focus'), '40.00', 'the Focus taxable sales leave out a voided check');
-SELECT is(pg_temp.line('exempt_sales', 'register', 'focus'), '10.00', 'the Focus exempt sales are net sales less taxable sales');
+SELECT is(pg_temp.line('sales_with_no_tax', 'register', 'focus'), '10.00', 'the Focus sales with no tax are net sales less taxable sales');
 SELECT is(pg_temp.line('taxable_sales'), 'n/a', 'the total is not available when one POS has no data');
 SELECT is(pg_temp.line('gross_sales'), '150.00', 'the total has all POS systems');
 
@@ -102,11 +102,22 @@ INSERT INTO unified_sales (restaurant_id, pos_system, external_order_id, externa
 INSERT INTO focus_orders (restaurant_id, business_date, focus_check_id, total, taxable_sales) VALUES
   ('91300000-0000-0000-0000-0000000000a1', '2025-07-01', 'f7', 32.50, 0);
 SELECT is(pg_temp.line('taxable_sales', 'register', 'focus', '2025-07-01', '2025-07-31'), 'n/a', 'zero taxable sales with tax collected is not available');
+-- A debit of a register day is tax that went back to customers, not a tax payment
+SELECT post_journal_entry('91300000-0000-0000-0000-0000000000a1', '2025-06-02', 'day', '[{"account_id":"91300000-0000-0000-0000-00000000ac01","debit":6},{"account_id":"91300000-0000-0000-0000-00000000ac02","credit":6}]', 'pos_sales_day', NULL, '2025-06-02:toast');
+SELECT post_journal_entry('91300000-0000-0000-0000-0000000000a1', '2025-06-03', 'refund day', '[{"account_id":"91300000-0000-0000-0000-00000000ac02","debit":2},{"account_id":"91300000-0000-0000-0000-00000000ac01","credit":2}]', 'pos_sales_day', NULL, '2025-06-03:toast');
+SELECT post_journal_entry('91300000-0000-0000-0000-0000000000a1', '2025-06-04', 'wrong day', '[{"account_id":"91300000-0000-0000-0000-00000000ac02","debit":3},{"account_id":"91300000-0000-0000-0000-00000000ac01","credit":3}]', 'pos_sales_day', NULL, '2025-06-04:toast');
+SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE reference_key = '2025-06-04:toast' AND reverses_entry_id IS NULL AND restaurant_id = '91300000-0000-0000-0000-0000000000a1'), 'test');
+SELECT is(pg_temp.line('tax_on_sales', 'ledger', '', '2025-06-01', '2025-06-30'), '6.00', 'the tax on sales is the credits');
+SELECT is(pg_temp.line('tax_returned', 'ledger', '', '2025-06-01', '2025-06-30'), '2.00', 'the tax returned is the debits of the register days, net of a reversed day');
+SELECT is(pg_temp.line('tax_collected', 'ledger', '', '2025-06-01', '2025-06-30'), '4.00', 'the net tax collected is the tax on sales less the tax returned');
+SELECT is(pg_temp.line('tax_paid', 'ledger', '', '2025-06-01', '2025-06-30'), '0.00', 'the tax returned is not a tax payment');
+SELECT is((SELECT ledger_tax FROM get_sales_tax_differences('91300000-0000-0000-0000-0000000000a1','2025-06-03','2025-06-03')), -2.00, 'the day list has the tax returned as a negative amount');
+SELECT is(pg_temp.line('closing_tax_owed', 'ledger', '', '2025-06-01', '2025-06-30'), '12.25', 'the tax returned reduces the tax owed');
 -- An opening balance is tax owed at the start
 SELECT post_journal_entry('91300000-0000-0000-0000-0000000000a1', '2025-08-01', 'opening', '[{"account_id":"91300000-0000-0000-0000-00000000ac01","debit":9},{"account_id":"91300000-0000-0000-0000-00000000ac02","credit":9}]', 'opening_balance', NULL, 'opening', 'user', 'opening');
 SELECT is(pg_temp.line('tax_collected', 'ledger', '', '2025-08-01', '2025-08-31'), '0.00', 'an opening entry is not tax collected');
-SELECT is(pg_temp.line('opening_tax_owed', 'ledger', '', '2025-08-01', '2025-08-31'), '17.25', 'an opening entry is tax owed at the start');
-SELECT is(pg_temp.line('closing_tax_owed', 'ledger', '', '2025-08-01', '2025-08-31'), '17.25', 'start plus collected less paid is the end');
+SELECT is(pg_temp.line('opening_tax_owed', 'ledger', '', '2025-08-01', '2025-08-31'), '21.25', 'an opening entry is tax owed at the start');
+SELECT is(pg_temp.line('closing_tax_owed', 'ledger', '', '2025-08-01', '2025-08-31'), '21.25', 'start plus collected less paid is the end');
 
 -- Access
 SELECT set_config('request.jwt.claims', '{"sub":"91300000-0000-0000-0000-000000000002","role":"authenticated"}', true);

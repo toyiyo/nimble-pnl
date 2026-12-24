@@ -31,7 +31,7 @@ function makePackage(): LoadedTaxPackage {
     ],
     sales_tax: [
       { side: 'register', line_key: 'gross_sales', pos_system: '', amount: 100, is_available: true, note: '' },
-      { side: 'register', line_key: 'exempt_sales', pos_system: '', amount: null, is_available: false, note: 'toast does not give taxable sales' },
+      { side: 'register', line_key: 'sales_with_no_tax', pos_system: '', amount: null, is_available: false, note: 'toast does not give taxable sales' },
     ],
     tax_lines: [
       { line_type: 'account', tax_form: null, tax_line: null, account_code: '1000', account_name: 'Cash', account_type: 'asset', debit_balance: 762.5, credit_balance: 0 },
@@ -81,7 +81,7 @@ describe('the Excel file of the tax package', () => {
   });
 
   it('shows "Not available" for a line with no data, not zero', () => {
-    const row = grid(book, sheetOf('sales_tax')).find((r) => r.includes('Exempt sales'));
+    const row = grid(book, sheetOf('sales_tax')).find((r) => r.includes('Sales with no tax'));
     expect(row).toContain('Not available');
     expect(row).not.toContain(0);
   });

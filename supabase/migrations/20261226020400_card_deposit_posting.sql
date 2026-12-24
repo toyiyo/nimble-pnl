@@ -1047,7 +1047,7 @@ BEGIN
 $o$, $n$  v_piece           numeric;
   v_keep            uuid[];
   v_held            uuid[];
-  v_linked_dates    date[];
+  v_read_dates    date[];
 $n$);
   -- The refresh also runs as a cron job or as the service role. A user still needs
   -- both capabilities.
@@ -1097,26 +1097,32 @@ $n$);
   PERFORM replace_in_function(f, $o$FROM public.deposit_match_dispatch($o$, $n$FROM public.deposit_match_expected($n$);
   -- A refund and the day that takes it change together, also outside the range.
   PERFORM replace_in_function(f, $o$      FOR v_src IN
-        SELECT * FROM$o$, $n$      v_linked_dates := '{}';
+        SELECT * FROM$o$, $n$      v_read_dates := '{}';
       FOR v_src IN
         SELECT * FROM$n$);
   PERFORM replace_in_function(f, $o$          OR v_src.business_date = ANY(COALESCE(v_scope_dates, '{}'))
         );$o$, $n$          OR v_src.business_date = ANY(COALESCE(v_scope_dates, '{}'))
           OR v_src.is_linked
         );
-        v_linked_dates := v_linked_dates || v_src.business_date;$n$);
+        v_read_dates := v_read_dates || v_src.business_date;$n$);
   PERFORM replace_in_function(f, $o$source_row_count, computed_at, status)$o$, $n$source_row_count, computed_at, status, parts)$n$);
   PERFORM replace_in_function(f, $o$v_src.row_count, now(), 'pending')$o$, $n$v_src.row_count, now(), 'pending', v_src.parts)$n$);
   PERFORM replace_in_function(f, $o$            source_row_count = EXCLUDED.source_row_count,
 $o$, $n$            source_row_count = EXCLUDED.source_row_count,
             parts = EXCLUDED.parts,
 $n$);
+  -- A day whose card sales went away must not keep its old amount: a deposit can match it.
+  PERFORM replace_in_function(f, $o$      -- Add the items that Step 1 just created in the margins.$o$, $n$      UPDATE public.deposit_match_items
+      SET expected_amount = 0, parts = NULL, source_row_count = 0, computed_at = now()
+      WHERE id = ANY(v_scope_items) AND expected_amount <> 0 AND NOT (business_date = ANY(v_read_dates));
+
+      -- Add the items that Step 1 just created in the margins.$n$);
   PERFORM replace_in_function(f, $o$        SELECT i.id FROM public.deposit_match_items i
         WHERE i.rule_id = v_rule.id
           AND i.business_date BETWEEN p_start_date - 2 AND p_end_date + 2
       ) x;$o$, $n$        SELECT i.id FROM public.deposit_match_items i
         WHERE i.rule_id = v_rule.id
-          AND (i.business_date BETWEEN p_start_date - 2 AND p_end_date + 2 OR i.business_date = ANY(v_linked_dates))
+          AND (i.business_date BETWEEN p_start_date - 2 AND p_end_date + 2 OR i.business_date = ANY(v_read_dates))
       ) x;$n$);
   PERFORM replace_in_function(f, $o$        IF v_received > 0 THEN
           IF v_diff BETWEEN$o$, $n$        IF v_received = 0 AND v_item.expected_amount = 0 THEN

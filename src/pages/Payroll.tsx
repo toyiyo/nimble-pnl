@@ -11,6 +11,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { usePermissions } from '@/hooks/usePermissions';
 import { usePayroll } from '@/hooks/usePayroll';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useScheduleClockAudit } from '@/hooks/useScheduleClockAudit';
@@ -48,6 +49,7 @@ import {
   Plus,
   Briefcase,
   Banknote,
+  BookOpen,
   ArrowUpDown,
   ChevronUp,
   ChevronDown,
@@ -168,6 +170,7 @@ function SortableHeader({
 const Payroll = () => {
   const { selectedRestaurant } = useRestaurantContext();
   const restaurantId = selectedRestaurant?.restaurant_id || null;
+  const canOpenBooks = usePermissions().hasAllCapabilities(['view:payroll', 'view:transactions']);
 
   // The period is in the URL, so Payroll and Commissions share it (F32).
   const [searchParams, setSearchParams] = useSearchParams();
@@ -669,6 +672,14 @@ const Payroll = () => {
                   Commissions
                 </Link>
               </Button>
+              {canOpenBooks && (
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/payroll/books">
+                    <BookOpen className="h-4 w-4 mr-2" aria-hidden="true" />
+                    Books
+                  </Link>
+                </Button>
+              )}
               <Button onClick={() => refetch()} variant="outline" size="sm">
                 <RefreshCw className="h-4 w-4 mr-2" />
                 Refresh

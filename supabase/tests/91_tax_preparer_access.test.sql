@@ -38,8 +38,10 @@ INSERT INTO pending_outflows (id, restaurant_id, vendor_name, payment_method, am
   ('91100000-0000-0000-0000-0000000000e1', '91100000-0000-0000-0000-0000000000a1', 'Test Vendor', 'check', 40, '2025-03-01', 'cleared', '91100000-0000-0000-0000-0000000000d1');
 INSERT INTO assets (id, restaurant_id, name, category, purchase_date, purchase_cost, unit_cost, quantity, salvage_value, useful_life_months,
                     asset_account_id, accumulated_depreciation_account_id, depreciation_expense_account_id) VALUES
-  ('91100000-0000-0000-0000-0000000000f1', '91100000-0000-0000-0000-0000000000a1', 'Test Oven', 'Kitchen Equipment', '2025-01-01', 1200, 1200, 1, 0, 12,
+  ('91100000-0000-0000-0000-0000000000f1', '91100000-0000-0000-0000-0000000000a1', 'Test Oven', 'Kitchen Equipment', '2025-01-01', 1200, 600, 2, 0, 12,
    '91100000-0000-0000-0000-00000000ac03', '91100000-0000-0000-0000-00000000ac03', '91100000-0000-0000-0000-00000000ac02');
+
+INSERT INTO receipt_imports (id, restaurant_id) VALUES ('91100000-0000-0000-0000-0000000000b9', '91100000-0000-0000-0000-0000000000a1');
 
 CREATE FUNCTION pg_temp.act_as(n int) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claims',
@@ -117,11 +119,12 @@ CREATE FUNCTION pg_temp.call_sql(p_oid oid) RETURNS text LANGUAGE sql AS $$
         WHEN a.name ~ '(categor|account)' THEN '91100000-0000-0000-0000-00000000ac02'
         WHEN a.name ~ 'id_2' THEN '91100000-0000-0000-0000-0000000000d2'
         WHEN a.name ~ 'outflow' THEN '91100000-0000-0000-0000-0000000000e1'
+        WHEN a.name ~ 'receipt' THEN '91100000-0000-0000-0000-0000000000b9'
         WHEN a.name ~ 'asset' THEN '91100000-0000-0000-0000-0000000000f1'
         WHEN a.name ~ 'entry' THEN '91100000-0000-0000-0000-00000000ee01'
         ELSE '91100000-0000-0000-0000-0000000000d1' END) || '::uuid'
       WHEN a.typ = 'date'::regtype THEN CASE WHEN a.name ~ 'end' THEN '''2025-03-31''::date' ELSE '''2025-03-01''::date' END
-      WHEN a.typ = 'jsonb'::regtype THEN '''[{"category_id":"91100000-0000-0000-0000-00000000ac02","account_id":"91100000-0000-0000-0000-00000000ac02","amount":40,"debit":40},{"account_id":"91100000-0000-0000-0000-00000000ac01","credit":40}]''::jsonb'
+      WHEN a.typ = 'jsonb'::regtype THEN '''[{"category_id":"91100000-0000-0000-0000-00000000ac02","account_id":"91100000-0000-0000-0000-00000000ac02","amount":-20,"debit":40},{"category_id":"91100000-0000-0000-0000-00000000ac04","account_id":"91100000-0000-0000-0000-00000000ac01","amount":-20,"credit":40}]''::jsonb'
       WHEN a.typ = 'boolean'::regtype THEN 'true'
       WHEN a.typ = 'text'::regtype THEN '''test'''
       WHEN a.typ = 'numeric'::regtype THEN '40'

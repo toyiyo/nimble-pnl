@@ -1,6 +1,6 @@
 -- The adjusted trial balance and the tax line report. Criteria 8 and 10 of docs/accounting/packages/11-tax-package.md.
 BEGIN;
-SELECT plan(20);
+SELECT plan(21);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('91400000-0000-0000-0000-000000000001', 'adjusted-owner@example.com'),
@@ -59,9 +59,12 @@ SELECT results_eq(
   $$SELECT account_id, after_debit, after_credit FROM get_adjusted_trial_balance('91400000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31')
     WHERE line_type = 'account' AND account_type IN ('asset','liability','equity') AND (after_debit <> 0 OR after_credit <> 0) ORDER BY 1$$,
   $$SELECT account_id, debit_balance, credit_balance FROM get_trial_balance('91400000-0000-0000-0000-0000000000a1','2025-12-31')
-    WHERE account_type IN ('asset','liability','equity') AND (debit_balance <> 0 OR credit_balance <> 0) ORDER BY 1$$, 'the balance after adjustments of a balance sheet account equals the trial balance');
+    WHERE account_id IS NOT NULL AND account_type IN ('asset','liability','equity') AND (debit_balance <> 0 OR credit_balance <> 0) ORDER BY 1$$, 'the balance after adjustments of a balance sheet account equals the trial balance');
 SELECT is((SELECT sum(after_credit - after_debit) FROM get_adjusted_trial_balance('91400000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') WHERE line_type = 'account' AND account_type IN ('revenue','cogs','expense')),
   (SELECT amount FROM get_income_statement('91400000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') WHERE line_key = 'net_income'), 'the income accounts add up to the net income of the year');
+
+SELECT is((SELECT account_name FROM get_adjusted_trial_balance('91400000-0000-0000-0000-0000000000a1','2025-01-01','2025-12-31') WHERE line_type = 'prior_income'),
+  'Retained earnings from earlier years', 'the line of the earlier years has the contract name');
 
 -- The tax line report
 SELECT pg_temp.act_as(2);

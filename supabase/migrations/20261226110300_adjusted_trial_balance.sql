@@ -1,10 +1,9 @@
 -- The trial balance with the adjusting entries in their own columns, and the
 -- balances for each tax line. Design: docs/accounting/packages/11-tax-package.md.
 
--- After = the balance at p_end from get_trial_balance. The ledger has no closing
--- entries, so for an income account that balance has all earlier years. Here an
--- income account has only the period: the balance at p_end less the balance on
--- the day before p_start. One line, 'prior_income', has the difference.
+-- After = the balance at p_end from get_trial_balance for a balance sheet account.
+-- The ledger has no closing entries, so an income account here has only the
+-- movement of the period. One line, 'prior_income', has the earlier years.
 -- Adjustments = the entries of the kind 'adjusting' in the period. Before =
 -- after less adjustments. A reversal copies the kind, so it nets to zero.
 CREATE FUNCTION public.get_adjusted_trial_balance(p_restaurant_id uuid, p_start date, p_end date)
@@ -16,14 +15,22 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' 
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:financial_statements');
   RETURN QUERY
-  WITH opening AS MATERIALIZED (
-    SELECT t.account_id AS id, t.debit_balance - t.credit_balance AS net
-    FROM get_trial_balance(p_restaurant_id, p_start - 1) t
-    WHERE t.account_type IN ('revenue', 'cogs', 'expense')
+  WITH income AS MATERIALIZED (
+    SELECT l.account_id AS id,
+           COALESCE(sum(l.debit_amount - l.credit_amount) FILTER (WHERE je.entry_date >= p_start), 0) AS net,
+           COALESCE(sum(l.debit_amount - l.credit_amount) FILTER (WHERE je.entry_date < p_start), 0) AS earlier
+    FROM journal_entries je JOIN journal_entry_lines l ON l.journal_entry_id = je.id
+    JOIN chart_of_accounts coa ON coa.id = l.account_id
+    WHERE je.restaurant_id = p_restaurant_id AND je.entry_date <= p_end
+      AND coa.account_type IN ('revenue', 'cogs', 'expense')
+    GROUP BY 1
   ), tb AS (
-    SELECT COALESCE(t.account_id, o.id) AS id,
-           COALESCE(t.debit_balance - t.credit_balance, 0) - COALESCE(o.net, 0) AS net
-    FROM get_trial_balance(p_restaurant_id, p_end) t FULL JOIN opening o ON o.id = t.account_id
+    -- A computed line of the trial balance has no account id.
+    SELECT t.account_id AS id, t.debit_balance - t.credit_balance AS net
+    FROM get_trial_balance(p_restaurant_id, p_end) t
+    WHERE t.account_id IS NOT NULL AND t.account_type IN ('asset', 'liability', 'equity')
+    UNION ALL
+    SELECT i.id, i.net FROM income i
   ), adj AS (
     SELECT l.account_id AS id, sum(l.debit_amount - l.credit_amount) AS net
     FROM journal_entries je JOIN journal_entry_lines l ON l.journal_entry_id = je.id
@@ -37,8 +44,8 @@ BEGIN
     FROM tb FULL JOIN adj ON adj.id = tb.id
     JOIN chart_of_accounts coa ON coa.id = COALESCE(tb.id, adj.id) AND coa.restaurant_id = p_restaurant_id
     UNION ALL
-    SELECT NULL, NULL, 'Income of earlier years', 'equity', NULL, NULL, sum(o.net), 0, sum(o.net)
-    FROM opening o HAVING sum(o.net) <> 0
+    SELECT NULL, NULL, 'Retained earnings from earlier years', 'equity', NULL, NULL, sum(i.earlier), 0, sum(i.earlier)
+    FROM income i HAVING sum(i.earlier) <> 0
   ), c AS (
     SELECT n.*, greatest(b, 0) AS bd, greatest(-b, 0) AS bc, greatest(a, 0) AS ad, greatest(-a, 0) AS ac,
            greatest(f, 0) AS fd, greatest(-f, 0) AS fc FROM n

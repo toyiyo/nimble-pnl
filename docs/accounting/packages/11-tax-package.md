@@ -92,8 +92,8 @@ A user reads a package with `view:tax_package` and `view:financial_statements`.
 
 The ledger has no closing entries, so `get_trial_balance` gives an income account with
 all earlier years. A tax return needs one year. The adjusted trial balance and the tax
-lines take the balance at the end less the balance on the day before the start. One
-line, "Income of earlier years", has the difference, so the columns still balance.
+lines use only the movement of the period for an income account. One line, "Retained
+earnings from earlier years", has the earlier years, so the columns still balance.
 
 Equipment that the restaurant disposed of before the end has a book value of zero.
 

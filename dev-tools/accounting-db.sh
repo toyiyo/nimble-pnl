@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Local database for the accounting packages, in a cloud container.
+# The realtime container needs IPv6. This script uses a scratch copy of the
+# Supabase config with realtime off. The committed config does not change.
+#
+#   dev-tools/accounting-db.sh start          start Docker and the database
+#   dev-tools/accounting-db.sh full           the same, plus REST and edge functions
+#   dev-tools/accounting-db.sh reset          apply all migrations again
+#   dev-tools/accounting-db.sh test [glob]    run pgTAP files (default: all)
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="${ACCOUNTING_DB_DIR:-${TMPDIR:-/tmp}/accounting-db}"
+CLI=(npx --yes supabase@2.65.5)
+export PGPASSWORD=postgres
+
+sync_work() {
+  mkdir -p "$WORK/supabase"
+  rm -rf "$WORK/supabase/migrations" "$WORK/supabase/functions"
+  cp -r "$ROOT/supabase/migrations" "$ROOT/supabase/functions" "$WORK/supabase/"
+  sed '/^\[realtime\]/,/^enabled/s/^enabled = true/enabled = false/' \
+    "$ROOT/supabase/config.toml" > "$WORK/supabase/config.toml"
+}
+
+start() {
+  docker info >/dev/null 2>&1 || {
+    nohup dockerd >"$WORK.dockerd.log" 2>&1 &
+    for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+    docker info >/dev/null
+  }
+  sync_work
+  (cd "$WORK" && "${CLI[@]}" start -x "$1")
+}
+
+LIGHT=realtime,storage-api,imgproxy,inbucket,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+case "${1:-}" in
+  start) start "$LIGHT" ;;
+  full)  start realtime,imgproxy,studio,postgres-meta,logflare,vector,supavisor ;;
+  reset) sync_work; (cd "$WORK" && "${CLI[@]}" db reset) ;;
+  test)
+    fail=0; total=0
+    for f in "$ROOT"/supabase/tests/${2:-*}; do
+      case "$f" in *.sql) ;; *) continue ;; esac
+      if ! out=$(psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$f" 2>&1) \
+         || grep -qE '^ *not ok|# Looks like' <<<"$out"; then
+        fail=$((fail + 1)); echo "FAIL $(basename "$f")"
+        grep -E '^ *not ok|# Looks like|ERROR|have:|want:' <<<"$out" | head -20 || true
+      fi
+      total=$((total + 1))
+    done
+    echo "$((total - fail)) of $total files pass"
+    [ "$total" -gt 0 ] && [ "$fail" -eq 0 ] ;;
+  *) sed -n '2,11p' "$0"; exit 2 ;;
+esac

@@ -145,8 +145,11 @@ BEGIN
     UPDATE bank_transactions
     SET is_transfer = false, transfer_check_pending = false, rules_evaluated_at = '-infinity'
     WHERE id = v_line.id;
-    -- This sets the two marks again when the lock is still busy.
-    PERFORM join_waiting_transfer(v_line);
+    -- This sets the two marks again when the lock is still busy. The undo of an
+    -- exclude does its own check.
+    IF v_line.excluded_reason IS NULL AND v_line.amount <> 0 THEN
+      PERFORM join_waiting_transfer(v_line);
+    END IF;
     v_count := v_count + 1;
   END LOOP;
   RETURN v_count;
@@ -158,12 +161,21 @@ SELECT cron.schedule('resolve-pending-transfer-checks', '*/5 * * * *', 'SELECT p
 -- A new link can show that a line and a waiting transfer use one account.
 CREATE FUNCTION public.connected_banks_join_after_link()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_line bank_transactions%ROWTYPE;
 BEGIN
-  PERFORM join_waiting_transfer(t)
-  FROM bank_transactions t
-  WHERE t.connected_bank_id = ANY (bank_rows_of_account(NEW.id))
-    AND NOT t.is_categorized AND NOT t.is_transfer AND NOT t.is_split AND t.excluded_reason IS NULL AND t.amount <> 0
-    AND find_waiting_transfer(t) IS NOT NULL;
+  -- An insert that did not see the link must commit first.
+  PERFORM ledger_lock_transfers(NEW.restaurant_id);
+  -- The row lock reads the line again, so a line that a rule took is not here.
+  FOR v_line IN
+    SELECT t.* FROM bank_transactions t
+    WHERE t.connected_bank_id = ANY (bank_rows_of_account(NEW.id))
+      AND NOT t.is_categorized AND NOT t.is_transfer AND NOT t.is_split AND t.excluded_reason IS NULL AND t.amount <> 0
+      AND find_waiting_transfer(t) IS NOT NULL
+    ORDER BY t.id FOR UPDATE OF t
+  LOOP
+    PERFORM join_waiting_transfer(v_line);
+  END LOOP;
   RETURN NULL;
 END $$;
 CREATE TRIGGER connected_banks_join_after_link

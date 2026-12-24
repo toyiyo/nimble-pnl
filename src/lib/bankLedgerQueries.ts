@@ -18,6 +18,7 @@ export const BANK_LEDGER_QUERY_KEYS = [
   'connected-banks',
   'connectedBanks',
   'shared-statement-uploads',
+  'statement-move-preview',
 ] as const;
 
 export function invalidateBankLedgerQueries(queryClient: QueryClient) {

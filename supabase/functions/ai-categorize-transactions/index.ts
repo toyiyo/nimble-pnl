@@ -390,8 +390,7 @@ serve(async (req) => {
           .update({ 
             suggested_category_id: account.id,
             ai_confidence: cat.confidence,
-            ai_reasoning: cat.reasoning,
-            is_categorized: false // Mark as not categorized yet (needs validation)
+            ai_reasoning: cat.reasoning
           })
           .eq('id', cat.transaction_id)
           .eq('restaurant_id', restaurantId);

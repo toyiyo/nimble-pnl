@@ -111,7 +111,7 @@ BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
   RETURN QUERY
   WITH candidates AS (
-    SELECT t.id, bank_row_label(b) AS bank_name, t.amount, t.description, t.is_categorized, t.source, t.duplicate_dismissed_at,
+    SELECT t.id, bank_row_label(b) AS bank_name, t.amount, lower(t.currency) AS currency, t.description, t.is_categorized, t.source, t.duplicate_dismissed_at,
            bank_txn_entry_day(t.transaction_date, r.timezone) AS entry_day,
            COALESCE(b.ledger_account_id, b.id) AS account_key
     FROM bank_transactions t
@@ -121,9 +121,9 @@ BEGIN
   ), grouped AS (
     SELECT c.*, count(*) OVER w AS lines, count(c.duplicate_dismissed_at) OVER w AS dismissed
     FROM candidates c
-    WINDOW w AS (PARTITION BY c.account_key, c.amount, c.entry_day)
+    WINDOW w AS (PARTITION BY c.account_key, c.amount, c.currency, c.entry_day)
   )
-  SELECT md5(concat_ws('|', g.account_key, g.amount, g.entry_day)), g.id, g.bank_name, g.entry_day,
+  SELECT md5(concat_ws('|', g.account_key, g.amount, g.currency, g.entry_day)), g.id, g.bank_name, g.entry_day,
          g.amount, g.description, g.is_categorized, g.source
   FROM grouped g
   WHERE g.lines > 1 AND g.dismissed < g.lines

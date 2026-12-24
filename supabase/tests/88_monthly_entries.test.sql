@@ -56,9 +56,9 @@ SELECT pg_temp.login(1);
 CREATE FUNCTION pg_temp.sched(id text, kind text, name text, total numeric, months int, start date, dr text, cr text) RETURNS uuid LANGUAGE sql AS $$
   SELECT save_amortization_schedule('88000000-0000-0000-0000-0000000000a1', jsonb_build_object('id',id,'kind',kind,'name',name,'total_amount',total,
     'months',months,'start_month',start,'debit_account_id',pg_temp.a(dr),'credit_account_id',pg_temp.a(cr))) $$;
-CREATE FUNCTION pg_temp.keys(id text) RETURNS text LANGUAGE sql AS $$
+CREATE FUNCTION pg_temp.keys(item text) RETURNS text LANGUAGE sql AS $$
   SELECT string_agg(reference_key || '@' || entry_date || '=' || total_debit, ' ' ORDER BY reference_key) FROM journal_entries
-  WHERE reference_type='amortization' AND reference_id=id::uuid AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL $$;
+  WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1' AND reference_type='amortization' AND reference_id=item::uuid AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL $$;
 
 -- the amount of a month
 SELECT is(ledger_spread_amount(100, 3, 0, 0), 33.33, 'month 1 of 3');
@@ -84,10 +84,10 @@ SELECT is((SELECT count(*)::int FROM get_monthly_entries('88000000-0000-0000-000
 -- January
 SELECT is((SELECT string_agg(status, ',') FROM run_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-01-01')), 'posted,posted,posted', 'the run posts each item');
 SELECT is(pg_temp.keys('88000000-0000-0000-0000-0000000000f1'), '2026-01@2026-01-31=33.33', 'the entry has the month as its key and the last day as its date');
-SELECT is((SELECT DISTINCT entry_kind FROM journal_entries WHERE reference_type='amortization'), 'recurring', 'the entry kind is recurring');
+SELECT is((SELECT DISTINCT entry_kind FROM journal_entries WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1' AND reference_type='amortization'), 'recurring', 'the entry kind is recurring');
 SELECT is((SELECT count(*)::int FROM run_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-01-01')), 0, 'a second run finds nothing');
 SELECT is((SELECT status FROM run_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-01-01', ARRAY['88000000-0000-0000-0000-0000000000f1']::uuid[])), 'already_posted', 'a run that names a posted item says so');
-SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_type='amortization'), 3, 'one entry for each item');
+SELECT is((SELECT count(*)::int FROM journal_entries WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1' AND reference_type='amortization'), 3, 'one entry for each item');
 SELECT is(pg_temp.bal('2650') || '/' || pg_temp.bal('6020'), '100.00/-100.00', 'the allowance debits the deferred balance and credits the chosen account');
 
 -- February: one bad item
@@ -101,7 +101,7 @@ SELECT is((SELECT string_agg(item_name || ':' || status, ',') FROM run_monthly_e
 -- March is closed
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES ('88000000-0000-0000-0000-0000000000a1', '2026-03-01', '2026-03-31', true, now());
 SELECT is((SELECT string_agg(status, ',') FROM run_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-03-01')), 'closed,closed,closed', 'a closed month lists the items');
-SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_type='amortization' AND reference_key='2026-03'), 0, 'a closed month gets no entry');
+SELECT is((SELECT count(*)::int FROM journal_entries WHERE restaurant_id='88000000-0000-0000-0000-0000000000a1' AND reference_type='amortization' AND reference_key='2026-03'), 0, 'a closed month gets no entry');
 SELECT is((SELECT count(*)::int FROM get_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-03-01') WHERE status='closed'), 3, 'the list shows the closed items');
 SELECT is((SELECT string_agg(status, ',') FROM run_monthly_entries('88000000-0000-0000-0000-0000000000a1', '2026-04-01')), 'posted,posted', 'April posts its own month only');
 SELECT is(pg_temp.keys('88000000-0000-0000-0000-0000000000f3'), '2026-01@2026-01-31=10.00 2026-02@2026-02-28=10.00 2026-04@2026-04-30=10.00', 'March did not move into April');

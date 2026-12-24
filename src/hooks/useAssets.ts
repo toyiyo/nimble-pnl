@@ -239,7 +239,10 @@ export function useAssets(options: UseAssetsOptions = {}) {
       console.error('Error deleting asset:', error);
       toast({
         title: 'Error',
-        description: 'Failed to delete asset. Please try again.',
+        // LG006: the asset has entries in the books. The message tells the user what to do.
+        description: 'code' in error && error.code === 'LG006'
+          ? error.message
+          : 'Failed to delete asset. Please try again.',
         variant: 'destructive',
       });
     },

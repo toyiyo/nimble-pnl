@@ -1,0 +1,762 @@
+-- Package 8, part 2: amortization, landlord allowance, and the monthly run of
+-- depreciation and amortization.
+-- Design: docs/accounting/packages/08-loan-assets.md.
+-- Model: specs/tla/ledger-monthly-run/MonthlyRun.tla.
+
+-- ---------------------------------------------------------------------------
+-- 1. Tables and columns
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.assets
+  ADD COLUMN in_service_date date,
+  ADD COLUMN depreciation_from_month date
+    CHECK (depreciation_from_month = date_trunc('month', depreciation_from_month)::date);
+COMMENT ON COLUMN public.assets.in_service_date IS
+  'First day of use. Depreciation starts in this month. NULL: use purchase_date.';
+COMMENT ON COLUMN public.assets.depreciation_from_month IS
+  'First month that this record can post. Earlier depreciation is already in accumulated_depreciation. NULL: the first month of use.';
+
+-- An older split made a new asset with an amount but with no posted months.
+-- Without this date the monthly run would post the old months again.
+UPDATE public.assets a
+SET depreciation_from_month = (date_trunc('month', a.last_depreciation_date) + interval '1 month')::date
+WHERE a.accumulated_depreciation > 0 AND a.last_depreciation_date IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM public.asset_depreciation_schedule s WHERE s.asset_id = a.id);
+
+CREATE TABLE public.amortization_schedules (
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id     uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  kind              text NOT NULL CHECK (kind IN ('loan_costs', 'franchise_fee', 'landlord_allowance', 'other')),
+  name              text NOT NULL CHECK (btrim(name) <> ''),
+  loan_id           uuid REFERENCES public.loans(id) ON DELETE SET NULL,
+  total_amount      numeric(15,2) NOT NULL CHECK (total_amount > 0),
+  months            integer NOT NULL CHECK (months BETWEEN 1 AND 600),
+  start_month       date NOT NULL CHECK (start_month = date_trunc('month', start_month)::date),
+  last_month        date CHECK (last_month = date_trunc('month', last_month)::date),
+  debit_account_id  uuid NOT NULL,
+  credit_account_id uuid NOT NULL,
+  notes             text,
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  updated_at        timestamptz NOT NULL DEFAULT now(),
+  -- Each month needs one cent or more.
+  CHECK (total_amount >= months * 0.01),
+  FOREIGN KEY (debit_account_id, restaurant_id)  REFERENCES public.chart_of_accounts (id, restaurant_id),
+  FOREIGN KEY (credit_account_id, restaurant_id) REFERENCES public.chart_of_accounts (id, restaurant_id)
+);
+COMMENT ON COLUMN public.amortization_schedules.last_month IS 'The user stopped the schedule after this month.';
+CREATE INDEX idx_amortization_schedules_restaurant ON public.amortization_schedules (restaurant_id);
+CREATE INDEX idx_amortization_schedules_loan ON public.amortization_schedules (loan_id) WHERE loan_id IS NOT NULL;
+
+-- No row, or a NULL month: the cron job does nothing for this restaurant.
+CREATE TABLE public.monthly_entry_settings (
+  restaurant_id   uuid PRIMARY KEY REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  auto_from_month date CHECK (auto_from_month = date_trunc('month', auto_from_month)::date),
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  updated_by      uuid
+);
+
+ALTER TABLE public.amortization_schedules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.monthly_entry_settings ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Members view amortization schedules" ON public.amortization_schedules FOR SELECT TO authenticated
+  USING (public.user_has_capability(restaurant_id, 'view:transactions'));
+CREATE POLICY "Members view monthly entry settings" ON public.monthly_entry_settings FOR SELECT TO authenticated
+  USING (public.user_has_capability(restaurant_id, 'view:assets'));
+REVOKE ALL ON public.amortization_schedules, public.monthly_entry_settings FROM anon;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE
+  ON public.amortization_schedules, public.monthly_entry_settings FROM authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 2. The amount of a month
+-- ---------------------------------------------------------------------------
+
+-- The next monthly amount. The sum of all months is always p_total.
+--   One month left: the full remaining amount.
+--   No edit: the same rounded amount as the months before.
+--   After an edit, a split or an opening amount: the remaining amount, divided
+--   by the months left.
+CREATE FUNCTION public.ledger_spread_amount(
+  p_total numeric, p_months integer, p_posted_months integer, p_posted_amount numeric)
+RETURNS numeric LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT GREATEST(0, LEAST(r.remaining, CASE
+    WHEN p_months - p_posted_months <= 1 THEN r.remaining
+    WHEN p_posted_amount = r.base * p_posted_months THEN r.base
+    ELSE GREATEST(round(r.remaining / (p_months - p_posted_months), 2), 0.01)
+  END))
+  FROM (SELECT round(p_total - p_posted_amount, 2) AS remaining,
+               GREATEST(round(p_total / GREATEST(p_months, 1), 2), 0.01) AS base) r;
+$$;
+
+-- The months with no entry, through p_through. Each amount assumes that the
+-- months before it post first.
+CREATE FUNCTION public.ledger_open_months(
+  p_from date, p_last date, p_posted date[], p_total numeric, p_posted_amount numeric, p_through date)
+RETURNS TABLE (entry_month date, amount numeric)
+LANGUAGE plpgsql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_months integer := (extract(year FROM age(p_last, p_from)) * 12 + extract(month FROM age(p_last, p_from)) + 1)::integer;
+  v_count  integer := cardinality(p_posted);
+  v_sum    numeric := p_posted_amount;
+  v_month  date := p_from;
+BEGIN
+  WHILE v_month <= LEAST(p_last, p_through) LOOP
+    IF NOT v_month = ANY (p_posted) THEN
+      amount := ledger_spread_amount(p_total, v_months, v_count, v_sum);
+      EXIT WHEN amount = 0;
+      entry_month := v_month;
+      RETURN NEXT;
+      v_count := v_count + 1;
+      v_sum := v_sum + amount;
+    END IF;
+    v_month := (v_month + interval '1 month')::date;
+  END LOOP;
+END $$;
+
+-- The posting window of an asset. A schedule row can cover more than one month.
+CREATE FUNCTION public.asset_depreciation_window(
+  p_asset_id uuid, OUT from_month date, OUT last_month date, OUT posted date[])
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT w.from_month, w.last_month, ARRAY(
+    SELECT DISTINCT m::date
+    FROM asset_depreciation_schedule s
+    CROSS JOIN LATERAL generate_series(date_trunc('month', s.period_start_date::timestamp),
+                                       date_trunc('month', s.period_end_date::timestamp), interval '1 month') m
+    WHERE s.asset_id = p_asset_id AND m::date >= w.from_month)
+  FROM (
+    SELECT GREATEST(f.first_month, a.depreciation_from_month) AS from_month,
+           (f.first_month + make_interval(months => a.useful_life_months - 1))::date AS last_month
+    FROM assets a
+    CROSS JOIN LATERAL (SELECT date_trunc('month', COALESCE(a.in_service_date, a.purchase_date)::timestamp)::date AS first_month) f
+    WHERE a.id = p_asset_id) w;
+$$;
+
+-- The same signature as before. The amount is now in whole cents, and the sum
+-- of all months is exact. post_asset_depreciation reads its amount here.
+CREATE OR REPLACE FUNCTION public.calculate_asset_depreciation(
+  p_asset_id uuid, p_period_start date, p_period_end date)
+RETURNS TABLE (
+  monthly_depreciation numeric, months_in_period integer, depreciation_amount numeric,
+  new_accumulated numeric, net_book_value numeric, is_fully_depreciated boolean)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_asset  assets%ROWTYPE;
+  v_window record;
+  v_total  numeric;
+  v_life   integer;
+  v_count  integer;
+  v_months integer;
+  v_sum    numeric;
+BEGIN
+  SELECT * INTO v_asset FROM assets WHERE id = p_asset_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Asset not found'; END IF;
+  PERFORM ledger_assert_access(v_asset.restaurant_id, 'view:assets');
+  IF v_asset.status = 'disposed' THEN
+    RAISE EXCEPTION 'Cannot calculate depreciation for disposed asset';
+  END IF;
+  IF p_period_end < p_period_start THEN
+    RAISE EXCEPTION 'The period end is before the period start';
+  END IF;
+
+  SELECT * INTO v_window FROM asset_depreciation_window(p_asset_id);
+  v_total  := v_asset.purchase_cost - v_asset.salvage_value;
+  v_life   := ((extract(year FROM v_window.last_month) - extract(year FROM v_window.from_month)) * 12
+              + extract(month FROM v_window.last_month) - extract(month FROM v_window.from_month) + 1)::integer;
+  v_count  := cardinality(v_window.posted);
+  v_months := ((extract(year FROM p_period_end) - extract(year FROM p_period_start)) * 12
+              + extract(month FROM p_period_end) - extract(month FROM p_period_start) + 1)::integer;
+  v_sum    := v_asset.accumulated_depreciation;
+  FOR i IN 0 .. v_months - 1 LOOP
+    v_sum := v_sum + ledger_spread_amount(v_total, v_life, v_count + i, v_sum);
+  END LOOP;
+
+  RETURN QUERY SELECT
+    round(v_total / v_asset.useful_life_months, 2), v_months, v_sum - v_asset.accumulated_depreciation,
+    v_sum, v_asset.purchase_cost - v_sum, v_sum >= v_total;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- 3. Guards on the equipment list
+-- ---------------------------------------------------------------------------
+
+-- A purchase goes to the asset account, never to accumulated depreciation.
+-- The check reads only the accounts that change, so old rows can still change.
+CREATE FUNCTION public.assets_check_accounts()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  IF NEW.asset_account_id IS NOT NULL
+     AND (TG_OP = 'INSERT' OR NEW.asset_account_id IS DISTINCT FROM OLD.asset_account_id) THEN
+    PERFORM ledger_check_account(NEW.restaurant_id, NEW.asset_account_id, ARRAY['asset'], 'the asset cost');
+  END IF;
+  IF NEW.depreciation_expense_account_id IS NOT NULL
+     AND (TG_OP = 'INSERT' OR NEW.depreciation_expense_account_id IS DISTINCT FROM OLD.depreciation_expense_account_id) THEN
+    PERFORM ledger_check_account(NEW.restaurant_id, NEW.depreciation_expense_account_id, ARRAY['expense'], 'the depreciation expense');
+  END IF;
+  IF NEW.accumulated_depreciation_account_id IS NOT NULL
+     AND (TG_OP = 'INSERT' OR NEW.accumulated_depreciation_account_id IS DISTINCT FROM OLD.accumulated_depreciation_account_id)
+     AND NOT EXISTS (
+       SELECT 1 FROM chart_of_accounts
+       WHERE id = NEW.accumulated_depreciation_account_id AND restaurant_id = NEW.restaurant_id
+         AND is_active AND account_subtype = 'accumulated_depreciation') THEN
+    RAISE EXCEPTION 'The accumulated depreciation account is not correct' USING ERRCODE = 'LG004';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER assets_check_accounts
+  BEFORE INSERT OR UPDATE OF asset_account_id, accumulated_depreciation_account_id, depreciation_expense_account_id
+  ON public.assets FOR EACH ROW EXECUTE FUNCTION public.assets_check_accounts();
+
+-- The entries stay in the books. A deleted asset would leave them with no source.
+CREATE FUNCTION public.assets_keep_posted()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  -- The restaurant row is gone when the delete comes from the restaurant.
+  IF EXISTS (SELECT 1 FROM restaurants WHERE id = OLD.restaurant_id) AND (
+       EXISTS (SELECT 1 FROM asset_depreciation_schedule WHERE asset_id = OLD.id)
+    OR EXISTS (SELECT 1 FROM asset_purchases p JOIN journal_entries e ON e.id = p.journal_entry_id
+               WHERE p.asset_id = OLD.id AND e.reversed_by_entry_id IS NULL)) THEN
+    RAISE EXCEPTION 'This asset has entries in the books. Dispose of it instead' USING ERRCODE = 'LG006';
+  END IF;
+  RETURN OLD;
+END $$;
+CREATE TRIGGER assets_keep_posted
+  BEFORE DELETE ON public.assets FOR EACH ROW EXECUTE FUNCTION public.assets_keep_posted();
+
+-- A reversal from any screen opens the month again.
+CREATE FUNCTION public.asset_depreciation_reversed()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  WITH gone AS (
+    DELETE FROM asset_depreciation_schedule WHERE journal_entry_id = NEW.id
+    RETURNING asset_id, depreciation_amount
+  )
+  UPDATE assets a SET
+    accumulated_depreciation = GREATEST(0, a.accumulated_depreciation - g.amount),
+    status = CASE WHEN a.status = 'fully_depreciated' THEN 'active' ELSE a.status END,
+    last_depreciation_date = (
+      SELECT max(s.period_end_date) FROM asset_depreciation_schedule s
+      WHERE s.asset_id = a.id AND s.journal_entry_id IS DISTINCT FROM NEW.id)
+  FROM (SELECT asset_id, sum(depreciation_amount) AS amount FROM gone GROUP BY asset_id) g
+  WHERE a.id = g.asset_id;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER journal_entries_depreciation_reversed
+  AFTER UPDATE OF reversed_by_entry_id ON public.journal_entries
+  FOR EACH ROW
+  WHEN (NEW.reference_type = 'asset_depreciation'
+        AND OLD.reversed_by_entry_id IS NULL AND NEW.reversed_by_entry_id IS NOT NULL)
+  EXECUTE FUNCTION public.asset_depreciation_reversed();
+
+-- Set the start of depreciation, before the first entry.
+--   p_in_service_date: the first day of use. NULL: the purchase date.
+--   p_from_month and p_accumulated: for an asset from before the books. The
+--   opening balance has the amount p_accumulated for the earlier months.
+CREATE FUNCTION public.set_asset_depreciation_basis(
+  p_asset_id uuid, p_from_month date, p_accumulated numeric, p_in_service_date date DEFAULT NULL)
+RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_asset assets%ROWTYPE;
+  v_first date;
+  v_from  date := date_trunc('month', p_from_month::timestamp)::date;
+  v_last  date;
+BEGIN
+  SELECT * INTO v_asset FROM assets WHERE id = p_asset_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Asset not found'; END IF;
+  PERFORM ledger_assert_access(v_asset.restaurant_id, 'edit:assets');
+  SELECT * INTO v_asset FROM assets WHERE id = p_asset_id FOR UPDATE;
+  IF EXISTS (SELECT 1 FROM asset_depreciation_schedule WHERE asset_id = p_asset_id) THEN
+    RAISE EXCEPTION 'This asset has posted months. Reverse them first' USING ERRCODE = 'LG006';
+  END IF;
+  v_first := date_trunc('month', COALESCE(p_in_service_date, v_asset.purchase_date)::timestamp)::date;
+  IF p_accumulated > 0 AND (v_from IS NULL OR v_from <= v_first) THEN
+    RAISE EXCEPTION 'Select a first month after the month of first use' USING ERRCODE = 'LG001';
+  END IF;
+  IF p_accumulated IS NULL OR p_accumulated < 0
+     OR p_accumulated > v_asset.purchase_cost - v_asset.salvage_value THEN
+    RAISE EXCEPTION 'The earlier depreciation must be between zero and the cost less the salvage value'
+      USING ERRCODE = 'LG001';
+  END IF;
+  v_last := (v_first + make_interval(months => v_asset.useful_life_months - 1))::date;
+  IF v_from > v_last AND p_accumulated < v_asset.purchase_cost - v_asset.salvage_value THEN
+    RAISE EXCEPTION 'The useful life ends in %. Change the useful life first', to_char(v_last, 'YYYY-MM')
+      USING ERRCODE = 'LG001';
+  END IF;
+  UPDATE assets SET
+    in_service_date = p_in_service_date,
+    depreciation_from_month = v_from,
+    accumulated_depreciation = p_accumulated,
+    status = CASE WHEN p_accumulated = purchase_cost - salvage_value
+      THEN 'fully_depreciated'::asset_status_enum ELSE 'active'::asset_status_enum END
+  WHERE id = p_asset_id AND status <> 'disposed';
+END $$;
+
+-- The split keeps the total cost, salvage value and depreciation of the two
+-- parts equal to the original. The new part starts after the posted months.
+CREATE OR REPLACE FUNCTION public.split_asset(p_asset_id uuid, p_split_quantity integer, p_restaurant_id uuid)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_asset        assets%ROWTYPE;
+  v_new_id       uuid;
+  v_accumulated  numeric;
+  v_salvage      numeric;
+  v_last         date;
+BEGIN
+  SELECT * INTO v_asset FROM assets WHERE id = p_asset_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Asset not found'; END IF;
+  IF v_asset.restaurant_id IS DISTINCT FROM p_restaurant_id THEN
+    RAISE EXCEPTION 'Asset does not belong to this restaurant';
+  END IF;
+  PERFORM ledger_assert_access(p_restaurant_id, 'edit:assets');
+  SELECT * INTO v_asset FROM assets WHERE id = p_asset_id FOR UPDATE;
+
+  IF v_asset.status = 'disposed' THEN RAISE EXCEPTION 'Cannot split a disposed asset'; END IF;
+  IF p_split_quantity IS NULL OR p_split_quantity < 1 THEN
+    RAISE EXCEPTION 'Split quantity must be at least 1';
+  END IF;
+  IF p_split_quantity >= v_asset.quantity THEN
+    RAISE EXCEPTION 'Split quantity must be less than total quantity (%)', v_asset.quantity;
+  END IF;
+
+  v_accumulated := round(v_asset.accumulated_depreciation * p_split_quantity / v_asset.quantity, 2);
+  v_salvage     := round(v_asset.salvage_value * p_split_quantity / v_asset.quantity, 2);
+  -- The latest posted month. last_depreciation_date is the last month that the
+  -- user posted, and that can be an earlier month after a reversal.
+  SELECT GREATEST(max(period_end_date), v_asset.last_depreciation_date) INTO v_last
+  FROM asset_depreciation_schedule WHERE asset_id = p_asset_id;
+
+  UPDATE assets SET
+    quantity = v_asset.quantity - p_split_quantity,
+    salvage_value = v_asset.salvage_value - v_salvage,
+    accumulated_depreciation = v_asset.accumulated_depreciation - v_accumulated
+  WHERE id = p_asset_id;
+
+  INSERT INTO assets (
+    restaurant_id, name, description, category, serial_number, purchase_date, in_service_date,
+    unit_cost, quantity, purchase_cost, salvage_value, useful_life_months, location_id,
+    asset_account_id, accumulated_depreciation_account_id, depreciation_expense_account_id,
+    accumulated_depreciation, last_depreciation_date, depreciation_from_month, status, notes)
+  VALUES (
+    v_asset.restaurant_id, v_asset.name || ' (split)', v_asset.description, v_asset.category, NULL,
+    v_asset.purchase_date, v_asset.in_service_date, v_asset.unit_cost, p_split_quantity,
+    v_asset.unit_cost * p_split_quantity, v_salvage, v_asset.useful_life_months, v_asset.location_id,
+    v_asset.asset_account_id, v_asset.accumulated_depreciation_account_id, v_asset.depreciation_expense_account_id,
+    v_accumulated, v_last,
+    COALESCE((date_trunc('month', v_last::timestamp) + interval '1 month')::date,
+             v_asset.depreciation_from_month),
+    v_asset.status, 'Split from asset: ' || v_asset.name)
+  RETURNING id INTO v_new_id;
+  RETURN v_new_id;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- 4. Schedules
+-- ---------------------------------------------------------------------------
+
+-- The user chooses both accounts. For amortization, an empty account uses the
+-- role of the restaurant. The tax treatment is not a decision of this code.
+CREATE FUNCTION public.save_amortization_schedule(p_restaurant_id uuid, p_schedule jsonb)
+RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_new amortization_schedules%ROWTYPE;
+  v_old amortization_schedules%ROWTYPE;
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'edit:transactions');
+  v_new := jsonb_populate_record(NULL::amortization_schedules, p_schedule);
+  v_new.id := COALESCE(v_new.id, gen_random_uuid());
+  v_new.start_month := date_trunc('month', v_new.start_month::timestamp)::date;
+  IF v_new.kind <> 'landlord_allowance' THEN
+    v_new.debit_account_id := COALESCE(v_new.debit_account_id,
+      get_ledger_account(p_restaurant_id, 'amortization_expense'));
+    v_new.credit_account_id := COALESCE(v_new.credit_account_id,
+      get_ledger_account(p_restaurant_id, 'accumulated_amortization'));
+  END IF;
+  IF v_new.debit_account_id IS NULL OR v_new.credit_account_id IS NULL THEN
+    RAISE EXCEPTION 'Select both accounts' USING ERRCODE = 'LG007';
+  END IF;
+  IF v_new.debit_account_id = v_new.credit_account_id THEN
+    RAISE EXCEPTION 'The two accounts must be different' USING ERRCODE = 'LG001';
+  END IF;
+  IF (SELECT count(*) FROM chart_of_accounts
+      WHERE id IN (v_new.debit_account_id, v_new.credit_account_id)
+        AND restaurant_id = p_restaurant_id AND is_active) <> 2 THEN
+    RAISE EXCEPTION 'Category not found or inactive' USING ERRCODE = 'LG004';
+  END IF;
+  IF v_new.loan_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM loans WHERE id = v_new.loan_id AND restaurant_id = p_restaurant_id) THEN
+    RAISE EXCEPTION 'Loan not found';
+  END IF;
+
+  SELECT * INTO v_old FROM amortization_schedules WHERE id = v_new.id FOR UPDATE;
+  IF v_old.id IS NOT NULL THEN
+    IF v_old.restaurant_id <> p_restaurant_id THEN RAISE EXCEPTION 'Schedule not found'; END IF;
+    IF (v_old.kind, v_old.total_amount, v_old.months, v_old.start_month, v_old.debit_account_id, v_old.credit_account_id)
+       IS DISTINCT FROM
+       (v_new.kind, v_new.total_amount, v_new.months, v_new.start_month, v_new.debit_account_id, v_new.credit_account_id)
+       AND EXISTS (
+         SELECT 1 FROM journal_entries
+         WHERE restaurant_id = p_restaurant_id AND reference_type = 'amortization' AND reference_id = v_old.id
+           AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL) THEN
+      RAISE EXCEPTION 'This schedule has entries. Stop it and make a new one' USING ERRCODE = 'LG006';
+    END IF;
+  END IF;
+
+  INSERT INTO amortization_schedules AS s (
+    id, restaurant_id, kind, name, loan_id, total_amount, months, start_month,
+    debit_account_id, credit_account_id, notes)
+  VALUES (
+    v_new.id, p_restaurant_id, v_new.kind, btrim(v_new.name), v_new.loan_id, v_new.total_amount, v_new.months,
+    v_new.start_month, v_new.debit_account_id, v_new.credit_account_id, v_new.notes)
+  ON CONFLICT (id) DO UPDATE SET
+    kind = EXCLUDED.kind, name = EXCLUDED.name, loan_id = EXCLUDED.loan_id, total_amount = EXCLUDED.total_amount,
+    months = EXCLUDED.months, start_month = EXCLUDED.start_month, debit_account_id = EXCLUDED.debit_account_id,
+    credit_account_id = EXCLUDED.credit_account_id, notes = EXCLUDED.notes, updated_at = now()
+  WHERE s.restaurant_id = p_restaurant_id;
+
+  PERFORM log_ledger_event(p_restaurant_id, 'saved', 'amortization_schedule', v_new.id,
+    CASE WHEN v_old.id IS NOT NULL THEN to_jsonb(v_old) END, p_schedule);
+  RETURN v_new.id;
+END $$;
+
+-- No month after p_last_month posts. NULL starts the schedule again.
+CREATE FUNCTION public.stop_amortization_schedule(p_schedule_id uuid, p_last_month date)
+RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_restaurant uuid;
+BEGIN
+  SELECT restaurant_id INTO v_restaurant FROM amortization_schedules WHERE id = p_schedule_id;
+  IF v_restaurant IS NULL THEN RAISE EXCEPTION 'Schedule not found'; END IF;
+  PERFORM ledger_assert_access(v_restaurant, 'edit:transactions');
+  UPDATE amortization_schedules
+  SET last_month = date_trunc('month', p_last_month::timestamp)::date, updated_at = now()
+  WHERE id = p_schedule_id;
+  PERFORM log_ledger_event(v_restaurant, 'stopped', 'amortization_schedule', p_schedule_id, NULL,
+    jsonb_build_object('last_month', p_last_month));
+END $$;
+
+CREATE FUNCTION public.get_amortization_schedules(p_restaurant_id uuid)
+RETURNS TABLE (
+  schedule_id uuid, kind text, name text, loan_id uuid, total_amount numeric, months integer, start_month date,
+  last_month date, debit_account_id uuid, credit_account_id uuid, notes text,
+  posted_months integer, posted_amount numeric, remaining_amount numeric)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+#variable_conflict use_column
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
+  RETURN QUERY
+  SELECT s.id, s.kind, s.name, s.loan_id, s.total_amount, s.months, s.start_month, s.last_month,
+         s.debit_account_id, s.credit_account_id, s.notes, p.n, p.amt, s.total_amount - p.amt
+  FROM amortization_schedules s
+  CROSS JOIN LATERAL (
+    SELECT count(*)::integer AS n, COALESCE(sum(e.total_debit), 0) AS amt FROM journal_entries e
+    WHERE e.restaurant_id = p_restaurant_id AND e.reference_type = 'amortization' AND e.reference_id = s.id
+      AND e.reversed_by_entry_id IS NULL AND e.reverses_entry_id IS NULL) p
+  WHERE s.restaurant_id = p_restaurant_id
+  ORDER BY s.start_month, s.name, s.id;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- 5. The list and the run
+-- ---------------------------------------------------------------------------
+
+-- Each asset or schedule and month that has no entry. It does not check the
+-- access: only functions that did the check call it.
+CREATE FUNCTION public.ledger_open_monthly_items(p_restaurant_id uuid, p_through_month date)
+RETURNS TABLE (item_type text, item_id uuid, item_name text, entry_month date, amount numeric,
+               status text, message text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+#variable_conflict use_column
+DECLARE
+  v_through date := date_trunc('month', p_through_month::timestamp)::date;
+BEGIN
+  RETURN QUERY
+  WITH items AS (
+    SELECT 'asset' AS item_type, a.id, a.name, m.entry_month, m.amount,
+           a.depreciation_expense_account_id IS NOT NULL
+             AND a.accumulated_depreciation_account_id IS NOT NULL AS ready
+    FROM assets a
+    CROSS JOIN LATERAL asset_depreciation_window(a.id) w
+    CROSS JOIN LATERAL ledger_open_months(w.from_month, w.last_month, w.posted,
+      a.purchase_cost - a.salvage_value, a.accumulated_depreciation, v_through) m
+    WHERE a.restaurant_id = p_restaurant_id AND a.status = 'active'
+    UNION ALL
+    SELECT 'schedule', s.id, s.name, m.entry_month, m.amount, true
+    FROM amortization_schedules s
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(array_agg(to_date(e.reference_key, 'YYYY-MM')), '{}') AS posted,
+             COALESCE(sum(e.total_debit), 0) AS amt
+      FROM journal_entries e
+      WHERE e.restaurant_id = p_restaurant_id AND e.reference_type = 'amortization' AND e.reference_id = s.id
+        AND e.reversed_by_entry_id IS NULL AND e.reverses_entry_id IS NULL) p
+    CROSS JOIN LATERAL ledger_open_months(s.start_month,
+      (s.start_month + make_interval(months => s.months - 1))::date, p.posted,
+      s.total_amount, p.amt, LEAST(v_through, s.last_month)) m
+    WHERE s.restaurant_id = p_restaurant_id
+  )
+  SELECT i.item_type, i.id, i.name, i.entry_month, i.amount,
+         CASE WHEN NOT i.ready THEN 'not_ready' WHEN c.is_closed THEN 'closed' ELSE 'due' END,
+         CASE WHEN NOT i.ready THEN 'Set the depreciation accounts of this asset'
+              WHEN c.is_closed THEN 'This month is closed' END
+  FROM items i
+  CROSS JOIN LATERAL (
+    SELECT EXISTS (
+      SELECT 1 FROM fiscal_periods f
+      WHERE f.restaurant_id = p_restaurant_id AND f.is_closed
+        AND (i.entry_month + interval '1 month - 1 day')::date BETWEEN f.period_start AND f.period_end) AS is_closed) c
+  ORDER BY i.entry_month, i.item_type, i.name, i.id;
+END $$;
+
+-- The default is the last complete month of the restaurant.
+CREATE FUNCTION public.get_monthly_entries(p_restaurant_id uuid, p_through_month date DEFAULT NULL)
+RETURNS TABLE (item_type text, item_id uuid, item_name text, entry_month date, amount numeric,
+               status text, message text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'view:assets');
+  RETURN QUERY SELECT * FROM ledger_open_monthly_items(p_restaurant_id, COALESCE(p_through_month, (
+    SELECT (date_trunc('month', now() AT TIME ZONE r.timezone) - interval '1 month')::date
+    FROM restaurants r WHERE r.id = p_restaurant_id)));
+END $$;
+
+-- The step of the month-end close. Package 6 calls it and does the access check.
+CREATE OR REPLACE FUNCTION public.ledger_close_check_depreciation(p_restaurant_id uuid, p_start date, p_end date)
+RETURNS TABLE (check_key text, status text, count integer, detail text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+#variable_conflict use_column
+DECLARE
+  v_open integer;
+  v_any  boolean;
+BEGIN
+  SELECT count(*)::integer INTO v_open
+  FROM ledger_open_monthly_items(p_restaurant_id, p_start) i
+  WHERE i.entry_month BETWEEN p_start AND p_end;
+  SELECT EXISTS (
+    SELECT 1 FROM assets a
+    WHERE a.restaurant_id = p_restaurant_id AND a.status <> 'disposed'
+      AND date_trunc('month', COALESCE(a.in_service_date, a.purchase_date)::timestamp) <= p_start
+    UNION ALL
+    SELECT 1 FROM amortization_schedules s WHERE s.restaurant_id = p_restaurant_id AND s.start_month <= p_start
+  ) INTO v_any;
+  RETURN QUERY SELECT 'depreciation',
+    CASE WHEN v_open > 0 THEN 'open' WHEN v_any THEN 'ok' ELSE 'not_applicable' END,
+    v_open,
+    CASE WHEN v_open = 1 THEN '1 asset or schedule has no entry for ' || to_char(p_start, 'YYYY-MM') || '.'
+         WHEN v_open > 1 THEN v_open || ' assets or schedules have no entry for ' || to_char(p_start, 'YYYY-MM') || '.'
+         WHEN v_any THEN 'Each asset and schedule has its entry for ' || to_char(p_start, 'YYYY-MM') || '.'
+         ELSE 'No asset and no schedule needs an entry for ' || to_char(p_start, 'YYYY-MM') || '.' END;
+END $$;
+
+-- Post some months of one restaurant in one transaction. Clients cannot call
+-- this. The model shows why the order of the steps matters:
+--   1. Lock ALL source rows in id order, before the first period lock.
+--   2. Take the shared period lock.
+--   3. Read the list again. The rows cannot change now.
+--   4. Post each item in its own subtransaction.
+--   5. Refresh the account balances one time.
+CREATE FUNCTION public.ledger_post_months(
+  p_restaurant_id uuid, p_months date[], p_items uuid[] DEFAULT NULL, p_entry_date date DEFAULT NULL)
+RETURNS TABLE (item_type text, item_id uuid, item_name text, entry_month date, amount numeric,
+               status text, journal_entry_id uuid, message text)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+#variable_conflict use_column
+DECLARE
+  v_source   text := CASE WHEN auth.uid() IS NULL THEN 'system' ELSE 'user' END;
+  v_month    date;
+  v_end      date;
+  v_date     date;
+  v_row      record;
+  v_schedule amortization_schedules%ROWTYPE;
+  v_entries  uuid[] := '{}';
+  v_accounts uuid[];
+  v_code     text;
+  -- The items of the first read. A different run can post some of them while
+  -- this run waits for the row locks.
+  v_wanted   uuid[] := p_items;
+BEGIN
+  IF v_wanted IS NULL THEN
+    SELECT array_agg(DISTINCT m.item_id) INTO v_wanted
+    FROM ledger_open_monthly_items(p_restaurant_id, (SELECT max(x) FROM unnest(p_months) x)) m
+    WHERE m.entry_month = ANY (p_months);
+  END IF;
+  IF v_wanted IS NULL THEN RETURN; END IF;
+
+  PERFORM 1 FROM assets a WHERE a.restaurant_id = p_restaurant_id AND a.id = ANY (v_wanted) ORDER BY a.id FOR UPDATE;
+  PERFORM 1 FROM amortization_schedules s
+  WHERE s.restaurant_id = p_restaurant_id AND s.id = ANY (v_wanted) ORDER BY s.id FOR UPDATE;
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('ledger_period:' || p_restaurant_id, 0));
+
+  FOR v_month IN SELECT DISTINCT x FROM unnest(p_months) x ORDER BY x LOOP
+    v_end := (v_month + interval '1 month - 1 day')::date;
+    FOR v_row IN
+      SELECT k.kind, k.id, k.name, m.amount, m.status, m.message
+      FROM (
+        SELECT 'asset' AS kind, a.id, a.name FROM assets a
+        WHERE a.restaurant_id = p_restaurant_id AND a.id = ANY (v_wanted)
+        UNION ALL
+        SELECT 'schedule', s.id, s.name FROM amortization_schedules s
+        WHERE s.restaurant_id = p_restaurant_id AND s.id = ANY (v_wanted)
+      ) k
+      LEFT JOIN ledger_open_monthly_items(p_restaurant_id, v_month) m ON m.item_id = k.id AND m.entry_month = v_month
+      -- Without named items, an item with nothing to post is not a result.
+      WHERE p_items IS NOT NULL OR m.item_id IS NOT NULL
+      ORDER BY k.kind, k.name, k.id
+    LOOP
+      item_type := v_row.kind;  item_id := v_row.id;  item_name := v_row.name;  entry_month := v_month;
+      amount := v_row.amount;   status := v_row.status;  message := v_row.message;  journal_entry_id := NULL;
+
+      IF v_row.status IS NULL THEN
+        SELECT e.id, e.total_debit INTO journal_entry_id, amount FROM journal_entries e
+        WHERE e.restaurant_id = p_restaurant_id AND e.reference_id = v_row.id
+          AND e.reference_type = CASE v_row.kind WHEN 'asset' THEN 'asset_depreciation' ELSE 'amortization' END
+          AND e.reference_key = to_char(v_month, 'YYYY-MM')
+          AND e.reversed_by_entry_id IS NULL AND e.reverses_entry_id IS NULL;
+        status := CASE WHEN journal_entry_id IS NULL THEN 'not_ready' ELSE 'already_posted' END;
+        message := CASE WHEN journal_entry_id IS NULL THEN 'Nothing to post for this month' END;
+      ELSIF v_row.status = 'due' OR (v_row.status = 'closed' AND p_entry_date IS NOT NULL) THEN
+        -- Only the user moves a closed month to a different date.
+        v_date := CASE WHEN v_row.status = 'closed' THEN p_entry_date ELSE v_end END;
+        BEGIN
+          IF v_row.kind = 'asset' THEN
+            journal_entry_id := post_asset_depreciation(v_row.id, v_month, v_end, v_date, v_source, true);
+          ELSE
+            SELECT * INTO v_schedule FROM amortization_schedules s WHERE s.id = v_row.id;
+            journal_entry_id := post_journal_entry(
+              p_restaurant_id, v_date, v_schedule.name || ' (' || to_char(v_month, 'YYYY-MM') || ')',
+              jsonb_build_array(
+                jsonb_build_object('account_id', v_schedule.debit_account_id, 'debit', v_row.amount, 'credit', 0,
+                                   'description', v_schedule.name,
+                                   'segment_id', resolve_segment(p_restaurant_id, v_schedule.debit_account_id)),
+                jsonb_build_object('account_id', v_schedule.credit_account_id, 'debit', 0, 'credit', v_row.amount,
+                                   'description', v_schedule.name,
+                                   'segment_id', resolve_segment(p_restaurant_id, v_schedule.credit_account_id))),
+              'amortization', v_row.id, to_char(v_month, 'YYYY-MM'), v_source, 'recurring', true);
+          END IF;
+          v_entries := v_entries || journal_entry_id;
+          status := 'posted';
+          message := NULL;
+        EXCEPTION WHEN OTHERS THEN
+          -- One failed item does not stop the others.
+          GET STACKED DIAGNOSTICS v_code = RETURNED_SQLSTATE, message = MESSAGE_TEXT;
+          status := CASE v_code WHEN 'LG002' THEN 'closed' WHEN 'LG005' THEN 'already_posted' ELSE 'failed' END;
+          journal_entry_id := NULL;
+        END;
+      END IF;
+      RETURN NEXT;
+    END LOOP;
+  END LOOP;
+
+  SELECT array_agg(DISTINCT l.account_id) INTO v_accounts
+  FROM journal_entry_lines l WHERE l.journal_entry_id = ANY (v_entries);
+  IF v_accounts IS NOT NULL THEN
+    PERFORM ledger_refresh_balances(v_accounts);
+  END IF;
+END $$;
+
+-- The user posts one month. p_items: only these items. p_entry_date: the date
+-- in an open month that the user chose for items of a closed month.
+CREATE FUNCTION public.run_monthly_entries(
+  p_restaurant_id uuid, p_month date, p_items uuid[] DEFAULT NULL, p_entry_date date DEFAULT NULL)
+RETURNS TABLE (item_type text, item_id uuid, item_name text, entry_month date, amount numeric,
+               status text, journal_entry_id uuid, message text)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_month   date := date_trunc('month', p_month::timestamp)::date;
+  v_current date;
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'edit:assets');
+  PERFORM ledger_assert_access(p_restaurant_id, 'edit:transactions');
+  SELECT date_trunc('month', now() AT TIME ZONE r.timezone)::date INTO v_current
+  FROM restaurants r WHERE r.id = p_restaurant_id;
+  IF v_month IS NULL OR v_month > v_current THEN
+    RAISE EXCEPTION 'Select the current month or an earlier month' USING ERRCODE = 'LG001';
+  END IF;
+  IF p_entry_date IS NOT NULL THEN
+    IF p_items IS NULL THEN
+      RAISE EXCEPTION 'Select the items that use a different date' USING ERRCODE = 'LG001';
+    END IF;
+    IF p_entry_date < v_month OR p_entry_date >= (v_current + interval '1 month')::date THEN
+      RAISE EXCEPTION 'Select a date after the closed month and not after the current month' USING ERRCODE = 'LG001';
+    END IF;
+  END IF;
+  RETURN QUERY SELECT * FROM ledger_post_months(p_restaurant_id, ARRAY[v_month], p_items, p_entry_date);
+END $$;
+
+-- p_from_month: the first month that the cron job can post. NULL turns it off.
+CREATE FUNCTION public.set_monthly_entries_auto(p_restaurant_id uuid, p_from_month date)
+RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_month date := date_trunc('month', p_from_month::timestamp)::date;
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'edit:assets');
+  PERFORM ledger_assert_access(p_restaurant_id, 'edit:transactions');
+  INSERT INTO monthly_entry_settings (restaurant_id, auto_from_month, updated_at, updated_by)
+  VALUES (p_restaurant_id, v_month, now(), auth.uid())
+  ON CONFLICT (restaurant_id) DO UPDATE
+  SET auto_from_month = EXCLUDED.auto_from_month, updated_at = now(), updated_by = auth.uid();
+  PERFORM log_ledger_event(p_restaurant_id, 'saved', 'monthly_entry_settings', p_restaurant_id, NULL,
+    jsonb_build_object('auto_from_month', v_month));
+END $$;
+
+-- The cron job. It finds each open month again on each run, so a missed day or
+-- a failed item needs no other step.
+CREATE FUNCTION public.run_all_monthly_entries()
+RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_setting record;
+  v_months  date[];
+  v_posted  integer := 0;
+  v_count   integer;
+BEGIN
+  FOR v_setting IN
+    SELECT restaurant_id, auto_from_month FROM monthly_entry_settings
+    WHERE auto_from_month IS NOT NULL ORDER BY restaurant_id
+  LOOP
+    BEGIN
+      SELECT array_agg(DISTINCT m.entry_month) INTO v_months
+      FROM get_monthly_entries(v_setting.restaurant_id) m
+      WHERE m.status = 'due' AND m.entry_month >= v_setting.auto_from_month;
+      IF v_months IS NOT NULL THEN
+        SELECT count(*) FILTER (WHERE p.status = 'posted') INTO v_count
+        FROM ledger_post_months(v_setting.restaurant_id, v_months) p;
+        v_posted := v_posted + v_count;
+      END IF;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'Monthly entries failed for restaurant %: %', v_setting.restaurant_id, SQLERRM;
+    END;
+  END LOOP;
+  RETURN v_posted;
+END $$;
+
+DO $$
+DECLARE f regprocedure;
+BEGIN
+  FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
+           WHERE p.pronamespace = 'public'::regnamespace
+             AND p.proname IN ('ledger_spread_amount', 'ledger_open_months', 'asset_depreciation_window',
+               'ledger_open_monthly_items', 'ledger_post_months',
+               'ledger_close_check_depreciation', 'run_all_monthly_entries', 'assets_check_accounts', 'assets_keep_posted',
+               'asset_depreciation_reversed')
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f);
+  END LOOP;
+  FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
+           WHERE p.pronamespace = 'public'::regnamespace
+             AND p.proname IN ('calculate_asset_depreciation', 'split_asset', 'set_asset_depreciation_basis',
+               'save_amortization_schedule', 'stop_amortization_schedule', 'get_amortization_schedules',
+               'get_monthly_entries', 'run_monthly_entries', 'set_monthly_entries_auto')
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon', f);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated, service_role', f);
+  END LOOP;
+END $$;
+
+DO $$
+BEGIN
+  PERFORM cron.unschedule('monthly-depreciation-and-amortization');
+EXCEPTION WHEN OTHERS THEN
+  -- The job does not exist yet (first run of this migration).
+  NULL;
+END $$;
+SELECT cron.schedule(
+  'monthly-depreciation-and-amortization',
+  '40 9 * * *',
+  $$SELECT public.run_all_monthly_entries();$$
+);

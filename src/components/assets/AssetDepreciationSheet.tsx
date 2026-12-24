@@ -36,6 +36,8 @@ import {
 import { useAssetDepreciation } from '@/hooks/useAssetDepreciation';
 import type { Asset, DepreciationCalculation } from '@/types/assets';
 import { formatAssetCurrency } from '@/types/assets';
+import { DepreciationStartForm } from '@/components/assets/DepreciationStartForm';
+import { formatDay, formatMonth } from '@/lib/monthlyEntries';
 
 interface AssetDepreciationSheetProps {
   open: boolean;
@@ -43,25 +45,8 @@ interface AssetDepreciationSheetProps {
   asset: Asset | null;
 }
 
-function formatDate(dateStr: string | null): string {
-  if (!dateStr) return '-';
-  return new Date(dateStr).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-}
-
 function formatPeriod(start: string, end: string): string {
-  const startDate = new Date(start);
-  const endDate = new Date(end);
-
-  // If same month, just show "Jan 2024"
-  if (startDate.getMonth() === endDate.getMonth() && startDate.getFullYear() === endDate.getFullYear()) {
-    return startDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-  }
-
-  return `${startDate.toLocaleDateString('en-US', { month: 'short' })} - ${endDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`;
+  return start.slice(0, 7) === end.slice(0, 7) ? formatMonth(start) : `${formatMonth(start)} - ${formatMonth(end)}`;
 }
 
 export function AssetDepreciationSheet({
@@ -195,7 +180,7 @@ export function AssetDepreciationSheet({
             {lastDepreciationDate && (
               <div className="flex items-center justify-between text-xs">
                 <span className="text-muted-foreground">Last Depreciation</span>
-                <span>{formatDate(lastDepreciationDate)}</span>
+                <span>{formatDay(lastDepreciationDate)}</span>
               </div>
             )}
           </div>
@@ -230,6 +215,10 @@ export function AssetDepreciationSheet({
                 accounts in the asset's settings before posting depreciation.
               </AlertDescription>
             </Alert>
+          )}
+
+          {canDepreciate && !isLoadingHistory && history.length === 0 && (
+            <DepreciationStartForm key={asset.id} asset={asset} />
           )}
 
           {/* Depreciation Form */}

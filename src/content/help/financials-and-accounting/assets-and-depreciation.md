@@ -103,6 +103,34 @@ Depreciation can only be posted for assets with a status of **Active**.
 
 After posting, the entry appears in the **Depreciation History** table at the bottom of the panel, including the period, the amount, the resulting net book value, and the linked journal entry number.
 
+## Post depreciation each month
+
+1. Open the **Monthly entries** tab.
+2. **Months to post** shows each complete month that has no entry.
+3. Click **Post** for a month. Each asset and schedule posts one time.
+4. To post without a click, select the first month and turn on **Post each month automatically**.
+
+If a month is closed, no entry posts. Click **Select a date** to post it in an open month, or open the month again.
+
+For equipment from before your books, open **Run Depreciation** and fill in **Start of depreciation** before the first entry.
+
+## Track a loan
+
+1. Open the **Loans** tab and click **Add loan**. Type the lender, the start date and the rate. Select the accounts.
+2. If the lender paid vendors directly, click **Record a draw**. Select the equipment or account for each amount.
+3. When a payment arrives, it shows under **Payments to split**. Click **Split**.
+4. Check the interest and the principal. If you have the lender's statement, type its amounts. The statement is correct.
+
+Only the interest goes on the profit and loss statement. The principal lowers the loan balance.
+
+## Spread a cost or a landlord allowance
+
+In the **Monthly entries** tab, add a schedule for loan costs, a franchise fee, a landlord allowance or another cost. Your tax preparer decides how to treat a landlord allowance.
+
+## Correct a purchase in accumulated depreciation
+
+Open the **Review** tab. It lists purchases that have an accumulated depreciation category. Click **Move to** to use the equipment account.
+
 ## Dispose of an asset
 
 Use disposal to record that an asset has been sold, scrapped, or otherwise retired. Disposed assets remain in the system for historical reference but can no longer be depreciated.
@@ -117,7 +145,7 @@ Use disposal to record that an asset has been sold, scrapped, or otherwise retir
 
 ## Delete an asset record
 
-Deleting an asset permanently removes it along with all its photos and depreciation history.
+Deleting an asset permanently removes it along with all its photos. An asset that has entries in the books cannot be deleted. Dispose of it instead.
 
 1. In the asset's three-dot menu, select **Delete**.
 2. A confirmation dialog appears warning that this cannot be undone.

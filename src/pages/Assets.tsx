@@ -30,7 +30,12 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import { useAssets } from '@/hooks/useAssets';
-import { useAssetsPendingDepreciation } from '@/hooks/useAssetDepreciation';
+import { useMonthlyEntryList } from '@/hooks/useMonthlyEntries';
+import { usePermissions } from '@/hooks/usePermissions';
+import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { LoansPanel } from '@/components/loans/LoansPanel';
+import { AssetReviewPanel } from '@/components/assets/AssetReviewPanel';
+import { MonthlyEntriesPanel } from '@/components/assets/MonthlyEntriesPanel';
 import {
   AssetList,
   AssetDialog,
@@ -45,6 +50,14 @@ import type { AssetLineItem } from '@/types/assetImport';
 import { FeatureGate } from '@/components/subscription';
 
 type StatusFilter = AssetStatus | 'all';
+
+const VIEWS = [
+  { key: 'equipment', label: 'Equipment' },
+  { key: 'loans', label: 'Loans' },
+  { key: 'monthly', label: 'Monthly entries' },
+  { key: 'review', label: 'Review' },
+] as const;
+type View = (typeof VIEWS)[number]['key'];
 
 interface MetricCardProps {
   readonly title: string;
@@ -90,6 +103,15 @@ function MetricCard({
 }
 
 export default function Assets() {
+  const [view, setView] = useState<View>('equipment');
+  const { selectedRestaurant } = useRestaurantContext();
+  const restaurantId = selectedRestaurant?.restaurant_id;
+  const { hasCapability } = usePermissions();
+  // Loans, schedules and the review list hold bank data.
+  const canViewBooks = hasCapability('view:transactions');
+  const canEditBooks = hasCapability('edit:transactions');
+  const canEditAssets = canEditBooks && hasCapability('edit:assets');
+
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -122,7 +144,11 @@ export default function Assets() {
     summary,
   } = useAssets({ status: statusFilter === 'all' ? 'all' : statusFilter });
 
-  const { count: pendingDepreciationCount } = useAssetsPendingDepreciation();
+  // Assets with a complete month that has no entry.
+  const { data: openEntries = [] } = useMonthlyEntryList(restaurantId);
+  const pendingDepreciationCount = new Set(
+    openEntries.filter((entry) => entry.item_type === 'asset').map((entry) => entry.item_id),
+  ).size;
 
   // Filter assets by category and search
   const filteredAssets = assets.filter((asset) => {
@@ -236,6 +262,41 @@ export default function Assets() {
         </div>
       </div>
 
+      {canViewBooks && (
+        <div role="tablist" aria-label="Assets and loans" className="flex overflow-x-auto border-b border-border/40">
+          {VIEWS.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              id={`assets-tab-${key}`}
+              aria-selected={view === key}
+              aria-controls="assets-view"
+              onClick={() => setView(key)}
+              className={`relative px-0 py-3 mr-6 whitespace-nowrap text-[14px] font-medium transition-colors ${
+                view === key ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {label}
+              {view === key && <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-foreground" />}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {restaurantId && canViewBooks && view !== 'equipment' && (
+        <div id="assets-view" role="tabpanel" aria-labelledby={`assets-tab-${view}`}>
+          {view === 'loans' && <LoansPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditBooks} />}
+          {view === 'monthly' && <MonthlyEntriesPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditAssets} />}
+          {view === 'review' && <AssetReviewPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditAssets} />}
+        </div>
+      )}
+
+      {view === 'equipment' && (
+      <div
+        id="assets-view" role={canViewBooks ? 'tabpanel' : undefined}
+        aria-labelledby={canViewBooks ? 'assets-tab-equipment' : undefined} className="space-y-6"
+      >
       {/* Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <MetricCard
@@ -360,6 +421,8 @@ export default function Assets() {
           </div>
         </CardContent>
       </Card>
+      </div>
+      )}
 
       {/* Dialogs */}
       <AssetDialog

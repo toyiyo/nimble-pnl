@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupByMonth, summarizeRun } from '@/lib/monthlyEntries';
+import { formatDay, formatMonth, groupByMonth, summarizeRun } from '@/lib/monthlyEntries';
 
 const row = (entry_month: string, status: 'due' | 'closed' | 'not_ready', amount = 10) => ({
   item_type: 'asset' as const, item_id: entry_month + status, item_name: 'Oven', entry_month, amount, status, message: null,
@@ -25,5 +25,12 @@ describe('summarizeRun', () => {
   });
   it('does not call an item that already has an entry a failure', () => {
     expect(summarizeRun([{ item_name: 'Oven', status: 'already_posted' }])).toEqual({ posted: 0, notPosted: [] });
+  });
+});
+
+describe('dates', () => {
+  it('keeps the stored day and month in each timezone', () => {
+    expect(formatMonth('2026-01-01')).toBe('Jan 2026');
+    expect(formatDay('2026-01-31')).toBe('Jan 31, 2026');
   });
 });

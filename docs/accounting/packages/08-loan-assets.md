@@ -23,6 +23,7 @@ Goal: the balance sheet shows what the business owns and owes. The monthly entri
 | 15 | The landlord allowance is one deferred balance and one entry each month. The user chooses both accounts and the number of months. | `88_monthly_entries` |
 | 16 | The screen says that the tax preparer decides the treatment. | `tests/unit/AmortizationDialog.test.tsx` |
 | 17 | A user of a different restaurant, a staff member and an anonymous caller cannot read or write. | each `88_*` file |
+| 19 | The month-end close shows a month with a missing entry as `open`. | `88_depreciation_close_check` |
 | 18 | The cron job posts only for a restaurant that turned it on, and only from the month that the user chose. | `88_monthly_entries` |
 
 ## 2. What exists
@@ -129,9 +130,9 @@ The run refreshes the balances one time at the end.
 
 | Need | From | State |
 |---|---|---|
-| `post_bank_transaction_entry`, `reverse_bank_transaction_entries` | package 1 | not there yet |
-| `post_asset_depreciation` with `p_entry_date`, `p_source`, `p_skip_rebuild` | package 1 | requested |
-| `ledger_close_check_depreciation` | package 6 | can read `get_monthly_entries` |
+| `post_bank_transaction_entry`, `reverse_bank_transaction_entries` | package 1 | ready |
+| `post_asset_depreciation` with `p_entry_date`, `p_source`, `p_skip_rebuild` | package 1 | accepted, not there yet |
+| `ledger_close_check_depreciation` | package 6 calls it | this package has the body |
 
 ## 6. Red output
 

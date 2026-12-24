@@ -9,7 +9,7 @@ database refuses an entry that does not balance.
 
 | Fact | Where |
 |---|---|
-| The 3-argument categorize inserts entries itself and has no access check | `supabase/migrations/20251019162954_f54ff640-3573-4e86-88dd-16ff9b0c2210.sql:2-147` |
+| The 3-argument categorize inserts entries itself. The new version uses the shared access check | `supabase/migrations/20251019162954_f54ff640-3573-4e86-88dd-16ff9b0c2210.sql:2-147` |
 | A category change posts a second entry with type `reclassification` | `supabase/migrations/20260820210100_categorize_local_entry_day.sql:165` |
 | The first categorize changes a posted entry in place | the same file, `DELETE FROM journal_entry_lines` |
 | `is_balanced` compares the header totals only | `supabase/migrations/20251018183326_5da7500b-3a17-4a58-af24-d2175258f871.sql:171` |
@@ -18,7 +18,7 @@ database refuses an entry that does not balance.
 | A delete removes the bank line and keeps its entry | `supabase/migrations/20260820120000_bank_delete_rpcs_membership_guard.sql:91,191` |
 | A revert of a split keeps the entry | `src/hooks/useBankTransactions.tsx:612-650` |
 | The connector writes the category and posts no entry | `supabase/functions/ai-execute-tool/index.ts:3560-3566` |
-| The browser writes the opening balance | `src/hooks/useCalculateOpeningBalance.tsx:95-135` |
+| The bank sync posts an automatic adjustment to equity | `apply_reconciliation_adjustment`, called by `stripe-sync-transactions` |
 | The bank disconnect deletes entries | `supabase/functions/stripe-disconnect-bank/index.ts:170-176` |
 
 ## 2. Success criteria
@@ -29,7 +29,7 @@ database refuses an entry that does not balance.
 | C2 | `reverse_bank_transaction_entries` reverses each active entry of a line, also `reclassification` and `bank_transfer` | `81_bank_transaction_entry` |
 | C3 | An entry that does not balance fails at commit, also when its header totals match | `81_ledger_constraints` |
 | C4 | A new line has one positive side | `81_ledger_constraints` |
-| C5 | Clients cannot insert, change or delete ledger rows directly | `81_ledger_constraints` |
+| C5 | Package 5 owns this: clients cannot write the ledger tables | package 5 |
 | C6 | Categorize, change, split, transfer, exclude and delete each leave the correct net balance | `81_bank_writers`, `81_bank_line_removal` |
 | C7 | Each posting function refuses a user of a different restaurant, a staff member and an anonymous caller | `81_bank_writers`, `81_bank_line_removal`, `81_other_posting` |
 | C8 | Each posting function obeys the closed month | `81_bank_writers`, `81_bank_line_removal`, `81_other_posting` |
@@ -38,6 +38,8 @@ database refuses an entry that does not balance.
 | C11 | The ledger check lists each fault type | `81_ledger_check_repair` |
 | C12 | The repair preview changes nothing. Confirm fixes the rows | `81_ledger_check_repair` |
 | C13 | Old entries that do not balance do not block the migration | `81_ledger_constraints` |
+| C15 | Each category line has its brand. Two brands on one account stay two lines | `81_bank_writers` |
+| C16 | An older bank line posts no automatic adjustment | `81_other_posting`, `tests/unit/noAutomaticAdjustment.test.ts` |
 | C14 | Concurrent writers and a close give one entry, no late entry and no deadlock | TLA+ `ledger-bank-posting`, `dev-tools/ledger-race.sh` |
 
 ## 3. Design
@@ -84,14 +86,16 @@ So the page and the connector produce the same entry by construction.
 | `split_bank_transaction`, `categorize_bank_transaction_split` | The parts must match to the cent. Local date |
 | `bulk_categorize_bank_transactions` | New argument `p_source` (`user`, `ai`, `connector`). It locks all lines first |
 | Rule sweep | A percentage rule gives the last cents to the largest part. It does not change a transfer |
-| `mark_as_transfer` | One entry with the outflow line as its reference. Each side uses `ledger_account_for_bank` |
+| `mark_as_transfer` | One entry with the outflow line as its reference. Each side uses `ledger_account_for_bank`. `LG042` when a line is already in a transfer, or when both sides have the same account |
 | Expense match and its undo | The undo reverses the entry. It does not delete it |
-| `set_opening_balance` (new) | One line for each bank. The browser writes nothing |
-| `apply_reconciliation_adjustment` | One line for each bank. A zero adjustment posts no entry |
-| `post_asset_depreciation` | Whole cents. The last month takes the rest. An overlap is refused |
+| `apply_reconciliation_adjustment` | Off, and closed to each role. The page shows the difference only |
+| `post_asset_depreciation` | New arguments `p_entry_date`, `p_source`, `p_skip_rebuild`. An overlap is refused. `calculate_asset_depreciation` decides the amount, so package 8 owns the cents of the last month |
 
-The opening balance uses the role `opening_balance_equity`. Until package 5 sets
-that role, it uses account `3000`, as `ledger_account_for_bank` does with `1000`.
+Package 5 replaces the opening balance of the browser. That hook does not change here.
+
+**Brands.** `ledger_category_lines` puts `resolve_segment` on each category line.
+The `segment_id` of a split part wins. When a caller sends split parts with no
+`segment_id`, each part keeps the brand of its old split row.
 
 ### 3.3 Delete, exclude and undo
 
@@ -102,6 +106,9 @@ ledger goes away too.
 
 The delete of one side of a transfer reverses the transfer. The other side goes
 back to For Review. The foreign key `transfer_pair_id` is now `ON DELETE SET NULL`.
+
+An exclude keeps the category and the split rows, and it needs a reason. `LG042`
+refuses a line of a transfer and a line with a matched expense.
 
 `uncategorize_bank_transaction` (new) undoes a category, a split or a transfer.
 
@@ -123,7 +130,9 @@ back to For Review. The foreign key `transfer_pair_id` is now `ON DELETE SET NUL
   debits equal credits, and the header has the same totals.
 - `journal_entry_lines_one_side` is `NOT VALID`. It checks new rows only, so an
   old row does not block the migration.
-- Clients can read the two ledger tables. They cannot write them.
+- **Order of the release:** the hook `useCalculateOpeningBalance` saves the header and
+  the lines in two requests. The constraint refuses the first one. So part 3 and
+  package 5 must go to production together.
 - The access check is now in each function that posts, and also in
   `split_asset`, `rebuild_account_balances`, `check_reconciliation_boundary` and
   eight functions that write sales or daily results. The anonymous role lost
@@ -131,17 +140,17 @@ back to For Review. The foreign key `transfer_pair_id` is now `ON DELETE SET NUL
 
 ### 3.5 The check and the repair (migration `20261226014000`)
 
-`get_ledger_check(restaurant_id)` is for owners. It lists six faults: `no_entry`,
-`bank_line_gone`, `not_balanced`, `more_than_one_entry`, `entry_without_category`
-and `category_differs`. The last two are not in the plan. The older split undo
-and the older connector make them. The page is
+`get_ledger_check(restaurant_id)` is for owners. It lists seven faults: `no_entry`,
+`bank_line_gone`, `not_balanced`, `more_than_one_entry`, `entry_without_category`,
+`category_differs` and `automatic_adjustment`. The older split undo makes the fifth.
+The older connector makes the sixth. The older bank sync makes the last. The page is
 Financial Statements, "Check ledger". It shows the repair preview too.
 
 `repair_ledger(restaurant_id, rows, confirm = false)` takes those rows. The
 default is a preview, and a preview writes nothing. The app never sends
 `confirm = true`. The repair skips a closed month. It asks for a person when the
-data does not say what is correct: a reconciled line, an inactive category, or a
-manual entry.
+data does not say what is correct: a reconciled line, an inactive category, a
+manual entry, or an automatic adjustment.
 
 ### 3.6 Model
 
@@ -247,9 +256,7 @@ TypeError: Cannot read properties of undefined (reading 'select')
 | `70_unlink_pending_outflow`, full revert | It counts active entries | The undo reverses the entry |
 | `70_unlink_pending_outflow`, scenario E | The setup clears the user claims before the sweep | The setup only. The sweep runs as a job, and the kernel now checks a signed-in user |
 | `23_asset_quantity` | The setup gives the test user a role | The setup only. `split_asset` checks the access |
-| `useCalculateOpeningBalance.test.ts` | It checks the call of `set_opening_balance` | The browser writes nothing. `81_other_posting` has the date and amount tests |
 | `useRevertSplit.rulesEvaluatedAt.test.tsx` | It checks the call of `uncategorize_bank_transaction` | `81_bank_line_removal` checks `rules_evaluated_at` |
-| `highVolumeQueryGuard.test.ts` | One file leaves the allowlist | The guard asks for it |
 
 ## 6. Notes for other packages
 
@@ -258,5 +265,3 @@ TypeError: Cannot read properties of undefined (reading 'select')
   keeps the entry of the old category. The import code writes a random
   `transfer_pair_id` (`src/hooks/useBankStatementImport.tsx:819-821`), which the foreign
   key refuses, and the code ignores that error.
-- **Package 6.** The reconciliation adjustment counts only the older lines that have
-  a category at that time. An older line that gets a category later is not in it.

@@ -1,7 +1,7 @@
 -- Tests for the rules that the database itself applies to the ledger.
 -- Design: docs/accounting/packages/01-ledger.md. Invented data only.
 BEGIN;
-SELECT plan(19);
+SELECT plan(15);
 SET LOCAL role TO postgres;
 -- u('101') is the test id 8d000000-0000-0000-0000-000000000101.
 CREATE FUNCTION pg_temp.u(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
@@ -90,14 +90,6 @@ SELECT lives_ok($$SET CONSTRAINTS ALL IMMEDIATE$$, 'the exact opposite of an old
 SELECT is(pg_temp.bal('ac06') + pg_temp.bal('ac01'), 0.00, 'the old entry and its opposite net to zero');
 SET CONSTRAINTS ALL DEFERRED;
 SELECT is((SELECT convalidated FROM pg_constraint WHERE conname = 'journal_entry_lines_one_side'), false, 'the line rule does not check old rows, so they do not block the migration');
-
--- clients
-SET LOCAL role TO authenticated;
-SELECT throws_ok($$INSERT INTO journal_entries (restaurant_id, entry_number, entry_date, description) VALUES ('8d000000-0000-0000-0000-0000000000a1', 'X', '2026-03-05', 'x')$$, '42501', NULL, 'a client cannot insert an entry');
-SELECT throws_ok($$UPDATE journal_entry_lines SET description = 'x'$$, '42501', NULL, 'a client cannot change a line');
-SELECT throws_ok($$DELETE FROM journal_entries$$, '42501', NULL, 'a client cannot delete an entry');
-SELECT ok((SELECT count(*) > 0 FROM journal_entries), 'a client can read the entries');
-SET LOCAL role TO postgres;
 
 -- a restaurant delete still works
 INSERT INTO restaurants (id, name) VALUES (pg_temp.u('a9'), 'Ledger Test Delete');

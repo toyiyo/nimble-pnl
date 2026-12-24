@@ -156,7 +156,7 @@ serve(async (req) => {
           const result = await deleteBankData(supabaseClient, bankId);
           logStep("Bank data deleted", { ...result });
 
-          logStep("Background deletion completed successfully");
+          logStep(result.remaining === 0 ? "Background deletion completed successfully" : "Background deletion stopped before the end");
         } catch (error) {
           logStep("Background deletion failed", { error: error instanceof Error ? error.message : 'Unknown error' });
         }
@@ -171,7 +171,7 @@ serve(async (req) => {
         JSON.stringify({
           eventId,
           success: true,
-          message: 'Bank disconnected. The transactions are being deleted in the background. Transactions in a closed month stay, because the books of that month are closed.',
+          message: 'Bank disconnected. The system deletes the transactions in the background. Transactions in a closed month stay, because the books of that month are closed.',
           dataDeleted: true,
           background: true,
         }),

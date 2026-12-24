@@ -1,7 +1,7 @@
 -- Tests for each path that deletes, excludes or resets a bank line.
 -- Design: docs/accounting/packages/01-ledger.md. Invented data only.
 BEGIN;
-SELECT plan(59);
+SELECT plan(61);
 SET LOCAL role TO postgres;
 -- u('101') is the test id 8b000000-0000-0000-0000-000000000101.
 CREATE FUNCTION pg_temp.u(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
@@ -107,9 +107,16 @@ SELECT is((SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_te
 -- exclude and reset
 SELECT is(exclude_bank_transaction(pg_temp.u('107'), 'Personal')->>'success', 'true', 'a categorized line can be excluded');
 SELECT is(pg_temp.bal('ac06'), 120.00, 'the exclude reverses the entry');
-SELECT results_eq($$SELECT is_categorized, category_id, excluded_reason FROM bank_transactions WHERE id = pg_temp.u('107')$$, $$VALUES (false, NULL::uuid, 'Personal'::text)$$, 'the excluded line has no category');
-SELECT lives_ok($$SELECT exclude_bank_transaction(pg_temp.u('110'), NULL)$$, 'an exclude with no reason runs');
-SELECT isnt((SELECT excluded_reason FROM bank_transactions WHERE id = pg_temp.u('110')), NULL, 'an exclude with no reason still excludes');
+SELECT results_eq($$SELECT is_categorized, category_id, excluded_reason FROM bank_transactions WHERE id = pg_temp.u('107')$$, $$VALUES (true, pg_temp.u('ac06'), 'Personal'::text)$$, 'the excluded line keeps its category, so an undo can post it again');
+SELECT is(pg_temp.err($$SELECT exclude_bank_transaction(pg_temp.u('110'), NULL)$$), 'P0001', 'an exclude needs a reason');
+SELECT is(pg_temp.err($$SELECT exclude_bank_transaction(pg_temp.u('110'), '  ')$$), 'P0001', 'an empty reason is refused');
+INSERT INTO pending_outflows (restaurant_id, vendor_name, payment_method, amount, issue_date, status, linked_bank_transaction_id)
+VALUES (pg_temp.u('a1'), 'Test Vendor', 'ach', 10, '2026-03-04', 'cleared', pg_temp.u('110'));
+SELECT is(pg_temp.err($$SELECT exclude_bank_transaction(pg_temp.u('110'), 'x')$$), 'LG042', 'a line with a matched expense is refused');
+SELECT pg_temp.txn('115', 'c1', '2026-03-05 12:00:00+00', -10), pg_temp.txn('205', 'c2', '2026-03-05 12:00:00+00', 10);
+SELECT mark_as_transfer(pg_temp.u('115'), pg_temp.u('205'));
+SELECT is(pg_temp.err($$SELECT exclude_bank_transaction(pg_temp.u('205'), 'x')$$), 'LG042', 'a line of an active transfer is refused');
+SELECT uncategorize_bank_transaction(pg_temp.u('115'));
 SELECT split_bank_transaction(pg_temp.u('111'), jsonb_build_array(
   jsonb_build_object('category_id', pg_temp.u('ac07'), 'amount', 3), jsonb_build_object('category_id', pg_temp.u('ac08'), 'amount', 7)));
 SELECT is(uncategorize_bank_transaction(pg_temp.u('111'))->>'success', 'true', 'a split can be undone');

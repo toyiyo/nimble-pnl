@@ -18,6 +18,7 @@ END $$;
 --   more_than_one_entry    a transaction has more than one active entry
 --   entry_without_category a transaction with no category, or an excluded one, has an entry
 --   category_differs       an entry of the older writers has a different category
+--   automatic_adjustment   the bank sync posted a difference to equity
 -- One transfer entry covers two bank lines, so both lines count as posted. A
 -- line that is marked as a transfer with no pair is not a fault: package 4
 -- decides its entry.
@@ -53,6 +54,7 @@ BEGIN
     JOIN line l ON l.id = tr.bank_transaction_id
     WHERE a.reference_type = 'reclassification'
   ), entry_sum AS MATERIALIZED (
+    -- The same rule as ledger_entry_is_clean, for all entries in one pass.
     SELECT a.id, count(jl.id) >= 2 AND sum(jl.debit_amount) = sum(jl.credit_amount)
            AND bool_and(jl.debit_amount >= 0 AND jl.credit_amount >= 0
                         AND (jl.debit_amount > 0) <> (jl.credit_amount > 0)) AS ok
@@ -84,9 +86,10 @@ BEGIN
   WHERE a.reference_type IN ('bank_transaction', 'bank_transfer', 'reclassification')
     AND NOT EXISTS (SELECT 1 FROM link k WHERE k.entry_id = a.id)
   UNION ALL
-  SELECT 'not_balanced', (SELECT min(k.line_id::text)::uuid FROM link k WHERE k.entry_id = a.id),
+  SELECT 'not_balanced', k.line_id,
          a.id, a.entry_date, a.total_debit, a.description
   FROM active a JOIN entry_sum s ON s.id = a.id
+  LEFT JOIN (SELECT entry_id, min(line_id::text)::uuid AS line_id FROM link GROUP BY entry_id) k ON k.entry_id = a.id
   WHERE NOT COALESCE(s.ok, false)
     -- An older zero entry changes no balance.
     AND NOT (a.total_debit = 0 AND NOT EXISTS (
@@ -105,6 +108,9 @@ BEGIN
     WHERE w.line_id = l.id AND w.net <> COALESCE((
       SELECT sum(jl.debit_amount - jl.credit_amount) FROM journal_entry_lines jl
       WHERE jl.journal_entry_id = p.first_entry AND jl.account_id = w.account_id), 0))
+  UNION ALL
+  SELECT 'automatic_adjustment', NULL, a.id, a.entry_date, a.total_debit, a.description
+  FROM active a WHERE a.reference_type = 'reconciliation_adjustment'
   ORDER BY 1, 4, 2, 3;
 END $$;
 
@@ -114,8 +120,11 @@ CREATE FUNCTION public.ledger_expected_parts(p_transaction_id uuid)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT CASE
     WHEN bt.is_transfer THEN NULL
+    -- The older categorize set a category on a split and kept the split rows.
+    WHEN bt.is_split AND bt.category_id IS NOT NULL THEN NULL
     WHEN bt.is_split THEN (
-      SELECT jsonb_agg(jsonb_build_object('category_id', s.category_id, 'amount', s.amount, 'description', s.description)
+      SELECT jsonb_agg(jsonb_build_object('category_id', s.category_id, 'amount', s.amount, 'description', s.description,
+                                          'segment_id', s.segment_id)
                        ORDER BY s.created_at, s.category_id, s.id)
       FROM bank_transaction_splits s WHERE s.transaction_id = bt.id)
     WHEN bt.category_id IS NOT NULL THEN
@@ -192,7 +201,7 @@ BEGIN
         -- A reconciled line is settled. A person decides.
         v_parts := CASE WHEN v_txn.is_reconciled THEN NULL ELSE ledger_expected_parts(v_txn.id) END;
         BEGIN
-          lines := ledger_category_lines(p_restaurant_id, v_txn.amount, v_parts);
+          lines := ledger_category_lines(p_restaurant_id, v_txn.amount, v_parts, v_txn.id);
           PERFORM ledger_account_for_bank(v_txn.connected_bank_id);
         EXCEPTION WHEN SQLSTATE 'LG001' OR SQLSTATE 'LG004' OR SQLSTATE 'LG007' THEN
           lines := NULL;

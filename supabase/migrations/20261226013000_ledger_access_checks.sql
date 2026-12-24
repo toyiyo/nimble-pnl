@@ -68,3 +68,7 @@ BEGIN
   REVOKE ALL ON FUNCTION public.split_asset(uuid,integer,uuid) FROM PUBLIC, anon;
   GRANT EXECUTE ON FUNCTION public.split_asset(uuid,integer,uuid) TO authenticated, service_role;
 END $$;
+
+-- The anonymous role has no use for an account balance.
+REVOKE ALL ON FUNCTION public.compute_account_balance(uuid, date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.compute_account_balance(uuid, date) TO authenticated, service_role;

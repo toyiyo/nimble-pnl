@@ -9,10 +9,14 @@
 -- ---------------------------------------------------------------------------
 
 -- The ledger lines of the category side. p_parts: [{category_id, amount,
--- description}], with positive amounts in whole cents. Categorize, split, the
--- rule sweep, the connector and the repair all use this function.
-CREATE FUNCTION public.ledger_category_lines(p_restaurant_id uuid, p_amount numeric, p_parts jsonb)
-RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+-- description, segment_id}], with positive amounts in whole cents. Categorize,
+-- split, the rule sweep, the connector and the repair all use this function.
+-- A segment_id in a part is an explicit brand. If there is none, resolve_segment
+-- decides. VOLATILE: resolve_segment must read after the lock of the bank line.
+CREATE FUNCTION public.ledger_category_lines(
+  p_restaurant_id uuid, p_amount numeric, p_parts jsonb,
+  p_transaction_id uuid DEFAULT NULL, p_rule_id uuid DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_lines jsonb;
   v_total numeric;
@@ -23,10 +27,12 @@ BEGIN
            'account_id', x.category_id,
            'debit',  CASE WHEN p_amount < 0 THEN x.amount ELSE 0 END,
            'credit', CASE WHEN p_amount < 0 THEN 0 ELSE x.amount END,
-           'description', COALESCE(NULLIF(x.description, ''), c.account_name)) ORDER BY x.ord), '[]'::jsonb)
+           'description', COALESCE(NULLIF(x.description, ''), c.account_name),
+           'segment_id', COALESCE(x.segment_id,
+             resolve_segment(p_restaurant_id, x.category_id, p_transaction_id, p_rule_id))) ORDER BY x.ord), '[]'::jsonb)
     INTO v_known, v_total, v_lines
-  FROM ROWS FROM (jsonb_to_recordset(p_parts) AS (category_id uuid, amount numeric, description text))
-       WITH ORDINALITY AS x(category_id, amount, description, ord)
+  FROM ROWS FROM (jsonb_to_recordset(p_parts) AS (category_id uuid, amount numeric, description text, segment_id uuid))
+       WITH ORDINALITY AS x(category_id, amount, description, segment_id, ord)
   LEFT JOIN chart_of_accounts c
     ON c.id = x.category_id AND c.restaurant_id = p_restaurant_id AND c.is_active;
 
@@ -40,10 +46,34 @@ BEGIN
   RETURN v_lines;
 END $$;
 
+-- A caller can send split parts with no segment_id, for example the split
+-- dialog. Then each part keeps the brand of its old split row: the row with the
+-- same category and amount, or the only brand of that category.
+CREATE FUNCTION public.ledger_keep_split_brands(p_transaction_id uuid, p_parts jsonb)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  WITH part AS (
+    SELECT e, ord, (e->>'category_id')::uuid AS category_id, (e->>'amount')::numeric AS amount,
+           row_number() OVER (PARTITION BY e->>'category_id', (e->>'amount')::numeric ORDER BY ord) AS rn
+    FROM jsonb_array_elements(p_parts) WITH ORDINALITY AS t(e, ord)
+  ), old AS (
+    SELECT s.category_id, s.amount, s.segment_id,
+           row_number() OVER (PARTITION BY s.category_id, s.amount ORDER BY s.created_at, s.id) AS rn
+    FROM bank_transaction_splits s WHERE s.transaction_id = p_transaction_id
+  )
+  SELECT jsonb_agg(CASE WHEN p.e ? 'segment_id' THEN p.e ELSE p.e || jsonb_build_object('segment_id',
+           CASE WHEN o.rn IS NOT NULL THEN o.segment_id
+                ELSE (SELECT min(x.segment_id::text) FROM old x WHERE x.category_id = p.category_id
+                      HAVING count(DISTINCT x.segment_id) = 1 AND count(x.segment_id) = count(*))::uuid END) END
+         ORDER BY p.ord)
+  FROM part p
+  LEFT JOIN old o ON o.category_id = p.category_id AND o.amount = p.amount AND o.rn = p.rn;
+$$;
+
 -- Give a bank line one category. The caller checks the access and locks the
 -- line. Returns {journal_entry_id, is_reclassification}.
 CREATE FUNCTION public.ledger_set_bank_category(
-  p_transaction_id uuid, p_category_id uuid, p_description text, p_source text, p_skip_rebuild boolean)
+  p_transaction_id uuid, p_category_id uuid, p_description text, p_source text, p_skip_rebuild boolean,
+  p_rule_id uuid DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_txn    bank_transactions%ROWTYPE;
@@ -56,7 +86,7 @@ BEGIN
   v_result := post_bank_transaction_entry(
     p_transaction_id,
     ledger_category_lines(v_txn.restaurant_id, v_txn.amount, jsonb_build_array(
-      jsonb_build_object('category_id', p_category_id, 'amount', abs(v_txn.amount)))),
+      jsonb_build_object('category_id', p_category_id, 'amount', abs(v_txn.amount))), p_transaction_id, p_rule_id),
     p_description, p_source, p_skip_rebuild);
 
   IF v_txn.is_split THEN
@@ -80,7 +110,7 @@ END $$;
 
 -- Split a bank line. The parts must add up to the amount to the cent.
 CREATE FUNCTION public.ledger_set_bank_split(
-  p_transaction_id uuid, p_parts jsonb, p_source text, p_skip_rebuild boolean)
+  p_transaction_id uuid, p_parts jsonb, p_source text, p_skip_rebuild boolean, p_rule_id uuid DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_txn    bank_transactions%ROWTYPE;
@@ -91,14 +121,16 @@ BEGIN
   END IF;
   SELECT * INTO v_txn FROM bank_transactions WHERE id = p_transaction_id FOR UPDATE;
 
+  p_parts := ledger_keep_split_brands(p_transaction_id, p_parts);
   v_result := post_bank_transaction_entry(
-    p_transaction_id, ledger_category_lines(v_txn.restaurant_id, v_txn.amount, p_parts),
+    p_transaction_id,
+    ledger_category_lines(v_txn.restaurant_id, v_txn.amount, COALESCE(p_parts, '[]'), p_transaction_id, p_rule_id),
     'Split transaction: ' || v_txn.description, p_source, p_skip_rebuild);
 
   DELETE FROM bank_transaction_splits WHERE transaction_id = p_transaction_id;
-  INSERT INTO bank_transaction_splits (transaction_id, category_id, amount, description)
-  SELECT p_transaction_id, x.category_id, x.amount, x.description
-  FROM jsonb_to_recordset(p_parts) AS x(category_id uuid, amount numeric, description text);
+  INSERT INTO bank_transaction_splits (transaction_id, category_id, amount, description, segment_id)
+  SELECT p_transaction_id, x.category_id, x.amount, x.description, x.segment_id
+  FROM jsonb_to_recordset(p_parts) AS x(category_id uuid, amount numeric, description text, segment_id uuid);
   UPDATE bank_transactions
   SET is_split = true, is_categorized = true, category_id = NULL,
       is_transfer = false, transfer_pair_id = NULL, updated_at = now()
@@ -149,31 +181,6 @@ BEGIN
   RETURN v_parts;
 END $$;
 
--- Reverse all entries of some bank lines. The refresh runs one time.
-CREATE FUNCTION public.ledger_reverse_bank_lines(p_transaction_ids uuid[], p_reason text, p_source text DEFAULT 'user')
-RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-DECLARE
-  v_old     record;
-  v_entries uuid[] := '{}';
-BEGIN
-  PERFORM ledger_lock_bank_lines(p_transaction_ids);
-  FOR v_old IN
-    SELECT DISTINCT e.entry_id
-    FROM bank_transactions bt
-    CROSS JOIN LATERAL ledger_bank_line_entries(bt.restaurant_id, bt.id, bt.transfer_pair_id) e
-    WHERE bt.id = ANY (p_transaction_ids)
-    ORDER BY e.entry_id
-  LOOP
-    PERFORM ledger_reverse_bank_entry(v_old.entry_id, p_reason, p_source, true);
-    v_entries := v_entries || v_old.entry_id;
-  END LOOP;
-  IF cardinality(v_entries) > 0 THEN
-    PERFORM ledger_refresh_balances(ARRAY(
-      SELECT DISTINCT account_id FROM journal_entry_lines WHERE journal_entry_id = ANY (v_entries)));
-  END IF;
-  RETURN cardinality(v_entries);
-END $$;
-
 -- An entry needs a bank account: account 1000, or a link on the bank.
 CREATE FUNCTION public.ledger_assert_cash_account(p_restaurant_id uuid)
 RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -182,23 +189,6 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM connected_banks WHERE restaurant_id = p_restaurant_id AND ledger_account_id IS NOT NULL) THEN
     RAISE EXCEPTION 'Cash account (1000) not found for restaurant %', p_restaurant_id USING ERRCODE = 'LG007';
   END IF;
-END $$;
-
--- The account of the opening balance. Account 3000 is the fallback until
--- package 5 sets the role.
-CREATE FUNCTION public.ledger_opening_equity_account(p_restaurant_id uuid)
-RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-DECLARE
-  v_account uuid := get_ledger_account(p_restaurant_id, 'opening_balance_equity', '', false);
-BEGIN
-  IF v_account IS NULL THEN
-    SELECT id INTO v_account FROM chart_of_accounts
-    WHERE restaurant_id = p_restaurant_id AND account_code = '3000';
-  END IF;
-  IF v_account IS NULL THEN
-    RAISE EXCEPTION 'No ledger account is set for opening_balance_equity' USING ERRCODE = 'LG007';
-  END IF;
-  RETURN v_account;
 END $$;
 
 -- ---------------------------------------------------------------------------
@@ -443,8 +433,8 @@ END $$;
 -- 3. Transfer
 -- ---------------------------------------------------------------------------
 
--- One entry covers both lines. Its reference is the outflow line, so a retry
--- in either order changes nothing. The later date is the entry date.
+-- One entry covers both lines. Its reference is the outflow line. The later date
+-- is the entry date. A category or a split of a line is reversed first.
 CREATE OR REPLACE FUNCTION public.mark_as_transfer(p_transaction_id_1 uuid, p_transaction_id_2 uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -474,13 +464,24 @@ BEGIN
     RAISE EXCEPTION 'Transfer amounts must match';
   END IF;
   IF v_out.excluded_reason IS NOT NULL OR v_in.excluded_reason IS NOT NULL THEN
-    RAISE EXCEPTION 'An excluded transaction cannot be a transfer';
+    RAISE EXCEPTION 'An excluded transaction cannot be a transfer' USING ERRCODE = 'LG042';
+  END IF;
+  IF v_out.is_reconciled OR v_in.is_reconciled THEN
+    RAISE EXCEPTION 'A reconciled transaction cannot become a transfer' USING ERRCODE = 'LG042';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM bank_transactions bt
+    CROSS JOIN LATERAL ledger_bank_line_entries(bt.restaurant_id, bt.id, bt.transfer_pair_id) e
+    WHERE bt.id IN (v_out.id, v_in.id) AND e.reference_type = 'bank_transfer') THEN
+    RAISE EXCEPTION 'One of the transactions is already part of a transfer' USING ERRCODE = 'LG042';
+  END IF;
+  IF ledger_account_for_bank(v_out.connected_bank_id) = ledger_account_for_bank(v_in.connected_bank_id) THEN
+    RAISE EXCEPTION 'Both transactions use the same ledger account. Link each bank to its own account first'
+      USING ERRCODE = 'LG042';
   END IF;
 
   BEGIN
-    IF v_out.transfer_pair_id IS DISTINCT FROM v_in.id OR v_in.transfer_pair_id IS DISTINCT FROM v_out.id THEN
-      PERFORM ledger_reverse_bank_lines(ARRAY[v_out.id, v_in.id], 'The transaction is a transfer');
-    END IF;
+    PERFORM ledger_reverse_bank_lines(ARRAY[v_out.id, v_in.id], 'The transaction is a transfer');
     SELECT timezone INTO v_timezone FROM restaurants WHERE id = v_out.restaurant_id;
     v_result := replace_journal_entry(
       v_out.restaurant_id,
@@ -538,34 +539,45 @@ BEGIN
   RETURN jsonb_build_object('success', true, 'transaction_id', p_transaction_id);
 END $$;
 
--- An exclude of a categorized line reverses its entry first.
+-- An exclude reverses the entries. The line keeps its category and its split
+-- rows, so that an undo can post the same entry again.
 CREATE OR REPLACE FUNCTION public.exclude_bank_transaction(p_transaction_id uuid, p_reason text DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_transaction bank_transactions%ROWTYPE;
-  -- excluded_reason marks the line as excluded, so it cannot stay NULL.
-  v_reason      text := COALESCE(NULLIF(btrim(p_reason), ''), 'Excluded');
+  v_reason      text := NULLIF(btrim(p_reason), '');
 BEGIN
   SELECT * INTO v_transaction FROM bank_transactions WHERE id = p_transaction_id;
   IF v_transaction.id IS NULL THEN
     RAISE EXCEPTION 'Transaction not found';
   END IF;
   PERFORM ledger_assert_access(v_transaction.restaurant_id);
+  -- excluded_reason marks the line as excluded, so it cannot be empty.
+  IF v_reason IS NULL THEN
+    RAISE EXCEPTION 'Give a reason to exclude a transaction';
+  END IF;
   PERFORM ledger_lock_bank_lines(ARRAY[p_transaction_id]);
   SELECT * INTO v_transaction FROM bank_transactions WHERE id = p_transaction_id;
+  IF v_transaction.id IS NULL THEN
+    RAISE EXCEPTION 'Transaction not found';
+  END IF;
   IF v_transaction.is_reconciled THEN
     RAISE EXCEPTION 'Cannot exclude a reconciled transaction';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM ledger_bank_line_entries(v_transaction.restaurant_id, p_transaction_id, v_transaction.transfer_pair_id) e
+    WHERE e.reference_type = 'bank_transfer') THEN
+    RAISE EXCEPTION 'This transaction is part of a transfer. Undo the transfer first' USING ERRCODE = 'LG042';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pending_outflows WHERE linked_bank_transaction_id = p_transaction_id) THEN
+    RAISE EXCEPTION 'An expense is matched to this transaction. Undo the match first' USING ERRCODE = 'LG042';
   END IF;
   BEGIN
     PERFORM ledger_reverse_bank_lines(ARRAY[p_transaction_id], 'The transaction was excluded: ' || v_reason);
   EXCEPTION WHEN SQLSTATE 'LG002' THEN
     RAISE EXCEPTION 'Cannot exclude a transaction in closed fiscal period. %', SQLERRM USING ERRCODE = 'LG002';
   END;
-  DELETE FROM bank_transaction_splits WHERE transaction_id = p_transaction_id;
-  UPDATE bank_transactions
-  SET excluded_reason = v_reason, is_categorized = false, category_id = NULL, is_split = false,
-      is_transfer = false, transfer_pair_id = NULL, updated_at = now()
-  WHERE id = p_transaction_id;
+  UPDATE bank_transactions SET excluded_reason = v_reason, updated_at = now() WHERE id = p_transaction_id;
   RETURN jsonb_build_object('success', true, 'transaction_id', p_transaction_id, 'excluded_reason', v_reason);
 END $$;
 
@@ -596,7 +608,7 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', '
 BEGIN
   UPDATE bank_transactions
   SET is_transfer = false, transfer_pair_id = NULL, is_categorized = false, category_id = NULL, updated_at = now()
-  WHERE id = OLD.transfer_pair_id AND is_transfer AND (transfer_pair_id IS NULL OR transfer_pair_id = OLD.id);
+  WHERE id = OLD.transfer_pair_id AND restaurant_id = OLD.restaurant_id AND is_transfer AND (transfer_pair_id IS NULL OR transfer_pair_id = OLD.id);
   RETURN NULL;
 END $$;
 CREATE TRIGGER ledger_bank_line_after_delete AFTER DELETE ON public.bank_transactions
@@ -615,7 +627,7 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', '
 BEGIN
   IF EXISTS (SELECT 1 FROM restaurants WHERE id = OLD.restaurant_id) THEN
     PERFORM ledger_reverse_bank_lines(
-      ARRAY(SELECT id FROM bank_transactions WHERE connected_bank_id = OLD.id),
+      ARRAY(SELECT id FROM bank_transactions WHERE connected_bank_id = OLD.id AND restaurant_id = OLD.restaurant_id),
       'The bank account was deleted', 'system');
   END IF;
   RETURN OLD;
@@ -910,6 +922,15 @@ BEGIN
 END;
 $function$;
 
+-- A delete of a bank line checks these keys. Without an index, each deleted row
+-- reads the full table.
+CREATE INDEX IF NOT EXISTS idx_bank_statement_lines_imported_txn
+  ON public.bank_statement_lines (imported_transaction_id) WHERE imported_transaction_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_bank_statement_lines_duplicate_txn
+  ON public.bank_statement_lines (duplicate_transaction_id) WHERE duplicate_transaction_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_transaction_reclassifications_entry
+  ON public.transaction_reclassifications (reclass_journal_entry_id);
+
 -- The bank disconnect with "delete the data" calls this in batches. A line
 -- with an entry in a closed month stays, because the books of that month are
 -- closed. Returns {deleted, remaining, kept_closed_month}.
@@ -937,17 +958,17 @@ BEGIN
   CROSS JOIN LATERAL ledger_bank_line_entries(bt.restaurant_id, bt.id, bt.transfer_pair_id) e
   JOIN fiscal_periods fp ON fp.restaurant_id = v_restaurant AND fp.is_closed
    AND e.entry_date BETWEEN fp.period_start AND fp.period_end
-  WHERE bt.connected_bank_id = p_connected_bank_id;
+  WHERE bt.connected_bank_id = p_connected_bank_id AND bt.restaurant_id = v_restaurant;
 
   v_ids := ARRAY(SELECT id FROM bank_transactions
-                 WHERE connected_bank_id = p_connected_bank_id AND id <> ALL (v_kept)
+                 WHERE connected_bank_id = p_connected_bank_id AND restaurant_id = v_restaurant AND id <> ALL (v_kept)
                  ORDER BY id LIMIT p_limit);
   PERFORM ledger_reverse_bank_lines(v_ids, 'The bank data was deleted', 'system');
   DELETE FROM bank_transactions WHERE id = ANY (v_ids);
   GET DIAGNOSTICS v_deleted = ROW_COUNT;
 
   SELECT count(*) INTO v_remaining FROM bank_transactions
-  WHERE connected_bank_id = p_connected_bank_id AND id <> ALL (v_kept);
+  WHERE connected_bank_id = p_connected_bank_id AND restaurant_id = v_restaurant AND id <> ALL (v_kept);
   IF v_remaining = 0 THEN
     DELETE FROM bank_account_balances WHERE connected_bank_id = p_connected_bank_id;
   END IF;
@@ -1066,11 +1087,11 @@ BEGIN
         PERFORM ledger_set_bank_split(
           v_transaction.id,
           ledger_rule_parts(v_transaction.amount, v_transaction.split_categories),
-          'rule', true);
+          'rule', true, v_transaction.rule_id);
       ELSE
         PERFORM ledger_set_bank_category(
           v_transaction.id, v_transaction.rule_category_id,
-          'Auto-categorized by rule: ' || v_transaction.rule_name, 'rule', true);
+          'Auto-categorized by rule: ' || v_transaction.rule_name, 'rule', true, v_transaction.rule_id);
         UPDATE bank_transactions
         SET notes = 'Auto-categorized by rule: ' || v_transaction.rule_name
         WHERE id = v_transaction.id;
@@ -1599,190 +1620,39 @@ $function$;
 
 
 -- ---------------------------------------------------------------------------
--- 6. Opening balance, reconciliation adjustment and depreciation
+-- 6. Reconciliation difference and depreciation
 -- ---------------------------------------------------------------------------
 
--- The browser wrote this entry before. Each bank gets its own line:
--- opening = the latest bank balance - the categorized transactions of that bank.
-CREATE FUNCTION public.set_opening_balance(p_restaurant_id uuid)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+-- The difference that older transactions make. Only the access check is new.
+DO $$
 DECLARE
-  v_day     date;
-  v_current numeric;
-  v_net     numeric;
-  v_opening numeric;
-  v_as_of   timestamptz;
-  v_lines   jsonb;
-  v_entry   uuid;
+  v_old text := pg_get_functiondef('public.check_reconciliation_boundary(uuid)'::regprocedure);
+  v_new text := regexp_replace(v_old, '\nBEGIN\s*\n',
+    E'\nBEGIN\n  PERFORM ledger_assert_access(p_restaurant_id, ''view:transactions'');\n');
 BEGIN
-  PERFORM ledger_assert_access(p_restaurant_id);
-  SELECT COALESCE(min_bank_txn_entry_day(p_restaurant_id), bank_txn_entry_day(now(), r.timezone)) INTO v_day
-  FROM restaurants r WHERE r.id = p_restaurant_id;
-  PERFORM ledger_assert_open_date(p_restaurant_id, v_day);
-  PERFORM ledger_lock_reference(p_restaurant_id, 'opening_balance', NULL, 'opening');
-
-  -- Entries from the browser have no reference key, so compare the type only.
-  IF EXISTS (
-    SELECT 1 FROM journal_entries
-    WHERE restaurant_id = p_restaurant_id AND reference_type = 'opening_balance'
-      AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL
-  ) THEN
-    RAISE EXCEPTION 'Opening balance already set. Use "Rebuild Balances" to recalculate all account balances.';
+  IF v_new = v_old THEN
+    RAISE EXCEPTION 'The function check_reconciliation_boundary does not have the expected form';
   END IF;
-
-  WITH latest AS (
-    SELECT DISTINCT ON (cb.id) cb.id, b.current_balance, b.as_of_date
-    FROM connected_banks cb
-    JOIN bank_account_balances b ON b.connected_bank_id = cb.id
-    WHERE cb.restaurant_id = p_restaurant_id
-    ORDER BY cb.id, b.as_of_date DESC
-  ), bank AS (
-    SELECT l.*, COALESCE((SELECT sum(bt.amount) FROM bank_transactions bt
-                          WHERE bt.connected_bank_id = l.id AND bt.is_categorized), 0) AS net
-    FROM latest l
-  ), account AS (
-    SELECT ledger_account_for_bank(id) AS account_id, sum(current_balance - net) AS opening
-    FROM bank GROUP BY 1
-  )
-  SELECT (SELECT sum(current_balance) FROM bank), (SELECT sum(net) FROM bank), (SELECT max(as_of_date) FROM bank),
-         sum(opening),
-         jsonb_agg(jsonb_build_object('account_id', account_id, 'debit', greatest(opening, 0),
-           'credit', greatest(-opening, 0), 'description', 'Opening cash balance')) FILTER (WHERE opening <> 0)
-    INTO v_current, v_net, v_as_of, v_opening, v_lines
-  FROM account;
-  IF v_current IS NULL THEN
-    RAISE EXCEPTION 'No bank balance found. Please connect your bank account first.';
-  END IF;
-
-  IF v_lines IS NOT NULL THEN
-    IF v_opening <> 0 THEN
-      v_lines := v_lines || jsonb_build_array(jsonb_build_object(
-        'account_id', ledger_opening_equity_account(p_restaurant_id),
-        'debit', greatest(-v_opening, 0), 'credit', greatest(v_opening, 0),
-        'description', 'Owner''s equity - initial investment'));
-    END IF;
-    v_entry := post_journal_entry(p_restaurant_id, v_day,
-      'Opening balance calculated from bank data (as of ' || to_char(v_as_of, 'YYYY-MM-DD') || ')',
-      v_lines, 'opening_balance', NULL, 'opening', 'user', 'opening');
-  END IF;
-
-  INSERT INTO reconciliation_boundaries (
-    restaurant_id, balance_start_date, opening_balance, opening_balance_journal_entry_id, last_reconciled_at)
-  VALUES (p_restaurant_id, v_day, v_opening, v_entry, now())
-  ON CONFLICT (restaurant_id) DO UPDATE
-  SET balance_start_date = EXCLUDED.balance_start_date, opening_balance = EXCLUDED.opening_balance,
-      opening_balance_journal_entry_id = EXCLUDED.opening_balance_journal_entry_id,
-      last_reconciled_at = now(), updated_at = now();
-
-  RETURN jsonb_build_object('opening_balance', v_opening, 'current_balance', v_current,
-    'net_change', v_net, 'opening_date', v_day, 'journal_entry_id', v_entry);
+  EXECUTE v_new;
 END $$;
 
--- The same result as before, with two fixes: the local day, and the access check.
-CREATE OR REPLACE FUNCTION public.check_reconciliation_boundary(p_restaurant_id uuid)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-DECLARE
-  v_boundary   reconciliation_boundaries%ROWTYPE;
-  v_timezone   text;
-  v_earliest   date;
-  v_older      numeric;
-BEGIN
-  PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
-  SELECT * INTO v_boundary FROM reconciliation_boundaries WHERE restaurant_id = p_restaurant_id;
-  IF v_boundary.id IS NULL THEN
-    RETURN jsonb_build_object('has_violation', false, 'message', 'No reconciliation boundary set');
-  END IF;
-
-  SELECT timezone INTO v_timezone FROM restaurants WHERE id = p_restaurant_id;
-  SELECT min(bank_txn_entry_day(transaction_date, v_timezone)),
-         COALESCE(sum(amount) FILTER (WHERE is_categorized), 0)
-    INTO v_earliest, v_older
-  FROM bank_transactions
-  WHERE restaurant_id = p_restaurant_id
-    AND transaction_date < v_boundary.balance_start_date + interval '2 days'
-    AND bank_txn_entry_day(transaction_date, v_timezone) < v_boundary.balance_start_date;
-  IF v_earliest IS NULL THEN
-    RETURN jsonb_build_object('has_violation', false, 'message', 'No transactions precede reconciliation boundary');
-  END IF;
-
-  RETURN jsonb_build_object(
-    'has_violation', true,
-    'boundary_date', v_boundary.balance_start_date,
-    'earliest_transaction_date', v_earliest,
-    'older_transactions_sum', v_older,
-    'adjustment_needed', -v_older,
-    'current_opening_balance', v_boundary.opening_balance,
-    'new_opening_balance', v_boundary.opening_balance - v_older);
-END $$;
-
--- Older transactions arrived. Move the boundary, and move the opening balance
--- of each bank by the sum of its older transactions.
+-- The automatic adjustment is off. It put a bank difference in equity, where
+-- nobody saw it. check_reconciliation_boundary shows the difference, and the
+-- ledger check lists the old entries.
 CREATE OR REPLACE FUNCTION public.apply_reconciliation_adjustment(p_restaurant_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-DECLARE
-  v_check    jsonb;
-  v_boundary reconciliation_boundaries%ROWTYPE;
-  v_timezone text;
-  v_day      date;
-  v_total    numeric;
-  v_lines    jsonb;
-  v_entry    uuid;
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id);
-  -- The boundary is the source row. A second caller waits here, and then finds
-  -- no violation.
-  SELECT * INTO v_boundary FROM reconciliation_boundaries WHERE restaurant_id = p_restaurant_id FOR UPDATE;
-  v_check := check_reconciliation_boundary(p_restaurant_id);
-  IF NOT (v_check->>'has_violation')::boolean THEN
-    RETURN jsonb_build_object('adjusted', false, 'message', v_check->>'message');
-  END IF;
-  v_day   := (v_check->>'earliest_transaction_date')::date;
-  v_total := (v_check->>'adjustment_needed')::numeric;
-
-  SELECT timezone INTO v_timezone FROM restaurants WHERE id = p_restaurant_id;
-  SELECT jsonb_agg(jsonb_build_object('account_id', account_id,
-           'debit', greatest(-older, 0), 'credit', greatest(older, 0),
-           'description', 'Reconciliation adjustment - cash')) FILTER (WHERE older <> 0)
-    INTO v_lines
-  FROM (
-    SELECT ledger_account_for_bank(b.connected_bank_id) AS account_id, sum(b.older) AS older
-    FROM (
-      SELECT connected_bank_id, sum(amount) AS older FROM bank_transactions
-      WHERE restaurant_id = p_restaurant_id AND is_categorized
-        AND transaction_date < v_boundary.balance_start_date + interval '2 days'
-        AND bank_txn_entry_day(transaction_date, v_timezone) < v_boundary.balance_start_date
-      GROUP BY connected_bank_id) b
-    GROUP BY 1) a;
-
-  IF v_lines IS NOT NULL THEN
-    IF v_total <> 0 THEN
-      v_lines := v_lines || jsonb_build_array(jsonb_build_object(
-        'account_id', ledger_opening_equity_account(p_restaurant_id),
-        'debit', greatest(-v_total, 0), 'credit', greatest(v_total, 0),
-        'description', 'Reconciliation adjustment - equity'));
-    END IF;
-    v_entry := post_journal_entry(p_restaurant_id, v_day,
-      'Reconciliation adjustment for historical transactions', v_lines,
-      'reconciliation_adjustment', NULL, v_boundary.balance_start_date || ':' || v_day, 'system');
-  END IF;
-
-  UPDATE reconciliation_boundaries
-  SET balance_start_date = v_day, opening_balance = v_boundary.opening_balance + v_total,
-      last_reconciled_at = now(), updated_at = now()
-  WHERE id = v_boundary.id;
-  -- The bank sync calls this function in place of a full refresh.
-  PERFORM rebuild_account_balances(p_restaurant_id);
-
-  RETURN jsonb_build_object(
-    'adjusted', true, 'adjustment_amount', v_total,
-    'old_opening_balance', v_boundary.opening_balance,
-    'new_opening_balance', v_boundary.opening_balance + v_total,
-    'old_boundary_date', v_boundary.balance_start_date, 'new_boundary_date', v_day,
-    'journal_entry_id', v_entry);
+  RAISE EXCEPTION 'The automatic reconciliation adjustment is off. Check the difference first';
 END $$;
+REVOKE ALL ON FUNCTION public.apply_reconciliation_adjustment(uuid) FROM PUBLIC, anon, authenticated, service_role;
 
--- The amount is in whole cents. The last month takes the rest.
-CREATE OR REPLACE FUNCTION public.post_asset_depreciation(p_asset_id uuid, p_period_start date, p_period_end date)
+-- calculate_asset_depreciation decides the amount (package 8 owns it). The key is
+-- the month of the depreciation, also when the entry date is in a later month.
+DROP FUNCTION public.post_asset_depreciation(uuid, date, date);
+CREATE FUNCTION public.post_asset_depreciation(
+  p_asset_id uuid, p_period_start date, p_period_end date, p_entry_date date DEFAULT NULL,
+  p_source text DEFAULT 'user', p_skip_rebuild boolean DEFAULT false)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_asset       assets%ROWTYPE;
@@ -1812,24 +1682,20 @@ BEGIN
   SELECT * INTO v_calc FROM calculate_asset_depreciation(p_asset_id, p_period_start, p_period_end);
   v_base := v_asset.purchase_cost - v_asset.salvage_value;
   v_amount := least(round(v_calc.depreciation_amount, 2), v_base - v_asset.accumulated_depreciation);
-  -- Cents that stay after the last month go into it.
-  IF v_base - v_asset.accumulated_depreciation - v_amount < v_calc.monthly_depreciation / 2 THEN
-    v_amount := v_base - v_asset.accumulated_depreciation;
-  END IF;
   IF v_amount IS NULL OR v_amount <= 0 THEN
     RAISE EXCEPTION 'No depreciation to post (asset may be fully depreciated)';
   END IF;
   v_accumulated := v_asset.accumulated_depreciation + v_amount;
 
   v_entry := post_journal_entry(
-    v_asset.restaurant_id, p_period_end,
+    v_asset.restaurant_id, COALESCE(p_entry_date, p_period_end),
     'Depreciation: ' || v_asset.name || ' (' || to_char(p_period_start, 'Mon YYYY') || ' - ' || to_char(p_period_end, 'Mon YYYY') || ')',
     jsonb_build_array(
       jsonb_build_object('account_id', v_asset.depreciation_expense_account_id, 'debit', v_amount, 'credit', 0,
         'description', 'Depreciation expense for ' || v_asset.name),
       jsonb_build_object('account_id', v_asset.accumulated_depreciation_account_id, 'debit', 0, 'credit', v_amount,
         'description', 'Accumulated depreciation for ' || v_asset.name)),
-    'asset_depreciation', p_asset_id, to_char(p_period_end, 'YYYY-MM'));
+    'asset_depreciation', p_asset_id, to_char(p_period_end, 'YYYY-MM'), p_source, 'recurring', p_skip_rebuild);
 
   INSERT INTO asset_depreciation_schedule (
     asset_id, restaurant_id, period_start_date, period_end_date, depreciation_amount,
@@ -1839,7 +1705,8 @@ BEGIN
     v_accumulated, v_asset.purchase_cost - v_accumulated, v_entry, auth.uid());
 
   UPDATE assets
-  SET accumulated_depreciation = v_accumulated, last_depreciation_date = p_period_end,
+  SET accumulated_depreciation = v_accumulated,
+      last_depreciation_date = greatest(last_depreciation_date, p_period_end),
       status = CASE WHEN v_accumulated >= v_base THEN 'fully_depreciated'::asset_status_enum ELSE status END,
       updated_at = now()
   WHERE id = p_asset_id;
@@ -1869,9 +1736,9 @@ BEGIN
   -- Internal parts: no client.
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace
-             AND p.proname IN ('ledger_category_lines', 'ledger_set_bank_category', 'ledger_set_bank_split',
-               'ledger_rule_parts', 'ledger_reverse_bank_lines', 'ledger_assert_cash_account',
-               'ledger_opening_equity_account', 'ledger_bank_line_before_delete', 'ledger_bank_line_after_delete',
+             AND p.proname IN ('ledger_category_lines', 'ledger_keep_split_brands', 'ledger_set_bank_category', 'ledger_set_bank_split',
+               'ledger_rule_parts', 'ledger_assert_cash_account',
+               'ledger_bank_line_before_delete', 'ledger_bank_line_after_delete',
                'ledger_bank_before_delete', 'apply_rules_to_bank_transactions_internal',
                'auto_link_pending_outflows_internal')
   LOOP
@@ -1885,8 +1752,8 @@ BEGIN
                'split_bank_transaction', 'bulk_categorize_bank_transactions', 'mark_as_transfer',
                'uncategorize_bank_transaction', 'exclude_bank_transaction', 'delete_bank_transaction',
                'bulk_delete_bank_transactions', 'restore_deleted_transaction', 'delete_connected_bank_data',
-               'apply_rules_to_bank_transactions', 'unlink_pending_outflow', 'set_opening_balance',
-               'check_reconciliation_boundary', 'apply_reconciliation_adjustment', 'post_asset_depreciation',
+               'apply_rules_to_bank_transactions', 'unlink_pending_outflow',
+               'check_reconciliation_boundary', 'post_asset_depreciation',
                'rebuild_account_balances')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon', f);

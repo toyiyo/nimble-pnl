@@ -1,7 +1,7 @@
 -- Tests for each function that posts a bank line.
 -- Design: docs/accounting/packages/01-ledger.md. Invented data only.
 BEGIN;
-SELECT plan(75);
+SELECT plan(84);
 SET LOCAL role TO postgres;
 -- u('101') is the test id 8a000000-0000-0000-0000-000000000101.
 CREATE FUNCTION pg_temp.u(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
@@ -89,6 +89,30 @@ SELECT lives_ok($$SELECT categorize_bank_transaction_split(pg_temp.u('109'), jso
   jsonb_build_object('category_id', pg_temp.u('ac07'), 'amount', 4), jsonb_build_object('category_id', pg_temp.u('ac08'), 'amount', 6)), pg_temp.u('a1'))$$, 'the older split function posts');
 SELECT results_eq($$SELECT pg_temp.bal('ac07'), pg_temp.bal('ac08'), pg_temp.active('109')$$, $$VALUES (4.00, 6.00, 1)$$, 'the older split function has the correct net balance');
 
+-- brands
+INSERT INTO ledger_segments (id, restaurant_id, name) VALUES (pg_temp.u('5e1'), pg_temp.u('a1'), 'Brand One'), (pg_temp.u('5e2'), pg_temp.u('a1'), 'Brand Two');
+SELECT pg_temp.txn('130', 'c1', '2026-03-12 12:00:00+00', -50);
+SELECT split_bank_transaction(pg_temp.u('130'), jsonb_build_array(
+  jsonb_build_object('category_id', pg_temp.u('ac08'), 'amount', 20, 'segment_id', pg_temp.u('5e1')),
+  jsonb_build_object('category_id', pg_temp.u('ac08'), 'amount', 30, 'segment_id', pg_temp.u('5e2'))));
+CREATE FUNCTION pg_temp.brands(k text) RETURNS TABLE (segment_id uuid, debit numeric, credit numeric) LANGUAGE sql AS $$
+  SELECT l.segment_id, l.debit_amount, l.credit_amount FROM journal_entries e JOIN journal_entry_lines l ON l.journal_entry_id = e.id
+  WHERE e.reference_id = pg_temp.u(k) AND e.reversed_by_entry_id IS NULL AND e.reverses_entry_id IS NULL ORDER BY l.credit_amount, l.debit_amount $$;
+SELECT results_eq($$SELECT * FROM pg_temp.brands('130')$$, $$VALUES (pg_temp.u('5e1'), 20.00, 0.00), (pg_temp.u('5e2'), 30.00, 0.00), (NULL::uuid, 0.00, 50.00)$$, 'two brands on one account stay two lines');
+SELECT split_bank_transaction(pg_temp.u('130'), jsonb_build_array(
+  jsonb_build_object('category_id', pg_temp.u('ac08'), 'amount', 30, 'description', 'x'), jsonb_build_object('category_id', pg_temp.u('ac08'), 'amount', 20)));
+SELECT results_eq($$SELECT segment_id, amount FROM bank_transaction_splits WHERE transaction_id = pg_temp.u('130') ORDER BY amount$$, $$VALUES (pg_temp.u('5e1'), 20.00), (pg_temp.u('5e2'), 30.00)$$, 'a caller that sends no brand keeps the brand of each part');
+CREATE OR REPLACE FUNCTION public.resolve_segment(p_restaurant_id uuid, p_account_id uuid, p_transaction_id uuid DEFAULT NULL, p_rule_id uuid DEFAULT NULL,
+  p_pos_system text DEFAULT NULL, p_item_name text DEFAULT NULL, p_pos_category text DEFAULT NULL) RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT CASE WHEN p_transaction_id IS NOT NULL AND right(p_transaction_id::text, 3) IN ('130', '131') THEN right_seg.id END FROM (SELECT id FROM ledger_segments WHERE restaurant_id = p_restaurant_id AND name = 'Brand Two') right_seg $$;
+SELECT pg_temp.txn('131', 'c1', '2026-03-12 12:00:00+00', -5);
+SELECT categorize_bank_transaction(pg_temp.u('131'), pg_temp.u('ac08'));
+SELECT results_eq($$SELECT * FROM pg_temp.brands('131')$$, $$VALUES (pg_temp.u('5e2'), 5.00, 0.00), (NULL::uuid, 0.00, 5.00)$$, 'a category line gets the brand of resolve_segment, and the bank line has none');
+SELECT split_bank_transaction(pg_temp.u('130'), jsonb_build_array(
+  jsonb_build_object('category_id', pg_temp.u('ac08'), 'amount', 20), jsonb_build_object('category_id', pg_temp.u('ac07'), 'amount', 30)));
+SELECT results_eq($$SELECT * FROM pg_temp.brands('130')$$, $$VALUES (pg_temp.u('5e1'), 20.00, 0.00), (pg_temp.u('5e2'), 30.00, 0.00), (NULL::uuid, 0.00, 50.00)$$, 'an explicit brand wins over resolve_segment');
+SELECT uncategorize_bank_transaction(pg_temp.u('130')), uncategorize_bank_transaction(pg_temp.u('131'));
+
 -- the connector and the page
 SELECT is(bulk_categorize_bank_transactions(ARRAY[pg_temp.u('102')], pg_temp.u('ac06'), pg_temp.u('a1'), false, 'connector')->>'categorized_count', '1', 'the connector categorizes a line');
 SELECT results_eq(
@@ -108,6 +132,9 @@ SELECT throws_ok($$SELECT categorize_bank_transaction(pg_temp.u('109'), pg_temp.
 
 -- transfer
 SELECT is(pg_temp.err($$SELECT mark_as_transfer(pg_temp.u('105'), pg_temp.u('104'))$$), 'P0001', 'two amounts that differ are not a transfer');
+UPDATE bank_transactions SET is_reconciled = true WHERE id = pg_temp.u('106');
+SELECT is(pg_temp.err($$SELECT mark_as_transfer(pg_temp.u('105'), pg_temp.u('106'))$$), 'LG042', 'a reconciled line cannot become a transfer');
+UPDATE bank_transactions SET is_reconciled = false WHERE id = pg_temp.u('106');
 SELECT is(pg_temp.err($$SELECT mark_as_transfer(pg_temp.u('105'), pg_temp.u('105'))$$), 'P0001', 'one line is not a transfer');
 SELECT lives_ok($$SELECT categorize_bank_transaction(pg_temp.u('106'), pg_temp.u('ac06'))$$, 'one side has a category first');
 CREATE TEMP TABLE before_transfer AS SELECT pg_temp.bal('ac01') AS b1, pg_temp.bal('ac02') AS b2, pg_temp.bal('ac06') AS b6;
@@ -115,8 +142,11 @@ SELECT lives_ok($$SELECT mark_as_transfer(pg_temp.u('106'), pg_temp.u('105'))$$,
 SELECT results_eq($$SELECT pg_temp.bal('ac01') - b1, pg_temp.bal('ac02') - b2, pg_temp.bal('ac06') - b6 FROM before_transfer$$, $$VALUES (-40.00, 0.00, 40.00)$$, 'the transfer moves 40 between the two bank accounts, and the category is gone');
 SELECT results_eq($$SELECT reference_type, entry_date FROM journal_entries WHERE reference_id IN (pg_temp.u('105'), pg_temp.u('106')) AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL$$, $$VALUES ('bank_transfer', '2026-03-08'::date)$$, 'the pair has one entry');
 SELECT results_eq($$SELECT status::text, is_transfer, is_categorized, category_id, transfer_pair_id FROM bank_transactions WHERE id = pg_temp.u('106')$$, $$SELECT 'posted', true, true, NULL::uuid, pg_temp.u('105')$$, 'the line shows the transfer, and its status does not change');
-SELECT lives_ok($$SELECT mark_as_transfer(pg_temp.u('105'), pg_temp.u('106'))$$, 'the same pair in the other order is a retry');
-SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_type = 'bank_transfer' AND restaurant_id = pg_temp.u('a1')), 1, 'the retry adds no entry');
+SELECT is(pg_temp.err($$SELECT mark_as_transfer(pg_temp.u('105'), pg_temp.u('106'))$$), 'LG042', 'a line of an active transfer is refused');
+SELECT pg_temp.txn('120', 'c1', '2026-03-07 12:00:00+00', -12), pg_temp.txn('121', 'c1', '2026-03-07 12:00:00+00', 12);
+SELECT is(pg_temp.err($$SELECT mark_as_transfer(pg_temp.u('120'), pg_temp.u('121'))$$), 'LG042', 'two lines on the same ledger account are refused');
+SELECT is(pg_temp.err(format($q$SELECT post_bank_transaction_entry(pg_temp.u('106'), jsonb_build_array(jsonb_build_object('account_id', pg_temp.u('ac06'), 'credit', 40)), NULL, %L)$q$, src)), 'LG042', 'the source ' || src || ' cannot change a transfer') FROM (VALUES ('rule'), ('ai')) AS s(src);
+SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_type = 'bank_transfer' AND restaurant_id = pg_temp.u('a1')), 1, 'the refused calls add no entry');
 
 -- the rule sweep
 SELECT pg_temp.txn('110', 'c1', '2026-03-10 12:00:00+00', -10.01);
@@ -136,6 +166,9 @@ SELECT is((SELECT count(*)::int FROM journal_entries WHERE reference_type = 'ban
 SELECT is(pg_temp.active('103'), 0, 'the rule sweep does not post into a closed month');
 
 -- one side of a transfer gets a category
+UPDATE bank_transactions SET is_reconciled = true WHERE id = pg_temp.u('106');
+SELECT is(pg_temp.err($$SELECT categorize_bank_transaction(pg_temp.u('105'), pg_temp.u('ac07'))$$), 'LG042', 'a transfer with a reconciled line does not change');
+UPDATE bank_transactions SET is_reconciled = false WHERE id = pg_temp.u('106');
 SELECT lives_ok($$SELECT categorize_bank_transaction(pg_temp.u('105'), pg_temp.u('ac07'))$$, 'one side of a transfer can get a category');
 SELECT results_eq($$SELECT is_transfer, is_categorized, category_id FROM bank_transactions WHERE id IN (pg_temp.u('105'), pg_temp.u('106')) ORDER BY id$$, $$VALUES (false, true, pg_temp.u('ac07')), (false, false, NULL::uuid)$$, 'the other side goes back to For Review');
 

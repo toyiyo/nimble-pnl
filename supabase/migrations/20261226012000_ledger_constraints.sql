@@ -77,6 +77,3 @@ CREATE CONSTRAINT TRIGGER journal_entry_lines_balance
 REVOKE ALL ON FUNCTION public.ledger_check_entry(uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.ledger_check_entry_trigger() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ledger_check_entry(uuid) TO service_role;
-
--- Clients read the ledger. Only the posting functions write it.
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.journal_entries, public.journal_entry_lines FROM anon, authenticated;

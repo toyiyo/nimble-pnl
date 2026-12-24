@@ -21,8 +21,9 @@ check() { # name, got, want
 # The state when the background session is in the wait that the case needs.
 # The count is bounded: 50 tries of 0.1 seconds.
 wait_for() { # name, sql that returns t
-  for _ in $(seq 1 50); do [ "$(sql "$2")" = t ] && return 0; sleep 0.1; done
-  echo "FAIL $1: the session did not reach the expected state"; fail=1
+  local last
+  for _ in $(seq 1 50); do last="$(sql "$2")"; [ "$last" = t ] && return 0; sleep 0.1; done
+  echo "FAIL $1: the session did not reach the expected state (last value: $last)"; fail=1
 }
 cleanup() {
   jobs -p | xargs -r kill 2>/dev/null || true
@@ -46,12 +47,14 @@ trap cleanup EXIT
 INSERT INTO restaurants (id, name, timezone) VALUES ('$R', 'Ledger Race Test', 'America/Chicago');
 INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
   ('$(id 1)', '$R', '1000', 'Cash', 'asset', 'cash', 'debit'),
+  ('$(id 2)', '$R', '1021', 'Test Checking', 'asset', 'cash', 'debit'),
   ('$(id 6)', '$R', '6000', 'Supplies', 'expense', 'operating_expenses', 'debit'),
   ('$(id 7)', '$R', '6010', 'Repairs', 'expense', 'operating_expenses', 'debit');
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end) VALUES ('$R', '2026-03-01', '2026-03-31');
-INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name) VALUES ('$(id 9)', '$R', 'fa_race', 'Test Bank');
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, ledger_account_id) VALUES
+  ('$(id 9)', '$R', 'fa_race', 'Test Bank', NULL), ('$(id 10)', '$R', 'fa_race_2', 'Test Bank Two', '$(id 2)');
 INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, amount, description)
-SELECT ('81999000-0000-0000-0000-' || lpad((100 + n)::text, 12, '0'))::uuid, '$R', '$(id 9)', 'race_' || n, '2026-03-05 12:00:00+00',
+SELECT ('81999000-0000-0000-0000-' || lpad((100 + n)::text, 12, '0'))::uuid, '$R', CASE WHEN n = 8 THEN '$(id 10)' ELSE '$(id 9)' END::uuid, 'race_' || n, '2026-03-05 12:00:00+00',
        CASE WHEN n = 8 THEN 10 ELSE -10 END, 'Race ' || n FROM generate_series(1, 9) n;
 SQL
 cat_sql() { echo "SELECT categorize_bank_transaction('$(id "$1")'::uuid, '$(id "$2")'::uuid, '$R'::uuid)"; }
@@ -114,6 +117,7 @@ for n in 1 2 3 4 5; do
   bg "xfer6b$n" "SELECT mark_as_transfer('$(id 108)', '$(id 107)')"
 done
 wait || true
-check "case 6: no session has an error" "$(cat "$OUT"/xfer6* | grep -c ERROR || true)" 0
+check "case 6: one call posts, and nine are refused" "$(cat "$OUT"/xfer6* | grep -c 'already part of a transfer' || true)" 9
+check "case 6: no session has a deadlock" "$(cat "$OUT"/xfer6* | grep -c deadlock || true)" 0
 check "case 6: the pair has one entry" "$(active 107)" 1
 exit "$fail"

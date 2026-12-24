@@ -1,7 +1,7 @@
--- Tests for depreciation, opening balance and reconciliation adjustment, and for the access checks of other functions.
+-- Tests for depreciation and the reconciliation difference, and for the access checks of other functions.
 -- Design: docs/accounting/packages/01-ledger.md. Invented data only.
 BEGIN;
-SELECT plan(47);
+SELECT plan(42);
 SET LOCAL role TO postgres;
 -- u('101') is the test id 8c000000-0000-0000-0000-000000000101.
 CREATE FUNCTION pg_temp.u(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
@@ -59,67 +59,51 @@ INSERT INTO assets (id, restaurant_id, name, category, purchase_date, purchase_c
   (pg_temp.u('d1'), pg_temp.u('a1'), 'Test Oven', 'Equipment', '2026-01-01', 1000, 1000, 1, 0, 3, pg_temp.u('ac11'), pg_temp.u('ac12')),
   (pg_temp.u('d2'), pg_temp.u('a1'), 'Test Table', 'Equipment', '2020-01-01', 1000, 1000, 2, 0, 10, pg_temp.u('ac11'), pg_temp.u('ac12'));
 
--- depreciation: 1000 over 3 months is 333.33, 333.33 and 333.34
+-- depreciation: 1000 over 3 months. Package 8 owns the cents of the last month
 SELECT lives_ok($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-01-01', '2026-01-31')$$, 'month one posts');
 SELECT lives_ok($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-02-01', '2026-02-28')$$, 'month two posts');
 SELECT lives_ok($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-03-01', '2026-03-31')$$, 'month three posts');
-SELECT results_eq($$SELECT pg_temp.bal('ac11'), pg_temp.bal('ac12')$$, $$VALUES (1000.00, -1000.00)$$, 'three months add up to the cost');
-SELECT results_eq($$SELECT status::text, accumulated_depreciation FROM assets WHERE id = pg_temp.u('d1')$$, $$VALUES ('fully_depreciated'::text, 1000.00)$$, 'the asset is fully depreciated');
+SELECT results_eq($$SELECT pg_temp.bal('ac11'), pg_temp.bal('ac12')$$, $$VALUES (999.99, -999.99)$$, 'each month posts the calculated amount in whole cents');
+SELECT results_eq($$SELECT status::text, accumulated_depreciation FROM assets WHERE id = pg_temp.u('d1')$$, $$VALUES ('active'::text, 999.99)$$, 'the asset has the same total as the ledger');
 SELECT results_eq($$SELECT reference_key FROM journal_entries WHERE reference_id = pg_temp.u('d1') ORDER BY 1$$, $$VALUES ('2026-01'::text), ('2026-02'), ('2026-03')$$, 'each month has its key');
 SELECT throws_like($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-02-01', '2026-02-28')$$, 'Depreciation already posted for this period%', 'a month posts one time');
 SELECT throws_like($$SELECT post_asset_depreciation(pg_temp.u('d1'), '2026-02-15', '2026-03-31')$$, 'Depreciation already posted for this period%', 'an overlap is refused');
 SELECT is(pg_temp.err($$SELECT post_asset_depreciation(pg_temp.u('d2'), '2020-01-01', '2020-01-31')$$), 'LG002', 'a closed month refuses depreciation');
 
--- opening balance: two banks, each with its own account
-SELECT pg_temp.txn('101', 'c1', '2026-03-02 03:30:00+00', -100);
-SELECT pg_temp.txn('102', 'c2', '2026-03-05 12:00:00+00', 80);
-SELECT pg_temp.txn('103', 'c2', '2026-03-06 12:00:00+00', 5);
-SELECT categorize_bank_transaction(pg_temp.u('101'), pg_temp.u('ac06'));
-SELECT categorize_bank_transaction(pg_temp.u('102'), pg_temp.u('ac07'));
-INSERT INTO bank_account_balances (connected_bank_id, account_name, current_balance, as_of_date) VALUES
-  (pg_temp.u('c1'), 'Test One', 900, '2026-03-10'), (pg_temp.u('c2'), 'Test Two', 30, '2026-03-10');
-SELECT is((set_opening_balance(pg_temp.u('a1'))->>'opening_balance')::numeric, 950.00, 'the opening total is 1000 for bank one and -50 for bank two');
-SELECT results_eq($$SELECT pg_temp.bal('ac01'), pg_temp.bal('ac02'), pg_temp.bal('ac03')$$, $$VALUES (900.00, 30.00, -950.00)$$, 'each bank account equals its bank balance');
-SELECT results_eq($$SELECT entry_date, entry_kind, reference_key FROM journal_entries WHERE restaurant_id = pg_temp.u('a1') AND reference_type = 'opening_balance'$$, $$VALUES ('2026-03-01'::date, 'opening'::text, 'opening'::text)$$, 'the opening entry is on the first local day');
-SELECT results_eq($$SELECT balance_start_date, opening_balance FROM reconciliation_boundaries WHERE restaurant_id = pg_temp.u('a1')$$, $$VALUES ('2026-03-01'::date, 950.00)$$, 'the boundary has the same date and total');
-SELECT throws_like($$SELECT set_opening_balance(pg_temp.u('a1'))$$, 'Opening balance already set%', 'the opening balance posts one time');
+-- a later entry date
+SELECT lives_ok($$SELECT post_asset_depreciation(pg_temp.u('d2'), '2020-01-01', '2020-01-31', '2026-04-02', 'system', true)$$, 'a closed month can use a later entry date');
+SELECT results_eq($$SELECT entry_date, reference_key, entry_kind, entry_source FROM journal_entries WHERE reference_id = pg_temp.u('d2')$$, $$VALUES ('2026-04-02'::date, '2020-01'::text, 'recurring'::text, 'system'::text)$$, 'the key stays the month of the depreciation');
+SELECT is(pg_temp.err($$SELECT post_asset_depreciation(pg_temp.u('d2'), '2020-02-01', '2020-02-29', '2020-01-31')$$), 'LG002', 'an entry date in a closed month is refused');
 
--- reconciliation adjustment: an older line arrives
-SELECT pg_temp.txn('104', 'c2', '2026-02-10 12:00:00+00', -20);
-SELECT categorize_bank_transaction(pg_temp.u('104'), pg_temp.u('ac06'));
-SELECT is(apply_reconciliation_adjustment(pg_temp.u('a1'))->>'adjusted', 'true', 'an older line needs an adjustment');
-SELECT results_eq($$SELECT pg_temp.bal('ac01'), pg_temp.bal('ac02'), pg_temp.bal('ac03')$$, $$VALUES (900.00, 30.00, -970.00)$$, 'the adjustment uses the account of that bank');
-SELECT is(apply_reconciliation_adjustment(pg_temp.u('a1'))->>'adjusted', 'false', 'a second call does nothing');
-SELECT pg_temp.txn('105', 'c2', '2026-01-05 12:00:00+00', -7);
-SELECT is(apply_reconciliation_adjustment(pg_temp.u('a1'))->>'adjusted', 'true', 'an older line with no category moves the boundary only');
-SELECT is((SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_temp.u('a1') AND reference_type = 'reconciliation_adjustment'), 1, 'a zero adjustment posts no entry');
-SELECT pg_temp.txn('106', 'c2', '2020-01-10 12:00:00+00', -9);
-UPDATE bank_transactions SET is_categorized = true, category_id = pg_temp.u('ac06') WHERE id = pg_temp.u('106');
-SELECT is(pg_temp.err($$SELECT apply_reconciliation_adjustment(pg_temp.u('a1'))$$), 'LG002', 'a closed month refuses the adjustment');
-DELETE FROM reconciliation_boundaries WHERE restaurant_id = pg_temp.u('a1');
-SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE restaurant_id = pg_temp.u('a1') AND reference_type = 'opening_balance'), 'Test');
-SELECT is(pg_temp.err($$SELECT set_opening_balance(pg_temp.u('a1'))$$), 'LG002', 'a closed month refuses the opening balance');
+-- the difference of the opening balance: show it, and post nothing
+INSERT INTO reconciliation_boundaries (restaurant_id, balance_start_date, opening_balance) VALUES (pg_temp.u('a1'), '2026-03-01', 100);
+SELECT pg_temp.txn('101', 'c1', '2026-02-20 12:00:00+00', -20);
+UPDATE bank_transactions SET is_categorized = true, category_id = pg_temp.u('ac06') WHERE id = pg_temp.u('101');
+SELECT results_eq($$SELECT c->>'has_violation', c->>'earliest_transaction_date', (c->>'adjustment_needed')::numeric FROM check_reconciliation_boundary(pg_temp.u('a1')) c$$, $$VALUES ('true'::text, '2026-02-20'::text, 20.00)$$, 'the check shows the difference');
+SELECT isnt(pg_temp.err($$SELECT apply_reconciliation_adjustment(pg_temp.u('a1'))$$), 'none', 'the automatic adjustment is off');
+SELECT is((SELECT count(*)::int FROM journal_entries WHERE restaurant_id = pg_temp.u('a1') AND reference_type = 'reconciliation_adjustment'), 0, 'an older bank line posts no adjustment');
+SELECT is((SELECT count(*)::int FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) r WHERE has_function_privilege(r, 'apply_reconciliation_adjustment(uuid)', 'execute')), 0, 'no client and no sync can call the adjustment');
 
 -- access
 SELECT pg_temp.login('2');
 SELECT is(pg_temp.err(q), '42501', 'a user of a different restaurant is refused: ' || q) FROM (VALUES
   ($q$SELECT post_asset_depreciation(pg_temp.u('d2'), '2026-01-01', '2026-01-31')$q$),
+  ($q$SELECT check_reconciliation_boundary(pg_temp.u('a1'))$q$),
   ($q$SELECT split_asset(pg_temp.u('d2'), 1, pg_temp.u('a1'))$q$),
-  ($q$SELECT set_opening_balance(pg_temp.u('a1'))$q$),
   ($q$SELECT apply_reconciliation_adjustment(pg_temp.u('a1'))$q$),
   ($q$SELECT rebuild_account_balances(pg_temp.u('a1'))$q$)) AS s(q);
 SELECT pg_temp.login('3');
 SELECT is(pg_temp.err(q), '42501', 'a staff member is refused: ' || q) FROM (VALUES
   ($q$SELECT post_asset_depreciation(pg_temp.u('d2'), '2026-01-01', '2026-01-31')$q$),
+  ($q$SELECT check_reconciliation_boundary(pg_temp.u('a1'))$q$),
   ($q$SELECT split_asset(pg_temp.u('d2'), 1, pg_temp.u('a1'))$q$),
-  ($q$SELECT set_opening_balance(pg_temp.u('a1'))$q$),
   ($q$SELECT apply_reconciliation_adjustment(pg_temp.u('a1'))$q$),
   ($q$SELECT rebuild_account_balances(pg_temp.u('a1'))$q$)) AS s(q);
 SELECT pg_temp.login('anon');
 SELECT is(pg_temp.err(q), '42501', 'an anonymous caller is refused: ' || q) FROM (VALUES
   ($q$SELECT post_asset_depreciation(pg_temp.u('d2'), '2026-01-01', '2026-01-31')$q$),
+  ($q$SELECT check_reconciliation_boundary(pg_temp.u('a1'))$q$),
   ($q$SELECT split_asset(pg_temp.u('d2'), 1, pg_temp.u('a1'))$q$),
-  ($q$SELECT set_opening_balance(pg_temp.u('a1'))$q$),
   ($q$SELECT apply_reconciliation_adjustment(pg_temp.u('a1'))$q$),
   ($q$SELECT rebuild_account_balances(pg_temp.u('a1'))$q$)) AS s(q);
 SELECT pg_temp.login('1');
@@ -140,9 +124,9 @@ SELECT is(pg_temp.err($$SELECT calculate_daily_pnl(pg_temp.u('a1'), '2026-03-01'
 SELECT pg_temp.login('service');
 SELECT is(pg_temp.err($$SELECT calculate_daily_pnl(pg_temp.u('a1'), '2026-03-01')$$), 'none', 'the service role can still start the daily calculation');
 SELECT is((SELECT count(*)::int FROM unnest(ARRAY[
-  'post_asset_depreciation(uuid,date,date)',
+  'post_asset_depreciation(uuid,date,date,date,text,boolean)',
   'split_asset(uuid,integer,uuid)',
-  'set_opening_balance(uuid)',
+  'check_reconciliation_boundary(uuid)',
   'apply_reconciliation_adjustment(uuid)',
   'rebuild_account_balances(uuid)',
   'calculate_daily_pnl(uuid,date)',

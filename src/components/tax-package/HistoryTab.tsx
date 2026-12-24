@@ -8,6 +8,9 @@ function detail(event: HistoryEvent): string {
   if (event.event_type === 'tax_line_changed') {
     return `${event.old_values?.tax_line ?? 'No tax line'} to ${event.new_values?.tax_line ?? 'No tax line'}`;
   }
+  if (event.event_type === 'account_changed') {
+    return `${event.new_values?.account_code} ${event.new_values?.account_name}`;
+  }
   return [event.new_values?.entry_date, event.new_values?.description, event.reason].filter(Boolean).join(', ');
 }
 

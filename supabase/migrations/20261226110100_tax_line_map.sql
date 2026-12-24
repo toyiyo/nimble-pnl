@@ -62,5 +62,23 @@ BEGIN
   END IF;
   PERFORM log_ledger_event(p_restaurant_id, 'tax_line_changed', 'chart_of_accounts', p_account_id, v_old, v_new);
 END $$;
+-- A change of an account changes the reports, so it goes in the history. The
+-- cached balance and the segments do not change the tax package.
+CREATE FUNCTION public.log_account_change()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  PERFORM log_ledger_event(NEW.restaurant_id, 'account_changed', 'chart_of_accounts', NEW.id,
+    jsonb_build_object('account_code', OLD.account_code, 'account_name', OLD.account_name, 'account_type', OLD.account_type,
+      'account_subtype', OLD.account_subtype, 'report_section', OLD.report_section, 'is_active', OLD.is_active),
+    jsonb_build_object('account_code', NEW.account_code, 'account_name', NEW.account_name, 'account_type', NEW.account_type,
+      'account_subtype', NEW.account_subtype, 'report_section', NEW.report_section, 'is_active', NEW.is_active));
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION public.log_account_change() FROM PUBLIC, anon, authenticated;
+CREATE TRIGGER chart_of_accounts_log_change AFTER UPDATE ON public.chart_of_accounts
+  FOR EACH ROW WHEN ((OLD.account_code, OLD.account_name, OLD.account_type, OLD.account_subtype, OLD.report_section, OLD.is_active)
+    IS DISTINCT FROM (NEW.account_code, NEW.account_name, NEW.account_type, NEW.account_subtype, NEW.report_section, NEW.is_active))
+  EXECUTE FUNCTION public.log_account_change();
+
 REVOKE ALL ON FUNCTION public.set_tax_line(uuid, uuid, text, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.set_tax_line(uuid, uuid, text, text, text) TO authenticated, service_role;

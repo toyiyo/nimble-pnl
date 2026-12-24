@@ -16,7 +16,8 @@ import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 import { useTaxLineDrafts } from '@/hooks/useTaxLineDrafts';
-import { useSaveTaxLine, useTaxPackageDownload, type TaxPeriod } from '@/hooks/useTaxPackage';
+import { hiddenTaxSections, useSaveTaxLine, useTaxPackageDownload, type TaxPeriod } from '@/hooks/useTaxPackage';
+import type { TaxSectionKey } from '@/lib/taxPackage/types';
 
 const TABS = [
   ['package', 'Package'], ['reports', 'Reports'], ['ledger', 'Ledger'], ['tax-lines', 'Tax lines'], ['sales-tax', 'Sales tax'], ['history', 'History'],
@@ -24,7 +25,15 @@ const TABS = [
 
 const YEAR_COUNT = 7;
 
-function TaxPackageTabs({ restaurantId, canEditLines, canViewHistory }: { restaurantId: string; canEditLines: boolean; canViewHistory: boolean }) {
+interface TaxPackageTabsProps {
+  restaurantId: string;
+  canEditLines: boolean;
+  canViewTransactions: boolean;
+  isOwner: boolean;
+  hiddenSections: readonly TaxSectionKey[];
+}
+
+function TaxPackageTabs({ restaurantId, canEditLines, canViewTransactions, isOwner, hiddenSections }: TaxPackageTabsProps) {
   const [params, setParams] = useSearchParams();
   const { today } = useRestaurantClock();
   const thisYear = Number(today.slice(0, 4));
@@ -33,7 +42,7 @@ function TaxPackageTabs({ restaurantId, canEditLines, canViewHistory }: { restau
   // The preparer works on the year that ended.
   const year = years.includes(requested) ? requested : thisYear - 1;
   const period = useMemo<TaxPeriod>(() => ({ start: `${year}-01-01`, end: `${year}-12-31` }), [year]);
-  const tabs = TABS.filter(([key]) => key !== 'history' || canViewHistory);
+  const tabs = TABS.filter(([key]) => key !== 'history' || canViewTransactions);
   const tab = tabs.some(([key]) => key === params.get('tab')) ? params.get('tab')! : 'package';
 
   const drafts = useTaxLineDrafts(useSaveTaxLine(restaurantId));
@@ -74,7 +83,14 @@ function TaxPackageTabs({ restaurantId, canEditLines, canViewHistory }: { restau
           ))}
         </TabsList>
         <TabsContent value="package" className="mt-5">
-          <PackageTab restaurantId={restaurantId} period={period} downloadState={downloadState} onDownload={download} />
+          <PackageTab
+            restaurantId={restaurantId}
+            period={period}
+            downloadState={downloadState}
+            onDownload={download}
+            hiddenSections={hiddenSections}
+            canLock={isOwner}
+          />
         </TabsContent>
         <TabsContent value="reports" className="mt-5"><ReportsTab restaurantId={restaurantId} period={period} /></TabsContent>
         <TabsContent value="ledger" className="mt-5"><LedgerTab key={year} restaurantId={restaurantId} period={period} /></TabsContent>
@@ -82,7 +98,7 @@ function TaxPackageTabs({ restaurantId, canEditLines, canViewHistory }: { restau
           <TaxLinesTab restaurantId={restaurantId} period={period} canEdit={canEditLines} drafts={drafts} />
         </TabsContent>
         <TabsContent value="sales-tax" className="mt-5"><SalesTaxTab restaurantId={restaurantId} /></TabsContent>
-        {canViewHistory && <TabsContent value="history" className="mt-5"><HistoryTab restaurantId={restaurantId} /></TabsContent>}
+        {canViewTransactions && <TabsContent value="history" className="mt-5"><HistoryTab restaurantId={restaurantId} /></TabsContent>}
       </Tabs>
     </>
   );
@@ -90,7 +106,7 @@ function TaxPackageTabs({ restaurantId, canEditLines, canViewHistory }: { restau
 
 export default function TaxPackage() {
   const { selectedRestaurant, loading } = useRestaurantContext();
-  const { hasCapability, isResolved } = usePermissions();
+  const { role, hasCapability, isResolved } = usePermissions();
 
   function renderBody() {
     if (!isResolved || (!selectedRestaurant && loading)) return <Skeleton className="h-40 w-full rounded-xl" />;
@@ -108,7 +124,9 @@ export default function TaxPackage() {
         key={selectedRestaurant.restaurant_id}
         restaurantId={selectedRestaurant.restaurant_id}
         canEditLines={hasCapability('edit:tax_line_map')}
-        canViewHistory={hasCapability('view:transactions')}
+        canViewTransactions={hasCapability('view:transactions')}
+        isOwner={role === 'owner'}
+        hiddenSections={hiddenTaxSections(hasCapability)}
       />
     );
   }

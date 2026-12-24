@@ -843,6 +843,7 @@ export type Database = {
           created_at: string
           description: string | null
           id: string
+          segment_id: string | null
           transaction_id: string
         }
         Insert: {
@@ -851,6 +852,7 @@ export type Database = {
           created_at?: string
           description?: string | null
           id?: string
+          segment_id?: string | null
           transaction_id: string
         }
         Update: {
@@ -859,6 +861,7 @@ export type Database = {
           created_at?: string
           description?: string | null
           id?: string
+          segment_id?: string | null
           transaction_id?: string
         }
         Relationships: [
@@ -867,6 +870,13 @@ export type Database = {
             columns: ["category_id"]
             isOneToOne: false
             referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_splits_segment_id_fkey"
+            columns: ["segment_id"]
+            isOneToOne: false
+            referencedRelation: "ledger_segments"
             referencedColumns: ["id"]
           },
           {
@@ -1195,6 +1205,7 @@ export type Database = {
           location_code: string | null
           normal_balance: string
           parent_account_id: string | null
+          report_section: string | null
           restaurant_id: string
           updated_at: string
         }
@@ -1214,6 +1225,7 @@ export type Database = {
           location_code?: string | null
           normal_balance: string
           parent_account_id?: string | null
+          report_section?: string | null
           restaurant_id: string
           updated_at?: string
         }
@@ -1233,6 +1245,7 @@ export type Database = {
           location_code?: string | null
           normal_balance?: string
           parent_account_id?: string | null
+          report_section?: string | null
           restaurant_id?: string
           updated_at?: string
         }
@@ -12641,6 +12654,20 @@ export type Database = {
       }
       generate_po_number: { Args: { p_restaurant_id: string }; Returns: string }
       get_account_subtypes: { Args: never; Returns: Json }
+      get_balance_sheet: {
+        Args: { p_as_of: string; p_restaurant_id: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          amount: number
+          is_active: boolean
+          line_key: string
+          line_order: number
+          line_type: string
+          section: string
+        }[]
+      }
       get_bank_spending_by_category: {
         Args: {
           p_end_date: string
@@ -12698,6 +12725,20 @@ export type Database = {
           p_start_date: string
         }
         Returns: Json
+      }
+      get_cash_flow_statement: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          amount: number
+          is_active: boolean
+          line_key: string
+          line_order: number
+          line_type: string
+          section: string
+        }[]
       }
       get_check_bank_account_secrets: {
         Args: { p_id: string }
@@ -12769,6 +12810,39 @@ export type Database = {
           uncategorized_spend: number
         }[]
       }
+      get_financial_statements: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: Json
+      }
+      get_general_ledger: {
+        Args: {
+          p_account_id?: string
+          p_end: string
+          p_limit?: number
+          p_offset?: number
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          credit: number
+          debit: number
+          description: string
+          entry_date: string
+          entry_kind: string
+          entry_number: string
+          entry_source: string
+          journal_entry_id: string
+          line_id: string
+          reference_id: string
+          reference_type: string
+          running_balance: number
+          segment_id: string
+          total_count: number
+        }[]
+      }
       get_hourly_sales_pattern: {
         Args: {
           p_end_date: string
@@ -12778,6 +12852,20 @@ export type Database = {
           p_view?: string
         }
         Returns: Json
+      }
+      get_income_statement: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          amount: number
+          is_active: boolean
+          line_key: string
+          line_order: number
+          line_type: string
+          section: string
+        }[]
       }
       get_inventory_usage_by_day: {
         Args: {
@@ -13159,6 +13247,33 @@ export type Database = {
           updated_at: string
         }[]
       }
+      get_trial_balance: {
+        Args: { p_as_of: string; p_restaurant_id: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          account_subtype: string
+          account_type: string
+          credit_balance: number
+          debit_balance: number
+          is_active: boolean
+        }[]
+      }
+      get_uncategorized_bank_summary: {
+        Args: {
+          p_connected_bank_id?: string
+          p_end: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          inflow: number
+          outflow: number
+          total_amount: number
+          txn_count: number
+        }[]
+      }
       get_uncovered_bank_patterns: {
         Args: { p_limit?: number; p_restaurant_id: string }
         Returns: {
@@ -13291,6 +13406,10 @@ export type Database = {
         Args: { p_restaurant_id: string }
         Returns: undefined
       }
+      ledger_assert_report: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: undefined
+      }
       ledger_bank_line_entries: {
         Args: {
           p_restaurant_id: string
@@ -13303,14 +13422,40 @@ export type Database = {
           reference_type: string
         }[]
       }
+      ledger_cash_accounts: {
+        Args: { p_restaurant_id: string }
+        Returns: string[]
+      }
+      ledger_cash_flow_section: {
+        Args: { p_override: string; p_subtype: string; p_type: string }
+        Returns: string
+      }
       ledger_category_lines: {
-        Args: { p_amount: number; p_parts: Json; p_restaurant_id: string }
+        Args: {
+          p_amount: number
+          p_parts: Json
+          p_restaurant_id: string
+          p_rule_id?: string
+          p_transaction_id?: string
+        }
         Returns: Json
       }
       ledger_check_entry: { Args: { p_entry_id: string }; Returns: undefined }
       ledger_entry_is_clean: { Args: { p_entry_id: string }; Returns: boolean }
       ledger_expected_parts: {
         Args: { p_transaction_id: string }
+        Returns: Json
+      }
+      ledger_fiscal_year_start: {
+        Args: { p_date: string; p_restaurant_id: string }
+        Returns: string
+      }
+      ledger_income_section: {
+        Args: { p_override: string; p_subtype: string; p_type: string }
+        Returns: string
+      }
+      ledger_keep_split_brands: {
+        Args: { p_parts: Json; p_transaction_id: string }
         Returns: Json
       }
       ledger_lock_bank_lines: {
@@ -13329,10 +13474,6 @@ export type Database = {
           p_restaurant_id: string
         }
         Returns: undefined
-      }
-      ledger_opening_equity_account: {
-        Args: { p_restaurant_id: string }
-        Returns: string
       }
       ledger_refresh_balances: {
         Args: { p_account_ids: string[] }
@@ -13373,6 +13514,7 @@ export type Database = {
         Args: {
           p_category_id: string
           p_description: string
+          p_rule_id?: string
           p_skip_rebuild: boolean
           p_source: string
           p_transaction_id: string
@@ -13382,6 +13524,7 @@ export type Database = {
       ledger_set_bank_split: {
         Args: {
           p_parts: Json
+          p_rule_id?: string
           p_skip_rebuild: boolean
           p_source: string
           p_transaction_id: string
@@ -13799,8 +13942,11 @@ export type Database = {
       post_asset_depreciation: {
         Args: {
           p_asset_id: string
+          p_entry_date?: string
           p_period_end: string
           p_period_start: string
+          p_skip_rebuild?: boolean
+          p_source?: string
         }
         Returns: string
       }
@@ -14020,6 +14166,18 @@ export type Database = {
         Args: { p_areas: Json; p_flags: string[]; p_role_id: string }
         Returns: undefined
       }
+      resolve_segment: {
+        Args: {
+          p_account_id: string
+          p_item_name?: string
+          p_pos_category?: string
+          p_pos_system?: string
+          p_restaurant_id: string
+          p_rule_id?: string
+          p_transaction_id?: string
+        }
+        Returns: string
+      }
       restaurant_has_commissions: {
         Args: { p_restaurant_id: string }
         Returns: boolean
@@ -14177,7 +14335,6 @@ export type Database = {
         Args: { p_account: string; p_id: string; p_routing: string }
         Returns: undefined
       }
-      set_opening_balance: { Args: { p_restaurant_id: string }; Returns: Json }
       set_preferred_product_supplier: {
         Args: {
           p_product_id: string
@@ -14254,6 +14411,10 @@ export type Database = {
           payee_similarity: string
           pending_outflow_id: string
         }[]
+      }
+      suggest_report_section: {
+        Args: { p_name: string; p_subtype: string; p_type: string }
+        Returns: string
       }
       suggest_supplier_for_payee: {
         Args: { p_payee_name: string; p_restaurant_id: string }

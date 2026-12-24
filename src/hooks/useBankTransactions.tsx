@@ -454,6 +454,7 @@ export function useCategorizeTransaction() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
       queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
+      queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
       queryClient.invalidateQueries({ queryKey: ['pending-outflows'] });
       toast({
         title: "Transaction categorized",
@@ -506,44 +507,6 @@ export function useDeleteTransaction() {
     onError: (error: Error) => {
       toast({
         title: "Error deleting transaction",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
-}
-
-export function useMarkAsTransfer() {
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
-
-  return useMutation({
-    mutationFn: async ({
-      transactionId1,
-      transactionId2,
-    }: {
-      transactionId1: string;
-      transactionId2: string;
-    }) => {
-      const { data, error } = await supabase.rpc('mark_as_transfer', {
-        p_transaction_id_1: transactionId1,
-        p_transaction_id_2: transactionId2,
-      });
-
-      if (error) throw error;
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
-      toast({
-        title: "Transfer recorded",
-        description: "The transactions have been linked as a transfer.",
-      });
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Error recording transfer",
         description: error.message,
         variant: "destructive",
       });
@@ -689,6 +652,7 @@ export interface BankTransactionSplit {
   category_id: string;
   amount: number;
   description: string | null;
+  segment_id: string | null;
   chart_account?: {
     id: string;
     account_name: string;
@@ -710,6 +674,7 @@ export function useBankTransactionSplits(transactionId: string | null) {
           category_id,
           amount,
           description,
+          segment_id,
           chart_account:chart_of_accounts!category_id(
             id,
             account_name,

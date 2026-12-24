@@ -1,0 +1,205 @@
+-- Package 6: no posting function adds an entry to a closed month, and each one
+-- works after a reopen. Criteria P1 and P2. Invented data only.
+--
+-- The test finds the posting functions in pg_proc. If you add a posting
+-- function, add one row to pg_temp.cases with a call that posts in March 2025.
+-- A case for a function that does not exist is ignored.
+BEGIN;
+SELECT plan(17);
+SET LOCAL role TO postgres;
+
+INSERT INTO auth.users (id, email) VALUES
+  ('86c00000-0000-0000-0000-000000000001', 'posting-owner@example.com');
+INSERT INTO restaurants (id, name, timezone) VALUES
+  ('86c00000-0000-0000-0000-0000000000a1', 'Posting Test', 'America/Chicago');
+INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES
+  ('86c00000-0000-0000-0000-000000000001', '86c00000-0000-0000-0000-0000000000a1', 'owner')
+ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = EXCLUDED.role;
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  ('86c00000-0000-0000-0000-00000000ac01', '86c00000-0000-0000-0000-0000000000a1', '1000', 'Cash', 'asset', 'cash', 'debit'),
+  ('86c00000-0000-0000-0000-00000000ac02', '86c00000-0000-0000-0000-0000000000a1', '1021', 'Test Savings', 'asset', 'cash', 'debit'),
+  ('86c00000-0000-0000-0000-00000000ac03', '86c00000-0000-0000-0000-0000000000a1', '1022', 'Test Reserve', 'asset', 'cash', 'debit'),
+  ('86c00000-0000-0000-0000-00000000ac04', '86c00000-0000-0000-0000-0000000000a1', '3000', 'Owner Equity', 'equity', 'owners_equity', 'credit'),
+  ('86c00000-0000-0000-0000-00000000ac05', '86c00000-0000-0000-0000-0000000000a1', '6000', 'Supplies', 'expense', 'operating_expenses', 'debit'),
+  ('86c00000-0000-0000-0000-00000000ac06', '86c00000-0000-0000-0000-0000000000a1', '7000', 'Test Interest', 'revenue', 'other_income', 'credit'),
+  ('86c00000-0000-0000-0000-00000000ac07', '86c00000-0000-0000-0000-0000000000a1', '1590', 'Accumulated Depreciation', 'asset', 'accumulated_depreciation', 'credit')
+ON CONFLICT (restaurant_id, account_code) DO NOTHING;
+INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES
+  ('86c00000-0000-0000-0000-0000000000a1', 'bank_interest_income', '86c00000-0000-0000-0000-00000000ac06')
+ON CONFLICT (restaurant_id, role, qualifier) DO UPDATE SET account_id = EXCLUDED.account_id;
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id) VALUES
+  ('86c00000-0000-0000-0000-0000000000c1', '86c00000-0000-0000-0000-0000000000a1', 'fa_86c_1', 'Test Bank', '0001', NULL),
+  ('86c00000-0000-0000-0000-0000000000c2', '86c00000-0000-0000-0000-0000000000a1', 'fa_86c_2', 'Test Bank', '0002', '86c00000-0000-0000-0000-00000000ac02'),
+  ('86c00000-0000-0000-0000-0000000000c3', '86c00000-0000-0000-0000-0000000000a1', 'fa_86c_3', 'Test Bank', '0003', '86c00000-0000-0000-0000-00000000ac03');
+
+SELECT set_config('request.jwt.claims', '{"sub":"86c00000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+
+-- One bank line for each function that uses one. 91 and 92 are a transfer.
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, is_categorized, category_id)
+SELECT ('86c00000-0000-0000-0000-0000000001' || n)::uuid, '86c00000-0000-0000-0000-0000000000a1',
+       '86c00000-0000-0000-0000-0000000000c1', 'tx_86c_' || n, '2025-03-10 12:00+00', d, amt, cat,
+       CASE WHEN cat THEN '86c00000-0000-0000-0000-00000000ac05'::uuid END
+FROM (VALUES
+  ('10', 'plain purchase', -10.00, false), ('20', 'marker rulepurchase', -20.00, false),
+  ('30', 'old categorized purchase', -30.00, true), ('40', 'Invented Vendor payment', -40.00, false),
+  ('91', 'to reserve', -91.00, false), ('92', 'from checking', 91.00, false)) v(n, d, amt, cat);
+INSERT INTO categorization_rules (restaurant_id, rule_name, applies_to, description_pattern, description_match_type, category_id, priority, is_active, auto_apply)
+VALUES ('86c00000-0000-0000-0000-0000000000a1', 'Marker rule', 'bank_transactions', 'rulepurchase', 'contains', '86c00000-0000-0000-0000-00000000ac05', 9, true, true);
+INSERT INTO pending_outflows (restaurant_id, vendor_name, category_id, payment_method, amount, issue_date)
+VALUES ('86c00000-0000-0000-0000-0000000000a1', 'Invented Vendor', '86c00000-0000-0000-0000-00000000ac05', 'ach', 40.00, '2025-03-08');
+INSERT INTO assets (id, restaurant_id, name, category, purchase_date, purchase_cost, unit_cost, salvage_value, useful_life_months, depreciation_expense_account_id, accumulated_depreciation_account_id)
+VALUES ('86c00000-0000-0000-0000-0000000000f1', '86c00000-0000-0000-0000-0000000000a1', 'Test Oven', 'Kitchen Equipment', '2025-03-01', 1200, 1200, 0, 12,
+        '86c00000-0000-0000-0000-00000000ac05', '86c00000-0000-0000-0000-00000000ac07');
+INSERT INTO reconciliation_boundaries (restaurant_id, balance_start_date, opening_balance)
+VALUES ('86c00000-0000-0000-0000-0000000000a1', '2025-03-20', 100);
+
+CREATE FUNCTION pg_temp.l(d text, c text, amt numeric) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_array(
+    jsonb_build_object('account_id', '86c00000-0000-0000-0000-00000000' || d, 'debit', amt),
+    jsonb_build_object('account_id', '86c00000-0000-0000-0000-00000000' || c, 'credit', amt)) $$;
+
+-- Entries from before the close: one to reverse, one on a bank line, and the
+-- books of the two reconciled accounts.
+SELECT post_journal_entry('86c00000-0000-0000-0000-0000000000a1', '2025-03-05', 'to reverse', pg_temp.l('ac05','ac04',5), 'test', '86c00000-0000-0000-0000-0000000000e1');
+SELECT post_journal_entry('86c00000-0000-0000-0000-0000000000a1', '2025-03-05', 'savings', pg_temp.l('ac02','ac04',100), 'test', '86c00000-0000-0000-0000-0000000000e2');
+SELECT post_journal_entry('86c00000-0000-0000-0000-0000000000a1', '2025-03-05', 'reserve', pg_temp.l('ac03','ac04',200), 'test', '86c00000-0000-0000-0000-0000000000e3');
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, is_categorized, category_id)
+VALUES ('86c00000-0000-0000-0000-000000000150', '86c00000-0000-0000-0000-0000000000a1', '86c00000-0000-0000-0000-0000000000c1', 'tx_86c_50', '2025-03-10 12:00+00', 'posted purchase', -50, true, '86c00000-0000-0000-0000-00000000ac05');
+SELECT post_journal_entry('86c00000-0000-0000-0000-0000000000a1', '2025-03-10', 'posted purchase', pg_temp.l('ac05','ac01',50), 'bank_transaction', '86c00000-0000-0000-0000-000000000150');
+
+SELECT lives_ok($$
+  CREATE TEMP TABLE rec AS
+  SELECT start_bank_reconciliation('86c00000-0000-0000-0000-0000000000c2', '2025-03-31', 101, 1, 0) AS to_finish,
+         start_bank_reconciliation('86c00000-0000-0000-0000-0000000000c3', '2025-03-31', 202, 2, 0) AS to_undo $$,
+  'two reconciliations start');
+SELECT lives_ok($$
+  SELECT set_reconciliation_lines_cleared(r, ARRAY(SELECT l.id FROM journal_entry_lines l WHERE l.account_id = a), true)
+  FROM (SELECT to_finish r, '86c00000-0000-0000-0000-00000000ac02'::uuid a FROM rec
+        UNION ALL SELECT to_undo, '86c00000-0000-0000-0000-00000000ac03' FROM rec) x $$, 'the lines clear');
+SELECT lives_ok($$SELECT finish_bank_reconciliation(to_undo) FROM rec$$, 'one reconciliation completes before the close');
+
+-- ---------------------------------------------------------------------------
+-- One call for each posting function
+-- ---------------------------------------------------------------------------
+CREATE TEMP TABLE cases (fn text PRIMARY KEY, call text NOT NULL);
+INSERT INTO cases VALUES
+  ('post_journal_entry(uuid,date,text,jsonb,text,uuid,text,text,text,boolean)',
+   $$SELECT post_journal_entry('86c00000-0000-0000-0000-0000000000a1','2025-03-15','x',pg_temp.l('ac05','ac01',7),'test')$$),
+  ('replace_journal_entry(uuid,date,text,jsonb,text,uuid,text,text,text,text,boolean)',
+   $$SELECT replace_journal_entry('86c00000-0000-0000-0000-0000000000a1','2025-03-05','x',pg_temp.l('ac05','ac04',6),'test','86c00000-0000-0000-0000-0000000000e1')$$),
+  ('reverse_journal_entry(uuid,text,date,text,boolean)',
+   $$SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE description = 'to reverse'),'x')$$),
+  ('post_bank_transaction_entry(uuid,jsonb,text,text,boolean)',
+   $$SELECT post_bank_transaction_entry('86c00000-0000-0000-0000-000000000110','[{"account_id":"86c00000-0000-0000-0000-00000000ac05","debit":10}]')$$),
+  ('reverse_bank_transaction_entries(uuid,text,text)',
+   $$SELECT reverse_bank_transaction_entries('86c00000-0000-0000-0000-000000000150','x')$$),
+  ('ledger_reverse_bank_entry(uuid,text,text,boolean,boolean)',
+   $$SELECT ledger_reverse_bank_entry((SELECT id FROM journal_entries WHERE description = 'posted purchase'),'x','user',false)$$),
+  ('ledger_reverse_legacy_entry(uuid,text,text,boolean)',
+   $$SELECT ledger_reverse_legacy_entry((SELECT id FROM journal_entries WHERE description = 'posted purchase'),'x')$$),
+  ('categorize_bank_transaction(uuid,uuid,text,text,uuid)',
+   $$SELECT categorize_bank_transaction('86c00000-0000-0000-0000-000000000110','86c00000-0000-0000-0000-00000000ac05','x'::text,NULL::text,NULL::uuid)$$),
+  ('categorize_bank_transaction(uuid,uuid,uuid)',
+   $$SELECT categorize_bank_transaction('86c00000-0000-0000-0000-000000000110','86c00000-0000-0000-0000-00000000ac05','86c00000-0000-0000-0000-0000000000a1'::uuid)$$),
+  ('categorize_bank_transaction_split(uuid,jsonb,uuid)',
+   $$SELECT categorize_bank_transaction_split('86c00000-0000-0000-0000-000000000110','[{"account_id":"86c00000-0000-0000-0000-00000000ac05","category_id":"86c00000-0000-0000-0000-00000000ac05","amount":10}]','86c00000-0000-0000-0000-0000000000a1')$$),
+  ('split_bank_transaction(uuid,jsonb)',
+   $$SELECT split_bank_transaction('86c00000-0000-0000-0000-000000000110','[{"category_id":"86c00000-0000-0000-0000-00000000ac05","amount":10}]')$$),
+  ('bulk_categorize_bank_transactions(uuid[],uuid,uuid,boolean)',
+   $$SELECT bulk_categorize_bank_transactions(ARRAY['86c00000-0000-0000-0000-000000000110']::uuid[],'86c00000-0000-0000-0000-00000000ac05','86c00000-0000-0000-0000-0000000000a1')$$),
+  ('mark_as_transfer(uuid,uuid)',
+   $$SELECT mark_as_transfer('86c00000-0000-0000-0000-000000000191','86c00000-0000-0000-0000-000000000192')$$),
+  ('apply_rules_to_bank_transactions_internal(uuid,integer,boolean)',
+   $$SELECT * FROM apply_rules_to_bank_transactions_internal('86c00000-0000-0000-0000-0000000000a1')$$),
+  ('auto_link_pending_outflows_internal(uuid,integer,boolean)',
+   $$SELECT * FROM auto_link_pending_outflows_internal('86c00000-0000-0000-0000-0000000000a1')$$),
+  ('backfill_bank_transaction_journal_entries()',
+   $$SELECT backfill_bank_transaction_journal_entries()$$),
+  ('post_asset_depreciation(uuid,date,date)',
+   $$SELECT post_asset_depreciation('86c00000-0000-0000-0000-0000000000f1','2025-03-01','2025-03-31')$$),
+  ('apply_reconciliation_adjustment(uuid)',
+   $$SELECT apply_reconciliation_adjustment('86c00000-0000-0000-0000-0000000000a1')$$),
+  ('finish_bank_reconciliation(uuid)', $$SELECT finish_bank_reconciliation((SELECT to_finish FROM rec))$$),
+  ('undo_bank_reconciliation(uuid,text)', $$SELECT undo_bank_reconciliation((SELECT to_undo FROM rec),'x')$$);
+
+-- A posting function calls the kernel or the shared bank functions, or it
+-- inserts an entry. The comments of the body do not count.
+CREATE TEMP VIEW posters AS
+SELECT p.oid, p.oid::regprocedure::text AS fn
+FROM pg_proc p
+WHERE p.pronamespace = 'public'::regnamespace
+  AND regexp_replace(regexp_replace(p.prosrc, '--[^\n]*', '', 'g'), '/\*.*?\*/', '', 'g')
+      ~* '(\m(post_journal_entry|reverse_journal_entry|replace_journal_entry|post_bank_transaction_entry|reverse_bank_transaction_entries)\s*\(|insert\s+into\s+(public\.)?journal_entries\M)';
+
+SELECT is(
+  (SELECT string_agg(p.fn, ', ' ORDER BY p.fn) FROM posters p
+   WHERE NOT EXISTS (SELECT 1 FROM cases c WHERE to_regprocedure(c.fn) = p.oid)),
+  NULL, 'each posting function has a closed month case in this file');
+
+-- Run one call, count the new March entries, and discard all its writes.
+CREATE FUNCTION pg_temp.added(p_call text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_before int; v_after int;
+BEGIN
+  SELECT count(*) INTO v_before FROM journal_entries
+  WHERE restaurant_id = '86c00000-0000-0000-0000-0000000000a1' AND entry_date BETWEEN '2025-03-01' AND '2025-03-31';
+  EXECUTE p_call;
+  SELECT count(*) INTO v_after FROM journal_entries
+  WHERE restaurant_id = '86c00000-0000-0000-0000-0000000000a1' AND entry_date BETWEEN '2025-03-01' AND '2025-03-31';
+  RAISE EXCEPTION 'added %', v_after - v_before;
+EXCEPTION WHEN OTHERS THEN RETURN SQLERRM;
+END $$;
+
+CREATE FUNCTION pg_temp.april_reversal() RETURNS text LANGUAGE sql AS $$
+  SELECT pg_temp.added($q$SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE description = 'to reverse'),'x','2025-04-06')$q$) $$;
+INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at)
+VALUES ('86c00000-0000-0000-0000-0000000000a1', '2025-03-01', '2025-03-31', true, now());
+SELECT is(
+  (SELECT string_agg(p.fn, ', ' ORDER BY p.fn) FROM posters p JOIN cases c ON to_regprocedure(c.fn) = p.oid
+   WHERE pg_temp.added(c.call) ~ '^added [1-9]'),
+  NULL, 'no posting function adds an entry to the closed month');
+
+-- P2: a write that does not use the kernel
+SELECT throws_ok($$INSERT INTO journal_entries (restaurant_id, entry_number, entry_date, description) VALUES ('86c00000-0000-0000-0000-0000000000a1','DIRECT-1','2025-03-09','x')$$,
+  'LG002', NULL, 'a direct insert in the closed month is refused');
+SELECT throws_ok($$DELETE FROM journal_entries WHERE description = 'savings'$$,
+  'LG002', NULL, 'a direct delete in the closed month is refused');
+
+SELECT throws_ok($$UPDATE journal_entries SET entry_date = '2025-04-02' WHERE description = 'savings'$$,
+  'LG002', NULL, 'an entry cannot move out of the closed month');
+SELECT post_journal_entry('86c00000-0000-0000-0000-0000000000a1', '2025-04-05', 'april', pg_temp.l('ac05','ac04',9), 'test', '86c00000-0000-0000-0000-0000000000e4');
+SELECT throws_ok($$UPDATE journal_entries SET entry_date = '2025-03-02' WHERE description = 'april'$$,
+  'LG002', NULL, 'an entry cannot move into the closed month');
+SELECT throws_ok($$UPDATE journal_entry_lines SET debit_amount = 101 WHERE account_id = '86c00000-0000-0000-0000-00000000ac02' AND debit_amount = 100$$,
+  'LG002', NULL, 'an amount in the closed month cannot change');
+SELECT throws_ok($$UPDATE journal_entry_lines SET account_id = '86c00000-0000-0000-0000-00000000ac01' WHERE account_id = '86c00000-0000-0000-0000-00000000ac02' AND debit_amount = 100$$,
+  'LG002', NULL, 'an account in the closed month cannot change');
+SELECT throws_ok($$DELETE FROM journal_entry_lines WHERE account_id = '86c00000-0000-0000-0000-00000000ac02'$$,
+  'LG002', NULL, 'a line in the closed month cannot be deleted');
+SELECT is(pg_temp.april_reversal(), 'added 0', 'a reversal with a date in an open month links the closed entry');
+
+SELECT lives_ok($$SELECT reopen_fiscal_month('86c00000-0000-0000-0000-0000000000a1','2025-03-01','Test reopen')$$, 'the owner reopens the month');
+SELECT is(
+  (SELECT string_agg(p.fn || ': ' || r.result, E'\n' ORDER BY p.fn)
+   FROM posters p JOIN cases c ON to_regprocedure(c.fn) = p.oid
+   CROSS JOIN LATERAL (SELECT pg_temp.added(c.call) AS result) r
+   WHERE r.result !~ '^added [1-9]'),
+  NULL, 'each posting function posts after the reopen');
+
+-- The closed month triggers and the reconciliation tables do not block the
+-- cascade from restaurants. The entry has no lines: the older RESTRICT key from
+-- journal_entry_lines to chart_of_accounts already blocks a delete with lines.
+INSERT INTO restaurants (id, name) VALUES ('86c00000-0000-0000-0000-0000000000b1', 'Delete Test');
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, normal_balance) VALUES
+  ('86c00000-0000-0000-0000-00000000bc01', '86c00000-0000-0000-0000-0000000000b1', '1021', 'Test Checking', 'asset', 'debit');
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, ledger_account_id) VALUES
+  ('86c00000-0000-0000-0000-0000000000d1', '86c00000-0000-0000-0000-0000000000b1', 'fa_86c_9', 'Test Bank', '86c00000-0000-0000-0000-00000000bc01');
+INSERT INTO journal_entries (restaurant_id, entry_number, entry_date, description)
+VALUES ('86c00000-0000-0000-0000-0000000000b1', 'DELETE-1', '2025-03-05', 'x');
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
+SELECT finish_bank_reconciliation(start_bank_reconciliation('86c00000-0000-0000-0000-0000000000d1', '2025-03-31', 0));
+INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed) VALUES ('86c00000-0000-0000-0000-0000000000b1', '2025-03-01', '2025-03-31', true);
+SELECT lives_ok($$DELETE FROM restaurants WHERE id = '86c00000-0000-0000-0000-0000000000b1'$$, 'a restaurant with a closed month can be deleted');
+SELECT is((SELECT count(*)::int FROM journal_entries WHERE restaurant_id = '86c00000-0000-0000-0000-0000000000b1'), 0, 'its entries are deleted');
+
+SELECT * FROM finish();
+ROLLBACK;

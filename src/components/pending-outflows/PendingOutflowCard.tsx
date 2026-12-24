@@ -23,6 +23,8 @@ import type { PendingOutflow } from "@/types/pending-outflows";
 import { formatCurrency } from "@/utils/pdfExport";
 import { format } from "date-fns";
 import { CheckCircle2, XCircle, FileText, Calendar, Hash, Trash2, Sparkles, Link, Printer } from "lucide-react";
+import { isExpenseDateFarFromUpload } from "@/lib/expenseUploadDate";
+import { safeTz } from "@/lib/restaurantClock";
 import { cn } from "@/lib/utils";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
 
@@ -98,6 +100,11 @@ export const PendingOutflowCard = ({ outflow, onEdit, onPrintCheck }: PendingOut
     }
   };
 
+  // The match suggestions use the date. A wrong year hides the match.
+  const hasDateFarFromUpload =
+    (outflow.status === 'pending' || outflow.status.startsWith('stale_')) &&
+    isExpenseDateFarFromUpload(outflow.issue_date, outflow.created_at, safeTz(selectedRestaurant?.restaurant?.timezone));
+
   const hasHighScoreMatch = matches && matches.length > 0 && matches[0].match_score >= 85;
 
   return (
@@ -155,6 +162,12 @@ export const PendingOutflowCard = ({ outflow, onEdit, onPrintCheck }: PendingOut
                   </div>
                 )}
               </div>
+
+              {hasDateFarFromUpload && (
+                <p className="text-[13px] text-destructive mt-2">
+                  Check the date. It is more than one year from the day that you added this expense.
+                </p>
+              )}
 
               {outflow.notes && (
                 <p className="text-sm text-muted-foreground mt-2 line-clamp-2">

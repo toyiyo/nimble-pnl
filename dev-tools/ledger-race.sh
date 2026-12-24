@@ -120,4 +120,14 @@ wait || true
 check "case 6: one call posts, and nine are refused" "$(cat "$OUT"/xfer6* | grep -c 'already part of a transfer' || true)" 9
 check "case 6: no session has a deadlock" "$(cat "$OUT"/xfer6* | grep -c deadlock || true)" 0
 check "case 6: the pair has one entry" "$(active 107)" 1
+# 7. Category changes on different lines share their accounts. The refresh locks
+# the accounts one time, in id order.
+sql "$(cat_sql 101 7)" >/dev/null; sql "$(cat_sql 109 6)" >/dev/null
+for n in 1 2 3 4; do
+  bg "chg7a$n" "$(cat_sql 101 6); $(cat_sql 101 7)"
+  bg "chg7b$n" "$(cat_sql 109 7); $(cat_sql 109 6)"
+done
+wait || true
+check "case 7: no session has an error" "$(cat "$OUT"/chg7* | grep -c ERROR || true)" 0
+check "case 7: each line has one entry" "$(active 101)$(active 109)" 11
 exit "$fail"

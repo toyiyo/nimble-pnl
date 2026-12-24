@@ -6,6 +6,7 @@ import {
   type AreaKey,
   type AreaLevel,
 } from '@/lib/permissions/areas';
+import { AREA_ROUTES } from '@/lib/permissions/routeAreas';
 import { navigationGroups } from '@/components/AppSidebar.nav.data';
 import { ROLE_CAPABILITIES } from '@/lib/permissions/definitions';
 import type { Capability } from '@/lib/permissions/types';
@@ -21,7 +22,13 @@ describe('areas.ts derives from the sidebar', () => {
     // A page added to AppSidebar.nav.data.ts with no PAGE_AREAS entry fails
     // here rather than becoming silently ungrantable — which is how /budget,
     // /labor and /stripe-account went unreachable.
-    expect(new Set(areaPaths)).toEqual(new Set(navPaths));
+    //
+    // A page can also share the area of a different page. Such a page must
+    // have its own AREA_ROUTES row, so a role that holds the area can open it.
+    const shared = navPaths.filter((path) => !areaPaths.includes(path));
+    expect(shared).toEqual(['/journal-entries']);
+    expect(AREA_ROUTES.find((route) => route.path === '/journal-entries')?.area).toBe('transactions');
+    expect(new Set([...areaPaths, ...shared])).toEqual(new Set(navPaths));
   });
 
   it('groups and orders areas exactly as the sidebar does', () => {

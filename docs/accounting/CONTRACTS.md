@@ -84,6 +84,11 @@ the first post. Use `ledger_lock_bank_lines(uuid[])` for bank lines. Pass
 `p_skip_rebuild = true` and refresh the balances one time at the end. The models
 of packages 1 and 8 show a deadlock without this rule.
 
+**Two posts in one transaction:** pass `p_skip_rebuild => true` to each post and
+each reversal. Then call `ledger_refresh_balances` one time with all the accounts.
+Two refreshes can deadlock with a second user. `dev-tools/ledger-lock-order.sh`
+and `specs/tla/ledger-kernel/LedgerAccountLocks.tla` show the fault.
+
 ### Lookups
 
 | Function | Use |

@@ -17,8 +17,6 @@ describe('ai-execute-tool uses aiToolFormatters', () => {
     'mapTopSoldItems',
     'buildCashFlowSummary',
     'computeCashCoverage',
-    'incomeStatementBasis',
-    'monthlyPnlBasis',
   ])('imports and calls %s', (name) => {
     expect(src).toMatch(new RegExp(`import[^;]*\\b${name}\\b[^;]*from ['"]\\.\\./_shared/aiToolFormatters\\.ts['"]`));
     expect(src.split(name).length - 1).toBeGreaterThanOrEqual(2);

@@ -181,6 +181,15 @@ BEGIN
   RETURN v_parts;
 END $$;
 
+-- True when an older writer set a category and posted no entry.
+CREATE FUNCTION public.ledger_bank_entry_missing(p_transaction_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM bank_transactions bt
+    WHERE bt.id = p_transaction_id AND bt.amount <> 0 AND bt.excluded_reason IS NULL
+      AND NOT EXISTS (SELECT 1 FROM ledger_bank_line_entries(bt.restaurant_id, bt.id, bt.transfer_pair_id)));
+$$;
+
 -- An entry needs a bank account: account 1000, or a link on the bank.
 CREATE FUNCTION public.ledger_assert_cash_account(p_restaurant_id uuid)
 RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -221,9 +230,11 @@ BEGIN
     p_supplier_id := NULL;
   END IF;
 
-  -- The same category: save the payee, the supplier and the note only. Keep a
+  -- The same category: save the payee, the supplier and the note only. If the
+  -- entry is not there, the code below posts it. Keep a
   -- note when p_description is NULL: Transactions.tsx sends NULL.
-  IF v_transaction.is_categorized AND v_transaction.category_id = p_category_id THEN
+  IF v_transaction.is_categorized AND v_transaction.category_id = p_category_id
+     AND NOT ledger_bank_entry_missing(p_transaction_id) THEN
     UPDATE bank_transactions
     SET normalized_payee = COALESCE(p_normalized_payee, normalized_payee),
         supplier_id      = COALESCE(p_supplier_id, supplier_id),
@@ -277,7 +288,8 @@ BEGIN
     RAISE EXCEPTION 'Cannot categorize a reconciled transaction';
   END IF;
 
-  IF NOT v_transaction.is_categorized OR v_transaction.category_id IS DISTINCT FROM p_category_id THEN
+  IF NOT v_transaction.is_categorized OR v_transaction.category_id IS DISTINCT FROM p_category_id
+     OR ledger_bank_entry_missing(p_transaction_id) THEN
     BEGIN
       v_result := ledger_set_bank_category(p_transaction_id, p_category_id, NULL, 'user', false);
     EXCEPTION WHEN SQLSTATE 'LG002' THEN
@@ -442,6 +454,7 @@ DECLARE
   v_in       bank_transactions%ROWTYPE;
   v_timezone text;
   v_result   jsonb;
+  v_accounts uuid[];
 BEGIN
   SELECT * INTO v_out FROM bank_transactions WHERE id = p_transaction_id_1;
   SELECT * INTO v_in  FROM bank_transactions WHERE id = p_transaction_id_2;
@@ -481,7 +494,9 @@ BEGIN
   END IF;
 
   BEGIN
-    PERFORM ledger_reverse_bank_lines(ARRAY[v_out.id, v_in.id], 'The transaction is a transfer');
+    v_accounts := ledger_bank_line_accounts(ARRAY[v_out.id, v_in.id])
+      || ledger_account_for_bank(v_out.connected_bank_id) || ledger_account_for_bank(v_in.connected_bank_id);
+    PERFORM ledger_reverse_bank_lines(ARRAY[v_out.id, v_in.id], 'The transaction is a transfer', 'user', true);
     SELECT timezone INTO v_timezone FROM restaurants WHERE id = v_out.restaurant_id;
     v_result := replace_journal_entry(
       v_out.restaurant_id,
@@ -490,7 +505,8 @@ BEGIN
       jsonb_build_array(
         jsonb_build_object('account_id', ledger_account_for_bank(v_in.connected_bank_id), 'debit', v_in.amount, 'credit', 0, 'description', 'Transfer in'),
         jsonb_build_object('account_id', ledger_account_for_bank(v_out.connected_bank_id), 'debit', 0, 'credit', v_in.amount, 'description', 'Transfer out')),
-      'bank_transfer', v_out.id);
+      'bank_transfer', v_out.id, p_skip_rebuild => true);
+    PERFORM ledger_refresh_balances(v_accounts);
   EXCEPTION WHEN SQLSTATE 'LG002' THEN
     RAISE EXCEPTION 'Cannot record a transfer in closed fiscal period. %', SQLERRM USING ERRCODE = 'LG002';
   END;
@@ -522,6 +538,9 @@ BEGIN
   PERFORM ledger_assert_access(v_transaction.restaurant_id);
   PERFORM ledger_lock_bank_lines(ARRAY[p_transaction_id]);
   SELECT * INTO v_transaction FROM bank_transactions WHERE id = p_transaction_id;
+  IF v_transaction.excluded_reason IS NOT NULL THEN
+    RAISE EXCEPTION 'This transaction is excluded. Include it first' USING ERRCODE = 'LG042';
+  END IF;
   IF v_transaction.is_reconciled THEN
     RAISE EXCEPTION 'Cannot undo the category of a reconciled transaction';
   END IF;
@@ -607,7 +626,8 @@ CREATE FUNCTION public.ledger_bank_line_after_delete()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   UPDATE bank_transactions
-  SET is_transfer = false, transfer_pair_id = NULL, is_categorized = false, category_id = NULL, updated_at = now()
+  SET is_transfer = false, transfer_pair_id = NULL, is_categorized = false, category_id = NULL,
+      rules_evaluated_at = '-infinity', updated_at = now()
   WHERE id = OLD.transfer_pair_id AND restaurant_id = OLD.restaurant_id AND is_transfer AND (transfer_pair_id IS NULL OR transfer_pair_id = OLD.id);
   RETURN NULL;
 END $$;
@@ -933,7 +953,8 @@ CREATE INDEX IF NOT EXISTS idx_transaction_reclassifications_entry
 
 -- The bank disconnect with "delete the data" calls this in batches. A line
 -- with an entry in a closed month stays, because the books of that month are
--- closed. Returns {deleted, remaining, kept_closed_month}.
+-- closed. Returns {deleted, remaining, kept_closed_month}. Only the edge function
+-- calls it: it can delete more than the table policy of a client permits.
 CREATE FUNCTION public.delete_connected_bank_data(p_connected_bank_id uuid, p_limit integer DEFAULT 500)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -1011,6 +1032,17 @@ BEGIN
   -- No rule can match: equivalent to running to completion with zero matches,
   -- minus all the work. Deliberately writes nothing.
   IF v_rules_changed_at IS NULL THEN
+    RETURN QUERY SELECT 0, 0;
+    RETURN;
+  END IF;
+
+  -- Each entry keeps one advisory lock until the commit, and the drain job runs
+  -- all restaurants in one transaction. The lock table has a limited size
+  -- (max_locks_per_transaction * max_connections). Stop at 2000 locks. The next
+  -- run continues.
+  p_batch_limit := least(p_batch_limit, 2000 - (
+    SELECT count(*)::int FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'));
+  IF p_batch_limit < 1 THEN
     RETURN QUERY SELECT 0, 0;
     RETURN;
   END IF;
@@ -1733,11 +1765,12 @@ END $$;
 DO $$
 DECLARE f regprocedure;
 BEGIN
-  -- Internal parts: no client.
+  -- Internal parts, and the function of the bank disconnect: no client.
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace
              AND p.proname IN ('ledger_category_lines', 'ledger_keep_split_brands', 'ledger_set_bank_category', 'ledger_set_bank_split',
-               'ledger_rule_parts', 'ledger_assert_cash_account',
+               'ledger_rule_parts', 'ledger_assert_cash_account', 'ledger_bank_entry_missing',
+               'delete_connected_bank_data',
                'ledger_bank_line_before_delete', 'ledger_bank_line_after_delete',
                'ledger_bank_before_delete', 'apply_rules_to_bank_transactions_internal',
                'auto_link_pending_outflows_internal')
@@ -1751,7 +1784,7 @@ BEGIN
              AND p.proname IN ('categorize_bank_transaction', 'categorize_bank_transaction_split',
                'split_bank_transaction', 'bulk_categorize_bank_transactions', 'mark_as_transfer',
                'uncategorize_bank_transaction', 'exclude_bank_transaction', 'delete_bank_transaction',
-               'bulk_delete_bank_transactions', 'restore_deleted_transaction', 'delete_connected_bank_data',
+               'bulk_delete_bank_transactions', 'restore_deleted_transaction', 'permanently_delete_tombstone',
                'apply_rules_to_bank_transactions', 'unlink_pending_outflow',
                'check_reconciliation_boundary', 'post_asset_depreciation',
                'rebuild_account_balances')

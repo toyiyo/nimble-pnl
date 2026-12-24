@@ -84,8 +84,8 @@ the page also shows the time of the build.
 One statement writes both tables: it reads the sections one time, and it writes the
 manifest, the mark and the pages from that read. The build asks `get_general_ledger`
 for all rows. If the function has a row limit, the build reads the other pages in the
-same statement and stops with an error if a row is missing. A ledger of 50,800 lines
-takes 1.4 seconds with no limit and 19 seconds with a limit of 1,000 rows (local check). `create_tax_package` sets `statement_timeout` to 60 seconds.
+same statement and stops with an error if a row is missing. A ledger of 50,000 lines
+takes 1.7 seconds (local check). `create_tax_package` sets `statement_timeout` to 60 seconds.
 A user reads a package with `view:tax_package` and `view:financial_statements`.
 
 ### Balances of a year
@@ -180,12 +180,18 @@ dev-tools/accounting-db.sh test 'roles_*'  0 of 3 files pass (the new counts of 
 npx vitest run (13 files)                  Test Files 8 failed | 5 passed, Tests 12 failed | 274 passed
 ```
 
-## 6. State with the package 3 functions
+## 6. State on the merged branch (packages 1, 3, 4, 5, 6, 7 and 9)
 
 ```text
 tlc.sh all specs/tla/ledger-tax-package    5/5 configs matched their EXPECT
-dev-tools/accounting-db.sh test            279 of 280 files pass
-  91_tax_preparer_access                   waits for the access checks of package 1
+dev-tools/accounting-db.sh test            302 of 308 files pass
+npx vitest run (4 shards)                  15323 passed, 2 skipped
 ```
 
+Two of the six files are from this package:
+
+- `91_tax_package_loans` waits for the functions of package 8.
+- `91_tax_preparer_access` waits for one access check of package 1.
+
+The other four also fail on the integration branch without this package.
 Do not give the tax preparer role to a user before 91_tax_preparer_access passes.

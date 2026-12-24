@@ -231,7 +231,7 @@ SELECT is((SELECT count(*)::int FROM unnest(ARRAY[
   'categorize_bank_transaction_split(uuid,jsonb,uuid)',
   'split_bank_transaction(uuid,jsonb)',
   'mark_as_transfer(uuid,uuid)',
-  'apply_rules_to_bank_transactions(uuid,integer)']) f WHERE has_function_privilege('anon', f, 'execute')), 0, 'the anonymous role cannot execute these functions');
+  'apply_rules_to_bank_transactions(uuid,integer,boolean)']) f WHERE has_function_privilege('anon', f, 'execute')), 0, 'the anonymous role cannot execute these functions');
 
 SELECT * FROM finish();
 ROLLBACK;

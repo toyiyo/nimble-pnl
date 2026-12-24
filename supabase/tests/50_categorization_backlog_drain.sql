@@ -111,8 +111,8 @@ VALUES
    '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
 ON CONFLICT (id) DO NOTHING;
 
--- Test 7: the shared watermark sees an active rule regardless of auto_apply,
--- because the MATCHERS ignore auto_apply. A watermark narrower than the
+-- Test 7: the shared watermark reads each active rule, unless the caller asks for
+-- the rules with auto_apply on. A watermark narrower than the
 -- matcher's rule set is a silent permanent missed match.
 SELECT is(
   public.categorization_rules_watermark(

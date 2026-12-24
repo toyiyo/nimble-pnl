@@ -534,6 +534,8 @@ export function useBankStatementImport() {
           const { error } = await supabase.rpc('apply_rules_to_bank_transactions', {
             p_restaurant_id: selectedRestaurant.restaurant_id,
             p_batch_limit: Math.max(importedCount, MIN_RULE_APPLY_BATCH_LIMIT),
+            // The user asked for an import, not for the rules that are off.
+            p_only_auto: true,
           });
           if (error) {
             console.error('apply_rules_to_bank_transactions best-effort call failed:', error);

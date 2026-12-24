@@ -47,6 +47,11 @@ describe('EnhancedCategoryRulesDialog, who can change a rule', () => {
     for (const control of screen.getAllByRole('switch')) expect(control).toBeDisabled();
   });
 
+  it('says what the switch does', () => {
+    open();
+    expect(screen.getByText(/auto on: the rule runs on new records in the background\. auto off: it runs only when you select "apply to existing"\./i)).toBeInTheDocument();
+  });
+
   it('does not open the form from a bank line for an accountant', () => {
     state.role = 'collaborator_accountant';
     open({ prefilledRule: { ruleName: 'New', appliesTo: 'bank_transactions' } });

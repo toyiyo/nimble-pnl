@@ -4,12 +4,11 @@
 -- A background call (no user) posts only the rules with auto_apply. A rule that
 -- is off gives a proposal. A user who presses "Apply rules" approves each
 -- active rule, so that call posts all of them.
-CREATE OR REPLACE FUNCTION public.apply_rules_to_bank_transactions_internal(
-  p_restaurant_id uuid, p_batch_limit integer DEFAULT 100, p_skip_rebuild boolean DEFAULT false)
+-- p_approved_by is that user. NULL is a background run.
+CREATE FUNCTION public.run_bank_rules(p_restaurant_id uuid, p_batch_limit integer, p_skip_rebuild boolean, p_approved_by uuid)
 RETURNS TABLE (applied_count integer, total_count integer)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog', 'public' AS $$
 DECLARE
-  v_user       uuid := auth.uid();
   v_changed_at timestamptz;
   v_batch      uuid[];
   v_line       record;
@@ -42,7 +41,7 @@ BEGIN
       AND NOT bank_line_waits_for_deposit(bt.id)
       AND (bt.rules_evaluated_at < v_changed_at
         -- A background run already read this line and made a proposal of a rule that is off.
-        OR (v_user IS NOT NULL AND EXISTS (
+        OR (p_approved_by IS NOT NULL AND EXISTS (
           SELECT 1 FROM bank_transaction_proposals p
           WHERE p.transaction_id = bt.id AND p.status = 'pending' AND p.source = 'rule')))
     ORDER BY bt.transaction_date DESC
@@ -98,7 +97,7 @@ BEGIN
         CONTINUE;
       END IF;
 
-      IF v_user IS NULL AND NOT v_line.auto_apply THEN
+      IF p_approved_by IS NULL AND NOT v_line.auto_apply THEN
         PERFORM save_bank_proposals(p_restaurant_id, jsonb_build_array(jsonb_build_object(
           'transaction_id', v_line.id, 'source', 'rule', 'action', CASE WHEN v_line.is_split_rule THEN 'split' ELSE 'categorize' END,
           'account_id', v_line.category_id, 'split_lines', v_parts, 'rule_id', v_line.rule_id, 'confidence', 'medium',
@@ -118,7 +117,7 @@ BEGIN
         format('The rule "%s" fits this line.', v_line.rule_name), bank_txn_fingerprint(v_line.txn),
         bank_vendor_key((v_line.txn).merchant_name, (v_line.txn).description),
         CASE WHEN (v_line.txn).amount > 0 THEN 'credit' ELSE 'debit' END,
-        'posted', bank_txn_state(v_line.txn), v_user, now())
+        'posted', bank_txn_state(v_line.txn), p_approved_by, now())
       RETURNING * INTO v_proposal;
       PERFORM post_bank_proposal(v_proposal, 'Auto-categorized by rule: ' || v_line.rule_name, true);
       UPDATE bank_transactions SET notes = COALESCE(notes, 'Auto-categorized by rule: ' || v_line.rule_name) WHERE id = v_line.id;
@@ -143,3 +142,35 @@ BEGIN
   END IF;
   RETURN QUERY SELECT v_applied, COALESCE(cardinality(v_batch), 0);
 END $$;
+
+-- The background run: the cron job and the bank sync.
+CREATE OR REPLACE FUNCTION public.apply_rules_to_bank_transactions_internal(
+  p_restaurant_id uuid, p_batch_limit integer DEFAULT 100, p_skip_rebuild boolean DEFAULT false)
+RETURNS TABLE (applied_count integer, total_count integer)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog', 'public' AS $$
+BEGIN
+  RETURN QUERY SELECT * FROM run_bank_rules(p_restaurant_id, p_batch_limit, p_skip_rebuild, NULL);
+END $$;
+
+-- The button "Apply to existing". The import of a bank file sends p_only_auto,
+-- because its user did not ask for the rules.
+DROP FUNCTION public.apply_rules_to_bank_transactions(uuid, integer);
+CREATE FUNCTION public.apply_rules_to_bank_transactions(
+  p_restaurant_id uuid, p_batch_limit integer DEFAULT 100, p_only_auto boolean DEFAULT false)
+RETURNS TABLE (applied_count integer, total_count integer)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog', 'public' AS $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM user_restaurants
+    WHERE restaurant_id = p_restaurant_id AND user_id = auth.uid() AND role IN ('owner', 'manager')
+  ) THEN
+    RAISE EXCEPTION 'Permission denied: user does not have access to apply rules for this restaurant';
+  END IF;
+  RETURN QUERY SELECT * FROM run_bank_rules(p_restaurant_id, p_batch_limit, false,
+    CASE WHEN p_only_auto IS NOT TRUE THEN auth.uid() END);
+END $$;
+
+REVOKE ALL ON FUNCTION public.run_bank_rules(uuid, integer, boolean, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.run_bank_rules(uuid, integer, boolean, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.apply_rules_to_bank_transactions(uuid, integer, boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.apply_rules_to_bank_transactions(uuid, integer, boolean) TO authenticated, service_role;

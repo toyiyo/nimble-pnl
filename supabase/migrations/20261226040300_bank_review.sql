@@ -155,7 +155,7 @@ END $$;
 -- line. This is the order of auto_link_pending_outflows_internal. When the two
 -- amounts differ, the function changes nothing until the caller confirms.
 CREATE FUNCTION public.confirm_pending_outflow_match(p_pending_outflow_id uuid, p_bank_transaction_id uuid,
-  p_confirm_amount boolean DEFAULT false)
+  p_confirm_amount boolean DEFAULT false, p_source text DEFAULT 'user')
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_restaurant uuid;
@@ -165,6 +165,7 @@ DECLARE
   v_category   uuid;
   v_has_entry  boolean;
 BEGIN
+  PERFORM assert_accept_source(p_source);
   SELECT restaurant_id INTO v_restaurant FROM pending_outflows WHERE id = p_pending_outflow_id;
   IF v_restaurant IS NULL THEN
     RAISE EXCEPTION 'Expense not found' USING ERRCODE = 'LG042';
@@ -208,10 +209,14 @@ BEGIN
   v_has_entry := EXISTS (SELECT 1 FROM ledger_bank_line_entries(v_restaurant, v_line.id));
   v_category := COALESCE(v_expense.category_id, v_line.category_id);
   IF v_category IS DISTINCT FROM v_line.category_id THEN
-    PERFORM categorize_bank_transaction(v_line.id, v_category, v_notes, NULL::text, NULL::uuid);
+    -- This is the core of categorize_bank_transaction, which has no source.
+    IF v_line.is_reconciled AND NOT (v_line.is_categorized AND v_line.category_id IS NOT NULL) THEN
+      RAISE EXCEPTION 'Cannot categorize a reconciled transaction' USING ERRCODE = 'LG042';
+    END IF;
+    PERFORM ledger_set_bank_category(v_line.id, v_category, v_notes, p_source, false);
   ELSIF v_category IS NOT NULL AND NOT v_has_entry THEN
     PERFORM post_bank_transaction_entry(v_line.id, ledger_category_lines(v_restaurant, v_line.amount,
-      jsonb_build_array(jsonb_build_object('category_id', v_category, 'amount', -v_line.amount)), v_line.id));
+      jsonb_build_array(jsonb_build_object('category_id', v_category, 'amount', -v_line.amount)), v_line.id), p_source => p_source);
     UPDATE bank_transactions SET is_categorized = true WHERE id = v_line.id AND NOT is_categorized;
   END IF;
 

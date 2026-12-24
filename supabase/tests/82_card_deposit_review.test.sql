@@ -1,7 +1,7 @@
 -- The second review of the card deposits: account change, start date, bank rules, register choice.
 -- Models: specs/tla/ledger-card-deposit, specs/tla/ledger-sales-day (RegisterChoice). Invented data only.
 BEGIN;
-SELECT plan(36);
+SELECT plan(44);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -149,6 +149,17 @@ SELECT pg_temp.dep('b2', '2026-03-24 12:00+00', 485); SELECT pg_temp.dep('b3', '
 SELECT pg_temp.refresh('2026-03-23');
 SELECT is((SELECT count(*)::int FROM get_card_deposits_to_check('82c00000-0000-0000-0000-0000000000a1') WHERE reason = 'suggested'), 1, 'F3: the owner sees a suggested match');
 
+CREATE TEMP TABLE pick AS SELECT bank_transaction_id AS id, expected_amount FROM get_card_deposits_to_check('82c00000-0000-0000-0000-0000000000a1') WHERE reason = 'suggested';
+SELECT is((SELECT expected_amount FROM pick), 500.00, 'suggested: the owner sees the card sales of the day');
+SELECT set_config('request.jwt.claims', '{"sub":"82c00000-0000-0000-0000-000000000003","role":"authenticated"}', true);
+SELECT throws_ok($$SELECT confirm_card_deposit_match('82c00000-0000-0000-0000-0000000000a1', (SELECT id FROM pick))$$, '42501', NULL, 'suggested: a staff member cannot confirm it');
+SELECT pg_temp.as_user();
+SELECT is(confirm_card_deposit_match('82c00000-0000-0000-0000-0000000000a1', (SELECT id FROM pick)), 'posted', 'suggested: the owner confirms it, and it posts');
+SELECT pg_temp.refresh('2026-03-23'); SELECT pg_temp.as_cron(); SELECT post_due_card_deposits(); SELECT pg_temp.as_user();
+SELECT is((SELECT p.status || ' ' || l.state || ' ' || l.method FROM card_deposit_postings p JOIN deposit_match_links l USING (bank_transaction_id) WHERE p.bank_transaction_id = (SELECT id FROM pick)), 'posted confirmed manual', 'suggested: a later refresh keeps the choice');
+SELECT is((SELECT count(*)::int FROM deposit_match_links WHERE bank_transaction_id IN ('82c00000-0000-0000-0000-0000000000b2', '82c00000-0000-0000-0000-0000000000b3')), 1, 'suggested: the other deposit has no match');
+SELECT is(confirm_card_deposit_match('82c00000-0000-0000-0000-0000000000a1', '82c00000-0000-0000-0000-0000000000b1'), 'before_start', 'suggested: a line with no suggestion does not change');
+
 -- F4. A rule does not take a deposit that reversed
 INSERT INTO categorization_rules (id, restaurant_id, rule_name, applies_to, description_pattern, description_match_type, category_id, priority, is_active, auto_apply)
 VALUES ('82c00000-0000-0000-0000-00000000ff01', '82c00000-0000-0000-0000-0000000000a1', 'Toast money', 'bank_transactions', 'toast', 'contains', '82c00000-0000-0000-0000-000000000040', 9, true, true);
@@ -185,10 +196,12 @@ UPDATE categorization_rules SET is_active = false WHERE id = '82c00000-0000-0000
 SELECT pg_temp.full_day('2026-04-20', 'e5', 200, 194);
 SELECT pg_temp.as_cron(); SELECT post_due_card_deposits(); SELECT pg_temp.as_user();
 SELECT uncategorize_bank_transaction('82c00000-0000-0000-0000-0000000000e5');
+SELECT is((SELECT reason || ' ' || COALESCE(posted_amount::text, 'none') FROM get_card_deposits_to_check('82c00000-0000-0000-0000-0000000000a1') WHERE bank_transaction_id = '82c00000-0000-0000-0000-0000000000e5'), 'person_cleared none', 'F5: the list is correct at once');
 SELECT pg_temp.as_cron(); SELECT post_due_card_deposits(); SELECT pg_temp.refresh('2026-04-20'); SELECT post_due_card_deposits();
 SELECT is(pg_temp.entry('e5'), NULL, 'F5: cron does not post again after a person clears the category');
 SELECT pg_temp.as_user();
 SELECT is(pg_temp.reason('e5'), 'person_cleared', 'F5: the line is on the list');
+SELECT is((SELECT posted_amount FROM get_card_deposits_to_check('82c00000-0000-0000-0000-0000000000a1') WHERE bank_transaction_id = '82c00000-0000-0000-0000-0000000000e5'), NULL, 'F5: the list does not say that it is posted');
 SELECT is((SELECT status FROM post_card_deposits('82c00000-0000-0000-0000-0000000000a1', ARRAY['82c00000-0000-0000-0000-0000000000e5']::uuid[])), 'posted', 'F5: the person can post it');
 SELECT pg_temp.full_day('2026-04-22', 'e6', 200, 194);
 UPDATE bank_transactions SET automation_hold = true WHERE id = '82c00000-0000-0000-0000-0000000000e6';

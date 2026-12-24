@@ -65,6 +65,9 @@ The kernel also checks `edit:transactions`. The wrapper can require more.
 | `LG007` | No account is set for this role |
 | `LG008` | This account needs a person (package 10) |
 | `LG009` | The proposal is stale (package 10) |
+| `LG041` | The bank row holds the lines of more than one account (package 4) |
+| `LG042` | The state of the bank line does not permit this action (package 4) |
+| `LG043` | A repair needs a confirm and the token of the current preview (package 4) |
 | `LG061` | The month-end checklist is not complete (package 6) |
 | `LG062` | The bank has no ledger account of its own (package 6) |
 | `LG063` | The reconciliation is in the wrong state (package 6) |
@@ -74,6 +77,11 @@ The kernel also checks `edit:transactions`. The wrapper can require more.
 **Lock order:** source row, period, reference, entry row, account rows. Sort
 the source rows by `id` in a batch. A close or a reopen calls
 `ledger_lock_periods(restaurant_id)` before it reads the ledger.
+
+**Batches:** lock ALL source rows before the first `ledger_assert_open_date` or
+the first post. Use `ledger_lock_bank_lines(uuid[])` for bank lines. Pass
+`p_skip_rebuild = true` and refresh the balances one time at the end. The models
+of packages 1 and 8 show a deadlock without this rule.
 
 ### Lookups
 
@@ -105,7 +113,7 @@ source. The empty qualifier is the default.
 | 4 | `transfer_clearing` |
 | 5 | `opening_balance_equity`, `retained_earnings` |
 | 6 | `bank_interest_income`, `bank_fees` |
-| 7 | `wages`, `employer_taxes`, `net_pay_payable`, `payroll_taxes_payable` |
+| 7 | `wages`, `employer_taxes`, `net_pay_payable`, `payroll_taxes_payable`, `payroll_deductions_payable`, `employee_benefits`, `reimbursements`, `accrued_payroll` |
 | 8 | `loan_interest`, `amortization_expense`, `accumulated_amortization` |
 
 ### Brand
@@ -150,7 +158,7 @@ must show a warning for a blocked account.
 | Owner | `reference_type` | `reference_id` | `reference_key` |
 |---|---|---|---|
 | 1 | `bank_transaction` | bank transaction | |
-| 1, 4 | `bank_transfer` | the outflow bank transaction | |
+| 1, 4 | `bank_transfer` | the outflow bank transaction, or the line that started a one-sided transfer | |
 | 1, 8 | `asset_depreciation` | asset | `YYYY-MM` |
 | 1, 5 | `opening_balance` | | `opening` |
 | 2 | `pos_sales_day` | | `YYYY-MM-DD:source` |
@@ -168,7 +176,7 @@ withdrawal or a loan payment. The lines differ. The reference type does not.
 An entry that reverses itself next month is a second `post_journal_entry` with
 its own type. It is not `reverse_journal_entry`, because both months stay active.
 
-### Shared bank function (package 1 ships it)
+### Shared bank function (ready)
 
 ```sql
 post_bank_transaction_entry(
@@ -181,11 +189,27 @@ bank line for the full amount, finds the local date, and calls
 `replace_journal_entry`. Packages 2, 4, 7, 8 and 10 use it for each bank line.
 It is not open to clients.
 
+- The caller sets `is_categorized`, `category_id`, `is_split` and the split rows.
+- A bank line of 0.00 returns `{"action": "none"}`. An excluded line is refused.
+- A post by a person on a transfer line reverses the transfer and frees both lines.
+  A post with the source `rule` or `ai` on a transfer line is refused.
+
 `reverse_bank_transaction_entries(p_transaction_id uuid, p_reason text, p_source text = 'user') RETURNS integer`
 reverses each active entry of a bank line. This includes the older
 `reclassification` entries that `transaction_reclassifications` lists.
 
-## 2. Reports (package 3 ships them)
+### Ledger rows and history
+
+- Package 5 refuses each update of `journal_entries`, except `reversed_by_entry_id`
+  from NULL to the reversal. No code deletes ledger rows.
+- Package 5 makes `journal_entry_lines_account_id_fkey` deferred. No other package
+  changes that key.
+- Triggers of package 5 log `categorized` on bank lines, and `closed` and `reopened`
+  on fiscal periods. Do not log these events again.
+- A new posting function needs one row in `pg_temp.cases` in
+  `supabase/tests/86_closed_month_posting.test.sql`.
+
+## 2. Reports (functions ready)
 
 All are `STABLE SECURITY DEFINER`, check `view:financial_statements`, and return
 unrounded cents. The page, the connector and each export call them. No caller
@@ -224,7 +248,16 @@ get_income_statement_accounts(p_restaurant_id uuid)
 the income statement. `amount = amount_sign * sum(credit - debit)`. Packages 3 and
 9 call it. It is `STABLE SECURITY DEFINER` and closed to clients.
 
-- `line_type` is `account` or `total`.
+- `line_type` is `account` or `total`. The report by brand also has `share`.
+- `other` is a cost section, so interest income is negative there.
+  `net_income = operating_income - total_other`.
+- `retained_earnings_prior` and `current_year_net_income` are `account` lines with a
+  NULL `account_id`. The key of each other account line is the account id.
+- `net_change`, `opening_cash` and `closing_cash` use the section `cash`.
+- `get_general_ledger` has no upper limit in SQL. The API returns a maximum of 1,000
+  rows for each call, so a client reads pages until it has `total_count` rows.
+- `get_financial_statements(restaurant_id, start, end)` returns all statements and
+  their checks from one snapshot. The page and the connector call it.
 - Income statement sections, in order: `sales`, `cogs`, `labor`, `controllable`,
   `non_controllable`, `other`. Totals (`line_key`): `net_sales`, `total_cogs`,
   `gross_profit`, `total_labor`, `prime_cost`, `total_controllable`,
@@ -239,8 +272,8 @@ the income statement. `amount = amount_sign * sum(credit - debit)`. Packages 3 a
   positive when they reduce income. A contra balance is negative.
 
 Package 9 ships `get_income_statement_by_segment(p_restaurant_id, p_start, p_end)`.
-It has the same columns plus `segment_id`, `segment_name`, `direct_amount` and
-`shared_amount`.
+It has the same columns plus `segment_id`, `segment_name`, `direct_amount`,
+`shared_amount`, `column_type` (`segment`, `shared` or `total`) and `column_order`.
 
 ## 3. File and migration ownership
 

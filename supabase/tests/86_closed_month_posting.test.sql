@@ -78,6 +78,17 @@ SELECT lives_ok($$
         UNION ALL SELECT to_undo, '86c00000-0000-0000-0000-00000000ac03' FROM rec) x $$, 'the lines clear');
 SELECT lives_ok($$SELECT finish_bank_reconciliation(to_undo) FROM rec$$, 'one reconciliation completes before the close');
 
+-- Payroll: one payroll with no match, one with a match, and a month end entry.
+CREATE FUNCTION pg_temp.pay(p_check date) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('provider','gusto','run_type','regular','period_start',p_check - 13,'period_end',p_check - 5,'check_date',p_check,
+    'totals','{"wages":{"regular":100},"employee_taxes":20,"net_pay":80}'::jsonb) $$;
+SELECT setup_payroll_accounts('86c00000-0000-0000-0000-0000000000a1');
+SELECT import_payroll('86c00000-0000-0000-0000-0000000000a1', pg_temp.pay('2025-03-14')), import_payroll('86c00000-0000-0000-0000-0000000000a1', pg_temp.pay('2025-03-16'));
+SELECT post_payroll_accrual('86c00000-0000-0000-0000-0000000000a1', '2025-03-01', '[{"department":"Other departments","wages":7}]');
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount)
+VALUES ('86c00000-0000-0000-0000-000000000160', '86c00000-0000-0000-0000-0000000000a1', '86c00000-0000-0000-0000-0000000000c1', 'tx_86c_60', '2025-03-10 12:00+00', 'GUSTO TEST', -80);
+SELECT match_payroll_bank_transaction('86c00000-0000-0000-0000-000000000160', (SELECT jsonb_build_array(jsonb_build_object('payroll_import_id', id, 'kind', 'net_pay', 'amount', 80)) FROM payroll_imports WHERE check_date = '2025-03-16'));
+
 -- ---------------------------------------------------------------------------
 -- One call for each posting function
 -- ---------------------------------------------------------------------------
@@ -120,7 +131,13 @@ INSERT INTO cases VALUES
   ('apply_reconciliation_adjustment(uuid)',
    $$SELECT apply_reconciliation_adjustment('86c00000-0000-0000-0000-0000000000a1')$$),
   ('finish_bank_reconciliation(uuid)', $$SELECT finish_bank_reconciliation((SELECT to_finish FROM rec))$$),
-  ('undo_bank_reconciliation(uuid,text)', $$SELECT undo_bank_reconciliation((SELECT to_undo FROM rec),'x')$$);
+  ('undo_bank_reconciliation(uuid,text)', $$SELECT undo_bank_reconciliation((SELECT to_undo FROM rec),'x')$$),
+  ('import_payroll(uuid,jsonb,integer,boolean,uuid)', $$SELECT import_payroll('86c00000-0000-0000-0000-0000000000a1', pg_temp.pay('2025-03-20'))$$),
+  ('reverse_payroll_import(uuid,text,date)', $$SELECT reverse_payroll_import((SELECT id FROM payroll_imports WHERE check_date = '2025-03-14'), 'x')$$),
+  ('match_payroll_bank_transaction(uuid,jsonb)', $$SELECT match_payroll_bank_transaction('86c00000-0000-0000-0000-000000000110', (SELECT jsonb_build_array(jsonb_build_object('payroll_import_id', id, 'kind', 'net_pay', 'amount', 10)) FROM payroll_imports WHERE check_date = '2025-03-14'))$$),
+  ('unmatch_payroll_bank_transaction(uuid,text)', $$SELECT unmatch_payroll_bank_transaction('86c00000-0000-0000-0000-000000000160', 'x')$$),
+  ('post_payroll_accrual(uuid,date,jsonb,jsonb)', $$SELECT post_payroll_accrual('86c00000-0000-0000-0000-0000000000a1', '2025-03-01', '[{"department":"Other departments","wages":9}]')$$),
+  ('reverse_payroll_accrual(uuid,date,text)', $$SELECT reverse_payroll_accrual('86c00000-0000-0000-0000-0000000000a1', '2025-03-01', 'x')$$);
 
 -- A posting function calls the kernel or the shared bank functions, or it
 -- inserts an entry. The comments of the body do not count.

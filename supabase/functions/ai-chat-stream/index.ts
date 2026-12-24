@@ -714,6 +714,7 @@ ${laborToolsPrompt}
    - batch_categorize_transactions, batch_categorize_pos_sales, create_categorization_rule change data.
    - Find the category with list_categories first. category_id takes the category id, its account code, or its exact name.
    - Send the same category_id in the preview and in the confirm.
+   - Send the preview_token of the preview in the confirm. On STALE_PREVIEW or PREVIEW_MISMATCH, show a new preview.
    - ALWAYS call them with preview: true first, and show the preview to the user.
    - Call them with confirmed: true ONLY after the user clearly approves the preview.
 

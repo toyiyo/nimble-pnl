@@ -29,6 +29,7 @@ describe('Permission System Integrity', () => {
       'collaborator_inventory',
       'collaborator_chef',
       'collaborator_operations_manager',
+      'collaborator_tax_preparer',
     ];
 
     it('should have metadata for all expected roles', () => {
@@ -468,9 +469,9 @@ describe('getCollaboratorRoles', () => {
     expect(roles).not.toContain('kiosk');
   });
 
-  it('returns exactly 4 collaborator roles', () => {
+  it('returns exactly 5 collaborator roles', () => {
     const roles = getCollaboratorRoles();
-    expect(roles.length).toBe(4);
+    expect(roles.length).toBe(5);
   });
 });
 
@@ -672,7 +673,9 @@ describe('Permission Regression Snapshots', () => {
 
   it('collaborator roles should have focused capabilities', () => {
     // Collaborators should have limited, scoped access
-    expect(ROLE_CAPABILITIES['collaborator_accountant'].length).toBeLessThan(22);
+    // 25: view:assets and edit:assets, which user_has_capability already grants,
+    // and view:tax_package and edit:tax_line_map.
+    expect(ROLE_CAPABILITIES['collaborator_accountant'].length).toBeLessThan(26);
     expect(ROLE_CAPABILITIES['collaborator_inventory'].length).toBeLessThan(14);
     expect(ROLE_CAPABILITIES['collaborator_chef'].length).toBeLessThan(12);
   });

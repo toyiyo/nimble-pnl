@@ -10,24 +10,30 @@ import { toast } from 'sonner';
 
 import { useImportPayroll, type PayrollImportResult } from '@/hooks/usePayrollLedger';
 
+import { applyDepartmentMap, unknownDepartments } from '@/lib/payrollImport/departments';
 import { parseGustoJournal, REQUIRED_COLUMN_LABELS } from '@/lib/payrollImport/gustoJournal';
-import { changeText, formatDay, payrollErrorText, RUN_LABEL } from '@/lib/payrollImport/labels';
+import { changeText, formatDay, outdatedText, payrollErrorText, RUN_LABEL } from '@/lib/payrollImport/labels';
 import type { NormalizedPayroll } from '@/lib/payrollImport/types';
 import { formatCurrency } from '@/lib/utils';
 
+import { DepartmentMapForm } from './DepartmentMapForm';
 import { LedgerDialogHeader } from './LedgerDialogHeader';
 import { PayrollTotalsForm } from './PayrollTotalsForm';
-import { INPUT_CLASS, LABEL_CLASS, PRIMARY_CLASS } from './styles';
+import { GHOST_CLASS, INPUT_CLASS, LABEL_CLASS, PRIMARY_CLASS } from './styles';
 
 interface PreviewItem {
   payroll: NormalizedPayroll;
   preview: PayrollImportResult | null;
   error: string | null;
   done: boolean;
+  /** The user said that this is a second payroll. A retry sends the same id. */
+  newImportId?: string;
 }
 
 interface ImportPayrollDialogProps {
   restaurantId: string;
+  departments: string[];
+  canAddDepartment: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -37,18 +43,23 @@ const SOURCES = [
   { key: 'file', label: 'Journal file' },
 ] as const;
 
-export function ImportPayrollDialog({ restaurantId, open, onOpenChange }: ImportPayrollDialogProps) {
+export function ImportPayrollDialog({
+  restaurantId, departments, canAddDepartment, open, onOpenChange,
+}: ImportPayrollDialogProps) {
   const importPayroll = useImportPayroll(restaurantId);
   const [source, setSource] = useState<'totals' | 'file'>('totals');
   const [items, setItems] = useState<PreviewItem[]>([]);
   const [messages, setMessages] = useState<{ errors: string[]; warnings: string[] }>({ errors: [], warnings: [] });
   const [isReading, setIsReading] = useState(false);
+  // Payrolls with a label that is not in the list. They wait for the user.
+  const [unmapped, setUnmapped] = useState<NormalizedPayroll[]>([]);
   // A preview that ends after a close, or after a newer one starts, is stale.
   const runId = useRef(0);
 
   const reset = () => {
     runId.current += 1;
     setItems([]);
+    setUnmapped([]);
     setMessages({ errors: [], warnings: [] });
     setIsReading(false);
   };
@@ -58,17 +69,17 @@ export function ImportPayrollDialog({ restaurantId, open, onOpenChange }: Import
     onOpenChange(next);
   };
 
-  const loadPreview = async (payroll: NormalizedPayroll): Promise<PreviewItem> => {
+  const loadPreview = async (payroll: NormalizedPayroll, newImportId?: string): Promise<PreviewItem> => {
     try {
-      const preview = await importPayroll.mutateAsync({ payroll, dryRun: true });
-      return { payroll, preview, error: null, done: false };
+      const preview = await importPayroll.mutateAsync({ payroll, dryRun: true, newImportId });
+      return { payroll, preview, error: null, done: false, newImportId };
     } catch (error) {
-      return { payroll, preview: null, error: payrollErrorText(error), done: false };
+      return { payroll, preview: null, error: payrollErrorText(error), done: false, newImportId };
     }
   };
 
   const showPreviews = async (payrolls: NormalizedPayroll[], run: number) => {
-    const next = await Promise.all(payrolls.map(loadPreview));
+    const next = await Promise.all(payrolls.map((payroll) => loadPreview(payroll)));
     if (run === runId.current) setItems(next);
   };
 
@@ -82,12 +93,26 @@ export function ImportPayrollDialog({ restaurantId, open, onOpenChange }: Import
       const { payrolls, errors, warnings } = parseGustoJournal(await file.text());
       if (run !== runId.current) return;
       setMessages({ errors, warnings });
-      await showPreviews(payrolls, run);
+      if (unknownDepartments(payrolls, departments).length > 0) setUnmapped(payrolls);
+      else await showPreviews(payrolls.map((payroll) => applyDepartmentMap(payroll, departments, {})), run);
     } catch {
       if (run === runId.current) setMessages({ errors: ['The browser cannot read this file.'], warnings: [] });
     } finally {
       if (run === runId.current) setIsReading(false);
     }
+  };
+
+  const handleMap = (map: Record<string, string>, added: string[]) => {
+    // The list on the screen can be older than the names that the user added.
+    const payrolls = unmapped.map((payroll) => applyDepartmentMap(payroll, [...departments, ...added], map));
+    setUnmapped([]);
+    void showPreviews(payrolls, runId.current);
+  };
+
+  const handleSecond = async (index: number) => {
+    const run = runId.current;
+    const next = await loadPreview(items[index].payroll, crypto.randomUUID());
+    if (run === runId.current) setItems((current) => current.map((old, i) => (i === index ? next : old)));
   };
 
   const handleTotals = (payroll: NormalizedPayroll) => {
@@ -97,22 +122,24 @@ export function ImportPayrollDialog({ restaurantId, open, onOpenChange }: Import
 
   const post = async (index: number) => {
     const run = runId.current;
-    const { payroll, preview } = items[index];
+    const { payroll, preview, newImportId } = items[index];
     const update = (item: Partial<PreviewItem>) => {
       if (run === runId.current) setItems((current) => current.map((old, i) => (i === index ? { ...old, ...item } : old)));
     };
     try {
       const result = await importPayroll.mutateAsync({
         payroll,
+        newImportId,
         expectedRevision: preview?.action === 'needs_confirm' ? preview.revision : undefined,
       });
-      if (result.action === 'needs_confirm') {
+      if (result.action === 'needs_confirm' || result.action === 'needs_choice') {
         update({ preview: result, error: null });
-        toast.warning('Another user changed this payroll. Read the new difference.');
+        toast.warning('Another user changed this payroll. Read the new preview.');
         return;
       }
       update({ done: true, error: null });
       toast.success(result.action === 'unchanged' ? 'This payroll is already in the books.' : 'The payroll is in the books.');
+      if (result.outdated_months?.length) toast.warning(outdatedText(result.outdated_months));
     } catch (error) {
       update({ error: payrollErrorText(error) });
     }
@@ -120,7 +147,8 @@ export function ImportPayrollDialog({ restaurantId, open, onOpenChange }: Import
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40">
+      {/* A label of the file can be a name, so PostHog does not record this dialog. */}
+      <DialogContent className="ph-no-capture max-w-2xl max-h-[80vh] overflow-y-auto p-0 gap-0 border-border/40">
         <LedgerDialogHeader
           icon={FileSpreadsheet}
           title="Import payroll"
@@ -181,12 +209,23 @@ export function ImportPayrollDialog({ restaurantId, open, onOpenChange }: Import
             </ul>
           )}
 
+          {unmapped.length > 0 && (
+            <DepartmentMapForm
+              restaurantId={restaurantId}
+              labels={unknownDepartments(unmapped, departments)}
+              departments={departments}
+              canAddDepartment={canAddDepartment}
+              onContinue={handleMap}
+            />
+          )}
+
           {items.map((item, index) => (
             <PayrollPreview
               key={[item.payroll.period_start, item.payroll.period_end, item.payroll.check_date, item.payroll.run_type].join('|')}
               item={item}
               isPending={importPayroll.isPending}
               onPost={() => void post(index)}
+              onSecond={() => void handleSecond(index)}
             />
           ))}
         </div>
@@ -203,10 +242,19 @@ function closedText({ preview, done }: PreviewItem): string | null {
   return null;
 }
 
-function PayrollPreview({ item, isPending, onPost }: { item: PreviewItem; isPending: boolean; onPost: () => void }) {
+interface PayrollPreviewProps {
+  item: PreviewItem;
+  isPending: boolean;
+  onPost: () => void;
+  onSecond: () => void;
+}
+
+function PayrollPreview({ item, isPending, onPost, onSecond }: PayrollPreviewProps) {
   const { payroll, preview, error } = item;
   const closed = closedText(item);
   const isChange = preview?.action === 'needs_confirm';
+  const isChoice = preview?.action === 'needs_choice';
+  const canBeSecond = isChoice || Boolean(isChange && preview.can_be_second);
 
   return (
     <section className="rounded-xl border border-border/40 bg-muted/30 overflow-hidden">
@@ -241,11 +289,28 @@ function PayrollPreview({ item, isPending, onPost }: { item: PreviewItem; isPend
                 </ul>
               </div>
             ))}
+            {isChoice && (
+              <p className="text-[14px] font-medium text-foreground">
+                The books already have an off-cycle payroll with these dates. If this is the same payroll, close this window.
+              </p>
+            )}
             {preview.lines && <EntryLines lines={preview.lines} />}
-            <div className="flex justify-end">
-              <Button onClick={onPost} disabled={isPending} className={PRIMARY_CLASS}>
-                {isChange && preview.changes.length > 0 ? 'Replace the entry' : 'Post payroll'}
-              </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              {canBeSecond && (
+                <Button
+                  variant={isChoice ? 'default' : 'ghost'}
+                  onClick={onSecond}
+                  disabled={isPending}
+                  className={isChoice ? PRIMARY_CLASS : GHOST_CLASS}
+                >
+                  This is a second payroll
+                </Button>
+              )}
+              {!isChoice && (
+                <Button onClick={onPost} disabled={isPending} className={PRIMARY_CLASS}>
+                  {isChange && preview.changes.length > 0 ? 'Replace the entry' : 'Post payroll'}
+                </Button>
+              )}
             </div>
           </>
         )}

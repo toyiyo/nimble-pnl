@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { MonthClosePanel } from '@/components/banking/MonthClosePanel';
+import { OldReconciledMarks } from '@/components/banking/OldReconciledMarks';
 import { ReasonForm } from '@/components/banking/ReasonForm';
 import { ReconciliationLineList } from '@/components/banking/ReconciliationLineList';
 
@@ -104,27 +105,30 @@ export function ReconciliationReport() {
         <div role="alert" className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-4 space-y-2">
           <div className="flex items-center gap-2 text-[14px] font-medium text-foreground">
             <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-            Reconciled lines changed
+            The books changed after a reconciliation
           </div>
           <ul className="max-h-60 overflow-y-auto space-y-1 text-[13px] text-foreground">
             {changes.slice(0, 50).map((c, index) => (
               <li // Two changes can have the same date and text.
                 key={`${c.reconciliation_id}-${c.entry_date}-${c.description}-${index}`}>
-                {c.description}, {formatDateOnly(c.entry_date)}: {formatCurrency(c.cleared_amount)} on the statement,{' '}
-                {formatCurrency(c.current_amount)} in the books now.
+                {c.description}, {formatDateOnly(c.entry_date)}:{' '}
+                {c.problem === 'new_line'
+                  ? `${formatCurrency(c.current_amount)}, new after the reconciliation.`
+                  : `${formatCurrency(c.cleared_amount)} on the statement, ${formatCurrency(c.current_amount)} in the books now.`}
                 {c.balance_effect === 0 && ' The balance still agrees.'}
               </li>
             ))}
           </ul>
           {changes.length > 50 && <p className="text-[13px] text-foreground">And {changes.length - 50} more.</p>}
           <p className="text-[13px] text-muted-foreground">
-            A change of the balance blocks the month close. Enter the correct amount and date again, or undo and reconcile again.
+            A new line or a change of the balance blocks the month close. Correct the entry, or undo and reconcile again.
           </p>
         </div>
       )}
 
       {/* The key drops an open form when the restaurant changes. */}
       <MonthClosePanel key={restaurantId} />
+      <OldReconciledMarks restaurantId={restaurantId} isOwner={isOwner} />
 
       <section className="rounded-xl border border-border/40 overflow-hidden" aria-label="Reconciliation reports">
         <div className="px-4 py-3 border-b border-border/40 bg-muted/50">

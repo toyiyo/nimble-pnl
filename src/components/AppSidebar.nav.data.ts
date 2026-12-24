@@ -23,6 +23,7 @@ import {
   Package,
   ClipboardCheck,
   FileText,
+  FileArchive,
   Users,
   Settings,
   Wallet,
@@ -105,6 +106,7 @@ export const navigationGroups: NavGroup[] = [
       { path: '/journal-entries', label: 'Journal Entries', icon: BookOpen },
       { path: '/chart-of-accounts', label: 'Chart of Accounts', icon: FileText },
       { path: '/financial-statements', label: 'Statements', icon: FileText },
+      { path: '/tax-package', label: 'Tax Package', icon: FileArchive },
     ],
   },
   {

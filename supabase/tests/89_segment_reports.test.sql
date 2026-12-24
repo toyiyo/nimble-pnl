@@ -1,6 +1,6 @@
 -- Tests for the income statement by brand: docs/accounting/packages/09-brand.md. Invented data only.
 BEGIN;
-SELECT plan(59);
+SELECT plan(63);
 SET LOCAL role TO postgres;
 
 SELECT has_function('public', 'get_income_statement_by_segment', 'get_income_statement_by_segment exists');
@@ -173,6 +173,29 @@ SELECT is_empty($$SELECT l FROM unnest(ARRAY['f1', 'f2', 'f3', 'f4']) l
   WHERE e.row_type = 'reconciliation' GROUP BY l, e.column_order
   HAVING sum(e.amount) FILTER (WHERE e.line_key <> 'franchise_result') IS DISTINCT FROM sum(e.amount) FILTER (WHERE e.line_key = 'franchise_result')$$, 'reconciliation: it ties for each layout and column');
 SELECT is((SELECT label FROM get_segment_export(pg_temp.rest(), '2026-05-01', '2026-05-31', '89100000-0000-0000-0000-0000000000f3') WHERE row_type = 'share'), 'Share of net sales 2026-05 (not divided)', 'brand layout: it names a month that is not divided');
+
+-- a layout total holds only the accounts of the layout
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  (pg_temp.a('7'), pg_temp.rest(), '6904', 'Test Insurance', 'expense', 'insurance', 'debit');
+SAVEPOINT layout_total;
+SELECT pg_temp.post('2026-03-02', '7', NULL, 40);
+INSERT INTO ledger_export_layouts (id, restaurant_id, name, definition)
+SELECT ('89100000-0000-0000-0000-0000000000' || x.id)::uuid, pg_temp.rest(), x.id, jsonb_build_object('version', 1, 'not_captured', x.nc, 'rows', jsonb_build_array(
+    jsonb_build_object('type', 'accounts', 'label', 'Rent row', 'account_ids', jsonb_build_array(pg_temp.a('6'))),
+    jsonb_build_object('type', 'total', 'label', 'Section total', 'line_key', 'total_non_controllable'),
+    jsonb_build_object('type', 'total', 'label', 'Profit', 'line_key', 'net_income')))
+FROM (VALUES ('f5', jsonb_build_array(pg_temp.a('7'))), ('f6', '[]'::jsonb)) x(id, nc);
+CREATE FUNCTION pg_temp.tot(layout text, lbl text) RETURNS numeric LANGUAGE sql AS $$
+  SELECT amount FROM get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', ('89100000-0000-0000-0000-0000000000' || layout)::uuid)
+  WHERE label = lbl AND column_type = 'total' AND row_type <> 'reconciliation' $$;
+SELECT is(ARRAY[pg_temp.tot('f5', 'Rent row'), pg_temp.tot('f5', 'Section total')], ARRAY[100.00, 100.00], 'layout total: it is equal to its rows when an account is not captured');
+SELECT is(pg_temp.tot('f5', 'Profit'), 560.00, 'layout total: the net income also leaves out the account that is not captured');
+SELECT is(ARRAY[pg_temp.tot('f6', 'Section total'), pg_temp.tot('f6', 'Test Insurance')], ARRAY[100.00, 40.00], 'layout total: an account that the owner forgot shows at the end, and not only inside the total');
+SELECT is_empty($$SELECT l FROM unnest(ARRAY['f5', 'f6']) l
+  CROSS JOIN LATERAL get_segment_export(pg_temp.rest(), '2026-03-01', '2026-03-31', ('89100000-0000-0000-0000-0000000000' || l)::uuid) e
+  WHERE e.row_type = 'reconciliation' GROUP BY l, e.column_order
+  HAVING sum(e.amount) FILTER (WHERE e.line_key <> 'franchise_result') IS DISTINCT FROM sum(e.amount) FILTER (WHERE e.line_key = 'franchise_result')$$, 'layout total: the reconciliation still ties');
+ROLLBACK TO layout_total;
 SELECT is((SELECT array_agg((r->>'amount')::numeric ORDER BY (r->>'column_order')::int) FROM jsonb_array_elements(get_franchise_export(pg_temp.rest(), '2026-03-01', '2026-03-31') -> 'reconciliation') r WHERE r->>'line_key' = 'franchise_result'),
   ARRAY[390.00, 236.67, 0, 0, 626.67], 'franchise export: the summary gives the result of each brand, Shared and the total');
 SELECT is((SELECT jsonb_agg(l->>'name') FROM jsonb_array_elements(get_franchise_export(pg_temp.rest(), '2026-03-01', '2026-03-31') -> 'layouts') l), '["Noodle lines", "Taco lines"]'::jsonb, 'franchise export: one part for each brand layout');

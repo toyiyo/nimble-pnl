@@ -123,7 +123,9 @@ Reconcile proves that your books agree with one bank or card statement. Do it fo
 
 The finished report stays in the **Reconciliation** tab. It shows the cleared lines, the open lines, the balances, the user and the date. An owner can undo the latest report of an account with a reason.
 
-If a reconciled line changes later, the **Reconciliation** tab shows a warning.
+If a reconciled line changes later, or if a new line gets a date in a reconciled period, the **Reconciliation** tab shows a warning. The month cannot close until you correct the entry, or undo and reconcile again.
+
+Some older bank lines can have a reconciled mark with no saved report. An owner sees them in the **Reconciliation** tab under **Old reconciled marks**. Read the list, then click **Clear** and confirm. This changes only the marks. It does not change your books.
 
 ## Close a month
 
@@ -131,9 +133,11 @@ A closed month accepts no new entry, so your reports for that month do not chang
 
 1. Open the **Reconciliation** tab and find **Month close**.
 2. Click **Review** next to the month. The checklist shows what is not done.
-3. Reconcile each bank account through the last day of the month. A card needs a statement from the last 31 days of that month. The trial balance must also agree. You cannot skip these items.
-   - Card lines after the statement date show as a warning. They go in the next card statement, also when the month is closed.
-4. For a different open item, write a reason to continue.
+3. Reconcile each bank account through the last day of the month. A card needs a statement with a date in that month. The trial balance must also agree. You cannot skip these items.
+   - If a card has no statement in the month, but it has one from the last day of the month before, an owner can write a reason to use that statement.
+   - Lines that are not on a statement yet show as a warning. They go in the next statement, also when the month is closed.
+   - An account with a deleted bank connection stays on the list when it has activity or a balance.
+4. For a different open item, write a reason to continue. If the count of the item changes before you close, read the checklist again.
 5. Click **Close**. Months close in order, so this can close earlier months in the same step.
 
 To change a closed month, click **Reopen** and write a reason. Months reopen from the last one to the first one.

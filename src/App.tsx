@@ -48,6 +48,7 @@ import Unsubscribe from "./pages/Unsubscribe";
 const ReviewPage = lazy(() => import("./pages/ReviewPage"));
 const ReturningGuests = lazy(() => import("./pages/ReturningGuests"));
 const Goals = lazy(() => import("./pages/Goals"));
+const TaxPackage = lazy(() => import("./pages/TaxPackage"));
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
 import Transactions from "./pages/Transactions";
 import ChartOfAccounts from "./pages/ChartOfAccounts";
@@ -220,6 +221,7 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
       '/chart-of-accounts',
       '/journal-entries',
       '/financial-statements',
+      '/tax-package',
       '/financial-intelligence',
       '/assets', // Asset management
       '/payroll', // Read-only for bookkeeping
@@ -272,6 +274,13 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
       '/settings',
       '/help',
     ],
+  },
+  // The areas of this role also open /transactions, /assets and the statements.
+  // Those pages have buttons that change the books, so they are not here.
+  // /tax-package has the reports, the ledger and the history.
+  collaborator_tax_preparer: {
+    landing: '/tax-package',
+    allowed: ['/tax-package', '/settings', '/help'],
   },
 };
 
@@ -453,6 +462,23 @@ const App = () => (
           <Route path="/chart-of-accounts" element={<ProtectedRoute><ChartOfAccounts /></ProtectedRoute>} />
           <Route path="/journal-entries" element={<ProtectedRoute><JournalEntries /></ProtectedRoute>} />
           <Route path="/financial-statements" element={<ProtectedRoute><FinancialStatements /></ProtectedRoute>} />
+          <Route
+            path="/tax-package"
+            element={
+              <ProtectedRoute>
+                <Suspense
+                  fallback={
+                    <div className="p-6 max-w-6xl mx-auto space-y-4">
+                      <Skeleton className="h-10 w-64 rounded-lg" />
+                      <Skeleton className="h-40 rounded-xl" />
+                    </div>
+                  }
+                >
+                  <TaxPackage />
+                </Suspense>
+              </ProtectedRoute>
+            }
+          />
             <Route path="/assets" element={<ProtectedRoute><Assets /></ProtectedRoute>} />
             <Route path="/budget" element={<ProtectedRoute><BudgetRunRate /></ProtectedRoute>} />
             <Route path="/reviews" element={<ProtectedRoute><Reviews /></ProtectedRoute>} />

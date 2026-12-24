@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { PayrollImportRow } from '@/hooks/usePayrollLedger';
-import { changeText, clearedState, fieldLabel, formatDay, payrollErrorText } from '@/lib/payrollImport/labels';
+import { changeText, clearedState, fieldLabel, formatDay, outdatedText, payrollErrorText } from '@/lib/payrollImport/labels';
 
 const row = (net: [number, number], taxes: [number, number]) => ({
   net_pay: net[0], net_pay_open: net[1], taxes: taxes[0], taxes_open: taxes[1],
@@ -37,5 +37,9 @@ describe('payroll ledger labels', () => {
     expect(payrollErrorText({ code: 'LG002', message: 'raw' })).toMatch(/closed month/);
     expect(payrollErrorText({ code: 'LG001', message: 'The match is more than the amount to pay' })).toBe('The match is more than the amount to pay');
     expect(payrollErrorText(null)).toMatch(/Try again/);
+  });
+
+  it('names each month with an old month end entry', () => {
+    expect(outdatedText(['2026-03', '2026-04'])).toContain('March 2026, April 2026');
   });
 });

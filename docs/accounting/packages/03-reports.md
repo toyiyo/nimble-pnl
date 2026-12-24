@@ -28,7 +28,7 @@ The SQL tests are in `supabase/tests/83_ledger_reports.test.sql`.
 | 2 | A split transaction counts once. | pgTAP: "a split transaction counts once" |
 | 3 | A transaction on the last evening of the month stays in that month. | pgTAP: "the last evening of the month stays in that month" |
 | 4 | Assets equal liabilities plus equity for a ledger with a loss. | pgTAP: "assets equal liabilities plus equity with a loss" |
-| 5 | The page and the connector return the same number for each line. | Vitest: `tests/unit/ledgerReportsParity.test.tsx` |
+| 5 | The page and the connector return the same number for each line. | Vitest: `tests/unit/ledgerReportsParity.test.tsx`; Playwright: `tests/e2e/ledger-report-parity.spec.ts` |
 | 6 | The income statement has the sections and totals of the contract, and prime cost. | pgTAP: "the totals are in the contract order" and the amount tests |
 | 7 | Retained earnings and this year's net income are separate lines. | pgTAP: the three year-end tests |
 | 8 | The cash flow total equals the change in the cash accounts. | pgTAP: "the total equals the change in the cash accounts" |
@@ -164,9 +164,10 @@ npm run lint               0 errors
 playwright, 2 specs        2 passed
 ```
 
-Not run: `ai-execute-tool` in the edge runtime. That container cannot download its
-imports in the cloud session. Vitest covers the shared module, and a source check
-covers the calls in `index.ts`.
+`tests/e2e/ledger-report-parity.spec.ts` calls the real `ai-execute-tool` as a signed-in
+user, for a restaurant with 1,137 ledger lines. It compares each line of each statement
+with the page and with the CSV file. It does the same for the brand report and its Excel
+file, and it exports an account with 1,100 lines. It found no different number.
 
 ## Open points
 

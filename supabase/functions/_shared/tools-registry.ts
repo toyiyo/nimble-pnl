@@ -874,7 +874,7 @@ export function getTools(
       },
       {
         name: 'batch_categorize_transactions',
-        description: 'Categorize a batch of uncategorized bank transactions. With preview:true, it returns the changes and saves nothing. With confirmed:true, it saves the changes. Returns evidence references.',
+        description: 'Categorize a batch of uncategorized bank transactions. With preview:true, it returns the changes and saves nothing. With confirmed:true and the preview_token of that preview, it saves the changes. A changed set or category needs a new preview.',
         parameters: {
           type: 'object',
           properties: {
@@ -896,6 +896,10 @@ export function getTools(
               type: 'boolean',
               description: 'If true, saves the categorization.',
               default: false
+            },
+            preview_token: {
+              type: 'string',
+              description: 'The preview_token of the preview. A confirm needs it.'
             }
           },
           required: ['transaction_ids', 'category_id']
@@ -903,7 +907,7 @@ export function getTools(
       },
       {
         name: 'batch_categorize_pos_sales',
-        description: 'Categorize a batch of uncategorized POS sales items. With preview:true, it returns the changes and saves nothing. With confirmed:true, it saves the changes. Returns evidence references.',
+        description: 'Categorize a batch of uncategorized POS sales items. With preview:true, it returns the changes and saves nothing. With confirmed:true and the preview_token of that preview, it saves the changes. A changed set or category needs a new preview.',
         parameters: {
           type: 'object',
           properties: {
@@ -925,6 +929,10 @@ export function getTools(
               type: 'boolean',
               description: 'If true, saves the categorization.',
               default: false
+            },
+            preview_token: {
+              type: 'string',
+              description: 'The preview_token of the preview. A confirm needs it.'
             }
           },
           required: ['sale_ids', 'category_id']
@@ -932,7 +940,7 @@ export function getTools(
       },
       {
         name: 'create_categorization_rule',
-        description: 'Create a new auto-categorization rule from a pattern. With preview:true, it returns the rule details and saves nothing. With confirmed:true, it creates the rule. Returns evidence references.',
+        description: 'Create a new auto-categorization rule from a pattern. With preview:true, it returns the rule details and saves nothing. With confirmed:true and the preview_token of that preview, it creates the rule.',
         parameters: {
           type: 'object',
           properties: {
@@ -968,6 +976,10 @@ export function getTools(
               type: 'boolean',
               description: 'If true, creates the rule.',
               default: false
+            },
+            preview_token: {
+              type: 'string',
+              description: 'The preview_token of the preview. A confirm needs it.'
             }
           },
           required: ['rule_name', 'pattern_type', 'pattern_value', 'category_id']

@@ -30,6 +30,10 @@ export interface CategorizationRule {
   pos_category?: string;
   item_name_pattern?: string;
   item_name_match_type?: MatchType;
+  /** Bank rules: only lines of this bank account. */
+  connected_bank_id?: string | null;
+  /** Bank rules: the vendor of a rule that the app proposed. */
+  vendor_key?: string | null;
   
   // Target category (for simple rules, required for non-split rules)
   category_id?: string;
@@ -74,6 +78,7 @@ export interface CreateRuleParams {
   posCategory?: string;
   itemNamePattern?: string;
   itemNameMatchType?: MatchType;
+  connectedBankId?: string | null;
   categoryId?: string; // Optional for split rules
   isSplitRule?: boolean;
   splitCategories?: SplitCategory[];
@@ -94,6 +99,7 @@ export interface UpdateRuleParams {
   posCategory?: string;
   itemNamePattern?: string;
   itemNameMatchType?: MatchType;
+  connectedBankId?: string | null;
   categoryId?: string;
   isSplitRule?: boolean;
   splitCategories?: SplitCategory[];
@@ -154,6 +160,7 @@ export function useCreateRuleV2() {
           pos_category: params.posCategory,
           item_name_pattern: params.itemNamePattern,
           item_name_match_type: params.itemNameMatchType,
+          connected_bank_id: params.connectedBankId,
           category_id: params.categoryId,
           is_split_rule: params.isSplitRule ?? false,
           split_categories: params.isSplitRule && params.splitCategories ? params.splitCategories : null,
@@ -202,6 +209,7 @@ export function useUpdateRuleV2() {
       if (params.posCategory !== undefined) updates.pos_category = params.posCategory;
       if (params.itemNamePattern !== undefined) updates.item_name_pattern = params.itemNamePattern;
       if (params.itemNameMatchType !== undefined) updates.item_name_match_type = params.itemNameMatchType;
+      if (params.connectedBankId !== undefined) updates.connected_bank_id = params.connectedBankId;
       if (params.categoryId !== undefined) updates.category_id = params.categoryId;
       if (params.isSplitRule !== undefined) updates.is_split_rule = params.isSplitRule;
       if (params.splitCategories !== undefined) updates.split_categories = params.isSplitRule && params.splitCategories ? params.splitCategories : null;
@@ -245,6 +253,7 @@ export function useUpdateRuleV2() {
               ...(params.posCategory !== undefined && { pos_category: params.posCategory }),
               ...(params.itemNamePattern !== undefined && { item_name_pattern: params.itemNamePattern }),
               ...(params.itemNameMatchType !== undefined && { item_name_match_type: params.itemNameMatchType }),
+              ...(params.connectedBankId !== undefined && { connected_bank_id: params.connectedBankId }),
               ...(params.categoryId !== undefined && { category_id: params.categoryId }),
               ...(params.isSplitRule !== undefined && { is_split_rule: params.isSplitRule }),
               ...(params.splitCategories !== undefined && { split_categories: params.splitCategories }),

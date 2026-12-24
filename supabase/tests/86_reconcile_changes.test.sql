@@ -1,7 +1,7 @@
 -- Package 6: changed lines are compared with what each report saved, at the date
 -- of that report. Criterion R8. Invented data only.
 BEGIN;
-SELECT plan(28);
+SELECT plan(29);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -89,7 +89,9 @@ SELECT is(pg_temp.effects(), NULL, 'an outstanding line gives no warning after t
 SELECT is(pg_temp.month('2025-01-01'), 'ok', 'an outstanding line does not block the close');
 SELECT is(pg_temp.flag(), false, 'the outstanding bank line is not reconciled');
 SELECT pg_temp.bankline('ac05', -190);
-SELECT is(pg_temp.month('2025-01-01'), 'ok', 'a change of an outstanding line does not break the proof');
+-- The new line is in no report, so the owner must reconcile again.
+SELECT is(pg_temp.month('2025-01-01'), 'open', 'a new amount of an outstanding line needs a new proof');
+SELECT is((SELECT string_agg(DISTINCT problem, ',') FROM get_reconciliation_changes('86e00000-0000-0000-0000-0000000000a1')), 'new_line', 'it shows as a new line, not as a changed reconciled line');
 ROLLBACK TO a;
 
 -- One entry with a cleared line and an outstanding line
@@ -168,6 +170,11 @@ ROLLBACK TO a;
 
 -- A direct write that exchanges the sides
 SELECT pg_temp.reconcile('2025-01-31', 1500);
+-- Package 5 refuses a direct write with LG006. The step turns its triggers off to
+-- prove the check of this package alone.
+SET CONSTRAINTS ALL IMMEDIATE;
+ALTER TABLE journal_entries DISABLE TRIGGER journal_entries_no_change;
+ALTER TABLE journal_entry_lines DISABLE TRIGGER journal_entry_lines_no_change;
 UPDATE journal_entry_lines l SET debit_amount = credit_amount, credit_amount = debit_amount
 FROM journal_entries e WHERE e.id = l.journal_entry_id AND e.description = 'deposit';
 SELECT is(pg_temp.effects(), 'deposit -1000.00', 'an exchange of debit and credit is a change');
@@ -187,6 +194,11 @@ ROLLBACK TO a;
 SELECT pg_temp.bankline('ac05');
 SELECT pg_temp.reconcile('2025-01-31', 1300);
 SAVEPOINT b;
+-- Package 5 refuses a direct write with LG006. The step turns its triggers off to
+-- prove the check of this package alone.
+SET CONSTRAINTS ALL IMMEDIATE;
+ALTER TABLE journal_entries DISABLE TRIGGER journal_entries_no_change;
+ALTER TABLE journal_entry_lines DISABLE TRIGGER journal_entry_lines_no_change;
 DELETE FROM journal_entries WHERE reference_type = 'bank_transaction' AND restaurant_id = '86e00000-0000-0000-0000-0000000000a1';
 SELECT undo_bank_reconciliation(pg_temp.rec('2025-01-31'), 'Test');
 SELECT is(pg_temp.flag(), false, 'the undo clears the flag of a deleted entry');

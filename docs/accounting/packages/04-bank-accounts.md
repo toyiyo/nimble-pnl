@@ -79,9 +79,16 @@ and "Repairs" is `84_bank_repairs.test.sql`.
   transaction of its insert. It covers the Stripe sync, CSV, PDF and restore.
 - The trigger never waits and never stops an import. If a user has the transfer
   lock, or an error occurs, the line gets `is_transfer` with no entry. It stays in
-  the review list, and the rules must skip it. A person then joins it.
+  the review list, and the rules must skip it. The line also gets
+  `transfer_check_pending`. The job `resolve-pending-transfer-checks` looks again
+  each 5 minutes. It joins the line or clears the two marks. A person can act first.
+- A new link looks for open lines that a transfer waits for, and joins them.
+- An automatic join refuses a reconciled line and a line that pays an expense.
 - Two imports share the lock. A user takes it alone.
-- Clients cannot write `transfer_pair_id` or `transfer_counter_bank_id`.
+- Clients cannot write the columns that decide the ledger entry: the id, the amount,
+  the currency, the date, the bank, the upload, the category and the state flags.
+  They cannot write a split row. They can add an open line.
+- Each transfer uses one currency. Each request refreshes the balances one time.
 - The trigger joins a line with the exact opposite amount in the chosen account,
   from 5 days before to 30 days after the first line. The oldest transfer is first.
 - After 30 days the transfer stays open. The screen lists it, and the user joins
@@ -95,11 +102,13 @@ period, reference, entry row, account rows.
 ### Exclusions, duplicates and matches (`20261226040300_bank_review.sql`)
 
 - `undo_exclude_bank_transaction` posts the lines of the entry that the exclude
-  reversed. It uses the current link for the bank line.
+  reversed. It uses the current link for the bank line. The result is `restored`,
+  `joined` (a transfer waits for the line) or `needs_review` (no usable entry).
 - `duplicate_dismissed_at` records "not a duplicate". A new line with the same
   data shows the group again.
 - `confirm_pending_outflow_match` does the match in one transaction. It locks
-  the expense and then the bank line, in the order of the auto-link sweep.
+  the expense and then the bank line, in the order of the auto-link sweep. When the
+  amounts differ it returns `amount_differs` until the caller sends `p_confirm_amount`.
 
 ### Repairs (`20261226040200_bank_repairs.sql`)
 
@@ -111,33 +120,38 @@ then refuses to post an old entry again when it uses such an account.
 1. Bank repair: moves the bank line of each entry to the linked account.
 2. Clearing repair: changes two clearing lines into one transfer. It lists each
    line with no partner. The user finishes these with a one-sided transfer.
-3. Upload repair: moves the lines of one statement upload to its own bank row.
+3. Upload repair: moves the lines of one statement upload to its own bank row. The
+   preview has a token and the lines that stop the move. The confirm needs the token.
 
 ## 4. TLA+ check
 
 `specs/tla/ledger-bank-transfers/` has two modules.
 
-- `LedgerBankTransfers`: two users, the bank sync and the rules sweep.
+- `LedgerBankTransfers`: two users, the bank sync, the rules sweep and the check job.
 - `LedgerExpenseMatch`: three callers, two expenses and two bank lines.
 
 ```text
-OK    LedgerBankTransfers: pass (expected pass; 911565 distinct states found)
-OK    LedgerBankTransfers_LateJoin: violation (expected violation; 33584 distinct states found)
-OK    LedgerBankTransfers_NoHold: violation (expected violation; 2098 distinct states found)
-OK    LedgerBankTransfers_NoOtherSideCheck: violation (expected violation; 10050 distinct states found)
-OK    LedgerBankTransfers_NoRowLock: violation (expected violation; 4130 distinct states found)
-OK    LedgerBankTransfers_NoTransferCheck: violation (expected violation; 19261 distinct states found)
-OK    LedgerBankTransfers_NoTransferLock: violation (expected violation; 6393 distinct states found)
-OK    LedgerBankTransfers_TriggerWaits: violation (expected violation; 1545 distinct states found)
+OK    LedgerBankTransfers: pass (expected pass; 1256279 distinct states found)
+OK    LedgerBankTransfers_JobNoCheck: violation (expected violation; 25765 distinct states found)
+OK    LedgerBankTransfers_LateJoin: violation (expected violation; 133843 distinct states found)
+OK    LedgerBankTransfers_NoHold: violation (expected violation; 6005 distinct states found)
+OK    LedgerBankTransfers_NoLinkJoin: violation (expected violation; 103490 distinct states found)
+OK    LedgerBankTransfers_NoOtherSideCheck: violation (expected violation; 15974 distinct states found)
+OK    LedgerBankTransfers_NoRowLock: violation (expected violation; 9429 distinct states found)
+OK    LedgerBankTransfers_NoTransferCheck: violation (expected violation; 42904 distinct states found)
+OK    LedgerBankTransfers_NoTransferLock: violation (expected violation; 16409 distinct states found)
+OK    LedgerBankTransfers_NoUndoCheck: violation (expected violation; 229291 distinct states found)
+OK    LedgerBankTransfers_TriggerWaits: violation (expected violation; 1623 distinct states found)
 OK    LedgerExpenseMatch: pass (expected pass; 125532 distinct states found)
-OK    LedgerExpenseMatch_NoLineCheck: violation (expected violation; 10710 distinct states found)
-OK    LedgerExpenseMatch_NoLocks: violation (expected violation; 14697 distinct states found)
----- 11/11 configs matched their EXPECT
+OK    LedgerExpenseMatch_NoLineCheck: violation (expected violation; 10678 distinct states found)
+OK    LedgerExpenseMatch_NoLocks: violation (expected violation; 14685 distinct states found)
+---- 14/14 configs matched their EXPECT
 ```
 
 The model assumes that the other side arrives inside the join window. A line
 that arrives later than 30 days stays in the review list, and a rule can
-categorize it. The open-transfer list is the control for that case.
+categorize it. The open-transfer list is the control for that case. The same list
+is the control for a line that got its category before the link of its bank row.
 
 ## 5. Red state
 
@@ -204,3 +218,40 @@ The match is now one database function. "Review" is `84_bank_review.test.sql`.
 | handles errors, reconciled guard, closed-period guard, generic copy | Hook: `maps the error "..."` (three cases). Review: "a closed month refuses the match", "the expense of the closed month stays open" |
 | rejects an already-cleared outflow | Review: "a second bank line cannot use the same expense" |
 | surfaces a lost compare-and-set race | `bank-transfer-race.sh`: "the second match is refused" |
+
+## 8. The 12 findings of the independent review
+
+Each finding has a red test in `84_bank_findings.test.sql`. Red: 6 ok, 43 not ok.
+
+| # | Fix |
+|---|---|
+| 1 | The undo of an exclude joins the transfer that waits. It posts nothing. |
+| 2 | The move compares all active entries with the present category. |
+| 3 | A new link joins the open lines. The list also shows a line with a category. |
+| 4 | An exclude always has an undo. A line with no usable entry goes to review. |
+| 5 | A job clears `transfer_check_pending`. A mark that a person set stays. |
+| 6 | Transfers, suggestions, the clearing repair and duplicates compare the currency. |
+| 7 | Each request refreshes the balances one time. |
+| 8 | The entry that a match posts has the brand of its category. |
+| 9 | The link refuses an account that has a role in `ledger_account_roles`. |
+| 10 | A match with two amounts asks first. |
+| 11 | The upload move needs the token of its preview. |
+| 12 | Clients cannot write the columns that decide the entry. |
+
+Two reviewers then read the fixes. They found six more points in this package. All have
+a red test and a fix: the row lock in the undo, a line that pays an expense, the `id` of a
+line, the upload of a line, the bank id of a row, and the text of the link error.
+
+Green state after the fixes:
+
+```text
+84_bank_account_links 39 ok, 84_bank_findings 57 ok, 84_bank_repairs 45 ok,
+84_bank_review 55 ok, 84_bank_transfers 64 ok
+TLC: 14/14 configs matched their EXPECT
+dev-tools/bank-transfer-race.sh: 16 ok. dev-tools/ledger-race.sh: 12 ok
+Vitest: 15305 passed, 2 skipped
+all pgTAP files: 299 of 302 pass
+```
+
+`86_closed_month_posting`, `86_reconcile` and `86_reconcile_changes` fail in the same way
+without these fixes. Run `bank-transfer-race.sh` last: its rows stay in the database.

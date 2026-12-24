@@ -10,6 +10,8 @@ import { BankAccountLinks } from "@/components/banking/BankAccountLinks";
 import { BankReviewPanel } from "@/components/banking/BankReviewPanel";
 import { BankTransactionList } from "@/components/banking/BankTransactionList";
 import { EnhancedCategoryRulesDialog } from "@/components/banking/EnhancedCategoryRulesDialog";
+import { RuleProposalsCard } from "@/components/banking/RuleProposalsCard";
+import { canChangeRules } from "@/lib/ruleAccess";
 import { EnhancedReconciliationDialog } from "@/components/banking/EnhancedReconciliationDialog";
 import { ReconciliationReport } from "@/components/banking/ReconciliationReport";
 import { BankConnectionCard } from "@/components/BankConnectionCard";
@@ -662,6 +664,9 @@ export default function Banking() {
             />
             <Card>
               <div className="p-6">
+                {selectedRestaurant && canChangeRules(selectedRestaurant.role) && (
+                  <RuleProposalsCard restaurantId={selectedRestaurant.restaurant_id} />
+                )}
                 {/* Select button (top right) */}
                 <div className="flex items-center justify-between mb-4">
                   <div className="text-sm text-muted-foreground">

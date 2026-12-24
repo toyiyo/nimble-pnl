@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as XLSX from 'xlsx';
-import { pivotSegmentRows, type SegmentExportRow } from '@/lib/accounting/segmentStatement';
+import { ROUNDING_NOTE, pivotSegmentRows, type SegmentExportRow } from '@/lib/accounting/segmentStatement';
 import { buildFranchiseWorkbook, buildSegmentSheet, buildSegmentWorkbook, labelsFromWorkbook } from '@/lib/accounting/segmentWorkbook';
 import { layoutFromJson, layoutFromLabels } from '@/lib/accounting/exportLayout';
 
@@ -83,6 +83,12 @@ describe('the Excel export', () => {
     const sheet = buildSegmentSheet(statement, options);
     expect(sheet.find((r) => r[1] === 'Share of net sales 2026-03')).toEqual(['', 'Share of net sales 2026-03', 0.6667, 0.3333, 0, 1]);
     expect(sheet.flat().some((c) => typeof c === 'string' && c.includes('2026-05') && c.includes('Shared'))).toBe(true);
+  });
+
+  it('says that Shared amounts round in each report, only when they are divided', () => {
+    const hasNote = (divided: boolean) => buildSegmentSheet(statement, { ...options, divided }).flat().includes(ROUNDING_NOTE);
+    expect(hasNote(true)).toBe(true);
+    expect(hasNote(false)).toBe(false);
   });
 
   it('writes numbers, not text, and survives a round trip', () => {

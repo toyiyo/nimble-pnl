@@ -1154,7 +1154,6 @@ export type Database = {
           account_id: string | null
           action: string
           agree_count: number
-          candidate_fingerprint: string | null
           candidate_id: string | null
           candidate_kind: string | null
           chosen_account_id: string | null
@@ -1165,7 +1164,6 @@ export type Database = {
           direction: string
           fingerprint: string
           id: string
-          journal_entry_id: string | null
           model: string | null
           prior: Json | null
           reason: string
@@ -1183,7 +1181,6 @@ export type Database = {
           account_id?: string | null
           action: string
           agree_count?: number
-          candidate_fingerprint?: string | null
           candidate_id?: string | null
           candidate_kind?: string | null
           chosen_account_id?: string | null
@@ -1194,7 +1191,6 @@ export type Database = {
           direction: string
           fingerprint: string
           id?: string
-          journal_entry_id?: string | null
           model?: string | null
           prior?: Json | null
           reason?: string
@@ -1212,7 +1208,6 @@ export type Database = {
           account_id?: string | null
           action?: string
           agree_count?: number
-          candidate_fingerprint?: string | null
           candidate_id?: string | null
           candidate_kind?: string | null
           chosen_account_id?: string | null
@@ -1223,7 +1218,6 @@ export type Database = {
           direction?: string
           fingerprint?: string
           id?: string
-          journal_entry_id?: string | null
           model?: string | null
           prior?: Json | null
           reason?: string
@@ -1251,13 +1245,6 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "chart_of_accounts"
             referencedColumns: ["id", "restaurant_id"]
-          },
-          {
-            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
-            columns: ["journal_entry_id"]
-            isOneToOne: false
-            referencedRelation: "journal_entries"
-            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "bank_transaction_proposals_restaurant_id_fkey"
@@ -13763,10 +13750,6 @@ export type Database = {
         }
         Returns: undefined
       }
-      assert_proposal_access: {
-        Args: { p_restaurant_id: string }
-        Returns: undefined
-      }
       assert_repair_confirmed: {
         Args: { p_confirm: boolean; p_current: string; p_token: string }
         Returns: undefined
@@ -13859,17 +13842,6 @@ export type Database = {
         Args: { p_transaction_id: string }
         Returns: boolean
       }
-      bank_open_expense_matches: {
-        Args: { p_restaurant_id: string }
-        Returns: {
-          amount: number
-          expense_id: string
-          is_exact: boolean
-          issue_date: string
-          line_id: string
-          vendor_name: string
-        }[]
-      }
       bank_prior_ledger_accounts: {
         Args: { p_connected_bank_id: string }
         Returns: string[]
@@ -13935,12 +13907,6 @@ export type Database = {
           p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
         }
         Returns: string
-      }
-      bank_txn_is_free: {
-        Args: {
-          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
-        }
-        Returns: boolean
       }
       bank_txn_is_open: {
         Args: {
@@ -16201,10 +16167,6 @@ export type Database = {
         Args: { p_connected_bank_id: string }
         Returns: string
       }
-      ledger_account_is_loan: {
-        Args: { p_account_id: string }
-        Returns: boolean
-      }
       ledger_account_needs_person: {
         Args: { p_account_id: string }
         Returns: boolean
@@ -16391,13 +16353,6 @@ export type Database = {
           use_effect: boolean
         }[]
       }
-      ledger_is_same_posting: {
-        Args: {
-          p_entry: Database["public"]["Tables"]["journal_entries"]["Row"]
-          p_line: Database["public"]["Tables"]["journal_entry_lines"]["Row"]
-        }
-        Returns: boolean
-      }
       ledger_is_uuid_list: { Args: { p_list: Json }; Returns: boolean }
       ledger_keep_split_brands: {
         Args: { p_parts: Json; p_transaction_id: string }
@@ -16525,7 +16480,7 @@ export type Database = {
         }[]
       }
       ledger_repost_segments: {
-        Args: { p_reason: string; p_source: string; p_transaction_id: string }
+        Args: { p_reason: string; p_transaction_id: string }
         Returns: Json
       }
       ledger_reverse_bank_entry: {
@@ -17334,13 +17289,6 @@ export type Database = {
         }
         Returns: Json
       }
-      proposal_posting_is_active: {
-        Args: {
-          p_proposal: Database["public"]["Tables"]["bank_transaction_proposals"]["Row"]
-          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
-        }
-        Returns: boolean
-      }
       propose_rule_from_corrections: {
         Args: { p_proposal_id: string }
         Returns: undefined
@@ -17572,10 +17520,6 @@ export type Database = {
       }
       record_pos_sync_error: {
         Args: { p_message: string; p_pos: string; p_restaurant_id: string }
-        Returns: undefined
-      }
-      record_proposal_entry: {
-        Args: { p_entry_id: string; p_proposal_id: string }
         Returns: undefined
       }
       record_transfer_pair: {

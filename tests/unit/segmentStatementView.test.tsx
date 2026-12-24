@@ -58,6 +58,12 @@ describe('SegmentStatement', () => {
     expect(screen.queryByText(/round to cents in each report/)).not.toBeInTheDocument();
   });
 
+  it('shows a negative amount in the format of the other statements', () => {
+    state.statement = pivotSegmentRows([row(1, 'account', 'Rent', 1, -3.21, 0), row(1, 'account', 'Rent', 2, 0, 0), row(1, 'account', 'Rent', 3, -3.21, 0)]);
+    render(<SegmentStatement {...props} />);
+    expect(cells()).toEqual(['-$3.21', '$0.00', '-$3.21']);
+  });
+
   it('offers the first brand only to a user who can add it', () => {
     state.segments = [];
     const { unmount } = render(<SegmentStatement {...props} />);

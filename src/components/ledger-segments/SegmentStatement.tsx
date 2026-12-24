@@ -16,12 +16,11 @@ import { usePermissions } from '@/hooks/usePermissions';
 
 import { ROUNDING_NOTE, type SegmentLine, type SegmentStatementData } from '@/lib/accounting/segmentStatement';
 import { toDateOnlyString } from '@/lib/dateOnly';
-import { cn } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 
 import { SegmentSettingsDialog } from './SegmentSettingsDialog';
 
 const REPORT_ROWS = 'report';
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', currencySign: 'accounting' });
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 2 });
 const STICKY = 'sticky left-0 z-10 bg-background px-4 text-left';
 
@@ -46,7 +45,7 @@ function StatementRow({ line, statement, divided }: { line: SegmentLine; stateme
         const value = divided ? cell?.amount : cell?.direct;
         return (
           <td key={column.key} className="whitespace-nowrap px-4 py-2 text-right text-[14px] tabular-nums text-foreground">
-            {money.format(value ?? 0)}
+            {formatCurrency(value ?? 0)}
           </td>
         );
       })}

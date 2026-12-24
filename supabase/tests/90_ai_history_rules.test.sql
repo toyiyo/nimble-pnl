@@ -106,31 +106,33 @@ SELECT is((SELECT count(*)::int FROM bank_transaction_proposals WHERE transactio
 SELECT ok(NOT has_function_privilege('authenticated', 'save_bank_proposals(uuid,jsonb,text)', 'execute'), 'only the edge function saves a proposal');
 
 -- 5. Two equal corrections propose a rule.
+-- Only this restaurant: a browser test can leave rows of its own.
+CREATE TEMP VIEW my_rule_proposals AS SELECT * FROM categorization_rule_proposals WHERE restaurant_id = '91000000-0000-0000-0000-0000000000a1';
 CREATE FUNCTION pg_temp.correct(n int, acct text) RETURNS void LANGUAGE sql AS $$
   UPDATE bank_transactions SET category_id = ('91000000-0000-0000-0000-00000000' || acct)::uuid, is_categorized = true WHERE id = pg_temp.id(n) $$;
 SELECT set_config('request.jwt.claims', '{"sub":"91000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 SELECT pg_temp.correct(10, 'ac03');
 SELECT is((SELECT status FROM bank_transaction_proposals WHERE transaction_id = pg_temp.id(10)), 'corrected', 'a different choice is a correction');
-SELECT is((SELECT count(*)::int FROM categorization_rule_proposals), 0, 'one correction proposes no rule');
+SELECT is((SELECT count(*)::int FROM my_rule_proposals), 0, 'one correction proposes no rule');
 UPDATE bank_transactions SET category_id = NULL, is_categorized = false WHERE id = pg_temp.id(10);
 SELECT save_bank_proposals('91000000-0000-0000-0000-0000000000a1', pg_temp.prop(10, 'ac02'), 'm');
 SELECT pg_temp.correct(10, 'ac03');
-SELECT is((SELECT count(*)::int FROM categorization_rule_proposals), 0, 'two corrections of one line propose no rule');
+SELECT is((SELECT count(*)::int FROM my_rule_proposals), 0, 'two corrections of one line propose no rule');
 SELECT pg_temp.txn(11, '2026-03-06 12:00+00', -80, 'SAMPLE PRODUCE #11');
 SELECT save_bank_proposals('91000000-0000-0000-0000-0000000000a1', pg_temp.prop(11, 'ac02'), 'm');
 SELECT pg_temp.correct(11, 'ac03');
-SELECT is((SELECT array_agg(vendor_key || '/' || direction || '/' || status) FROM categorization_rule_proposals), ARRAY['sample produce/debit/open'], 'two equal corrections propose one rule');
+SELECT is((SELECT array_agg(vendor_key || '/' || direction || '/' || status) FROM my_rule_proposals), ARRAY['sample produce/debit/open'], 'two equal corrections propose one rule');
 SELECT is((SELECT count(*)::int FROM categorization_rules WHERE restaurant_id = '91000000-0000-0000-0000-0000000000a1'), 0, 'the rule does not exist before the user accepts it');
 
 SELECT set_config('request.jwt.claims', '{"sub":"91000000-0000-0000-0000-000000000002","role":"authenticated"}', true);
-SELECT throws_ok($$SELECT accept_rule_proposal((SELECT id FROM categorization_rule_proposals))$$, '42501', NULL, 'a user of a different restaurant cannot accept the rule');
+SELECT throws_ok($$SELECT accept_rule_proposal((SELECT id FROM my_rule_proposals))$$, '42501', NULL, 'a user of a different restaurant cannot accept the rule');
 SELECT set_config('request.jwt.claims', '{"sub":"91000000-0000-0000-0000-000000000003","role":"authenticated"}', true);
-SELECT throws_ok($$SELECT accept_rule_proposal((SELECT id FROM categorization_rule_proposals))$$, '42501', NULL, 'a staff member cannot accept the rule');
+SELECT throws_ok($$SELECT accept_rule_proposal((SELECT id FROM my_rule_proposals))$$, '42501', NULL, 'a staff member cannot accept the rule');
 SELECT set_config('request.jwt.claims', '{"sub":"91000000-0000-0000-0000-000000000004","role":"authenticated"}', true);
-SELECT throws_ok($$SELECT accept_rule_proposal((SELECT id FROM categorization_rule_proposals), true)$$, '42501', NULL, 'an accountant cannot make a rule, as in the rules table');
-SELECT throws_ok($$SELECT dismiss_rule_proposal((SELECT id FROM categorization_rule_proposals))$$, '42501', NULL, 'an accountant cannot dismiss a rule');
+SELECT throws_ok($$SELECT accept_rule_proposal((SELECT id FROM my_rule_proposals), true)$$, '42501', NULL, 'an accountant cannot make a rule, as in the rules table');
+SELECT throws_ok($$SELECT dismiss_rule_proposal((SELECT id FROM my_rule_proposals))$$, '42501', NULL, 'an accountant cannot dismiss a rule');
 SELECT set_config('request.jwt.claims', '{"sub":"91000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
-SELECT accept_rule_proposal((SELECT id FROM categorization_rule_proposals));
+SELECT accept_rule_proposal((SELECT id FROM my_rule_proposals));
 SELECT is((SELECT vendor_key || '/' || transaction_type || '/' || auto_apply FROM categorization_rules WHERE restaurant_id = '91000000-0000-0000-0000-0000000000a1'),
   'sample produce/debit/false', 'the accepted rule does not post automatically');
 SELECT ok(NOT has_function_privilege('anon', 'accept_rule_proposal(uuid,boolean)', 'execute'), 'an anonymous caller cannot accept a rule');

@@ -345,7 +345,7 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
                     Accept Suggestion
                   </DropdownMenuItem>
                 )}
-                {proposalId && postedLabel && (
+                {proposalId && postedLabel && !transaction.is_transfer && (
                   <DropdownMenuItem onClick={() => onUndo(proposalId)} disabled={isCategorizing}>
                     <Undo2 className="h-4 w-4 mr-2" />
                     Undo {postedLabel === 'Rule' ? 'rule' : 'AI'} posting

@@ -44,6 +44,13 @@ describe('runWithPreviewToken', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it.each(['true', 1, {}])('does not write when confirmed is %j', async (confirmed) => {
+    const { run, confirm } = setup();
+    const token = await tokenOf(run);
+    expect(await run({ confirmed, preview_token: token })).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
   it('treats a call with both flags as a preview, and refuses a call with no flag', async () => {
     const { run, confirm } = setup();
     expect(await run({ preview: true, confirmed: true })).toMatchObject({ ok: true, data: { preview: true } });

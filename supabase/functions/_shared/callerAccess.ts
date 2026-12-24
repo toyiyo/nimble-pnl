@@ -10,8 +10,7 @@ import { isServiceRoleBearer } from './cronAuth.ts';
 export const POS_SYNC_CAPABILITIES: readonly string[] = ['edit:transactions', 'view:pos_sales'];
 
 interface RpcClient {
-  // deno-lint-ignore no-explicit-any
-  rpc(name: string, args: { p_restaurant_id: string; p_capability: string }): PromiseLike<{ data: any; error: { message: string } | null }>;
+  rpc(name: string, args: { p_restaurant_id: string; p_capability: string }): PromiseLike<{ data: unknown; error: { message: string } | null }>;
 }
 
 export interface CheckCallerInput {

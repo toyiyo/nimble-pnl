@@ -1,11 +1,16 @@
 ------------------------ MODULE LedgerReconcileClose ------------------------
 (***************************************************************************)
-(* One account and one month. Five actors change the same state:           *)
+(* One card account and one month. The statement ends before the month, so *)
+(* the books have two parts: `ledger` through the statement date, and      *)
+(* `late` after it. The close needs a proof of `ledger` only. It saves the *)
+(* count of `late` as a warning. A bank account has no `late` lines.       *)
+(* Six actors change the same state:                                       *)
 (*   posters    change a line of the account (post, reverse, replace)      *)
 (*   finisher   finishes the reconciliation, again after an undo           *)
 (*   undoer     undoes the reconciliation                                  *)
 (*   closer     runs the checklist and closes the month, with retries      *)
 (*   reopener   reopens the month                                          *)
+(*   next       finishes the next statement, also when the month is closed *)
 (* SQL: supabase/migrations/20261226060000_ledger_reconcile_close.sql      *)
 (* Lock: the advisory lock 'ledger_period:<restaurant>' of                 *)
 (*   supabase/migrations/20261225100000_ledger_kernel.sql                  *)
@@ -19,14 +24,17 @@ CONSTANTS Posters, MaxRuns,
   PosterLock,       \* a poster holds the shared lock from the date check to the commit
   CheckAfterLock,   \* the close reads the checklist after the exclusive lock
   FinishLock,       \* the finish holds the exclusive lock
-  UndoLock          \* the undo holds the exclusive lock
+  UndoLock,         \* the undo holds the exclusive lock
+  UndoGuard         \* the undo refuses when a closed month depends on the statement
 
-Exclusive == {"finisher", "undoer", "closer", "reopener"}
+Exclusive == {"finisher", "undoer", "closer", "reopener", "next"}
 Actors == Posters \cup Exclusive
 
-VARIABLES pc, runs, shared, excl, period, ledger, recon, proven, seen, bad
+VARIABLES pc, runs, shared, excl, period, ledger, recon, proven, seen, bad,
+          late, lateCleared, lateSeen
 
-vars == <<pc, runs, shared, excl, period, ledger, recon, proven, seen, bad>>
+vars == <<pc, runs, shared, excl, period, ledger, recon, proven, seen, bad, late, lateCleared, lateSeen>>
+card == <<late, lateCleared, lateSeen>>
 
 \* The statement agrees with the books: no line changed after the finish.
 Proved == recon = "completed" /\ proven = ledger
@@ -39,6 +47,7 @@ Init ==
   /\ recon = "in_progress" /\ proven = 0
   /\ seen = [a \in Actors |-> 0]
   /\ bad = {}
+  /\ late = 0 /\ lateCleared = 0 /\ lateSeen = 0
 
 Begin(a, next) == /\ pc[a] = "idle" /\ runs[a] < MaxRuns
                   /\ runs' = [runs EXCEPT ![a] = @ + 1]
@@ -52,51 +61,53 @@ End(a)   == pc' = [pc EXCEPT ![a] = "idle"]
 PostLock(p) ==
   /\ Begin(p, "check") /\ (PosterLock => CanShare)
   /\ shared' = IF PosterLock THEN shared \cup {p} ELSE shared
-  /\ UNCHANGED <<excl, period, ledger, recon, proven, seen, bad>>
+  /\ UNCHANGED <<excl, period, ledger, recon, proven, seen, bad, card>>
 PostCheck(p) ==
   /\ pc[p] = "check"
   /\ IF period = "open"
        THEN pc' = [pc EXCEPT ![p] = "commit"] /\ UNCHANGED shared
        ELSE End(p) /\ shared' = shared \ {p}
-  /\ UNCHANGED <<runs, excl, period, ledger, recon, proven, seen, bad>>
+  /\ UNCHANGED <<runs, excl, period, ledger, recon, proven, seen, bad, card>>
 PostCommit(p) ==
   /\ pc[p] = "commit" /\ End(p) /\ shared' = shared \ {p}
-  /\ ledger' = ledger + 1
+  \* The line is on or before the statement date, or after it.
+  /\ \/ ledger' = ledger + 1 /\ late' = late
+     \/ late' = late + 1 /\ ledger' = ledger
   /\ bad' = IF period = "closed" THEN bad \cup {"entryInClosedMonth"} ELSE bad
-  /\ UNCHANGED <<runs, excl, period, recon, proven, seen>>
+  /\ UNCHANGED <<runs, excl, period, recon, proven, seen, lateCleared, lateSeen>>
 
 -------------------------------------------------------------- \* finisher
 FinishLockStep ==
   /\ Begin("finisher", "read") /\ (FinishLock => CanExcl)
   /\ excl' = IF FinishLock THEN "finisher" ELSE excl
-  /\ UNCHANGED <<shared, period, ledger, recon, proven, seen, bad>>
+  /\ UNCHANGED <<shared, period, ledger, recon, proven, seen, bad, card>>
 FinishRead ==
   /\ pc["finisher"] = "read"
   /\ seen' = [seen EXCEPT !["finisher"] = ledger]
   /\ IF recon = "in_progress" THEN pc' = [pc EXCEPT !["finisher"] = "commit"] /\ UNCHANGED excl
                               ELSE End("finisher") /\ Free("finisher")
-  /\ UNCHANGED <<runs, shared, period, ledger, recon, proven, bad>>
+  /\ UNCHANGED <<runs, shared, period, ledger, recon, proven, bad, card>>
 FinishCommit ==
   /\ pc["finisher"] = "commit" /\ End("finisher") /\ Free("finisher")
   /\ recon' = "completed" /\ proven' = seen["finisher"]
   /\ bad' = IF seen["finisher"] # ledger THEN bad \cup {"finishOnOldLedger"} ELSE bad
-  /\ UNCHANGED <<runs, shared, period, ledger, seen>>
+  /\ UNCHANGED <<runs, shared, period, ledger, seen, card>>
 
 ---------------------------------------------------------------- \* undoer
 UndoLockStep ==
   /\ Begin("undoer", "read") /\ (UndoLock => CanExcl)
   /\ excl' = IF UndoLock THEN "undoer" ELSE excl
-  /\ UNCHANGED <<shared, period, ledger, recon, proven, seen, bad>>
+  /\ UNCHANGED <<shared, period, ledger, recon, proven, seen, bad, card>>
 UndoRead ==
   /\ pc["undoer"] = "read"
-  /\ IF recon = "completed" /\ period = "open"
+  /\ IF recon = "completed" /\ (UndoGuard => period = "open")
        THEN pc' = [pc EXCEPT !["undoer"] = "commit"] /\ UNCHANGED excl
        ELSE End("undoer") /\ Free("undoer")
-  /\ UNCHANGED <<runs, shared, period, ledger, recon, proven, seen, bad>>
+  /\ UNCHANGED <<runs, shared, period, ledger, recon, proven, seen, bad, card>>
 UndoCommit ==
   /\ pc["undoer"] = "commit" /\ End("undoer") /\ Free("undoer")
   /\ recon' = "in_progress" /\ proven' = 0
-  /\ UNCHANGED <<runs, shared, period, ledger, seen, bad>>
+  /\ UNCHANGED <<runs, shared, period, ledger, seen, bad, card>>
 
 ---------------------------------------------------------------- \* closer
 \* seen = 1: each checklist item is done.
@@ -105,33 +116,44 @@ CloseStart ==
   /\ Begin("closer", IF CheckAfterLock THEN "read" ELSE "lock")
   /\ (CheckAfterLock => CanExcl)
   /\ excl' = IF CheckAfterLock THEN "closer" ELSE excl
-  /\ seen' = [seen EXCEPT !["closer"] = Checklist]
-  /\ UNCHANGED <<shared, period, ledger, recon, proven, bad>>
+  /\ seen' = [seen EXCEPT !["closer"] = Checklist] /\ lateSeen' = late - lateCleared
+  /\ UNCHANGED <<shared, period, ledger, recon, proven, bad, late, lateCleared>>
 CloseLateLock ==
   /\ pc["closer"] = "lock" /\ CanExcl /\ excl' = "closer"
   /\ pc' = [pc EXCEPT !["closer"] = "commit"]
-  /\ UNCHANGED <<runs, shared, period, ledger, recon, proven, seen, bad>>
+  /\ UNCHANGED <<runs, shared, period, ledger, recon, proven, seen, bad, card>>
 CloseRead ==
   /\ pc["closer"] = "read"
-  /\ seen' = [seen EXCEPT !["closer"] = Checklist]
+  /\ seen' = [seen EXCEPT !["closer"] = Checklist] /\ lateSeen' = late - lateCleared
   /\ pc' = [pc EXCEPT !["closer"] = "commit"]
-  /\ UNCHANGED <<runs, shared, excl, period, ledger, recon, proven, bad>>
+  /\ UNCHANGED <<runs, shared, excl, period, ledger, recon, proven, bad, late, lateCleared>>
 CloseCommit ==
   /\ pc["closer"] = "commit" /\ End("closer") /\ Free("closer")
   /\ IF seen["closer"] = 1 /\ period = "open"
        THEN /\ period' = "closed"
-            /\ bad' = IF Proved THEN bad ELSE bad \cup {"staleChecklist"}
-       ELSE UNCHANGED <<period, bad>>
-  /\ UNCHANGED <<runs, shared, ledger, recon, proven, seen>>
+            /\ bad' = bad \cup (IF Proved THEN {} ELSE {"staleChecklist"})
+                          \cup (IF lateSeen = late - lateCleared THEN {} ELSE {"staleWarning"})
+       ELSE UNCHANGED <<period, bad, card>>
+  /\ UNCHANGED <<runs, shared, ledger, recon, proven, seen, card>>
 
 -------------------------------------------------------------- \* reopener
 ReopenLock ==
   /\ Begin("reopener", "commit") /\ CanExcl /\ excl' = "reopener"
-  /\ UNCHANGED <<shared, period, ledger, recon, proven, seen, bad>>
+  /\ UNCHANGED <<shared, period, ledger, recon, proven, seen, bad, card>>
 ReopenCommit ==
   /\ pc["reopener"] = "commit" /\ End("reopener") /\ Free("reopener")
   /\ period' = "open"
-  /\ UNCHANGED <<runs, shared, ledger, recon, proven, seen, bad>>
+  /\ UNCHANGED <<runs, shared, ledger, recon, proven, seen, bad, card>>
+
+------------------------------------------------------------------ \* next
+\* A clear mark is not a ledger entry, so a closed month does not refuse it.
+NextLock ==
+  /\ Begin("next", "commit") /\ CanExcl /\ excl' = "next"
+  /\ UNCHANGED <<shared, period, ledger, recon, proven, seen, bad, card>>
+NextCommit ==
+  /\ pc["next"] = "commit" /\ End("next") /\ Free("next")
+  /\ lateCleared' = IF Proved THEN late ELSE lateCleared
+  /\ UNCHANGED <<runs, shared, period, ledger, recon, proven, seen, bad, late, lateSeen>>
 
 Done == (\A a \in Actors : pc[a] = "idle" /\ runs[a] = MaxRuns) /\ UNCHANGED vars
 
@@ -139,7 +161,7 @@ Next == \/ \E p \in Posters : PostLock(p) \/ PostCheck(p) \/ PostCommit(p)
         \/ FinishLockStep \/ FinishRead \/ FinishCommit
         \/ UndoLockStep \/ UndoRead \/ UndoCommit
         \/ CloseStart \/ CloseLateLock \/ CloseRead \/ CloseCommit
-        \/ ReopenLock \/ ReopenCommit \/ Done
+        \/ ReopenLock \/ ReopenCommit \/ NextLock \/ NextCommit \/ Done
 
 Spec == Init /\ [][Next]_vars
 
@@ -151,4 +173,6 @@ NoStaleChecklist == "staleChecklist" \notin bad
 NoFinishOnOldLedger == "finishOnOldLedger" \notin bad
 \* Bad outcome 4: a closed month has an account that is not proved.
 ClosedMonthIsProved == period = "closed" => Proved
+\* Bad outcome 5: the history has a wrong count of the card lines after the statement.
+NoStaleWarning == "staleWarning" \notin bad
 =============================================================================

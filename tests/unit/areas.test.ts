@@ -99,6 +99,7 @@ const ALL_AREA_KEYS: AreaKey[] = [
   'transactions',
   'chart_of_accounts',
   'financial_statements',
+  'tax_package',
   'employees',
   'team',
   'collaborators',
@@ -115,8 +116,8 @@ function grantsAt(level: AreaLevel, keys: AreaKey[] = ALL_AREA_KEYS): Partial<Re
 }
 
 describe('AREA_DEFINITIONS', () => {
-  it('defines exactly 33 areas', () => {
-    expect(AREA_DEFINITIONS).toHaveLength(33);
+  it('defines exactly 34 areas', () => {
+    expect(AREA_DEFINITIONS).toHaveLength(34);
   });
 
   it('lists the areas in the area_catalog order', () => {
@@ -270,7 +271,7 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
       // migration's area_catalog rows for both carry no 'manage' tier
       // (20260805120000_page_areas.sql clamps them to 'view'), so books:'manage'
       // fans out onto these two at 'view', not 'manage'.
-      customers: 'manage', financial_statements: 'view', financial_intelligence: 'view',
+      customers: 'manage', financial_statements: 'view', tax_package: 'manage', financial_intelligence: 'view',
       assets: 'manage', print_checks: 'manage',
       chart_of_accounts: 'manage',
       payroll: 'manage', employees: 'manage', team: 'manage', collaborators: 'manage',
@@ -289,7 +290,7 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
       scheduling: 'manage', time_punches: 'manage', tips: 'manage',
       reviews: 'manage', goals: 'manage',
       transactions: 'manage', banking: 'manage', expenses: 'manage', invoices: 'manage',
-      customers: 'manage', financial_statements: 'view', financial_intelligence: 'view',
+      customers: 'manage', financial_statements: 'view', tax_package: 'manage', financial_intelligence: 'view',
       assets: 'manage', print_checks: 'manage',
       chart_of_accounts: 'view',
       payroll: 'manage', employees: 'manage', team: 'manage', collaborators: 'manage',
@@ -342,7 +343,7 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
   it('Accountant', () => {
     const grants: Partial<Record<AreaKey, AreaLevel>> = {
       transactions: 'manage', banking: 'manage', expenses: 'manage', invoices: 'manage',
-      customers: 'manage', financial_statements: 'view', financial_intelligence: 'view',
+      customers: 'manage', financial_statements: 'view', tax_package: 'manage', financial_intelligence: 'view',
       assets: 'manage', print_checks: 'manage',
       chart_of_accounts: 'manage', payroll: 'view', employees: 'view',
       settings: 'view',

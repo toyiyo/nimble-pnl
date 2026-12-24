@@ -107,6 +107,7 @@ function setupConfirmMatchMocks(
   // the outflow's category or not.
   const journalEntriesQuery = {
     eq: vi.fn().mockReturnThis(),
+    is: vi.fn().mockReturnThis(),
     maybeSingle: vi.fn().mockResolvedValue({
       data: options.existingJournalEntry ?? null,
       error: null,
@@ -123,7 +124,7 @@ function setupConfirmMatchMocks(
     return mockPendingOutflowBuilder;
   });
 
-  return { mockPendingOutflowBuilder, mockBankTransactionBuilder, mockJournalEntriesBuilder };
+  return { mockPendingOutflowBuilder, mockBankTransactionBuilder, mockJournalEntriesBuilder, journalEntriesQuery };
 }
 
 describe('usePendingOutflowMutations', () => {
@@ -568,7 +569,7 @@ describe('usePendingOutflowMutations', () => {
         suggested_category_id: null,
       };
 
-      const { mockPendingOutflowBuilder, mockJournalEntriesBuilder } =
+      const { mockPendingOutflowBuilder, mockJournalEntriesBuilder, journalEntriesQuery } =
         setupConfirmMatchMocks(mockPendingOutflow, mockBankTransaction, {
           existingJournalEntry: { id: 'je-1' },
         });
@@ -587,6 +588,9 @@ describe('usePendingOutflowMutations', () => {
 
       // The journal entry check ran before the copy.
       expect(mockJournalEntriesBuilder.select).toHaveBeenCalledWith('id');
+      // A changed line has several entries. Only the active one counts.
+      expect(journalEntriesQuery.is).toHaveBeenCalledWith('reversed_by_entry_id', null);
+      expect(journalEntriesQuery.is).toHaveBeenCalledWith('reverses_entry_id', null);
 
       // The outflow copies the transaction's existing category so the
       // "Needs category" badge does not show a false positive.

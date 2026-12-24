@@ -18,7 +18,7 @@ import { wallClockToInstant, formatLocalDateInTz } from '@/lib/shiftInterval';
 // The billing-column guard trigger blocks a normal browser-session update to
 // `restaurants.subscription_tier` (supabase/migrations/20260809100000_guard_restaurant_billing_columns.sql).
 // Use the Node-side service-role helper instead of a browser-exposed function.
-import { setSubscriptionTier } from './e2e-service-role';
+import { postSeedJournalEntry, setSubscriptionTier } from './e2e-service-role';
 
 /**
  * The helpers that `exposeSupabaseHelpers` attaches to `window`.
@@ -32,6 +32,7 @@ import { setSubscriptionTier } from './e2e-service-role';
  */
 export interface E2EHelperWindow extends Window {
   __supabase: SupabaseClient<Database>;
+  __postSeedJournalEntry: typeof postSeedJournalEntry;
   __getAuthUser: () => Promise<{ id: string } | null>;
   __getRestaurantId: (userId?: string) => Promise<string | null>;
   __insertEmployees: (
@@ -57,11 +58,22 @@ export type ApprovedSplitRow = {
   appliedRule: { mode: string; percentage: number } | null;
 };
 
+// page.exposeFunction raises an error when a page already has the function.
+const pagesWithLedgerSeed = new WeakSet<Page>();
+
 /**
  * Expose Supabase helper functions to browser context
  * This avoids dynamic imports from /src/ which Vite doesn't serve
  */
 export async function exposeSupabaseHelpers(page: Page) {
+  // A browser session cannot write the ledger tables
+  // (supabase/migrations/20261226012000_ledger_constraints.sql), so the seed
+  // helpers below post through Node and the service role.
+  if (!pagesWithLedgerSeed.has(page)) {
+    pagesWithLedgerSeed.add(page);
+    await page.exposeFunction('__postSeedJournalEntry', postSeedJournalEntry);
+  }
+
   // Inject helpers into the browser so they share the same Supabase client/session as the app
   const injectHelpers = async () => {
     if ((window as any).__supabaseHelpersReady) return;
@@ -489,38 +501,10 @@ export async function exposeSupabaseHelpers(page: Page) {
         creditAccountId: string;
         creditAmount: number;
       }) => {
-        const { data: je, error: jeError } = await supabase
-          .from('journal_entries')
-          .insert({
-            restaurant_id: restaurantId,
-            entry_number: entryNumber,
-            entry_date: saleDate,
-            description,
-            total_debit: debitAmount,
-            total_credit: creditAmount,
-            created_by: null,
-          })
-          .select()
-          .single();
-
-        if (jeError) throw new Error(`JE insert failed: ${jeError.message}`);
-
-        const { error: lineError } = await supabase.from('journal_entry_lines').insert([
-          {
-            journal_entry_id: je.id,
-            account_id: debitAccountId,
-            debit_amount: debitAmount,
-            credit_amount: 0,
-          },
-          {
-            journal_entry_id: je.id,
-            account_id: creditAccountId,
-            debit_amount: 0,
-            credit_amount: creditAmount,
-          },
+        await (window as unknown as E2EHelperWindow).__postSeedJournalEntry(restaurantId, saleDate, `${entryNumber}: ${description}`, [
+          { account_id: debitAccountId, debit: debitAmount },
+          { account_id: creditAccountId, credit: creditAmount },
         ]);
-
-        if (lineError) throw new Error(`JE lines failed: ${lineError.message}`);
       };
 
       await insertJE({
@@ -601,30 +585,12 @@ export async function exposeSupabaseHelpers(page: Page) {
       const payrollExpId = getId('6100');
 
       const insertJE = async (entryNumber: string, description: string, lines: any[]) => {
-        const { data: je, error: jeError } = await supabase
-          .from('journal_entries')
-          .insert({
-            restaurant_id: restaurantId,
-            entry_number: entryNumber,
-            entry_date: asOfDate,
-            description,
-            total_debit: lines.reduce((s, l) => s + (l.debit_amount || 0), 0),
-            total_credit: lines.reduce((s, l) => s + (l.credit_amount || 0), 0),
-            created_by: null,
-          })
-          .select()
-          .single();
-
-        if (jeError) throw new Error(`JE insert failed: ${jeError.message}`);
-
-        const { error: lineError } = await supabase.from('journal_entry_lines').insert(
-          lines.map(l => ({
-            journal_entry_id: je.id,
-            ...l,
-          }))
+        await (window as unknown as E2EHelperWindow).__postSeedJournalEntry(
+          restaurantId, asOfDate, `${entryNumber}: ${description}`,
+          lines.map(({ account_id, debit_amount, credit_amount }) => ({
+            account_id, debit: debit_amount, credit: credit_amount,
+          })),
         );
-
-        if (lineError) throw new Error(`JE lines failed: ${lineError.message}`);
       };
 
       // Opening equity and assets

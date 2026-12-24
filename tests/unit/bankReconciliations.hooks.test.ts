@@ -53,6 +53,20 @@ describe('reconciliation hooks', () => {
     expect(result.current.detail.data?.lines[0].state).toBe('cleared');
   });
 
+  it('waits for the new lines after a change of the statement details', async () => {
+    let date = '2025-01-31';
+    mocks.rpc.mockImplementation((fn: string) => (fn === 'get_bank_reconciliation'
+      ? new Promise((resolve) => { const d = date; setTimeout(() => resolve({ data: { id: 'rec-1', statement_date: d, lines: [] }, error: null }), 30); })
+      : Promise.resolve({ data: 'rec-1', error: null })));
+    const { result } = renderHook(() => ({
+      detail: useReconciliation('rec-1'), mutations: useReconciliationMutations('r1'),
+    }), { wrapper });
+    await waitFor(() => expect(result.current.detail.data?.statement_date).toBe('2025-01-31'));
+    date = '2025-02-28';
+    await act(() => result.current.mutations.start.mutateAsync({ bankId: 'b1', statementDate: date, endBalance: 1, interest: 0, fee: 0 }));
+    expect(result.current.detail.data?.statement_date).toBe('2025-02-28');
+  });
+
   it('sends the reason of an undo', async () => {
     const { result } = renderHook(() => useReconciliationMutations('r1'), { wrapper });
     await act(() => result.current.undo.mutateAsync({ id: 'rec-1', reason: 'Wrong statement' }));

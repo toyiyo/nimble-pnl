@@ -1,7 +1,7 @@
 -- Package 6: changed lines are compared with what each report saved, at the date
 -- of that report. Criterion R8. Invented data only.
 BEGIN;
-SELECT plan(19);
+SELECT plan(28);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -153,6 +153,47 @@ SELECT is((SELECT array_agg(is_reconciled ORDER BY id) FROM bank_transactions WH
 SELECT finish_bank_reconciliation(r) FROM (SELECT start_bank_reconciliation('86e00000-0000-0000-0000-0000000000c2', '2025-01-31', -80) AS r) x
 WHERE set_reconciliation_lines_cleared(r, ARRAY[pg_temp.line('transfer', 'ac03')], true) IS NOT NULL;
 SELECT is((SELECT array_agg(is_reconciled ORDER BY id) FROM bank_transactions WHERE is_transfer AND restaurant_id = '86e00000-0000-0000-0000-0000000000a1'), ARRAY[true, true], 'the card proves the other side');
+
+-- The transfer becomes two categories of the same amount. Both balances stay the same.
+SELECT reverse_journal_entry((SELECT id FROM journal_entries WHERE description = 'transfer'), 'Not a transfer');
+UPDATE bank_transactions SET is_transfer = false, transfer_pair_id = NULL WHERE is_transfer AND restaurant_id = '86e00000-0000-0000-0000-0000000000a1';
+SELECT post_journal_entry('86e00000-0000-0000-0000-0000000000a1', '2025-01-12', 'bank side', pg_temp.lines(-80, 'ac05'), 'bank_transaction', '86e00000-0000-0000-0000-000000000102');
+SELECT post_journal_entry('86e00000-0000-0000-0000-0000000000a1', '2025-01-12', 'card side', pg_temp.lines(80, 'ac05', 'ac03'), 'bank_transaction', '86e00000-0000-0000-0000-000000000103');
+SELECT is(pg_temp.month('2025-01-01'), 'ok', 'a transfer that becomes a category keeps the proof of both accounts');
+SELECT is((SELECT sum(abs(balance_effect)) FROM get_reconciliation_changes('86e00000-0000-0000-0000-0000000000a1')), 0.00, 'the warnings show no effect');
+SELECT start_bank_reconciliation(b, '2025-02-28', 0) FROM (VALUES ('86e00000-0000-0000-0000-0000000000c1'::uuid), ('86e00000-0000-0000-0000-0000000000c2')) x(b);
+SELECT is((SELECT count(*)::int FROM bank_reconciliation_lines m JOIN bank_reconciliations r ON r.id = m.reconciliation_id
+           WHERE r.status = 'in_progress' AND m.state = 'cleared' AND r.restaurant_id = '86e00000-0000-0000-0000-0000000000a1'), 4, 'both pairs start as cleared in the next reconciliation');
+ROLLBACK TO a;
+
+-- A direct write that exchanges the sides
+SELECT pg_temp.reconcile('2025-01-31', 1500);
+UPDATE journal_entry_lines l SET debit_amount = credit_amount, credit_amount = debit_amount
+FROM journal_entries e WHERE e.id = l.journal_entry_id AND e.description = 'deposit';
+SELECT is(pg_temp.effects(), 'deposit -1000.00', 'an exchange of debit and credit is a change');
+ROLLBACK TO a;
+
+-- A statement in the middle of the month: the warning shows the date that breaks
+SELECT pg_temp.post('2025-01-28', 'late deposit', 100);
+SELECT pg_temp.reconcile('2025-02-15', 1600);
+SELECT replace_journal_entry('86e00000-0000-0000-0000-0000000000a1', '2025-02-03', 'late deposit', pg_temp.lines(100), 'test', NULL, 'late deposit');
+SELECT is(pg_temp.effects(), 'late deposit -100.00', 'the warning shows the effect at the month end');
+SELECT pg_temp.reconcile('2025-03-15', 1600);
+SELECT is(pg_temp.month('2025-01-01'), 'open', 'the January books are still wrong');
+SELECT is(pg_temp.effects(), 'late deposit -100.00', 'the warning stays while the month is open');
+ROLLBACK TO a;
+
+-- The undo clears the flag also when the entry or the link is different now
+SELECT pg_temp.bankline('ac05');
+SELECT pg_temp.reconcile('2025-01-31', 1300);
+SAVEPOINT b;
+DELETE FROM journal_entries WHERE reference_type = 'bank_transaction' AND restaurant_id = '86e00000-0000-0000-0000-0000000000a1';
+SELECT undo_bank_reconciliation(pg_temp.rec('2025-01-31'), 'Test');
+SELECT is(pg_temp.flag(), false, 'the undo clears the flag of a deleted entry');
+ROLLBACK TO b;
+UPDATE connected_banks SET ledger_account_id = NULL WHERE id = '86e00000-0000-0000-0000-0000000000c1';
+SELECT undo_bank_reconciliation(pg_temp.rec('2025-01-31'), 'Test');
+SELECT is(pg_temp.flag(), false, 'the undo clears the flag after a new bank link');
 
 SELECT * FROM finish();
 ROLLBACK;

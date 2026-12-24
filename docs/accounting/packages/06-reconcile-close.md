@@ -73,7 +73,8 @@ and a closed month stays closed.
 
 For each source record with a cleared line that changed, the function compares two
 totals at the statement date: the lines that the report knew, and the lines in the
-ledger now. A line that the report saved as open is not a changed line. The close
+ledger now. All entries of one bank row are one source record, so a transfer can
+become a category. A line that the report saved as open is not a changed line. The close
 uses the last day of the month and the first report that covers it. A new category for the same
 bank amount gives a reversal and a new line with a net of 0.00. The proof stays
 correct, and the next reconciliation starts with that pair cleared. A different

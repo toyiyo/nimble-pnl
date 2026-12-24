@@ -134,7 +134,7 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
   const queryClient = useQueryClient();
   const refresh = (id?: string) => {
     KEYS.forEach((key) => queryClient.invalidateQueries({ queryKey: [key, restaurantId] }));
-    if (id) queryClient.invalidateQueries({ queryKey: ['reconciliation', id] });
+    return id ? queryClient.invalidateQueries({ queryKey: ['reconciliation', id] }) : undefined;
   };
   const onError = (error: Error) => { toast.error(error.message); };
 
@@ -147,6 +147,7 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
       if (error) throw error;
       return data;
     },
+    // Wait for the new lines. The next step shows them.
     onSuccess: (id) => refresh(id),
     onError,
   });

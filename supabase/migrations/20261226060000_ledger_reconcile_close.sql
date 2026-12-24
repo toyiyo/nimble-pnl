@@ -59,6 +59,8 @@ CREATE TABLE public.bank_reconciliation_lines (
   description           text,
   reference_type        text,
   source_key            text NOT NULL,
+  -- The bank row that this account line stands for. No foreign key: see above.
+  bank_transaction_id   uuid,
   amount                numeric(15,2) NOT NULL,
   PRIMARY KEY (reconciliation_id, journal_entry_line_id)
 );
@@ -66,6 +68,8 @@ CREATE UNIQUE INDEX bank_reconciliation_lines_one_mark
   ON public.bank_reconciliation_lines (journal_entry_line_id) WHERE state = 'cleared';
 CREATE INDEX idx_bank_reconciliation_lines_source
   ON public.bank_reconciliation_lines (source_key);
+CREATE INDEX idx_bank_reconciliation_lines_bank_row
+  ON public.bank_reconciliation_lines (bank_transaction_id) WHERE bank_transaction_id IS NOT NULL;
 CREATE INDEX idx_bank_reconciliation_lines_entry
   ON public.bank_reconciliation_lines (journal_entry_id);
 
@@ -228,21 +232,39 @@ $$;
 
 -- All lines of one account up to a date. The amount is positive when it
 -- increases the balance of the account. For a card this is the amount owed.
--- source_key puts an entry, its reversal and its replacement in one group.
+-- source_key puts an entry, its reversal and its replacement in one group. All
+-- entries of one bank row have the same key, also when a transfer becomes a
+-- category. A transfer entry has the outflow row as its reference. Its other line
+-- stands for the paired row. A reversal deletes that pair link, so a saved mark
+-- is the first source for the paired row.
 CREATE FUNCTION public.reconciliation_ledger_lines(p_account_id uuid, p_through date)
 RETURNS TABLE (line_id uuid, entry_id uuid, entry_date date, description text, reference_type text,
-               reference_id uuid, source_key text, amount numeric, reversed_by uuid, reverses uuid)
+               reference_id uuid, source_key text, amount numeric, reversed_by uuid, reverses uuid,
+               bank_transaction_id uuid)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT l.id, e.id, e.entry_date, e.description, e.reference_type, e.reference_id,
-         CASE WHEN e.reference_id IS NOT NULL OR e.reference_key <> ''
+         CASE WHEN b.id IS NOT NULL THEN 'bank|' || b.id
+              WHEN e.reference_id IS NOT NULL OR e.reference_key <> ''
               THEN concat_ws('|', e.reference_type, COALESCE(e.reference_id::text, '-'), e.reference_key)
               ELSE 'entry|' || COALESCE(e.reverses_entry_id, e.id) END,
          CASE WHEN a.account_type = 'liability' THEN l.credit_amount - l.debit_amount
               ELSE l.debit_amount - l.credit_amount END,
-         e.reversed_by_entry_id, e.reverses_entry_id
+         e.reversed_by_entry_id, e.reverses_entry_id, b.id
   FROM chart_of_accounts a
   JOIN journal_entry_lines l ON l.account_id = a.id
   JOIN journal_entries e ON e.id = l.journal_entry_id
+  CROSS JOIN LATERAL (
+    SELECT CASE
+      WHEN e.reference_type = 'bank_transaction' THEN e.reference_id
+      WHEN e.reference_type = 'bank_transfer' THEN
+        -- The outflow side is a credit. In a reversal it is a debit.
+        CASE WHEN (l.credit_amount > l.debit_amount) <> (e.reverses_entry_id IS NOT NULL) THEN e.reference_id
+             ELSE COALESCE(
+               (SELECT m.bank_transaction_id FROM bank_reconciliation_lines m
+                WHERE m.journal_entry_id = COALESCE(e.reverses_entry_id, e.id)
+                  AND m.bank_transaction_id <> e.reference_id LIMIT 1),
+               (SELECT p.id FROM bank_transactions p WHERE p.transfer_pair_id = e.reference_id LIMIT 1)) END
+    END AS id) b
   WHERE a.id = p_account_id AND e.restaurant_id = a.restaurant_id AND e.entry_date <= p_through;
 $$;
 
@@ -300,13 +322,16 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     -- reversal_id is NULL for a direct write: a delete, a new date or amount.
     SELECT r.account_id, r.statement_date, m.source_key, m.entry_date, m.description,
            CASE WHEN l.id IS NOT NULL AND l.account_id = r.account_id AND e.entry_date = m.entry_date
-                 AND abs(l.debit_amount - l.credit_amount) = abs(m.amount) THEN e.reversed_by_entry_id END AS reversal_id
+                 AND x.amount = m.amount THEN e.reversed_by_entry_id END AS reversal_id
     FROM recs r
     JOIN bank_reconciliation_lines m ON m.reconciliation_id = r.id AND m.state = 'cleared'
     LEFT JOIN journal_entry_lines l ON l.id = m.journal_entry_line_id
     LEFT JOIN journal_entries e ON e.id = l.journal_entry_id
+    LEFT JOIN chart_of_accounts a ON a.id = l.account_id
+    CROSS JOIN LATERAL (SELECT CASE WHEN a.account_type = 'liability' THEN l.credit_amount - l.debit_amount
+                                    ELSE l.debit_amount - l.credit_amount END AS amount) x
     WHERE l.id IS NULL OR l.account_id <> r.account_id OR e.entry_date <> m.entry_date
-       OR abs(l.debit_amount - l.credit_amount) <> abs(m.amount) OR e.reversed_by_entry_id IS NOT NULL
+       OR x.amount <> m.amount OR e.reversed_by_entry_id IS NOT NULL
   ), targets AS (
     SELECT r.id, r.account_id, r.statement_date, r.statement_date AS through FROM recs r WHERE p_through IS NULL
     UNION ALL
@@ -390,50 +415,26 @@ RETURNS uuid[] LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pu
 DECLARE
   v_ids uuid[];
 BEGIN
-  -- Start from the marks. A search from the bank rows compares each row with
-  -- each mark, and the first reconciliation can have thousands of both.
-  WITH refs AS MATERIALIZED (
-    SELECT DISTINCT e.reference_type, e.reference_id
-    FROM bank_reconciliation_lines m JOIN journal_entries e ON e.id = m.journal_entry_id
-    WHERE m.reconciliation_id = p_reconciliation_id AND m.state = 'cleared'
-      AND e.reference_type IN ('bank_transaction', 'bank_transfer') AND e.reference_id IS NOT NULL
-  ), rows AS MATERIALIZED (
-    SELECT reference_id AS id FROM refs
-    UNION
-    SELECT bt.id FROM refs JOIN bank_transactions bt ON bt.transfer_pair_id = refs.reference_id
-    WHERE refs.reference_type = 'bank_transfer'
-  )
   SELECT COALESCE(array_agg(x.id), '{}') INTO v_ids FROM (
-    SELECT bt.id
-    FROM rows
-    JOIN bank_transactions bt ON bt.id = rows.id
-    JOIN bank_reconciliations r ON r.id = p_reconciliation_id AND r.restaurant_id = bt.restaurant_id
-    JOIN reconciliation_bank_accounts(r.restaurant_id) b
-      ON b.connected_bank_id = bt.connected_bank_id AND b.account_id = r.account_id
-    ORDER BY bt.id FOR UPDATE OF bt) x;
+    SELECT bt.id FROM bank_transactions bt
+    WHERE bt.id IN (SELECT m.bank_transaction_id FROM bank_reconciliation_lines m
+                    WHERE m.reconciliation_id = p_reconciliation_id AND m.state = 'cleared')
+    ORDER BY bt.id FOR UPDATE) x;
   RETURN v_ids;
 END $$;
 
 -- A bank row is reconciled when the active marks of its entries have an amount.
 -- A reversed pair has marks with a sum of 0.00, and proves nothing.
-CREATE FUNCTION public.reconciliation_mark_bank_rows(p_account_id uuid, p_bank_rows uuid[])
+CREATE FUNCTION public.reconciliation_mark_bank_rows(p_bank_rows uuid[])
 RETURNS void LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   WITH proved AS MATERIALIZED (
-    SELECT m.source_key
-    FROM bank_reconciliations r
-    JOIN bank_reconciliation_lines m ON m.reconciliation_id = r.id AND m.state = 'cleared'
-    WHERE r.account_id = p_account_id AND r.status = 'completed'
-      AND m.reference_type IN ('bank_transaction', 'bank_transfer')
-    GROUP BY m.source_key HAVING sum(m.amount) <> 0
-  ), keys AS MATERIALIZED (
-    SELECT b.id, k.source_key
-    FROM bank_transactions b
-    CROSS JOIN LATERAL (VALUES ('bank_transaction|' || b.id || '|'), ('bank_transfer|' || b.id || '|'),
-                               ('bank_transfer|' || b.transfer_pair_id || '|')) AS k(source_key)
-    WHERE b.id = ANY (p_bank_rows)
+    SELECT m.bank_transaction_id AS id
+    FROM bank_reconciliation_lines m
+    JOIN bank_reconciliations r ON r.id = m.reconciliation_id AND r.status = 'completed'
+    WHERE m.state = 'cleared' AND m.bank_transaction_id = ANY (p_bank_rows)
+    GROUP BY m.bank_transaction_id HAVING sum(m.amount) <> 0
   ), state AS MATERIALIZED (
-    SELECT keys.id, bool_or(proved.source_key IS NOT NULL) AS proved
-    FROM keys LEFT JOIN proved ON proved.source_key = keys.source_key GROUP BY keys.id
+    SELECT x.id, proved.id IS NOT NULL AS proved FROM unnest(p_bank_rows) x(id) LEFT JOIN proved ON proved.id = x.id
   )
   UPDATE bank_transactions bt
   SET is_reconciled = p.proved, reconciled_at = CASE WHEN p.proved THEN now() END,
@@ -475,12 +476,25 @@ RETURNS TABLE (reconciliation_id uuid, account_id uuid, statement_date date, ent
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:transactions');
-  -- A later report repeats an earlier change, so show the first one.
+  -- The report dates, plus the month ends that the reports cover: the close uses
+  -- those. Show each record one time, at the first date where it breaks the balance.
   RETURN QUERY
   SELECT f.reconciliation_id, f.account_id, f.statement_date, f.entry_date, f.description,
          f.cleared_amount, f.current_amount, f.balance_effect
-  FROM (SELECT DISTINCT ON (c.account_id, c.source_key) c.* FROM reconciliation_changes(p_restaurant_id) c
-        ORDER BY c.account_id, c.source_key, c.statement_date) f
+  FROM (
+    SELECT DISTINCT ON (c.account_id, c.source_key) c.*
+    FROM (
+      SELECT * FROM reconciliation_changes(p_restaurant_id)
+      UNION ALL
+      SELECT * FROM reconciliation_changes(p_restaurant_id, ARRAY(
+        SELECT (g + interval '1 month - 1 day')::date
+        FROM (SELECT min(m.entry_date) AS first_day, max(r.statement_date) AS last_day
+              FROM bank_reconciliations r JOIN bank_reconciliation_lines m ON m.reconciliation_id = r.id
+              WHERE r.restaurant_id = p_restaurant_id AND r.status = 'completed') d
+        CROSS JOIN LATERAL generate_series(date_trunc('month', d.first_day), d.last_day, interval '1 month') g))
+    ) c
+    ORDER BY c.account_id, c.source_key, (c.balance_effect <> 0) DESC, c.through, c.statement_date
+  ) f
   ORDER BY f.statement_date, f.entry_date, f.description;
 END $$;
 
@@ -543,8 +557,8 @@ BEGIN
   -- A reversed pair, or a reversal and its equal replacement, never shows on a
   -- statement. Such lines start as cleared, with a zero effect.
   INSERT INTO bank_reconciliation_lines (reconciliation_id, journal_entry_line_id, journal_entry_id, state,
-                                         entry_date, description, reference_type, source_key, amount)
-  SELECT v_id, o.line_id, o.entry_id, 'cleared', o.entry_date, o.description, o.reference_type, o.source_key, o.amount
+                                         entry_date, description, reference_type, source_key, amount, bank_transaction_id)
+  SELECT v_id, o.line_id, o.entry_id, 'cleared', o.entry_date, o.description, o.reference_type, o.source_key, o.amount, o.bank_transaction_id
   FROM (
     SELECT l.*, sum(l.amount) OVER w AS group_total, count(*) OVER w AS group_count,
            array_agg(l.entry_id) OVER w AS group_entries
@@ -577,9 +591,9 @@ BEGIN
   END IF;
 
   INSERT INTO bank_reconciliation_lines (reconciliation_id, journal_entry_line_id, journal_entry_id, state,
-                                         entry_date, description, reference_type, source_key, amount)
+                                         entry_date, description, reference_type, source_key, amount, bank_transaction_id)
   SELECT p_reconciliation_id, l.line_id, l.entry_id, 'cleared', l.entry_date, l.description,
-         l.reference_type, l.source_key, l.amount
+         l.reference_type, l.source_key, l.amount, l.bank_transaction_id
   FROM reconciliation_ledger_lines(v_rec.account_id, v_rec.statement_date) l
   WHERE l.line_id = ANY (v_ids)
     AND NOT EXISTS (SELECT 1 FROM bank_reconciliation_lines m
@@ -705,18 +719,19 @@ BEGIN
     AND NOT EXISTS (SELECT 1 FROM reconciliation_ledger_lines(v_rec.account_id, v_rec.statement_date) l
                     WHERE l.line_id = journal_entry_line_id);
   INSERT INTO bank_reconciliation_lines (reconciliation_id, journal_entry_line_id, journal_entry_id, state,
-                                         entry_date, description, reference_type, source_key, amount)
+                                         entry_date, description, reference_type, source_key, amount, bank_transaction_id)
   SELECT p_reconciliation_id, l.line_id, l.entry_id,
          CASE WHEN m.journal_entry_line_id IS NOT NULL
                 OR (l.reference_type = 'reconciliation' AND l.reference_id = p_reconciliation_id)
               THEN 'cleared' ELSE 'uncleared' END,
-         l.entry_date, l.description, l.reference_type, l.source_key, l.amount
+         l.entry_date, l.description, l.reference_type, l.source_key, l.amount, l.bank_transaction_id
   FROM reconciliation_ledger_lines(v_rec.account_id, v_rec.statement_date) l
   LEFT JOIN bank_reconciliation_lines m ON m.journal_entry_line_id = l.line_id AND m.state = 'cleared'
   WHERE m.reconciliation_id IS NULL OR m.reconciliation_id = p_reconciliation_id
   ON CONFLICT (reconciliation_id, journal_entry_line_id) DO UPDATE
     SET entry_date = EXCLUDED.entry_date, description = EXCLUDED.description, amount = EXCLUDED.amount,
-        reference_type = EXCLUDED.reference_type, source_key = EXCLUDED.source_key;
+        reference_type = EXCLUDED.reference_type, source_key = EXCLUDED.source_key,
+        bank_transaction_id = EXCLUDED.bank_transaction_id;
 
   UPDATE bank_reconciliations r
   SET status = 'completed', completed_by = auth.uid(), completed_at = now(),
@@ -727,7 +742,7 @@ BEGIN
         FROM bank_reconciliation_lines WHERE reconciliation_id = p_reconciliation_id) s
   WHERE r.id = p_reconciliation_id;
 
-  PERFORM reconciliation_mark_bank_rows(v_rec.account_id, v_bank_rows);
+  PERFORM reconciliation_mark_bank_rows(v_bank_rows);
   PERFORM log_ledger_event(v_rec.restaurant_id, 'reconciliation_completed', 'bank_reconciliation', p_reconciliation_id,
     NULL, v_totals || jsonb_build_object('statement_date', v_rec.statement_date, 'account_id', v_rec.account_id,
       'interest_amount', v_rec.interest_amount, 'fee_amount', v_rec.fee_amount));
@@ -779,7 +794,7 @@ BEGIN
   FROM journal_entries e
   WHERE e.restaurant_id = v_rec.restaurant_id AND e.reference_type = 'reconciliation'
     AND e.reference_id = p_reconciliation_id AND e.reversed_by_entry_id IS NULL AND e.reverses_entry_id IS NULL;
-  PERFORM reconciliation_mark_bank_rows(v_rec.account_id, v_bank_rows);
+  PERFORM reconciliation_mark_bank_rows(v_bank_rows);
   PERFORM log_ledger_event(v_rec.restaurant_id, 'reconciliation_undone', 'bank_reconciliation', p_reconciliation_id,
     jsonb_build_object('statement_date', v_rec.statement_date, 'end_balance', v_rec.end_balance,
                        'account_id', v_rec.account_id), NULL, btrim(p_reason));

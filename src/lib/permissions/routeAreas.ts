@@ -37,7 +37,7 @@ export interface AreaRoute {
 
 /**
  * Path -> (area, level), derived from the catalog. One row per page area,
- * in sidebar order, plus the one path that has an area but no menu entry.
+ * in sidebar order, plus the two paths that have an area but no catalog row.
  *
  * Every route is `minLevel: 'view'` — the level a page needs to be *opened*.
  * Before the per-page re-cut, /tips, /time-punches, /inventory-audit and
@@ -49,6 +49,8 @@ export const AREA_ROUTES: readonly AreaRoute[] = [
   // Not a navigationGroups item — owners reach it from inside Inventory —
   // so it has no catalog row and keeps its explicit mapping (spec §3.2).
   { path: '/receipt-import', area: 'inventory' as const, minLevel: 'manage' as const },
+  // The transactions area covers the whole ledger, so this page has no catalog row.
+  { path: '/journal-entries', area: 'transactions' as const, minLevel: 'view' as const },
 ];
 
 /** Reachable holding no areas at all, exactly as every collaborator nav has /help today. */

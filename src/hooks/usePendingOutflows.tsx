@@ -5,12 +5,6 @@ import { toast } from "sonner";
 import { useMemo } from "react";
 import type { PendingOutflow, PendingOutflowMatch, CreatePendingOutflowInput, UpdatePendingOutflowInput } from "@/types/pending-outflows";
 
-// The statuses a match can claim. The list mirrors the WHERE clause of
-// suggest_pending_outflow_matches (migration 20260830100400). confirmMatch
-// checks this list before the categorize RPC and again in the final
-// compare-and-set update on pending_outflows.
-export const MATCHABLE_OUTFLOW_STATUSES = ['pending', 'stale_30', 'stale_60', 'stale_90'];
-
 export function usePendingOutflows(options?: { enabled?: boolean }) {
   const { selectedRestaurant } = useRestaurantContext();
 
@@ -156,189 +150,14 @@ export function usePendingOutflowMutations() {
       pendingOutflowId: string; 
       bankTransactionId: string;
     }) => {
-      if (!selectedRestaurant?.restaurant_id) throw new Error('No restaurant selected');
-      const restaurantId = selectedRestaurant.restaurant_id;
-
-      // Fetch pending outflow with invoice uploads
-      const { data: pendingOutflow, error: fetchError } = await supabase
-        .from('pending_outflows')
-        .select(`
-          *,
-          expense_invoice_uploads(
-            id,
-            raw_file_url,
-            file_name,
-            raw_ocr_data,
-            field_confidence
-          )
-        `)
-        .eq('id', pendingOutflowId)
-        .eq('restaurant_id', restaurantId)
-        .single();
-
-      if (fetchError) throw fetchError;
-      if (!pendingOutflow) throw new Error('Pending outflow not found');
-
-      // Reject an outflow that another tab, the auto-link sweep, or a stale
-      // suggestion list already claimed. This check runs BEFORE the
-      // categorize RPC, so a stale click makes no financial write. The
-      // status list mirrors suggest_pending_outflow_matches.
-      if (!MATCHABLE_OUTFLOW_STATUSES.includes(pendingOutflow.status)) {
-        throw new Error('This expense is already matched or voided. Refresh the list and try again.');
-      }
-
-      // Fetch current bank transaction to merge notes
-      const { data: bankTransaction, error: btFetchError } = await supabase
-        .from('bank_transactions')
-        .select('notes, category_id, suggested_category_id, is_transfer, is_split, excluded_reason')
-        .eq('id', bankTransactionId)
-        .eq('restaurant_id', restaurantId)
-        .single();
-
-      if (btFetchError) throw btFetchError;
-      if (!bankTransaction) throw new Error('Bank transaction not found');
-
-      // A transfer, an excluded row, or a split parent must never get a
-      // single-category journal entry. ManualMatchDialog filters these out,
-      // but a stale row list or a direct call must not rely on the UI alone
-      // for a financial write — see the same guard the bulk categorize RPC
-      // applies (supabase/migrations/20260819231210_add_bulk_categorize_bank_transactions.sql).
-      if (bankTransaction.is_transfer || bankTransaction.is_split || bankTransaction.excluded_reason) {
-        throw new Error(
-          'This transaction is a transfer, a split, or excluded and cannot be matched here.'
-        );
-      }
-
-      // Merge notes. A retry that already ran the merge must not duplicate
-      // the outflow notes, so skip the merge when the bank notes already
-      // contain them.
-      const bankNotes = bankTransaction.notes as string | null;
-      const outflowNotes = pendingOutflow.notes as string | null;
-      const mergedNotes = (bankNotes && outflowNotes && bankNotes.includes(outflowNotes))
-        ? bankNotes
-        : ([bankNotes, outflowNotes].filter(Boolean).join('\n\n') || null);
-
-      // A bank transaction can carry a category_id with no journal entry,
-      // from a write path outside categorize_bank_transaction. Any code
-      // path that treats the transaction's existing category as ledger-
-      // backed must check this first, or it recreates a journal-less
-      // categorized state.
-      const hasJournalEntry = async () => {
-        const { data: existingEntry, error: journalCheckError } = await supabase
-          .from('journal_entries')
-          .select('id')
-          .eq('reference_type', 'bank_transaction')
-          .eq('reference_id', bankTransactionId)
-          .eq('restaurant_id', restaurantId)
-          .maybeSingle();
-
-        if (journalCheckError) throw journalCheckError;
-        return !!existingEntry;
-      };
-
-      // Prepare the metadata-only update for bank_transactions.
-      const bankTransactionUpdates: Record<string, unknown> = {
-        matched_at: new Date().toISOString(),
-      };
-
-      let categorized = false;
-
-      if (pendingOutflow.category_id) {
-        // The RPC treats ANY already-categorized transaction as a
-        // reclassification, same category or not
-        // (supabase/migrations/20260709120000_categorize_preserve_metadata_on_noop.sql:84-87).
-        // The same-category branch (...sql:90-113) skips the journal entry
-        // outright. The different-category branch (...sql:164-197) credits
-        // the transaction's EXISTING category account without checking a
-        // journal entry backs it — a spurious credit with no offsetting
-        // debit when one does not. Both branches assume a journal entry
-        // already exists from the first categorize. Block the match
-        // whenever the transaction already carries any category and none
-        // does, not only when the categories match.
-        if (bankTransaction.category_id && !(await hasJournalEntry())) {
-          throw new Error(
-            'This transaction is already categorized but has no journal entry. Recategorize it on the Banking page, then match again.'
-          );
-        }
-
-        // The RPC applies the category, writes the merged notes, and posts
-        // the matching journal entry in one database transaction. It also
-        // blocks a reconciled transaction and a closed fiscal period — the
-        // guard text in onError matches
-        // supabase/migrations/20260709120000_categorize_preserve_metadata_on_noop.sql.
-        const { error: categorizeError } = await supabase.rpc('categorize_bank_transaction', {
-          p_transaction_id: bankTransactionId,
-          p_category_id: pendingOutflow.category_id,
-          p_description: mergedNotes,
-          p_normalized_payee: null,
-          p_supplier_id: null,
-        });
-
-        if (categorizeError) throw categorizeError;
-
-        // Copy the category as the AI suggestion. Do not set category_id
-        // or is_categorized here — the RPC above already wrote them.
-        bankTransactionUpdates.suggested_category_id = pendingOutflow.category_id;
-        categorized = true;
-      } else if (mergedNotes) {
-        // No category to apply through the RPC. Write the merged notes directly.
-        bankTransactionUpdates.notes = mergedNotes;
-      }
-
-      // Link expense invoice upload if present
-      const invoiceUpload = pendingOutflow.expense_invoice_uploads?.[0];
-      if (invoiceUpload) {
-        bankTransactionUpdates.expense_invoice_upload_id = invoiceUpload.id;
-      }
-
-      // Update bank transaction
-      const { error: btError } = await supabase
-        .from('bank_transactions')
-        .update(bankTransactionUpdates)
-        .eq('id', bankTransactionId)
-        .eq('restaurant_id', restaurantId);
-
-      if (btError) throw btError;
-
-      // Update pending outflow
-      const pendingOutflowUpdates: Record<string, unknown> = {
-        status: 'cleared',
-        linked_bank_transaction_id: bankTransactionId,
-        cleared_at: new Date().toISOString(),
-      };
-
-      // The outflow's own category_id drives the "Needs category" badge on
-      // the cleared card (PendingOutflowCard.tsx). When the outflow had no
-      // category but the matched transaction was already categorized, copy
-      // that category onto the outflow so the badge does not show a false
-      // "needs category" state. Only copy it when a journal entry backs
-      // the transaction's category — otherwise the badge would hide the
-      // same journal-less state this task fixes.
-      if (!pendingOutflow.category_id && bankTransaction.category_id && (await hasJournalEntry())) {
-        pendingOutflowUpdates.category_id = bankTransaction.category_id;
-        categorized = true;
-      }
-
-      // Compare-and-set claim: the status filter makes the update a no-op
-      // when a concurrent confirm already cleared or voided this outflow.
-      // A lost race then surfaces as an error instead of a silent relink.
-      // The categorize RPC above already ran in that case, so the error
-      // text tells the user to check the transaction category.
-      const { data: claimedOutflow, error: poError } = await supabase
-        .from('pending_outflows')
-        .update(pendingOutflowUpdates)
-        .eq('id', pendingOutflowId)
-        .eq('restaurant_id', restaurantId)
-        .in('status', MATCHABLE_OUTFLOW_STATUSES)
-        .select('id')
-        .maybeSingle();
-
-      if (poError) throw poError;
-      if (!claimedOutflow) {
-        throw new Error(
-          'This expense was matched by another session while this match ran. Check the transaction category on the Banking page.'
-        );
-      }
+      // One database transaction checks both rows, posts the entry and closes
+      // the expense. A second match of either row fails with no change.
+      const { data, error } = await supabase.rpc('confirm_pending_outflow_match', {
+        p_pending_outflow_id: pendingOutflowId,
+        p_bank_transaction_id: bankTransactionId,
+      });
+      if (error) throw error;
+      const { categorized } = data as unknown as { categorized: boolean };
 
       return {
         pendingOutflowId,
@@ -355,9 +174,7 @@ export function usePendingOutflowMutations() {
       );
     },
     onError: (error) => {
-      // Map the categorize_bank_transaction guard errors to Banking-page
-      // copy. The raw text comes from
-      // supabase/migrations/20260709120000_categorize_preserve_metadata_on_noop.sql.
+      // The categorize function raises these two messages.
       if (error.message.includes('reconciled')) {
         toast.error('This transaction is reconciled. Reclassify it from the Banking page instead.');
       } else if (error.message.includes('closed fiscal period')) {

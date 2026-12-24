@@ -14,14 +14,15 @@ BEGIN
   WHERE id IN (
     SELECT unnest(p_transaction_ids)
     UNION
-    SELECT transfer_pair_id FROM bank_transactions
-    WHERE id = ANY (p_transaction_ids) AND transfer_pair_id IS NOT NULL)
+    SELECT pair.id FROM bank_transactions bt
+    JOIN bank_transactions pair ON pair.id = bt.transfer_pair_id AND pair.restaurant_id = bt.restaurant_id
+    WHERE bt.id = ANY (p_transaction_ids))
   ORDER BY id
   FOR UPDATE;
 END $$;
 
 -- The active entries of one bank line. One transfer entry covers two lines.
--- Its reference is the outflow line. The older model wrote a category change
+-- Its reference is the outflow line, or the line that started the transfer. The older model wrote a category change
 -- as a 'reclassification' entry with a random reference id.
 CREATE FUNCTION public.ledger_bank_line_entries(
   p_restaurant_id uuid, p_transaction_id uuid, p_transfer_pair_id uuid DEFAULT NULL)
@@ -121,20 +122,40 @@ DECLARE
   v_reversal uuid;
   v_type     text;
   v_outflow  uuid;
+  v_restaurant uuid;
 BEGIN
+  SELECT reference_type, reference_id, restaurant_id INTO v_type, v_outflow, v_restaurant
+  FROM journal_entries WHERE id = p_entry_id;
+  -- The undo of a transfer changes both lines. A person must not change a
+  -- reconciled line this way. A bank delete ('system') can.
+  IF v_type = 'bank_transfer' AND p_source <> 'system' AND EXISTS (
+    SELECT 1 FROM bank_transactions
+    WHERE (id = v_outflow OR transfer_pair_id = v_outflow) AND restaurant_id = v_restaurant AND is_reconciled) THEN
+    RAISE EXCEPTION 'This transfer has a reconciled transaction. Undo the reconciliation first' USING ERRCODE = 'LG042';
+  END IF;
   IF ledger_entry_is_clean(p_entry_id) THEN
     v_reversal := reverse_journal_entry(p_entry_id, p_reason, NULL, p_source, p_skip_rebuild);
   ELSE
     v_reversal := ledger_reverse_legacy_entry(p_entry_id, p_reason, p_source, p_skip_rebuild);
   END IF;
-  SELECT reference_type, reference_id INTO v_type, v_outflow FROM journal_entries WHERE id = p_entry_id;
   IF p_free_lines AND v_type = 'bank_transfer' THEN
     UPDATE bank_transactions
-    SET is_transfer = false, transfer_pair_id = NULL, is_categorized = false, category_id = NULL, updated_at = now()
-    WHERE id = v_outflow OR transfer_pair_id = v_outflow;
+    SET is_transfer = false, transfer_pair_id = NULL, is_categorized = false, category_id = NULL,
+        rules_evaluated_at = '-infinity', updated_at = now()
+    WHERE (id = v_outflow OR transfer_pair_id = v_outflow) AND restaurant_id = v_restaurant;
   END IF;
   RETURN v_reversal;
 END $$;
+
+-- The accounts of the active entries of some bank lines.
+CREATE FUNCTION public.ledger_bank_line_accounts(p_transaction_ids uuid[])
+RETURNS uuid[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT COALESCE(array_agg(DISTINCT jl.account_id), '{}')
+  FROM bank_transactions bt
+  CROSS JOIN LATERAL ledger_bank_line_entries(bt.restaurant_id, bt.id, bt.transfer_pair_id) e
+  JOIN journal_entry_lines jl ON jl.journal_entry_id = e.entry_id
+  WHERE bt.id = ANY (p_transaction_ids);
+$$;
 
 -- p_lines holds only the lines that are not the bank line. The caller sets
 -- is_categorized, category_id and is_split. Returns {action, journal_entry_id,
@@ -151,6 +172,8 @@ DECLARE
   v_reversal   uuid;
   v_day        date;
   v_result     jsonb;
+  v_bank       uuid;
+  v_accounts   uuid[];
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id;
   IF v_restaurant IS NULL THEN
@@ -174,6 +197,14 @@ BEGIN
   FROM restaurants r WHERE r.id = v_restaurant;
   PERFORM ledger_assert_open_date(v_restaurant, v_day);
 
+  -- A person can change a transfer line. A rule or the AI cannot.
+  IF p_source IN ('rule', 'ai') AND EXISTS (
+    SELECT 1 FROM ledger_bank_line_entries(v_restaurant, p_transaction_id, v_txn.transfer_pair_id) t
+    WHERE t.reference_type = 'bank_transfer') THEN
+    RAISE EXCEPTION 'This transaction is part of a transfer. A person must change it' USING ERRCODE = 'LG042';
+  END IF;
+
+  v_accounts := ledger_bank_line_accounts(ARRAY[p_transaction_id]);
   -- replace_journal_entry compares and reverses the clean 'bank_transaction'
   -- entry. Reverse all other active entries here.
   FOR v_old IN
@@ -181,29 +212,68 @@ BEGIN
     WHERE e.reference_type <> 'bank_transaction' OR v_txn.amount = 0 OR NOT ledger_entry_is_clean(e.entry_id)
     ORDER BY e.entry_id
   LOOP
-    v_reversal := ledger_reverse_bank_entry(v_old.entry_id, 'The bank transaction changed', p_source, p_skip_rebuild);
+    v_reversal := ledger_reverse_bank_entry(v_old.entry_id, 'The bank transaction changed', p_source, true);
   END LOOP;
 
   IF v_txn.amount = 0 THEN
+    IF NOT p_skip_rebuild THEN
+      PERFORM ledger_refresh_balances(v_accounts);
+    END IF;
     RETURN jsonb_build_object('action', 'none', 'journal_entry_id', NULL, 'reversal_id', v_reversal);
   END IF;
 
+  v_bank := ledger_account_for_bank(v_txn.connected_bank_id);
   v_result := replace_journal_entry(
     v_restaurant, v_day,
     COALESCE(NULLIF(btrim(p_description), ''), v_txn.description),
     p_lines || jsonb_build_array(jsonb_build_object(
-      'account_id', ledger_account_for_bank(v_txn.connected_bank_id),
+      'account_id', v_bank,
       'debit',  greatest(v_txn.amount, 0),
       'credit', greatest(-v_txn.amount, 0),
       'description', CASE WHEN v_txn.amount > 0 THEN 'Money in' ELSE 'Money out' END)),
     'bank_transaction', p_transaction_id, '', p_source, 'standard',
-    'The bank transaction changed', p_skip_rebuild);
+    'The bank transaction changed', true);
 
   IF v_reversal IS NOT NULL THEN
     v_result := v_result || jsonb_build_object(
       'action', 'replaced', 'reversal_id', COALESCE(v_result->>'reversal_id', v_reversal::text));
   END IF;
+  -- One refresh for the old and the new accounts, so that the account locks are
+  -- in one id order.
+  IF NOT p_skip_rebuild AND v_result->>'action' <> 'unchanged' THEN
+    PERFORM ledger_refresh_balances(ARRAY(
+      SELECT unnest(v_accounts || v_bank)
+      UNION SELECT x.account_id FROM jsonb_to_recordset(p_lines) AS x(account_id uuid)));
+  END IF;
   RETURN v_result;
+END $$;
+
+-- Reverse all entries of some bank lines. The refresh runs one time. A caller
+-- that posts after the reversal sends p_skip_rebuild = true. Then it refreshes the
+-- accounts of ledger_bank_line_accounts and of its new entry one time.
+CREATE FUNCTION public.ledger_reverse_bank_lines(
+  p_transaction_ids uuid[], p_reason text, p_source text DEFAULT 'user', p_skip_rebuild boolean DEFAULT false)
+RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_old     record;
+  v_entries uuid[] := '{}';
+BEGIN
+  PERFORM ledger_lock_bank_lines(p_transaction_ids);
+  FOR v_old IN
+    SELECT DISTINCT e.entry_id
+    FROM bank_transactions bt
+    CROSS JOIN LATERAL ledger_bank_line_entries(bt.restaurant_id, bt.id, bt.transfer_pair_id) e
+    WHERE bt.id = ANY (p_transaction_ids)
+    ORDER BY e.entry_id
+  LOOP
+    PERFORM ledger_reverse_bank_entry(v_old.entry_id, p_reason, p_source, true);
+    v_entries := v_entries || v_old.entry_id;
+  END LOOP;
+  IF cardinality(v_entries) > 0 AND NOT p_skip_rebuild THEN
+    PERFORM ledger_refresh_balances(ARRAY(
+      SELECT DISTINCT account_id FROM journal_entry_lines WHERE journal_entry_id = ANY (v_entries)));
+  END IF;
+  RETURN cardinality(v_entries);
 END $$;
 
 -- Reverse each active entry of a bank line. Returns the number of entries.
@@ -213,25 +283,13 @@ CREATE FUNCTION public.reverse_bank_transaction_entries(
 RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_restaurant uuid;
-  v_pair       uuid;
-  v_old        record;
-  v_count      integer := 0;
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_transaction_id;
   IF v_restaurant IS NULL THEN
     RETURN 0;
   END IF;
   PERFORM ledger_assert_access(v_restaurant);
-  PERFORM ledger_lock_bank_lines(ARRAY[p_transaction_id]);
-  SELECT transfer_pair_id INTO v_pair FROM bank_transactions WHERE id = p_transaction_id FOR UPDATE;
-
-  FOR v_old IN
-    SELECT e.entry_id FROM ledger_bank_line_entries(v_restaurant, p_transaction_id, v_pair) e ORDER BY e.entry_id
-  LOOP
-    PERFORM ledger_reverse_bank_entry(v_old.entry_id, p_reason, p_source, false);
-    v_count := v_count + 1;
-  END LOOP;
-  RETURN v_count;
+  RETURN ledger_reverse_bank_lines(ARRAY[p_transaction_id], p_reason, p_source);
 END $$;
 
 DO $$
@@ -241,6 +299,7 @@ BEGIN
            WHERE p.pronamespace = 'public'::regnamespace
              AND p.proname IN ('ledger_lock_bank_lines', 'ledger_bank_line_entries', 'ledger_entry_is_clean',
                'ledger_reverse_legacy_entry', 'ledger_reverse_bank_entry',
+               'ledger_reverse_bank_lines', 'ledger_bank_line_accounts',
                'post_bank_transaction_entry', 'reverse_bank_transaction_entries')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);

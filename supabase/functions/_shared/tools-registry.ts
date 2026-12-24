@@ -489,7 +489,7 @@ export function getTools(
             },
             bank_account_id: {
               type: 'string',
-              description: 'Optional bank account ID to filter by'
+              description: 'Optional bank account ID. It filters only the bank figures, not the sales and costs.'
             }
           },
           required: ['analysis_type', 'start_date', 'end_date']
@@ -680,7 +680,7 @@ export function getTools(
       },
       {
         name: 'get_expense_health',
-        description: 'Get expense health metrics including prime cost %, food cost %, labor cost % with industry benchmarks. Tracks processing fees, uncategorized spend, and cash coverage before payroll.',
+        description: 'Get expense health metrics including prime cost %, food cost %, labor cost % with industry benchmarks. Sales and costs come from the general ledger and equal the income statement. Processing fees, uncategorized spend and cash come from the bank.',
         parameters: {
           type: 'object',
           properties: {
@@ -732,7 +732,7 @@ export function getTools(
       },
       {
         name: 'get_bank_transactions',
-        description: 'Query and analyze bank transactions with filters',
+        description: 'Query and analyze bank transactions with filters. Each transaction has a brands list: the brand (or Shared) of each category in the ledger.',
         parameters: {
           type: 'object',
           properties: {
@@ -777,7 +777,7 @@ export function getTools(
       },
       {
         name: 'get_financial_statement',
-        description: 'Get detailed financial statements including income statement, balance sheet, cash flow statement, or trial balance. The income statement result has a basis object: read it before you compare figures with generate_report or with a page in the app, because the sources differ.',
+        description: 'Get detailed financial statements including income statement, balance sheet, cash flow statement, or trial balance. All figures come from the general ledger and equal the Financial Statements page. Read the basis object and the uncategorized object: uncategorized bank transactions are not in the figures.',
         parameters: {
           type: 'object',
           properties: {
@@ -795,6 +795,10 @@ export function getTools(
               type: 'string',
               format: 'date',
               description: 'End date for the statement (YYYY-MM-DD)'
+            },
+            by_brand: {
+              type: 'boolean',
+              description: 'Only for income_statement. true returns the ledger income statement with one amount for each brand, location or department, plus Shared and Total.'
             }
           },
           required: ['statement_type', 'start_date', 'end_date']
@@ -802,7 +806,7 @@ export function getTools(
       },
       {
         name: 'generate_report',
-        description: 'Generate a financial or operational report in various formats. The monthly_pnl result has a basis object: read it before you compare figures with get_financial_statement or with a page in the app, because the sources differ.',
+        description: 'Generate a financial or operational report in various formats. monthly_pnl, cash_flow and balance_sheet come from the general ledger and equal get_financial_statement. Read their basis object. cash_flow has no daily list: use get_bank_transactions for the bank lines of each day.',
         parameters: {
           type: 'object',
           properties: {

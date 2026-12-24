@@ -51,6 +51,7 @@ const Goals = lazy(() => import("./pages/Goals"));
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
 import Transactions from "./pages/Transactions";
 import ChartOfAccounts from "./pages/ChartOfAccounts";
+import JournalEntries from "./pages/JournalEntries";
 import FinancialStatements from "./pages/FinancialStatements";
 import Accounting from "./pages/Accounting";
 import Banking from "./pages/Banking";
@@ -70,6 +71,7 @@ import PrepRecipesEnhanced from "./pages/PrepRecipesEnhanced";
 import TimePunchesManager from "./pages/TimePunchesManager";
 import Payroll from "./pages/Payroll";
 import Labor from "./pages/Labor";
+import PayrollLedger from "./pages/PayrollLedger";
 import Commissions from "./pages/Commissions";
 import { FeatureGate } from "@/components/subscription";
 import Expenses from "./pages/Expenses";
@@ -216,6 +218,7 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
       '/invoices',
       '/customers',
       '/chart-of-accounts',
+      '/journal-entries',
       '/financial-statements',
       '/financial-intelligence',
       '/assets', // Asset management
@@ -426,6 +429,7 @@ const App = () => (
           <Route path="/kiosk" element={<ProtectedRoute allowStaff={true} noChrome={true}><KioskMode /></ProtectedRoute>} />
           <Route path="/time-punches" element={<ProtectedRoute><TimePunchesManager /></ProtectedRoute>} />
           <Route path="/payroll" element={<ProtectedRoute><Payroll /></ProtectedRoute>} />
+          <Route path="/payroll/books" element={<ProtectedRoute><FeatureGate featureKey="payroll"><PayrollLedger /></FeatureGate></ProtectedRoute>} />
           <Route path="/payroll/commissions" element={<ProtectedRoute><FeatureGate featureKey="payroll"><Commissions /></FeatureGate></ProtectedRoute>} />
           <Route path="/labor" element={<ProtectedRoute><Labor /></ProtectedRoute>} />
           <Route path="/tips" element={<ProtectedRoute><Tips /></ProtectedRoute>} />
@@ -447,6 +451,7 @@ const App = () => (
           <Route path="/accounting/banks" element={<ProtectedRoute><Accounting /></ProtectedRoute>} />
           <Route path="/transactions" element={<ProtectedRoute><Transactions /></ProtectedRoute>} />
           <Route path="/chart-of-accounts" element={<ProtectedRoute><ChartOfAccounts /></ProtectedRoute>} />
+          <Route path="/journal-entries" element={<ProtectedRoute><JournalEntries /></ProtectedRoute>} />
           <Route path="/financial-statements" element={<ProtectedRoute><FinancialStatements /></ProtectedRoute>} />
             <Route path="/assets" element={<ProtectedRoute><Assets /></ProtectedRoute>} />
             <Route path="/budget" element={<ProtectedRoute><BudgetRunRate /></ProtectedRoute>} />

@@ -454,6 +454,7 @@ export function useCategorizeTransaction() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
       queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
+      queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
       queryClient.invalidateQueries({ queryKey: ['pending-outflows'] });
       toast({
         title: "Transaction categorized",
@@ -506,44 +507,6 @@ export function useDeleteTransaction() {
     onError: (error: Error) => {
       toast({
         title: "Error deleting transaction",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
-}
-
-export function useMarkAsTransfer() {
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
-
-  return useMutation({
-    mutationFn: async ({
-      transactionId1,
-      transactionId2,
-    }: {
-      transactionId1: string;
-      transactionId2: string;
-    }) => {
-      const { data, error } = await supabase.rpc('mark_as_transfer', {
-        p_transaction_id_1: transactionId1,
-        p_transaction_id_2: transactionId2,
-      });
-
-      if (error) throw error;
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
-      toast({
-        title: "Transfer recorded",
-        description: "The transactions have been linked as a transfer.",
-      });
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Error recording transfer",
         description: error.message,
         variant: "destructive",
       });
@@ -616,32 +579,13 @@ export function useRevertBankTransactionSplit() {
 
   return useMutation({
     mutationFn: async ({ transactionId }: { transactionId: string }) => {
-      // Delete child splits
-      const { error: deleteSplitsError } = await supabase
-        .from('bank_transaction_splits')
-        .delete()
-        .eq('transaction_id', transactionId);
+      // One SQL function deletes the splits, reverses the ledger entry and
+      // puts the transaction back in For Review.
+      const { error } = await supabase.rpc('uncategorize_bank_transaction', {
+        p_transaction_id: transactionId,
+      });
 
-      if (deleteSplitsError) throw deleteSplitsError;
-
-      // Update parent to mark as not split
-      // rules_evaluated_at: reverting a split flips is_categorized/category_id
-      // without touching any of the negative-cache trigger's watched columns
-      // (description/amount/supplier_id), so the row would otherwise stay
-      // stamped at its pre-revert watermark and never re-enter the sweep's
-      // candidate set. Reset it explicitly so the row gets re-evaluated.
-      const { error: updateError } = await supabase
-        .from('bank_transactions')
-        .update({
-          is_split: false,
-          is_categorized: false,
-          category_id: null,
-          rules_evaluated_at: '-infinity',
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', transactionId);
-
-      if (updateError) throw updateError;
+      if (error) throw error;
 
       return { success: true };
     },
@@ -708,6 +652,7 @@ export interface BankTransactionSplit {
   category_id: string;
   amount: number;
   description: string | null;
+  segment_id: string | null;
   chart_account?: {
     id: string;
     account_name: string;
@@ -729,6 +674,7 @@ export function useBankTransactionSplits(transactionId: string | null) {
           category_id,
           amount,
           description,
+          segment_id,
           chart_account:chart_of_accounts!category_id(
             id,
             account_name,

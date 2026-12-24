@@ -32,7 +32,7 @@ export interface ChartAccount {
 export const useChartOfAccounts = (restaurantId: string | null) => {
   const { toast } = useToast();
 
-  const { data: accounts = [], isLoading: loading } = useQuery({
+  const { data: accounts = [], isLoading: loading, error, refetch } = useQuery({
     queryKey: ['chart-of-accounts', restaurantId],
     queryFn: async () => {
       if (!restaurantId) return [];
@@ -130,6 +130,8 @@ export const useChartOfAccounts = (restaurantId: string | null) => {
   return {
     accounts,
     loading,
+    error,
+    refetch,
     fetchAccounts,
     createDefaultAccounts,
   };

@@ -241,6 +241,20 @@ BEGIN
   RETURN v_account;
 END $$;
 
+-- The active entry of a source record, or NULL. The predicates have the same text
+-- as the index journal_entries_one_active_per_reference, so the lookup uses it.
+CREATE FUNCTION public.ledger_active_entry(
+  p_restaurant_id uuid, p_reference_type text, p_reference_id uuid, p_reference_key text)
+RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT id FROM journal_entries
+  WHERE restaurant_id = p_restaurant_id AND reference_type = p_reference_type
+    AND COALESCE(reference_id, '00000000-0000-0000-0000-000000000000'::uuid)
+      = COALESCE(p_reference_id, '00000000-0000-0000-0000-000000000000'::uuid)
+    AND reference_key = p_reference_key
+    AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL
+    AND (reference_id IS NOT NULL OR reference_key <> '');
+$$;
+
 -- Refresh chart_of_accounts.current_balance for some accounts. The row locks
 -- come first and in id order, so two posters cannot deadlock here.
 CREATE FUNCTION public.ledger_refresh_balances(p_account_ids uuid[])
@@ -288,9 +302,11 @@ BEGIN
     RAISE EXCEPTION 'The lines must be a JSON array' USING ERRCODE = 'LG001';
   END IF;
 
-  -- Each line has exactly one positive side, in whole cents.
+  -- Each line has exactly one positive side, in whole cents. NaN is larger than
+  -- each number and equal to itself, so it needs its own test.
   SELECT count(*),
          count(*) FILTER (WHERE x.account_id IS NULL
+           OR x.debit IN ('NaN', 'Infinity') OR x.credit IN ('NaN', 'Infinity')
            OR COALESCE(x.debit, 0) < 0 OR COALESCE(x.credit, 0) < 0
            OR (COALESCE(x.debit, 0) > 0) = (COALESCE(x.credit, 0) > 0)
            OR COALESCE(x.debit, 0)  <> round(COALESCE(x.debit, 0), 2)
@@ -324,12 +340,7 @@ BEGIN
 
   IF p_reference_id IS NOT NULL OR v_key <> '' THEN
     PERFORM ledger_lock_reference(p_restaurant_id, p_reference_type, p_reference_id, v_key);
-    IF EXISTS (
-      SELECT 1 FROM journal_entries
-      WHERE restaurant_id = p_restaurant_id AND reference_type = p_reference_type
-        AND reference_id IS NOT DISTINCT FROM p_reference_id AND reference_key = v_key
-        AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL
-    ) THEN
+    IF ledger_active_entry(p_restaurant_id, p_reference_type, p_reference_id, v_key) IS NOT NULL THEN
       RAISE EXCEPTION 'This % already has an active entry', p_reference_type USING ERRCODE = 'LG005';
     END IF;
   END IF;
@@ -463,9 +474,7 @@ BEGIN
   PERFORM ledger_lock_reference(p_restaurant_id, p_reference_type, p_reference_id, v_key);
 
   SELECT * INTO v_old FROM journal_entries
-  WHERE restaurant_id = p_restaurant_id AND reference_type = p_reference_type
-    AND reference_id IS NOT DISTINCT FROM p_reference_id AND reference_key = v_key
-    AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL;
+  WHERE id = ledger_active_entry(p_restaurant_id, p_reference_type, p_reference_id, v_key);
 
   IF v_old.id IS NOT NULL THEN
     IF v_old.entry_date = p_entry_date AND v_old.entry_kind = p_entry_kind AND NOT EXISTS (
@@ -484,11 +493,18 @@ BEGIN
     ) THEN
       RETURN jsonb_build_object('action', 'unchanged', 'journal_entry_id', v_old.id, 'reversal_id', NULL);
     END IF;
-    v_reversal := reverse_journal_entry(v_old.id, p_reason, NULL, p_source, p_skip_rebuild);
+    v_reversal := reverse_journal_entry(v_old.id, p_reason, NULL, p_source, true);
   END IF;
 
   v_new := post_journal_entry(p_restaurant_id, p_entry_date, p_description, p_lines, p_reference_type,
-                              p_reference_id, v_key, p_source, p_entry_kind, p_skip_rebuild);
+                              p_reference_id, v_key, p_source, p_entry_kind, true);
+
+  -- One refresh for both entries locks all the accounts in one sorted order.
+  -- One refresh for each entry can deadlock with a second category change.
+  IF NOT p_skip_rebuild THEN
+    PERFORM ledger_refresh_balances(ARRAY(
+      SELECT DISTINCT account_id FROM journal_entry_lines WHERE journal_entry_id IN (v_old.id, v_new)));
+  END IF;
   RETURN jsonb_build_object(
     'action', CASE WHEN v_reversal IS NULL THEN 'posted' ELSE 'replaced' END,
     'journal_entry_id', v_new, 'reversal_id', v_reversal);
@@ -503,7 +519,7 @@ BEGIN
            WHERE p.pronamespace = 'public'::regnamespace
              AND p.proname IN ('ledger_assert_access', 'ledger_assert_open_date', 'ledger_lock_periods',
                'ledger_lock_reference', 'log_ledger_event', 'ledger_account_for_bank', 'get_ledger_account',
-               'ledger_refresh_balances', 'post_journal_entry', 'reverse_journal_entry', 'replace_journal_entry')
+               'ledger_active_entry', 'ledger_refresh_balances', 'post_journal_entry', 'reverse_journal_entry', 'replace_journal_entry')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f);

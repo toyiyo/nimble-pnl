@@ -23,6 +23,13 @@ RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS
               AND p_name !~* '\m(box|holder|sleeve|envelope)\M', false);
 $$;
 
+-- The amount that a store adds for a delivery marketplace. Focus names it
+-- "RailsUpcharge" and Toast "Rails ...". It has one sale type for each source.
+CREATE FUNCTION public.is_delivery_markup_item(p_name text)
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT COALESCE(p_name ~* '(\mrails|delivery (markup|upcharge))', false);
+$$;
+
 -- "Gift Card Redemptions" is an old default revenue account. A redemption is a
 -- payment, so this account must get no sales.
 CREATE FUNCTION public.is_gift_redemption_account(p_name text, p_type text)
@@ -40,6 +47,7 @@ LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
     (1,  'sales', '', 'Sales', ARRAY['revenue'], '(sales.*food|food.*sales)', 'Food Sales', 'food_sales', 4000),
     (2,  'sales', 'service_charge', 'Service charges', ARRAY['revenue', 'liability'], 'service charge', 'Service Charges', 'other_income', 4080),
     (3,  'sales', 'fee', 'Delivery fees on the register', ARRAY['liability', 'revenue'], 'delivery fees? payable', 'Delivery Fees Payable', 'other_liabilities', 2035),
+    (3,  'sales', 'delivery_markup', 'Delivery markup', ARRAY['revenue', 'liability'], 'delivery markup', 'Delivery Markup', 'other_income', 4085),
     (4,  'discounts', '', 'Discounts', ARRAY['revenue'], 'discount', 'Discounts Given', 'other_income', 4100),
     (5,  'refunds', '', 'Refunds', ARRAY['revenue'], 'refund', 'Refunds & Returns', 'other_income', 4090),
     (6,  'sales_tax_payable', '', 'Sales tax owed', ARRAY['liability'], 'sales tax', 'Sales Tax Payable', 'other_liabilities', 2004),
@@ -129,6 +137,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   ),
   typed AS (
     SELECT CASE
+        WHEN c.raw_kind IN ('sale', 'fee') AND is_driver_tip_item(c.item_name) THEN 'driver_tip'
+        WHEN c.raw_kind IN ('sale', 'fee') AND is_delivery_markup_item(c.item_name) THEN 'delivery_markup'
         -- Information rows: the sale of a void is already gone.
         WHEN c.raw_kind IN ('void', 'other') THEN NULL
         WHEN c.raw_kind = 'comp' THEN 'discount'
@@ -138,7 +148,6 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
         WHEN p_pos_source = 'shift4' AND c.item_name = 'Refund' AND c.amount < 0 THEN 'refund'
         WHEN is_gift_card_item(c.item_name) OR is_gift_redemption_account(a.account_name, a.account_type::text)
           THEN 'gift_card_sold'
-        WHEN c.item_name ~* '\mdriver\s+tips?\M' THEN 'tip'
         ELSE 'sale' END AS kind,
       c.pos_category AS sale_type,
       -- A discount row has the name of its item after a prefix.
@@ -149,7 +158,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     LEFT JOIN chart_of_accounts a ON a.id = c.category_id AND a.restaurant_id = p_restaurant_id
   )
   SELECT i.kind, i.sale_type, i.account_id,
-         CASE WHEN i.kind IN ('sale', 'service_charge', 'fee', 'discount', 'refund') THEN
+         CASE WHEN i.kind IN ('sale', 'service_charge', 'fee', 'delivery_markup', 'discount', 'refund') THEN
            resolve_segment(p_restaurant_id, COALESCE(i.account_id, CASE WHEN i.kind = 'sale'
                THEN sales_role_account(p_restaurant_id, 'sales', i.sale_type) END),
              p_pos_system => p_pos_source, p_item_name => i.item_name, p_pos_category => NULLIF(i.sale_type, '')) END,
@@ -187,11 +196,14 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   paid AS (
     -- The refund comes from the sales row, so the two sides use one amount.
     SELECT COALESCE(NULLIF(p.raw_json->'otherPayment'->>'name', ''), p.payment_type, 'UNKNOWN') AS name,
-           p.amount + COALESCE(p.tip_amount, 0) + COALESCE(r.total_price, 0) AS amount
+           p.amount + COALESCE(p.tip_amount, 0) + COALESCE(r.total_price, 0) + COALESCE(t.total_price, 0) AS amount
     FROM toast_payments p
     LEFT JOIN unified_sales r ON r.restaurant_id = p.restaurant_id AND r.pos_system = 'toast'
       AND r.external_order_id = p.toast_order_guid AND r.external_item_id = p.toast_payment_guid || '_refund'
       AND r.parent_sale_id IS NULL AND r.sale_date = p.payment_date
+    LEFT JOIN unified_sales t ON t.restaurant_id = p.restaurant_id AND t.pos_system = 'toast'
+      AND t.external_order_id = p.toast_order_guid AND t.external_item_id = p.toast_payment_guid || '_tip_refund'
+      AND t.parent_sale_id IS NULL AND t.sale_date = p.payment_date
     WHERE p_pos_source = 'toast' AND p.restaurant_id = p_restaurant_id AND p.payment_date = p_sale_date
       AND COALESCE(p.payment_status, '') NOT IN ('DENIED', 'VOIDED')
     UNION ALL
@@ -201,7 +213,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     LEFT JOIN focus_orders o ON o.restaurant_id = p.restaurant_id AND o.business_date = p.business_date
       AND o.focus_check_id = p.focus_check_id
     WHERE p_pos_source = 'focus' AND p.restaurant_id = p_restaurant_id AND p.business_date = p_sale_date
-      AND o.is_voided IS NOT TRUE
+      AND o.is_voided IS NOT TRUE AND COALESCE(o.check_status, 'counted') = 'counted'
     UNION ALL
     SELECT s.name, s.amount FROM square_paid s
     WHERE s.day = p_sale_date AND COALESCE(s.status, '') NOT IN ('FAILED', 'CANCELED')
@@ -238,6 +250,22 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   GROUP BY p.name, k.kind;
 $$;
 
+-- The total that the register itself gives for the day, or NULL. It includes the
+-- tax. Only Square includes the tips. It is information: it never stops a day.
+CREATE FUNCTION public.pos_sales_day_register_total(p_restaurant_id uuid, p_sale_date date, p_pos_source text)
+RETURNS numeric LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT CASE p_pos_source
+    WHEN 'focus' THEN (SELECT sum(o.total) FROM focus_orders o WHERE o.restaurant_id = p_restaurant_id
+      AND o.business_date = p_sale_date AND NOT o.is_voided AND o.check_status = 'counted')
+    WHEN 'toast' THEN (SELECT sum(o.total_amount) FROM toast_orders o WHERE o.restaurant_id = p_restaurant_id
+      AND o.order_date = p_sale_date AND NOT o.order_voided)
+    WHEN 'revel' THEN (SELECT sum(o.total_amount) FROM revel_orders o WHERE o.restaurant_id = p_restaurant_id
+      AND o.order_date = p_sale_date)
+    WHEN 'square' THEN (SELECT sum(o.gross_sales_money) FROM square_orders o WHERE o.restaurant_id = p_restaurant_id
+      AND o.service_date = p_sale_date AND o.state = 'COMPLETED')
+  END;
+$$;
+
 -- ---------------------------------------------------------------------------
 -- 3. The line builder
 -- ---------------------------------------------------------------------------
@@ -262,7 +290,7 @@ BEGIN
   -- signed: a debit is positive, a credit is negative.
   WITH facts AS (
     SELECT f.kind, f.sale_type, f.account_id,
-           CASE WHEN f.kind IN ('sale', 'service_charge', 'fee', 'discount', 'refund')
+           CASE WHEN f.kind IN ('sale', 'service_charge', 'fee', 'delivery_markup', 'discount', 'refund')
                 THEN COALESCE(f.segment_id, p_segment_id) END AS segment_id,
            round(sum(-f.amount), 2) AS signed
     FROM pos_sales_day_facts(p_restaurant_id, p_sale_date, p_pos_source) f
@@ -274,10 +302,10 @@ BEGIN
     FROM facts f
     CROSS JOIN LATERAL (SELECT
       CASE f.kind WHEN 'sale' THEN 'sales' WHEN 'service_charge' THEN 'sales' WHEN 'fee' THEN 'sales'
-        WHEN 'discount' THEN 'discounts' WHEN 'refund' THEN 'refunds' WHEN 'tax' THEN 'sales_tax_payable'
+        WHEN 'delivery_markup' THEN 'sales' WHEN 'driver_tip' THEN 'tips_payable' WHEN 'discount' THEN 'discounts' WHEN 'refund' THEN 'refunds' WHEN 'tax' THEN 'sales_tax_payable'
         WHEN 'tip' THEN 'tips_payable' WHEN 'gift_card_sold' THEN 'gift_card_liability' END AS role,
       CASE f.kind WHEN 'sale' THEN f.sale_type WHEN 'service_charge' THEN 'service_charge' WHEN 'fee' THEN 'fee'
-        ELSE '' END AS qualifier) m
+        WHEN 'delivery_markup' THEN 'delivery_markup' WHEN 'driver_tip' THEN 'driver' ELSE '' END AS qualifier) m
     WHERE f.signed <> 0
   ),
   tender_side AS (
@@ -338,6 +366,7 @@ BEGIN
            'debit', GREATEST(y.signed, 0), 'credit', GREATEST(-y.signed, 0),
            'description', CASE y.kind
              WHEN 'sale' THEN 'Sales' WHEN 'service_charge' THEN 'Service charges' WHEN 'fee' THEN 'Delivery fees'
+             WHEN 'delivery_markup' THEN 'Delivery markup' WHEN 'driver_tip' THEN 'Driver tips owed'
              WHEN 'discount' THEN 'Discounts' WHEN 'refund' THEN 'Refunds' WHEN 'tax' THEN 'Sales tax owed'
              WHEN 'tip' THEN 'Tips owed' WHEN 'gift_card_sold' THEN 'Gift cards sold'
              WHEN 'gift_card_redeemed' THEN 'Gift cards redeemed' WHEN 'card' THEN 'Card money to collect'
@@ -387,6 +416,7 @@ DECLARE
   v_open     boolean;
   v_same     boolean;
   v_accounts uuid[] := '{}';
+  v_totals   jsonb;
 BEGIN
   -- Read the version before the accounts. A later change then has a newer version.
   SELECT * INTO v_settings FROM sales_posting_settings WHERE restaurant_id = p_restaurant_id;
@@ -453,8 +483,15 @@ BEGIN
       SELECT (l->>'account_id')::uuid AS a FROM jsonb_array_elements(v_lines || COALESCE(v_day.posted_lines, '[]')) l) x;
   END IF;
 
+  v_totals := v_built->'totals';
   UPDATE pos_sales_days SET
-    status = v_status, message = v_message, difference = v_diff, totals = v_built->'totals',
+    status = v_status, message = v_message, difference = v_diff, totals = v_totals,
+    register_total = round(pos_sales_day_register_total(p_restaurant_id, p_sale_date, p_pos_source), 2),
+    -- The same parts as the register total. Discounts are positive in totals.
+    our_total = (SELECT COALESCE(sum(CASE WHEN k = 'discount' THEN -v::numeric ELSE v::numeric END), 0)
+      FROM jsonb_each_text(v_totals) AS t(k, v)
+      WHERE k IN ('sale', 'gift_card_sold', 'fee', 'delivery_markup', 'driver_tip', 'service_charge', 'tax', 'discount')
+         OR (k = 'tip' AND p_pos_source = 'square')),
     posted_lines = CASE WHEN v_status = 'posted' THEN v_lines WHEN v_status = 'empty' THEN NULL ELSE posted_lines END,
     journal_entry_id = v_entry, setup_version = v_settings.setup_version,
     last_attempt_at = clock_timestamp(), updated_at = now()
@@ -849,7 +886,7 @@ BEGIN
   FOR f IN SELECT p.oid::regprocedure AS sig, p.proname FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
              'default_pos_tender_kind', 'is_gift_card_item', 'is_gift_redemption_account', 'sales_posting_roles',
-             'sales_role_account', 'sales_role_allowed_types', 'square_day_refunds', 'pos_sales_day_facts', 'pos_sales_day_tenders', 'build_pos_sales_day_lines',
+             'sales_role_account', 'sales_role_allowed_types', 'square_day_refunds', 'is_delivery_markup_item', 'pos_sales_day_register_total', 'pos_sales_day_facts', 'pos_sales_day_tenders', 'build_pos_sales_day_lines',
              '_post_pos_sales_day', 'last_complete_sales_day', 'post_due_pos_sales_days', 'post_pos_sales_days',
              'approve_pos_sales_day', 'save_sales_posting_settings', 'save_sales_posting_account',
              'add_sales_posting_account', 'save_pos_tender_kind', 'suggest_sales_posting_accounts',

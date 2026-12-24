@@ -14,7 +14,8 @@ import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/sales-posting/StatusBadge';
 import { WAITING_DAYS_LIMIT } from '@/hooks/useSalesPosting';
 import { formatDateOnly } from '@/lib/dateOnly';
-import { daysThatNeedAPerson, differenceLabel, sourceLabel, type PosSalesDay } from '@/lib/salesPostingUi';
+import { daysThatNeedAPerson, differenceLabel, registerDifference, sourceLabel, type PosSalesDay } from '@/lib/salesPostingUi';
+import { formatCurrency } from '@/lib/utils';
 
 interface DaysTabProps {
   days: PosSalesDay[];
@@ -107,7 +108,9 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts 
                 <th scope="col" className="px-4 py-2 font-medium">Day</th>
                 <th scope="col" className="px-4 py-2 font-medium">Register</th>
                 <th scope="col" className="px-4 py-2 font-medium">Status</th>
-                <th scope="col" className="px-4 py-2 font-medium">Difference</th>
+                <th scope="col" className="px-4 py-2 font-medium">Payments</th>
+                <th scope="col" className="px-4 py-2 font-medium text-right">Our total</th>
+                <th scope="col" className="px-4 py-2 font-medium text-right">Register total</th>
               </tr>
             </thead>
             <tbody>
@@ -117,6 +120,17 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts 
                   <td className="px-4 py-2">{sourceLabel(day.pos_source)}</td>
                   <td className="px-4 py-2"><StatusBadge status={day.status} /></td>
                   <td className="px-4 py-2 text-[13px] text-muted-foreground">{differenceLabel(day.difference)}</td>
+                  <td className="px-4 py-2 text-right whitespace-nowrap">
+                    {day.our_total === null ? '—' : formatCurrency(day.our_total)}
+                  </td>
+                  <td className="px-4 py-2 text-right whitespace-nowrap">
+                    {day.register_total === null ? '—' : formatCurrency(day.register_total)}
+                    {Boolean(registerDifference(day)) && (
+                      <span className="block text-[13px] text-destructive">
+                        {formatCurrency(registerDifference(day) ?? 0)} different
+                      </span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

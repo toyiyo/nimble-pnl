@@ -5,7 +5,7 @@
 -- The expected amount must use the same payments as the daily sales entry. If not,
 -- the card fee holds a refund or a declined payment. Only these filters change:
 -- Toast subtracts refunds, Revel leaves out declined payments, Focus leaves out
--- void checks. The grants stay, because the signature is the same.
+-- void checks and checks that are not a sale of the day. The grants stay, because the signature is the same.
 CREATE OR REPLACE FUNCTION public.deposit_match_source_toast(p_restaurant_id uuid, p_start date, p_end date, p_config jsonb)
  RETURNS TABLE(business_date date, expected_amount numeric, row_count integer)
  LANGUAGE plpgsql
@@ -28,12 +28,15 @@ BEGIN
   END IF;
 
   RETURN QUERY
-  SELECT tp.payment_date, SUM(tp.amount + COALESCE(tp.tip_amount, 0) + COALESCE(r.total_price, 0))::numeric AS expected_amount,
+  SELECT tp.payment_date, SUM(tp.amount + COALESCE(tp.tip_amount, 0) + COALESCE(r.total_price, 0) + COALESCE(t.total_price, 0))::numeric AS expected_amount,
          COUNT(*)::int AS row_count
   FROM public.toast_payments tp
   LEFT JOIN public.unified_sales r ON r.restaurant_id = tp.restaurant_id AND r.pos_system = 'toast'
     AND r.external_order_id = tp.toast_order_guid AND r.external_item_id = tp.toast_payment_guid || '_refund'
     AND r.parent_sale_id IS NULL AND r.sale_date = tp.payment_date
+  LEFT JOIN public.unified_sales t ON t.restaurant_id = tp.restaurant_id AND t.pos_system = 'toast'
+    AND t.external_order_id = tp.toast_order_guid AND t.external_item_id = tp.toast_payment_guid || '_tip_refund'
+    AND t.parent_sale_id IS NULL AND t.sale_date = tp.payment_date
   WHERE tp.restaurant_id = p_restaurant_id
     AND tp.payment_date BETWEEN p_start AND p_end
     AND tp.payment_type = v_payment_type
@@ -90,7 +93,7 @@ BEGIN
     AND fp.name = ANY(v_tender_names)
     AND NOT EXISTS (SELECT 1 FROM public.focus_orders o
       WHERE o.restaurant_id = fp.restaurant_id AND o.business_date = fp.business_date
-        AND o.focus_check_id = fp.focus_check_id AND o.is_voided)
+        AND o.focus_check_id = fp.focus_check_id AND (o.is_voided OR o.check_status <> 'counted'))
   GROUP BY fp.business_date;
 END;
 $function$;

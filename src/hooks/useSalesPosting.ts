@@ -8,6 +8,7 @@ const QUERY_OPTIONS = { staleTime: 30000, refetchOnWindowFocus: true } as const;
 /** The newest days, and the oldest days that wait. Together fewer than 100 rows. */
 const RECENT_DAYS_LIMIT = 60;
 export const WAITING_DAYS_LIMIT = 30;
+const IMPORT_CHECK_LIMIT = 45;
 
 const keyOf = (restaurantId: string | null, part: string) => ['sales-posting', restaurantId, part] as const;
 
@@ -33,7 +34,7 @@ export function useSalesPostingSettings(restaurantId: string | null) {
   });
 }
 
-const DAY_FIELDS = 'sale_date, pos_source, status, difference, message, journal_entry_id';
+const DAY_FIELDS = 'sale_date, pos_source, status, difference, message, journal_entry_id, register_total, our_total';
 
 export function usePosSalesDays(restaurantId: string | null, enabled: boolean) {
   return useQuery({
@@ -94,6 +95,25 @@ export function useDepositsCategorizedAsSales(restaurantId: string | null, enabl
       });
       if (error) throw error;
       return data;
+    },
+    enabled: Boolean(restaurantId) && enabled,
+    ...QUERY_OPTIONS,
+  });
+}
+
+/** Read-only: import errors that are still in old rows. The repair has no button. */
+export function useImportCheck(restaurantId: string | null, startDate: string, endDate: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...keyOf(restaurantId, 'import-check'), startDate, endDate],
+    queryFn: async () => {
+      const range = { p_restaurant_id: restaurantId!, p_start: startDate, p_end: endDate };
+      const [checks, refunds] = await Promise.all([
+        supabase.rpc('get_focus_repeated_checks', range).gt('extra_total', 0).limit(IMPORT_CHECK_LIMIT),
+        supabase.rpc('get_toast_refund_differences', range).limit(IMPORT_CHECK_LIMIT),
+      ]);
+      if (checks.error) throw checks.error;
+      if (refunds.error) throw refunds.error;
+      return { checks: checks.data, refunds: refunds.data };
     },
     enabled: Boolean(restaurantId) && enabled,
     ...QUERY_OPTIONS,

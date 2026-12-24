@@ -17,6 +17,9 @@ export interface PosSalesDay {
   difference: number;
   message: string | null;
   journal_entry_id: string | null;
+  /** The total that the register gives, or null. */
+  register_total: number | null;
+  our_total: number | null;
 }
 
 export type TenderKind = 'card' | 'cash' | 'delivery' | 'gift_card' | 'discount';
@@ -70,6 +73,12 @@ export function differenceLabel(difference: number): string {
   if (difference === 0) return 'Payments and sales agree';
   const word = difference < 0 ? 'less' : 'more';
   return `Payments are ${formatCurrency(Math.abs(difference))} ${word} than sales`;
+}
+
+/** The register total less our total, or null when the register gives none. */
+export function registerDifference(day: Pick<PosSalesDay, 'register_total' | 'our_total'>): number | null {
+  if (day.register_total === null || day.our_total === null) return null;
+  return Math.round((day.register_total - day.our_total) * 100) / 100;
 }
 
 /** `manual_upload` becomes `Manual upload`. */

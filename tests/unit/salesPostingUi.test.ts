@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   daysThatNeedAPerson,
+  registerDifference,
   sourceLabel,
   differenceLabel,
   SALES_DAY_STATUS_LABELS,
@@ -9,7 +10,7 @@ import {
 
 const day = (over: Partial<PosSalesDay>): PosSalesDay => ({
   sale_date: '2026-03-02', pos_source: 'toast', status: 'posted', difference: 0,
-  message: null, journal_entry_id: 'je-1', ...over,
+  message: null, journal_entry_id: 'je-1', register_total: null, our_total: null, ...over,
 });
 
 describe('salesPostingUi', () => {
@@ -27,6 +28,12 @@ describe('salesPostingUi', () => {
       day({ sale_date: '2026-03-05', status: 'empty' }),
     ]);
     expect(list.map((d) => d.sale_date)).toEqual(['2026-03-01', '2026-03-04']);
+  });
+
+  it('compares the register total to the cent', () => {
+    expect(registerDifference({ register_total: 62.1, our_total: 62 })).toBe(0.1);
+    expect(registerDifference({ register_total: 62, our_total: 62 })).toBe(0);
+    expect(registerDifference({ register_total: null, our_total: 62 })).toBeNull();
   });
 
   it('gives a register source a readable name', () => {

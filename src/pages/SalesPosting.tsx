@@ -4,6 +4,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { AccountsTab } from '@/components/sales-posting/AccountsTab';
 import { DaysTab } from '@/components/sales-posting/DaysTab';
 import { DepositsTab } from '@/components/sales-posting/DepositsTab';
+import { ImportCheckTab } from '@/components/sales-posting/ImportCheckTab';
 import { SettingsForm } from '@/components/sales-posting/SettingsForm';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -15,6 +16,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 import {
   useDepositsCategorizedAsSales,
+  useImportCheck,
   usePosSalesDays,
   usePosTenderNames,
   useSalesPostingAccounts,
@@ -29,6 +31,7 @@ const TABS = [
   { id: 'days', label: 'Days' },
   { id: 'accounts', label: 'Accounts' },
   { id: 'deposits', label: 'Deposits in sales' },
+  { id: 'imports', label: 'Import check' },
   { id: 'settings', label: 'Settings' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
@@ -51,6 +54,7 @@ export default function SalesPosting() {
   const accounts = useSalesPostingAccounts(restaurantId, tab === 'accounts' || !isOn);
   const tenders = usePosTenderNames(restaurantId, tab === 'accounts' || !isOn);
   const deposits = useDepositsCategorizedAsSales(restaurantId, isOn && tab === 'deposits');
+  const imports = useImportCheck(restaurantId, addDaysToDateStr(today, -365), today, isOn && tab === 'imports');
   const actions = useSalesPostingActions(restaurantId);
 
   if (!isResolved || settings.isLoading) {
@@ -192,6 +196,11 @@ export default function SalesPosting() {
                   isPosting={actions.postDeposits.isPending}
                   onPost={postDeposits}
                 />
+              </TabState>
+            )}
+            {tab === 'imports' && (
+              <TabState queries={[imports]}>
+                <ImportCheckTab checks={imports.data?.checks ?? []} refunds={imports.data?.refunds ?? []} />
               </TabState>
             )}
             {tab === 'settings' && settingsForm}

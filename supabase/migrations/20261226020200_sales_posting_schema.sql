@@ -46,6 +46,9 @@ CREATE TABLE public.pos_sales_days (
   difference          numeric(14,2) NOT NULL DEFAULT 0,
   totals              jsonb NOT NULL DEFAULT '{}'::jsonb,
   posted_lines        jsonb,
+  -- The total of the register beside our total, for a person to compare.
+  register_total      numeric(14,2),
+  our_total           numeric(14,2),
   -- SET NULL: a restaurant delete removes the entry and this row in any order.
   journal_entry_id    uuid REFERENCES public.journal_entries(id) ON DELETE SET NULL,
   setup_version       bigint,

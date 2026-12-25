@@ -5,10 +5,12 @@
  * rendering the full sidebar (which depends on React context).
  */
 import {
+  BookOpen,
   ChefHat,
   Package,
   ClipboardCheck,
   FileText,
+  FileArchive,
   Users,
   Settings,
   Wallet,
@@ -46,8 +48,10 @@ export const collaboratorAccountantNav: NavGroup[] = [
       { path: '/assets', label: 'Assets', icon: Building2 },
       { path: '/invoices', label: 'Invoices', icon: FileText },
       { path: '/customers', label: 'Customers', icon: Users },
+      { path: '/journal-entries', label: 'Journal Entries', icon: BookOpen },
       { path: '/chart-of-accounts', label: 'Chart of Accounts', icon: FileText },
       { path: '/financial-statements', label: 'Statements', icon: FileText },
+      { path: '/tax-package', label: 'Tax Package', icon: FileArchive },
       { path: '/financial-intelligence', label: 'Intelligence', icon: TrendingUp },
     ],
   },
@@ -57,6 +61,21 @@ export const collaboratorAccountantNav: NavGroup[] = [
       { path: '/payroll', label: 'Payroll', icon: Wallet },
       { path: '/employees', label: 'Employees', icon: Users },
     ],
+  },
+  {
+    label: 'Settings',
+    items: [
+      { path: '/settings', label: 'Settings', icon: Settings },
+      { path: '/help', label: 'Help Center', icon: LifeBuoy },
+    ],
+  },
+];
+
+// The tax preparer reads the books on one page. Refer to COLLABORATOR_ROUTES in App.tsx.
+export const collaboratorTaxPreparerNav: NavGroup[] = [
+  {
+    label: 'Financial',
+    items: [{ path: '/tax-package', label: 'Tax Package', icon: FileArchive }],
   },
   {
     label: 'Settings',
@@ -253,10 +272,16 @@ export function getNavigationForRole(
       return collaboratorChefNav;
     case 'collaborator_operations_manager':
       return collaboratorOperationsManagerNav;
+    case 'collaborator_tax_preparer':
+      return collaboratorTaxPreparerNav;
     case 'operations_manager':
       return operationsManagerNav;
     case 'chef':
-      return withoutReturningGuests(navigationGroups);
+      // The chef has no view:tax_package.
+      return withoutReturningGuests(navigationGroups).map((group) => ({
+        ...group,
+        items: group.items.filter((item) => item.path !== '/tax-package'),
+      }));
     default:
       // A `collaborator_*` string that matched no case above is a custom
       // role ('collaborator_custom'): derive its sidebar from its areas, and

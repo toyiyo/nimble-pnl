@@ -6,8 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useBankTransactions } from "@/hooks/useBankTransactions";
+import { BankAccountLinks } from "@/components/banking/BankAccountLinks";
+import { BankReviewPanel } from "@/components/banking/BankReviewPanel";
 import { BankTransactionList } from "@/components/banking/BankTransactionList";
 import { EnhancedCategoryRulesDialog } from "@/components/banking/EnhancedCategoryRulesDialog";
+import { RuleProposalsCard } from "@/components/banking/RuleProposalsCard";
+import { canChangeRules } from "@/lib/ruleAccess";
 import { EnhancedReconciliationDialog } from "@/components/banking/EnhancedReconciliationDialog";
 import { ReconciliationReport } from "@/components/banking/ReconciliationReport";
 import { BankConnectionCard } from "@/components/BankConnectionCard";
@@ -24,7 +28,7 @@ import { TransactionFiltersSheet, type TransactionFilters } from "@/components/T
 import { BankStatementUpload } from "@/components/BankStatementUpload";
 import { BankStatementReview } from "@/components/BankStatementReview";
 import { useBankStatementImport } from "@/hooks/useBankStatementImport";
-import { Loader2, Building2, Sparkles, CheckCircle2, FileText, Wand2, Plus, Wallet, Search, ArrowUpDown, Filter, Brain, ArrowRight, Upload, Tags, XCircle, ArrowLeftRight, Trash2 } from "lucide-react";
+import { Loader2, Building2, Sparkles, CheckCircle2, FileText, Wand2, Plus, Wallet, Search, ArrowUpDown, Filter, Brain, ArrowRight, Upload, Tags, XCircle, ArrowLeftRight, BookOpenCheck, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { loadStripe } from "@stripe/stripe-js";
@@ -313,8 +317,6 @@ export default function Banking() {
     
     bulkMarkTransfer.mutate({
       transactionIds: Array.from(bulkSelection.selectedIds),
-      isTransfer: true,
-      restaurantId: selectedRestaurant.restaurant_id,
     }, {
       onSuccess: () => {
         bulkSelection.exitSelectionMode();
@@ -367,6 +369,12 @@ export default function Banking() {
               <Link to="/banking/deposit-match">
                 <ArrowLeftRight className="h-4 w-4 mr-2" />
                 Deposit Match
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="w-full sm:w-auto">
+              <Link to="/banking/sales-posting">
+                <BookOpenCheck className="h-4 w-4 mr-2" />
+                Sales Posting
               </Link>
             </Button>
             <Button
@@ -498,6 +506,11 @@ export default function Banking() {
                 ))}
               </div>
             )}
+
+            <BankAccountLinks
+              restaurantId={selectedRestaurant?.restaurant_id}
+              isOwner={selectedRestaurant?.role === 'owner'}
+            />
           </div>
           
           {/* Search, Filter, and Sort Controls */}
@@ -645,8 +658,15 @@ export default function Banking() {
           </TabsList>
 
           <TabsContent value="for_review">
+            <BankReviewPanel
+              restaurantId={selectedRestaurant?.restaurant_id}
+              isOwner={selectedRestaurant?.role === 'owner'}
+            />
             <Card>
               <div className="p-6">
+                {selectedRestaurant && canChangeRules(selectedRestaurant.role) && (
+                  <RuleProposalsCard restaurantId={selectedRestaurant.restaurant_id} />
+                )}
                 {/* Select button (top right) */}
                 <div className="flex items-center justify-between mb-4">
                   <div className="text-sm text-muted-foreground">

@@ -48,8 +48,8 @@ ON CONFLICT (restaurant_id, toast_payment_guid) DO UPDATE SET amount = 103.00, r
 
 -- Add refunded payment for testing refund detection
 INSERT INTO toast_payments (toast_payment_guid, toast_order_guid, restaurant_id, payment_date, payment_type, amount, tip_amount, payment_status, raw_json) VALUES
-  ('toast-payment-002-refund', 'toast-order-001', '00000000-0000-0000-0000-100000000011', '2026-01-02', 'CREDIT', 50.00, 0, 'REFUNDED', '{"refundStatus": "FULL", "refund": {"refundAmount": 5000}}')
-ON CONFLICT (restaurant_id, toast_payment_guid) DO UPDATE SET amount = 50.00, raw_json = '{"refundStatus": "FULL", "refund": {"refundAmount": 5000}}';
+  ('toast-payment-002-refund', 'toast-order-001', '00000000-0000-0000-0000-100000000011', '2026-01-02', 'CREDIT', 50.00, 0, 'REFUNDED', '{"refundStatus": "FULL", "refund": {"refundAmount": 50.00}}')
+ON CONFLICT (restaurant_id, toast_payment_guid) DO UPDATE SET amount = 50.00, raw_json = '{"refundStatus": "FULL", "refund": {"refundAmount": 50.00}}';
 
 -- ============================================================
 -- TEST CATEGORY 1: Function Signature
@@ -96,7 +96,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-100000000002
 
 SELECT throws_ok(
   $$SELECT sync_toast_to_unified_sales('00000000-0000-0000-0000-100000000011')$$,
-  'P0001', -- RAISE EXCEPTION error code
+  '42501',
   'Unauthorized: user does not have access to this restaurant',
   'Unauthorized user should be blocked from calling sync function'
 );

@@ -8,6 +8,7 @@ import { buildBankSearchFilter } from "@/lib/bankTransactionSearch";
 import { SplitLine, invalidateSplitQueries } from "./useSplitTransactionHelpers";
 import type { BankTransactionSort, TransactionFilters } from "@/types/transactions";
 import type { PaymentMethod } from "@/types/pending-outflows";
+import type { BankProposal } from "@/types/bankProposals";
 
 export type TransactionStatus = 'for_review' | 'categorized' | 'excluded' | 'reconciled';
 
@@ -73,6 +74,8 @@ export interface BankTransaction {
     vendor_name: string | null;
     invoice_number: string | null;
   } | null;
+  /** The live suggestion, or the automatic posting that can be undone. One at most. */
+  proposals?: BankProposal[] | null;
   // Fields below are NOT fetched in list query (fetch on-demand if needed)
   // Kept in interface for compatibility with detail views
   stripe_transaction_id?: string;
@@ -155,9 +158,15 @@ const buildBaseQuery = (restaurantId: string) =>
       expense_invoice_upload:expense_invoice_uploads!expense_invoice_upload_id(
         vendor_name,
         invoice_number
+      ),
+      proposals:bank_transaction_proposals(
+        id, source, action, status, account_id, split_lines, confidence,
+        agree_count, total_count, reason, similar_ids, candidate_kind
       )
     `, { count: 'exact' })
-    .eq('restaurant_id', restaurantId);
+    .eq('restaurant_id', restaurantId)
+    // This filters the joined rows. It does not filter the transactions.
+    .or('status.in.(pending,posted)', { referencedTable: 'proposals' });
 
 type SupabaseQuery = ReturnType<typeof buildBaseQuery>;
 type SplitBankTransactionArgs = Database['public']['Functions']['split_bank_transaction']['Args'];
@@ -454,6 +463,7 @@ export function useCategorizeTransaction() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
       queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
+      void queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
       queryClient.invalidateQueries({ queryKey: ['pending-outflows'] });
       toast({
         title: "Transaction categorized",
@@ -506,44 +516,6 @@ export function useDeleteTransaction() {
     onError: (error: Error) => {
       toast({
         title: "Error deleting transaction",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
-}
-
-export function useMarkAsTransfer() {
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
-
-  return useMutation({
-    mutationFn: async ({
-      transactionId1,
-      transactionId2,
-    }: {
-      transactionId1: string;
-      transactionId2: string;
-    }) => {
-      const { data, error } = await supabase.rpc('mark_as_transfer', {
-        p_transaction_id_1: transactionId1,
-        p_transaction_id_2: transactionId2,
-      });
-
-      if (error) throw error;
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
-      toast({
-        title: "Transfer recorded",
-        description: "The transactions have been linked as a transfer.",
-      });
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Error recording transfer",
         description: error.message,
         variant: "destructive",
       });
@@ -616,32 +588,13 @@ export function useRevertBankTransactionSplit() {
 
   return useMutation({
     mutationFn: async ({ transactionId }: { transactionId: string }) => {
-      // Delete child splits
-      const { error: deleteSplitsError } = await supabase
-        .from('bank_transaction_splits')
-        .delete()
-        .eq('transaction_id', transactionId);
+      // One SQL function deletes the splits, reverses the ledger entry and
+      // puts the transaction back in For Review.
+      const { error } = await supabase.rpc('uncategorize_bank_transaction', {
+        p_transaction_id: transactionId,
+      });
 
-      if (deleteSplitsError) throw deleteSplitsError;
-
-      // Update parent to mark as not split
-      // rules_evaluated_at: reverting a split flips is_categorized/category_id
-      // without touching any of the negative-cache trigger's watched columns
-      // (description/amount/supplier_id), so the row would otherwise stay
-      // stamped at its pre-revert watermark and never re-enter the sweep's
-      // candidate set. Reset it explicitly so the row gets re-evaluated.
-      const { error: updateError } = await supabase
-        .from('bank_transactions')
-        .update({
-          is_split: false,
-          is_categorized: false,
-          category_id: null,
-          rules_evaluated_at: '-infinity',
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', transactionId);
-
-      if (updateError) throw updateError;
+      if (error) throw error;
 
       return { success: true };
     },
@@ -708,6 +661,7 @@ export interface BankTransactionSplit {
   category_id: string;
   amount: number;
   description: string | null;
+  segment_id: string | null;
   chart_account?: {
     id: string;
     account_name: string;
@@ -729,6 +683,7 @@ export function useBankTransactionSplits(transactionId: string | null) {
           category_id,
           amount,
           description,
+          segment_id,
           chart_account:chart_of_accounts!category_id(
             id,
             account_name,
@@ -742,5 +697,32 @@ export function useBankTransactionSplits(transactionId: string | null) {
       return data as BankTransactionSplit[];
     },
     enabled: !!transactionId,
+  });
+}
+
+export interface SimilarTransaction {
+  id: string;
+  transaction_date: string;
+  description: string;
+  amount: number;
+  chart_account: { account_name: string } | null;
+}
+
+/** The past lines that support a proposal. A maximum of three. */
+export function useSimilarTransactions(proposal: BankProposal | null, enabled: boolean) {
+  const ids = proposal?.similar_ids ?? [];
+  return useQuery({
+    queryKey: ['bank-proposal-similar', proposal?.id],
+    queryFn: async (): Promise<SimilarTransaction[]> => {
+      const { data, error } = await supabase
+        .from('bank_transactions')
+        .select('id, transaction_date, description, amount, chart_account:chart_of_accounts!category_id(account_name)')
+        .in('id', ids)
+        .order('transaction_date', { ascending: false });
+      if (error) throw error;
+      return data as unknown as SimilarTransaction[];
+    },
+    enabled: enabled && ids.length > 0,
+    staleTime: 60_000,
   });
 }

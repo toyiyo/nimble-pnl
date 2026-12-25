@@ -6,7 +6,7 @@ SELECT plan(14);
 
 -- Setup: Disable RLS and create test data
 SET LOCAL role TO postgres;
-SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-000000000000"}';
+SET LOCAL "request.jwt.claims" TO '{"role": "service_role"}';
 
 -- Disable RLS for test tables
 ALTER TABLE restaurants DISABLE ROW LEVEL SECURITY;
@@ -20,6 +20,14 @@ ALTER TABLE categorization_rules DISABLE ROW LEVEL SECURITY;
 INSERT INTO restaurants (id, name) VALUES
   ('00000000-0000-0000-0000-000000000401'::uuid, 'Test Restaurant AI Cat')
 ON CONFLICT (id) DO NOTHING;
+
+-- The functions check the access, so the test user needs a role.
+INSERT INTO auth.users (id, email) VALUES
+  ('00000000-0000-0000-0000-000000000000', 'ai-pattern-test@example.com')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES
+  ('00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000401', 'owner')
+ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = 'owner';
 
 -- Create test chart of accounts
 INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, normal_balance, is_active) VALUES

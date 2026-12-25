@@ -189,7 +189,7 @@ SELECT policies_are(
   ARRAY[
     'Tip managers can view tip split exclusions',
     'Tip editors can insert tip split exclusions',
-    'Tip editors can delete tip split exclusions'
+    'Tip editors can delete tip split exclusions', 'tax_preparer_no_access'
   ],
   'tip_split_exclusions has only the manager policies (no staff read)'
 );

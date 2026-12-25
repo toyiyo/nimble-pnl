@@ -1,30 +1,34 @@
 import { useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Link } from 'react-router-dom';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { RestaurantSelector } from '@/components/RestaurantSelector';
 import { MetricIcon } from '@/components/MetricIcon';
-import { FileText, Download, Calendar, RefreshCw, AlertCircle } from 'lucide-react';
+import { FileText, Calendar, RefreshCw, AlertCircle } from 'lucide-react';
 import { IncomeStatement } from '@/components/financial-statements/IncomeStatement';
 import { BalanceSheet } from '@/components/financial-statements/BalanceSheet';
 import { CashFlowStatement } from '@/components/financial-statements/CashFlowStatement';
 import { TrialBalance } from '@/components/financial-statements/TrialBalance';
+import { SegmentStatement } from '@/components/ledger-segments/SegmentStatement';
+import { LedgerCheckDialog } from '@/components/accounting/LedgerCheckDialog';
+import { OpeningOverlapNotice } from '@/components/journal-entries/OpeningOverlapNotice';
+import { OperationsView } from '@/components/financial-statements/OperationsView';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
-import { addMonths, startOfMonth, endOfMonth } from 'date-fns';
+import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 import { useReconcileBalances } from '@/hooks/useReconcileBalances';
-import { useCalculateOpeningBalance } from '@/hooks/useCalculateOpeningBalance';
 import { useReconciliationCheck } from '@/hooks/useReconciliationCheck';
+import { monthRange } from '@/lib/reportDates';
 
 const FinancialStatements = () => {
   const { selectedRestaurant, setSelectedRestaurant, restaurants, loading: restaurantsLoading, createRestaurant, canCreateRestaurant } = useRestaurantContext();
-  const [dateRange, setDateRange] = useState({
-    from: startOfMonth(new Date()),
-    to: endOfMonth(new Date()),
-  });
+  const { tz } = useRestaurantClock();
+  const [pickedRange, setDateRange] = useState<{ from: Date; to: Date } | null>(null);
+  // The current month of the restaurant, until the user picks a range.
+  const dateRange = pickedRange ?? monthRange(tz);
   const { mutate: reconcileBalances, isPending: isReconciling } = useReconcileBalances();
-  const { mutate: calculateOpeningBalance, isPending: isCalculating } = useCalculateOpeningBalance();
-  const { check, isChecking, applyAdjustment, isApplying } = useReconciliationCheck(selectedRestaurant?.restaurant_id);
+  const { check } = useReconciliationCheck(selectedRestaurant?.restaurant_id);
 
   const handleRestaurantSelect = (restaurant: any) => {
     setSelectedRestaurant(restaurant);
@@ -93,10 +97,7 @@ const FinancialStatements = () => {
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setDateRange({
-                    from: startOfMonth(addMonths(new Date(), -1)),
-                    to: endOfMonth(addMonths(new Date(), -1)),
-                  });
+                  setDateRange(monthRange(tz, -1));
                 }}
               >
                 Last Month
@@ -105,22 +106,13 @@ const FinancialStatements = () => {
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setDateRange({
-                    from: startOfMonth(new Date()),
-                    to: endOfMonth(new Date()),
-                  });
+                  setDateRange(monthRange(tz));
                 }}
               >
                 This Month
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => calculateOpeningBalance(selectedRestaurant.restaurant_id)}
-                disabled={isCalculating}
-              >
-                <RefreshCw className={`h-4 w-4 mr-2 ${isCalculating ? 'animate-spin' : ''}`} />
-                Calculate Opening Balance
+              <Button variant="outline" size="sm" asChild>
+                <Link to="/journal-entries?tab=opening">Opening Balances</Link>
               </Button>
               <Button
                 variant="outline"
@@ -131,27 +123,19 @@ const FinancialStatements = () => {
                 <RefreshCw className={`h-4 w-4 mr-2 ${isReconciling ? 'animate-spin' : ''}`} />
                 Rebuild Balances
               </Button>
-              
-              {check?.has_violation && (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => applyAdjustment(selectedRestaurant.restaurant_id)}
-                  disabled={isApplying}
-                >
-                  <RefreshCw className={`h-4 w-4 mr-2 ${isApplying ? 'animate-spin' : ''}`} />
-                  Fix Reconciliation
-                </Button>
+              {selectedRestaurant.role === 'owner' && (
+                <LedgerCheckDialog restaurantId={selectedRestaurant.restaurant_id} />
               )}
             </div>
           </div>
           
+          <OpeningOverlapNotice restaurantId={selectedRestaurant.restaurant_id} />
           {check?.has_violation && (
             <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4 mt-4">
               <div className="flex items-start gap-3">
                 <AlertCircle className="h-5 w-5 text-destructive mt-0.5 flex-shrink-0" />
                 <div className="flex-1">
-                  <h4 className="font-semibold text-destructive mb-1">Reconciliation Issue Detected</h4>
+                  <h4 className="font-semibold text-destructive mb-1">Opening balance difference</h4>
                   <p className="text-sm text-muted-foreground mb-2">
                     Historical transactions from {new Date(check.earliest_transaction_date || '').toLocaleDateString()} 
                     {' '}were imported after opening balance was set for {new Date(check.boundary_date || '').toLocaleDateString()}.
@@ -161,13 +145,7 @@ const FinancialStatements = () => {
                     }).format(Math.abs(check.adjustment_needed || 0))} discrepancy.
                   </p>
                   <p className="text-sm text-muted-foreground">
-                    Opening balance will be adjusted from {new Intl.NumberFormat('en-US', { 
-                      style: 'currency', 
-                      currency: 'USD' 
-                    }).format(check.current_opening_balance || 0)} to {new Intl.NumberFormat('en-US', { 
-                      style: 'currency', 
-                      currency: 'USD' 
-                    }).format(check.new_opening_balance || 0)}.
+                    Your books do not change automatically. Check these transactions and the opening balance.
                   </p>
                 </div>
               </div>
@@ -178,11 +156,13 @@ const FinancialStatements = () => {
 
       {/* Financial Statement Tabs */}
       <Tabs defaultValue="income-statement" className="space-y-6">
-        <TabsList className="grid w-full grid-cols-2 md:grid-cols-4">
+        <TabsList className="grid h-auto w-full grid-cols-2 md:grid-cols-6">
           <TabsTrigger value="income-statement">Income Statement</TabsTrigger>
+          <TabsTrigger value="by-segment">By Brand</TabsTrigger>
           <TabsTrigger value="balance-sheet">Balance Sheet</TabsTrigger>
           <TabsTrigger value="cash-flow">Cash Flow</TabsTrigger>
           <TabsTrigger value="trial-balance">Trial Balance</TabsTrigger>
+          <TabsTrigger value="operations">Operations</TabsTrigger>
         </TabsList>
 
         <TabsContent value="income-statement">
@@ -193,10 +173,21 @@ const FinancialStatements = () => {
           />
         </TabsContent>
 
+        <TabsContent value="by-segment">
+          <SegmentStatement
+            key={selectedRestaurant.restaurant_id}
+            restaurantId={selectedRestaurant.restaurant_id}
+            restaurantName={selectedRestaurant.restaurant.name}
+            dateFrom={dateRange.from}
+            dateTo={dateRange.to}
+          />
+        </TabsContent>
+
         <TabsContent value="balance-sheet">
           <BalanceSheet
             restaurantId={selectedRestaurant.restaurant_id}
-            asOfDate={dateRange.to}
+            dateFrom={dateRange.from}
+            dateTo={dateRange.to}
           />
         </TabsContent>
 
@@ -211,7 +202,16 @@ const FinancialStatements = () => {
         <TabsContent value="trial-balance">
           <TrialBalance
             restaurantId={selectedRestaurant.restaurant_id}
-            asOfDate={dateRange.to}
+            dateFrom={dateRange.from}
+            dateTo={dateRange.to}
+          />
+        </TabsContent>
+
+        <TabsContent value="operations">
+          <OperationsView
+            restaurantId={selectedRestaurant.restaurant_id}
+            dateFrom={dateRange.from}
+            dateTo={dateRange.to}
           />
         </TabsContent>
       </Tabs>

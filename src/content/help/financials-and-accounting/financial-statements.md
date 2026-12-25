@@ -20,7 +20,7 @@ You must have a restaurant selected before any financial data will load. If you 
 
 1. In the main navigation, go to **Financial Statements** (route: `/financial-statements`).
 2. If no restaurant is selected yet, choose your location from the list that appears on screen.
-3. Once a restaurant is selected, the full reporting page loads with four tabs and a **Report Period** toolbar.
+3. Once a restaurant is selected, the full reporting page loads with five tabs and a **Report Period** toolbar.
 
 ## Set the report period
 
@@ -28,45 +28,56 @@ The date range you choose applies to all four statements simultaneously.
 
 1. In the **Report Period** row at the top of the page, click the date picker to enter a custom start and end date.
 2. To jump to common periods quickly, click **Last Month** or **This Month** — the date range updates immediately.
-3. All four statement tabs will reflect the period you selected. Note that the Balance Sheet and Trial Balance show balances *as of* the end date you choose, while the Income Statement and Cash Flow Statement cover the full date range.
+3. All statement tabs reflect the period you selected. Note that the Balance Sheet and Trial Balance show balances *as of* the end date you choose, while the Income Statement and Cash Flow Statement cover the full date range.
+
+## Where the numbers come from
+
+The four statements read the general ledger. The ledger holds the entries that you or EasyShiftHQ posted. Claude shows the same numbers when you ask for a financial statement.
+
+Bank transactions with no category are not in the statements. A notice shows how many there are and their total amount. Click **Review transactions** to give them a category.
+
+Click a line or a total to see its ledger lines. You can export those lines as a CSV file.
 
 ## Read the Income Statement
 
 1. Click the **Income Statement** tab.
-2. The statement opens with a **REVENUE** section. If your point-of-sale sales are categorized, you will see individual revenue lines (each with an account code) along with subtotals for **Gross Revenue**, deductions such as discounts or refunds listed under **Less: Deductions**, and a **Net Sales Revenue** line. Sales tax and tips collected on behalf of customers appear in a separate **OTHER COLLECTIONS (Pass-Through)** section labeled as liabilities — they are not counted as your revenue.
-3. Below revenue is **COST OF GOODS SOLD**, showing individual COGS accounts and a **Total COGS** subtotal.
-4. A highlighted **Gross Profit** row shows revenue minus COGS.
-5. The **LABOR COSTS** section lists payroll and labor accounts with a **Total Labor** subtotal, followed by a **Prime Cost (COGS + Labor)** highlight row — a key restaurant benchmark.
-6. **CONTROLLABLE EXPENSES** covers day-to-day variable costs. Any bank transactions that have not yet been assigned to an account appear in amber as **Uncategorized Expenses** and are included in the totals. If you see this, click **Review Transactions** to categorize them.
-7. **NON-CONTROLLABLE / FIXED** covers rent, insurance, depreciation, and similar fixed costs.
-8. The statement closes with **Total Operating Expenses**, **Operating Income**, and **Net Income**, each shown as a dollar amount and as a percentage of revenue.
-9. Each line item displays its account code on the left and the percentage of revenue on the right, making it easy to spot outliers.
-10. If the period you selected extends into the future, a note next to the date will show the payroll cutoff date actually used (payroll is calculated only through today by default). Use the **Projected payroll** toggle to project payroll through the full period end date instead.
-11. Turn on **GL-only** to see only transactions that have been formally posted to the general ledger, hiding payroll and inventory estimates that have not yet been journaled.
+2. **Sales** shows your sales accounts. Discounts and refunds are negative. **Net sales** is the total.
+3. **Cost of goods sold** comes next, then **Gross profit**.
+4. **Labor** shows wages, payroll costs and health insurance. **Prime cost** is the cost of goods sold plus labor.
+5. **Costs you control** shows day-to-day costs.
+6. **Costs you do not control** shows rent, royalties, other insurance, depreciation and amortization.
+7. **Operating income** shows the profit before interest and other items.
+8. **Interest and other items** shows costs as positive amounts. Interest income is negative here, because it reduces the costs.
+9. **Net income** is the last line. The column on the right shows each amount as a percent of net sales.
 
 ## Read the Balance Sheet
 
-1. Click the **Balance Sheet** tab.
-2. The statement shows balances **as of** the end date in your Report Period.
-3. Three sections appear: **ASSETS**, **LIABILITIES**, and **EQUITY**. Each account line shows its account code and balance. Totals appear at the bottom of each section.
-4. The final highlighted row, **Total Liabilities & Equity**, should equal **Total Assets**. If there is a discrepancy, a warning banner appears. Use **Rebuild Balances** (described below) to recalculate.
-5. Turn on **GL-only (no unposted accruals)** to exclude payroll and inventory adjustments that have not yet been posted as journal entries.
+1. Click the **Balance Sheet** tab. It shows balances **as of** the end date of your Report Period.
+2. **Assets**, **Liabilities** and **Equity** show each account with its true sign. For example, accumulated depreciation and owner draws are negative.
+3. **Retained earnings from earlier years** is the profit or loss before January 1 of this year.
+4. **Net income this year** is the profit or loss since January 1.
+5. **Total assets** equals **Total liabilities and equity**. If it does not, a notice shows the difference.
 
 ## Read the Cash Flow Statement
 
 1. Click the **Cash Flow** tab.
-2. The statement covers the full date range in your Report Period.
-3. Three activity sections appear:
-   - **Cash Flow from Operating Activities** — day-to-day business cash, summarized as **Net Operating Cash Flow**.
-   - **Cash Flow from Investing Activities** — summarized as **Net Investing Cash Flow**.
-   - **Cash Flow from Financing Activities** — summarized as **Net Financing Cash Flow**.
-4. The large highlighted row at the bottom shows **Net Change in Cash** for the period. Green means cash increased; red means cash decreased.
+2. **Operating activities** shows cash from day-to-day business.
+3. **Investing activities** shows cash for equipment and other long-term assets.
+4. **Financing activities** shows loans and owner money.
+5. **Net change in cash** equals the change in your bank and cash accounts. Transfers between your own accounts do not count.
 
 ## Read the Trial Balance
 
 1. Click the **Trial Balance** tab.
-2. The trial balance shows every active account as of the end date, with its balance split into **Debit** and **Credit** columns. An account will show a value in only one column; the other will show a dash.
-3. The bottom row (**TOTALS**) sums all debits and all credits. In a balanced set of books these two totals are equal. If they differ by more than a penny, a warning banner appears.
+2. Each account with a balance shows its amount in the **Debit** or the **Credit** column.
+3. Sales and cost accounts start on January 1. One line shows the retained earnings from earlier years.
+4. The two totals are equal when the books balance.
+
+An account with a zero balance does not show. An inactive account with a balance shows with the label **Inactive**.
+
+## Read the Operations tab
+
+The **Operations** tab shows register sales, inventory usage and labor from time punches. These are estimates, not the books. They can differ from the statements.
 
 ## Export a statement as PDF or CSV
 
@@ -78,15 +89,18 @@ You can export any of the four statements independently.
    - **Export as PDF** — downloads a formatted PDF with the restaurant name and date range in the header.
 3. The file downloads automatically. A confirmation message will appear when the export is complete.
 
-## Recalculate the opening balance
+## Set the opening balances
 
-Use this when you have just connected your bank account for the first time and want EasyShiftHQ to set your starting cash balance automatically.
+Use this when you move your books from a different system, such as Wave or QuickBooks.
 
-1. Click **Calculate Opening Balance** in the Report Period toolbar.
-2. EasyShiftHQ reads your current bank balance, subtracts the net total of all categorized transactions on file, and creates the opening balance journal entry.
-3. A success message confirms the opening balance amount that was set.
+1. Click **Opening Balances** in the Report Period toolbar. The **Journal Entries** page opens.
+2. Choose the date of your trial balance.
+3. Click **Import a CSV file**, or type each account and its debit or credit.
+4. Choose an account for each row that has none. The debits and the credits must be equal.
+5. If a warning shows entries before the date, check the total by account.
+6. Click **Post opening balances**.
 
-> **Note:** The opening balance can only be created once. If one already exists, clicking this button will show an error message telling you to use **Rebuild Balances** instead.
+> **Note:** You can post the opening balances again. The new balances replace the old ones.
 
 ## Rebuild all account balances
 
@@ -110,9 +124,9 @@ If historical bank transactions were imported after your opening balance was set
 
 - Use **Last Month** before sharing financials with your accountant — it guarantees a complete, closed period.
 - The percentage-of-revenue column on the Income Statement is the fastest way to see if any cost category is running high relative to your sales.
-- If you see uncategorized amounts highlighted in amber on the Income Statement, categorize those bank transactions first for the most accurate numbers. Click **Review Transactions** inside the banner to go there directly.
+- If you see the notice about transactions with no category, give them a category first. The statements do not include them.
 - Export a PDF for your records and a CSV if you want to do additional calculations in a spreadsheet.
-- Run **Rebuild Balances** any time you make a large batch of corrections to keep all four statements in sync.
+- The statements always read the current ledger. **Rebuild Balances** refreshes only the balances on the Chart of Accounts page.
 
 ---
 
@@ -122,13 +136,10 @@ If historical bank transactions were imported after your opening balance was set
 No restaurant is selected. Choose your location from the selector that appears and the reports will load.
 
 **Numbers look wrong or totals don't add up.**
-Click **Rebuild Balances** to force a recalculation of all account balances from the underlying journal entries. If the problem persists after rebuilding, check whether a **Reconciliation Issue Detected** banner is visible and use **Fix Reconciliation** to correct it.
+Look for the notice about transactions with no category and give them a category. Then click a line to check its ledger entries. If a **Reconciliation Issue Detected** banner shows, use **Fix Reconciliation**.
 
-**"Opening balance already set" error when clicking Calculate Opening Balance.**
-The opening balance can only be set once. To recalculate all balances going forward, use **Rebuild Balances** instead.
-
-**The Balance Sheet or Trial Balance shows a warning that it doesn't balance.**
-This usually means unposted transactions are included. Try enabling **GL-only** to see only formally journaled data. If the imbalance persists in GL-only mode, use **Rebuild Balances** and then check for any **Reconciliation Issue Detected** banner.
+**A statement shows that the books do not balance.**
+A ledger entry has debits that do not equal its credits. Contact support and give the difference that the notice shows.
 
 **The Export button is grayed out or stuck on "Exporting..."**
 The report data may still be loading. Wait for the statement to finish rendering, then try again.
@@ -140,14 +151,11 @@ The report data may still be loading. Wait for the statement to finish rendering
 **Which date range do the Balance Sheet and Trial Balance use?**
 Both the Balance Sheet and Trial Balance show balances *as of* the **end date** of your Report Period, not the full range. The Income Statement and Cash Flow Statement cover the entire date range from start to end.
 
-**What are the items shown in amber on the Income Statement?**
-Amber rows represent transactions that have not yet been categorized and assigned to a chart of accounts account. They are included in the totals so your net income figure is complete, but they are flagged so you know to review them. Click **Review Transactions** to categorize them.
+**Why do the sales differ from my register?**
+The statements show the sales that are posted to the ledger. The **Operations** tab shows the sales from the register.
 
-**What does "GL-only" do?**
-Toggling GL-only on hides payroll and inventory amounts that EasyShiftHQ has estimated but not yet formally posted as journal entries. It shows only amounts that appear in your actual general ledger. Use it when you want to share numbers that reflect only posted entries.
-
-**When should I use Calculate Opening Balance vs. Rebuild Balances?**
-Use **Calculate Opening Balance** once, the first time you connect your bank account. It creates the initial starting point for your books. Use **Rebuild Balances** any time after that to refresh all account totals from your existing journal entries without changing the opening balance.
+**When should I use Opening Balances vs. Rebuild Balances?**
+Use **Opening Balances** one time, when you move your books from a different system. Use **Rebuild Balances** to refresh the account totals from your entries.
 
 **Can I export all four statements at once?**
 No. Each statement has its own **Export** button. You need to export them one at a time from the respective tab.

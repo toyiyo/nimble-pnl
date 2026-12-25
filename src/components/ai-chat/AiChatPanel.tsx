@@ -427,7 +427,7 @@ export function AiChatPanel() {
   };
 
   // Hide for staff and kiosk users
-  if (role === 'staff' || role === 'kiosk') return null;
+  if (role === 'staff' || role === 'kiosk' || role === 'collaborator_tax_preparer') return null;
 
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && closeChat()} modal={false}>

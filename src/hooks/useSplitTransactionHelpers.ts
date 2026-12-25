@@ -7,6 +7,8 @@ export interface SplitLine {
   category_id: string;
   amount: number;
   description?: string;
+  /** The brand of a bank split line. null: the brand rules decide. */
+  segment_id?: string | null;
 }
 
 /**
@@ -25,5 +27,7 @@ export const invalidateSplitQueries = (queryClient: QueryClient) => {
   queryClient.invalidateQueries({ queryKey: ['pos-sales-splits'] });
   queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
   queryClient.invalidateQueries({ queryKey: ['bank-transactions-split'] });
+  void queryClient.invalidateQueries({ queryKey: ['bank-transaction-splits'] });
+  void queryClient.invalidateQueries({ queryKey: ['ledger-segments'] });
   queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
 };

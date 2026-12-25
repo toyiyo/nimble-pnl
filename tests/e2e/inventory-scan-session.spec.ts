@@ -117,7 +117,7 @@ test.describe('Inventory scan session', () => {
     await goToCameraScanner(page);
 
     // Initially 0 items added badge is visible
-    await expect(page.getByText(/0 added/i)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('0 added', { exact: true })).toBeVisible({ timeout: 10000 });
 
     // ── Scan first new item and save ───────────────────────────────────────
     const gtin1 = `GTIN1${Date.now()}`;
@@ -140,13 +140,13 @@ test.describe('Inventory scan session', () => {
     await scanNextBtn1.click();
 
     // Badge updates to 1 added
-    await expect(page.getByText(/1 added/i)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('1 added', { exact: true })).toBeVisible({ timeout: 5000 });
 
     // ── Done button ends the session and resets the badge to 0 ─────────────
     await page.getByRole('button', { name: /done scanning/i }).click();
 
     // After Done, the session resets the counter so the badge shows 0 again
     // (the tab stays on the scanner, but a fresh session starts with 0)
-    await expect(page.getByText(/0 added/i)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('0 added', { exact: true })).toBeVisible({ timeout: 5000 });
   });
 });

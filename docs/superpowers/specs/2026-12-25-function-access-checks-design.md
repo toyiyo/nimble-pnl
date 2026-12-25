@@ -57,7 +57,8 @@ table check the sale, so the function accepts a call from a trigger.
 The older functions need a signed-in user. The last section of the migration
 changes only the grants of these functions, and no body. A trigger function that
 runs with the rights of the user calls one of them, so `authenticated` keeps
-its grant. The kiosk uses a signed-in service account
+its grant. A function that no
+signed-in caller uses is for the server only. The kiosk uses a signed-in service account
 (`src/App.tsx:425`), and it reads `employee_pins`
 (`src/hooks/useKioskPins.tsx`).
 

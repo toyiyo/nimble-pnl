@@ -318,10 +318,24 @@ INSERT INTO signed_in_call VALUES
 
 SELECT is(pg_temp.run_as('anon', sql), '42501', sig || ' refuses anon') FROM signed_in_call ORDER BY sig;
 SELECT isnt(pg_temp.run_as('service_role', sql), '42501', sig || ' accepts the service role') FROM signed_in_call ORDER BY sig;
+-- These functions are for the server only.
+CREATE TEMP TABLE server_only (fn text PRIMARY KEY);
+INSERT INTO server_only SELECT unnest(ARRAY[
+  'aggregate_inventory_usage_to_daily_food_costs',
+  'calculate_daily_pnl',
+  'calculate_square_daily_pnl',
+  'categorize_bank_transaction_split',
+  'exclude_bank_transaction',
+  'revel_backfill_sold_at_for_restaurant',
+  'revel_sync_financial_breakdown',
+  'split_asset',
+  'toast_sync_financial_breakdown',
+  'log_security_event'
+]);
 SELECT isnt(pg_temp.run_as('owner', sql), '42501', sig || ' accepts an owner')
-FROM signed_in_call WHERE sig NOT LIKE 'log_security_event(%' ORDER BY sig;
+FROM signed_in_call WHERE split_part(sig, '(', 1) NOT IN (SELECT fn FROM server_only) ORDER BY sig;
 SELECT is(pg_temp.run_as('owner', sql), '42501', sig || ' refuses a signed-in user')
-FROM signed_in_call WHERE sig LIKE 'log_security_event(%';
+FROM signed_in_call WHERE split_part(sig, '(', 1) IN (SELECT fn FROM server_only) ORDER BY sig;
 
 -- ---------------------------------------------------------------------------
 -- 7. A database session with no JWT (pg_cron, a migration) is a server call.

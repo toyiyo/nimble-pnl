@@ -20,21 +20,21 @@ integration owner reads the diff and runs its tests and TLC again.
 
 ## Checks on the combined branch
 
-This is the merge of all 11 packages with the review fixes.
+This is the merge of all 11 packages and the access checks for older functions.
 
 | Check | Result |
 |---|---|
-| pgTAP | 343 of 343 files pass |
+| pgTAP | 344 of 344 files pass |
 | Vitest | 15,682 pass, 2 skipped |
 | Typecheck, lint, build | pass |
 | TLC | all 14 ledger models and `focus-check-days` give the expected result |
 | Race scripts | 3 of 3 pass |
-| E2E | 283 pass, 12 skipped, 2 failed in the full run |
+| E2E | 286 pass, 12 skipped, 1 failed |
 
-The two E2E failures:
+The E2E failure is `tip-auto-include.spec.ts`, the "Add them" test. The tip review
+screen reads the calculated shares again when fresh data arrives, and then a hand
+edit is lost. That screen is the same on `main`. This branch does not change it.
 
-- `inventory-scan-session.spec.ts`: a random product name matched the counter
-  text. The test now looks for the exact text. It passes 12 of 12 times.
-- `scheduling-url-routes.spec.ts`, the draft test: it failed one time in the full
-  run. It passes 24 of 24 times alone. The cause is not known. This branch does not
-  change that test or that screen.
+In the run before this one, the draft test of `scheduling-url-routes.spec.ts` failed
+one time. It then passed 24 of 24 times alone, and it passes in the last run. The
+cause is not known.

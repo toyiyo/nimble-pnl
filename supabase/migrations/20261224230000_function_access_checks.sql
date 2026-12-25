@@ -1478,6 +1478,1966 @@ $$;
 
 
 -- --------------------------------------------------------------------------
+-- 5. Financial functions: the check of the restaurant.
+--
+-- can_use_books() is the right of the pages that start a rebuild or show a
+-- balance. Other functions call the rebuild for the same user, so the right is
+-- the same for each of these pages.
+-- --------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.can_use_books(p_restaurant_id uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $$
+  SELECT public.user_has_capability(p_restaurant_id, 'view:transactions')
+      OR public.user_has_capability(p_restaurant_id, 'view:financial_statements')
+      OR public.user_has_capability(p_restaurant_id, 'view:banking')
+      OR public.user_has_capability(p_restaurant_id, 'view:chart_of_accounts')
+      OR public.user_has_capability(p_restaurant_id, 'view:pending_outflows');
+$$;
+
+COMMENT ON FUNCTION public.can_use_books IS
+'True when the signed-in user can open a page that shows or rebuilds the account balances of this restaurant.';
+
+REVOKE EXECUTE ON FUNCTION public.can_use_books(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.can_use_books(uuid) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.rebuild_account_balances(p_restaurant_id uuid)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+DECLARE
+  v_account RECORD;
+  v_updated_count INTEGER := 0;
+BEGIN
+  IF (
+    public.is_server_call()
+    OR public.can_use_books(p_restaurant_id)
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  FOR v_account IN
+    SELECT id FROM chart_of_accounts
+    WHERE restaurant_id = p_restaurant_id AND is_active = true
+  LOOP
+    UPDATE chart_of_accounts
+    SET current_balance = compute_account_balance(v_account.id)
+    WHERE id = v_account.id;
+
+    v_updated_count := v_updated_count + 1;
+  END LOOP;
+
+  RETURN v_updated_count;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.check_reconciliation_boundary(p_restaurant_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+DECLARE
+  v_boundary RECORD;
+  v_older_transactions_sum NUMERIC := 0;
+  v_adjustment_needed NUMERIC := 0;
+  v_earliest_transaction_date DATE;
+  v_result JSONB;
+BEGIN
+  IF (
+    public.is_server_call()
+    OR public.can_use_books(p_restaurant_id)
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  -- Get the reconciliation boundary if it exists
+  SELECT * INTO v_boundary
+  FROM reconciliation_boundaries
+  WHERE restaurant_id = p_restaurant_id;
+
+  -- If no boundary exists, no violations possible
+  IF v_boundary.id IS NULL THEN
+    RETURN jsonb_build_object(
+      'has_violation', false,
+      'message', 'No reconciliation boundary set'
+    );
+  END IF;
+
+  -- Find earliest transaction date
+  SELECT MIN(transaction_date) INTO v_earliest_transaction_date
+  FROM bank_transactions
+  WHERE restaurant_id = p_restaurant_id;
+
+  -- Check if any transactions precede the boundary
+  IF v_earliest_transaction_date IS NULL OR v_earliest_transaction_date >= v_boundary.balance_start_date THEN
+    RETURN jsonb_build_object(
+      'has_violation', false,
+      'message', 'No transactions precede reconciliation boundary'
+    );
+  END IF;
+
+  -- Calculate sum of transactions that precede the boundary
+  SELECT COALESCE(SUM(amount), 0) INTO v_older_transactions_sum
+  FROM bank_transactions
+  WHERE restaurant_id = p_restaurant_id
+    AND transaction_date < v_boundary.balance_start_date
+    AND is_categorized = true;
+
+  -- Calculate adjustment needed
+  v_adjustment_needed := -v_older_transactions_sum;
+
+  RETURN jsonb_build_object(
+    'has_violation', true,
+    'boundary_date', v_boundary.balance_start_date,
+    'earliest_transaction_date', v_earliest_transaction_date,
+    'older_transactions_sum', v_older_transactions_sum,
+    'adjustment_needed', v_adjustment_needed,
+    'current_opening_balance', v_boundary.opening_balance,
+    'new_opening_balance', v_boundary.opening_balance + v_adjustment_needed
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.compute_account_balance(p_account_id uuid, p_as_of_date date DEFAULT CURRENT_DATE)
+ RETURNS numeric
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+DECLARE
+  v_balance NUMERIC;
+  v_normal_balance TEXT;
+BEGIN
+  -- An account that does not exist gives the same error.
+  IF (
+    public.is_server_call()
+    OR public.can_use_books((SELECT c.restaurant_id FROM public.chart_of_accounts c WHERE c.id = p_account_id))
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT normal_balance INTO v_normal_balance
+  FROM chart_of_accounts
+  WHERE id = p_account_id;
+
+  IF v_normal_balance = 'debit' THEN
+    SELECT COALESCE(SUM(jel.debit_amount - jel.credit_amount), 0)
+    INTO v_balance
+    FROM journal_entry_lines jel
+    JOIN journal_entries je ON jel.journal_entry_id = je.id
+    WHERE jel.account_id = p_account_id
+      AND je.entry_date <= p_as_of_date;
+  ELSE
+    SELECT COALESCE(SUM(jel.credit_amount - jel.debit_amount), 0)
+    INTO v_balance
+    FROM journal_entry_lines jel
+    JOIN journal_entries je ON jel.journal_entry_id = je.id
+    WHERE jel.account_id = p_account_id
+      AND je.entry_date <= p_as_of_date;
+  END IF;
+
+  RETURN v_balance;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.apply_reconciliation_adjustment(p_restaurant_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+DECLARE
+  v_check_result JSONB;
+  v_boundary RECORD;
+  v_cash_account RECORD;
+  v_equity_account RECORD;
+  v_adjustment_amount NUMERIC;
+  v_new_opening_balance NUMERIC;
+  v_journal_entry_id UUID;
+  v_earliest_date DATE;
+BEGIN
+  -- The Financial Statements page shows this action.
+  IF (
+    public.is_server_call()
+    OR public.user_has_capability(p_restaurant_id, 'edit:transactions')
+    OR public.user_has_capability(p_restaurant_id, 'view:financial_statements')
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  -- Check if adjustment is needed
+  v_check_result := check_reconciliation_boundary(p_restaurant_id);
+
+  IF NOT (v_check_result->>'has_violation')::boolean THEN
+    RETURN jsonb_build_object(
+      'adjusted', false,
+      'message', v_check_result->>'message'
+    );
+  END IF;
+
+  -- Get boundary info
+  SELECT * INTO v_boundary
+  FROM reconciliation_boundaries
+  WHERE restaurant_id = p_restaurant_id;
+
+  -- Get accounts
+  SELECT * INTO v_cash_account
+  FROM chart_of_accounts
+  WHERE restaurant_id = p_restaurant_id
+    AND account_code = '1000'
+  LIMIT 1;
+
+  SELECT * INTO v_equity_account
+  FROM chart_of_accounts
+  WHERE restaurant_id = p_restaurant_id
+    AND account_code = '3000'
+  LIMIT 1;
+
+  IF v_cash_account.id IS NULL OR v_equity_account.id IS NULL THEN
+    RAISE EXCEPTION 'Required accounts not found';
+  END IF;
+
+  v_adjustment_amount := (v_check_result->>'adjustment_needed')::numeric;
+  v_new_opening_balance := (v_check_result->>'new_opening_balance')::numeric;
+  v_earliest_date := (v_check_result->>'earliest_transaction_date')::date;
+
+  -- Create adjustment journal entry
+  INSERT INTO journal_entries (
+    restaurant_id,
+    entry_date,
+    entry_number,
+    description,
+    reference_type,
+    total_debit,
+    total_credit
+  ) VALUES (
+    p_restaurant_id,
+    v_earliest_date,
+    'RECON-ADJ-' || TO_CHAR(now(), 'YYYYMMDD-HH24MISS'),
+    'Reconciliation adjustment for historical transactions',
+    'reconciliation_adjustment',
+    ABS(v_adjustment_amount),
+    ABS(v_adjustment_amount)
+  )
+  RETURNING id INTO v_journal_entry_id;
+
+  -- Post adjustment lines (reverse the over-statement)
+  IF v_adjustment_amount < 0 THEN
+    -- Need to reduce opening balance (credit cash, debit equity)
+    INSERT INTO journal_entry_lines (
+      journal_entry_id,
+      account_id,
+      debit_amount,
+      credit_amount,
+      description
+    ) VALUES
+    (
+      v_journal_entry_id,
+      v_equity_account.id,
+      ABS(v_adjustment_amount),
+      0,
+      'Reconciliation adjustment - reduce equity'
+    ),
+    (
+      v_journal_entry_id,
+      v_cash_account.id,
+      0,
+      ABS(v_adjustment_amount),
+      'Reconciliation adjustment - reduce cash'
+    );
+  ELSE
+    -- Need to increase opening balance (debit cash, credit equity)
+    INSERT INTO journal_entry_lines (
+      journal_entry_id,
+      account_id,
+      debit_amount,
+      credit_amount,
+      description
+    ) VALUES
+    (
+      v_journal_entry_id,
+      v_cash_account.id,
+      ABS(v_adjustment_amount),
+      0,
+      'Reconciliation adjustment - increase cash'
+    ),
+    (
+      v_journal_entry_id,
+      v_equity_account.id,
+      0,
+      ABS(v_adjustment_amount),
+      'Reconciliation adjustment - increase equity'
+    );
+  END IF;
+
+  -- Update reconciliation boundary with new date and balance
+  UPDATE reconciliation_boundaries
+  SET
+    balance_start_date = v_earliest_date,
+    opening_balance = v_new_opening_balance,
+    last_reconciled_at = now(),
+    updated_at = now()
+  WHERE restaurant_id = p_restaurant_id;
+
+  -- Rebuild balances
+  PERFORM rebuild_account_balances(p_restaurant_id);
+
+  RETURN jsonb_build_object(
+    'adjusted', true,
+    'adjustment_amount', v_adjustment_amount,
+    'old_opening_balance', v_boundary.opening_balance,
+    'new_opening_balance', v_new_opening_balance,
+    'old_boundary_date', v_boundary.balance_start_date,
+    'new_boundary_date', v_earliest_date,
+    'journal_entry_id', v_journal_entry_id
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.categorize_bank_transaction(p_transaction_id uuid, p_category_id uuid, p_restaurant_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+DECLARE
+  v_transaction RECORD;
+  v_category RECORD;
+  v_cash_account RECORD;
+  v_journal_entry_id UUID;
+  v_entry_number TEXT;
+BEGIN
+  IF (
+    public.is_server_call()
+    OR public.user_has_capability(p_restaurant_id, 'edit:transactions')
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  -- Get transaction details
+  SELECT * INTO v_transaction
+  FROM bank_transactions
+  WHERE id = p_transaction_id
+    AND restaurant_id = p_restaurant_id;
+
+  IF v_transaction.id IS NULL THEN
+    RAISE EXCEPTION 'Transaction not found';
+  END IF;
+
+  -- Get category account details
+  SELECT * INTO v_category
+  FROM chart_of_accounts
+  WHERE id = p_category_id
+    AND restaurant_id = p_restaurant_id;
+
+  IF v_category.id IS NULL THEN
+    RAISE EXCEPTION 'Category account not found';
+  END IF;
+
+  -- Get Cash account (account_code 1000)
+  SELECT * INTO v_cash_account
+  FROM chart_of_accounts
+  WHERE restaurant_id = p_restaurant_id
+    AND account_code = '1000'
+  LIMIT 1;
+
+  IF v_cash_account.id IS NULL THEN
+    RAISE EXCEPTION 'Cash account not found';
+  END IF;
+
+  -- Generate entry number
+  v_entry_number := 'BANK-' || TO_CHAR(v_transaction.transaction_date, 'YYYYMMDD') || '-' || SUBSTRING(v_transaction.id::TEXT, 1, 8);
+
+  -- Create journal entry
+  INSERT INTO journal_entries (
+    restaurant_id,
+    entry_date,
+    entry_number,
+    description,
+    reference_type,
+    reference_id,
+    total_debit,
+    total_credit
+  ) VALUES (
+    p_restaurant_id,
+    v_transaction.transaction_date,
+    v_entry_number,
+    COALESCE(v_transaction.merchant_name, v_transaction.description),
+    'bank_transaction',
+    v_transaction.id,
+    ABS(v_transaction.amount),
+    ABS(v_transaction.amount)
+  )
+  RETURNING id INTO v_journal_entry_id;
+
+  -- Create journal entry lines based on transaction type
+  IF v_transaction.amount < 0 THEN
+    -- Money going OUT (expense/asset purchase)
+    -- Debit: Expense/Asset account
+    -- Credit: Cash account
+    INSERT INTO journal_entry_lines (
+      journal_entry_id,
+      account_id,
+      debit_amount,
+      credit_amount,
+      description
+    ) VALUES
+    (
+      v_journal_entry_id,
+      v_category.id,
+      ABS(v_transaction.amount),
+      0,
+      COALESCE(v_transaction.merchant_name, v_transaction.description)
+    ),
+    (
+      v_journal_entry_id,
+      v_cash_account.id,
+      0,
+      ABS(v_transaction.amount),
+      'Payment from ' || v_cash_account.account_name
+    );
+  ELSE
+    -- Money coming IN (revenue/refund)
+    -- Debit: Cash account
+    -- Credit: Revenue/Liability account
+    INSERT INTO journal_entry_lines (
+      journal_entry_id,
+      account_id,
+      debit_amount,
+      credit_amount,
+      description
+    ) VALUES
+    (
+      v_journal_entry_id,
+      v_cash_account.id,
+      ABS(v_transaction.amount),
+      0,
+      'Deposit to ' || v_cash_account.account_name
+    ),
+    (
+      v_journal_entry_id,
+      v_category.id,
+      0,
+      ABS(v_transaction.amount),
+      COALESCE(v_transaction.merchant_name, v_transaction.description)
+    );
+  END IF;
+
+  -- Update transaction as categorized
+  UPDATE bank_transactions
+  SET
+    category_id = p_category_id,
+    is_categorized = true,
+    updated_at = NOW()
+  WHERE id = p_transaction_id;
+
+  -- Rebuild account balances
+  PERFORM rebuild_account_balances(p_restaurant_id);
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'journal_entry_id', v_journal_entry_id,
+    'transaction_id', v_transaction.id,
+    'amount', v_transaction.amount
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.categorize_bank_transaction(p_transaction_id uuid, p_category_id uuid, p_description text DEFAULT NULL::text, p_normalized_payee text DEFAULT NULL::text, p_supplier_id uuid DEFAULT NULL::uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+DECLARE
+  v_transaction RECORD;
+  v_category RECORD;
+  v_is_reclassification boolean := false;
+  v_original_category_id uuid;
+  v_journal_entry_id uuid;
+  v_cash_account RECORD;
+  v_fiscal_period RECORD;
+  v_existing_journal_entry uuid;
+  v_reclass_reference_id uuid;
+  v_timezone text;
+  v_entry_day date;
+BEGIN
+  -- Get transaction details
+  SELECT * INTO v_transaction
+  FROM bank_transactions
+  WHERE id = p_transaction_id;
+
+  -- The Transactions, Banking, Expenses and Print Checks pages call this function.
+  -- A transaction that does not exist gives the same error.
+  IF (
+    public.is_server_call()
+    OR public.user_has_capability(v_transaction.restaurant_id, 'edit:transactions')
+    OR public.user_has_capability(v_transaction.restaurant_id, 'edit:banking')
+    OR public.user_has_capability(v_transaction.restaurant_id, 'edit:pending_outflows')
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_transaction.id IS NULL THEN
+    RAISE EXCEPTION 'Transaction not found';
+  END IF;
+
+  -- Tenant-scope p_supplier_id before ANY write path uses it. This function is
+  -- SECURITY DEFINER (bypasses RLS) and bank_transactions.supplier_id only has a
+  -- plain FK to suppliers(id), so an unscoped write would let a user with access
+  -- to this restaurant link the transaction to another tenant's supplier by UUID.
+  -- If the supplier isn't visible to this restaurant, silently drop it (fall back
+  -- to preserving the existing supplier_id via COALESCE downstream) rather than
+  -- raising. Hoisted here so BOTH the no-op short-circuit and the main
+  -- categorize/reclassify UPDATE below are covered by a single guard.
+  IF p_supplier_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM suppliers
+    WHERE id = p_supplier_id
+      AND restaurant_id = v_transaction.restaurant_id
+  ) THEN
+    p_supplier_id := NULL;
+  END IF;
+
+  -- Check if this is a reclassification
+  IF v_transaction.is_categorized AND v_transaction.category_id IS NOT NULL THEN
+    v_is_reclassification := true;
+    v_original_category_id := v_transaction.category_id;
+  END IF;
+
+  -- Short-circuit when category doesn't actually change (avoid no-op reclassifications)
+  IF v_is_reclassification AND v_original_category_id = p_category_id THEN
+    -- Category unchanged: no journal entry needed (skipping rebuild_account_balances
+    -- is correct — no ledger movement), but still persist metadata edits
+    -- (payee / supplier / notes) so a UI "Save" is not a silent no-op.
+    -- p_supplier_id was already tenant-scoped above (hoisted guard).
+    UPDATE bank_transactions
+    SET
+      normalized_payee = COALESCE(p_normalized_payee, normalized_payee),
+      supplier_id      = COALESCE(p_supplier_id, supplier_id),
+      -- COALESCE (preserve-on-null), NOT the main path's unconditional
+      -- `notes = p_description`: Transactions.tsx calls this RPC with
+      -- p_description = NULL, so an unconditional write here would wipe a user's
+      -- note on a same-category call. Intentional asymmetry — do not "fix".
+      notes            = COALESCE(p_description, notes),
+      updated_at       = now()
+    WHERE id = p_transaction_id;
+
+    RETURN jsonb_build_object(
+      'success', true,
+      'journal_entry_id', NULL,
+      'is_reclassification', false,
+      'transaction_id', p_transaction_id
+    );
+  END IF;
+
+  -- Block initial categorization of reconciled transactions
+  IF v_transaction.is_reconciled AND NOT v_is_reclassification THEN
+    RAISE EXCEPTION 'Cannot categorize a reconciled transaction. Use reclassification instead by updating the category of an already categorized transaction.';
+  END IF;
+
+  -- Get category details
+  SELECT * INTO v_category
+  FROM chart_of_accounts
+  WHERE id = p_category_id
+    AND restaurant_id = v_transaction.restaurant_id
+    AND is_active = true;
+
+  IF v_category.id IS NULL THEN
+    RAISE EXCEPTION 'Category not found or inactive';
+  END IF;
+
+  -- One expression for the entry day; the guard below and both inserts use
+  -- it. Never derive the day a second way (PR #766 lesson).
+  SELECT timezone INTO v_timezone
+  FROM restaurants
+  WHERE id = v_transaction.restaurant_id;
+
+  v_entry_day := bank_txn_entry_day(v_transaction.transaction_date, v_timezone);
+
+  -- Check if transaction falls in a closed fiscal period
+  SELECT * INTO v_fiscal_period
+  FROM fiscal_periods
+  WHERE restaurant_id = v_transaction.restaurant_id
+    AND v_entry_day >= period_start
+    AND v_entry_day <= period_end
+    AND is_closed = true
+  LIMIT 1;
+
+  IF v_fiscal_period.id IS NOT NULL THEN
+    RAISE EXCEPTION 'Cannot categorize transaction in closed fiscal period. Period closed on %', v_fiscal_period.closed_at;
+  END IF;
+
+  -- Get cash account
+  SELECT * INTO v_cash_account
+  FROM chart_of_accounts
+  WHERE restaurant_id = v_transaction.restaurant_id
+    AND account_code = '1000'
+  LIMIT 1;
+
+  IF v_cash_account.id IS NULL THEN
+    RAISE EXCEPTION 'Cash account (1000) not found';
+  END IF;
+
+  -- Check if a journal entry already exists
+  SELECT id INTO v_existing_journal_entry
+  FROM journal_entries
+  WHERE reference_type = 'bank_transaction'
+    AND reference_id = v_transaction.id
+    AND restaurant_id = v_transaction.restaurant_id
+  LIMIT 1;
+
+  -- Handle reclassification
+  IF v_is_reclassification THEN
+    -- Generate a unique reference_id for this reclassification
+    v_reclass_reference_id := gen_random_uuid();
+
+    INSERT INTO journal_entries (
+      restaurant_id, entry_date, entry_number, description,
+      reference_type, reference_id, total_debit, total_credit, created_by
+    ) VALUES (
+      v_transaction.restaurant_id, v_entry_day,
+      'RECLASS-' || v_transaction.id::text || '-' || TO_CHAR(now(), 'YYYYMMDD-HH24MISS-US'),
+      COALESCE(p_description, 'Reclassification: ' || v_transaction.description),
+      'reclassification', v_reclass_reference_id,  -- Use unique reference_id
+      ABS(v_transaction.amount), ABS(v_transaction.amount), auth.uid()
+    ) RETURNING id INTO v_journal_entry_id;
+
+    IF v_transaction.amount < 0 THEN
+      INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount, description)
+      VALUES
+        (v_journal_entry_id, p_category_id, ABS(v_transaction.amount), 0, 'Reclassify to ' || v_category.account_name),
+        (v_journal_entry_id, v_original_category_id, 0, ABS(v_transaction.amount), 'Reclassify from previous category');
+    ELSE
+      INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount, description)
+      VALUES
+        (v_journal_entry_id, v_original_category_id, ABS(v_transaction.amount), 0, 'Reclassify from previous category'),
+        (v_journal_entry_id, p_category_id, 0, ABS(v_transaction.amount), 'Reclassify to ' || v_category.account_name);
+    END IF;
+
+    INSERT INTO transaction_reclassifications (
+      restaurant_id, bank_transaction_id, original_category_id,
+      new_category_id, reclass_journal_entry_id, reason, created_by
+    ) VALUES (
+      v_transaction.restaurant_id, v_transaction.id, v_original_category_id,
+      p_category_id, v_journal_entry_id, p_description, auth.uid()
+    );
+  ELSE
+    IF v_existing_journal_entry IS NOT NULL THEN
+      v_journal_entry_id := v_existing_journal_entry;
+      DELETE FROM journal_entry_lines WHERE journal_entry_id = v_existing_journal_entry;
+      UPDATE journal_entries
+      SET entry_date = v_entry_day,
+          description = COALESCE(p_description, v_transaction.description),
+          total_debit = ABS(v_transaction.amount),
+          total_credit = ABS(v_transaction.amount),
+          updated_at = now()
+      WHERE id = v_existing_journal_entry;
+    ELSE
+      INSERT INTO journal_entries (
+        restaurant_id, entry_date, entry_number, description,
+        reference_type, reference_id, total_debit, total_credit, created_by
+      ) VALUES (
+        v_transaction.restaurant_id, v_entry_day,
+        'BANK-' || COALESCE(v_transaction.stripe_transaction_id, v_transaction.id::text) || '-' || TO_CHAR(now(), 'YYYYMMDD-HH24MISS-US'),
+        COALESCE(p_description, v_transaction.description),
+        'bank_transaction', v_transaction.id,
+        ABS(v_transaction.amount), ABS(v_transaction.amount), auth.uid()
+      ) RETURNING id INTO v_journal_entry_id;
+    END IF;
+
+    IF v_transaction.amount < 0 THEN
+      INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount, description)
+      VALUES
+        (v_journal_entry_id, p_category_id, ABS(v_transaction.amount), 0, v_category.account_name),
+        (v_journal_entry_id, v_cash_account.id, 0, ABS(v_transaction.amount), 'Cash payment');
+    ELSE
+      INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount, description)
+      VALUES
+        (v_journal_entry_id, v_cash_account.id, ABS(v_transaction.amount), 0, 'Cash received'),
+        (v_journal_entry_id, p_category_id, 0, ABS(v_transaction.amount), v_category.account_name);
+    END IF;
+  END IF;
+
+  -- Update transaction with notes, payee, and supplier (preserve supplier_id with COALESCE)
+  UPDATE bank_transactions
+  SET
+    category_id = p_category_id,
+    is_categorized = true,
+    notes = p_description,
+    normalized_payee = COALESCE(p_normalized_payee, normalized_payee),
+    supplier_id = COALESCE(p_supplier_id, supplier_id),
+    updated_at = now()
+  WHERE id = p_transaction_id;
+
+  -- Rebuild account balances
+  PERFORM rebuild_account_balances(v_transaction.restaurant_id);
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'journal_entry_id', v_journal_entry_id,
+    'is_reclassification', v_is_reclassification,
+    'transaction_id', p_transaction_id
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.split_bank_transaction(p_transaction_id uuid, p_splits jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+DECLARE
+  v_transaction RECORD;
+  v_split RECORD;
+  v_total_split_amount NUMERIC := 0;
+  v_journal_entry_id uuid;
+  v_cash_account RECORD;
+  v_fiscal_period RECORD;
+  v_category RECORD;
+  v_existing_journal_entry uuid;
+BEGIN
+  -- Get transaction details
+  SELECT * INTO v_transaction
+  FROM bank_transactions
+  WHERE id = p_transaction_id;
+
+  -- A transaction that does not exist gives the same error.
+  IF (
+    public.is_server_call()
+    OR public.user_has_capability(v_transaction.restaurant_id, 'edit:transactions')
+    OR public.user_has_capability(v_transaction.restaurant_id, 'edit:banking')
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_transaction.id IS NULL THEN
+    RAISE EXCEPTION 'Transaction not found';
+  END IF;
+
+  -- Cannot split reconciled transactions
+  IF v_transaction.is_reconciled THEN
+    RAISE EXCEPTION 'Cannot split a reconciled transaction';
+  END IF;
+
+  -- Validate splits total matches transaction amount
+  FOR v_split IN SELECT * FROM jsonb_to_recordset(p_splits) AS x(category_id uuid, amount numeric, description text)
+  LOOP
+    v_total_split_amount := v_total_split_amount + v_split.amount;
+  END LOOP;
+
+  IF ABS(ABS(v_transaction.amount) - v_total_split_amount) > 0.01 THEN
+    RAISE EXCEPTION 'Split amounts (%) do not match transaction amount (%)',
+      v_total_split_amount, ABS(v_transaction.amount);
+  END IF;
+
+  -- Check if transaction falls in a closed fiscal period
+  SELECT * INTO v_fiscal_period
+  FROM fiscal_periods
+  WHERE restaurant_id = v_transaction.restaurant_id
+    AND v_transaction.transaction_date >= period_start
+    AND v_transaction.transaction_date <= period_end
+    AND is_closed = true
+  LIMIT 1;
+
+  IF v_fiscal_period.id IS NOT NULL THEN
+    RAISE EXCEPTION 'Cannot split transaction in closed fiscal period';
+  END IF;
+
+  -- Get cash account
+  SELECT * INTO v_cash_account
+  FROM chart_of_accounts
+  WHERE restaurant_id = v_transaction.restaurant_id
+    AND account_code = '1000'
+  LIMIT 1;
+
+  IF v_cash_account.id IS NULL THEN
+    RAISE EXCEPTION 'Cash account (1000) not found';
+  END IF;
+
+  -- If transaction is already split, delete existing splits
+  IF v_transaction.is_split THEN
+    DELETE FROM bank_transaction_splits
+    WHERE transaction_id = v_transaction.id;
+  END IF;
+
+  -- Check if a journal entry already exists for this transaction
+  SELECT id INTO v_existing_journal_entry
+  FROM journal_entries
+  WHERE reference_type = 'bank_transaction'
+    AND reference_id = v_transaction.id
+    AND restaurant_id = v_transaction.restaurant_id
+  LIMIT 1;
+
+  IF v_existing_journal_entry IS NOT NULL THEN
+    -- Delete existing journal entry lines and reuse the entry
+    DELETE FROM journal_entry_lines
+    WHERE journal_entry_id = v_existing_journal_entry;
+
+    v_journal_entry_id := v_existing_journal_entry;
+
+    -- Update the journal entry
+    UPDATE journal_entries
+    SET
+      entry_number = 'SPLIT-' || v_transaction.stripe_transaction_id || '-' || TO_CHAR(now(), 'YYYYMMDD-HH24MISS-US'),
+      description = 'Split transaction: ' || v_transaction.description,
+      updated_at = now()
+    WHERE id = v_journal_entry_id;
+  ELSE
+    -- Create new journal entry for split transaction
+    INSERT INTO journal_entries (
+      restaurant_id,
+      entry_date,
+      entry_number,
+      description,
+      reference_type,
+      reference_id,
+      total_debit,
+      total_credit,
+      created_by
+    ) VALUES (
+      v_transaction.restaurant_id,
+      v_transaction.transaction_date,
+      'SPLIT-' || v_transaction.stripe_transaction_id || '-' || TO_CHAR(now(), 'YYYYMMDD-HH24MISS-US'),
+      'Split transaction: ' || v_transaction.description,
+      'bank_transaction',
+      v_transaction.id,
+      ABS(v_transaction.amount),
+      ABS(v_transaction.amount),
+      auth.uid()
+    )
+    RETURNING id INTO v_journal_entry_id;
+  END IF;
+
+  -- Post journal entry lines for each split
+  FOR v_split IN SELECT * FROM jsonb_to_recordset(p_splits) AS x(category_id uuid, amount numeric, description text)
+  LOOP
+    -- Get category details
+    SELECT * INTO v_category
+    FROM chart_of_accounts
+    WHERE id = v_split.category_id
+      AND restaurant_id = v_transaction.restaurant_id
+      AND is_active = true;
+
+    IF v_category.id IS NULL THEN
+      RAISE EXCEPTION 'Category not found or inactive: %', v_split.category_id;
+    END IF;
+
+    -- Create split record
+    INSERT INTO bank_transaction_splits (
+      transaction_id,
+      category_id,
+      amount,
+      description
+    ) VALUES (
+      v_transaction.id,
+      v_split.category_id,
+      v_split.amount,
+      v_split.description
+    );
+
+    -- Post journal lines based on transaction type
+    IF v_transaction.amount < 0 THEN
+      -- Money out (expense/debit) - debit expense accounts
+      INSERT INTO journal_entry_lines (
+        journal_entry_id,
+        account_id,
+        debit_amount,
+        credit_amount,
+        description
+      ) VALUES (
+        v_journal_entry_id,
+        v_split.category_id,
+        v_split.amount,
+        0,
+        COALESCE(v_split.description, v_category.account_name)
+      );
+    ELSE
+      -- Money in (revenue/credit) - credit revenue accounts
+      INSERT INTO journal_entry_lines (
+        journal_entry_id,
+        account_id,
+        debit_amount,
+        credit_amount,
+        description
+      ) VALUES (
+        v_journal_entry_id,
+        v_split.category_id,
+        0,
+        v_split.amount,
+        COALESCE(v_split.description, v_category.account_name)
+      );
+    END IF;
+  END LOOP;
+
+  -- Post the offsetting cash line
+  IF v_transaction.amount < 0 THEN
+    -- Money out - credit cash
+    INSERT INTO journal_entry_lines (
+      journal_entry_id,
+      account_id,
+      debit_amount,
+      credit_amount,
+      description
+    ) VALUES (
+      v_journal_entry_id,
+      v_cash_account.id,
+      0,
+      ABS(v_transaction.amount),
+      'Cash payment (split)'
+    );
+  ELSE
+    -- Money in - debit cash
+    INSERT INTO journal_entry_lines (
+      journal_entry_id,
+      account_id,
+      debit_amount,
+      credit_amount,
+      description
+    ) VALUES (
+      v_journal_entry_id,
+      v_cash_account.id,
+      ABS(v_transaction.amount),
+      0,
+      'Cash received (split)'
+    );
+  END IF;
+
+  -- Update transaction (removed invalid status = 'categorized' line)
+  UPDATE bank_transactions
+  SET
+    is_split = true,
+    is_categorized = true,
+    category_id = NULL,
+    updated_at = now()
+  WHERE id = p_transaction_id;
+
+  -- Rebuild account balances
+  PERFORM rebuild_account_balances(v_transaction.restaurant_id);
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'journal_entry_id', v_journal_entry_id,
+    'transaction_id', p_transaction_id,
+    'split_count', jsonb_array_length(p_splits)
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.mark_as_transfer(p_transaction_id_1 uuid, p_transaction_id_2 uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+DECLARE
+  v_txn1 RECORD;
+  v_txn2 RECORD;
+  v_journal_entry_id uuid;
+  v_account1 RECORD;
+  v_account2 RECORD;
+BEGIN
+  -- Get both transactions
+  SELECT * INTO v_txn1 FROM bank_transactions WHERE id = p_transaction_id_1;
+  SELECT * INTO v_txn2 FROM bank_transactions WHERE id = p_transaction_id_2;
+
+  -- The two transactions need the right. A transaction that does not exist
+  -- gives the same error.
+  IF (
+    public.is_server_call()
+    OR (
+      (public.user_has_capability(v_txn1.restaurant_id, 'edit:transactions') OR public.user_has_capability(v_txn1.restaurant_id, 'edit:banking'))
+      AND (public.user_has_capability(v_txn2.restaurant_id, 'edit:transactions') OR public.user_has_capability(v_txn2.restaurant_id, 'edit:banking'))
+    )
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_txn1.id IS NULL OR v_txn2.id IS NULL THEN
+    RAISE EXCEPTION 'One or both transactions not found';
+  END IF;
+
+  IF v_txn1.restaurant_id != v_txn2.restaurant_id THEN
+    RAISE EXCEPTION 'Transactions must belong to the same restaurant';
+  END IF;
+
+  -- Verify amounts match (opposite signs)
+  IF ABS(v_txn1.amount + v_txn2.amount) > 0.01 THEN
+    RAISE EXCEPTION 'Transfer amounts must match';
+  END IF;
+
+  -- Get bank accounts
+  SELECT coa.* INTO v_account1
+  FROM chart_of_accounts coa
+  JOIN connected_banks cb ON cb.id = v_txn1.connected_bank_id
+  WHERE coa.restaurant_id = v_txn1.restaurant_id
+    AND coa.account_code = '1000'
+  LIMIT 1;
+
+  SELECT coa.* INTO v_account2
+  FROM chart_of_accounts coa
+  JOIN connected_banks cb ON cb.id = v_txn2.connected_bank_id
+  WHERE coa.restaurant_id = v_txn2.restaurant_id
+    AND coa.account_code = '1000'
+  LIMIT 1;
+
+  -- Create journal entry for transfer
+  INSERT INTO journal_entries (
+    restaurant_id,
+    entry_date,
+    entry_number,
+    description,
+    reference_type,
+    total_debit,
+    total_credit,
+    created_by
+  ) VALUES (
+    v_txn1.restaurant_id,
+    GREATEST(v_txn1.transaction_date, v_txn2.transaction_date),
+    'TRANSFER-' || TO_CHAR(now(), 'YYYYMMDD-HH24MISS'),
+    'Transfer between accounts',
+    'bank_transfer',
+    ABS(v_txn1.amount),
+    ABS(v_txn1.amount),
+    auth.uid()
+  )
+  RETURNING id INTO v_journal_entry_id;
+
+  -- Post transfer lines
+  IF v_txn1.amount > 0 THEN
+    -- txn1 is deposit, txn2 is withdrawal
+    INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount, description)
+    VALUES
+      (v_journal_entry_id, v_account1.id, ABS(v_txn1.amount), 0, 'Transfer in'),
+      (v_journal_entry_id, v_account2.id, 0, ABS(v_txn2.amount), 'Transfer out');
+  ELSE
+    -- txn1 is withdrawal, txn2 is deposit
+    INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit_amount, credit_amount, description)
+    VALUES
+      (v_journal_entry_id, v_account2.id, ABS(v_txn2.amount), 0, 'Transfer in'),
+      (v_journal_entry_id, v_account1.id, 0, ABS(v_txn1.amount), 'Transfer out');
+  END IF;
+
+  -- Update both transactions
+  UPDATE bank_transactions
+  SET
+    is_transfer = true,
+    transfer_pair_id = p_transaction_id_2,
+    status = 'categorized',
+    is_categorized = true,
+    updated_at = now()
+  WHERE id = p_transaction_id_1;
+
+  UPDATE bank_transactions
+  SET
+    is_transfer = true,
+    transfer_pair_id = p_transaction_id_1,
+    status = 'categorized',
+    is_categorized = true,
+    updated_at = now()
+  WHERE id = p_transaction_id_2;
+
+  PERFORM rebuild_account_balances(v_txn1.restaurant_id);
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'journal_entry_id', v_journal_entry_id,
+    'transaction_ids', jsonb_build_array(p_transaction_id_1, p_transaction_id_2)
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.calculate_asset_depreciation(p_asset_id uuid, p_period_start date, p_period_end date)
+ RETURNS TABLE(monthly_depreciation numeric, months_in_period integer, depreciation_amount numeric, new_accumulated numeric, net_book_value numeric, is_fully_depreciated boolean)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $$
+DECLARE
+  v_asset RECORD;
+  v_depreciable_amount NUMERIC;
+  v_monthly_rate NUMERIC;
+  v_months INTEGER;
+  v_depreciation NUMERIC;
+  v_new_accumulated NUMERIC;
+  v_remaining NUMERIC;
+BEGIN
+  -- Get asset details
+  SELECT * INTO v_asset FROM public.assets WHERE id = p_asset_id;
+
+  -- An asset that does not exist gives the same error.
+  IF (
+    public.is_server_call()
+    OR public.user_has_capability(v_asset.restaurant_id, 'view:assets')
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_asset.id IS NULL THEN
+    RAISE EXCEPTION 'Asset not found';
+  END IF;
+
+  IF v_asset.status = 'disposed' THEN
+    RAISE EXCEPTION 'Cannot calculate depreciation for disposed asset';
+  END IF;
+
+  -- Calculate depreciable amount
+  v_depreciable_amount := v_asset.purchase_cost - v_asset.salvage_value;
+
+  -- Calculate monthly depreciation rate (straight-line)
+  v_monthly_rate := v_depreciable_amount / v_asset.useful_life_months;
+
+  -- Calculate months in period
+  v_months := EXTRACT(YEAR FROM AGE(p_period_end, p_period_start)) * 12
+             + EXTRACT(MONTH FROM AGE(p_period_end, p_period_start)) + 1;
+
+  -- Calculate depreciation for this period
+  v_depreciation := v_monthly_rate * v_months;
+
+  -- Cap at remaining depreciable amount
+  v_remaining := v_depreciable_amount - v_asset.accumulated_depreciation;
+  IF v_depreciation > v_remaining THEN
+    v_depreciation := v_remaining;
+  END IF;
+
+  IF v_depreciation < 0 THEN
+    v_depreciation := 0;
+  END IF;
+
+  v_new_accumulated := v_asset.accumulated_depreciation + v_depreciation;
+
+  RETURN QUERY SELECT
+    v_monthly_rate,
+    v_months,
+    v_depreciation,
+    v_new_accumulated,
+    v_asset.purchase_cost - v_new_accumulated,
+    v_new_accumulated >= v_depreciable_amount;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.post_asset_depreciation(p_asset_id uuid, p_period_start date, p_period_end date)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $$
+DECLARE
+  v_asset RECORD;
+  v_calc RECORD;
+  v_entry_number TEXT;
+  v_journal_entry_id UUID;
+  v_schedule_id UUID;
+  v_user_id UUID;
+BEGIN
+  v_user_id := auth.uid();
+
+  -- Get asset
+  SELECT * INTO v_asset FROM public.assets WHERE id = p_asset_id;
+
+  -- An asset that does not exist gives the same error.
+  IF (
+    public.is_server_call()
+    OR public.user_has_capability(v_asset.restaurant_id, 'edit:assets')
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_asset.id IS NULL THEN
+    RAISE EXCEPTION 'Asset not found';
+  END IF;
+
+  -- Check if already posted for this period
+  IF EXISTS (
+    SELECT 1 FROM public.asset_depreciation_schedule
+    WHERE asset_id = p_asset_id
+      AND period_start_date = p_period_start
+  ) THEN
+    RAISE EXCEPTION 'Depreciation already posted for this period';
+  END IF;
+
+  -- Calculate depreciation
+  SELECT * INTO v_calc
+  FROM public.calculate_asset_depreciation(p_asset_id, p_period_start, p_period_end);
+
+  IF v_calc.depreciation_amount <= 0 THEN
+    RAISE EXCEPTION 'No depreciation to post (asset may be fully depreciated)';
+  END IF;
+
+  -- Check that accounts are set
+  IF v_asset.depreciation_expense_account_id IS NULL
+     OR v_asset.accumulated_depreciation_account_id IS NULL THEN
+    RAISE EXCEPTION 'Asset must have depreciation expense and accumulated depreciation accounts set';
+  END IF;
+
+  -- Generate entry number
+  SELECT 'DEP-' || TO_CHAR(p_period_end, 'YYYYMMDD') || '-' ||
+         LPAD(COALESCE(
+           (SELECT COUNT(*) + 1 FROM public.journal_entries
+            WHERE restaurant_id = v_asset.restaurant_id
+            AND entry_number LIKE 'DEP-' || TO_CHAR(p_period_end, 'YYYYMMDD') || '%')::TEXT,
+           '1'
+         ), 4, '0')
+  INTO v_entry_number;
+
+  -- Create journal entry
+  INSERT INTO public.journal_entries (
+    restaurant_id,
+    entry_number,
+    entry_date,
+    description,
+    reference_type,
+    reference_id,
+    total_debit,
+    total_credit,
+    created_by
+  ) VALUES (
+    v_asset.restaurant_id,
+    v_entry_number,
+    p_period_end,
+    'Depreciation: ' || v_asset.name || ' (' || TO_CHAR(p_period_start, 'Mon YYYY') || ' - ' || TO_CHAR(p_period_end, 'Mon YYYY') || ')',
+    'asset_depreciation',
+    p_asset_id,
+    v_calc.depreciation_amount,
+    v_calc.depreciation_amount,
+    v_user_id
+  ) RETURNING id INTO v_journal_entry_id;
+
+  -- Create journal entry lines
+  -- Debit: Depreciation Expense
+  INSERT INTO public.journal_entry_lines (
+    journal_entry_id,
+    account_id,
+    debit_amount,
+    credit_amount,
+    description
+  ) VALUES (
+    v_journal_entry_id,
+    v_asset.depreciation_expense_account_id,
+    v_calc.depreciation_amount,
+    0,
+    'Depreciation expense for ' || v_asset.name
+  );
+
+  -- Credit: Accumulated Depreciation
+  INSERT INTO public.journal_entry_lines (
+    journal_entry_id,
+    account_id,
+    debit_amount,
+    credit_amount,
+    description
+  ) VALUES (
+    v_journal_entry_id,
+    v_asset.accumulated_depreciation_account_id,
+    0,
+    v_calc.depreciation_amount,
+    'Accumulated depreciation for ' || v_asset.name
+  );
+
+  -- Record in depreciation schedule
+  INSERT INTO public.asset_depreciation_schedule (
+    asset_id,
+    restaurant_id,
+    period_start_date,
+    period_end_date,
+    depreciation_amount,
+    accumulated_after,
+    net_book_value,
+    journal_entry_id,
+    posted_by
+  ) VALUES (
+    p_asset_id,
+    v_asset.restaurant_id,
+    p_period_start,
+    p_period_end,
+    v_calc.depreciation_amount,
+    v_calc.new_accumulated,
+    v_calc.net_book_value,
+    v_journal_entry_id,
+    v_user_id
+  );
+
+  -- Update asset
+  UPDATE public.assets
+  SET
+    accumulated_depreciation = v_calc.new_accumulated,
+    last_depreciation_date = p_period_end,
+    status = CASE
+      WHEN v_calc.is_fully_depreciated THEN 'fully_depreciated'::asset_status_enum
+      ELSE status
+    END,
+    updated_at = NOW()
+  WHERE id = p_asset_id;
+
+  RETURN v_journal_entry_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_pass_through_totals(p_restaurant_id uuid, p_date_from date, p_date_to date)
+ RETURNS TABLE(adjustment_type text, total_amount numeric, transaction_count bigint)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+BEGIN
+  -- The SELECT policy of public.unified_sales permits each member.
+  IF (
+    public.is_server_call()
+    OR public.user_has_restaurant_access(p_restaurant_id)
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    us.adjustment_type::TEXT,
+    COALESCE(SUM(us.total_price), 0)::DECIMAL AS total_amount,
+    COUNT(*)::BIGINT AS transaction_count
+  FROM unified_sales us
+  WHERE us.restaurant_id = p_restaurant_id
+    AND us.sale_date >= p_date_from
+    AND us.sale_date <= p_date_to
+    AND us.adjustment_type IN ('tax', 'tip', 'service_charge', 'discount', 'fee')
+  GROUP BY us.adjustment_type;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_revenue_by_account(p_restaurant_id uuid, p_date_from date, p_date_to date)
+ RETURNS TABLE(account_id uuid, account_code text, account_name text, account_type text, account_subtype text, total_amount numeric, transaction_count bigint, is_categorized boolean)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+BEGIN
+  -- The SELECT policy of public.unified_sales permits each member.
+  IF (
+    public.is_server_call()
+    OR public.user_has_restaurant_access(p_restaurant_id)
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  -- Get categorized sales grouped by account
+  RETURN QUERY
+  SELECT
+    coa.id as account_id,
+    coa.account_code::TEXT,
+    coa.account_name::TEXT,
+    coa.account_type::TEXT,
+    coa.account_subtype::TEXT,
+    COALESCE(SUM(us.total_price), 0)::DECIMAL as total_amount,
+    COUNT(*)::BIGINT as transaction_count,
+    TRUE as is_categorized
+  FROM unified_sales us
+  INNER JOIN chart_of_accounts coa ON us.category_id = coa.id
+  WHERE us.restaurant_id = p_restaurant_id
+    AND us.sale_date >= p_date_from
+    AND us.sale_date <= p_date_to
+    AND us.adjustment_type IS NULL  -- Only regular sales, not adjustments
+    AND us.item_type = 'sale'       -- Only sale-type rows; excludes discount/tip/tax with NULL adjustment_type
+    AND us.is_categorized = TRUE
+    AND us.category_id IS NOT NULL
+    -- Exclude parent sales that have been split
+    AND NOT EXISTS (
+      SELECT 1 FROM unified_sales child
+      WHERE child.parent_sale_id = us.id
+    )
+  GROUP BY coa.id, coa.account_code, coa.account_name, coa.account_type, coa.account_subtype
+
+  UNION ALL
+
+  -- Get uncategorized sales total as a single row
+  SELECT
+    NULL::UUID as account_id,
+    'UNCATEGORIZED'::TEXT as account_code,
+    'Uncategorized Sales'::TEXT as account_name,
+    'revenue'::TEXT as account_type,
+    'uncategorized'::TEXT as account_subtype,
+    COALESCE(SUM(us.total_price), 0)::DECIMAL as total_amount,
+    COUNT(*)::BIGINT as transaction_count,
+    FALSE as is_categorized
+  FROM unified_sales us
+  WHERE us.restaurant_id = p_restaurant_id
+    AND us.sale_date >= p_date_from
+    AND us.sale_date <= p_date_to
+    AND us.adjustment_type IS NULL  -- Only regular sales
+    AND (us.is_categorized = FALSE OR us.category_id IS NULL)
+    AND LOWER(COALESCE(us.item_type, 'sale')) = 'sale'  -- Only sale items
+    -- Exclude parent sales that have been split
+    AND NOT EXISTS (
+      SELECT 1 FROM unified_sales child
+      WHERE child.parent_sale_id = us.id
+    )
+  GROUP BY 1,2,3,4,5
+  HAVING COUNT(*) > 0;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.aggregate_unified_sales_to_daily(p_restaurant_id uuid, p_date date)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_temp', 'public'
+AS $$
+DECLARE
+  v_gross numeric;
+  v_txn_count bigint;
+BEGIN
+  -- A trigger on unified_sales and the sales sync functions call this function.
+  IF (
+    public.is_server_call()
+    OR pg_trigger_depth() > 0
+    OR public.user_has_restaurant_access(p_restaurant_id)
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  -- Guard against NULL parameters
+  IF p_restaurant_id IS NULL OR p_date IS NULL THEN
+    RETURN;
+  END IF;
+
+  -- Aggregate once, round once (better for money math)
+  SELECT
+    ROUND(
+      COALESCE(SUM(COALESCE(us.total_price, us.unit_price * us.quantity, 0)), 0)
+    , 2) AS gross,
+    COUNT(DISTINCT us.external_order_id) AS txn
+  INTO v_gross, v_txn_count
+  FROM public.unified_sales us
+  WHERE us.restaurant_id = p_restaurant_id
+    AND us.sale_date::date = p_date
+    AND us.adjustment_type IS NULL;  -- Exclude pass-throughs
+
+  -- Upsert daily sales
+  INSERT INTO public.daily_sales (
+    restaurant_id, date, source, gross_revenue, discounts, comps, transaction_count
+  )
+  VALUES (
+    p_restaurant_id, p_date, 'unified_pos', v_gross, 0::numeric, 0::numeric, v_txn_count
+  )
+  ON CONFLICT (restaurant_id, date, source)
+  DO UPDATE SET
+    gross_revenue = EXCLUDED.gross_revenue,
+    discounts = EXCLUDED.discounts,
+    comps = EXCLUDED.comps,
+    transaction_count = EXCLUDED.transaction_count,
+    updated_at = now();
+
+  -- Trigger P&L recalculation
+  PERFORM public.calculate_daily_pnl(p_restaurant_id, p_date);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_uncovered_bank_patterns(p_restaurant_id uuid, p_limit integer DEFAULT 200)
+ RETURNS TABLE(description text, merchant_name text, normalized_payee text, typical_amount numeric, amount_range text, category_code text, category_name text, occurrence_count bigint, date_range text)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $$
+BEGIN
+  IF (
+    public.is_server_call()
+    OR public.user_has_capability(p_restaurant_id, 'view:transactions')
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN QUERY
+  WITH existing_rules AS (
+    -- Get all active bank transaction rules for this restaurant
+    SELECT
+      cr.description_pattern,
+      cr.description_match_type,
+      cr.supplier_id,
+      cr.amount_min,
+      cr.amount_max
+    FROM categorization_rules cr
+    WHERE cr.restaurant_id = p_restaurant_id
+      AND cr.applies_to IN ('bank_transactions', 'both')
+      AND cr.is_active = true
+  ),
+  aggregated_transactions AS (
+    SELECT
+      bt.description,
+      bt.merchant_name,
+      bt.normalized_payee,
+      ROUND(AVG(bt.amount)::numeric, 2) as typical_amount,
+      ROUND(MIN(bt.amount)::numeric, 2) as min_amount,
+      ROUND(MAX(bt.amount)::numeric, 2) as max_amount,
+      coa.account_code as category_code,
+      coa.account_name as category_name,
+      COUNT(*) as occurrence_count,
+      MIN(bt.transaction_date) as first_transaction,
+      MAX(bt.transaction_date) as last_transaction
+    FROM bank_transactions bt
+    LEFT JOIN chart_of_accounts coa ON bt.category_id = coa.id
+    WHERE bt.restaurant_id = p_restaurant_id
+      AND bt.is_categorized = true
+      AND bt.category_id IS NOT NULL
+      AND bt.transaction_date >= CURRENT_DATE - INTERVAL '12 months'
+    GROUP BY bt.description, bt.merchant_name, bt.normalized_payee,
+             coa.account_code, coa.account_name
+  )
+  SELECT
+    a.description,
+    a.merchant_name,
+    a.normalized_payee,
+    a.typical_amount,
+    '$' || a.min_amount::text || ' - $' || a.max_amount::text as amount_range,
+    a.category_code,
+    a.category_name,
+    a.occurrence_count,
+    a.first_transaction::text || ' to ' || a.last_transaction::text as date_range
+  FROM aggregated_transactions a
+  WHERE NOT EXISTS (
+    -- Exclude transactions that match existing rules
+    SELECT 1 FROM existing_rules r
+    WHERE (
+      (r.description_match_type = 'exact' AND LOWER(a.description) = LOWER(r.description_pattern))
+      OR (r.description_match_type = 'contains' AND LOWER(a.description) LIKE '%' || LOWER(r.description_pattern) || '%')
+      OR (r.description_match_type = 'starts_with' AND LOWER(a.description) LIKE LOWER(r.description_pattern) || '%')
+      OR (r.description_match_type = 'ends_with' AND LOWER(a.description) LIKE '%' || LOWER(r.description_pattern))
+      OR (
+        r.amount_min IS NOT NULL
+        AND r.amount_max IS NOT NULL
+        AND a.typical_amount >= r.amount_min
+        AND a.typical_amount <= r.amount_max
+      )
+    )
+  )
+  ORDER BY a.occurrence_count DESC
+  LIMIT p_limit;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_uncovered_pos_patterns(p_restaurant_id uuid, p_limit integer DEFAULT 200)
+ RETURNS TABLE(item_name text, pos_category text, typical_price numeric, category_code text, category_name text, occurrence_count bigint, date_range text)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $$
+BEGIN
+  IF (
+    public.is_server_call()
+    OR public.user_has_capability(p_restaurant_id, 'view:pos_sales')
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN QUERY
+  WITH existing_rules AS (
+    -- Get all active POS rules for this restaurant
+    SELECT
+      cr.item_name_pattern,
+      cr.item_name_match_type,
+      cr.pos_category as rule_pos_category
+    FROM categorization_rules cr
+    WHERE cr.restaurant_id = p_restaurant_id
+      AND cr.applies_to IN ('pos_sales', 'both')
+      AND cr.is_active = true
+  ),
+  aggregated_sales AS (
+    SELECT
+      us.item_name,
+      us.pos_category,
+      ROUND(us.total_price::numeric, 2) as typical_price,
+      coa.account_code as category_code,
+      coa.account_name as category_name,
+      COUNT(*) as occurrence_count,
+      MIN(us.sale_date) as first_sale,
+      MAX(us.sale_date) as last_sale
+    FROM unified_sales us
+    LEFT JOIN chart_of_accounts coa ON us.category_id = coa.id
+    WHERE us.restaurant_id = p_restaurant_id
+      AND us.is_categorized = true
+      AND us.category_id IS NOT NULL
+      AND us.sale_date >= CURRENT_DATE - INTERVAL '12 months'
+    GROUP BY us.item_name, us.pos_category, ROUND(us.total_price::numeric, 2),
+             coa.account_code, coa.account_name
+  )
+  SELECT
+    a.item_name,
+    a.pos_category,
+    a.typical_price,
+    a.category_code,
+    a.category_name,
+    a.occurrence_count,
+    a.first_sale::text || ' to ' || a.last_sale::text as date_range
+  FROM aggregated_sales a
+  WHERE NOT EXISTS (
+    -- Exclude items that match existing rules
+    SELECT 1 FROM existing_rules r
+    WHERE (
+      (r.item_name_match_type = 'exact' AND LOWER(a.item_name) = LOWER(r.item_name_pattern))
+      OR (r.item_name_match_type = 'contains' AND LOWER(a.item_name) LIKE '%' || LOWER(r.item_name_pattern) || '%')
+      OR (r.item_name_match_type = 'starts_with' AND LOWER(a.item_name) LIKE LOWER(r.item_name_pattern) || '%')
+      OR (r.item_name_match_type = 'ends_with' AND LOWER(a.item_name) LIKE '%' || LOWER(r.item_name_pattern))
+      OR (r.rule_pos_category IS NOT NULL AND LOWER(a.pos_category) = LOWER(r.rule_pos_category))
+    )
+  )
+  ORDER BY a.occurrence_count DESC
+  LIMIT p_limit;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.sync_clover_to_unified_sales(p_restaurant_id uuid)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+DECLARE
+  synced_count INTEGER := 0;
+  v_restaurant_timezone TEXT;
+BEGIN
+  -- The POS Sales page starts this sync.
+  IF (
+    public.is_server_call()
+    OR public.user_has_capability(p_restaurant_id, 'view:pos_sales')
+    OR public.user_has_capability(p_restaurant_id, 'view:integrations')
+    OR public.user_has_capability(p_restaurant_id, 'edit:transactions')
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  -- Get restaurant timezone
+  SELECT timezone INTO v_restaurant_timezone
+  FROM restaurants
+  WHERE id = p_restaurant_id;
+
+  v_restaurant_timezone := COALESCE(v_restaurant_timezone, 'America/Chicago');
+
+  -- Insert with ON CONFLICT matching the partial unique index
+  INSERT INTO unified_sales (
+    restaurant_id,
+    pos_system,
+    external_order_id,
+    external_item_id,
+    item_name,
+    quantity,
+    unit_price,
+    total_price,
+    sale_date,
+    sale_time,
+    pos_category,
+    raw_data,
+    parent_sale_id
+  )
+  SELECT
+    co.restaurant_id,
+    'clover' as pos_system,
+    co.order_id as external_order_id,
+    cli.line_item_id as external_item_id,
+    COALESCE(cli.name, 'Unknown Item') as item_name,
+    COALESCE(cli.unit_quantity, 1) as quantity,
+    cli.price as unit_price,
+    cli.price * COALESCE(cli.unit_quantity, 1) as total_price,
+    co.service_date as sale_date,
+    (co.closed_time AT TIME ZONE v_restaurant_timezone)::time as sale_time,
+    cli.category_id as pos_category,
+    jsonb_build_object(
+      'clover_order', co.raw_json,
+      'clover_line_item', cli.raw_json
+    ) as raw_data,
+    NULL as parent_sale_id
+  FROM clover_orders co
+  JOIN clover_order_line_items cli
+    ON co.order_id = cli.order_id
+    AND co.restaurant_id = cli.restaurant_id
+  WHERE co.restaurant_id = p_restaurant_id
+    AND co.state = 'locked'
+    AND co.service_date IS NOT NULL
+    AND co.closed_time IS NOT NULL
+    AND cli.is_revenue = true
+  ON CONFLICT (restaurant_id, pos_system, external_order_id, external_item_id)
+    WHERE parent_sale_id IS NULL
+  DO NOTHING;
+
+  GET DIAGNOSTICS synced_count = ROW_COUNT;
+  RETURN synced_count;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.sync_square_to_unified_sales(p_restaurant_id uuid)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+DECLARE
+  synced_count INTEGER := 0;
+  adjustment_count INTEGER := 0;
+  v_restaurant_timezone TEXT;
+BEGIN
+  -- The POS Sales page starts this sync.
+  IF (
+    public.is_server_call()
+    OR public.user_has_capability(p_restaurant_id, 'view:pos_sales')
+    OR public.user_has_capability(p_restaurant_id, 'view:integrations')
+    OR public.user_has_capability(p_restaurant_id, 'edit:transactions')
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Not authorized for this restaurant' USING ERRCODE = '42501';
+  END IF;
+
+  -- Get restaurant timezone
+  SELECT timezone INTO v_restaurant_timezone
+  FROM restaurants
+  WHERE id = p_restaurant_id;
+
+  v_restaurant_timezone := COALESCE(v_restaurant_timezone, 'America/Chicago');
+
+  -- Sync line items (revenue items - EXCLUDING TAX)
+  -- Use gross_sales_money (pre-tax amount) instead of total_money (includes tax)
+  INSERT INTO unified_sales (
+    restaurant_id,
+    pos_system,
+    external_order_id,
+    external_item_id,
+    item_name,
+    quantity,
+    unit_price,
+    total_price,
+    sale_date,
+    sale_time,
+    pos_category,
+    raw_data,
+    parent_sale_id,
+    adjustment_type
+  )
+  SELECT
+    so.restaurant_id,
+    'square' as pos_system,
+    so.order_id as external_order_id,
+    soli.uid as external_item_id,
+    COALESCE(soli.name, 'Unknown Item') as item_name,
+    COALESCE(soli.quantity, 1) as quantity,
+    soli.base_price_money as unit_price,
+    -- Use gross_sales_money from line item (excludes tax, discounts, modifiers already applied)
+    -- This is the REVENUE amount, not the total collected
+    COALESCE(
+      ((soli.raw_json->>'gross_sales_money')::jsonb->>'amount')::numeric / 100.0,
+      soli.total_money
+    ) as total_price,
+    so.service_date as sale_date,
+    (so.closed_at AT TIME ZONE v_restaurant_timezone)::time as sale_time,
+    soli.category_id as pos_category,
+    jsonb_build_object(
+      'square_order', so.raw_json,
+      'square_line_item', soli.raw_json
+    ) as raw_data,
+    NULL as parent_sale_id,
+    NULL as adjustment_type  -- NULL for regular revenue items
+  FROM square_orders so
+  JOIN square_order_line_items soli
+    ON so.order_id = soli.order_id
+    AND so.restaurant_id = soli.restaurant_id
+  WHERE so.restaurant_id = p_restaurant_id
+    AND so.state = 'COMPLETED'
+    AND so.service_date IS NOT NULL
+    AND so.closed_at IS NOT NULL
+  ON CONFLICT (restaurant_id, pos_system, external_order_id, external_item_id)
+    WHERE parent_sale_id IS NULL
+  DO UPDATE SET
+    total_price = EXCLUDED.total_price,
+    unit_price = EXCLUDED.unit_price,
+    quantity = EXCLUDED.quantity,
+    sale_date = EXCLUDED.sale_date,
+    sale_time = EXCLUDED.sale_time,
+    raw_data = EXCLUDED.raw_data;
+
+  GET DIAGNOSTICS synced_count = ROW_COUNT;
+
+  -- Sync tax adjustments
+  -- Use unique constraint on (restaurant_id, pos_system, external_order_id, external_item_id)
+  INSERT INTO unified_sales (
+    restaurant_id,
+    pos_system,
+    external_order_id,
+    external_item_id,
+    item_name,
+    item_type,
+    adjustment_type,
+    quantity,
+    total_price,
+    sale_date,
+    sale_time,
+    raw_data
+  )
+  SELECT
+    so.restaurant_id,
+    'square' as pos_system,
+    so.order_id as external_order_id,
+    so.order_id || '_tax' as external_item_id,  -- Unique ID for tax adjustment
+    'Sales Tax' as item_name,
+    'tax' as item_type,
+    'tax' as adjustment_type,
+    1 as quantity,
+    so.total_tax_money as total_price,
+    so.service_date as sale_date,
+    (so.closed_at AT TIME ZONE v_restaurant_timezone)::time as sale_time,
+    jsonb_build_object(
+      'total_tax_money', (so.raw_json->'total_tax_money'),
+      'taxes', (so.raw_json->'taxes')
+    ) as raw_data
+  FROM square_orders so
+  WHERE so.restaurant_id = p_restaurant_id
+    AND so.state = 'COMPLETED'
+    AND so.service_date IS NOT NULL
+    AND so.closed_at IS NOT NULL
+    AND so.total_tax_money > 0
+  ON CONFLICT (restaurant_id, pos_system, external_order_id, external_item_id)
+    WHERE parent_sale_id IS NULL
+  DO UPDATE SET
+    total_price = EXCLUDED.total_price,
+    sale_date = EXCLUDED.sale_date,
+    sale_time = EXCLUDED.sale_time,
+    raw_data = EXCLUDED.raw_data;
+
+  GET DIAGNOSTICS adjustment_count = ROW_COUNT;
+
+  -- Sync tip adjustments
+  INSERT INTO unified_sales (
+    restaurant_id,
+    pos_system,
+    external_order_id,
+    external_item_id,
+    item_name,
+    item_type,
+    adjustment_type,
+    quantity,
+    total_price,
+    sale_date,
+    sale_time,
+    raw_data
+  )
+  SELECT
+    so.restaurant_id,
+    'square' as pos_system,
+    so.order_id as external_order_id,
+    so.order_id || '_tip' as external_item_id,  -- Unique ID for tip adjustment
+    'Tips' as item_name,
+    'tip' as item_type,
+    'tip' as adjustment_type,
+    1 as quantity,
+    so.total_tip_money as total_price,
+    so.service_date as sale_date,
+    (so.closed_at AT TIME ZONE v_restaurant_timezone)::time as sale_time,
+    jsonb_build_object(
+      'total_tip_money', (so.raw_json->'total_tip_money')
+    ) as raw_data
+  FROM square_orders so
+  WHERE so.restaurant_id = p_restaurant_id
+    AND so.state = 'COMPLETED'
+    AND so.service_date IS NOT NULL
+    AND so.closed_at IS NOT NULL
+    AND so.total_tip_money > 0
+  ON CONFLICT (restaurant_id, pos_system, external_order_id, external_item_id)
+    WHERE parent_sale_id IS NULL
+  DO UPDATE SET
+    total_price = EXCLUDED.total_price,
+    sale_date = EXCLUDED.sale_date,
+    sale_time = EXCLUDED.sale_time,
+    raw_data = EXCLUDED.raw_data;
+
+  -- Sync service charge adjustments
+  INSERT INTO unified_sales (
+    restaurant_id,
+    pos_system,
+    external_order_id,
+    external_item_id,
+    item_name,
+    item_type,
+    adjustment_type,
+    quantity,
+    total_price,
+    sale_date,
+    sale_time,
+    raw_data
+  )
+  SELECT
+    so.restaurant_id,
+    'square' as pos_system,
+    so.order_id as external_order_id,
+    so.order_id || '_service_charge' as external_item_id,  -- Unique ID
+    'Service Charge' as item_name,
+    'service_charge' as item_type,
+    'service_charge' as adjustment_type,
+    1 as quantity,
+    so.total_service_charge_money as total_price,
+    so.service_date as sale_date,
+    (so.closed_at AT TIME ZONE v_restaurant_timezone)::time as sale_time,
+    jsonb_build_object(
+      'total_service_charge_money', (so.raw_json->'total_service_charge_money')
+    ) as raw_data
+  FROM square_orders so
+  WHERE so.restaurant_id = p_restaurant_id
+    AND so.state = 'COMPLETED'
+    AND so.service_date IS NOT NULL
+    AND so.closed_at IS NOT NULL
+    AND so.total_service_charge_money > 0
+  ON CONFLICT (restaurant_id, pos_system, external_order_id, external_item_id)
+    WHERE parent_sale_id IS NULL
+  DO UPDATE SET
+    total_price = EXCLUDED.total_price,
+    sale_date = EXCLUDED.sale_date,
+    sale_time = EXCLUDED.sale_time,
+    raw_data = EXCLUDED.raw_data;
+
+  -- Sync discount adjustments (negative amount)
+  INSERT INTO unified_sales (
+    restaurant_id,
+    pos_system,
+    external_order_id,
+    external_item_id,
+    item_name,
+    item_type,
+    adjustment_type,
+    quantity,
+    total_price,
+    sale_date,
+    sale_time,
+    raw_data
+  )
+  SELECT
+    so.restaurant_id,
+    'square' as pos_system,
+    so.order_id as external_order_id,
+    so.order_id || '_discount' as external_item_id,  -- Unique ID
+    'Discount' as item_name,
+    'discount' as item_type,
+    'discount' as adjustment_type,
+    1 as quantity,
+    -so.total_discount_money as total_price,  -- negative for discounts
+    so.service_date as sale_date,
+    (so.closed_at AT TIME ZONE v_restaurant_timezone)::time as sale_time,
+    jsonb_build_object(
+      'total_discount_money', (so.raw_json->'total_discount_money')
+    ) as raw_data
+  FROM square_orders so
+  WHERE so.restaurant_id = p_restaurant_id
+    AND so.state = 'COMPLETED'
+    AND so.service_date IS NOT NULL
+    AND so.closed_at IS NOT NULL
+    AND so.total_discount_money > 0
+  ON CONFLICT (restaurant_id, pos_system, external_order_id, external_item_id)
+    WHERE parent_sale_id IS NULL
+  DO UPDATE SET
+    total_price = EXCLUDED.total_price,
+    sale_date = EXCLUDED.sale_date,
+    sale_time = EXCLUDED.sale_time,
+    raw_data = EXCLUDED.raw_data;
+
+  RETURN synced_count + adjustment_count;
+END;
+$$;
+
+-- --------------------------------------------------------------------------
 -- Execute grants. CREATE OR REPLACE keeps the old grants, so each change is
 -- explicit. PUBLIC and anon have separate grants, so each REVOKE names the two.
 -- --------------------------------------------------------------------------
@@ -1546,7 +3506,8 @@ REVOKE EXECUTE ON FUNCTION public.trigger_square_periodic_sync() FROM PUBLIC, an
 GRANT EXECUTE ON FUNCTION public.trigger_square_periodic_sync() TO service_role;
 
 -- --------------------------------------------------------------------------
--- The older functions need a signed-in user. Only the grants change here.
+-- The older functions need a signed-in user, or they are for the server only.
+-- Only the grants change here.
 -- --------------------------------------------------------------------------
 REVOKE EXECUTE ON FUNCTION public.aggregate_unified_sales_to_daily(uuid,date) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.aggregate_unified_sales_to_daily(uuid,date) TO authenticated, service_role;
@@ -1582,20 +3543,10 @@ REVOKE EXECUTE ON FUNCTION public.split_pos_sale(uuid,jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.split_pos_sale(uuid,jsonb) TO authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.sync_clover_to_unified_sales(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.sync_clover_to_unified_sales(uuid) TO authenticated, service_role;
-REVOKE EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid) TO authenticated, service_role;
-REVOKE EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid,date,date) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid,date,date) TO authenticated, service_role;
-REVOKE EXECUTE ON FUNCTION public.sync_shift4_to_unified_sales(uuid) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.sync_shift4_to_unified_sales(uuid) TO authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.sync_square_to_unified_sales(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.sync_square_to_unified_sales(uuid) TO authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.sync_toast_to_unified_sales(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.sync_toast_to_unified_sales(uuid) TO authenticated, service_role;
-REVOKE EXECUTE ON FUNCTION public.sync_toast_to_unified_sales(uuid,date,date) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.sync_toast_to_unified_sales(uuid,date,date) TO authenticated, service_role;
-REVOKE EXECUTE ON FUNCTION public.verify_employee_pin(uuid,text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.verify_employee_pin(uuid,text) TO authenticated, service_role;
 
 -- The server only: an edge function with the service role, a trigger or another
 -- SECURITY DEFINER function calls these functions.
@@ -1619,3 +3570,13 @@ REVOKE EXECUTE ON FUNCTION public.toast_sync_financial_breakdown(text,uuid) FROM
 GRANT EXECUTE ON FUNCTION public.toast_sync_financial_breakdown(text,uuid) TO service_role;
 REVOKE EXECUTE ON FUNCTION public.log_security_event(text,uuid,jsonb,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.log_security_event(text,uuid,jsonb,text) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.sync_shift4_to_unified_sales(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.sync_shift4_to_unified_sales(uuid) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid,date,date) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.sync_focus_transactions_to_unified_sales(uuid,date,date) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.sync_toast_to_unified_sales(uuid,date,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sync_toast_to_unified_sales(uuid,date,date) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.verify_employee_pin(uuid,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.verify_employee_pin(uuid,text) TO service_role;

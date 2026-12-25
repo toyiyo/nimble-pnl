@@ -52,6 +52,14 @@ table check the sale, so the function accepts a call from a trigger.
 `suggest_supplier_for_payee` accepts each member because the SELECT policy of
 `public.suppliers` does the same.
 
+## Financial functions
+
+Each function that a signed-in user can call checks the restaurant. The right is
+the capability of the page that starts it, or of the related RLS policy. A
+function that gets the id of a row reads the restaurant of the row first. An id
+that does not exist gives the same error. `can_use_books()` holds the right for
+the rebuild and the read of the account balances.
+
 ## Execute grants
 
 The older functions need a signed-in user. The last section of the migration

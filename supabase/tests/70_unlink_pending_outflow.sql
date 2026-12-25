@@ -220,6 +220,8 @@ INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_tran
    '00000000-0000-0000-0000-000000070010'::uuid, 'txn-unlink-stale-91',
    (CURRENT_DATE - 89)::timestamptz + interval '12 hours', -571.00, 'STALE 91 CO', NULL, 'posted', false, false, false, false);
 
+-- The internal function is for the server only.
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
 SELECT * FROM auto_link_pending_outflows_internal('00000000-0000-0000-0000-000000070000'::uuid);
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000070090","role":"authenticated"}', true);

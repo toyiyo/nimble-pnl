@@ -54,7 +54,7 @@ export function invalidateLedger(queryClient: QueryClient): void {
     'journal-entries', 'recurring-entries', 'ledger-occurrences', 'opening-balance', 'opening-overlap', 'ledger-history',
     'chart-of-accounts', 'balance-sheet', 'income-statement', 'trial-balance', 'cash-flow', 'reconciliation-boundary', 'reconciliation-check',
   ]) {
-    queryClient.invalidateQueries({ queryKey: [key] });
+    void queryClient.invalidateQueries({ queryKey: [key] });
   }
 }
 

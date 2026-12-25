@@ -463,7 +463,7 @@ export function useCategorizeTransaction() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
       queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
-      queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
+      void queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
       queryClient.invalidateQueries({ queryKey: ['pending-outflows'] });
       toast({
         title: "Transaction categorized",

@@ -172,8 +172,8 @@ function useLedgerMutation<TInput, TResult>(
     mutationFn: run,
     onSuccess: (_result, input) => {
       if (!isWrite(input)) return;
-      queryClient.invalidateQueries({ queryKey: rootKey(restaurantId) });
-      for (const key of STALE_AFTER_WRITE) queryClient.invalidateQueries({ queryKey: [key] });
+      void queryClient.invalidateQueries({ queryKey: rootKey(restaurantId) });
+      for (const key of STALE_AFTER_WRITE) void queryClient.invalidateQueries({ queryKey: [key] });
     },
   });
 }

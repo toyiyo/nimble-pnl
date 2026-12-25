@@ -187,7 +187,7 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
     },
     onError: (error: Error, { id }) => {
       onError(error);
-      queryClient.invalidateQueries({ queryKey: ['reconciliation', id] });
+      void queryClient.invalidateQueries({ queryKey: ['reconciliation', id] });
     },
   });
 
@@ -197,13 +197,13 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
       if (error) throw error;
     },
     onSuccess: (_, id) => {
-      refresh(id);
+      void refresh(id);
       // The finish posts the interest and the fee, and marks the bank rows.
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
+      void queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
     },
     // The ledger can change during the work, so load the new difference.
-    onError: (error: Error, id) => { onError(error); refresh(id); },
+    onError: (error: Error, id) => { onError(error); void refresh(id); },
   });
 
   const cancel = useMutation({
@@ -213,7 +213,7 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
     },
     onSuccess: (_, id) => {
       queryClient.removeQueries({ queryKey: ['reconciliation', id] });
-      refresh();
+      void refresh();
     },
     onError,
   });
@@ -225,9 +225,9 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
     },
     onSuccess: (_, { id }) => {
       toast.success('The reconciliation is undone');
-      refresh(id);
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
+      void refresh(id);
+      void queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
     },
     onError,
   });
@@ -253,7 +253,7 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
     },
     onSuccess: () => {
       toast.success('The old marks are cleared');
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
     },
     onError,
     // An error can mean that the list changed after the preview.

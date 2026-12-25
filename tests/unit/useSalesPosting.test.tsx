@@ -7,7 +7,10 @@ const { rpc, from, toast } = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), to
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc, from } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 
-import { usePosSalesDays, useSalesPostingActions } from '@/hooks/useSalesPosting';
+import {
+  useCardDepositsToCheck, useDepositsCategorizedAsSales, useGiftCardAccountPreview, useImportCheck, usePosSalesDays, usePosTenderNames,
+  useSalesPostingAccounts, useSalesPostingActions, useSalesPostingSettings, useSalesPostingSources,
+} from '@/hooks/useSalesPosting';
 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -105,5 +108,95 @@ describe('useSalesPostingActions', () => {
     act(() => result.current.confirmDepositMatch.mutate('t1'));
     await waitFor(() => expect(result.current.confirmDepositMatch.data).toBe('posted'));
     expect(rpc).toHaveBeenCalledWith('confirm_card_deposit_match', { p_restaurant_id: 'r1', p_transaction_id: 't1' });
+  });
+});
+
+describe('the reads of the sales posting page', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const READS = [
+    ['suggest_sales_posting_accounts', useSalesPostingAccounts],
+    ['get_pos_tender_names', usePosTenderNames],
+    ['get_deposits_categorized_as_sales', useDepositsCategorizedAsSales],
+    ['get_card_deposits_to_check', useCardDepositsToCheck],
+    ['get_sales_posting_sources', useSalesPostingSources],
+  ] as const;
+
+  it.each(READS)('%s reads the rows of one restaurant', async (name, useRead) => {
+    rpc.mockResolvedValue({ data: [{ id: 'x' }], error: null });
+    const { result } = renderHook(() => useRead('r1'), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual([{ id: 'x' }]));
+    expect(rpc).toHaveBeenCalledWith(name, { p_restaurant_id: 'r1' });
+  });
+
+  it.each(READS)('%s shows its error, and does not read with no restaurant', async (_name, useRead) => {
+    rpc.mockResolvedValue({ data: null, error: new Error('no read') });
+    renderHook(() => useRead(null), { wrapper });
+    expect(rpc).not.toHaveBeenCalled();
+    const { result } = renderHook(() => useRead('r1'), { wrapper });
+    await waitFor(() => expect(result.current.error?.message).toBe('no read'));
+  });
+
+  it('the settings are null before the owner sets a start date', async () => {
+    const eq = vi.fn(() => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }));
+    from.mockReturnValue({ select: () => ({ eq }) });
+    const { result } = renderHook(() => useSalesPostingSettings('r1'), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toBeNull();
+    expect(eq).toHaveBeenCalledWith('restaurant_id', 'r1');
+  });
+
+  it('the gift card preview never confirms', async () => {
+    rpc.mockResolvedValue({ data: { accounts: 1, preview_token: 't' }, error: null });
+    const { result } = renderHook(() => useGiftCardAccountPreview('r1', true), { wrapper });
+    await waitFor(() => expect(result.current.data?.preview_token).toBe('t'));
+    expect(rpc.mock.calls).toEqual([['retire_gift_card_redemption_account', { p_restaurant_id: 'r1', p_confirm: false }]]);
+  });
+
+  it.each([
+    ['checks', { data: null, error: new Error('no checks') }, { data: [], error: null }],
+    ['refunds', { data: [], error: null }, { data: null, error: new Error('no refunds') }],
+  ])('the import check shows the error of the %s read', async (name, checks, refunds) => {
+    rpc.mockImplementation((fn: string) => (fn === 'get_focus_repeated_checks'
+      ? { or: () => ({ limit: () => Promise.resolve(checks) }) }
+      : { limit: () => Promise.resolve(refunds) }));
+    const { result } = renderHook(() => useImportCheck('r1', '2026-03-01', '2026-03-31', true), { wrapper });
+    await waitFor(() => expect(result.current.error?.message).toBe(`no ${name}`));
+  });
+});
+
+describe('the writes of the sales posting page', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  type Actions = ReturnType<typeof useSalesPostingActions>;
+  const WRITES: [string, (a: Actions) => Promise<unknown>, object][] = [
+    ['save_sales_posting_settings', (a) => a.saveSettings.mutateAsync({ start_date: '2026-03-01', difference_limit: 5 }),
+      { p_start_date: '2026-03-01', p_difference_limit: 5 }],
+    ['save_sales_posting_source', (a) => a.saveSource.mutateAsync({ pos_source: 'toast', is_on: true }),
+      { p_pos_source: 'toast', p_is_on: true }],
+    ['add_sales_posting_account', (a) => a.addAccount.mutateAsync({ role: 'sales', qualifier: 'food' }),
+      { p_role: 'sales', p_qualifier: 'food' }],
+    ['save_pos_tender_kind', (a) => a.saveTenderKind.mutateAsync({ pos_source: 'toast', tender_name: 'VISA', kind: 'card' }),
+      { p_pos_source: 'toast', p_tender_name: 'VISA', p_kind: 'card' }],
+    ['post_pos_sales_days', (a) => a.postDays.mutateAsync({ start: '2026-03-01', end: '2026-03-31' }),
+      { p_start: '2026-03-01', p_end: '2026-03-31' }],
+    ['approve_pos_sales_day', (a) => a.approveDay.mutateAsync({ sale_date: '2026-03-04', pos_source: 'toast', difference: 2 }),
+      { p_sale_date: '2026-03-04', p_pos_source: 'toast', p_difference: 2 }],
+    ['accept_added_sales', (a) => a.acceptAddedSales.mutateAsync({ sale_date: '2026-03-04', pos_source: 'toast' }),
+      { p_sale_date: '2026-03-04', p_pos_source: 'toast' }],
+    ['retire_gift_card_redemption_account', (a) => a.retireGiftCardAccount.mutateAsync('token'),
+      { p_confirm: true, p_preview_token: 'token' }],
+    ['confirm_card_deposit_match', (a) => a.confirmDepositMatch.mutateAsync('t1'), { p_transaction_id: 't1' }],
+    ['post_card_deposits', (a) => a.postDeposits.mutateAsync(['t1', 't2']), { p_transaction_ids: ['t1', 't2'] }],
+  ];
+
+  it.each(WRITES)('%s sends its values, and a refusal shows a message', async (name, write, args) => {
+    rpc.mockResolvedValueOnce({ data: 1, error: null }).mockResolvedValueOnce({ data: null, error: new Error('month is closed') });
+    const { result } = renderHook(() => useSalesPostingActions('r1'), { wrapper });
+    await act(async () => { await write(result.current); });
+    expect(rpc).toHaveBeenCalledWith(name, { p_restaurant_id: 'r1', ...args });
+    expect(toast).not.toHaveBeenCalled();
+    await act(async () => { await expect(write(result.current)).rejects.toThrow('month is closed'); });
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: 'month is closed', variant: 'destructive' }));
   });
 });

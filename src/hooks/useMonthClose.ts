@@ -45,8 +45,8 @@ export function useMonthCloseMutations(restaurantId: string | undefined) {
   const queryClient = useQueryClient();
   // An error can mean that the checklist or the months changed.
   const onSettled = () => {
-    queryClient.invalidateQueries({ queryKey: ['close-months', restaurantId] });
-    queryClient.invalidateQueries({ queryKey: ['close-checklist', restaurantId] });
+    void queryClient.invalidateQueries({ queryKey: ['close-months', restaurantId] });
+    void queryClient.invalidateQueries({ queryKey: ['close-checklist', restaurantId] });
   };
   const onError = (error: Error) => { toast.error(error.message); };
 

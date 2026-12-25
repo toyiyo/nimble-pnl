@@ -12,7 +12,7 @@ const ROOT = resolve(process.cwd(), 'supabase/functions');
 const MANAGER = /\[\s*(['"])owner\1,\s*(['"])manager\2\s*\]/;
 const OWNER = /role\s*!==\s*(['"])owner\1/;
 const FOCUS = /FOCUS_ALLOWED_ROLES = new Set\(\['owner', 'manager'\]\)/;
-const caller = (capabilities: string) => new RegExp(`checkCaller\\(\\{[\\s\\S]*?capabilities: ${capabilities.replace(/[[\]]/g, '\\$&')}`);
+const caller = (capabilities: string) => new RegExp(`checkCaller\\(\\{[\\s\\S]*?capabilities: ${capabilities.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
 
 type Kind =
   | 'books'      // writes the books or POS data for a user: a role or a capability that a view-only user does not have

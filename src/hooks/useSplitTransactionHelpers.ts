@@ -27,7 +27,7 @@ export const invalidateSplitQueries = (queryClient: QueryClient) => {
   queryClient.invalidateQueries({ queryKey: ['pos-sales-splits'] });
   queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
   queryClient.invalidateQueries({ queryKey: ['bank-transactions-split'] });
-  queryClient.invalidateQueries({ queryKey: ['bank-transaction-splits'] });
-  queryClient.invalidateQueries({ queryKey: ['ledger-segments'] });
+  void queryClient.invalidateQueries({ queryKey: ['bank-transaction-splits'] });
+  void queryClient.invalidateQueries({ queryKey: ['ledger-segments'] });
   queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
 };

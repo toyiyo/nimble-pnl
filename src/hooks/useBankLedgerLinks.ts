@@ -86,7 +86,7 @@ export function useLinkBankLedgerAccount() {
       return data as unknown as LinkBankResult;
     },
     onSuccess: () => {
-      invalidateBankLedgerQueries(queryClient);
+      void invalidateBankLedgerQueries(queryClient);
       toast.success('Bank account linked');
     },
     onError: (error: Error) => toast.error('The bank account did not link', { description: error.message }),

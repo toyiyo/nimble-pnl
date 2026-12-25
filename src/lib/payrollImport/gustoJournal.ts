@@ -61,7 +61,7 @@ const FIELDS = Object.keys(GUSTO_COLUMNS) as Field[];
 const NO_DEPARTMENT = 'No department';
 
 /** The words of a name in one fixed order. The server uses the same rule. */
-const nameWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort();
+const nameWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort((a, b) => a.localeCompare(b));
 
 /** All words of a name are in the label. One word, for example "Cook", needs an equal label. */
 const hasName = (label: string[], name: string[]) =>

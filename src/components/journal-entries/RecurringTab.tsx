@@ -32,7 +32,7 @@ export function RecurringTab({ restaurantId, today, canEdit, isOwner }: Readonly
 
   const error = templates.error ?? waiting.error;
   if (error) {
-    return <LoadError error={error} onRetry={() => { templates.refetch(); waiting.refetch(); }} />;
+    return <LoadError error={error} onRetry={() => { void templates.refetch(); void waiting.refetch(); }} />;
   }
   if (!templates.data || !waiting.data) return <LoadingRows />;
 

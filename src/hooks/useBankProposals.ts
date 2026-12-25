@@ -21,7 +21,7 @@ function useProposalAction<Args>(run: (args: Args) => PromiseLike<{ error: { mes
     onError: (error: Error) => toast.error(error.message),
     // A refused action often means that the screen is old. Load it again.
     onSettled: () => {
-      for (const key of CHANGED_QUERIES) queryClient.invalidateQueries({ queryKey: [key] });
+      for (const key of CHANGED_QUERIES) void queryClient.invalidateQueries({ queryKey: [key] });
     },
   });
 }

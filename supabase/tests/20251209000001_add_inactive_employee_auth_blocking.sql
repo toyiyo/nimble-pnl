@@ -205,38 +205,38 @@ SELECT ok(
   'Audit log should be created when inactive employee attempts PIN verification'
 );
 
--- Test 13: verify_employee_pin audit log in anon mode (kiosk) should handle NULL auth.uid()
--- Reset to anon role
+-- Test 13: verify_employee_pin audit log for a server call should handle NULL auth.uid()
+-- Change to the service role
 RESET request.jwt.claims;
 RESET request.jwt.claim.sub;
 RESET request.jwt.claim.role;
-SET LOCAL role TO 'anon';
+SET LOCAL role TO 'service_role';
 
 -- Clear audit log
 DELETE FROM auth_audit_log WHERE employee_id = '00000000-0000-0000-0000-000000000407'::uuid;
 
--- Call function as anon (this should NOT create audit log entry due to NULL guard)
+-- Call function as the server (this should NOT create audit log entry due to NULL guard)
 SELECT * FROM verify_employee_pin('00000000-0000-0000-0000-000000000401'::uuid, '5678');
 
 -- Verify function still blocks but doesn't crash
 SELECT results_eq(
   $$SELECT is_valid FROM verify_employee_pin('00000000-0000-0000-0000-000000000401'::uuid, '5678')$$,
   $$VALUES (false)$$,
-  'Anon role should still block inactive employee PIN'
+  'A server call should still block inactive employee PIN'
 );
 
--- Test 14: Anon role should not create audit log (due to NULL auth.uid() guard)
+-- Test 14: A server call should not create audit log (due to NULL auth.uid() guard)
 SELECT is(
   (SELECT COUNT(*) FROM auth_audit_log WHERE employee_id = '00000000-0000-0000-0000-000000000407'::uuid)::integer,
   0,
-  'Anon role (kiosk mode) should not create audit log when auth.uid() is NULL'
+  'A server call should not create audit log when auth.uid() is NULL'
 );
 
--- Test 15: Anon role can verify active employee PIN (kiosk mode allows active employees)
+-- Test 15: A server call can verify the PIN of an active employee
 SELECT results_eq(
   $$SELECT is_valid FROM verify_employee_pin('00000000-0000-0000-0000-000000000401'::uuid, '1234')$$,
   $$VALUES (true)$$,
-  'Anon role (kiosk mode) should allow active employee PIN verification'
+  'A server call should allow active employee PIN verification'
 );
 
 -- Reset to authenticated for remaining tests

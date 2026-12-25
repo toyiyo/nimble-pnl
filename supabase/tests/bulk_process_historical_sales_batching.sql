@@ -80,7 +80,7 @@ SELECT throws_ok(
     'b0000000-0000-0000-0000-000000000001'::uuid, '2026-01-01'::date, '2026-01-10'::date,
     500, NULL, NULL, NULL
   ) $sql$,
-  'P0001',
+  '42501',
   'Not authorized for this restaurant',
   'outsider without a user_restaurants row is rejected'
 );

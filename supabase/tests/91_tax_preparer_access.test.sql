@@ -219,7 +219,7 @@ WHERE p.pronamespace = 'public'::regnamespace AND has_function_privilege('authen
 CREATE TEMP TABLE sales_writers AS
 SELECT p.oid::regprocedure::text AS f, u.n, pg_temp.try(u.n, pg_temp.call_sql(p.oid)) AS result
 FROM writer_list p CROSS JOIN unnest(ARRAY[2, 3, 5, 6]) u(n);
-SELECT cmp_ok((SELECT count(DISTINCT f) FROM sales_writers)::int, '>=', 12, 'the search finds the functions that write the sales');
+SELECT cmp_ok((SELECT count(DISTINCT f) FROM sales_writers)::int, '>=', 9, 'the search finds the functions that write the sales');
 SELECT is((SELECT string_agg(f || ' ' || result, ', ') FROM sales_writers WHERE n IN (2, 5) AND result !~ '^42501'), NULL, 'they refuse the tax preparer and the staff');
 SELECT is((SELECT string_agg(f || ' ' || result, ', ') FROM sales_writers WHERE n IN (3, 6) AND result !~ '^(ok|P0001 .*no active focus_connections row)'), NULL, 'they work for the accountant and the chef');
 

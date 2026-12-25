@@ -14796,6 +14796,11 @@ export type Database = {
         Returns: boolean
       }
       can_invite_custom_role: { Args: { p_inviter: string }; Returns: boolean }
+      can_run_schedule_actions: {
+        Args: { p_restaurant_id: string }
+        Returns: boolean
+      }
+      can_use_books: { Args: { p_restaurant_id: string }; Returns: boolean }
       cancel_bank_reconciliation: {
         Args: { p_reconciliation_id: string }
         Returns: undefined
@@ -16963,6 +16968,7 @@ export type Database = {
         Args: { p_restaurant_id: string; p_user_id: string }
         Returns: boolean
       }
+      is_server_call: { Args: never; Returns: boolean }
       isnt_empty: { Args: { "": string }; Returns: string }
       join_bank_transfer: {
         Args: { p_other_id: string; p_waiting_id: string }

@@ -29,4 +29,5 @@ export const WEB_WRITE_TOOL_NAMES: readonly string[] = [
   'set_tip_pool_participants',
   'allocate_tips',
   'reopen_tip_split',
+  'create_journal_entry',
 ];

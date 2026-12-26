@@ -1,5 +1,6 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { checkCaller } from "../_shared/callerAccess.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { logAICall } from "../_shared/braintrust.ts";
@@ -285,14 +286,17 @@ serve(async (req) => {
     }
 
     // Verify user has access to this restaurant via user_restaurants table
-    const { data: userRestaurant, error: accessError } = await supabaseAdmin
-      .from("user_restaurants")
-      .select("id, role")
-      .eq("user_id", user.id)
-      .eq("restaurant_id", restaurantId)
-      .maybeSingle();
+    const caller = await checkCaller({
+      authHeader,
+      serviceRoleKey: supabaseServiceKey,
+      restaurantId,
+      capabilities: ['edit:assets'],
+      userClient: () => createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY") ?? "", {
+        global: { headers: { Authorization: authHeader } },
+      }),
+    });
 
-    if (accessError || !userRestaurant) {
+    if (!caller.ok) {
       console.error(`Access denied: user ${user.id} has no access to restaurant ${restaurantId}`, accessError);
       return new Response(
         JSON.stringify({ success: false, error: "Access denied to this restaurant" }),

@@ -3,9 +3,9 @@
 BEGIN;
 SELECT plan(67);
 
--- Setup authenticated user context for tests
+-- The file tests the conversions, so it calls the function as the server.
 SET LOCAL role TO postgres;
-SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-000000000000"}';
+SET LOCAL "request.jwt.claims" TO '{"role": "service_role"}';
 
 -- Disable RLS for testing
 ALTER TABLE restaurants DISABLE ROW LEVEL SECURITY;

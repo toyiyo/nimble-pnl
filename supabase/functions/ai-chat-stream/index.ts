@@ -491,7 +491,15 @@ function createSSEStream(
 }
 
 /** The capabilities that gate connector tools in the chat list. */
-const CHAT_TOOL_CAPABILITIES = ['edit:scheduling', 'view:scheduling', 'edit:tips', 'view:pos_sales'] as const;
+// Keep every capability of WEB_TOOL_GATES here. aiChatStreamToolList.test.ts checks it.
+const CHAT_TOOL_CAPABILITIES = [
+  'edit:scheduling',
+  'view:scheduling',
+  'edit:tips',
+  'view:pos_sales',
+  'view:transactions',
+  'edit:transactions',
+] as const;
 
 /** Check each capability in parallel. Return the set of capabilities the user holds. */
 async function resolveHeldCapabilities(
@@ -706,7 +714,7 @@ SALES COUNT RULES:
 
 FINANCIAL DATA RULES:
    - get_operating_costs returns the CONFIGURED BUDGET, not actual spend. For actual spend, use get_financial_statement or get_bank_transactions.
-   - All tools share one net-sales definition (gross - discounts - refunds). If two results disagree, say that the data sources disagree and stop. Do not invent a reconciliation.
+   - get_financial_statement, get_expense_health and the monthly_pnl, cash_flow and balance_sheet reports read the general ledger. The other sales tools read the POS (gross - discounts - refunds). The two can differ until the POS sales are posted. If two results disagree, say that the data sources disagree and stop. Do not invent a reconciliation.
    - Fields that end in _percent are percentages. Never show them with a $ sign.
    - Percentage-based cost items include computed_monthly_amount. Use it. Do not compute your own.
 

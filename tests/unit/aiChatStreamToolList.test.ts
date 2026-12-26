@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { WEB_TOOL_GATES } from '../../supabase/functions/_shared/mcpWebToolDefs';
 
 // ai-chat-stream/index.ts has Deno URL imports, so Vitest cannot import it.
 // These source checks pin the D9 wiring.
@@ -17,11 +18,13 @@ describe('ai-chat-stream builds the tool list from the capability (D9)', () => {
     expect(src).toMatch(/hasCapability\(restaurantId, supabase, capability\)/);
   });
 
-  it('checks the 4 capabilities of the design', () => {
+  it('checks every capability that gates a web tool, so no gated tool is hidden from all users', () => {
     const match = src.match(/const CHAT_TOOL_CAPABILITIES = \[([^\]]*)\]/);
     expect(match).not.toBeNull();
     const names = [...(match?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]).sort();
-    expect(names).toEqual(['edit:scheduling', 'edit:tips', 'view:pos_sales', 'view:scheduling']);
+    const gated = Object.values(WEB_TOOL_GATES).flatMap((gate) => ('capability' in gate ? [gate.capability] : []));
+    // edit:scheduling gates the shift and availability writes, which are not web tools.
+    expect(names).toEqual([...new Set([...gated, 'edit:scheduling'])].sort());
   });
 
   it('passes the flag to getTools and filters by the held capabilities', () => {

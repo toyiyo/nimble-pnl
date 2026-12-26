@@ -78,12 +78,12 @@ SELECT ok(
     regexp_replace(pg_get_functiondef(p.oid), '/\*.*?\*/', '', 'gs'),
     '--[^\n]*', '', 'g'
   ) NOT ILIKE '%pos_system%',
-  'apply_rules_to_pos_sales_internal carries no pos_system predicate'
+  'run_pos_rules, the body of each point of sale sweep, carries no pos_system predicate'
 )
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
 WHERE n.nspname = 'public'
-  AND p.proname = 'apply_rules_to_pos_sales_internal';
+  AND p.proname = 'run_pos_rules';
 
 -- ---------------------------------------------------------------------------
 -- Fixtures. Rows are inserted BEFORE their rules exist. For the POS row this

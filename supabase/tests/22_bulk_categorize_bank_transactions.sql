@@ -6,7 +6,7 @@
 -- section 5 for the guard order and per-row branch semantics this pins.
 
 BEGIN;
-SELECT plan(38);
+SELECT plan(40);
 
 SET LOCAL role TO postgres;
 
@@ -335,7 +335,8 @@ SELECT is(
 );
 
 -- ---------------------------------------------------------------------------
--- Test 9: same category again -> unchanged_count = 1, no new entry
+-- Test 9: the same category on a line with no active entry -> the call posts
+-- the missing entry. A second call -> unchanged_count = 1, no new entry
 -- ---------------------------------------------------------------------------
 SELECT is(
   (SELECT COUNT(*)::int FROM journal_entries
@@ -349,21 +350,41 @@ SELECT is(
        ARRAY['00000000-0000-0000-0000-000000000704'::uuid],
        '00000000-0000-0000-0000-000000000612'::uuid,
        '00000000-0000-0000-0000-000000000610'::uuid
+     ) - 'success' - 'skipped'),
+  '{"categorized_count": 1, "reclassified_count": 0, "unchanged_count": 0}'::jsonb,
+  'The same category on a line with no entry counts as categorized'
+);
+
+SELECT results_eq(
+  $$ SELECT je.entry_date, je.reversed_by_entry_id, jel.account_id, jel.debit_amount, jel.credit_amount
+     FROM journal_entries je JOIN journal_entry_lines jel ON jel.journal_entry_id = je.id
+     WHERE je.reference_type = 'bank_transaction' AND je.reference_id = '00000000-0000-0000-0000-000000000704'::uuid
+     ORDER BY jel.account_id $$,
+  $$ VALUES (CURRENT_DATE, NULL::uuid, '00000000-0000-0000-0000-000000000611'::uuid, 0.00, 20.00),
+            (CURRENT_DATE, NULL::uuid, '00000000-0000-0000-0000-000000000612'::uuid, 20.00, 0.00) $$,
+  'The call posts the exact missing entry'
+);
+
+SELECT is(
+  (SELECT bulk_categorize_bank_transactions(
+       ARRAY['00000000-0000-0000-0000-000000000704'::uuid],
+       '00000000-0000-0000-0000-000000000612'::uuid,
+       '00000000-0000-0000-0000-000000000610'::uuid
      ) ->> 'unchanged_count')::int,
   1,
-  'Re-categorizing to the same category reports unchanged_count = 1'
+  'A second call reports unchanged_count = 1'
 );
 
 SELECT is(
   (SELECT COUNT(*)::int FROM journal_entries
      WHERE reference_type = 'bank_transaction' AND reference_id = '00000000-0000-0000-0000-000000000704'::uuid),
-  0,
-  'Same-category call creates no journal entry'
+  1,
+  'A second call creates no journal entry'
 );
 
 -- ---------------------------------------------------------------------------
--- Test 10: different category on a categorized row -> RECLASS- entry +
--- transaction_reclassifications row, reclassified_count = 1
+-- Test 10: different category on a categorized row -> one active entry on the
+-- new category + transaction_reclassifications row, reclassified_count = 1
 -- ---------------------------------------------------------------------------
 SELECT is(
   (SELECT bulk_categorize_bank_transactions(
@@ -375,15 +396,15 @@ SELECT is(
   'Reclassifying to a different category reports reclassified_count = 1'
 );
 
-SELECT ok(
-  EXISTS (
-    SELECT 1 FROM journal_entries
-    WHERE reference_type = 'reclassification'
-      AND entry_number LIKE 'RECLASS-%'
-      AND restaurant_id = '00000000-0000-0000-0000-000000000610'::uuid
-      AND description LIKE '%' || (SELECT description FROM bank_transactions WHERE id = '00000000-0000-0000-0000-000000000705'::uuid) || '%'
-  ),
-  'Reclassification creates a RECLASS- journal entry'
+SELECT is(
+  (SELECT string_agg(je.reference_type || ' ' || jel.debit_amount, ',') FROM journal_entries je
+     JOIN journal_entry_lines jel ON jel.journal_entry_id = je.id
+     WHERE je.restaurant_id = '00000000-0000-0000-0000-000000000610'::uuid
+       AND je.reversed_by_entry_id IS NULL AND je.reverses_entry_id IS NULL
+       AND je.description LIKE '%' || (SELECT description FROM bank_transactions WHERE id = '00000000-0000-0000-0000-000000000705'::uuid) || '%'
+       AND jel.account_id = '00000000-0000-0000-0000-000000000613'::uuid),
+  'bank_transaction 30.00',
+  'A category change leaves one active bank_transaction entry on the new category'
 );
 
 SELECT is(

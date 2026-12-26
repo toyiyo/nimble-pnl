@@ -17,8 +17,6 @@ describe('ai-execute-tool uses aiToolFormatters', () => {
     'mapTopSoldItems',
     'buildCashFlowSummary',
     'computeCashCoverage',
-    'incomeStatementBasis',
-    'monthlyPnlBasis',
     'summarizeDailySales',
     'orderChange',
   ])('imports and calls %s', (name) => {

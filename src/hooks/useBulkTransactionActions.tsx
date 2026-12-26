@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
+import { useBankTransferMutations } from '@/hooks/useBankTransfers';
 
 interface BulkCategorizeParams {
   transactionIds: string[];
@@ -337,47 +338,27 @@ export function useBulkDeleteTransactions() {
 
 interface BulkMarkTransferParams {
   transactionIds: string[];
-  isTransfer: boolean;
-  restaurantId: string;
 }
 
 /**
- * Hook for bulk marking bank transactions as transfers
+ * Records the two selected transactions as one transfer. The function in the
+ * database posts one entry that changes both accounts.
  */
 export function useBulkMarkAsTransfer() {
-  const queryClient = useQueryClient();
+  const { accept } = useBankTransferMutations();
 
-  return useMutation({
-    mutationFn: async ({ transactionIds, isTransfer, restaurantId }: BulkMarkTransferParams) => {
-      const { data, error } = await supabase
-        .from('bank_transactions')
-        .update({
-          is_transfer: isTransfer,
-        })
-        .in('id', transactionIds)
-        .eq('restaurant_id', restaurantId)
-        .select();
-
-      if (error) throw error;
-      return data;
-    },
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      
-      const action = variables.isTransfer ? 'marked as transfers' : 'unmarked as transfers';
-      toast.success(`${variables.transactionIds.length} transactions ${action}`, {
-        duration: 10000,
-        action: {
-          label: 'Undo',
-          onClick: () => {
-            toast.info('Undo feature coming soon');
-          },
-        },
+  const mutate = (
+    { transactionIds }: BulkMarkTransferParams,
+    options?: { onSuccess?: () => void },
+  ) => {
+    if (transactionIds.length !== 2) {
+      toast.error('Select two transactions', {
+        description: 'A transfer has one transaction in each account. For one transaction, use Record Transfer in its menu.',
       });
-    },
-    onError: (error) => {
-      console.error('Error bulk marking transactions:', error);
-      toast.error('Failed to update transactions');
-    },
-  });
+      return;
+    }
+    accept.mutate({ firstId: transactionIds[0], secondId: transactionIds[1] }, { onSuccess: options?.onSuccess });
+  };
+
+  return { mutate, isPending: accept.isPending };
 }

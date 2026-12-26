@@ -14,13 +14,13 @@ const INVITABLE_ROLES: Record<Role, readonly Role[]> = {
   owner: [
     'owner', 'manager', 'operations_manager', 'chef', 'staff',
     'collaborator_accountant', 'collaborator_inventory', 'collaborator_chef',
-    'collaborator_operations_manager',
+    'collaborator_operations_manager', 'collaborator_tax_preparer',
   ],
   // manager can invite all except owner; collaborators included (separate CollaboratorInvitations UI)
   manager: [
     'manager', 'operations_manager', 'chef', 'staff',
     'collaborator_accountant', 'collaborator_inventory', 'collaborator_chef',
-    'collaborator_operations_manager',
+    'collaborator_operations_manager', 'collaborator_tax_preparer',
   ],
   operations_manager: ['staff'],
   chef: [],
@@ -30,6 +30,7 @@ const INVITABLE_ROLES: Record<Role, readonly Role[]> = {
   collaborator_inventory: [],
   collaborator_chef: [],
   collaborator_operations_manager: [],
+  collaborator_tax_preparer: [],
 };
 
 /**

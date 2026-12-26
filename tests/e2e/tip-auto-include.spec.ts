@@ -180,13 +180,14 @@ test.describe('Tip review hand edit', () => {
     return release;
   }
 
-  /** Set Bob to $0. The other share (Alice) becomes $100. */
-  async function editBobToZero(page: Page) {
-    await page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' }).click();
+  /** Change the tip amount of one person by hand. The other shares balance the total. */
+  async function editAmount(page: Page, name: string, dollars: string) {
+    const amount = page.getByRole('button', { name: `Edit tip amount for ${name}` });
+    await amount.click();
     const amountInput = page.locator('input[type="number"][max="100"]');
-    await amountInput.fill('0');
+    await amountInput.fill(dollars);
     await amountInput.press('Enter');
-    await expect(page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' })).toHaveText('$0.00');
+    await expect(amount).toHaveText(`$${dollars}.00`);
   }
 
   test('keeps the edit when the previous split loads after it', async ({ page }) => {
@@ -197,7 +198,7 @@ test.describe('Tip review hand edit', () => {
     await openReview(page);
     await expect(page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' })).toHaveText('$50.00');
     await expect(page.getByText('New - added automatically')).toHaveCount(0);
-    await editBobToZero(page);
+    await editAmount(page, 'Bob Newhire', '0');
 
     // The badge shows that the late read ended and the page used its data.
     release();
@@ -214,9 +215,9 @@ test.describe('Tip review hand edit', () => {
 
     await openReview(page);
     await expect(page.getByText('New - added automatically')).toHaveCount(1);
-    await editBobToZero(page);
+    await editAmount(page, 'Bob Newhire', '0');
 
-    await page.locator('#tipAmount').fill('200');
+    await page.getByLabel('Tip amount', { exact: true }).fill('200');
 
     await expect(page.getByText('The tip shares changed', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' })).toHaveText('$100.00');
@@ -253,11 +254,7 @@ test.describe('Tip review hand edit', () => {
     await reasonDialog.getByRole('button', { name: 'Leave out' }).click();
     const camAmount = page.getByRole('button', { name: 'Edit tip amount for Cam Third' });
     await expect(camAmount).toHaveText('$50.00');
-    await camAmount.click();
-    const amountInput = page.locator('input[type="number"][max="100"]');
-    await amountInput.fill('20');
-    await amountInput.press('Enter');
-    await expect(camAmount).toHaveText('$20.00');
+    await editAmount(page, 'Cam Third', '20');
 
     await page.getByRole('button', { name: 'Put Bob Newhire back in tips' }).click();
 

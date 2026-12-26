@@ -4,10 +4,10 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { formatCurrencyFromCents, formatAppliedRuleLabel, rebalanceAllocations, type TipShare, type ServerResult, type PoolResult } from '@/utils/tipPooling';
-import { syncReviewShares } from '@/utils/tipReviewShares';
 import { Info, DollarSign, ChevronRight, AlertTriangle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { syncReviewShares, type CalculatedShares } from '@/utils/tipReviewShares';
 import type { ShareMethod, PoolingModel } from '@/hooks/useTipPoolSettings';
 
 interface TipReviewScreenProps {
@@ -58,7 +58,7 @@ export function TipReviewScreen({
   // The latest shares, for the effect below: an edit must not start the effect.
   const sharesRef = useRef(shares);
   sharesRef.current = shares;
-  const calculatedRef = useRef({ shares: initialShares, totalCents: totalTipsCents });
+  const calculatedRef = useRef<CalculatedShares>({ shares: initialShares, totalCents: totalTipsCents });
 
   // Use the shares that the page calculated again (for example, after an hours
   // change). A late read gives equal shares with a new reference: a hand edit
@@ -69,9 +69,9 @@ export function TipReviewScreen({
     const next = { shares: initialShares, totalCents: totalTipsCents };
     calculatedRef.current = next;
 
-    const result = syncReviewShares(sharesRef.current, previous, next);
-    setShares(result.shares);
-    if (result.editDropped) {
+    const { shares: nextShares, editDropped } = syncReviewShares(sharesRef.current, previous, next);
+    setShares(nextShares);
+    if (editDropped) {
       setEditingEmployeeId(null);
       toast({
         title: 'The tip shares changed',

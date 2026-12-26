@@ -132,9 +132,9 @@ export interface OvertimePayResult {
 
 interface OtPremium {
   /** Premium for weekly and daily OT hours (cents). */
-  otPremium: number;
+  overtime: number;
   /** Premium for double-time hours (cents). */
-  doublePremium: number;
+  doubleTime: number;
 }
 
 /**
@@ -147,14 +147,14 @@ function calculateOtPremium(
   ratePerHour: number,
   rules: OvertimeRules
 ): OtPremium {
-  const otPremium = Math.round(ratePerHour * (
+  const overtime = Math.round(ratePerHour * (
     hours.weeklyOvertimeHours * (rules.weeklyOtMultiplier - 1)
     + hours.dailyOvertimeHours * (rules.dailyOtMultiplier - 1)
   ));
-  const doublePremium = Math.round(
+  const doubleTime = Math.round(
     ratePerHour * hours.doubleTimeHours * (rules.dailyDoubleMultiplier - 1)
   );
-  return { otPremium, doublePremium };
+  return { overtime, doubleTime };
 }
 
 export function calculateOvertimePay(
@@ -178,22 +178,22 @@ export function calculateOvertimePay(
   const tipRate = !rules.excludeTipsFromOtRate && totalHours > 0 && totalTipsCents > 0
     ? totalTipsCents / totalHours
     : 0;
-  const tip = calculateOtPremium(hours, tipRate, rules);
+  const tipPremium = calculateOtPremium(hours, tipRate, rules);
 
   // Commission is also paid in full elsewhere. The commission premium ignores
   // excludeTipsFromOtRate (that flag is for tips).
   const commissionRate = totalHours > 0 ? commissionCents / totalHours : 0;
-  const commission = calculateOtPremium(hours, commissionRate, rules);
+  const commissionPremium = calculateOtPremium(hours, commissionRate, rules);
 
-  const overtimePay = weeklyOtPay + dailyOtPay + tip.otPremium + commission.otPremium;
-  const totalDoubleTimePay = doubleTimePay + tip.doublePremium + commission.doublePremium;
+  const overtimePay = weeklyOtPay + dailyOtPay + tipPremium.overtime + commissionPremium.overtime;
+  const totalDoubleTimePay = doubleTimePay + tipPremium.doubleTime + commissionPremium.doubleTime;
 
   return {
     regularPay,
     overtimePay,
     doubleTimePay: totalDoubleTimePay,
     totalGrossPay: regularPay + overtimePay + totalDoubleTimePay,
-    commissionOtPremium: commission.otPremium + commission.doublePremium,
+    commissionOtPremium: commissionPremium.overtime + commissionPremium.doubleTime,
   };
 }
 

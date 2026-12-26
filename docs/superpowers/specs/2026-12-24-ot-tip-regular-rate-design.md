@@ -27,8 +27,8 @@ tips that are already paid in full.
 
 Legal basis: federal law (29 CFR 531.60) excludes tips from the regular rate.
 That is the default ON behavior (F6). The OFF setting puts the tips into the
-regular rate. For pay that is in the regular rate and is paid in full
-elsewhere, the regular-rate method (29 CFR 778.110 and 778.115) adds only
+regular rate. Some pay is in the regular rate and is paid in full elsewhere.
+For that pay, the regular-rate method (29 CFR 778.110 and 778.115) adds only
 `(multiplier - 1) * tipRate` for each OT hour.
 
 Example (confirmed by a unit test): 45 h, $10/h, $450 weekly tips, 1.5x weekly
@@ -58,7 +58,8 @@ Change only `calculateOvertimePay`.
    - Double-time part: `round(tipRate * doubleHours * (doubleMult - 1))`. It
      adds to `doubleTimePay`.
 3. Put the premium formula in one private helper. The tip premium and the
-   commission premium both call it. Thus the two methods cannot drift apart.
+   commission premium both call it. Thus the tip premium and the commission
+   premium always use the same formula.
 4. `commissionOtPremium` keeps the commission part only. Its value does not
    change.
 5. The return shape of `OvertimePayResult` does not change.

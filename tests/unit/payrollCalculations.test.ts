@@ -13,9 +13,9 @@ import {
   type ManualPayment,
   type WorkPeriod,
 } from '@/utils/payrollCalculations';
-import { DEFAULT_OVERTIME_RULES } from '@/lib/overtimeCalculations';
 import type { TimePunch } from '@/types/timeTracking';
 import type { Employee } from '@/types/scheduling';
+import { DEFAULT_OVERTIME_RULES } from '@/lib/overtimeCalculations';
 
 /**
  * Additional tests for payrollCalculations.ts to increase coverage
@@ -1123,7 +1123,7 @@ describe('calculateEmployeePay — OT banding for break-after-midnight overnight
   const p = (type: string, iso: string): TimePunch => ({
     id: `${type}-${iso}`, employee_id: 'e1', restaurant_id: 'r1',
     punch_type: type, punch_time: iso, created_at: iso, updated_at: iso,
-  } as unknown as TimePunch);
+  });
   const otRules = {
     weeklyThresholdHours: 4, weeklyOtMultiplier: 1.5,
     dailyThresholdHours: null, dailyOtMultiplier: 1.5,
@@ -1301,15 +1301,15 @@ describe('commission in employee pay (D7)', () => {
 });
 
 describe('calculateEmployeePay — tip part of the OT rate (FLSA regular-rate method)', () => {
-  const emp = {
+  const emp: Employee = {
     id: 'emp-1', restaurant_id: 'rest-1', name: 'Tipped Server', position: 'Server',
-    status: 'active', compensation_type: 'hourly', hourly_rate: 1000,
+    status: 'active', is_active: true, compensation_type: 'hourly', hourly_rate: 1000,
     created_at: '2024-01-01T00:00:00Z', updated_at: '2024-01-01T00:00:00Z',
-  } as unknown as Employee;
+  };
   const p = (type: 'clock_in' | 'clock_out', iso: string): TimePunch => ({
     id: `${type}-${iso}`, restaurant_id: 'rest-1', employee_id: 'emp-1',
     punch_type: type, punch_time: iso, created_at: iso, updated_at: iso,
-  } as unknown as TimePunch);
+  });
   const tipsInRate = { ...DEFAULT_OVERTIME_RULES, excludeTipsFromOtRate: false };
 
   it('pays the tips in full and only the half-time premium on the tip part of OT', () => {

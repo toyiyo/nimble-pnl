@@ -24,8 +24,9 @@ SQLSTATE 57014.
 
 ## What the screen does with the count
 
-The onboarding drawer shows a complete or an incomplete state for each step. It
-does not show a count of rows. Each check is `count > 0`. One check is
+The onboarding drawer reads the steps and the number of completed steps
+(`src/components/dashboard/OnboardingDrawer.tsx:46`). It does not show a count
+of rows. Each check is `count > 0`. One check is
 different: the collaborators step needs more than one row in
 `user_restaurants` (`src/hooks/useOnboardingStatus.ts:221`).
 
@@ -43,9 +44,12 @@ dashboard but does not have `view:transactions`
 (`src/lib/permissions/definitions.ts:211`). The result does not change, because
 the policy hides each row from this role. The hook then reads `false`, as before.
 
-`usePermissions` gives the right (`src/hooks/usePermissions.ts:102`). It reads the
-same role grants as the SQL function. The query key includes the two rights, so a
-role change starts a new check.
+`membershipCapabilities` gives the right to the hook through `usePermissions`
+(`src/lib/permissions/membershipCapabilities.ts:55`). It reads the role areas of
+the membership. Without a `role_id`, it reads the legacy role table. The SQL
+function has the same two paths
+(`supabase/migrations/20260806140000_legacy_role_sensitive_flags.sql`). The query
+key includes the two rights, so a role change starts a new check.
 
 No SQL function is necessary. No access rule changes.
 
@@ -66,8 +70,19 @@ No SQL function is necessary. No access rule changes.
   filter before the policy. It takes 15 ms on the local data. No small change
   makes it faster.
 - **Other exact counts do not change.** `useBankTransactions` shows its count on
-  the screen (`src/hooks/useBankTransactions.tsx:166`). The other counts use
-  small tables, a date range, or one shift template.
+  the screen (`src/hooks/useBankTransactions.tsx:166`). The others read a small
+  table or a small part of `shifts`: `src/hooks/useApproverCount.ts:10`,
+  `src/hooks/useCloverIntegration.tsx:32`, `src/hooks/useOperatingCosts.tsx:161`,
+  `src/hooks/usePublishedShiftGuard.tsx:146`,
+  `src/hooks/useSchedulePublish.tsx:697`,
+  `src/hooks/useTemplateLinkedShifts.ts:74`,
+  `src/hooks/useTemplateDeletionImpact.ts:44` and
+  `src/components/scheduling/ShiftPlanner/CopyWeekDialog.tsx:129`.
+- **A timeout gives 0 today** (`src/hooks/useOnboardingStatus.ts:197`). A step
+  with data can then show as incomplete. The fast request corrects this.
+- **A membership with a `role_id` and a NULL `role` has no right in the hook**
+  (`src/hooks/usePermissions.ts:106`). No code that writes this row is known.
+- **A new right starts to apply after the membership list loads again.**
 
 ## Tests
 

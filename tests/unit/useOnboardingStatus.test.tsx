@@ -8,7 +8,7 @@ import React from 'react';
 import type { UserRestaurant } from '@/hooks/useRestaurants';
 
 type MockTableState = number | { count?: number; error?: unknown };
-type ChainableMock = Promise<{ count?: number; error?: unknown; data: [] }> & {
+type ChainableMock = Promise<{ count: number | null; error?: unknown; data: Array<{ id: string }> | null }> & {
   select: ReturnType<typeof vi.fn>;
   eq: ReturnType<typeof vi.fn>;
   limit: ReturnType<typeof vi.fn>;
@@ -30,7 +30,14 @@ vi.mock('@/integrations/supabase/client', () => ({
           const error = typeof state === 'object' && state !== null && 'error' in state 
             ? (state as { error?: unknown }).error ?? null 
             : null;
-          resolve({ count, error, data: [] });
+          // Return rows as PostgREST does: `limit` bounds the rows, and `count`
+          // is null unless the request asks for one.
+          const limit = chainable.limit.mock.calls.at(-1)?.[0] ?? Infinity;
+          const asksForCount = Boolean(chainable.select.mock.calls.at(-1)?.[1]?.count);
+          const data = error
+            ? null
+            : Array.from({ length: Math.min(count ?? 0, limit) }, (_, i) => ({ id: `${table}-${i}` }));
+          resolve({ count: asksForCount ? count ?? 0 : null, error, data });
         }, 0);
       });
       
@@ -431,5 +438,86 @@ describe('useOnboardingStatus', () => {
     );
 
     expect(missingRestaurantFilter).toHaveLength(0);
+  });
+
+  describe('request cost', () => {
+    const queriesFor = (table: string) => mockQueries.filter((query) => query.table === table);
+
+    const renderAndLoad = async () => {
+      const view = renderHook(() => useOnboardingStatus(), { wrapper });
+      await waitFor(() => expect(view.result.current.isLoading).toBe(false));
+      return view;
+    };
+
+    it('asks for no count, because a count reads each row of the table', async () => {
+      await renderAndLoad();
+
+      expect(mockQueries.length).toBeGreaterThan(0);
+      for (const { chainable } of mockQueries) {
+        expect(chainable.select.mock.calls).toEqual([['id']]);
+      }
+    });
+
+    it('asks for two collaborator rows and for one row of each other table', async () => {
+      await renderAndLoad();
+
+      for (const { table, chainable } of mockQueries) {
+        expect(chainable.limit.mock.calls, table).toEqual([[table === 'user_restaurants' ? 2 : 1]]);
+      }
+    });
+
+    it('sends one request for the pending invitations', async () => {
+      mockDbState.invitations = 1;
+      const { result } = await renderAndLoad();
+
+      const [query, ...others] = queriesFor('invitations');
+      expect(others).toHaveLength(0);
+      expect(query.chainable.eq.mock.calls).toEqual([
+        ['restaurant_id', 'test-restaurant-id'],
+        ['status', 'pending'],
+      ]);
+      expect(result.current.steps.find((step) => step.id === 'collaborators')?.isCompleted).toBe(true);
+    });
+
+    it('does not read bank_transactions for a chef, who cannot see the rows', async () => {
+      mockSelectedRestaurant = { ...mockSelectedRestaurant!, role: 'chef' };
+      mockDbState.inventory_transactions = 3;
+      const { result } = await renderAndLoad();
+
+      expect(queriesFor('bank_transactions')).toHaveLength(0);
+      expect(queriesFor('inventory_transactions')).toHaveLength(1);
+      expect(result.current.steps.find((step) => step.id === 'bank')?.isCompleted).toBe(false);
+      expect(result.current.steps.find((step) => step.id === 'inventory')?.isCompleted).toBe(true);
+    });
+
+    it('still completes the bank step for a chef from connected_banks', async () => {
+      mockSelectedRestaurant = { ...mockSelectedRestaurant!, role: 'chef' };
+      mockDbState.connected_banks = 1;
+      const { result } = await renderAndLoad();
+
+      expect(result.current.steps.find((step) => step.id === 'bank')?.isCompleted).toBe(true);
+    });
+
+    it('does not read inventory_transactions for a role without view:inventory', async () => {
+      mockSelectedRestaurant = { ...mockSelectedRestaurant!, role: 'collaborator_accountant' };
+      await renderAndLoad();
+
+      expect(queriesFor('inventory_transactions')).toHaveLength(0);
+      expect(queriesFor('bank_transactions')).toHaveLength(1);
+    });
+
+    it('reads the table again after the role gets the right', async () => {
+      mockSelectedRestaurant = { ...mockSelectedRestaurant!, role: 'chef' };
+      mockDbState.bank_transactions = 10;
+      const { result, rerender } = await renderAndLoad();
+      expect(result.current.steps.find((step) => step.id === 'bank')?.isCompleted).toBe(false);
+
+      mockSelectedRestaurant = { ...mockSelectedRestaurant!, role: 'owner' };
+      rerender();
+
+      await waitFor(() =>
+        expect(result.current.steps.find((step) => step.id === 'bank')?.isCompleted).toBe(true)
+      );
+    });
   });
 });

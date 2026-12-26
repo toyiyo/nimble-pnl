@@ -8,8 +8,8 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc, from } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 
 import {
-  useCardDepositsToCheck, useDepositsCategorizedAsSales, useGiftCardAccountPreview, useImportCheck, usePosSalesDays, usePosTenderNames,
-  useSalesPostingAccounts, useSalesPostingActions, useSalesPostingSettings, useSalesPostingSources,
+  useCardDepositsToCheck, useDepositsCategorizedAsSales, useGiftCardAccountPreview, useHasDepositMatchRule, useImportCheck, usePosSalesDays, usePosTenderNames, useSalesDepositCount,
+  useSalesPostingAccounts, useSalesPostingActions, useSalesPostingSettings, useSalesPostingSources, useStartDateCheck,
 } from '@/hooks/useSalesPosting';
 
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -146,6 +146,15 @@ describe('the reads of the sales posting page', () => {
     expect(eq).toHaveBeenCalledWith('restaurant_id', 'r1');
   });
 
+  it.each([[[{ id: 'x' }], true], [[], false]])('with the rules %j, an active rule exists: %s', async (data, hasRule) => {
+    const eq = vi.fn(() => chain);
+    const chain = { select: () => chain, eq, limit: () => Promise.resolve({ data, error: null }) };
+    from.mockReturnValue(chain);
+    const { result } = renderHook(() => useHasDepositMatchRule('r1', true), { wrapper });
+    await waitFor(() => expect(result.current.data).toBe(hasRule));
+    expect(eq.mock.calls).toEqual([['restaurant_id', 'r1'], ['active', true]]);
+  });
+
   it('the gift card preview never confirms', async () => {
     rpc.mockResolvedValue({ data: { accounts: 1, preview_token: 't' }, error: null });
     const { result } = renderHook(() => useGiftCardAccountPreview('r1', true), { wrapper });
@@ -172,6 +181,8 @@ describe('the writes of the sales posting page', () => {
   const WRITES: [string, (a: Actions) => Promise<unknown>, object][] = [
     ['save_sales_posting_settings', (a) => a.saveSettings.mutateAsync({ start_date: '2026-03-01', difference_limit: 5 }),
       { p_start_date: '2026-03-01', p_difference_limit: 5 }],
+    ['save_sales_posting_account', (a) => a.saveAccounts.mutateAsync([{ role: 'sales', qualifier: 'Food', account_id: null }]),
+      { p_role: 'sales', p_qualifier: 'Food', p_account_id: null }],
     ['save_sales_posting_source', (a) => a.saveSource.mutateAsync({ pos_source: 'toast', is_on: true }),
       { p_pos_source: 'toast', p_is_on: true }],
     ['add_sales_posting_account', (a) => a.addAccount.mutateAsync({ role: 'sales', qualifier: 'food' }),
@@ -198,5 +209,145 @@ describe('the writes of the sales posting page', () => {
     expect(toast).not.toHaveBeenCalled();
     await act(async () => { await expect(write(result.current)).rejects.toThrow('month is closed'); });
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: 'month is closed', variant: 'destructive' }));
+  });
+});
+
+describe('the first start', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('sends the date, the limit and the registers in one call. The dialog shows an error, not a toast', async () => {
+    rpc.mockResolvedValueOnce({ error: null }).mockResolvedValueOnce({ error: new Error('already started') });
+    const { result } = renderHook(() => useSalesPostingActions('r1'), { wrapper });
+    const input = { start_date: '2027-01-01', difference_limit: 5, sources: { toast: true, shift4: false } };
+    await act(async () => { await result.current.startPosting.mutateAsync(input); });
+    expect(rpc).toHaveBeenCalledWith('start_sales_posting', {
+      p_restaurant_id: 'r1', p_start_date: '2027-01-01', p_difference_limit: 5, p_sources: { toast: true, shift4: false },
+    });
+    expect(toast).toHaveBeenCalledWith({ title: 'Sales posting starts on Jan 1, 2027' });
+    toast.mockClear();
+    await act(async () => { await expect(result.current.startPosting.mutateAsync(input)).rejects.toThrow('already started'); });
+    expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('a new restaurant during a save', () => {
+  it('a save that waits still goes to the restaurant of its click', async () => {
+    vi.clearAllMocks();
+    let endFirst = (_value: object) => {};
+    rpc.mockReturnValueOnce(new Promise((resolve) => { endFirst = resolve; })).mockResolvedValue({ error: null });
+    const client = new QueryClient();
+    const { result, rerender } = renderHook(({ id }) => useSalesPostingActions(id), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+      initialProps: { id: 'r1' },
+    });
+    act(() => {
+      result.current.saveSource.mutate({ pos_source: 'toast', is_on: false });
+      result.current.saveSource.mutate({ pos_source: 'shift4', is_on: false });
+    });
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+    rerender({ id: 'r2' });
+    await act(async () => endFirst({ error: null }));
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
+    expect(rpc.mock.calls[1][1]).toMatchObject({ p_restaurant_id: 'r1', p_pos_source: 'shift4' });
+  });
+});
+
+describe('the read of the first days', () => {
+  it('reads again until a day posts', async () => {
+    vi.useFakeTimers();
+    try {
+      from.mockReset();
+      mockDays({ data: [], error: null }, { data: [], error: null });
+      const { result } = renderHook(() => usePosSalesDays('r1', true, true), { wrapper });
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(result.current.data).toEqual([]);
+      mockDays({ data: [day('2026-03-05', 'posted')], error: null }, { data: [], error: null });
+      await act(() => vi.advanceTimersByTimeAsync(60010));
+      expect(result.current.data).toHaveLength(1);
+      const reads = from.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(180000));
+      expect(from.mock.calls.length).toBe(reads);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the refresh after a write', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  /** The deposit list answers one time. The next read never ends. */
+  function mockSlowDeposits() {
+    let reads = 0;
+    rpc.mockImplementation((name: string) => {
+      if (name !== 'get_deposits_categorized_as_sales') return Promise.resolve({ data: [], error: null });
+      reads += 1;
+      return reads === 1 ? Promise.resolve({ data: [], error: null }) : new Promise(() => {});
+    });
+  }
+  const showBoth = async () => {
+    mockSlowDeposits();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(
+      () => ({ deposits: useDepositsCategorizedAsSales('r1'), actions: useSalesPostingActions('r1') }),
+      { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> },
+    );
+    await waitFor(() => expect(result.current.deposits.isSuccess).toBe(true));
+    return result;
+  };
+
+  it('an account choice does not wait for the slow deposit list', async () => {
+    const result = await showBoth();
+    act(() => result.current.actions.saveAccounts.mutate([{ role: 'sales', qualifier: '', account_id: 'a' }]));
+    await waitFor(() => expect(result.current.actions.saveAccounts.isSuccess).toBe(true));
+    expect(result.current.deposits.isFetching).toBe(true);
+  });
+
+  it('a write on a deposit waits for the list, so nobody can post it again', async () => {
+    const result = await showBoth();
+    act(() => result.current.actions.postDeposits.mutate(['t1']));
+    await waitFor(() => expect(result.current.deposits.isFetching).toBe(true));
+    expect(result.current.actions.postDeposits.isPending).toBe(true);
+  });
+});
+
+describe('the count of deposits in a sales account', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const answer = (value: object) => rpc.mockReturnValue({ single: () => Promise.resolve(value) });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const oneClient = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+
+  it('reads the count and the total from one date', async () => {
+    answer({ data: { deposit_count: 2, deposit_total: 2150 }, error: null });
+    const { result } = renderHook(() => useSalesDepositCount('r1', '2026-12-01'), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual({ count: 2, total: 2150 }));
+    expect(rpc).toHaveBeenCalledWith('count_deposits_in_sales_accounts', { p_restaurant_id: 'r1', p_start_date: '2026-12-01' });
+  });
+
+  it('does not read for a date that is not complete', () => {
+    renderHook(() => useSalesDepositCount('r1', '0002-12-01'), { wrapper });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('gives no count for a new date until its own count is here', async () => {
+    answer({ data: { deposit_count: 2, deposit_total: 2150 }, error: null });
+    const { result, rerender } = renderHook(({ date }) => useStartDateCheck('r1', date), {
+      wrapper: oneClient, initialProps: { date: '2026-11-01' },
+    });
+    await waitFor(() => expect(result.current.deposits?.count).toBe(2));
+    answer({ data: { deposit_count: 0, deposit_total: 0 }, error: null });
+    rerender({ date: '2026-12-01' });
+    expect(result.current).toMatchObject({ isLoading: true, deposits: null });
+    await waitFor(() => expect(result.current.deposits?.count).toBe(0));
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('shows a failure and reads again on request', async () => {
+    answer({ data: null, error: new Error('no count') });
+    const { result } = renderHook(() => useStartDateCheck('r1', '2026-10-01'), { wrapper: oneClient });
+    await waitFor(() => expect(result.current).toMatchObject({ hasError: true, deposits: null }));
+    answer({ data: { deposit_count: 1, deposit_total: 10 }, error: null });
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current).toMatchObject({ hasError: false, deposits: { count: 1 } }));
   });
 });

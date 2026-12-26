@@ -19095,6 +19095,25 @@ export type Database = {
           transaction_id: string
         }[]
       }
+      search_expense_match_lines: {
+        Args: {
+          p_limit?: number
+          p_pending_outflow_id: string
+          p_search?: string
+        }
+        Returns: {
+          amount: number
+          bank_transaction_id: string
+          category_id: string
+          category_name: string
+          description: string
+          has_loan_or_asset: boolean
+          institution_name: string
+          line_date: string
+          payee: string
+          total_count: number
+        }[]
+      }
       search_pos_items: {
         Args: { p_limit?: number; p_restaurant_id: string; p_search?: string }
         Returns: {
@@ -19325,7 +19344,12 @@ export type Database = {
         Returns: {
           amount_delta: number
           bank_transaction_id: string
+          category_id: string
+          category_name: string
           date_delta: number
+          line_amount: number
+          line_date: string
+          line_description: string
           match_score: number
           payee_similarity: string
           pending_outflow_id: string

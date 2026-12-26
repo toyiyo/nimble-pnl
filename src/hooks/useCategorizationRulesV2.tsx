@@ -423,6 +423,7 @@ export function useApplyRulesV2() {
         description: data.message,
       });
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
       queryClient.invalidateQueries({ queryKey: ['unified-sales'] });
       queryClient.invalidateQueries({ queryKey: ['unified-sales-grouped'] });
       queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });

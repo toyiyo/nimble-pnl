@@ -338,9 +338,9 @@ export const PendingOutflowCard = ({ outflow, onEdit, onPrintCheck }: PendingOut
       </AlertDialog>
 
       {/* Manual Match Dialog */}
-      {selectedRestaurant && (
+      {selectedRestaurant && showManualMatch && (
         <ManualMatchDialog
-          isOpen={showManualMatch}
+          isOpen
           onClose={() => setShowManualMatch(false)}
           pendingOutflow={outflow}
           restaurantId={selectedRestaurant.restaurant_id}

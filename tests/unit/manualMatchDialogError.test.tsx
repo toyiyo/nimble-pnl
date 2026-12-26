@@ -32,40 +32,27 @@ vi.mock('@/hooks/usePendingOutflows', () => ({
   }),
 }));
 
-vi.mock('@/hooks/useBankTransactions', () => ({
-  useBankTransactionsWithRelations: () => ({
-    data: [
+vi.mock('@/hooks/useExpenseMatchLines', () => ({
+  useExpenseMatchLines: () => ({
+    lines: [
       {
-        id: 'txn-1',
-        restaurant_id: 'rest-1',
-        connected_bank_id: 'bank-1',
-        transaction_date: '2026-05-20',
-        posted_date: '2026-05-20',
+        bank_transaction_id: 'txn-1',
+        line_date: '2026-05-20',
         amount: -100,
+        payee: 'Acme Supply',
         description: 'Vendor payment',
-        merchant_name: 'Acme Supply',
-        normalized_payee: 'acme supply',
+        institution_name: 'First National',
         category_id: null,
-        suggested_category_id: null,
-        suggested_payee: null,
-        supplier_id: null,
-        expense_invoice_upload_id: null,
-        status: 'active',
-        is_categorized: false,
-        is_reconciled: false,
-        is_split: false,
-        is_transfer: false,
-        transfer_pair_id: null,
-        excluded_reason: null,
-        ai_confidence: null,
-        ai_reasoning: null,
-        notes: null,
-        created_at: '2026-05-20T00:00:00Z',
-        updated_at: '2026-05-20T00:00:00Z',
-        connected_bank: { id: 'bank-1', institution_name: 'First National' },
+        category_name: null,
+        has_loan_or_asset: false,
+        total_count: 1,
       },
     ],
+    totalCount: 1,
     isLoading: false,
+    isError: false,
+    isUpdating: false,
+    refetch: vi.fn(),
   }),
 }));
 

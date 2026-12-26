@@ -187,9 +187,8 @@ serve(async (req) => {
 
         // Store account balance info using upsert to handle duplicate events
         // Create balance record even if balance is null (E*TRADE returns null initially)
-        const currentBalance = balanceData?.current?.usd;
-        const availableBalance = balanceData?.available?.usd;
-        const hasBalanceData = currentBalance !== undefined || availableBalance !== undefined;
+        const hasBalanceData = balanceData?.current?.usd !== undefined
+          || balanceData?.available?.usd !== undefined;
         const balance = stripeBalanceToDollars(balanceData?.current, balanceData?.available);
 
         // Identity-safe Stripe balance upsert via RPC. The balance identity is

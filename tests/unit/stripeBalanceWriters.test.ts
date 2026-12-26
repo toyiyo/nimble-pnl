@@ -95,13 +95,21 @@ const load: Record<string, () => Promise<unknown>> = {
 };
 
 async function run(fn: string, current: Amounts | null, available: Amounts | null, eventType = '') {
+  // The verify function reads `cash.available`. The others read `available`.
+  // The path that a function does not read holds a wrong amount.
+  const wrong = { usd: 7777, cad: 7777 };
+  const readsCash = fn === 'stripe-verify-connection-session';
   h.eventType = eventType;
   h.account = {
     id: 'fca_1', display_name: 'Test Checking', institution_name: 'Test Bank',
     category: 'cash', subcategory: 'checking', last4: '0000',
     account_holder: { type: 'customer', customer: 'cus_1' },
-    // The functions read the available amount from two paths. Fill both.
-    balance: { as_of: 1767225600, current, available, cash: { available } },
+    balance: {
+      as_of: 1767225600,
+      current,
+      available: readsCash ? wrong : available,
+      cash: { available: readsCash ? available : wrong },
+    },
   };
   vi.resetModules();
   await load[fn]();
@@ -182,13 +190,15 @@ describe('currency', () => {
   });
 });
 
-it('covers every edge function that names upsert_stripe_bank_balance', () => {
-  const callers = readdirSync(FUNCTIONS_DIR, { recursive: true, encoding: 'utf-8' })
+it('has one WRITERS case for each upsert_stripe_bank_balance call', () => {
+  const calls = readdirSync(FUNCTIONS_DIR, { recursive: true, encoding: 'utf-8' })
     .filter((f) => f.endsWith('.ts'))
-    .filter((f) => readFileSync(join(FUNCTIONS_DIR, f), 'utf-8').includes('upsert_stripe_bank_balance'))
-    .sort((a, b) => a.localeCompare(b));
-  // Add a WRITERS case above before you add a file here.
-  expect(callers).toEqual(
-    [...new Set(WRITERS.map((w) => `${w.fn}/index.ts`))].sort((a, b) => a.localeCompare(b)),
-  );
+    .flatMap((f) => {
+      const source = readFileSync(join(FUNCTIONS_DIR, f), 'utf-8');
+      return (source.match(/upsert_stripe_bank_balance/g) ?? []).map(() => f);
+    });
+  const cases = WRITERS.filter((w) => w.written === rpcWrite).map((w) => `${w.fn}/index.ts`);
+  const byName = (a: string, b: string) => a.localeCompare(b);
+  // If this fails, add a WRITERS case for the new call.
+  expect(calls.sort(byName)).toEqual(cases.sort(byName));
 });

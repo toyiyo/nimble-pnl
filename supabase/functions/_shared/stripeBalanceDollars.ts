@@ -22,10 +22,10 @@ export function stripeBalanceToDollars(
   available: StripeAmounts,
   currency = 'usd',
 ): StripeBalanceDollars {
-  const currentCents = current?.[currency];
-  const availableCents = available?.[currency];
+  const currentCents = current?.[currency] ?? 0;
+  const availableCents = available?.[currency] ?? null;
   return {
-    current: currentCents == null ? 0 : currentCents / 100,
-    available: availableCents == null ? null : availableCents / 100,
+    current: currentCents / 100,
+    available: availableCents === null ? null : availableCents / 100,
   };
 }

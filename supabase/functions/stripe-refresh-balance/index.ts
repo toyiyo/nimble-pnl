@@ -116,9 +116,8 @@ serve(async (req) => {
           accountRefreshNote = "Balance refresh requested. Updated values will arrive via webhook within 1-2 minutes.";
         }
 
-        const currentBalance = finalAccount.balance?.current?.usd;
-        const availableBalance = finalAccount.balance?.available?.usd;
-        const hasBalanceData = currentBalance !== undefined || availableBalance !== undefined;
+        const hasBalanceData = finalAccount.balance?.current?.usd !== undefined
+          || finalAccount.balance?.available?.usd !== undefined;
         const balance = stripeBalanceToDollars(
           finalAccount.balance?.current,
           finalAccount.balance?.available,

@@ -91,6 +91,8 @@ not change an account that the owner chose. The owner can change the account on 
 5. A day that waits for an account stores the `setup_version` that it read first. A later
    account change gives a new version, and the day is due again.
 6. A day that waits for a closed month is due again when the month is open.
+7. A Toast payment also marks the day of its order. A Toast order that gets a new day, a void or a delete
+   also marks the day of each payment. Section 9 gives the reason.
 
 ### The entry
 
@@ -100,6 +102,8 @@ not change an account that the owner chose. The owner can change the account on 
 |---|---|---|---|
 | Debit | Card, cash and delivery payments, with tips, less refunds | `card_receivable`, `cash_receivable`, `delivery_receivable` | source, source, payment name |
 | Debit | Gift cards redeemed | `gift_card_liability` | |
+| Debit | Orders paid on an earlier day | `customer_deposits` | |
+| Debit | Orders paid on a later day | `customer_receivable` | |
 | Debit | Discounts | `discounts` | |
 | Debit | Refunds | `refunds` | |
 | Credit | Sales | the category of the row, or `sales` | register category |
@@ -108,6 +112,8 @@ not change an account that the owner chose. The owner can change the account on 
 | Credit | Sales tax | `sales_tax_payable` | |
 | Credit | Tips | `tips_payable` | |
 | Credit | Gift cards sold | `gift_card_liability` | |
+| Credit | Payments for an order of a later day | `customer_deposits` | |
+| Credit | Payments for an order of an earlier day | `customer_receivable` | |
 | Either | Difference | `cash_over_short` | source |
 
 - A category on a sale row is used only when its account is revenue or liability.
@@ -244,13 +250,20 @@ The old entries do not change. Nobody ran it on real data.
 Command: `.claude/skills/run-tla/tlc.sh all specs/tla/ledger-sales-day`
 
 ```text
+OK    RegisterChoice: pass (expected pass; 21 distinct states found)
+OK    RegisterChoice_MarkRows: violation (expected violation; 16 distinct states found)
+OK    RegisterChoice_ReadFirst: violation (expected violation; 20 distinct states found)
 OK    SalesDayPosting: pass (expected pass; 1449 distinct states found)
 OK    SalesDayPosting_NoDayLock: violation (expected violation; 4512 distinct states found)
 OK    SalesDayPosting_NoPeriodLock: violation (expected violation; 710 distinct states found)
 OK    SalesDayPosting_NoReopenRetry: violation (expected violation; 1056 distinct states found)
 OK    SalesDayPosting_NoSetupLock: violation (expected violation; 268 distinct states found)
 OK    SalesDayPosting_ReadFirst: violation (expected violation; 678 distinct states found)
----- 6/6 configs matched their EXPECT
+OK    TwoDayPayment: pass (expected pass; 233 distinct states found)
+OK    TwoDayPayment_NoLock: violation (expected violation; 334 distinct states found)
+OK    TwoDayPayment_NoOrderTrigger: violation (expected violation; 237 distinct states found)
+OK    TwoDayPayment_PaymentDayOnly: violation (expected violation; 230 distinct states found)
+---- 13/13 configs matched their EXPECT
 ```
 
 ## 5. Causes of a sales difference in the code
@@ -568,3 +581,90 @@ The first run of a restaurant with 365 sales days, 150 payments on each day, and
 
 Tests that changed: `82_card_deposits` and `82_sales_review` make match items by hand. Their paid days now also have card payments,
 because a posted deposit reads the register rows.
+
+## 9. Cash change, and orders that are paid on a different day
+
+Migration: `supabase/migrations/20261227020000_sales_day_change_and_deposits.sql`.
+Design: [2026-12-26-sales-posting-false-differences-design.md](../../superpowers/specs/2026-12-26-sales-posting-false-differences-design.md).
+All amounts in this section are invented.
+
+### Success criteria
+
+All pgTAP tests of this section are in `82_sales_change_and_deposits`.
+
+| # | Criterion | Test |
+|---|---|---|
+| E1 | A Focus day with cash and change posts with a difference of zero. "Cash to deposit" has no change in it. | pgTAP |
+| E2 | On a check with a gift card and cash, the change comes from the cash only. | pgTAP |
+| E3 | An over-payment on a card and a cash shortage still show. The change of one check does not hide the shortage of a different check. | pgTAP |
+| E4 | `Next $1` and `Tender Even` are cash with no choice of the owner. The choice of the owner still wins. | pgTAP |
+| E5 | A prepaid Toast order gives no difference on the payment day and on the order day. The customer deposits go back to zero. | pgTAP |
+| E6 | The card deposit match agrees with the card money of the payment day. | pgTAP |
+| E7 | A Toast order that is paid after its day gives no difference on the two days. | pgTAP |
+| E8 | A change of the payment or of the order makes both days due, also when the two changes run at the same time. | pgTAP, TLC `BothDaysAgree` |
+| E9 | A Toast gift card payment counts, with its tip. A credit card with the status `AUTHORIZED` does not. | pgTAP |
+| E10 | An order with no payment still shows as a difference. | pgTAP |
+
+### Focus: the change of a cash payment
+
+The amount of a cash payment is the cash that the customer gave. The feed has no field and no row for the
+change. So the entry calculates it for each check:
+
+`change = the smaller of (the cash of the check) and (all payments - total - tips)`, and never less than zero.
+
+- Example: a check of 6.50 with a payment of 10.00 has a change of 3.50. The cash to deposit is 6.50.
+- Only a payment with the kind `cash` gives change. A card and a gift card keep their amount.
+- When the payments are lower than the total, there is no change. The shortage shows.
+- A check with a total of 0.00 has two cases. From the day of `check_rule_from`, the sales are also 0.00 (section 8),
+  so all the cash is change. Before that day, the lines of the check count as sales, so the cash is not change.
+- `Next $1` is the button for the next full dollar. `Tender Even` is the button for the exact amount. Both are
+  always cash in the data: they have no card number and no tip.
+- Limit: a check cannot show that the cashier kept or gave too much change. The feed does not have the cash count.
+
+### Toast: an order that is paid on a different day
+
+The sale stays on the order day, because the store earns it on that day. The money stays on the payment day,
+because the bank deposit is for that day. An account holds the amount between the two days.
+
+| Case | Payment day | Order day |
+|---|---|---|
+| Paid before the order day | Debit card or cash, credit `customer_deposits` | Debit `customer_deposits`, credit sales and tax |
+| Paid after the order day | Debit card or cash, credit `customer_receivable` | Debit `customer_receivable`, credit sales and tax |
+
+- `customer_deposits` is a liability: the store owes the order. `customer_receivable` is an asset: the customer owes the money.
+- The amount has no tip. The import writes the tip on the payment day, and `tips_payable` gets it there.
+- `toast_two_day_payments` gives the rows of both days from one rule, so the two entries always have the same amount.
+- `deposit_match_source_toast` and `deposit_match_source_focus` do not change. They already read the payment day and the full card amount.
+- A restaurant needs the two accounts only when it has such an order. Until then no day waits. The "Accounts" tab suggests both.
+- **Void order.** Its payment moves nothing. The payment day shows the money as a difference until a refund arrives or a person decides.
+- **Start date.** When one of the two days is before the start date, only the other day posts. Then the account keeps
+  the amount. Put it in the opening balance.
+- **The lock.** The trigger of a payment locks the row of its order until the commit. Without the lock, a void that
+  runs at the same time does not see the payment, and the payment day keeps an old entry (`TwoDayPayment_NoLock`).
+
+### Toast days with payments that are lower than the sales
+
+There are three causes:
+
+1. **A check that has no settled payment.** Toast sends it as open, with no payment or with a denied one. The sale is in the
+   books and the money is not there. This is a real difference, so it stays. The owner closes the check in Toast or accepts the difference.
+   When the customer pays later, the case "paid after the order day" clears it.
+2. **A gift card payment.** Toast keeps the status `AUTHORIZED` for the type `GIFTCARD`. The entry read this status as "no money".
+   `toast_payment_is_settled(status, type)` now counts it, in the entry and in the tip rows of the import.
+3. **An order that is paid later.** See the table above.
+
+The 25 hour window of the import does not write the gift card tip of an older day. That day then shows the tip as a difference,
+until a Toast sync of that day runs again.
+
+### Test output
+
+| Command | Result |
+|---|---|
+| `82_sales_change_and_deposits`, before the migration | Fails from test 1 (for example: have `3.50`, want `0.00`) |
+| `82_sales_change_and_deposits`, after the migration | 60 of 60 |
+| All pgTAP files | 347 of 347 files pass |
+| `tlc.sh all specs/tla/ledger-sales-day` | 13/13 configs matched their EXPECT |
+
+With two sessions, a void waited for the commit of the payment, and then it marked the payment day.
+
+`82_sales_registers` changed in one place: its Focus checks now have a total. A real check always has one.

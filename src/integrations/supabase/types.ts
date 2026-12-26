@@ -19510,10 +19510,19 @@ export type Database = {
         Returns: boolean
       }
       toast_order_service_charge: { Args: { p_order: Json }; Returns: number }
-      toast_payment_is_settled: { Args: { p_status: string }; Returns: boolean }
+      toast_payment_is_settled:
+        | { Args: { p_status: string }; Returns: boolean }
+        | { Args: { p_status: string; p_type: string }; Returns: boolean }
       toast_refund_date: {
         Args: { p_payment: Json; p_payment_date: string }
         Returns: string
+      }
+      toast_two_day_payments: {
+        Args: { p_restaurant_id: string; p_sale_date: string }
+        Returns: {
+          amount: number
+          kind: string
+        }[]
       }
       toast_sync_financial_breakdown: {
         Args: { p_order_guid: string; p_restaurant_id: string }

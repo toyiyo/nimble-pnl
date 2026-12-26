@@ -62,6 +62,7 @@ const MCP_TOOL_TITLES: Readonly<Record<string, string>> = {
   get_inventory_transactions: 'Get inventory transactions',
   get_labor_costs: 'Get labor costs',
   get_hourly_sales: 'Get hourly sales',
+  get_item_sales: 'Get item sales',
   get_schedule_overview: 'Get schedule overview',
   get_scheduling_context: 'Get scheduling context',
   get_daily_sales_totals: 'Get daily sales totals',

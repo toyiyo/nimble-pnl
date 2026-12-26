@@ -113,6 +113,86 @@ export type Database = {
           },
         ]
       }
+      amortization_schedules: {
+        Row: {
+          created_at: string
+          credit_account_id: string
+          debit_account_id: string
+          id: string
+          kind: string
+          last_month: string | null
+          loan_id: string | null
+          months: number
+          name: string
+          notes: string | null
+          restaurant_id: string
+          start_month: string
+          total_amount: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          credit_account_id: string
+          debit_account_id: string
+          id?: string
+          kind: string
+          last_month?: string | null
+          loan_id?: string | null
+          months: number
+          name: string
+          notes?: string | null
+          restaurant_id: string
+          start_month: string
+          total_amount: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          credit_account_id?: string
+          debit_account_id?: string
+          id?: string
+          kind?: string
+          last_month?: string | null
+          loan_id?: string | null
+          months?: number
+          name?: string
+          notes?: string | null
+          restaurant_id?: string
+          start_month?: string
+          total_amount?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "amortization_schedules_credit_account_id_restaurant_id_fkey"
+            columns: ["credit_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "amortization_schedules_debit_account_id_restaurant_id_fkey"
+            columns: ["debit_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "amortization_schedules_loan_id_fkey"
+            columns: ["loan_id"]
+            isOneToOne: false
+            referencedRelation: "loans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "amortization_schedules_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       area_catalog: {
         Row: {
           area_key: string
@@ -189,6 +269,27 @@ export type Database = {
             foreignKeyName: "asset_depreciation_schedule_journal_entry_id_fkey"
             columns: ["journal_entry_id"]
             isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_depreciation_schedule_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_depreciation_schedule_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_depreciation_schedule_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
@@ -198,6 +299,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_depreciation_schedule_tenant_fkey"
+            columns: ["asset_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "assets"
+            referencedColumns: ["id", "restaurant_id"]
           },
         ]
       }
@@ -255,6 +363,113 @@ export type Database = {
           },
         ]
       }
+      asset_purchases: {
+        Row: {
+          account_id: string
+          amount: number
+          asset_id: string
+          bank_transaction_id: string | null
+          created_at: string
+          disbursement_id: string | null
+          id: string
+          journal_entry_id: string | null
+          restaurant_id: string
+        }
+        Insert: {
+          account_id: string
+          amount: number
+          asset_id: string
+          bank_transaction_id?: string | null
+          created_at?: string
+          disbursement_id?: string | null
+          id?: string
+          journal_entry_id?: string | null
+          restaurant_id: string
+        }
+        Update: {
+          account_id?: string
+          amount?: number
+          asset_id?: string
+          bank_transaction_id?: string | null
+          created_at?: string
+          disbursement_id?: string | null
+          id?: string
+          journal_entry_id?: string | null
+          restaurant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "asset_purchases_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_asset_id_fkey"
+            columns: ["asset_id"]
+            isOneToOne: false
+            referencedRelation: "assets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_disbursement_id_fkey"
+            columns: ["disbursement_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_disbursement_id_fkey"
+            columns: ["disbursement_id"]
+            isOneToOne: false
+            referencedRelation: "loan_disbursements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       assets: {
         Row: {
           accumulated_depreciation: number
@@ -263,11 +478,15 @@ export type Database = {
           category: string
           created_at: string
           depreciation_expense_account_id: string | null
+          depreciation_from_month: string | null
           description: string | null
           disposal_date: string | null
+          disposal_entry_id: string | null
+          disposal_not_in_books: boolean
           disposal_notes: string | null
           disposal_proceeds: number | null
           id: string
+          in_service_date: string | null
           last_depreciation_date: string | null
           location_id: string | null
           name: string
@@ -290,11 +509,15 @@ export type Database = {
           category: string
           created_at?: string
           depreciation_expense_account_id?: string | null
+          depreciation_from_month?: string | null
           description?: string | null
           disposal_date?: string | null
+          disposal_entry_id?: string | null
+          disposal_not_in_books?: boolean
           disposal_notes?: string | null
           disposal_proceeds?: number | null
           id?: string
+          in_service_date?: string | null
           last_depreciation_date?: string | null
           location_id?: string | null
           name: string
@@ -317,11 +540,15 @@ export type Database = {
           category?: string
           created_at?: string
           depreciation_expense_account_id?: string | null
+          depreciation_from_month?: string | null
           description?: string | null
           disposal_date?: string | null
+          disposal_entry_id?: string | null
+          disposal_not_in_books?: boolean
           disposal_notes?: string | null
           disposal_proceeds?: number | null
           id?: string
+          in_service_date?: string | null
           last_depreciation_date?: string | null
           location_id?: string | null
           name?: string
@@ -357,6 +584,34 @@ export type Database = {
             columns: ["depreciation_expense_account_id"]
             isOneToOne: false
             referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "assets_disposal_entry_id_fkey"
+            columns: ["disposal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "assets_disposal_entry_id_fkey"
+            columns: ["disposal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "assets_disposal_entry_id_fkey"
+            columns: ["disposal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "assets_disposal_entry_id_fkey"
+            columns: ["disposal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
           {
@@ -646,6 +901,144 @@ export type Database = {
           },
         ]
       }
+      bank_reconciliation_lines: {
+        Row: {
+          amount: number
+          bank_transaction_id: string | null
+          description: string | null
+          entry_date: string
+          journal_entry_id: string
+          journal_entry_line_id: string
+          reconciliation_id: string
+          reference_type: string | null
+          source_key: string
+          state: string
+        }
+        Insert: {
+          amount: number
+          bank_transaction_id?: string | null
+          description?: string | null
+          entry_date: string
+          journal_entry_id: string
+          journal_entry_line_id: string
+          reconciliation_id: string
+          reference_type?: string | null
+          source_key: string
+          state: string
+        }
+        Update: {
+          amount?: number
+          bank_transaction_id?: string | null
+          description?: string | null
+          entry_date?: string
+          journal_entry_id?: string
+          journal_entry_line_id?: string
+          reconciliation_id?: string
+          reference_type?: string | null
+          source_key?: string
+          state?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bank_reconciliation_lines_reconciliation_id_fkey"
+            columns: ["reconciliation_id"]
+            isOneToOne: false
+            referencedRelation: "bank_reconciliations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      bank_reconciliations: {
+        Row: {
+          account_id: string
+          cleared_total: number | null
+          completed_at: string | null
+          completed_by: string | null
+          connected_bank_id: string | null
+          created_at: string
+          created_by: string | null
+          end_balance: number
+          fee_amount: number
+          id: string
+          interest_amount: number
+          ledger_balance: number | null
+          restaurant_id: string
+          start_balance: number
+          statement_date: string
+          status: string
+          uncleared_total: number | null
+          undo_reason: string | null
+          undone_at: string | null
+          undone_by: string | null
+        }
+        Insert: {
+          account_id: string
+          cleared_total?: number | null
+          completed_at?: string | null
+          completed_by?: string | null
+          connected_bank_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          end_balance: number
+          fee_amount?: number
+          id?: string
+          interest_amount?: number
+          ledger_balance?: number | null
+          restaurant_id: string
+          start_balance?: number
+          statement_date: string
+          status?: string
+          uncleared_total?: number | null
+          undo_reason?: string | null
+          undone_at?: string | null
+          undone_by?: string | null
+        }
+        Update: {
+          account_id?: string
+          cleared_total?: number | null
+          completed_at?: string | null
+          completed_by?: string | null
+          connected_bank_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          end_balance?: number
+          fee_amount?: number
+          id?: string
+          interest_amount?: number
+          ledger_balance?: number | null
+          restaurant_id?: string
+          start_balance?: number
+          statement_date?: string
+          status?: string
+          uncleared_total?: number | null
+          undo_reason?: string | null
+          undone_at?: string | null
+          undone_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bank_reconciliations_account_id_restaurant_id_fkey"
+            columns: ["account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "bank_reconciliations_connected_bank_id_fkey"
+            columns: ["connected_bank_id"]
+            isOneToOne: false
+            referencedRelation: "connected_banks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_reconciliations_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bank_statement_lines: {
         Row: {
           amount: number
@@ -836,6 +1229,160 @@ export type Database = {
           },
         ]
       }
+      bank_transaction_proposals: {
+        Row: {
+          account_id: string | null
+          action: string
+          agree_count: number
+          candidate_fingerprint: string | null
+          candidate_id: string | null
+          candidate_kind: string | null
+          chosen_account_id: string | null
+          confidence: string
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          direction: string
+          fingerprint: string
+          id: string
+          journal_entry_id: string | null
+          model: string | null
+          prior: Json | null
+          reason: string
+          restaurant_id: string
+          rule_id: string | null
+          similar_ids: string[]
+          source: string
+          split_lines: Json | null
+          status: string
+          total_count: number
+          transaction_id: string
+          vendor_key: string | null
+        }
+        Insert: {
+          account_id?: string | null
+          action: string
+          agree_count?: number
+          candidate_fingerprint?: string | null
+          candidate_id?: string | null
+          candidate_kind?: string | null
+          chosen_account_id?: string | null
+          confidence: string
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          direction: string
+          fingerprint: string
+          id?: string
+          journal_entry_id?: string | null
+          model?: string | null
+          prior?: Json | null
+          reason?: string
+          restaurant_id: string
+          rule_id?: string | null
+          similar_ids?: string[]
+          source: string
+          split_lines?: Json | null
+          status?: string
+          total_count?: number
+          transaction_id: string
+          vendor_key?: string | null
+        }
+        Update: {
+          account_id?: string | null
+          action?: string
+          agree_count?: number
+          candidate_fingerprint?: string | null
+          candidate_id?: string | null
+          candidate_kind?: string | null
+          chosen_account_id?: string | null
+          confidence?: string
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          direction?: string
+          fingerprint?: string
+          id?: string
+          journal_entry_id?: string | null
+          model?: string | null
+          prior?: Json | null
+          reason?: string
+          restaurant_id?: string
+          rule_id?: string | null
+          similar_ids?: string[]
+          source?: string
+          split_lines?: Json | null
+          status?: string
+          total_count?: number
+          transaction_id?: string
+          vendor_key?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bank_transaction_proposals_account_id_restaurant_id_fkey"
+            columns: ["account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_chosen_account_id_restaurant_id_fkey"
+            columns: ["chosen_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_rule_id_fkey"
+            columns: ["rule_id"]
+            isOneToOne: false
+            referencedRelation: "categorization_rules"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_proposals_transaction_id_fkey"
+            columns: ["transaction_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bank_transaction_splits: {
         Row: {
           amount: number
@@ -843,6 +1390,7 @@ export type Database = {
           created_at: string
           description: string | null
           id: string
+          segment_id: string | null
           transaction_id: string
         }
         Insert: {
@@ -851,6 +1399,7 @@ export type Database = {
           created_at?: string
           description?: string | null
           id?: string
+          segment_id?: string | null
           transaction_id: string
         }
         Update: {
@@ -859,6 +1408,7 @@ export type Database = {
           created_at?: string
           description?: string | null
           id?: string
+          segment_id?: string | null
           transaction_id?: string
         }
         Relationships: [
@@ -867,6 +1417,13 @@ export type Database = {
             columns: ["category_id"]
             isOneToOne: false
             referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_transaction_splits_segment_id_fkey"
+            columns: ["segment_id"]
+            isOneToOne: false
+            referencedRelation: "ledger_segments"
             referencedColumns: ["id"]
           },
           {
@@ -883,11 +1440,13 @@ export type Database = {
           ai_confidence: string | null
           ai_reasoning: string | null
           amount: number
+          automation_hold: boolean
           category_id: string | null
           connected_bank_id: string
           created_at: string
           currency: string
           description: string
+          duplicate_dismissed_at: string | null
           excluded_reason: string | null
           expense_invoice_upload_id: string | null
           id: string
@@ -918,6 +1477,8 @@ export type Database = {
           supplier_id: string | null
           transaction_date: string
           transaction_type: string | null
+          transfer_check_pending: boolean
+          transfer_counter_bank_id: string | null
           transfer_pair_id: string | null
           updated_at: string
         }
@@ -925,11 +1486,13 @@ export type Database = {
           ai_confidence?: string | null
           ai_reasoning?: string | null
           amount: number
+          automation_hold?: boolean
           category_id?: string | null
           connected_bank_id: string
           created_at?: string
           currency?: string
           description: string
+          duplicate_dismissed_at?: string | null
           excluded_reason?: string | null
           expense_invoice_upload_id?: string | null
           id?: string
@@ -960,6 +1523,8 @@ export type Database = {
           supplier_id?: string | null
           transaction_date: string
           transaction_type?: string | null
+          transfer_check_pending?: boolean
+          transfer_counter_bank_id?: string | null
           transfer_pair_id?: string | null
           updated_at?: string
         }
@@ -967,11 +1532,13 @@ export type Database = {
           ai_confidence?: string | null
           ai_reasoning?: string | null
           amount?: number
+          automation_hold?: boolean
           category_id?: string | null
           connected_bank_id?: string
           created_at?: string
           currency?: string
           description?: string
+          duplicate_dismissed_at?: string | null
           excluded_reason?: string | null
           expense_invoice_upload_id?: string | null
           id?: string
@@ -1002,6 +1569,8 @@ export type Database = {
           supplier_id?: string | null
           transaction_date?: string
           transaction_type?: string | null
+          transfer_check_pending?: boolean
+          transfer_counter_bank_id?: string | null
           transfer_pair_id?: string | null
           updated_at?: string
         }
@@ -1015,10 +1584,10 @@ export type Database = {
           },
           {
             foreignKeyName: "bank_transactions_connected_bank_id_fkey"
-            columns: ["connected_bank_id"]
+            columns: ["connected_bank_id", "restaurant_id"]
             isOneToOne: false
             referencedRelation: "connected_banks"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "restaurant_id"]
           },
           {
             foreignKeyName: "bank_transactions_expense_invoice_upload_id_fkey"
@@ -1078,6 +1647,185 @@ export type Database = {
           },
         ]
       }
+      card_deposit_paid_days: {
+        Row: {
+          amount: number
+          bank_transaction_id: string
+          carried: Json
+          fee: number
+          item_id: string
+          parts: Json
+          pos_source: string
+          restaurant_id: string
+          rule: Json
+          sale_date: string
+        }
+        Insert: {
+          amount: number
+          bank_transaction_id: string
+          carried?: Json
+          fee: number
+          item_id: string
+          parts: Json
+          pos_source: string
+          restaurant_id: string
+          rule: Json
+          sale_date: string
+        }
+        Update: {
+          amount?: number
+          bank_transaction_id?: string
+          carried?: Json
+          fee?: number
+          item_id?: string
+          parts?: Json
+          pos_source?: string
+          restaurant_id?: string
+          rule?: Json
+          sale_date?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "card_deposit_paid_days_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "card_deposit_paid_days_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      card_deposit_postings: {
+        Row: {
+          bank_transaction_id: string
+          connected_bank_id: string | null
+          entry_day: string | null
+          fees: Json
+          last_attempt_at: string
+          lines: Json | null
+          message: string | null
+          needs_check: boolean
+          restaurant_id: string
+          status: string
+        }
+        Insert: {
+          bank_transaction_id: string
+          connected_bank_id?: string | null
+          entry_day?: string | null
+          fees?: Json
+          last_attempt_at?: string
+          lines?: Json | null
+          message?: string | null
+          needs_check?: boolean
+          restaurant_id: string
+          status: string
+        }
+        Update: {
+          bank_transaction_id?: string
+          connected_bank_id?: string | null
+          entry_day?: string | null
+          fees?: Json
+          last_attempt_at?: string
+          lines?: Json | null
+          message?: string | null
+          needs_check?: boolean
+          restaurant_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "card_deposit_postings_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: true
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "card_deposit_postings_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      categorization_rule_proposals: {
+        Row: {
+          account_id: string
+          connected_bank_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          direction: string
+          id: string
+          restaurant_id: string
+          rule_id: string | null
+          status: string
+          vendor_key: string
+        }
+        Insert: {
+          account_id: string
+          connected_bank_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          direction: string
+          id?: string
+          restaurant_id: string
+          rule_id?: string | null
+          status?: string
+          vendor_key: string
+        }
+        Update: {
+          account_id?: string
+          connected_bank_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          direction?: string
+          id?: string
+          restaurant_id?: string
+          rule_id?: string | null
+          status?: string
+          vendor_key?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "categorization_rule_proposals_account_id_restaurant_id_fkey"
+            columns: ["account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "categorization_rule_proposals_connected_bank_id_restaurant_fkey"
+            columns: ["connected_bank_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "connected_banks"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "categorization_rule_proposals_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "categorization_rule_proposals_rule_id_fkey"
+            columns: ["rule_id"]
+            isOneToOne: false
+            referencedRelation: "categorization_rules"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       categorization_rules: {
         Row: {
           amount_max: number | null
@@ -1086,6 +1834,7 @@ export type Database = {
           apply_count: number
           auto_apply: boolean
           category_id: string | null
+          connected_bank_id: string | null
           created_at: string
           description_match_type: string | null
           description_pattern: string | null
@@ -1099,10 +1848,12 @@ export type Database = {
           priority: number
           restaurant_id: string
           rule_name: string
+          segment_id: string | null
           split_categories: Json | null
           supplier_id: string | null
           transaction_type: string | null
           updated_at: string
+          vendor_key: string | null
         }
         Insert: {
           amount_max?: number | null
@@ -1111,6 +1862,7 @@ export type Database = {
           apply_count?: number
           auto_apply?: boolean
           category_id?: string | null
+          connected_bank_id?: string | null
           created_at?: string
           description_match_type?: string | null
           description_pattern?: string | null
@@ -1124,10 +1876,12 @@ export type Database = {
           priority?: number
           restaurant_id: string
           rule_name: string
+          segment_id?: string | null
           split_categories?: Json | null
           supplier_id?: string | null
           transaction_type?: string | null
           updated_at?: string
+          vendor_key?: string | null
         }
         Update: {
           amount_max?: number | null
@@ -1136,6 +1890,7 @@ export type Database = {
           apply_count?: number
           auto_apply?: boolean
           category_id?: string | null
+          connected_bank_id?: string | null
           created_at?: string
           description_match_type?: string | null
           description_pattern?: string | null
@@ -1149,10 +1904,12 @@ export type Database = {
           priority?: number
           restaurant_id?: string
           rule_name?: string
+          segment_id?: string | null
           split_categories?: Json | null
           supplier_id?: string | null
           transaction_type?: string | null
           updated_at?: string
+          vendor_key?: string | null
         }
         Relationships: [
           {
@@ -1163,11 +1920,25 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "categorization_rules_connected_bank_fkey"
+            columns: ["connected_bank_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "connected_banks"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
             foreignKeyName: "categorization_rules_restaurant_id_fkey"
             columns: ["restaurant_id"]
             isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "categorization_rules_segment_fkey"
+            columns: ["segment_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "ledger_segments"
+            referencedColumns: ["id", "restaurant_id"]
           },
           {
             foreignKeyName: "categorization_rules_supplier_id_fkey"
@@ -1188,6 +1959,7 @@ export type Database = {
           account_type: Database["public"]["Enums"]["account_type_enum"]
           created_at: string
           current_balance: number
+          default_segment_id: string | null
           description: string | null
           id: string
           is_active: boolean
@@ -1195,7 +1967,9 @@ export type Database = {
           location_code: string | null
           normal_balance: string
           parent_account_id: string | null
+          report_section: string | null
           restaurant_id: string
+          shared_segment_id: string | null
           updated_at: string
         }
         Insert: {
@@ -1207,6 +1981,7 @@ export type Database = {
           account_type: Database["public"]["Enums"]["account_type_enum"]
           created_at?: string
           current_balance?: number
+          default_segment_id?: string | null
           description?: string | null
           id?: string
           is_active?: boolean
@@ -1214,7 +1989,9 @@ export type Database = {
           location_code?: string | null
           normal_balance: string
           parent_account_id?: string | null
+          report_section?: string | null
           restaurant_id: string
+          shared_segment_id?: string | null
           updated_at?: string
         }
         Update: {
@@ -1226,6 +2003,7 @@ export type Database = {
           account_type?: Database["public"]["Enums"]["account_type_enum"]
           created_at?: string
           current_balance?: number
+          default_segment_id?: string | null
           description?: string | null
           id?: string
           is_active?: boolean
@@ -1233,10 +2011,19 @@ export type Database = {
           location_code?: string | null
           normal_balance?: string
           parent_account_id?: string | null
+          report_section?: string | null
           restaurant_id?: string
+          shared_segment_id?: string | null
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "chart_of_accounts_default_segment_fkey"
+            columns: ["default_segment_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "ledger_segments"
+            referencedColumns: ["id", "restaurant_id"]
+          },
           {
             foreignKeyName: "chart_of_accounts_parent_account_id_fkey"
             columns: ["parent_account_id"]
@@ -1250,6 +2037,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "chart_of_accounts_shared_segment_fkey"
+            columns: ["shared_segment_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "ledger_segments"
+            referencedColumns: ["id", "restaurant_id"]
           },
         ]
       }
@@ -1685,6 +2479,56 @@ export type Database = {
           },
         ]
       }
+      commission_rules: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          effective_from: string
+          id: string
+          item_key: string | null
+          item_name: string
+          rate: number
+          rate_type: string
+          restaurant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          effective_from: string
+          id?: string
+          item_key?: string | null
+          item_name: string
+          rate?: number
+          rate_type: string
+          restaurant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          effective_from?: string
+          id?: string
+          item_key?: string | null
+          item_name?: string
+          rate?: number
+          rate_type?: string
+          restaurant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commission_rules_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       connected_banks: {
         Row: {
           account_mask: string | null
@@ -1697,6 +2541,7 @@ export type Database = {
           institution_logo_url: string | null
           institution_name: string
           last_sync_at: string | null
+          ledger_account_id: string | null
           restaurant_id: string
           status: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id: string
@@ -1714,6 +2559,7 @@ export type Database = {
           institution_logo_url?: string | null
           institution_name: string
           last_sync_at?: string | null
+          ledger_account_id?: string | null
           restaurant_id: string
           status?: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id: string
@@ -1731,6 +2577,7 @@ export type Database = {
           institution_logo_url?: string | null
           institution_name?: string
           last_sync_at?: string | null
+          ledger_account_id?: string | null
           restaurant_id?: string
           status?: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id?: string
@@ -1738,6 +2585,13 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "connected_banks_ledger_account_fkey"
+            columns: ["ledger_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
           {
             foreignKeyName: "connected_banks_restaurant_id_fkey"
             columns: ["restaurant_id"]
@@ -2187,6 +3041,32 @@ export type Database = {
           },
         ]
       }
+      deposit_match_due: {
+        Row: {
+          id: number
+          restaurant_id: string
+          sale_date: string
+        }
+        Insert: {
+          id?: never
+          restaurant_id: string
+          sale_date: string
+        }
+        Update: {
+          id?: never
+          restaurant_id?: string
+          sale_date?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "deposit_match_due_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       deposit_match_items: {
         Row: {
           business_date: string
@@ -2195,6 +3075,7 @@ export type Database = {
           expected_amount: number
           fee_amount: number
           id: string
+          parts: Json | null
           received_amount: number
           resolution: string | null
           resolution_note: string | null
@@ -2214,6 +3095,7 @@ export type Database = {
           expected_amount?: number
           fee_amount?: number
           id?: string
+          parts?: Json | null
           received_amount?: number
           resolution?: string | null
           resolution_note?: string | null
@@ -2233,6 +3115,7 @@ export type Database = {
           expected_amount?: number
           fee_amount?: number
           id?: string
+          parts?: Json | null
           received_amount?: number
           resolution?: string | null
           resolution_note?: string | null
@@ -3143,6 +4026,35 @@ export type Database = {
           },
         ]
       }
+      feature_releases: {
+        Row: {
+          feature_key: string
+          mode: string
+          restaurant_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          feature_key: string
+          mode?: string
+          restaurant_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          feature_key?: string
+          mode?: string
+          restaurant_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feature_releases_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       financial_statement_cache: {
         Row: {
           end_date: string
@@ -3229,6 +4141,7 @@ export type Database = {
         Row: {
           api_key: string | null
           api_secret_encrypted: string | null
+          check_rule_from: string
           connection_status: string
           consecutive_failures: number
           created_at: string
@@ -3243,6 +4156,8 @@ export type Database = {
           last_sync_time: string | null
           mid: string | null
           next_attempt_at: string | null
+          owner_backfill_cursor: number
+          owner_backfill_done: boolean
           password_encrypted: string | null
           report_base_url: string | null
           report_path: string | null
@@ -3259,6 +4174,7 @@ export type Database = {
         Insert: {
           api_key?: string | null
           api_secret_encrypted?: string | null
+          check_rule_from?: string
           connection_status?: string
           consecutive_failures?: number
           created_at?: string
@@ -3273,6 +4189,8 @@ export type Database = {
           last_sync_time?: string | null
           mid?: string | null
           next_attempt_at?: string | null
+          owner_backfill_cursor?: number
+          owner_backfill_done?: boolean
           password_encrypted?: string | null
           report_base_url?: string | null
           report_path?: string | null
@@ -3289,6 +4207,7 @@ export type Database = {
         Update: {
           api_key?: string | null
           api_secret_encrypted?: string | null
+          check_rule_from?: string
           connection_status?: string
           consecutive_failures?: number
           created_at?: string
@@ -3303,6 +4222,8 @@ export type Database = {
           last_sync_time?: string | null
           mid?: string | null
           next_attempt_at?: string | null
+          owner_backfill_cursor?: number
+          owner_backfill_done?: boolean
           password_encrypted?: string | null
           report_base_url?: string | null
           report_path?: string | null
@@ -3423,11 +4344,41 @@ export type Database = {
           },
         ]
       }
+      focus_day_feeds: {
+        Row: {
+          business_date: string
+          checks: Json
+          fetched_at: string
+          restaurant_id: string
+        }
+        Insert: {
+          business_date: string
+          checks: Json
+          fetched_at: string
+          restaurant_id: string
+        }
+        Update: {
+          business_date?: string
+          checks?: Json
+          fetched_at?: string
+          restaurant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "focus_day_feeds_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       focus_order_items: {
         Row: {
           business_date: string
           created_at: string
           discount_amount: number
+          feed_fetched_at: string | null
           focus_check_id: string
           id: string
           is_modifier: boolean
@@ -3435,6 +4386,8 @@ export type Database = {
           item_key: string
           name: string | null
           parent_key: string | null
+          pos_employee_id: string | null
+          pos_employee_name: string | null
           price: number | null
           record_number: string | null
           report_group_id: string | null
@@ -3445,6 +4398,7 @@ export type Database = {
           business_date: string
           created_at?: string
           discount_amount?: number
+          feed_fetched_at?: string | null
           focus_check_id: string
           id?: string
           is_modifier?: boolean
@@ -3452,6 +4406,8 @@ export type Database = {
           item_key: string
           name?: string | null
           parent_key?: string | null
+          pos_employee_id?: string | null
+          pos_employee_name?: string | null
           price?: number | null
           record_number?: string | null
           report_group_id?: string | null
@@ -3462,6 +4418,7 @@ export type Database = {
           business_date?: string
           created_at?: string
           discount_amount?: number
+          feed_fetched_at?: string | null
           focus_check_id?: string
           id?: string
           is_modifier?: boolean
@@ -3469,6 +4426,8 @@ export type Database = {
           item_key?: string
           name?: string | null
           parent_key?: string | null
+          pos_employee_id?: string | null
+          pos_employee_name?: string | null
           price?: number | null
           record_number?: string | null
           report_group_id?: string | null
@@ -3499,9 +4458,12 @@ export type Database = {
       focus_orders: {
         Row: {
           business_date: string
+          check_status: string
+          check_status_at: string | null
           closed_at_local: string | null
           created_at: string
           discount_total: number
+          feed_fetched_at: string | null
           focus_check_id: string
           guests: number | null
           id: string
@@ -3510,6 +4472,7 @@ export type Database = {
           order_type_id: string | null
           restaurant_id: string
           revenue_center_id: string | null
+          station_opened_id: string | null
           tax_amount: number
           taxable_sales: number
           total: number
@@ -3518,9 +4481,12 @@ export type Database = {
         }
         Insert: {
           business_date: string
+          check_status?: string
+          check_status_at?: string | null
           closed_at_local?: string | null
           created_at?: string
           discount_total?: number
+          feed_fetched_at?: string | null
           focus_check_id: string
           guests?: number | null
           id?: string
@@ -3529,6 +4495,7 @@ export type Database = {
           order_type_id?: string | null
           restaurant_id: string
           revenue_center_id?: string | null
+          station_opened_id?: string | null
           tax_amount?: number
           taxable_sales?: number
           total?: number
@@ -3537,9 +4504,12 @@ export type Database = {
         }
         Update: {
           business_date?: string
+          check_status?: string
+          check_status_at?: string | null
           closed_at_local?: string | null
           created_at?: string
           discount_total?: number
+          feed_fetched_at?: string | null
           focus_check_id?: string
           guests?: number | null
           id?: string
@@ -3548,6 +4518,7 @@ export type Database = {
           order_type_id?: string | null
           restaurant_id?: string
           revenue_center_id?: string | null
+          station_opened_id?: string | null
           tax_amount?: number
           taxable_sales?: number
           total?: number
@@ -3570,6 +4541,7 @@ export type Database = {
           business_date: string
           card_last4: string | null
           created_at: string
+          feed_fetched_at: string | null
           focus_check_id: string
           id: string
           name: string | null
@@ -3584,6 +4556,7 @@ export type Database = {
           business_date: string
           card_last4?: string | null
           created_at?: string
+          feed_fetched_at?: string | null
           focus_check_id: string
           id?: string
           name?: string | null
@@ -3598,6 +4571,7 @@ export type Database = {
           business_date?: string
           card_last4?: string | null
           created_at?: string
+          feed_fetched_at?: string | null
           focus_check_id?: string
           id?: string
           name?: string | null
@@ -4145,12 +5119,17 @@ export type Database = {
           created_by: string | null
           description: string
           entry_date: string
+          entry_kind: string
           entry_number: string
+          entry_source: string
           id: string
           is_balanced: boolean | null
           reference_id: string | null
+          reference_key: string
           reference_type: string | null
           restaurant_id: string
+          reversed_by_entry_id: string | null
+          reverses_entry_id: string | null
           total_credit: number
           total_debit: number
           updated_at: string
@@ -4160,12 +5139,17 @@ export type Database = {
           created_by?: string | null
           description: string
           entry_date: string
+          entry_kind?: string
           entry_number: string
+          entry_source?: string
           id?: string
           is_balanced?: boolean | null
           reference_id?: string | null
+          reference_key?: string
           reference_type?: string | null
           restaurant_id: string
+          reversed_by_entry_id?: string | null
+          reverses_entry_id?: string | null
           total_credit?: number
           total_debit?: number
           updated_at?: string
@@ -4175,12 +5159,17 @@ export type Database = {
           created_by?: string | null
           description?: string
           entry_date?: string
+          entry_kind?: string
           entry_number?: string
+          entry_source?: string
           id?: string
           is_balanced?: boolean | null
           reference_id?: string | null
+          reference_key?: string
           reference_type?: string | null
           restaurant_id?: string
+          reversed_by_entry_id?: string | null
+          reverses_entry_id?: string | null
           total_credit?: number
           total_debit?: number
           updated_at?: string
@@ -4191,6 +5180,62 @@ export type Database = {
             columns: ["restaurant_id"]
             isOneToOne: false
             referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reversed_by_entry_id_fkey"
+            columns: ["reversed_by_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reversed_by_entry_id_fkey"
+            columns: ["reversed_by_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reversed_by_entry_id_fkey"
+            columns: ["reversed_by_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reversed_by_entry_id_fkey"
+            columns: ["reversed_by_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reverses_entry_id_fkey"
+            columns: ["reverses_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reverses_entry_id_fkey"
+            columns: ["reverses_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reverses_entry_id_fkey"
+            columns: ["reverses_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entries_reverses_entry_id_fkey"
+            columns: ["reverses_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
         ]
@@ -4204,6 +5249,7 @@ export type Database = {
           description: string | null
           id: string
           journal_entry_id: string
+          segment_id: string | null
         }
         Insert: {
           account_id: string
@@ -4213,6 +5259,7 @@ export type Database = {
           description?: string | null
           id?: string
           journal_entry_id: string
+          segment_id?: string | null
         }
         Update: {
           account_id?: string
@@ -4222,6 +5269,7 @@ export type Database = {
           description?: string | null
           id?: string
           journal_entry_id?: string
+          segment_id?: string | null
         }
         Relationships: [
           {
@@ -4235,7 +5283,35 @@ export type Database = {
             foreignKeyName: "journal_entry_lines_journal_entry_id_fkey"
             columns: ["journal_entry_id"]
             isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entry_lines_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entry_lines_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "journal_entry_lines_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "journal_entry_lines_segment_id_fkey"
+            columns: ["segment_id"]
+            isOneToOne: false
+            referencedRelation: "ledger_segments"
             referencedColumns: ["id"]
           },
         ]
@@ -4270,6 +5346,679 @@ export type Database = {
             foreignKeyName: "kiosk_service_accounts_restaurant_id_fkey"
             columns: ["restaurant_id"]
             isOneToOne: true
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ledger_account_roles: {
+        Row: {
+          account_id: string
+          qualifier: string
+          restaurant_id: string
+          role: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          account_id: string
+          qualifier?: string
+          restaurant_id: string
+          role: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          account_id?: string
+          qualifier?: string
+          restaurant_id?: string
+          role?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ledger_account_roles_account_id_restaurant_id_fkey"
+            columns: ["account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "ledger_account_roles_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ledger_export_layouts: {
+        Row: {
+          created_at: string
+          definition: Json
+          id: string
+          name: string
+          restaurant_id: string
+          segment_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          definition: Json
+          id?: string
+          name: string
+          restaurant_id: string
+          segment_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          definition?: Json
+          id?: string
+          name?: string
+          restaurant_id?: string
+          segment_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ledger_export_layouts_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ledger_export_layouts_segment_id_restaurant_id_fkey"
+            columns: ["segment_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "ledger_segments"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+        ]
+      }
+      ledger_history: {
+        Row: {
+          actor_id: string | null
+          created_at: string
+          entity_id: string | null
+          entity_type: string
+          event_type: string
+          id: number
+          new_values: Json | null
+          old_values: Json | null
+          reason: string | null
+          restaurant_id: string
+          source: string
+        }
+        Insert: {
+          actor_id?: string | null
+          created_at?: string
+          entity_id?: string | null
+          entity_type: string
+          event_type: string
+          id?: never
+          new_values?: Json | null
+          old_values?: Json | null
+          reason?: string | null
+          restaurant_id: string
+          source?: string
+        }
+        Update: {
+          actor_id?: string | null
+          created_at?: string
+          entity_id?: string | null
+          entity_type?: string
+          event_type?: string
+          id?: never
+          new_values?: Json | null
+          old_values?: Json | null
+          reason?: string | null
+          restaurant_id?: string
+          source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ledger_history_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ledger_occurrences: {
+        Row: {
+          created_at: string
+          description: string
+          entry_date: string
+          id: string
+          journal_entry_id: string | null
+          lines: Json
+          reason: string | null
+          reference_id: string
+          reference_key: string
+          reference_type: string
+          restaurant_id: string
+          source: string
+          status: string
+          updated_at: string
+          version: number
+        }
+        Insert: {
+          created_at?: string
+          description: string
+          entry_date: string
+          id?: string
+          journal_entry_id?: string | null
+          lines: Json
+          reason?: string | null
+          reference_id: string
+          reference_key: string
+          reference_type: string
+          restaurant_id: string
+          source?: string
+          status?: string
+          updated_at?: string
+          version?: number
+        }
+        Update: {
+          created_at?: string
+          description?: string
+          entry_date?: string
+          id?: string
+          journal_entry_id?: string | null
+          lines?: Json
+          reason?: string | null
+          reference_id?: string
+          reference_key?: string
+          reference_type?: string
+          restaurant_id?: string
+          source?: string
+          status?: string
+          updated_at?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ledger_occurrences_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "ledger_occurrences_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "ledger_occurrences_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "ledger_occurrences_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ledger_occurrences_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ledger_segment_choices: {
+        Row: {
+          account_id: string | null
+          id: string
+          restaurant_id: string
+          segment_id: string | null
+          transaction_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          account_id?: string | null
+          id?: string
+          restaurant_id: string
+          segment_id?: string | null
+          transaction_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          account_id?: string | null
+          id?: string
+          restaurant_id?: string
+          segment_id?: string | null
+          transaction_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ledger_segment_choices_account_id_restaurant_id_fkey"
+            columns: ["account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "ledger_segment_choices_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ledger_segment_choices_segment_id_restaurant_id_fkey"
+            columns: ["segment_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "ledger_segments"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "ledger_segment_choices_transaction_id_restaurant_id_fkey"
+            columns: ["transaction_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+        ]
+      }
+      ledger_segment_items: {
+        Row: {
+          id: string
+          match_type: string
+          match_value: string
+          pos_system: string
+          restaurant_id: string
+          segment_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          match_type: string
+          match_value: string
+          pos_system?: string
+          restaurant_id: string
+          segment_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          match_type?: string
+          match_value?: string
+          pos_system?: string
+          restaurant_id?: string
+          segment_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ledger_segment_items_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ledger_segment_items_segment_id_restaurant_id_fkey"
+            columns: ["segment_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "ledger_segments"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+        ]
+      }
+      ledger_segments: {
+        Row: {
+          created_at: string
+          id: string
+          is_active: boolean
+          kind: string
+          name: string
+          restaurant_id: string
+          sort_order: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          kind?: string
+          name: string
+          restaurant_id: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          kind?: string
+          name?: string
+          restaurant_id?: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ledger_segments_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      loan_disbursements: {
+        Row: {
+          bank_transaction_id: string | null
+          created_at: string
+          description: string | null
+          disbursement_date: string
+          id: string
+          journal_entry_id: string | null
+          lines: Json
+          loan_id: string
+          principal_amount: number
+          restaurant_id: string
+        }
+        Insert: {
+          bank_transaction_id?: string | null
+          created_at?: string
+          description?: string | null
+          disbursement_date: string
+          id?: string
+          journal_entry_id?: string | null
+          lines: Json
+          loan_id: string
+          principal_amount: number
+          restaurant_id: string
+        }
+        Update: {
+          bank_transaction_id?: string | null
+          created_at?: string
+          description?: string | null
+          disbursement_date?: string
+          id?: string
+          journal_entry_id?: string | null
+          lines?: Json
+          loan_id?: string
+          principal_amount?: number
+          restaurant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "loan_disbursements_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: true
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_loan_id_fkey"
+            columns: ["loan_id"]
+            isOneToOne: false
+            referencedRelation: "loans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      loan_payments: {
+        Row: {
+          amount: number
+          bank_transaction_id: string | null
+          created_at: string
+          escrow: number
+          fees: number
+          id: string
+          interest: number
+          interest_months: number | null
+          interest_through: string | null
+          journal_entry_id: string | null
+          loan_id: string
+          parts: Json
+          payment_date: string
+          principal: number
+          restaurant_id: string
+          split_source: string
+          statement_balance: number | null
+          suggested_interest: number | null
+        }
+        Insert: {
+          amount: number
+          bank_transaction_id?: string | null
+          created_at?: string
+          escrow?: number
+          fees?: number
+          id?: string
+          interest: number
+          interest_months?: number | null
+          interest_through?: string | null
+          journal_entry_id?: string | null
+          loan_id: string
+          parts?: Json
+          payment_date: string
+          principal: number
+          restaurant_id: string
+          split_source: string
+          statement_balance?: number | null
+          suggested_interest?: number | null
+        }
+        Update: {
+          amount?: number
+          bank_transaction_id?: string | null
+          created_at?: string
+          escrow?: number
+          fees?: number
+          id?: string
+          interest?: number
+          interest_months?: number | null
+          interest_through?: string | null
+          journal_entry_id?: string | null
+          loan_id?: string
+          parts?: Json
+          payment_date?: string
+          principal?: number
+          restaurant_id?: string
+          split_source?: string
+          statement_balance?: number | null
+          suggested_interest?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "loan_payments_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: true
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_payments_loan_id_fkey"
+            columns: ["loan_id"]
+            isOneToOne: false
+            referencedRelation: "loans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_payments_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      loans: {
+        Row: {
+          annual_rate_pct: number
+          bank_text: string | null
+          created_at: string
+          escrow_account_id: string | null
+          fee_account_id: string | null
+          id: string
+          interest_account_id: string
+          interest_method: string
+          lender: string
+          liability_account_id: string
+          notes: string | null
+          opening_date: string | null
+          opening_principal: number
+          payment_amount: number | null
+          restaurant_id: string
+          start_date: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          annual_rate_pct: number
+          bank_text?: string | null
+          created_at?: string
+          escrow_account_id?: string | null
+          fee_account_id?: string | null
+          id?: string
+          interest_account_id: string
+          interest_method?: string
+          lender: string
+          liability_account_id: string
+          notes?: string | null
+          opening_date?: string | null
+          opening_principal?: number
+          payment_amount?: number | null
+          restaurant_id: string
+          start_date: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          annual_rate_pct?: number
+          bank_text?: string | null
+          created_at?: string
+          escrow_account_id?: string | null
+          fee_account_id?: string | null
+          id?: string
+          interest_account_id?: string
+          interest_method?: string
+          lender?: string
+          liability_account_id?: string
+          notes?: string | null
+          opening_date?: string | null
+          opening_principal?: number
+          payment_amount?: number | null
+          restaurant_id?: string
+          start_date?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "loans_escrow_account_id_restaurant_id_fkey"
+            columns: ["escrow_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "loans_fee_account_id_restaurant_id_fkey"
+            columns: ["fee_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "loans_interest_account_id_restaurant_id_fkey"
+            columns: ["interest_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "loans_liability_account_id_restaurant_id_fkey"
+            columns: ["liability_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "loans_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -4311,6 +6060,35 @@ export type Database = {
             foreignKeyName: "manager_pins_restaurant_id_fkey"
             columns: ["restaurant_id"]
             isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      monthly_entry_settings: {
+        Row: {
+          auto_from_month: string | null
+          restaurant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          auto_from_month?: string | null
+          restaurant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          auto_from_month?: string | null
+          restaurant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "monthly_entry_settings_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: true
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -4693,6 +6471,273 @@ export type Database = {
           },
         ]
       }
+      payroll_accrual_reviews: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          estimate: Json
+          month: string
+          nothing_owed: boolean
+          restaurant_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          estimate: Json
+          month: string
+          nothing_owed: boolean
+          restaurant_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          estimate?: Json
+          month?: string
+          nothing_owed?: boolean
+          restaurant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payroll_accrual_reviews_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      payroll_bank_matches: {
+        Row: {
+          account_id: string
+          amount: number
+          bank_transaction_id: string
+          created_at: string
+          created_by: string | null
+          kind: string
+          payroll_import_id: string
+          restaurant_id: string
+        }
+        Insert: {
+          account_id: string
+          amount: number
+          bank_transaction_id: string
+          created_at?: string
+          created_by?: string | null
+          kind: string
+          payroll_import_id: string
+          restaurant_id: string
+        }
+        Update: {
+          account_id?: string
+          amount?: number
+          bank_transaction_id?: string
+          created_at?: string
+          created_by?: string | null
+          kind?: string
+          payroll_import_id?: string
+          restaurant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payroll_bank_matches_account_id_restaurant_id_fkey"
+            columns: ["account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "payroll_bank_matches_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payroll_bank_matches_payroll_import_id_fkey"
+            columns: ["payroll_import_id"]
+            isOneToOne: false
+            referencedRelation: "payroll_imports"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payroll_bank_matches_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      payroll_departments: {
+        Row: {
+          is_private: boolean
+          name: string
+          restaurant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          is_private?: boolean
+          name: string
+          restaurant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          is_private?: boolean
+          name?: string
+          restaurant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payroll_departments_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      payroll_imports: {
+        Row: {
+          check_date: string
+          copy_number: number
+          created_at: string
+          created_by: string | null
+          deductions: number
+          deductions_account_id: string | null
+          departments: Json
+          id: string
+          journal_entry_id: string | null
+          net_pay: number
+          net_pay_account_id: string | null
+          paper_checks: number
+          period_end: string
+          period_start: string
+          provider: string
+          restaurant_id: string
+          revision: number
+          run_type: string
+          source_payroll_id: string | null
+          status: string
+          taxes: number
+          taxes_account_id: string | null
+          totals: Json
+          updated_at: string
+        }
+        Insert: {
+          check_date: string
+          copy_number?: number
+          created_at?: string
+          created_by?: string | null
+          deductions: number
+          deductions_account_id?: string | null
+          departments?: Json
+          id?: string
+          journal_entry_id?: string | null
+          net_pay: number
+          net_pay_account_id?: string | null
+          paper_checks: number
+          period_end: string
+          period_start: string
+          provider: string
+          restaurant_id: string
+          revision?: number
+          run_type: string
+          source_payroll_id?: string | null
+          status?: string
+          taxes: number
+          taxes_account_id?: string | null
+          totals: Json
+          updated_at?: string
+        }
+        Update: {
+          check_date?: string
+          copy_number?: number
+          created_at?: string
+          created_by?: string | null
+          deductions?: number
+          deductions_account_id?: string | null
+          departments?: Json
+          id?: string
+          journal_entry_id?: string | null
+          net_pay?: number
+          net_pay_account_id?: string | null
+          paper_checks?: number
+          period_end?: string
+          period_start?: string
+          provider?: string
+          restaurant_id?: string
+          revision?: number
+          run_type?: string
+          source_payroll_id?: string | null
+          status?: string
+          taxes?: number
+          taxes_account_id?: string | null
+          totals?: Json
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payroll_imports_deductions_account_id_restaurant_id_fkey"
+            columns: ["deductions_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "payroll_imports_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "payroll_imports_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "payroll_imports_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "payroll_imports_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payroll_imports_net_pay_account_id_restaurant_id_fkey"
+            columns: ["net_pay_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "payroll_imports_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payroll_imports_taxes_account_id_restaurant_id_fkey"
+            columns: ["taxes_account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+        ]
+      }
       pending_outflows: {
         Row: {
           amount: number
@@ -4815,6 +6860,87 @@ export type Database = {
         }
         Relationships: []
       }
+      pos_employee_links: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          earns_commission: boolean
+          effective_from: string
+          employee_id: string | null
+          id: string
+          pos_employee_id: string
+          pos_employee_name: string | null
+          pos_system: string
+          restaurant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          earns_commission?: boolean
+          effective_from: string
+          employee_id?: string | null
+          id?: string
+          pos_employee_id: string
+          pos_employee_name?: string | null
+          pos_system: string
+          restaurant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          earns_commission?: boolean
+          effective_from?: string
+          employee_id?: string | null
+          id?: string
+          pos_employee_id?: string
+          pos_employee_name?: string | null
+          pos_system?: string
+          restaurant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_employee_links_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pos_sales: {
         Row: {
           created_at: string
@@ -4855,6 +6981,158 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "pos_sales_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      pos_sales_day_changes: {
+        Row: {
+          created_at: string
+          id: number
+          pos_source: string
+          restaurant_id: string
+          sale_date: string
+        }
+        Insert: {
+          created_at?: string
+          id?: never
+          pos_source: string
+          restaurant_id: string
+          sale_date: string
+        }
+        Update: {
+          created_at?: string
+          id?: never
+          pos_source?: string
+          restaurant_id?: string
+          sale_date?: string
+        }
+        Relationships: []
+      }
+      pos_sales_days: {
+        Row: {
+          approved_at: string | null
+          approved_by: string | null
+          approved_difference: number | null
+          difference: number
+          journal_entry_id: string | null
+          last_attempt_at: string | null
+          message: string | null
+          our_total: number | null
+          pos_source: string
+          posted_lines: Json | null
+          register_total: number | null
+          restaurant_id: string
+          sale_date: string
+          setup_version: number | null
+          status: string
+          totals: Json
+          updated_at: string
+        }
+        Insert: {
+          approved_at?: string | null
+          approved_by?: string | null
+          approved_difference?: number | null
+          difference?: number
+          journal_entry_id?: string | null
+          last_attempt_at?: string | null
+          message?: string | null
+          our_total?: number | null
+          pos_source: string
+          posted_lines?: Json | null
+          register_total?: number | null
+          restaurant_id: string
+          sale_date: string
+          setup_version?: number | null
+          status: string
+          totals?: Json
+          updated_at?: string
+        }
+        Update: {
+          approved_at?: string | null
+          approved_by?: string | null
+          approved_difference?: number | null
+          difference?: number
+          journal_entry_id?: string | null
+          last_attempt_at?: string | null
+          message?: string | null
+          our_total?: number | null
+          pos_source?: string
+          posted_lines?: Json | null
+          register_total?: number | null
+          restaurant_id?: string
+          sale_date?: string
+          setup_version?: number | null
+          status?: string
+          totals?: Json
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pos_sales_days_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "pos_sales_days_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "pos_sales_days_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "pos_sales_days_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_sales_days_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      pos_tender_kinds: {
+        Row: {
+          kind: string
+          pos_source: string
+          restaurant_id: string
+          tender_name: string
+          updated_at: string
+        }
+        Insert: {
+          kind: string
+          pos_source: string
+          restaurant_id: string
+          tender_name: string
+          updated_at?: string
+        }
+        Update: {
+          kind?: string
+          pos_source?: string
+          restaurant_id?: string
+          tender_name?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pos_tender_kinds_restaurant_id_fkey"
             columns: ["restaurant_id"]
             isOneToOne: false
             referencedRelation: "restaurants"
@@ -5447,6 +7725,67 @@ export type Database = {
         }
         Relationships: []
       }
+      punch_reminders: {
+        Row: {
+          claimed_at: string
+          due_at: string
+          employee_id: string
+          finished_at: string | null
+          id: string
+          kind: string
+          mode: string
+          outcome: string
+          restaurant_id: string
+          shift_id: string
+        }
+        Insert: {
+          claimed_at?: string
+          due_at: string
+          employee_id: string
+          finished_at?: string | null
+          id?: string
+          kind: string
+          mode: string
+          outcome?: string
+          restaurant_id: string
+          shift_id: string
+        }
+        Update: {
+          claimed_at?: string
+          due_at?: string
+          employee_id?: string
+          finished_at?: string | null
+          id?: string
+          kind?: string
+          mode?: string
+          outcome?: string
+          restaurant_id?: string
+          shift_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "punch_reminders_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "punch_reminders_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "punch_reminders_shift_id_fkey"
+            columns: ["shift_id"]
+            isOneToOne: false
+            referencedRelation: "shifts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       purchase_order_lines: {
         Row: {
           created_at: string
@@ -5625,6 +7964,7 @@ export type Database = {
           file_size: number | null
           id: string
           imported_total: number | null
+          pending_outflow_id: string | null
           processed_at: string | null
           processed_by: string | null
           purchase_date: string | null
@@ -5644,6 +7984,7 @@ export type Database = {
           file_size?: number | null
           id?: string
           imported_total?: number | null
+          pending_outflow_id?: string | null
           processed_at?: string | null
           processed_by?: string | null
           purchase_date?: string | null
@@ -5663,6 +8004,7 @@ export type Database = {
           file_size?: number | null
           id?: string
           imported_total?: number | null
+          pending_outflow_id?: string | null
           processed_at?: string | null
           processed_by?: string | null
           purchase_date?: string | null
@@ -5676,6 +8018,13 @@ export type Database = {
           vendor_name?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "receipt_imports_pending_outflow_id_fkey"
+            columns: ["pending_outflow_id"]
+            isOneToOne: false
+            referencedRelation: "pending_outflows"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "receipt_imports_supplier_id_fkey"
             columns: ["supplier_id"]
@@ -5906,6 +8255,27 @@ export type Database = {
             foreignKeyName: "reconciliation_boundaries_opening_balance_journal_entry_id_fkey"
             columns: ["opening_balance_journal_entry_id"]
             isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "reconciliation_boundaries_opening_balance_journal_entry_id_fkey"
+            columns: ["opening_balance_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "reconciliation_boundaries_opening_balance_journal_entry_id_fkey"
+            columns: ["opening_balance_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "reconciliation_boundaries_opening_balance_journal_entry_id_fkey"
+            columns: ["opening_balance_journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
           },
@@ -6015,6 +8385,62 @@ export type Database = {
             columns: ["reconciliation_id"]
             isOneToOne: false
             referencedRelation: "inventory_reconciliations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      recurring_journal_entries: {
+        Row: {
+          auto_post: boolean
+          created_at: string
+          created_by: string | null
+          end_date: string | null
+          frequency: string
+          id: string
+          is_active: boolean
+          lines: Json
+          memo: string
+          next_index: number
+          restaurant_id: string
+          start_date: string
+          updated_at: string
+        }
+        Insert: {
+          auto_post?: boolean
+          created_at?: string
+          created_by?: string | null
+          end_date?: string | null
+          frequency: string
+          id: string
+          is_active?: boolean
+          lines: Json
+          memo: string
+          next_index?: number
+          restaurant_id: string
+          start_date: string
+          updated_at?: string
+        }
+        Update: {
+          auto_post?: boolean
+          created_at?: string
+          created_by?: string | null
+          end_date?: string | null
+          frequency?: string
+          id?: string
+          is_active?: boolean
+          lines?: Json
+          memo?: string
+          next_index?: number
+          restaurant_id?: string
+          start_date?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "recurring_journal_entries_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
         ]
@@ -6877,6 +9303,97 @@ export type Database = {
           },
         ]
       }
+      sales_goals: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          is_active: boolean
+          item_names: string[]
+          name: string
+          period: string
+          pos_system: string | null
+          restaurant_id: string
+          target_type: string
+          target_value: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          item_names: string[]
+          name: string
+          period: string
+          pos_system?: string | null
+          restaurant_id: string
+          target_type: string
+          target_value: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          item_names?: string[]
+          name?: string
+          period?: string
+          pos_system?: string | null
+          restaurant_id?: string
+          target_type?: string
+          target_value?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sales_goals_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sales_posting_settings: {
+        Row: {
+          difference_limit: number
+          restaurant_id: string
+          setup_version: number
+          sources: Json
+          start_date: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          difference_limit?: number
+          restaurant_id: string
+          setup_version?: number
+          sources?: Json
+          start_date: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          difference_limit?: number
+          restaurant_id?: string
+          setup_version?: number
+          sources?: Json
+          start_date?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sales_posting_settings_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: true
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       schedule_change_logs: {
         Row: {
           after_data: Json | null
@@ -7252,6 +9769,57 @@ export type Database = {
           },
         ]
       }
+      schedule_template_applications: {
+        Row: {
+          applied_at: string
+          applied_by: string | null
+          id: string
+          mode: string
+          restaurant_id: string
+          slots: string[]
+          template_id: string | null
+          week_start: string
+          written: Json
+        }
+        Insert: {
+          applied_at?: string
+          applied_by?: string | null
+          id?: string
+          mode: string
+          restaurant_id: string
+          slots: string[]
+          template_id?: string | null
+          week_start: string
+          written: Json
+        }
+        Update: {
+          applied_at?: string
+          applied_by?: string | null
+          id?: string
+          mode?: string
+          restaurant_id?: string
+          slots?: string[]
+          template_id?: string | null
+          week_start?: string
+          written?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schedule_template_applications_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_template_applications_template_id_fkey"
+            columns: ["template_id"]
+            isOneToOne: false
+            referencedRelation: "schedule_plan_templates"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       scim_group_members: {
         Row: {
           created_at: string
@@ -7496,6 +10064,82 @@ export type Database = {
           },
         ]
       }
+      shift_trade_pickup_refusals: {
+        Row: {
+          attempts: number
+          created_at: string
+          employee_id: string
+          id: string
+          reasons: Json
+          restaurant_id: string
+          trade_id: string
+          updated_at: string
+        }
+        Insert: {
+          attempts?: number
+          created_at?: string
+          employee_id: string
+          id?: string
+          reasons: Json
+          restaurant_id: string
+          trade_id: string
+          updated_at?: string
+        }
+        Update: {
+          attempts?: number
+          created_at?: string
+          employee_id?: string
+          id?: string
+          reasons?: Json
+          restaurant_id?: string
+          trade_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_trade_pickup_refusals_trade_id_fkey"
+            columns: ["trade_id"]
+            isOneToOne: false
+            referencedRelation: "shift_trades"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       shift_trade_reminders: {
         Row: {
           id: string
@@ -7538,6 +10182,7 @@ export type Database = {
       shift_trades: {
         Row: {
           accepted_by_employee_id: string | null
+          cancel_reason: string | null
           created_at: string | null
           id: string
           manager_note: string | null
@@ -7554,6 +10199,7 @@ export type Database = {
         }
         Insert: {
           accepted_by_employee_id?: string | null
+          cancel_reason?: string | null
           created_at?: string | null
           id?: string
           manager_note?: string | null
@@ -7570,6 +10216,7 @@ export type Database = {
         }
         Update: {
           accepted_by_employee_id?: string | null
+          cancel_reason?: string | null
           created_at?: string | null
           id?: string
           manager_note?: string | null
@@ -8830,6 +11477,8 @@ export type Database = {
           trade_auto_expire: boolean
           trade_deadline_hours: number
           trade_deadline_mode: string
+          trade_overtime_mode: string
+          trade_position_mode: string
           updated_at: string
         }
         Insert: {
@@ -8853,6 +11502,8 @@ export type Database = {
           trade_auto_expire?: boolean
           trade_deadline_hours?: number
           trade_deadline_mode?: string
+          trade_overtime_mode?: string
+          trade_position_mode?: string
           updated_at?: string
         }
         Update: {
@@ -8876,6 +11527,8 @@ export type Database = {
           trade_auto_expire?: boolean
           trade_deadline_hours?: number
           trade_deadline_mode?: string
+          trade_overtime_mode?: string
+          trade_position_mode?: string
           updated_at?: string
         }
         Relationships: [
@@ -9095,6 +11748,142 @@ export type Database = {
         }
         Relationships: []
       }
+      tax_line_map: {
+        Row: {
+          account_id: string
+          note: string
+          restaurant_id: string
+          tax_form: string
+          tax_line: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          account_id: string
+          note?: string
+          restaurant_id: string
+          tax_form?: string
+          tax_line: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          account_id?: string
+          note?: string
+          restaurant_id?: string
+          tax_form?: string
+          tax_line?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tax_line_map_account_id_restaurant_id_fkey"
+            columns: ["account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "tax_line_map_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tax_package_pages: {
+        Row: {
+          package_id: string
+          page: number
+          restaurant_id: string
+          rows: Json
+          section: string
+        }
+        Insert: {
+          package_id: string
+          page: number
+          restaurant_id: string
+          rows: Json
+          section: string
+        }
+        Update: {
+          package_id?: string
+          page?: number
+          restaurant_id?: string
+          rows?: Json
+          section?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tax_package_pages_package_id_restaurant_id_fkey"
+            columns: ["package_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "tax_packages"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+        ]
+      }
+      tax_packages: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          is_period_over: boolean
+          ledger_events: number
+          locked_at: string | null
+          locked_by: string | null
+          manifest: Json
+          months: Json
+          package_number: number
+          period_end: string
+          period_start: string
+          restaurant_id: string
+          restaurant_name: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_period_over: boolean
+          ledger_events: number
+          locked_at?: string | null
+          locked_by?: string | null
+          manifest: Json
+          months: Json
+          package_number?: never
+          period_end: string
+          period_start: string
+          restaurant_id: string
+          restaurant_name: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_period_over?: boolean
+          ledger_events?: number
+          locked_at?: string | null
+          locked_by?: string | null
+          manifest?: Json
+          months?: Json
+          package_number?: never
+          period_end?: string
+          period_start?: string
+          restaurant_id?: string
+          restaurant_name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tax_packages_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       template_hours_cascade_batches: {
         Row: {
           after_end_time: string
@@ -9220,6 +12009,56 @@ export type Database = {
           },
           {
             foreignKeyName: "time_off_requests_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_punch_audit_log: {
+        Row: {
+          action: string
+          after: Json | null
+          before: Json | null
+          changed_by: string
+          created_at: string
+          employee_id: string
+          id: string
+          punch_id: string
+          reason: string
+          restaurant_id: string
+          source: string
+        }
+        Insert: {
+          action: string
+          after?: Json | null
+          before?: Json | null
+          changed_by: string
+          created_at?: string
+          employee_id: string
+          id?: string
+          punch_id: string
+          reason: string
+          restaurant_id: string
+          source?: string
+        }
+        Update: {
+          action?: string
+          after?: Json | null
+          before?: Json | null
+          changed_by?: string
+          created_at?: string
+          employee_id?: string
+          id?: string
+          punch_id?: string
+          reason?: string
+          restaurant_id?: string
+          source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_punch_audit_log_restaurant_id_fkey"
             columns: ["restaurant_id"]
             isOneToOne: false
             referencedRelation: "restaurants"
@@ -9765,6 +12604,79 @@ export type Database = {
           },
         ]
       }
+      tip_split_exclusions: {
+        Row: {
+          created_at: string
+          employee_id: string
+          excluded_by: string | null
+          id: string
+          reason: string
+          restaurant_id: string
+          tip_split_id: string
+        }
+        Insert: {
+          created_at?: string
+          employee_id: string
+          excluded_by?: string | null
+          id?: string
+          reason: string
+          restaurant_id: string
+          tip_split_id: string
+        }
+        Update: {
+          created_at?: string
+          employee_id?: string
+          excluded_by?: string | null
+          id?: string
+          reason?: string
+          restaurant_id?: string
+          tip_split_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tip_split_exclusions_tip_split_id_fkey"
+            columns: ["tip_split_id"]
+            isOneToOne: false
+            referencedRelation: "tip_splits"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tip_split_items: {
         Row: {
           amount: number
@@ -9903,6 +12815,8 @@ export type Database = {
           client_secret_encrypted: string
           connection_status: string | null
           created_at: string
+          employees_sync_status: string | null
+          employees_synced_at: string | null
           id: string
           initial_sync_done: boolean | null
           is_active: boolean | null
@@ -9927,6 +12841,8 @@ export type Database = {
           client_secret_encrypted: string
           connection_status?: string | null
           created_at?: string
+          employees_sync_status?: string | null
+          employees_synced_at?: string | null
           id?: string
           initial_sync_done?: boolean | null
           is_active?: boolean | null
@@ -9951,6 +12867,8 @@ export type Database = {
           client_secret_encrypted?: string
           connection_status?: string | null
           created_at?: string
+          employees_sync_status?: string | null
+          employees_synced_at?: string | null
           id?: string
           initial_sync_done?: boolean | null
           is_active?: boolean | null
@@ -9974,6 +12892,38 @@ export type Database = {
             foreignKeyName: "toast_connections_restaurant_id_fkey"
             columns: ["restaurant_id"]
             isOneToOne: true
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      toast_employees: {
+        Row: {
+          deleted: boolean
+          display_name: string | null
+          restaurant_id: string
+          synced_at: string
+          toast_employee_guid: string
+        }
+        Insert: {
+          deleted?: boolean
+          display_name?: string | null
+          restaurant_id: string
+          synced_at?: string
+          toast_employee_guid: string
+        }
+        Update: {
+          deleted?: boolean
+          display_name?: string | null
+          restaurant_id?: string
+          synced_at?: string
+          toast_employee_guid?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "toast_employees_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
@@ -10116,9 +13066,11 @@ export type Database = {
           order_date: string
           order_number: string | null
           order_time: string | null
+          order_voided: boolean | null
           payment_status: string | null
           raw_json: Json | null
           restaurant_id: string
+          server_guid: string | null
           service_charge_amount: number | null
           subtotal_amount: number | null
           synced_at: string
@@ -10137,9 +13089,11 @@ export type Database = {
           order_date: string
           order_number?: string | null
           order_time?: string | null
+          order_voided?: boolean | null
           payment_status?: string | null
           raw_json?: Json | null
           restaurant_id: string
+          server_guid?: string | null
           service_charge_amount?: number | null
           subtotal_amount?: number | null
           synced_at?: string
@@ -10158,9 +13112,11 @@ export type Database = {
           order_date?: string
           order_number?: string | null
           order_time?: string | null
+          order_voided?: boolean | null
           payment_status?: string | null
           raw_json?: Json | null
           restaurant_id?: string
+          server_guid?: string | null
           service_charge_amount?: number | null
           subtotal_amount?: number | null
           synced_at?: string
@@ -10392,8 +13348,50 @@ export type Database = {
             foreignKeyName: "transaction_reclassifications_original_journal_entry_id_fkey"
             columns: ["original_journal_entry_id"]
             isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_original_journal_entry_id_fkey"
+            columns: ["original_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_original_journal_entry_id_fkey"
+            columns: ["original_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_original_journal_entry_id_fkey"
+            columns: ["original_journal_entry_id"]
+            isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_reclass_journal_entry_id_fkey"
+            columns: ["reclass_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_reclass_journal_entry_id_fkey"
+            columns: ["reclass_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "transaction_reclassifications_reclass_journal_entry_id_fkey"
+            columns: ["reclass_journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
           },
           {
             foreignKeyName: "transaction_reclassifications_reclass_journal_entry_id_fkey"
@@ -10457,6 +13455,7 @@ export type Database = {
           adjustment_type: string | null
           ai_confidence: string | null
           ai_reasoning: string | null
+          all_rules_evaluated_at: string
           category_id: string | null
           created_at: string
           external_item_id: string | null
@@ -10479,6 +13478,7 @@ export type Database = {
           suggested_category_id: string | null
           synced_at: string
           total_price: number | null
+          unaccepted_by: string | null
           unit_price: number | null
           updated_at: string | null
         }
@@ -10486,6 +13486,7 @@ export type Database = {
           adjustment_type?: string | null
           ai_confidence?: string | null
           ai_reasoning?: string | null
+          all_rules_evaluated_at?: string
           category_id?: string | null
           created_at?: string
           external_item_id?: string | null
@@ -10508,6 +13509,7 @@ export type Database = {
           suggested_category_id?: string | null
           synced_at?: string
           total_price?: number | null
+          unaccepted_by?: string | null
           unit_price?: number | null
           updated_at?: string | null
         }
@@ -10515,6 +13517,7 @@ export type Database = {
           adjustment_type?: string | null
           ai_confidence?: string | null
           ai_reasoning?: string | null
+          all_rules_evaluated_at?: string
           category_id?: string | null
           created_at?: string
           external_item_id?: string | null
@@ -10537,6 +13540,7 @@ export type Database = {
           suggested_category_id?: string | null
           synced_at?: string
           total_price?: number | null
+          unaccepted_by?: string | null
           unit_price?: number | null
           updated_at?: string | null
         }
@@ -10719,6 +13723,113 @@ export type Database = {
       }
     }
     Views: {
+      active_asset_purchases: {
+        Row: {
+          account_id: string | null
+          amount: number | null
+          asset_id: string | null
+          bank_transaction_id: string | null
+          created_at: string | null
+          disbursement_id: string | null
+          id: string | null
+          journal_entry_id: string | null
+          restaurant_id: string | null
+        }
+        Insert: {
+          account_id?: string | null
+          amount?: number | null
+          asset_id?: string | null
+          bank_transaction_id?: string | null
+          created_at?: string | null
+          disbursement_id?: string | null
+          id?: string | null
+          journal_entry_id?: string | null
+          restaurant_id?: string | null
+        }
+        Update: {
+          account_id?: string | null
+          amount?: number | null
+          asset_id?: string | null
+          bank_transaction_id?: string | null
+          created_at?: string | null
+          disbursement_id?: string | null
+          id?: string | null
+          journal_entry_id?: string | null
+          restaurant_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "asset_purchases_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_asset_id_fkey"
+            columns: ["asset_id"]
+            isOneToOne: false
+            referencedRelation: "assets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_disbursement_id_fkey"
+            columns: ["disbursement_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_disbursement_id_fkey"
+            columns: ["disbursement_id"]
+            isOneToOne: false
+            referencedRelation: "loan_disbursements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "asset_purchases_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       active_employees: {
         Row: {
           allocate_daily: boolean | null
@@ -10823,6 +13934,175 @@ export type Database = {
           },
         ]
       }
+      active_loan_disbursements: {
+        Row: {
+          active_entry_id: string | null
+          bank_transaction_id: string | null
+          created_at: string | null
+          description: string | null
+          disbursement_date: string | null
+          entry_date: string | null
+          id: string | null
+          journal_entry_id: string | null
+          lines: Json | null
+          loan_id: string | null
+          principal_amount: number | null
+          restaurant_id: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "loan_disbursements_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: true
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_loan_id_fkey"
+            columns: ["loan_id"]
+            isOneToOne: false
+            referencedRelation: "loans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_disbursements_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      active_loan_payments: {
+        Row: {
+          active_entry_id: string | null
+          amount: number | null
+          bank_transaction_id: string | null
+          created_at: string | null
+          entry_date: string | null
+          entry_description: string | null
+          escrow: number | null
+          fees: number | null
+          id: string | null
+          interest: number | null
+          interest_months: number | null
+          interest_through: string | null
+          journal_entry_id: string | null
+          loan_id: string | null
+          parts: Json | null
+          payment_date: string | null
+          principal: number | null
+          restaurant_id: string | null
+          split_source: string | null
+          statement_balance: number | null
+          suggested_interest: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "loan_payments_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: true
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_disbursements"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "active_loan_payments"
+            referencedColumns: ["active_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "bank_line_active_lines"
+            referencedColumns: ["journal_entry_id"]
+          },
+          {
+            foreignKeyName: "loan_payments_journal_entry_id_fkey"
+            columns: ["journal_entry_id"]
+            isOneToOne: false
+            referencedRelation: "journal_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_payments_loan_id_fkey"
+            columns: ["loan_id"]
+            isOneToOne: false
+            referencedRelation: "loans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "loan_payments_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      bank_line_active_lines: {
+        Row: {
+          account_id: string | null
+          bank_transaction_id: string | null
+          entry_date: string | null
+          journal_entry_id: string | null
+          net_debit: number | null
+          restaurant_id: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "journal_entries_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "journal_entry_lines_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       employees_secure: {
         Row: {
           allocate_daily: boolean | null
@@ -10919,6 +14199,68 @@ export type Database = {
           },
         ]
       }
+      loan_principal_changes: {
+        Row: {
+          amount: number | null
+          bank_transaction_id: string | null
+          change_date: string | null
+          kind: string | null
+          loan_id: string | null
+        }
+        Relationships: []
+      }
+      loan_principal_history: {
+        Row: {
+          amount: number | null
+          change_date: string | null
+          kind: string | null
+          loan_id: string | null
+        }
+        Relationships: []
+      }
+      payroll_active_matches: {
+        Row: {
+          account_id: string | null
+          amount: number | null
+          bank_transaction_id: string | null
+          created_at: string | null
+          created_by: string | null
+          entry_date: string | null
+          kind: string | null
+          payroll_import_id: string | null
+          restaurant_id: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payroll_bank_matches_account_id_restaurant_id_fkey"
+            columns: ["account_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "chart_of_accounts"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "payroll_bank_matches_bank_transaction_id_fkey"
+            columns: ["bank_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payroll_bank_matches_payroll_import_id_fkey"
+            columns: ["payroll_import_id"]
+            isOneToOne: false
+            referencedRelation: "payroll_imports"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payroll_bank_matches_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pg_all_foreign_keys: {
         Row: {
           fk_columns: unknown[] | null
@@ -10972,16 +14314,42 @@ export type Database = {
       }
       _focus_is_fee_item: { Args: { p_name: string }; Returns: boolean }
       _focus_parse_local_time: { Args: { p_raw: string }; Returns: string }
+      _focus_parse_local_ts: { Args: { p_raw: string }; Returns: string }
       _get: { Args: { "": string }; Returns: number }
       _get_latest: { Args: { "": string }; Returns: number[] }
       _get_note: { Args: { "": string }; Returns: string }
       _is_verbose: { Args: never; Returns: boolean }
+      _post_card_deposit: {
+        Args: { p_source: string; p_transaction_id: string }
+        Returns: string
+      }
+      _post_pos_sales_day: {
+        Args: {
+          p_pos_source: string
+          p_restaurant_id: string
+          p_sale_date: string
+          p_source: string
+        }
+        Returns: Json
+      }
       _prokind: { Args: { p_oid: unknown }; Returns: unknown }
       _query: { Args: { "": string }; Returns: string }
       _refine_vol: { Args: { "": string }; Returns: string }
+      _refresh_deposit_matches: {
+        Args: {
+          p_end_date: string
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: undefined
+      }
       _revel_connection_is_due: {
         Args: { rc: Database["public"]["Tables"]["revel_connections"]["Row"] }
         Returns: boolean
+      }
+      _sales_goal_local_today: {
+        Args: { p_restaurant_id: string }
+        Returns: string
       }
       _sync_focus_to_unified_sales_impl: {
         Args: {
@@ -11002,6 +14370,23 @@ export type Database = {
       _table_privs: { Args: never; Returns: unknown[] }
       _temptypes: { Args: { "": string }; Returns: string }
       _todo: { Args: never; Returns: string }
+      accept_added_sales: {
+        Args: {
+          p_pos_source: string
+          p_restaurant_id: string
+          p_sale_date: string
+        }
+        Returns: Json
+      }
+      accept_bank_proposal: { Args: { p_proposal_id: string }; Returns: Json }
+      accept_bank_transfer: {
+        Args: {
+          p_source?: string
+          p_transaction_id_1: string
+          p_transaction_id_2: string
+        }
+        Returns: Json
+      }
       accept_my_invitation: {
         Args: { p_invitation_id: string }
         Returns: {
@@ -11011,9 +14396,21 @@ export type Database = {
           restaurant_name: string
         }[]
       }
+      accept_rule_proposal: {
+        Args: { p_auto_apply?: boolean; p_rule_proposal_id: string }
+        Returns: string
+      }
       accept_shift_trade: {
         Args: { p_accepting_employee_id: string; p_trade_id: string }
         Returns: Json
+      }
+      account_needs_person: {
+        Args: { p_account_id: string; p_restaurant_id: string }
+        Returns: boolean
+      }
+      add_sales_posting_account: {
+        Args: { p_qualifier?: string; p_restaurant_id: string; p_role: string }
+        Returns: string
       }
       advanced_product_search: {
         Args: {
@@ -11045,12 +14442,25 @@ export type Database = {
         Args: { p_date: string; p_restaurant_id: string }
         Returns: undefined
       }
+      apply_bank_ledger_repair: {
+        Args: {
+          p_confirm?: boolean
+          p_limit?: number
+          p_preview_token: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
       apply_reconciliation_adjustment: {
         Args: { p_restaurant_id: string }
         Returns: Json
       }
       apply_rules_to_bank_transactions: {
-        Args: { p_batch_limit?: number; p_restaurant_id: string }
+        Args: {
+          p_batch_limit?: number
+          p_only_auto?: boolean
+          p_restaurant_id: string
+        }
         Returns: {
           applied_count: number
           total_count: number
@@ -11091,8 +14501,53 @@ export type Database = {
         }
         Returns: Json
       }
+      apply_transfer_clearing_repair: {
+        Args: {
+          p_confirm?: boolean
+          p_limit?: number
+          p_preview_token: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      apply_week_template_plan: {
+        Args: {
+          p_expected: Json
+          p_mode: string
+          p_operations: Json
+          p_restaurant_id: string
+          p_template_id: string
+          p_week_start: string
+        }
+        Returns: Json
+      }
+      apply_week_template_plan_time_off_changed: {
+        Args: {
+          p_expected: Json
+          p_restaurant_id: string
+          p_week_start: string
+        }
+        Returns: boolean
+      }
+      approve_ledger_occurrence: {
+        Args: {
+          p_entry_date?: string
+          p_occurrence_id: string
+          p_version: number
+        }
+        Returns: Json
+      }
       approve_open_shift_claim: {
         Args: { p_claim_id: string; p_reviewer_note?: string }
+        Returns: Json
+      }
+      approve_pos_sales_day: {
+        Args: {
+          p_difference: number
+          p_pos_source: string
+          p_restaurant_id: string
+          p_sale_date: string
+        }
         Returns: Json
       }
       approve_shift_trade: {
@@ -11107,6 +14562,41 @@ export type Database = {
       archive_old_ai_chat_sessions: {
         Args: { p_restaurant_id: string; p_user_id: string }
         Returns: number
+      }
+      assert_accept_source: { Args: { p_source: string }; Returns: undefined }
+      assert_line_can_transfer: {
+        Args: {
+          p_line: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: undefined
+      }
+      assert_proposal_access: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      assert_repair_confirmed: {
+        Args: { p_confirm: boolean; p_current: string; p_token: string }
+        Returns: undefined
+      }
+      assert_rule_editor: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      assert_sales_access: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      assert_sales_write_access: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      asset_depreciation_window: {
+        Args: { p_asset_id: string }
+        Returns: Record<string, unknown>
+      }
+      asset_needs_disposal_entry: {
+        Args: { p_asset: Database["public"]["Tables"]["assets"]["Row"] }
+        Returns: boolean
       }
       assign_membership_role: {
         Args: { p_membership_id: string; p_role: string; p_role_id?: string }
@@ -11123,8 +14613,88 @@ export type Database = {
           linked_count: number
         }[]
       }
-      backfill_bank_transaction_journal_entries: { Args: never; Returns: Json }
+      availability_noon_offset: {
+        Args: { p_instant: string; p_tz: string }
+        Returns: unknown
+      }
+      availability_shift_time: {
+        Args: { p_offset: unknown; p_time: string }
+        Returns: string
+      }
+      availability_write_token: {
+        Args: {
+          p_date: string
+          p_day_of_week: number
+          p_employee_id: string
+          p_end: string
+          p_end_utc?: string
+          p_is_available: boolean
+          p_kind: string
+          p_note: string
+          p_restaurant_id: string
+          p_start: string
+          p_start_utc?: string
+        }
+        Returns: string
+      }
+      backfill_employee_availability_local: { Args: never; Returns: number }
       backfill_user_restaurants_role_id: { Args: never; Returns: undefined }
+      bank_entry_other_lines: {
+        Args: {
+          p_amount: number
+          p_connected_bank_id: string
+          p_entry_id: string
+        }
+        Returns: Json
+      }
+      bank_ledger_account_type: {
+        Args: { p_connected_bank_id: string }
+        Returns: string
+      }
+      bank_ledger_repair_rows: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          amount: number
+          bank_transaction_id: string
+          connected_bank_id: string
+          description: string
+          entry_date: string
+          from_account_id: string
+          journal_entry_id: string
+          line_id: string
+          status: string
+          to_account_id: string
+        }[]
+      }
+      bank_line_has_category: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: boolean
+      }
+      bank_line_is_unread: {
+        Args: { p_transaction_id: string }
+        Returns: boolean
+      }
+      bank_line_waits_for_deposit: {
+        Args: { p_transaction_id: string }
+        Returns: boolean
+      }
+      bank_open_expense_matches: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          amount: number
+          expense_id: string
+          is_exact: boolean
+          issue_date: string
+          line_id: string
+          vendor_name: string
+        }[]
+      }
+      bank_prior_ledger_accounts: {
+        Args: { p_connected_bank_id: string }
+        Returns: string[]
+      }
       bank_reauth_cohort_a_candidates: {
         Args: never
         Returns: {
@@ -11161,9 +14731,68 @@ export type Database = {
           user_id: string
         }[]
       }
+      bank_row_label: {
+        Args: { p_bank: Database["public"]["Tables"]["connected_banks"]["Row"] }
+        Returns: string
+      }
+      bank_row_upload_count: {
+        Args: { p_connected_bank_id: string; p_restaurant_id: string }
+        Returns: number
+      }
+      bank_rows_of_account: {
+        Args: { p_connected_bank_id: string }
+        Returns: string[]
+      }
+      bank_splits_match: {
+        Args: { p_split_lines: Json; p_transaction_id: string }
+        Returns: boolean
+      }
       bank_txn_entry_day: {
         Args: { p_ts: string; p_tz: string }
         Returns: string
+      }
+      bank_txn_fingerprint: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: string
+      }
+      bank_txn_is_free: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: boolean
+      }
+      bank_txn_is_open: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: boolean
+      }
+      bank_txn_rule_input: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: Json
+      }
+      bank_txn_state: {
+        Args: {
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: Json
+      }
+      bank_vendor_key: {
+        Args: { p_description: string; p_merchant_name: string }
+        Returns: string
+      }
+      build_pos_sales_day_lines: {
+        Args: {
+          p_pos_source: string
+          p_restaurant_id: string
+          p_sale_date: string
+          p_segment_id?: string
+        }
+        Returns: Json
       }
       builtin_role_id_for: { Args: { p_role: string }; Returns: string }
       bulk_categorize_bank_transactions: {
@@ -11171,6 +14800,7 @@ export type Database = {
           p_category_id: string
           p_restaurant_id: string
           p_skip_rebuild?: boolean
+          p_source?: string
           p_transaction_ids: string[]
         }
         Returns: Json
@@ -11256,12 +14886,52 @@ export type Database = {
         Returns: boolean
       }
       can_invite_custom_role: { Args: { p_inviter: string }; Returns: boolean }
+      can_run_schedule_actions: {
+        Args: { p_restaurant_id: string }
+        Returns: boolean
+      }
+      can_use_books: { Args: { p_restaurant_id: string }; Returns: boolean }
+      cancel_bank_reconciliation: {
+        Args: { p_reconciliation_id: string }
+        Returns: undefined
+      }
       cancel_shift_trade: {
         Args: { p_employee_id: string; p_trade_id: string }
         Returns: Json
       }
+      card_deposit_amounts: { Args: { p_lines: Json }; Returns: Json }
+      card_deposit_is_frozen: {
+        Args: { p_transaction_id: string }
+        Returns: boolean
+      }
+      card_deposit_is_ours: {
+        Args: { p_transaction_id: string }
+        Returns: boolean
+      }
+      card_deposit_lines: { Args: { p_transaction_id: string }; Returns: Json }
+      card_deposit_parts_now: {
+        Args: {
+          p_parts: Json
+          p_pos_source: string
+          p_restaurant_id: string
+          p_rule: Json
+        }
+        Returns: Json
+      }
+      card_deposit_plan: {
+        Args: { p_source: string; p_transaction_id: string }
+        Returns: Json
+      }
+      card_deposit_set_by_rule: {
+        Args: { p_transaction_id: string }
+        Returns: boolean
+      }
       categorization_rules_watermark: {
-        Args: { p_restaurant_id: string; p_scope: string }
+        Args: {
+          p_only_auto?: boolean
+          p_restaurant_id: string
+          p_scope: string
+        }
         Returns: string
       }
       categorize_bank_transaction:
@@ -11349,6 +15019,7 @@ export type Database = {
         Returns: {
           api_key: string | null
           api_secret_encrypted: string | null
+          check_rule_from: string
           connection_status: string
           consecutive_failures: number
           created_at: string
@@ -11363,6 +15034,8 @@ export type Database = {
           last_sync_time: string | null
           mid: string | null
           next_attempt_at: string | null
+          owner_backfill_cursor: number
+          owner_backfill_done: boolean
           password_encrypted: string | null
           report_base_url: string | null
           report_path: string | null
@@ -11391,6 +15064,18 @@ export type Database = {
           p_template_id: string
         }
         Returns: Json
+      }
+      claim_punch_reminder: {
+        Args: {
+          p_employee_id: string
+          p_kind: string
+          p_now: string
+          p_shift_id: string
+        }
+        Returns: {
+          id: string
+          mode: string
+        }[]
       }
       claim_revel_sync_batch: {
         Args: { p_limit?: number }
@@ -11425,12 +15110,12 @@ export type Database = {
       }
       claim_schedule_notifications: {
         Args: {
-          p_change_log_id?: string | null
-          p_from: string | null
-          p_publication_id?: string | null
+          p_change_log_id?: string
+          p_from: string
+          p_publication_id?: string
           p_restaurant_id: string
           p_source: string
-          p_to: string | null
+          p_to: string
         }
         Returns: {
           attempt: number
@@ -11447,16 +15132,36 @@ export type Database = {
       cleanup_expired_invitations: { Args: never; Returns: undefined }
       cleanup_old_audit_logs: { Args: never; Returns: undefined }
       cleanup_rate_limit_logs: { Args: never; Returns: undefined }
+      clear_bank_line_for_transfer: {
+        Args: { p_source?: string; p_transaction_id: string }
+        Returns: string[]
+      }
       clear_check_bank_account_secrets: {
         Args: { p_id: string }
         Returns: undefined
+      }
+      clear_old_reconciled_marks: {
+        Args: {
+          p_confirm?: boolean
+          p_preview_token: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      close_fiscal_month: {
+        Args: {
+          p_include_earlier?: boolean
+          p_month: string
+          p_reasons?: Json
+          p_restaurant_id: string
+        }
+        Returns: Json
       }
       col_is_null:
         | {
             Args: {
               column_name: unknown
               description?: string
-              schema_name: unknown
               table_name: unknown
             }
             Returns: string
@@ -11465,6 +15170,7 @@ export type Database = {
             Args: {
               column_name: unknown
               description?: string
+              schema_name: unknown
               table_name: unknown
             }
             Returns: string
@@ -11474,7 +15180,6 @@ export type Database = {
             Args: {
               column_name: unknown
               description?: string
-              schema_name: unknown
               table_name: unknown
             }
             Returns: string
@@ -11483,10 +15188,12 @@ export type Database = {
             Args: {
               column_name: unknown
               description?: string
+              schema_name: unknown
               table_name: unknown
             }
             Returns: string
           }
+      commission_item_key: { Args: { p_name: string }; Returns: string }
       complete_production_run: {
         Args: {
           p_actual_yield: number
@@ -11539,6 +15246,19 @@ export type Database = {
         }
         Returns: string
       }
+      confirm_card_deposit_match: {
+        Args: { p_restaurant_id: string; p_transaction_id: string }
+        Returns: string
+      }
+      confirm_pending_outflow_match: {
+        Args: {
+          p_bank_transaction_id: string
+          p_confirm_amount?: boolean
+          p_pending_outflow_id: string
+          p_source?: string
+        }
+        Returns: Json
+      }
       copy_role_to_restaurants: {
         Args: { p_role_id: string; p_target_restaurant_ids: string[] }
         Returns: Json
@@ -11549,6 +15269,42 @@ export type Database = {
           p_shifts: Json
           p_target_end: string
           p_target_start: string
+        }
+        Returns: Json
+      }
+      count_assets_due: { Args: { p_restaurant_id: string }; Returns: number }
+      count_bank_lines_with_wrong_restaurant: { Args: never; Returns: number }
+      create_expense_from_receipt: {
+        Args: {
+          p_amount: number
+          p_category_id: string
+          p_issue_date: string
+          p_payment_method: string
+          p_receipt_id: string
+          p_reference_number: string
+          p_vendor_name: string
+        }
+        Returns: string
+      }
+      create_manual_journal_entry: {
+        Args: {
+          p_auto_reverse?: boolean
+          p_dry_run?: boolean
+          p_entry_date: string
+          p_entry_kind?: string
+          p_lines: Json
+          p_memo: string
+          p_request_id: string
+          p_restaurant_id: string
+          p_source?: string
+        }
+        Returns: Json
+      }
+      create_one_sided_transfer: {
+        Args: {
+          p_counter_bank_id: string
+          p_ignore_other_side?: boolean
+          p_transaction_id: string
         }
         Returns: Json
       }
@@ -11570,6 +15326,10 @@ export type Database = {
           p_restaurant_id: string
           p_target_employee_id?: string
         }
+        Returns: string
+      }
+      create_tax_package: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
         Returns: string
       }
       daitch_mokotoff: { Args: { "": string }; Returns: string[] }
@@ -11628,9 +15388,18 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      default_pos_tender_kind: { Args: { p_name: string }; Returns: string }
       delete_bank_transaction: {
         Args: { p_restaurant_id: string; p_transaction_id: string }
         Returns: Json
+      }
+      delete_connected_bank_data: {
+        Args: { p_connected_bank_id: string; p_limit?: number }
+        Returns: Json
+      }
+      delete_payroll_department: {
+        Args: { p_name: string; p_restaurant_id: string }
+        Returns: undefined
       }
       delete_schedule_plan_template: {
         Args: { p_restaurant_id: string; p_template_id: string }
@@ -11667,6 +15436,22 @@ export type Database = {
           row_count: number
         }[]
       }
+      deposit_match_expected: {
+        Args: {
+          p_config: Json
+          p_end: string
+          p_pos_source: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          business_date: string
+          expected_amount: number
+          is_linked: boolean
+          parts: Json
+          row_count: number
+        }[]
+      }
       deposit_match_lag_window_end: {
         Args: { p_date: string; p_days: number }
         Returns: string
@@ -11682,6 +15467,10 @@ export type Database = {
           p_restaurant_id: string
         }
         Returns: boolean
+      }
+      deposit_match_lock_key: {
+        Args: { p_restaurant_id: string }
+        Returns: number
       }
       deposit_match_require_nonempty_array: {
         Args: { p_config: Json; p_fn: string; p_key: string }
@@ -11765,6 +15554,18 @@ export type Database = {
           row_count: number
         }[]
       }
+      deposit_open_days: {
+        Args: { p_transaction_id: string }
+        Returns: {
+          days: number
+          gap: number
+          item_id: string
+        }[]
+      }
+      deposit_suggested_rule: {
+        Args: { p_transaction_id: string }
+        Returns: string
+      }
       diag:
         | {
             Args: { msg: unknown }
@@ -11788,14 +15589,34 @@ export type Database = {
         }
         Returns: string
       }
+      dismiss_duplicate_bank_lines: {
+        Args: { p_transaction_ids: string[] }
+        Returns: Json
+      }
+      dismiss_rule_proposal: {
+        Args: { p_rule_proposal_id: string }
+        Returns: undefined
+      }
       dispatch_bank_reauth_notices: { Args: never; Returns: number }
+      dispatch_punch_reminders: {
+        Args: never
+        Returns: number
+      }
       dispatch_shift_trade_reminders: { Args: never; Returns: number }
       dmetaphone: { Args: { "": string }; Returns: string }
       dmetaphone_alt: { Args: { "": string }; Returns: string }
       do_tap:
-        | { Args: never; Returns: string[] }
         | { Args: { "": string }; Returns: string[] }
+        | { Args: never; Returns: string[] }
       drain_categorization_backlog: { Args: never; Returns: number }
+      effective_subscription_status: {
+        Args: { p_status: string; p_trial_ends_at: string }
+        Returns: string
+      }
+      employee_activity_lock_key: {
+        Args: { p_employee_id: string }
+        Returns: number
+      }
       exclude_bank_transaction: {
         Args: { p_reason?: string; p_transaction_id: string }
         Returns: Json
@@ -11804,6 +15625,13 @@ export type Database = {
       fail:
         | { Args: never; Returns: string }
         | { Args: { "": string }; Returns: string }
+      feature_release_mode: {
+        Args: {
+          p_key: string
+          p_restaurant_id: string
+        }
+        Returns: string
+      }
       find_matching_rules_for_bank_transaction: {
         Args: { p_restaurant_id: string; p_transaction: Json }
         Returns: {
@@ -11817,7 +15645,7 @@ export type Database = {
         }[]
       }
       find_matching_rules_for_pos_sale: {
-        Args: { p_restaurant_id: string; p_sale: Json }
+        Args: { p_only_auto?: boolean; p_restaurant_id: string; p_sale: Json }
         Returns: {
           category_id: string
           is_split_rule: boolean
@@ -11826,6 +15654,10 @@ export type Database = {
           rule_name: string
           split_categories: Json
         }[]
+      }
+      find_payroll_import: {
+        Args: { p_payroll: Json; p_restaurant_id: string }
+        Returns: string
       }
       find_product_by_gtin: {
         Args: { p_restaurant_id: string; p_scanned_gtin: string }
@@ -11837,9 +15669,39 @@ export type Database = {
           name: string
         }[]
       }
+      find_waiting_transfer: {
+        Args: {
+          p_any_date?: boolean
+          p_line: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: string
+      }
       findfuncs: { Args: { "": string }; Returns: string[] }
       finish: { Args: { exception_on_failure?: boolean }; Returns: string[] }
+      finish_bank_reconciliation: {
+        Args: { p_reconciliation_id: string }
+        Returns: Json
+      }
+      finish_punch_reminder: {
+        Args: {
+          p_id: string
+          p_outcome: string
+        }
+        Returns: boolean
+      }
+      focus_check_statuses: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          business_date: string
+          order_id: string
+          status: string
+        }[]
+      }
       focus_due_sync_count: { Args: never; Returns: number }
+      focus_has_no_close_times: {
+        Args: { p_restaurant_id: string }
+        Returns: boolean
+      }
       focus_http_request: {
         Args: {
           p_body?: string
@@ -11848,6 +15710,10 @@ export type Database = {
           p_url: string
         }
         Returns: Json
+      }
+      focus_refresh_check_status: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: undefined
       }
       focus_slug: { Args: { p_text: string }; Returns: string }
       fulltext_product_search: {
@@ -11871,6 +15737,140 @@ export type Database = {
       }
       generate_po_number: { Args: { p_restaurant_id: string }; Returns: string }
       get_account_subtypes: { Args: never; Returns: Json }
+      get_accumulated_depreciation_purchases: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          account_id: string
+          account_name: string
+          amount: number
+          description: string
+          is_split: boolean
+          split_id: string
+          suggested_account_id: string
+          suggested_account_name: string
+          transaction_date: string
+          transaction_id: string
+        }[]
+      }
+      get_adjusted_trial_balance: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          account_subtype: string
+          account_type: string
+          adjustment_credit: number
+          adjustment_debit: number
+          after_credit: number
+          after_debit: number
+          before_credit: number
+          before_debit: number
+          is_active: boolean
+          line_order: number
+          line_type: string
+        }[]
+      }
+      get_ai_categorization_context: {
+        Args: { p_limit?: number; p_restaurant_id: string }
+        Returns: Json
+      }
+      get_amortization_schedules: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          credit_account_id: string
+          debit_account_id: string
+          kind: string
+          last_month: string
+          last_posted_month: string
+          loan_id: string
+          months: number
+          name: string
+          notes: string
+          posted_amount: number
+          posted_months: number
+          remaining_amount: number
+          schedule_id: string
+          start_month: string
+          total_amount: number
+        }[]
+      }
+      get_asset_disposal_entries: {
+        Args: { p_asset_id: string }
+        Returns: {
+          credit: number
+          description: string
+          entry_date: string
+          entry_number: string
+          journal_entry_id: string
+        }[]
+      }
+      get_asset_ledger_status: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          asset_account_id: string
+          asset_id: string
+          asset_name: string
+          linked_amount: number
+          purchase_cost: number
+          purchase_date: string
+        }[]
+      }
+      get_asset_register: {
+        Args: { p_as_of?: string; p_restaurant_id: string }
+        Returns: {
+          accumulated_depreciation: number
+          asset_account_id: string
+          asset_id: string
+          asset_name: string
+          category: string
+          cost: number
+          disposal_date: string
+          disposal_proceeds: number
+          in_service_date: string
+          is_disposed: boolean
+          needs_disposal_entry: boolean
+          net_value: number
+          purchase_date: string
+          quantity: number
+          salvage_value: number
+          useful_life_months: number
+        }[]
+      }
+      get_balance_sheet: {
+        Args: { p_as_of: string; p_restaurant_id: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          amount: number
+          is_active: boolean
+          line_key: string
+          line_order: number
+          line_type: string
+          section: string
+        }[]
+      }
+      get_bank_ledger_links: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          account_code: string
+          account_kind: string
+          account_mask: string
+          account_name: string
+          account_type: string
+          bank_status: string
+          connected_bank_id: string
+          institution_name: string
+          ledger_account_id: string
+          shares_account_with: string
+          upload_count: number
+        }[]
+      }
+      get_bank_reconciliation: {
+        Args: { p_reconciliation_id: string }
+        Returns: Json
+      }
       get_bank_spending_by_category: {
         Args: {
           p_end_date: string
@@ -11920,6 +15920,23 @@ export type Database = {
           outflow: number
         }[]
       }
+      get_card_deposits_to_check: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          action: string
+          amount: number
+          bank_transaction_id: string
+          before_start_amount: number
+          description: string
+          detail: string
+          entry_day: string
+          expected_amount: number
+          is_waiting: boolean
+          posted_amount: number
+          reason: string
+          total_count: number
+        }[]
+      }
       get_cash_flow_metrics: {
         Args: {
           p_bank_account_id?: string
@@ -11929,12 +15946,58 @@ export type Database = {
         }
         Returns: Json
       }
+      get_cash_flow_statement: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          amount: number
+          is_active: boolean
+          line_key: string
+          line_order: number
+          line_type: string
+          section: string
+        }[]
+      }
       get_check_bank_account_secrets: {
         Args: { p_id: string }
         Returns: {
           account_number: string
           routing_number: string
         }[]
+      }
+      get_close_checklist: {
+        Args: {
+          p_include_earlier?: boolean
+          p_month: string
+          p_restaurant_id: string
+        }
+        Returns: {
+          can_waive: boolean
+          check_key: string
+          count: number
+          detail: string
+          period_start: string
+          status: string
+        }[]
+      }
+      get_close_months: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          closed_at: string
+          is_closed: boolean
+          period_start: string
+        }[]
+      }
+      get_commission_lines: {
+        Args: {
+          p_end: string
+          p_preview_rules?: Json
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: Json
       }
       get_current_employee_id: {
         Args: { p_restaurant_id: string }
@@ -11959,6 +16022,20 @@ export type Database = {
           p_start_date: string
         }
         Returns: Json
+      }
+      get_deposits_categorized_as_sales: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          account_id: string
+          account_name: string
+          amount: number
+          bank_transaction_id: string
+          description: string
+          entry_day: string
+          match_status: string
+          row_key: string
+          total_count: number
+        }[]
       }
       get_effective_subscription_tier: {
         Args: { p_restaurant_id: string }
@@ -11990,6 +16067,58 @@ export type Database = {
           uncategorized_spend: number
         }[]
       }
+      get_financial_statements: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: Json
+      }
+      get_focus_repeated_checks: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          check_ids: string[]
+          closed_at_local: string
+          day_count: number
+          extra_total: number
+          first_day: string
+          is_lost: boolean
+          last_day: string
+          opened_at_local: string
+          total: number
+        }[]
+      }
+      get_franchise_export: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: Json
+      }
+      get_general_ledger: {
+        Args: {
+          p_account_id?: string
+          p_account_ids?: string[]
+          p_end: string
+          p_limit?: number
+          p_offset?: number
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          credit: number
+          debit: number
+          description: string
+          entry_date: string
+          entry_kind: string
+          entry_number: string
+          entry_source: string
+          journal_entry_id: string
+          line_id: string
+          reference_id: string
+          reference_type: string
+          running_balance: number
+          segment_id: string
+          total_count: number
+        }[]
+      }
       get_hourly_sales_pattern: {
         Args: {
           p_end_date: string
@@ -11998,6 +16127,56 @@ export type Database = {
           p_start_date: string
           p_view?: string
         }
+        Returns: Json
+      }
+      get_income_statement: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          amount: number
+          is_active: boolean
+          line_key: string
+          line_order: number
+          line_type: string
+          section: string
+        }[]
+      }
+      get_income_statement_accounts: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          amount_sign: number
+          is_active: boolean
+          line_order: number
+          section: string
+        }[]
+      }
+      get_income_statement_by_segment: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          amount: number
+          column_order: number
+          column_type: string
+          direct_amount: number
+          is_active: boolean
+          line_key: string
+          line_order: number
+          line_type: string
+          section: string
+          segment_id: string
+          segment_name: string
+          shared_amount: number
+        }[]
+      }
+      get_income_statement_by_segment_json: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
         Returns: Json
       }
       get_inventory_usage_by_day: {
@@ -12030,6 +16209,20 @@ export type Database = {
           total_value: number
         }[]
       }
+      get_item_sales: {
+        Args: {
+          p_end_date: string
+          p_filters: string[]
+          p_group_by: string
+          p_include_employee: boolean
+          p_include_modifiers: boolean
+          p_limit: number
+          p_offset: number
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: Json
+      }
       get_journal_expense_total: {
         Args: {
           p_end_date: string
@@ -12046,6 +16239,151 @@ export type Database = {
           p_time_zone?: string
         }
         Returns: Json
+      }
+      get_ledger_account: {
+        Args: {
+          p_qualifier?: string
+          p_required?: boolean
+          p_restaurant_id: string
+          p_role: string
+        }
+        Returns: string
+      }
+      get_ledger_check: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          amount: number
+          bank_transaction_id: string
+          description: string
+          entry_date: string
+          issue: string
+          journal_entry_id: string
+        }[]
+      }
+      get_ledger_expense_health: {
+        Args: {
+          p_connected_bank_id?: string
+          p_end: string
+          p_fee_patterns: string[]
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: Json
+      }
+      get_ledger_history: {
+        Args: {
+          p_before_id?: number
+          p_entity_id?: string
+          p_limit?: number
+          p_restaurant_id: string
+        }
+        Returns: {
+          actor_name: string
+          created_at: string
+          entity_id: string
+          entity_type: string
+          entry_number: string
+          event_type: string
+          id: number
+          new_values: Json
+          old_values: Json
+          reason: string
+          source: string
+        }[]
+      }
+      get_loan_activity: {
+        Args: { p_loan_id: string }
+        Returns: {
+          activity_date: string
+          activity_id: string
+          amount: number
+          balance: number
+          description: string
+          escrow: number
+          fees: number
+          has_bank_line: boolean
+          interest: number
+          journal_entry_id: string
+          kind: string
+          principal: number
+          split_source: string
+        }[]
+      }
+      get_loan_payment_candidates: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          balance_before: number
+          description: string
+          has_escrow_account: boolean
+          has_fee_account: boolean
+          interest: number
+          interest_from: string
+          interest_months: number
+          lender: string
+          loan_id: string
+          payment_amount: number
+          payment_date: string
+          principal: number
+          transaction_id: string
+          unassigned: number
+        }[]
+      }
+      get_loans: {
+        Args: { p_as_of?: string; p_restaurant_id: string }
+        Returns: {
+          annual_rate_pct: number
+          bank_text: string
+          drawn: number
+          escrow_account_id: string
+          fee_account_id: string
+          interest_account_id: string
+          interest_method: string
+          interest_paid: number
+          last_payment_date: string
+          ledger_balance: number
+          lender: string
+          liability_account_id: string
+          loan_id: string
+          loans_on_account: number
+          notes: string
+          opening_date: string
+          opening_principal: number
+          payment_amount: number
+          principal_balance: number
+          principal_paid: number
+          start_date: string
+          statement_balance: number
+          statement_date: string
+          statement_difference: number
+          status: string
+        }[]
+      }
+      get_monthly_entries: {
+        Args: {
+          p_from_month?: string
+          p_restaurant_id: string
+          p_through_month?: string
+        }
+        Returns: {
+          amount: number
+          entry_month: string
+          item_id: string
+          item_name: string
+          item_type: string
+          message: string
+          status: string
+        }[]
+      }
+      get_monthly_entry_summary: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          closed_count: number
+          due_count: number
+          entry_month: string
+          item_count: number
+          not_ready_count: number
+          total_amount: number
+        }[]
       }
       get_monthly_sales_metrics: {
         Args: {
@@ -12072,6 +16410,38 @@ export type Database = {
           role: string
         }[]
       }
+      get_my_trade_pickup_findings: {
+        Args: { p_trade_ids: string[] }
+        Returns: {
+          findings: Json
+          trade_id: string
+        }[]
+      }
+      get_old_reconciled_marks: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          amount: number
+          bank_transaction_id: string
+          description: string
+          entry_date: string
+          is_categorized: boolean
+          preview_token: string
+          total_count: number
+        }[]
+      }
+      get_open_bank_transfers: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          amount: number
+          bank_name: string
+          bank_transaction_id: string
+          description: string
+          entry_date: string
+          other_bank_id: string
+          other_bank_name: string
+          other_side_id: string
+        }[]
+      }
       get_open_shifts: {
         Args: {
           p_restaurant_id: string
@@ -12092,6 +16462,10 @@ export type Database = {
           template_name: string
         }[]
       }
+      get_opening_balance_overlap: {
+        Args: { p_opening_date: string; p_restaurant_id: string }
+        Returns: Json
+      }
       get_owner_restaurant_count: {
         Args: { p_user_id?: string }
         Returns: number
@@ -12108,6 +16482,47 @@ export type Database = {
           transaction_count: number
         }[]
       }
+      get_payroll_accrual: {
+        Args: { p_month: string; p_restaurant_id: string }
+        Returns: Json
+      }
+      get_payroll_departments: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          is_private: boolean
+          name: string
+          wages_account_id: string
+        }[]
+      }
+      get_payroll_imports: {
+        Args: { p_limit?: number; p_restaurant_id: string }
+        Returns: {
+          check_date: string
+          deductions: number
+          deductions_open: number
+          id: string
+          matches: Json
+          net_pay: number
+          net_pay_open: number
+          paper_checks: number
+          paper_checks_open: number
+          period_end: string
+          period_start: string
+          provider: string
+          run_type: string
+          taxes: number
+          taxes_open: number
+        }[]
+      }
+      get_pos_tender_names: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          is_default: boolean
+          kind: string
+          pos_source: string
+          tender_name: string
+        }[]
+      }
       get_pos_tips_by_date: {
         Args: {
           p_end_date: string
@@ -12121,15 +16536,92 @@ export type Database = {
           transaction_count: number
         }[]
       }
+      get_possible_duplicate_bank_lines: {
+        Args: { p_limit?: number; p_restaurant_id: string }
+        Returns: {
+          amount: number
+          bank_name: string
+          bank_transaction_id: string
+          description: string
+          entry_date: string
+          group_key: string
+          is_categorized: boolean
+          source: string
+        }[]
+      }
       get_product_cost_per_recipe_unit: {
         Args: { product_id: string }
         Returns: number
+      }
+      get_punch_reminder_candidates: {
+        Args: {
+          p_after_due_at?: string
+          p_after_kind?: string
+          p_after_shift_id?: string
+          p_limit: number
+          p_now: string
+        }
+        Returns: {
+          due_at: string
+          employee_email: string
+          employee_id: string
+          employee_name: string
+          employee_user_id: string
+          end_time: string
+          has_old_open_punch: boolean
+          kind: string
+          mode: string
+          restaurant_id: string
+          restaurant_name: string
+          shift_id: string
+          start_time: string
+          timezone: string
+        }[]
+      }
+      get_punch_reminder_managers: {
+        Args: {
+          p_employee_id: string
+          p_restaurant_id: string
+        }
+        Returns: {
+          email: string
+          user_id: string
+        }[]
       }
       get_recipe_sales_stats: {
         Args: { p_restaurant_id: string }
         Returns: {
           avg_sale_price: number
           item_name: string
+        }[]
+      }
+      get_reconciliation_accounts: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          account_id: string
+          account_mask: string
+          account_name: string
+          connected_bank_id: string
+          in_progress_id: string
+          institution_name: string
+          is_card: boolean
+          last_end_balance: number
+          last_statement_date: string
+          problem: string
+        }[]
+      }
+      get_reconciliation_changes: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          account_id: string
+          balance_effect: number
+          cleared_amount: number
+          current_amount: number
+          description: string
+          entry_date: string
+          problem: string
+          reconciliation_id: string
+          statement_date: string
         }[]
       }
       get_returning_guest_trends: {
@@ -12170,6 +16662,44 @@ export type Database = {
           revenue: number
         }[]
       }
+      get_sales_goal_item_options: {
+        Args: { p_restaurant_id: string }
+        Returns: Json
+      }
+      get_sales_goal_progress: {
+        Args: { p_periods?: number; p_restaurant_id: string }
+        Returns: Json
+      }
+      get_sales_posting_sources: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          days: number
+          is_on: boolean
+          pos_source: string
+          shared_days: number
+        }[]
+      }
+      get_sales_tax_differences: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          day: string
+          difference: number
+          ledger_tax: number
+          register_tax: number
+        }[]
+      }
+      get_sales_tax_report: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          amount: number
+          is_available: boolean
+          line_key: string
+          line_order: number
+          note: string
+          pos_system: string
+          side: string
+        }[]
+      }
       get_sales_trends: {
         Args: {
           p_end_date?: string
@@ -12181,30 +16711,30 @@ export type Database = {
       }
       get_schedule_pending_notifications: {
         Args: {
-          p_from?: string | null
-          p_limit?: number | null
+          p_from?: string
+          p_limit?: number
           p_restaurant_id: string
-          p_to?: string | null
+          p_to?: string
         }
         Returns: {
           change_log_id: string
           change_type: string
           changed_at: string
-          changed_by: string | null
+          changed_by: string
           employee_id: string
           employee_name: string
-          notification_id: string | null
-          shift_after: Json | null
-          shift_before: Json | null
+          notification_id: string
+          shift_after: Json
+          shift_before: Json
           shift_date: string
-          shift_id: string | null
+          shift_id: string
           state: string
         }[]
       }
       get_schedule_week_change_log: {
         Args: {
           p_from: string
-          p_limit?: number | null
+          p_limit?: number
           p_restaurant_id: string
           p_to: string
         }
@@ -12212,18 +16742,75 @@ export type Database = {
           change_log_id: string
           change_type: string
           changed_at: string
-          changed_by: string | null
-          changed_by_name: string | null
-          employee_id: string | null
-          employee_name: string | null
+          changed_by: string
+          changed_by_name: string
+          employee_id: string
+          employee_name: string
           notifications: Json
-          notified_at: string | null
+          notified_at: string
           pending_employees: Json
-          reason: string | null
-          shift_after: Json | null
-          shift_before: Json | null
-          shift_id: string | null
+          reason: string
+          shift_after: Json
+          shift_before: Json
+          shift_id: string
           tracked: boolean
+        }[]
+      }
+      get_segment_export: {
+        Args: {
+          p_end: string
+          p_layout_id?: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          account_id: string
+          amount: number
+          code: string
+          column_order: number
+          column_type: string
+          direct_amount: number
+          label: string
+          line_key: string
+          row_order: number
+          row_type: string
+          segment_id: string
+          segment_name: string
+        }[]
+      }
+      get_segment_export_json: {
+        Args: {
+          p_end: string
+          p_layout_id?: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: Json
+      }
+      get_segment_pos_candidates: {
+        Args: {
+          p_days?: number
+          p_limit?: number
+          p_restaurant_id: string
+          p_search?: string
+        }
+        Returns: {
+          is_set: boolean
+          label: string
+          match_type: string
+          match_value: string
+          pos_category: string
+          sale_count: number
+          segment_id: string
+        }[]
+      }
+      get_shared_statement_uploads: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          bank_name: string
+          file_name: string
+          line_count: number
+          upload_id: string
         }[]
       }
       get_shift_conflicts: {
@@ -12282,6 +16869,34 @@ export type Database = {
           user_id: string
         }[]
       }
+      get_slot_conflicts: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          conflicts: Json
+          employee_id: string
+          has_recurring_availability: boolean
+        }[]
+      }
+      get_tax_line_report: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          account_type: string
+          credit_balance: number
+          debit_balance: number
+          line_order: number
+          line_type: string
+          note: string
+          tax_form: string
+          tax_line: string
+        }[]
+      }
+      get_tax_package_changes: {
+        Args: { p_package_id: string }
+        Returns: number
+      }
       get_timeoff_coverage_impact: {
         Args: { p_request_id: string }
         Returns: Json
@@ -12298,6 +16913,18 @@ export type Database = {
           day: string
         }[]
       }
+      get_toast_refund_differences: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          booked_amount: number
+          payment_amount: number
+          payment_date: string
+          problem: string
+          refund_amount: number
+          refund_status: string
+          toast_payment_guid: string
+        }[]
+      }
       get_top_sold_items: {
         Args: {
           p_end_date: string
@@ -12310,6 +16937,56 @@ export type Database = {
           quantity: number
           revenue: number
           sale_count: number
+        }[]
+      }
+      get_trade_pickup_refusals: {
+        Args: { p_per_trade?: number; p_trade_ids: string[] }
+        Returns: {
+          attempts: number
+          employee_id: string
+          employee_name: string
+          reasons: Json
+          trade_id: string
+          updated_at: string
+        }[]
+      }
+      get_transaction_segments: {
+        Args: { p_restaurant_id: string; p_transaction_ids: string[] }
+        Returns: {
+          account_id: string
+          account_name: string
+          amount: number
+          is_user_choice: boolean
+          segment_id: string
+          segment_name: string
+          transaction_id: string
+        }[]
+      }
+      get_trial_balance: {
+        Args: { p_as_of: string; p_restaurant_id: string }
+        Returns: {
+          account_code: string
+          account_id: string
+          account_name: string
+          account_subtype: string
+          account_type: string
+          credit_balance: number
+          debit_balance: number
+          is_active: boolean
+        }[]
+      }
+      get_uncategorized_bank_summary: {
+        Args: {
+          p_connected_bank_id?: string
+          p_end: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          inflow: number
+          outflow: number
+          total_amount: number
+          txn_count: number
         }[]
       }
       get_uncovered_bank_patterns: {
@@ -12399,6 +17076,16 @@ export type Database = {
       }
       has_unique: { Args: { "": string }; Returns: string }
       hash_invitation_token: { Args: { token: string }; Returns: string }
+      import_payroll: {
+        Args: {
+          p_dry_run?: boolean
+          p_expected_revision?: number
+          p_new_import_id?: string
+          p_payroll: Json
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
       in_todo: { Args: never; Returns: boolean }
       integration_alert_recipients: {
         Args: { p_restaurant_id: string }
@@ -12414,16 +17101,531 @@ export type Database = {
         Args: { p_inviter: string; p_restaurant_id: string; p_role: string }
         Returns: boolean
       }
+      is_accumulated_account: {
+        Args: {
+          p_account: Database["public"]["Tables"]["chart_of_accounts"]["Row"]
+        }
+        Returns: boolean
+      }
       is_current_user_employee: {
         Args: { p_employee_id: string }
         Returns: boolean
       }
+      is_delivery_markup_item: { Args: { p_name: string }; Returns: boolean }
+      is_driver_tip_item: { Args: { p_name: string }; Returns: boolean }
       is_empty: { Args: { "": string }; Returns: string }
+      is_gift_card_item: { Args: { p_name: string }; Returns: boolean }
+      is_gift_redemption_account: {
+        Args: { p_name: string; p_type: string }
+        Returns: boolean
+      }
       is_restaurant_owner: {
         Args: { p_restaurant_id: string; p_user_id: string }
         Returns: boolean
       }
+      is_server_call: { Args: never; Returns: boolean }
       isnt_empty: { Args: { "": string }; Returns: string }
+      join_bank_transfer: {
+        Args: { p_other_id: string; p_waiting_id: string }
+        Returns: undefined
+      }
+      join_waiting_transfer: {
+        Args: {
+          p_line: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: undefined
+      }
+      keep_posted_deposit_links: {
+        Args: { p_items: string[]; p_rule_id: string }
+        Returns: string[]
+      }
+      last_complete_sales_day: { Args: { p_timezone: string }; Returns: string }
+      ledger_account_can_be_proposed: {
+        Args: { p_account_id: string; p_restaurant_id: string }
+        Returns: boolean
+      }
+      ledger_account_for_bank: {
+        Args: { p_connected_bank_id: string }
+        Returns: string
+      }
+      ledger_account_is_loan: {
+        Args: { p_account_id: string }
+        Returns: boolean
+      }
+      ledger_account_needs_person: {
+        Args: { p_account_id: string }
+        Returns: boolean
+      }
+      ledger_active_entry: {
+        Args: {
+          p_reference_id: string
+          p_reference_key: string
+          p_reference_type: string
+          p_restaurant_id: string
+        }
+        Returns: string
+      }
+      ledger_assert_access: {
+        Args: { p_capability?: string; p_restaurant_id: string }
+        Returns: undefined
+      }
+      ledger_assert_amounts: { Args: { p_lines: Json }; Returns: undefined }
+      ledger_assert_cash_account: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      ledger_assert_open_date: {
+        Args: { p_date: string; p_restaurant_id: string }
+        Returns: undefined
+      }
+      ledger_assert_owner: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      ledger_assert_report: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: undefined
+      }
+      ledger_assert_signed_in_owner: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      ledger_auto_months_due: {
+        Args: never
+        Returns: {
+          entry_month: string
+          restaurant_id: string
+        }[]
+      }
+      ledger_automation_blocked: {
+        Args: { p_account_id: string; p_reference_type: string }
+        Returns: boolean
+      }
+      ledger_bank_entry_missing: {
+        Args: { p_transaction_id: string }
+        Returns: boolean
+      }
+      ledger_bank_line_accounts: {
+        Args: { p_transaction_ids: string[] }
+        Returns: string[]
+      }
+      ledger_bank_line_entries: {
+        Args: {
+          p_restaurant_id: string
+          p_transaction_id: string
+          p_transfer_pair_id?: string
+        }
+        Returns: {
+          entry_date: string
+          entry_id: string
+          reference_type: string
+        }[]
+      }
+      ledger_cash_accounts: {
+        Args: { p_restaurant_id: string }
+        Returns: string[]
+      }
+      ledger_cash_flow_section: {
+        Args: { p_override: string; p_subtype: string; p_type: string }
+        Returns: string
+      }
+      ledger_category_lines: {
+        Args: {
+          p_amount: number
+          p_parts: Json
+          p_restaurant_id: string
+          p_rule_id?: string
+          p_transaction_id?: string
+        }
+        Returns: Json
+      }
+      ledger_check_account: {
+        Args: {
+          p_account_id: string
+          p_job: string
+          p_restaurant_id: string
+          p_types: string[]
+        }
+        Returns: undefined
+      }
+      ledger_check_entry: { Args: { p_entry_id: string }; Returns: undefined }
+      ledger_close_check_depreciation: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          check_key: string
+          count: number
+          detail: string
+          status: string
+        }[]
+      }
+      ledger_close_check_payroll: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          check_key: string
+          count: number
+          detail: string
+          status: string
+        }[]
+      }
+      ledger_close_check_reconciliations: {
+        Args: {
+          p_broken: string[]
+          p_end: string
+          p_lines: Json
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: {
+          can_waive: boolean
+          check_key: string
+          count: number
+          detail: string
+          status: string
+        }[]
+      }
+      ledger_close_check_uncategorized: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          check_key: string
+          count: number
+          detail: string
+          status: string
+        }[]
+      }
+      ledger_close_checks: {
+        Args: { p_months: string[]; p_restaurant_id: string }
+        Returns: {
+          can_waive: boolean
+          check_key: string
+          count: number
+          detail: string
+          item_order: number
+          period_start: string
+          status: string
+        }[]
+      }
+      ledger_default_export_layout: { Args: never; Returns: Json }
+      ledger_dry_run_entry: {
+        Args: { p_entry_date: string; p_lines: Json; p_restaurant_id: string }
+        Returns: undefined
+      }
+      ledger_entry_has_lines: {
+        Args: { p_entry_id: string; p_lines: Json }
+        Returns: boolean
+      }
+      ledger_entry_is_clean: { Args: { p_entry_id: string }; Returns: boolean }
+      ledger_entry_is_reconciled: {
+        Args: { p_entry_id: string }
+        Returns: boolean
+      }
+      ledger_expected_parts: {
+        Args: { p_transaction_id: string }
+        Returns: Json
+      }
+      ledger_export_layout_error: {
+        Args: { p_definition: Json }
+        Returns: string
+      }
+      ledger_fiscal_year_start: {
+        Args: { p_date: string; p_restaurant_id: string }
+        Returns: string
+      }
+      ledger_income_section: {
+        Args: { p_override: string; p_subtype: string; p_type: string }
+        Returns: string
+      }
+      ledger_income_total_sections: {
+        Args: never
+        Returns: {
+          line_key: string
+          sections: string[]
+          use_effect: boolean
+        }[]
+      }
+      ledger_is_same_posting: {
+        Args: {
+          p_entry: Database["public"]["Tables"]["journal_entries"]["Row"]
+          p_line: Database["public"]["Tables"]["journal_entry_lines"]["Row"]
+        }
+        Returns: boolean
+      }
+      ledger_is_uuid_list: { Args: { p_list: Json }; Returns: boolean }
+      ledger_keep_split_brands: {
+        Args: { p_parts: Json; p_transaction_id: string }
+        Returns: Json
+      }
+      ledger_last_complete_month: {
+        Args: { p_restaurant_id: string }
+        Returns: string
+      }
+      ledger_local_today: { Args: { p_restaurant_id: string }; Returns: string }
+      ledger_lock_bank_lines: {
+        Args: { p_transaction_ids: string[] }
+        Returns: undefined
+      }
+      ledger_lock_editable_bank_line: {
+        Args: { p_restaurant_id: string; p_transaction_id: string }
+        Returns: {
+          ai_confidence: string | null
+          ai_reasoning: string | null
+          amount: number
+          automation_hold: boolean
+          category_id: string | null
+          connected_bank_id: string
+          created_at: string
+          currency: string
+          description: string
+          duplicate_dismissed_at: string | null
+          excluded_reason: string | null
+          expense_invoice_upload_id: string | null
+          id: string
+          inventory_transaction_id: string | null
+          is_categorized: boolean
+          is_reconciled: boolean
+          is_split: boolean
+          is_transfer: boolean
+          match_confidence: number | null
+          matched_at: string | null
+          matched_by: string | null
+          merchant_name: string | null
+          normalized_payee: string | null
+          notes: string | null
+          posted_date: string | null
+          raw_data: Json | null
+          receipt_id: string | null
+          reconciled_at: string | null
+          reconciled_by: string | null
+          restaurant_id: string
+          rules_evaluated_at: string
+          source: string | null
+          statement_upload_id: string | null
+          status: Database["public"]["Enums"]["transaction_status_enum"]
+          stripe_transaction_id: string
+          suggested_category_id: string | null
+          suggested_payee: string | null
+          supplier_id: string | null
+          transaction_date: string
+          transaction_type: string | null
+          transfer_check_pending: boolean
+          transfer_counter_bank_id: string | null
+          transfer_pair_id: string | null
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "bank_transactions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      ledger_lock_occurrence: {
+        Args: { p_occurrence_id: string; p_version: number }
+        Returns: {
+          created_at: string
+          description: string
+          entry_date: string
+          id: string
+          journal_entry_id: string | null
+          lines: Json
+          reason: string | null
+          reference_id: string
+          reference_key: string
+          reference_type: string
+          restaurant_id: string
+          source: string
+          status: string
+          updated_at: string
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "ledger_occurrences"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      ledger_lock_periods: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      ledger_lock_reference: {
+        Args: {
+          p_reference_id: string
+          p_reference_key: string
+          p_reference_type: string
+          p_restaurant_id: string
+        }
+        Returns: undefined
+      }
+      ledger_lock_transfers: {
+        Args: { p_restaurant_id: string }
+        Returns: undefined
+      }
+      ledger_open_monthly_items: {
+        Args: { p_restaurant_id: string; p_through_month: string }
+        Returns: {
+          amount: number
+          entry_month: string
+          item_id: string
+          item_name: string
+          item_type: string
+          message: string
+          status: string
+        }[]
+      }
+      ledger_open_months: {
+        Args: {
+          p_from: string
+          p_last: string
+          p_posted: string[]
+          p_posted_amount: number
+          p_through: string
+          p_total: number
+        }
+        Returns: {
+          amount: number
+          entry_month: string
+        }[]
+      }
+      ledger_open_months_before: {
+        Args: { p_month: string; p_restaurant_id: string }
+        Returns: string[]
+      }
+      ledger_opposite_lines: { Args: { p_lines: Json }; Returns: Json }
+      ledger_post_month: {
+        Args: {
+          p_entry_date?: string
+          p_items?: string[]
+          p_month: string
+          p_restaurant_id: string
+        }
+        Returns: {
+          amount: number
+          entry_month: string
+          item_id: string
+          item_name: string
+          item_type: string
+          journal_entry_id: string
+          message: string
+          status: string
+        }[]
+      }
+      ledger_post_occurrence_row: {
+        Args: { p_occurrence_id: string; p_skip_rebuild: boolean }
+        Returns: Json
+      }
+      ledger_refresh_balances: {
+        Args: { p_account_ids: string[] }
+        Returns: undefined
+      }
+      ledger_repair_plan: {
+        Args: { p_restaurant_id: string; p_rows: Json }
+        Returns: {
+          action: string
+          active_entries: string[]
+          bank_transaction_id: string
+          entry_date: string
+          issues: string[]
+          journal_entry_id: string
+          lines: Json
+        }[]
+      }
+      ledger_repost_segments: {
+        Args: { p_reason: string; p_transaction_id: string }
+        Returns: Json
+      }
+      ledger_reverse_bank_entry: {
+        Args: {
+          p_entry_id: string
+          p_free_lines?: boolean
+          p_reason: string
+          p_skip_rebuild: boolean
+          p_source: string
+        }
+        Returns: string
+      }
+      ledger_reverse_bank_lines: {
+        Args: {
+          p_reason: string
+          p_skip_rebuild?: boolean
+          p_source?: string
+          p_transaction_ids: string[]
+        }
+        Returns: number
+      }
+      ledger_reverse_legacy_entry: {
+        Args: {
+          p_entry_id: string
+          p_reason: string
+          p_skip_rebuild?: boolean
+          p_source?: string
+        }
+        Returns: string
+      }
+      ledger_rule_parts: {
+        Args: { p_amount: number; p_rule: Json }
+        Returns: Json
+      }
+      ledger_segment_plan: {
+        Args: { p_restaurant_id: string; p_transaction_id: string }
+        Returns: {
+          can_post: boolean
+          entry_id: string
+          needs_change: boolean
+          new_lines: Json
+        }[]
+      }
+      ledger_set_bank_category: {
+        Args: {
+          p_category_id: string
+          p_description: string
+          p_rule_id?: string
+          p_skip_rebuild: boolean
+          p_source: string
+          p_transaction_id: string
+        }
+        Returns: Json
+      }
+      ledger_set_bank_line_parts: {
+        Args: { p_parts: Json; p_transaction_id: string }
+        Returns: undefined
+      }
+      ledger_set_bank_split: {
+        Args: {
+          p_parts: Json
+          p_rule_id?: string
+          p_skip_rebuild: boolean
+          p_source: string
+          p_transaction_id: string
+        }
+        Returns: string
+      }
+      ledger_split_closed_periods: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: undefined
+      }
+      ledger_spread_amount: {
+        Args: {
+          p_months: number
+          p_posted_amount: number
+          p_posted_months: number
+          p_total: number
+        }
+        Returns: number
+      }
+      ledger_uncategorized_days: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: string[]
+      }
+      link_bank_ledger_account: {
+        Args: {
+          p_account_id?: string
+          p_connected_bank_id: string
+          p_new_account_kind?: string
+          p_new_account_name?: string
+        }
+        Returns: Json
+      }
       link_employee_to_user: {
         Args: { p_employee_id: string; p_user_id: string }
         Returns: {
@@ -12446,7 +17648,43 @@ export type Database = {
           reason: string
         }[]
       }
+      list_commission_item_candidates: {
+        Args: { p_restaurant_id: string; p_search?: string; p_since: string }
+        Returns: Json
+      }
+      list_pos_logins: {
+        Args: {
+          p_item_names?: string[]
+          p_restaurant_id: string
+          p_since: string
+          p_today?: string
+        }
+        Returns: Json
+      }
       lives_ok: { Args: { "": string }; Returns: string }
+      loan_year_fraction: {
+        Args: { p_from: string; p_method: string; p_to: string }
+        Returns: number
+      }
+      lock_proposal_partner: {
+        Args: {
+          p_proposal: Database["public"]["Tables"]["bank_transaction_proposals"]["Row"]
+        }
+        Returns: undefined
+      }
+      log_ledger_event: {
+        Args: {
+          p_entity_id: string
+          p_entity_type: string
+          p_event_type: string
+          p_new_values?: Json
+          p_old_values?: Json
+          p_reason?: string
+          p_restaurant_id: string
+          p_source?: string
+        }
+        Returns: undefined
+      }
       log_security_event: {
         Args: {
           p_details?: Json
@@ -12455,6 +17693,10 @@ export type Database = {
           p_severity?: string
         }
         Returns: undefined
+      }
+      manager_cancel_shift_trade: {
+        Args: { p_manager_note?: string; p_trade_id: string }
+        Returns: Json
       }
       mark_as_transfer: {
         Args: { p_transaction_id_1: string; p_transaction_id_2: string }
@@ -12473,6 +17715,7 @@ export type Database = {
           institution_logo_url: string | null
           institution_name: string
           last_sync_at: string | null
+          ledger_account_id: string | null
           restaurant_id: string
           status: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id: string
@@ -12499,6 +17742,7 @@ export type Database = {
           institution_logo_url: string | null
           institution_name: string
           last_sync_at: string | null
+          ledger_account_id: string | null
           restaurant_id: string
           status: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id: string
@@ -12512,11 +17756,12 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      mark_pos_sales_days: { Args: { p_days: Json }; Returns: undefined }
       mark_schedule_notification: {
         Args: {
-          p_attempt?: number | null
+          p_attempt?: number
           p_channels?: string[]
-          p_error?: string | null
+          p_error?: string
           p_id: string
           p_status: string
           p_uncertain?: boolean
@@ -12524,6 +17769,10 @@ export type Database = {
         Returns: boolean
       }
       mark_stale_pending_outflows: { Args: never; Returns: undefined }
+      match_payroll_bank_transaction: {
+        Args: { p_allocations: Json; p_bank_transaction_id: string }
+        Returns: Json
+      }
       matches_bank_transaction_rule: {
         Args: { p_rule_id: string; p_transaction: Json }
         Returns: boolean
@@ -12532,18 +17781,374 @@ export type Database = {
         Args: { p_rule_id: string; p_sale: Json }
         Returns: boolean
       }
+      mcp_apply_week_template: {
+        Args: {
+          p_expected_shifts: Json
+          p_expected_template_updated_at: string
+          p_merge_mode: string
+          p_restaurant_id: string
+          p_shifts: Json
+          p_target_end: string
+          p_target_start: string
+          p_template_id: string
+        }
+        Returns: Json
+      }
+      mcp_availability_check_input: {
+        Args: {
+          p_date: string
+          p_day_of_week: number
+          p_end: string
+          p_end_utc: string
+          p_is_available: boolean
+          p_kind: string
+          p_start: string
+          p_start_utc: string
+        }
+        Returns: undefined
+      }
+      mcp_batch_update_shifts: {
+        Args: { p_changes: Json; p_restaurant_id: string }
+        Returns: Json
+      }
+      mcp_create_draft_shift: {
+        Args: {
+          p_break_duration: number
+          p_employee_id: string
+          p_end: string
+          p_id: string
+          p_notes: string
+          p_position: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: Json
+      }
+      mcp_create_shift_templates: {
+        Args: { p_restaurant_id: string; p_rows: Json }
+        Returns: Json
+      }
+      mcp_create_time_punch: {
+        Args: {
+          p_employee_id: string
+          p_notes: string
+          p_punch_id: string
+          p_punch_time: string
+          p_punch_type: string
+          p_reason: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      mcp_deactivate_employee: {
+        Args: {
+          p_employee_id: string
+          p_expected_shifts: Json
+          p_reason: string
+          p_restaurant_id: string
+          p_termination_date: string
+        }
+        Returns: Json
+      }
+      mcp_delete_shift_templates: {
+        Args: { p_mode: string; p_restaurant_id: string; p_rows: Json }
+        Returns: Json
+      }
+      mcp_delete_time_punch: {
+        Args: {
+          p_expected_updated_at: string
+          p_punch_id: string
+          p_reason: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      mcp_save_tip_split: {
+        Args: {
+          p_exclusions: Json
+          p_expected_split_id: string
+          p_expected_updated_at: string
+          p_items: Json
+          p_notes: string
+          p_restaurant_id: string
+          p_share_method: string
+          p_split_date: string
+          p_status: string
+          p_tip_source: string
+          p_total_amount: number
+        }
+        Returns: Json
+      }
+      mcp_set_availability_exception: {
+        Args: {
+          p_date: string
+          p_employee_id: string
+          p_end_local: string
+          p_end_utc: string
+          p_is_available: boolean
+          p_note: string
+          p_restaurant_id: string
+          p_start_local: string
+          p_start_utc: string
+          p_token: string
+        }
+        Returns: {
+          created_at: string | null
+          date: string
+          employee_id: string
+          end_time: string | null
+          id: string
+          is_available: boolean
+          reason: string | null
+          restaurant_id: string
+          start_time: string | null
+          updated_at: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "availability_exceptions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      mcp_set_recurring_availability: {
+        Args: {
+          p_day_of_week: number
+          p_employee_id: string
+          p_end_local: string
+          p_is_available: boolean
+          p_note: string
+          p_restaurant_id: string
+          p_start_local: string
+          p_token: string
+        }
+        Returns: {
+          created_at: string | null
+          day_of_week: number
+          employee_id: string
+          end_time: string | null
+          end_time_local: string | null
+          id: string
+          is_available: boolean
+          notes: string | null
+          restaurant_id: string
+          start_time: string | null
+          start_time_local: string | null
+          updated_at: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "employee_availability"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      mcp_shift_template_check_batch: {
+        Args: { p_restaurant_id: string; p_rows: Json }
+        Returns: undefined
+      }
+      mcp_shift_template_check_slot: {
+        Args: {
+          p_area: string
+          p_days: number[]
+          p_end: string
+          p_exclude_id: string
+          p_idx: number
+          p_position: string
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: undefined
+      }
+      mcp_shift_template_impact: {
+        Args: { p_restaurant_id: string; p_template_ids: string[] }
+        Returns: {
+          claims_approved: number
+          claims_cancelled: number
+          claims_hash: string
+          claims_pending: number
+          claims_rejected: number
+          future_linked_shifts: number
+          linked_shifts: number
+          published_linked_shifts: number
+          shifts_hash: string
+          template_id: string
+          updated_at_text: string
+        }[]
+      }
+      mcp_shift_template_lock_rows: {
+        Args: { p_restaurant_id: string; p_rows: Json }
+        Returns: string[]
+      }
+      mcp_shift_template_parse_row: {
+        Args: { p_allow_seconds?: boolean; p_idx: number; p_row: Json }
+        Returns: Record<string, unknown>
+      }
+      mcp_shift_template_to_json: {
+        Args: { t: Database["public"]["Tables"]["shift_templates"]["Row"] }
+        Returns: Json
+      }
+      mcp_swap_shifts: {
+        Args: {
+          p_expected_a: string
+          p_expected_b: string
+          p_restaurant_id: string
+          p_shift_a: string
+          p_shift_b: string
+        }
+        Returns: Json
+      }
+      mcp_time_punch_check: {
+        Args: { p_reason: string; p_restaurant_id: string }
+        Returns: undefined
+      }
+      mcp_time_punch_snapshot: {
+        Args: { p: Database["public"]["Tables"]["time_punches"]["Row"] }
+        Returns: Json
+      }
+      mcp_update_employee: {
+        Args: {
+          p_changes: Json
+          p_effective_date: string
+          p_employee_id: string
+          p_expected_updated_at: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      mcp_update_shift_templates: {
+        Args: { p_restaurant_id: string; p_rows: Json }
+        Returns: Json
+      }
+      mcp_update_time_punch: {
+        Args: {
+          p_changes: Json
+          p_expected_updated_at: string
+          p_punch_id: string
+          p_reason: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
       min_bank_txn_entry_day: {
         Args: { p_restaurant_id: string }
         Returns: string
       }
+      move_statement_upload: {
+        Args: {
+          p_bank_id: string
+          p_confirm?: boolean
+          p_preview_token?: string
+          p_upload_id: string
+        }
+        Returns: Json
+      }
       no_plan: { Args: never; Returns: boolean[] }
       normalize_match_text: { Args: { p_text: string }; Returns: string }
       normalize_match_tokens: { Args: { p_text: string }; Returns: string }
+      normalize_payroll: {
+        Args: { p_payroll: Json; p_restaurant_id: string }
+        Returns: Json
+      }
+      normalize_payroll_amounts: {
+        Args: { p_amounts: Json; p_label: string }
+        Returns: Json
+      }
       num_failed: { Args: never; Returns: number }
+      old_reconciled_marks: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          amount: number
+          bank_transaction_id: string
+          description: string
+          entry_date: string
+          is_categorized: boolean
+        }[]
+      }
       os_name: { Args: never; Returns: string }
       pass:
         | { Args: never; Returns: string }
         | { Args: { "": string }; Returns: string }
+      payroll_account: {
+        Args: { p_department?: string; p_restaurant_id: string; p_role: string }
+        Returns: string
+      }
+      payroll_accrual_days: {
+        Args: { p_month: string; p_restaurant_id: string }
+        Returns: Json
+      }
+      payroll_accrual_estimate: {
+        Args: { p_month: string; p_restaurant_id: string }
+        Returns: Json
+      }
+      payroll_accrual_split: {
+        Args: { p_departments: Json; p_restaurant_id: string }
+        Returns: Json
+      }
+      payroll_amount: { Args: { p_value: Json }; Returns: number }
+      payroll_assert_access: {
+        Args: { p_capability?: string; p_restaurant_id: string }
+        Returns: undefined
+      }
+      payroll_cost_lines: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          account_name: string
+          amount: number
+          bank_transaction_id: string
+          description: string
+          entry_date: string
+          is_payment: boolean
+          line_kind: string
+        }[]
+      }
+      payroll_department_name: {
+        Args: { p_restaurant_id: string; p_value: Json }
+        Returns: string
+      }
+      payroll_entry_lines: {
+        Args: {
+          p_deductions_account: string
+          p_net_pay_account: string
+          p_restaurant_id: string
+          p_split: Json
+          p_taxes_account: string
+        }
+        Returns: Json
+      }
+      payroll_fields: {
+        Args: { p_amounts: Json }
+        Returns: {
+          amount: number
+          field: string
+        }[]
+      }
+      payroll_has_balance: {
+        Args: { p_account_id: string; p_as_of: string }
+        Returns: boolean
+      }
+      payroll_name_words: { Args: { p_text: string }; Returns: string[] }
+      payroll_outdated_months: {
+        Args: { p_restaurant_id: string }
+        Returns: Json
+      }
+      payroll_paid_amount: {
+        Args: {
+          p_except_transaction?: string
+          p_import_id: string
+          p_kind: string
+        }
+        Returns: number
+      }
+      payroll_split: {
+        Args: { p_departments: Json; p_totals: Json }
+        Returns: Json
+      }
+      payroll_sum_amounts: { Args: { p_sets: Json }; Returns: Json }
+      payroll_undo_accrual: {
+        Args: { p_month: string; p_reason: string; p_restaurant_id: string }
+        Returns: string[]
+      }
       permanently_delete_tombstone: {
         Args: { p_restaurant_id: string; p_tombstone_id: string }
         Returns: Json
@@ -12551,13 +18156,165 @@ export type Database = {
       pg_version: { Args: never; Returns: string }
       pg_version_num: { Args: never; Returns: number }
       pgtap_version: { Args: never; Returns: number }
+      pos_import_totals: {
+        Args: { p_from: string; p_restaurant_id: string }
+        Returns: Json
+      }
+      pos_payment_day: {
+        Args: { p_row: Json; p_table: string }
+        Returns: string
+      }
+      pos_sales_day_facts: {
+        Args: {
+          p_pos_source: string
+          p_restaurant_id: string
+          p_sale_date: string
+        }
+        Returns: {
+          account_id: string
+          amount: number
+          kind: string
+          sale_type: string
+          segment_id: string
+        }[]
+      }
+      pos_sales_day_register_total: {
+        Args: {
+          p_pos_source: string
+          p_restaurant_id: string
+          p_sale_date: string
+        }
+        Returns: number
+      }
+      pos_sales_day_tenders: {
+        Args: {
+          p_pos_source: string
+          p_restaurant_id: string
+          p_sale_date: string
+        }
+        Returns: {
+          amount: number
+          kind: string
+          tender_name: string
+        }[]
+      }
       post_asset_depreciation: {
         Args: {
           p_asset_id: string
+          p_entry_date?: string
           p_period_end: string
           p_period_start: string
+          p_skip_rebuild?: boolean
+          p_source?: string
         }
         Returns: string
+      }
+      post_bank_proposal: {
+        Args: {
+          p_description?: string
+          p_proposal: Database["public"]["Tables"]["bank_transaction_proposals"]["Row"]
+          p_skip_rebuild?: boolean
+        }
+        Returns: string
+      }
+      post_bank_transaction_entry: {
+        Args: {
+          p_description?: string
+          p_lines: Json
+          p_skip_rebuild?: boolean
+          p_source?: string
+          p_transaction_id: string
+        }
+        Returns: Json
+      }
+      post_card_deposits: {
+        Args: { p_restaurant_id: string; p_transaction_ids: string[] }
+        Returns: {
+          bank_transaction_id: string
+          status: string
+        }[]
+      }
+      post_due_card_deposits: { Args: { p_limit?: number }; Returns: number }
+      post_due_pos_sales_days: { Args: { p_limit?: number }; Returns: number }
+      post_journal_entry: {
+        Args: {
+          p_description: string
+          p_entry_date: string
+          p_entry_kind?: string
+          p_lines: Json
+          p_reference_id?: string
+          p_reference_key?: string
+          p_reference_type: string
+          p_restaurant_id: string
+          p_skip_rebuild?: boolean
+          p_source?: string
+        }
+        Returns: string
+      }
+      post_ledger_occurrence: {
+        Args: {
+          p_auto_post?: boolean
+          p_description: string
+          p_entry_date: string
+          p_lines: Json
+          p_reference_id: string
+          p_reference_key: string
+          p_reference_type: string
+          p_restaurant_id: string
+          p_skip_rebuild?: boolean
+          p_source?: string
+        }
+        Returns: Json
+      }
+      post_opening_balances: {
+        Args: {
+          p_lines: Json
+          p_opening_date: string
+          p_overlap_seen?: string
+          p_restaurant_id: string
+          p_source?: string
+        }
+        Returns: Json
+      }
+      post_payroll_accrual: {
+        Args: {
+          p_departments?: Json
+          p_estimate?: Json
+          p_month: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      post_pos_sales_days: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          difference: number
+          message: string
+          pos_source: string
+          sale_date: string
+          status: string
+        }[]
+      }
+      post_transfer_entry: {
+        Args: {
+          p_amount: number
+          p_day: string
+          p_description: string
+          p_in_account: string
+          p_out_account: string
+          p_reference_id: string
+          p_restaurant_id: string
+          p_source?: string
+        }
+        Returns: string
+      }
+      preview_bank_ledger_repair: {
+        Args: { p_restaurant_id: string; p_row_limit?: number }
+        Returns: Json
+      }
+      preview_transfer_clearing_repair: {
+        Args: { p_restaurant_id: string; p_row_limit?: number }
+        Returns: Json
       }
       process_inventory_deduction: {
         Args: {
@@ -12583,6 +18340,17 @@ export type Database = {
         }
         Returns: Json
       }
+      proposal_posting_is_active: {
+        Args: {
+          p_proposal: Database["public"]["Tables"]["bank_transaction_proposals"]["Row"]
+          p_txn: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: boolean
+      }
+      propose_rule_from_corrections: {
+        Args: { p_proposal_id: string }
+        Returns: undefined
+      }
       publish_schedule: {
         Args: {
           p_notes?: string
@@ -12591,6 +18359,37 @@ export type Database = {
           p_week_start: string
         }
         Returns: string
+      }
+      punch_reminder_due: {
+        Args: {
+          p_now: string
+          p_shift_id?: string
+        }
+        Returns: {
+          due_at: string
+          employee_email: string
+          employee_id: string
+          employee_name: string
+          employee_user_id: string
+          end_time: string
+          has_old_open_punch: boolean
+          kind: string
+          restaurant_id: string
+          restaurant_name: string
+          shift_id: string
+          start_time: string
+          timezone: string
+        }[]
+      }
+      punch_reminder_health: {
+        Args: {
+          p_now: string
+        }
+        Returns: boolean
+      }
+      queue_deposit_days: {
+        Args: { p_restaurant_id: string; p_statuses: string[] }
+        Returns: undefined
       }
       reactivate_employee: {
         Args: {
@@ -12649,6 +18448,93 @@ export type Database = {
         Args: { p_restaurant_id: string }
         Returns: number
       }
+      reconciliation_bank_accounts: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          account_id: string
+          connected_bank_id: string
+          created_at: string
+          is_card: boolean
+          is_open: boolean
+        }[]
+      }
+      reconciliation_banks: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          account_id: string
+          connected_bank_id: string
+          is_card: boolean
+          is_open: boolean
+          problem: string
+        }[]
+      }
+      reconciliation_changes: {
+        Args: { p_restaurant_id: string; p_through?: string[] }
+        Returns: {
+          account_id: string
+          balance_effect: number
+          cleared_amount: number
+          current_amount: number
+          description: string
+          entry_date: string
+          has_new_line: boolean
+          reconciliation_id: string
+          source_key: string
+          statement_date: string
+          through: string
+        }[]
+      }
+      reconciliation_covers: {
+        Args: {
+          p_is_card: boolean
+          p_month_end: string
+          p_statement_date: string
+        }
+        Returns: string
+      }
+      reconciliation_ledger_lines: {
+        Args: { p_account_id: string; p_through: string }
+        Returns: {
+          amount: number
+          bank_transaction_id: string
+          description: string
+          entry_date: string
+          entry_id: string
+          line_id: string
+          reference_id: string
+          reference_type: string
+          reversed_by: string
+          reverses: string
+          source_key: string
+        }[]
+      }
+      reconciliation_lock_bank_rows: {
+        Args: { p_reconciliation_id: string }
+        Returns: string[]
+      }
+      reconciliation_mark_bank_rows: {
+        Args: { p_bank_rows: string[] }
+        Returns: undefined
+      }
+      reconciliation_open_lines: {
+        Args: { p_month_ends: string[]; p_restaurant_id: string }
+        Returns: {
+          account_id: string
+          amount: number
+          description: string
+          entry_date: string
+          is_new: boolean
+          line_id: string
+          month_end: string
+          reconciliation_id: string
+          source_key: string
+          statement_date: string
+        }[]
+      }
+      reconciliation_totals: {
+        Args: { p_reconciliation_id: string }
+        Returns: Json
+      }
       reconnect_connected_bank: {
         Args: {
           p_account_mask: string
@@ -12668,6 +18554,7 @@ export type Database = {
           institution_logo_url: string | null
           institution_name: string
           last_sync_at: string | null
+          ledger_account_id: string | null
           restaurant_id: string
           status: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id: string
@@ -12681,6 +18568,10 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      record_asset_purchase: {
+        Args: { p_lines: Json; p_transaction_id: string }
+        Returns: string
+      }
       record_integration_event: {
         Args: {
           p_actor_user_id: string
@@ -12693,8 +18584,47 @@ export type Database = {
         }
         Returns: string
       }
+      record_loan_disbursement: {
+        Args: {
+          p_bank_transaction_id?: string
+          p_date: string
+          p_description?: string
+          p_disbursement_id: string
+          p_lines: Json
+          p_loan_id: string
+        }
+        Returns: string
+      }
+      record_loan_payment: {
+        Args: {
+          p_escrow?: number
+          p_fees?: number
+          p_interest: number
+          p_loan_id: string
+          p_principal: number
+          p_statement_balance?: number
+          p_transaction_id: string
+        }
+        Returns: string
+      }
       record_pos_sync_error: {
         Args: { p_message: string; p_pos: string; p_restaurant_id: string }
+        Returns: undefined
+      }
+      record_proposal_entry: {
+        Args: { p_entry_id: string; p_proposal_id: string }
+        Returns: undefined
+      }
+      record_transfer_pair: {
+        Args: { p_in_id: string; p_out_id: string; p_source?: string }
+        Returns: string
+      }
+      recurring_occurrence_date: {
+        Args: { p_frequency: string; p_index: number; p_start: string }
+        Returns: string
+      }
+      refresh_card_deposit_balances: {
+        Args: { p_transaction_ids: string[] }
         Returns: undefined
       }
       refresh_deposit_matches: {
@@ -12703,6 +18633,15 @@ export type Database = {
           p_restaurant_id: string
           p_start_date: string
         }
+        Returns: undefined
+      }
+      refresh_due_deposit_matches: { Args: never; Returns: number }
+      refresh_imported_bank_balance: {
+        Args: { p_connected_bank_id: string }
+        Returns: undefined
+      }
+      refuse_tax_preparer: {
+        Args: { p_restaurant_id: string }
         Returns: undefined
       }
       reject_open_shift_claim: {
@@ -12717,12 +18656,114 @@ export type Database = {
         }
         Returns: Json
       }
+      reopen_fiscal_month: {
+        Args: { p_month: string; p_reason: string; p_restaurant_id: string }
+        Returns: Json
+      }
+      repair_ledger: {
+        Args: {
+          p_confirm?: boolean
+          p_preview_token?: string
+          p_restaurant_id: string
+          p_rows: Json
+        }
+        Returns: {
+          action: string
+          bank_transaction_id: string
+          entry_date: string
+          issues: string[]
+          journal_entry_id: string
+          lines: Json
+          preview_token: string
+          result: string
+        }[]
+      }
+      repair_pos_import: {
+        Args: {
+          p_confirm?: boolean
+          p_from?: string
+          p_preview_token?: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      replace_journal_entry: {
+        Args: {
+          p_description: string
+          p_entry_date: string
+          p_entry_kind?: string
+          p_lines: Json
+          p_reason?: string
+          p_reference_id?: string
+          p_reference_key?: string
+          p_reference_type: string
+          p_restaurant_id: string
+          p_skip_rebuild?: boolean
+          p_source?: string
+        }
+        Returns: Json
+      }
       replace_role_grants: {
         Args: { p_areas: Json; p_flags: string[]; p_role_id: string }
         Returns: undefined
       }
+      report_old_payroll_lines: {
+        Args: { p_limit?: number; p_restaurant_id: string }
+        Returns: {
+          account_name: string
+          amount: number
+          bank_transaction_id: string
+          description: string
+          entry_date: string
+          line_kind: string
+          total_amount: number
+          total_count: number
+        }[]
+      }
+      resolve_asset_disposal: {
+        Args: { p_asset_id: string; p_entry_id?: string }
+        Returns: undefined
+      }
+      resolve_pending_transfer_checks: {
+        Args: { p_limit?: number }
+        Returns: number
+      }
+      resolve_segment: {
+        Args: {
+          p_account_id: string
+          p_item_name?: string
+          p_pos_category?: string
+          p_pos_system?: string
+          p_restaurant_id: string
+          p_rule_id?: string
+          p_transaction_id?: string
+        }
+        Returns: string
+      }
+      restaurant_has_commissions: {
+        Args: { p_restaurant_id: string }
+        Returns: boolean
+      }
       restore_deleted_transaction: {
         Args: { p_restaurant_id: string; p_tombstone_id: string }
+        Returns: Json
+      }
+      retag_ledger_segments: {
+        Args: {
+          p_confirm?: boolean
+          p_end: string
+          p_limit?: number
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: Json
+      }
+      retire_gift_card_redemption_account: {
+        Args: {
+          p_confirm?: boolean
+          p_preview_token?: string
+          p_restaurant_id: string
+        }
         Returns: Json
       }
       revel_backfill_invalid_tz_restaurants: {
@@ -12753,6 +18794,41 @@ export type Database = {
         Returns: number
       }
       revel_valid_tz: { Args: { p_tz: string }; Returns: string }
+      reverse_bank_transaction_entries: {
+        Args: { p_reason: string; p_source?: string; p_transaction_id: string }
+        Returns: number
+      }
+      reverse_journal_entry: {
+        Args: {
+          p_entry_id: string
+          p_reason: string
+          p_reversal_date?: string
+          p_skip_rebuild?: boolean
+          p_source?: string
+        }
+        Returns: string
+      }
+      reverse_payroll_accrual: {
+        Args: { p_month: string; p_reason: string; p_restaurant_id: string }
+        Returns: number
+      }
+      reverse_payroll_import: {
+        Args: {
+          p_import_id: string
+          p_reason: string
+          p_reversal_date?: string
+        }
+        Returns: string
+      }
+      reverse_user_journal_entry: {
+        Args: {
+          p_closed_month_date?: string
+          p_entry_id: string
+          p_reason: string
+          p_source?: string
+        }
+        Returns: Json
+      }
       review_page_stats: {
         Args: { p_restaurant_id: string }
         Returns: {
@@ -12792,21 +18868,194 @@ export type Database = {
           role_id: string
         }[]
       }
+      rule_split_lines: {
+        Args: { p_amount: number; p_split_categories: Json }
+        Returns: Json
+      }
+      run_bank_rules: {
+        Args: {
+          p_approved_by: string
+          p_batch_limit: number
+          p_restaurant_id: string
+          p_skip_rebuild: boolean
+        }
+        Returns: {
+          applied_count: number
+          total_count: number
+        }[]
+      }
+      run_monthly_entries: {
+        Args: {
+          p_entry_date?: string
+          p_items?: string[]
+          p_month: string
+          p_restaurant_id: string
+        }
+        Returns: {
+          amount: number
+          entry_month: string
+          item_id: string
+          item_name: string
+          item_type: string
+          journal_entry_id: string
+          message: string
+          status: string
+        }[]
+      }
+      run_pos_rules: {
+        Args: {
+          p_batch_limit: number
+          p_only_auto: boolean
+          p_restaurant_id: string
+        }
+        Returns: {
+          applied_count: number
+          total_count: number
+        }[]
+      }
+      run_recurring_journal_entries: {
+        Args: { p_restaurant_id?: string; p_template_id?: string }
+        Returns: number
+      }
       runtests:
         | { Args: never; Returns: string[] }
         | { Args: { "": string }; Returns: string[] }
       safe_cast_timestamptz: { Args: { p_text: string }; Returns: string }
       safe_restaurant_tz: { Args: { p_tz: string }; Returns: string }
+      sales_day_card_account: {
+        Args: {
+          p_pos_source: string
+          p_restaurant_id: string
+          p_sale_date: string
+        }
+        Returns: string
+      }
+      sales_posting_roles: {
+        Args: never
+        Returns: {
+          allowed_types: string[]
+          default_code: number
+          default_name: string
+          default_subtype: string
+          label: string
+          name_pattern: string
+          qualifier: string
+          role: string
+          sort_order: number
+        }[]
+      }
+      sales_role_account: {
+        Args: { p_qualifier?: string; p_restaurant_id: string; p_role: string }
+        Returns: string
+      }
+      sales_role_allowed_types: {
+        Args: { p_qualifier: string; p_role: string }
+        Returns: string[]
+      }
+      sales_tax_ledger_rows: {
+        Args: { p_end: string; p_restaurant_id: string }
+        Returns: {
+          entry_date: string
+          entry_kind: string
+          on_sales: number
+          other: number
+          paid: number
+          returned: number
+        }[]
+      }
+      sales_tax_register_rows: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          amount: number
+          pos_system: string
+          row_class: string
+          sale_date: string
+        }[]
+      }
+      save_amortization_schedule: {
+        Args: { p_restaurant_id: string; p_schedule: Json }
+        Returns: string
+      }
+      save_bank_proposals: {
+        Args: { p_model?: string; p_proposals: Json; p_restaurant_id: string }
+        Returns: number
+      }
+      save_loan: {
+        Args: { p_loan: Json; p_restaurant_id: string }
+        Returns: string
+      }
+      save_payroll_department: {
+        Args: {
+          p_is_private?: boolean
+          p_name: string
+          p_restaurant_id: string
+          p_wages_account_id?: string
+        }
+        Returns: string
+      }
+      save_pos_tender_kind: {
+        Args: {
+          p_kind: string
+          p_pos_source: string
+          p_restaurant_id: string
+          p_tender_name: string
+        }
+        Returns: undefined
+      }
+      save_recurring_journal_entry: {
+        Args: {
+          p_auto_post?: boolean
+          p_end_date?: string
+          p_expected_updated_at?: string
+          p_frequency: string
+          p_is_active?: boolean
+          p_lines: Json
+          p_memo: string
+          p_restaurant_id: string
+          p_start_date: string
+          p_template_id: string
+        }
+        Returns: string
+      }
+      save_sales_posting_account: {
+        Args: {
+          p_account_id: string
+          p_qualifier: string
+          p_restaurant_id: string
+          p_role: string
+        }
+        Returns: undefined
+      }
+      save_sales_posting_settings: {
+        Args: {
+          p_difference_limit?: number
+          p_restaurant_id: string
+          p_start_date: string
+        }
+        Returns: undefined
+      }
+      save_sales_posting_source: {
+        Args: {
+          p_is_on: boolean
+          p_pos_source: string
+          p_restaurant_id: string
+        }
+        Returns: undefined
+      }
       save_schedule_plan_template: {
         Args: { p_name: string; p_restaurant_id: string; p_shifts: Json }
         Returns: Json
       }
+      schedule_change_handled_before_ledger: {
+        Args: { p_change_log_id: string; p_notified_at: string }
+        Returns: boolean
+      }
       schedule_change_recipients: {
         Args: {
-          p_change_log_ids?: string[] | null
-          p_from: string | null
+          p_change_log_ids?: string[]
+          p_from: string
           p_restaurant_id: string
-          p_to: string | null
+          p_to: string
         }
         Returns: {
           change_log_id: string
@@ -12814,6 +19063,7 @@ export type Database = {
           shift_date: string
         }[]
       }
+      schedule_is_cancelled: { Args: { p_status: string }; Returns: boolean }
       schedule_notification_state: {
         Args: {
           p_attempts: number
@@ -12829,6 +19079,22 @@ export type Database = {
         Returns: string
       }
       schedule_shift_summary: { Args: { p_data: Json }; Returns: Json }
+      schedule_try_timestamptz: { Args: { p_value: string }; Returns: string }
+      search_bank_lines: {
+        Args: {
+          p_account_id?: string
+          p_amount?: number
+          p_direction: string
+          p_restaurant_id: string
+          p_search?: string
+        }
+        Returns: {
+          amount: number
+          description: string
+          line_date: string
+          transaction_id: string
+        }[]
+      }
       search_pos_items: {
         Args: { p_limit?: number; p_restaurant_id: string; p_search?: string }
         Returns: {
@@ -12850,8 +19116,21 @@ export type Database = {
           uom_purchase: string
         }[]
       }
+      set_asset_depreciation_basis: {
+        Args: {
+          p_accumulated: number
+          p_asset_id: string
+          p_from_month: string
+          p_in_service_date?: string
+        }
+        Returns: undefined
+      }
       set_check_bank_account_secrets: {
         Args: { p_account: string; p_id: string; p_routing: string }
+        Returns: undefined
+      }
+      set_monthly_entries_auto: {
+        Args: { p_from_month: string; p_restaurant_id: string }
         Returns: undefined
       }
       set_preferred_product_supplier: {
@@ -12862,6 +19141,45 @@ export type Database = {
         }
         Returns: undefined
       }
+      set_reconciliation_lines_cleared: {
+        Args: {
+          p_cleared: boolean
+          p_line_ids: string[]
+          p_reconciliation_id: string
+        }
+        Returns: Json
+      }
+      set_tax_line: {
+        Args: {
+          p_account_id: string
+          p_note?: string
+          p_restaurant_id: string
+          p_tax_form?: string
+          p_tax_line?: string
+        }
+        Returns: undefined
+      }
+      set_tax_package_lock: {
+        Args: { p_locked: boolean; p_package_id: string }
+        Returns: undefined
+      }
+      set_transaction_segment: {
+        Args: {
+          p_account_id?: string
+          p_clear?: boolean
+          p_segment_id?: string
+          p_transaction_id: string
+        }
+        Returns: Json
+      }
+      setup_payroll_accounts: {
+        Args: { p_restaurant_id: string }
+        Returns: number
+      }
+      shares_restaurant_beyond_tax_role: {
+        Args: { p_user_id: string }
+        Returns: boolean
+      }
       shift_template_assigned_count: {
         Args: {
           p_date: string
@@ -12871,11 +19189,39 @@ export type Database = {
         }
         Returns: number
       }
+      shift_trade_pickup_findings: {
+        Args: {
+          p_employee_id: string
+          p_include_deadline?: boolean
+          p_trade_id: string
+        }
+        Returns: Json
+      }
+      shift_trade_pickup_findings_eval: {
+        Args: {
+          p_employee: Database["public"]["Tables"]["employees"]["Row"]
+          p_include_deadline: boolean
+          p_settings: Database["public"]["Tables"]["staffing_settings"]["Row"]
+          p_shift: Database["public"]["Tables"]["shifts"]["Row"]
+          p_threshold_hours: number
+          p_trade: Database["public"]["Tables"]["shift_trades"]["Row"]
+          p_tz: string
+        }
+        Returns: Json
+      }
+      shift_trade_pickup_restaurant_values: {
+        Args: { p_restaurant_id: string }
+        Returns: Record<string, unknown>
+      }
       show_limit: { Args: never; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }
       skip:
-        | { Args: { "": string }; Returns: string }
         | { Args: { how_many: number; why: string }; Returns: string }
+        | { Args: { "": string }; Returns: string }
+      skip_ledger_occurrence: {
+        Args: { p_occurrence_id: string; p_reason: string; p_version: number }
+        Returns: Json
+      }
       soundex: { Args: { "": string }; Returns: string }
       split_asset: {
         Args: {
@@ -12896,6 +19242,84 @@ export type Database = {
           success: boolean
         }[]
       }
+      square_business_day: {
+        Args: {
+          p_created_at: string
+          p_order_id: string
+          p_restaurant_id: string
+        }
+        Returns: string
+      }
+      square_day_refunds: {
+        Args: { p_restaurant_id: string; p_sale_date: string }
+        Returns: {
+          amount: number
+          payment_id: string
+        }[]
+      }
+      start_bank_reconciliation: {
+        Args: {
+          p_account_id?: string
+          p_connected_bank_id: string
+          p_end_balance: number
+          p_fee?: number
+          p_interest?: number
+          p_statement_date: string
+        }
+        Returns: string
+      }
+      statement_move_problem: {
+        Args: { p_transaction_id: string }
+        Returns: string
+      }
+      stop_amortization_schedule: {
+        Args: { p_last_month: string; p_schedule_id: string }
+        Returns: undefined
+      }
+      stop_transfer_clearing: {
+        Args: { p_confirm?: boolean; p_restaurant_id: string }
+        Returns: Json
+      }
+      suggest_bank_transfers: {
+        Args: { p_limit?: number; p_restaurant_id: string }
+        Returns: {
+          amount: number
+          days_apart: number
+          inflow_bank: string
+          inflow_date: string
+          inflow_description: string
+          inflow_id: string
+          other_choices: number
+          outflow_bank: string
+          outflow_date: string
+          outflow_description: string
+          outflow_id: string
+        }[]
+      }
+      suggest_loan_payment_split: {
+        Args: { p_loan_id: string; p_transaction_id: string }
+        Returns: {
+          balance_before: number
+          interest: number
+          interest_from: string
+          interest_months: number
+          payment_amount: number
+          payment_date: string
+          principal: number
+          unassigned: number
+        }[]
+      }
+      suggest_payroll_withdrawals: {
+        Args: { p_import_id: string }
+        Returns: {
+          amount: number
+          bank_transaction_id: string
+          description: string
+          entry_day: string
+          is_deposit: boolean
+          kinds: string[]
+        }[]
+      }
       suggest_pending_outflow_matches: {
         Args: { p_pending_outflow_id?: string; p_restaurant_id: string }
         Returns: {
@@ -12905,6 +19329,23 @@ export type Database = {
           match_score: number
           payee_similarity: string
           pending_outflow_id: string
+        }[]
+      }
+      suggest_report_section: {
+        Args: { p_name: string; p_subtype: string; p_type: string }
+        Returns: string
+      }
+      suggest_sales_posting_accounts: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          account_id: string
+          allowed_types: string[]
+          can_add: boolean
+          label: string
+          qualifier: string
+          role: string
+          sort_order: number
+          suggested_account_id: string
         }[]
       }
       suggest_supplier_for_payee: {
@@ -12949,7 +19390,6 @@ export type Database = {
         Returns: number
       }
       sync_focus_to_unified_sales:
-        | { Args: { p_restaurant_id: string }; Returns: number }
         | {
             Args: {
               p_end_date: string
@@ -12958,8 +19398,8 @@ export type Database = {
             }
             Returns: number
           }
+        | { Args: { p_restaurant_id: string }; Returns: number }
       sync_focus_transactions_to_unified_sales:
-        | { Args: { p_restaurant_id: string }; Returns: number }
         | {
             Args: {
               p_end_date: string
@@ -12968,6 +19408,7 @@ export type Database = {
             }
             Returns: number
           }
+        | { Args: { p_restaurant_id: string }; Returns: number }
       sync_revel_to_unified_sales: {
         Args: {
           p_end_date?: string
@@ -12993,7 +19434,6 @@ export type Database = {
         Returns: number
       }
       sync_toast_to_unified_sales:
-        | { Args: { p_restaurant_id: string }; Returns: number }
         | {
             Args: {
               p_end_date: string
@@ -13002,6 +19442,62 @@ export type Database = {
             }
             Returns: number
           }
+        | { Args: { p_restaurant_id: string }; Returns: number }
+      tax_package_build: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          is_available: boolean
+          page: number
+          reason: string
+          rows: Json
+          section: string
+          section_order: number
+        }[]
+      }
+      tax_package_equipment: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          accumulated_depreciation: number
+          asset_id: string
+          asset_name: string
+          category: string
+          depreciation_in_period: number
+          disposal_date: string
+          line_order: number
+          line_type: string
+          net_book_value: number
+          purchase_cost: number
+          purchase_date: string
+          salvage_value: number
+          serial_number: string
+          useful_life_months: number
+        }[]
+      }
+      tax_package_loans: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          is_available: boolean
+          reason: string
+          rows: Json
+        }[]
+      }
+      tax_package_mark: {
+        Args: { p_end: string; p_restaurant_id: string }
+        Returns: number
+      }
+      tax_package_months: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: Json
+      }
+      tax_package_reconciliations: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          is_available: boolean
+          reason: string
+          rows: Json
+        }[]
+      }
+      tax_preparer_restaurant_ids: { Args: never; Returns: string[] }
       text_soundex: { Args: { "": string }; Returns: string }
       throws_ok: { Args: { "": string }; Returns: string }
       time_within_window: {
@@ -13013,21 +19509,71 @@ export type Database = {
         }
         Returns: boolean
       }
+      toast_order_service_charge: { Args: { p_order: Json }; Returns: number }
+      toast_payment_is_settled: { Args: { p_status: string }; Returns: boolean }
+      toast_refund_date: {
+        Args: { p_payment: Json; p_payment_date: string }
+        Returns: string
+      }
       toast_sync_financial_breakdown: {
         Args: { p_order_guid: string; p_restaurant_id: string }
         Returns: number
       }
       todo:
+        | { Args: { how_many: number; why: string }; Returns: boolean[] }
+        | { Args: { how_many: number; why: string }; Returns: boolean[] }
         | { Args: { how_many: number }; Returns: boolean[] }
-        | { Args: { how_many: number; why: string }; Returns: boolean[] }
         | { Args: { why: string }; Returns: boolean[] }
-        | { Args: { how_many: number; why: string }; Returns: boolean[] }
       todo_end: { Args: never; Returns: boolean[] }
       todo_start:
-        | { Args: never; Returns: boolean[] }
         | { Args: { "": string }; Returns: boolean[] }
+        | { Args: never; Returns: boolean[] }
+      transfer_clearing_repair_rows: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          amount: number
+          bank_name: string
+          bank_transaction_id: string
+          description: string
+          entry_date: string
+          journal_entry_id: string
+          partner_id: string
+          status: string
+        }[]
+      }
       trigger_square_periodic_sync: { Args: never; Returns: undefined }
       unaccent: { Args: { "": string }; Returns: string }
+      uncategorize_bank_transaction: {
+        Args: { p_transaction_id: string }
+        Returns: Json
+      }
+      undo_bank_automation: { Args: { p_proposal_id: string }; Returns: Json }
+      undo_bank_reconciliation: {
+        Args: { p_reason: string; p_reconciliation_id: string }
+        Returns: Json
+      }
+      undo_bank_transfer: {
+        Args: {
+          p_reason: string
+          p_reversal_date?: string
+          p_transaction_id: string
+        }
+        Returns: Json
+      }
+      undo_exclude_bank_transaction: {
+        Args: { p_transaction_id: string }
+        Returns: Json
+      }
+      undo_monthly_entry: {
+        Args: {
+          p_item_id: string
+          p_item_type: string
+          p_month: string
+          p_reason: string
+          p_reversal_date?: string
+        }
+        Returns: undefined
+      }
       undo_template_hours_cascade: {
         Args: { p_batch_id: string; p_restaurant_id: string }
         Returns: Json
@@ -13035,6 +19581,10 @@ export type Database = {
       unlink_pending_outflow: {
         Args: { p_pending_outflow_id: string }
         Returns: Json
+      }
+      unmatch_payroll_bank_transaction: {
+        Args: { p_bank_transaction_id: string; p_reason: string }
+        Returns: undefined
       }
       unpublish_schedule: {
         Args: {
@@ -13065,13 +19615,13 @@ export type Database = {
       }
       update_shift_series: {
         Args: {
-          p_end_time_delta?: string
+          p_end_time_delta?: unknown
           p_from_time?: string
           p_include_locked?: boolean
           p_parent_id: string
           p_restaurant_id: string
           p_scope: string
-          p_start_time_delta?: string
+          p_start_time_delta?: unknown
           p_updates: Json
         }
         Returns: {
@@ -13199,6 +19749,18 @@ export type Database = {
           is_valid: boolean
           reason: string
         }[]
+      }
+      void_loan_disbursement: {
+        Args: {
+          p_disbursement_id: string
+          p_reason: string
+          p_reversal_date?: string
+        }
+        Returns: undefined
+      }
+      void_loan_payment: {
+        Args: { p_payment_id: string; p_reason: string }
+        Returns: undefined
       }
     }
     Enums: {

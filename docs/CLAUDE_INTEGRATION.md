@@ -46,18 +46,32 @@ Claude ──(1) POST /functions/v1/mcp, no token──────────�
 | `get_kpis`, `get_sales_summary`, `get_daily_sales_totals` | read | Revenue, COGS, labor, prime cost. |
 | `get_inventory_status`, `get_inventory_transactions` | read | |
 | `get_recipe_analytics` | read | |
-| `get_labor_costs`, `get_schedule_overview`, `get_hourly_sales` | read | Need `view:scheduling` or `view:payroll`. `get_hourly_sales` gives sales by time of day, with a staff count recommendation per hour. |
+| `get_labor_costs`, `get_schedule_overview`, `get_hourly_sales` | read | Need `view:scheduling` or `view:payroll`. `get_hourly_sales` gives sales by time of day, with a staff count recommendation per hour. The `employee_breakdown` of `get_labor_costs` leaves out an inactive employee with 0 hours and 0 cost. Set `include_inactive: true` to keep all rows. |
 | `get_availability` | read | Needs `view:scheduling` or `view:payroll`. Gives recurring availability and exceptions from today, in restaurant local time, with the time zone and the raw `stored` value. `display_mismatch: true` marks an exception that the app screen shows at a different time (see the follow-up issue in `docs/superpowers/plans/2026-11-28-mcp-availability-followup-issue.md`). |
 | `update_availability`, `add_availability_exception` | **write** | Need `edit:scheduling`. Marked destructive. A call without `confirmed: true` is a preview: it shows the change, the stored value, and the shifts that conflict in the next 28 days. The confirm call must send the `preview_token` from the preview. A changed row since the preview gives `STALE_PREVIEW`. `add_availability_exception` refuses a window that does not read back on a time change day. |
 | `get_financial_intelligence`, `get_bank_transactions`, `get_financial_statement`, `generate_report` | read | Manager or owner. |
 | `get_payroll_summary`, `get_time_punches`, `get_tip_summary` | read | Manager or owner. |
 | `get_pending_outflows`, `get_operating_costs`, `get_monthly_trends`, `get_expense_health`, `get_break_even_progress` | read | Manager or owner. |
 | `list_categories` | read | Manager or owner. The chart of accounts: id, account code, name, and type. |
-| `batch_categorize_transactions`, `batch_categorize_pos_sales`, `create_categorization_rule` | **write** | Manager or owner. Marked destructive, so Claude asks before it calls them. `category_id` takes the category id, the account code (such as `4000`), or the exact account name when only one active account has it. An inactive category is refused. |
+| `batch_categorize_transactions`, `batch_categorize_pos_sales`, `create_categorization_rule` | **write** | Manager or owner. Two steps: the confirm needs the `preview_token` of the preview. The server refuses a different set, a different category, or a row that changed (`STALE_PREVIEW`). Marked destructive, so Claude asks before it calls them. `category_id` takes the category id, the account code (such as `4000`), or the exact account name when only one active account has it. An inactive category is refused. |
 | `get_week_change_log`, `get_pending_notifications` | read | Manager or owner, with `view:scheduling`. The change log lists at most 300 changes; a longer week adds `data_limits`, so check it before you treat the list as complete. Each change to a week, who made it (a user name, or "System" for an automatic change), when, and who got a notification. The log does not record if a change came from the app or from Claude. Times are restaurant-local, with a `tz` field. Pending lists the (change, employee) pairs with no sent notification: `pending`, `sending`, `retrying`, `failed`, `gave_up`, or `in_doubt`. It leaves out sent pairs and final `skipped` pairs, including an employee with no email address and no app device. So an empty list does not prove that everybody got a message: the publish result names the no-channel employees. |
 | `publish_week` | **write** | Manager or owner. `preview: true` lists the notification candidates and the shifts for each. The preview does not check channels: the send skips an employee with no email address and no app device, and the result names them. `confirmed: true` calls `publish_schedule`. It calls `notify-schedule-published`, the same path as the UI, only when `notify` is true. With `notify: false`, no notifier runs and the changes stay pending. It notifies only employees with a change that has no notification yet. A second publish sends nothing when no eligible notification remains; it can send the changes that a quiet publish left pending, or retry a failed send. Design: `docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md`. |
 | `update_shift`, `delete_shift`, `create_shift` | **write** | Need `edit:scheduling` (else 403). Two steps: see "Shift write tools" below. `notify` is required. Only a published shift sends a notification. |
 | `simulate_schedule_change` | read | Needs `edit:scheduling`. Applies up to 20 changes in memory and gives the conflicts and the labor change. Writes nothing and gives no `preview_token`. |
+| `get_time_punches` | read | Manager or owner. `include_open: true` adds `open_shifts`: the employees who are clocked in now (a clock-in inside the period, at most 16 h old), with the hours so far. `include_punches: true` adds `punches`: each raw punch with its `punch_id`, also break punches and a double clock-in. Each row has a `tz` field. |
+| `list_week_templates`, `get_week_template` | read | Need `view:scheduling`. See "Web-only tools" below. |
+| `update_week_template`, `apply_week_template` | **write** | Need `edit:scheduling`. Two steps. |
+| `list_employees` | read | Owner or manager. Pay fields need `view:pay_rates`; else they are hidden and `pay_hidden` is `true`. |
+| `update_employee`, `set_employee_status` | **write** | Owner or manager. Two steps. A pay change needs `view:pay_rates`. |
+| `create_time_punch`, `update_time_punch`, `delete_time_punch` | **write** | Owner or manager. Two steps. A `reason` is required. Each write adds a row to `time_punch_audit_log`. |
+| `swap_shifts`, `batch_update_shifts` | **write** | Need `edit:scheduling`. Two steps. One atomic write. A batch holds at most 50 changes. A change of employee cancels the open trades of the shift. `batch_update_shifts` sends the `withdrawn` notices, at most 5 at the same time. |
+| `list_shift_trades` | read | Needs `view:scheduling`. Each trade has `cancel_reason` and the newest 3 `pickup_refusals`. |
+| `approve_shift_trade`, `decline_shift_trade` | **write** | Need `edit:scheduling`. Two steps. The employees get the same notification as in the app. |
+| `cancel_shift_trade` | **write** | Needs `edit:scheduling`. Two steps. Only an open trade. The shift stays with the holder. The offerer gets a `withdrawn` notification. |
+| `set_tip_pool_participants`, `allocate_tips`, `reopen_tip_split` | **write** | Need `edit:tips`. Two steps. See "Tip tools" below. |
+| `list_journal_entries` | read | Needs `view:transactions`. Lists the entries with their lines, newest first. |
+| `create_journal_entry` | **write** | Needs `edit:transactions`. Two steps. The preview runs the checks of the ledger and posts nothing. A repeated confirm with the same `preview_token` posts one entry. |
+| `get_attendance_exceptions`, `get_coverage_gaps` | read | Owner or manager. See "Attendance reports" below. |
 
 Every tool except `list_restaurants` requires `restaurant_id`. The schema lists
 it in `required`. A call without it fails, also for a user with one restaurant.
@@ -115,9 +129,228 @@ The token binds the arguments and the shift as it was at the preview.
 The server instructions in `mcpHandler.ts` tell Claude to send the
 `preview_token` and to preview again on `STALE_PREVIEW`.
 
+### Web-only tools
+
+These tools do the work of web pages that the connector did not have. They
+are MCP-only. The in-app assistant does not offer them. Each group is a pure
+module in `supabase/functions/_shared/`. The router is `mcpWebTools.ts`, and
+the definitions and gates are in `mcpWebToolDefs.ts`. Design:
+`docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md`.
+
+Each write tool uses the two steps of the shift write tools: `preview: true`
+gives a `preview_token`, and `confirmed: true` with the same token and
+arguments writes. A row that changed after the preview gives `STALE_PREVIEW`.
+A token is valid for 15 minutes.
+
+The gates:
+
+- A scheduling write needs `edit:scheduling`, as the web page does.
+- An employee tool, a time punch write, and an attendance report need the
+  owner or manager role. This is the RLS of the employee history write and of
+  the time punch UPDATE and DELETE. It is narrower than the web page: an
+  `operations_manager` can open the Employees page but cannot use these
+  connector tools.
+- A pay field needs `view:pay_rates` to read and to change.
+- A tip write needs `edit:tips`.
+
+A write of more than one row is one transaction in a new SQL function:
+
+| Function | Tool | Security |
+|----------|------|----------|
+| `mcp_update_employee` | `update_employee` | SECURITY INVOKER, role check |
+| `mcp_create_time_punch`, `mcp_update_time_punch`, `mcp_delete_time_punch` | time punch tools | SECURITY DEFINER, restaurant and role check |
+| `mcp_swap_shifts`, `mcp_batch_update_shifts` | `swap_shifts`, `batch_update_shifts` | SECURITY INVOKER, `edit:scheduling` check |
+| `mcp_save_tip_split` | `allocate_tips` | SECURITY INVOKER, `edit:tips` check |
+
+Each SQL function gives `PT409` on a stale row. The tool changes it to
+`STALE_PREVIEW`.
+
+### Week template tools
+
+`apply_week_template` uses the shared week template planner. The app uses
+the same planner. Design:
+`docs/superpowers/specs/2026-11-28-mcp-week-template-tools-design.md`.
+
+- Pure planner: `planWeek` in `supabase/functions/_shared/weekTemplatePlan.ts`.
+- Loader: `loadWeekPlanInput` in the same file.
+- Executor: the SQL function `apply_week_template_plan` (SECURITY INVOKER,
+  `edit:scheduling` check). It writes one `schedule_template_applications`
+  row for each apply.
+
+The arguments of `apply_week_template`:
+
+| Argument | Values | Default | Rule |
+|----------|--------|---------|------|
+| `mode` | `replace`, `fill_gaps`, `merge` | `replace` | `replace` makes the week match the template. `fill_gaps` adds a template shift only when no live shift of the employee overlaps it. A shift at another time on the same day does not block the insert. `merge` is an alias of `fill_gaps`. The preview shows `fill_gaps`. |
+| `time_off` | `skip`, `trade` | `skip` | `skip` leaves out a day with approved time off. `trade` adds the shift and posts it for trade. |
+
+The planner does not change a locked shift, a shift with a time punch, or a
+shift in an open trade. It skips these entries:
+`employee_inactive`, `locked`, `has_punch`, `in_trade`,
+`overlaps_existing_shift`, `time_off`, `dst_no_length`.
+
+The preview gives these fields: `tz`, `template_id`, `template_name`, `week`,
+`mode`, `time_off`, `counts` (`add`, `change`, `delete`, `skip`), `add`,
+`change`, `delete`, `skip`, `flags`, `notify`, `holiday_hours`, `last_apply`
+and `note`.
+
+- `flags.edited_after_apply`: a shift that a user made or changed after the
+  last apply of the week. The flag compares the times, the break, the
+  position and the notes. A publish or a lock change does not set it.
+- `flags.time_off_cover`: a shift that the plan changes or deletes, on a day
+  where a template employee has approved time off. An unchanged shift does
+  not get this flag. Do not use this flag as a full list of time-off
+  conflicts.
+- `flags.deleted_day`: an insert into a slot that the last apply wrote and
+  that is empty now.
+- `notify`: the employees with a changed published shift. The tool does not
+  send messages. `publish_week` sends them.
+- `last_apply`: `{ applied_at }` of the last `schedule_template_applications`
+  row of the week, or `null`.
+
+The confirm plans the week again. A plan that is different from the preview
+gives `STALE_PREVIEW`, and the tool does not call the SQL function. The SQL
+function also checks the expected state. A change after the plan gives
+`PT409`, and the tool changes it to `STALE_PREVIEW`. A plan with no change
+does not call the SQL function, and the confirm gives `changed: false`.
+
+`get_week_template` gives `by_employee` and `total_hours`. Each
+`by_employee` item has the days of the employee, the local times, and the
+hours (span minus break). It also keeps `entries` for `update_week_template`.
+
+The old SQL functions `apply_schedule_plan_template` and
+`mcp_apply_week_template` stay for one release. The tool and the app do not
+call them.
+
+### Tip tools
+
+The participant rule is in `_shared/labor/tipParticipants.ts`. The web Tips
+page uses the same rule.
+
+- `set_tip_pool_participants` sets the saved tip team in
+  `tip_pool_settings.enabled_employee_ids`. Only tip-eligible employees can
+  be in it.
+- `allocate_tips` splits the tips of one restaurant day by hours or by
+  manual amounts. It saves a draft or an approved split.
+- The split math is the math of the Tips page
+  (`_shared/labor/tipSplitMath.ts`, with the shim `src/utils/tipPooling.ts`).
+  The hours method applies the role percentage guarantees of
+  `tip_pool_settings.role_percentages`. Hours have 1 decimal.
+- Only a full pool is supported. A percentage contribution pool gives
+  `TIP_POOL_UNSUPPORTED`, because that split also writes server earnings and
+  pool allocations. The user must use the Tips page.
+- When the call gives no `share_method`, the tool uses `hours` if the saved
+  share method is `hours` or not set. A saved share method `role` or `manual`
+  needs an explicit `share_method`. `amounts` needs `share_method: manual`.
+- When the call gives no `tip_source`, the tool uses the saved value.
+- On a draft split, the typed hours and the stored exclusion reasons of the
+  draft stay, as on the Tips page. The preview lists them. `put_back` removes
+  a stored exclusion. `recompute_hours: true` uses the punch hours.
+- Each tip-eligible employee with hours on the day who gets no share needs an
+  `exclude` entry with a reason. Else the tool gives `TIP_PARTICIPANT_MISSING`
+  with the list. The reason goes into `tip_split_exclusions`.
+- An approved split gives `TIP_SPLIT_APPROVED`. Reopen it first.
+- An archived split gives `TIP_SPLIT_LOCKED`.
+- `reopen_tip_split` changes an approved split back to draft. It never
+  changes an archived split.
+
+### Attendance reports
+
+Both reports read the schedule and the time punches of at most 31 restaurant
+days. Each shift and each punch is on the restaurant day of its start. Times
+are restaurant local time, with a `tz` field.
+
+`get_attendance_exceptions` gives these flags:
+
+| Flag | Rule |
+|------|------|
+| `late_in` | The clock-in is more than 10 min after the scheduled start. |
+| `early_in` | The clock-in is more than 10 min before the scheduled start. |
+| `late_out` | The clock-out is more than 30 min after the scheduled end. |
+| `early_out` | The clock-out is more than 10 min before the scheduled end. |
+| `no_show` | No clock-in, and the start is more than 10 min in the past. |
+| `unscheduled_punch` | A worked shift with no scheduled shift. |
+| `long_day` | More than 10 h worked on one day. |
+| `overtime_week` | More than 40 h worked in the Monday-to-Sunday week. |
+
+`get_coverage_gaps` gives the time spans in which an area had fewer people
+clocked in than on the schedule. The area is the employee `area`. The report
+checks only the past. An employee who is clocked in counts as present until
+now. A gap shorter than `min_minutes` (default 15) is left out.
+
 The connector does not offer `navigate` (UI only) or `get_ai_insights` (it runs
 a paid LLM loop with no time limit; Claude does the same analysis from the data
 tools).
+
+### Item sales
+
+`get_item_sales` gives the sales of each menu item and modifier by restaurant
+day or week. It can split each row by the POS login (the employee). Use it for
+commission payouts and for item counts. It is read only. Design:
+`docs/superpowers/specs/2026-12-10-mcp-get-item-sales-design.md`.
+
+- Gate: `view:pos_sales`. Owner, manager, and chef see the tool. Staff and
+  kiosk do not.
+- Args: `start_date` and `end_date` (required, at most 93 days),
+  `item_filter` (name texts), `group_by` (`day` or `week`, default `day`),
+  `include_modifiers` (default true), `include_employee` (default true), and
+  `cursor`.
+- Code: the pure module `_shared/mcpItemSalesTool.ts` (group `item_sales`).
+  It calls the SQL function `get_item_sales` (SECURITY INVOKER). The SQL
+  function checks `view:pos_sales` first (`42501`) and then the args
+  (`22023`). The tool changes both to a tool error.
+- Pages: the result has compact `columns` and `rows`. `totals` covers all
+  rows of all pages. When `page.next_cursor` is not null, send it as `cursor`
+  with the same args. A cursor with other args gives `INVALID_ARGUMENTS`. The
+  tool never drops a row.
+- Focus: each item line and each modifier line has its own row. Sales are
+  gross line prices. Discounts are separate and negative. The employee is the
+  Focus POS login id and name (`pos_employee_id`, `pos_employee_name` on
+  `focus_order_items`). The tool does not map the login to `employees`. A line
+  with no login shows as an unknown employee, and
+  `totals.unknown_employee_lines` counts these lines.
+- Other POS: the tool reads items from `unified_sales` only. It gives no
+  modifier rows and no employee split. A note in the result says this.
+- Focus daily-report path: an active Focus connection with no `api_key` gives
+  no item lines, so its Focus sales are not in the result. The SQL result has
+  `daily_report_focus = true`, and a note in the result says this.
+
+#### POS login backfill (one time, automatic)
+
+The Focus sync writes the POS login on each new line. The old lines have no
+login. The `focus-backfill-sync` cron fills the login on the last 90 days one
+time for each Focus connection. You do not start it by hand.
+
+- Columns on `focus_connections`: `owner_backfill_cursor` (default 0) and
+  `owner_backfill_done` (default false).
+- After its main loop, each tick runs a second loop
+  (`_shared/focusOwnerBackfill.ts`). It reads at most 2 connections with
+  `is_active`, an `api_key`, `initial_sync_done`, and
+  `NOT owner_backfill_done`, oldest `last_sync_time` first.
+- For each connection it re-reads one batch of days from
+  `owner_backfill_cursor`. The upsert fills the login on the existing lines
+  and changes no other value. It does not run the `unified_sales` rollup.
+- When the cursor reaches 90, one more pass re-reads yesterday. This fills a
+  line that an old edge worker wrote with no login during the deploy. Then
+  the loop sets `owner_backfill_done`.
+- The loop writes only `owner_backfill_cursor` and `owner_backfill_done`, with
+  a compare-and-set on the read cursor. It does not change
+  `initial_sync_done`, so the incremental sync does not stop. An error is
+  logged, and the next tick tries the same days.
+- A new connection also gets `owner_backfill_done = false`. After its first
+  backfill ends, the loop re-reads its 90 days one time.
+
+To see the progress, run this read-only query:
+
+```sql
+SELECT restaurant_id, owner_backfill_cursor, owner_backfill_done
+FROM focus_connections
+WHERE is_active
+ORDER BY owner_backfill_done, owner_backfill_cursor;
+```
+
+Until a connection shows `owner_backfill_done = true`, its old days can show
+an unknown employee in `get_item_sales`.
 
 ## Production setup (one time)
 

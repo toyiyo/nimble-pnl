@@ -20,7 +20,9 @@
  *       e. On batch error: also write connection_status='error' + last_error (§8.3).
  *       f. Per-restaurant exception caught → recorded in errors[], continue.
  *  4. Injectable sleep(2000ms) between restaurants (round-robin fairness).
- *  5. Returns 200 { processed, errors, elapsedMs }.
+ *  5. Second loop (design D2): runOwnerBackfill with the wall time that is
+ *     left. It fills the POS login on old lines. It does not change the main loop.
+ *  6. Returns 200 { processed, errors, elapsedMs, ownerBackfill }.
  *
  * Design references:
  *  - Plan B4; spec §5.3 (focus-backfill-sync) + §8.1 (CAS) + §8.3 (error status).
@@ -29,15 +31,23 @@
  */
 
 import { getEncryptionService } from './encryption.ts';
-import { focusApiBaseUrl, fetchDatafeed as realFetchDatafeed } from './focusLynkClient.ts';
+import { fetchDatafeed as realFetchDatafeed } from './focusLynkClient.ts';
+import {
+  BACKFILL_MAX_CONNECTION_MS,
+  BACKFILL_MAX_DAYS_PER_CONNECTION,
+  FOCUS_DEFAULT_TIMEZONE,
+  buildLynkSyncConfig,
+} from './focusLynkSyncConfig.ts';
 import {
   processBackfillBatch,
   type BackfillBatchDeps,
 } from './focusBackfillBatch.ts';
+import { processDayTransactions } from './focusTransactionSyncHandler.ts';
 import {
-  processDayTransactions,
-  type TransactionSyncConfig,
-} from './focusTransactionSyncHandler.ts';
+  runOwnerBackfill,
+  type OwnerBackfillResult,
+  type OwnerBackfillServiceClient,
+} from './focusOwnerBackfill.ts';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -46,11 +56,6 @@ const LIMIT = 5;
 
 /** Total wall-clock budget for the entire cron run (80 seconds per spec §8.3). */
 const BUDGET_MS = 80_000;
-
-/** Maximum days to process per connection per tick (spec §8.3).
- *  Lowered 7→5: the worker no longer runs the unified_sales RPC (moved to a
- *  Postgres cron), but fewer XML parses per tick keeps CPU well under the limit. */
-const MAX_DAYS_PER_CONNECTION = 5;
 
 /** Delay between restaurants in milliseconds. */
 const INTER_RESTAURANT_DELAY_MS = 2_000;
@@ -134,6 +139,45 @@ export interface BackfillSyncDeps {
   sleep: (ms: number) => Promise<void>;
   now: () => number;
   sandboxBaseUrl?: string;
+  /**
+   * Second loop (design D2). Gets the wall time that is left, in ms.
+   * Optional: the default runs runOwnerBackfill with the real deps.
+   */
+  ownerBackfill?: (remainingMs: number) => Promise<OwnerBackfillResult>;
+}
+
+/** Run the second loop. A throw becomes an error entry; it never fails the run. */
+async function runSecondLoop(
+  deps: BackfillSyncDeps,
+  startMs: number,
+): Promise<OwnerBackfillResult> {
+  const remainingMs = Math.max(0, BUDGET_MS - (deps.now() - startMs));
+  const ownerBackfill =
+    deps.ownerBackfill ??
+    ((ms: number) =>
+      runOwnerBackfill(
+        {
+          serviceClient: deps.serviceClient as unknown as OwnerBackfillServiceClient,
+          now: deps.now,
+          decrypt: async (ciphertext: string) =>
+            (await getEncryptionService()).decrypt(ciphertext),
+          processBackfillBatch,
+          batchDeps: {
+            supabase: deps.serviceClient as unknown as BackfillBatchDeps['supabase'],
+            fetchDatafeed: realFetchDatafeed,
+            processDayTransactions,
+          },
+          sandboxBaseUrl: deps.sandboxBaseUrl,
+        },
+        { remainingMs: ms },
+      ));
+  try {
+    return await ownerBackfill(remainingMs);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('focus-backfill-sync: owner backfill failed:', message);
+    return { processed: 0, errors: [message] };
+  }
 }
 
 /** Per-run result. */
@@ -191,10 +235,12 @@ export async function handleBackfillSync(
   }
 
   if (!rows || rows.length === 0) {
+    const ownerBackfill = await runSecondLoop(deps, startMs);
     return jsonResponse({
       processed: 0,
       errors: [],
       elapsedMs: deps.now() - startMs,
+      ownerBackfill,
     });
   }
 
@@ -221,34 +267,16 @@ export async function handleBackfillSync(
     const row = rows[i];
 
     try {
-      // Guard: api_key, api_secret_encrypted, and store_id are all required for Lynk.
-      // Including api_key here makes the check self-contained (query filter is the primary
-      // guard, but an explicit throw is cleaner than a downstream non-null assertion).
-      if (!row.api_key || !row.api_secret_encrypted || !row.store_id) {
-        throw new Error(
-          'Focus POS API credentials are incomplete (missing api_key, api_secret_encrypted, or store_id)',
-        );
-      }
+      const txConfig = await buildLynkSyncConfig(
+        row,
+        async (ciphertext) => (await getEncryptionService()).decrypt(ciphertext),
+        deps.sandboxBaseUrl,
+      );
 
-      // Decrypt the API secret.
-      const encSvc = await getEncryptionService();
-      const apiSecret = await encSvc.decrypt(row.api_secret_encrypted);
-
-      const txConfig: TransactionSyncConfig = {
-        restaurantId: row.restaurant_id,
-        storeId: row.store_id,
-        apiKey: row.api_key!,
-        apiSecret,
-        baseUrl: focusApiBaseUrl(
-          (row.environment as 'production' | 'sandbox') ?? 'production',
-          deps.sandboxBaseUrl,
-        ),
-      };
-
-      // Calculate per-restaurant budget from remaining wall time, capped at 50_000ms.
+      // Calculate per-restaurant budget from remaining wall time, capped per connection.
       const elapsed = deps.now() - startMs;
       const remainingBudget = Math.max(0, BUDGET_MS - elapsed);
-      const perRestaurantBudget = Math.min(50_000, remainingBudget);
+      const perRestaurantBudget = Math.min(BACKFILL_MAX_CONNECTION_MS, remainingBudget);
 
       const batchDeps: BackfillBatchDeps = {
         supabase: deps.serviceClient as unknown as BackfillBatchDeps['supabase'],
@@ -261,10 +289,10 @@ export async function handleBackfillSync(
 
       const batchResult = await processBackfillBatch(batchDeps, txConfig, {
         syncCursor: readCursor,
-        timezone: row.timezone ?? 'America/Chicago',
+        timezone: row.timezone ?? FOCUS_DEFAULT_TIMEZONE,
         now: new Date(deps.now()),
         budgetMs: perRestaurantBudget,
-        maxDays: MAX_DAYS_PER_CONNECTION,
+        maxDays: BACKFILL_MAX_DAYS_PER_CONNECTION,
       });
 
       // Single timestamp shared across all fields in this update.
@@ -354,6 +382,7 @@ export async function handleBackfillSync(
     }
   }
 
+  const ownerBackfill = await runSecondLoop(deps, startMs);
   result.elapsedMs = deps.now() - startMs;
-  return jsonResponse(result);
+  return jsonResponse({ ...result, ownerBackfill });
 }

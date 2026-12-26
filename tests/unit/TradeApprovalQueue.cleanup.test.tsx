@@ -32,8 +32,18 @@ vi.mock('@/hooks/useShiftTrades', async (importOriginal) => {
     useApproveShiftTrade: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
     useRejectShiftTrade: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
     useDeleteShiftTrade: vi.fn(() => ({ mutate: vi.fn(), mutateAsync: vi.fn().mockResolvedValue(undefined), isPending: false })),
+    useManagerCancelShiftTrade: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
   };
 });
+
+vi.mock('@/hooks/useTradePickupRefusals', () => ({
+  useTradePickupRefusals: vi.fn(() => ({
+    refusalsByTrade: {},
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+  })),
+}));
 
 vi.mock('@/hooks/useOpenShiftClaims', () => ({
   useOpenShiftClaims: vi.fn(() => ({ claims: [], loading: false })),

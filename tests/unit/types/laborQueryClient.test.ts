@@ -20,10 +20,15 @@ import { describe, it, expect } from 'vitest';
 import type { supabase } from '@/integrations/supabase/client';
 import type { LaborQueryClient } from '../../../supabase/functions/_shared/labor/types';
 import type { fetchTipSplitRows } from '../../../supabase/functions/_shared/labor/tipsFetch';
+import type { PayrollQueryClient } from '../../../supabase/functions/_shared/labor/payrollPeriod';
 
 type BrowserClient = typeof supabase;
 
 function takesLaborClient(client: LaborQueryClient): LaborQueryClient {
+  return client;
+}
+
+function takesPayrollClient(client: PayrollQueryClient): PayrollQueryClient {
   return client;
 }
 
@@ -38,6 +43,16 @@ describe('LaborQueryClient', () => {
     const reject = () => takesLaborClient({});
     expect(typeof accept).toBe('function');
     expect(typeof acceptTips).toBe('function');
+    expect(typeof reject).toBe('function');
+  });
+
+  it('accepts the typed browser client as the payroll client (with rpc) at compile time', () => {
+    const accept = (client: BrowserClient) => takesPayrollClient(client);
+    // A labor client without `rpc()` must fail: the admin payroll load reads
+    // commission lines with it (D7).
+    // @ts-expect-error -- no `rpc` method
+    const reject = () => takesPayrollClient({ from: () => null });
+    expect(typeof accept).toBe('function');
     expect(typeof reject).toBe('function');
   });
 });

@@ -7,7 +7,7 @@
 -- changed before, so it returns the next due row, and the claim continues.
 
 BEGIN;
-SELECT plan(16);
+SELECT plan(19);
 
 -- ── Fixtures ─────────────────────────────────────────────────────────────────
 ALTER TABLE public.restaurants       DISABLE ROW LEVEL SECURITY;
@@ -56,6 +56,7 @@ SET LOCAL enable_sort      = off;
 
 -- ── Focus ────────────────────────────────────────────────────────────────────
 SELECT is((SELECT count(*)::int FROM public.claim_focus_sync_batch(0)), 0, 'focus: claim(0) takes no row');
+SELECT is((SELECT count(*)::int FROM public.claim_focus_sync_batch(-1)), 0, 'focus: claim(-1) takes no row');
 SELECT is((SELECT count(*)::int FROM public.claim_focus_sync_batch(NULL)), 0, 'focus: claim(NULL) takes no row');
 SELECT is(
   (SELECT array_agg(right(c.id::text, 1) ORDER BY c.id) FROM public.claim_focus_sync_batch(1) c),
@@ -83,6 +84,7 @@ SELECT is(count(*)::int, 2, 'focus control: the old statement exceeds its limit 
 
 -- ── Revel ────────────────────────────────────────────────────────────────────
 SELECT is((SELECT count(*)::int FROM public.claim_revel_sync_batch(0)), 0, 'revel: claim(0) takes no row');
+SELECT is((SELECT count(*)::int FROM public.claim_revel_sync_batch(-1)), 0, 'revel: claim(-1) takes no row');
 SELECT is((SELECT count(*)::int FROM public.claim_revel_sync_batch(NULL)), 0, 'revel: claim(NULL) takes no row');
 SELECT is(
   (SELECT array_agg(right(c.id::text, 1) ORDER BY c.id) FROM public.claim_revel_sync_batch(1) c),
@@ -111,6 +113,8 @@ SELECT ok(NOT has_function_privilege('authenticated', 'public.claim_focus_sync_b
   'authenticated cannot execute claim_focus_sync_batch');
 SELECT ok(has_function_privilege('service_role', 'public.claim_focus_sync_batch(integer)', 'EXECUTE'),
   'service_role can execute claim_focus_sync_batch');
+SELECT ok(NOT has_function_privilege('anon', 'public.claim_revel_sync_batch(integer)', 'EXECUTE'),
+  'anon cannot execute claim_revel_sync_batch');
 SELECT ok(NOT has_function_privilege('authenticated', 'public.claim_revel_sync_batch(integer)', 'EXECUTE'),
   'authenticated cannot execute claim_revel_sync_batch');
 SELECT ok(has_function_privilege('service_role', 'public.claim_revel_sync_batch(integer)', 'EXECUTE'),

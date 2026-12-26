@@ -29,6 +29,8 @@ methods are off.
 
 An over-claim puts too much work in one worker. The claim sets
 `last_sync_time`, so a row that the worker does not finish waits one interval.
+A Revel row in backfill does not wait: its due rule ignores `last_sync_time`
+(`supabase/migrations/20260706130000_revel_sync_scheduler.sql:41`).
 
 ## Change
 
@@ -45,7 +47,7 @@ rights. The migration also sets them again, so the file is complete alone.
 ## Other functions with SKIP LOCKED
 
 The check used `pg_proc` after all migrations, so it reads the latest
-definition of each function.
+definition of each function. It excludes the functions of the `pgmq` extension.
 
 | Function | Form | Change |
 |---|---|---|
@@ -55,8 +57,11 @@ definition of each function.
 | `resolve_pending_transfer_checks`, `run_recurring_journal_entries` | `FOR` loop over a `SELECT` | None |
 | `auto_link_pending_outflows_internal`, `post_due_pos_sales_days`, `post_due_card_deposits` | Lock in a separate statement | None |
 
-The two deposit functions must change each matching row. They have no limit to
-exceed, so a second run of the subquery gives the same final result.
+The two deposit functions
+(`supabase/migrations/20261226020400_card_deposit_posting.sql:1055` and `:1249`)
+change each matching row that no other session locks. They have no limit to
+exceed, so a second run of the subquery gives the same final result. The bad plan
+only adds cost there.
 
 ## TLA+
 
@@ -70,7 +75,7 @@ The test sets `enable_material`, `enable_hashjoin`, `enable_hashagg`,
 Postgres can select a safe plan (`Unique` over `Sort`). The fixtures go in
 oldest first, because the over-claim needs that physical order.
 
-A control runs the old statement on the same rows and expects more than 1 row.
+A control runs the old statement on the same rows and expects 2 rows, one more than its limit.
 If a later Postgres version does not make the bad plan, the control fails. This
 stops the test from a pass that proves nothing.
 

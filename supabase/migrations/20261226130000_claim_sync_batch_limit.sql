@@ -4,14 +4,14 @@
 --
 -- The old form was UPDATE ... WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP
 -- LOCKED). Postgres can run that subquery again for each outer row. Each run
--- skips the rows that the statement changed before and returns the next due
--- rows, so a claim of 1 could take all due rows.
+-- skips the rows that the statement changed before. It returns the next due
+-- rows. A claim of 1 could take all due rows.
 --
--- AS MATERIALIZED is necessary: the CTE runs one time, for each plan. Do not
--- put the subquery back in the WHERE clause.
+-- The CTE runs one time, with each plan. AS MATERIALIZED makes that explicit. Do
+-- not put the subquery back in the WHERE clause.
 --
--- The claim is still one statement. A SELECT and then an UPDATE opens the race
--- that SKIP LOCKED closes. last_sync_time is still the claim marker.
+-- The claim is still one statement. Two separate statements open the race that
+-- SKIP LOCKED closes. last_sync_time is still the claim marker.
 
 CREATE OR REPLACE FUNCTION public.claim_focus_sync_batch(p_limit integer DEFAULT 5)
 RETURNS SETOF public.focus_connections

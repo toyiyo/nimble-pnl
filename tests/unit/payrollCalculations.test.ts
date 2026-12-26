@@ -1298,3 +1298,39 @@ describe('commission in employee pay (D7)', () => {
     expect(without.employees[1].commissionPay).toBe(0);
   });
 });
+
+describe('calculateEmployeePay — tip part of the OT rate (FLSA regular-rate method)', () => {
+  const emp = {
+    id: 'emp-1', restaurant_id: 'rest-1', name: 'Tipped Server', position: 'Server',
+    status: 'active', compensation_type: 'hourly', hourly_rate: 1000,
+    created_at: '2024-01-01T00:00:00Z', updated_at: '2024-01-01T00:00:00Z',
+  } as unknown as Employee;
+  const p = (type: 'clock_in' | 'clock_out', iso: string): TimePunch => ({
+    id: `${type}-${iso}`, restaurant_id: 'rest-1', employee_id: 'emp-1',
+    punch_type: type, punch_time: iso, created_at: iso, updated_at: iso,
+  } as unknown as TimePunch);
+  const tipsInRate = {
+    weeklyThresholdHours: 40, weeklyOtMultiplier: 1.5,
+    dailyThresholdHours: null, dailyOtMultiplier: 1.5,
+    dailyDoubleThresholdHours: null, dailyDoubleMultiplier: 2, excludeTipsFromOtRate: false,
+  };
+
+  it('pays the tips in full and only the half-time premium on the tip part of OT', () => {
+    // Mon 2024-01-01 to Fri 2024-01-05: 5 x 9 h = 45 h in one week, so 5 h weekly OT.
+    const punches = ['01', '02', '03', '04', '05'].flatMap((d) => [
+      p('clock_in', `2024-01-${d}T08:00:00Z`),
+      p('clock_out', `2024-01-${d}T17:00:00Z`),
+    ]);
+    // Build the period dates from local fields, so the host zone does not move the day.
+    const result = calculateEmployeePay(
+      emp, punches, 45000, 'UTC', new Date(2024, 0, 1), new Date(2024, 0, 7),
+      [], 0, tipsInRate, [], true
+    );
+    // Tip rate = 45000 / 45 h = 1000/h. OT = 5 x 1000 x 1.5 + 5 x 1000 x 0.5.
+    expect(result.regularPay).toBe(40000);
+    expect(result.overtimePay).toBe(10000);
+    expect(result.tipsOwed).toBe(45000);
+    expect(result.grossPay).toBe(50000);
+    expect(result.totalPay).toBe(95000);
+  });
+});

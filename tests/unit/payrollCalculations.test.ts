@@ -1120,7 +1120,7 @@ describe('calculateEmployeePay — OT banding for break-after-midnight overnight
     id: 'e1', name: 'Night Owl', position: 'Server', status: 'active', is_active: true,
     compensation_type: 'hourly', hourly_rate: 2000,
   } as unknown as Employee;
-  const p = (type: string, iso: string): TimePunch => ({
+  const p = (type: TimePunch['punch_type'], iso: string): TimePunch => ({
     id: `${type}-${iso}`, employee_id: 'e1', restaurant_id: 'r1',
     punch_type: type, punch_time: iso, created_at: iso, updated_at: iso,
   });

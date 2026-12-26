@@ -193,6 +193,7 @@ async function send(run: Run, row: PunchCandidateRow, targets: Targets): Promise
     {
       kind: row.kind,
       shiftId: row.shift_id,
+      restaurantId: row.restaurant_id,
       employeeName: row.employee_name,
       restaurantName: row.restaurant_name,
       startTime: row.start_time,

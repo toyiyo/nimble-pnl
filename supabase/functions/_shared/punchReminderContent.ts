@@ -5,6 +5,7 @@
 //
 // No Deno imports: the unit tests run this file in Node.
 
+import { SELECT_RESTAURANT_PARAM } from './bankReauthNoticeContent.ts';
 import { generateEmailTemplate } from './emailTemplates.ts';
 import { plural } from './plural.ts';
 import {
@@ -21,6 +22,8 @@ export type PunchReminderKind = 'clock_in_employee' | 'clock_in_manager' | 'cloc
 export interface PunchReminderInput {
   kind: PunchReminderKind;
   shiftId: string;
+  /** The link selects this restaurant in the app. */
+  restaurantId: string;
   employeeName: string | null;
   restaurantName: string | null;
   startTime: string;
@@ -96,6 +99,7 @@ export function buildPunchReminder(
 ): { push: ReminderPush; email: ReminderEmail } {
   const tz = safeTz(input.timezone);
   const { title, body, button, path } = copyFor(input, tz);
+  const link = `${path}?${SELECT_RESTAURANT_PARAM}=${encodeURIComponent(input.restaurantId)}`;
   const start = new Date(input.startTime);
   const day = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
@@ -109,7 +113,7 @@ export function buildPunchReminder(
       : [];
 
   return {
-    push: { title, body, url: path, tag: `punch-${input.kind}-${input.shiftId}` },
+    push: { title, body, url: link, tag: `punch-${input.kind}-${input.shiftId}` },
     email: {
       subject: title,
       html: generateEmailTemplate({
@@ -122,7 +126,7 @@ export function buildPunchReminder(
             { label: 'Shift', value: `${day}, ${formatTimeRange(start, new Date(input.endTime), tz)}` },
           ],
         },
-        ctaButton: { text: button, url: `${appUrl}${path}` },
+        ctaButton: { text: button, url: `${appUrl}${link}` },
       }),
     },
   };

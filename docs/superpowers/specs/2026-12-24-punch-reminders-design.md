@@ -118,7 +118,11 @@ present moment. The trade reminders stop from 22:00 to 08:00; these do not.
 **Reach.** Only 4 of 17 employees get push today. Email reaches all of them,
 but a person at work can miss it. So the clock page also shows the existing
 `EnableNotificationsBanner`. Today only `src/pages/EmployeePortal.tsx:408`
-shows it. **[Proposal]**
+shows it. **[Proposal]** The banner keeps its default text. It promises no
+clock reminder, because the release mode is off.
+
+**Links.** Each push and email link adds `select_restaurant=<restaurant_id>`.
+The app then opens the restaurant of the shift.
 
 **Settings.** Two new notification types appear in Settings → Notifications:
 `late_clock_in` and `missed_clock_out`. A manager can turn off push or email for

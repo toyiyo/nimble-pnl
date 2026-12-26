@@ -67,6 +67,11 @@ vi.mock('@/hooks/useAvailability', () => ({
   useAvailabilityExceptions: () => ({ exceptions: [], loading: false }),
 }));
 
+// useTimeOffRequests — stub so the render makes no Supabase query
+vi.mock('@/hooks/useTimeOffRequests', () => ({
+  useTimeOffRequests: () => ({ timeOffRequests: [], loading: false, error: null }),
+}));
+
 // useRestaurantContext — provide a minimal restaurant
 vi.mock('@/contexts/RestaurantContext', () => ({
   useRestaurantContext: () => ({

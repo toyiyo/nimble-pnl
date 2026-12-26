@@ -7,6 +7,10 @@
 import { expect, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import { webcrypto } from 'crypto';
+import { guardFetch } from './helpers/hostedSupabaseGuard';
+
+// A request to a hosted Supabase project fails, unless the test mocks fetch.
+globalThis.fetch = guardFetch(globalThis.fetch);
 
 // jsdom does not expose crypto.subtle — polyfill from Node's webcrypto
 if (typeof globalThis.crypto === 'undefined' || typeof globalThis.crypto.subtle === 'undefined') {

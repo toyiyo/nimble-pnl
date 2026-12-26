@@ -3944,3 +3944,8 @@
 - **Mistake:** `node dev-tools/pr-triage.js audit` and `gh pr checks` use GraphQL. Both fail with HTTP 403 in the cloud container.
 - **Correction:** The 9d and done-gate agents ran the same `runCli` through a REST adapter. It uses `pulls/{n}/ccr/review_threads` and the REST comments, reviews and check-runs routes.
 - **Rule:** In a cloud session, use only `gh api` REST routes for PR triage and checks. Add a REST mode to `dev-tools/pr-triage.js`, so each run does not need a new adapter.
+
+### [2026-12-26] Unit tests sent requests to the production Supabase project
+- **Mistake:** Six test files did not mock one hook that a later change added to the component. The committed `.env` has the production address, so each run sent requests to production. The tests passed, because React Query keeps the error.
+- **Correction:** `vitest.config.ts` sets a safe `VITE_SUPABASE_URL`, `tests/setup.ts` guards `fetch`, and the six files mock the hook or the client.
+- **Rule:** A passed test does not show that no request left the machine. When you add a data hook to a component, add its mock to each test that mounts the component. `supabase-js` keeps the `fetch` that exists when the client starts, so a later `vi.stubGlobal('fetch')` does not change the client.

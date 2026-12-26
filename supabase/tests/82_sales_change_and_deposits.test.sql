@@ -1,7 +1,7 @@
 -- Tests for the change of a cash payment, and for a Toast order that is paid on a
 -- different day. Invented data only. Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(60);
+SELECT plan(67);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('82f00000-0000-0000-0000-000000000001', 'sales15-owner@example.com'),
@@ -34,7 +34,6 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
   ('82f00000-0000-0000-0000-000000000062', '82f00000-0000-0000-0000-0000000000a1', 'E62', 'Cash Over / Short', 'expense', 'other_expenses', 'debit');
 INSERT INTO ledger_account_roles (restaurant_id, role, qualifier, account_id) VALUES
   ('82f00000-0000-0000-0000-0000000000a1', 'sales', '', '82f00000-0000-0000-0000-000000000040'),
-  ('82f00000-0000-0000-0000-0000000000a1', 'sales', 'Drinks', '82f00000-0000-0000-0000-000000000041'),
   ('82f00000-0000-0000-0000-0000000000a1', 'discounts', '', '82f00000-0000-0000-0000-000000000042'),
   ('82f00000-0000-0000-0000-0000000000a1', 'refunds', '', '82f00000-0000-0000-0000-000000000043'),
   ('82f00000-0000-0000-0000-0000000000a1', 'sales_tax_payable', '', '82f00000-0000-0000-0000-000000000021'),
@@ -62,6 +61,8 @@ CREATE FUNCTION pg_temp.ord(g text, d date, void boolean DEFAULT false) RETURNS 
 CREATE FUNCTION pg_temp.pay(g text, guid text, d date, typ text, amt numeric, tip numeric DEFAULT 0, st text DEFAULT 'CAPTURED') RETURNS void LANGUAGE sql AS $$
   INSERT INTO toast_payments (restaurant_id, toast_payment_guid, toast_order_guid, payment_type, amount, tip_amount, payment_date, payment_status, raw_json)
   VALUES ('82f00000-0000-0000-0000-0000000000a1', guid, g, typ, amt, tip, d, st, '{}') $$;
+CREATE FUNCTION pg_temp.st(d date) RETURNS text LANGUAGE sql AS $$
+  SELECT status FROM pos_sales_days WHERE restaurant_id = '82f00000-0000-0000-0000-0000000000a1' AND sale_date = d $$;
 CREATE FUNCTION pg_temp.diff(d date) RETURNS numeric LANGUAGE sql AS $$
   SELECT difference FROM pos_sales_days WHERE restaurant_id = '82f00000-0000-0000-0000-0000000000a1' AND sale_date = d $$;
 CREATE FUNCTION pg_temp.bal(a text) RETURNS numeric LANGUAGE sql AS $$
@@ -203,7 +204,7 @@ SELECT pg_temp.clear();
 SELECT pg_temp.pay('l1', 'lp1', '2026-07-12', 'CASH', 50);
 SELECT ok(pg_temp.marks('2026-07-10') AND pg_temp.marks('2026-07-12'), 'a new payment makes both days due');
 SELECT is(pg_temp.post('2026-07-10') || ',' || pg_temp.post('2026-07-12'), 'posted,posted', 'paid later: the two days post');
-SELECT is(pg_temp.diff('2026-07-10') + abs(pg_temp.diff('2026-07-12')), 0.00, 'paid later: no difference on the two days');
+SELECT is(abs(pg_temp.diff('2026-07-10')) + abs(pg_temp.diff('2026-07-12')), 0.00, 'paid later: no difference on the two days');
 SELECT is(pg_temp.dr('2026-07-10', '14'), 50.00, 'paid later: the customer owes the order');
 SELECT is(pg_temp.bal('14'), 0.00, 'paid later: the payment clears the customer');
 
@@ -220,11 +221,12 @@ SELECT pg_temp.pay('v1', 'vp1', '2026-07-18', 'CREDIT', 70);
 SELECT is(pg_temp.post('2026-07-18') || ',' || pg_temp.post('2026-07-20'), 'posted,posted', 'a prepaid order posts before its void');
 SELECT pg_temp.clear();
 UPDATE toast_orders SET synced_at = now(), raw_json = '{"voided": false, "note": 1}' WHERE restaurant_id = '82f00000-0000-0000-0000-0000000000a1' AND toast_order_guid = 'v1';
-SELECT ok(NOT pg_temp.marks('2026-07-18'), 'a sync of the same order makes no day due');
+SELECT ok(NOT pg_temp.marks('2026-07-18') AND NOT pg_temp.marks('2026-07-20'), 'a sync of the same order makes no day due');
 UPDATE toast_orders SET raw_json = '{"voided": true}' WHERE restaurant_id = '82f00000-0000-0000-0000-0000000000a1' AND toast_order_guid = 'v1';
 SELECT ok(pg_temp.marks('2026-07-18') AND pg_temp.marks('2026-07-20'), 'a void makes both days due');
 DELETE FROM unified_sales WHERE restaurant_id = '82f00000-0000-0000-0000-0000000000a1' AND external_item_id = 'v1_i';
 SELECT pg_temp.post('2026-07-18'); SELECT pg_temp.post('2026-07-20');
+SELECT is(pg_temp.st('2026-07-18') || ',' || pg_temp.st('2026-07-20'), 'waiting_difference,empty', 'after the void, the payment day waits for a person');
 SELECT is(pg_temp.diff('2026-07-18'), 70.00, 'the money of a void order needs a person');
 SELECT is(pg_temp.diff('2026-07-20'), 0.00, 'the day of the void order has no difference');
 
@@ -234,7 +236,7 @@ UPDATE toast_orders SET order_date = '2026-07-09' WHERE restaurant_id = '82f0000
 SELECT ok(pg_temp.marks('2026-07-03') AND pg_temp.marks('2026-07-08') AND pg_temp.marks('2026-07-09'), 'a new order day makes the three days due');
 SELECT pg_temp.clear();
 UPDATE toast_payments SET synced_at = now() WHERE restaurant_id = '82f00000-0000-0000-0000-0000000000a1' AND toast_payment_guid = 'pp1';
-SELECT ok(NOT pg_temp.marks('2026-07-09'), 'a sync of the same payment makes no day due');
+SELECT ok(NOT pg_temp.marks('2026-07-03') AND NOT pg_temp.marks('2026-07-09'), 'a sync of the same payment makes no day due');
 DELETE FROM toast_payments WHERE restaurant_id = '82f00000-0000-0000-0000-0000000000a1' AND toast_payment_guid = 'pp1';
 SELECT ok(pg_temp.marks('2026-07-03') AND pg_temp.marks('2026-07-09'), 'a deleted payment makes both days due');
 SELECT pg_temp.clear();
@@ -254,6 +256,31 @@ SELECT is((SELECT sum(total_price) FROM unified_sales WHERE restaurant_id = '82f
 SELECT is(pg_temp.post('2026-07-25'), 'posted', 'a gift card payment pays its order');
 SELECT is(pg_temp.dr('2026-07-25', '23'), 28.00, 'the gift card liability goes down by the payment and its tip');
 SELECT is(pg_temp.dr('2026-07-25', '11'), 0.00, 'a card that is only authorized is not card money');
+
+-- The start of sales posting finds a payment day that has no sale. A closed month
+-- also gets its side, so no entry is alone with no message.
+SELECT pg_temp.ord('s1', '2026-05-20');
+SELECT pg_temp.sale('2026-05-20', 's1_i', 'Party tray', 60);
+SELECT pg_temp.pay('s1', 'sp1', '2026-05-15', 'CREDIT', 60);
+SELECT pg_temp.clear();
+SELECT save_sales_posting_settings('82f00000-0000-0000-0000-0000000000a1', '2026-05-01', 0);
+SELECT ok(pg_temp.marks('2026-05-15') AND pg_temp.marks('2026-05-20'), 'an earlier start makes the payment day due, also with no sale on it');
+SELECT is(pg_temp.post('2026-05-15') || ',' || pg_temp.post('2026-05-20'), 'posted,posted', 'the two days post');
+SELECT is(pg_temp.dr('2026-05-15', '11'), 60.00, 'a day with only a prepaid order has its card money');
+
+-- A refund check with a positive cash row: the feed is not clear, so it shows
+SELECT pg_temp.chk('2026-06-12', 'c1', -8.00);
+SELECT pg_temp.fpay('2026-06-12', 'c1', '1', 'Cash', 8);
+SELECT pg_temp.post('2026-06-12');
+SELECT is(pg_temp.diff('2026-06-12'), 16.00, 'a refund check gives no cash change');
+SELECT ok((SELECT detail FROM ledger_close_checks('82f00000-0000-0000-0000-0000000000a1', ARRAY['2026-06-01']::date[]) WHERE check_key = 'clearing_accounts') !~ 'Customer Deposits'
+  AND EXISTS (SELECT 1 FROM ledger_close_checks('82f00000-0000-0000-0000-0000000000a1', ARRAY['2026-07-01']::date[]) WHERE check_key = 'clearing_accounts' AND detail ~ 'Customer Deposits'), 'the month-end checklist shows an amount that stays in customer deposits');
+
+-- The owner can choose the kind of a payment on a day with no sale
+SELECT pg_temp.ord('name1', CURRENT_DATE + 2);
+SELECT pg_temp.pay('name1', 'namep1', CURRENT_DATE - 2, 'MYSTERY', 5);
+SELECT is((SELECT count(*)::int FROM get_pos_tender_names('82f00000-0000-0000-0000-0000000000a1') WHERE pos_source = 'toast' AND tender_name = 'MYSTERY'), 1,
+  'the list of payment names has a payment of a day with no sale');
 
 SELECT * FROM finish();
 ROLLBACK;

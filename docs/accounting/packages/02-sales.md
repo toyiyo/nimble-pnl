@@ -421,7 +421,8 @@ older month. Without a correct date it counts on the day of the payment. When th
 payment again, its refund moves from the day of the payment to the day of the refund.
 
 **Toast payments.** A payment with the status DENIED, VOIDED, AUTHORIZED, CANCELLED, ERROR, OPEN or PROCESSING_VOID is not
-money to collect, and its tip is not owed. A cash payment has no status and counts.
+money to collect, and its tip is not owed. A cash payment has no status and counts. A gift card payment
+with the status AUTHORIZED also counts (section 9).
 
 **Toast refunds.** `refundAmount` does not include the tip. `tipRefundAmount` reduces the tips owed, not the sales.
 Three old pgTAP files gave the refund in cents. Only their input changed to dollars.
@@ -604,13 +605,16 @@ All pgTAP tests of this section are in `82_sales_change_and_deposits`.
 | E8 | A change of the payment or of the order makes both days due, also when the two changes run at the same time. | pgTAP, TLC `BothDaysAgree` |
 | E9 | A Toast gift card payment counts, with its tip. A credit card with the status `AUTHORIZED` does not. | pgTAP |
 | E10 | An order with no payment still shows as a difference. | pgTAP |
+| E11 | The screen shows the two accounts. A day with cash change and a prepaid order post, and a cash shortage waits. | `sales-posting.spec.ts` |
 
-### Focus: the change of a cash payment
+### Focus: the cash change
 
 The amount of a cash payment is the cash that the customer gave. The feed has no field and no row for the
-change. So the entry calculates it for each check:
+cash change. So the entry calculates it for each check:
 
-`change = the smaller of (the cash of the check) and (all payments - total - tips)`, and never less than zero.
+`cash change = the smaller of (the cash of the check) and (all payments - total - tips)`
+
+The result is never less than zero. A refund check gives no cash change.
 
 - Example: a check of 6.50 with a payment of 10.00 has a change of 3.50. The cash to deposit is 6.50.
 - Only a payment with the kind `cash` gives change. A card and a gift card keep their amount.
@@ -636,7 +640,13 @@ because the bank deposit is for that day. An account holds the amount between th
 - `toast_two_day_payments` gives the rows of both days from one rule, so the two entries always have the same amount.
 - `deposit_match_source_toast` and `deposit_match_source_focus` do not change. They already read the payment day and the full card amount.
 - A restaurant needs the two accounts only when it has such an order. Until then no day waits. The "Accounts" tab suggests both.
-- **Void order.** Its payment moves nothing. The payment day shows the money as a difference until a refund arrives or a person decides.
+- **Void order.** Its payment moves nothing. The payment day shows the money as a difference until a person decides. A
+  refund does not clear it: the refund day posts on its own, with the refund in the account "Refunds". The two amounts
+  then need one journal entry of a person.
+- **A day with no sale.** A payment day can have a prepaid order and no sale. The start of sales posting makes it due too.
+  The list of payment names also reads it.
+- **Closed month.** When one of the two days is in a closed month, that day waits with `waiting_closed_month` and the other day posts.
+- **Month end.** The checklist shows the balance of the two accounts with the other clearing accounts. An order of the next month is a normal balance.
 - **Start date.** When one of the two days is before the start date, only the other day posts. Then the account keeps
   the amount. Put it in the opening balance.
 - **The lock.** The trigger of a payment locks the row of its order until the commit. Without the lock, a void that
@@ -661,7 +671,7 @@ until a Toast sync of that day runs again.
 | Command | Result |
 |---|---|
 | `82_sales_change_and_deposits`, before the migration | Fails from test 1 (for example: have `3.50`, want `0.00`) |
-| `82_sales_change_and_deposits`, after the migration | 60 of 60 |
+| `82_sales_change_and_deposits`, after the migration | 67 of 67 |
 | All pgTAP files | 347 of 347 files pass |
 | `tlc.sh all specs/tla/ledger-sales-day` | 13/13 configs matched their EXPECT |
 

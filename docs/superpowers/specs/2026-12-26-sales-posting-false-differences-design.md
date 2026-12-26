@@ -6,8 +6,8 @@ All amounts are invented.
 ## Problem
 
 1. A Focus check of 6.50 with a 10.00 bill shows 3.50 more payments than sales.
-2. A Toast order that is paid days before its order day gives a positive difference on the payment day and an
-   equal negative difference on the order day.
+2. A customer can pay a Toast order days before its order day. The payment day then shows a positive difference.
+   The order day shows an equal negative difference.
 3. Some Toast days have payments that are lower than the sales.
 
 ## What the code does now
@@ -19,7 +19,7 @@ All amounts are invented.
   (`tests/fixtures/focus-datafeed-sample.xml`).
 - `Next $1` and `Tender Even` have no default kind (`supabase/migrations/20261226020300_sales_day_posting.sql:9`).
 - From `check_rule_from`, one line makes the sales of a Focus check equal to `total - tax_amount`
-  (`supabase/migrations/20261227010000_focus_late_checks.sql:118`).
+  (`supabase/migrations/20261227010000_focus_late_checks.sql:129`).
 - The Toast part reads `payment_date` (`supabase/migrations/20261226020300_sales_day_posting.sql:204`). The sales use
   `order_date`. The parser uses `paidBusinessDate` for the payment (`supabase/functions/_shared/toastOrderProcessor.ts:188`).
 - `mark_changed_pos_payments` marks only the day of the payment
@@ -55,11 +55,11 @@ The planned design passes. Without the lock on the order row, the model finds a 
 ## Rights and data
 
 - The new functions are for the service role and the owner of the database. `toast_payment_is_settled` has the rights of its first form.
-- No column, table or row is deleted.
-- Each Focus and Toast day that has a state row in an open month is due again.
+- The migration deletes no column, table or row.
+- Each Focus and Toast day of an open month is due again. A Toast day of a closed month is due when it has a two-day payment.
 
 ## Limits
 
-- A void order that is prepaid shows its money as a difference on the payment day.
+- A void order that is prepaid shows its money as a difference on the payment day. A refund does not clear it.
 - An order with one day before the start date leaves its amount in the account. It belongs in the opening balance.
 - A gift card tip of an older day needs a new Toast sync of that day.

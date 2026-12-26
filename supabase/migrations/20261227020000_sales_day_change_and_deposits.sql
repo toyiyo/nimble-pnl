@@ -1,11 +1,14 @@
 -- Two false differences in the daily sales entry.
 -- 1. Focus: the payment of a cash tender is the cash that the customer gave. The
---    change is now subtracted.
--- 2. Toast: an order that is paid on a different day. The money waits in an account
---    for customer deposits (paid before) or customer receivables (paid after).
+--    entry now subtracts the cash change.
+-- 2. Toast: a customer can pay an order on a different day. The money waits in an
+--    account for customer deposits (paid before) or customer receivables (paid after).
 -- It also counts a Toast gift card payment, which stays AUTHORIZED.
 -- Rule: docs/accounting/packages/02-sales.md, section 9.
 -- Model: specs/tla/ledger-sales-day/TwoDayPayment.tla.
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 -- Change one part of a function that exists, and stop when the part is not there.
 CREATE FUNCTION pg_temp.replace_in_function(p_function regprocedure, p_old text, p_new text)
@@ -88,8 +91,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     SELECT p.focus_check_id, COALESCE(p.name, 'UNKNOWN') AS name, p.amount, p.tip, o.total,
       COALESCE(k.kind, default_pos_tender_kind(p.name)) = 'cash' AS is_cash,
       -- Before the register correction, a total of 0 is a check with no total. Its
-      -- lines count as sales, so the cash is for them.
-      o.total <> 0 OR p_sale_date >= (SELECT max(c.check_rule_from) FROM focus_connections c
+      -- lines count as sales, so the cash is for them. A refund check gives no change.
+      o.total > 0 OR o.total = 0 AND p_sale_date >= (SELECT max(c.check_rule_from) FROM focus_connections c
         WHERE c.restaurant_id = p_restaurant_id AND c.is_active) AS has_total
     FROM focus_payments p
     LEFT JOIN focus_orders o ON o.restaurant_id = p.restaurant_id AND o.business_date = p.business_date
@@ -204,6 +207,31 @@ BEGIN
              WHEN 'receivable_opened' THEN 'Order paid on a later day' WHEN 'receivable_paid' THEN 'Paid for an order of an earlier day'
              WHEN 'difference' THEN$n$);
 
+  -- A day can have a prepaid order and no sale. It is due from the start too.
+  PERFORM pg_temp.replace_in_function('public.save_sales_posting_settings(uuid, date, numeric)',
+    $o$    AND (v_old IS NULL OR us.sale_date < v_old);$o$,
+    $n$    AND (v_old IS NULL OR us.sale_date < v_old)
+  UNION
+  SELECT p_restaurant_id, tp.payment_date, 'toast'
+  FROM toast_payments tp
+  WHERE tp.restaurant_id = p_restaurant_id AND tp.payment_date >= p_start_date
+    AND (v_old IS NULL OR tp.payment_date < v_old);$n$);
+
+  -- The owner chooses the kind of a payment name, also for a day with no sale.
+  PERFORM pg_temp.replace_in_function('public.get_pos_tender_names(uuid)',
+    $o$    WHERE us.restaurant_id = p_restaurant_id AND us.sale_date >= CURRENT_DATE - 35
+$o$,
+    $n$    WHERE us.restaurant_id = p_restaurant_id AND us.sale_date >= CURRENT_DATE - 35
+    UNION
+    SELECT 'toast', tp.payment_date FROM toast_payments tp
+    WHERE tp.restaurant_id = p_restaurant_id AND tp.payment_date >= CURRENT_DATE - 35
+$n$);
+
+  -- An amount that stays in one of the two accounts shows on the month-end checklist.
+  PERFORM pg_temp.replace_in_function('public.ledger_close_checks(uuid, date[])',
+    $o$'delivery_receivable', 'net_pay_payable'$o$,
+    $n$'delivery_receivable', 'customer_deposits', 'customer_receivable', 'net_pay_payable'$n$);
+
   -- The rollup writes the tip of each payment that the entry counts.
   FOREACH f IN ARRAY ARRAY['public.sync_toast_to_unified_sales(uuid)',
                            'public.sync_toast_to_unified_sales(uuid, date, date)']::regprocedure[] LOOP
@@ -305,10 +333,22 @@ REVOKE ALL ON FUNCTION public.toast_two_day_payments(uuid, date), public.mark_ch
 GRANT EXECUTE ON FUNCTION public.toast_two_day_payments(uuid, date) TO service_role;
 GRANT EXECUTE ON FUNCTION public.toast_payment_is_settled(text, text) TO authenticated, service_role;
 
--- Each Focus and Toast day of an open month is due again. A closed month does not change.
+-- Each Focus and Toast day of an open month is due again. A day of a closed month is due
+-- only when it has one side of a two-day payment. It then waits for the owner, so the
+-- other day does not post alone with no message.
 INSERT INTO public.pos_sales_day_changes (restaurant_id, sale_date, pos_source)
 SELECT d.restaurant_id, d.sale_date, d.pos_source
 FROM public.pos_sales_days d
-WHERE d.pos_source IN ('focus', 'toast') AND NOT EXISTS (
-  SELECT 1 FROM public.fiscal_periods f WHERE f.restaurant_id = d.restaurant_id AND f.is_closed
-    AND d.sale_date BETWEEN f.period_start AND f.period_end);
+WHERE d.pos_source IN ('focus', 'toast') AND (
+  NOT EXISTS (SELECT 1 FROM public.fiscal_periods f WHERE f.restaurant_id = d.restaurant_id AND f.is_closed
+    AND d.sale_date BETWEEN f.period_start AND f.period_end)
+  OR d.pos_source = 'toast' AND EXISTS (SELECT 1 FROM public.toast_two_day_payments(d.restaurant_id, d.sale_date)))
+UNION
+-- A payment day with no sale has no row in pos_sales_days.
+SELECT p.restaurant_id, p.payment_date, 'toast'
+FROM public.sales_posting_settings s
+JOIN public.toast_payments p ON p.restaurant_id = s.restaurant_id AND p.payment_date >= s.start_date
+WHERE NOT EXISTS (SELECT 1 FROM public.pos_sales_days d WHERE d.restaurant_id = p.restaurant_id
+  AND d.sale_date = p.payment_date AND d.pos_source = 'toast');
+
+COMMIT;

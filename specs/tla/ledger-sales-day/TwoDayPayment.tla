@@ -1,7 +1,8 @@
 --------------------------- MODULE TwoDayPayment ---------------------------
 (* A Toast order that the customer pays on a day (P) that is not the order day (D).
    SQL: supabase/migrations/20261227020000_sales_day_change_and_deposits.sql
-     Pay = mark_changed_toast_payments    Void = mark_changed_toast_orders
+     PayStart, PayCommit = mark_changed_toast_payments
+     VoidStart, VoidCommit = mark_changed_toast_orders. A new order day is not in the model.
      Poster = _post_pos_sales_day, one day at a time
    Each day has a line for the other day while the order is paid and not void. A
    change of the payment or of the order must make both entries due. The two

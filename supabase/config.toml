@@ -260,6 +260,16 @@ verify_jwt = false
 [functions.shift-trade-reminders]
 verify_jwt = false
 
+# pg_cron calls this every 5 minutes with the service-role key. The function
+# checks the Bearer itself with a timing-safe compare.
+[functions.punch-reminders]
+verify_jwt = false
+
+# Public health check for Grafana Synthetic Monitoring. It accepts GET and
+# HEAD only and returns {"ok": boolean}.
+[functions.punch-reminders-health]
+verify_jwt = false
+
 [functions.unsubscribe-email]
 verify_jwt = false
 

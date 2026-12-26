@@ -21,6 +21,7 @@
 import { sendPaced, type EmailSendResult } from './emailQueue.ts';
 import { truncateError } from './emailSendSummary.ts';
 import type { ChannelDecision, NotificationType } from './resolveChannels.ts';
+import type { RpcResult } from './rpcResult.ts';
 import { TRADE_REMINDER_TYPE } from './notificationActionTypes.ts';
 import {
   buildEmployeeReminderPush,
@@ -75,22 +76,17 @@ export interface UnclaimedRecipientRow {
 /** Keyset cursor: the last row of the page before. */
 export type CandidateCursor = Pick<ReminderCandidateRow, 'start_time' | 'shift_trade_id' | 'stage'>;
 
-interface FetchResult<T> {
-  data: T | null;
-  error: { message: string } | null;
-}
-
 export interface ShiftTradeRemindersDeps {
   /** `after` is null for the first page. */
   fetchCandidates: (
     nowIso: string,
     limit: number,
     after: CandidateCursor | null,
-  ) => Promise<FetchResult<ReminderCandidateRow[]>>;
-  claim: (tradeId: string, stage: ReminderStage) => Promise<FetchResult<boolean>>;
+  ) => Promise<RpcResult<ReminderCandidateRow[]>>;
+  claim: (tradeId: string, stage: ReminderStage) => Promise<RpcResult<boolean>>;
   resolveChannels: (restaurantId: string, type: NotificationType) => Promise<ChannelDecision>;
-  fetchAudience: (tradeId: string) => Promise<FetchResult<Array<{ user_id: string }>>>;
-  fetchUnclaimedRecipients: (tradeId: string) => Promise<FetchResult<UnclaimedRecipientRow[]>>;
+  fetchAudience: (tradeId: string) => Promise<RpcResult<Array<{ user_id: string }>>>;
+  fetchUnclaimedRecipients: (tradeId: string) => Promise<RpcResult<UnclaimedRecipientRow[]>>;
   /** `skipped` counts the targets that the push helper did not process. */
   sendPush: (
     userIds: string[],

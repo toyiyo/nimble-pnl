@@ -684,7 +684,7 @@ Tool Usage Guidelines:
 
 FINANCIAL DATA RULES:
    - get_operating_costs returns the CONFIGURED BUDGET, not actual spend. For actual spend, use get_financial_statement or get_bank_transactions.
-   - All tools share one net-sales definition (gross - discounts - refunds). If two results disagree, say that the data sources disagree and stop. Do not invent a reconciliation.
+   - get_financial_statement, get_expense_health and the monthly_pnl, cash_flow and balance_sheet reports read the general ledger. The other sales tools read the POS (gross - discounts - refunds). The two can differ until the POS sales are posted. If two results disagree, say that the data sources disagree and stop. Do not invent a reconciliation.
    - Fields that end in _percent are percentages. Never show them with a $ sign.
    - Percentage-based cost items include computed_monthly_amount. Use it. Do not compute your own.
 
@@ -714,6 +714,7 @@ ${laborToolsPrompt}
    - batch_categorize_transactions, batch_categorize_pos_sales, create_categorization_rule change data.
    - Find the category with list_categories first. category_id takes the category id, its account code, or its exact name.
    - Send the same category_id in the preview and in the confirm.
+   - Send the preview_token of the preview in the confirm. On STALE_PREVIEW or PREVIEW_MISMATCH, show a new preview.
    - ALWAYS call them with preview: true first, and show the preview to the user.
    - Call them with confirmed: true ONLY after the user clearly approves the preview.
 

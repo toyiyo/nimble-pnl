@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import { invalidateLedgerQueries } from '@/hooks/useLedgerMutation';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import type { AssetDepreciationSchedule, DepreciationCalculation } from '@/types/assets';
 
@@ -115,9 +116,7 @@ export function useAssetDepreciation({ assetId }: UseAssetDepreciationOptions) {
     },
     onSuccess: (journalEntryId) => {
       // Invalidate relevant queries
-      queryClient.invalidateQueries({ queryKey: ['asset-depreciation-history', assetId] });
-      queryClient.invalidateQueries({ queryKey: ['assets', restaurantId] });
-      queryClient.invalidateQueries({ queryKey: ['journal-entries'] });
+      invalidateLedgerQueries(queryClient);
 
       toast({
         title: 'Depreciation Posted',
@@ -176,53 +175,5 @@ export function useAssetDepreciation({ assetId }: UseAssetDepreciationOptions) {
     lastDepreciationDate,
     getSuggestedNextPeriod,
     totalDepreciated,
-  };
-}
-
-// Hook to get all assets pending depreciation
-export function useAssetsPendingDepreciation() {
-  const { selectedRestaurant } = useRestaurantContext();
-  const restaurantId = selectedRestaurant?.restaurant_id;
-
-  const { data: assetsPendingDepreciation = [], isLoading } = useQuery({
-    queryKey: ['assets-pending-depreciation', restaurantId],
-    queryFn: async () => {
-      if (!restaurantId) return [];
-
-      // Get active assets that haven't been deprecated this month
-      const now = new Date();
-      const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1)
-        .toISOString()
-        .split('T')[0];
-
-      const { data, error } = await supabase
-        .from('assets')
-        .select(
-          `
-          id,
-          name,
-          purchase_cost,
-          accumulated_depreciation,
-          last_depreciation_date,
-          useful_life_months,
-          salvage_value
-        `
-        )
-        .eq('restaurant_id', restaurantId)
-        .eq('status', 'active')
-        .or(`last_depreciation_date.is.null,last_depreciation_date.lt.${currentMonthStart}`);
-
-      if (error) throw error;
-
-      return data || [];
-    },
-    enabled: !!restaurantId,
-    staleTime: 30000,
-  });
-
-  return {
-    assetsPendingDepreciation,
-    isLoading,
-    count: assetsPendingDepreciation.length,
   };
 }

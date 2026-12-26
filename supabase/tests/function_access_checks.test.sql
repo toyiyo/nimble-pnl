@@ -7,7 +7,7 @@
 --
 -- All data is invented and exists only in this transaction.
 BEGIN;
-SELECT plan(472);
+SELECT plan(481);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures: restaurant A (...a1) and restaurant B (...b1).
@@ -317,7 +317,11 @@ INSERT INTO signed_in_call VALUES
   ('verify_employee_pin(uuid,text)', $q$ SELECT count(*) FROM verify_employee_pin('fac00000-0000-4000-8000-0000000000a1'::uuid, 'fac'::text) $q$);
 
 SELECT is(pg_temp.run_as('anon', sql), '42501', sig || ' refuses anon') FROM signed_in_call ORDER BY sig;
-SELECT isnt(pg_temp.run_as('service_role', sql), '42501', sig || ' accepts the service role') FROM signed_in_call ORDER BY sig;
+SELECT isnt(pg_temp.run_as('service_role', sql), '42501', sig || ' accepts the service role') FROM signed_in_call
+WHERE sig NOT IN ('apply_reconciliation_adjustment(uuid)', 'post_asset_depreciation(uuid,date,date)') ORDER BY sig;
+-- The ledger closes the old adjustment for each caller. The depreciation needs a user.
+SELECT is(pg_temp.run_as('service_role', sql), '42501', sig || ' refuses the service role') FROM signed_in_call
+WHERE sig IN ('apply_reconciliation_adjustment(uuid)', 'post_asset_depreciation(uuid,date,date)') ORDER BY sig;
 -- These functions are for the server only.
 CREATE TEMP TABLE server_only (sig text PRIMARY KEY);
 INSERT INTO server_only SELECT sig FROM signed_in_call
@@ -325,13 +329,12 @@ WHERE split_part(sig, '(', 1) IN (
   'aggregate_inventory_usage_to_daily_food_costs',
   'calculate_daily_pnl',
   'calculate_square_daily_pnl',
-  'categorize_bank_transaction_split',
-  'exclude_bank_transaction',
+  'apply_reconciliation_adjustment',
+  'compute_account_balance',
+  'mark_as_transfer',
   'revel_backfill_sold_at_for_restaurant',
   'revel_sync_financial_breakdown',
-  'split_asset',
   'toast_sync_financial_breakdown',
-  'sync_shift4_to_unified_sales',
   'sync_focus_transactions_to_unified_sales',
   'verify_employee_pin',
   'log_security_event'
@@ -368,11 +371,11 @@ CREATE TEMP TABLE money_call (fn text PRIMARY KEY, allowed text[], ok_value text
 INSERT INTO money_call VALUES
   ('rebuild_account_balances', ARRAY['owner','manager','accountant','service_role'], 'ok:3',
     $q$ SELECT rebuild_account_balances('fac00000-0000-4000-8000-0000000000a1') $q$),
-  ('compute_account_balance', ARRAY['owner','manager','accountant','service_role'], 'ok:0',
+  ('compute_account_balance', ARRAY['service_role'], 'ok:0',
     $q$ SELECT compute_account_balance('fac00000-0000-4000-8000-000000000401', '2031-03-04') $q$),
   ('check_reconciliation_boundary', ARRAY['owner','manager','accountant','service_role'], 'ok:false',
     $q$ SELECT check_reconciliation_boundary('fac00000-0000-4000-8000-0000000000a1')->>'has_violation' $q$),
-  ('apply_reconciliation_adjustment', ARRAY['owner','manager','accountant','service_role'], 'ok:false',
+  ('apply_reconciliation_adjustment', ARRAY[]::text[], NULL,
     $q$ SELECT apply_reconciliation_adjustment('fac00000-0000-4000-8000-0000000000a1')->>'adjusted' $q$),
   ('categorize_bank_transaction', ARRAY['owner','manager','accountant','service_role'], 'ok:true',
     $q$ SELECT categorize_bank_transaction(p_transaction_id => 'fac00000-0000-4000-8000-000000000601', p_category_id => 'fac00000-0000-4000-8000-000000000402', p_restaurant_id => 'fac00000-0000-4000-8000-0000000000a1')->>'success' $q$),
@@ -380,20 +383,20 @@ INSERT INTO money_call VALUES
     $q$ SELECT categorize_bank_transaction(p_transaction_id => 'fac00000-0000-4000-8000-000000000601', p_category_id => 'fac00000-0000-4000-8000-000000000402', p_description => 'x', p_normalized_payee => NULL, p_supplier_id => NULL)->>'success' $q$),
   ('categorize_bank_transaction, the same category', ARRAY['owner','manager','accountant'], 'ok:true',
     $q$ SELECT categorize_bank_transaction(p_transaction_id => 'fac00000-0000-4000-8000-000000000603', p_category_id => 'fac00000-0000-4000-8000-000000000402', p_description => 'x', p_normalized_payee => NULL, p_supplier_id => NULL)->>'success' $q$),
-  ('sync_toast_to_unified_sales, a date range', ARRAY['owner','manager','chef','accountant','staff','service_role'], 'ok:0',
+  ('sync_toast_to_unified_sales, a date range', ARRAY['owner','manager','chef','accountant','service_role'], 'ok:0',
     $q$ SELECT sync_toast_to_unified_sales('fac00000-0000-4000-8000-0000000000a1', '2031-03-01', '2031-03-31') $q$),
   ('split_bank_transaction', ARRAY['owner','manager','accountant','service_role'], 'ok:true',
     $q$ SELECT split_bank_transaction('fac00000-0000-4000-8000-000000000601', '[{"category_id":"fac00000-0000-4000-8000-000000000402","amount":50,"description":"x"}]')->>'success' $q$),
-  -- No permitted caller here: the next block tests them.
+  -- The next block tests the service role.
   ('mark_as_transfer', ARRAY[]::text[], NULL,
     $q$ SELECT mark_as_transfer('fac00000-0000-4000-8000-000000000601', 'fac00000-0000-4000-8000-000000000602')->>'success' $q$),
   ('calculate_asset_depreciation', ARRAY['owner','manager','accountant','service_role'], 'ok:1',
     $q$ SELECT count(*) FROM calculate_asset_depreciation('fac00000-0000-4000-8000-000000000701', '2031-01-01', '2031-01-31') $q$),
   ('post_asset_depreciation', ARRAY['owner','manager','accountant'], 'ok:true',
     $q$ SELECT post_asset_depreciation('fac00000-0000-4000-8000-000000000701', '2031-01-01', '2031-01-31') IS NOT NULL $q$),
-  ('get_pass_through_totals', ARRAY['owner','manager','chef','accountant','staff','service_role'], 'ok:0',
+  ('get_pass_through_totals', ARRAY['owner','manager','chef','accountant','service_role'], 'ok:0',
     $q$ SELECT count(*) FROM get_pass_through_totals('fac00000-0000-4000-8000-0000000000a1', '2031-03-01', '2031-03-31') $q$),
-  ('get_revenue_by_account', ARRAY['owner','manager','chef','accountant','staff','service_role'], 'ok:0',
+  ('get_revenue_by_account', ARRAY['owner','manager','chef','accountant','service_role'], 'ok:0',
     $q$ SELECT count(*) FROM get_revenue_by_account('fac00000-0000-4000-8000-0000000000a1', '2031-03-01', '2031-03-31') $q$),
   ('get_uncovered_bank_patterns', ARRAY['owner','manager','accountant','service_role'], 'ok:1',
     $q$ SELECT count(*) FROM get_uncovered_bank_patterns('fac00000-0000-4000-8000-0000000000a1', 5) $q$),
@@ -403,29 +406,32 @@ INSERT INTO money_call VALUES
     $q$ SELECT sync_clover_to_unified_sales('fac00000-0000-4000-8000-0000000000a1') $q$),
   ('sync_square_to_unified_sales', ARRAY['owner','manager','chef','accountant','service_role'], 'ok:0',
     $q$ SELECT sync_square_to_unified_sales('fac00000-0000-4000-8000-0000000000a1') $q$),
-  ('aggregate_unified_sales_to_daily', ARRAY['owner','manager','chef','accountant','staff','service_role'], 'ok:',
+  ('aggregate_unified_sales_to_daily', ARRAY['owner','manager','chef','accountant','service_role'], 'ok:',
     $q$ SELECT aggregate_unified_sales_to_daily('fac00000-0000-4000-8000-0000000000a1', '2031-03-04') $q$);
 
 SELECT is(pg_temp.run_as(who, sql), CASE WHEN who = ANY (allowed) THEN ok_value ELSE '42501' END,
   fn || ' as ' || who || CASE WHEN who = ANY (allowed) THEN ' works' ELSE ' is refused' END)
 FROM money_call CROSS JOIN unnest(ARRAY['owner','manager','chef','accountant','staff','outsider']) AS who
-WHERE NOT (fn = 'mark_as_transfer' AND who IN ('owner','manager','accountant'))
-  AND NOT (fn LIKE 'sync_toast%' AND who = 'outsider')
 ORDER BY fn, who;
 SELECT is(pg_temp.run_as('service_role', sql), ok_value, fn || ' as the service role works')
 FROM money_call WHERE 'service_role' = ANY (allowed) ORDER BY fn;
 
--- This function had its own check before. It raises P0001.
-SELECT is(pg_temp.run_as('outsider', sql), 'P0001', fn || ' as outsider is refused')
-FROM money_call WHERE fn LIKE 'sync_toast%';
+-- The service role goes past the access check of mark_as_transfer.
+SELECT isnt(pg_temp.run_as('service_role', sql), '42501', fn || ' accepts the service role')
+FROM money_call WHERE fn = 'mark_as_transfer';
 
--- A permitted caller of mark_as_transfer goes past the access check.
-SELECT isnt(pg_temp.run_as(who, sql), '42501', fn || ' accepts ' || who)
-FROM money_call CROSS JOIN unnest(ARRAY['owner','manager','accountant','service_role']) AS who
-WHERE fn = 'mark_as_transfer' ORDER BY who;
+-- These have a check of the ledger. A user of a different restaurant gives an id that exists.
+SELECT is(pg_temp.run_as(who, sql), '42501', fn || ' as ' || who || ' is refused')
+FROM (VALUES
+  ('split_asset', $q$ SELECT split_asset('fac00000-0000-4000-8000-000000000701', 1, 'fac00000-0000-4000-8000-0000000000a1') $q$),
+  ('exclude_bank_transaction', $q$ SELECT exclude_bank_transaction('fac00000-0000-4000-8000-000000000601', 'x') $q$),
+  ('categorize_bank_transaction_split', $q$ SELECT categorize_bank_transaction_split('fac00000-0000-4000-8000-000000000601', '[{"category_id":"fac00000-0000-4000-8000-000000000402","amount":50,"description":"x"}]', 'fac00000-0000-4000-8000-0000000000a1') $q$),
+  ('sync_shift4_to_unified_sales', $q$ SELECT sync_shift4_to_unified_sales('fac00000-0000-4000-8000-0000000000a1') $q$)) c(fn, sql)
+CROSS JOIN unnest(ARRAY['outsider','staff']) AS who ORDER BY fn, who;
 
--- An id that does not exist gives the same error as an id of a different restaurant.
-SELECT is(pg_temp.run_as('owner', sql), '42501', sig || ' refuses an id that does not exist')
+-- An id that does not exist is refused. Three functions of the ledger say "not found".
+SELECT is(pg_temp.run_as('owner', sql), CASE WHEN sig LIKE ANY (ARRAY['calculate_asset_depreciation(%', 'categorize_bank_transaction(%',
+  'split_bank_transaction(%']) THEN 'P0001' ELSE '42501' END, sig || ' refuses an id that does not exist')
 FROM signed_in_call WHERE sig LIKE ANY (ARRAY['compute_account_balance(%', 'calculate_asset_depreciation(%',
   'post_asset_depreciation(%', 'mark_as_transfer(%', 'split_bank_transaction(%', 'categorize_bank_transaction(uuid,uuid,text,%']) ORDER BY sig;
 

@@ -186,6 +186,19 @@ export async function sendWebPushToUser(
   };
 }
 
+/** The result of sendWebPushToUsers. */
+export interface WebPushBulkResult {
+  sent: number;
+  cleaned: number;
+  skipped: number;
+  /** Device sends that did not succeed, without the stale subscriptions. */
+  failed: number;
+  /** The subscription read failed: the devices are unknown. */
+  lookupFailed: boolean;
+  /** One VAPID key or more is not set. */
+  notConfigured: boolean;
+}
+
 /**
  * Send Web Push notifications to many users' subscriptions in a restaurant with a
  * single subscription lookup and a single VAPID setup — avoids the N+1 SELECT +
@@ -203,9 +216,10 @@ export async function sendWebPushToUsers(
   restaurantId: string,
   payload: WebPushPayload,
   opts?: { concurrency?: number; maxTargets?: number }
-): Promise<{ sent: number; cleaned: number; skipped: number }> {
+): Promise<WebPushBulkResult> {
+  const empty = { sent: 0, cleaned: 0, skipped: 0, failed: 0, lookupFailed: false, notConfigured: false };
   if (!userIds.length) {
-    return { sent: 0, cleaned: 0, skipped: 0 };
+    return empty;
   }
 
   const maxTargets = opts?.maxTargets ?? DEFAULT_MAX_TARGETS;
@@ -220,7 +234,7 @@ export async function sendWebPushToUsers(
   const vapidConfig = getVapidConfig();
   if (!vapidConfig) {
     console.log('Web push: VAPID keys not configured, skipping');
-    return { sent: 0, cleaned: 0, skipped };
+    return { ...empty, skipped, notConfigured: true };
   }
 
   // Single lookup for every target's subscriptions, instead of one SELECT per user.
@@ -230,8 +244,12 @@ export async function sendWebPushToUsers(
     .eq('restaurant_id', restaurantId)
     .in('user_id', targetIds);
 
-  if (error || !subscriptions?.length) {
-    return { sent: 0, cleaned: 0, skipped };
+  if (error) {
+    console.error(`Web push: subscription lookup failed for restaurant ${restaurantId}: ${error.message}`);
+    return { ...empty, skipped, lookupFailed: true };
+  }
+  if (!subscriptions?.length) {
+    return { ...empty, skipped };
   }
 
   // Import web-push library and configure VAPID once for the whole batch.
@@ -239,6 +257,7 @@ export async function sendWebPushToUsers(
   webpush.setVapidDetails(vapidConfig.subject, vapidConfig.publicKey, vapidConfig.privateKey);
 
   let sent = 0;
+  let failed = 0;
   const staleIds: string[] = [];
 
   await runBounded(
@@ -246,7 +265,8 @@ export async function sendWebPushToUsers(
     async (sub) => {
       const result = await sendToSubscription(webpush, sub, payload);
       if (result.sent) sent++;
-      if (result.stale) staleIds.push(sub.id);
+      else if (result.stale) staleIds.push(sub.id);
+      else failed++;
     },
     opts?.concurrency
   );
@@ -258,5 +278,5 @@ export async function sendWebPushToUsers(
   }
 
   console.log(`Web push: sent ${sent}/${subscriptions.length} to ${targetIds.length} target user(s)`);
-  return { sent, cleaned: staleIds.length, skipped };
+  return { ...empty, sent, cleaned: staleIds.length, skipped, failed };
 }

@@ -27,6 +27,8 @@ const RESOLVER_TYPES: ResolverNotificationType[] = [
   'bank_reauth_required',
   'shift_trade_reminder',
   'shift_trade_unclaimed',
+  'late_clock_in',
+  'missed_clock_out',
 ];
 
 // Compile-time guard: every catalog key must be assignable to the resolver's
@@ -38,8 +40,8 @@ function assertNotificationTypeAssignable(_key: NotificationType): ResolverNotif
 void assertNotificationTypeAssignable;
 
 describe('NOTIFICATION_TYPES catalog', () => {
-  it('has exactly 19 rows', () => {
-    expect(NOTIFICATION_TYPES).toHaveLength(19);
+  it('has exactly 21 rows', () => {
+    expect(NOTIFICATION_TYPES).toHaveLength(21);
   });
 
   it('has no duplicate keys', () => {
@@ -54,7 +56,7 @@ describe('NOTIFICATION_TYPES catalog', () => {
   });
 
   it('every row has a non-empty label and a known group', () => {
-    const validGroups = new Set(['Scheduling', 'Trades', 'Time off', 'Access', 'Banking']);
+    const validGroups = new Set(['Scheduling', 'Trades', 'Time off', 'Access', 'Banking', 'Time clock']);
     for (const t of NOTIFICATION_TYPES) {
       expect(t.label.length).toBeGreaterThan(0);
       expect(validGroups.has(t.group)).toBe(true);
@@ -100,6 +102,13 @@ describe('NOTIFICATION_TYPES catalog', () => {
       group: 'Trades',
       channels: ['email', 'push'],
     });
+  });
+
+  it('the Time clock group holds the two punch reminder types', () => {
+    expect(NOTIFICATION_TYPES.filter((t) => t.group === 'Time clock')).toEqual([
+      { key: 'late_clock_in', label: 'Late clock-in', group: 'Time clock', channels: ['email', 'push'] },
+      { key: 'missed_clock_out', label: 'Missed clock-out', group: 'Time clock', channels: ['email', 'push'] },
+    ]);
   });
 
   it('does NOT include weekly_brief (the feature is deleted)', () => {

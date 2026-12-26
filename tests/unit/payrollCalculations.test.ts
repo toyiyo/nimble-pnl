@@ -13,6 +13,7 @@ import {
   type ManualPayment,
   type WorkPeriod,
 } from '@/utils/payrollCalculations';
+import { DEFAULT_OVERTIME_RULES } from '@/lib/overtimeCalculations';
 import type { TimePunch } from '@/types/timeTracking';
 import type { Employee } from '@/types/scheduling';
 
@@ -1309,11 +1310,7 @@ describe('calculateEmployeePay — tip part of the OT rate (FLSA regular-rate me
     id: `${type}-${iso}`, restaurant_id: 'rest-1', employee_id: 'emp-1',
     punch_type: type, punch_time: iso, created_at: iso, updated_at: iso,
   } as unknown as TimePunch);
-  const tipsInRate = {
-    weeklyThresholdHours: 40, weeklyOtMultiplier: 1.5,
-    dailyThresholdHours: null, dailyOtMultiplier: 1.5,
-    dailyDoubleThresholdHours: null, dailyDoubleMultiplier: 2, excludeTipsFromOtRate: false,
-  };
+  const tipsInRate = { ...DEFAULT_OVERTIME_RULES, excludeTipsFromOtRate: false };
 
   it('pays the tips in full and only the half-time premium on the tip part of OT', () => {
     // Mon 2024-01-01 to Fri 2024-01-05: 5 x 9 h = 45 h in one week, so 5 h weekly OT.

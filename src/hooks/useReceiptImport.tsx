@@ -3,6 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import type { Json, TablesInsert } from '@/integrations/supabase/types';
+import type { LinkedExpense } from '@/lib/receiptExpense';
 import { WEIGHT_UNITS, VOLUME_UNITS } from '@/lib/enhancedUnitConversion';
 import { calculateImportedTotal, calculateUnitPrice, resolveLineItemBarcode, resolveBarcodeWriteBack } from '@/utils/receiptImportUtils';
 import { sha256Hex } from '@/lib/fileHash';
@@ -47,6 +48,9 @@ export interface ReceiptImport {
   processed_by: string | null;
   purchase_date: string | null;
   file_hash: string | null;
+  pending_outflow_id?: string | null;
+  // Embedded expense row. It is null when the receipt has no linked expense.
+  pending_outflow?: LinkedExpense | null;
 }
 
 export type UploadResult =
@@ -117,7 +121,8 @@ const normalizeUnit = (unit: string | null | undefined): string => {
 };
 
 const RECEIPT_IMPORT_COLUMNS =
-  'id, restaurant_id, vendor_name, supplier_id, raw_file_url, file_name, file_size, processed_at, status, total_amount, imported_total, raw_ocr_data, created_at, updated_at, processed_by, purchase_date, file_hash';
+  'id, restaurant_id, vendor_name, supplier_id, raw_file_url, file_name, file_size, processed_at, status, total_amount, imported_total, raw_ocr_data, created_at, updated_at, processed_by, purchase_date, file_hash, pending_outflow_id, ' +
+  'pending_outflow:pending_outflows!pending_outflow_id(id, amount, status)';
 
 export const useReceiptImport = () => {
   const [isUploading, setIsUploading] = useState(false);
@@ -588,7 +593,12 @@ export const useReceiptImport = () => {
     return true;
   };
 
-  const bulkImportLineItems = async (receiptId: string) => {
+  /**
+   * Imports the mapped line items to inventory and shows one result toast.
+   * Returns true for a full import, 'partial' when items were skipped or the
+   * receipt status did not save (the toast is a warning), and false on failure.
+   */
+  const bulkImportLineItems = async (receiptId: string): Promise<boolean | 'partial'> => {
     if (!selectedRestaurant?.restaurant_id) {
       toast({
         title: "Error",
@@ -883,7 +893,7 @@ export const useReceiptImport = () => {
           description: "Items were imported but receipt status failed to update. Please verify.",
           variant: "destructive",
         });
-        return true;
+        return 'partial';
       }
 
       toast({
@@ -894,7 +904,7 @@ export const useReceiptImport = () => {
         variant: skippedCount > 0 ? "destructive" : "default",
       });
 
-      return true;
+      return skippedCount > 0 ? 'partial' : true;
     } catch (error) {
       console.error('Error during bulk import:', error);
       toast({

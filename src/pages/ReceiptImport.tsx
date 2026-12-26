@@ -196,7 +196,7 @@ export const ReceiptImport = () => {
         <div className="space-y-4">
           <Button
             variant="outline"
-            onClick={() => setActiveReceiptId(null)}
+            onClick={handleImportComplete}
             className="flex items-center gap-2"
             aria-label="Navigate back to receipt list"
           >

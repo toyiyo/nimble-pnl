@@ -23,7 +23,7 @@ export const useCurrentEmployee = (restaurantId: string | null) => {
         .eq('user_id', user.id)
         .eq('restaurant_id', restaurantId)
         .eq('status', 'active')
-        .single();
+        .maybeSingle();
 
       if (error) {
         // If no employee found, that's ok (user might be manager/owner only)

@@ -9,6 +9,7 @@ import {
   Banknote,
   CalendarClock,
   CalendarDays,
+  Clock,
   KeyRound,
   Mail,
   Smartphone,
@@ -27,11 +28,12 @@ interface NotificationChannelMatrixProps {
   restaurantId: string;
 }
 
-const GROUP_ORDER: NotificationGroup[] = ['Scheduling', 'Trades', 'Time off', 'Access', 'Banking'];
+const GROUP_ORDER: NotificationGroup[] = ['Scheduling', 'Trades', 'Time off', 'Time clock', 'Access', 'Banking'];
 const GROUP_ICON: Record<NotificationGroup, LucideIcon> = {
   Scheduling: CalendarDays,
   Trades: ArrowLeftRight,
   'Time off': CalendarClock,
+  'Time clock': Clock,
   Access: KeyRound,
   Banking: Banknote,
 };

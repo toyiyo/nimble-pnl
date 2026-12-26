@@ -43,6 +43,7 @@ import {
 } from './mcpScheduleWritePreview.ts';
 import type { ShiftChangeRecipient, ShiftChangeRole } from './shiftChangedNotification.ts';
 import { findShiftWarnings } from './shiftWarnings.ts';
+import { sendWithdrawnNotices, type TradeNotice } from './mcpTradeNotices.ts';
 import { isScheduleWriteTool, type ScheduleWriteToolName } from './mcpScheduleWriteToolDefs.ts';
 import { hasPayRatesCapability, hasPosSalesCapability } from './tools-registry.ts';
 
@@ -187,7 +188,7 @@ export interface PreviewContext {
   now: Date;
 }
 
-interface ShiftSide {
+export interface ShiftSide {
   employee_id: string;
   start_time: string;
   end_time: string;
@@ -197,7 +198,7 @@ interface ShiftSide {
 }
 
 /** Checks the args and gives the shift after the change. */
-function resolveAfter(shift: ShiftSide, args: Record<string, unknown>, tz: string): ShiftSide {
+export function resolveAfter(shift: ShiftSide, args: Record<string, unknown>, tz: string): ShiftSide {
   const change = changeArgsOf(args);
   if (Object.keys(change).length === 0) fail('INVALID_ARGUMENTS', 'Give at least one field to change.');
   const time = (key: 'start' | 'end', current: string): string => {
@@ -244,7 +245,7 @@ function resolveCreate(args: Record<string, unknown>, tz: string): ShiftSide {
   return resolveAfter(blank, args, tz);
 }
 
-interface EmployeeInfo {
+export interface EmployeeInfo {
   id: string;
   name: string;
   date_of_birth: string | null;
@@ -252,7 +253,7 @@ interface EmployeeInfo {
   is_active: boolean;
 }
 
-async function loadEmployees(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, EmployeeInfo>> {
+export async function loadEmployees(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, EmployeeInfo>> {
   const res = await supabase
     .from(EMPLOYEE_LABOR_SOURCE)
     .select('id, name, date_of_birth, is_minor, is_active')
@@ -272,7 +273,7 @@ function requireActive(employees: Map<string, EmployeeInfo>, employeeId: string)
 const isSide = (s: ShiftSide | null): s is ShiftSide => s !== null;
 
 /** The distinct (employee, restaurant week) pairs of the sides. */
-function weeksOf(sides: ShiftSide[], tz: string): { employeeId: string; weekStart: string }[] {
+export function weeksOf(sides: ShiftSide[], tz: string): { employeeId: string; weekStart: string }[] {
   const byKey = new Map<string, { employeeId: string; weekStart: string }>();
   for (const s of sides) {
     const weekStart = weekStartDateStr(toBusinessDay(s.start_time, tz));
@@ -324,7 +325,7 @@ async function loadShiftsInRanges<T extends { id: string; start_time: string }>(
  * The shifts of the employees from 8 days before to 8 days after each change
  * time: the week plus neighbors. Changes far apart give separate reads.
  */
-function loadWindowShifts(
+export function loadWindowShifts(
   supabase: Client,
   restaurantId: string,
   employeeIds: string[],
@@ -340,7 +341,7 @@ function loadWindowShifts(
   );
 }
 
-interface Slot {
+export interface Slot {
   employee_id: string;
   start_time: string;
   end_time: string;
@@ -365,9 +366,9 @@ async function runPool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T
 
 /**
  * The time-off and availability conflicts of each slot. Duplicate slots run once,
- * and at most `RPC_LIMIT` RPCs run at one time (D6).
+ * and at most `RPC_LIMIT` RPCs run at one time (D6). The web tools use it too.
  */
-async function rpcConflicts(supabase: Client, restaurantId: string, slots: Slot[]) {
+export async function rpcConflicts(supabase: Client, restaurantId: string, slots: Slot[]) {
   const keyOf = (s: Slot) => JSON.stringify([s.employee_id, s.start_time, s.end_time]);
   const unique = [...new Map(slots.map((s) => [keyOf(s), s])).values()];
   const tasks = unique.flatMap((s) => [
@@ -413,7 +414,7 @@ async function rpcConflicts(supabase: Client, restaurantId: string, slots: Slot[
 }
 
 /** Overlap, short rest, and weekly hours of the target shift in one shift set. */
-function shiftSetConflicts(
+export function shiftSetConflicts(
   set: (HourShift & { id: string })[],
   shiftId: string,
   employees: Map<string, EmployeeInfo>,
@@ -437,7 +438,7 @@ function shiftSetConflicts(
 }
 
 /** The open or pending trades of the shifts, in one read. */
-async function loadOpenTrades(supabase: Client, restaurantId: string, shiftIds: string[]) {
+export async function loadOpenTrades(supabase: Client, restaurantId: string, shiftIds: string[]) {
   if (shiftIds.length === 0) return [];
   const res = await supabase
     .from('shift_trades')
@@ -464,7 +465,7 @@ export interface Hidden {
 }
 
 /** One changed shift for the labor: its state before and after all the changes. */
-interface LaborChange {
+export interface LaborChange {
   id: string;
   before: ShiftSide | null;
   after: ShiftSide | null;
@@ -473,7 +474,7 @@ interface LaborChange {
 }
 
 /** The labor change of each touched day (D7), behind `view:pay_rates` and `view:pos_sales`. */
-async function loadLabor(supabase: Client, ctx: PreviewContext, changed: LaborChange[]): Promise<LaborDeltaDay[] | Hidden> {
+export async function loadLabor(supabase: Client, ctx: PreviewContext, changed: LaborChange[]): Promise<LaborDeltaDay[] | Hidden> {
   const { restaurantId, tz, now } = ctx;
   const [payRates, posSales] = await Promise.all([
     hasPayRatesCapability(restaurantId, supabase),
@@ -572,7 +573,7 @@ export interface ShiftWritePreview {
   labor: LaborDeltaDay[] | Hidden;
 }
 
-function previewSide(s: ShiftSide, tz: string, employees: Map<string, EmployeeInfo>): PreviewSide {
+export function previewSide(s: ShiftSide, tz: string, employees: Map<string, EmployeeInfo>): PreviewSide {
   return {
     employee: { id: s.employee_id, name: employees.get(s.employee_id)?.name ?? null },
     start: showTime(s.start_time, tz),
@@ -633,17 +634,21 @@ async function buildCreatePreview(
   };
 }
 
+/** The text of an `open_trade` conflict. A change of employee cancels the trade (trade gaps D4, D9). */
+export function tradeDetail(t: { id: string; status: string }, change: 'delete' | 'move' | 'keep'): string {
+  if (change === 'delete') return `the delete also deletes the ${t.status} trade ${t.id}`;
+  if (change === 'move') return `the ${t.status} trade ${t.id} is cancelled: the shift moves to another employee`;
+  return `the ${t.status} trade ${t.id} stays with the current holder`;
+}
+
 /** The `open_trade` conflict of a trade. It is after-only, so it shows `new: true` (D6). */
-function tradeConflict(t: { id: string; status: string }, holderId: string, shiftId: string, isDelete: boolean): ShiftConflict {
-  return {
-    type: 'open_trade',
-    employee_id: holderId,
-    other_id: t.id,
-    shift_id: shiftId,
-    detail: isDelete
-      ? `the delete also deletes the ${t.status} trade ${t.id}`
-      : `the ${t.status} trade ${t.id} stays with the current holder`,
-  };
+function tradeConflict(
+  t: { id: string; status: string },
+  holderId: string,
+  shiftId: string,
+  change: 'delete' | 'move' | 'keep',
+): ShiftConflict {
+  return { type: 'open_trade', employee_id: holderId, other_id: t.id, shift_id: shiftId, detail: tradeDetail(t, change) };
 }
 
 interface StepConflictsInput {
@@ -663,6 +668,7 @@ interface StepConflictsInput {
 function stepConflicts(input: StepConflictsInput): MarkedConflict[] {
   const { setBefore, setAfter, before, after, shiftId, trades, isDelete, employees, rpcFor, tz } = input;
   const weeks = weeksOf([before, after].filter(isSide), tz);
+  const tradeChange = isDelete ? 'delete' : after && before && after.employee_id !== before.employee_id ? 'move' : 'keep';
   // A create has no before side, but its week has hours before it. Compare against them.
   const conflictsBefore = [
     ...shiftSetConflicts(setBefore, shiftId, employees, weeks, tz),
@@ -671,7 +677,7 @@ function stepConflicts(input: StepConflictsInput): MarkedConflict[] {
   const conflictsAfter = [
     ...shiftSetConflicts(setAfter, shiftId, employees, weeks, tz),
     ...(after ? rpcFor(after, shiftId) : []),
-    ...(before ? trades.map((t) => tradeConflict(t, before.employee_id, shiftId, isDelete)) : []),
+    ...(before ? trades.map((t) => tradeConflict(t, before.employee_id, shiftId, tradeChange)) : []),
   ];
   return diffConflicts(conflictsBefore, conflictsAfter);
 }
@@ -802,7 +808,7 @@ interface SimStep {
   setsEmployee: boolean;
 }
 
-const sideOf = (r: ShiftForWrite): ShiftSide => ({
+export const sideOf = (r: ShiftForWrite): ShiftSide => ({
   employee_id: r.employee_id,
   start_time: r.start_time,
   end_time: r.end_time,
@@ -837,7 +843,7 @@ function applyChanges(list: Record<string, unknown>[], originals: Map<string, Sh
 }
 
 /** Reads the target shifts in one read. A missing or cross-restaurant id gives `SHIFT_NOT_FOUND`. */
-async function loadTargets(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, ShiftForWrite>> {
+export async function loadTargets(supabase: Client, restaurantId: string, ids: string[]): Promise<Map<string, ShiftForWrite>> {
   if (ids.length === 0) return new Map();
   const res = await supabase.from('shifts').select(SHIFT_WRITE_COLUMNS).eq('restaurant_id', restaurantId).in('id', ids);
   const rows = must<ShiftForWrite[] | null>(res, 'target shifts') ?? [];
@@ -944,6 +950,11 @@ export interface ShiftWriteResult {
    * nobody was reached and the manager must tell them directly.
    */
   notification: { status: NotifyStatus; notified: NotifiedEmployee[]; note?: string };
+  /**
+   * Trade gaps D4: the `withdrawn` notices of the trades that the change of
+   * employee cancelled. Absent when the write found no trade to cancel.
+   */
+  trade_notices?: TradeNotice[];
 }
 
 const NO_CHANNEL_NOTE =
@@ -1099,6 +1110,7 @@ export async function confirmShiftWrite(
 
   let row: { employee_id: string; is_published: boolean } | undefined;
   let beforeEmployeeId: string;
+  let tradeIds: string[] = [];
   if (tool === 'update_shift') {
     const shift = await loadShiftForWrite(supabase, restaurantId, shiftId);
     // A newer row than the preview: give STALE_PREVIEW before the checks against it.
@@ -1108,6 +1120,10 @@ export async function confirmShiftWrite(
     const after = resolveAfter(shift, args, tz);
     if (args.employee_id !== undefined) {
       requireActive(await loadEmployees(supabase, restaurantId, [after.employee_id]), after.employee_id);
+    }
+    // D4: the trades that a change of employee cancels. Read before the write.
+    if (after.employee_id !== shift.employee_id) {
+      tradeIds = (await loadOpenTrades(supabase, restaurantId, [shiftId])).map((t) => t.id);
     }
     const values: Record<string, unknown> = {};
     for (const key of Object.keys(changeArgsOf(args)) as (typeof CHANGE_FIELDS)[number][]) {
@@ -1136,6 +1152,8 @@ export async function confirmShiftWrite(
   if (!row) return triageZeroRows(supabase, restaurantId, shiftId, u);
 
   const committed = row;
+  // The write is done. sendWithdrawnNotices never throws.
+  const tradeNotices = tradeIds.length > 0 ? await sendWithdrawnNotices(supabase, restaurantId, tradeIds) : null;
   const recipients = previewRecipients({
     published: committed.is_published,
     notify,
@@ -1151,6 +1169,7 @@ export async function confirmShiftWrite(
       status === 'partial' ? { status, notified, note: PARTIAL_NOTE }
         : status === 'no_channel' ? { status, notified, note: NO_CHANNEL_NOTE }
           : { status, notified },
+    ...(tradeNotices ? { trade_notices: tradeNotices } : {}),
   });
   if (recipients.length === 0) {
     return done(notifyStatusWithoutCall({ published: committed.is_published, notify }), []);

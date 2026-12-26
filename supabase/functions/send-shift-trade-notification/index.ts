@@ -9,6 +9,12 @@ import { resolveCreatedTradeEmailRecipients, type DirectedTarget } from '../_sha
 import { resolveChannels, type SupabaseLike } from '../_shared/resolveChannels.ts';
 import { TRADE_ACTION_TYPE } from '../_shared/notificationActionTypes.ts';
 import { tentativeEmailBlock, tentativePushBody } from '../_shared/draftTradeNote.ts';
+import {
+  buildWithdrawnNotice,
+  checkWithdrawnTrade,
+  type WithdrawnCancelReason,
+  type WithdrawnNotice,
+} from '../_shared/tradeWithdrawnNotice.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -21,16 +27,21 @@ const EMPLOYEE_SHIFTS_ROUTE = '/employee/shifts';
 
 interface RequestBody {
   tradeId: string;
-  action: 'created' | 'accepted' | 'approved' | 'rejected' | 'cancelled';
+  // `withdrawn`: a manager cancel or a shift reassign cancelled the trade (D7, D4).
+  action: 'created' | 'accepted' | 'approved' | 'rejected' | 'cancelled' | 'withdrawn';
 }
 
-const ACTION_CONTENT: Record<RequestBody['action'], {
+type FixedAction = Exclude<RequestBody['action'], 'withdrawn'>;
+
+interface EmailContent {
   subject: (employeeName?: string) => string;
   heading: string;
   statusColor: string;
   statusText: string;
   message: (employeeName?: string, shiftDetails?: string) => string;
-}> = {
+}
+
+const ACTION_CONTENT: Record<FixedAction, EmailContent> = {
   created: {
     subject: (employeeName) => `New Shift Trade Available from ${employeeName ?? 'Employee'}`,
     heading: 'New Shift Available for Trade',
@@ -71,7 +82,7 @@ const ACTION_CONTENT: Record<RequestBody['action'], {
 const buildEmails = async (
   supabase: SupabaseClient,
   restaurantId: string,
-  action: RequestBody['action'],
+  action: FixedAction,
   offeredByEmployeeEmail?: string,
   acceptedByEmployeeEmail?: string,
   directedTarget: DirectedTarget | null = null
@@ -149,8 +160,18 @@ const escapeHtml = (str: string): string => {
     .replace(/'/g, '&#039;');
 };
 
+// Wraps a withdrawn notice in the email content shape. The message is plain
+// text, so escape it here: generateEmailHtml inserts message() as HTML.
+const withdrawnEmailContent = (notice: WithdrawnNotice): EmailContent => ({
+  subject: () => notice.subject,
+  heading: notice.heading,
+  statusColor: notice.statusColor,
+  statusText: notice.statusText,
+  message: () => escapeHtml(notice.message),
+});
+
 const generateEmailHtml = (
-  content: typeof ACTION_CONTENT[keyof typeof ACTION_CONTENT],
+  content: EmailContent,
   employeeName: string,
   shiftDetails: { startTime: string; endTime: string; position: string; isPublished?: boolean | null } | null,
   restaurantName: string,
@@ -334,6 +355,7 @@ const handler = async (req: Request): Promise<Response> => {
       .select(`
         *,
         offered_shift:shifts!offered_shift_id(
+          employee_id,
           start_time,
           end_time,
           position,
@@ -383,6 +405,19 @@ const handler = async (req: Request): Promise<Response> => {
         JSON.stringify({ error: 'Forbidden' }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
+    }
+
+    // A `withdrawn` notice is true only for a trade that a manager or a shift
+    // reassign cancelled. Refuse any other trade, so a co-worker who can read an
+    // open trade cannot send a false "a manager removed your trade" message.
+    if (action === 'withdrawn') {
+      const refusal = checkWithdrawnTrade(trade);
+      if (refusal) {
+        return new Response(
+          JSON.stringify({ error: refusal.error }),
+          { status: refusal.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
     }
 
     // Independent per-channel gating (email/push may be toggled separately).
@@ -471,10 +506,31 @@ const handler = async (req: Request): Promise<Response> => {
       ? emailByEmployeeId.get(trade.accepted_by_employee_id)
       : undefined;
 
+    // A `withdrawn` notice has its own text for each participant (D7, D4).
+    // The offerer and the accepter can read different text when a manager
+    // gave the shift to the accepter.
+    const withdrawnFor = (recipient: 'offerer' | 'accepter'): WithdrawnNotice =>
+      buildWithdrawnNotice({
+        cancelReason: trade.cancel_reason as WithdrawnCancelReason,
+        recipient,
+        shiftLabel: shift?.position ?? undefined,
+        accepterName: acceptedByName,
+        accepterHasShift:
+          !!trade.accepted_by_employee_id && shift?.employee_id === trade.accepted_by_employee_id,
+        managerNote: trade.manager_note,
+      });
+
+    // Get appropriate content for action — used by both the email below AND the push block
+    // further down, so it's computed unconditionally (recipients being empty must not skip
+    // the push channel, e.g. a directed trade whose target has no email on file).
+    const content = action === 'withdrawn' ? withdrawnEmailContent(withdrawnFor('offerer')) : ACTION_CONTENT[action];
+    const employeeName = action === 'accepted' ? acceptedByName : offeredByName;
+
     // Determine recipients based on action. `admin`, not `supabase`: buildEmails
     // reads `employees.email` for the open-trade broadcast, which the caller's
-    // role cannot select. It runs only after both gates above.
-    const recipients = await buildEmails(
+    // role cannot select. It runs only after both gates above. A `withdrawn`
+    // notice builds its own per-participant list below.
+    const recipients = action === 'withdrawn' ? [] : await buildEmails(
       admin,
       trade.restaurant_id,
       action,
@@ -483,42 +539,55 @@ const handler = async (req: Request): Promise<Response> => {
       directedTarget
     );
 
-    // Get appropriate content for action — used by both the email below AND the push block
-    // further down, so it's computed unconditionally (recipients being empty must not skip
-    // the push channel, e.g. a directed trade whose target has no email on file).
-    const content = ACTION_CONTENT[action];
-    const employeeName = action === 'accepted' ? acceptedByName : offeredByName;
+    // One email job per recipient.
+    const emailJobs: { to: string; subject: string; html: () => string }[] = [];
+    if (action === 'withdrawn') {
+      const seen = new Set<string>();
+      const roles: ['offerer' | 'accepter', string | undefined][] = [
+        ['offerer', offeredByEmail],
+        ['accepter', acceptedByEmail],
+      ];
+      for (const [role, to] of roles) {
+        if (!to || seen.has(to)) continue;
+        seen.add(to);
+        const notice = withdrawnFor(role);
+        emailJobs.push({
+          to,
+          subject: notice.subject,
+          html: () =>
+            generateEmailHtml(withdrawnEmailContent(notice), employeeName, shiftDetails, restaurantName, notice.managerNote),
+        });
+      }
+    } else {
+      let sharedHtml: string | undefined;
+      const html = () =>
+        (sharedHtml ??= generateEmailHtml(content, employeeName, shiftDetails, restaurantName, trade.manager_note));
+      for (const to of recipients) {
+        emailJobs.push({ to, subject: content.subject(employeeName), html });
+      }
+    }
 
     // Email fan-out counts for the response. No single message id: each recipient
     // gets its own send below.
     let emailSentCount = 0;
     let emailFailedCount = 0;
 
-    if (ch.email && recipients.length > 0) {
-      console.log(`Sending shift trade notification to ${recipients.length} recipients`);
-
-      // Generate email HTML
-      const html = generateEmailHtml(
-        content,
-        employeeName,
-        shiftDetails,
-        restaurantName,
-        trade.manager_note
-      );
+    if (ch.email && emailJobs.length > 0) {
+      console.log(`Sending shift trade notification to ${emailJobs.length} recipients`);
 
       // One send per recipient, paced under Resend's 2/s limit. A single
       // `to: recipients` call puts every address in one shared header, so each
       // recipient reads all the others -- a roster leak on an open trade. Pacing
       // also avoids the 429s a bare loop hits on a large roster.
       const emailResults = await sendPaced(
-        recipients,
-        (to) =>
+        emailJobs,
+        (job) =>
           sendEmailResult(
             resendApiKey,
             'EasyShiftHQ <notifications@easyshifthq.com>',
-            to,
-            content.subject(employeeName),
-            html
+            job.to,
+            job.subject,
+            job.html()
           ),
         { label: `shift-trade-${action} ${tradeId}` }
       );
@@ -600,9 +669,18 @@ const handler = async (req: Request): Promise<Response> => {
       } else if (action === 'cancelled') {
         // Notify the employee who had accepted
         if (trade.accepted_by?.user_id) pushUserIds.push(trade.accepted_by.user_id);
+      } else if (action === 'withdrawn') {
+        // Notify the offerer, and the accepter if one exists (D7).
+        if (trade.offered_by?.user_id) pushUserIds.push(trade.offered_by.user_id);
+        if (trade.accepted_by?.user_id) pushUserIds.push(trade.accepted_by.user_id);
       }
 
       for (const userId of [...new Set(pushUserIds)]) {
+        // A `withdrawn` push uses the notice for this user. The generic FCM
+        // body ("Someone wants to trade a shift with you") is wrong for it.
+        const notice = action === 'withdrawn'
+          ? withdrawnFor(userId === trade.accepted_by?.user_id ? 'accepter' : 'offerer')
+          : null;
         try {
           await fetch(`${supabaseUrl}/functions/v1/send-push-notification`, {
             method: 'POST',
@@ -612,8 +690,8 @@ const handler = async (req: Request): Promise<Response> => {
             },
             body: JSON.stringify({
               user_id: userId,
-              title: 'Shift Trade Request',
-              body: 'Someone wants to trade a shift with you',
+              title: notice ? 'Shift Trade Update' : 'Shift Trade Request',
+              body: notice ? notice.subject : 'Someone wants to trade a shift with you',
               data: { route: EMPLOYEE_SHIFTS_ROUTE },
             }),
           });
@@ -624,7 +702,7 @@ const handler = async (req: Request): Promise<Response> => {
         try {
           await sendWebPushToUser(admin, userId, trade.restaurant_id, {
             title: 'Shift Trade Update',
-            body: tentativePushBody(content.subject(employeeName), shift?.is_published),
+            body: tentativePushBody(notice ? notice.body : content.subject(employeeName), shift?.is_published),
             url: EMPLOYEE_SHIFTS_ROUTE,
             tag: `trade-${action}-${tradeId}`,
           });

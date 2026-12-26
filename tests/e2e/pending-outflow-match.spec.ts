@@ -98,6 +98,10 @@ test.describe('Pending Outflow Match Journal Entry', () => {
     await expect(confirmButton).toBeEnabled();
     await confirmButton.click();
 
+    // The amounts differ, so the dialog shows both and asks first.
+    await expect(dialog.getByText(/the expense is \$99\.95\. the bank transaction is \$100\.00\./i)).toBeVisible();
+    await dialog.getByRole('button', { name: /^match anyway$/i }).click();
+
     // A category is set on the outflow, so confirmMatch runs the categorize
     // RPC and reports the transaction as categorized in its success toast.
     await expect(page.getByText(/expense matched and cleared/i)).toBeVisible({ timeout: 10000 });

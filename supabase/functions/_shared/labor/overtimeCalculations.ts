@@ -126,34 +126,74 @@ export interface OvertimePayResult {
   overtimePay: number;
   doubleTimePay: number;
   totalGrossPay: number;
+  /** Commission part of overtimePay plus doubleTimePay (cents). */
+  commissionOtPremium: number;
+}
+
+interface OtPremium {
+  /** Premium for weekly and daily OT hours (cents). */
+  overtime: number;
+  /** Premium for double-time hours (cents). */
+  doubleTime: number;
+}
+
+/**
+ * FLSA regular-rate method (29 CFR 778.110 and following) for pay that is
+ * paid in full elsewhere, such as tips or commission. The OT hours get only
+ * the extra part of each multiplier: `ratePerHour * hours * (multiplier - 1)`.
+ */
+function calculateOtPremium(
+  hours: OvertimeResult,
+  ratePerHour: number,
+  rules: OvertimeRules
+): OtPremium {
+  const overtime = Math.round(ratePerHour * (
+    hours.weeklyOvertimeHours * (rules.weeklyOtMultiplier - 1)
+    + hours.dailyOvertimeHours * (rules.dailyOtMultiplier - 1)
+  ));
+  const doubleTime = Math.round(
+    ratePerHour * hours.doubleTimeHours * (rules.dailyDoubleMultiplier - 1)
+  );
+  return { overtime, doubleTime };
 }
 
 export function calculateOvertimePay(
   hours: OvertimeResult,
   hourlyRateCents: number,
   totalTipsCents: number,
-  rules: OvertimeRules
+  rules: OvertimeRules,
+  commissionCents = 0
 ): OvertimePayResult {
   const totalHours = hours.regularHours + hours.weeklyOvertimeHours
     + hours.dailyOvertimeHours + hours.doubleTimeHours;
 
-  let otBaseRate = hourlyRateCents;
-  if (!rules.excludeTipsFromOtRate && totalHours > 0 && totalTipsCents > 0) {
-    const tipRatePerHour = totalTipsCents / totalHours;
-    otBaseRate = hourlyRateCents + tipRatePerHour;
-  }
-
+  // The hourly part of each OT bucket gets the full multiplier.
   const regularPay = Math.round(hours.regularHours * hourlyRateCents);
-  const weeklyOtPay = Math.round(hours.weeklyOvertimeHours * otBaseRate * rules.weeklyOtMultiplier);
-  const dailyOtPay = Math.round(hours.dailyOvertimeHours * otBaseRate * rules.dailyOtMultiplier);
-  const doubleTimePay = Math.round(hours.doubleTimeHours * otBaseRate * rules.dailyDoubleMultiplier);
-  const overtimePay = weeklyOtPay + dailyOtPay;
+  const weeklyOtPay = Math.round(hours.weeklyOvertimeHours * hourlyRateCents * rules.weeklyOtMultiplier);
+  const dailyOtPay = Math.round(hours.dailyOvertimeHours * hourlyRateCents * rules.dailyOtMultiplier);
+  const doubleTimePay = Math.round(hours.doubleTimeHours * hourlyRateCents * rules.dailyDoubleMultiplier);
+
+  // Tips are paid in full as tipsOwed, so the tip part gets only the premium.
+  // When excludeTipsFromOtRate is true, tips do not change OT pay.
+  const tipRate = !rules.excludeTipsFromOtRate && totalHours > 0 && totalTipsCents > 0
+    ? totalTipsCents / totalHours
+    : 0;
+  const tipPremium = calculateOtPremium(hours, tipRate, rules);
+
+  // Commission is also paid in full elsewhere. The commission premium ignores
+  // excludeTipsFromOtRate (that flag is for tips).
+  const commissionRate = totalHours > 0 ? commissionCents / totalHours : 0;
+  const commissionPremium = calculateOtPremium(hours, commissionRate, rules);
+
+  const overtimePay = weeklyOtPay + dailyOtPay + tipPremium.overtime + commissionPremium.overtime;
+  const totalDoubleTimePay = doubleTimePay + tipPremium.doubleTime + commissionPremium.doubleTime;
 
   return {
     regularPay,
     overtimePay,
-    doubleTimePay,
-    totalGrossPay: regularPay + overtimePay + doubleTimePay,
+    doubleTimePay: totalDoubleTimePay,
+    totalGrossPay: regularPay + overtimePay + totalDoubleTimePay,
+    commissionOtPremium: commissionPremium.overtime + commissionPremium.doubleTime,
   };
 }
 
@@ -164,6 +204,8 @@ export interface CalculateEmployeeOvertimeInput {
   hourlyRateCents: number;
   totalTipsCents: number;
   adjustments: OvertimeAdjustment[];
+  /** Commission earned in this OT week (cents). Default 0. Exempt employees get no premium. */
+  commissionCents?: number;
 }
 
 export interface EmployeeOvertimeResult {
@@ -190,7 +232,9 @@ export function calculateEmployeeOvertime(
 
   const weeklyResult = calculateWeeklyOvertime(input.dailyHours, rules);
   const adjusted = applyOvertimeAdjustments(weeklyResult, input.adjustments);
-  const pay = calculateOvertimePay(adjusted, input.hourlyRateCents, input.totalTipsCents, rules);
+  const pay = calculateOvertimePay(
+    adjusted, input.hourlyRateCents, input.totalTipsCents, rules, input.commissionCents ?? 0
+  );
 
   return { hours: adjusted, pay };
 }

@@ -21,8 +21,10 @@ vi.mock('@/contexts/RestaurantContext', () => ({
 
 describe('useScheduledLaborCosts', () => {
   const mockRestaurantId = 'restaurant-123';
-  const dateFrom = new Date('2025-01-01T00:00:00Z');
-  const dateTo = new Date('2025-01-07T23:59:59Z'); // 7 days
+  // Day tokens: local midnight of the first and last day, as Scheduling.tsx
+  // passes them. UTC instants would cover 8 local days outside UTC.
+  const dateFrom = new Date(2025, 0, 1);
+  const dateTo = new Date(2025, 0, 7, 23, 59, 59); // 7 days
 
   beforeEach(() => {
     vi.clearAllMocks();

@@ -61,6 +61,13 @@ describe('resolveChannels', () => {
     expect(eq1Result.eq).toHaveBeenCalledWith('notification_type', 'pin_reset');
   });
 
+  it('reads the stored channels for the punch reminder types', async () => {
+    for (const type of ['late_clock_in', 'missed_clock_out'] as const) {
+      const client = makeClient({ email_enabled: false, push_enabled: true });
+      await expect(resolveChannels(client, 'r1', type)).resolves.toEqual({ email: false, push: true });
+    }
+  });
+
   it('resolves for every catalog type without throwing', async () => {
     const client = makeClient({ email_enabled: true, push_enabled: true });
     for (const { key } of NOTIFICATION_TYPES) {

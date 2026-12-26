@@ -7,6 +7,7 @@ import { MIN_REST_HOURS } from './shiftWarnings.ts';
 import { SHIFT_TEMPLATE_TOOL_DEFINITIONS, SHIFT_TEMPLATE_WRITE_TOOLS } from './shiftTemplateToolDefs.ts';
 import { PUBLISH_TOOL_DEFINITIONS, PUBLISH_TOOL_NAMES, PUBLISH_WRITE_TOOL_NAMES } from './publishToolDefinitions.ts';
 import { SCHEDULE_WRITE_TOOL_DEFINITIONS, SCHEDULE_WRITE_TOOL_NAMES } from './mcpScheduleWriteToolDefs.ts';
+import { WEB_WRITE_TOOL_NAMES, webToolsForRole } from './mcpWebToolDefs.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -279,6 +280,11 @@ export function getTools(
             type: 'boolean',
             description: 'Include per-employee cost breakdown (default: false)',
             default: false
+          },
+          include_inactive: {
+            type: 'boolean',
+            description: 'In the employee breakdown, also list inactive employees with 0 hours and 0 cost (default: false)',
+            default: false
           }
         },
         required: ['period']
@@ -483,7 +489,7 @@ export function getTools(
             },
             bank_account_id: {
               type: 'string',
-              description: 'Optional bank account ID to filter by'
+              description: 'Optional bank account ID. It filters only the bank figures, not the sales and costs.'
             }
           },
           required: ['analysis_type', 'start_date', 'end_date']
@@ -491,7 +497,7 @@ export function getTools(
       },
       {
         name: 'get_time_punches',
-        description: `List individual work periods (clock-in/clock-out pairs with computed hours and breaks deducted) for a date range. Shows who worked when, shift by shift. Returns parsed work periods (one row per shift), joined to employee name/position. Manager+owner only. ${PAY_HIDDEN_TOOL_HINT}`,
+        description: `List individual work periods (clock-in/clock-out pairs with computed hours and breaks deducted) for a date range. Shows who worked when, shift by shift. Returns parsed work periods (one row per shift), joined to employee name/position, with the clock-in and clock-out punch ids. Manager+owner only. ${PAY_HIDDEN_TOOL_HINT}`,
         parameters: {
           type: 'object',
           properties: {
@@ -527,6 +533,16 @@ export function getTools(
               type: 'integer',
               description: 'Max rows returned (default 50, max 200)',
               default: 50
+            },
+            include_open: {
+              type: 'boolean',
+              description: 'true: also list in open_shifts each employee who is clocked in now (no clock-out yet), with the hours so far. Only a clock-in inside the period and at most 16 h old counts. For a night shift that started yesterday, use a period that holds yesterday. Default false.',
+              default: false
+            },
+            include_punches: {
+              type: 'boolean',
+              description: 'true: also list in punches each raw punch of the period (newest first, up to limit) with its punch_id, also break punches and a double clock-in. Use these ids for update_time_punch and delete_time_punch. Default false.',
+              default: false
             }
           },
           required: ['period']
@@ -564,7 +580,7 @@ export function getTools(
       },
       {
         name: 'get_tip_summary',
-        description: 'Get tip pooling summary including daily splits, employee tip earnings, and dispute tracking. Shows approved, draft, and archived tip splits.',
+        description: 'Get tip pooling summary including daily splits, employee tip earnings, and dispute tracking. Shows approved, draft, and archived tip splits. eligible_with_hours_not_in_pool lists each tip-eligible employee with hours on a split day (restaurant time zone, field tz) who got no share and has no exclusion reason. It is null, with eligible_with_hours_not_in_pool_note, when the splits cover more than 62 days.',
         parameters: {
           type: 'object',
           properties: {
@@ -664,7 +680,7 @@ export function getTools(
       },
       {
         name: 'get_expense_health',
-        description: 'Get expense health metrics including prime cost %, food cost %, labor cost % with industry benchmarks. Tracks processing fees, uncategorized spend, and cash coverage before payroll.',
+        description: 'Get expense health metrics including prime cost %, food cost %, labor cost % with industry benchmarks. Sales and costs come from the general ledger and equal the income statement. Processing fees, uncategorized spend and cash come from the bank.',
         parameters: {
           type: 'object',
           properties: {
@@ -716,7 +732,7 @@ export function getTools(
       },
       {
         name: 'get_bank_transactions',
-        description: 'Query and analyze bank transactions with filters',
+        description: 'Query and analyze bank transactions with filters. Each transaction has a brands list: the brand (or Shared) of each category in the ledger.',
         parameters: {
           type: 'object',
           properties: {
@@ -761,7 +777,7 @@ export function getTools(
       },
       {
         name: 'get_financial_statement',
-        description: 'Get detailed financial statements including income statement, balance sheet, cash flow statement, or trial balance. The income statement result has a basis object: read it before you compare figures with generate_report or with a page in the app, because the sources differ.',
+        description: 'Get detailed financial statements including income statement, balance sheet, cash flow statement, or trial balance. All figures come from the general ledger and equal the Financial Statements page. Read the basis object and the uncategorized object: uncategorized bank transactions are not in the figures.',
         parameters: {
           type: 'object',
           properties: {
@@ -779,6 +795,10 @@ export function getTools(
               type: 'string',
               format: 'date',
               description: 'End date for the statement (YYYY-MM-DD)'
+            },
+            by_brand: {
+              type: 'boolean',
+              description: 'Only for income_statement. true returns the ledger income statement with one amount for each brand, location or department, plus Shared and Total.'
             }
           },
           required: ['statement_type', 'start_date', 'end_date']
@@ -786,7 +806,7 @@ export function getTools(
       },
       {
         name: 'generate_report',
-        description: 'Generate a financial or operational report in various formats. The monthly_pnl result has a basis object: read it before you compare figures with get_financial_statement or with a page in the app, because the sources differ.',
+        description: 'Generate a financial or operational report in various formats. monthly_pnl, cash_flow and balance_sheet come from the general ledger and equal get_financial_statement. Read their basis object. cash_flow has no daily list: use get_bank_transactions for the bank lines of each day.',
         parameters: {
           type: 'object',
           properties: {
@@ -854,7 +874,7 @@ export function getTools(
       },
       {
         name: 'batch_categorize_transactions',
-        description: 'Categorize a batch of uncategorized bank transactions. With preview:true, it returns the changes and saves nothing. With confirmed:true, it saves the changes. Returns evidence references.',
+        description: 'Categorize a batch of uncategorized bank transactions. With preview:true, it returns the changes and saves nothing. With confirmed:true and the preview_token of that preview, it saves the changes. A changed set or category needs a new preview.',
         parameters: {
           type: 'object',
           properties: {
@@ -876,6 +896,10 @@ export function getTools(
               type: 'boolean',
               description: 'If true, saves the categorization.',
               default: false
+            },
+            preview_token: {
+              type: 'string',
+              description: 'The preview_token of the preview. A confirm needs it.'
             }
           },
           required: ['transaction_ids', 'category_id']
@@ -883,7 +907,7 @@ export function getTools(
       },
       {
         name: 'batch_categorize_pos_sales',
-        description: 'Categorize a batch of uncategorized POS sales items. With preview:true, it returns the changes and saves nothing. With confirmed:true, it saves the changes. Returns evidence references.',
+        description: 'Categorize a batch of uncategorized POS sales items. With preview:true, it returns the changes and saves nothing. With confirmed:true and the preview_token of that preview, it saves the changes. A changed set or category needs a new preview.',
         parameters: {
           type: 'object',
           properties: {
@@ -905,6 +929,10 @@ export function getTools(
               type: 'boolean',
               description: 'If true, saves the categorization.',
               default: false
+            },
+            preview_token: {
+              type: 'string',
+              description: 'The preview_token of the preview. A confirm needs it.'
             }
           },
           required: ['sale_ids', 'category_id']
@@ -912,7 +940,7 @@ export function getTools(
       },
       {
         name: 'create_categorization_rule',
-        description: 'Create a new auto-categorization rule from a pattern. With preview:true, it returns the rule details and saves nothing. With confirmed:true, it creates the rule. Returns evidence references.',
+        description: 'Create a new auto-categorization rule from a pattern. With preview:true, it returns the rule details and saves nothing. With confirmed:true and the preview_token of that preview, it creates the rule.',
         parameters: {
           type: 'object',
           properties: {
@@ -948,6 +976,10 @@ export function getTools(
               type: 'boolean',
               description: 'If true, creates the rule.',
               default: false
+            },
+            preview_token: {
+              type: 'string',
+              description: 'The preview_token of the preview. A confirm needs it.'
             }
           },
           required: ['rule_name', 'pattern_type', 'pattern_value', 'category_id']
@@ -993,6 +1025,9 @@ export function getTools(
   // The shift tools are for every role. The dispatcher gates them on
   // edit:scheduling, so a custom area role with scheduling: manage sees them.
   tools.push(...SCHEDULE_WRITE_TOOL_DEFINITIONS);
+  // The web-only tools (week templates, employees, punches, and more). The
+  // role decides which ones show. The dispatcher checks the gate again.
+  tools.push(...webToolsForRole(userRole));
 
   const visible = tools.filter((tool) => {
     if (options.hasSchedulingOrPayroll === false) {
@@ -1001,6 +1036,10 @@ export function getTools(
     if (options.hasEditScheduling === false && AVAILABILITY_WRITE_TOOLS.includes(tool.name)) return false;
     return true;
   });
+
+  if (userRole === 'collaborator_tax_preparer') {
+    return visible.filter((tool) => tool.name === 'navigate');
+  }
 
   if (userRole === 'collaborator_operations_manager') {
     return visible.filter((tool) => tool.name !== 'get_kpis');
@@ -1024,12 +1063,18 @@ export const WRITE_TOOLS: readonly string[] = [
   ...SHIFT_TEMPLATE_WRITE_TOOLS,
   ...PUBLISH_WRITE_TOOL_NAMES,
   ...SCHEDULE_WRITE_TOOL_NAMES,
+  // mcpWebToolDefs.ts has no runtime imports, so this spread is safe.
+  ...WEB_WRITE_TOOL_NAMES,
 ];
 
 /**
  * Check if user has permission to use a tool
  */
 export function canUseTool(toolName: string, userRole: string): boolean {
+  // The table rules hide the sales and the inventory from this role, so the
+  // tools would report zero (20261226110500_tax_preparer_limits.sql).
+  if (userRole === 'collaborator_tax_preparer') return toolName === 'navigate';
+
   // get_kpis returns revenue, COGS, labor, prime cost, and margin/profitability
   // data — the same P&L surface that collaborator_operations_manager is
   // explicitly excluded from (no view:financial_intelligence, kept off the

@@ -178,36 +178,6 @@ export function restaurantDayBounds(
   return { start, end };
 }
 
-/**
- * "Now" for the labor paths of the AI tools.
- *
- * The labor paths keep the server clock. laborCalculations.ts puts each punch
- * into a day by runtime-local (UTC) fields, so a restaurant-day window would
- * drop the evening clock-ins. See
- * docs/superpowers/specs/2026-09-24-ai-chat-restaurant-today-design.md.
- */
-export function laborServerNow(): Date {
-  return new Date();
-}
-
-/**
- * Return why labor figures must be omitted when the labor window (server
- * clock) and the sales window (restaurant clock) are different days.
- * Return undefined when the two windows agree.
- */
-export function laborWindowMismatchReason(
-  sales: Pick<DateRange, 'startDateStr' | 'endDateStr'>,
-  labor: Pick<DateRange, 'startDateStr' | 'endDateStr'>,
-): string | undefined {
-  if (sales.startDateStr === labor.startDateStr && sales.endDateStr === labor.endDateStr) {
-    return undefined;
-  }
-  return (
-    'Labor cost, prime cost, and profitability figures are omitted for this period. ' +
-    "The labor calculation uses UTC days, and the UTC date is not the restaurant's local date now."
-  );
-}
-
 export interface DateRange {
   startDate: Date;
   endDate: Date;
@@ -236,8 +206,7 @@ export const toLocalYMD = (d: Date): string => {
  * Calculate the date range for a period string.
  *
  * `now` sets "today". For restaurant days, pass
- * `restaurantWallClock(new Date(), timeZone)`. The labor paths pass
- * `laborServerNow()`. The start and end Dates are wall-clock Dates: use
+ * `restaurantWallClock(new Date(), timeZone)`. The start and end Dates are wall-clock Dates: use
  * startDateStr / endDateStr for day filters.
  */
 export function calculateDateRange(

@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Package,
   Plus,
@@ -30,7 +30,13 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import { useAssets } from '@/hooks/useAssets';
-import { useAssetsPendingDepreciation } from '@/hooks/useAssetDepreciation';
+import { useAssetsDueCount } from '@/hooks/useMonthlyEntries';
+import { usePermissions } from '@/hooks/usePermissions';
+import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { DisposalWarnings } from '@/components/assets/DisposalWarnings';
+import { LoansPanel } from '@/components/loans/LoansPanel';
+import { AssetReviewPanel } from '@/components/assets/AssetReviewPanel';
+import { MonthlyEntriesPanel } from '@/components/assets/MonthlyEntriesPanel';
 import {
   AssetList,
   AssetDialog,
@@ -45,6 +51,14 @@ import type { AssetLineItem } from '@/types/assetImport';
 import { FeatureGate } from '@/components/subscription';
 
 type StatusFilter = AssetStatus | 'all';
+
+const VIEWS = [
+  { key: 'equipment', label: 'Equipment' },
+  { key: 'loans', label: 'Loans' },
+  { key: 'monthly', label: 'Monthly entries' },
+  { key: 'review', label: 'Review' },
+] as const;
+type View = (typeof VIEWS)[number]['key'];
 
 interface MetricCardProps {
   readonly title: string;
@@ -89,7 +103,30 @@ function MetricCard({
   );
 }
 
+/** Say "All caught up" only when the count is known. */
+function pendingMetric(count: number | undefined, error: Error | null) {
+  if (count === undefined) {
+    return { value: '-', icon: AlertTriangle, description: error ? 'The count did not load' : 'The count loads now', trend: 'neutral' as const };
+  }
+  if (count === 0) {
+    return { value: 0, icon: CheckCircle, description: 'All caught up', trend: 'positive' as const };
+  }
+  return {
+    value: count, icon: AlertTriangle, description: 'Assets need depreciation', trend: 'warning' as const,
+    className: 'ring-1 ring-amber-200 dark:ring-amber-800',
+  };
+}
+
 export default function Assets() {
+  const [view, setView] = useState<View>('equipment');
+  const { selectedRestaurant } = useRestaurantContext();
+  const restaurantId = selectedRestaurant?.restaurant_id;
+  const { hasCapability } = usePermissions();
+  // Loans, schedules and the review list hold bank data.
+  const canViewBooks = hasCapability('view:transactions');
+  const canEditBooks = hasCapability('edit:transactions');
+  const canEditAssets = canEditBooks && hasCapability('edit:assets');
+
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -122,7 +159,8 @@ export default function Assets() {
     summary,
   } = useAssets({ status: statusFilter === 'all' ? 'all' : statusFilter });
 
-  const { count: pendingDepreciationCount } = useAssetsPendingDepreciation();
+  const { data: pendingDepreciationCount, error: pendingError } = useAssetsDueCount(restaurantId);
+  const pending = pendingMetric(pendingDepreciationCount, pendingError);
 
   // Filter assets by category and search
   const filteredAssets = assets.filter((asset) => {
@@ -236,6 +274,31 @@ export default function Assets() {
         </div>
       </div>
 
+      <Tabs value={view} onValueChange={(next) => setView(next as View)} className="space-y-6">
+      {canViewBooks && (
+        <TabsList className="flex h-auto w-full justify-start overflow-x-auto rounded-none border-b border-border/40 bg-transparent p-0">
+          {VIEWS.map(({ key, label }) => (
+            <TabsTrigger
+              key={key} value={key}
+              className="mr-6 rounded-none border-b-2 border-transparent px-0 py-3 text-[14px] font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
+            >
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      )}
+
+      {restaurantId && canViewBooks && (
+        <>
+          <TabsContent value="loans"><LoansPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditBooks} /></TabsContent>
+          <TabsContent value="monthly"><MonthlyEntriesPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditAssets} /></TabsContent>
+          <TabsContent value="review"><AssetReviewPanel key={restaurantId} restaurantId={restaurantId} canEdit={canEditAssets} /></TabsContent>
+        </>
+      )}
+
+      <TabsContent value="equipment" className="space-y-6">
+      {restaurantId && canViewBooks && <DisposalWarnings restaurantId={restaurantId} canEdit={canEditAssets} />}
+
       {/* Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <MetricCard
@@ -261,11 +324,7 @@ export default function Assets() {
         />
         <MetricCard
           title="Pending Depreciation"
-          value={pendingDepreciationCount}
-          icon={pendingDepreciationCount > 0 ? AlertTriangle : CheckCircle}
-          description={pendingDepreciationCount > 0 ? 'Assets need depreciation' : 'All caught up'}
-          trend={pendingDepreciationCount > 0 ? 'warning' : 'positive'}
-          className={pendingDepreciationCount > 0 ? 'ring-1 ring-amber-200 dark:ring-amber-800' : ''}
+          {...pending}
         />
       </div>
 
@@ -360,6 +419,8 @@ export default function Assets() {
           </div>
         </CardContent>
       </Card>
+      </TabsContent>
+      </Tabs>
 
       {/* Dialogs */}
       <AssetDialog
@@ -379,7 +440,7 @@ export default function Assets() {
           setIsDepreciationOpen(open);
           if (!open) setDepreciationAsset(null);
         }}
-        asset={depreciationAsset}
+        asset={assets.find((a) => a.id === depreciationAsset?.id) ?? depreciationAsset}
       />
 
       <AssetDisposeDialog

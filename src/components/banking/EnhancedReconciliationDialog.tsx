@@ -1,523 +1,400 @@
-import { useState, useMemo } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Checkbox } from "@/components/ui/checkbox";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
-import { DatePicker } from "@/components/ui/date-picker";
-import { useBankTransactions, BankTransaction } from "@/hooks/useBankTransactions";
-import { useRestaurantContext } from "@/contexts/RestaurantContext";
-import { useConnectedBanks } from "@/hooks/useConnectedBanks";
-import { useOpeningBalance } from "@/hooks/useOpeningBalance";
-import { useReconcileTransactions } from "@/hooks/useReconcileTransactions";
-import { format } from "date-fns";
-import { CheckCircle2, AlertCircle, Loader2, FileText } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { formatDateInTimezone } from "@/lib/timezone";
-import { safeTz } from '@/lib/restaurantClock';
-import { toast } from "sonner";
+import { useCallback, useEffect, useState } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { DatePicker } from '@/components/ui/date-picker';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { ReconciliationLineList } from '@/components/banking/ReconciliationLineList';
+
+import { AlertTriangle, CheckCircle2, Loader2, Scale } from 'lucide-react';
+
+import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { useChartOfAccounts } from '@/hooks/useChartOfAccounts';
+import { usePermissions } from '@/hooks/usePermissions';
+import { useRestaurantClock } from '@/hooks/useRestaurantClock';
+import {
+  useBankPostingRoles, useReconciliation, useReconciliationAccounts, useReconciliationMutations,
+} from '@/hooks/useBankReconciliations';
+
+import type { BankPostingRole, ReconciliationAccount, ReconciliationDetail } from '@/hooks/useBankReconciliations';
+
+import { formatDateOnly, parseDateOnly, toDateOnlyString } from '@/lib/dateOnly';
+import { parseAmount } from '@/lib/parseAmount';
+import { cn, formatCurrency } from '@/lib/utils';
 
 interface EnhancedReconciliationDialogProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-type ReconciliationStep = 'setup' | 'matching' | 'complete';
+const LABEL = 'text-[12px] font-medium text-muted-foreground uppercase tracking-wider';
+const INPUT = 'h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg focus-visible:ring-1 focus-visible:ring-border';
+const PRIMARY = 'h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium';
+const GHOST = 'h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground';
 
-export function EnhancedReconciliationDialog({ isOpen, onClose }: EnhancedReconciliationDialogProps) {
-  const { selectedRestaurant } = useRestaurantContext();
-  
-  // Step state
-  const [step, setStep] = useState<ReconciliationStep>('setup');
-  
-  // Setup form state
-  const [selectedAccountBalanceId, setSelectedAccountBalanceId] = useState<string>("");
-  const [endingDate, setEndingDate] = useState<Date>();
-  const [endingBalance, setEndingBalance] = useState("");
-  const [interestEarned, setInterestEarned] = useState("0.00");
-  const [serviceCharges, setServiceCharges] = useState("0.00");
-  
-  // Matching state
-  const [selectedTransactions, setSelectedTransactions] = useState<Set<string>>(new Set());
-
-  // Fetch connected bank accounts
-  const { data: connectedBanks } = useConnectedBanks(selectedRestaurant?.restaurant_id, isOpen);
-  
-  // Flatten all bank account balances from all connected banks
-  const bankAccountBalances = useMemo(() => {
-    if (!connectedBanks) return [];
-    
-    return connectedBanks.flatMap(bank => 
-      (bank.bank_account_balances || []).map(balance => ({
-        id: balance.id,
-        connectedBankId: bank.id,
-        institutionName: bank.institution_name,
-        accountName: balance.account_name,
-        accountMask: balance.account_mask,
-      }))
-    );
-  }, [connectedBanks]);
-  
-  // Get the selected account balance details
-  const selectedAccount = useMemo(() => {
-    return bankAccountBalances.find(acc => acc.id === selectedAccountBalanceId);
-  }, [bankAccountBalances, selectedAccountBalanceId]);
-
-  // Fetch categorized (but not yet reconciled) transactions
-  const { transactions: categorizedTransactions = [] } = useBankTransactions('categorized', { autoLoadAll: true });
-  
-  // Filter transactions for selected account and before ending date
-  const eligibleTransactions = useMemo(() => {
-    if (!categorizedTransactions || !selectedAccountBalanceId || !selectedAccount || !endingDate) {
-      if (import.meta.env.DEV) {
-        console.log('[RECONCILIATION] No data to filter:', { 
-          hasCategorized: !!categorizedTransactions,
-          categorizedCount: categorizedTransactions?.length,
-          hasAccountBalanceId: !!selectedAccountBalanceId,
-          hasSelectedAccount: !!selectedAccount,
-          hasEndingDate: !!endingDate 
-        });
-      }
-      return [];
-    }
-    
-    const timezone = safeTz(selectedRestaurant?.restaurant?.timezone);
-    const endingDateStr = formatDateInTimezone(endingDate, timezone, 'yyyy-MM-dd');
-    
-    if (import.meta.env.DEV) {
-      console.log('[RECONCILIATION] Filtering transactions:', {
-        totalCategorized: categorizedTransactions.length,
-        selectedAccountBalanceId,
-        connectedBankId: selectedAccount.connectedBankId,
-        endingDate: endingDate.toISOString(),
-        endingDateStr,
-        timezone,
-        sampleTransaction: categorizedTransactions[0],
-      });
-    }
-    
-    const filtered = categorizedTransactions.filter(t => {
-      const matchesBank = t.connected_bank_id === selectedAccount.connectedBankId;
-      const notReconciled = !t.is_reconciled;
-      const txnDateStr = formatDateInTimezone(t.transaction_date, timezone, 'yyyy-MM-dd');
-      const beforeDate = txnDateStr <= endingDateStr;
-      
-      if (!matchesBank || !notReconciled || !beforeDate) {
-        if (import.meta.env.DEV) {
-          console.log('[RECONCILIATION] Transaction filtered out:', {
-            id: t.id,
-            description: t.description,
-            connected_bank_id: t.connected_bank_id,
-            selectedConnectedBankId: selectedAccount.connectedBankId,
-            matchesBank,
-            is_reconciled: t.is_reconciled,
-            notReconciled,
-            transaction_date: t.transaction_date,
-            txnDateStr,
-            endingDateStr,
-            beforeDate
-          });
-        }
-      }
-      
-      return matchesBank && notReconciled && beforeDate;
-    });
-    
-    if (import.meta.env.DEV) {
-      console.log('[RECONCILIATION] Filtered result:', {
-        eligibleCount: filtered.length,
-        sampleEligible: filtered[0]
-      });
-    }
-    
-    return filtered;
-  }, [categorizedTransactions, selectedAccountBalanceId, selectedAccount, endingDate, selectedRestaurant]);
-
-  // Calculate balances
-  const selectedBalance = useMemo(() => {
-    let total = 0;
-    selectedTransactions.forEach(txnId => {
-      const txn = eligibleTransactions.find(t => t.id === txnId);
-      if (txn) total += Number(txn.amount);
-    });
-    return total;
-  }, [selectedTransactions, eligibleTransactions]);
-
-  const adjustedStatementBalance = useMemo(() => {
-    const ending = parseFloat(endingBalance) || 0;
-    const interest = parseFloat(interestEarned) || 0;
-    const charges = parseFloat(serviceCharges) || 0;
-    return ending + interest - charges;
-  }, [endingBalance, interestEarned, serviceCharges]);
-
-  // Get the last reconciled balance for this account (opening balance)
-  const { data: accountBalance } = useOpeningBalance(
-    selectedAccountBalanceId, 
-    endingDate, 
-    step === 'matching'
+function Warning({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <div role="alert" className="flex items-start gap-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[13px] text-foreground">
+      <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden="true" />
+      <div>{children}</div>
+    </div>
   );
+}
 
-  const openingBalance = accountBalance || 0;
-  const calculatedBalance = openingBalance + selectedBalance;
-  const difference = adjustedStatementBalance - calculatedBalance;
+/** An account whose bank connection is deleted has no bank id. */
+const accountKey = (account: ReconciliationAccount) => account.connected_bank_id ?? account.account_id;
 
-  const handleStartReconciliation = () => {
-    if (!selectedAccountBalanceId || !endingDate || !endingBalance) {
-      toast.error("Please fill in all required fields");
-      return;
-    }
-    setStep('matching');
-  };
+function accountLabel(account: ReconciliationAccount) {
+  const mask = account.account_mask ? ` ••••${account.account_mask}` : '';
+  return `${account.institution_name}${mask}`;
+}
 
-  const handleToggleTransaction = (txnId: string) => {
-    setSelectedTransactions(prev => {
-      const newSet = new Set(prev);
-      if (newSet.has(txnId)) {
-        newSet.delete(txnId);
-      } else {
-        newSet.add(txnId);
-      }
-      return newSet;
-    });
-  };
+/** The step before the lines: the account and the statement details. */
+function SetupStep({ accounts, detail, onStarted, onClose }: Readonly<{
+  accounts: ReconciliationAccount[];
+  detail: ReconciliationDetail | undefined;
+  onStarted: (id: string) => void;
+  onClose: () => void;
+}>) {
+  const { selectedRestaurant } = useRestaurantContext();
+  const restaurantId = selectedRestaurant?.restaurant_id;
+  const { hasCapability } = usePermissions();
+  const { today } = useRestaurantClock();
+  const { accounts: chart, loading: isChartLoading } = useChartOfAccounts(restaurantId ?? null);
+  const { data: roles, error: rolesError } = useBankPostingRoles(restaurantId);
+  const { start, setPostingRole } = useReconciliationMutations(restaurantId);
 
-  const reconcileTransactionsMutation = useReconcileTransactions();
+  const [selectedKey, setSelectedKey] = useState('');
+  const [date, setDate] = useState<Date | undefined>(() => (detail ? parseDateOnly(detail.statement_date) : undefined));
+  const [balance, setBalance] = useState(() => detail?.end_balance.toFixed(2) ?? '');
+  const [interest, setInterest] = useState(() => (detail?.interest_amount ? detail.interest_amount.toFixed(2) : ''));
+  const [fee, setFee] = useState(() => (detail?.fee_amount ? detail.fee_amount.toFixed(2) : ''));
 
-  const handleFinish = async () => {
-    if (Math.abs(difference) > 0.01) {
-      toast.error("Cannot finish reconciliation. The difference must be $0.00");
-      return;
-    }
+  // The account list can load after this step opens, so do not copy it to state.
+  const account = accounts.find((a) => (detail ? a.account_id === detail.account_id : accountKey(a) === selectedKey));
+  const isCard = account?.is_card ?? false;
+  const balanceValue = parseAmount(balance);
+  const interestValue = interest.trim() === '' ? 0 : parseAmount(interest);
+  const feeValue = fee.trim() === '' ? 0 : parseAmount(fee);
+  const amountsAreValid = balanceValue !== null && interestValue !== null && interestValue >= 0 && feeValue !== null && feeValue >= 0;
 
-    if (!selectedAccountBalanceId || !endingDate) {
-      toast.error("Missing required information");
-      return;
-    }
+  // Interest and fees post to an account that the restaurant selects one time.
+  const missingRoles: BankPostingRole[] = [];
+  if (roles && (interestValue ?? 0) > 0 && !isCard && !roles.bank_interest_income) missingRoles.push('bank_interest_income');
+  if (roles && ((feeValue ?? 0) > 0 || (isCard && (interestValue ?? 0) > 0)) && !roles.bank_fees) missingRoles.push('bank_fees');
+  // Without the roles the form cannot say that an account is missing.
+  const needsRoles = (interestValue ?? 0) > 0 || (feeValue ?? 0) > 0;
+  const canSetRoles = hasCapability('edit:chart_of_accounts');
 
+  const canStart = !!account && !account.problem && !!date && amountsAreValid && missingRoles.length === 0 && (!needsRoles || !!roles) && !start.isPending;
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!canStart || !date) return;
     try {
-      await reconcileTransactionsMutation.mutateAsync({
-        transactionIds: Array.from(selectedTransactions),
-        accountBalanceId: selectedAccountBalanceId,
-        connectedBankId: selectedAccount.connectedBankId,
-        accountName: selectedAccount.accountName,
-        adjustedStatementBalance,
-        endingDate,
-      });
-      
-      setStep('complete');
-    } catch (error) {
-      // Error handling is done in the mutation hook
+      onStarted(await start.mutateAsync({
+        bankId: account.connected_bank_id, accountId: account.account_id, statementDate: toDateOnlyString(date), endBalance: balanceValue!, interest: interestValue!, fee: feeValue!,
+      }));
+    } catch {
+      // The mutation shows the error. The form keeps the typed values.
     }
-  };
-
-  const handleClose = () => {
-    setStep('setup');
-    setSelectedAccountBalanceId("");
-    setEndingDate(undefined);
-    setEndingBalance("");
-    setInterestEarned("0.00");
-    setServiceCharges("0.00");
-    setSelectedTransactions(new Set());
-    onClose();
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => {
-      // Only reset state when dialog is closing (open === false)
-      if (!open) {
-        handleClose();
-      }
-    }}>
-      <DialogContent className="max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
-        <DialogHeader>
-          <DialogTitle>Bank Reconciliation</DialogTitle>
-        </DialogHeader>
-
-        {step === 'setup' && (
-          <div className="space-y-6 overflow-y-auto px-1">
-            <Card>
-              <CardHeader>
-                <CardTitle>Select Account & Enter Statement Details</CardTitle>
-                <CardDescription>
-                  Choose the account you want to reconcile and enter the details from your bank statement
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="account">Bank Account</Label>
-                  <Select value={selectedAccountBalanceId} onValueChange={setSelectedAccountBalanceId}>
-                    <SelectTrigger id="account">
-                      <SelectValue placeholder="Select account to reconcile" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {bankAccountBalances.map(account => (
-                        <SelectItem key={account.id} value={account.id}>
-                          {account.institutionName}
-                          {account.accountName && ` - ${account.accountName}`}
-                          {account.accountMask && ` (••••${account.accountMask})`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <Separator />
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label>Statement Ending Date</Label>
-                    <DatePicker
-                      value={endingDate}
-                      onChange={setEndingDate}
-                      aria-label="Select statement ending date"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="ending-balance">Statement Ending Balance</Label>
-                    <Input
-                      id="ending-balance"
-                      type="number"
-                      step="0.01"
-                      value={endingBalance}
-                      onChange={(e) => setEndingBalance(e.target.value)}
-                      placeholder="0.00"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <Separator />
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="interest">Interest Earned (optional)</Label>
-                    <Input
-                      id="interest"
-                      type="number"
-                      step="0.01"
-                      value={interestEarned}
-                      onChange={(e) => setInterestEarned(e.target.value)}
-                      placeholder="0.00"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="charges">Service Charges (optional)</Label>
-                    <Input
-                      id="charges"
-                      type="number"
-                      step="0.01"
-                      value={serviceCharges}
-                      onChange={(e) => setServiceCharges(e.target.value)}
-                      placeholder="0.00"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-4">
-                  <Button variant="outline" onClick={handleClose}>
-                    Cancel
-                  </Button>
-                  <Button 
-                    onClick={handleStartReconciliation}
-                    disabled={!selectedAccountBalanceId || !endingDate || !endingBalance}
-                  >
-                    Start Reconciling
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+    <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
+      <div className="space-y-2">
+        <Label htmlFor="reconcile-account" className={LABEL}>Account</Label>
+        <Select value={account ? accountKey(account) : ''} onValueChange={setSelectedKey} disabled={!!detail}>
+          <SelectTrigger id="reconcile-account" className={INPUT}>
+            <SelectValue placeholder="Select a bank or a card" />
+          </SelectTrigger>
+          <SelectContent>
+            {accounts.map((a) => (
+              <SelectItem key={accountKey(a)} value={accountKey(a)}>{accountLabel(a)}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {account && !account.problem && (
+          <p className="text-[13px] text-muted-foreground">
+            {account.last_statement_date
+              ? `Starts at ${formatCurrency(account.last_end_balance)}, the end balance of ${formatDateOnly(account.last_statement_date)}.`
+              : 'This is the first reconciliation, so it starts at $0.00. Clear all lines that the statement balance includes.'}
+          </p>
         )}
+      </div>
+      {account?.problem && (
+        <Warning>This bank needs its own ledger account of the correct type. Link it in the bank settings, then reconcile.</Warning>
+      )}
 
-        {step === 'matching' && (
-          <div className="flex-1 overflow-hidden flex flex-col space-y-4">
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-lg">Reconciliation Summary</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-3 gap-4 text-sm">
-                  <div>
-                    <div className="text-muted-foreground mb-1">Statement Balance</div>
-                    <div className="font-semibold text-lg">
-                      ${parseFloat(endingBalance || "0").toFixed(2)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-muted-foreground mb-1">EasyShift Balance</div>
-                    <div className="font-semibold text-lg">
-                      ${calculatedBalance.toFixed(2)}
-                    </div>
-                    <div className="text-xs text-muted-foreground mt-1">
-                      Opening: ${openingBalance.toFixed(2)} + Selected: ${selectedBalance.toFixed(2)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-muted-foreground mb-1">Difference</div>
-                    <div className={cn(
-                      "font-bold text-lg",
-                      Math.abs(difference) < 0.01 ? "text-green-600" : "text-red-600"
-                    )}>
-                      ${difference.toFixed(2)}
-                      {Math.abs(difference) < 0.01 && (
-                        <CheckCircle2 className="inline ml-2 h-5 w-5" />
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor="reconcile-date" className={LABEL}>Statement ending date</Label>
+          <DatePicker
+            id="reconcile-date"
+            value={date}
+            onChange={setDate}
+            disabled={{ after: parseDateOnly(today) }}
+            aria-label={`Select statement ending date${date ? `, ${formatDateOnly(toDateOnlyString(date))}` : ''}`}
+            triggerClassName={cn(INPUT, 'w-full')} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="reconcile-balance" className={LABEL}>{isCard ? 'Balance owed' : 'Statement ending balance'}</Label>
+          <Input id="reconcile-balance" inputMode="decimal" placeholder="0.00" value={balance} onChange={(e) => setBalance(e.target.value)} className={INPUT} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="reconcile-interest" className={LABEL}>{isCard ? 'Interest charged' : 'Interest earned'}</Label>
+          <Input id="reconcile-interest" inputMode="decimal" placeholder="0.00" value={interest} onChange={(e) => setInterest(e.target.value)} className={INPUT} aria-describedby="reconcile-extra-help" />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="reconcile-fee" className={LABEL}>Bank fees</Label>
+          <Input id="reconcile-fee" inputMode="decimal" placeholder="0.00" value={fee} onChange={(e) => setFee(e.target.value)} className={INPUT} aria-describedby="reconcile-extra-help" />
+        </div>
+      </div>
+      <p id="reconcile-extra-help" className="text-[13px] text-muted-foreground">
+        Type interest and fees only when they are not in your books yet. They post when you finish.
+      </p>
 
-            <Card className="flex-1 overflow-hidden flex flex-col">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-lg">
-                  Match Transactions ({selectedTransactions.size} of {eligibleTransactions.length} selected)
-                </CardTitle>
-                <CardDescription>
-                  Check the box next to each transaction that appears on your statement
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex-1 overflow-hidden p-0">
-                <ScrollArea className="h-full px-6 pb-6">
-                  {eligibleTransactions.length === 0 ? (
-                    <div className="text-center py-12 text-muted-foreground space-y-4">
-                      <AlertCircle className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                      <div>
-                        <p className="font-medium text-lg mb-2">No transactions available to reconcile</p>
-                        <div className="text-sm space-y-2 max-w-md mx-auto text-left">
-                          <p className="font-medium">To appear here, transactions must meet ALL criteria:</p>
-                          <ul className="list-disc list-inside space-y-1">
-                            <li>From the selected bank account ({selectedAccount?.institutionName}
-                              {selectedAccount?.accountName && ` - ${selectedAccount.accountName}`})</li>
-                            <li>Already categorized (go to "For Review" tab to categorize)</li>
-                            <li>Date on or before {endingDate ? format(endingDate, 'MMM dd, yyyy') : 'ending date'}</li>
-                            <li>Not already reconciled</li>
-                          </ul>
-                          <p className="mt-3 text-xs italic">
-                            Tip: If you don't see your transactions, first categorize them in the "For Review" tab, 
-                            then return here to reconcile.
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {eligibleTransactions.map(txn => (
-                        <div
-                          key={txn.id}
-                          className={cn(
-                            "flex items-center space-x-3 p-3 rounded-lg border transition-colors",
-                            selectedTransactions.has(txn.id) 
-                              ? "bg-primary/5 border-primary" 
-                              : "hover:bg-muted/50"
-                          )}
-                        >
-                          <Checkbox
-                            checked={selectedTransactions.has(txn.id)}
-                            onCheckedChange={() => handleToggleTransaction(txn.id)}
-                          />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex justify-between items-start gap-4">
-                              <div className="min-w-0 flex-1">
-                                <div className="font-medium truncate">{txn.description}</div>
-                                <div className="text-sm text-muted-foreground">
-                                  {format(new Date(txn.transaction_date), 'MMM dd, yyyy')}
-                                  {txn.merchant_name && ` • ${txn.merchant_name}`}
-                                </div>
-                              </div>
-                              <div className={cn(
-                                "font-semibold whitespace-nowrap",
-                                Number(txn.amount) < 0 ? "text-red-600" : "text-green-600"
-                              )}>
-                                {Number(txn.amount) < 0 ? '-' : '+'}
-                                ${Math.abs(Number(txn.amount)).toFixed(2)}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </ScrollArea>
-              </CardContent>
-            </Card>
+      {needsRoles && rolesError && <Warning>{rolesError.message}</Warning>}
+      {missingRoles.map((role) => {
+        const name = role === 'bank_fees' ? 'bank fees' : 'interest income';
+        const options = chart.filter((c) => c.account_type === (role === 'bank_fees' ? 'expense' : 'revenue'));
+        if (canSetRoles && !isChartLoading && options.length === 0) {
+          return <Warning key={role}>Add an account for {name} to the chart of accounts first.</Warning>;
+        }
+        return canSetRoles ? (
+          <div key={role} className="space-y-2">
+            <Label htmlFor={`role-${role}`} className={LABEL}>Account for {name}</Label>
+            <Select onValueChange={(accountId) => setPostingRole.mutate({ role, accountId })} disabled={setPostingRole.isPending || isChartLoading}>
+              <SelectTrigger id={`role-${role}`} className={INPUT}><SelectValue placeholder="Select an account" /></SelectTrigger>
+              <SelectContent>
+                {options.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>{c.account_code} {c.account_name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : (
+          <Warning key={role}>No account is set for {name}. Ask an owner or your accountant to set it.</Warning>
+        );
+      })}
 
-            <div className="flex justify-between gap-2">
-              <Button variant="outline" onClick={() => setStep('setup')}>
-                Back
-              </Button>
-              <Button 
-                onClick={handleFinish}
-                disabled={Math.abs(difference) > 0.01 || reconcileTransactionsMutation.isPending || selectedTransactions.size === 0}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" className={GHOST} onClick={onClose}>Close</Button>
+        <Button type="submit" className={PRIMARY} disabled={!canStart}>{detail ? 'Save details' : 'Start'}</Button>
+      </div>
+    </form>
+  );
+}
+
+function Total({ label, value, testId, strong }: Readonly<{ label: string; value: number; testId?: string; strong?: boolean }>) {
+  return (
+    <div>
+      <dt className="text-[13px] text-muted-foreground">{label}</dt>
+      <dd data-testid={testId} className={cn('text-[17px] font-semibold tabular-nums', strong ? 'text-destructive' : 'text-foreground')}>
+        {formatCurrency(value)}
+      </dd>
+    </div>
+  );
+}
+
+function MatchStep({ detail, onEdit, onFinished, onCancelled }: Readonly<{
+  detail: ReconciliationDetail;
+  onEdit: () => void;
+  onFinished: () => void;
+  onCancelled: () => void;
+}>) {
+  const { selectedRestaurant } = useRestaurantContext();
+  const { setCleared, finish, cancel } = useReconciliationMutations(selectedRestaurant?.restaurant_id);
+  const { mutate: mutateCleared } = setCleared;
+  const { id } = detail;
+  const busy = setCleared.isPending || finish.isPending || cancel.isPending;
+  const agrees = detail.difference === 0;
+  const uncleared = detail.lines.filter((l) => l.state === 'uncleared').map((l) => l.line_id);
+  const cleared = detail.lines.filter((l) => l.state === 'cleared').map((l) => l.line_id);
+
+  const handleToggle = useCallback((lineId: string, value: boolean) => {
+    mutateCleared({ id, lineIds: [lineId], cleared: value });
+  }, [id, mutateCleared]);
+
+  const handleFinish = async () => {
+    try {
+      await finish.mutateAsync(id);
+      onFinished();
+    } catch {
+      // The mutation shows the error and loads the new difference.
+    }
+  };
+  const handleCancel = async () => {
+    try {
+      await cancel.mutateAsync(id);
+      onCancelled();
+    } catch {
+      // The mutation shows the error.
+    }
+  };
+
+  return (
+    <div className="px-6 py-5 space-y-5">
+      <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 rounded-xl border border-border/40 bg-muted/30 p-4">
+        <Total label="Start balance" value={detail.start_balance} />
+        <Total label="Cleared" value={detail.cleared_total} />
+        <Total label="Statement balance" value={detail.end_balance} />
+        <div aria-live="polite"><Total label="Difference" value={detail.difference} testId="reconciliation-difference" strong={!agrees} /></div>
+      </dl>
+      {detail.start_change !== 0 && (
+        <Warning>
+          A line from an earlier reconciliation changed the books by {formatCurrency(detail.start_change)}. Open the
+          Reconciliation tab to find it.
+        </Warning>
+      )}
+      {detail.adjustment_count > 0 && (
+        <p className="text-[13px] text-muted-foreground">
+          {detail.adjustment_count} automatic adjustments are in the list. They are not on a statement. Ask your
+          accountant to reverse them.
+        </p>
+      )}
+
+      {detail.lines.length === 0 ? (
+        <p className="py-10 text-center text-[14px] text-muted-foreground">
+          The books have no open line for this account through {formatDateOnly(detail.statement_date)}.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <p className="text-[13px] text-muted-foreground">{cleared.length} of {detail.lines.length} lines cleared</p>
+            <div>
+              <Button variant="ghost" className={GHOST} disabled={busy || uncleared.length === 0} onClick={() => mutateCleared({ id, lineIds: uncleared, cleared: true })}>Clear all</Button>
+              <Button variant="ghost" className={GHOST} disabled={busy || cleared.length === 0} onClick={() => mutateCleared({ id, lineIds: cleared, cleared: false })}>Clear none</Button>
+            </div>
+          </div>
+          <ReconciliationLineList lines={detail.lines} label="Ledger lines" disabled={busy} onToggle={handleToggle} className="h-[38vh]" />
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button variant="ghost" className="h-9 px-4 text-[13px] text-destructive hover:text-destructive/80" disabled={busy} onClick={handleCancel}>
+          Discard
+        </Button>
+        <div className="flex gap-2">
+          <Button variant="ghost" className={GHOST} disabled={busy} onClick={onEdit}>Edit details</Button>
+          <Button className={PRIMARY} disabled={!agrees || busy} onClick={handleFinish}>
+            {finish.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" aria-hidden="true" />}
+            Finish
+          </Button>
+        </div>
+      </div>
+      {!agrees && (
+        <p className="text-[13px] text-muted-foreground text-right">The difference must be $0.00 to finish. Your work is saved.</p>
+      )}
+    </div>
+  );
+}
+
+export function EnhancedReconciliationDialog({ isOpen, onClose }: Readonly<EnhancedReconciliationDialogProps>) {
+  const { selectedRestaurant } = useRestaurantContext();
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [step, setStep] = useState<'setup' | 'match' | 'done'>('setup');
+
+  const accountsQuery = useReconciliationAccounts(selectedRestaurant?.restaurant_id, isOpen);
+  const detailQuery = useReconciliation(isOpen ? activeId : null);
+  const accounts = accountsQuery.data ?? [];
+  const inProgress = accounts.filter((a) => a.in_progress_id);
+
+  const reset = useCallback(() => {
+    setActiveId(null);
+    setStep('setup');
+  }, []);
+  // A reconciliation belongs to one restaurant.
+  useEffect(reset, [selectedRestaurant?.restaurant_id, reset]);
+
+  const handleClose = () => {
+    reset();
+    onClose();
+  };
+
+  const error = accountsQuery.error ?? (activeId ? detailQuery.error : null);
+  const isLoading = accountsQuery.isLoading || (!!activeId && detailQuery.isLoading);
+
+  let body: React.ReactNode;
+  if (error) {
+    body = <div className="px-6 py-5"><Warning>{error.message}</Warning></div>;
+  } else if (isLoading) {
+    body = <div className="px-6 py-5 space-y-3" aria-busy="true"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-32 w-full" /></div>;
+  } else if (accounts.length === 0) {
+    body = (
+      <p className="px-6 py-10 text-center text-[14px] text-muted-foreground">
+        No bank or card is connected. Connect one on the Banking page, then reconcile it.
+      </p>
+    );
+  } else if (step === 'done') {
+    body = (
+      <div className="px-6 py-10 text-center space-y-3" role="status">
+        <CheckCircle2 className="h-10 w-10 mx-auto text-foreground" aria-hidden="true" />
+        <p className="text-[17px] font-semibold text-foreground">The account agrees with the statement</p>
+        <p className="text-[13px] text-muted-foreground">The report is in the Reconciliation tab.</p>
+        <Button className={PRIMARY} onClick={handleClose}>Done</Button>
+      </div>
+    );
+  } else if (step === 'match' && detailQuery.data) {
+    body = (
+      <MatchStep
+        detail={detailQuery.data}
+        onEdit={() => setStep('setup')}
+        onFinished={() => setStep('done')}
+        onCancelled={reset}
+      />
+    );
+  } else {
+    body = (
+      <>
+        {!activeId && inProgress.length > 0 && (
+          <div className="px-6 pt-5 space-y-2">
+            {inProgress.map((a) => (
+              <button
+                key={accountKey(a)}
+                type="button"
+                onClick={() => { setActiveId(a.in_progress_id); setStep('match'); }}
+                className="w-full flex items-center justify-between p-3 rounded-xl border border-border/40 bg-background hover:border-border transition-colors text-left"
               >
-                {reconcileTransactionsMutation.isPending ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Finishing...
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="mr-2 h-4 w-4" />
-                    Finish Reconciliation
-                  </>
-                )}
-              </Button>
-            </div>
+                <span className="text-[14px] font-medium text-foreground">{accountLabel(a)}</span>
+                <span className="text-[13px] text-muted-foreground">Continue</span>
+              </button>
+            ))}
           </div>
         )}
+        <SetupStep
+          key={`${selectedRestaurant?.restaurant_id}-${activeId}`}
+          accounts={accounts}
+          detail={activeId ? detailQuery.data : undefined}
+          onStarted={(id) => { setActiveId(id); setStep('match'); }}
+          onClose={handleClose}
+        />
+      </>
+    );
+  }
 
-        {step === 'complete' && (
-          <div className="space-y-6 py-8">
-            <div className="text-center">
-              <CheckCircle2 className="h-16 w-16 text-green-600 mx-auto mb-4" />
-              <h3 className="text-2xl font-bold mb-2">Reconciliation Complete!</h3>
-              <p className="text-muted-foreground">
-                Successfully reconciled {selectedTransactions.size} transactions for {selectedAccount?.institutionName}
-                {selectedAccount?.accountName && ` - ${selectedAccount.accountName}`}
-              </p>
+  return (
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) handleClose(); }}>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto p-0 gap-0 border-border/40">
+        <DialogHeader className="px-6 pt-6 pb-4 border-b border-border/40">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-muted/50 flex items-center justify-center">
+              <Scale className="h-5 w-5 text-foreground" aria-hidden="true" />
             </div>
-
-            <Card>
-              <CardContent className="pt-6">
-                <div className="space-y-3 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Ending Date:</span>
-                    <span className="font-medium">{endingDate && format(endingDate, 'MMM dd, yyyy')}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Ending Balance:</span>
-                    <span className="font-medium">${parseFloat(endingBalance).toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Transactions Reconciled:</span>
-                    <span className="font-medium">{selectedTransactions.size}</span>
-                  </div>
-                  <Separator />
-                  <div className="flex justify-between text-base">
-                    <span className="font-medium">Final Difference:</span>
-                    <span className="font-bold text-green-600">$0.00</span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={handleClose}>
-                <FileText className="mr-2 h-4 w-4" />
-                View Report
-              </Button>
-              <Button onClick={handleClose}>
-                Done
-              </Button>
+            <div className="text-left">
+              <DialogTitle className="text-[17px] font-semibold text-foreground">Reconcile an account</DialogTitle>
+              <DialogDescription className="text-[13px] text-muted-foreground mt-0.5">
+                {step === 'match' && detailQuery.data
+                  ? `${detailQuery.data.account_name}, statement of ${formatDateOnly(detailQuery.data.statement_date)}`
+                  : 'Compare one statement with your books'}
+              </DialogDescription>
             </div>
           </div>
-        )}
+        </DialogHeader>
+        {body}
       </DialogContent>
     </Dialog>
   );

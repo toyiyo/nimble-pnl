@@ -45,8 +45,17 @@ Source: <https://docs.stripe.com/api/financial_connections/transactions/object> 
 | `stripe-verify-connection-session` | None directly. It calls the same function (`index.ts:178`). |
 | Statement import | It adds lines with its own IDs (`src/hooks/useBankStatementImport.tsx:462`). The planner ignores them (`bankTransactionRekey.ts:138`). |
 | Ledger functions | They lock the line with `ledger_lock_bank_lines` (`supabase/migrations/20261226010000_ledger_bank_entries.sql:10`), then read it again. |
+| Restore of a deleted line | It inserts a row with no `raw_data` (`20261226011000_ledger_writers.sql:915`). |
+| Cron `post-card-deposits` | It gives a deposit its category (`20261226020400_card_deposit_posting.sql:1386`, `:429`). |
+| Cron `resolve-pending-transfer-checks` | It joins a line to a waiting transfer (`20261226040100_bank_transfers.sql:142`). |
+| Rule sweep | It gives a category to an open line (`20261226100200_ai_rule_sweep.sql:8`). |
 
-No scheduled function writes Stripe lines on its own.
+No scheduled function stores or updates the Stripe values. The jobs change only the category and
+the transfer state. After a void, the line is excluded, and each job ignores it. After a new
+amount, the line keeps its category, or it is open and the jobs read the new amount.
+
+`set_reconciliation_lines_cleared` locks the reconciliation, not the bank line
+(`20261226060000_ledger_reconcile_close.sql:764-797`). Section 4.5 fixes this.
 
 ### 2.3 Ledger functions
 
@@ -71,6 +80,10 @@ No scheduled function writes Stripe lines on its own.
 
 The planner and the SQL compare the Stripe ID, `status`, `amount`, `status_transitions`,
 `description` and `transacted_at` with `raw_data`. A change of `updated` alone is not a change.
+Two more cases need work, also when the copy is equal to `raw_data`:
+
+- The line has a review row. If the newest copy equals the line, the sync deletes the row.
+- Stripe says `void` and the line is not excluded. Defect 5 made such lines.
 
 A copy is **stale** when one of these is true:
 
@@ -86,12 +99,19 @@ A stale copy changes nothing.
 
 | Line | Same amount, not void | New amount | Void |
 |---|---|---|---|
-| Not categorized | Facts | Facts and amount | Facts, excluded |
+| Not categorized | Facts | Facts and amount. If a transfer waits for this amount, the line gets `transfer_check_pending`, and the job that exists joins it. | Facts, excluded |
 | One category, one correct entry | Facts | Facts, amount, entry posted again with the same category, brand and text | Entry reversed, facts, excluded |
 | Excluded by a user | Facts | Facts and amount. It stays excluded. | Facts. The reason of the user stays. |
 | Deleted by a user | Nothing. The tombstone stays. | Nothing | Nothing |
 | Excluded because the bank canceled it, and Stripe now reports `posted` | Facts, and review `returned` | The same | - |
 | **Blocked** (3.3) | Facts | **Review** | **Review** |
+
+The sync finds the blockers (3.3) before it uses the first two rows of this table. A new amount of
+0 has no entry, and that is correct.
+
+A posted proposal of the AI or of a rule (`bank_transaction_proposals`) gets the ID of the new entry,
+so that its undo still operates. A `pending` split proposal becomes `superseded` when the amount
+changes.
 
 The reason of an excluded line is `The bank canceled this transaction (Stripe status: void)`.
 
@@ -100,45 +120,56 @@ months use them. `raw_data` holds the new values.
 
 ### 3.3 Lines that need a person
 
-The sync changes **nothing** on these lines. It adds one row to the review list. The first reason
-that is true is the reason in the list.
+The sync changes **no amount, no entry and no exclude** on these lines. It adds one row to the review
+list. The first reason that is true is the reason in the list. The list finds the reason again each
+time it loads, so it never shows an old step. When no reason stays, the row says "Ready to accept".
 
 | Reason | Test | What the person does |
 |---|---|---|
-| `reconciled` | `is_reconciled`, the status `reconciled`, or a cleared mark in `bank_reconciliation_lines` | Undo the reconciliation, then accept |
-| `closed_period` | The local date is in a closed month | Reopen the month, then accept |
-| `transfer` | The line is in a transfer, or waits for its other side | Undo the transfer, then accept |
-| `expense_match` | `pending_outflows.linked_bank_transaction_id` | Undo the match, then accept |
-| `other_record` | Payroll, loan, asset, register deposit | Change that record, then accept |
-| `split` | The line has splits | New amount: split it again with the new total. Void: accept. |
-| `entry_differs` | The active entry is not one correct entry for the category and the amount | Choose the category again, then accept |
-| `not_posted` | The ledger refused the entry, for example the category is off. `detail` has the message. | Fix the cause, then accept |
+| `closed_period` | The local date is in a closed month | Reopen the month. Only the owner can do this. |
+| `reconciled` | `is_reconciled`, the status `reconciled`, or a cleared mark in `bank_reconciliation_lines` | Undo the reconciliation or clear the old mark, on the Reconciliation tab |
+| `transfer` | The line is in a transfer, or waits for its other side | Undo the transfer. The row has this button. |
+| `expense_match` | `pending_outflows.linked_bank_transaction_id` | Undo the match on the Expenses page |
+| `payroll`, `loan`, `asset` | `payroll_active_matches`; `active_loan_payments` and `active_loan_disbursements`; `active_asset_purchases` | Undo that match first |
+| `deposit` | A confirmed `deposit_match_links` row, a `card_deposit_paid_days` row, or `card_deposit_is_ours` | Undo the deposit match first |
+| `split` | The line has splits | Accept. See below. |
+| `entry_differs` | The active entry is not one correct entry for the category and the amount | Choose the category again |
+| `not_posted` | The ledger refused the entry. `detail` has the message. | Fix the cause |
+| `returned` | The bank canceled the line, then posted it | Accept puts the line back, with the logic of `undo_exclude_bank_transaction`. Without a category it goes to "For review". |
 
-When the blocker is gone, the next sync also applies the change.
+**Accept** applies the change now. It refuses with LG042 when a step stays.
 
-**Split with a new amount.** A person cannot split a line for a new total before the line has it.
-Thus `accept` on such a line changes the amount, reverses the entry, deletes the split and sends
-the line to "For review". The dialog says this before the click.
+**Keep as is** stops the change. The sync skips a change with the same status and amount, also after
+the blocker is gone. The row comes back only when Stripe reports a different status or amount. The
+toast has an "Undo" button.
+
+If a person deletes the blocker and did not choose "Keep as is", the next sync applies the change.
+
+**Split.** A person cannot split a line for a new total before the line has it. Thus "Accept" changes
+the amount, reverses the entry, deletes the split and sends the line to "For review". For a void,
+"Accept" reverses the entry and excludes the line. A dialog says this first, with both totals.
 
 ### 3.4 Old differences
 
-The first run after the release finds each old difference. The task says that a repair of existing
-rows needs the owner. Thus the sync **holds** a change with the reason `older_line` when all three
-are true:
+The first run after the release finds each old difference. A repair of existing rows needs the
+owner. Thus the sync **holds** a change with the reason `older_line` when all three are true:
 
-- The sync stored the line before the release.
-- The status or the amount is different.
-- The Stripe event is before the release. The event time is `void_at` or `posted_at` for a new
-  status, and `updated` for a new amount.
+- The line is older than the release, or it has no `raw_data`.
+- The status or the amount is different, or the line is `void` and not excluded.
+- Stripe gives no transition time at or after the release. The time is `void_at` for a void, and
+  `posted_at` for all other changes. A null time also holds the line.
+
+`updated` is not in this rule, because Stripe can update an old object again.
+
+The hold stays until the owner decides. A newer copy only refreshes the row. **Accept** and **Keep as
+is** refuse an `older_line` row, so a manager cannot go around the owner.
 
 The migration stores the release time in the table `bank_feed_start`, which has one row. No
 existing row of any other table changes.
 
 The owner sees a preview, confirms it, and the repair applies the changes of 3.2. A blocked line
-moves to the review list with its reason. The sync never applies an `older_line` row.
-
-The hold also applies to a status change alone. One rule is clear: **no old line changes before
-the owner approves**.
+moves to the review list with its reason. The hold also applies to a status change alone. One rule
+is clear: **no old line changes its status or its amount before the owner approves**.
 
 ## 4. SQL (`20261226130000_bank_feed_follow.sql`)
 
@@ -171,11 +202,11 @@ reads through functions.
 | `bank_feed_blocker(uuid)` | internal | The reason of 3.3, or null |
 | `bank_feed_apply_line(uuid, jsonb, text)` | internal | One line. Modes: `sync`, `repair`, `accept`. The caller holds the row lock. |
 | `apply_bank_feed_updates(restaurant, bank, txns)` | service role only | One batch, 200 transactions maximum. Returns one count for each result. |
-| `get_bank_feed_changes(restaurant, limit)` | `view:transactions` | The review list, without `older_line` |
+| `get_bank_feed_changes(restaurant, limit)` | `view:transactions` | The review list, without `older_line`, with the current reason, `can_accept` and the full count |
 | `accept_bank_feed_change(txn)` | `edit:transactions` | Apply now, or refuse with LG042 and the next step |
-| `dismiss_bank_feed_change(txn)` | `edit:transactions` | Keep the line. The row comes back only if Stripe reports a new status or amount. |
-| `preview_bank_feed_repair(restaurant, row_limit)` | owner | Token, counts and rows. It changes nothing. |
-| `apply_bank_feed_repair(restaurant, token, confirm, limit)` | owner | One part. Returns `moved`, `remaining`, `next_token`. |
+| `dismiss_bank_feed_change(txn, undo)` | `edit:transactions` | Keep the line, or undo that choice |
+| `preview_bank_feed_repair(restaurant, row_limit)` | owner | Counts for each result, rows, and a token of line, status, amount and reason. It changes nothing. |
+| `apply_bank_feed_repair(restaurant, token, confirm, limit)` | owner | One part. Returns `moved`, `applied`, `sent_to_review`, `remaining`, `next_token`. `moved` counts applied and blocked lines, because `runRepairParts` stops at 0. |
 | `get_old_pending_bank_lines(restaurant, days)` | `view:transactions`; null restaurant = service role only | Read-only report: one row for each restaurant and bank account |
 
 Each function is `SECURITY DEFINER` with a fixed `search_path`. The migration revokes `PUBLIC`.
@@ -185,8 +216,11 @@ Each function is `SECURITY DEFINER` with a fixed `search_path`. The migration re
 1. Check the caller. Check that the batch has 200 items or fewer.
 2. Find the lines by Stripe ID, restaurant and bank. Lock ALL of them in id order with
    `ledger_lock_bank_lines`.
-3. For each line, read it again and decide. Post in a subtransaction. LG002 becomes
-   `closed_period`. A different error becomes `not_posted`. One bad line does not stop the batch.
+3. For each line, read it again and decide. Read the old category line with the OLD amount. Call
+   `ledger_assert_open_date` before each change, also for a line with no entry. Post in a
+   subtransaction. LG002 becomes `closed_period`. An `LG` error becomes `not_posted`. A deadlock, a
+   lock error or a timeout goes to the caller, and the next run tries again.
+   After 5 seconds, stop and return the IDs that remain.
 4. Refresh the balances of all changed accounts one time.
 
 This is the lock order of the kernel: all bank rows, then the period, then the entry, then the
@@ -199,9 +233,18 @@ A second run with the same data finds equal facts and writes nothing.
 A small trigger refuses the undo of an exclude while the status is `void` (LG042). Without it, one
 click puts a canceled hold back in the books.
 
+### 4.5 Changes to code that exists
+
+- `set_reconciliation_lines_cleared` also locks its bank lines before it adds a mark, the same as
+  `finish_bank_reconciliation` (`20261226060000_ledger_reconcile_close.sql:867-873`).
+- The trigger `bank_transactions_guard_client_update` also protects `status`, `raw_data`,
+  `posted_date` and `stripe_transaction_id`. The sync trusts these fields. No client code updates
+  them: `src/hooks/useAttachments.ts:234` changes only the invoice link.
+
 ## 5. Edge function
 
-- New decision `update_existing`. The planner sends only lines with a change that is not stale.
+- New decision `update_existing` for the cases of 3.1. The function also reads the review rows of the
+  bank, so that the planner can send these lines.
 - `rekey_row` changes only `stripe_transaction_id`. The same transaction then goes to
   `apply_bank_feed_updates`. If the run stops between the two steps, the stored `raw_data` still has
   the old ID. The next run sees the difference and completes the work.
@@ -221,35 +264,50 @@ amounts are equal.
 In `BankReviewPanel` (`src/components/banking/BankReviewPanel.tsx:47`), above the other sections:
 
 - **"Changes from the bank"**, new file `BankFeedChangesSection.tsx`. Each row shows the date, the
-  description, the bank, the old and new amount or "Canceled by the bank", and one sentence for the
-  reason. Buttons: "Accept" and "Keep as is". Both have an `aria-label` with the description.
-- `accept` of a split asks for a confirmation in one dialog at list level.
-- **Owner repair**: one row with "Check" opens `BankFeedRepairDialog.tsx`. It copies the pattern of
-  `TransferClearingRepairDialog.tsx`: the report, a checkbox, then the button.
-- **Old pending lines**: one line of text for each bank account with lines that are `pending` for
-  more than 14 days. It has no button.
+  description, the bank, the old and new amount or "Canceled by the bank", and one sentence that
+  says what to do and where. Buttons: "Accept" (off while a step stays) and "Keep as is". The
+  `aria-label` has the action, the description and the amount.
+- A user without `edit:transactions` sees no buttons. A user who is not the owner sees "Ask the owner
+  to reopen March 2026".
+- The section has its own skeleton row, and its own error text with "Try again".
+- After an action, the focus moves to the section heading.
+- One confirm dialog at list level for a split.
+- **Owner repair**: one row with "Check" opens `BankFeedRepairDialog.tsx`, with the pattern of
+  `TransferClearingRepairDialog.tsx`. It shows the counts for each result before the checkbox. It
+  stays open and shows "12 changed. 3 need your review."
+- **Old pending lines**: "4 transactions in Checking are pending for more than 14 days. Compare them
+  with your bank statement. Exclude the ones that the bank canceled." Lines that wait for the owner
+  repair are not in this count.
+- "Undo Exclude" does not show on a line with the status `void` (`MemoizedTransactionRow.tsx`,
+  `BankTransactionCard.tsx:250`).
+
+`useSyncBankTransactions.tsx` uses the new counts: "3 new, 5 updated, 2 need your review." It calls
+`invalidateBankLedgerQueries`. The undo of a reconciliation, a reopen of a month and the undo of an
+expense match also refresh the review list.
 
 The hook is `src/hooks/useBankFeed.ts` (React Query, `staleTime` 30000; the preview has 0). The new
-query keys go in `BANK_LEDGER_QUERY_KEYS` (`src/lib/bankLedgerQueries.ts:4`). The panel shows nothing
-when all lists are empty. An error uses the alert that the panel has now.
+query keys go in `BANK_LEDGER_QUERY_KEYS` (`src/lib/bankLedgerQueries.ts:4`).
 
 ## 7. TLA+ check
 
-Model: `specs/tla/ledger-bank-feed/LedgerBankFeed.tla`. Two sync runs, two user actions (split,
-exclude, reconcile, delete) and two Stripe changes on one line.
+Model: `specs/tla/ledger-bank-feed/LedgerBankFeed.tla`. One line, two sync runs, two user actions
+(split, exclude, reconcile, delete), two Stripe changes, and the next sync after all of them.
 
-Invariants: `EntryMatchesLine`, `UserExcludeStays`, `NoSilentChange`, `NoOldData`, `NewestIsKnown`.
+Invariants: `EntryMatchesLine`, `UserExcludeStays`, `NoSilentChange`, `NoOldData`, `Settled`.
 
 ```text
-OK    LedgerBankFeed: pass (expected pass; 66250 distinct states found)
-OK    LedgerBankFeed_NoBlockerCheck: violation (expected violation; 8797 distinct states found)
-OK    LedgerBankFeed_NoExcludeCheck: violation (expected violation; 8290 distinct states found)
-OK    LedgerBankFeed_NoRowLock: violation (expected violation; 3538 distinct states found)
-OK    LedgerBankFeed_NoStaleGuard: violation (expected violation; 15082 distinct states found)
----- 5/5 configs matched their EXPECT
+OK    LedgerBankFeed: pass (expected pass; 99524 distinct states found)
+OK    LedgerBankFeed_NoBlockerCheck: violation (expected violation; 12402 distinct states found)
+OK    LedgerBankFeed_NoClearLock: violation (expected violation; 15081 distinct states found)
+OK    LedgerBankFeed_NoExcludeCheck: violation (expected violation; 12975 distinct states found)
+OK    LedgerBankFeed_NoReviewInPlan: violation (expected violation; 71082 distinct states found)
+OK    LedgerBankFeed_NoRowLock: violation (expected violation; 4697 distinct states found)
+OK    LedgerBankFeed_NoStaleGuard: violation (expected violation; 31660 distinct states found)
+---- 7/7 configs matched their EXPECT
 ```
 
-The model covers one line. It does not cover the period lock or the account locks.
+`Settled` holds after the next sync, not after each run. Two overlapping runs can leave an old review
+row until then. The model does not cover the period lock or the account locks.
 `specs/tla/ledger-bank-posting` covers them.
 
 ## 8. Alternatives
@@ -266,3 +324,9 @@ The model covers one line. It does not cover the period lock or the account lock
 - Old `posted` lines with a null `posted_date` (defect 4) keep it. `raw_data` has the value.
 - Lines older than the 180 days of Stripe stay `pending`. The report shows them.
 - The order of the release: the migration first, then the edge function.
+
+## 10. Design review
+
+The two reviewers of Phase 2.5 reported 22 concerns: 2 critical, 15 major and 5 minor. This document
+has a rule for each one. The two critical concerns were a hold that `updated` could end (3.4) and a
+wrong statement about the cron jobs (2.2).

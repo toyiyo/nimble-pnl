@@ -13,7 +13,7 @@
  */
 
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { SHIFT_PROTECTION_DEFAULTS } from '@/lib/shiftProtection';
@@ -115,6 +115,36 @@ describe('ShiftProtectionSettingsDialog', () => {
       'Every threshold needs a whole number above zero.'
     );
     expect(screen.getByRole('button', { name: 'Save Settings' })).toBeDisabled();
+  });
+
+  it('shows the Position match and Weekly overtime rules in Shift Trades (D8)', () => {
+    renderDialog();
+
+    expect(screen.getByText('Position match')).toBeInTheDocument();
+    expect(
+      screen.getByText('Applies when the shift position is not the employee position.')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Weekly overtime')).toBeInTheDocument();
+    expect(
+      screen.getByText('Applies when the shift takes the employee past the weekly overtime limit.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Rule mode for Position match' })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Rule mode for Weekly overtime' })).toBeInTheDocument();
+  });
+
+  it('saves the Position match and Weekly overtime modes (D8)', async () => {
+    renderDialog();
+
+    const position = screen.getByRole('radiogroup', { name: 'Rule mode for Position match' });
+    fireEvent.click(within(position).getByRole('radio', { name: 'Block' }));
+    const overtime = screen.getByRole('radiogroup', { name: 'Rule mode for Weekly overtime' });
+    fireEvent.click(within(overtime).getByRole('radio', { name: 'Warn' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }));
+
+    await waitFor(() => expect(mockUpdateSettings).toHaveBeenCalled());
+    expect(mockUpdateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ trade_position_mode: 'block', trade_overtime_mode: 'warn' })
+    );
   });
 
   it('saves the edited draft, invalidates the rules query, and closes', async () => {

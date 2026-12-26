@@ -1,58 +1,35 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } from '../helpers/e2e-supabase';
 
-test('Income Statement shows seeded POS + journal data', async ({ page }) => {
-  const user = generateTestUser();
-
-  await signUpAndCreateRestaurant(page, user);
+test('Income Statement reads the ledger, and register sales stay on Operations', async ({ page }) => {
+  await signUpAndCreateRestaurant(page, generateTestUser());
   await exposeSupabaseHelpers(page);
-
-  const restaurantId = await page.evaluate(async () => {
-    const fn = (window as any).__getRestaurantId;
-    return fn ? await fn() : null;
+  await page.evaluate(async () => {
+    const w = window as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    await w.__seedIncomeStatement({ restaurantId: await w.__getRestaurantId() });
   });
 
-  expect(restaurantId).toBeTruthy();
-
-  await page.evaluate(async (rid) => {
-    const seed = (window as any).__seedIncomeStatement;
-    if (!seed) throw new Error('seed helper not available');
-    await seed({ restaurantId: rid });
-  }, restaurantId);
-
   await page.goto('/financial-statements');
-  await expect(page.getByRole('heading', { name: /income statement/i })).toBeVisible({ timeout: 15000 });
+  const statement = page.getByRole('region', { name: 'Income Statement' });
+  await expect(statement).toBeVisible({ timeout: 15000 });
 
-  // Revenue section
-  await expect(page.getByText('Net Sales Revenue')).toBeVisible();
-  await expect(page.getByText('$1,400.00')).toBeVisible();
-  await expect(page.getByText('Gross Revenue')).toBeVisible();
-  await expect(page.getByText('$1,500.00')).toBeVisible();
-  await expect(page.getByText('Sales Tax Payable')).toBeVisible();
-  await expect(page.getByText('Tips Payable')).toBeVisible();
+  // The seed posts 1,500 of sales, 500 of cost of goods and 400 of expenses.
+  await expect(statement.getByTestId('line-net_sales')).toContainText('$1,500.00');
+  await expect(statement.getByTestId('line-gross_profit')).toContainText('$1,000.00');
+  await expect(statement.getByTestId('line-prime_cost')).toContainText('$500.00');
+  await expect(statement.getByTestId('line-total_controllable')).toContainText('$400.00');
+  await expect(statement.getByTestId('line-net_income')).toContainText('$600.00');
+  await expect(statement.getByTestId('line-net_income')).toContainText('40.0%');
 
-  // COGS section
-  await expect(page.getByText('Total COGS')).toBeVisible();
-  await expect(page.getByText('$500.00').first()).toBeVisible();
+  // A number opens its ledger lines.
+  await statement.getByRole('button', { name: /4000 Food Sales/ }).click();
+  const ledger = page.getByRole('dialog');
+  await expect(ledger.getByText('Seed revenue')).toBeVisible();
+  await expect(ledger.getByText('Lines 1 to 1 of 1')).toBeVisible();
+  await page.keyboard.press('Escape');
 
-  // USAR-aligned section headers
-  await expect(page.getByText('LABOR COSTS')).toBeVisible();
-  await expect(page.getByText('Prime Cost (COGS + Labor)')).toBeVisible();
-  await expect(page.getByText('CONTROLLABLE EXPENSES')).toBeVisible();
-  await expect(page.getByText('Operating Income')).toBeVisible();
-
-  // Seeded $400 expenses (subtype 'operating_expenses') appear under Controllable
-  const totalControllableRow = page.getByText('Total Controllable').locator('xpath=ancestor::div[1]');
-  await expect(totalControllableRow.getByText('$400.00').first()).toBeVisible();
-
-  // Percentage column present (e.g. "28.6%" next to a dollar amount)
-  await expect(page.getByText(/\d+\.\d+%/).first()).toBeVisible();
-
-  // EBITDA should NOT appear (no depreciation accounts seeded)
-  await expect(page.getByText('EBITDA')).not.toBeVisible({ timeout: 5000 });
-
-  // Scope Net Income to its row to avoid duplicate amounts elsewhere
-  const netIncomeRow = page.getByText('Net Income').locator('xpath=ancestor::div[1]');
-  await expect(netIncomeRow).toBeVisible();
-  await expect(netIncomeRow.getByText('$500.00')).toBeVisible();
+  // The register sold 1,400 net of discounts. That number is an estimate.
+  await page.getByRole('tab', { name: 'Operations' }).click();
+  await expect(page.getByText('Estimates, not the books')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Operations' }).getByText('$1,400.00')).toBeVisible();
 });

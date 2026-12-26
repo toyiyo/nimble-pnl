@@ -5,7 +5,7 @@ SELECT is(
   public.invitable_roles('owner'),
   ARRAY['owner','manager','operations_manager','chef','staff',
         'collaborator_accountant','collaborator_inventory','collaborator_chef',
-        'collaborator_operations_manager'],
+        'collaborator_operations_manager','collaborator_tax_preparer'],
   'the owner row matches src/lib/permissions/invitations.ts:14-18'
 );
 
@@ -13,7 +13,7 @@ SELECT is(
   public.invitable_roles('manager'),
   ARRAY['manager','operations_manager','chef','staff',
         'collaborator_accountant','collaborator_inventory','collaborator_chef',
-        'collaborator_operations_manager'],
+        'collaborator_operations_manager','collaborator_tax_preparer'],
   'a manager may not assign owner'
 );
 

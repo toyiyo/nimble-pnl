@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { format } from 'date-fns';
-import { parseDateOnly, toDateOnlyString, formatDateOnly, toInclusiveDayEnd } from '@/lib/dateOnly';
+import { parseDateOnly, toDateOnlyString, formatDateOnly, formatDateOnlySafe, toInclusiveDayEnd } from '@/lib/dateOnly';
 
 // All assertions here use TZ-independent properties (wall-clock fields read in
 // the runner's local TZ; helper anchors to local midnight by construction).
@@ -140,5 +140,20 @@ describe('dayTokenEnd and dayTokens (shared labor engine)', () => {
     expect(dayStart.getHours()).toBe(0);
     expect(toDateOnlyString(dayEnd)).toBe('2026-07-26');
     expect(dayEnd.getTime()).toBe(new Date(2026, 6, 26, 23, 59, 59, 999).getTime());
+  });
+});
+
+describe('formatDateOnlySafe', () => {
+  it('formats a valid date like formatDateOnly', () => {
+    expect(formatDateOnlySafe('2026-05-29')).toBe('May 29, 2026');
+  });
+
+  it('returns the raw value for an interim year typed in a date input', () => {
+    expect(formatDateOnlySafe('0002-12-03')).toBe('0002-12-03');
+    expect(formatDateOnlySafe('0020-12-03')).toBe('0020-12-03');
+  });
+
+  it('returns the raw value for a string that is not a date', () => {
+    expect(formatDateOnlySafe('not-a-date')).toBe('not-a-date');
   });
 });

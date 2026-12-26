@@ -57,7 +57,8 @@ SELECT policies_are(
         'Managers can insert tip splits',
         'Managers can update tip splits',
         'Managers can delete tip splits',
-        'Employees can view approved tip splits'
+        'Employees can view approved tip splits',
+        'tax_preparer_no_access'
     ],
     'tip_splits table should have all expected policies (manager CRUD + employee SELECT)'
 );

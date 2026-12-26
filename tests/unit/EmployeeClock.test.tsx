@@ -77,6 +77,12 @@ vi.mock('@/hooks/useGeofenceCheck', () => ({
   }),
 }));
 
+// The notification banner needs the auth context. These tests do not check it.
+// See tests/unit/EmployeeClock.banner.test.tsx.
+vi.mock('@/hooks/useWebPushSubscription', () => ({
+  useWebPushSubscription: () => ({ shouldShowBanner: false }),
+}));
+
 vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: vi.fn() }),
 }));

@@ -16,7 +16,7 @@ import { useEmployees } from '@/hooks/useEmployees';
 import { useSearchParamState } from '@/hooks/useSearchParamState';
 import { MAX_SCHEDULE_PLAN_TEMPLATES, useSchedulePlanTemplates } from '@/hooks/useSchedulePlanTemplates';
 
-import type { SchedulePlanTemplate, TemplateDraft, TemplateMergeMode } from '@/types/scheduling';
+import type { SchedulePlanTemplate, TemplateDraft } from '@/types/scheduling';
 
 import { ApplyWeekTemplateDialog } from '@/components/scheduling/WeekTemplates/ApplyWeekTemplateDialog';
 import { WeekTemplateEditor } from '@/components/scheduling/WeekTemplates/WeekTemplateEditor';
@@ -62,7 +62,6 @@ export function WeekTemplatesTab({ restaurantId, timezone, onDirtyChange, onView
     refetch: refetchTemplates,
     createTemplate,
     updateTemplate,
-    applyTemplate,
     deleteTemplate,
   } = useSchedulePlanTemplates(restaurantId, timezone);
   const {
@@ -254,11 +253,6 @@ export function WeekTemplatesTab({ restaurantId, timezone, onDirtyChange, onView
     });
   };
 
-  const handleApply = (targetMonday: Date, mergeMode: TemplateMergeMode) => {
-    if (!baseline) return Promise.reject(new Error('Save the template first'));
-    return applyTemplate.mutateAsync({ template: baseline, targetMonday, mergeMode });
-  };
-
   const retryTemplates = () => void refetchTemplates();
   const retryEmployees = () => void refetchEmployees();
 
@@ -320,8 +314,8 @@ export function WeekTemplatesTab({ restaurantId, timezone, onDirtyChange, onView
           open={applyOpen}
           onOpenChange={setApplyOpen}
           template={baseline}
-          onApply={handleApply}
-          isPending={applyTemplate.isPending}
+          restaurantId={restaurantId}
+          tz={timezone}
           onViewWeek={(monday) => {
             setApplyOpen(false);
             onViewWeek(monday);

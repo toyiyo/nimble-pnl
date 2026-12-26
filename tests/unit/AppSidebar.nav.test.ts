@@ -112,6 +112,57 @@ describe('AppSidebar.nav – Labor entry', () => {
   });
 });
 
+describe('AppSidebar.nav – Goals entry', () => {
+  const mainPaths = (nav: ReturnType<typeof getNavigationForRole>) =>
+    nav.find((g) => g.label === 'Main')?.items.map((i) => i.path) ?? [];
+
+  it('adds a "Goals" item pointing at /goals in the Main group, right after POS Sales', () => {
+    const main = navigationGroups.find((g) => g.label === 'Main');
+    expect(main).toBeDefined();
+    const paths = main!.items.map((i) => i.path);
+    const posSalesIndex = paths.indexOf('/pos-sales');
+    expect(posSalesIndex).toBeGreaterThanOrEqual(0);
+    expect(paths[posSalesIndex + 1]).toBe('/goals');
+
+    const goalsItem = main!.items.find((i) => i.path === '/goals');
+    expect(goalsItem?.label).toBe('Goals');
+    expect(goalsItem?.icon).toBeDefined();
+  });
+
+  it('shows /goals right after /pos-sales in Main for owner, manager, chef, and operations_manager', () => {
+    for (const role of ['owner', 'manager', 'chef', 'operations_manager']) {
+      const paths = mainPaths(getNavigationForRole(role));
+      const posSalesIndex = paths.indexOf('/pos-sales');
+      expect(posSalesIndex, role).toBeGreaterThanOrEqual(0);
+      expect(paths[posSalesIndex + 1], role).toBe('/goals');
+    }
+  });
+
+  it('does not show /goals in any collaborator nav or in staffNav', () => {
+    const navs = {
+      collaboratorAccountantNav,
+      collaboratorChefNav,
+      collaboratorInventoryNav,
+      collaboratorOperationsManagerNav,
+      staffNav,
+    };
+    for (const [name, nav] of Object.entries(navs)) {
+      const paths = nav.flatMap((g) => g.items.map((i) => i.path));
+      expect(paths, name).not.toContain('/goals');
+    }
+  });
+
+  it('shows /goals for a custom role only when it has a goals grant', () => {
+    const pathsFor = (grants: Partial<Record<AreaKey, AreaLevel>>) =>
+      getNavigationForAreas(grants).flatMap((g) => g.items.map((i) => i.path));
+
+    expect(pathsFor({ goals: 'view' })).toContain('/goals');
+    expect(pathsFor({ goals: 'manage' })).toContain('/goals');
+    expect(pathsFor({ sales: 'manage', reports: 'manage' })).not.toContain('/goals');
+    expect(pathsFor({})).not.toContain('/goals');
+  });
+});
+
 describe('AppSidebar.nav – viewMode param', () => {
   it('returns staffNav when viewMode is "work", regardless of role', () => {
     for (const role of ['owner', 'manager', 'chef', 'operations_manager']) {

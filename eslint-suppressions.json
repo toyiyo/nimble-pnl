@@ -371,7 +371,7 @@
   },
   "supabase/functions/ai-execute-tool/index.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 151
+      "count": 141
     }
   },
   "supabase/functions/sling-test-connection/index.ts": {
@@ -486,7 +486,7 @@
   },
   "supabase/functions/stripe-sync-transactions/index.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 7
+      "count": 6
     }
   },
   "supabase/functions/test-square-webhooks/index.ts": {
@@ -544,11 +544,6 @@
       "count": 6
     }
   },
-  "tests/e2e/balance-sheet.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "tests/e2e/broadcast-open-shifts.spec.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
@@ -582,11 +577,6 @@
   "tests/e2e/impact-aware-deletion.spec.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 11
-    }
-  },
-  "tests/e2e/income-statement.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
     }
   },
   "tests/e2e/labor-cost-alignment.spec.ts": {

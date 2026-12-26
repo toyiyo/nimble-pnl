@@ -489,38 +489,18 @@ export async function exposeSupabaseHelpers(page: Page) {
         creditAccountId: string;
         creditAmount: number;
       }) => {
-        const { data: je, error: jeError } = await supabase
-          .from('journal_entries')
-          .insert({
-            restaurant_id: restaurantId,
-            entry_number: entryNumber,
-            entry_date: saleDate,
-            description,
-            total_debit: debitAmount,
-            total_credit: creditAmount,
-            created_by: null,
-          })
-          .select()
-          .single();
-
+        // A client cannot insert into the ledger tables. This is the function of the Journal Entries page.
+        const { error: jeError } = await supabase.rpc('create_manual_journal_entry', {
+          p_restaurant_id: restaurantId,
+          p_request_id: crypto.randomUUID(),
+          p_entry_date: saleDate,
+          p_memo: `${entryNumber} ${description}`,
+          p_lines: [
+            { account_id: debitAccountId, debit: debitAmount, credit: 0 },
+            { account_id: creditAccountId, debit: 0, credit: creditAmount },
+          ],
+        });
         if (jeError) throw new Error(`JE insert failed: ${jeError.message}`);
-
-        const { error: lineError } = await supabase.from('journal_entry_lines').insert([
-          {
-            journal_entry_id: je.id,
-            account_id: debitAccountId,
-            debit_amount: debitAmount,
-            credit_amount: 0,
-          },
-          {
-            journal_entry_id: je.id,
-            account_id: creditAccountId,
-            debit_amount: 0,
-            credit_amount: creditAmount,
-          },
-        ]);
-
-        if (lineError) throw new Error(`JE lines failed: ${lineError.message}`);
       };
 
       await insertJE({
@@ -601,30 +581,14 @@ export async function exposeSupabaseHelpers(page: Page) {
       const payrollExpId = getId('6100');
 
       const insertJE = async (entryNumber: string, description: string, lines: any[]) => {
-        const { data: je, error: jeError } = await supabase
-          .from('journal_entries')
-          .insert({
-            restaurant_id: restaurantId,
-            entry_number: entryNumber,
-            entry_date: asOfDate,
-            description,
-            total_debit: lines.reduce((s, l) => s + (l.debit_amount || 0), 0),
-            total_credit: lines.reduce((s, l) => s + (l.credit_amount || 0), 0),
-            created_by: null,
-          })
-          .select()
-          .single();
-
+        const { error: jeError } = await supabase.rpc('create_manual_journal_entry', {
+          p_restaurant_id: restaurantId,
+          p_request_id: crypto.randomUUID(),
+          p_entry_date: asOfDate,
+          p_memo: `${entryNumber} ${description}`,
+          p_lines: lines.map((l) => ({ account_id: l.account_id, debit: l.debit_amount, credit: l.credit_amount })),
+        });
         if (jeError) throw new Error(`JE insert failed: ${jeError.message}`);
-
-        const { error: lineError } = await supabase.from('journal_entry_lines').insert(
-          lines.map(l => ({
-            journal_entry_id: je.id,
-            ...l,
-          }))
-        );
-
-        if (lineError) throw new Error(`JE lines failed: ${lineError.message}`);
       };
 
       // Opening equity and assets

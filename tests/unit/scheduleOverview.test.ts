@@ -10,7 +10,7 @@ import {
 import { compactConflictsToFit } from '../../supabase/functions/_shared/shiftConflictFlags';
 import { MAX_TOOL_TEXT_CHARS } from '../../supabase/functions/_shared/mcpHandler';
 import { calculateDateRange, toLocalYMD } from '../../supabase/functions/_shared/restaurantDate';
-import { calculateScheduledLaborCost } from '../../supabase/functions/_shared/laborCalculations';
+import { calculateScheduledLaborCost } from '../../supabase/functions/_shared/labor/laborCalculations';
 
 describe('groupShiftsByRestaurantDay', () => {
   it('groups a shift at 21:00 CDT (crosses to the next UTC day) under the Chicago day', () => {
@@ -176,26 +176,23 @@ describe('scheduledCostInputs', () => {
   };
 
   it('gives start and end Dates whose local fields are the restaurant days', () => {
-    const { startDate, endDate } = scheduledCostInputs([], '2026-09-25', '2026-10-02', 'America/Chicago');
+    const { startDate, endDate } = scheduledCostInputs([], '2026-09-25', '2026-10-02');
     expect(toLocalYMD(startDate)).toBe('2026-09-25');
     expect(toLocalYMD(endDate)).toBe('2026-10-02');
   });
 
-  it('moves each shift start to the restaurant wall clock and keeps its length', () => {
+  it('keeps each shift instant and its break', () => {
     const { shiftData } = scheduledCostInputs(
       [{ employee_id: 'hr-1', start_time: '2026-10-03T02:00:00Z', end_time: '2026-10-03T06:30:00Z', break_duration: 30 }],
       '2026-09-25',
       '2026-10-02',
-      'America/Chicago'
     );
-    const start = new Date(shiftData[0].start_time);
-    const end = new Date(shiftData[0].end_time);
-    // Fri 2026-10-02 21:00 CDT
-    expect(toLocalYMD(start)).toBe('2026-10-02');
-    expect(start.getHours()).toBe(21);
-    expect(end.getTime() - start.getTime()).toBe(4.5 * 3_600_000);
-    expect(shiftData[0].break_duration).toBe(30);
-    expect(shiftData[0].employee_id).toBe('hr-1');
+    expect(shiftData[0]).toEqual({
+      employee_id: 'hr-1',
+      start_time: '2026-10-03T02:00:00Z',
+      end_time: '2026-10-03T06:30:00Z',
+      break_duration: 30,
+    });
   });
 
   it('keeps the cost engine on exactly the restaurant days', () => {
@@ -203,14 +200,14 @@ describe('scheduledCostInputs', () => {
       [{ employee_id: 'hr-1', start_time: '2026-10-03T02:00:00Z', end_time: '2026-10-03T06:00:00Z', break_duration: 0 }],
       '2026-09-25',
       '2026-10-02',
-      'America/Chicago'
     );
     const { dailyCosts, breakdown } = calculateScheduledLaborCost(
       shiftData,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       [salaryEmployee, hourlyEmployee] as any,
       startDate,
-      endDate
+      endDate,
+      'America/Chicago',
     );
     expect(dailyCosts.map((d) => d.date)).toEqual([
       '2026-09-25', '2026-09-26', '2026-09-27', '2026-09-28',
@@ -219,7 +216,8 @@ describe('scheduledCostInputs', () => {
     // The Friday-night shift on the last day counts: 4 h x $15.
     expect(breakdown.hourly.hours).toBeCloseTo(4, 6);
     expect(breakdown.hourly.cost).toBeCloseTo(60, 6);
-    expect(breakdown.salary.daysScheduled).toBe(8);
+    // Salary covers each of the 8 restaurant days: 8 x $100.
+    expect(breakdown.salary.cost).toBeCloseTo(800, 6);
   });
 });
 

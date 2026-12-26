@@ -15,7 +15,7 @@ export const EMPLOYEE_LABOR_SOURCE = 'employees_secure';
  * PostgREST's `<alias>:<table>(<cols>)` embed form so the FK resolves instead
  * of being read as a bare column. The embed columns must stay in sync with the
  * fields consumed by `resolveCompensationForDate` in
- * `_shared/laborCalculations.ts`.
+ * `_shared/labor/laborCalculations.ts`.
  */
 export const EMPLOYEE_LABOR_COLUMNS =
   'id, name, position, status, restaurant_id, compensation_type, ' +

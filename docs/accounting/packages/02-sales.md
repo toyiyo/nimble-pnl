@@ -671,7 +671,7 @@ until a Toast sync of that day runs again.
 | Command | Result |
 |---|---|
 | `82_sales_change_and_deposits`, before the migration | Fails from test 1 (for example: have `3.50`, want `0.00`) |
-| `82_sales_change_and_deposits`, after the migration | 67 of 67 |
+| `82_sales_change_and_deposits`, after the migration | 68 of 68 |
 | All pgTAP files | 347 of 347 files pass |
 | `tlc.sh all specs/tla/ledger-sales-day` | 13/13 configs matched their EXPECT |
 

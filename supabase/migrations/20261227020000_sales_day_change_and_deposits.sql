@@ -225,6 +225,7 @@ $o$,
     UNION
     SELECT 'toast', tp.payment_date FROM toast_payments tp
     WHERE tp.restaurant_id = p_restaurant_id AND tp.payment_date >= CURRENT_DATE - 35
+      AND toast_payment_is_settled(tp.payment_status, tp.payment_type)
 $n$);
 
   -- An amount that stays in one of the two accounts shows on the month-end checklist.
@@ -344,7 +345,7 @@ WHERE d.pos_source IN ('focus', 'toast') AND (
     AND d.sale_date BETWEEN f.period_start AND f.period_end)
   OR d.pos_source = 'toast' AND EXISTS (SELECT 1 FROM public.toast_two_day_payments(d.restaurant_id, d.sale_date)))
 UNION
--- A payment day with no sale has no row in pos_sales_days.
+-- A payment day with no sale has no row in pos_sales_days. In a closed month it waits too.
 SELECT p.restaurant_id, p.payment_date, 'toast'
 FROM public.sales_posting_settings s
 JOIN public.toast_payments p ON p.restaurant_id = s.restaurant_id AND p.payment_date >= s.start_date

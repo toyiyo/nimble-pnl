@@ -3944,3 +3944,13 @@
 - **Mistake:** `node dev-tools/pr-triage.js audit` and `gh pr checks` use GraphQL. Both fail with HTTP 403 in the cloud container.
 - **Correction:** The 9d and done-gate agents ran the same `runCli` through a REST adapter. It uses `pulls/{n}/ccr/review_threads` and the REST comments, reviews and check-runs routes.
 - **Rule:** In a cloud session, use only `gh api` REST routes for PR triage and checks. Add a REST mode to `dev-tools/pr-triage.js`, so each run does not need a new adapter.
+
+### [2026-12-26] A value that moves between two days needs a queue mark for a day with no row
+- **Mistake:** The design marked both days on a change. The start of sales posting still found days in `unified_sales` only, so a payment day with no sale was never due.
+- **Correction:** `save_sales_posting_settings`, the migration and `get_pos_tender_names` also read the Toast payment days.
+- **Rule:** When one amount posts on two days, list every function that finds days. Test each one with a day that has only a payment.
+
+### [2026-12-26] Parallel pgTAP runs on one database deadlock
+- **Mistake:** Three or more parallel shards gave `deadlock detected`, because some tests alter shared tables.
+- **Correction:** Each failed file passed when it ran alone. Rows of a browser test also failed one test that counts all rows.
+- **Rule:** Reset the database after a browser test. Run a failed file again alone before you look for a fault.

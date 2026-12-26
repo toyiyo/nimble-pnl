@@ -56,10 +56,12 @@ The planned design passes. Without the lock on the order row, the model finds a 
 
 - The new functions are for the service role and the owner of the database. `toast_payment_is_settled` has the rights of its first form.
 - The migration deletes no column, table or row.
-- Each Focus and Toast day of an open month is due again. A Toast day of a closed month is due when it has a two-day payment.
+- Each Focus and Toast day of an open month is due again. A Toast day of a closed month is due when it
+  has a two-day payment, or a payment and no state row.
 
 ## Limits
 
 - A void order that is prepaid shows its money as a difference on the payment day. A refund does not clear it.
 - An order with one day before the start date leaves its amount in the account. It belongs in the opening balance.
+- The migration also queues a two-day payment with both days in one closed month. These days wait until the month opens.
 - A gift card tip of an older day needs a new Toast sync of that day.

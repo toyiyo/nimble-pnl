@@ -1,7 +1,7 @@
 -- Tests for the change of a cash payment, and for a Toast order that is paid on a
 -- different day. Invented data only. Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(67);
+SELECT plan(68);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('82f00000-0000-0000-0000-000000000001', 'sales15-owner@example.com'),
@@ -281,6 +281,10 @@ SELECT pg_temp.ord('name1', CURRENT_DATE + 2);
 SELECT pg_temp.pay('name1', 'namep1', CURRENT_DATE - 2, 'MYSTERY', 5);
 SELECT is((SELECT count(*)::int FROM get_pos_tender_names('82f00000-0000-0000-0000-0000000000a1') WHERE pos_source = 'toast' AND tender_name = 'MYSTERY'), 1,
   'the list of payment names has a payment of a day with no sale');
+
+UPDATE toast_payments SET payment_status = 'DENIED' WHERE toast_payment_guid = 'namep1';
+SELECT is((SELECT count(*)::int FROM get_pos_tender_names('82f00000-0000-0000-0000-0000000000a1') WHERE pos_source = 'toast' AND tender_name IN ('', 'MYSTERY')), 0,
+  'a denied payment gives no payment name');
 
 SELECT * FROM finish();
 ROLLBACK;

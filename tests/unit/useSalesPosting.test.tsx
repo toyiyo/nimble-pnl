@@ -266,7 +266,7 @@ describe('the read of the first days', () => {
       expect(result.current.data).toHaveLength(1);
       const reads = from.mock.calls.length;
       await act(() => vi.advanceTimersByTimeAsync(180000));
-      expect(from.mock.calls.length).toBe(reads);
+      expect(from.mock.calls).toHaveLength(reads);
     } finally {
       vi.useRealTimers();
     }

@@ -26,6 +26,7 @@ interface PaymentNamesSectionProps {
 export function PaymentNamesSection({ tenders, sources, canEdit, onSave, heading }: Readonly<PaymentNamesSectionProps>) {
   const baseId = useId();
   const toChoose = new Set(tendersToChoose(tenders, sources).map(keyOfTender));
+  const verb = toChoose.size === 1 ? 'needs' : 'need';
   // The names that need a choice come first. They stay there after the choice, so the
   // focus does not move.
   const [firstKeys] = useState(toChoose);
@@ -45,9 +46,7 @@ export function PaymentNamesSection({ tenders, sources, canEdit, onSave, heading
     <Panel title="Payment names on the register" heading={heading}>
       <div className="space-y-4 p-4 border-b border-border/40">
         <p role="status" className="text-[14px] font-medium text-foreground">
-          {toChoose.size === 0
-            ? `${ALL_NAMES_HAVE_A_KIND}.`
-            : `${countOf(toChoose.size, 'name')} ${toChoose.size === 1 ? 'needs' : 'need'} your choice.`}
+          {toChoose.size === 0 ? `${ALL_NAMES_HAVE_A_KIND}.` : `${countOf(toChoose.size, 'name')} ${verb} your choice.`}
         </p>
         <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
           {KINDS.map((kind) => (

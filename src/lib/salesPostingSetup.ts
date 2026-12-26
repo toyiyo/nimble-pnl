@@ -345,24 +345,32 @@ export const POST_NOW_DAYS = 31;
 
 export const waitingDays = (count: number) => atLeast(count, 'day', count >= WAITING_DAYS_LIMIT);
 
+const plain = (tone: PostingStatus['tone'], text: string): PostingStatus =>
+  ({ tone, text, showDays: false, showDeposits: false, showDepositMatch: false });
+
+/** The days and the deposits that need a person, or null. */
+function needsYouStatus({ days: allDays, deposits }: PostingStatusInput): PostingStatus | null {
+  const days = daysThatNeedAPerson(allDays).length;
+  const total = days + deposits.count;
+  if (total === 0) return null;
+  const parts = [
+    ...(days > 0 ? [waitingDays(days)] : []),
+    ...(deposits.count > 0 ? [atLeast(deposits.count, 'deposit', deposits.hasMore)] : []),
+  ];
+  return {
+    ...plain('action', `${joinWords(parts)} ${total === 1 ? 'needs' : 'need'} you.`),
+    showDays: days > 0,
+    showDeposits: deposits.count > 0,
+  };
+}
+
 /** One line: all is good, or what needs the owner. The first case that is true wins. */
 export function postingStatus(input: PostingStatusInput): PostingStatus {
-  const plain = (tone: PostingStatus['tone'], text: string): PostingStatus =>
-    ({ tone, text, showDays: false, showDeposits: false, showDepositMatch: false });
-
   if (input.hasError) return plain('error', 'The status could not load. Refresh the page.');
   if (input.isLoading) return plain('loading', 'The page checks your days and deposits.');
 
-  const days = daysThatNeedAPerson(input.days).length;
-  const { count: deposits, hasMore } = input.deposits;
-  if (days + deposits > 0) {
-    const parts = [
-      days > 0 && waitingDays(days),
-      deposits > 0 && atLeast(deposits, 'deposit', hasMore),
-    ].filter((part): part is string => Boolean(part));
-    const verb = days + deposits === 1 ? 'needs' : 'need';
-    return { ...plain('action', `${joinWords(parts)} ${verb} you.`), showDays: days > 0, showDeposits: deposits > 0 };
-  }
+  const needsYou = needsYouStatus(input);
+  if (needsYou) return needsYou;
 
   if (input.startDate > input.today) {
     const steps = [...input.unfinishedSteps, ...(input.needsDepositMatch ? ['Deposit Match'] : [])];
@@ -383,12 +391,12 @@ export function postingStatus(input: PostingStatusInput): PostingStatus {
   if (posted.length === 0) {
     return plain('info', 'No day has an entry yet. After the start, the complete days post in some minutes. Each new day posts in the morning.');
   }
-  const last = posted.reduce((a, b) => (a > b ? a : b));
+  const last = posted.reduce((a, b) => (a > b ? a : b), '');
   if (last < addDaysToDateStr(input.today, -QUIET_DAYS)) {
     return plain('info', `No day after ${showDate(last)} is in your books. If you were open, check the register connection.`);
   }
   // The database gives the newest 90 deposits, so an older one can need a person.
-  if (hasMore) {
+  if (input.deposits.hasMore) {
     return { ...plain('info', 'More than 90 deposits wait for their match. Look at this page again later.'), showDeposits: true };
   }
   return plain('good', `All good. The last day in your books is ${showDate(last)}.`);

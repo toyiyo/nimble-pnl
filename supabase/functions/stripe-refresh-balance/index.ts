@@ -3,6 +3,7 @@ import { checkCaller } from "../_shared/callerAccess.ts";
 import Stripe from "https://esm.sh/stripe@18.5.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { computeAsOfDate } from "../_shared/bankBalanceAsOf.ts";
+import { stripeBalanceToDollars } from "../_shared/stripeBalanceDollars.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -118,6 +119,10 @@ serve(async (req) => {
         const currentBalance = finalAccount.balance?.current?.usd;
         const availableBalance = finalAccount.balance?.available?.usd;
         const hasBalanceData = currentBalance !== undefined || availableBalance !== undefined;
+        const balance = stripeBalanceToDollars(
+          finalAccount.balance?.current,
+          finalAccount.balance?.available,
+        );
 
         // Never invent a date: only include `as_of_date` in the payload when
         // Stripe actually supplied `balance.as_of`. Omitting the key leaves
@@ -129,8 +134,8 @@ serve(async (req) => {
           account_name: finalAccount.display_name || finalAccount.institution_name,
           account_type: finalAccount.subcategory,
           account_mask: finalAccount.last4,
-          current_balance: currentBalance == null ? 0 : currentBalance / 100,
-          available_balance: availableBalance == null ? null : availableBalance / 100,
+          current_balance: balance.current,
+          available_balance: balance.available,
           currency: "USD",
           is_active: true,
           ...(asOfDate !== undefined ? { as_of_date: asOfDate } : {}),

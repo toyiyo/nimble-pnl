@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.208.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@18.5.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { computeAsOfDate } from "../_shared/bankBalanceAsOf.ts";
+import { stripeBalanceToDollars } from "../_shared/stripeBalanceDollars.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -189,6 +190,7 @@ serve(async (req) => {
         const currentBalance = balanceData?.current?.usd;
         const availableBalance = balanceData?.available?.usd;
         const hasBalanceData = currentBalance !== undefined || availableBalance !== undefined;
+        const balance = stripeBalanceToDollars(balanceData?.current, balanceData?.available);
 
         // Identity-safe Stripe balance upsert via RPC. The balance identity is
         // the partial unique index (one Stripe row per bank); Stripe rotates
@@ -204,8 +206,8 @@ serve(async (req) => {
             p_account_name: account.display_name || account.institution_name,
             p_account_type: account.subcategory,
             p_account_mask: account.last4,
-            p_current_balance: currentBalance ? currentBalance / 100 : 0,
-            p_available_balance: availableBalance ? availableBalance / 100 : null,
+            p_current_balance: balance.current,
+            p_available_balance: balance.available,
             p_currency: "USD",
             p_is_active: true,
             p_as_of_date: new Date().toISOString(),
@@ -383,13 +385,14 @@ serve(async (req) => {
           // the key leaves whatever value is already persisted untouched,
           // rather than stamping `now()` (design §4.4).
           const asOfDate = computeAsOfDate(account.balance.as_of);
+          const balance = stripeBalanceToDollars(account.balance.current, account.balance.available);
 
           // Update balance using stripe_financial_account_id for precise targeting
           const { error: balanceError } = await supabaseClient
             .from("bank_account_balances")
             .update({
-              current_balance: (account.balance.current?.usd || 0) / 100,
-              available_balance: account.balance.available?.usd ? account.balance.available.usd / 100 : null,
+              current_balance: balance.current,
+              available_balance: balance.available,
               ...(asOfDate !== undefined ? { as_of_date: asOfDate } : {}),
             })
             .eq("stripe_financial_account_id", account.id)

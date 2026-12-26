@@ -111,6 +111,13 @@ const FUNCTIONS: Record<string, { kind: Kind; proof: RegExp; file?: string }> = 
   // Scheduled jobs
   'bank-reauth-notices': { kind: 'schedule', proof: /Unauthorized/ },
   'shift-trade-reminders': { kind: 'schedule', proof: /isServiceRoleBearer/ },
+  'punch-reminders': { kind: 'schedule', proof: /isServiceRoleBearer/ },
+  // Public health check. It has no argument and returns only `{"ok": boolean}`.
+  'punch-reminders-health': {
+    kind: 'read',
+    proof: /JSON\.stringify\(\{ ok \}\)/,
+    file: '_shared/punchRemindersHealth.ts',
+  },
   'trial-expiry-emails': { kind: 'schedule', proof: /Unauthorized/ },
   'sling-bulk-sync': { kind: 'schedule', proof: /Unauthorized/ },
   'focus-backfill-sync': { kind: 'schedule', proof: /cron/ },

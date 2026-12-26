@@ -65,6 +65,26 @@ describe('useNotificationChannelSettings', () => {
     }
   });
 
+  it('keeps a saved setting for a punch reminder type', async () => {
+    mockSupabase.from.mockReturnValue(
+      buildSelectChain({
+        data: [
+          { id: 'row-1', notification_type: 'late_clock_in', email_enabled: false, push_enabled: true },
+        ],
+        error: null,
+      }),
+    );
+
+    const { result } = renderHook(() => useNotificationChannelSettings('rest-1'), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.settings.get('late_clock_in')).toEqual({ email: false, push: true });
+    expect(result.current.settings.get('missed_clock_out')).toEqual({ email: true, push: true });
+  });
+
   it('overrides only the types present in the fetched rows, defaults elsewhere', async () => {
     mockSupabase.from.mockReturnValue(
       buildSelectChain({

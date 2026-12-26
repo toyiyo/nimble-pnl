@@ -6,7 +6,7 @@
 -- deletes the release rows and the ledger rows inside its transaction, and
 -- turns the feature on for its own restaurants only. ROLLBACK restores all.
 BEGIN;
-SELECT plan(65);
+SELECT plan(66);
 
 SET LOCAL role TO postgres;
 
@@ -187,6 +187,21 @@ SELECT pg_temp.add_shift(4, 4, '2026-07-15 15:00+00', '2026-07-15 23:00+00');
 UPDATE shifts SET employee_id = pg_temp.emp(5) WHERE id = pg_temp.shf(4);
 SELECT is(pg_temp.claim(4, 4, 'clock_in_employee'), 'none', 'claim after a trade: no row for the old holder');
 SELECT is(pg_temp.claim(4, 5, 'clock_in_employee'), 'on', 'claim after a trade: a row for the new holder');
+
+-- The shift and the employee change after the candidate read. The claim gives
+-- the data that it checked, so the message is correct.
+SELECT pg_temp.add_emp(98);
+SELECT pg_temp.add_shift(98, 98, '2026-07-15 15:00+00', '2026-07-15 23:00+00');
+UPDATE shifts SET start_time = '2026-07-15 14:55+00', end_time = '2026-07-15 22:00+00' WHERE id = pg_temp.shf(98);
+UPDATE employees SET name = 'New Name', email = 'new-80@example.test' WHERE id = pg_temp.emp(98);
+SELECT results_eq(
+  $$ SELECT mode, restaurant_name, employee_name, employee_user_id, employee_email,
+            start_time, end_time, timezone, has_old_open_punch
+     FROM public.claim_punch_reminder('2026-07-15 15:05+00', pg_temp.shf(98), pg_temp.emp(98), 'clock_in_employee') $$,
+  $$ VALUES ('on'::text, 'Claim One'::text, 'New Name'::text, NULL::uuid, 'new-80@example.test'::text,
+             '2026-07-15 14:55+00'::timestamptz, '2026-07-15 22:00+00'::timestamptz, 'America/Chicago'::text, false) $$,
+  'the claim gives the data that it checked');
+DELETE FROM punch_reminders WHERE shift_id = pg_temp.shf(98);
 
 SELECT pg_temp.release(1, 'record');
 SELECT pg_temp.add_emp(6);

@@ -329,30 +329,59 @@ GRANT EXECUTE ON FUNCTION public.get_punch_reminder_candidates(timestamptz, int,
 -- One statement reads the rules and the release mode again, then inserts.
 -- Thus a clock-in, a trade or a mode change stops the claim. The unique key
 -- lets one worker only get the row.
-CREATE OR REPLACE FUNCTION public.claim_punch_reminder(
+--
+-- The claim also gives the data that it checked. The worker writes the message
+-- from this data, so a changed shift or name does not give old text.
+--
+-- DROP first: CREATE OR REPLACE cannot change the columns of the result.
+DROP FUNCTION IF EXISTS public.claim_punch_reminder(timestamptz, uuid, uuid, text);
+CREATE FUNCTION public.claim_punch_reminder(
   p_now         timestamptz,
   p_shift_id    uuid,
   p_employee_id uuid,
   p_kind        text
 )
-RETURNS TABLE (id uuid, mode text)
+RETURNS TABLE (
+  id                 uuid,
+  mode               text,
+  restaurant_name    text,
+  employee_name      text,
+  employee_user_id   uuid,
+  employee_email     text,
+  start_time         timestamptz,
+  end_time           timestamptz,
+  timezone           text,
+  has_old_open_punch boolean
+)
 LANGUAGE sql
 VOLATILE
 SET search_path = public, pg_temp
 AS $$
-  INSERT INTO public.punch_reminders AS r
-    (restaurant_id, shift_id, employee_id, kind, mode, due_at, claimed_at, outcome)
-  SELECT d.restaurant_id, d.shift_id, d.employee_id, d.kind, m.mode, d.due_at, p_now,
-         CASE m.mode WHEN 'on' THEN 'claimed' ELSE 'recorded' END
-  FROM public.punch_reminder_due(p_now, p_shift_id) d
-  CROSS JOIN LATERAL (
-    SELECT public.feature_release_mode('punch_reminders', d.restaurant_id) AS mode
-  ) m
-  WHERE d.employee_id = p_employee_id
-    AND d.kind = p_kind
-    AND m.mode <> 'off'
-  ON CONFLICT (shift_id, employee_id, kind) DO NOTHING
-  RETURNING r.id, r.mode;
+  WITH due AS (
+    SELECT d.*, m.mode
+    FROM public.punch_reminder_due(p_now, p_shift_id) d
+    CROSS JOIN LATERAL (
+      SELECT public.feature_release_mode('punch_reminders', d.restaurant_id) AS mode
+    ) m
+    WHERE d.employee_id = p_employee_id
+      AND d.kind = p_kind
+      AND m.mode <> 'off'
+  ),
+  claimed AS (
+    INSERT INTO public.punch_reminders AS r
+      (restaurant_id, shift_id, employee_id, kind, mode, due_at, claimed_at, outcome)
+    SELECT due.restaurant_id, due.shift_id, due.employee_id, due.kind, due.mode, due.due_at, p_now,
+           CASE due.mode WHEN 'on' THEN 'claimed' ELSE 'recorded' END
+    FROM due
+    ON CONFLICT (shift_id, employee_id, kind) DO NOTHING
+    RETURNING r.id, r.mode
+  )
+  -- The rules give one row at most for a shift, an employee and a kind.
+  SELECT claimed.id, claimed.mode, due.restaurant_name, due.employee_name,
+         due.employee_user_id, due.employee_email, due.start_time, due.end_time,
+         due.timezone, due.has_old_open_punch
+  FROM claimed
+  CROSS JOIN due;
 $$;
 
 COMMENT ON FUNCTION public.claim_punch_reminder(timestamptz, uuid, uuid, text) IS

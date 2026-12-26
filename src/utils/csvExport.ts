@@ -36,6 +36,11 @@ export const exportToCSV = (options: CSVExportOptions): void => {
     ? Papa.unparse({ fields: headers, data: (csvData as Record<string, any>[]).map(r => headers.map(h => r[h])) })
     : Papa.unparse(csvData);
   
+  downloadCsvText(csv, filename);
+};
+
+/** Download CSV text as a file. */
+export const downloadCsvText = (csv: string, filename: string): void => {
   // Add BOM for better Excel compatibility
   const csvWithBOM = '\uFEFF' + csv;
   const blob = new Blob([csvWithBOM], { type: "text/csv;charset=utf-8;" });
@@ -49,6 +54,18 @@ export const exportToCSV = (options: CSVExportOptions): void => {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+};
+
+/**
+ * Makes a text cell safe. A spreadsheet runs a cell that starts with
+ * = + - @ as a formula. A quote before the text stops that. A number in text
+ * form, for example "-50.00", stays the same.
+ */
+export const csvSafeCell = (value: string | number | null | undefined): string | number => {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') return value;
+  if (/^-?[\d,]*\.?\d+$/.test(value)) return value;
+  return /^\s*[=+\-@]|^[\t\r]/.test(value) ? `'${value}` : value;
 };
 
 /**

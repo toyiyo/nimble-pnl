@@ -27,7 +27,6 @@ const MIGRATED_FILES = [
   'components/TimeOffRequestDialog.tsx',
   'components/AvailabilityExceptionDialog.tsx',
   'components/BulkInventoryDeductionDialog.tsx',
-  'components/banking/ReconciliationDialog.tsx',
   'components/banking/EnhancedReconciliationDialog.tsx',
   'components/POSSalesImportReview.tsx',
   'components/ReceiptMappingReview.tsx',

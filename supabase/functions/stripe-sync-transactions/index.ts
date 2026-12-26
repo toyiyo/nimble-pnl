@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.208.0/http/server.ts";
+import { checkCaller } from "../_shared/callerAccess.ts";
 import Stripe from "https://esm.sh/stripe@18.5.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import {
@@ -42,33 +43,7 @@ serve(async (req) => {
       throw new Error("No authorization header provided");
     }
 
-    const token = authHeader.replace("Bearer ", "");
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-    
-    // Check if this is an internal service role call (from webhook) or user call
-    const isServiceRoleCall = token === serviceRoleKey;
-    
-    let userId: string | undefined;
-
-    if (!isServiceRoleCall) {
-      // Authenticate user for regular calls
-      const supabaseClient = createClient(
-        Deno.env.get("SUPABASE_URL") ?? "",
-        Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-        { auth: { persistSession: false } }
-      );
-
-      const { data: { user }, error: authError } = await supabaseClient.auth.getUser(token);
-      
-      if (authError || !user) {
-        throw new Error("User not authenticated");
-      }
-      
-      userId = user.id;
-      console.log("[SYNC-TRANSACTIONS] Authenticated user:", userId);
-    } else {
-      console.log("[SYNC-TRANSACTIONS] Service role call (from webhook)");
-    }
 
     // Get request body
     const { bankId } = await req.json();
@@ -96,18 +71,19 @@ serve(async (req) => {
       throw new Error("Bank not found");
     }
 
-    // Verify user has access (only for non-service-role calls)
-    if (!isServiceRoleCall && userId) {
-      const { data: userRestaurant } = await supabaseAdmin
-        .from("user_restaurants")
-        .select("role")
-        .eq("restaurant_id", bank.restaurant_id)
-        .eq("user_id", userId)
-        .single();
-
-      if (!userRestaurant) {
-        throw new Error("User does not have access to this restaurant");
-      }
+    // A user needs the right to change transactions. The sync also runs the rules.
+    const caller = await checkCaller({
+      authHeader,
+      serviceRoleKey: serviceRoleKey,
+      restaurantId: bank.restaurant_id,
+      capabilities: ['edit:transactions'],
+      userClient: () => createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_ANON_KEY") ?? "", {
+        auth: { persistSession: false },
+        global: { headers: { Authorization: authHeader ?? "" } },
+      }),
+    });
+    if (!caller.ok) {
+      throw new Error(caller.error);
     }
 
     // Initialize Stripe
@@ -495,7 +471,7 @@ serve(async (req) => {
         // (auth.uid() is NULL). Batch limit 1000 keeps a single call inside edge-fn
         // statement budget; the sync runs frequently so large imports drain over cycles.
         // p_skip_rebuild=true: this function already calls rebuild_account_balances
-        // explicitly below (after check_reconciliation_boundary), so skipping the
+        // explicitly below, so skipping the
         // internal engine's default rebuild avoids a redundant second call.
         const { data: rulesResult, error: rulesError } = await supabaseAdmin.rpc('apply_rules_to_bank_transactions_internal', {
           p_restaurant_id: bank.restaurant_id,
@@ -541,36 +517,13 @@ serve(async (req) => {
       // Skip default categorization - let rules and AI handle it
       console.log("[SYNC-TRANSACTIONS] Skipping default categorization - transactions will be processed by rules/AI");
       
-      // Check for reconciliation boundary violations and auto-fix
-      try {
-        console.log("[SYNC-TRANSACTIONS] Checking reconciliation boundary");
-        const { data: checkData, error: checkError } = await supabaseAdmin.rpc('check_reconciliation_boundary', {
-          p_restaurant_id: bank.restaurant_id
-        });
-
-        if (checkError) {
-          console.error("[SYNC-TRANSACTIONS] Error checking reconciliation:", checkError.message);
-        } else if (checkData && checkData.has_violation) {
-          console.log("[SYNC-TRANSACTIONS] Reconciliation violation detected, applying adjustment");
-          const { error: adjustError } = await supabaseAdmin.rpc('apply_reconciliation_adjustment', {
-            p_restaurant_id: bank.restaurant_id
-          });
-          
-          if (adjustError) {
-            console.error("[SYNC-TRANSACTIONS] Error applying adjustment:", adjustError.message);
-          } else {
-            console.log("[SYNC-TRANSACTIONS] Reconciliation adjustment applied successfully");
-          }
-        } else {
-          // No violation, just rebuild balances
-          console.log("[SYNC-TRANSACTIONS] No reconciliation issues, rebuilding account balances");
-          await supabaseAdmin.rpc('rebuild_account_balances', {
-            p_restaurant_id: bank.restaurant_id
-          });
-          console.log("[SYNC-TRANSACTIONS] Account balances rebuilt successfully");
-        }
-      } catch (error: any) {
-        console.error("[SYNC-TRANSACTIONS] Error in reconciliation check/fix:", error.message);
+      // The sync posts no adjustment. An older line can change the opening balance
+      // difference: the Financial Statements page shows it, and a person decides.
+      const { error: rebuildError } = await supabaseAdmin.rpc('rebuild_account_balances', {
+        p_restaurant_id: bank.restaurant_id
+      });
+      if (rebuildError) {
+        console.error("[SYNC-TRANSACTIONS] Error rebuilding account balances:", rebuildError.message);
       }
     }
 

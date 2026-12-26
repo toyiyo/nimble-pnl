@@ -87,7 +87,8 @@ INSERT INTO public.focus_connections (
 );
 
 -- Check A: real datafeed timestamp format; one priced item + one tipped payment.
--- Check B: malformed opened_at_local + NULL closed_at_local; one priced item.
+-- Check B: malformed opened_at_local and closed_at_local; one priced item. A check
+-- with NULL closed_at_local is open, and an open check is not a sale.
 INSERT INTO public.focus_orders (
   id, restaurant_id, business_date, focus_check_id,
   opened_at_local, closed_at_local,
@@ -101,7 +102,7 @@ INSERT INTO public.focus_orders (
   ('00000000-0000-0000-0000-f0c200000032',
    '00000000-0000-0000-0000-f0c200000011',
    '2026-06-21', '8',
-   'not-a-timestamp', NULL,
+   'not-a-timestamp', 'not-a-timestamp',
    '1', 'RC1', 1, 3.00, 0.00, 3.00);
 
 INSERT INTO public.focus_order_items (

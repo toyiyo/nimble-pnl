@@ -120,6 +120,9 @@ const normalizeUnit = (unit: string | null | undefined): string => {
   return unit;
 };
 
+// The `+` makes the type of RECEIPT_IMPORT_COLUMNS `string`, not a literal.
+// The typed client cannot infer a row from a `string` select, so each read
+// casts `data` to ReceiptImport.
 const RECEIPT_IMPORT_COLUMNS =
   'id, restaurant_id, vendor_name, supplier_id, raw_file_url, file_name, file_size, processed_at, status, total_amount, imported_total, raw_ocr_data, created_at, updated_at, processed_by, purchase_date, file_hash, pending_outflow_id, ' +
   'pending_outflow:pending_outflows!pending_outflow_id(id, amount, status)';
@@ -150,7 +153,7 @@ export const useReceiptImport = () => {
       console.error('findDuplicateByHash error:', error);
       return null;
     }
-    return data ?? null;
+    return (data as unknown as ReceiptImport | null) ?? null;
   };
 
   const findSemanticDuplicate = async (
@@ -180,7 +183,7 @@ export const useReceiptImport = () => {
       console.error('findSemanticDuplicate error:', error);
       return null;
     }
-    return data ?? null;
+    return (data as unknown as ReceiptImport | null) ?? null;
   };
 
   const uploadReceipt = async (
@@ -361,7 +364,7 @@ export const useReceiptImport = () => {
 
       if (error) throw error;
 
-      const rows = data ?? [];
+      const rows = (data as unknown as ReceiptImport[] | null) ?? [];
       // Use proxy endpoint for all receipts to avoid Chrome blocking direct Supabase storage URLs
       return rows.map((receipt) => ({
         ...receipt,
@@ -386,7 +389,7 @@ export const useReceiptImport = () => {
 
       if (error) throw error;
 
-      const receipt = data;
+      const receipt = data as unknown as ReceiptImport | null;
       if (!receipt) return null;
       // Use proxy endpoint instead of direct signed URLs to avoid Chrome blocking
       return { ...receipt, raw_file_url: buildProxyUrl(receiptId) };

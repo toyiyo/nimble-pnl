@@ -27,6 +27,7 @@ import { ExpenseDateConfirmDialog, type SaveOptions } from '@/components/pending
 import { useToast } from '@/hooks/use-toast';
 import { useExpenseDateCheck, useExpenseDateChecker } from '@/hooks/useExpenseDateCheck';
 import type { PendingOutflow, PaymentMethod, UpdatePendingOutflowInput } from '@/types/pending-outflows';
+import { EXPENSE_CATEGORY_ACCOUNT_TYPES } from '@/types/pending-outflows';
 import { Loader2, Trash2 } from 'lucide-react';
 import { cn, formatCurrency } from '@/lib/utils';
 
@@ -416,7 +417,7 @@ export function EditExpenseSheet({ expense, open, onOpenChange }: EditExpenseShe
                     category_id: value || null,
                   }))
                 }
-                filterByTypes={['expense', 'asset', 'cogs']}
+                filterByTypes={EXPENSE_CATEGORY_ACCOUNT_TYPES}
                 placeholder="Select category (expense, COGS, or asset)..."
                 disabled={isCleared}
               />

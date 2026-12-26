@@ -148,6 +148,8 @@ export const ShiftProtectionSettingsDialog = ({
       timeoff_sameday_mode: effectiveSettings.timeoff_sameday_mode,
       timeoff_sameday_limit: effectiveSettings.timeoff_sameday_limit,
       coverage_floor_mode: effectiveSettings.coverage_floor_mode,
+      trade_position_mode: effectiveSettings.trade_position_mode,
+      trade_overtime_mode: effectiveSettings.trade_overtime_mode,
     });
     // Re-seed only on open; a background refetch must not clobber edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -254,6 +256,28 @@ export const ShiftProtectionSettingsDialog = ({
                     onCheckedChange={(checked) => setField('trade_auto_expire', checked)}
                     className="data-[state=checked]:bg-foreground"
                     aria-label="Auto-expire unaccepted trades"
+                  />
+                </RuleRow>
+                <RuleRow
+                  title="Position match"
+                  description="Applies when the shift position is not the employee position."
+                >
+                  <ModePicker
+                    id="trade-position"
+                    title="Position match"
+                    value={draft.trade_position_mode}
+                    onChange={(mode) => setField('trade_position_mode', mode)}
+                  />
+                </RuleRow>
+                <RuleRow
+                  title="Weekly overtime"
+                  description="Applies when the shift takes the employee past the weekly overtime limit."
+                >
+                  <ModePicker
+                    id="trade-overtime"
+                    title="Weekly overtime"
+                    value={draft.trade_overtime_mode}
+                    onChange={(mode) => setField('trade_overtime_mode', mode)}
                   />
                 </RuleRow>
               </div>

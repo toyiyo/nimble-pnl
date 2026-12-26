@@ -1,5 +1,10 @@
 # Keep a hand edit on the tip review screen — design
 
+> **Note (2026-12-26):** PR #929 fixed the same bug on main with a different
+> design (`syncReviewShares` and a message when a change drops the edit). The
+> merge of main into PR #918 keeps the #929 component. PR #918 now adds only
+> tests and the E2E change. The `valueKey` design below is not in the code.
+
 Date: 2026-12-15
 Status: approved by the user in chat ("yes, fix the tip bug in a separate PR").
 Phase 2.5 review: the findings and decisions are in section 8.

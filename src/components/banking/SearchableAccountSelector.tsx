@@ -24,7 +24,7 @@ interface SearchableAccountSelectorProps {
   onValueChange: (value: string) => void;
   placeholder?: string;
   disabled?: boolean;
-  filterByTypes?: string[];
+  filterByTypes?: readonly string[];
   autoOpen?: boolean;
   triggerAriaLabel?: string;
   triggerClassName?: string;

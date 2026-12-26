@@ -90,6 +90,28 @@ SELECT hasnt_index(
 SET LOCAL enable_seqscan = off;
 SET LOCAL enable_bitmapscan = off;
 
+-- With an empty visibility map, an index-only scan of the covering index costs
+-- about the same as an Index Scan of a narrower index such as
+-- idx_unified_sales_restaurant_id. The choice then depends on the statistics
+-- and the dead rows that earlier test files leave, and the test failed in CI
+-- now and then. Drop the other unified_sales indexes in this transaction, so
+-- the plan depends only on the covering index. Keep the indexes that back a
+-- constraint. ROLLBACK at the end restores all of them.
+DO $$
+DECLARE
+  v_index REGCLASS;
+BEGIN
+  FOR v_index IN
+    SELECT i.indexrelid::regclass
+    FROM pg_index i
+    WHERE i.indrelid = 'public.unified_sales'::regclass
+      AND i.indexrelid <> 'public.idx_unified_sales_restaurant_item_name_cover'::regclass
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid)
+  LOOP
+    EXECUTE format('DROP INDEX %s', v_index);
+  END LOOP;
+END $$;
+
 CREATE TEMP TABLE recipe_sales_stats_plan (line TEXT) ON COMMIT DROP;
 
 DO $$
@@ -120,6 +142,14 @@ SELECT ok(
     WHERE line LIKE '%idx_unified_sales_restaurant_item_name_cover%'
   ),
   'the get_recipe_sales_stats query plan uses the covering index'
+);
+
+-- Print the plan when test 7 fails, so the CI log shows the plan.
+SELECT diag(string_agg(line, E'\n'))
+FROM recipe_sales_stats_plan
+WHERE NOT EXISTS (
+  SELECT 1 FROM recipe_sales_stats_plan
+  WHERE line LIKE '%idx_unified_sales_restaurant_item_name_cover%'
 );
 
 SELECT * FROM finish();

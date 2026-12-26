@@ -7,6 +7,7 @@
  * A trade that the RPC would refuse must not show as claimable.
  */
 import type { MarketplaceTrade } from '@/hooks/useShiftTrades';
+import type { TradeFindingsMap } from '@/hooks/useTradePickupFindings';
 import type { ShiftProtectionSettings } from '@/lib/shiftProtection';
 import { addDays, startOfWeek } from 'date-fns';
 
@@ -30,6 +31,11 @@ export interface ClaimableOptions {
   protection: ShiftProtectionSettings;
   /** `hasCapability('edit:scheduling')`. */
   isExemptFromBlock: boolean;
+  /**
+   * Pickup findings by trade id, from get_my_trade_pickup_findings. A trade
+   * with a block finding is not claimable. A warn finding does not drop it.
+   */
+  findings?: TradeFindingsMap;
 }
 
 const MINUTE_MS = 60 * 1000;
@@ -51,6 +57,7 @@ export function selectClaimableTrades(
     if (!startIso) continue;
     if (trade.offered_by_employee_id === opts.employeeId) continue;
     if (trade.hasConflict === true) continue;
+    if (opts.findings?.[trade.id]?.some((f) => f.mode === 'block')) continue;
 
     const startsAt = new Date(startIso);
     const msUntil = startsAt.getTime() - nowMs;

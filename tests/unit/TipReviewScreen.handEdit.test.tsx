@@ -1,122 +1,94 @@
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+
 import { TipReviewScreen } from '@/components/tips/TipReviewScreen';
 import type { TipShare } from '@/utils/tipPooling';
 
-function makeShares(samCents: number, alexCents: number): TipShare[] {
-  return [
-    { employeeId: '1', name: 'Server Sam', hours: 8, role: 'Server', amountCents: samCents },
-    { employeeId: '2', name: 'Server Alex', hours: 8, role: 'Server', amountCents: alexCents },
-  ];
-}
+const { toastSpy } = vi.hoisted(() => ({ toastSpy: vi.fn() }));
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: toastSpy }) }));
 
-function makeProps(initialShares: TipShare[], onApprove = vi.fn<(shares: TipShare[]) => void>()) {
-  return {
-    totalTipsCents: 10000,
-    initialShares,
-    shareMethod: 'hours' as const,
-    onApprove,
-    onSaveDraft: vi.fn(),
-  };
-}
+const makeShares = (alice: number, bob: number): TipShare[] => [
+  { employeeId: 'a', name: 'Alice', hours: 4, amountCents: alice },
+  { employeeId: 'b', name: 'Bob', hours: 4, amountCents: bob },
+];
 
-const editButton = (name: string) => screen.getByRole('button', { name: `Edit tip amount for ${name}` });
-const samButton = () => editButton('Server Sam');
-const alexButton = () => editButton('Server Alex');
+const screenFor = (initialShares: TipShare[], totalTipsCents = 10000, onApprove = vi.fn()) => (
+  <TipReviewScreen
+    totalTipsCents={totalTipsCents}
+    initialShares={initialShares}
+    shareMethod="hours"
+    onApprove={onApprove}
+    onSaveDraft={vi.fn()}
+  />
+);
 
-/** Set the tip of one employee to a dollar value and close the input with Enter. */
-async function handEdit(user: ReturnType<typeof userEvent.setup>, name: string, dollars: string) {
-  await user.click(editButton(name));
+const amountOf = (name: string) =>
+  screen.getByRole('button', { name: `Edit tip amount for ${name}` });
+
+function editBobToZero({ finish = true } = {}) {
+  fireEvent.click(amountOf('Bob'));
   const input = screen.getByRole('spinbutton');
-  await user.clear(input);
-  await user.type(input, `${dollars}{Enter}`);
+  fireEvent.change(input, { target: { value: '0' } });
+  if (finish) fireEvent.blur(input);
 }
 
 describe('TipReviewScreen hand edit', () => {
-  it('keeps a hand edit when the parent sends a new array with equal values', async () => {
-    const user = userEvent.setup();
-    const { rerender } = render(<TipReviewScreen {...makeProps(makeShares(5000, 5000))} />);
+  beforeEach(() => toastSpy.mockClear());
 
-    await handEdit(user, 'Server Sam', '0');
-    expect(samButton()).toHaveTextContent('$0.00');
+  it('keeps the edit when the shares are calculated again with equal values', () => {
+    const onApprove = vi.fn();
+    const { rerender } = render(screenFor(makeShares(5000, 5000), 10000, onApprove));
+    editBobToZero();
+    rerender(screenFor(makeShares(5000, 5000), 10000, onApprove));
 
-    rerender(<TipReviewScreen {...makeProps(makeShares(5000, 5000))} />);
+    expect(amountOf('Bob')).toHaveTextContent('$0.00');
+    expect(amountOf('Alice')).toHaveTextContent('$100.00');
+    expect(toastSpy).not.toHaveBeenCalled();
 
-    expect(samButton()).toHaveTextContent('$0.00');
-    expect(alexButton()).toHaveTextContent('$100.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Approve tips' }));
+    const saved = onApprove.mock.calls[0][0] as TipShare[];
+    expect(saved.find((s) => s.employeeId === 'b')?.amountCents).toBe(0);
   });
 
-  it('approves the hand-edited amounts after a rerender with equal values', async () => {
-    const user = userEvent.setup();
-    const onApprove = vi.fn<(shares: TipShare[]) => void>();
-    const { rerender } = render(<TipReviewScreen {...makeProps(makeShares(5000, 5000), onApprove)} />);
+  it('uses the new shares and shows one message when the total changes after an edit', () => {
+    const { rerender } = render(screenFor(makeShares(5000, 5000)));
+    editBobToZero();
+    rerender(screenFor(makeShares(10000, 10000), 20000));
+    expect(amountOf('Bob')).toHaveTextContent('$100.00');
+    expect(toastSpy).toHaveBeenCalledTimes(1);
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'The tip shares changed' }));
 
-    await handEdit(user, 'Server Sam', '0');
-    rerender(<TipReviewScreen {...makeProps(makeShares(5000, 5000), onApprove)} />);
-    await user.click(screen.getByRole('button', { name: 'Approve tips' }));
-
-    expect(onApprove).toHaveBeenCalledTimes(1);
-    const approved = onApprove.mock.calls[0][0];
-    // rebalanceAllocations can change the order, so match each amount to its employee.
-    const byEmployee = Object.fromEntries(approved.map((s) => [s.employeeId, s.amountCents]));
-    expect(byEmployee).toEqual({ '1': 0, '2': 10000 });
+    // No edit is left, so a second change shows no second message.
+    rerender(screenFor(makeShares(15000, 15000), 30000));
+    expect(amountOf('Bob')).toHaveTextContent('$150.00');
+    expect(toastSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the new amounts when the parent sends different values', async () => {
-    const user = userEvent.setup();
-    const { rerender } = render(<TipReviewScreen {...makeProps(makeShares(5000, 5000))} />);
-
-    await handEdit(user, 'Server Sam', '0');
-    rerender(<TipReviewScreen {...makeProps(makeShares(3000, 7000))} />);
-
-    expect(samButton()).toHaveTextContent('$30.00');
-    expect(alexButton()).toHaveTextContent('$70.00');
-  });
-
-  it('keeps a second hand edit after a change and then an equal rerender', async () => {
-    const user = userEvent.setup();
-    const { rerender } = render(<TipReviewScreen {...makeProps(makeShares(5000, 5000))} />);
-
-    rerender(<TipReviewScreen {...makeProps(makeShares(3000, 7000))} />);
-    expect(samButton()).toHaveTextContent('$30.00');
-
-    await handEdit(user, 'Server Alex', '0');
-    expect(alexButton()).toHaveTextContent('$0.00');
-
-    rerender(<TipReviewScreen {...makeProps(makeShares(3000, 7000))} />);
-
-    expect(alexButton()).toHaveTextContent('$0.00');
-    expect(samButton()).toHaveTextContent('$100.00');
-  });
-
-  it('shows no rows for an empty share array and the new amounts after a refill', async () => {
-    const user = userEvent.setup();
-    const { rerender } = render(<TipReviewScreen {...makeProps(makeShares(5000, 5000))} />);
-
-    await handEdit(user, 'Server Sam', '0');
-    rerender(<TipReviewScreen {...makeProps([])} />);
-
-    expect(screen.queryByRole('button', { name: /^Edit tip amount for / })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Approve tips' })).toBeDisabled();
-
-    rerender(<TipReviewScreen {...makeProps(makeShares(3000, 7000))} />);
-
-    expect(samButton()).toHaveTextContent('$30.00');
-    expect(alexButton()).toHaveTextContent('$70.00');
-  });
-
-  it('shows the original amounts when the parent remounts with a new key', async () => {
-    const user = userEvent.setup();
-    const { rerender } = render(
-      <TipReviewScreen key="day-1" {...makeProps(makeShares(5000, 5000))} />
+  it('uses the new shares and shows a message when a person joins after an edit', () => {
+    const { rerender } = render(screenFor(makeShares(5000, 5000)));
+    editBobToZero();
+    rerender(
+      screenFor([...makeShares(4000, 3000), { employeeId: 'c', name: 'Cam', hours: 4, amountCents: 3000 }]),
     );
+    expect(amountOf('Bob')).toHaveTextContent('$30.00');
+    expect(amountOf('Cam')).toHaveTextContent('$30.00');
+    expect(toastSpy).toHaveBeenCalledTimes(1);
+  });
 
-    await handEdit(user, 'Server Sam', '0');
-    rerender(<TipReviewScreen key="day-2" {...makeProps(makeShares(5000, 5000))} />);
+  it('closes the open amount field when a real change drops the edit', () => {
+    const { rerender } = render(screenFor(makeShares(5000, 5000)));
+    editBobToZero({ finish: false });
+    rerender(screenFor(makeShares(7500, 2500)));
+    expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
+    expect(amountOf('Bob')).toHaveTextContent('$25.00');
+  });
 
-    expect(samButton()).toHaveTextContent('$50.00');
-    expect(alexButton()).toHaveTextContent('$50.00');
+  it('uses fresh shares with no message when there is no edit', () => {
+    const { rerender } = render(screenFor(makeShares(5000, 5000)));
+    rerender(screenFor(makeShares(7500, 2500)));
+    expect(amountOf('Alice')).toHaveTextContent('$75.00');
+    expect(amountOf('Bob')).toHaveTextContent('$25.00');
+    expect(toastSpy).not.toHaveBeenCalled();
   });
 });

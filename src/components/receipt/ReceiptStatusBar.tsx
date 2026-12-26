@@ -19,6 +19,8 @@ interface ReceiptStatusBarProps {
   showAutoApproved: boolean;
   onToggleAutoApproved: () => void;
   onReviewItems?: () => void;
+  /** Text for the import button. Defaults to "Import N Items". */
+  importLabel?: string;
 }
 
 export const ReceiptStatusBar: React.FC<ReceiptStatusBarProps> = ({
@@ -35,6 +37,7 @@ export const ReceiptStatusBar: React.FC<ReceiptStatusBarProps> = ({
   showAutoApproved,
   onToggleAutoApproved,
   onReviewItems,
+  importLabel,
 }) => {
   const progressValue = totalCount > 0 ? ((readyCount + skippedCount) / totalCount) * 100 : 0;
   const canImport = needsReviewCount === 0 && readyCount > 0;
@@ -69,9 +72,9 @@ export const ReceiptStatusBar: React.FC<ReceiptStatusBarProps> = ({
 
   return (
     <div className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm border-b px-6 py-4 space-y-3">
-      {/* Header row */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
+      {/* Header row. It wraps on a narrow screen, so the import button stays on screen. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-4">
           <div>
             <span className="font-semibold text-lg">{vendorName || 'Receipt'}</span>
             {purchaseDate && (
@@ -83,7 +86,8 @@ export const ReceiptStatusBar: React.FC<ReceiptStatusBarProps> = ({
           </div>
         </div>
         
-        <div className="flex items-center gap-3">
+        {/* The buttons also wrap. With a wide font, the two buttons do not fit on one line at 390px. */}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
           <Button
             variant="ghost"
             size="sm"
@@ -105,7 +109,7 @@ export const ReceiptStatusBar: React.FC<ReceiptStatusBarProps> = ({
             size="default"
           >
             <ShoppingCart className="w-4 h-4" />
-            {isImporting ? 'Importing...' : `Import ${readyCount} Items`}
+            {isImporting ? 'Importing...' : (importLabel ?? `Import ${readyCount} Items`)}
           </Button>
         </div>
       </div>

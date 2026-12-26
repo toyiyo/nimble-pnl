@@ -37,7 +37,9 @@ export interface CategorizationRule {
   connected_bank_id?: string | null;
   /** Bank rules: the vendor of a rule that the app proposed. */
   vendor_key?: string | null;
-  
+  /** The segment column of the row. `select('*')` returns it. */
+  segment_id?: string | null;
+
   // Target category (for simple rules, required for non-split rules)
   category_id?: string;
   

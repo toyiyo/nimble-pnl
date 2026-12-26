@@ -382,10 +382,7 @@ const EmployeeClock = () => {
         </CardHeader>
       </Card>
 
-      <EnableNotificationsBanner
-        title="Turn on clock reminders"
-        description="Get a reminder when you forget to clock in or out."
-      />
+      <EnableNotificationsBanner />
 
       {/* Current Time Display */}
       <Card>

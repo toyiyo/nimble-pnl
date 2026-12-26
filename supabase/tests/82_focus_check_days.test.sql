@@ -1,7 +1,7 @@
 -- Tests for Focus checks that repeat in daily files. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(41);
+SELECT plan(56);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES ('82600000-0000-0000-0000-000000000001', 'import-owner@example.com'), ('82600000-0000-0000-0000-000000000002', 'import-outsider@example.com'), ('82600000-0000-0000-0000-000000000003', 'import-staff@example.com');
@@ -83,6 +83,56 @@ SELECT pg_temp.file('2026-05-08', '1', '05/08/2026 14:00:00', '05/08/2026 14:10:
 SELECT pg_temp.roll('2026-05-07', '2026-05-08');
 SELECT is(pg_temp.days('61'), '05-07', 'a closed check is not lost when the next file does not have it');
 
+-- A check can reach its first file days after it closes. The register counts it in that file.
+SELECT pg_temp.file('2026-04-10', '30', '04/10/2026 12:00:00', '04/10/2026 12:10:00');
+SELECT pg_temp.file('2026-04-14', '2', '04/10/2026 21:40:00', '04/10/2026 21:41:00');
+SELECT pg_temp.roll('2026-04-10', '2026-04-14');
+SELECT is(pg_temp.days('2'), '04-14', 'a check that no file of its day has counts in the later file');
+SELECT is(pos_sales_day_register_total('82600000-0000-0000-0000-0000000000a1', '2026-04-14', 'focus'), 21.00, 'the register total of that day has the late check');
+SELECT pg_temp.file('2026-04-18', '4', '04/10/2026 21:40:00', '04/10/2026 21:41:00');
+SELECT pg_temp.roll('2026-04-18');
+SELECT ok(pg_temp.days('2') = '04-14' AND pg_temp.days('4') IS NULL, 'a second late file does not count the check again');
+-- The file of the correct day arrives last
+SELECT pg_temp.file('2026-04-10', '31', '04/10/2026 21:40:00', '04/10/2026 21:41:00');
+SELECT pg_temp.roll('2026-04-10');
+SELECT ok(pg_temp.days('31') = '04-10' AND pg_temp.days('2') IS NULL AND pg_temp.days('4') IS NULL, 'the file of the correct day takes the check from each later file');
+SELECT is((SELECT count(DISTINCT business_date)::int FROM focus_orders WHERE opened_at_local = '04/10/2026 21:40:00' AND check_status = 'counted'), 1, 'only one file counts');
+-- Then an import of that day no longer has it
+INSERT INTO focus_day_feeds (restaurant_id, business_date, fetched_at, checks) VALUES ('82600000-0000-0000-0000-0000000000a1', '2026-04-10', clock_timestamp() + interval '1 minute', '{"30": {"items": ["i1"], "payments": ["p1"]}}');
+SELECT pg_temp.roll('2026-04-10');
+SELECT ok(pg_temp.days('31') IS NULL AND pg_temp.days('2') = '04-14', 'a later file counts again when the correct file loses the check');
+
+-- The lines of a check differ from the register: the file has no quantity
+SELECT pg_temp.file('2026-04-20', '40', '04/20/2026 12:00:00', '04/20/2026 12:10:00');
+SELECT pg_temp.roll('2026-04-20');
+CREATE FUNCTION pg_temp.fix() RETURNS numeric LANGUAGE sql AS $$
+  SELECT sum(total_price) FROM unified_sales WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1' AND item_name = 'Register correction' AND sale_date = '2026-04-20' $$;
+SELECT is(pg_temp.fix(), NULL, 'lines that agree with the register get no correction');
+UPDATE focus_orders SET total = 61 WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1' AND business_date = '2026-04-20';
+SELECT pg_temp.roll('2026-04-20'); SELECT pg_temp.roll('2026-04-20');
+SELECT is(pg_temp.fix(), 40.00, 'the missing quantity is one correction, also after two syncs');
+UPDATE focus_orders SET total = -21, tax_amount = -2 WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1' AND business_date = '2026-04-20';
+SELECT pg_temp.roll('2026-04-20');
+SELECT is((SELECT sum(total_price) FROM unified_sales WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1' AND sale_date = '2026-04-20' AND item_type IN ('sale', 'discount', 'tax')), -21.00, 'a refund makes the sales lower');
+UPDATE focus_orders SET total = 0, tax_amount = 0 WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1' AND business_date = '2026-04-20';
+SELECT pg_temp.roll('2026-04-20');
+SELECT is(pg_temp.fix(), -19.00, 'a check that the register sets to zero is no sale');
+DELETE FROM focus_payments WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1' AND business_date = '2026-04-20';
+SELECT pg_temp.roll('2026-04-20');
+SELECT is(pg_temp.fix(), NULL, 'a check with no total and no payment keeps its lines');
+UPDATE focus_orders SET total = 61, tax_amount = 2 WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1' AND business_date = '2026-04-20';
+UPDATE focus_connections SET check_rule_from = '2026-04-21' WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1';
+SELECT pg_temp.roll('2026-04-20');
+SELECT is(pg_temp.fix(), NULL, 'a day before the rule start gets no correction');
+-- A copy before the rule start keeps its status
+SELECT pg_temp.file('2026-04-19', '41', '04/22/2026 09:00:00', '04/22/2026 09:10:00');
+SELECT pg_temp.file('2026-04-22', '42', '04/22/2026 09:00:00', '04/22/2026 09:10:00');
+SELECT pg_temp.roll('2026-04-22');
+SELECT is((SELECT check_status FROM focus_orders WHERE focus_check_id = '41' AND business_date = '2026-04-19'), 'counted', 'a copy before the rule start keeps its status');
+UPDATE focus_connections SET check_rule_from = '-infinity' WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1';
+SELECT pg_temp.roll('2026-04-19');
+SELECT ok(pg_temp.days('41') IS NULL AND pg_temp.days('42') = '04-22', 'after the rule start moves back, only one copy counts');
+
 -- Two imports of one day at the same time: the older file must not win
 CREATE FUNCTION pg_temp.import(at timestamptz, closed text, item text) RETURNS void LANGUAGE sql AS $$
   INSERT INTO focus_orders (restaurant_id, business_date, focus_check_id, opened_at_local, closed_at_local, feed_fetched_at)
@@ -103,8 +153,10 @@ SELECT is((SELECT string_agg(external_item_id, ',') FROM unified_sales WHERE res
 SELECT pg_temp.file('2026-03-12', '11', '03/12/2026 12:00:00', '03/12/2026 12:10:00');
 SELECT pg_temp.file('2026-03-12', '12', '03/12/2026 13:00:00', '03/12/2026 13:10:00');
 INSERT INTO focus_order_items (restaurant_id, business_date, focus_check_id, item_key, name, price) VALUES ('82600000-0000-0000-0000-0000000000a1', '2026-03-12', '11', 'i2', 'Second', 6);
+UPDATE focus_orders SET total = 27 WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1' AND business_date = '2026-03-12' AND focus_check_id = '11';
 SELECT pg_temp.roll('2026-03-12');
 SELECT is((SELECT sum(total_price) FROM unified_sales WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1' AND sale_date = '2026-03-12' AND item_type = 'sale'), 46.00, 'the day has two checks and three items');
+UPDATE focus_orders SET total = 21 WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1' AND business_date = '2026-03-12' AND focus_check_id = '11';
 INSERT INTO focus_day_feeds (restaurant_id, business_date, fetched_at, checks) VALUES ('82600000-0000-0000-0000-0000000000a1', '2026-03-12', clock_timestamp() + interval '1 minute', '{"11": {"items": ["i1"], "payments": ["p1"]}}');
 SELECT pg_temp.roll('2026-03-12');
 SELECT is((SELECT sum(total_price) FROM unified_sales WHERE restaurant_id = '82600000-0000-0000-0000-0000000000a1' AND sale_date = '2026-03-12' AND item_type = 'sale'), 20.00, 'an item and a check that left the file do not count');
@@ -141,7 +193,9 @@ SELECT is(pg_temp.days('20'), '01-05,01-06,01-07', 'the preview changes nothing'
 SELECT is(repair_pos_import('82600000-0000-0000-0000-0000000000a1', true, '2000-01-01', repair_pos_import('82600000-0000-0000-0000-0000000000a1')->>'preview_token')->>'changed', 'true', 'the confirm argument makes the change');
 SELECT is((SELECT day_count || ':' || extra_total FROM get_focus_repeated_checks('82600000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31')), '3:0.00', 'after the repair nothing extra counts');
 SELECT pg_temp.file('2026-01-22', '22', '01/22/2026 08:00:00', '01/25/2026 15:00:00');
-SELECT is((SELECT string_agg(array_to_string(check_ids, ',') || ':' || total, ';') FROM get_focus_repeated_checks('82600000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31') WHERE is_lost), '22:20.00', 'the report shows a closed check that counts on no day');
+SELECT pg_temp.roll('2026-01-22');
+SELECT is(pg_temp.days('22'), '01-22', 'a closed check counts when only an earlier file has it');
+SELECT is((SELECT count(*)::int FROM get_focus_repeated_checks('82600000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31') WHERE is_lost), 0, 'the report shows no lost check');
 SELECT ok(pg_temp.days('20') IS NULL AND pg_temp.days('21') = '01-06', 'the repair deletes the open check and keeps the normal check');
 SELECT set_config('request.jwt.claims', '{"sub":"82600000-0000-0000-0000-000000000002","role":"authenticated"}', true);
 SELECT throws_ok($$SELECT * FROM get_focus_repeated_checks('82600000-0000-0000-0000-0000000000a1', '2026-01-01', '2026-01-31')$$, '42501', NULL, 'a user of a different restaurant cannot read the report');

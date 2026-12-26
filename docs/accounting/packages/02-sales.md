@@ -354,6 +354,8 @@ Other checks:
 |---|---|---|
 | D1 | An open Focus check is not a sale. The same open check in three daily files gives no sale, tax, tip, discount or payment. | `82_focus_check_days`, `focusRepeatedChecks` |
 | D2 | A closed check counts one time, on its business day, also after an import of an old day again. | `82_focus_check_days`, TLC `AtMostOnce`, `NotLost` |
+| D9 | A closed check that only a later file has counts in the first such file. No closed check is lost. | `82_focus_check_days`, TLC `NotLost`, `RightDay` |
+| D10 | The sales of a check are equal to the register: total less tax. One line named "Register correction" holds the difference. | `82_focus_check_days` |
 | D3 | A line or a check that left the file of a day does not count. | `82_focus_check_days` |
 | D4 | A Toast refund is in dollars. A tip refund reduces the tips, not the sales. | `82_toast_refunds` |
 | D5 | A Toast service charge arrives. A void order does not count. A tip with no payment status counts. | `82_toast_refunds` |
@@ -364,22 +366,31 @@ Other checks:
 ### The rule for a Focus check
 
 1. A check with no `TimeClosed` is open. It is not a sale.
-2. A check counts in the file of day D when it closes on D, or before noon on D+1.
-3. A check that closes after noon on D+1 counts in the file of D only when the file of D+1 is there
-   and does not have the check. So a late close is not lost.
-4. A check in a different file does not count. It belongs to the file of the day that it closes.
-5. A check can be in two files next to each other. Then one file counts. A close before 06:00
-   counts in the earlier file. A later close counts in the file of its own date.
+2. A closed check counts in one file, and only one. Rules 3 to 5 choose the file.
+3. The first choice is the file of the business day of the close. A close before 06:00 counts in the
+   file of the day before, if that file has the check. A later close counts in the file of its own date.
+   If only the file of the day before has it, that file counts.
+4. If no file of rule 3 has the check, the first later file counts. Online orders can reach the file some
+   days after the close. The register also counts such a check in the later file.
+5. If only earlier files have the check, the last one counts. The check moves when a better file arrives.
 6. A store with no `TimeClosed` in any file has no open checks. Then each check counts one time, in its
    last file. The identity is the check ID plus `TimeOpened`. The repair preview shows such a store in
    `focus_no_close_times`. After the first close time, rules 1 to 5 apply to the store.
 
-Rule 5 covers a check that crosses midnight, for each type of store. A store whose day ends after
+Rule 3 covers a check that crosses midnight, for each type of store. A store whose day ends after
 midnight has the check in the earlier file only. A store whose day ends at midnight has it in the later file only.
+
+**A correction of the first version.** The first version left out a check that no file of its day has. It
+expected this check in a different file and did not look for it. The report of the register showed the error.
 
 **Identity.** Between two files, the identity is `TimeOpened` plus `TimeClosed`, to the second. It does not
 use the check ID, because Focus can give an old check a new ID. Inside one file, two checks always
 count as two. The station is stored only as information, because old rows do not have it.
+
+**Register correction.** The file has no quantity for an item, and a refund line has the price of a sale.
+So the lines can differ from the check. The rollup adds one sale line for the difference between the lines
+and `total` less `tax_amount`. The line has the group of the largest item, so it gets the same sale type.
+A check with a total of 0 and no payment gets no line. A day before `check_rule_from` gets no line.
 
 **File order.** Each row keeps the time of its file in `feed_fetched_at`. An older file never writes over
 a newer file, also when two imports run at the same time.
@@ -401,6 +412,7 @@ money to collect, and its tip is not owed. A cash payment has no status and coun
 **Toast refunds.** `refundAmount` does not include the tip. `tipRefundAmount` reduces the tips owed, not the sales.
 Three old pgTAP files gave the refund in cents. Only their input changed to dollars.
 Two old Focus files got a close time in their input, because an open check is not a sale.
+Their check totals now also agree with their own lines.
 
 ### The other registers
 
@@ -413,11 +425,12 @@ Two old Focus files got a close time in their input, because an open check is no
 `specs/tla/focus-check-days`, command `tlc.sh all specs/tla/focus-check-days`:
 
 ```text
-OK    FocusCheckDays: pass (expected pass; 11398 distinct states found)
-OK    FocusCheckDays_NoCloseRule: violation (expected violation; 118 distinct states found)
-OK    FocusCheckDays_NoNeighbors: violation (expected violation; 2907 distinct states found)
-OK    FocusCheckDays_NoOneFileRule: violation (expected violation; 3514 distinct states found)
----- 4/4 configs matched their EXPECT
+OK    FocusCheckDays: pass (expected pass; 2635948 distinct states found)
+OK    FocusCheckDays_NoCloseRule: violation (expected violation; 188 distinct states found)
+OK    FocusCheckDays_NoCopies: violation (expected violation; 6156 distinct states found)
+OK    FocusCheckDays_NoLateFiles: violation (expected violation; 781 distinct states found)
+OK    FocusCheckDays_NoOneFileRule: violation (expected violation; 6477 distinct states found)
+---- 5/5 configs matched their EXPECT
 ```
 
 ### Red

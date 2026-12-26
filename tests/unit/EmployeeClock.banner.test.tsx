@@ -16,6 +16,9 @@ import { EnableNotificationsBanner } from '@/components/EnableNotificationsBanne
 const CLOCK_TEXT = 'Get a reminder when you forget to clock in or out.';
 const DEFAULT_TEXT = 'Enable notifications to know immediately when your shifts change';
 
+const CLOCK_TITLE = 'Turn on clock reminders';
+const DEFAULT_TITLE = 'Get instant shift updates';
+
 vi.mock('@/hooks/useWebPushSubscription', () => ({
   useWebPushSubscription: () => ({
     shouldShowBanner: true,
@@ -70,9 +73,17 @@ describe('EmployeeClock notification banner', () => {
     expect(screen.getByRole('button', { name: 'Enable' })).toBeInTheDocument();
   });
 
+  it('shows a title that agrees with the clock text', () => {
+    render(<EmployeeClock />);
+
+    expect(screen.getByText(CLOCK_TITLE)).toBeInTheDocument();
+    expect(screen.queryByText(DEFAULT_TITLE)).not.toBeInTheDocument();
+  });
+
   it('keeps the default text when a screen gives no description', () => {
     render(<EnableNotificationsBanner />);
 
     expect(screen.getByText(DEFAULT_TEXT)).toBeInTheDocument();
+    expect(screen.getByText(DEFAULT_TITLE)).toBeInTheDocument();
   });
 });

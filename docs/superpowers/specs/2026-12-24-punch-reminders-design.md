@@ -138,7 +138,9 @@ All kinds need these conditions:
 
 **Clock-in is due** when the person is not clocked in and has no `clock_in`
 from 2 hours before the start. A person who clocked in and left early gets no
-reminder.
+reminder. A `clock_in` of an earlier shift does not count when its `clock_out`
+is not after this start. A `clock_in` in the last 15 minutes of a shift, or
+later, is for the next shift.
 
 **An old open punch does not count.** A person can forget to clock out at night
 and start again in the morning. The open punch is old when its published shift
@@ -161,7 +163,15 @@ server cannot know about it, so a wrong reminder is possible. Only the kiosk
 (`src/pages/KioskMode.tsx`) uses this queue. The text says
 "We have no clock-in for you", which stays true.
 
-**Why not `matchShifts`.** That function pairs punches with shifts for a past
+**One restaurant.** The rules read only the shifts, punches and time off of the
+restaurant of the shift.
+
+**Known limits.** A manager can delete a shift and then make it again. The new
+shift has a new id, so the employee can get a second message. An employee can
+clock in during the last 15 minutes of a single shift. That shift then gets no
+clock-out reminder.
+
+**Why not `matchShifts`. That function pairs punches with shifts for a past
 date range. This job needs the state at one moment. A shared test table checks
 that the two agree on the cases that both cover.
 
@@ -216,6 +226,12 @@ loses one reminder. A crash never sends two.
 
 **Storm guard.** More than 20 candidates for one restaurant in one run get the
 outcome `held` and no message. The health check then fails.
+
+**Send failures.** A push can fail with no error: a refused send, a failed
+subscription read or missing VAPID keys. The row then gets `failed`, unless the
+email succeeds. A user with no device and a stale subscription are not
+failures. Resend can reject an email address with HTTP 400 or 422. That is
+`no_channel`. All other email errors are failures.
 
 Logs contain counts and ids only. They never contain a name or an email address.
 
@@ -283,6 +299,22 @@ A manager can also enter a punch that the person could not make. That reminder
 counts as "not known". Claude lists these cases in the demo. The volume is about
 14 each week, so a percentage has no use here. One wrong reminder stops the
 release until Claude finds the cause.
+
+**Before a mode change to `on`.** Count the `record` rows for each restaurant
+and for each run. The cron job runs each 5 minutes, so group `claimed_at` in
+5-minute steps. Record mode does not show the
+storm guard. A run with more than 20 rows for one restaurant gets `held` in mode
+`on`.
+
+```sql
+SELECT restaurant_id,
+       date_bin('5 minutes', claimed_at, TIMESTAMPTZ '2000-01-01') AS run,
+       count(*)
+FROM public.punch_reminders
+WHERE mode = 'record'
+GROUP BY restaurant_id, run
+ORDER BY count(*) DESC;
+```
 
 A mode change is a small migration in a PR. The repository then shows each
 change, and a cloud session can do it with no database write access. Claude also

@@ -63,6 +63,11 @@ vi.mock('@/hooks/useChartOfAccounts', () => ({
   useChartOfAccounts: () => ({ accounts: [] }),
 }));
 
+// useConnectedBanks — stub so the render makes no Supabase query
+vi.mock('@/hooks/useConnectedBanks', () => ({
+  useConnectedBanks: () => ({ data: [], isSuccess: true }),
+}));
+
 vi.mock('@/hooks/useAISuggestRules', () => ({
   useAISuggestRules: () => ({ mutate: vi.fn(), isPending: false }),
 }));

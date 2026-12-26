@@ -17,9 +17,9 @@ A recorder that blocked the network found 44 requests from six test files:
 | `focusPosRegistration.test.tsx` | `GET revel_connections` |
 | `shiftMutationPipeline.test.ts` | `POST rpc/check_timeoff_conflict`, `POST rpc/check_availability_conflict` |
 
-No test on this branch sends `GET connected_banks`. The production log shows that
-path. The probable source is an older version or a different branch. The two layers
-below also stop that request.
+A seventh file, `enhancedCategoryRulesValidation.test.tsx`, sends
+`GET connected_banks`. The ledger change (#928) added that query. The recorder
+found it after the merge of `main`.
 
 ## Design
 
@@ -29,7 +29,7 @@ below also stop that request.
 2. `tests/helpers/hostedSupabaseGuard.ts` wraps `fetch`. A request to
    `*.supabase.co` rejects with a message that names the host and the fix.
    `tests/setup.ts` installs the wrapper before the Supabase client starts.
-3. The six test files mock the hook or the client.
+3. The seven test files mock the hook or the client.
 
 The app address does not change.
 
@@ -44,5 +44,5 @@ The app address does not change.
 
 - [x] Add the guard test, then the guard.
 - [x] Set the safe address.
-- [x] Mock the hook or the client in the six files.
+- [x] Mock the hook or the client in the seven files.
 - [x] Run the full suite with the recorder and check that no request remains.

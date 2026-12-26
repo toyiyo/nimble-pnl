@@ -81,8 +81,7 @@ serve(async (req) => {
       resolveChannels: (restaurantId, type) =>
         resolveChannels(supabase as unknown as SupabaseLike, restaurantId, type),
       sendPush: async (userIds, restaurantId, payload) => {
-        const { sent, skipped } = await sendWebPushToUsers(supabase, userIds, restaurantId, payload);
-        return { sent, skipped };
+        return await sendWebPushToUsers(supabase, userIds, restaurantId, payload);
       },
       sendEmail: (to, subject, html) => sendEmailResult(resendApiKey, NOTIFICATION_FROM, to, subject, html),
       now: () => Date.now(),

@@ -44,6 +44,7 @@ interface Opts {
   managers?: Array<{ user_id: string; email: string | null }>;
   managersError?: string;
   pushSent?: number;
+  pushFailure?: { failed?: number; lookupFailed?: boolean; notConfigured?: boolean };
   pushThrows?: (shiftId: string) => boolean;
   emailStatus?: number;
   resolveThrows?: boolean;
@@ -90,7 +91,7 @@ function makeEnv(opts: Opts = {}) {
       calls.push('push');
       if (opts.pushThrows?.(payload.tag)) throw new Error(`push down for ${NAME} maria@example.com`);
       pushCalls.push({ userIds, restaurantId, body: payload.body, tag: payload.tag });
-      return { sent: opts.pushSent ?? userIds.length, skipped: 0 };
+      return { sent: opts.pushSent ?? userIds.length, skipped: 0, ...opts.pushFailure };
     }),
     sendEmail: vi.fn(async (to, subject) => {
       calls.push('email');
@@ -221,6 +222,52 @@ describe('runPunchReminders: outcomes', () => {
     const env = makeEnv({ finishResult: false });
     await runPunchReminders(env.deps);
     expect(env.logs.join('\n')).toContain('finish failed');
+  });
+});
+
+describe('runPunchReminders: push failures that do not throw', () => {
+  const pushOnly = { email: false, push: true };
+
+  it.each([
+    ['a refused send', { failed: 1 }],
+    ['a failed subscription read', { lookupFailed: true }],
+    ['missing VAPID keys', { notConfigured: true }],
+  ] as Array<[string, NonNullable<Opts['pushFailure']>]>)('%s gives failed', async (_label, pushFailure) => {
+    const env = makeEnv({ channels: pushOnly, pushSent: 0, pushFailure });
+    const result = await runPunchReminders(env.deps);
+    expect(env.calls).toContain('finish:row-shift-1:failed');
+    expect(result).toMatchObject({ failed: 1, noChannel: 0 });
+  });
+
+  it('gives sent when the push fails and the email succeeds', async () => {
+    const env = makeEnv({ pushSent: 0, pushFailure: { failed: 1 } });
+    await runPunchReminders(env.deps);
+    expect(env.calls).toContain('finish:row-shift-1:sent');
+  });
+
+  it('gives sent when one device accepts and one device fails', async () => {
+    const env = makeEnv({ channels: pushOnly, pushSent: 1, pushFailure: { failed: 1 } });
+    await runPunchReminders(env.deps);
+    expect(env.calls).toContain('finish:row-shift-1:sent');
+  });
+});
+
+describe('runPunchReminders: email rejection', () => {
+  const emailOnly = { email: true, push: false };
+
+  it.each([400, 422])('HTTP %i (bad address) gives no_channel', async (emailStatus) => {
+    const env = makeEnv({ channels: emailOnly, emailStatus });
+    const result = await runPunchReminders(env.deps);
+    expect(env.calls).toContain('finish:row-shift-1:no_channel');
+    expect(result).toMatchObject({ noChannel: 1, failed: 0 });
+    expect(env.logs.join('\n')).toContain(`HTTP ${emailStatus}`);
+  });
+
+  it.each([0, 401, 403, 429, 500])('HTTP %i gives failed', async (emailStatus) => {
+    const env = makeEnv({ channels: emailOnly, emailStatus });
+    const result = await runPunchReminders(env.deps);
+    expect(env.calls).toContain('finish:row-shift-1:failed');
+    expect(result).toMatchObject({ noChannel: 0, failed: 1 });
   });
 });
 

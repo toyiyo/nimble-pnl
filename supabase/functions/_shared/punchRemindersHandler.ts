@@ -83,7 +83,13 @@ export interface PunchReminderDeps {
     userIds: string[],
     restaurantId: string,
     payload: { title: string; body: string; url: string; tag: string },
-  ) => Promise<{ sent: number; skipped: number }>;
+  ) => Promise<{
+    sent: number;
+    skipped: number;
+    failed?: number;
+    lookupFailed?: boolean;
+    notConfigured?: boolean;
+  }>;
   sendEmail: (to: string, subject: string, html: string) => Promise<EmailSendResult>;
   now: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -204,8 +210,13 @@ async function send(run: Run, row: PunchCandidateRow, targets: Targets): Promise
 
   if (channels.push && targets.userIds.length > 0) {
     try {
-      const { sent } = await deps.sendPush(targets.userIds, row.restaurant_id, content.push);
-      delivered = sent > 0;
+      const push = await deps.sendPush(targets.userIds, row.restaurant_id, content.push);
+      delivered = push.sent > 0;
+      // These failures do not throw. A user with no device is not a failure.
+      if (push.failed || push.lookupFailed || push.notConfigured) {
+        errored = true;
+        run.logError(`punch-reminders: push failed for shift ${row.shift_id}`);
+      }
     } catch {
       // The error text can contain personal data, so it does not go to the log.
       errored = true;
@@ -228,7 +239,9 @@ async function send(run: Run, row: PunchCandidateRow, targets: Targets): Promise
       if (sendResult.ok) {
         delivered = true;
       } else {
-        errored = true;
+        // HTTP 400 or 422: Resend rejects the address. That is no channel,
+        // not a fault of the system. All other statuses are failures.
+        if (sendResult.status !== 400 && sendResult.status !== 422) errored = true;
         run.logError(
           `punch-reminders: email failed for shift ${row.shift_id} user ${sendResult.recipient.userId}: HTTP ${sendResult.status}`,
         );

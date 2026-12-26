@@ -18371,6 +18371,7 @@ export type Database = {
       punch_reminder_due: {
         Args: {
           p_now: string
+          p_punch_cutoff?: string
           p_shift_id?: string
         }
         Returns: {

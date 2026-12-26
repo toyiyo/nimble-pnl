@@ -102,11 +102,20 @@ CREATE INDEX IF NOT EXISTS idx_time_punches_employee_restaurant_type_time
 -- The function gives the reminders that are due at p_now. It does not read the
 -- ledger or the release mode.
 --
--- It sees only the punches with created_at <= p_now. It does not filter on
--- punch_time, because the clock of a kiosk can be ahead of the server.
+-- It sees only the punches with created_at <= p_punch_cutoff. NULL means p_now,
+-- so a run for a past moment gives the result of that moment. The claim gives
+-- 'infinity': a punch can arrive after the worker took p_now.
+-- It does not filter on punch_time, because the clock of a kiosk can be ahead
+-- of the server.
 --
 -- The scan reads the shifts that start in the 26 hours before p_now.
-CREATE OR REPLACE FUNCTION public.punch_reminder_due(p_now timestamptz, p_shift_id uuid DEFAULT NULL)
+-- DROP the form with two parameters, so that no call can be ambiguous.
+DROP FUNCTION IF EXISTS public.punch_reminder_due(timestamptz, uuid);
+CREATE OR REPLACE FUNCTION public.punch_reminder_due(
+  p_now          timestamptz,
+  p_shift_id     uuid DEFAULT NULL,
+  p_punch_cutoff timestamptz DEFAULT NULL
+)
 RETURNS TABLE (
   shift_id           uuid,
   restaurant_id      uuid,
@@ -159,7 +168,7 @@ AS $$
                AND o.restaurant_id = c.restaurant_id
                AND o.punch_type = 'clock_out'
                AND o.punch_time >= ci.punch_time
-               AND o.created_at <= p_now
+               AND o.created_at <= COALESCE(p_punch_cutoff, p_now)
            ) AS is_open
     FROM candidate c
     LEFT JOIN LATERAL (
@@ -167,7 +176,7 @@ AS $$
       WHERE i.employee_id = c.employee_id
         AND i.restaurant_id = c.restaurant_id
         AND i.punch_type = 'clock_in'
-        AND i.created_at <= p_now
+        AND i.created_at <= COALESCE(p_punch_cutoff, p_now)
       ORDER BY i.punch_time DESC
       LIMIT 1
     ) ci ON true
@@ -256,7 +265,7 @@ AS $$
                   AND o.punch_type = 'clock_out'
                   AND o.punch_time >= j.last_clock_in
                   AND o.punch_time <= j.start_time
-                  AND o.created_at <= p_now
+                  AND o.created_at <= COALESCE(p_punch_cutoff, p_now)
               )
             ), false)
           -- Of the shifts with the same start, only one gives a reminder.
@@ -272,10 +281,10 @@ AS $$
         END;
 $$;
 
-COMMENT ON FUNCTION public.punch_reminder_due(timestamptz, uuid) IS
+COMMENT ON FUNCTION public.punch_reminder_due(timestamptz, uuid, timestamptz) IS
   'The punch reminders that are due at p_now. Holds all the rules of the spec, section 4. Reads no ledger and no release mode.';
-REVOKE EXECUTE ON FUNCTION public.punch_reminder_due(timestamptz, uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.punch_reminder_due(timestamptz, uuid) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.punch_reminder_due(timestamptz, uuid, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.punch_reminder_due(timestamptz, uuid, timestamptz) TO service_role;
 
 -- ============================================================================
 -- 5. get_punch_reminder_candidates
@@ -330,6 +339,9 @@ GRANT EXECUTE ON FUNCTION public.get_punch_reminder_candidates(timestamptz, int,
 -- Thus a clock-in, a trade or a mode change stops the claim. The unique key
 -- lets one worker only get the row.
 --
+-- The claim uses each punch that its statement can see. It does not stop at
+-- p_now, because the worker takes p_now before the claim.
+--
 -- The claim also gives the data that it checked. The worker writes the message
 -- from this data, so a changed shift or name does not give old text.
 --
@@ -359,7 +371,7 @@ SET search_path = public, pg_temp
 AS $$
   WITH due AS (
     SELECT d.*, m.mode
-    FROM public.punch_reminder_due(p_now, p_shift_id) d
+    FROM public.punch_reminder_due(p_now, p_shift_id, 'infinity') d
     CROSS JOIN LATERAL (
       SELECT public.feature_release_mode('punch_reminders', d.restaurant_id) AS mode
     ) m

@@ -6,7 +6,7 @@
 -- deletes the release rows and the ledger rows inside its transaction, and
 -- turns the feature on for its own restaurants only. ROLLBACK restores all.
 BEGIN;
-SELECT plan(66);
+SELECT plan(68);
 
 SET LOCAL role TO postgres;
 
@@ -181,6 +181,18 @@ INSERT INTO time_punches (restaurant_id, employee_id, punch_type, punch_time, cr
 VALUES (pg_temp.rst(1), pg_temp.emp(3), 'clock_in', '2026-07-15 15:04+00', '2026-07-15 15:04+00');
 SELECT is(pg_temp.claim(3, 3, 'clock_in_employee'), 'none', 'claim after a new clock_in: no row');
 
+-- The worker takes p_now before the claim. A punch can arrive between the two.
+-- The candidate read of a past moment ignores it. The claim must see it.
+SELECT pg_temp.add_emp(97);
+SELECT pg_temp.add_shift(97, 97, '2026-07-15 15:00+00', '2026-07-15 23:00+00');
+INSERT INTO time_punches (restaurant_id, employee_id, punch_type, punch_time, created_at)
+VALUES (pg_temp.rst(1), pg_temp.emp(97), 'clock_in', '2026-07-15 15:04+00', '2026-07-15 15:05:01+00');
+SELECT is(
+  (SELECT count(*)::int FROM public.get_punch_reminder_candidates('2026-07-15 15:05+00', 100) c
+   WHERE c.shift_id = pg_temp.shf(97)), 1,
+  'the candidate read ignores a punch with created_at after p_now');
+SELECT is(pg_temp.claim(97, 97, 'clock_in_employee'), 'none', 'the claim sees a punch with created_at after p_now');
+
 SELECT pg_temp.add_emp(4);
 SELECT pg_temp.add_emp(5);
 SELECT pg_temp.add_shift(4, 4, '2026-07-15 15:00+00', '2026-07-15 23:00+00');
@@ -330,7 +342,8 @@ SELECT results_eq(
 -- All releases off: the rules do not run. The fake rule function raises an
 -- error when it runs. ROLLBACK restores the real function.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.punch_reminder_due(p_now timestamptz, p_shift_id uuid DEFAULT NULL)
+CREATE OR REPLACE FUNCTION public.punch_reminder_due(
+  p_now timestamptz, p_shift_id uuid DEFAULT NULL, p_punch_cutoff timestamptz DEFAULT NULL)
 RETURNS TABLE (
   shift_id uuid, restaurant_id uuid, restaurant_name text,
   employee_id uuid, employee_name text, employee_user_id uuid, employee_email text,

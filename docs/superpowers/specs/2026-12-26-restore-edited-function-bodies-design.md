@@ -13,7 +13,7 @@ of the first commit, and a new database has the text of `main`.
 | Function | File | First commit | Commit that added the missing part |
 |---|---|---|---|
 | `get_pos_tips_by_date(uuid, date, date)` | `supabase/migrations/20260302120001_fix_pos_tips_keyword_matching.sql:42` and `:65` | `68f6b4c93` (#407) | `09b2cc418` (#411) |
-| `link_invited_employee(uuid, uuid, uuid, text)` | `supabase/migrations/20260723170000_link_invited_employee.sql:87-108` | `244e2865a` (#648) | `04992f12b` (#660) |
+| `link_invited_employee(uuid, uuid, uuid, text)` | `supabase/migrations/20260723170000_link_invited_employee.sql:91-112` | `244e2865a` (#648) | `04992f12b` (#660) |
 
 The proof: the text of the first commit gives the same
 `md5(pg_get_functiondef(oid))` as production, for each function.

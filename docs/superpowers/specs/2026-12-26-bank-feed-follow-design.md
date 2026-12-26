@@ -327,6 +327,6 @@ row until then. The model does not cover the period lock or the account locks.
 
 ## 10. Design review
 
-The two reviewers of Phase 2.5 reported 22 concerns: 2 critical, 15 major and 5 minor. This document
+The two reviewers of Phase 2.5 reported 22 concerns: 2 critical, 14 major and 6 minor. This document
 has a rule for each one. The two critical concerns were a hold that `updated` could end (3.4) and a
 wrong statement about the cron jobs (2.2).

@@ -9,6 +9,7 @@
  * invents a new grand total.
  */
 
+import { formatBankName } from '@/lib/bankAccountName';
 import { formatCurrency } from '@/lib/utils';
 import {
   needsAttention,
@@ -325,9 +326,7 @@ export function cardTenderListKey(posSource: string): string | undefined {
  * so the `••` prefix works at any length.
  */
 export function bankLabel(bank: Pick<DepositMatchBank, 'institution_name' | 'account_mask'>): string {
-  const mask = bank.account_mask;
-  if (!mask) return bank.institution_name;
-  return `${bank.institution_name} ••${mask}`;
+  return formatBankName(bank.institution_name, bank.account_mask);
 }
 
 /**

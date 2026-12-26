@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useExpenseInvoiceUpload } from '@/hooks/useExpenseInvoiceUpload';
+import type { ProcessExpenseInvoiceResponse } from '@/lib/invoiceDateCheck';
 
 const mockSupabase = vi.hoisted(() => ({
   from: vi.fn(),
@@ -72,6 +73,60 @@ describe('useExpenseInvoiceUpload', () => {
       })
     );
     expect(mockSupabase.functions.invoke).not.toHaveBeenCalled();
+  });
+
+  it('passes the date check fields from the edge function through to the caller', async () => {
+    class FileReaderMock {
+      onloadend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      result: string | null = null;
+
+      readAsDataURL() {
+        this.result = 'data:image/png;base64,dGVzdA==';
+        if (this.onloadend) {
+          this.onloadend();
+        }
+      }
+    }
+
+    vi.stubGlobal('FileReader', FileReaderMock as unknown as typeof FileReader);
+
+    const edgeResponse: ProcessExpenseInvoiceResponse = {
+      success: true,
+      vendorName: 'Acme Foods',
+      invoiceNumber: 'INV-1',
+      invoiceDate: '2026-12-15',
+      dueDate: null,
+      totalAmount: 120.5,
+      fieldConfidence: {
+        vendorName: 0.9,
+        invoiceNumber: 0.9,
+        invoiceDate: 0.69,
+        dueDate: null,
+        totalAmount: 0.9,
+      },
+      invoiceDateRaw: '12/15/26',
+      dateCorrection: { from: '2006-12-15', to: '2026-12-15', raw: '12/15/26' },
+      suggestedInvoiceDate: null,
+    };
+    mockSupabase.functions.invoke.mockResolvedValue({ data: edgeResponse, error: null });
+
+    const file = new File(['test'], 'invoice.png', { type: 'image/png' });
+    const { result } = renderHook(() => useExpenseInvoiceUpload());
+
+    let response: ProcessExpenseInvoiceResponse | null = null;
+
+    await act(async () => {
+      response = await result.current.processInvoice('upload-123', file);
+    });
+
+    expect(response).not.toBeNull();
+    const data = response as unknown as ProcessExpenseInvoiceResponse;
+    expect(data.invoiceDateRaw).toBe('12/15/26');
+    expect(data.dateCorrection).toEqual({ from: '2006-12-15', to: '2026-12-15', raw: '12/15/26' });
+    expect(data.suggestedInvoiceDate).toBeNull();
+    expect(data.invoiceDate).toBe('2026-12-15');
   });
 
   it('toasts when updateInvoiceUpload fails', async () => {

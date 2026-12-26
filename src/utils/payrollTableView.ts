@@ -1,9 +1,9 @@
-import type { EmployeePayroll } from '@/utils/payrollCalculations';
+import { formatCurrency, type EmployeePayroll } from '@/utils/payrollCalculations';
 
 export type PayrollSortKey =
   | 'name' | 'position' | 'area' | 'rate'
   | 'regularHours' | 'overtimeHours' | 'regularPay' | 'overtimePay'
-  | 'totalTips' | 'tipsPaidOut' | 'tipsOwed' | 'totalPay';
+  | 'commissionPay' | 'totalTips' | 'tipsPaidOut' | 'tipsOwed' | 'totalPay';
 
 export type SortDirection = 'asc' | 'desc';
 
@@ -37,6 +37,7 @@ const NUMBER_ACCESSORS: Partial<Record<PayrollSortKey, (r: EmployeePayroll) => n
   overtimeHours: (r) => r.overtimeHours,
   regularPay: regularPayDisplayValue,
   overtimePay: (r) => r.overtimePay,
+  commissionPay: (r) => r.commissionPay,
   totalTips: (r) => r.totalTips,
   tipsPaidOut: (r) => r.tipsPaidOut,
   tipsOwed: (r) => r.tipsOwed,
@@ -129,6 +130,8 @@ export interface PayrollTotals {
   /** Σ(regularPay + salaryPay + contractorPay + manualPaymentsTotal) — matches Payroll.tsx grand-total formula */
   regularPay: number;
   overtimePay: number;
+  /** Σ(commissionPay), in cents (D8) */
+  commissionPay: number;
   totalTips: number;
   tipsPaidOut: number;
   tipsOwed: number;
@@ -143,6 +146,7 @@ export interface PayrollTotals {
  *
  * regularPay = Σ(regularPay + salaryPay + contractorPay + manualPaymentsTotal)
  * overtimePay = Σ(overtimePay)
+ * commissionPay = Σ(commissionPay)
  * totalPay = Σ(totalPay)  [= Σ(grossPay + tipsOwed) per employee]
  * Hours and tips are straight sums.
  */
@@ -152,9 +156,45 @@ export function computePayrollTotals(rows: EmployeePayroll[]): PayrollTotals {
     overtimeHours: acc.overtimeHours + r.overtimeHours,
     regularPay: acc.regularPay + r.regularPay + r.salaryPay + r.contractorPay + r.manualPaymentsTotal,
     overtimePay: acc.overtimePay + r.overtimePay,
+    commissionPay: acc.commissionPay + r.commissionPay,
     totalTips: acc.totalTips + r.totalTips,
     tipsPaidOut: acc.tipsPaidOut + r.tipsPaidOut,
     tipsOwed: acc.tipsOwed + r.tipsOwed,
     totalPay: acc.totalPay + r.totalPay,
-  }), { regularHours: 0, overtimeHours: 0, regularPay: 0, overtimePay: 0, totalTips: 0, tipsPaidOut: 0, tipsOwed: 0, totalPay: 0 });
+  }), { regularHours: 0, overtimeHours: 0, regularPay: 0, overtimePay: 0, commissionPay: 0, totalTips: 0, tipsPaidOut: 0, tipsOwed: 0, totalPay: 0 });
+}
+
+/** Number of Payroll table columns without the Commission column. */
+export const PAYROLL_BASE_COLUMN_COUNT = 13;
+
+/**
+ * True when the Payroll table shows the Commission column (D8):
+ * `commissionsEnabled` is true, or one employee has a commission that is not 0.
+ */
+export function showCommissionColumn(
+  period:
+    | { commissionsEnabled?: boolean; employees: ReadonlyArray<Pick<EmployeePayroll, 'commissionPay'>> }
+    | null
+    | undefined,
+): boolean {
+  if (!period) return false;
+  if (period.commissionsEnabled) return true;
+  return period.employees.some((r) => r.commissionPay !== 0);
+}
+
+/**
+ * The Payroll warning for commission that no employee gets (well-architected
+ * R2): sales with no employee match. Null when there is nothing to show.
+ */
+export function unpaidCommissionNotice(
+  period: { commissionsEnabled?: boolean; unpaidCommissionCents?: number } | null | undefined,
+): string | null {
+  const cents = period?.unpaidCommissionCents ?? 0;
+  if (!period?.commissionsEnabled || cents <= 0) return null;
+  return `${formatCurrency(cents)} of commission is not paid: some POS sales have no employee match. Payroll and the Gusto file leave it out.`;
+}
+
+/** Number of visible Payroll table columns, for a full-width `colSpan`. */
+export function payrollColumnCount(showCommission: boolean): number {
+  return PAYROLL_BASE_COLUMN_COUNT + (showCommission ? 1 : 0);
 }

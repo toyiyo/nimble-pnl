@@ -17,6 +17,7 @@ import { supabase } from '@/integrations/supabase/client';
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: {
     from: vi.fn(),
+    rpc: vi.fn(),
   },
 }));
 
@@ -86,18 +87,11 @@ describe('revert-split mutations reset rules_evaluated_at', () => {
     );
   });
 
-  it('useRevertBankTransactionSplit resets bank_transactions.rules_evaluated_at to -infinity', async () => {
-    const updateMock = vi.fn().mockReturnValue({
-      eq: vi.fn().mockResolvedValue({ error: null }),
-    });
-    const deleteMock = vi.fn().mockReturnValue({
-      eq: vi.fn().mockResolvedValue({ error: null }),
-    });
-
-    vi.mocked(supabase.from).mockReturnValue({
-      delete: deleteMock,
-      update: updateMock,
-    } as unknown as ReturnType<typeof supabase.from>);
+  // The SQL function resets the row and reverses its ledger entry in one
+  // transaction. supabase/tests/81_bank_line_removal.test.sql checks
+  // rules_evaluated_at.
+  it('useRevertBankTransactionSplit calls uncategorize_bank_transaction and writes no table', async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({ data: { success: true }, error: null } as never);
 
     const { result } = renderHook(() => useRevertBankTransactionSplit(), { wrapper });
 
@@ -107,14 +101,7 @@ describe('revert-split mutations reset rules_evaluated_at', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(supabase.from).toHaveBeenCalledWith('bank_transactions');
-    expect(updateMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        is_split: false,
-        is_categorized: false,
-        category_id: null,
-        rules_evaluated_at: '-infinity',
-      })
-    );
+    expect(supabase.rpc).toHaveBeenCalledWith('uncategorize_bank_transaction', { p_transaction_id: 'txn-123' });
+    expect(supabase.from).not.toHaveBeenCalled();
   });
 });

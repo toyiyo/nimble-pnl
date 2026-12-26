@@ -34,6 +34,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'view:expenses',
     'edit:expenses',
     'view:financial_statements',
+    'view:tax_package',
+    'edit:tax_line_map',
     'view:chart_of_accounts',
     'edit:chart_of_accounts',
     'view:invoices',
@@ -41,6 +43,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'view:customers',
     'edit:customers',
     'view:financial_intelligence',
+    'view:assets',
+    'edit:assets',
     'view:inventory',
     'edit:inventory',
     'view:inventory_audit',
@@ -81,6 +85,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'manage:collaborators',
     'view:reviews',
     'manage:reviews',
+    'view:goals',
+    'manage:goals',
     // Sensitive-data flags. These five roles hold view:employees, so the
     // Employees page and the Payroll page are already open to them. Without
     // the flags, 20260806110000 masks pay and contact data for every user.
@@ -99,12 +105,16 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'view:expenses',
     'edit:expenses',
     'view:financial_statements',
+    'view:tax_package',
+    'edit:tax_line_map',
     'view:chart_of_accounts',
     'view:invoices',
     'edit:invoices',
     'view:customers',
     'edit:customers',
     'view:financial_intelligence',
+    'view:assets',
+    'edit:assets',
     'view:inventory',
     'edit:inventory',
     'view:inventory_audit',
@@ -143,6 +153,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'manage:collaborators',
     'view:reviews',
     'manage:reviews',
+    'view:goals',
+    'manage:goals',
     // Sensitive-data flags. These five roles hold view:employees, so the
     // Employees page and the Payroll page are already open to them. Without
     // the flags, 20260806110000 masks pay and contact data for every user.
@@ -187,6 +199,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'view:settings',
     'view:reviews',
     'manage:reviews',
+    'view:goals',
+    'manage:goals',
     // Sensitive-data flags. These five roles hold view:employees, so the
     // Employees page and the Payroll page are already open to them. Without
     // the flags, 20260806110000 masks pay and contact data for every user.
@@ -217,6 +231,7 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'view:scheduling',
     'view:settings',
     'view:reviews',
+    'view:goals',
   ],
 
   staff: [
@@ -239,6 +254,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'view:expenses',
     'edit:expenses',
     'view:financial_statements',
+    'view:tax_package',
+    'edit:tax_line_map',
     'view:chart_of_accounts',
     'edit:chart_of_accounts',
     'view:invoices',
@@ -246,6 +263,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'view:customers',
     'edit:customers',
     'view:financial_intelligence',
+    'view:assets',
+    'edit:assets',
     'view:pending_outflows',
     'edit:pending_outflows',
     'view:payroll', // Read-only payroll for bookkeeping
@@ -322,6 +341,17 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     // the flags, 20260806110000 masks pay and contact data for every user.
     'view:pay_rates',
     'view:employee_pii',
+  ],
+
+  collaborator_tax_preparer: [
+    // Read-only books. No edit:transactions, so the ledger kernel refuses each post.
+    'view:transactions',
+    'view:chart_of_accounts',
+    'view:financial_statements',
+    'view:assets',
+    'view:settings',
+    'view:tax_package',
+    'edit:tax_line_map',
   ],
 } as const;
 
@@ -423,6 +453,15 @@ export const ROLE_METADATA: Record<Role, RoleMetadata> = {
     landingPath: '/scheduling',
     color: 'outline',
   },
+  collaborator_tax_preparer: {
+    role: 'collaborator_tax_preparer',
+    label: 'Tax Preparer',
+    description: 'Read-only access to the books, and the tax package',
+    category: 'collaborator',
+    accessGroup: 'collaborator',
+    landingPath: '/tax-package',
+    color: 'outline',
+  },
 };
 
 /**
@@ -474,6 +513,17 @@ export const COLLABORATOR_PRESETS: CollaboratorPreset[] = [
       'Manage time punches and tips',
       'View payroll for labor context',
       'Manage inventory, purchase orders, and recipes',
+    ],
+  },
+  {
+    role: 'collaborator_tax_preparer',
+    title: 'Tax Preparer',
+    description: 'Can read the books and download the tax package',
+    features: [
+      'Download the year-end tax package',
+      'View the reports, the general ledger, and the history',
+      'Set the tax return line of each account',
+      'Cannot post or change an entry',
     ],
   },
 ];

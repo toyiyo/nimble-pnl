@@ -1,8 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { checkCaller, POS_SYNC_CAPABILITIES } from "../_shared/callerAccess.ts";
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getEncryptionService, EncryptionService } from "../_shared/encryption.ts";
 import { logSecurityEvent } from "../_shared/securityEvents.ts";
 import { processOrder } from "../_shared/toastOrderProcessor.ts";
+import { syncToastEmployeesForConnection, ToastEmployeeSyncStatus } from "../_shared/toastEmployeeSync.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -32,6 +34,8 @@ interface ToastConnection {
   initial_sync_done?: boolean;
   sync_cursor?: number;
   sync_page?: number;  // Page cursor within current sync_cursor day
+  employees_synced_at?: string | null;
+  employees_sync_status?: ToastEmployeeSyncStatus | null;
 }
 
 interface SyncContext {
@@ -422,6 +426,17 @@ serve(async (req) => {
     }
     const isCustomRange = dateRangeValidation.isCustomRange;
 
+    const caller = await checkCaller({
+      authHeader,
+      serviceRoleKey: supabaseServiceKey,
+      restaurantId,
+      capabilities: POS_SYNC_CAPABILITIES,
+      userClient: () => userSupabase,
+    });
+    if (!caller.ok) {
+      return jsonResponse({ error: caller.error }, caller.status);
+    }
+
     // Authorization gate: verify user has access via RLS
     const { data: authorizedConn, error: authorizedConnError } = await userSupabase
       .from('toast_connections')
@@ -454,6 +469,9 @@ serve(async (req) => {
 
     const encryption = await getEncryptionService();
     const accessToken = await getValidAccessToken(connection, encryption, serviceSupabase);
+
+    // Employee sync never throws, so a plain await cannot stop the order sync.
+    await syncToastEmployeesForConnection({ supabase: serviceSupabase, connection, accessToken });
 
     const ctx: SyncContext = { connection, encryption, serviceSupabase, accessToken };
 

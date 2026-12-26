@@ -1,7 +1,7 @@
 ---
 title: "Roles and What Each One Can Access"
 category: "getting-started"
-summary: "A plain-language guide to all eight roles in EasyShiftHQ — what each can see, what is hidden, and how collaborator roles differ from internal team roles."
+summary: "A plain-language guide to all nine roles in EasyShiftHQ — what each can see, what is hidden, and how collaborator roles differ from internal team roles."
 audience: ["owner", "manager"]
 order: 40
 keywords: ["roles", "permissions", "owner", "manager", "chef", "staff", "kiosk", "collaborator", "access"]
@@ -10,7 +10,7 @@ related: ["manage-team-members", "accept-team-invitation", "restaurant-profile-g
 
 # Roles and What Each One Can Access
 
-EasyShiftHQ uses eight distinct roles to control what each person can see and do in your restaurant. This article explains every role — its purpose, what appears in the sidebar, and what stays hidden — so you can assign the right access to the right people.
+EasyShiftHQ uses nine distinct roles to control what each person can see and do in your restaurant. This article explains every role — its purpose, what appears in the sidebar, and what stays hidden — so you can assign the right access to the right people.
 
 ## Before you begin
 
@@ -122,6 +122,21 @@ When you invite an **Accountant** collaborator, they land on **Transactions** an
 Accountant collaborators can view and edit the Chart of Accounts, which internal Managers cannot. Payroll access is read-only — enough to reconcile books but not to run or change payroll.
 
 **What they cannot see:** Inventory, Recipes, Prep Recipes, Purchase Orders, POS Sales, Scheduling, Time Clock, Tip Pooling, Team management.
+
+---
+
+### Tax Preparer collaborator — Read-only books and the tax package
+
+When you invite a **Tax Preparer**, they land on **Tax Package**. They cannot post, change, or reverse an entry.
+
+**What Tax Preparer collaborators can access:**
+
+| Section | Items |
+|---|---|
+| Financial | Tax Package: the year-end download, the reports, the general ledger, the tax lines, the sales tax worksheet, and the history |
+| Settings | Settings |
+
+The only data that a Tax Preparer can change is the tax return line of each account.
 
 ---
 

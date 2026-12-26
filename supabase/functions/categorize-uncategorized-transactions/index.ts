@@ -67,6 +67,11 @@ serve(async (req) => {
       .from('bank_transactions')
       .select('id, amount')
       .eq('restaurant_id', restaurantId)
+      // A split, a transfer and an excluded line have no category on purpose.
+      .eq('is_categorized', false)
+      .eq('is_split', false)
+      .eq('is_transfer', false)
+      .is('excluded_reason', null)
       .is('category_id', null);
 
     if (transactionsError) throw transactionsError;
@@ -82,19 +87,10 @@ serve(async (req) => {
       );
     }
 
-    // Get full transaction details
-    const { data: fullTransactions, error: fullTxnError } = await supabaseClient
-      .from('bank_transactions')
-      .select('id, amount')
-      .eq('restaurant_id', restaurantId)
-      .is('category_id', null);
-
-    if (fullTxnError) throw fullTxnError;
-
     // Use the database function to categorize each transaction
     let updatedCount = 0;
     
-    for (const transaction of fullTransactions || []) {
+    for (const transaction of transactions) {
       const categoryId = transaction.amount >= 0 
         ? uncategorizedIncome.id 
         : uncategorizedExpense.id;

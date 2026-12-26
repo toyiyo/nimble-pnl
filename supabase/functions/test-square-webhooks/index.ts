@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
+import { checkCaller } from '../_shared/callerAccess.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -17,6 +18,23 @@ Deno.serve(async (req) => {
     );
 
     const { action } = await req.json();
+
+    const authHeader = req.headers.get('Authorization');
+    const caller = await checkCaller({
+      authHeader,
+      serviceRoleKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      restaurantId: null,
+      capabilities: [],
+      userClient: () => createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_ANON_KEY') ?? '', {
+        global: { headers: { Authorization: authHeader ?? '' } },
+      }),
+    });
+    if (!caller.ok) {
+      return new Response(JSON.stringify({ error: caller.error }), {
+        status: caller.status,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     if (action === 'register_webhook') {
       console.log('Testing webhook registration...');

@@ -6,6 +6,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import { useMyPayroll } from '@/hooks/usePayroll';
+import { useRestaurantHasCommissions } from '@/hooks/useCommissions';
 import { usePeriodNavigation } from '@/hooks/usePeriodNavigation';
 import { formatCurrency, formatHours } from '@/utils/payrollCalculations';
 import {
@@ -61,6 +62,8 @@ const EmployeePay = () => {
     startDate,
     endDate,
   );
+  // U8: the staff gross leaves commission out. The note tells staff why.
+  const { data: hasCommissions } = useRestaurantHasCommissions(restaurantId ?? undefined);
 
   // Find current employee's payroll data
   const myPayroll = useMemo(() => {
@@ -203,6 +206,11 @@ const EmployeePay = () => {
                   {formatCurrency(myPayroll.grossPay)}
                 </div>
                 <p className="text-xs text-muted-foreground">Before taxes</p>
+                {hasCommissions === true && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Commission is not included here. Your manager sees it in payroll.
+                  </p>
+                )}
               </CardContent>
             </Card>
 

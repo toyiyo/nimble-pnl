@@ -38,6 +38,12 @@ export interface WorkPeriod {
   // Window attribution filters by this so a break-after-midnight overnight
   // shift is attributed whole to its clock-in period, never split.
   clockIn: Date;
+  // The ids of the punches on the two edges of the period. A work period
+  // starts at a clock_in or a break_end, and ends at a clock_out or a
+  // break_start. A break period starts at a break_start and ends at a
+  // break_end. Null when the punch has no id.
+  startPunchId?: string | null;
+  endPunchId?: string | null;
 }
 
 export interface IncompleteShift {
@@ -52,6 +58,21 @@ export interface ManualPayment {
   date: string;
   amount: number; // In cents
   description?: string;
+}
+
+/** One day of commission for one item (D7). `cents` is the commission amount. */
+export interface CommissionDay {
+  date: string; // 'YYYY-MM-DD' business day
+  cents: number;
+  itemName: string;
+  quantity: number;
+}
+
+/** Commission summed by item name, for the Payroll popover (D8). */
+export interface CommissionItem {
+  itemName: string;
+  quantity: number;
+  cents: number;
 }
 
 export interface EmployeePayroll {
@@ -80,6 +101,9 @@ export interface EmployeePayroll {
   tipsPaidOut: number; // In cents - tips already paid out as cash
   tipsOwed: number; // In cents - tips still owed, max(0, totalTips - tipsPaidOut)
   totalPay: number; // In cents (grossPay + tipsOwed)
+  commissionPay: number; // In cents. Paid in full and included in grossPay.
+  commissionOtPremium: number; // In cents. Commission part of overtimePay plus doubleTimePay.
+  commissionItems: CommissionItem[]; // Commission grouped by item name
   incompleteShifts?: IncompleteShift[]; // Anomalies that need manager attention
 }
 
@@ -94,6 +118,13 @@ export interface PayrollPeriod {
   totalTips: number; // In cents
   totalTipsPaidOut: number; // In cents
   totalTipsOwed: number; // In cents
+  totalCommission: number; // In cents
+  // True when an employee has commission days. The admin payroll load also
+  // sets it when the restaurant has commission rules (get_commission_lines).
+  commissionsEnabled: boolean;
+  // In cents. Commission on sales with no employee match (unmatched or unknown
+  // POS login). Payroll does not pay it. Only the admin load sets it.
+  unpaidCommissionCents?: number;
 }
 
 /**
@@ -106,6 +137,9 @@ interface ShiftParsingState {
   currentBreakStart: LaborTimePunch | null;
   // The current shift's original clock-in time, NOT advanced by breaks.
   shiftClockIn: Date | null;
+  // The punch that started the current work segment: the clock_in, or the
+  // break_end after a break.
+  segmentStartPunchId: string | null;
   // Restaurant IANA timezone. Anomaly messages show times in this zone.
   timezone: string;
 }
@@ -147,6 +181,7 @@ function handleClockIn(
   }
   state.currentClockIn = punch;
   state.shiftClockIn = punchTime; // Pin the shift's clock-in; breaks won't move it
+  state.segmentStartPunchId = punch.id ?? null;
   state.currentBreakStart = null; // Reset break state
 }
 
@@ -154,6 +189,7 @@ function handleClockIn(
  * Handle a clock_out punch
  */
 function handleClockOut(
+  punch: LaborTimePunch,
   punchTime: Date,
   state: ShiftParsingState
 ): void {
@@ -186,6 +222,8 @@ function handleClockOut(
         hours,
         isBreak: false,
         clockIn: state.shiftClockIn ?? startTime,
+        startPunchId: state.segmentStartPunchId,
+        endPunchId: punch.id ?? null,
       });
     } else {
       // Normal valid shift
@@ -195,10 +233,13 @@ function handleClockOut(
         hours,
         isBreak: false,
         clockIn: state.shiftClockIn ?? startTime,
+        startPunchId: state.segmentStartPunchId,
+        endPunchId: punch.id ?? null,
       });
     }
     state.currentClockIn = null;
     state.shiftClockIn = null;
+    state.segmentStartPunchId = null;
     state.currentBreakStart = null;
   } else {
     // Clock out without a clock in - orphan punch
@@ -231,6 +272,8 @@ function handleBreakStart(
         hours,
         isBreak: false,
         clockIn: state.shiftClockIn ?? startTime,
+        startPunchId: state.segmentStartPunchId,
+        endPunchId: punch.id ?? null,
       });
     }
     state.currentBreakStart = punch;
@@ -256,7 +299,10 @@ function handleBreakEnd(
       hours: breakHours,
       isBreak: true,
       clockIn: state.shiftClockIn ?? breakStartTime,
+      startPunchId: state.currentBreakStart.id ?? null,
+      endPunchId: punch.id ?? null,
     });
+    state.segmentStartPunchId = punch.id ?? null;
 
     // Update clock_in to after break for next work period calculation
     if (state.currentClockIn) {
@@ -306,6 +352,7 @@ export function parseWorkPeriods(
     currentClockIn: null,
     currentBreakStart: null,
     shiftClockIn: null,
+    segmentStartPunchId: null,
     timezone,
   };
 
@@ -317,7 +364,7 @@ export function parseWorkPeriods(
         handleClockIn(punch, punchTime, state);
         break;
       case 'clock_out':
-        handleClockOut(punchTime, state);
+        handleClockOut(punch, punchTime, state);
         break;
       case 'break_start':
         handleBreakStart(punch, punchTime, state);
@@ -484,7 +531,9 @@ export function calculateEmployeePay(
   // calculateActualLaborCostForRange leaves this false. It groups the
   // punches by the restaurant-local week of the shift clock-in before the
   // call, and it gives that week as day tokens. It needs no second filter.
-  attributeToWindow: boolean = false
+  attributeToWindow: boolean = false,
+  // Commission days for this employee (D7).
+  commissionDays: CommissionDay[] = []
 ): EmployeePayroll {
   const compensationType = employee.compensation_type || 'hourly';
 
@@ -500,7 +549,11 @@ export function calculateEmployeePay(
   let contractorPay = 0;
   let dailyRatePay = 0;
   let daysWorked = 0;
+  let commissionOtPremium = 0;
   const allIncompleteShifts: IncompleteShift[] = [];
+
+  const commissionPay = commissionDays.reduce((sum, d) => sum + d.cents, 0);
+  const commissionItems = groupCommissionByItem(commissionDays);
 
   // Calculate based on compensation type
   if (compensationType === 'hourly') {
@@ -556,7 +609,15 @@ export function calculateEmployeePay(
 
     const totalPeriodHours = Array.from(hoursByDate.values()).reduce((sum, h) => sum + h, 0);
 
-    for (const weekDailyHours of hoursByWeek.values()) {
+    // Group the commission by the same week key as the hours (D7). A week
+    // with commission but no hours gets no premium.
+    const commissionByWeek = new Map<string, number>();
+    for (const day of commissionDays) {
+      const weekKey = weekStartDateStr(day.date);
+      commissionByWeek.set(weekKey, (commissionByWeek.get(weekKey) ?? 0) + day.cents);
+    }
+
+    for (const [weekKey, weekDailyHours] of hoursByWeek) {
       // Filter adjustments to only those whose punchDate falls within this week's dates
       const weekDates = new Set(Object.keys(weekDailyHours));
       const weekAdjustments = employeeAdjustments.filter(a => weekDates.has(a.punchDate));
@@ -574,6 +635,7 @@ export function calculateEmployeePay(
         hourlyRateCents: employee.hourly_rate,
         totalTipsCents: weekTips,
         adjustments: weekAdjustments,
+        commissionCents: commissionByWeek.get(weekKey) ?? 0,
       });
 
       totalRegularHours += otHours.regularHours;
@@ -585,6 +647,7 @@ export function calculateEmployeePay(
       regularPay += otPay.regularPay;
       overtimePay += otPay.overtimePay;
       doubleTimePay += otPay.doubleTimePay;
+      commissionOtPremium += otPay.commissionOtPremium;
     }
 
     allIncompleteShifts.push(...parsed.incompleteShifts);
@@ -630,7 +693,7 @@ export function calculateEmployeePay(
   // Calculate manual payments total
   const manualPaymentsTotal = manualPayments.reduce((sum, p) => sum + p.amount, 0);
 
-  const grossPay = regularPay + overtimePay + doubleTimePay + salaryPay + contractorPay + dailyRatePay + manualPaymentsTotal;
+  const grossPay = regularPay + overtimePay + doubleTimePay + salaryPay + contractorPay + dailyRatePay + manualPaymentsTotal + commissionPay;
   const tipsOwed = Math.max(0, tips - tipsPaidOut);
   const totalPay = grossPay + tipsOwed;
 
@@ -660,8 +723,25 @@ export function calculateEmployeePay(
     tipsPaidOut,
     tipsOwed,
     totalPay,
+    commissionPay,
+    commissionOtPremium,
+    commissionItems,
     incompleteShifts: allIncompleteShifts.length > 0 ? allIncompleteShifts : undefined,
   };
+}
+
+/**
+ * Sum commission days by item name, in first-seen order.
+ */
+function groupCommissionByItem(days: CommissionDay[]): CommissionItem[] {
+  const byItem = new Map<string, CommissionItem>();
+  for (const day of days) {
+    const item = byItem.get(day.itemName) ?? { itemName: day.itemName, quantity: 0, cents: 0 };
+    item.quantity += day.quantity;
+    item.cents += day.cents;
+    byItem.set(day.itemName, item);
+  }
+  return Array.from(byItem.values());
 }
 
 /**
@@ -739,7 +819,9 @@ export function calculatePayrollPeriod(
   manualPaymentsPerEmployee: Map<string, ManualPayment[]> = new Map(),
   tipPayoutsPerEmployee: Map<string, number> = new Map(),
   overtimeRules?: OTRules,
-  overtimeAdjustments: OvertimeAdjustment[] = []
+  overtimeAdjustments: OvertimeAdjustment[] = [],
+  // Commission days per employee id (D7).
+  commissionsPerEmployee: Map<string, CommissionDay[]> = new Map()
 ): PayrollPeriod {
   const employeePayrolls = employees.map(employee => {
     const punches = punchesPerEmployee.get(employee.id) || [];
@@ -747,7 +829,8 @@ export function calculatePayrollPeriod(
     const manualPayments = manualPaymentsPerEmployee.get(employee.id) || [];
     const tipsPaidOut = tipPayoutsPerEmployee.get(employee.id) || 0;
     // Pass period dates for salary/contractor calculations
-    return calculateEmployeePay(employee, punches, tips, timezone, startDate, endDate, manualPayments, tipsPaidOut, overtimeRules, overtimeAdjustments, true);
+    const commissionDays = commissionsPerEmployee.get(employee.id) || [];
+    return calculateEmployeePay(employee, punches, tips, timezone, startDate, endDate, manualPayments, tipsPaidOut, overtimeRules, overtimeAdjustments, true, commissionDays);
   });
 
   const totalRegularHours = employeePayrolls.reduce((sum, ep) => sum + ep.regularHours, 0);
@@ -757,6 +840,8 @@ export function calculatePayrollPeriod(
   const totalTips = employeePayrolls.reduce((sum, ep) => sum + ep.totalTips, 0);
   const totalTipsPaidOut = employeePayrolls.reduce((sum, ep) => sum + ep.tipsPaidOut, 0);
   const totalTipsOwed = employeePayrolls.reduce((sum, ep) => sum + ep.tipsOwed, 0);
+  const totalCommission = employeePayrolls.reduce((sum, ep) => sum + ep.commissionPay, 0);
+  const commissionsEnabled = Array.from(commissionsPerEmployee.values()).some(days => days.length > 0);
 
   return {
     startDate,
@@ -769,6 +854,8 @@ export function calculatePayrollPeriod(
     totalTips,
     totalTipsPaidOut,
     totalTipsOwed,
+    totalCommission,
+    commissionsEnabled,
   };
 }
 
@@ -794,6 +881,15 @@ export function escapeCsvCell(value: string | null | undefined): string {
 }
 
 /**
+ * A money cell of the payroll CSV. "$1,000.00" has a comma, so the cell is in
+ * quotes. A smaller amount stays as it is.
+ */
+function csvMoney(cents: number): string {
+  const text = formatCurrency(cents);
+  return text.includes(',') ? `"${text}"` : text;
+}
+
+/**
  * Export payroll to CSV format
  */
 export function exportPayrollToCSV(payrollPeriod: PayrollPeriod): string {
@@ -810,6 +906,7 @@ export function exportPayrollToCSV(payrollPeriod: PayrollPeriod): string {
     'Regular Pay',
     'Overtime Pay',
     'Double-Time Pay',
+    'Commission',
     'Gross Pay',
     'Tips Earned',
     'Tips Paid',
@@ -821,20 +918,22 @@ export function exportPayrollToCSV(payrollPeriod: PayrollPeriod): string {
     escapeCsvCell(ep.employeeName),
     escapeCsvCell(ep.position),
     escapeCsvCell(ep.area),
-    formatCurrency(ep.hourlyRate),
+    csvMoney(ep.hourlyRate),
     formatHours(ep.regularHours),
     formatHours(ep.overtimeHours),
     formatHours(ep.doubleTimeHours),
     formatHours(ep.dailyOvertimeHours),
     formatHours(ep.weeklyOvertimeHours),
-    formatCurrency(ep.regularPay),
-    formatCurrency(ep.overtimePay),
-    formatCurrency(ep.doubleTimePay),
-    formatCurrency(ep.grossPay),
-    formatCurrency(ep.totalTips),
-    formatCurrency(ep.tipsPaidOut),
-    formatCurrency(ep.tipsOwed),
-    formatCurrency(ep.totalPay),
+    csvMoney(ep.regularPay),
+    csvMoney(ep.overtimePay),
+    csvMoney(ep.doubleTimePay),
+    // Blank when commissions are off for the period (D8).
+    payrollPeriod.commissionsEnabled ? csvMoney(ep.commissionPay) : '',
+    csvMoney(ep.grossPay),
+    csvMoney(ep.totalTips),
+    csvMoney(ep.tipsPaidOut),
+    csvMoney(ep.tipsOwed),
+    csvMoney(ep.totalPay),
   ].join(','));
 
   const totalRegularPay = payrollPeriod.employees.reduce((sum, ep) => sum + ep.regularPay, 0);
@@ -853,14 +952,15 @@ export function exportPayrollToCSV(payrollPeriod: PayrollPeriod): string {
     formatHours(payrollPeriod.totalDoubleTimeHours),
     formatHours(totalDailyOtHours),
     formatHours(totalWeeklyOtHours),
-    formatCurrency(totalRegularPay),
-    formatCurrency(totalOvertimePay),
-    formatCurrency(totalDoubleTimePay),
-    formatCurrency(payrollPeriod.totalGrossPay),
-    formatCurrency(payrollPeriod.totalTips),
-    formatCurrency(payrollPeriod.totalTipsPaidOut),
-    formatCurrency(payrollPeriod.totalTipsOwed),
-    formatCurrency(payrollPeriod.totalGrossPay + payrollPeriod.totalTipsOwed),
+    csvMoney(totalRegularPay),
+    csvMoney(totalOvertimePay),
+    csvMoney(totalDoubleTimePay),
+    payrollPeriod.commissionsEnabled ? csvMoney(payrollPeriod.totalCommission) : '',
+    csvMoney(payrollPeriod.totalGrossPay),
+    csvMoney(payrollPeriod.totalTips),
+    csvMoney(payrollPeriod.totalTipsPaidOut),
+    csvMoney(payrollPeriod.totalTipsOwed),
+    csvMoney(payrollPeriod.totalGrossPay + payrollPeriod.totalTipsOwed),
   ].join(',');
 
   return [headers, ...rows, '', totalRow].join('\n');

@@ -156,7 +156,7 @@ SELECT results_eq(
   'linking to a target already owned by a different user is a conflict'
 );
 
--- ---------- 8. ambiguous email match -> no_match (fail closed, no arbitrary pick) ----------
+-- ---------- 9 & 10. ambiguous email match -> no_match (fail closed, no arbitrary pick) ----------
 -- Two active employees (206, 207) share 'ambiguous-dup@test.com'. Resolving
 -- by email alone (no p_employee_id) must not pick either row arbitrarily --
 -- mirrors send-team-invitation's resolveAccountlessEmployeeLink, which also
@@ -179,7 +179,7 @@ SELECT ok(
   'neither ambiguous row is linked by the failed-closed call'
 );
 
--- ---------- 9. shared email with an explicit p_employee_id -> linked ----------
+-- ---------- 11 & 12. shared email with an explicit p_employee_id -> linked ----------
 SELECT results_eq(
   $$ SELECT linked, reason, employee_id FROM link_invited_employee(
        'a1111111-1111-1111-1111-111111111107'::uuid,
@@ -196,7 +196,7 @@ SELECT ok(
   'the other row with the shared email is not linked'
 );
 
--- ---------- 10 & 11. authenticated role lacks EXECUTE (service_role only) ----------
+-- ---------- 13 & 14. authenticated role lacks EXECUTE (service_role only) ----------
 SELECT ok(
   has_function_privilege(
     'service_role',

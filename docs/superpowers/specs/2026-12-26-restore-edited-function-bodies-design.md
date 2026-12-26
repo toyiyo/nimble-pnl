@@ -7,8 +7,8 @@ Tests: `supabase/tests/tip_keyword_matching.sql` and
 ## Problem
 
 Two migration files changed after production applied them. Supabase records a
-version one time and does not read the file again. Production thus has the text
-of the first commit, and a new database has the text of `main`.
+version one time. It does not read the file again. Production thus has the text
+of the first commit. A new database has the text of `main`.
 
 | Function | File | First commit | Commit that added the missing part |
 |---|---|---|---|
@@ -45,7 +45,13 @@ an exact copy of the text on `main`.
   from the sale row.
 - **Invitations.** When two active employees share the invited email and the
   invitation has no employee id, the function returns `no_match`. An invitation
-  with an employee id links as before.
+  with an employee id links as before. No invitation is open in production now,
+  so no open invitation changes its result.
+- **Known limit, not in this change.** The callers do not tell the user about
+  `no_match`. `supabase/functions/accept-invitation/index.ts:186-194` logs it.
+  `supabase/migrations/20261026120200_invitation_role_guard.sql:349` ignores it.
+  The user joins the team without a link to an employee record. A manager must
+  link the record.
 
 ## `is_current_user_employee(uuid)`
 
@@ -59,7 +65,8 @@ in place of the function.
 The two forms give the same result. The function is `SECURITY DEFINER` and the
 subquery obeys the row rules of `employees`. Production has a `SELECT` policy on
 `employees` with `user_id = auth.uid()`, so a user can always read their own
-row. No access is missing, and this change does not touch the policies.
+row. The policy on `main` is in
+`supabase/migrations/20260220000000_add_staff_tip_read_policies.sql:14`. No access is missing, and this change does not touch the policies.
 
 ## Decided trade-offs
 

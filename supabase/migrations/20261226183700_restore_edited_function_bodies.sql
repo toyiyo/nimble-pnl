@@ -1,7 +1,7 @@
 -- Write two functions again, because production has an older text of each one.
 --
 -- The migration files below changed after production applied them. Supabase
--- records a version one time and does not read the file again. A new database
+-- records a version one time. It does not read the file again. A new database
 -- has the later text. Production has the earlier text.
 --
 --   1. get_pos_tips_by_date

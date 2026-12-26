@@ -95,10 +95,17 @@ SELECT results_eq(
   'A POS tip in the tip liability account counts one time'
 );
 
--- Tests 10-11: the function keeps its rights
+-- Tests 10-11: the function keeps its rights. PUBLIC also has EXECUTE, so
+-- has_function_privilege() cannot show a lost grant. Read the grant itself.
 SELECT ok(
-  has_function_privilege('authenticated', 'public.get_pos_tips_by_date(uuid,date,date)', 'EXECUTE'),
-  'authenticated can execute get_pos_tips_by_date'
+  EXISTS (
+    SELECT 1
+    FROM pg_proc p, aclexplode(p.proacl) a
+    WHERE p.oid = 'public.get_pos_tips_by_date(uuid,date,date)'::regprocedure
+      AND a.grantee = 'authenticated'::regrole
+      AND a.privilege_type = 'EXECUTE'
+  ),
+  'authenticated has its own EXECUTE grant on get_pos_tips_by_date'
 );
 
 SELECT ok(

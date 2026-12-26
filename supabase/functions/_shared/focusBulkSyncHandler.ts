@@ -455,8 +455,8 @@ export async function handleBulkSync(
 
   // ── Claim a batch of due connections atomically (design review #1) ────────
   //
-  // claim_focus_sync_batch performs an atomic UPDATE ... WHERE id IN (SELECT
-  // ... FOR UPDATE SKIP LOCKED) RETURNING * inside a single SQL statement, so
+  // claim_focus_sync_batch selects the due ids in a MATERIALIZED CTE (FOR UPDATE
+  // SKIP LOCKED) and updates from it, inside a single SQL statement, so
   // concurrent invocations never double-claim the same connection. It also
   // bumps last_sync_time as a claim marker (Key Decisions: "Claim bumps
   // last_sync_time ... replaces worker-side failure-bump").

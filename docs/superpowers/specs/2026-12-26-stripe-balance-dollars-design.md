@@ -16,10 +16,12 @@ If the refresh fails, the function only logs the failure (lines 201-206).
 
 ## Current writers of a Stripe balance
 
+The line numbers in this document are for the code before this change.
+
 | Writer | Division by 100 | Available balance of 0 |
 |---|---|---|
 | `stripe-verify-connection-session/index.ts:162-163` | No | Stays 0 |
-| `stripe-refresh-balance/index.ts:131-132` | Yes | Stays 0 |
+| `stripe-refresh-balance/index.ts:132-133` | Yes | Stays 0 |
 | `stripe-financial-connections-webhook/index.ts:207-208` (create) | Yes | Becomes null |
 | `stripe-financial-connections-webhook/index.ts:391-392` (balance refresh) | Yes | Becomes null |
 
@@ -74,8 +76,8 @@ All four writers use this function.
 ## Decided trade-offs
 
 - **No SQL guard.** The database cannot know if a number is in cents.
-- **No data correction.** An old wrong row stays until the next balance refresh
-  that returns a `usd` balance.
+- **No data correction.** An old wrong row stays until the next balance write.
+  That write saves dollars, or 0 if Stripe returns no `usd` balance.
 - **Balance path.** The refresh function and the webhook read
   `balance.available`. The verify function reads `balance.cash.available`.
   The types in `stripe@18.5.0` have only `balance.cash.available`. The refresh
@@ -83,7 +85,7 @@ All four writers use this function.
   change 2 has no effect on it. This change keeps each path. A change of path is
   a separate decision.
 - **Refresh with no balance.** The refresh function saves 0 when Stripe gives no
-  `usd` balance (`stripe-refresh-balance/index.ts:131`). This change keeps that
+  `usd` balance (`stripe-refresh-balance/index.ts:132`). This change keeps that
   rule.
 - **Zero-decimal currencies.** The verify function now also divides these by 100.
   This is a new limit. The session accepts only US accounts

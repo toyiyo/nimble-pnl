@@ -28,7 +28,7 @@ A person opens the manual match dialog for an expense. The dialog does not show 
 - It is `STABLE SECURITY DEFINER`. The restaurant comes from the expense. The caller needs `view:pending_outflows` and `view:transactions`. The two RLS read policies ask for the same rights. `anon` cannot call it.
 - It returns the line id, the entry day, the amount, the payee, the description, the bank name, the category id, the category name, `has_loan_or_asset` and `total_count`.
 - It leaves out the same lines that `confirm_pending_outflow_match` refuses. This includes the reconciled lines above.
-- Each word of the search must be in the payee, the description, the amount or the day. The day has the forms `2026-01-15`, `Jan 15 2026`, `January 15 2026`, `01/15/2026` and `1/15/2026`. `$` and `,` have no effect. `%` and `_` are normal characters.
+- Each word of the search must be in the payee, the description, the amount or the day. The search accepts 5 forms of the day. Examples: `2026-01-15`, `Jan 15 2026`, `January 15 2026`, `01/15/2026`, `1/15/2026`. `$` and `,` have no effect. `%` and `_` are normal characters.
 - The day comes from `bank_txn_entry_day`. The dialog shows that same day, so the search and the screen agree.
 - Order:
   1. Lines that contain the full search text as whole words.
@@ -74,11 +74,17 @@ The dialog is the only caller. The hook goes away with the limit.
 ## Decided trade-offs
 
 - `confirm_pending_outflow_match` does not change. A rule can give the line a category between the search and the confirm. The person then does not see that category. A new answer from the function, such as `category_differs`, would show as a success in an old browser tab. The risk is small, because the search is at most 30 seconds old and reads again on focus.
-- The search reads all outgoing lines of one restaurant. An index on the text is not necessary. With 20,000 lines on a local database, a search takes 0.1 to 0.2 seconds.
+- A custom role can have the rights of the two functions, but not the right to read the bank accounts or the chart of accounts. That member sees the bank name and the category name of a line. The person needs the category name before the match. The data stays in the restaurant.
+- The rule for the lines is in three functions. One pgTAP test compares the search with the match function for each kind of line.
+- The search reads all outgoing lines of one restaurant. An index on the text is not necessary. With 20,000 lines on a local database, a search takes 0.1 to 0.3 seconds.
 - TLA+: not applicable (no new concurrent writers). The new code only reads.
+
+## A failed refresh
+
+The dialog keeps the lines and says that they can be old. The match stays off until a refresh succeeds, because the category on the screen can be wrong.
 
 ## Tests
 
 - pgTAP: rights, tenant isolation, each excluded kind of line, each search field, the order, the total, and one old line behind more than 1,000 newer lines.
 - Unit: the hook, the dialog states, the "more results" text, and the two categories.
-- E2E: an old line behind more than 1,000 newer transfers, with two different categories.
+- E2E: an old line behind more than 1,000 newer lines, with two different categories.

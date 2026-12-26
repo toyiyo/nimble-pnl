@@ -25,6 +25,7 @@ afterEach(() => {
 });
 
 const confirmMatchMutateAsync = vi.fn();
+const refresh = vi.hoisted(() => ({ failed: false, retry: vi.fn() }));
 
 vi.mock('@/hooks/usePendingOutflows', () => ({
   usePendingOutflowMutations: () => ({
@@ -49,10 +50,14 @@ vi.mock('@/hooks/useExpenseMatchLines', () => ({
       },
     ],
     totalCount: 1,
+    search: '',
+    canShowMore: false,
+    showMore: vi.fn(),
     isLoading: false,
     isError: false,
+    refreshFailed: refresh.failed,
     isUpdating: false,
-    refetch: vi.fn(),
+    refetch: refresh.retry,
   }),
 }));
 
@@ -88,6 +93,7 @@ function captureRejection(reason: unknown): void {
 
 beforeEach(() => {
   confirmMatchMutateAsync.mockReset();
+  refresh.failed = false;
   capturedRejections.length = 0;
   process.on('unhandledRejection', captureRejection);
 });
@@ -123,6 +129,19 @@ describe('ManualMatchDialog — error handling on a failed confirm', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(capturedRejections).toHaveLength(0);
+  });
+
+  it('does not match a line when the last refresh failed', async () => {
+    refresh.failed = true;
+    const user = userEvent.setup();
+    render(<ManualMatchDialog isOpen onClose={vi.fn()} pendingOutflow={pendingOutflow} restaurantId="rest-1" />);
+
+    await user.click(screen.getByRole('button', { name: /Acme Supply/ }));
+    expect(screen.getByText('The refresh failed. These lines can be old.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirm Match' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(refresh.retry).toHaveBeenCalledTimes(1);
   });
 
   it('shows both amounts and asks before it matches different amounts', async () => {

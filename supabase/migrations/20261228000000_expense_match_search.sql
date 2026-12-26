@@ -18,12 +18,13 @@ RETURNS TABLE (bank_transaction_id uuid, line_date date, amount numeric, payee t
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 #variable_conflict use_column
 DECLARE
-  v_expense  pending_outflows%ROWTYPE;
+  v_expense  record;
   v_timezone text;
   v_search   text := btrim(regexp_replace(lower(translate(COALESCE(p_search, ''), '$,', '')), '\s+', ' ', 'g'));
   v_words    text[];
 BEGIN
-  SELECT * INTO v_expense FROM pending_outflows WHERE id = p_pending_outflow_id;
+  SELECT id, restaurant_id, amount, issue_date, category_id INTO v_expense
+  FROM pending_outflows WHERE id = p_pending_outflow_id;
   IF v_expense.id IS NULL THEN
     RAISE EXCEPTION 'Expense not found' USING ERRCODE = 'LG042';
   END IF;
@@ -56,13 +57,13 @@ BEGIN
     ) t ON v_search <> ''
     WHERE NOT EXISTS (SELECT 1 FROM unnest(v_words) w WHERE strpos(t.txt, w) = 0)
   ), page AS (
-    SELECT f.*, count(*) OVER () AS total_count
+    SELECT f.*, count(*) OVER () AS total_count,
+           (v_search <> '' AND strpos(f.txt, ' ' || v_search || ' ') > 0) AS has_full_text,
+           (f.amount_gap < 0.01) AS same_amount,
+           -- One percent of the expense has the same weight as one day.
+           f.amount_gap * 100 / GREATEST(abs(v_expense.amount), 1) + f.day_gap AS distance
     FROM found f
-    ORDER BY (v_search <> '' AND strpos(f.txt, ' ' || v_search || ' ') > 0) DESC,
-             (f.amount_gap < 0.01) DESC,
-             -- One percent of the expense has the same weight as one day.
-             f.amount_gap * 100 / GREATEST(abs(v_expense.amount), 1) + f.day_gap,
-             f.day_gap, f.id
+    ORDER BY has_full_text DESC, same_amount DESC, distance, day_gap, id
     LIMIT LEAST(GREATEST(COALESCE(p_limit, 50), 1), 500)
   )
   SELECT p.id, p.day, p.amount, COALESCE(p.merchant_name, p.normalized_payee), p.description,
@@ -75,8 +76,7 @@ BEGIN
   LEFT JOIN connected_banks cb ON cb.id = p.connected_bank_id
   LEFT JOIN chart_of_accounts a ON a.id = p.category_id
   -- The joins do not keep the order of the page.
-  ORDER BY (v_search <> '' AND strpos(p.txt, ' ' || v_search || ' ') > 0) DESC, (p.amount_gap < 0.01) DESC,
-           p.amount_gap * 100 / GREATEST(abs(v_expense.amount), 1) + p.day_gap, p.day_gap, p.id;
+  ORDER BY p.has_full_text DESC, p.same_amount DESC, p.distance, p.day_gap, p.id;
 END $$;
 
 COMMENT ON FUNCTION public.search_expense_match_lines(uuid, text, integer) IS
@@ -134,7 +134,7 @@ BEGIN
         ELSE 0
       END)::integer AS score,
       po.amount + bt.amount AS delta,
-      extract(epoch FROM (bt.transaction_date - po.issue_date))::integer / 86400 AS days,
+      po.issue_date,
       COALESCE(bt.merchant_name, bt.description) AS payee,
       bt.transaction_date, bt.amount, bt.description, bt.category_id, bt.is_categorized
     FROM pending_outflows po
@@ -156,20 +156,21 @@ BEGIN
       AND (NOT bt.is_categorized OR (
         NOT EXISTS (SELECT 1 FROM active_loan_payments y WHERE y.bank_transaction_id = bt.id)
         AND NOT EXISTS (SELECT 1 FROM active_asset_purchases s WHERE s.bank_transaction_id = bt.id)))
-      -- Less than $10 and at most 30 days apart. The index can use both ranges.
+      -- Less than $10 and at most 30 days apart. The ranges let the planner use an index.
       AND bt.amount > -po.amount - 10 AND bt.amount < -po.amount + 10
       AND bt.transaction_date BETWEEN po.issue_date - interval '30 days' AND po.issue_date + interval '30 days'
   ), ranked AS (
     SELECT s.*, row_number() OVER (PARTITION BY s.line_id ORDER BY s.score DESC, abs(s.delta), s.outflow_id) AS line_rank
     FROM scored s
   )
-  SELECT r.outflow_id, r.line_id, r.score, r.delta, r.days, r.payee,
-         bank_txn_entry_day(r.transaction_date, v_timezone), r.amount, r.description, r.category_id, a.account_name
+  SELECT r.outflow_id, r.line_id, r.score, r.delta, d.day - r.issue_date, r.payee, d.day, r.amount, r.description, r.category_id, a.account_name
   FROM ranked r
+  -- The card shows this day and the difference in days, so the two agree.
+  CROSS JOIN LATERAL (SELECT bank_txn_entry_day(r.transaction_date, v_timezone) AS day) d
   LEFT JOIN chart_of_accounts a ON a.id = r.category_id
   WHERE r.line_rank <= 3
   ORDER BY r.score DESC, abs(r.delta), r.is_categorized, r.line_id
-  -- Backstop only. The rank filter keeps at most 3 rows for each line.
+  -- This limit is a second protection. The rank filter keeps at most 3 rows for each line.
   LIMIT 1000;
 END $$;
 

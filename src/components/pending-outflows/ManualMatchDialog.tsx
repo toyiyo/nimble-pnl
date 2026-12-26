@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, memo } from 'react';
+import { useState, useMemo, useCallback, useEffect, memo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -8,7 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 import { Search, Calendar, Link } from 'lucide-react';
 
-import { useExpenseMatchLines } from '@/hooks/useExpenseMatchLines';
+import { MAX_MATCH_LINES, useExpenseMatchLines } from '@/hooks/useExpenseMatchLines';
 import { usePendingOutflowMutations } from '@/hooks/usePendingOutflows';
 
 import type { ExpenseMatchLine, PendingOutflow } from '@/types/pending-outflows';
@@ -21,10 +21,6 @@ import { formatCurrency } from '@/utils/pdfExport';
 import { format } from 'date-fns';
 
 import { CategoryChangeNotice } from './CategoryChangeNotice';
-
-const PAGE_SIZE = 50;
-// search_expense_match_lines gives at most this number of lines.
-const MAX_LINES = 500;
 
 interface MatchRowDisplayValues {
   formattedAmount: string;
@@ -109,7 +105,7 @@ function toDisplayValues(line: ExpenseMatchLine): MatchRowDisplayValues {
 function describeCount(shown: number, total: number): string {
   if (shown >= total) return `${total.toLocaleString('en-US')} ${total === 1 ? 'line' : 'lines'}`;
   const count = `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} lines.`;
-  return shown >= MAX_LINES ? `${count} Search to find the other lines.` : count;
+  return shown >= MAX_MATCH_LINES ? `${count} Search to find the other lines.` : count;
 }
 
 interface ManualMatchDialogProps {
@@ -126,7 +122,6 @@ export function ManualMatchDialog({
   restaurantId,
 }: ManualMatchDialogProps): React.JSX.Element {
   const [searchTerm, setSearchTerm] = useState('');
-  const [limit, setLimit] = useState(PAGE_SIZE);
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
   const [amountWarning, setAmountWarning] = useState<string | null>(null);
 
@@ -135,12 +130,9 @@ export function ManualMatchDialog({
   // causing the virtualizer to see null and produce 0 items on first open.
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
 
-  const { lines = [], totalCount, isLoading, isError, isUpdating, refetch } = useExpenseMatchLines({
-    restaurantId,
-    pendingOutflowId: pendingOutflow.id,
-    searchTerm,
-    limit,
-  });
+  const {
+    lines = [], totalCount, search, canShowMore, showMore, isLoading, isError, refreshFailed, isUpdating, refetch,
+  } = useExpenseMatchLines({ restaurantId, pendingOutflowId: pendingOutflow.id, searchTerm });
   const { confirmMatch } = usePendingOutflowMutations();
 
   // A line that is not in the list cannot be the match.
@@ -158,9 +150,13 @@ export function ManualMatchDialog({
     overscan: 10,
   });
 
+  // The best line of a new search is at the top.
+  useEffect(() => {
+    if (scrollElement) scrollElement.scrollTop = 0;
+  }, [search, scrollElement]);
+
   const handleSearch = (value: string) => {
     setSearchTerm(value);
-    setLimit(PAGE_SIZE);
     setAmountWarning(null);
   };
 
@@ -248,7 +244,9 @@ export function ManualMatchDialog({
     );
   }
 
-  const canShowMore = lines.length < totalCount && limit < MAX_LINES;
+  let statusText = '';
+  if (refreshFailed) statusText = 'The refresh failed. These lines can be old.';
+  else if (lines.length > 0) statusText = isUpdating ? 'Searching...' : describeCount(lines.length, totalCount);
 
   let confirmLabel = 'Confirm Match';
   if (amountWarning) confirmLabel = 'Match anyway';
@@ -285,15 +283,24 @@ export function ManualMatchDialog({
                 aria-label="Search transactions"
               />
             </div>
-            <div className="flex items-center justify-between gap-3 mt-1 px-1 min-h-8">
+            <div className="flex items-center justify-between gap-3 mt-1 px-1 min-h-9">
               <p className="text-[13px] text-muted-foreground" role="status">
-                {lines.length > 0 && !isError && (isUpdating ? 'Searching...' : describeCount(lines.length, totalCount))}
+                {statusText}
               </p>
-              {canShowMore && !isError && (
+              {refreshFailed && (
                 <Button
                   variant="ghost"
-                  className="h-8 px-2 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground shrink-0"
-                  onClick={() => setLimit((current) => Math.min(current + PAGE_SIZE, MAX_LINES))}
+                  className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground shrink-0"
+                  onClick={() => refetch()}
+                >
+                  Try again
+                </Button>
+              )}
+              {canShowMore && !refreshFailed && (
+                <Button
+                  variant="ghost"
+                  className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground shrink-0"
+                  onClick={showMore}
                   disabled={isUpdating}
                 >
                   Show more
@@ -339,7 +346,7 @@ export function ManualMatchDialog({
           </Button>
           <Button
             onClick={handleConfirm}
-            disabled={!selectedLine || isUpdating || confirmMatch.isPending}
+            disabled={!selectedLine || isUpdating || refreshFailed || confirmMatch.isPending}
             className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
           >
             {confirmLabel}

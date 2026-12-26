@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
@@ -8,7 +8,7 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc } }));
 
 import { useExpenseMatchLines } from '@/hooks/useExpenseMatchLines';
 
-const base = { restaurantId: 'rest-1', pendingOutflowId: 'expense-1', searchTerm: '', limit: 50 };
+const base = { restaurantId: 'rest-1', pendingOutflowId: 'expense-1', searchTerm: '' };
 
 function setup() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -35,12 +35,34 @@ describe('useExpenseMatchLines', () => {
     await waitFor(() => expect(result.current.lines).toHaveLength(1));
 
     rpc.mockReturnValue(new Promise(() => {}));
-    rerender({ ...base, limit: 100 });
+    act(() => result.current.showMore());
     expect(result.current.lines).toHaveLength(1);
     expect(result.current.isUpdating).toBe(true);
 
     rerender({ ...base, pendingOutflowId: 'expense-2' });
     expect(result.current.lines).toBeUndefined();
+  });
+
+  it('starts a new search at the first page, with one request', async () => {
+    const { result, rerender } = setup();
+    await waitFor(() => expect(result.current.canShowMore).toBe(true));
+    act(() => result.current.showMore());
+    await waitFor(() => expect(rpc).toHaveBeenLastCalledWith('search_expense_match_lines', expect.objectContaining({ p_limit: 100 })));
+
+    rerender({ ...base, searchTerm: 'harbor' });
+    await waitFor(() => expect(result.current.search).toBe('harbor'));
+    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(rpc).toHaveBeenLastCalledWith('search_expense_match_lines', expect.objectContaining({ p_search: 'harbor', p_limit: 50 }));
+  });
+
+  it('keeps the lines when a refresh fails', async () => {
+    const { client, result } = setup();
+    await waitFor(() => expect(result.current.lines).toHaveLength(1));
+    rpc.mockResolvedValue({ data: null, error: new Error('offline') });
+    await act(() => client.invalidateQueries({ queryKey: ['bank-transactions'] }));
+    await waitFor(() => expect(result.current.refreshFailed).toBe(true));
+    expect(result.current.lines).toHaveLength(1);
+    expect(result.current.isError).toBe(false);
   });
 
   it('reads again when a bank line changes', async () => {

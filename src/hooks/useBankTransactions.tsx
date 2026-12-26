@@ -472,6 +472,7 @@ export function useDeleteTransaction() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
       toast({
         title: "Transaction deleted",
         description: "The transaction has been permanently removed.",

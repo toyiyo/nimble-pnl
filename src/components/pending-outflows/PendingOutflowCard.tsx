@@ -119,7 +119,10 @@ export const PendingOutflowCard = ({ outflow, onEdit, onPrintCheck }: PendingOut
         role="button"
         tabIndex={0}
         aria-label={`Edit expense for ${outflow.vendor_name}`}
-        onKeyDown={(e) => e.key === 'Enter' && onEdit?.(outflow)}
+        onKeyDown={(e) => {
+          // A key on a button in the card must not open the edit dialog.
+          if (e.key === 'Enter' && e.target === e.currentTarget) onEdit?.(outflow);
+        }}
       >
         <CardContent className="p-4">
           <div className="flex items-start justify-between gap-4">

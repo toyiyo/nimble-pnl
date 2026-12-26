@@ -1,7 +1,7 @@
 -- The search and the suggestions for the match of an expense to a bank line.
 -- Design: docs/superpowers/specs/2026-12-26-manual-match-search-design.md. Invented data only.
 BEGIN;
-SELECT plan(53);
+SELECT plan(55);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -126,6 +126,21 @@ SELECT ok(pg_temp.suggests('13', 'e2') AND NOT pg_temp.suggests('12', 'e2') AND 
 SELECT throws_ok($$ SELECT confirm_pending_outflow_match(pg_temp.id('e2'), pg_temp.id('12')) $$, 'LG042',
   'Cannot categorize a reconciled transaction', 'the match function refuses the line that does not show');
 
+-- The search and the match function must have the same rule. This tries each match and then undoes it.
+CREATE FUNCTION pg_temp.can_match(p_line uuid) RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM confirm_pending_outflow_match(pg_temp.id('e2'), p_line, true);
+  RAISE EXCEPTION 'undo' USING ERRCODE = 'ZZ001';
+EXCEPTION
+  WHEN SQLSTATE 'ZZ001' THEN RETURN true;
+  WHEN SQLSTATE 'LG042' THEN RETURN false;
+END $$;
+SELECT is(
+  (SELECT array_agg(s.bank_transaction_id ORDER BY s.bank_transaction_id) FROM search_expense_match_lines(pg_temp.id('e2')) s),
+  (SELECT array_agg(b.id ORDER BY b.id) FROM bank_transactions b
+   WHERE b.id BETWEEN pg_temp.id('1') AND pg_temp.id('13') AND pg_temp.can_match(b.id)),
+  'the search shows the lines that the match function accepts, and no other line');
+
 -- The order ----------------------------------------------------------------------
 SELECT results_eq(
   $$ SELECT s.bank_transaction_id FROM search_expense_match_lines(pg_temp.id('e1')) s $$,
@@ -166,6 +181,10 @@ SELECT ok(EXISTS (SELECT 1 FROM suggest_pending_outflow_matches(pg_temp.id('a1')
 SELECT is((SELECT count(*) FROM suggest_pending_outflow_matches(pg_temp.id('a1'), pg_temp.id('e1')) m
            WHERE m.bank_transaction_id IN (pg_temp.id('6'), pg_temp.id('7'), pg_temp.id('8'), pg_temp.id('9'))), 0::bigint,
   'the suggestions leave out transfers, split lines, excluded lines and taken lines');
+
+SELECT pg_temp.expense('e5', 'Late Vendor', 80.00, '2026-03-20');
+SELECT is((SELECT row(m.line_date, m.date_delta)::text FROM suggest_pending_outflow_matches(pg_temp.id('a1'), pg_temp.id('e5')) m),
+  '(2026-03-20,0)', 'the day and the difference in days use the day of the restaurant');
 
 -- More than 1,000 newer lines -------------------------------------------------------
 INSERT INTO bank_transactions (restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount)

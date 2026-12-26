@@ -9,8 +9,11 @@
 import { tentativePushBody, TENTATIVE_NOTE } from './draftTradeNote.ts';
 import { generateEmailTemplate } from './emailTemplates.ts';
 import { plural } from './plural.ts';
+import { firstName, formatTimeRange, type ReminderEmail, type ReminderPush } from './reminderText.ts';
 import { safeTz } from './timezone.ts';
 import { tradeLinkHref } from './tradeDeepLinkUrl.ts';
+
+export { firstName, formatTimeRange, type ReminderEmail, type ReminderPush };
 
 export type EmployeeReminderStage = '72h' | '24h' | '6h';
 
@@ -26,28 +29,10 @@ export interface ReminderShiftInfo {
   posterName: string | null;
 }
 
-export interface ReminderPush {
-  title: string;
-  body: string;
-  url: string;
-  tag: string;
-}
-
-export interface ReminderEmail {
-  subject: string;
-  html: string;
-}
-
 const MS_PER_MINUTE = 60_000;
 
 export const SCHEDULER_REMINDER_PATH = '/scheduling?tab=trades';
 export const POSTER_REMINDER_PATH = '/employee/schedule';
-
-/** The first word of the poster name, or "A teammate". */
-export function firstName(name: string | null | undefined): string {
-  const first = (name ?? '').trim().split(/\s+/)[0];
-  return first ? first : 'A teammate';
-}
 
 /** Restaurant-local calendar day as a UTC-midnight epoch value. */
 function localDayValue(date: Date, tz: string): number {
@@ -78,28 +63,6 @@ export function reminderWhen(start: Date, now: Date): string {
   const minutes = Math.max(1, Math.floor((start.getTime() - now.getTime()) / MS_PER_MINUTE));
   if (minutes < 60) return `in ${plural(minutes, 'minute')}`;
   return `in ${plural(Math.floor(minutes / 60), 'hour')}`;
-}
-
-function clockParts(date: Date, tz: string): { text: string; period: string } {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  }).formatToParts(date);
-  const hour = parts.find((p) => p.type === 'hour')?.value ?? '';
-  const minute = parts.find((p) => p.type === 'minute')?.value ?? '00';
-  const period = (parts.find((p) => p.type === 'dayPeriod')?.value ?? '').toUpperCase();
-  return { text: minute === '00' ? hour : `${hour}:${minute}`, period };
-}
-
-/** "5–11 PM" or "10:30 AM–4 PM", in the restaurant time zone. */
-export function formatTimeRange(start: Date, end: Date, tz: string | null): string {
-  const zone = safeTz(tz);
-  const a = clockParts(start, zone);
-  const b = clockParts(end, zone);
-  if (a.period === b.period) return `${a.text}–${b.text} ${b.period}`;
-  return `${a.text} ${a.period}–${b.text} ${b.period}`;
 }
 
 function shortWeekday(date: Date, tz: string | null): string {

@@ -6,6 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { EnableNotificationsBanner } from '@/components/EnableNotificationsBanner';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { useCurrentEmployee, useEmployeePunchStatus, useCreateTimePunch, useTimePunches, type CreateTimePunchInput } from '@/hooks/useTimePunches';
 import { Clock, LogIn, LogOut, Coffee, PlayCircle, AlertCircle, Camera, MapPin, MapPinOff, Shield, CheckCircle, Loader2 } from 'lucide-react';
@@ -14,7 +15,6 @@ import { useToast } from '@/hooks/use-toast';
 import { collectPunchContext, punchContextLocation } from '@/utils/punchContext';
 import type { PunchGeofenceResult } from '@/utils/punchContext';
 import { useGeofenceCheck } from '@/hooks/useGeofenceCheck';
-import { EnableNotificationsBanner } from '@/components/EnableNotificationsBanner';
 import type { GeofenceResult } from '@/hooks/useGeofenceCheck';
 
 // Keeps the geofence position, so the punch still has coordinates when the

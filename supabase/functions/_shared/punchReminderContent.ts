@@ -8,11 +8,12 @@
 import { generateEmailTemplate } from './emailTemplates.ts';
 import { plural } from './plural.ts';
 import {
+  clockParts,
   firstName,
   formatTimeRange,
   type ReminderEmail,
   type ReminderPush,
-} from './shiftTradeReminderContent.ts';
+} from './reminderText.ts';
 import { safeTz } from './timezone.ts';
 
 export type PunchReminderKind = 'clock_in_employee' | 'clock_in_manager' | 'clock_out_employee';
@@ -40,19 +41,10 @@ interface PunchCopy {
   path: string;
 }
 
-/**
- * "4:00 PM". It builds the text from parts, because some ICU versions put a
- * narrow no-break space before "PM".
- */
+/** "4:00 PM". It always shows the minutes. */
 function clockTime(iso: string, tz: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  }).formatToParts(new Date(iso));
-  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
-  return `${get('hour')}:${get('minute')} ${get('dayPeriod')}`;
+  const { hour, minute, period } = clockParts(new Date(iso), tz);
+  return `${hour}:${minute} ${period}`;
 }
 
 function copyFor(input: PunchReminderInput, tz: string): PunchCopy {

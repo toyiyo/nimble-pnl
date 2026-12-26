@@ -2,11 +2,13 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   runPunchReminders,
   CANDIDATE_LIMIT,
+  MAX_CANDIDATE_PAGES,
   RUN_BUDGET_MS,
   STORM_LIMIT,
   type PunchCandidateCursor,
   type PunchCandidateRow,
   type PunchReminderDeps,
+  type PunchReminderMode,
 } from '../../supabase/functions/_shared/punchRemindersHandler';
 
 const NOW_MS = Date.parse('2026-07-15T15:17:30Z');
@@ -38,7 +40,8 @@ const many = (n: number, over: Partial<PunchCandidateRow> = {}): PunchCandidateR
 interface Opts {
   candidates?: PunchCandidateRow[];
   pages?: Array<PunchCandidateRow[] | 'error'>;
-  claimMode?: 'on' | 'record' | null;
+  /** A string, so a test can give a mode that the types do not permit. */
+  claimMode?: string | null;
   claimError?: string;
   channels?: { email: boolean; push: boolean };
   managers?: Array<{ user_id: string; email: string | null }>;
@@ -71,7 +74,7 @@ function makeEnv(opts: Opts = {}) {
       calls.push(`claim:${shiftId}`);
       if (opts.claimError) return { data: null, error: { message: opts.claimError } };
       const mode = opts.claimMode === undefined ? 'on' : opts.claimMode;
-      return { data: mode ? { id: `row-${shiftId}`, mode } : null, error: null };
+      return { data: mode ? { id: `row-${shiftId}`, mode: mode as PunchReminderMode } : null, error: null };
     }),
     finish: vi.fn(async (id, outcome) => {
       calls.push(`finish:${id}:${outcome}`);
@@ -145,8 +148,8 @@ describe('runPunchReminders: order of one candidate', () => {
     expect(result).toMatchObject({ claimed: 0, sent: 0, recorded: 0 });
   });
 
-  it('stops after the claim in record mode, also when the candidate says on', async () => {
-    const env = makeEnv({ claimMode: 'record' });
+  it.each(['record', 'off', 'ON'])('stops after the claim in mode %s, also when the candidate says on', async (claimMode) => {
+    const env = makeEnv({ claimMode });
     const result = await runPunchReminders(env.deps);
     expect(env.calls).toEqual(['claim:shift-1']);
     expect(result).toMatchObject({ claimed: 0, recorded: 1, sent: 0 });
@@ -365,6 +368,34 @@ describe('runPunchReminders: budget and logs', () => {
     const result = await runPunchReminders(env.deps);
     expect(result).toMatchObject({ claimed: 1, deferred: 2 });
     expect(env.deps.claim).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops at 10 full pages and logs it', async () => {
+    const pages = Array.from({ length: MAX_CANDIDATE_PAGES + 1 }, () => many(CANDIDATE_LIMIT));
+    const env = makeEnv({ pages, claimMode: null });
+    const result = await runPunchReminders(env.deps);
+    expect(env.deps.fetchCandidates).toHaveBeenCalledTimes(10);
+    expect(result.candidates).toBe(10 * CANDIDATE_LIMIT);
+    expect(env.logs).toContain(`punch-reminders: page limit reached at ${10 * CANDIDATE_LIMIT} candidates`);
+  });
+
+  it('gives a claimed row 15 seconds for email after the run budget, then starts no email', async () => {
+    const env = makeEnv({
+      candidates: [candidate({ kind: 'clock_in_manager' })],
+      managers: Array.from({ length: 5 }, (_, i) => ({ user_id: `mgr-${i}`, email: `mgr-${i}@example.com` })),
+    });
+    const { sendPush, sendEmail } = env.deps;
+    env.deps.sendPush = vi.fn(async (...args: Parameters<PunchReminderDeps['sendPush']>) => {
+      env.clock.ms += RUN_BUDGET_MS;
+      return sendPush(...args);
+    });
+    env.deps.sendEmail = vi.fn(async (...args: Parameters<PunchReminderDeps['sendEmail']>) => {
+      env.clock.ms += 5_000;
+      return sendEmail(...args);
+    });
+    await runPunchReminders(env.deps);
+    // The emails start at 0, 5 and 10 seconds. At 15 seconds no time remains.
+    expect(env.emailCalls.map((c) => c.to)).toEqual(['mgr-0@example.com', 'mgr-1@example.com', 'mgr-2@example.com']);
   });
 
   it('logs no name and no email address', async () => {

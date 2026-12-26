@@ -15,6 +15,7 @@ import { truncateError } from './emailSendSummary.ts';
 import { PUNCH_REMINDER_TYPE } from './notificationActionTypes.ts';
 import { buildPunchReminder, type PunchReminderKind } from './punchReminderContent.ts';
 import type { NotificationType } from './resolveChannels.ts';
+import type { RpcResult } from './rpcResult.ts';
 
 /** Stop the loop after this much wall-clock time, so the next run takes the rest. */
 export const RUN_BUDGET_MS = 60_000;
@@ -24,6 +25,9 @@ export const MAX_CANDIDATE_PAGES = 10;
 export const STORM_LIMIT = 20;
 /** The email budget does not go below this, so a claimed row gets a real try. */
 const MIN_EMAIL_BUDGET_MS = 15_000;
+
+/** The database gives no candidate and no claim in mode `off`. Only `on` sends. */
+export type PunchReminderMode = 'record' | 'on';
 
 /** One row of `get_punch_reminder_candidates`. */
 export interface PunchCandidateRow {
@@ -41,14 +45,14 @@ export interface PunchCandidateRow {
   timezone: string | null;
   has_old_open_punch: boolean;
   /** The mode at read time. The worker uses the mode that the claim returns. */
-  mode: string;
+  mode: PunchReminderMode;
 }
 
 export type PunchCandidateCursor = Pick<PunchCandidateRow, 'due_at' | 'shift_id' | 'kind'>;
 
 export interface PunchClaim {
   id: string;
-  mode: string;
+  mode: PunchReminderMode;
 }
 
 export interface PunchManager {
@@ -58,26 +62,21 @@ export interface PunchManager {
 
 export type PunchOutcome = 'sent' | 'no_channel' | 'failed' | 'held';
 
-interface QueryResult<T> {
-  data: T | null;
-  error: { message: string } | null;
-}
-
 export interface PunchReminderDeps {
   fetchCandidates: (
     nowIso: string,
     limit: number,
     after: PunchCandidateCursor | null,
-  ) => Promise<QueryResult<PunchCandidateRow[]>>;
+  ) => Promise<RpcResult<PunchCandidateRow[]>>;
   /** No data and no error means: do not send. */
   claim: (
     nowIso: string,
     shiftId: string,
     employeeId: string,
     kind: PunchReminderKind,
-  ) => Promise<QueryResult<PunchClaim>>;
-  finish: (id: string, outcome: PunchOutcome) => Promise<QueryResult<boolean>>;
-  fetchManagers: (restaurantId: string, employeeId: string) => Promise<QueryResult<PunchManager[]>>;
+  ) => Promise<RpcResult<PunchClaim>>;
+  finish: (id: string, outcome: PunchOutcome) => Promise<RpcResult<boolean>>;
+  fetchManagers: (restaurantId: string, employeeId: string) => Promise<RpcResult<PunchManager[]>>;
   resolveChannels: (restaurantId: string, type: NotificationType) => Promise<{ email: boolean; push: boolean }>;
   sendPush: (
     userIds: string[],
@@ -269,14 +268,8 @@ async function finish(run: Run, id: string, outcome: PunchOutcome): Promise<void
   }
 }
 
-async function processCandidate(run: Run, row: PunchCandidateRow, held: boolean): Promise<void> {
-  // A held candidate gets no message, so it needs no targets.
-  const targets = held ? null : await readTargets(run, row);
-  if (!held && !targets) {
-    run.result.failed++;
-    return;
-  }
-
+/** Returns the ledger row id only when the worker must send or hold. */
+async function claimCandidate(run: Run, row: PunchCandidateRow): Promise<string | null> {
   const { data: claim, error } = await run.deps.claim(
     new Date(run.deps.now()).toISOString(),
     row.shift_id,
@@ -286,25 +279,41 @@ async function processCandidate(run: Run, row: PunchCandidateRow, held: boolean)
   if (error) {
     run.result.failed++;
     run.logError(`punch-reminders: claim failed for shift ${row.shift_id}: ${truncateError(error.message)}`);
-    return;
+    return null;
   }
-  if (!claim) return;
+  if (!claim) return null;
   if (claim.mode !== 'on') {
     run.result.recorded++;
-    return;
+    return null;
   }
   run.result.claimed++;
+  return claim.id;
+}
 
-  let outcome: PunchOutcome = 'held';
-  if (targets) {
-    try {
-      outcome = await send(run, row, targets);
-    } catch (err) {
-      outcome = 'failed';
-      run.logError(`punch-reminders: send failed for row ${claim.id}: ${errorName(err)}`);
-    }
+/** A held candidate gets a ledger row and no message, so it needs no targets. */
+async function holdCandidate(run: Run, row: PunchCandidateRow): Promise<void> {
+  const id = await claimCandidate(run, row);
+  if (id) await finish(run, id, 'held');
+}
+
+async function processCandidate(run: Run, row: PunchCandidateRow): Promise<void> {
+  const targets = await readTargets(run, row);
+  if (!targets) {
+    run.result.failed++;
+    return;
   }
-  await finish(run, claim.id, outcome);
+
+  const id = await claimCandidate(run, row);
+  if (!id) return;
+
+  let outcome: PunchOutcome;
+  try {
+    outcome = await send(run, row, targets);
+  } catch (err) {
+    outcome = 'failed';
+    run.logError(`punch-reminders: send failed for row ${id}: ${errorName(err)}`);
+  }
+  await finish(run, id, outcome);
 }
 
 const errorName = (err: unknown): string => (err instanceof Error ? err.name : 'unknown error');
@@ -337,7 +346,11 @@ export async function runPunchReminders(deps: PunchReminderDeps): Promise<PunchR
       break;
     }
     try {
-      await processCandidate(run, row, isHeld(row));
+      if (isHeld(row)) {
+        await holdCandidate(run, row);
+      } else {
+        await processCandidate(run, row);
+      }
     } catch (err) {
       run.result.failed++;
       run.logError(`punch-reminders: candidate failed for shift ${row.shift_id}: ${errorName(err)}`);

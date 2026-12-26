@@ -69,6 +69,7 @@ vi.mock('@/hooks/useBankTransactions', () => ({
   }),
 }));
 
+import { MatchAmountDiffersError } from '@/lib/matchAmountDiffers';
 import { ManualMatchDialog } from '@/components/pending-outflows/ManualMatchDialog';
 import type { PendingOutflow } from '@/types/pending-outflows';
 
@@ -135,5 +136,22 @@ describe('ManualMatchDialog — error handling on a failed confirm', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(capturedRejections).toHaveLength(0);
+  });
+
+  it('shows both amounts and asks before it matches different amounts', async () => {
+    confirmMatchMutateAsync.mockRejectedValueOnce(new MatchAmountDiffersError(500, 20)).mockResolvedValueOnce({});
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<ManualMatchDialog isOpen onClose={onClose} pendingOutflow={pendingOutflow} restaurantId="rest-1" />);
+
+    await user.click(screen.getByRole('button', { name: /Acme Supply/ }));
+    await user.click(screen.getByRole('button', { name: 'Confirm Match' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The expense is $500.00. The bank transaction is $20.00.');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(confirmMatchMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ confirmAmount: false }));
+
+    await user.click(screen.getByRole('button', { name: 'Match anyway' }));
+    expect(confirmMatchMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ confirmAmount: true }));
+    expect(onClose).toHaveBeenCalled();
   });
 });

@@ -129,13 +129,13 @@ SELECT ok(
 SELECT policies_are('public', 'commission_rules', ARRAY[
   'Payroll viewers can view commission rules',
   'Payroll editors can insert commission rules',
-  'Payroll editors can update commission rules'
+  'Payroll editors can update commission rules', 'tax_preparer_no_access'
 ], 'commission_rules has SELECT, INSERT and UPDATE policies only (no DELETE)');
 
 SELECT policies_are('public', 'pos_employee_links', ARRAY[
   'Payroll viewers can view POS employee links',
   'Payroll editors can insert POS employee links',
-  'Payroll editors can update POS employee links'
+  'Payroll editors can update POS employee links', 'tax_preparer_no_access'
 ], 'pos_employee_links has SELECT, INSERT and UPDATE policies only (no DELETE)');
 
 -- Grants

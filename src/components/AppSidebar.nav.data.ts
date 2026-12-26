@@ -9,9 +9,11 @@
  * a temporal-dead-zone crash at import time, not a lint warning.
  *
  * Adding a page here without a matching entry in PAGE_AREAS
- * (src/lib/permissions/areas.ts) fails tests/unit/areas.test.ts.
+ * (src/lib/permissions/areas.ts) fails tests/unit/areas.test.ts. A page that
+ * shares an area, for example /journal-entries, has a row in routeAreas.ts.
  */
 import {
+  BookOpen,
   Repeat,
   Home,
   Plug,
@@ -21,6 +23,7 @@ import {
   Package,
   ClipboardCheck,
   FileText,
+  FileArchive,
   Users,
   Settings,
   Wallet,
@@ -100,8 +103,10 @@ export const navigationGroups: NavGroup[] = [
       { path: '/assets', label: 'Assets & Equipment', icon: Building2 },
       { path: '/financial-intelligence', label: 'Financial Intelligence', icon: TrendingUp },
       { path: '/transactions', label: 'Transactions', icon: Receipt },
+      { path: '/journal-entries', label: 'Journal Entries', icon: BookOpen },
       { path: '/chart-of-accounts', label: 'Chart of Accounts', icon: FileText },
       { path: '/financial-statements', label: 'Statements', icon: FileText },
+      { path: '/tax-package', label: 'Tax Package', icon: FileArchive },
     ],
   },
   {

@@ -26,11 +26,13 @@ export type NotificationType =
   | 'open_shift_claim_reviewed'
   | 'bank_reauth_required'
   | 'shift_trade_reminder'
-  | 'shift_trade_unclaimed';
+  | 'shift_trade_unclaimed'
+  | 'late_clock_in'
+  | 'missed_clock_out';
 
 export type NotificationChannel = 'email' | 'push';
 
-export type NotificationGroup = 'Scheduling' | 'Trades' | 'Time off' | 'Access' | 'Banking';
+export type NotificationGroup = 'Scheduling' | 'Trades' | 'Time off' | 'Access' | 'Banking' | 'Time clock';
 
 export interface NotificationTypeDef {
   key: NotificationType;
@@ -62,6 +64,9 @@ export const NOTIFICATION_TYPES: NotificationTypeDef[] = [
   { key: 'time_off_requested', label: 'Time off requested', group: 'Time off', channels: ['email'] },
   { key: 'time_off_approved', label: 'Time off approved', group: 'Time off', channels: ['email', 'push'] },
   { key: 'time_off_rejected', label: 'Time off rejected', group: 'Time off', channels: ['email', 'push'] },
+  // `late_clock_in` controls the employee message and the manager message.
+  { key: 'late_clock_in', label: 'Late clock-in', group: 'Time clock', channels: ['email', 'push'] },
+  { key: 'missed_clock_out', label: 'Missed clock-out', group: 'Time clock', channels: ['email', 'push'] },
   { key: 'pin_reset', label: 'PIN reset', group: 'Access', channels: ['email', 'push'] },
   { key: 'bank_reauth_required', label: 'Bank needs reauthorization', group: 'Banking', channels: ['email', 'push'] },
   // NOTE: `team_invite` is intentionally NOT a matrix row. A team-invitation email is

@@ -244,6 +244,11 @@ test.describe('MCP web tools through ai-execute-tool', () => {
       expect(confirm.ok).toBe(true);
       expect(confirm.data.updated).toBe(2);
       expect(await positions()).toEqual(['Bartender', 'Bartender']);
+    } finally {
+      await cleanup(seed);
+    }
+  });
+
   test('apply_week_template: a shift that starts before the read range bound is not seen and stays as it is', async ({ request }) => {
     let seed: Seed | undefined;
     try {

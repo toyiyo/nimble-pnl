@@ -503,6 +503,7 @@ describe('useOnboardingStatus', () => {
       await renderAndLoad();
 
       expect(queriesFor('inventory_transactions')).toHaveLength(0);
+      expect(queriesFor('products')).toHaveLength(0);
       expect(queriesFor('bank_transactions')).toHaveLength(1);
     });
 

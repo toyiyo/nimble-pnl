@@ -75,8 +75,7 @@ const countRowsUpToLimit = async (
 ): Promise<{ count: number; error: Error | null }> => {
   if (!canRead) return { count: 0, error: null };
 
-  // Use type assertion to avoid deep type instantiation issues with Supabase generics
-  let query = supabase.from(table).select('id') as any;
+  let query = supabase.from(table).select('id') as any; // any: the Supabase generics are too deep for a table union (TS2589)
   query = query.eq('restaurant_id', restaurantId);
   for (const [column, value] of Object.entries(filters)) {
     query = query.eq(column, value);
@@ -108,7 +107,7 @@ export function useOnboardingStatus(): OnboardingStatus {
   const restaurantId = getRestaurantId(selectedRestaurant);
   const isDev = import.meta.env.DEV;
 
-  // The same rights as the SELECT policies of the two large tables.
+  // The same rights as the SELECT policies of the tables below.
   const { hasCapability } = usePermissions();
   const canViewInventory = hasCapability('view:inventory');
   const canViewTransactions = hasCapability('view:transactions');
@@ -141,7 +140,7 @@ export function useOnboardingStatus(): OnboardingStatus {
           invitationResult,
           productResult
         ] = await Promise.all([
-          // 1. Collaborators (more than just the owner)
+          // 1. Collaborators. Two rows, because the step needs more than the owner.
           countRowsUpToLimit(restaurantId, onboardingTables.collaborators, { limit: 2 }),
 
           // 2. Employees
@@ -181,7 +180,9 @@ export function useOnboardingStatus(): OnboardingStatus {
           }),
 
           // 9. Products (Inventory Items)
-          countRowsUpToLimit(restaurantId, onboardingTables.products)
+          countRowsUpToLimit(restaurantId, onboardingTables.products, {
+            canRead: canViewInventory,
+          })
         ]);
 
         // Check for errors

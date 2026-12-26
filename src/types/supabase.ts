@@ -15172,6 +15172,10 @@ export type Database = {
       }
       count_assets_due: { Args: { p_restaurant_id: string }; Returns: number }
       count_bank_lines_with_wrong_restaurant: { Args: never; Returns: number }
+      count_bank_transactions_for_review: {
+        Args: { p_restaurant_id: string }
+        Returns: number
+      }
       create_expense_from_receipt: {
         Args: {
           p_amount: number

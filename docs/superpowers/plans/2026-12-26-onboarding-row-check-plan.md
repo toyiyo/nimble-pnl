@@ -8,5 +8,7 @@ Design: `docs/superpowers/specs/2026-12-26-onboarding-row-check-design.md`.
 2. GREEN: change `src/hooks/useOnboardingStatus.ts`.
 3. Add `tests/e2e/onboarding-status.spec.ts`.
 4. Measure the requests on 80,000 rows as an owner and as a chef.
-5. Run the unit tests, the typecheck, the lint, the build, pgTAP and E2E.
-6. Run QA on the local stack.
+5. Add `count_bank_transactions_for_review` with pgTAP tests, and use it on the
+   dashboard.
+6. Run the unit tests, the typecheck, the lint, the build, pgTAP and E2E.
+7. Run QA on the local stack.

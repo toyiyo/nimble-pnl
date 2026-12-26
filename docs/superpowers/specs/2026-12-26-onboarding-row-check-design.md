@@ -35,8 +35,10 @@ different: the collaborators step needs more than one row in
 1. Ask for rows with no count. Use `limit(1)`, and use `limit(2)` for
    `user_restaurants`. The number of rows in the response is the result.
 2. Send one request for `invitations`, with the `status` filter.
-3. Do not send the request for `inventory_transactions` or `bank_transactions`
-   when the role cannot read the table.
+3. Do not send the request for `inventory_transactions`, `products` or
+   `bank_transactions` when the role cannot read the table.
+4. Use the SQL function `count_bank_transactions_for_review` for the number of
+   bank transactions in review on the dashboard.
 
 Item 3 is necessary. A role without the right gets no row, so `LIMIT 1` never
 stops and the database calls the policy for each row. The Chef role opens the
@@ -51,7 +53,21 @@ function has the same two paths
 (`supabase/migrations/20260806140000_legacy_role_sensitive_flags.sql`). The query
 key includes the two rights, so a role change starts a new check.
 
-No SQL function is necessary. No access rule changes.
+Item 4 is a second exact count on the same screen. At commit `7cad852`, the page
+loaded 100 rows with five joins and an exact count, and used only the number
+(`src/pages/Index.tsx:91` and `:1333`). The screen shows this number, so a count
+is necessary. The function checks `view:transactions` one time and then counts.
+A role without the right sends no request and sees 0, as before.
+
+The Tax Preparer role can call the function. This role already reads
+`bank_transactions` through the table policy
+(`supabase/migrations/20261226110500_tax_preparer_limits.sql:26`). So
+`supabase/tests/91_tax_preparer_tables.test.sql` lists the function with the books.
+
+Apply the migration before the client. Without the function, the dashboard shows
+an error message and the number 0.
+
+No access rule changes.
 
 ## Local measurement (80,000 inventory rows, 20,000 bank rows, through PostgREST)
 
@@ -61,6 +77,8 @@ No SQL function is necessary. No access rule changes.
 | `inventory_transactions` | chef | 1,471 to 1,713 ms | 4 ms |
 | `bank_transactions` | owner | 533 to 546 ms | 3 to 5 ms |
 | `bank_transactions` | chef | 1,157 to 1,248 ms | no request (621 to 650 ms with `limit(1)` only) |
+| Bank transactions in review, 20,000 rows | owner | 512 to 532 ms | 7 to 10 ms |
+| Bank transactions in review, 20,000 rows | chef | 1,289 to 1,799 ms | no request |
 
 ## Decided trade-offs
 
@@ -69,24 +87,29 @@ No SQL function is necessary. No access rule changes.
   index on `(restaurant_id, transaction_type)`, and the database applies the date
   filter before the policy. It takes 15 ms on the local data. No small change
   makes it faster.
-- **Other exact counts do not change.** `useBankTransactions` shows its count on
-  the screen (`src/hooks/useBankTransactions.tsx:166`). The others read a small
+- **Other exact counts do not change.** The Banking and Transactions pages show
+  the rows and the count of `useBankTransactions`
+  (`src/hooks/useBankTransactions.tsx:166`). The others read a small
   table or a small part of `shifts`: `src/hooks/useApproverCount.ts:10`,
   `src/hooks/useCloverIntegration.tsx:32`, `src/hooks/useOperatingCosts.tsx:161`,
   `src/hooks/usePublishedShiftGuard.tsx:146`,
   `src/hooks/useSchedulePublish.tsx:697`,
   `src/hooks/useTemplateLinkedShifts.ts:74`,
-  `src/hooks/useTemplateDeletionImpact.ts:44` and
+  `src/hooks/useTemplateDeletionImpact.ts:44`,
+  `src/hooks/useBulkShiftActions.ts:50` and
   `src/components/scheduling/ShiftPlanner/CopyWeekDialog.tsx:129`.
 - **A timeout gives 0 today** (`src/hooks/useOnboardingStatus.ts:197`). A step
   with data can then show as incomplete. The fast request corrects this.
 - **A membership with a `role_id` and a NULL `role` has no right in the hook**
-  (`src/hooks/usePermissions.ts:106`). No code that writes this row is known.
+  (`src/hooks/usePermissions.ts:106`). A search found no code
+  that writes this row.
 - **A new right starts to apply after the membership list loads again.**
 
 ## Tests
 
 - Unit: no request asks for a count, the limits are correct, `invitations` gets
   one request, and a role without the right sends no request.
+- pgTAP: the new function counts the same rows as the policy, and refuses a chef,
+  another restaurant and `anon`.
 - E2E: the drawer shows the same steps for real data, and no onboarding request
   asks for a count.

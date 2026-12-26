@@ -3944,3 +3944,8 @@
 - **Mistake:** `node dev-tools/pr-triage.js audit` and `gh pr checks` use GraphQL. Both fail with HTTP 403 in the cloud container.
 - **Correction:** The 9d and done-gate agents ran the same `runCli` through a REST adapter. It uses `pulls/{n}/ccr/review_threads` and the REST comments, reviews and check-runs routes.
 - **Rule:** In a cloud session, use only `gh api` REST routes for PR triage and checks. Add a REST mode to `dev-tools/pr-triage.js`, so each run does not need a new adapter.
+
+### [2026-12-26] `LIMIT 1` is not fast for a role that the policy refuses
+- **Mistake:** The first idea for a slow row check was to change `count: 'exact'` to `limit(1)` only. The policy hides each row from a role without the right, so `LIMIT 1` finds no row and calls the policy for the full table. 20,000 rows took 650 ms for a chef.
+- **Correction:** The hook sends no request when `usePermissions` shows that the role cannot read the table. A count that the screen shows uses a SQL function that checks the right one time.
+- **Rule:** Measure a query on a table with a per-row policy as a permitted role and as a refused role. Search each caller on the same screen, because a shared hook can hide a second exact count.

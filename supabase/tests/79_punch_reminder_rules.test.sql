@@ -6,7 +6,7 @@
 -- p_now is a fixed value in each assertion. 2026-07-15 15:00 UTC is 10:00 in
 -- America/Chicago.
 BEGIN;
-SELECT plan(77);
+SELECT plan(91);
 
 SET LOCAL role TO postgres;
 
@@ -338,6 +338,109 @@ SELECT is(
   pg_temp.shf(61), 'equal shifts: the higher id wins');
 SELECT pg_temp.punch(60, 'clock_in', '2026-07-15 15:20+00');
 SELECT is(pg_temp.kinds(60, '2026-07-15 23:10+00'), 'clock_out_employee', 'equal shifts: one clock-out row');
+
+-- ---------------------------------------------------------------------------
+-- The punch of an earlier shift does not count for the next shift.
+-- ---------------------------------------------------------------------------
+SELECT pg_temp.add_emp(81);
+SELECT pg_temp.add_shift(81, 81, '2026-07-15 14:00+00', '2026-07-15 15:00+00');
+SELECT pg_temp.add_shift(82, 81, '2026-07-15 16:00+00', '2026-07-15 22:00+00');
+SELECT pg_temp.punch(81, 'clock_in', '2026-07-15 14:00+00');
+SELECT pg_temp.punch(81, 'clock_out', '2026-07-15 15:00+00');
+SELECT is(pg_temp.shift_kinds(82, '2026-07-15 16:15+00'), 'clock_in_employee,clock_in_manager',
+  'a closed punch of the earlier shift: reminders for the next shift');
+
+SELECT pg_temp.add_emp(83);
+SELECT pg_temp.add_shift(83, 83, '2026-07-15 14:00+00', '2026-07-15 15:00+00');
+SELECT pg_temp.add_shift(84, 83, '2026-07-15 16:00+00', '2026-07-15 22:00+00');
+SELECT pg_temp.punch(83, 'clock_in', '2026-07-15 14:00+00');
+SELECT pg_temp.punch(83, 'clock_out', '2026-07-15 14:20+00');
+SELECT pg_temp.punch(83, 'clock_in', '2026-07-15 14:30+00');
+SELECT pg_temp.punch(83, 'clock_out', '2026-07-15 14:55+00');
+SELECT is(pg_temp.shift_kinds(84, '2026-07-15 16:15+00'), 'clock_in_employee,clock_in_manager',
+  'two punch pairs in the earlier shift: reminders for the next shift');
+
+SELECT pg_temp.add_emp(85);
+SELECT pg_temp.add_shift(85, 85, '2026-07-15 14:00+00', '2026-07-15 15:00+00');
+SELECT pg_temp.add_shift(86, 85, '2026-07-15 16:00+00', '2026-07-15 22:00+00');
+SELECT pg_temp.punch(85, 'clock_in', '2026-07-15 14:50+00');
+SELECT is(pg_temp.shift_kinds(86, '2026-07-15 16:15+00'), '', 'early clock-in, still open: no reminder');
+
+SELECT pg_temp.add_emp(87);
+SELECT pg_temp.add_shift(87, 87, '2026-07-15 14:00+00', '2026-07-15 15:00+00');
+SELECT pg_temp.add_shift(88, 87, '2026-07-15 16:00+00', '2026-07-15 22:00+00');
+SELECT pg_temp.punch(87, 'clock_in', '2026-07-15 15:10+00');
+SELECT pg_temp.punch(87, 'clock_out', '2026-07-15 15:40+00');
+SELECT is(pg_temp.shift_kinds(88, '2026-07-15 16:15+00'), '',
+  'a clock-in after the earlier shift ended counts');
+
+SELECT pg_temp.add_emp(89);
+SELECT pg_temp.add_shift(89, 89, '2026-07-15 14:00+00', '2026-07-15 16:00+00');
+SELECT pg_temp.add_shift(90, 89, '2026-07-15 16:00+00', '2026-07-15 22:00+00');
+SELECT pg_temp.punch(89, 'clock_in', '2026-07-15 14:00+00');
+SELECT pg_temp.punch(89, 'clock_out', '2026-07-15 16:10+00');
+SELECT is(pg_temp.shift_kinds(90, '2026-07-15 16:15+00'), '',
+  'clocked in at the start of the next shift and left early: no reminder');
+
+-- ---------------------------------------------------------------------------
+-- A clock-in in the last 15 minutes of a shift is for a later shift.
+-- ---------------------------------------------------------------------------
+SELECT pg_temp.add_emp(91);
+SELECT pg_temp.add_shift(91, 91, '2026-07-15 04:00+00', '2026-07-15 08:00+00');
+SELECT pg_temp.add_shift(92, 91, '2026-07-15 10:05+00', '2026-07-15 18:00+00');
+SELECT pg_temp.punch(91, 'clock_in', '2026-07-15 04:00+00');
+SELECT pg_temp.punch(91, 'clock_out', '2026-07-15 07:50+00');
+SELECT pg_temp.punch(91, 'clock_in', '2026-07-15 07:55+00');
+SELECT is(pg_temp.shift_kinds(91, '2026-07-15 08:10+00'), '',
+  'no clock-out reminder for the shift that the person just left');
+SELECT is(pg_temp.shift_kinds(92, '2026-07-15 10:20+00'), '', 'very early clock-in, still open: no reminder');
+SELECT is(pg_temp.shift_kinds(92, '2026-07-15 18:10+00'), 'clock_out_employee',
+  'very early clock-in: the clock-out reminder');
+
+-- ---------------------------------------------------------------------------
+-- A shift of a different restaurant changes nothing.
+-- ---------------------------------------------------------------------------
+CREATE FUNCTION pg_temp.other_shift(p_shift int, p_emp int, p_start timestamptz, p_end timestamptz)
+RETURNS void LANGUAGE sql AS $$
+  INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, status, is_published)
+  VALUES (pg_temp.shf(p_shift), pg_temp.rst(2), pg_temp.emp(p_emp), p_start, p_end, 'Server', 'scheduled', true);
+$$;
+
+SELECT pg_temp.add_emp(93);
+SELECT pg_temp.add_shift(93, 93, '2026-07-15 13:00+00', '2026-07-15 17:00+00');
+SELECT pg_temp.other_shift(94, 93, '2026-07-15 17:00+00', '2026-07-15 22:00+00');
+SELECT pg_temp.punch(93, 'clock_in', '2026-07-15 13:00+00');
+SELECT is(pg_temp.shift_kinds(93, '2026-07-15 17:10+00'), 'clock_out_employee',
+  'a next shift of a different restaurant does not stop the clock-out reminder');
+
+SELECT pg_temp.day_shift(95);
+SELECT pg_temp.other_shift(96, 95, '2026-07-15 15:00+00', '2026-07-15 23:30+00');
+SELECT is(pg_temp.shift_kinds(95, '2026-07-15 15:15+00'), 'clock_in_employee,clock_in_manager',
+  'an equal start in a different restaurant does not stop the clock-in reminder');
+
+SELECT pg_temp.day_shift(97);
+SELECT pg_temp.other_shift(98, 97, '2026-07-15 10:00+00', '2026-07-15 13:00+00');
+SELECT pg_temp.punch(97, 'clock_in', '2026-07-15 10:00+00');
+SELECT is(pg_temp.shift_kinds(97, '2026-07-15 15:15+00'), '',
+  'a shift of a different restaurant does not make an open punch old');
+
+SELECT pg_temp.day_shift(99);
+SELECT pg_temp.add_shift(100, 99, '2026-07-15 10:00+00', '2026-07-15 13:00+00');
+SELECT pg_temp.other_shift(75, 99, '2026-07-15 13:30+00', '2026-07-15 14:30+00');
+SELECT pg_temp.punch(99, 'clock_in', '2026-07-15 10:00+00');
+SELECT is(pg_temp.shift_kinds(99, '2026-07-15 15:15+00'), 'clock_in_employee,clock_in_manager',
+  'a later shift of a different restaurant does not keep an old punch current');
+
+SELECT pg_temp.add_emp(76);
+SELECT pg_temp.other_shift(76, 76, '2026-07-15 14:00+00', '2026-07-15 15:00+00');
+SELECT pg_temp.add_shift(77, 76, '2026-07-15 16:00+00', '2026-07-15 22:00+00');
+SELECT pg_temp.punch(76, 'clock_in', '2026-07-15 14:30+00');
+SELECT pg_temp.punch(76, 'clock_out', '2026-07-15 14:50+00');
+SELECT is(pg_temp.shift_kinds(77, '2026-07-15 16:15+00'), '',
+  'an earlier shift of a different restaurant does not remove a clock-in');
+
+SELECT has_index('public', 'time_punches', 'idx_time_punches_employee_restaurant_type_time',
+  'time_punches has the index for the last clock-in');
 
 -- ---------------------------------------------------------------------------
 -- Time zone values that are not valid

@@ -6,7 +6,7 @@
 -- deletes the release rows and the ledger rows inside its transaction, and
 -- turns the feature on for its own restaurants only. ROLLBACK restores all.
 BEGIN;
-SELECT plan(59);
+SELECT plan(65);
 
 SET LOCAL role TO postgres;
 
@@ -229,6 +229,19 @@ SELECT is(
   (SELECT count(*)::int FROM public.get_punch_reminder_managers(pg_temp.rst(1), pg_temp.emp(3))),
   5, 'a late employee with no user id removes no manager');
 
+SELECT pg_temp.add_emp(8);
+UPDATE employees SET email = 'Punch-User-2-80@Example.test' WHERE id = pg_temp.emp(8);
+SELECT results_eq(
+  $$ SELECT user_id FROM public.get_punch_reminder_managers(pg_temp.rst(1), pg_temp.emp(8)) ORDER BY user_id $$,
+  $$ SELECT pg_temp.usr(n) FROM unnest(ARRAY[1, 3, 4, 7]) AS n $$,
+  'a late manager with no user id and the same email gets no manager message');
+UPDATE employees SET email = '' WHERE id = pg_temp.emp(8);
+SELECT is((SELECT count(*)::int FROM public.get_punch_reminder_managers(pg_temp.rst(1), pg_temp.emp(8))),
+  5, 'an empty employee email removes no manager');
+UPDATE employees SET email = NULL WHERE id = pg_temp.emp(8);
+SELECT is((SELECT count(*)::int FROM public.get_punch_reminder_managers(pg_temp.rst(1), pg_temp.emp(8))),
+  5, 'a null employee email removes no manager');
+
 -- ---------------------------------------------------------------------------
 -- Health. The due row: shift 7 starts at 15:00 UTC on 2026-08-10, so the
 -- employee reminder is due at 15:05 and the manager reminder at 15:15.
@@ -297,6 +310,30 @@ SELECT results_eq(
   $$ VALUES ('https://ncdujvdgqtaunuyigflp.supabase.co/functions/v1/punch-reminders'::text,
              'Bearer test-service-role-key-80'::text) $$,
   'the request goes to the punch-reminders function with the key');
+
+-- ---------------------------------------------------------------------------
+-- All releases off: the rules do not run. The fake rule function raises an
+-- error when it runs. ROLLBACK restores the real function.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.punch_reminder_due(p_now timestamptz, p_shift_id uuid DEFAULT NULL)
+RETURNS TABLE (
+  shift_id uuid, restaurant_id uuid, restaurant_name text,
+  employee_id uuid, employee_name text, employee_user_id uuid, employee_email text,
+  kind text, due_at timestamptz, start_time timestamptz, end_time timestamptz,
+  timezone text, has_old_open_punch boolean
+)
+LANGUAGE plpgsql STABLE AS $$ BEGIN RAISE EXCEPTION 'the rules ran'; END $$;
+
+DELETE FROM public.feature_releases WHERE feature_key = 'punch_reminders';
+SELECT lives_ok($$ SELECT * FROM public.get_punch_reminder_candidates('2026-07-15 15:05+00', 100) $$,
+  'no release row: the rules do not run');
+SELECT pg_temp.release(NULL, 'off');
+SELECT pg_temp.release(1, 'off');
+SELECT lives_ok($$ SELECT public.punch_reminder_health('2026-07-15 15:05+00') $$,
+  'all release rows off: the health check does not run the rules');
+SELECT pg_temp.release(1, 'record');
+SELECT throws_ok($$ SELECT * FROM public.get_punch_reminder_candidates('2026-07-15 15:05+00', 100) $$,
+  'P0001', 'the rules ran', 'one restaurant in mode record: the rules run');
 
 SELECT * FROM finish();
 ROLLBACK;

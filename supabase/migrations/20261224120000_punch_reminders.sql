@@ -91,6 +91,11 @@ COMMENT ON FUNCTION public.feature_release_mode(text, uuid) IS
 REVOKE EXECUTE ON FUNCTION public.feature_release_mode(text, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.feature_release_mode(text, uuid) TO service_role;
 
+-- The rules read the last clock-in of each candidate. A plain CREATE INDEX is
+-- safe: production has 5,486 rows (2,112 kB) in time_punches.
+CREATE INDEX IF NOT EXISTS idx_time_punches_employee_restaurant_type_time
+  ON public.time_punches (employee_id, restaurant_id, punch_type, punch_time DESC);
+
 -- ============================================================================
 -- 4. punch_reminder_due
 -- ============================================================================
@@ -176,13 +181,17 @@ AS $$
            p.is_open AND EXISTS (
              SELECT 1 FROM public.shifts a
              WHERE a.employee_id = p.employee_id
+               AND a.restaurant_id = p.restaurant_id
                AND a.is_published
                AND a.status <> 'cancelled'
-               AND a.end_time > p.last_clock_in
+               -- A clock-in in the last 15 minutes of a shift is for a later
+               -- shift. The person came early.
+               AND a.end_time > p.last_clock_in + interval '15 minutes'
                AND a.end_time < p.start_time - interval '60 minutes'
                AND NOT EXISTS (
                  SELECT 1 FROM public.shifts b
                  WHERE b.employee_id = a.employee_id
+                   AND b.restaurant_id = a.restaurant_id
                    AND b.is_published
                    AND b.status <> 'cancelled'
                    AND b.start_time <= a.end_time + interval '60 minutes'
@@ -207,11 +216,13 @@ AS $$
           j.is_open
           AND NOT j.has_old_open_punch
           AND j.last_clock_in > p_now - interval '16 hours'
-          AND j.last_clock_in < j.end_time
+          -- Not a clock-in for a later shift (the same 15 minutes as above).
+          AND j.last_clock_in < j.end_time - interval '15 minutes'
           -- No shift that ends later starts less than 60 minutes after this end.
           AND NOT EXISTS (
             SELECT 1 FROM public.shifts n
             WHERE n.employee_id = j.employee_id
+              AND n.restaurant_id = j.restaurant_id
               AND n.is_published
               AND n.status IN ('scheduled', 'confirmed')
               AND n.start_time < j.end_time + interval '60 minutes'
@@ -222,13 +233,37 @@ AS $$
           -- Not clocked in.
           AND NOT (j.is_open AND NOT j.has_old_open_punch
                    AND j.last_clock_in > p_now - interval '16 hours')
-          -- No clock-in from 2 hours before the start.
-          AND NOT COALESCE(j.last_clock_in >= j.start_time - interval '2 hours'
-                           AND NOT j.has_old_open_punch, false)
+          -- No clock-in from 2 hours before the start. A clock-in of an
+          -- earlier shift does not count when its clock-out is not after this
+          -- start.
+          AND NOT COALESCE(
+            j.last_clock_in >= j.start_time - interval '2 hours'
+            AND NOT j.has_old_open_punch
+            AND NOT (
+              EXISTS (
+                SELECT 1 FROM public.shifts q
+                WHERE q.employee_id = j.employee_id
+                  AND q.restaurant_id = j.restaurant_id
+                  AND q.is_published
+                  AND q.status <> 'cancelled'
+                  AND q.end_time <= j.start_time
+                  AND q.end_time > j.last_clock_in + interval '15 minutes'
+              )
+              AND EXISTS (
+                SELECT 1 FROM public.time_punches o
+                WHERE o.employee_id = j.employee_id
+                  AND o.restaurant_id = j.restaurant_id
+                  AND o.punch_type = 'clock_out'
+                  AND o.punch_time >= j.last_clock_in
+                  AND o.punch_time <= j.start_time
+                  AND o.created_at <= p_now
+              )
+            ), false)
           -- Of the shifts with the same start, only one gives a reminder.
           AND NOT EXISTS (
             SELECT 1 FROM public.shifts d
             WHERE d.employee_id = j.employee_id
+              AND d.restaurant_id = j.restaurant_id
               AND d.is_published
               AND d.status IN ('scheduled', 'confirmed')
               AND d.start_time = j.start_time
@@ -267,7 +302,12 @@ AS $$
   CROSS JOIN LATERAL (
     SELECT public.feature_release_mode('punch_reminders', d.restaurant_id) AS mode
   ) m
-  WHERE m.mode <> 'off'
+  -- When each release row is off, this stops the query before the rules run.
+  WHERE EXISTS (
+      SELECT 1 FROM public.feature_releases f
+      WHERE f.feature_key = 'punch_reminders' AND f.mode <> 'off'
+    )
+    AND m.mode <> 'off'
     AND NOT EXISTS (
       SELECT 1 FROM public.punch_reminders r
       WHERE r.shift_id = d.shift_id AND r.employee_id = d.employee_id AND r.kind = d.kind
@@ -361,7 +401,10 @@ AS $$
     AND u.email IS NOT NULL
     AND u.deleted_at IS NULL
     -- The late employee does not get the manager message.
-    AND ur.user_id IS DISTINCT FROM (SELECT e.user_id FROM public.employees e WHERE e.id = p_employee_id);
+    AND ur.user_id IS DISTINCT FROM (SELECT e.user_id FROM public.employees e WHERE e.id = p_employee_id)
+    -- An employee record with no user id can have the login email of a manager.
+    AND lower(u.email) IS DISTINCT FROM
+        (SELECT lower(e.email) FROM public.employees e WHERE e.id = p_employee_id);
 $$;
 
 COMMENT ON FUNCTION public.get_punch_reminder_managers(uuid, uuid) IS

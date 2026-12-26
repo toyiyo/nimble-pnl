@@ -367,6 +367,7 @@ Other checks:
 
 1. A check with no `TimeClosed` is open. It is not a sale.
 2. A closed check counts in one file, and only one. Rules 3 to 5 choose the file.
+   Two files can write the same time in different formats. The rule compares the time, not the text.
 3. The first choice is the file of the business day of the close. A close before 06:00 counts in the
    file of the day before, if that file has the check. A later close counts in the file of its own date.
    If only the file of the day before has it, that file counts.

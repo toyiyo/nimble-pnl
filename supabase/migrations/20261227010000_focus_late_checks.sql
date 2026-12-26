@@ -20,19 +20,25 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   WITH store AS MATERIALIZED (
     SELECT focus_has_no_close_times(p_restaurant_id) AS no_close_times
   ),
+  -- Two files can write one time in different formats, so compare the parsed time.
+  parsed AS MATERIALIZED (
+    SELECT fo.*, _focus_parse_local_ts(btrim(fo.closed_at_local)) AS closed
+    FROM focus_orders fo
+    WHERE fo.restaurant_id = p_restaurant_id
+  ),
   -- One pass with a window, not a join: the time stays short without statistics.
   copies AS (
-    SELECT fo.*, bool_or(r.in_range) OVER (PARTITION BY fo.closed_at_local) AS copy_in_range, r.in_range
-    FROM focus_orders fo CROSS JOIN store
+    SELECT fo.*, bool_or(r.in_range) OVER (PARTITION BY fo.closed, CASE WHEN fo.closed IS NULL THEN btrim(fo.closed_at_local) END) AS copy_in_range, r.in_range
+    FROM parsed fo CROSS JOIN store
     CROSS JOIN LATERAL (SELECT store.no_close_times
         OR ((p_start IS NULL OR fo.business_date >= p_start)
         AND (p_end   IS NULL OR fo.business_date <= p_end)) AS in_range) r
-    WHERE fo.restaurant_id = p_restaurant_id
   ),
   checks AS (
     SELECT fo.id, fo.business_date, fo.focus_check_id, fo.opened_at_local, fo.is_voided,
            NULLIF(btrim(fo.closed_at_local), '') AS closed_raw,
-           _focus_parse_local_ts(btrim(fo.closed_at_local)) AS closed,
+           fo.closed,
+           COALESCE(_focus_parse_local_ts(btrim(fo.opened_at_local))::text, fo.opened_at_local) AS opened,
            f.fetched_at IS NOT NULL AND NOT f.checks ? fo.focus_check_id AND COALESCE(fo.feed_fetched_at, fo.updated_at) < f.fetched_at AS is_removed
     FROM copies fo
     LEFT JOIN focus_day_feeds f ON f.restaurant_id = fo.restaurant_id AND f.business_date = fo.business_date
@@ -45,7 +51,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
         WHEN c.is_removed THEN 'removed'
         WHEN (SELECT no_close_times FROM store) THEN
           CASE WHEN c.opened_at_local IS NULL OR row_number() OVER (
-              PARTITION BY c.is_voided, c.is_removed, c.focus_check_id, c.opened_at_local
+              PARTITION BY c.is_voided, c.is_removed, c.focus_check_id, c.opened
               ORDER BY c.business_date DESC) = 1
             THEN 'counted' ELSE 'duplicate' END
         WHEN c.closed_raw IS NULL THEN 'open'
@@ -65,7 +71,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
       -- Two checks inside one file always count as two.
       WHEN p.business_date = first_value(p.business_date) OVER (
         -- Focus can give an old check a new ID, so the ID is not part of the identity.
-        PARTITION BY p.fixed_status, p.opened_at_local, p.closed
+        PARTITION BY p.fixed_status, p.opened, p.closed
         ORDER BY p.file_rank, abs(p.business_date - p.closed::date), p.business_date) THEN 'counted'
       WHEN p.file_rank <= 3 THEN 'duplicate'
       ELSE 'other_day' END)

@@ -1,7 +1,7 @@
 -- Tests for Focus checks that repeat in daily files. Invented data only.
 -- Criteria: docs/accounting/packages/02-sales.md
 BEGIN;
-SELECT plan(56);
+SELECT plan(58);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES ('82600000-0000-0000-0000-000000000001', 'import-owner@example.com'), ('82600000-0000-0000-0000-000000000002', 'import-outsider@example.com'), ('82600000-0000-0000-0000-000000000003', 'import-staff@example.com');
@@ -101,6 +101,14 @@ SELECT is((SELECT count(DISTINCT business_date)::int FROM focus_orders WHERE ope
 INSERT INTO focus_day_feeds (restaurant_id, business_date, fetched_at, checks) VALUES ('82600000-0000-0000-0000-0000000000a1', '2026-04-10', clock_timestamp() + interval '1 minute', '{"30": {"items": ["i1"], "payments": ["p1"]}}');
 SELECT pg_temp.roll('2026-04-10');
 SELECT ok(pg_temp.days('31') IS NULL AND pg_temp.days('2') = '04-14', 'a later file counts again when the correct file loses the check');
+
+-- The two files write the same times in different formats
+SELECT pg_temp.file('2026-06-14', '51', '2026-06-10T21:40:00', '2026-06-10T21:41:00');
+SELECT pg_temp.roll('2026-06-14');
+SELECT is(pg_temp.days('51'), '06-14', 'a late check with a different time format counts');
+SELECT pg_temp.file('2026-06-10', '50', '06/10/2026 21:40:00', ' 06/10/2026 21:41:00');
+SELECT pg_temp.roll('2026-06-10');
+SELECT ok(pg_temp.days('50') = '06-10' AND pg_temp.days('51') IS NULL, 'the same check in two time formats counts one time');
 
 -- The lines of a check differ from the register: the file has no quantity
 SELECT pg_temp.file('2026-04-20', '40', '04/20/2026 12:00:00', '04/20/2026 12:10:00');

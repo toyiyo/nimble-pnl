@@ -2,7 +2,7 @@
 -- applies rules by hand applies all active rules. Invented data only.
 -- Design: docs/accounting/packages/10-ai.md, "Point of sale rules".
 BEGIN;
-SELECT plan(24);
+SELECT plan(26);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('99100000-0000-0000-0000-000000000001', 'posauto-owner@example.com');
 INSERT INTO restaurants (id, name) VALUES
@@ -57,6 +57,8 @@ SELECT is(pg_temp.done(13), 'open', 'insert: a split rule that is off applies no
 SELECT is(pg_temp.done(14), 'open', 'insert: a split rule that is on leaves the sale for the sweep');
 SELECT is(pg_temp.done(15), 'category', 'insert: a rule that is off does not hide a rule that is on');
 SELECT ok(NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'unified_sales'::regclass AND tgname = 'trigger_auto_apply_pos_split_rules'), 'no older split trigger applies a rule on insert');
+SELECT is((SELECT count(*)::int FROM pg_trigger WHERE tgname = 'trigger_auto_apply_bank_split_rules'), 0, 'no older split trigger is on the bank lines');
+SELECT is((SELECT count(*)::int FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname LIKE 'apply\_split\_rule\_to\_%' AND has_function_privilege('authenticated', oid, 'EXECUTE')), 0, 'a client calls no older split helper');
 
 -- The background stamp is newer than the rules that are off. The manual run must still see the sales.
 SELECT pg_temp.jwt(false);

@@ -26,7 +26,8 @@ SELECT policies_are(
         'Users can view products for their restaurants',
         'Users can insert products for their restaurants',
         'Users can update products for their restaurants',
-        'Users can delete products for their restaurants'
+        'Users can delete products for their restaurants',
+        'tax_preparer_no_access'
     ],
     'products table should have all expected policies'
 );
@@ -74,7 +75,8 @@ SELECT policies_are(
         'Users can view recipes for their restaurants',
         'Users can insert recipes for their restaurants',
         'Users can update recipes for their restaurants',
-        'Users can delete recipes for their restaurants'
+        'Users can delete recipes for their restaurants',
+        'tax_preparer_no_access'
     ],
     'recipes table should have all expected policies'
 );
@@ -107,7 +109,10 @@ SELECT policies_are(
         'Users can insert transactions for their restaurants',
         'Users can update transactions for their restaurants',
         'Users can delete transactions for their restaurants',
-        'Deny anonymous access'
+        'Deny anonymous access',
+        'tax_preparer_no_insert',
+        'tax_preparer_no_update',
+        'tax_preparer_no_delete'
     ],
     'bank_transactions table should have all expected policies'
 );
@@ -138,7 +143,8 @@ SELECT policies_are(
     ARRAY[
         'Users can view inventory_transactions for their restaurants',
         'Users can insert inventory_transactions for their restaurants',
-        'Users can update inventory_transactions for their restaurants'
+        'Users can update inventory_transactions for their restaurants',
+        'tax_preparer_no_access'
     ],
     'inventory_transactions table should have all expected policies'
 );
@@ -163,7 +169,8 @@ SELECT policies_are(
         'Users can view invoices for their restaurants',
         'Users can insert invoices for their restaurants',
         'Users can update invoices for their restaurants',
-        'Users can delete invoices for their restaurants'
+        'Users can delete invoices for their restaurants',
+        'tax_preparer_no_access'
     ],
     'invoices table should have all expected policies'
 );
@@ -196,7 +203,8 @@ SELECT policies_are(
         'Users can view customers for their restaurants',
         'Users can insert customers for their restaurants',
         'Users can update customers for their restaurants',
-        'Users can delete customers for their restaurants'
+        'Users can delete customers for their restaurants',
+        'tax_preparer_no_access'
     ],
     'customers table should have all expected policies'
 );
@@ -220,7 +228,8 @@ SELECT policies_are(
         'Users can view pending_outflows for their restaurants',
         'Users can insert pending_outflows for their restaurants',
         'Users can update pending_outflows for their restaurants',
-        'Users can delete pending_outflows for their restaurants'
+        'Users can delete pending_outflows for their restaurants',
+        'tax_preparer_no_access'
     ],
     'pending_outflows table should have all expected policies'
 );
@@ -245,7 +254,8 @@ SELECT policies_are(
         'Users can view purchase_orders for their restaurants',
         'Users can insert purchase_orders for their restaurants',
         'Users can update purchase_orders for their restaurants',
-        'Users can delete purchase_orders for their restaurants'
+        'Users can delete purchase_orders for their restaurants',
+        'tax_preparer_no_access'
     ],
     'purchase_orders table should have all expected policies'
 );
@@ -261,7 +271,8 @@ SELECT policies_are(
         'Users can view prep_recipes for their restaurants',
         'Users can insert prep_recipes for their restaurants',
         'Users can update prep_recipes for their restaurants',
-        'Users can delete prep_recipes for their restaurants'
+        'Users can delete prep_recipes for their restaurants',
+        'tax_preparer_no_access'
     ],
     'prep_recipes table should have all expected policies'
 );
@@ -276,7 +287,8 @@ SELECT policies_are(
     ARRAY[
         'Users can view production_runs for their restaurants',
         'Users can insert production_runs for their restaurants',
-        'Users can update production_runs for their restaurants'
+        'Users can update production_runs for their restaurants',
+        'tax_preparer_no_access'
     ],
     'production_runs table should have all expected policies'
 );
@@ -293,7 +305,8 @@ SELECT policies_are(
         'Users can view employees for their restaurants',
         'Owners and managers can manage employees',
         'Employees can view their own record',
-        'Team members can view coworkers in their restaurant'
+        'Team members can view coworkers in their restaurant',
+        'tax_preparer_no_access'
     ],
     'employees table should have view and management policies'
 );
@@ -347,7 +360,10 @@ SELECT policies_are(
         'Users can view chart_of_accounts for their restaurants',
         'Users can insert chart_of_accounts for their restaurants',
         'Users can update chart_of_accounts for their restaurants',
-        'Users can delete chart_of_accounts for their restaurants'
+        'Users can delete chart_of_accounts for their restaurants',
+        'tax_preparer_no_insert',
+        'tax_preparer_no_update',
+        'tax_preparer_no_delete'
     ],
     'chart_of_accounts table should have all expected policies'
 );

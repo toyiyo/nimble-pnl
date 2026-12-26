@@ -13,6 +13,8 @@ import { usePendingOutflowMutations } from '@/hooks/usePendingOutflows';
 import type { BankTransaction } from '@/hooks/useBankTransactions';
 import type { PendingOutflow } from '@/types/pending-outflows';
 
+import { MatchAmountDiffersError } from '@/lib/matchAmountDiffers';
+
 import { format } from 'date-fns';
 
 const currencyFormatter = new Intl.NumberFormat('en-US', {
@@ -121,6 +123,7 @@ export function ManualMatchDialog({
 
   const { data: transactions, isLoading } = useBankTransactionsWithRelations(restaurantId);
   const { confirmMatch } = usePendingOutflowMutations();
+  const [amountWarning, setAmountWarning] = useState<string | null>(null);
 
   const availableTransactions = useMemo(() => {
     if (!transactions) return [];
@@ -183,6 +186,7 @@ export function ManualMatchDialog({
 
   const handleSelect = useCallback((id: string) => {
     setSelectedTransactionId(id);
+    setAmountWarning(null);
   }, []);
 
   async function handleConfirm(): Promise<void> {
@@ -192,8 +196,11 @@ export function ManualMatchDialog({
       await confirmMatch.mutateAsync({
         pendingOutflowId: pendingOutflow.id,
         bankTransactionId: selectedTransactionId,
+        confirmAmount: amountWarning !== null,
+        showsDifference: true,
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof MatchAmountDiffersError) setAmountWarning(error.message);
       // The mutation's onError already shows a toast. Keep the dialog
       // open so the user can retry or pick a different transaction.
       return;
@@ -285,6 +292,12 @@ export function ManualMatchDialog({
           </div>
         </div>
 
+        {amountWarning && (
+          <p role="alert" className="mx-4 sm:mx-6 mb-3 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[13px] text-foreground">
+            The amounts differ. {amountWarning}
+          </p>
+        )}
+
         <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2 px-4 sm:px-6 py-4 border-t shrink-0">
           <Button variant="outline" onClick={onClose} className="w-full sm:w-auto">
             Cancel
@@ -294,7 +307,7 @@ export function ManualMatchDialog({
             disabled={!selectedTransactionId || confirmMatch.isPending}
             className="w-full sm:w-auto"
           >
-            {confirmMatch.isPending ? 'Confirming...' : 'Confirm Match'}
+            {confirmMatch.isPending ? 'Confirming...' : amountWarning ? 'Match anyway' : 'Confirm Match'}
           </Button>
         </div>
       </DialogContent>

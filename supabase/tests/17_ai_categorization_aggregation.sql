@@ -21,6 +21,14 @@ INSERT INTO restaurants (id, name) VALUES
   ('00000000-0000-0000-0000-000000000401'::uuid, 'Test Restaurant AI Cat')
 ON CONFLICT (id) DO NOTHING;
 
+-- The functions check the access, so the test user needs a role.
+INSERT INTO auth.users (id, email) VALUES
+  ('00000000-0000-0000-0000-000000000000', 'ai-pattern-test@example.com')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES
+  ('00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000401', 'owner')
+ON CONFLICT (user_id, restaurant_id) DO UPDATE SET role = 'owner';
+
 -- Create test chart of accounts
 INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, normal_balance, is_active) VALUES
   ('00000000-0000-0000-0000-000000000411'::uuid, '00000000-0000-0000-0000-000000000401'::uuid, '4000', 'Food Sales', 'revenue', 'credit', true),

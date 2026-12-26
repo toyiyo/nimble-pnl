@@ -6,6 +6,7 @@ import {
   type AreaKey,
   type AreaLevel,
 } from '@/lib/permissions/areas';
+import { AREA_ROUTES } from '@/lib/permissions/routeAreas';
 import { navigationGroups } from '@/components/AppSidebar.nav.data';
 import { ROLE_CAPABILITIES } from '@/lib/permissions/definitions';
 import type { Capability } from '@/lib/permissions/types';
@@ -21,7 +22,13 @@ describe('areas.ts derives from the sidebar', () => {
     // A page added to AppSidebar.nav.data.ts with no PAGE_AREAS entry fails
     // here rather than becoming silently ungrantable — which is how /budget,
     // /labor and /stripe-account went unreachable.
-    expect(new Set(areaPaths)).toEqual(new Set(navPaths));
+    //
+    // A page can also share the area of a different page. Such a page must
+    // have its own AREA_ROUTES row, so a role that holds the area can open it.
+    const shared = navPaths.filter((path) => !areaPaths.includes(path));
+    expect(shared).toEqual(['/journal-entries']);
+    expect(AREA_ROUTES.find((route) => route.path === '/journal-entries')?.area).toBe('transactions');
+    expect(new Set([...areaPaths, ...shared])).toEqual(new Set(navPaths));
   });
 
   it('groups and orders areas exactly as the sidebar does', () => {
@@ -92,6 +99,7 @@ const ALL_AREA_KEYS: AreaKey[] = [
   'transactions',
   'chart_of_accounts',
   'financial_statements',
+  'tax_package',
   'employees',
   'team',
   'collaborators',
@@ -108,8 +116,8 @@ function grantsAt(level: AreaLevel, keys: AreaKey[] = ALL_AREA_KEYS): Partial<Re
 }
 
 describe('AREA_DEFINITIONS', () => {
-  it('defines exactly 33 areas', () => {
-    expect(AREA_DEFINITIONS).toHaveLength(33);
+  it('defines exactly 34 areas', () => {
+    expect(AREA_DEFINITIONS).toHaveLength(34);
   });
 
   it('lists the areas in the area_catalog order', () => {
@@ -263,7 +271,7 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
       // migration's area_catalog rows for both carry no 'manage' tier
       // (20260805120000_page_areas.sql clamps them to 'view'), so books:'manage'
       // fans out onto these two at 'view', not 'manage'.
-      customers: 'manage', financial_statements: 'view', financial_intelligence: 'view',
+      customers: 'manage', financial_statements: 'view', tax_package: 'manage', financial_intelligence: 'view',
       assets: 'manage', print_checks: 'manage',
       chart_of_accounts: 'manage',
       payroll: 'manage', employees: 'manage', team: 'manage', collaborators: 'manage',
@@ -282,7 +290,7 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
       scheduling: 'manage', time_punches: 'manage', tips: 'manage',
       reviews: 'manage', goals: 'manage',
       transactions: 'manage', banking: 'manage', expenses: 'manage', invoices: 'manage',
-      customers: 'manage', financial_statements: 'view', financial_intelligence: 'view',
+      customers: 'manage', financial_statements: 'view', tax_package: 'manage', financial_intelligence: 'view',
       assets: 'manage', print_checks: 'manage',
       chart_of_accounts: 'view',
       payroll: 'manage', employees: 'manage', team: 'manage', collaborators: 'manage',
@@ -335,7 +343,7 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
   it('Accountant', () => {
     const grants: Partial<Record<AreaKey, AreaLevel>> = {
       transactions: 'manage', banking: 'manage', expenses: 'manage', invoices: 'manage',
-      customers: 'manage', financial_statements: 'view', financial_intelligence: 'view',
+      customers: 'manage', financial_statements: 'view', tax_package: 'manage', financial_intelligence: 'view',
       assets: 'manage', print_checks: 'manage',
       chart_of_accounts: 'manage', payroll: 'view', employees: 'view',
       settings: 'view',

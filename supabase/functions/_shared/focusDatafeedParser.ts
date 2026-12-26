@@ -56,10 +56,13 @@ export interface FocusItem {
 }
 
 export interface FocusCheck {
-  /** CheckRecord/ID — sequential per business day (not globally unique). */
+  /** CheckRecord/ID — sequential per business day (not globally unique). A file can
+   *  also hold a check of a different day: see focus_check_statuses in SQL. */
   checkId: string;
   openedAt: string | null;
   closedAt: string | null;
+  /** Station that opened the check. Part of the identity of a check. */
+  stationOpenedId: string | null;
   orderTypeId: string | null;
   revenueCenterId: string | null;
   guests: number | null;
@@ -184,6 +187,7 @@ function parseCheck(check: any): FocusCheck {
     checkId: str(cr.ID) ?? '',
     openedAt: str(cr.TimeOpened),
     closedAt: str(cr.TimeClosed),
+    stationOpenedId: str(cr.StationOpenedID),
     orderTypeId: str(cr.OrderTypeID),
     revenueCenterId: str(cr.RevenueCenterID),
     guests: numOrNull(cr.Guests),

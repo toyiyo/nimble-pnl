@@ -69,7 +69,7 @@ export const BankCSVUpload: React.FC<BankCSVUploadProps> = ({
   const [showAssignmentDialog, setShowAssignmentDialog] = useState(false);
 
   const { selectedRestaurant } = useRestaurantContext();
-  const { stageCSVStatement, detectDuplicates, detectTransfersPostImport } = useBankStatementImport();
+  const { stageCSVStatement, detectDuplicates } = useBankStatementImport();
   const { toast } = useToast();
 
   // Parse file on mount
@@ -422,18 +422,6 @@ export const BankCSVUpload: React.FC<BankCSVUploadProps> = ({
         });
         onCancel();
         return;
-      }
-
-      // Detect inter-account transfers
-      if (uploadIds.length > 1) {
-        setStagingMessage('Detecting inter-account transfers...');
-        const transferCount = await detectTransfersPostImport(uploadIds);
-        if (transferCount > 0) {
-          toast({
-            title: 'Transfers Detected',
-            description: `${transferCount} inter-account transfer${transferCount !== 1 ? 's' : ''} flagged.`,
-          });
-        }
       }
 
       setStep('complete');

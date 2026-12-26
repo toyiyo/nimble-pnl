@@ -414,7 +414,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-f0c100000002
 
 SELECT throws_ok(
   $$SELECT sync_focus_transactions_to_unified_sales('00000000-0000-0000-0000-f0c100000011'::uuid)$$,
-  'P0001',
+  '42501',
   NULL,
   'Unauthorized user cannot call sync_focus_transactions_to_unified_sales'
 );
@@ -449,12 +449,12 @@ SELECT ok(
 
 -- Insert a June 14 check
 INSERT INTO public.focus_orders (
-  id, restaurant_id, business_date, focus_check_id,
+  id, restaurant_id, business_date, focus_check_id, closed_at_local,
   total, discount_total, taxable_sales
 ) VALUES (
   '00000000-0000-0000-0000-f0c100000032',
   '00000000-0000-0000-0000-f0c100000011',
-  '2026-06-14', '10',
+  '2026-06-14', '10', '2026-06-14T10:15:00',
   8.00, 0.00, 8.00
 )
 ON CONFLICT ON CONSTRAINT focus_orders_unique DO NOTHING;

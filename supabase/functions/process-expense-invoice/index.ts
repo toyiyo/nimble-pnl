@@ -1,5 +1,6 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { checkCaller } from "../_shared/callerAccess.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { corsHeaders } from "../_shared/cors.ts";
 import { logAICall, extractTokenUsage, type AICallMetadata } from "../_shared/braintrust.ts";
@@ -267,14 +268,15 @@ serve(async (req) => {
       });
     }
 
-    const { data: membership, error: membershipError } = await userClient
-      .from("user_restaurants")
-      .select("id")
-      .eq("restaurant_id", uploadInfo.restaurant_id)
-      .eq("user_id", user.id)
-      .maybeSingle();
+    const caller = await checkCaller({
+      authHeader: req.headers.get("Authorization"),
+      serviceRoleKey: supabaseServiceKey,
+      restaurantId: uploadInfo.restaurant_id,
+      capabilities: ['edit:expenses', 'edit:pending_outflows'],
+      userClient: () => userClient,
+    });
 
-    if (membershipError || !membership) {
+    if (!caller.ok) {
       return new Response(JSON.stringify({ error: "Forbidden" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
         status: 403,

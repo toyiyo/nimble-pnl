@@ -130,6 +130,33 @@ export interface OvertimePayResult {
   commissionOtPremium: number;
 }
 
+interface OtPremium {
+  /** Premium for weekly and daily OT hours (cents). */
+  otPremium: number;
+  /** Premium for double-time hours (cents). */
+  doublePremium: number;
+}
+
+/**
+ * FLSA regular-rate method (29 CFR 778.110 and following) for pay that is
+ * paid in full elsewhere, such as tips or commission. The OT hours get only
+ * the extra part of each multiplier: `ratePerHour * hours * (multiplier - 1)`.
+ */
+function calculateOtPremium(
+  hours: OvertimeResult,
+  ratePerHour: number,
+  rules: OvertimeRules
+): OtPremium {
+  const otPremium = Math.round(ratePerHour * (
+    hours.weeklyOvertimeHours * (rules.weeklyOtMultiplier - 1)
+    + hours.dailyOvertimeHours * (rules.dailyOtMultiplier - 1)
+  ));
+  const doublePremium = Math.round(
+    ratePerHour * hours.doubleTimeHours * (rules.dailyDoubleMultiplier - 1)
+  );
+  return { otPremium, doublePremium };
+}
+
 export function calculateOvertimePay(
   hours: OvertimeResult,
   hourlyRateCents: number,
@@ -140,38 +167,33 @@ export function calculateOvertimePay(
   const totalHours = hours.regularHours + hours.weeklyOvertimeHours
     + hours.dailyOvertimeHours + hours.doubleTimeHours;
 
-  let otBaseRate = hourlyRateCents;
-  if (!rules.excludeTipsFromOtRate && totalHours > 0 && totalTipsCents > 0) {
-    const tipRatePerHour = totalTipsCents / totalHours;
-    otBaseRate = hourlyRateCents + tipRatePerHour;
-  }
-
+  // The hourly part of each OT bucket gets the full multiplier.
   const regularPay = Math.round(hours.regularHours * hourlyRateCents);
-  const weeklyOtPay = Math.round(hours.weeklyOvertimeHours * otBaseRate * rules.weeklyOtMultiplier);
-  const dailyOtPay = Math.round(hours.dailyOvertimeHours * otBaseRate * rules.dailyOtMultiplier);
-  const doubleTimePay = Math.round(hours.doubleTimeHours * otBaseRate * rules.dailyDoubleMultiplier);
+  const weeklyOtPay = Math.round(hours.weeklyOvertimeHours * hourlyRateCents * rules.weeklyOtMultiplier);
+  const dailyOtPay = Math.round(hours.dailyOvertimeHours * hourlyRateCents * rules.dailyOtMultiplier);
+  const doubleTimePay = Math.round(hours.doubleTimeHours * hourlyRateCents * rules.dailyDoubleMultiplier);
 
-  // FLSA method for a commission on top of hourly pay: the commission is paid
-  // in full elsewhere, so the OT hours get only the extra part of the
-  // multiplier. The premium ignores excludeTipsFromOtRate (that flag is for tips).
+  // Tips are paid in full as tipsOwed, so the tip part gets only the premium.
+  // When excludeTipsFromOtRate is true, tips do not change OT pay.
+  const tipRate = !rules.excludeTipsFromOtRate && totalHours > 0 && totalTipsCents > 0
+    ? totalTipsCents / totalHours
+    : 0;
+  const tip = calculateOtPremium(hours, tipRate, rules);
+
+  // Commission is also paid in full elsewhere. The commission premium ignores
+  // excludeTipsFromOtRate (that flag is for tips).
   const commissionRate = totalHours > 0 ? commissionCents / totalHours : 0;
-  const otPremium = Math.round(commissionRate * (
-    hours.weeklyOvertimeHours * (rules.weeklyOtMultiplier - 1)
-    + hours.dailyOvertimeHours * (rules.dailyOtMultiplier - 1)
-  ));
-  const doublePremium = Math.round(
-    commissionRate * hours.doubleTimeHours * (rules.dailyDoubleMultiplier - 1)
-  );
+  const commission = calculateOtPremium(hours, commissionRate, rules);
 
-  const overtimePay = weeklyOtPay + dailyOtPay + otPremium;
-  const totalDoubleTimePay = doubleTimePay + doublePremium;
+  const overtimePay = weeklyOtPay + dailyOtPay + tip.otPremium + commission.otPremium;
+  const totalDoubleTimePay = doubleTimePay + tip.doublePremium + commission.doublePremium;
 
   return {
     regularPay,
     overtimePay,
     doubleTimePay: totalDoubleTimePay,
     totalGrossPay: regularPay + overtimePay + totalDoubleTimePay,
-    commissionOtPremium: otPremium + doublePremium,
+    commissionOtPremium: commission.otPremium + commission.doublePremium,
   };
 }
 

@@ -38,7 +38,7 @@ const SEEDED_COLLABORATOR_AREAS: Record<string, Grants> = {
     // migration clamps both area_catalog rows to 'view' with no 'manage'
     // tier (20260805120000_page_areas.sql), so books:'manage' fans out
     // onto these two at 'view', not 'manage'.
-    print_checks: 'manage', financial_statements: 'view',
+    print_checks: 'manage', financial_statements: 'view', tax_package: 'manage',
     financial_intelligence: 'view',
     chart_of_accounts: 'manage', payroll: 'view', employees: 'view',
     settings: 'view',
@@ -148,7 +148,7 @@ const SEEDED_BUILTIN_AREAS: Record<string, Grants> = {
     // (20260805120000_page_areas.sql Step 3).
     transactions: 'manage', banking: 'manage', expenses: 'manage',
     invoices: 'manage', customers: 'manage', assets: 'manage',
-    print_checks: 'manage', financial_statements: 'view',
+    print_checks: 'manage', financial_statements: 'view', tax_package: 'manage',
     financial_intelligence: 'view',
     chart_of_accounts: 'manage',
     payroll: 'manage',
@@ -168,7 +168,7 @@ const SEEDED_BUILTIN_AREAS: Record<string, Grants> = {
     // Fanned out from the seeded books:'manage' row, same as owner above.
     transactions: 'manage', banking: 'manage', expenses: 'manage',
     invoices: 'manage', customers: 'manage', assets: 'manage',
-    print_checks: 'manage', financial_statements: 'view',
+    print_checks: 'manage', financial_statements: 'view', tax_package: 'manage',
     financial_intelligence: 'view',
     chart_of_accounts: 'view',
     payroll: 'manage',
@@ -205,6 +205,23 @@ const SEEDED_BUILTIN_AREAS: Record<string, Grants> = {
   kiosk: {},
   ...SEEDED_COLLABORATOR_AREAS,
 };
+
+describe('routeAreas – /goals is gated on its own goals area at view', () => {
+  it('maps /goals to the goals area at view', () => {
+    expect(AREA_ROUTES.filter((r) => r.path === '/goals')).toEqual([
+      { path: '/goals', area: 'goals', minLevel: 'view' },
+    ]);
+  });
+
+  it('admits /goals for goals@view and goals@manage', () => {
+    expect(allowedPathsForAreas({ goals: 'view' })).toContain('/goals');
+    expect(allowedPathsForAreas({ goals: 'manage' })).toContain('/goals');
+  });
+
+  it('excludes /goals for a sales-only grant', () => {
+    expect(allowedPathsForAreas({ sales: 'view' })).not.toContain('/goals');
+  });
+});
 
 describe('routeAreas – /print-checks is gated on its own print_checks area, not books', () => {
   // `books` no longer exists (20260805120000_page_areas.sql retires it);

@@ -127,7 +127,7 @@ export const ToastSetupWizard = ({ restaurantId, onComplete }: ToastSetupWizardP
                   <ol className="list-decimal list-inside space-y-1 text-sm">
                     <li>Log in to your <a href="https://www.toasttab.com/restaurants/admin/api-access/" target="_blank" rel="noopener noreferrer" className="text-primary underline inline-flex items-center gap-1">Toast API Access page<ExternalLink className="w-3 h-3" /></a></li>
                     <li>Click <strong>Create credential</strong> and give it a name (e.g., "EasyShiftHQ")</li>
-                    <li>Select the required API scopes (orders:read, menus:read, restaurants:read)</li>
+                    <li>Select the required API scopes (orders:read, menus:read, restaurants:read, labor.employees:read)</li>
                     <li>Select the location(s) this credential will have access to</li>
                     <li>Copy the generated <strong>Client ID</strong> and <strong>Client Secret</strong></li>
                   </ol>

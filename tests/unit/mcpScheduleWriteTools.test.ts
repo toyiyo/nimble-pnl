@@ -1021,3 +1021,55 @@ describe('runScheduleWriteTool (T10)', () => {
     if (!out.ok) expect(out.error.code).toBe('INVALID_ARGUMENTS');
   });
 });
+
+describe('update_shift trade texts and withdrawn notices (shift trade gaps D4, D9)', () => {
+  const detailOf = (out: { conflicts: { type: string; detail?: string }[] }) =>
+    out.conflicts.find((c) => c.type === 'open_trade')?.detail;
+
+  async function confirmArgs(args: Row) {
+    const p = await buildPreview(makeSupabase(), CTX, 'update_shift', args);
+    return { ...args, confirmed: true, preview_token: p.preview_token };
+  }
+
+  it('says the trade is cancelled for an employee change', async () => {
+    state.rows.shift_trades.push({ id: 't-1', restaurant_id: RID, offered_shift_id: 's-1', status: 'pending_approval' });
+    const out = await buildPreview(makeSupabase(), CTX, 'update_shift', { shift_id: 's-1', employee_id: 'e-ben', notify: false });
+    expect(detailOf(out)).toBe('the pending_approval trade t-1 is cancelled: the shift moves to another employee');
+  });
+
+  it('keeps the trade with the holder for a change of time', async () => {
+    state.rows.shift_trades.push({ id: 't-1', restaurant_id: RID, offered_shift_id: 's-1', status: 'open' });
+    const out = await buildPreview(makeSupabase(), CTX, 'update_shift', { shift_id: 's-1', start: '2026-12-01T15:00', notify: false });
+    expect(detailOf(out)).toBe('the open trade t-1 stays with the current holder');
+  });
+
+  it('keeps the delete text', async () => {
+    state.rows.shift_trades.push({ id: 't-1', restaurant_id: RID, offered_shift_id: 's-1', status: 'open' });
+    const out = await buildPreview(makeSupabase(), CTX, 'delete_shift', { shift_id: 's-1', notify: false });
+    expect(detailOf(out)).toBe('the delete also deletes the open trade t-1');
+  });
+
+  it('sends withdrawn for the trade that the reassign cancelled', async () => {
+    const s1 = state.rows.shifts[0];
+    const moved = () => s1.employee_id === 'e-ben';
+    // The fake has no trigger. The trade reads as cancelled once the shift moved, as the trigger does.
+    const trade: Row = { id: 't-1', restaurant_id: RID, offered_shift_id: 's-1' };
+    Object.defineProperties(trade, {
+      status: { enumerable: true, get: () => (moved() ? 'cancelled' : 'open') },
+      cancel_reason: { enumerable: true, get: () => (moved() ? 'shift_reassigned' : null) },
+    });
+    state.rows.shift_trades.push(trade);
+    const args = await confirmArgs({ shift_id: 's-1', employee_id: 'e-ben', notify: false });
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args);
+    expect(state.invokes).toContainEqual({ name: 'send-shift-trade-notification', body: { tradeId: 't-1', action: 'withdrawn' } });
+    expect(result.trade_notices).toEqual([{ trade_id: 't-1', notification: 'sent' }]);
+  });
+
+  it('sends no withdrawn notice when the trade stays open', async () => {
+    state.rows.shift_trades.push({ id: 't-1', restaurant_id: RID, offered_shift_id: 's-1', status: 'open', cancel_reason: null });
+    const args = await confirmArgs({ shift_id: 's-1', start: '2026-12-01T15:00', notify: false });
+    const result = await confirmShiftWrite(makeSupabase(), CTX, 'update_shift', args);
+    expect(state.invokes.filter((v) => v.name === 'send-shift-trade-notification')).toHaveLength(0);
+    expect(result.trade_notices ?? []).toEqual([]);
+  });
+});

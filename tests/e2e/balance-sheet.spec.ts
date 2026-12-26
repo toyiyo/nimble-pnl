@@ -1,62 +1,34 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } from '../helpers/e2e-supabase';
 
-test('Balance Sheet shows accrual balances across cash, inventory, liabilities, and net income', async ({ page }) => {
-  const user = generateTestUser();
-
-  await signUpAndCreateRestaurant(page, user);
+test('Balance Sheet, Cash Flow and Trial Balance agree with each other', async ({ page }) => {
+  await signUpAndCreateRestaurant(page, generateTestUser());
   await exposeSupabaseHelpers(page);
-
-  const restaurantId = await page.evaluate(async () => {
-    const fn = (window as any).__getRestaurantId;
-    return fn ? await fn() : null;
+  await page.evaluate(async () => {
+    const w = window as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    await w.__seedBalanceSheet({ restaurantId: await w.__getRestaurantId() });
   });
 
-  expect(restaurantId).toBeTruthy();
-
-  const asOfDate = new Date().toISOString().slice(0, 10);
-
-  await page.evaluate(async ({ rid, dateStr }) => {
-    const seed = (window as any).__seedBalanceSheet;
-    if (!seed) throw new Error('seed helper not available');
-    await seed({ restaurantId: rid, asOfDate: dateStr });
-  }, { rid: restaurantId, dateStr: asOfDate });
-
   await page.goto('/financial-statements');
-  await page.getByRole('tab', { name: /balance sheet/i }).click();
+  await page.getByRole('tab', { name: 'Balance Sheet' }).click();
+  const sheet = page.getByRole('region', { name: 'Balance Sheet' });
+  await expect(sheet.getByRole('button', { name: /1000 Cash, \$7,800\.00/ })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: /1200 Inventory, \$800\.00/ })).toBeVisible();
+  await expect(sheet.getByTestId('line-total_assets')).toContainText('$8,600.00');
+  await expect(sheet.getByTestId('line-total_liabilities')).toContainText('$900.00');
+  await expect(sheet.getByTestId('line-retained_earnings_prior')).toContainText('$0.00');
+  await expect(sheet.getByTestId('line-current_year_net_income')).toContainText('$700.00');
+  await expect(sheet.getByTestId('line-total_equity')).toContainText('$7,700.00');
+  await expect(sheet.getByTestId('line-total_liabilities_and_equity')).toContainText('$8,600.00');
+  await expect(sheet.getByRole('alert')).toHaveCount(0);
 
-  // Assets
-  const bsCard = page.getByRole('heading', { name: /balance sheet/i }).locator('xpath=ancestor::div[contains(@class,"card")]');
+  await page.getByRole('tab', { name: 'Cash Flow' }).click();
+  const cash = page.getByRole('region', { name: 'Cash Flow Statement' });
+  await expect(cash.getByTestId('line-net_change')).toContainText('$7,800.00');
+  await expect(cash.getByTestId('line-closing_cash')).toContainText('$7,800.00');
 
-  await expect(bsCard.getByText('Cash', { exact: true })).toBeVisible();
-  await expect(bsCard.getByText('$7,800.00')).toBeVisible();
-  await expect(bsCard.getByText('Inventory', { exact: true })).toBeVisible();
-  await expect(bsCard.getByText('$800.00')).toBeVisible();
-  const totalAssetsRow = bsCard.getByText('Total Assets').locator('xpath=ancestor::div[1]');
-  await expect(totalAssetsRow).toBeVisible();
-  await expect(totalAssetsRow.getByText('$8,600.00')).toBeVisible();
-
-  // Liabilities
-  await expect(bsCard.getByText('Sales Tax Payable').first()).toBeVisible();
-  await expect(bsCard.getByText('Tips Payable').first()).toBeVisible();
-  await expect(bsCard.getByText('Payroll Liabilities').first()).toBeVisible();
-  await expect(bsCard.getByText('$200.00')).toBeVisible();
-  await expect(bsCard.getByText('$300.00')).toBeVisible();
-  await expect(bsCard.getByText('$400.00')).toBeVisible();
-  const totalLiabilitiesRow = bsCard.getByText('Total Liabilities', { exact: true }).locator('xpath=ancestor::div[1]');
-  await expect(totalLiabilitiesRow).toBeVisible();
-  await expect(totalLiabilitiesRow.getByText('$900.00')).toBeVisible();
-
-  // Equity and net income
-  await expect(page.getByText('Opening Equity')).toBeVisible();
-  await expect(page.getByText('Current Period Net Income')).toBeVisible();
-  await expect(page.getByText('$7,000.00')).toBeVisible();
-  await expect(page.getByText('$700.00')).toBeVisible();
-  await expect(page.getByText('Total Equity')).toBeVisible();
-  await expect(page.getByText('$7,700.00')).toBeVisible();
-
-  // Balance check
-  await expect(bsCard.getByText('Total Liabilities & Equity')).toBeVisible();
-  const totalLERow = bsCard.getByText('Total Liabilities & Equity').locator('xpath=ancestor::div[1]');
-  await expect(totalLERow.getByText('$8,600.00')).toBeVisible();
+  await page.getByRole('tab', { name: 'Trial Balance' }).click();
+  const trial = page.getByRole('region', { name: 'Trial Balance' });
+  await expect(trial.getByRole('button', { name: /1000 Cash, Debit \$7,800\.00/ })).toBeVisible();
+  await expect(trial.getByRole('alert')).toHaveCount(0);
 });

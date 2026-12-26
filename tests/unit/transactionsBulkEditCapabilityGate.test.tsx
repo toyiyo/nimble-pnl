@@ -140,8 +140,8 @@ vi.mock('@/components/banking/TransactionCard', () => ({
 vi.mock('@/components/banking/TransactionSkeleton', () => ({
   TransactionSkeleton: () => <div data-testid="transaction-skeleton" />,
 }));
-vi.mock('@/components/banking/ReconciliationDialog', () => ({
-  ReconciliationDialog: () => null,
+vi.mock('@/components/banking/EnhancedReconciliationDialog', () => ({
+  EnhancedReconciliationDialog: () => null,
 }));
 vi.mock('@/components/banking/BankTransactionList', () => ({
   BankTransactionList: () => <div data-testid="bank-transaction-list" />,

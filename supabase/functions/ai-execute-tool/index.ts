@@ -7,8 +7,6 @@ import {
   toLocalYMD,
   addDays,
   type PeriodType,
-  laborServerNow,
-  laborWindowMismatchReason,
   daysBetweenYmd,
   restaurantDayBounds,
 } from '../_shared/restaurantDate.ts';
@@ -23,7 +21,7 @@ import { findShiftWarnings } from '../_shared/shiftWarnings.ts';
 import {
   buildConflictIndex, attachConflicts, loadNeighborShifts, loadShiftConflicts, withNeighbors,
 } from '../_shared/shiftConflictFlags.ts';
-import { buildTimePunchShifts } from '../_shared/timePunchShifts.ts';
+import { buildTimePunchShifts, openPunchRows, punchesUpTo, rawPunchRows, withoutOpenShiftSegments } from '../_shared/timePunchShifts.ts';
 import { resolveRestaurantTimeZone } from '../_shared/timezone.ts';
 import {
   parseHourlySalesArgs,
@@ -38,7 +36,17 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { asPagedRows, fetchAllRows } from '../_shared/labor/fetchAllRows.ts';
 import { canUseTool, requiredRoleFor, isCapabilityGatedTool, canUseCapabilityGatedTool, hasEditSchedulingCapability, hasPayRatesCapability, missingRequiredArgs, nonBooleanFlagArgs } from "../_shared/tools-registry.ts";
 import { isMcpOnlyTool, runScheduleWriteTool } from "../_shared/mcpScheduleWriteTools.ts";
+import { isWebTool, runWebTool, webToolGateDenial } from "../_shared/mcpWebTools.ts";
 import { MODELS } from "../_shared/model-router.ts";
+import { fallbackModelFields, formatModelGroup } from "../_shared/openrouter-models.ts";
+import {
+  fetchOpenRouter,
+  OpenRouterHttpError,
+  OpenRouterServedModelError,
+  openRouterHttpError,
+  readFirstToolCall,
+  runModelQueue,
+} from "../_shared/openrouter-queue.ts";
 import { 
   fetchInventoryTransactions,
   calculateTransactionsSummary,
@@ -55,18 +63,26 @@ import {
   redactTimePunchShifts,
 } from "../_shared/payHidden.ts";
 import { fetchNetSales, sumMonthlyFoodCost } from "../_shared/financialAggregates.ts";
+import { addTransactionSegments, runSegmentIncomeStatementTool } from "../_shared/accounting/segments.ts";
 import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
 import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, normalizeAccountType, resolveCategoryRef, type CategoryRow } from "../_shared/categoryLookup.ts";
-import type { Employee as LaborEmployee } from "../_shared/laborCalculations.ts";
+import type { LaborEmployee } from "../_shared/labor/types.ts";
+import { restaurantLaborWindow } from "../_shared/labor/restaurantLaborWindow.ts";
+import { fetchPunchPages } from "../_shared/labor/fetchPunchPages.ts";
+import { omitIdleInactive } from "../_shared/labor/omitIdleInactive.ts";
 import type { RecipeDeductionResult } from "../_shared/recipeAnalytics.ts";
+import { LEDGER_BASIS, monthlyPnlReport, runFinancialStatementTool } from "../_shared/accounting/ledgerReports.ts";
 import { computeOperatingCostTotals } from "../_shared/operatingCostMath.ts";
+import { previewRows, runWithPreviewToken } from "../_shared/accounting/previewToken.ts";
+import { ruleConditions } from "../_shared/accounting/ruleConditions.ts";
+import { ledgerSourceOf } from "../_shared/accounting/ledgerSource.ts";
+import { accountWarning } from "../_shared/accounting/accountWarning.ts";
+import { categorizeBankTransactions, describeSkipped, fetchInChunks } from "../_shared/accounting/bankCategorize.ts";
 import {
   POS_SALE_PREVIEW_COLUMNS,
   mapTopSoldItems,
   buildCashFlowSummary,
   computeCashCoverage,
-  incomeStatementBasis,
-  monthlyPnlBasis,
 } from "../_shared/aiToolFormatters.ts";
 
 // AI tool execution with OpenRouter multi-model fallback
@@ -115,18 +131,17 @@ function executeNavigate(args: any): any {
 }
 
 /**
- * Why get_kpis omits labor. Order: masked pay, then the missing capability,
- * then a labor window on other days than sales. Only used when labor is
- * omitted; redactLaborFields ignores the reason otherwise.
+ * Why get_kpis omits labor. Order: masked pay, then the missing capability.
+ * Only used when labor is omitted; redactLaborFields ignores the reason
+ * otherwise.
  */
 function pickLaborOmittedReason(access: {
   hasPayRates: boolean;
   hasLaborCapability: boolean;
-  laborMismatchReason: string | undefined;
 }): string | undefined {
   if (!access.hasPayRates) return PAY_HIDDEN_REASON;
   if (!access.hasLaborCapability) return LABOR_CAPABILITY_REASON;
-  return access.laborMismatchReason;
+  return undefined;
 }
 
 /**
@@ -138,7 +153,8 @@ async function executeGetKpis(
   args: any,
   restaurantId: string,
   supabase: any,
-  restaurantNow: Date
+  restaurantNow: Date,
+  restaurantTimeZone: string
 ): Promise<any> {
   const { period = 'month', start_date, end_date } = args;
 
@@ -148,11 +164,8 @@ async function executeGetKpis(
 
   const salesRange = calculateDateRange(period, start_date, end_date, restaurantNow);
   const { startDateStr, endDateStr } = salesRange;
-  const laborRange = calculateDateRange(period, start_date, end_date, laborServerNow());
-  const { startDate: laborStartDate, endDate: laborEndDate } = laborRange;
-  // When the two windows are different days, labor would cover the wrong
-  // hours. Omit it rather than report a wrong labor % or prime cost.
-  const laborMismatchReason = laborWindowMismatchReason(salesRange, laborRange);
+  // Labor covers the same restaurant days as sales.
+  const laborWindow = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
 
   // This function runs under the caller's forwarded JWT (RLS applies), and
   // time_punches is now self-scoped to own-row unless the caller holds
@@ -217,9 +230,8 @@ async function executeGetKpis(
     throw new Error(`unified_sales count failed: ${salesCountResult.error.message}`);
   }
   const salesCount = salesCountResult.count ?? 0;
-  // Labor needs the capability, unmasked pay rates, AND a labor window on the
-  // same days as sales.
-  const hasLaborAccess = hasLaborCapability && hasPayRates && !laborMismatchReason;
+  // Labor needs the capability and unmasked pay rates.
+  const hasLaborAccess = hasLaborCapability && hasPayRates;
 
   // Fetch labor costs using time_punches + employees (same as Dashboard) —
   // only when the caller can actually see restaurant-wide punches. Skipping
@@ -228,7 +240,7 @@ async function executeGetKpis(
   let laborCostData: { total_labor_cost: number }[] = [];
   if (hasLaborAccess) {
     // Import labor calculation module
-    const { calculateActualLaborCost, LABOR_FETCH_LOOKAHEAD_HOURS } = await import('../_shared/laborCalculations.ts');
+    const { calculateActualLaborCost } = await import('../_shared/labor/laborCalculations.ts');
 
     // Fetch time punches for the period, widened by an overnight look-ahead so a
     // shift whose clock_out lands just after endDate still pairs whole.
@@ -236,27 +248,24 @@ async function executeGetKpis(
     // out-of-window periods, so this never double-counts.
     // All employees (including inactive, for historical accuracy) load in
     // parallel with the punches: the two reads do not depend on each other.
-    const [{ data: timePunches, error: punchesError }, employees] = await Promise.all([
-      supabase
-        .from('time_punches')
-        .select('id, employee_id, restaurant_id, punch_time, punch_type')
-        .eq('restaurant_id', restaurantId)
-        .gte('punch_time', laborStartDate.toISOString())
-        .lte('punch_time', new Date(laborEndDate.getTime() + LABOR_FETCH_LOOKAHEAD_HOURS * 3600 * 1000).toISOString())
-        .order('punch_time', { ascending: true }),
+    // fetchPunchPages reads every page: one request stops at max_rows.
+    const [timePunches, employees] = await Promise.all([
+      fetchPunchPages(
+        supabase,
+        restaurantId,
+        laborWindow.fetchStart.toISOString(),
+        laborWindow.fetchEnd.toISOString(),
+      ),
       fetchLaborEmployees(supabase, restaurantId),
     ]);
-
-    if (punchesError) {
-      throw new Error(`Failed to fetch time punches: ${punchesError.message}`);
-    }
 
     // Calculate labor costs using shared module (same logic as Dashboard)
     const { breakdown: laborBreakdown } = calculateActualLaborCost(
       employees || [],
       timePunches || [],
-      laborStartDate,
-      laborEndDate
+      laborWindow.dayStart,
+      laborWindow.dayEnd,
+      restaurantTimeZone
     );
 
     // Convert to format expected by calculatePeriodMetrics.
@@ -306,7 +315,7 @@ async function executeGetKpis(
   const { costs, profitability, benchmarks, laborOmittedReason } = redactLaborFields(
     { costs: rawCosts, profitability: rawProfitability, benchmarks: rawBenchmarks },
     hasLaborAccess,
-    pickLaborOmittedReason({ hasPayRates, hasLaborCapability, laborMismatchReason })
+    pickLaborOmittedReason({ hasPayRates, hasLaborCapability })
   );
 
   const revenue = {
@@ -1034,7 +1043,7 @@ async function executeGetBankTransactions(
             }
           : {}),
       },
-      transactions: transactions?.map((t: any) => ({
+      transactions: await addTransactionSegments(supabase, restaurantId, (transactions ?? []).map((t: any) => ({
         id: t.id,
         date: t.transaction_date,
         amount: t.amount,
@@ -1044,241 +1053,12 @@ async function executeGetBankTransactions(
         category: t.category?.account_name || 'Uncategorized',
         is_categorized: t.is_categorized,
         ai_confidence: t.ai_confidence,
-      })) || [],
+      }))),
     },
     evidence: [
       { table: 'bank_transactions', summary: `${transactions?.length || 0} transactions from ${start_date} to ${end_date}` },
     ],
   };
-}
-
-/**
- * Execute get_financial_statement tool
- */
-async function executeGetFinancialStatement(
-  args: any,
-  restaurantId: string,
-  supabase: any
-): Promise<any> {
-  const { statement_type, start_date, end_date } = args;
-  
-  try {
-    switch (statement_type) {
-      case 'income_statement': {
-        // Net sales for the period (gross - discounts - refunds), from the shared RPC.
-        const salesTotals = await fetchNetSales(supabase, restaurantId, start_date, end_date);
-        const revenue = salesTotals.net;
-
-        // Fetch COGS from the monthly usage aggregate RPC.
-        const { data: usageRows, error: usageError } = await supabase.rpc('get_inventory_usage_by_month', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (usageError) throw new Error(`get_inventory_usage_by_month failed: ${usageError.message}`);
-        const totalCogs = sumMonthlyFoodCost(usageRows);
-
-        // Fetch operating expenses from the journal expense aggregate RPC.
-        const { data: expenseTotal, error: expError } = await supabase.rpc('get_journal_expense_total', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (expError) throw new Error(`get_journal_expense_total failed: ${expError.message}`);
-        const totalExpenses = Number(expenseTotal ?? 0);
-
-        const grossProfit = revenue - totalCogs;
-        const netIncome = grossProfit - totalExpenses;
-        
-        return {
-          ok: true,
-          data: {
-            statement_type: 'Income Statement',
-            period: { start_date, end_date },
-            revenue: revenue,
-            cost_of_goods_sold: totalCogs,
-            gross_profit: grossProfit,
-            gross_margin: revenue > 0 ? (grossProfit / revenue) * 100 : 0,
-            operating_expenses: totalExpenses,
-            net_income: netIncome,
-            net_margin: revenue > 0 ? (netIncome / revenue) * 100 : 0,
-            basis: incomeStatementBasis(),
-          },
-          evidence: [
-            { table: 'unified_sales', summary: `Revenue data from ${start_date} to ${end_date}` },
-            { table: 'inventory_transactions', summary: `COGS from usage transactions ${start_date} to ${end_date}` },
-            { table: 'journal_entry_lines', summary: `Operating expenses from journal entries ${start_date} to ${end_date}` },
-          ],
-        };
-      }
-      
-      case 'balance_sheet': {
-        // Get as of date (end_date)
-        const asOfDate = end_date;
-        
-        // Assets
-        const { data: cashAccounts } = await supabase
-          .from('connected_banks')
-          .select(`
-            bank_account_balances(current_balance)
-          `)
-          .eq('restaurant_id', restaurantId)
-          .eq('status', 'connected');
-        
-        const cash = cashAccounts?.reduce((sum: number, bank: any) => 
-          sum + (bank.bank_account_balances?.[0]?.current_balance || 0), 0) || 0;
-        
-        const { data: valuationRows, error: valuationError } = await supabase.rpc('get_inventory_valuation', {
-          p_restaurant_id: restaurantId,
-        });
-        if (valuationError) throw new Error(`get_inventory_valuation failed: ${valuationError.message}`);
-        const balanceSheetValuation = valuationRows?.[0];
-        const inventoryValue = Number(balanceSheetValuation?.total_value ?? 0);
-        const inventoryItemCount = Number(balanceSheetValuation?.item_count ?? 0);
-
-        const totalAssets = cash + inventoryValue;
-        
-        // Simplified - would need accounts payable and other liability tracking
-        const totalLiabilities = 0;
-        const totalEquity = totalAssets - totalLiabilities;
-        
-        return {
-          ok: true,
-          data: {
-            statement_type: 'Balance Sheet',
-            as_of_date: asOfDate,
-            assets: {
-              current_assets: {
-                cash: cash,
-                inventory: inventoryValue,
-                total: cash + inventoryValue,
-              },
-              total_assets: totalAssets,
-            },
-            liabilities: {
-              current_liabilities: {
-                accounts_payable: 0, // Placeholder
-                total: totalLiabilities,
-              },
-              total_liabilities: totalLiabilities,
-            },
-            equity: {
-              retained_earnings: totalEquity,
-              total_equity: totalEquity,
-            },
-            total_liabilities_and_equity: totalLiabilities + totalEquity,
-          },
-          evidence: [
-            { table: 'connected_banks', summary: `Cash balances from connected bank accounts as of ${asOfDate}` },
-            { table: 'products', summary: `Inventory valuation from ${inventoryItemCount} products` },
-          ],
-        };
-      }
-
-      case 'cash_flow': {
-        // Scalar summary (get_bank_transaction_summary) replaces the raw
-        // per-transaction fetch.
-        const { data: summaryRows, error: summaryError } = await supabase.rpc('get_bank_transaction_summary', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (summaryError) throw new Error(`get_bank_transaction_summary failed: ${summaryError.message}`);
-        const cfSummary = summaryRows?.[0] ?? {};
-        const inflows = Number(cfSummary.inflow ?? 0);
-        const outflows = Number(cfSummary.outflow ?? 0);
-
-        return {
-          ok: true,
-          data: {
-            statement_type: 'Cash Flow Statement',
-            period: { start_date, end_date },
-            operating_activities: {
-              cash_inflows: inflows,
-              cash_outflows: outflows,
-              net_cash_from_operations: inflows - outflows,
-            },
-            investing_activities: {
-              net_cash_from_investing: 0, // Placeholder
-            },
-            financing_activities: {
-              net_cash_from_financing: 0, // Placeholder
-            },
-            net_change_in_cash: inflows - outflows,
-          },
-          evidence: [
-            { table: 'bank_transactions', summary: `Cash flow from ${Number(cfSummary.tx_count ?? 0)} transactions ${start_date} to ${end_date}` },
-          ],
-        };
-      }
-      
-      case 'trial_balance': {
-        // Get all account balances as of end_date
-        const { data: accounts } = await supabase
-          .from('chart_of_accounts')
-          .select(`
-            id,
-            account_code,
-            account_name,
-            account_type,
-            account_balances!inner(balance)
-          `)
-          .eq('restaurant_id', restaurantId)
-          .eq('is_active', true)
-          .lte('account_balances.as_of_date', end_date)
-          .order('account_code', { ascending: true });
-        
-        // Group by debit and credit based on account type
-        const debits: any[] = [];
-        const credits: any[] = [];
-        let totalDebits = 0;
-        let totalCredits = 0;
-        
-        accounts?.forEach((account: any) => {
-          const balance = account.account_balances?.[0]?.balance || 0;
-          const item = {
-            account_code: account.account_code,
-            account_name: account.account_name,
-            balance: Math.abs(balance),
-          };
-          
-          // Assets, Expenses = Debits
-          // Liabilities, Equity, Revenue = Credits
-          if (['asset', 'expense', 'cogs'].includes(account.account_type)) {
-            debits.push(item);
-            totalDebits += Math.abs(balance);
-          } else {
-            credits.push(item);
-            totalCredits += Math.abs(balance);
-          }
-        });
-        
-        return {
-          ok: true,
-          data: {
-            statement_type: 'Trial Balance',
-            as_of_date: end_date,
-            debits: debits,
-            credits: credits,
-            total_debits: totalDebits,
-            total_credits: totalCredits,
-            in_balance: Math.abs(totalDebits - totalCredits) < 0.01,
-            difference: totalDebits - totalCredits,
-          },
-          evidence: [
-            { table: 'chart_of_accounts', summary: `Trial balance from ${accounts?.length || 0} active accounts as of ${end_date}` },
-            { table: 'account_balances', summary: `Account balances for debit/credit classification` },
-          ],
-        };
-      }
-      
-      default:
-        throw new Error(`Unknown statement type: ${statement_type}`);
-    }
-  } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    throw new Error(`Failed to generate financial statement: ${errorMessage}`);
-  }
 }
 
 /**
@@ -1547,7 +1327,8 @@ async function executeGetAiInsights(
   args: any,
   restaurantId: string,
   supabase: any,
-  restaurantNow: Date
+  restaurantNow: Date,
+  restaurantTimeZone: string,
 ): Promise<any> {
   const { focus_area = 'overall_health' } = args;
 
@@ -1556,7 +1337,7 @@ async function executeGetAiInsights(
 
   try {
     // Get KPIs
-    const kpisResult = await executeGetKpis({ period: 'month' }, restaurantId, supabase, restaurantNow);
+    const kpisResult = await executeGetKpis({ period: 'month' }, restaurantId, supabase, restaurantNow, restaurantTimeZone);
     dataContext.kpis = kpisResult.data;
 
     // Get inventory status
@@ -1599,26 +1380,56 @@ Focus Area: ${focus_area}
 
 Provide insights in the following format. Be specific with numbers and actionable recommendations.`;
 
-  // Try models in order (free first, then paid)
-  let lastError: Error | null = null;
-  
-  for (const model of MODELS.filter(m => m.supportsTools)) {
-    try {
-      console.log(`Trying model: ${model.name} (${model.id})`);
-      
-      const metadata: AICallMetadata = {
-        model: model.id,
-        provider: 'openrouter',
-        restaurant_id: restaurantId,
-        edge_function: 'ai-execute-tool:get_ai_insights',
-        temperature: 0.7,
-        max_tokens: 2000,
-        stream: false,
-        attempt: MODELS.indexOf(model) + 1,
-        success: false,
-      };
-      
-      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const insightsTool = {
+    type: 'function',
+    function: {
+      name: 'provide_insights',
+      description: 'Provide actionable business insights',
+      parameters: {
+        type: 'object',
+        properties: {
+          insights: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                category: { type: 'string', description: 'Category of the insight' },
+                insight: { type: 'string', description: 'The specific insight or finding' },
+                impact: { type: 'string', enum: ['high', 'medium', 'low'], description: 'Expected impact level' },
+                action: { type: 'string', description: 'Specific action to take' },
+                estimated_savings: { type: 'number', description: 'Estimated monthly savings in dollars (optional)' },
+              },
+              required: ['category', 'insight', 'impact', 'action'],
+            },
+          },
+        },
+        required: ['insights'],
+      },
+    },
+  };
+
+  const baseMetadata: AICallMetadata = {
+    model: '',
+    provider: 'openrouter',
+    restaurant_id: restaurantId,
+    edge_function: 'ai-execute-tool:get_ai_insights',
+    temperature: 0.7,
+    max_tokens: 2000,
+    stream: false,
+    attempt: 0,
+    success: false,
+  };
+
+  // Try models in order (free first, then paid). Send groups of 3 as `models`.
+  // A network failure sends the same group again. A missing tool call
+  // continues with the ids after the served id.
+  const result = await runModelQueue({
+    models: MODELS.filter(m => m.supportsTools).map(m => m.id),
+    run: async ({ group, attempt }) => {
+      const groupLabel = formatModelGroup(group);
+      console.log(`Trying models: ${groupLabel}`);
+
+      const response = await fetchOpenRouter('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
@@ -1627,7 +1438,7 @@ Provide insights in the following format. Be specific with numbers and actionabl
           'X-Title': 'EasyShiftHQ AI Insights',
         },
         body: JSON.stringify({
-          model: model.id,
+          ...fallbackModelFields(group),
           messages: [
             {
               role: 'system',
@@ -1638,35 +1449,7 @@ Provide insights in the following format. Be specific with numbers and actionabl
               content: prompt,
             },
           ],
-          tools: [
-            {
-              type: 'function',
-              function: {
-                name: 'provide_insights',
-                description: 'Provide actionable business insights',
-                parameters: {
-                  type: 'object',
-                  properties: {
-                    insights: {
-                      type: 'array',
-                      items: {
-                        type: 'object',
-                        properties: {
-                          category: { type: 'string', description: 'Category of the insight' },
-                          insight: { type: 'string', description: 'The specific insight or finding' },
-                          impact: { type: 'string', enum: ['high', 'medium', 'low'], description: 'Expected impact level' },
-                          action: { type: 'string', description: 'Specific action to take' },
-                          estimated_savings: { type: 'number', description: 'Estimated monthly savings in dollars (optional)' },
-                        },
-                        required: ['category', 'insight', 'impact', 'action'],
-                      },
-                    },
-                  },
-                  required: ['insights'],
-                },
-              },
-            },
-          ],
+          tools: [insightsTool],
           tool_choice: { type: 'function', function: { name: 'provide_insights' } },
           temperature: 0.7,
           max_tokens: 2000,
@@ -1674,93 +1457,74 @@ Provide insights in the following format. Be specific with numbers and actionabl
       });
 
       if (!response.ok) {
-        const errorText = await response.text();
-        let errorMessage = `OpenRouter API error (${response.status}): ${errorText}`;
-        
-        // Log error
-        logAICall(
-          'ai-execute-tool:get_ai_insights:error',
-          { model: model.id, focus_area },
-          null,
-          { ...metadata, success: false, status_code: response.status, error: errorText },
-          null
-        );
-        
-        // Parse error to check if it's a moderation error
-        try {
-          const errorData = JSON.parse(errorText);
-          if (errorData.error) {
-            errorMessage = `Model ${model.name} failed: ${errorData.error.message || errorText}`;
-            
-            // Check for moderation errors (403)
-            if (errorData.error.code === 403 || response.status === 403) {
-              console.log(`[OpenRouter AI Insights] Moderation error on model ${model.name}:`, errorData.error.message);
-              throw new Error(`MODERATION_ERROR: ${errorMessage}`);
-            }
-          }
-        } catch (parseError) {
-          // If parsing fails, use the raw error text
-          if (!(parseError instanceof Error && parseError.message.includes('MODERATION_ERROR'))) {
-            console.error('[OpenRouter AI Insights] Failed to parse error response:', parseError);
-          } else {
-            throw parseError; // Re-throw moderation errors
-          }
-        }
-        
-        throw new Error(errorMessage);
+        throw await openRouterHttpError(response, groupLabel);
       }
 
       const data = await response.json();
-      const tokenUsage = extractTokenUsage(data);
-      
-      if (data.choices?.[0]?.message?.tool_calls?.[0]) {
-        const toolCall = data.choices[0].message.tool_calls[0];
-        const insights = JSON.parse(toolCall.function.arguments);
-        
-        // Log successful insights generation
-        logAICall(
-          'ai-execute-tool:get_ai_insights:success',
-          { model: model.id, focus_area, data_points: Object.keys(dataContext).length },
-          { insights_count: insights.insights?.length || 0 },
-          { ...metadata, success: true, status_code: 200 },
-          tokenUsage
-        );
-        
-        return {
-          ok: true,
-          data: {
-            focus_area,
-            insights: insights.insights,
-            model_used: model.name,
-            data_points_analyzed: Object.keys(dataContext).length,
-          },
-          evidence: [
-            { table: 'unified_sales', summary: `Monthly sales data for ${focus_area} analysis` },
-            { table: 'products', summary: `Inventory and recipe data for insight generation` },
-          ],
-        };
+      const { servedModel, toolCall } = readFirstToolCall(data, group[0]);
+      let insights: { insights?: unknown[] };
+      try {
+        insights = JSON.parse(toolCall.function.arguments);
+      } catch {
+        throw new OpenRouterServedModelError(`Invalid tool arguments from ${servedModel}`, servedModel);
       }
 
-      throw new Error('No tool call in response');
+      // Log successful insights generation
+      logAICall(
+        'ai-execute-tool:get_ai_insights:success',
+        { model: servedModel, focus_area, data_points: Object.keys(dataContext).length },
+        { insights_count: insights.insights?.length || 0 },
+        { ...baseMetadata, model: servedModel, attempt, success: true, status_code: 200 },
+        extractTokenUsage(data)
+      );
 
-    } catch (error) {
+      return { servedModel, insights };
+    },
+    onGroupError: ({ group, attempt }, error, willRetry) => {
+      const groupLabel = formatModelGroup(group);
       const errorMessage = error instanceof Error ? error.message : String(error);
-      const isModeration = errorMessage.includes('MODERATION_ERROR') || errorMessage.includes('moderation') || errorMessage.includes('flagged');
-      const is403 = errorMessage.includes('403');
-      
-      if (isModeration || is403) {
-        console.log(`[OpenRouter AI Insights] Model ${model.name} hit moderation/403 error, trying next model...`);
+      if (error instanceof OpenRouterHttpError && error.isModeration) {
+        console.log(`[OpenRouter AI Insights] Models ${groupLabel} hit moderation/403 error, trying next group...`);
       } else {
-        console.error(`[OpenRouter AI Insights] Model ${model.name} failed:`, errorMessage);
+        console.error(`[OpenRouter AI Insights] Models ${groupLabel} failed${willRetry ? ' (sending again)' : ''}:`, errorMessage);
       }
-      
-      lastError = error instanceof Error ? error : new Error(String(error));
-      // Continue to next model
-    }
+      const servedModel = error instanceof OpenRouterServedModelError ? error.servedModel : null;
+      logAICall(
+        'ai-execute-tool:get_ai_insights:error',
+        { model: servedModel ?? groupLabel, focus_area },
+        null,
+        {
+          ...baseMetadata,
+          model: servedModel ?? groupLabel,
+          attempt,
+          status_code: error instanceof OpenRouterHttpError ? error.status : undefined,
+          error: errorMessage,
+        },
+        null
+      );
+    },
+  });
+
+  if (result.ok) {
+    const { servedModel, insights } = result.value;
+    return {
+      ok: true,
+      data: {
+        focus_area,
+        insights: insights.insights,
+        model_used: MODELS.find(m => m.id === servedModel)?.name ?? servedModel,
+        data_points_analyzed: Object.keys(dataContext).length,
+      },
+      evidence: [
+        { table: 'unified_sales', summary: `Monthly sales data for ${focus_area} analysis` },
+        { table: 'products', summary: `Inventory and recipe data for insight generation` },
+      ],
+    };
   }
 
   // All models failed
-  throw new Error(`All AI models failed. Last error: ${lastError?.message || 'Unknown error'}`);
+  const lastErrorMessage = result.lastError instanceof Error ? result.lastError.message : 'Unknown error';
+  throw new Error(`All AI models failed. Last error: ${lastErrorMessage}`);
 }
 
 /**
@@ -1785,43 +1549,9 @@ async function executeGenerateReport(
 
   try {
     switch (type) {
-      case 'monthly_pnl': {
-        // Net sales for the period (gross - discounts - refunds), from the shared RPC.
-        const salesTotals = await fetchNetSales(supabase, restaurantId, start_date, end_date);
-        const totalRevenue = salesTotals.net;
-
-        // Get COGS from the monthly usage aggregate RPC.
-        const { data: usageRows, error: usageError } = await supabase.rpc('get_inventory_usage_by_month', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (usageError) throw new Error(`get_inventory_usage_by_month failed: ${usageError.message}`);
-        const totalCOGS = sumMonthlyFoodCost(usageRows);
-
-        // Get expenses from bank transactions (get_bank_transaction_summary).
-        // outflow is already positive, so no Math.abs() is needed here.
-        const { data: expenseSummaryRows, error: expenseSummaryError } = await supabase.rpc('get_bank_transaction_summary', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (expenseSummaryError) throw new Error(`get_bank_transaction_summary failed: ${expenseSummaryError.message}`);
-        const totalExpenses = Number(expenseSummaryRows?.[0]?.outflow ?? 0);
-
-        reportData = {
-          period: { start_date, end_date },
-          revenue: totalRevenue,
-          cogs: totalCOGS,
-          gross_profit: totalRevenue - totalCOGS,
-          gross_margin: totalRevenue > 0 ? ((totalRevenue - totalCOGS) / totalRevenue) * 100 : 0,
-          expenses: totalExpenses,
-          net_profit: totalRevenue - totalCOGS - totalExpenses,
-          net_margin: totalRevenue > 0 ? ((totalRevenue - totalCOGS - totalExpenses) / totalRevenue) * 100 : 0,
-          basis: monthlyPnlBasis(),
-        };
+      case 'monthly_pnl':
+        reportData = await monthlyPnlReport(supabase, restaurantId, start_date, end_date);
         break;
-      }
 
       case 'inventory_variance': {
         const { data: products } = await supabase
@@ -1876,70 +1606,10 @@ async function executeGenerateReport(
         break;
       }
 
-      case 'cash_flow': {
-        // Daily inflow/outflow/net series (get_bank_transactions_daily)
-        // replaces the raw per-transaction fetch. The per-transaction
-        // `transactions` list this report used to return (with
-        // description/category) is replaced by `daily_breakdown`, one row
-        // per day - the daily RPC has no per-transaction detail, and a raw
-        // fetch here would reintroduce the unbounded read this branch fixes.
-        const { data: dailyRows, error: dailyError } = await supabase.rpc('get_bank_transactions_daily', {
-          p_restaurant_id: restaurantId,
-          p_start_date: start_date,
-          p_end_date: end_date,
-        });
-        if (dailyError) throw new Error(`get_bank_transactions_daily failed: ${dailyError.message}`);
-
-        const days = dailyRows || [];
-        const inflows = days.reduce((sum: number, d: any) => sum + Number(d.inflow ?? 0), 0);
-        const outflows = days.reduce((sum: number, d: any) => sum + Number(d.outflow ?? 0), 0);
-
-        reportData = {
-          period: { start_date, end_date },
-          cash_inflows: inflows,
-          cash_outflows: outflows,
-          net_cash_flow: inflows - outflows,
-          daily_breakdown: days.map((d: any) => ({
-            date: d.day,
-            inflow: Number(d.inflow ?? 0),
-            outflow: Number(d.outflow ?? 0),
-            net: Number(d.net ?? 0),
-          })),
-        };
+      case 'cash_flow':
+      case 'balance_sheet':
+        reportData = (await runFinancialStatementTool(supabase, restaurantId, { statement_type: type, start_date, end_date })).data;
         break;
-      }
-
-      case 'balance_sheet': {
-        // Simplified balance sheet
-        const { data: valuationRows, error: valuationError } = await supabase.rpc('get_inventory_valuation', {
-          p_restaurant_id: restaurantId,
-        });
-        if (valuationError) throw new Error(`get_inventory_valuation failed: ${valuationError.message}`);
-        const inventoryValue = Number(valuationRows?.[0]?.total_value ?? 0);
-
-        const { data: bank } = await supabase
-          .from('connected_banks')
-          .select('bank_account_balances(current_balance)')
-          .eq('restaurant_id', restaurantId);
-
-        const cashBalance = bank?.[0]?.bank_account_balances?.[0]?.current_balance || 0;
-
-        reportData = {
-          as_of: end_date,
-          assets: {
-            cash: cashBalance,
-            inventory: inventoryValue,
-            total: cashBalance + inventoryValue,
-          },
-          liabilities: {
-            total: 0, // Placeholder - would need accounts payable data
-          },
-          equity: {
-            total: cashBalance + inventoryValue, // Simplified
-          },
-        };
-        break;
-      }
 
       default:
         throw new Error(
@@ -1951,11 +1621,9 @@ async function executeGenerateReport(
     const reportEvidence: { table: string; summary: string }[] = [];
     switch (type) {
       case 'monthly_pnl':
-        reportEvidence.push(
-          { table: 'unified_sales', summary: `Revenue data for P&L report ${start_date} to ${end_date}` },
-          { table: 'inventory_transactions', summary: `COGS from usage transactions ${start_date} to ${end_date}` },
-          { table: 'bank_transactions', summary: `Expense transactions ${start_date} to ${end_date}` },
-        );
+      case 'cash_flow':
+      case 'balance_sheet':
+        reportEvidence.push({ table: 'journal_entry_lines', summary: `Ledger report ${start_date} to ${end_date}` });
         break;
       case 'inventory_variance':
         reportEvidence.push(
@@ -1971,17 +1639,6 @@ async function executeGenerateReport(
       case 'sales_by_category':
         reportEvidence.push(
           { table: 'unified_sales', summary: `Sales by category ${start_date} to ${end_date}` },
-        );
-        break;
-      case 'cash_flow':
-        reportEvidence.push(
-          { table: 'bank_transactions', summary: `Cash flow transactions ${start_date} to ${end_date}` },
-        );
-        break;
-      case 'balance_sheet':
-        reportEvidence.push(
-          { table: 'products', summary: `Inventory valuation for balance sheet` },
-          { table: 'connected_banks', summary: `Cash balances from connected bank accounts` },
         );
         break;
     }
@@ -2086,29 +1743,19 @@ async function fetchLaborData(
       ? new Date(endDate.getTime() + endLookaheadHours * 60 * 60 * 1000)
       : endDate;
 
-  let punchQuery = supabase
-    .from('time_punches')
-    .select('id, employee_id, restaurant_id, punch_time, punch_type')
-    .eq('restaurant_id', restaurantId)
-    .gte('punch_time', startDate.toISOString())
-    .lte('punch_time', upperBound.toISOString())
-    .order('punch_time', { ascending: true });
-
-  if (employeeId) {
-    punchQuery = punchQuery.eq('employee_id', employeeId);
-  }
-
-  const [punchesResult, employees] = await Promise.all([
-    punchQuery,
+  // fetchPunchPages reads every page: one request stops at max_rows.
+  const [timePunches, employees] = await Promise.all([
+    fetchPunchPages(
+      supabase,
+      restaurantId,
+      startDate.toISOString(),
+      upperBound.toISOString(),
+      employeeId ? { employeeIds: [employeeId] } : {},
+    ),
     fetchLaborEmployees(supabase, restaurantId, { employeeId, position }),
   ]);
 
-  if (punchesResult.error) throw new Error(`Failed to fetch time punches: ${punchesResult.error.message}`);
-
-  return {
-    timePunches: punchesResult.data ?? [],
-    employees,
-  };
+  return { timePunches, employees };
 }
 
 /**
@@ -2119,29 +1766,51 @@ async function executeGetLaborCosts(
   args: any,
   restaurantId: string,
   supabase: any,
-  userRole: string
+  userRole: string,
+  restaurantTimeZone: string,
+  restaurantNow: Date
 ): Promise<any> {
-  const { period, start_date, end_date, include_daily_breakdown = true, include_employee_breakdown = false } = args;
+  const {
+    period,
+    start_date,
+    end_date,
+    include_daily_breakdown = true,
+    include_employee_breakdown = false,
+    include_inactive = false,
+  } = args;
 
-  const { calculateActualLaborCost, calculateHoursPerEmployee } = await import('../_shared/laborCalculations.ts');
-  const { startDate, endDate, startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, laborServerNow());
+  const { calculateActualLaborCost, calculateHoursPerEmployee } = await import('../_shared/labor/laborCalculations.ts');
+  // Restaurant days, not UTC days: a 20:00 CST clock-in is the same
+  // restaurant day, not the next UTC day.
+  const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
+  const laborWindow = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
 
   const canSeeEmployees = userRole === 'manager' || userRole === 'owner';
 
-  // 18h lookahead so shifts whose clock_out lands just after midnight at the
-  // end of the window still get paired into a complete period.
+  // The window fetch adds the overnight look-ahead, so a shift whose
+  // clock_out lands just after midnight on the last day still pairs whole.
   const [{ timePunches, employees }, hasPayRates] = await Promise.all([
-    fetchLaborData(supabase, restaurantId, startDate, endDate, { endLookaheadHours: 18 }),
+    fetchLaborData(supabase, restaurantId, laborWindow.fetchStart, laborWindow.fetchEnd),
     hasPayRatesCapability(restaurantId, supabase),
   ]);
-
-  const { breakdown, dailyCosts } = calculateActualLaborCost(employees, timePunches, startDate, endDate);
+  // The engine keeps only work periods whose clock-in day is in the range,
+  // so the look-ahead punches of a shift after the last day add no cost.
+  const { breakdown, dailyCosts } = calculateActualLaborCost(
+    employees, timePunches, laborWindow.dayStart, laborWindow.dayEnd, restaurantTimeZone,
+  );
 
   // Per-employee breakdown is manager/owner-only. Lower roles always get null
   // so the field shape stays stable and the model knows not to ask the user
   // for employee-level data it can't see.
+  // An inactive employee with 0 hours and 0 cost is left out, unless
+  // include_inactive is true (design D13).
   const employeeBreakdown = include_employee_breakdown && canSeeEmployees
-    ? calculateHoursPerEmployee(employees, timePunches, startDate, endDate).map((s) => ({
+    ? (() => {
+        const rows = calculateHoursPerEmployee(
+          employees, timePunches, laborWindow.windowStart, laborWindow.windowEnd, restaurantTimeZone,
+        );
+        return include_inactive === true ? rows : omitIdleInactive(employees, rows);
+      })().map((s) => ({
         employee_id: s.employee_id,
         employee_name: s.employee_name,
         position: s.position,
@@ -2177,7 +1846,7 @@ async function executeGetLaborCosts(
       pay_hidden: hasPayRates ? undefined : payHidden(),
     },
     evidence: [
-      { table: 'time_punches', summary: `${timePunches.length} time punches across ${employees.length} employees from ${startDateStr} to ${endDateStr}` },
+      { table: 'time_punches', summary: `${timePunches.length} time punches across ${employees.length} employees from ${startDateStr} to ${endDateStr} (${restaurantTimeZone} days)` },
     ],
   };
 }
@@ -2234,7 +1903,29 @@ async function executeGetTimePunches(
     hasPayRatesCapability(restaurantId, supabase),
   ]);
 
-  const shifts = buildTimePunchShifts(employees, timePunches, bounds, restaurantTimeZone, minHours);
+  // include_open: the employees who are clocked in now (design D9). A punch
+  // after now did not occur yet, so openPunchRows ignores it. The shifts use
+  // the same cutoff, so a clock-out saved ahead of time does not show the
+  // shift as complete and as open in one response. rawPunchRows keeps it.
+  // A segment before a break of an open shift is in hours_so_far, so it is
+  // not also a completed row. This runs before the count and the limit.
+  const now = new Date();
+  const openShifts = args.include_open === true
+    ? openPunchRows(employees, timePunches, bounds, restaurantTimeZone, now)
+    : undefined;
+  const builtShifts = buildTimePunchShifts(
+    employees,
+    openShifts ? punchesUpTo(timePunches, now) : timePunches,
+    bounds,
+    restaurantTimeZone,
+    minHours,
+  );
+  const shifts = openShifts ? withoutOpenShiftSegments(builtShifts, openShifts) : builtShifts;
+  // include_punches: each raw punch with its id, for the punch write tools.
+  // The work periods hide the break punches and a double clock-in.
+  const rawPunches = args.include_punches === true
+    ? rawPunchRows(employees, timePunches, bounds, restaurantTimeZone, cappedLimit)
+    : undefined;
 
   // Newest first, then cap.
   shifts.sort((a, b) => (a.start_time < b.start_time ? 1 : -1));
@@ -2251,6 +1942,8 @@ async function executeGetTimePunches(
         employee_id: employee_id || null,
         position: position || null,
         min_hours: minHours,
+        include_open: args.include_open === true,
+        include_punches: args.include_punches === true,
       },
       total_shifts: shifts.length,
       returned_shifts: limited.length,
@@ -2258,6 +1951,10 @@ async function executeGetTimePunches(
       // Without view:pay_rates each cost_cents is a masked $0. Show null.
       shifts: hasPayRates ? limited : redactTimePunchShifts(limited),
       pay_hidden: hasPayRates ? undefined : payHidden(),
+      tz: restaurantTimeZone,
+      open_shifts: openShifts,
+      punches: rawPunches?.rows,
+      punches_has_more: rawPunches?.has_more,
     },
     evidence: [
       {
@@ -2281,7 +1978,7 @@ async function executeGetScheduleOverview(
 ): Promise<any> {
   const { period, start_date, end_date, include_projected_costs = true } = args;
 
-  const { calculateScheduledLaborCost } = await import('../_shared/laborCalculations.ts');
+  const { calculateScheduledLaborCost } = await import('../_shared/labor/laborCalculations.ts');
 
   // For schedule overview, 'week' and 'month' look forward from today (in the
   // restaurant's own calendar).
@@ -2333,14 +2030,14 @@ async function executeGetScheduleOverview(
       }]),
       startDateStr,
       endDateStr,
-      restaurantTimeZone
     );
 
     const { breakdown } = calculateScheduledLaborCost(
       costInputs.shiftData,
       employees,
       costInputs.startDate,
-      costInputs.endDate
+      costInputs.endDate,
+      restaurantTimeZone
     );
     projectedCosts = breakdown;
   }
@@ -2388,23 +2085,26 @@ async function executeGetScheduleOverview(
 async function executeGetPayrollSummary(
   args: any,
   restaurantId: string,
-  supabase: any
+  supabase: any, // supabase-js client; its generic type differs between the Deno and Vitest builds
+  restaurantTimeZone: string,
+  restaurantNow: Date
 ): Promise<any> {
   const { period, start_date, end_date, include_employee_details = true } = args;
-  const { calculateActualLaborCost, LABOR_FETCH_LOOKAHEAD_HOURS } = await import('../_shared/laborCalculations.ts');
-  const { startDate, endDate, startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, laborServerNow());
+  const { calculateActualLaborCost } = await import('../_shared/labor/laborCalculations.ts');
+  const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
+  const laborWindow = restaurantLaborWindow(startDateStr, endDateStr, restaurantTimeZone);
 
   // Fetch all required data in parallel. time_punches upper bound is widened by
   // an overnight look-ahead so a shift crossing endDate still pairs whole;
   // calculateActualLaborCost drops periods whose clock-in is out of window.
-  const [punchesResult, employees, tipsResult, manualResult, hasPayRates] = await Promise.all([
-    supabase
-      .from('time_punches')
-      .select('*')
-      .eq('restaurant_id', restaurantId)
-      .gte('punch_time', startDate.toISOString())
-      .lte('punch_time', new Date(endDate.getTime() + LABOR_FETCH_LOOKAHEAD_HOURS * 3600 * 1000).toISOString())
-      .order('punch_time', { ascending: true }),
+  // fetchPunchPages reads every page: one request stops at max_rows.
+  const [punches, employees, tipsResult, manualResult, hasPayRates] = await Promise.all([
+    fetchPunchPages(
+      supabase,
+      restaurantId,
+      laborWindow.fetchStart.toISOString(),
+      laborWindow.fetchEnd.toISOString(),
+    ),
     fetchLaborEmployees(supabase, restaurantId),
     supabase
       .from('tip_splits')
@@ -2423,11 +2123,9 @@ async function executeGetPayrollSummary(
     hasPayRatesCapability(restaurantId, supabase),
   ]);
 
-  if (punchesResult.error) throw new Error(`Failed to fetch time punches: ${punchesResult.error.message}`);
   if (tipsResult.error) throw new Error(`Failed to fetch tips: ${tipsResult.error.message}`);
   if (manualResult.error) throw new Error(`Failed to fetch manual payments: ${manualResult.error.message}`);
 
-  const punches = punchesResult.data || [];
   const tipSplits = tipsResult.data || [];
   const manualPayments = manualResult.data || [];
 
@@ -2447,7 +2145,13 @@ async function executeGetPayrollSummary(
   }
 
   // Calculate labor costs
-  const { breakdown } = calculateActualLaborCost(employees, punches, startDate, endDate);
+  const { breakdown } = calculateActualLaborCost(
+    employees,
+    punches,
+    laborWindow.dayStart,
+    laborWindow.dayEnd,
+    restaurantTimeZone,
+  );
 
   const totalTipsCents = tipSplits.reduce((sum: number, s: any) => sum + s.total_amount, 0);
   const totalManualPaymentsCents = manualPayments.reduce((sum: number, p: any) => sum + p.allocated_cost, 0);
@@ -2506,7 +2210,8 @@ async function executeGetTipSummary(
   args: any,
   restaurantId: string,
   supabase: any,
-  restaurantNow: Date
+  restaurantNow: Date,
+  restaurantTimeZone: string
 ): Promise<any> {
   const { period, start_date, end_date, status_filter = 'all' } = args;
   const { startDateStr, endDateStr } = calculateDateRange(period, start_date, end_date, restaurantNow);
@@ -2561,6 +2266,18 @@ async function executeGetTipSummary(
 
   const totalTipsCents = allSplits.reduce((sum: number, s: any) => sum + s.total_amount, 0);
 
+  // Eligible employees with hours on a split day who got no share and have
+  // no exclusion reason: the same rule as the web Tips page.
+  // A failure of this check must not remove the totals above. On a failure
+  // the field is null (not checked), never [] (checked, no gaps).
+  const { fetchTipPoolGapsOrNull } = await import('../_shared/tipPoolGaps.ts');
+  const gapCheck = await fetchTipPoolGapsOrNull(supabase, {
+    restaurantId,
+    splits: allSplits,
+    timeZone: restaurantTimeZone,
+  });
+  const eligibleWithHoursNotInPool = gapCheck.rows;
+
   return {
     ok: true,
     data: {
@@ -2578,9 +2295,19 @@ async function executeGetTipSummary(
         .map(([id, data]) => ({ employee_id: id, name: data.name, total: data.total / 100 }))
         .sort((a, b) => b.total - a.total)
         .slice(0, 10),
+      tz: restaurantTimeZone,
+      eligible_with_hours_not_in_pool: eligibleWithHoursNotInPool,
+      ...(gapCheck.error ? { eligible_with_hours_not_in_pool_error: gapCheck.error } : {}),
+      ...(gapCheck.note ? { eligible_with_hours_not_in_pool_note: gapCheck.note } : {}),
     },
     evidence: [
       { table: 'tip_splits', summary: `${allSplits.length} tip splits from ${startDateStr} to ${endDateStr}` },
+      {
+        table: 'time_punches',
+        summary: eligibleWithHoursNotInPool
+          ? `${eligibleWithHoursNotInPool.length} tip-eligible employee-days with hours and no share (${restaurantTimeZone} days)`
+          : gapCheck.note ?? `The check for tip-eligible employees with hours and no share failed: ${gapCheck.error}`,
+      },
     ],
   };
 }
@@ -2904,34 +2631,32 @@ async function executeGetExpenseHealth(
     'card fee', 'payment fee', 'square', 'stripe', 'clover fee', 'toast fee',
   ];
 
-  // One aggregate call (get_expense_health_metrics) replaces the raw fetch
-  // and the six filter/reduce passes over it. The RPC hardcodes the same
-  // status IN ('posted', 'pending') filter as the prior query, so no
-  // p_statuses argument is needed. p_bank_account_id filters
-  // connected_bank_id, the same column the prior query already used.
+  // Sales, food cost, labor and prime cost come from the ledger, so they equal
+  // the income statement. Fees and outflows come from the bank lines. The bank
+  // filter applies only to the bank figures.
   const feePatterns = processingFeePatterns.map((p) => `%${p.toLowerCase()}%`);
-  const { data: healthRows, error: healthError } = await supabase.rpc('get_expense_health_metrics', {
+  const { data: health, error: healthError } = await supabase.rpc('get_ledger_expense_health', {
     p_restaurant_id: restaurantId,
-    p_start_date: startDateStr,
-    p_end_date: endDateStr,
+    p_start: startDateStr,
+    p_end: endDateStr,
     p_fee_patterns: feePatterns,
-    p_bank_account_id: bank_account_id || null,
+    p_connected_bank_id: bank_account_id || null,
   });
 
-  if (healthError) throw new Error(`get_expense_health_metrics failed: ${healthError.message}`);
+  if (healthError) throw new Error(`get_ledger_expense_health failed: ${healthError.message}`);
 
-  const health = healthRows?.[0] ?? {};
-  const revenue = Number(health.revenue ?? 0);
-  const foodCost = Number(health.food_cost ?? 0);
-  const laborCost = Number(health.labor_cost ?? 0);
-  const processingFees = Number(health.processing_fees ?? 0);
-  const totalOutflows = Number(health.total_outflows ?? 0);
-  const uncategorizedSpend = Number(health.uncategorized_spend ?? 0);
+  const revenue = Number(health.net_sales);
+  const foodCost = Number(health.total_cogs);
+  const laborCost = Number(health.total_labor);
+  const primeCost = Number(health.prime_cost);
+  const processingFees = Number(health.processing_fees);
+  const totalOutflows = Number(health.total_outflows);
+  const uncategorizedSpend = Number(health.uncategorized_spend);
 
   // Calculate percentages
   const foodCostPercentage = revenue > 0 ? (foodCost / revenue) * 100 : 0;
   const laborPercentage = revenue > 0 ? (laborCost / revenue) * 100 : 0;
-  const primeCostPercentage = revenue > 0 ? ((foodCost + laborCost) / revenue) * 100 : 0;
+  const primeCostPercentage = revenue > 0 ? (primeCost / revenue) * 100 : 0;
   const processingFeePercentage = revenue > 0 ? (processingFees / revenue) * 100 : 0;
   const uncategorizedPercentage = totalOutflows > 0 ? (uncategorizedSpend / totalOutflows) * 100 : 0;
 
@@ -2984,7 +2709,7 @@ async function executeGetExpenseHealth(
           status: getStatus(laborPercentage, 30, 35),
         },
         prime_cost: {
-          amount: foodCost + laborCost,
+          amount: primeCost,
           percentage: primeCostPercentage,
           target: { min: 55, max: 60 },
           status: getStatus(primeCostPercentage, 60, 65),
@@ -3008,10 +2733,12 @@ async function executeGetExpenseHealth(
         },
       },
       revenue: revenue,
+      basis: LEDGER_BASIS,
       alerts: alerts,
     },
     evidence: [
-      { table: 'bank_transactions', summary: `Expense health metrics ${startDateStr} to ${endDateStr}` },
+      { table: 'journal_entry_lines', summary: `Sales and costs ${startDateStr} to ${endDateStr}` },
+      { table: 'bank_transactions', summary: `Fees and uncategorized spend ${startDateStr} to ${endDateStr}` },
     ],
   };
 }
@@ -3443,9 +3170,11 @@ async function executeGetBreakEvenProgress(
 async function executeBatchCategorizeTransactions(
   args: any,
   restaurantId: string,
-  supabase: any
+  supabase: any,
+  source: 'ai' | 'connector',
+  userId: string
 ): Promise<any> {
-  const { transaction_ids, category_id, preview = false, confirmed = false } = args;
+  const { transaction_ids, category_id } = args;
 
   if (!Array.isArray(transaction_ids) || transaction_ids.length === 0) {
     return { ok: false, error: { code: 'INVALID_REQUEST', message: 'transaction_ids must be a non-empty array.' } };
@@ -3462,70 +3191,69 @@ async function executeBatchCategorizeTransactions(
   const category = categoryRef.category;
 
   // Fetch the transactions
-  const { data: transactions, error: txnError } = await supabase
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the client of this file has no type
+  const transactions = await fetchInChunks<any>(transaction_ids, (ids) => supabase
     .from('bank_transactions')
-    .select('id, description, amount, transaction_date, merchant_name')
+    .select('id, description, amount, transaction_date, merchant_name, category_id, is_categorized')
     .eq('restaurant_id', restaurantId)
-    .in('id', transaction_ids);
+    .in('id', ids));
 
-  if (txnError) {
-    throw new Error(`Failed to fetch transactions: ${txnError.message}`);
-  }
-
-  if (!transactions || transactions.length === 0) {
+  if (transactions.length === 0) {
     return { ok: false, error: { code: 'NO_TRANSACTIONS', message: 'No matching transactions found' } };
   }
 
-  if (preview === true) {
-    return {
-      ok: true,
-      data: {
-        action: 'batch_categorize_transactions',
-        preview: true,
-        category: { id: category.id, name: category.account_name, code: category.account_code },
-        transactions: transactions.map((t: any) => ({
-          id: t.id,
-          description: t.description || t.merchant_name,
-          amount: t.amount,
-          date: t.transaction_date,
-        })),
-        count: transactions.length,
-        message: `Will categorize ${transactions.length} transaction(s) as "${category.account_name}". Please confirm to proceed.`,
-      },
-      evidence: [
-        { table: 'bank_transactions', summary: `${transactions.length} transactions to categorize` },
-        { table: 'chart_of_accounts', id: category.id, summary: `Category: ${category.account_name} (${category.account_code})` },
-      ],
-    };
-  }
+  return runWithPreviewToken({
+    caller: { userId, restaurantId },
+    tool: 'batch_categorize_transactions',
+    args,
+    boundArgs: { transaction_ids: [...new Set<string>(transaction_ids)].sort(), category_id: category.id },
+    rows: previewRows(transactions),
+    preview: async () => {
+      const warning = await accountWarning(supabase, restaurantId, category, source);
+      return {
+        data: {
+          action: 'batch_categorize_transactions',
+          category: { id: category.id, name: category.account_name, code: category.account_code },
+          transactions: transactions.map((t: any) => ({
+            id: t.id,
+            description: t.description || t.merchant_name,
+            amount: t.amount,
+            date: t.transaction_date,
+          })),
+          count: transactions.length,
+          ...(warning && { warning }),
+          message: `${warning ? `${warning} ` : ''}Will categorize ${transactions.length} transaction(s) as "${category.account_name}". Please confirm to proceed.`,
+        },
+        evidence: [
+          { table: 'bank_transactions', summary: `${transactions.length} transactions to categorize` },
+          { table: 'chart_of_accounts', id: category.id, summary: `Category: ${category.account_name} (${category.account_code})` },
+        ],
+      };
+    },
+    confirm: async () => {
+      // The same SQL function as the Banking page: it posts the ledger entries.
+      const result = await categorizeBankTransactions(supabase, restaurantId, transaction_ids, category.id, source);
+      const skippedText = result.skipped.length > 0
+        ? ` Skipped ${result.skipped.length}: ${describeSkipped(result.skipped)}.`
+        : '';
+      const unchangedText = result.unchanged > 0 ? ` ${result.unchanged} already had this category.` : '';
 
-  if (confirmed === true) {
-    const { error: updateError } = await supabase
-      .from('bank_transactions')
-      .update({ category_id: category.id, is_categorized: true })
-      .eq('restaurant_id', restaurantId)
-      .in('id', transaction_ids);
-
-    if (updateError) {
-      throw new Error(`Failed to categorize transactions: ${updateError.message}`);
-    }
-
-    return {
-      ok: true,
-      data: {
-        action: 'batch_categorize_transactions',
-        confirmed: true,
-        count: transactions.length,
-        category: { id: category.id, name: category.account_name },
-        message: `Successfully categorized ${transactions.length} transaction(s) as "${category.account_name}".`,
-      },
-      evidence: [
-        { table: 'bank_transactions', summary: `${transactions.length} transactions categorized as ${category.account_name}` },
-      ],
-    };
-  }
-
-  return { ok: false, error: { code: 'INVALID_REQUEST', message: 'Must specify preview:true or confirmed:true' } };
+      return {
+        data: {
+          action: 'batch_categorize_transactions',
+          confirmed: true,
+          count: result.changed,
+          unchanged: result.unchanged,
+          skipped: result.skipped,
+          category: { id: category.id, name: category.account_name },
+          message: `Categorized ${result.changed} transaction(s) as "${category.account_name}".${unchangedText}${skippedText}`,
+        },
+        evidence: [
+          { table: 'bank_transactions', summary: `${result.changed} transactions categorized as ${category.account_name}` },
+        ],
+      };
+    },
+  });
 }
 
 /**
@@ -3535,9 +3263,10 @@ async function executeBatchCategorizeTransactions(
 async function executeBatchCategorizePosSales(
   args: any,
   restaurantId: string,
-  supabase: any
+  supabase: any,
+  userId: string
 ): Promise<any> {
-  const { sale_ids, category_id, preview = false, confirmed = false } = args;
+  const { sale_ids, category_id } = args;
 
   if (!Array.isArray(sale_ids) || sale_ids.length === 0) {
     return { ok: false, error: { code: 'INVALID_REQUEST', message: 'sale_ids must be a non-empty array.' } };
@@ -3553,71 +3282,68 @@ async function executeBatchCategorizePosSales(
   }
   const category = categoryRef.category;
 
-  const { data: sales, error: salesError } = await supabase
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the client of this file has no type
+  const sales = await fetchInChunks<any>(sale_ids, (ids) => supabase
     .from('unified_sales')
     .select(POS_SALE_PREVIEW_COLUMNS)
     .eq('restaurant_id', restaurantId)
-    .in('id', sale_ids);
+    .in('id', ids));
 
-  if (salesError) {
-    throw new Error(`Failed to fetch sales: ${salesError.message}`);
-  }
-
-  if (!sales || sales.length === 0) {
+  if (sales.length === 0) {
     return { ok: false, error: { code: 'NO_SALES', message: 'No matching sales found' } };
   }
 
-  if (preview === true) {
-    return {
-      ok: true,
-      data: {
-        action: 'batch_categorize_pos_sales',
-        preview: true,
-        category: { id: category.id, name: category.account_name, code: category.account_code },
-        sales: sales.map((s: any) => ({
-          id: s.id,
-          item_name: s.item_name,
-          amount: s.total_price,
-          date: s.sale_date,
-          source: s.pos_system,
-        })),
-        count: sales.length,
-        message: `Will categorize ${sales.length} POS sale(s) as "${category.account_name}". Please confirm to proceed.`,
-      },
-      evidence: [
-        { table: 'unified_sales', summary: `${sales.length} POS sales to categorize` },
-        { table: 'chart_of_accounts', id: category.id, summary: `Category: ${category.account_name} (${category.account_code})` },
-      ],
-    };
-  }
+  return runWithPreviewToken({
+    caller: { userId, restaurantId },
+    tool: 'batch_categorize_pos_sales',
+    args,
+    boundArgs: { sale_ids: [...new Set<string>(sale_ids)].sort(), category_id: category.id },
+    rows: previewRows(sales),
+    preview: async () => {
+      return {
+        data: {
+          action: 'batch_categorize_pos_sales',
+          category: { id: category.id, name: category.account_name, code: category.account_code },
+          sales: sales.map((s: any) => ({
+            id: s.id,
+            item_name: s.item_name,
+            amount: s.total_price,
+            date: s.sale_date,
+            source: s.pos_system,
+          })),
+          count: sales.length,
+          message: `Will categorize ${sales.length} POS sale(s) as "${category.account_name}". Please confirm to proceed.`,
+        },
+        evidence: [
+          { table: 'unified_sales', summary: `${sales.length} POS sales to categorize` },
+          { table: 'chart_of_accounts', id: category.id, summary: `Category: ${category.account_name} (${category.account_code})` },
+        ],
+      };
+    },
+    confirm: async () => {
+      // A long list of ids does not fit in one URL. A second run is safe, because
+      // each part sets the same values.
+      await fetchInChunks<{ id: string }>(sale_ids, (ids) => supabase
+        .from('unified_sales')
+        .update({ category_id: category.id, is_categorized: true })
+        .eq('restaurant_id', restaurantId)
+        .in('id', ids)
+        .select('id'));
 
-  if (confirmed === true) {
-    const { error: updateError } = await supabase
-      .from('unified_sales')
-      .update({ category_id: category.id, is_categorized: true })
-      .eq('restaurant_id', restaurantId)
-      .in('id', sale_ids);
-
-    if (updateError) {
-      throw new Error(`Failed to categorize POS sales: ${updateError.message}`);
-    }
-
-    return {
-      ok: true,
-      data: {
-        action: 'batch_categorize_pos_sales',
-        confirmed: true,
-        count: sales.length,
-        category: { id: category.id, name: category.account_name },
-        message: `Successfully categorized ${sales.length} POS sale(s) as "${category.account_name}".`,
-      },
-      evidence: [
-        { table: 'unified_sales', summary: `${sales.length} POS sales categorized as ${category.account_name}` },
-      ],
-    };
-  }
-
-  return { ok: false, error: { code: 'INVALID_REQUEST', message: 'Must specify preview:true or confirmed:true' } };
+      return {
+        data: {
+          action: 'batch_categorize_pos_sales',
+          confirmed: true,
+          count: sales.length,
+          category: { id: category.id, name: category.account_name },
+          message: `Successfully categorized ${sales.length} POS sale(s) as "${category.account_name}".`,
+        },
+        evidence: [
+          { table: 'unified_sales', summary: `${sales.length} POS sales categorized as ${category.account_name}` },
+        ],
+      };
+    },
+  });
 }
 
 /**
@@ -3672,9 +3398,10 @@ async function executeListCategories(
 async function executeCreateCategorizationRule(
   args: any,
   restaurantId: string,
-  supabase: any
+  supabase: any,
+  userId: string
 ): Promise<any> {
-  const { rule_name, pattern_type, pattern_value, category_id, source = 'both', preview = false, confirmed = false } = args;
+  const { rule_name, pattern_type, pattern_value, category_id, source = 'both' } = args;
 
   const categoryRef = await resolveCategoryRef(supabase, restaurantId, category_id);
   if (!categoryRef.ok) {
@@ -3720,65 +3447,63 @@ async function executeCreateCategorizationRule(
     posMatchCount = count || 0;
   }
 
-  if (preview === true) {
-    return {
-      ok: true,
-      data: {
-        action: 'create_categorization_rule',
-        preview: true,
-        rule: { name: rule_name, pattern_type, pattern_value, source },
-        category: { id: category.id, name: category.account_name, code: category.account_code },
-        historical_matches: {
-          bank: bankMatchCount,
-          pos: posMatchCount,
-          total: bankMatchCount + posMatchCount,
+  return runWithPreviewToken({
+    caller: { userId, restaurantId },
+    tool: 'create_categorization_rule',
+    args,
+    boundArgs: { rule_name, pattern_type, pattern_value, source, category_id: category.id },
+    rows: [category],
+    preview: async () => {
+      return {
+        data: {
+          action: 'create_categorization_rule',
+          rule: { name: rule_name, pattern_type, pattern_value, source },
+          category: { id: category.id, name: category.account_name, code: category.account_code },
+          historical_matches: {
+            bank: bankMatchCount,
+            pos: posMatchCount,
+            total: bankMatchCount + posMatchCount,
+          },
+          message: `Rule "${rule_name}" would match ${bankMatchCount + posMatchCount} existing uncategorized item(s) (${bankMatchCount} bank, ${posMatchCount} POS). Please confirm to create.`,
         },
-        message: `Rule "${rule_name}" would match ${bankMatchCount + posMatchCount} existing uncategorized item(s) (${bankMatchCount} bank, ${posMatchCount} POS). Please confirm to create.`,
-      },
-      evidence: [
-        { table: 'bank_transactions', summary: `${bankMatchCount} uncategorized bank transactions match pattern` },
-        { table: 'unified_sales', summary: `${posMatchCount} uncategorized POS sales match pattern` },
-      ],
-    };
-  }
+        evidence: [
+          { table: 'bank_transactions', summary: `${bankMatchCount} uncategorized bank transactions match pattern` },
+          { table: 'unified_sales', summary: `${posMatchCount} uncategorized POS sales match pattern` },
+        ],
+      };
+    },
+    confirm: async () => {
+      const { data: rule, error: ruleError } = await supabase
+        .from('categorization_rules')
+        .insert({
+          restaurant_id: restaurantId,
+          rule_name,
+          ...ruleConditions(source, pattern_type, pattern_value),
+          category_id: category.id,
+          is_active: true,
+        })
+        .select('id, rule_name')
+        .single();
 
-  if (confirmed === true) {
-    const appliesTo = source === 'bank' ? 'bank_transactions' : source === 'pos' ? 'pos_sales' : 'both';
-    const { data: rule, error: ruleError } = await supabase
-      .from('categorization_rules')
-      .insert({
-        restaurant_id: restaurantId,
-        rule_name,
-        description_pattern: pattern_value,
-        description_match_type: pattern_type,
-        category_id: category.id,
-        applies_to: appliesTo,
-        is_active: true,
-      })
-      .select('id, rule_name')
-      .single();
+      if (ruleError) {
+        throw new Error(`Failed to create rule: ${ruleError.message}`);
+      }
 
-    if (ruleError) {
-      throw new Error(`Failed to create rule: ${ruleError.message}`);
-    }
-
-    return {
-      ok: true,
-      data: {
-        action: 'create_categorization_rule',
-        confirmed: true,
-        rule: { id: rule.id, name: rule.rule_name, pattern_type, pattern_value, source },
-        category: { id: category.id, name: category.account_name },
-        historical_matches: bankMatchCount + posMatchCount,
-        message: `Created rule "${rule.name}". It will auto-categorize matching items as "${category.account_name}".`,
-      },
-      evidence: [
-        { table: 'categorization_rules', id: rule.id, summary: `New rule: ${rule.name} → ${category.account_name}` },
-      ],
-    };
-  }
-
-  return { ok: false, error: { code: 'INVALID_REQUEST', message: 'Must specify preview:true or confirmed:true' } };
+      return {
+        data: {
+          action: 'create_categorization_rule',
+          confirmed: true,
+          rule: { id: rule.id, name: rule.rule_name, pattern_type, pattern_value, source },
+          category: { id: category.id, name: category.account_name },
+          historical_matches: bankMatchCount + posMatchCount,
+          message: `Created rule "${rule.rule_name}" for "${category.account_name}". Auto-apply is off. The user can turn it on in the Rules dialog.`,
+        },
+        evidence: [
+          { table: 'categorization_rules', id: rule.id, summary: `New rule: ${rule.rule_name} → ${category.account_name}` },
+        ],
+      };
+    },
+  });
 }
 
 /** JSON response with { ok: false, error } for the dispatcher. */
@@ -3876,6 +3601,10 @@ serve(async (req) => {
           required_capability: 'edit:scheduling',
         });
       }
+    } else if (isWebTool(tool_name)) {
+      // The web-only tools: a capability gate or a role gate (mcpWebToolDefs.ts).
+      const denial = await webToolGateDenial(tool_name, { supabase, restaurantId: restaurant_id, userRole: userRestaurant.role });
+      if (denial) return toolErrorResponse(403, denial);
     } else if (isShiftTemplateTool(tool_name)) {
       // runShiftTemplateTool checks view:scheduling or edit:scheduling itself,
       // before any read. It returns TOOL_PERMISSION_DENIED on a denial.
@@ -3920,12 +3649,21 @@ serve(async (req) => {
     // Execute the appropriate tool
     if (isMcpOnlyTool(tool_name)) {
       result = await runScheduleWriteTool(supabase, { restaurantId: restaurant_id, tz: restaurantTimeZone, now: new Date() }, tool_name, args ?? {});
+    } else if (isWebTool(tool_name)) {
+      result = await runWebTool(tool_name, args ?? {}, {
+        supabase,
+        restaurantId: restaurant_id,
+        tz: restaurantTimeZone,
+        now: new Date(),
+        userRole: userRestaurant.role,
+        userId: user.id,
+      });
     } else switch (tool_name) {
       case 'navigate':
         result = executeNavigate(args);
         break;
       case 'get_kpis':
-        result = await executeGetKpis(args, restaurant_id, supabase, restaurantNow);
+        result = await executeGetKpis(args, restaurant_id, supabase, restaurantNow, restaurantTimeZone);
         break;
       case 'get_inventory_status':
         result = await executeGetInventoryStatus(args, restaurant_id, supabase);
@@ -3946,16 +3684,18 @@ serve(async (req) => {
         result = await executeGetBankTransactions(args, restaurant_id, supabase);
         break;
       case 'get_financial_statement':
-        result = await executeGetFinancialStatement(args, restaurant_id, supabase);
+        result = args.statement_type === 'income_statement' && args.by_brand === true
+          ? await runSegmentIncomeStatementTool(supabase, restaurant_id, args)
+          : await runFinancialStatementTool(supabase, restaurant_id, args);
         break;
       case 'get_ai_insights':
-        result = await executeGetAiInsights(args, restaurant_id, supabase, restaurantNow);
+        result = await executeGetAiInsights(args, restaurant_id, supabase, restaurantNow, restaurantTimeZone);
         break;
       case 'generate_report':
         result = await executeGenerateReport(args, restaurant_id, supabase);
         break;
       case 'get_labor_costs':
-        result = await executeGetLaborCosts(args, restaurant_id, supabase, userRestaurant.role);
+        result = await executeGetLaborCosts(args, restaurant_id, supabase, userRestaurant.role, restaurantTimeZone, restaurantNow);
         break;
       case 'get_time_punches':
         result = await executeGetTimePunches(args, restaurant_id, supabase, userRestaurant.role, restaurantTimeZone, restaurantNow);
@@ -3975,10 +3715,10 @@ serve(async (req) => {
         result = await runFindCoverage(args, restaurant_id, supabase, restaurantTimeZone);
         break;
       case 'get_payroll_summary':
-        result = await executeGetPayrollSummary(args, restaurant_id, supabase);
+        result = await executeGetPayrollSummary(args, restaurant_id, supabase, restaurantTimeZone, restaurantNow);
         break;
       case 'get_tip_summary':
-        result = await executeGetTipSummary(args, restaurant_id, supabase, restaurantNow);
+        result = await executeGetTipSummary(args, restaurant_id, supabase, restaurantNow, restaurantTimeZone);
         break;
       case 'get_pending_outflows':
         result = await executeGetPendingOutflows(args, restaurant_id, supabase);
@@ -4005,13 +3745,17 @@ serve(async (req) => {
         result = await executeListCategories(args, restaurant_id, supabase);
         break;
       case 'batch_categorize_transactions':
-        result = await executeBatchCategorizeTransactions(args, restaurant_id, supabase);
+        result = await executeBatchCategorizeTransactions(
+          args, restaurant_id, supabase,
+          // getUser() accepted this token above. The client cannot choose the source.
+          ledgerSourceOf(authHeader),
+          user.id);
         break;
       case 'batch_categorize_pos_sales':
-        result = await executeBatchCategorizePosSales(args, restaurant_id, supabase);
+        result = await executeBatchCategorizePosSales(args, restaurant_id, supabase, user.id);
         break;
       case 'create_categorization_rule':
-        result = await executeCreateCategorizationRule(args, restaurant_id, supabase);
+        result = await executeCreateCategorizationRule(args, restaurant_id, supabase, user.id);
         break;
       case 'list_shift_templates':
       case 'create_shift_template':

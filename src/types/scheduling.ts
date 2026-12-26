@@ -58,9 +58,9 @@ export interface Employee {
   hourly_rate: number; // In cents (used when compensation_type = 'hourly')
   
   // Salaried employees
-  salary_amount?: number; // In cents (per-period amount)
-  pay_period_type?: PayPeriodType; // How often they're paid
-  allocate_daily?: boolean; // Whether to spread salary across days for Daily P&L
+  salary_amount?: number | null; // In cents (per-period amount)
+  pay_period_type?: PayPeriodType | null; // How often they're paid
+  allocate_daily?: boolean | null; // Whether to spread salary across days for Daily P&L
   
   // Contractors
   contractor_payment_amount?: number; // In cents (per-interval payment)
@@ -371,13 +371,10 @@ export interface TemplateDraft {
 }
 
 /** How apply treats shifts that already exist in the target week. */
-export type TemplateMergeMode = 'replace' | 'merge';
+export type TemplateMergeMode = 'replace' | 'fill_gaps';
 
-export interface ApplyTemplateResult {
-  inserted_count: number;
-  skipped_count: number;
-  deleted_count: number;
-}
+/** What a template apply does on a day with approved time off. */
+export type TemplateTimeOffMode = 'skip' | 'trade';
 
 export interface OpenShiftClaim {
   id: string;

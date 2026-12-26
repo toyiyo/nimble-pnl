@@ -93,6 +93,7 @@ vi.mock('@/hooks/use-toast', () => ({
 }));
 
 vi.mock('@/hooks/useShiftProtection', () => import('../helpers/mockShiftProtection'));
+vi.mock('@/hooks/useTradePickupFindings', () => import('../helpers/mockTradePickupFindings'));
 
 vi.mock('@/components/employee', () => ({
   EmployeePageHeader: ({ title }: { title: string }) => <div>{title}</div>,

@@ -1,11 +1,13 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { formatCurrencyFromCents, formatAppliedRuleLabel, rebalanceAllocations, type TipShare, type ServerResult, type PoolResult } from '@/utils/tipPooling';
 import { Info, DollarSign, ChevronRight, AlertTriangle } from 'lucide-react';
+import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { syncReviewShares, type CalculatedShares } from '@/utils/tipReviewShares';
 import type { ShareMethod, PoolingModel } from '@/hooks/useTipPoolSettings';
 
 interface TipReviewScreenProps {
@@ -14,7 +16,10 @@ interface TipReviewScreenProps {
   readonly shareMethod: ShareMethod;
   readonly onApprove: (shares: TipShare[]) => void;
   readonly onSaveDraft: (shares: TipShare[]) => void;
-  readonly isLoading?: boolean;
+  /** A save runs. The approve button shows "Saving...". */
+  readonly isSaving?: boolean;
+  /** The data that a save needs still loads. The buttons are disabled. */
+  readonly isSaveBlocked?: boolean;
   readonly poolingModel?: PoolingModel;
   readonly serverResults?: ServerResult[];
   readonly poolResults?: PoolResult[];
@@ -38,7 +43,8 @@ export function TipReviewScreen({
   shareMethod,
   onApprove,
   onSaveDraft,
-  isLoading = false,
+  isSaving = false,
+  isSaveBlocked = false,
   poolingModel,
   serverResults,
   poolResults,
@@ -48,16 +54,39 @@ export function TipReviewScreen({
   const [shares, setShares] = useState<TipShare[]>(initialShares);
   const [editingEmployeeId, setEditingEmployeeId] = useState<string | null>(null);
 
-  // Keep local editable state in sync with recalculated shares (e.g., after hours input changes)
+  const { toast } = useToast();
+  // The latest shares, for the effect below: an edit must not start the effect.
+  const sharesRef = useRef(shares);
+  sharesRef.current = shares;
+  const calculatedRef = useRef<CalculatedShares>({ shares: initialShares, totalCents: totalTipsCents });
+
+  // Use the shares that the page calculated again (for example, after an hours
+  // change). A late read gives equal shares with a new reference: a hand edit
+  // stays then. When a real change replaces the edit, tell the manager.
   useEffect(() => {
-    setShares(initialShares);
-  }, [initialShares]);
+    const previous = calculatedRef.current;
+    if (previous.shares === initialShares && previous.totalCents === totalTipsCents) return;
+    const next = { shares: initialShares, totalCents: totalTipsCents };
+    calculatedRef.current = next;
+
+    const { shares: nextShares, editDropped } = syncReviewShares(sharesRef.current, previous, next);
+    setShares(nextShares);
+    if (editDropped) {
+      setEditingEmployeeId(null);
+      toast({
+        title: 'The tip shares changed',
+        description:
+          'Your edit does not fit the new data. The shares are calculated again. Review them, then save.',
+      });
+    }
+  }, [initialShares, totalTipsCents, toast]);
 
   const totalAllocated = useMemo(
     () => shares.reduce((sum, s) => sum + s.amountCents, 0),
     [shares]
   );
   const remaining = totalTipsCents - totalAllocated;
+  const buttonsDisabled = isSaving || isSaveBlocked;
 
   const handleAmountChange = (employeeId: string, newAmountCents: number) => {
     const rebalanced = rebalanceAllocations(
@@ -193,15 +222,15 @@ export function TipReviewScreen({
         <div className="flex items-center gap-3 pt-2">
           <Button
             onClick={() => onApprove(shares)}
-            disabled={isLoading || shares.length === 0 || totalTipsCents <= 0 || remaining !== 0}
+            disabled={buttonsDisabled || shares.length === 0 || totalTipsCents <= 0 || remaining !== 0}
             className="flex-1 h-9 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
           >
-            {isLoading ? 'Saving...' : 'Approve tips'}
+            {isSaving ? 'Saving...' : 'Approve tips'}
           </Button>
           <Button
             variant="outline"
             onClick={() => onSaveDraft(shares)}
-            disabled={isLoading}
+            disabled={buttonsDisabled}
             className="flex-1 h-9 rounded-lg text-[13px] font-medium"
           >
             Save as draft

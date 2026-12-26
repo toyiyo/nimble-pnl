@@ -19,6 +19,7 @@ import {
   isMcpOnlyTool,
   isScheduleWriteTool,
 } from '../../supabase/functions/_shared/mcpScheduleWriteTools';
+import { isWebTool } from '../../supabase/functions/_shared/mcpWebToolDefs';
 
 type RpcResult = { data: boolean | null; error: unknown };
 
@@ -569,8 +570,10 @@ describe('tools-registry: every dispatcher case has a registry entry', () => {
     const src = readFileSync(resolve(__dirname, '../../supabase/functions/ai-execute-tool/index.ts'), 'utf8');
     const switchBody = src.slice(src.indexOf('switch (tool_name) {'));
     const cases = [...switchBody.matchAll(/^\s+case '([a-z_]+)':/gm)].map((m) => m[1]);
-    // The schedule tools use one dispatch line before the switch.
-    const registered = getTools('rest-1', 'owner').map((t) => t.name).filter((name) => !isMcpOnlyTool(name));
+    // The schedule tools and the web tools use one dispatch line before the switch.
+    const registered = getTools('rest-1', 'owner')
+      .map((t) => t.name)
+      .filter((name) => !isMcpOnlyTool(name) && !isWebTool(name));
     expect(cases.length).toBeGreaterThan(20);
     expect([...cases].sort()).toEqual([...registered].sort());
   });

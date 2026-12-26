@@ -9,6 +9,7 @@
 //
 // See docs/superpowers/specs/2026-07-13-notification-channel-matrix-design.md.
 
+import type { PunchReminderKind } from './punchReminderContent.ts';
 import type { NotificationType } from './resolveChannels.ts';
 
 export const SHIFT_ACTION_TYPE: Record<'created' | 'modified' | 'deleted', NotificationType> = {
@@ -17,8 +18,10 @@ export const SHIFT_ACTION_TYPE: Record<'created' | 'modified' | 'deleted', Notif
   deleted: 'shift_deleted',
 };
 
+// `withdrawn` is a cancel that the employee did not do: a manager cancel or a
+// shift reassign (design D7, D4). It uses the same settings row as `cancelled`.
 export const TRADE_ACTION_TYPE: Record<
-  'created' | 'accepted' | 'approved' | 'rejected' | 'cancelled',
+  'created' | 'accepted' | 'approved' | 'rejected' | 'cancelled' | 'withdrawn',
   NotificationType
 > = {
   created: 'shift_trade_created',
@@ -26,6 +29,7 @@ export const TRADE_ACTION_TYPE: Record<
   approved: 'shift_trade_approved',
   rejected: 'shift_trade_rejected',
   cancelled: 'shift_trade_cancelled',
+  withdrawn: 'shift_trade_cancelled',
 };
 
 export const TIME_OFF_ACTION_TYPE: Record<'created' | 'approved' | 'rejected', NotificationType> = {
@@ -40,4 +44,12 @@ export const TIME_OFF_ACTION_TYPE: Record<'created' | 'approved' | 'rejected', N
 export const TRADE_REMINDER_TYPE: Record<'employee' | 'unclaimed', NotificationType> = {
   employee: 'shift_trade_reminder',
   unclaimed: 'shift_trade_unclaimed',
+};
+
+// The punch-reminders worker. The employee and the manager clock-in messages
+// use the same settings row.
+export const PUNCH_REMINDER_TYPE: Record<PunchReminderKind, NotificationType> = {
+  clock_in_employee: 'late_clock_in',
+  clock_in_manager: 'late_clock_in',
+  clock_out_employee: 'missed_clock_out',
 };

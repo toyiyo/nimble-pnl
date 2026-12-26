@@ -70,7 +70,8 @@ Deno.serve(async (req) => {
         'orders:read',
         'menus:read',
         'payments:read',
-        'restaurant:read'
+        'restaurant:read',
+        'labor.employees:read'
       ].join(' ');
 
       const authUrl = new URL(`${TOAST_BASE_URL}/authentication/v1/authorize`);

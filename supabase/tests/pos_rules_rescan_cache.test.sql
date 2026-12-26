@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(44);
+SELECT plan(45);
 
 SET LOCAL role TO postgres;
 
@@ -258,16 +258,25 @@ SELECT is(
 );
 
 -- ---------------------------------------------------------------- TEST 18
--- Watermark must not be narrower than the matcher's own rule predicate:
--- the matcher ignores auto_apply, so the watermark must too.
+-- Watermark must not be narrower than the matcher's own rule predicate. In the
+-- background both read only the rules with auto_apply on. The switch from off to
+-- on moves updated_at, so the row is due again.
 UPDATE categorization_rules SET is_active = true, auto_apply = false
  WHERE id = '00000000-0000-0000-0000-0000000009f2';
 
 SELECT is(
   (SELECT applied_count FROM apply_rules_to_pos_sales_internal(
      '00000000-0000-0000-0000-0000000009a1', 100)),
+  0,
+  'an active auto_apply=false rule is not applied in the background'
+);
+UPDATE categorization_rules SET auto_apply = true
+ WHERE id = '00000000-0000-0000-0000-0000000009f2';
+SELECT is(
+  (SELECT applied_count FROM apply_rules_to_pos_sales_internal(
+     '00000000-0000-0000-0000-0000000009a1', 100)),
   1,
-  'an active auto_apply=false rule still moves the watermark and gets applied'
+  'the switch to auto_apply=true moves the watermark and the rule is applied'
 );
 
 -- ---------------------------------------------------------------- TEST 19

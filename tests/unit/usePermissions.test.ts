@@ -214,7 +214,8 @@ describe('usePermissions — area-based resolution (Phase 4, task 8)', () => {
       // was added by the review-funnel migration
       // (20260804100000_reviews_area.sql), which grants chef 'view' on the
       // new area — keep this fixture in lockstep with those seeds and with
-      // ROLE_CAPABILITIES.chef.
+      // ROLE_CAPABILITIES.chef. `goals` was added by the goals area migration
+      // (20261213120000_goals_area.sql), which grants chef 'view'.
       setupMockContext({
         role: 'chef',
         loading: false,
@@ -235,6 +236,7 @@ describe('usePermissions — area-based resolution (Phase 4, task 8)', () => {
             { area_key: 'scheduling', level: 'view' },
             { area_key: 'settings', level: 'view' },
             { area_key: 'reviews', level: 'view' },
+            { area_key: 'goals', level: 'view' },
           ],
           role_flags: [],
         },

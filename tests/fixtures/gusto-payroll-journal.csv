@@ -1,0 +1,7 @@
+Payroll Journal Report
+Invented Taco Test LLC
+Last Name,First Name,Department,Payroll Type,Pay Period Start,Pay Period End,Check Date,Regular Hours,Regular Earnings,Overtime Hours,Overtime Earnings,Paycheck Tips,Cash Tips,Reimbursements,Employee Taxes,Employee Deductions,Employer Taxes,Employer Contributions,Net Pay,Home Address,SSN,Bank Account
+Quill,Zelda,Kitchen,Regular,03/02/2026,03/15/2026,03/20/2026,40.00,"$1,000.00",2.00,$100.00,,,,$200.00,$50.00,$90.00,,$850.00,1 Invented Way,000-00-0000,XXXX9999
+Fennimore,Otto,Front,Regular,03/02/2026,03/15/2026,03/20/2026,20.00,$300.10,0,$0.00,$200.00,$25.00,$20.00,$100.00,,$40.05,,$420.10,2 Invented Way,000-00-0001,XXXX8888
+Brambleby,Ida,Front,Regular,03/02/2026,03/15/2026,03/20/2026,15.00,$199.90,0,$0.00,$100.00,$15.00,,$50.00,,$19.95,,$249.90,3 Invented Way,000-00-0002,XXXX7777
+Total,,,,,,,75.00,"$1,500.00",2.00,$100.00,$300.00,$40.00,$20.00,$350.00,$50.00,$150.00,,"$1,520.00",,,

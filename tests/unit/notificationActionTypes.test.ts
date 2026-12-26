@@ -4,6 +4,7 @@ import {
   TRADE_ACTION_TYPE,
   TIME_OFF_ACTION_TYPE,
   TRADE_REMINDER_TYPE,
+  PUNCH_REMINDER_TYPE,
 } from '../../supabase/functions/_shared/notificationActionTypes';
 import { NOTIFICATION_TYPES, type NotificationType } from '../../src/lib/notificationTypes';
 
@@ -29,14 +30,19 @@ describe('SHIFT_ACTION_TYPE', () => {
 });
 
 describe('TRADE_ACTION_TYPE', () => {
-  it('maps all five trade actions to distinct catalog keys', () => {
+  it('maps all six trade actions to catalog keys', () => {
     expect(TRADE_ACTION_TYPE).toEqual({
       created: 'shift_trade_created',
       accepted: 'shift_trade_accepted',
       approved: 'shift_trade_approved',
       rejected: 'shift_trade_rejected',
       cancelled: 'shift_trade_cancelled',
+      withdrawn: 'shift_trade_cancelled',
     });
+  });
+
+  it('maps withdrawn (manager cancel or shift reassign) to shift_trade_cancelled', () => {
+    expect(TRADE_ACTION_TYPE.withdrawn).toBe('shift_trade_cancelled');
   });
 
   it('every mapped type is a real catalog key that gates both email and push', () => {
@@ -86,5 +92,22 @@ describe('TRADE_REMINDER_TYPE', () => {
 
   it('the unclaimed reminder gates email and push', () => {
     expect(channelsFor(TRADE_REMINDER_TYPE.unclaimed)).toEqual(['email', 'push']);
+  });
+});
+
+describe('PUNCH_REMINDER_TYPE', () => {
+  it('maps the three punch reminder kinds to their catalog keys', () => {
+    expect(PUNCH_REMINDER_TYPE).toEqual({
+      clock_in_employee: 'late_clock_in',
+      clock_in_manager: 'late_clock_in',
+      clock_out_employee: 'missed_clock_out',
+    });
+  });
+
+  it('every mapped type is a real catalog key that gates both email and push', () => {
+    for (const type of Object.values(PUNCH_REMINDER_TYPE)) {
+      expect(CATALOG_KEYS.has(type)).toBe(true);
+      expect(channelsFor(type)).toEqual(['email', 'push']);
+    }
   });
 });

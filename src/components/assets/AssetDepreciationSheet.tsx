@@ -34,8 +34,13 @@ import {
   Calendar,
 } from 'lucide-react';
 import { useAssetDepreciation } from '@/hooks/useAssetDepreciation';
+import { useUndoMonthlyEntry } from '@/hooks/useMonthlyEntries';
+import { usePermissions } from '@/hooks/usePermissions';
+import { DepreciationStartForm } from '@/components/assets/DepreciationStartForm';
+import { UndoEntryDialog } from '@/components/assets/UndoEntryDialog';
 import type { Asset, DepreciationCalculation } from '@/types/assets';
 import { formatAssetCurrency } from '@/types/assets';
+import { formatDay, formatMonth } from '@/lib/monthlyEntries';
 
 interface AssetDepreciationSheetProps {
   open: boolean;
@@ -43,25 +48,8 @@ interface AssetDepreciationSheetProps {
   asset: Asset | null;
 }
 
-function formatDate(dateStr: string | null): string {
-  if (!dateStr) return '-';
-  return new Date(dateStr).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-}
-
 function formatPeriod(start: string, end: string): string {
-  const startDate = new Date(start);
-  const endDate = new Date(end);
-
-  // If same month, just show "Jan 2024"
-  if (startDate.getMonth() === endDate.getMonth() && startDate.getFullYear() === endDate.getFullYear()) {
-    return startDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-  }
-
-  return `${startDate.toLocaleDateString('en-US', { month: 'short' })} - ${endDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`;
+  return start.slice(0, 7) === end.slice(0, 7) ? formatMonth(start) : `${formatMonth(start)} - ${formatMonth(end)}`;
 }
 
 export function AssetDepreciationSheet({
@@ -77,6 +65,7 @@ export function AssetDepreciationSheet({
   const {
     history,
     isLoadingHistory,
+    error: historyError,
     calculateDepreciation,
     isCalculating,
     postDepreciation,
@@ -84,6 +73,11 @@ export function AssetDepreciationSheet({
     getSuggestedNextPeriod,
     lastDepreciationDate,
   } = useAssetDepreciation({ assetId: asset?.id || null });
+
+  const { hasCapability } = usePermissions();
+  const canUndo = hasCapability('edit:assets') && hasCapability('edit:transactions');
+  const undoEntry = useUndoMonthlyEntry();
+  const [undoMonth, setUndoMonth] = useState<string | null>(null);
 
   // Set suggested period when asset changes
   useEffect(() => {
@@ -195,7 +189,7 @@ export function AssetDepreciationSheet({
             {lastDepreciationDate && (
               <div className="flex items-center justify-between text-xs">
                 <span className="text-muted-foreground">Last Depreciation</span>
-                <span>{formatDate(lastDepreciationDate)}</span>
+                <span>{formatDay(lastDepreciationDate)}</span>
               </div>
             )}
           </div>
@@ -230,6 +224,10 @@ export function AssetDepreciationSheet({
                 accounts in the asset's settings before posting depreciation.
               </AlertDescription>
             </Alert>
+          )}
+
+          {canDepreciate && !isLoadingHistory && !historyError && history.length === 0 && (
+            <DepreciationStartForm key={asset.id} asset={asset} />
           )}
 
           {/* Depreciation Form */}
@@ -350,6 +348,8 @@ export function AssetDepreciationSheet({
                 <Skeleton className="h-10 w-full" />
                 <Skeleton className="h-10 w-full" />
               </div>
+            ) : historyError ? (
+              <p role="alert" className="text-[13px] text-destructive">The history did not load. {historyError.message}</p>
             ) : history.length === 0 ? (
               <div className="text-center py-6 text-muted-foreground text-sm">
                 <Calendar className="h-8 w-8 mx-auto mb-2 opacity-50" />
@@ -363,6 +363,7 @@ export function AssetDepreciationSheet({
                       <TableHead>Period</TableHead>
                       <TableHead className="text-right">Amount</TableHead>
                       <TableHead className="text-right">Net Book Value</TableHead>
+                      {canUndo && <TableHead><span className="sr-only">Actions</span></TableHead>}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -386,6 +387,17 @@ export function AssetDepreciationSheet({
                         <TableCell className="text-right font-mono">
                           {formatAssetCurrency(entry.net_book_value)}
                         </TableCell>
+                        {canUndo && (
+                          <TableCell className="text-right">
+                            <Button
+                              variant="ghost" size="sm" className="text-destructive hover:text-destructive/80"
+                              aria-label={`Undo ${formatPeriod(entry.period_start_date, entry.period_end_date)}`}
+                              onClick={() => setUndoMonth(entry.period_end_date)}
+                            >
+                              Undo
+                            </Button>
+                          </TableCell>
+                        )}
                       </TableRow>
                     ))}
                   </TableBody>
@@ -394,6 +406,13 @@ export function AssetDepreciationSheet({
             )}
           </div>
         </div>
+        {undoMonth && (
+          <UndoEntryDialog
+            onOpenChange={(isOpen) => !isOpen && setUndoMonth(null)} item={`${asset.name}, ${formatMonth(undoMonth)}`}
+            isSaving={undoEntry.isPending}
+            onUndo={(reversalDate) => undoEntry.mutateAsync({ itemType: 'asset', itemId: asset.id, month: undoMonth, reversalDate })}
+          />
+        )}
       </SheetContent>
     </Sheet>
   );

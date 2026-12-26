@@ -25,13 +25,13 @@ const INVITABLE_ROLES: Record<string, string[]> = {
   owner: [
     'owner', 'manager', 'operations_manager', 'chef', 'staff',
     'collaborator_accountant', 'collaborator_inventory', 'collaborator_chef',
-    'collaborator_operations_manager',
+    'collaborator_operations_manager', 'collaborator_tax_preparer',
   ],
   // manager can invite all except owner; collaborators included (separate CollaboratorInvitations UI)
   manager: [
     'manager', 'operations_manager', 'chef', 'staff',
     'collaborator_accountant', 'collaborator_inventory', 'collaborator_chef',
-    'collaborator_operations_manager',
+    'collaborator_operations_manager', 'collaborator_tax_preparer',
   ],
   operations_manager: ['staff'],
 };
@@ -325,6 +325,7 @@ const handler = async (req: Request): Promise<Response> => {
       'collaborator_inventory': 'Inventory Helper',
       'collaborator_chef': 'Recipe Consultant',
       'collaborator_operations_manager': 'Operations Manager (Collaborator)',
+      'collaborator_tax_preparer': 'Tax Preparer',
     };
     // A custom role has no entry in the static map — its label is the name the
     // owner gave it ("Weekend Supervisor"), which is the only thing that means

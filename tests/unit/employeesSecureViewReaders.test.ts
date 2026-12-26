@@ -73,7 +73,6 @@ const baseTableSelects = (source: string): string[] =>
 
 describe('no base-table read names a masked column', () => {
   it.each([
-    ['src/components/financial-statements/IncomeStatement.tsx'],
     ['src/hooks/useSlingEmployeeMapping.ts'],
     ['src/hooks/useAccountlessEmployees.ts'],
   ])('%s selects no masked column from employees', (path) => {

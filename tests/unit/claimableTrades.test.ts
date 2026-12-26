@@ -240,3 +240,16 @@ describe('marketplaceRange', () => {
     expect(next.start).toEqual(new Date(2026, 8, 28, 0, 0, 0, 0));
   });
 });
+
+describe('selectClaimableTrades with pickup findings', () => {
+  it('drops a trade with a block finding and keeps a trade with a warn finding', () => {
+    const result = selectClaimableTrades([trade('a', 10), trade('b', 11), trade('c', 12)], {
+      ...baseOpts,
+      findings: {
+        a: [{ rule: 'position_mismatch', mode: 'block', message: 'This shift is for Cook.' }],
+        b: [{ rule: 'weekly_overtime', mode: 'warn', message: 'This shift takes you to 46 h.' }],
+      },
+    });
+    expect(result.map((r) => r.trade.id)).toEqual(['b', 'c']);
+  });
+});

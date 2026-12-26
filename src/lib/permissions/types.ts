@@ -23,6 +23,8 @@
  * - collaborator_operations_manager: Scheduling, labor, tips, and inventory
  *   operations access (view-only payroll/employees), isolated from admin
  *   and accounting surfaces
+ * - collaborator_tax_preparer: Read-only access to the books, and the tax
+ *   package. It changes only the tax lines and cannot post an entry
  */
 export type Role =
   | 'owner'
@@ -34,7 +36,8 @@ export type Role =
   | 'collaborator_accountant'
   | 'collaborator_inventory'
   | 'collaborator_chef'
-  | 'collaborator_operations_manager';
+  | 'collaborator_operations_manager'
+  | 'collaborator_tax_preparer';
 
 /**
  * Fine-grained capabilities that roles can have.
@@ -68,6 +71,9 @@ export type Capability =
   // 'books' area (view/manage respectively) in src/lib/permissions/areas.ts.
   | 'view:assets'
   | 'edit:assets'
+  // The tax package page: the year-end download and the tax line map
+  | 'view:tax_package'
+  | 'edit:tax_line_map'
 
   // Inventory capabilities (inventory surface)
   | 'view:inventory'

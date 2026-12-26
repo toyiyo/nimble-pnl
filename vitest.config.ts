@@ -5,6 +5,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      'npm:web-push@3.6.7': path.resolve(__dirname, './tests/stubs/web-push.ts'),
     },
   },
   test: {

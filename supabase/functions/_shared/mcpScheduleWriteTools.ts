@@ -43,6 +43,7 @@ import {
 } from './mcpScheduleWritePreview.ts';
 import type { ShiftChangeRecipient, ShiftChangeRole } from './shiftChangedNotification.ts';
 import { findShiftWarnings } from './shiftWarnings.ts';
+import { sendWithdrawnNotices, type TradeNotice } from './mcpTradeNotices.ts';
 import { isScheduleWriteTool, type ScheduleWriteToolName } from './mcpScheduleWriteToolDefs.ts';
 import { hasPayRatesCapability, hasPosSalesCapability } from './tools-registry.ts';
 
@@ -633,17 +634,21 @@ async function buildCreatePreview(
   };
 }
 
+/** The text of an `open_trade` conflict. A change of employee cancels the trade (trade gaps D4, D9). */
+export function tradeDetail(t: { id: string; status: string }, change: 'delete' | 'move' | 'keep'): string {
+  if (change === 'delete') return `the delete also deletes the ${t.status} trade ${t.id}`;
+  if (change === 'move') return `the ${t.status} trade ${t.id} is cancelled: the shift moves to another employee`;
+  return `the ${t.status} trade ${t.id} stays with the current holder`;
+}
+
 /** The `open_trade` conflict of a trade. It is after-only, so it shows `new: true` (D6). */
-function tradeConflict(t: { id: string; status: string }, holderId: string, shiftId: string, isDelete: boolean): ShiftConflict {
-  return {
-    type: 'open_trade',
-    employee_id: holderId,
-    other_id: t.id,
-    shift_id: shiftId,
-    detail: isDelete
-      ? `the delete also deletes the ${t.status} trade ${t.id}`
-      : `the ${t.status} trade ${t.id} stays with the current holder`,
-  };
+function tradeConflict(
+  t: { id: string; status: string },
+  holderId: string,
+  shiftId: string,
+  change: 'delete' | 'move' | 'keep',
+): ShiftConflict {
+  return { type: 'open_trade', employee_id: holderId, other_id: t.id, shift_id: shiftId, detail: tradeDetail(t, change) };
 }
 
 interface StepConflictsInput {
@@ -663,6 +668,7 @@ interface StepConflictsInput {
 function stepConflicts(input: StepConflictsInput): MarkedConflict[] {
   const { setBefore, setAfter, before, after, shiftId, trades, isDelete, employees, rpcFor, tz } = input;
   const weeks = weeksOf([before, after].filter(isSide), tz);
+  const tradeChange = isDelete ? 'delete' : after && before && after.employee_id !== before.employee_id ? 'move' : 'keep';
   // A create has no before side, but its week has hours before it. Compare against them.
   const conflictsBefore = [
     ...shiftSetConflicts(setBefore, shiftId, employees, weeks, tz),
@@ -671,7 +677,7 @@ function stepConflicts(input: StepConflictsInput): MarkedConflict[] {
   const conflictsAfter = [
     ...shiftSetConflicts(setAfter, shiftId, employees, weeks, tz),
     ...(after ? rpcFor(after, shiftId) : []),
-    ...(before ? trades.map((t) => tradeConflict(t, before.employee_id, shiftId, isDelete)) : []),
+    ...(before ? trades.map((t) => tradeConflict(t, before.employee_id, shiftId, tradeChange)) : []),
   ];
   return diffConflicts(conflictsBefore, conflictsAfter);
 }
@@ -944,6 +950,11 @@ export interface ShiftWriteResult {
    * nobody was reached and the manager must tell them directly.
    */
   notification: { status: NotifyStatus; notified: NotifiedEmployee[]; note?: string };
+  /**
+   * Trade gaps D4: the `withdrawn` notices of the trades that the change of
+   * employee cancelled. Absent when the write found no trade to cancel.
+   */
+  trade_notices?: TradeNotice[];
 }
 
 const NO_CHANNEL_NOTE =
@@ -1099,6 +1110,7 @@ export async function confirmShiftWrite(
 
   let row: { employee_id: string; is_published: boolean } | undefined;
   let beforeEmployeeId: string;
+  let tradeIds: string[] = [];
   if (tool === 'update_shift') {
     const shift = await loadShiftForWrite(supabase, restaurantId, shiftId);
     // A newer row than the preview: give STALE_PREVIEW before the checks against it.
@@ -1108,6 +1120,10 @@ export async function confirmShiftWrite(
     const after = resolveAfter(shift, args, tz);
     if (args.employee_id !== undefined) {
       requireActive(await loadEmployees(supabase, restaurantId, [after.employee_id]), after.employee_id);
+    }
+    // D4: the trades that a change of employee cancels. Read before the write.
+    if (after.employee_id !== shift.employee_id) {
+      tradeIds = (await loadOpenTrades(supabase, restaurantId, [shiftId])).map((t) => t.id);
     }
     const values: Record<string, unknown> = {};
     for (const key of Object.keys(changeArgsOf(args)) as (typeof CHANGE_FIELDS)[number][]) {
@@ -1136,6 +1152,8 @@ export async function confirmShiftWrite(
   if (!row) return triageZeroRows(supabase, restaurantId, shiftId, u);
 
   const committed = row;
+  // The write is done. sendWithdrawnNotices never throws.
+  const tradeNotices = tradeIds.length > 0 ? await sendWithdrawnNotices(supabase, restaurantId, tradeIds) : null;
   const recipients = previewRecipients({
     published: committed.is_published,
     notify,
@@ -1151,6 +1169,7 @@ export async function confirmShiftWrite(
       status === 'partial' ? { status, notified, note: PARTIAL_NOTE }
         : status === 'no_channel' ? { status, notified, note: NO_CHANNEL_NOTE }
           : { status, notified },
+    ...(tradeNotices ? { trade_notices: tradeNotices } : {}),
   });
   if (recipients.length === 0) {
     return done(notifyStatusWithoutCall({ published: committed.is_published, notify }), []);

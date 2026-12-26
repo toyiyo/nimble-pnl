@@ -17,7 +17,7 @@ import { TransactionCard } from '@/components/banking/TransactionCard';
 import { TransactionSkeleton } from '@/components/banking/TransactionSkeleton';
 import { useIsMobile } from '@/hooks/use-mobile';
 
-import { ReconciliationDialog } from '@/components/banking/ReconciliationDialog';
+import { EnhancedReconciliationDialog } from '@/components/banking/EnhancedReconciliationDialog';
 import { BankTransactionList } from '@/components/banking/BankTransactionList';
 import { Sparkles, CheckCircle2 } from 'lucide-react';
 import { useChartOfAccounts } from '@/hooks/useChartOfAccounts';
@@ -194,8 +194,6 @@ const Transactions = () => {
     
     bulkMarkTransfer.mutate({
       transactionIds: Array.from(bulkSelection.selectedIds),
-      isTransfer: true,
-      restaurantId: selectedRestaurant.restaurant_id,
     }, {
       onSuccess: () => {
         bulkSelection.exitSelectionMode();
@@ -535,7 +533,7 @@ const Transactions = () => {
         </div>
       )}
       
-      <ReconciliationDialog
+      <EnhancedReconciliationDialog
         isOpen={showReconciliationDialog}
         onClose={() => setShowReconciliationDialog(false)}
       />

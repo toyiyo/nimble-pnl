@@ -62,8 +62,9 @@ SELECT is(
   (unlink_pending_outflow('00000000-0000-0000-0000-000000070101'::uuid)->>'category_kept')::boolean,
   false, 'full revert: category_kept is false');
 SELECT is(
-  (SELECT count(*)::int FROM journal_entries WHERE reference_type = 'bank_transaction' AND reference_id = '00000000-0000-0000-0000-000000070102'::uuid),
-  0, 'full revert: journal entry is deleted');
+  (SELECT count(*)::int FROM journal_entries WHERE reference_type = 'bank_transaction' AND reference_id = '00000000-0000-0000-0000-000000070102'::uuid
+     AND reversed_by_entry_id IS NULL AND reverses_entry_id IS NULL),
+  0, 'full revert: journal entry is reversed');
 SELECT is(
   (SELECT count(*)::int FROM journal_entry_lines jel
    WHERE jel.journal_entry_id NOT IN (SELECT id FROM journal_entries)),
@@ -219,6 +220,9 @@ INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_tran
   ('00000000-0000-0000-0000-000000070522'::uuid, '00000000-0000-0000-0000-000000070000'::uuid,
    '00000000-0000-0000-0000-000000070010'::uuid, 'txn-unlink-stale-91',
    (CURRENT_DATE - 89)::timestamptz + interval '12 hours', -571.00, 'STALE 91 CO', NULL, 'posted', false, false, false, false);
+
+-- The sweep runs as a job, without a user.
+SELECT set_config('request.jwt.claims', '', true);
 
 SELECT * FROM auto_link_pending_outflows_internal('00000000-0000-0000-0000-000000070000'::uuid);
 

@@ -134,9 +134,9 @@ INSERT INTO public.focus_orders (
   '2026-06-15', '42',
   '2026-06-15T10:00:00', '2026-06-15T10:15:00',
   '1', 'RC1', 2,
-  12.00, 0.50, 11.00, 5.55
+  17.31, 0.50, 11.76, 5.55
 )
-ON CONFLICT ON CONSTRAINT focus_orders_unique DO UPDATE SET total = 12.00, tax_amount = 5.55;
+ON CONFLICT ON CONSTRAINT focus_orders_unique DO UPDATE SET total = 17.31, tax_amount = 5.55;
 
 -- ── focus_order_items: 3 rows ──────────────────────────────────────────
 -- Item A: priced, category 'Waffle'
@@ -414,7 +414,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-f0c100000002
 
 SELECT throws_ok(
   $$SELECT sync_focus_transactions_to_unified_sales('00000000-0000-0000-0000-f0c100000011'::uuid)$$,
-  'P0001',
+  '42501',
   NULL,
   'Unauthorized user cannot call sync_focus_transactions_to_unified_sales'
 );
@@ -449,12 +449,12 @@ SELECT ok(
 
 -- Insert a June 14 check
 INSERT INTO public.focus_orders (
-  id, restaurant_id, business_date, focus_check_id,
+  id, restaurant_id, business_date, focus_check_id, closed_at_local,
   total, discount_total, taxable_sales
 ) VALUES (
   '00000000-0000-0000-0000-f0c100000032',
   '00000000-0000-0000-0000-f0c100000011',
-  '2026-06-14', '10',
+  '2026-06-14', '10', '2026-06-14T10:15:00',
   8.00, 0.00, 8.00
 )
 ON CONFLICT ON CONSTRAINT focus_orders_unique DO NOTHING;
@@ -557,7 +557,7 @@ SELECT is(
 -- created tax row for check 42, and leaves its other row kinds untouched.
 -- ─────────────────────────────────────────────────────────────────────
 UPDATE public.focus_orders
-SET tax_amount = 0
+SET tax_amount = 0, total = 11.76
 WHERE restaurant_id = '00000000-0000-0000-0000-f0c100000011'
   AND business_date = '2026-06-15'
   AND focus_check_id = '42';
@@ -616,9 +616,9 @@ INSERT INTO public.focus_orders (
   '2026-06-15', '43',
   '2026-06-15T12:00:00', '2026-06-15T12:10:00',
   '1', 'RC1', 1,
-  6.22, 0.60, 5.40, 0.42
+  5.82, 0.60, 5.40, 0.42
 )
-ON CONFLICT ON CONSTRAINT focus_orders_unique DO UPDATE SET total = 6.22, tax_amount = 0.42;
+ON CONFLICT ON CONSTRAINT focus_orders_unique DO UPDATE SET total = 5.82, tax_amount = 0.42;
 
 -- One priced item -> sale row + discount row
 INSERT INTO public.focus_order_items (

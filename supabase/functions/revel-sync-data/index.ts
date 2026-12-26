@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { checkCaller, POS_SYNC_CAPABILITIES } from "../_shared/callerAccess.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { revelFetch, fetchOrderItemsByDate, fetchPaymentsByDate } from "../_shared/revelClient.ts";
 import { getEncryptionService } from "../_shared/encryption.ts";
@@ -56,6 +57,15 @@ serve(async (req) => {
 
     const { restaurantId, startDate, endDate } = await req.json();
     if (!restaurantId) return json({ error: 'restaurantId is required' }, 400);
+
+    const caller = await checkCaller({
+      authHeader,
+      serviceRoleKey: serviceKey,
+      restaurantId,
+      capabilities: POS_SYNC_CAPABILITIES,
+      userClient: () => userClient,
+    });
+    if (!caller.ok) return json({ error: caller.error }, caller.status);
 
     // Membership via RLS
     const { data: membership } = await userClient

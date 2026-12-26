@@ -88,18 +88,44 @@ function applyRecord(rows: Row[], record: QueryRecord): Row[] {
   return out;
 }
 
+/** One `rpc()` call: the function name and its arguments. */
+export interface RpcRecord {
+  fn: string;
+  args: Record<string, unknown> | undefined;
+}
+
+/** The answer of a stubbed `rpc()` call. */
+export interface RpcResult {
+  data: unknown;
+  error: unknown;
+}
+
 export interface StubClient {
   from(table: string): unknown;
+  rpc(fn: string, args?: Record<string, unknown>): Promise<RpcResult>;
   records: QueryRecord[];
+  /** The `rpc()` calls, in call order. */
+  rpcCalls: RpcRecord[];
   /** The records of one table, in call order. */
   recordsFor(table: string): QueryRecord[];
 }
 
 export function makeLaborStubClient(
   tables: Record<string, TableSource>,
-  opts: { errorFor?: (record: QueryRecord) => unknown } = {},
+  opts: {
+    errorFor?: (record: QueryRecord) => unknown;
+    /** The answer of each `rpc()` call. Default: no data and no error. */
+    rpc?: (call: RpcRecord) => RpcResult;
+  } = {},
 ): StubClient {
   const records: QueryRecord[] = [];
+  const rpcCalls: RpcRecord[] = [];
+
+  function rpc(fn: string, args?: Record<string, unknown>): Promise<RpcResult> {
+    const call: RpcRecord = { fn, args };
+    rpcCalls.push(call);
+    return Promise.resolve(opts.rpc?.(call) ?? { data: null, error: null });
+  }
 
   const serve = (record: QueryRecord): Row[] => {
     const source = tables[record.table] ?? [];
@@ -163,7 +189,9 @@ export function makeLaborStubClient(
 
   return {
     from,
+    rpc,
     records,
+    rpcCalls,
     recordsFor: (table: string) => records.filter((r) => r.table === table),
   };
 }

@@ -30,6 +30,10 @@ interface SearchableSupplierSelectorProps {
   showNewIndicator?: boolean;
   /** Name to display when value is 'new_supplier' (e.g., from OCR) */
   pendingNewName?: string;
+  /** Marks the trigger as invalid for assistive technology. */
+  ariaInvalid?: boolean;
+  /** The ID of the element that describes the trigger, for example an error message. */
+  ariaDescribedBy?: string;
 }
 
 export function SearchableSupplierSelector({
@@ -40,6 +44,8 @@ export function SearchableSupplierSelector({
   placeholder = "Search suppliers...",
   showNewIndicator = false,
   pendingNewName = '',
+  ariaInvalid,
+  ariaDescribedBy,
 }: SearchableSupplierSelectorProps) {
   const [open, setOpen] = useState(false);
   const [searchValue, setSearchValue] = useState("");
@@ -105,6 +111,8 @@ export function SearchableSupplierSelector({
             variant="outline"
             role="combobox"
             aria-expanded={open}
+            aria-invalid={ariaInvalid || undefined}
+            aria-describedby={ariaDescribedBy}
             className="w-full justify-between"
             disabled={disabled}
           >

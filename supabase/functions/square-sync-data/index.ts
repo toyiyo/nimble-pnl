@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
+import { checkCaller, POS_SYNC_CAPABILITIES } from '../_shared/callerAccess.ts';
 import { getEncryptionService, logSecurityEvent } from '../_shared/encryption.ts';
 
 const corsHeaders = {
@@ -29,6 +30,23 @@ Deno.serve(async (req) => {
 
     const body: SquareSyncRequest = await req.json();
     const { restaurantId, action, dateRange } = body;
+
+    const authHeader = req.headers.get('Authorization');
+    const caller = await checkCaller({
+      authHeader,
+      serviceRoleKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      restaurantId: restaurantId,
+      capabilities: POS_SYNC_CAPABILITIES,
+      userClient: () => createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_ANON_KEY') ?? '', {
+        global: { headers: { Authorization: authHeader ?? '' } },
+      }),
+    });
+    if (!caller.ok) {
+      return new Response(JSON.stringify({ error: caller.error }), {
+        status: caller.status,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     console.log('Square sync started:', { restaurantId, action, dateRange });
 

@@ -6,6 +6,7 @@ import {
   type AreaKey,
   type AreaLevel,
 } from '@/lib/permissions/areas';
+import { AREA_ROUTES } from '@/lib/permissions/routeAreas';
 import { navigationGroups } from '@/components/AppSidebar.nav.data';
 import { ROLE_CAPABILITIES } from '@/lib/permissions/definitions';
 import type { Capability } from '@/lib/permissions/types';
@@ -21,7 +22,13 @@ describe('areas.ts derives from the sidebar', () => {
     // A page added to AppSidebar.nav.data.ts with no PAGE_AREAS entry fails
     // here rather than becoming silently ungrantable — which is how /budget,
     // /labor and /stripe-account went unreachable.
-    expect(new Set(areaPaths)).toEqual(new Set(navPaths));
+    //
+    // A page can also share the area of a different page. Such a page must
+    // have its own AREA_ROUTES row, so a role that holds the area can open it.
+    const shared = navPaths.filter((path) => !areaPaths.includes(path));
+    expect(shared).toEqual(['/journal-entries']);
+    expect(AREA_ROUTES.find((route) => route.path === '/journal-entries')?.area).toBe('transactions');
+    expect(new Set([...areaPaths, ...shared])).toEqual(new Set(navPaths));
   });
 
   it('groups and orders areas exactly as the sidebar does', () => {
@@ -66,6 +73,7 @@ const ALL_AREA_KEYS: AreaKey[] = [
   'dashboard',
   'integrations',
   'sales',
+  'goals',
   'reviews',
   'returning_guests',
   'scheduling',
@@ -91,6 +99,7 @@ const ALL_AREA_KEYS: AreaKey[] = [
   'transactions',
   'chart_of_accounts',
   'financial_statements',
+  'tax_package',
   'employees',
   'team',
   'collaborators',
@@ -107,8 +116,22 @@ function grantsAt(level: AreaLevel, keys: AreaKey[] = ALL_AREA_KEYS): Partial<Re
 }
 
 describe('AREA_DEFINITIONS', () => {
-  it('defines exactly 32 areas', () => {
-    expect(AREA_DEFINITIONS).toHaveLength(32);
+  it('defines exactly 34 areas', () => {
+    expect(AREA_DEFINITIONS).toHaveLength(34);
+  });
+
+  it('lists the areas in the area_catalog order', () => {
+    expect(AREA_DEFINITIONS.map((a) => a.key)).toEqual(ALL_AREA_KEYS);
+  });
+
+  it('defines the goals area as a Main page after sales, capped at view for collaborators', () => {
+    const area = AREA_DEFINITIONS.find((a) => a.key === 'goals');
+    expect(area?.path).toBe('/goals');
+    expect(area?.uiGroup).toBe('Main');
+    expect(area?.hasManageTier).toBe(true);
+    expect(area?.maxLevelForCollaborator).toBe('view');
+    const keys = AREA_DEFINITIONS.map((a) => a.key);
+    expect(keys.indexOf('goals')).toBe(keys.indexOf('sales') + 1);
   });
 
   it('caps Team & Access at no grantable level (privilege-escalation guard)', () => {
@@ -151,6 +174,13 @@ describe('AREA_DEFINITIONS', () => {
 describe('expandAreas', () => {
   it('returns nothing for an empty grant set and no flags (kiosk shape)', () => {
     expect(expandAreas({}, [])).toEqual([]);
+  });
+
+  it('grants view:goals at goals view, and adds manage:goals only at manage', () => {
+    expect(expandAreas({ goals: 'view' }, [])).toEqual(['view:goals']);
+    expect(new Set(expandAreas({ goals: 'manage' }, []))).toEqual(
+      new Set(['view:goals', 'manage:goals'])
+    );
   });
 
   it('view:assets/edit:assets are present in the union, closing the SQL/TypeScript drift', () => {
@@ -235,13 +265,13 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
       inventory: 'manage', inventory_audit: 'manage', purchasing: 'manage',
       recipes: 'manage', prep_recipes: 'manage',
       scheduling: 'manage', time_punches: 'manage', tips: 'manage',
-      reviews: 'manage',
+      reviews: 'manage', goals: 'manage',
       transactions: 'manage', banking: 'manage', expenses: 'manage', invoices: 'manage',
       // financial_statements/financial_intelligence stay at 'view' — the
       // migration's area_catalog rows for both carry no 'manage' tier
       // (20260805120000_page_areas.sql clamps them to 'view'), so books:'manage'
       // fans out onto these two at 'view', not 'manage'.
-      customers: 'manage', financial_statements: 'view', financial_intelligence: 'view',
+      customers: 'manage', financial_statements: 'view', tax_package: 'manage', financial_intelligence: 'view',
       assets: 'manage', print_checks: 'manage',
       chart_of_accounts: 'manage',
       payroll: 'manage', employees: 'manage', team: 'manage', collaborators: 'manage',
@@ -258,9 +288,9 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
       inventory: 'manage', inventory_audit: 'manage', purchasing: 'manage',
       recipes: 'manage', prep_recipes: 'manage',
       scheduling: 'manage', time_punches: 'manage', tips: 'manage',
-      reviews: 'manage',
+      reviews: 'manage', goals: 'manage',
       transactions: 'manage', banking: 'manage', expenses: 'manage', invoices: 'manage',
-      customers: 'manage', financial_statements: 'view', financial_intelligence: 'view',
+      customers: 'manage', financial_statements: 'view', tax_package: 'manage', financial_intelligence: 'view',
       assets: 'manage', print_checks: 'manage',
       chart_of_accounts: 'view',
       payroll: 'manage', employees: 'manage', team: 'manage', collaborators: 'manage',
@@ -277,7 +307,7 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
       inventory: 'manage', inventory_audit: 'manage', purchasing: 'manage',
       recipes: 'manage', prep_recipes: 'manage',
       scheduling: 'manage', time_punches: 'manage', tips: 'manage',
-      reviews: 'manage', payroll: 'manage', employees: 'manage',
+      reviews: 'manage', goals: 'manage', payroll: 'manage', employees: 'manage',
       team: 'manage', settings: 'view',
     };
     const result = new Set(expandAreas(grants, ['view:pay_rates', 'view:employee_pii']));
@@ -290,7 +320,7 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
       dashboard: 'view', reports: 'view', sales: 'view',
       inventory: 'manage', inventory_audit: 'manage', purchasing: 'view',
       recipes: 'manage', prep_recipes: 'manage',
-      scheduling: 'view', reviews: 'view', settings: 'view',
+      scheduling: 'view', reviews: 'view', goals: 'view', settings: 'view',
     };
     const result = new Set(expandAreas(grants));
     const expected = new Set(ROLE_CAPABILITIES.chef);
@@ -313,7 +343,7 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
   it('Accountant', () => {
     const grants: Partial<Record<AreaKey, AreaLevel>> = {
       transactions: 'manage', banking: 'manage', expenses: 'manage', invoices: 'manage',
-      customers: 'manage', financial_statements: 'view', financial_intelligence: 'view',
+      customers: 'manage', financial_statements: 'view', tax_package: 'manage', financial_intelligence: 'view',
       assets: 'manage', print_checks: 'manage',
       chart_of_accounts: 'manage', payroll: 'view', employees: 'view',
       settings: 'view',
@@ -356,5 +386,32 @@ describe('expandAreas reconstructs each builtin from its seeded area grants', ()
     const result = new Set(expandAreas(grants, ['view:pay_rates', 'view:employee_pii']));
     const expected = new Set(ROLE_CAPABILITIES.collaborator_operations_manager);
     expect(result).toEqual(expected);
+  });
+});
+
+// The legacy CASE in user_has_capability (goals area migration) grants
+// view:goals to owner, manager, operations_manager and chef, and
+// manage:goals to the first three only. ROLE_CAPABILITIES mirrors it.
+describe('ROLE_CAPABILITIES mirrors the goals legacy CASE', () => {
+  it.each(['owner', 'manager', 'operations_manager'] as const)('%s holds view:goals and manage:goals', (role) => {
+    expect(ROLE_CAPABILITIES[role]).toContain('view:goals');
+    expect(ROLE_CAPABILITIES[role]).toContain('manage:goals');
+  });
+
+  it('chef holds view:goals but not manage:goals', () => {
+    expect(ROLE_CAPABILITIES.chef).toContain('view:goals');
+    expect(ROLE_CAPABILITIES.chef).not.toContain('manage:goals');
+  });
+
+  it.each([
+    'staff',
+    'kiosk',
+    'collaborator_accountant',
+    'collaborator_inventory',
+    'collaborator_chef',
+    'collaborator_operations_manager',
+  ] as const)('%s holds no goals capability', (role) => {
+    expect(ROLE_CAPABILITIES[role]).not.toContain('view:goals');
+    expect(ROLE_CAPABILITIES[role]).not.toContain('manage:goals');
   });
 });

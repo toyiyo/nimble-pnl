@@ -11,6 +11,7 @@ import { useSuppliers } from "@/hooks/useSuppliers";
 import { SearchableSupplierSelector } from "@/components/SearchableSupplierSelector";
 import { SearchableAccountSelector } from "@/components/banking/SearchableAccountSelector";
 import type { CreatePendingOutflowInput, PaymentMethod } from "@/types/pending-outflows";
+import { EXPENSE_CATEGORY_ACCOUNT_TYPES } from "@/types/pending-outflows";
 import { formatDateInTimezone } from "@/lib/timezone";
 import { Loader2 } from "lucide-react";
 
@@ -177,7 +178,7 @@ export function AddPendingOutflowDialog({ open, onOpenChange }: AddPendingOutflo
             <SearchableAccountSelector
               value={formData.category_id || undefined}
               onValueChange={(value) => setFormData({ ...formData, category_id: value || null })}
-              filterByTypes={['expense', 'asset', 'cogs']}
+              filterByTypes={EXPENSE_CATEGORY_ACCOUNT_TYPES}
               placeholder="Select category (expense, COGS, or asset)..."
             />
           </div>

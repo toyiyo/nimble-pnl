@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import {
+  PickupRefusedError,
   PolicyWarningError,
   SHIFT_PROTECTION_DEFAULTS,
   dateOnlyInTimeZone,
@@ -8,6 +9,8 @@ import {
   tradeDeadlineFinding,
   timeoffNoticeFinding,
   parseShiftProtectionError,
+  parsePolicyFindings,
+  primaryFinding,
   type PolicyFinding,
   type ShiftProtectionSettings,
 } from '@/lib/shiftProtection';
@@ -172,5 +175,124 @@ describe('parseShiftProtectionError', () => {
   it('returns null for an unrelated message', () => {
     expect(parseShiftProtectionError('duplicate key value violates unique constraint')).toBeNull();
     expect(parseShiftProtectionError('')).toBeNull();
+  });
+});
+
+describe('throwIfPolicyBlocked with pickup_refused', () => {
+  const block: PolicyFinding = {
+    rule: 'position_mismatch',
+    mode: 'block',
+    message: 'This shift is for Cook. Your position is Server.',
+  };
+  const warn: PolicyFinding = {
+    rule: 'weekly_overtime',
+    mode: 'warn',
+    message: 'This shift takes you to 46 h this week. The overtime limit is 40 h.',
+  };
+
+  it('throws PickupRefusedError with every reason', () => {
+    let caught: unknown;
+    try {
+      throwIfPolicyBlocked(
+        { success: false, code: 'pickup_refused', error: block.message, reasons: [block, warn] },
+        'fallback',
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(PickupRefusedError);
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as PickupRefusedError).reasons).toEqual([block, warn]);
+    expect((caught as PickupRefusedError).message).toBe(block.message);
+    expect((caught as PickupRefusedError).name).toBe('PickupRefusedError');
+  });
+
+  it('uses the first reason as the message when the error text is missing', () => {
+    let caught: unknown;
+    try {
+      throwIfPolicyBlocked({ success: false, code: 'pickup_refused', reasons: [block] }, 'fallback');
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as PickupRefusedError).message).toBe(block.message);
+  });
+
+  it('gives an empty reasons array when the server sends none', () => {
+    let caught: unknown;
+    try {
+      throwIfPolicyBlocked({ success: false, code: 'pickup_refused' }, 'fallback');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(PickupRefusedError);
+    expect((caught as PickupRefusedError).reasons).toEqual([]);
+    expect((caught as PickupRefusedError).message).toBe('fallback');
+  });
+});
+
+describe('primaryFinding', () => {
+  const warn: PolicyFinding = { rule: 'position_mismatch', mode: 'warn', message: 'warn text' };
+  const block: PolicyFinding = { rule: 'weekly_overtime', mode: 'block', message: 'block text' };
+
+  it('picks the first block finding, also after a warn finding', () => {
+    expect(primaryFinding([warn, block])).toBe(block);
+  });
+
+  it('falls back to the first finding when no finding blocks', () => {
+    expect(primaryFinding([warn])).toBe(warn);
+  });
+
+  it('gives undefined for an empty list', () => {
+    expect(primaryFinding([])).toBeUndefined();
+  });
+
+  it('gives the block reason as the PickupRefusedError message when the error text is missing', () => {
+    let caught: unknown;
+    try {
+      throwIfPolicyBlocked({ success: false, code: 'pickup_refused', reasons: [warn, block] }, 'fallback');
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as PickupRefusedError).message).toBe('block text');
+  });
+});
+
+describe('parsePolicyFindings', () => {
+  it('keeps the valid findings in order', () => {
+    const findings = [
+      { rule: 'overlap', mode: 'block', message: 'a' },
+      { rule: 'weekly_overtime', mode: 'warn', message: 'b' },
+    ];
+    expect(parsePolicyFindings(findings)).toEqual(findings);
+  });
+
+  it('deletes an entry with no rule, a bad mode, or no message', () => {
+    expect(
+      parsePolicyFindings([
+        { mode: 'block', message: 'a' },
+        { rule: 'overlap', mode: 'off', message: 'b' },
+        { rule: 'overlap', mode: 'block' },
+        null,
+        'overlap',
+        { rule: 'overlap', mode: 'block', message: 'kept' },
+      ]),
+    ).toEqual([{ rule: 'overlap', mode: 'block', message: 'kept' }]);
+  });
+
+  it('keeps a block finding with an unknown rule, so the client fails closed', () => {
+    const findings = [{ rule: 'availability_conflict', mode: 'block', message: 'Not available.' }];
+    expect(parsePolicyFindings(findings)).toEqual(findings);
+  });
+
+  it('gives an empty list for a value that is not an array', () => {
+    expect(parsePolicyFindings(null)).toEqual([]);
+    expect(parsePolicyFindings({ rule: 'overlap' })).toEqual([]);
+  });
+});
+
+describe('SHIFT_PROTECTION_DEFAULTS trade pickup modes', () => {
+  it('turns the position and overtime rules off', () => {
+    expect(SHIFT_PROTECTION_DEFAULTS.trade_position_mode).toBe('off');
+    expect(SHIFT_PROTECTION_DEFAULTS.trade_overtime_mode).toBe('off');
   });
 });

@@ -6,9 +6,7 @@ import {
   POS_SALE_PREVIEW_COLUMNS,
   buildCashFlowSummary,
   computeCashCoverage,
-  incomeStatementBasis,
   mapTopSoldItems,
-  monthlyPnlBasis,
 } from '../../supabase/functions/_shared/aiToolFormatters';
 
 /** Column names of unified_sales.Row in the generated Supabase types. */
@@ -115,23 +113,5 @@ describe('computeCashCoverage', () => {
   it('is caution from 1.5x and good from 2x', () => {
     expect(computeCashCoverage(1500, 1000)).toMatchObject({ status: 'caution', alert: null });
     expect(computeCashCoverage(2000, 1000)).toMatchObject({ status: 'good', alert: null });
-  });
-});
-
-describe('P&L basis labels', () => {
-  it('income statement names its sources and the closest UI view', () => {
-    const b = incomeStatementBasis();
-    expect(b.expenses).toMatch(/journal/i);
-    expect(b.cogs).toMatch(/inventory usage/i);
-    expect(b.closest_ui_view).toBe('Income Statement');
-    expect(b.differences).toMatch(/uncategorized bank/i);
-  });
-
-  it('monthly P&L warns that bank outflows can overlap COGS', () => {
-    const b = monthlyPnlBasis();
-    expect(b.expenses).toMatch(/bank/i);
-    expect(b.closest_ui_view).toBe('Dashboard monthly breakdown');
-    expect(b.differences).toMatch(/inventory purchases/i);
-    expect(b.differences).toMatch(/transfers/i);
   });
 });

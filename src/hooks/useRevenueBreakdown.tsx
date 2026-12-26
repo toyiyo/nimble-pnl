@@ -144,6 +144,46 @@ export function mergeCategorizedAdjustments(
   });
 }
 
+type LiabilityRole = 'sales_tax_payable' | 'tips_payable';
+
+interface LiabilityRoleRow {
+  role: string;
+  account: { id: string; account_code: string; account_name: string } | null;
+}
+
+const LIABILITY_FALLBACK_NAMES: Record<LiabilityRole, string> = {
+  sales_tax_payable: 'Sales tax owed',
+  tips_payable: 'Tips owed',
+};
+
+/**
+ * The account that the owner set for sales tax or tips. The account codes
+ * differ between charts, so this function never assumes a code.
+ */
+export function resolveLiabilityAccount(rows: LiabilityRoleRow[] | null, role: LiabilityRole) {
+  const account = rows?.find((row) => row.role === role)?.account;
+  return account
+    ? { id: account.id, code: account.account_code, name: account.account_name }
+    : { id: null, code: '', name: LIABILITY_FALLBACK_NAMES[role] };
+}
+
+/** The panel can show without the account names, so each failure gives null. */
+async function fetchLiabilityRoles(restaurantId: string): Promise<LiabilityRoleRow[] | null> {
+  try {
+    const { data, error } = await supabase
+      .from('ledger_account_roles')
+      .select('role, account:chart_of_accounts!ledger_account_roles_account_id_restaurant_id_fkey(id, account_code, account_name)')
+      .eq('restaurant_id', restaurantId)
+      .eq('qualifier', '')
+      .in('role', ['sales_tax_payable', 'tips_payable']);
+    if (error) throw error;
+    return data;
+  } catch (error) {
+    console.warn('Failed to fetch the sales tax and tip accounts:', error);
+    return null;
+  }
+}
+
 export function useRevenueBreakdown(
   restaurantId: string | null, 
   dateFrom: Date, 
@@ -319,11 +359,11 @@ export function useRevenueBreakdown(
           list: RevenueCategory[],
           adjustmentType: string,
           amountCents: number,
-          fallback: { code: string; name: string; subtype: string }
+          fallback: { id: string | null; code: string; name: string; subtype: string }
         ) => {
           if (list.length === 0 && amountCents > 0) {
             list.push({
-              account_id: `synthetic-${adjustmentType}`,
+              account_id: fallback.id ?? `synthetic-${adjustmentType}`,
               account_code: fallback.code,
               account_name: fallback.name,
               account_type: 'liability',
@@ -334,15 +374,19 @@ export function useRevenueBreakdown(
           }
         };
 
-        ensureCategory(taxCategories, 'tax', toC(passThroughMap.get('tax')?.total_amount || 0), {
-          code: '2100',
-          name: 'Sales Tax Payable',
+        const taxFromAdjustmentsC = toC(passThroughMap.get('tax')?.total_amount || 0);
+        const tipsFromAdjustmentsC = toC(passThroughMap.get('tip')?.total_amount || 0);
+        const needsLiabilityAccount =
+          (!hadCategorizedTax && taxFromAdjustmentsC > 0) || (!hadCategorizedTips && tipsFromAdjustmentsC > 0);
+        const liabilityRoles = needsLiabilityAccount ? await fetchLiabilityRoles(restaurantId) : null;
+
+        ensureCategory(taxCategories, 'tax', taxFromAdjustmentsC, {
+          ...resolveLiabilityAccount(liabilityRoles, 'sales_tax_payable'),
           subtype: 'sales_tax',
         });
 
-        ensureCategory(tipCategories, 'tip', toC(passThroughMap.get('tip')?.total_amount || 0), {
-          code: '2150',
-          name: 'Tips Payable',
+        ensureCategory(tipCategories, 'tip', tipsFromAdjustmentsC, {
+          ...resolveLiabilityAccount(liabilityRoles, 'tips_payable'),
           subtype: 'tips',
         });
 

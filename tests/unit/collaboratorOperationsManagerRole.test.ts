@@ -154,8 +154,8 @@ describe('collaborator_operations_manager isolation helpers', () => {
 });
 
 describe('COLLABORATOR_PRESETS', () => {
-  it('has 4 entries', () => {
-    expect(COLLABORATOR_PRESETS).toHaveLength(4);
+  it('has 5 entries', () => {
+    expect(COLLABORATOR_PRESETS).toHaveLength(5);
   });
 
   it('includes an Operations Manager preset with non-empty features', () => {

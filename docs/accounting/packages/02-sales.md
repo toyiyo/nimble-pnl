@@ -585,7 +585,7 @@ because a posted deposit reads the register rows.
 
 ## 9. Cash change, and orders that are paid on a different day
 
-Migration: `supabase/migrations/20261227020000_sales_day_change_and_deposits.sql`.
+Migration: `supabase/migrations/20261228010000_sales_day_change_and_deposits.sql`.
 Design: [2026-12-26-sales-posting-false-differences-design.md](../../superpowers/specs/2026-12-26-sales-posting-false-differences-design.md).
 All amounts in this section are invented.
 

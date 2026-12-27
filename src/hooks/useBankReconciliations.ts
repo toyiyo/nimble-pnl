@@ -200,6 +200,7 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
       void refresh(id);
       // The finish posts the interest and the fee, and marks the bank rows.
       void queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
       void queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
     },
     // The ledger can change during the work, so load the new difference.
@@ -227,6 +228,7 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
       toast.success('The reconciliation is undone');
       void refresh(id);
       void queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
       void queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
     },
     onError,
@@ -254,6 +256,7 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
     onSuccess: () => {
       toast.success('The old marks are cleared');
       void queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
     },
     onError,
     // An error can mean that the list changed after the preview.

@@ -3972,3 +3972,20 @@
 - **Mistake:** `claim_focus_sync_batch` and `claim_revel_sync_batch` used this form. With a nested loop semi join, the subquery runs again for each outer row. Each run skips the changed rows and returns the next due row. `p_limit = 1` claimed 5 of 5 rows.
 - **Correction:** Select the ids in `WITH picked AS MATERIALIZED (...)`, then `UPDATE ... FROM picked`.
 - **Rule:** Never put a `LIMIT` with a row lock inside `IN (...)`. To make the bad plan in pgTAP, also set `enable_sort` to `off`, and insert the oldest row first. Add a control that runs the old statement, so the test cannot pass with a safe plan.
+
+## Category: Expense match (React Query and search SQL)
+
+### [2026-12-26] A broad query key refreshes one query for each card
+- **Mistake:** A review fix added `invalidateQueries({ queryKey: ['pending-outflow-matches'] })` to the expense update. Each expense card has its own query with that key. One change of a note sent one RPC for each card on the page.
+- **Correction:** Commit 0656f280 refreshes only the query of the changed expense and the query of the full list.
+- **Rule:** Before you add a refresh of a key prefix, count the active queries under it. If each row has a query, limit the refresh to the changed id.
+
+### [2026-12-26] A failed refresh that keeps the old rows must say so
+- **Mistake:** A review fix changed `isError` to `isError && !data` to keep the rows. The dialog then showed an old category with no message, and the match stayed available.
+- **Correction:** The hook returns `refreshFailed`. The dialog shows a text and a "Try again" button, and the confirm button is off.
+- **Rule:** To keep rows after an error is good. To hide the error is not. Turn off an action that depends on fresh rows.
+
+### [2026-12-26] A `row_number()` before a `LIMIT` stops the top-N sort
+- **Mistake:** A cleanup moved a sort into `row_number() ... AS position`. The time of the search went from 85 ms to 190 ms with 20,000 lines.
+- **Correction:** The sort keys are now columns. The page and the final `SELECT` sort on them.
+- **Rule:** Measure an SQL function again after each cleanup, on an idle machine, against the version before it.

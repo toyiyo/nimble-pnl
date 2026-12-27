@@ -10,7 +10,8 @@ import { checkGateResult, checkMigration, evaluate } from '../../dev-tools/facto
 // feature on without proof.
 
 const NOW = new Date('2027-01-02T16:00:00Z');
-const DEMO = '11111111-1111-4111-8111-111111111111';
+/** The one id on the demo list of the gate. */
+const DEMO = '0a1812a5-33f8-4861-a9d1-801048712875';
 const FIRST = '22222222-2222-4222-8222-222222222222';
 const OTHER = '33333333-3333-4333-8333-333333333333';
 const MIGRATION = 'supabase/migrations/20270102000000_new.sql';
@@ -291,6 +292,25 @@ describe('evaluate: mode changes', () => {
     expect(result.problems[0]).toContain(gatePath('first'));
   });
 
+  it.each<Mode>(['on', 'record', 'off'])('fails %s for a demo restaurant that is not on the demo list', (mode) => {
+    const result = runMigration(modeChange(OTHER, mode), { base: { [RELEASE]: release(OTHER) } });
+    expect(result.problems).toHaveLength(1);
+    expect(result.problems[0]).toContain(RELEASE);
+    expect(result.problems[0]).toContain(OTHER);
+  });
+
+  it('fails a demo restaurant that is not on the demo list when it is also the first restaurant', () => {
+    const head = Object.fromEntries(
+      ['record', 'demo'].map((step) => [
+        gatePath(step),
+        JSON.stringify(gateResult(step, step === 'demo' ? { restaurant_id: OTHER } : {})),
+      ]),
+    );
+    const result = runMigration(modeChange(OTHER, 'on'), { base: { [RELEASE]: release(OTHER, OTHER) }, head });
+    expect(result.problems).toHaveLength(1);
+    expect(result.problems[0]).toContain(OTHER);
+  });
+
   it('fails the demo result in the file of the record step', () => {
     const head = { ...gateFiles('demo'), [gatePath('record')]: JSON.stringify(gateResult('demo')) };
     expect(runMigration(modeChange(FIRST, 'on'), { base, head }).ok).toBe(false);
@@ -317,8 +337,40 @@ describe('evaluate: release files', () => {
     expect(run([{ status: 'M', path: RELEASE }], { base, head }).problems).toEqual([]);
   });
 
-  it('passes a new release file', () => {
+  it('passes a new release file with a demo restaurant on the demo list', () => {
     expect(run([{ status: 'A', path: RELEASE }], { head: base }).problems).toEqual([]);
+  });
+
+  it.each<[string, Entry]>([
+    ['new', { status: 'A', path: RELEASE }],
+    ['renamed', { status: 'R', from: 'docs/a.json', path: RELEASE }],
+    ['copied', { status: 'C', from: 'docs/a.json', path: RELEASE }],
+  ])('fails a %s release file with a demo restaurant that is not on the demo list', (_name, entry) => {
+    const result = run([entry], { head: { [RELEASE]: release(OTHER) } });
+    expect(result.problems).toHaveLength(1);
+    expect(result.problems[0]).toContain(RELEASE);
+    expect(result.problems[0]).toContain(OTHER);
+  });
+
+  it.each<[string, Files]>([
+    ['no text that the gate can read', {}],
+    ['text that is not JSON', { [RELEASE]: '{' }],
+    ['no restaurants', { [RELEASE]: '{"feature":"punch_reminders"}' }],
+    ['no demo restaurant', { [RELEASE]: JSON.stringify({ restaurants: { first: FIRST } }) }],
+    ['a demo restaurant that is not a string', { [RELEASE]: JSON.stringify({ restaurants: { demo: [DEMO], first: FIRST } }) }],
+  ])('fails a new release file with %s', (_name, head) => {
+    const result = run([{ status: 'A', path: RELEASE }], { head });
+    expect(result.problems).toHaveLength(1);
+    expect(result.problems[0]).toContain(RELEASE);
+  });
+
+  it('passes a delete of a release file that the base does not have', () => {
+    expect(run([{ status: 'D', path: RELEASE }]).problems).toEqual([]);
+  });
+
+  it('passes a new file in the release folder that is not a release file', () => {
+    const readme = 'docs/factory/releases/README.md';
+    expect(run([{ status: 'A', path: readme }], { head: { [readme]: 'text' } }).problems).toEqual([]);
   });
 });
 

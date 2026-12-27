@@ -10,6 +10,7 @@
  *   2. Changes a protected path: this gate, money, access or payroll.
  *   3. Turns a feature on without the gate results that the step needs.
  *   4. Changes the demo or the first restaurant of a release.
+ *   5. Uses a demo restaurant that is not on the demo list of this file.
  *
  * The tool reads the PR head as data only. It does not run code from it.
  *
@@ -33,6 +34,13 @@ const USAGE = 'Usage: node dev-tools/factory-gate.mjs --base <ref> --head <ref>'
 const MIGRATIONS = 'supabase/migrations/';
 const RELEASES = 'docs/factory/releases/';
 const GATES = 'docs/factory/gates/';
+
+/**
+ * The restaurants that a release can use as its demo. The demo step needs no
+ * gate result, so a real restaurant must not be on this list. This file is a
+ * protected path: the owner decides each change.
+ */
+const DEMO_RESTAURANTS = ['0a1812a5-33f8-4861-a9d1-801048712875'];
 
 /** `**` matches directories, `*` matches in one path part. */
 const PROTECTED_PATHS = [
@@ -395,10 +403,19 @@ function stepsBefore(change, restaurants) {
   return null;
 }
 
+function checkDemoRestaurant(releasePath, demo) {
+  if (DEMO_RESTAURANTS.includes(demo)) return [];
+  return [`${releasePath}: the demo restaurant ${demo} is not on the demo list`];
+}
+
 function checkModeChange(change, { readBase, readHead, now }) {
-  if (change.mode !== 'on') return [];
   const releasePath = `${RELEASES}${change.feature}.json`;
   const restaurants = readRestaurants(readBase(releasePath));
+  if (restaurants && change.restaurantId === restaurants.demo) {
+    const problems = checkDemoRestaurant(releasePath, restaurants.demo);
+    if (problems.length > 0) return problems;
+  }
+  if (change.mode !== 'on') return [];
   if (!restaurants) return [`${releasePath}: the base has no release file with a demo and a first restaurant`];
   const steps = stepsBefore(change, restaurants);
   if (!steps) return [`${releasePath}: the base does not name the restaurant ${change.restaurantId}`];
@@ -447,13 +464,24 @@ function checkMigrationFile(file, context) {
   ];
 }
 
+/** The demo restaurant of a new release file must be on the demo list. */
+function checkNewReleaseFile(path, { readHead }) {
+  const demo = parseObject(readHead(path))?.restaurants?.demo;
+  if (!isString(demo)) return [`${path}: the gate cannot read the demo restaurant`];
+  return checkDemoRestaurant(path, demo);
+}
+
 /** A PR can change a release file, but not its demo or its first restaurant. */
-function checkReleaseFile(file, { readBase, readHead }) {
+function checkReleaseFile(file, context) {
+  const { readBase, readHead } = context;
   return touchedPaths(file)
     .filter((path) => path.startsWith(RELEASES))
     .flatMap((path) => {
       const baseText = readBase(path);
-      if (baseText === null) return [];
+      if (baseText === null) {
+        const isNew = path === file.path && file.status !== 'D' && path.endsWith('.json');
+        return isNew ? checkNewReleaseFile(path, context) : [];
+      }
       const base = readRestaurants(baseText);
       const head = readRestaurants(readHead(path));
       if (base && head && base.demo === head.demo && base.first === head.first) return [];

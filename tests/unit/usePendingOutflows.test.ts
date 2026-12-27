@@ -229,3 +229,23 @@ describe('usePendingOutflowMutations', () => {
     });
   });
 });
+
+describe('updatePendingOutflow', () => {
+  it('refreshes the matches of the changed expense, and not the matches of each card', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const matches = (id?: string) => ['pending-outflow-matches', 'rest-123', id];
+    const search = (id: string) => ['bank-transactions', 'rest-123', 'expense-match-lines', id, '', 50];
+    const keys = [matches('e1'), matches('e2'), matches(), search('e1'), search('e2')];
+    keys.forEach((key) => queryClient.setQueryData(key, []));
+    const single = vi.fn().mockResolvedValue({ data: { id: 'e1', restaurant_id: 'rest-123' }, error: null });
+    mockSupabase.from.mockReturnValue({ update: () => ({ eq: () => ({ select: () => ({ single }) }) }) });
+
+    const { result } = renderHook(() => usePendingOutflowMutations(), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        React.createElement(QueryClientProvider, { client: queryClient }, children),
+    });
+    await act(() => result.current.updatePendingOutflow.mutateAsync({ id: 'e1', input: { amount: 20 } }));
+
+    expect(keys.map((key) => queryClient.getQueryState(key)?.isInvalidated)).toEqual([true, false, true, true, false]);
+  });
+});

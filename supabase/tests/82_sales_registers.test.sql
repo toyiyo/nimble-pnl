@@ -68,8 +68,8 @@ SELECT set_config('request.jwt.claims', '{"sub":"82500000-0000-0000-0000-0000000
 SELECT save_sales_posting_settings('82500000-0000-0000-0000-0000000000a1', '2026-06-01', 0);
 
 -- Focus: the payment amount includes the tip. A void check does not count.
-INSERT INTO focus_orders (restaurant_id, business_date, focus_check_id, is_voided) VALUES
-  ('82500000-0000-0000-0000-0000000000a1', '2026-06-01', 'c1', false), ('82500000-0000-0000-0000-0000000000a1', '2026-06-01', 'c2', true);
+INSERT INTO focus_orders (restaurant_id, business_date, focus_check_id, is_voided, total) VALUES
+  ('82500000-0000-0000-0000-0000000000a1', '2026-06-01', 'c1', false, 35), ('82500000-0000-0000-0000-0000000000a1', '2026-06-01', 'c2', true, 99);
 INSERT INTO focus_payments (restaurant_id, business_date, focus_check_id, payment_key, name, amount, tip) VALUES
   ('82500000-0000-0000-0000-0000000000a1', '2026-06-01', 'c1', '1', 'Visa', 24, 4), ('82500000-0000-0000-0000-0000000000a1', '2026-06-01', 'c1', '2', '$10 Bill', 10, 0),
   ('82500000-0000-0000-0000-0000000000a1', '2026-06-01', 'c1', '3', 'Redeem Gift Crd', 5, 0), ('82500000-0000-0000-0000-0000000000a1', '2026-06-01', 'c2', '1', 'Visa', 99, 0);

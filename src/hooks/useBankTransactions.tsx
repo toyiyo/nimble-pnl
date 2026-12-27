@@ -378,43 +378,6 @@ export function useBankTransactions(
   };
 }
 
-export function useBankTransactionsWithRelations(restaurantId: string | null | undefined) {
-  return useQuery({
-    queryKey: ['bank-transactions', restaurantId],
-    queryFn: async () => {
-      if (!restaurantId) return [];
-
-      const { data, error } = await supabase
-        .from('bank_transactions')
-        .select(`
-          *,
-          connected_bank:connected_banks!inner(
-            id,
-            institution_name,
-            bank_account_balances(id, account_mask, account_name)
-          ),
-          chart_account:chart_of_accounts!category_id(
-            account_name,
-            account_type
-          ),
-          supplier:suppliers(
-            id,
-            name
-          )
-        `)
-        .eq('restaurant_id', restaurantId)
-        .order('transaction_date', { ascending: false })
-        .order('id', { ascending: false }) // Stable secondary sort
-        .limit(1000);
-
-      if (error) throw error;
-      return (data || []) as unknown as BankTransaction[];
-    },
-    enabled: !!restaurantId,
-    staleTime: 60000,
-  });
-}
-
 export function useCategorizeTransaction() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -462,6 +425,7 @@ export function useCategorizeTransaction() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
       queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
       void queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
       queryClient.invalidateQueries({ queryKey: ['pending-outflows'] });
@@ -508,6 +472,7 @@ export function useDeleteTransaction() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
       toast({
         title: "Transaction deleted",
         description: "The transaction has been permanently removed.",

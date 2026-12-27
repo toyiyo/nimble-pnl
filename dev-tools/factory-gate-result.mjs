@@ -7,13 +7,21 @@
  *   <file> is a JSON object with:
  *     - The columns of one row of a query in docs/factory/queries. The tool
  *       does not copy the column "candidates" or another field.
- *     - restaurant_id: the restaurant of the step demo or first. Leave it out
- *       for the steps replay and record, which read all restaurants.
+ *       The columns mode and restaurant_id show which rows the query read. The
+ *       tool compares them with the step:
+ *         replay  mode "replay"  restaurant_id null
+ *         record  mode "record"  restaurant_id null
+ *         demo    mode "on"      restaurant_id is an id
+ *         first   mode "on"      restaurant_id is an id
  *     - health_percent: the value of the health metric in Grafana, 0 to 100.
  *     - secrets_ok: true when each secret of the feature is in production.
  *
- * The tool writes docs/factory/gates/<key>/<step>.json, also when a check
- * fails. The file then shows the result, and the factory gate rejects it.
+ * When mode or restaurant_id is missing or not correct, the counts are of
+ * another step. The tool then writes no file.
+ *
+ * In all other conditions, the tool writes docs/factory/gates/<key>/<step>.json,
+ * also when a check fails. The file then shows the result, and the factory gate
+ * rejects it. The file does not have the mode.
  *
  * A replay reads data of the past, so it has no health metric. The tool writes
  * health_percent 0 and secrets_ok false in its file, and checks only the other
@@ -28,8 +36,14 @@ import { checkGateResult } from './factory-gate.mjs';
 import { chdirToRepoRoot, runCli } from './lint-git.mjs';
 
 const USAGE = 'Usage: node dev-tools/factory-gate-result.mjs --step <replay|record|demo|first> --counts <file> [--feature <key>]';
-const STEPS = ['replay', 'record', 'demo', 'first'];
-const RESTAURANT_STEPS = ['demo', 'first'];
+/** The mode of the counts of each step, and if they are of one restaurant. */
+const SOURCES = {
+  replay: { mode: 'replay', hasRestaurant: false },
+  record: { mode: 'record', hasRestaurant: false },
+  demo: { mode: 'on', hasRestaurant: true },
+  first: { mode: 'on', hasRestaurant: true },
+};
+const STEPS = Object.keys(SOURCES);
 const FEATURE_KEY = /^[a-z0-9_]+$/;
 
 /**
@@ -73,16 +87,27 @@ export function buildGateResult({ feature, step, restaurantId, counts, healthPer
   };
 }
 
+/** Find counts that are of another step. A missing value is also a problem. */
+function findSourceProblems(step, counts) {
+  const { mode, hasRestaurant } = SOURCES[step];
+  const problems = [];
+  if (counts.mode !== mode) {
+    problems.push(`mode must be "${mode}" for step ${step}, not ${JSON.stringify(counts.mode)}`);
+  }
+  const { restaurant_id: id } = counts;
+  if (hasRestaurant && (typeof id !== 'string' || id === '')) {
+    problems.push(`restaurant_id must be an id for step ${step}`);
+  }
+  if (!hasRestaurant && id !== null) problems.push(`restaurant_id must be null for step ${step}`);
+  return problems;
+}
+
 /**
  * Check the result as the factory gate does for the change that uses it. No
  * change uses a replay, so the tool checks its counts with the record rules.
  */
 function findProblems(result, now) {
-  const { feature, step, restaurant_id: restaurantId } = result;
-  const needsRestaurant = RESTAURANT_STEPS.includes(step);
-  if (needsRestaurant && restaurantId === null) return [`restaurant_id must be an id for step ${step}`];
-  if (!needsRestaurant && restaurantId !== null) return [`restaurant_id must be null for step ${step}`];
-
+  const { feature, step } = result;
   const judged = step === 'replay' ? { ...result, step: 'record', health_percent: 100, secrets_ok: true } : result;
   // The gate needs the step `first` to turn on all restaurants (null). It needs
   // `record` and `demo` to turn on one restaurant, and does not read its id here.
@@ -116,12 +141,19 @@ export function main(argv) {
     return 2;
   }
   const { step, feature, counts } = options;
+  const sourceProblems = findSourceProblems(step, counts);
+  if (sourceProblems.length > 0) {
+    for (const problem of sourceProblems) console.error(problem);
+    console.log(`step ${step}: fail, no file written`);
+    return 1;
+  }
+
   const now = new Date();
   const isReplay = step === 'replay';
   const result = buildGateResult({
     feature,
     step,
-    restaurantId: counts.restaurant_id ?? null,
+    restaurantId: counts.restaurant_id,
     counts,
     healthPercent: isReplay ? 0 : counts.health_percent,
     secretsOk: isReplay ? false : counts.secrets_ok,

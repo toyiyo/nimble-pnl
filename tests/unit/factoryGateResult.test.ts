@@ -15,8 +15,10 @@ const FIELDS = [
   'not_known', 'no_channel', 'max_rows_in_run', 'health_percent', 'secrets_ok',
 ];
 
-/** One row of the gate query. */
+/** One row of the gate query for the step record. */
 const row = {
+  mode: 'record',
+  restaurant_id: null,
   window_start: '2027-01-01T15:00:00Z',
   window_end: '2027-01-02T15:00:00Z',
   records: 12,
@@ -64,6 +66,13 @@ describe('the command', () => {
   });
   afterAll(() => rmSync(repo, { recursive: true, force: true }));
 
+  /** Counts that are good for the step. */
+  const goodFor = (step: string) => {
+    if (step === 'replay') return { ...good, mode: 'replay' };
+    if (step === 'record') return good;
+    return { ...good, mode: 'on', restaurant_id: step === 'demo' ? DEMO : FIRST };
+  };
+
   function runCommand(step: string, counts: unknown, extra: string[] = []) {
     writeFileSync(path.join(repo, 'counts.json'), JSON.stringify(counts));
     const args = [script, '--step', step, '--counts', 'counts.json', ...extra];
@@ -86,7 +95,12 @@ describe('the command', () => {
 
   it.each([
     ['record', { ...good, restaurant_id: FIRST }, 'restaurant_id must be null for step record'],
-    ['first', good, 'restaurant_id must be an id for step first'],
+    ['demo', { ...good, mode: 'on' }, 'restaurant_id must be an id for step demo'],
+    ['first', { ...good, mode: 'on' }, 'restaurant_id must be an id for step first'],
+    ['record', { ...good, mode: undefined }, 'mode must be "record" for step record, not undefined'],
+    ['record', { ...good, restaurant_id: undefined }, 'restaurant_id must be null for step record'],
+    ['replay', { ...good, mode: 'replay', restaurant_id: undefined }, 'restaurant_id must be null for step replay'],
+    ['replay', { ...good, mode: 'replay', restaurant_id: FIRST }, 'restaurant_id must be null for step replay'],
     ['record', { ...good, health_percent: undefined }, 'health_percent is missing or has the wrong type'],
   ])('exits 1 for a bad input of step %s', (step, counts, problem) => {
     const { status, text } = runCommand(step, counts);
@@ -95,12 +109,31 @@ describe('the command', () => {
   });
 
   it('accepts the demo and the first step with their restaurant', () => {
-    expect(runCommand('demo', { ...good, records: 3, restaurant_id: DEMO })).toMatchObject({ status: 0 });
-    expect(runCommand('first', { ...good, restaurant_id: FIRST })).toMatchObject({ status: 0 });
+    expect(runCommand('demo', { ...goodFor('demo'), records: 3 })).toMatchObject({ status: 0 });
+    expect(runCommand('first', goodFor('first'))).toMatchObject({ status: 0 });
+    expect(Object.keys(JSON.parse(readFileSync(output('first'), 'utf8')))).toEqual(FIELDS);
+  });
+
+  it.each([
+    ['record', 'replay'], ['record', 'demo'], ['record', 'first'],
+    ['replay', 'record'], ['replay', 'demo'], ['replay', 'first'],
+    ['demo', 'record'], ['demo', 'replay'], ['first', 'record'], ['first', 'replay'],
+  ])('exits 1 when the counts of step %s are given for step %s', (source, step) => {
+    const { status, text } = runCommand(step, goodFor(source));
+    expect(status).toBe(1);
+    expect(text).toContain(`for step ${step}`);
+  });
+
+  it('writes no file for the wrong mode when the restaurant is correct', () => {
+    rmSync(output('first'), { force: true });
+    const { status, text } = runCommand('first', { ...good, restaurant_id: FIRST });
+    expect(status).toBe(1);
+    expect(existsSync(output('first'))).toBe(false);
+    expect(text).toContain('mode must be "on" for step first, not "record"');
   });
 
   it('writes a replay file with no health proof, and the gate accepts the file', () => {
-    const { health_percent: _health, secrets_ok: _secrets, ...counts } = good;
+    const { health_percent: _health, secrets_ok: _secrets, ...counts } = goodFor('replay');
     expect(runCommand('replay', counts)).toMatchObject({ status: 0 });
     const text = readFileSync(output('replay'), 'utf8');
     expect(JSON.parse(text)).toMatchObject({ step: 'replay', health_percent: 0, secrets_ok: false });
@@ -116,7 +149,7 @@ describe('the command', () => {
   });
 
   it('exits 1 for a replay with a wrong reminder', () => {
-    expect(runCommand('replay', { ...good, wrong: 1 })).toMatchObject({ status: 1 });
+    expect(runCommand('replay', { ...goodFor('replay'), wrong: 1 }).text).toContain('wrong is 1, not 0');
   });
 
   it.each([

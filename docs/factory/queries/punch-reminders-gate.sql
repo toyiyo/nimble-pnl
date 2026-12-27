@@ -17,8 +17,11 @@
 -- In a plain SQL tool: write the values in place of $1, $2, $3 and $4, for
 -- example '2027-01-01T15:00:00Z', '2027-01-02T15:00:00Z', NULL and 'record'.
 --
+-- MODE: the output has the values of $4 and $3 as mode and restaurant_id.
+-- dev-tools/factory-gate-result.mjs compares them with the step.
+--
 -- WRONG and NOT KNOWN: see the top of punch-reminders-replay.sql. The time "at"
--- is claimed_at here. Keep the condition the same in the two files.
+-- is claimed_at here. The CTE "verdict" is the same text in the two files.
 -- A kiosk can send its queue some hours later. Run the query again after a
 -- kiosk was offline.
 --
@@ -31,7 +34,7 @@ WITH params AS (
 ),
 reminder AS (
   SELECT m.restaurant_id, m.shift_id, m.employee_id, m.kind, m.due_at, m.outcome,
-         m.claimed_at AS at, s.start_time
+         m.claimed_at AS at, s.start_time, s.end_time
   FROM params w
   JOIN public.punch_reminders m
     ON m.claimed_at >= w.window_start
@@ -41,32 +44,107 @@ reminder AS (
   JOIN public.shifts s ON s.id = m.shift_id
 ),
 verdict AS (
-  SELECT m.*, p.id AS punch_id, p.punch_time, p.created_at AS punch_created_at,
-         CASE WHEN p.id IS NULL THEN 'correct' WHEN p.is_offline THEN 'wrong' ELSE 'not_known' END AS verdict
+  SELECT m.*, p.id AS punch_id, p.punch_time, p.created_at AS punch_created_at, a.verdict
   FROM reminder m
+  CROSS JOIN LATERAL (
+    -- The punch conditions of the rule, two times for each reminder: with the
+    -- late offline punches, and with all late punches.
+    SELECT CASE
+             WHEN bool_or(t.has_late_offline AND NOT t.sends) FILTER (WHERE k.source = 'offline') THEN 'wrong'
+             WHEN bool_or(NOT t.sends) THEN 'not_known'
+             ELSE 'correct'
+           END AS verdict
+    FROM (VALUES ('offline'), ('all')) AS k(source)
+    CROSS JOIN LATERAL (
+      SELECT max(i.punch_time) FILTER (WHERE i.punch_type = 'clock_in') AS last_clock_in,
+             COALESCE(bool_or(i.created_at > m.at), false) AS has_late_offline
+      FROM public.time_punches i
+      WHERE i.employee_id = m.employee_id
+        AND i.restaurant_id = m.restaurant_id
+        AND (i.created_at <= m.at OR (i.punch_time <= m.at AND (
+              k.source = 'all' OR (i.notes = 'Queued offline (kiosk)' AND i.modified_by IS NULL))))
+    ) ci
+    CROSS JOIN LATERAL (
+      -- The first clock-out after the last clock-in.
+      SELECT min(o.punch_time) AS clock_out
+      FROM public.time_punches o
+      WHERE o.employee_id = m.employee_id
+        AND o.restaurant_id = m.restaurant_id
+        AND o.punch_type = 'clock_out'
+        AND o.punch_time >= ci.last_clock_in
+        AND (o.created_at <= m.at OR (o.punch_time <= m.at AND (
+              k.source = 'all' OR (o.notes = 'Queued offline (kiosk)' AND o.modified_by IS NULL))))
+    ) co
+    CROSS JOIN LATERAL (
+      SELECT ci.last_clock_in IS NOT NULL AND co.clock_out IS NULL AS is_open
+    ) op
+    CROSS JOIN LATERAL (
+      SELECT op.is_open AND EXISTS (
+        SELECT 1 FROM public.shifts a
+        WHERE a.employee_id = m.employee_id
+          AND a.restaurant_id = m.restaurant_id
+          AND a.is_published
+          AND a.status <> 'cancelled'
+          AND a.end_time > ci.last_clock_in + interval '15 minutes'
+          AND a.end_time < m.start_time - interval '60 minutes'
+          AND NOT EXISTS (
+            SELECT 1 FROM public.shifts b
+            WHERE b.employee_id = a.employee_id
+              AND b.restaurant_id = a.restaurant_id
+              AND b.is_published
+              AND b.status <> 'cancelled'
+              AND b.start_time <= a.end_time + interval '60 minutes'
+              AND b.end_time > a.end_time
+          )
+      ) AS has_old_open_punch
+    ) old
+    CROSS JOIN LATERAL (
+      SELECT ci.has_late_offline,
+             CASE WHEN m.kind = 'clock_out_employee' THEN
+               op.is_open
+               AND NOT old.has_old_open_punch
+               AND ci.last_clock_in > m.at - interval '16 hours'
+               AND ci.last_clock_in < m.end_time - interval '15 minutes'
+             ELSE
+               NOT (op.is_open AND NOT old.has_old_open_punch
+                    AND ci.last_clock_in > m.at - interval '16 hours')
+               AND NOT COALESCE(
+                 ci.last_clock_in >= m.start_time - interval '2 hours'
+                 AND NOT old.has_old_open_punch
+                 AND NOT (
+                   EXISTS (
+                     SELECT 1 FROM public.shifts q
+                     WHERE q.employee_id = m.employee_id
+                       AND q.restaurant_id = m.restaurant_id
+                       AND q.is_published
+                       AND q.status <> 'cancelled'
+                       AND q.end_time <= m.start_time
+                       AND q.end_time > ci.last_clock_in + interval '15 minutes'
+                   )
+                   AND COALESCE(co.clock_out <= m.start_time, false)
+                 ), false)
+             END AS sends
+    ) t
+  ) a
+  -- The punch to look at: first the late punches that agree with the verdict,
+  -- then a punch of the type that the reminder asks for, then the latest one.
   LEFT JOIN LATERAL (
-    SELECT i.id, i.punch_time, i.created_at,
-           i.notes IS NOT DISTINCT FROM 'Queued offline (kiosk)' AND i.modified_by IS NULL AS is_offline
+    SELECT i.id, i.punch_time, i.created_at
     FROM public.time_punches i
-    WHERE i.employee_id = m.employee_id
+    WHERE a.verdict <> 'correct'
+      AND i.employee_id = m.employee_id
       AND i.restaurant_id = m.restaurant_id
       AND i.created_at > m.at
       AND i.punch_time > m.at - interval '16 hours'
       AND i.punch_time <= m.at
-      AND i.punch_type = CASE WHEN m.kind = 'clock_out_employee' THEN 'clock_out' ELSE 'clock_in' END
-      AND NOT EXISTS (
-        SELECT 1 FROM public.time_punches o
-        WHERE o.employee_id = i.employee_id
-          AND o.restaurant_id = i.restaurant_id
-          AND o.punch_type = CASE WHEN m.kind = 'clock_out_employee' THEN 'clock_in' ELSE 'clock_out' END
-          AND o.punch_time >= i.punch_time
-          AND o.punch_time <= CASE WHEN m.kind = 'clock_out_employee' THEN m.at ELSE m.start_time END
-      )
-    ORDER BY is_offline DESC, i.punch_time DESC, i.id
+    ORDER BY (i.notes IS NOT DISTINCT FROM 'Queued offline (kiosk)' AND i.modified_by IS NULL) = (a.verdict = 'wrong') DESC,
+             i.punch_type = CASE WHEN m.kind = 'clock_out_employee' THEN 'clock_out' ELSE 'clock_in' END DESC,
+             i.punch_time DESC, i.id
     LIMIT 1
   ) p ON true
 )
-SELECT to_char(w.window_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS window_start,
+SELECT w.mode, w.restaurant_id,
+       to_char(w.window_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS window_start,
        to_char(w.window_end AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS window_end,
        (SELECT count(*) FROM verdict)::int AS records,
        (SELECT count(*) FROM verdict v WHERE v.verdict = 'wrong')::int AS wrong,

@@ -735,6 +735,7 @@ describe('evaluate: protected paths', () => {
     'dev-tools/factory-gate-result.mjs',
     'dev-tools/lib/sql-statements.mjs',
     'dev-tools/lint-git.mjs',
+    'docs/factory/queries/punch-reminders-gate.sql',
     '.claude/skills/factory/SKILL.md',
     '.claude/skills/factory',
     '.claude/settings.json',
@@ -778,6 +779,7 @@ describe('evaluate: protected paths', () => {
     const files = [
       { status: 'M', path: 'docs/ARCHITECTURE.md' },
       { status: 'A', path: 'docs/.github/workflows/a.md' },
+      { status: 'M', path: 'docs/factory/README.md' },
     ];
     expect(run(files)).toEqual({ ok: true, problems: [] });
   });

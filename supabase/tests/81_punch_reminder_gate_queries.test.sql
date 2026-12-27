@@ -13,7 +13,7 @@
 \set gate_sql `cat "$(git rev-parse --show-toplevel)/docs/factory/queries/punch-reminders-gate.sql"`
 
 BEGIN;
-SELECT plan(35);
+SELECT plan(46);
 
 SET LOCAL role TO postgres;
 
@@ -44,7 +44,7 @@ INSERT INTO restaurants (id, name, timezone) VALUES
 INSERT INTO employees (id, restaurant_id, name, email, position, is_active, status)
 SELECT pg_temp.emp(n), pg_temp.rst(CASE WHEN n IN (12, 13) THEN 2 WHEN n IN (14, 15) THEN 3 ELSE 1 END), 'Worker ' || n,
        CASE WHEN n <> 6 THEN 'w' || n || '-81@example.test' END, 'Server', true, 'active'
-FROM generate_series(1, 15) AS n;
+FROM generate_series(1, 19) AS n;
 
 -- Employees 1 to 7: a shift from 15:00 to 21:00 UTC (10:00 to 16:00 Chicago).
 INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, status, is_published)
@@ -55,6 +55,8 @@ FROM generate_series(1, 7) AS n;
 -- 8 to 11: a shift from 09:00 to 15:00 UTC. 8 has a second shift with the same
 -- start. 11 has an old shift and an open punch from it.
 -- 12 to 15: the zone gives the date of the time off.
+-- 16 to 19: an offline punch pair near the start or the end of a shift. 18 and
+-- 19 have an earlier shift.
 INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, position, status, is_published) VALUES
   (pg_temp.shf(8),  pg_temp.rst(1), pg_temp.emp(8),  '2026-07-15 15:00+00', '2026-07-15 21:00+00', 'Server', 'scheduled', true),
   (pg_temp.shf(88), pg_temp.rst(1), pg_temp.emp(8),  '2026-07-15 15:00+00', '2026-07-15 22:00+00', 'Server', 'scheduled', true),
@@ -65,7 +67,13 @@ INSERT INTO shifts (id, restaurant_id, employee_id, start_time, end_time, positi
   (pg_temp.shf(12), pg_temp.rst(2), pg_temp.emp(12), '2026-07-16 03:00+00', '2026-07-16 08:00+00', 'Server', 'scheduled', true),
   (pg_temp.shf(13), pg_temp.rst(2), pg_temp.emp(13), '2026-07-16 03:00+00', '2026-07-16 08:00+00', 'Server', 'scheduled', true),
   (pg_temp.shf(14), pg_temp.rst(3), pg_temp.emp(14), '2026-07-15 15:00+00', '2026-07-15 21:00+00', 'Server', 'scheduled', true),
-  (pg_temp.shf(15), pg_temp.rst(3), pg_temp.emp(15), '2026-07-15 15:00+00', '2026-07-15 21:00+00', 'Server', 'scheduled', true);
+  (pg_temp.shf(15), pg_temp.rst(3), pg_temp.emp(15), '2026-07-15 15:00+00', '2026-07-15 21:00+00', 'Server', 'scheduled', true),
+  (pg_temp.shf(16), pg_temp.rst(1), pg_temp.emp(16), '2026-07-15 15:00+00', '2026-07-15 21:00+00', 'Server', 'scheduled', true),
+  (pg_temp.shf(17), pg_temp.rst(1), pg_temp.emp(17), '2026-07-15 09:00+00', '2026-07-15 15:00+00', 'Server', 'scheduled', true),
+  (pg_temp.shf(18), pg_temp.rst(1), pg_temp.emp(18), '2026-07-15 15:00+00', '2026-07-15 21:00+00', 'Server', 'scheduled', true),
+  (pg_temp.shf(98), pg_temp.rst(1), pg_temp.emp(18), '2026-07-15 10:00+00', '2026-07-15 14:50+00', 'Server', 'scheduled', true),
+  (pg_temp.shf(19), pg_temp.rst(1), pg_temp.emp(19), '2026-07-15 15:00+00', '2026-07-15 21:00+00', 'Server', 'scheduled', true),
+  (pg_temp.shf(99), pg_temp.rst(1), pg_temp.emp(19), '2026-07-15 10:00+00', '2026-07-15 14:50+00', 'Server', 'scheduled', true);
 
 INSERT INTO time_off_requests (restaurant_id, employee_id, start_date, end_date, status) VALUES
   (pg_temp.rst(2), pg_temp.emp(12), '2026-07-15', '2026-07-15', 'approved'),
@@ -104,6 +112,21 @@ SELECT pg_temp.punch(10, 'clock_out', '2026-07-15 12:00+00', '2026-07-15 15:40+0
 SELECT pg_temp.punch(10, 'clock_in',  '2026-07-15 12:30+00', '2026-07-15 15:40+00', 'Queued offline (kiosk)');
 -- 11: an open punch from the old shift.
 SELECT pg_temp.punch(11, 'clock_in', '2026-07-15 05:00+00', '2026-07-15 05:00+00', 'Kiosk PIN punch');
+-- 16: an offline pair in the 2 hours before the start, with no earlier shift.
+-- The rule accepts such a clock-in, so it sends no reminder.
+SELECT pg_temp.punch(16, 'clock_in',  '2026-07-15 13:30+00', '2026-07-15 15:30+00', 'Queued offline (kiosk)');
+SELECT pg_temp.punch(16, 'clock_out', '2026-07-15 14:50+00', '2026-07-15 15:30+00', 'Queued offline (kiosk)');
+-- 17: an offline clock-out at the end, and a clock-in for a later period.
+SELECT pg_temp.punch(17, 'clock_in',  '2026-07-15 09:00+00', '2026-07-15 09:00+00', 'Kiosk PIN punch');
+SELECT pg_temp.punch(17, 'clock_out', '2026-07-15 15:00+00', '2026-07-15 15:40+00', 'Queued offline (kiosk)');
+SELECT pg_temp.punch(17, 'clock_in',  '2026-07-15 15:05+00', '2026-07-15 15:40+00', 'Queued offline (kiosk)');
+-- 18: the same pair as 16, but it is the end of an earlier shift.
+SELECT pg_temp.punch(18, 'clock_in',  '2026-07-15 13:30+00', '2026-07-15 15:30+00', 'Queued offline (kiosk)');
+SELECT pg_temp.punch(18, 'clock_out', '2026-07-15 14:50+00', '2026-07-15 15:30+00', 'Queued offline (kiosk)');
+-- 19: the same as 18, but the clock-out is after the start. The person worked
+-- the two shifts in a row.
+SELECT pg_temp.punch(19, 'clock_in',  '2026-07-15 13:30+00', '2026-07-15 15:30+00', 'Queued offline (kiosk)');
+SELECT pg_temp.punch(19, 'clock_out', '2026-07-15 15:03+00', '2026-07-15 15:30+00', 'Queued offline (kiosk)');
 
 -- ===== Replay: the same rows as the rule =====
 CREATE FUNCTION pg_temp.due(p_at timestamptz) RETURNS TABLE (restaurant_id uuid, shift_id uuid, employee_id uuid, kind text, due_at timestamptz)
@@ -162,17 +185,28 @@ SELECT is(pg_temp.verdict((SELECT candidates FROM replay_all), 5, 'clock_in_empl
   'an offline punch pair of an earlier period does not count as wrong');
 SELECT is(pg_temp.verdict((SELECT candidates FROM replay_all), 10, 'clock_out_employee'), 'correct',
   'an offline break pair does not count as wrong');
--- 1 and 9: the employee kinds, and the manager kind of 1.
-SELECT is((SELECT wrong FROM replay_all), 3, 'replay counts the wrong reminders');
+SELECT is(pg_temp.verdict((SELECT candidates FROM replay_all), 16, 'clock_in_employee'), 'wrong',
+  'an offline pair in the 2 hours before the start, with no earlier shift, counts as wrong');
+SELECT is(pg_temp.verdict((SELECT candidates FROM replay_all), 17, 'clock_out_employee'), 'wrong',
+  'an offline clock-out counts as wrong when a clock-in for a later period follows it');
+SELECT is((SELECT r ->> 'verdict' FROM jsonb_array_elements((SELECT candidates FROM replay_all)) r
+           WHERE r ->> 'shift_id' = pg_temp.shf(18)::text AND r ->> 'kind' = 'clock_in_employee'), 'correct',
+  'an offline pair of an earlier shift does not count as wrong');
+SELECT is((SELECT r ->> 'verdict' FROM jsonb_array_elements((SELECT candidates FROM replay_all)) r
+           WHERE r ->> 'shift_id' = pg_temp.shf(19)::text AND r ->> 'kind' = 'clock_in_employee'), 'wrong',
+  'an offline pair of an earlier shift counts as wrong when its clock-out is after the start');
+-- The employee kinds of 1, 9, 16, 17 and 19, and the manager kind of 1, 16 and 19.
+SELECT is((SELECT wrong FROM replay_all), 8, 'replay counts the wrong reminders');
 SELECT is((SELECT not_known FROM replay_all), 4, 'replay counts the not known reminders');
 SELECT is((SELECT no_channel FROM replay_all), 1, 'replay counts an employee with no email and no account');
 SELECT is((SELECT max_rows_in_run FROM replay_all),
   (SELECT max(n)::int FROM (SELECT count(*) AS n FROM jsonb_array_elements((SELECT candidates FROM replay_all)) r
      GROUP BY r ->> 'restaurant_id', r ->> 'reminder_at') runs),
   'replay gives the largest run of one restaurant');
-SELECT is((SELECT jsonb_array_length(candidates) FROM replay_review), 7, 'the review list has only wrong and not known reminders');
+SELECT is((SELECT jsonb_array_length(candidates) FROM replay_review), 12, 'the review list has only wrong and not known reminders');
 SELECT is((SELECT window_start || ' ' || window_end FROM replay_review), '2026-07-15T09:00:00Z 2026-07-16T09:00:00Z',
   'replay gives the window as ISO times');
+SELECT is((SELECT ARRAY[mode, restaurant_id::text] FROM replay_review), ARRAY['replay', NULL], 'replay gives its own mode and no restaurant');
 SELECT ok((SELECT candidates::text !~* 'worker|@|gate (one|two|three)' FROM replay_all), 'the list has no name and no email');
 
 -- ===== Gate =====
@@ -197,7 +231,10 @@ FROM generate_series(101, 121) AS n;
 SELECT pg_temp.ledger(1, 'clock_in_employee', 'record', '2026-07-15 15:10:01+00', 'recorded');
 SELECT pg_temp.ledger(2, 'clock_in_employee', 'record', '2026-07-15 15:15:01+00', 'recorded');
 SELECT pg_temp.ledger(9, 'clock_out_employee', 'record', '2026-07-15 15:20:01+00', 'recorded');
--- 4: a manager changed the punch. 7: the punch arrived before the reminder.
+SELECT pg_temp.ledger(16, 'clock_in_employee', 'record', '2026-07-15 15:10:01+00', 'recorded');
+SELECT pg_temp.ledger(17, 'clock_out_employee', 'record', '2026-07-15 15:10:01+00', 'recorded');
+-- 4: a manager changed the punch. 7: the punch arrived before the reminder, so
+-- the rule does not send this reminder on the present data.
 SELECT pg_temp.ledger(4, 'clock_in_employee', 'record', '2026-07-15 15:20:01+00', 'recorded');
 SELECT pg_temp.ledger(7, 'clock_in_employee', 'record', '2026-07-15 15:20:01+00', 'recorded');
 SELECT pg_temp.ledger(10, 'clock_out_employee', 'record', '2026-07-15 15:20:01+00', 'recorded');
@@ -209,20 +246,33 @@ CREATE TEMP TABLE gate_record AS EXECUTE gate('2026-07-15 15:00+00', '2026-07-16
 CREATE TEMP TABLE gate_on AS EXECUTE gate('2026-07-15 15:00+00', '2026-07-16 15:00+00', pg_temp.rst(1), 'on');
 CREATE TEMP TABLE gate_empty AS EXECUTE gate('2026-07-14 15:00+00', '2026-07-15 15:00+00', NULL, 'record');
 
-SELECT is((SELECT records FROM gate_record), 27, 'the gate counts the rows of the mode');
+SELECT is((SELECT records FROM gate_record), 29, 'the gate counts the rows of the mode');
 SELECT is((SELECT max_rows_in_run FROM gate_record), 21, '21 rows in one 5 minute run gives max_rows_in_run 21');
-SELECT is((SELECT wrong FROM gate_record), 2, 'the gate counts an offline punch before the reminder as wrong');
+SELECT is((SELECT wrong FROM gate_record), 4, 'the gate counts an offline punch before the reminder as wrong');
 SELECT is(pg_temp.verdict((SELECT candidates FROM gate_record), 10, 'clock_out_employee'), NULL,
   'the gate does not count an offline break pair as wrong');
-SELECT is((SELECT not_known FROM gate_record), 2, 'the gate counts a manager entry and a manager change as not known');
+SELECT is(pg_temp.verdict((SELECT candidates FROM gate_record), 16, 'clock_in_employee'), 'wrong',
+  'the gate counts an offline pair in the 2 hours before the start as wrong');
+SELECT is(pg_temp.verdict((SELECT candidates FROM gate_record), 17, 'clock_out_employee'), 'wrong',
+  'the gate counts an offline clock-out before a later clock-in as wrong');
+SELECT is(pg_temp.verdict((SELECT candidates FROM gate_record), 7, 'clock_in_employee'), 'not_known',
+  'the gate does not hide a reminder that the rule does not send on the present data');
+SELECT is((SELECT not_known FROM gate_record), 3, 'the gate counts a manager entry, a manager change and changed data as not known');
 SELECT is(pg_temp.verdict((SELECT candidates FROM gate_record), 1, 'clock_in_employee'), 'wrong', 'the gate lists the wrong reminder');
-SELECT is((SELECT jsonb_array_length(candidates) FROM gate_record), 4, 'the gate lists only wrong and not known reminders');
+SELECT is((SELECT jsonb_array_length(candidates) FROM gate_record), 7, 'the gate lists only wrong and not known reminders');
 SELECT is((SELECT no_channel FROM gate_on), 1, 'no_channel rows are counted');
 SELECT is((SELECT records FROM gate_on), 2, 'the gate counts the rows of one restaurant');
 SELECT is((SELECT window_start || ' ' || window_end FROM gate_on), '2026-07-15T15:00:00Z 2026-07-16T15:00:00Z',
   'the gate gives the window as ISO times');
 SELECT is((SELECT records + wrong + not_known + no_channel + max_rows_in_run FROM gate_empty), 0, 'a window with no rows gives 0 for each count');
 SELECT is((SELECT candidates FROM gate_empty), '[]'::jsonb, 'a window with no rows gives an empty list');
+
+SELECT is((SELECT ARRAY[mode, restaurant_id::text] FROM gate_record), ARRAY['record', NULL], 'the gate gives the mode, and no restaurant for all restaurants');
+SELECT is((SELECT ARRAY[mode, restaurant_id::text] FROM gate_on), ARRAY['on', pg_temp.rst(1)::text], 'the gate gives the mode and the restaurant');
+
+-- ===== The two files =====
+SELECT is(substring(:'gate_sql' FROM '\nverdict AS \(.*?\n\)\n'), substring(:'replay_sql' FROM '\nverdict AS \(.*?\n\)\n'),
+  'the verdict is the same text in the two query files');
 
 SELECT * FROM finish();
 ROLLBACK;

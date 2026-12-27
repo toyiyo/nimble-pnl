@@ -64,6 +64,7 @@ const PROTECTED_PATHS = [
   'dev-tools/lib/postgres-function-names.mjs',
   'dev-tools/lib/sql-statements.mjs',
   'dev-tools/lint-git.mjs',
+  'docs/factory/queries/**',
   '.claude/skills/factory/**',
   '.claude/settings*.json',
   '**/.gitattributes',

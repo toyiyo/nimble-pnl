@@ -1,8 +1,10 @@
 import { Link } from 'react-router-dom';
 
+import { HELP_TEXT, OUTLINE_BUTTON } from '@/components/sales-posting/styles';
 import { Button } from '@/components/ui/button';
 import type { useCardDepositsToCheck, useDepositsCategorizedAsSales } from '@/hooks/useSalesPosting';
 import { formatDateOnly } from '@/lib/dateOnly';
+import { isBeforeStartDeposit } from '@/lib/salesPostingSetup';
 import { DEPOSIT_STATUS_LABELS, depositReasonLabel } from '@/lib/salesPostingUi';
 import { formatCurrency } from '@/lib/utils';
 
@@ -26,7 +28,7 @@ function MoreRows({ rows }: Readonly<{ rows: { total_count: number }[] }>) {
   const total = rows[0]?.total_count ?? 0;
   if (total <= rows.length) return null;
   return (
-    <p role="status" className="text-[13px] text-muted-foreground">
+    <p role="status" className={HELP_TEXT}>
       This list shows the newest {rows.length} of {total} deposits.
     </p>
   );
@@ -44,8 +46,6 @@ function amountsOf(row: CheckRow): string | null {
 
 type DepositsToCheckProps = Pick<DepositsTabProps, 'canEdit' | 'isPosting' | 'onPost' | 'onConfirmMatch'> & { rows: CheckRow[] };
 
-const ACTION_CLASS = 'h-9 px-4 rounded-lg text-[13px] font-medium';
-
 type CheckActionProps = Pick<DepositsTabProps, 'isPosting' | 'onPost' | 'onConfirmMatch'> & { row: CheckRow };
 
 /** The database gives one action for each row, so each deposit that waits has a next step. */
@@ -55,7 +55,7 @@ function CheckAction({ row, isPosting, onPost, onConfirmMatch }: Readonly<CheckA
     return (
       <Button
         variant="outline"
-        className={ACTION_CLASS}
+        className={OUTLINE_BUTTON}
         disabled={isPosting}
         onClick={() => onPost([row.bank_transaction_id])}
         aria-label={`Post ${name} as a card payout`}
@@ -68,7 +68,7 @@ function CheckAction({ row, isPosting, onPost, onConfirmMatch }: Readonly<CheckA
     return (
       <Button
         variant="outline"
-        className={ACTION_CLASS}
+        className={OUTLINE_BUTTON}
         disabled={isPosting}
         onClick={() => onConfirmMatch(row.bank_transaction_id)}
         aria-label={`Confirm the match of ${name}`}
@@ -78,7 +78,7 @@ function CheckAction({ row, isPosting, onPost, onConfirmMatch }: Readonly<CheckA
     );
   }
   return (
-    <Button asChild variant="outline" className={ACTION_CLASS}>
+    <Button asChild variant="outline" className={OUTLINE_BUTTON}>
       <Link to="/banking" aria-label={`Open ${name} on the Banks page`}>Open Banks page</Link>
     </Button>
   );
@@ -94,10 +94,10 @@ function DepositsToCheck({ rows, canEdit, isPosting, onPost, onConfirmMatch }: R
           <li key={row.bank_transaction_id} className={ROW_CLASS}>
             <div className="min-w-0">
               <p className="text-[14px] font-medium text-foreground truncate">{row.description}</p>
-              <p className="text-[13px] text-muted-foreground">
+              <p className={HELP_TEXT}>
                 {formatDateOnly(row.entry_day, 'MMM d, yyyy')} · {depositReasonLabel(row.reason, row.detail)}
               </p>
-              {amountsOf(row) && <p className="text-[13px] text-muted-foreground">{amountsOf(row)}</p>}
+              {amountsOf(row) && <p className={HELP_TEXT}>{amountsOf(row)}</p>}
             </div>
             <div className="flex items-center gap-3 shrink-0">
               <span className="text-[14px] font-medium text-foreground">{formatCurrency(row.amount)}</span>
@@ -139,9 +139,11 @@ export function DepositsTab({ deposits, toCheck, canEdit, isPosting, onPost, onC
   return (
     <div className="space-y-4">
       {toCheckList}
-      <p className="text-[13px] text-muted-foreground">
+      <p className={HELP_TEXT}>
         These deposits are in a sales account, and the register already posted the same sales. Each one counts two times
-        until you change it. For a card deposit, open{' '}
+        until you change it.{' '}
+        {deposits.some(isBeforeStartDeposit) && 'A deposit that pays for days before the start date is correct. Do not change it. '}
+        For a card deposit, open{' '}
         <Link to="/banking/deposit-match" className="underline text-foreground">Deposit Match</Link> to match it to its day.
       </p>
       <ul className="space-y-2">
@@ -152,7 +154,7 @@ export function DepositsTab({ deposits, toCheck, canEdit, isPosting, onPost, onC
           >
             <div className="min-w-0">
               <p className="text-[14px] font-medium text-foreground truncate">{row.description}</p>
-              <p className="text-[13px] text-muted-foreground">
+              <p className={HELP_TEXT}>
                 {formatDateOnly(row.entry_day, 'MMM d, yyyy')} · {row.account_name} · {DEPOSIT_STATUS_LABELS[row.match_status] ?? row.match_status}
               </p>
             </div>
@@ -161,7 +163,7 @@ export function DepositsTab({ deposits, toCheck, canEdit, isPosting, onPost, onC
               {canEdit && row.match_status === 'ready' && (
                 <Button
                   variant="outline"
-                  className="h-9 px-4 rounded-lg text-[13px] font-medium"
+                  className={OUTLINE_BUTTON}
                   disabled={isPosting}
                   onClick={() => onPost([row.bank_transaction_id])}
                   aria-label={`Match ${row.description} of ${row.entry_day} to card sales`}

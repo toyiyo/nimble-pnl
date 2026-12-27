@@ -1,3 +1,5 @@
+import { Panel } from '@/components/sales-posting/Panel';
+import { HELP_TEXT, OUTLINE_BUTTON } from '@/components/sales-posting/styles';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,12 +30,9 @@ export function GiftCardAccountPanel({ preview, isSaving, onRetire }: Readonly<G
   ];
 
   return (
-    <section className="rounded-xl border border-border/40 bg-muted/30 overflow-hidden">
-      <div className="px-4 py-3 border-b border-border/40 bg-muted/50">
-        <h2 className="text-[13px] font-semibold text-foreground">Old account: Gift Card Redemptions</h2>
-      </div>
+    <Panel title="Old account: Gift Card Redemptions">
       <div className="p-4 space-y-4">
-        <p className="text-[13px] text-muted-foreground">
+        <p className={HELP_TEXT}>
           This account counts a redeemed gift card as a sale. A redemption is a payment, so it must reduce what you owe
           on gift cards.
         </p>
@@ -47,7 +46,7 @@ export function GiftCardAccountPanel({ preview, isSaving, onRetire }: Readonly<G
         </dl>
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button variant="outline" className="h-9 px-4 rounded-lg text-[13px] font-medium" disabled={isSaving}>
+            <Button variant="outline" className={OUTLINE_BUTTON} disabled={isSaving}>
               Turn off this account
             </Button>
           </AlertDialogTrigger>
@@ -65,6 +64,6 @@ export function GiftCardAccountPanel({ preview, isSaving, onRetire }: Readonly<G
           </AlertDialogContent>
         </AlertDialog>
       </div>
-    </section>
+    </Panel>
   );
 }

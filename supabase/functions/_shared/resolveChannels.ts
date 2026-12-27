@@ -27,7 +27,9 @@ export type NotificationType =
   | 'open_shift_claim_reviewed'
   | 'bank_reauth_required'
   | 'shift_trade_reminder'
-  | 'shift_trade_unclaimed';
+  | 'shift_trade_unclaimed'
+  | 'late_clock_in'
+  | 'missed_clock_out';
 
 export interface ChannelDecision {
   email: boolean;

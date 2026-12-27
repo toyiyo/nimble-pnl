@@ -1,4 +1,4 @@
--- pgTAP coverage for 20261226130000_count_bank_transactions_for_review.sql.
+-- pgTAP coverage for 20261228020000_count_bank_transactions_for_review.sql.
 -- All data is invented and exists only in this transaction.
 BEGIN;
 SELECT plan(9);

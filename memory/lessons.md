@@ -3949,3 +3949,10 @@
 - **Mistake:** The first idea for a slow row check was to change `count: 'exact'` to `limit(1)` only. The policy hides each row from a role without the right, so `LIMIT 1` finds no row and calls the policy for the full table. 20,000 rows took 650 ms for a chef.
 - **Correction:** The hook sends no request when `usePermissions` shows that the role cannot read the table. A count that the screen shows uses a SQL function that checks the right one time.
 - **Rule:** Measure a query on a table with a per-row policy as a permitted role and as a refused role. Search each caller on the same screen, because a shared hook can hide a second exact count.
+
+## Category: Database (claim functions with LIMIT)
+
+### [2026-12-26] `UPDATE ... WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED)` can exceed n
+- **Mistake:** `claim_focus_sync_batch` and `claim_revel_sync_batch` used this form. With a nested loop semi join, the subquery runs again for each outer row. Each run skips the changed rows and returns the next due row. `p_limit = 1` claimed 5 of 5 rows.
+- **Correction:** Select the ids in `WITH picked AS MATERIALIZED (...)`, then `UPDATE ... FROM picked`.
+- **Rule:** Never put a `LIMIT` with a row lock inside `IN (...)`. To make the bad plan in pgTAP, also set `enable_sort` to `off`, and insert the oldest row first. Add a control that runs the old statement, so the test cannot pass with a safe plan.

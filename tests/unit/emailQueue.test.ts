@@ -152,6 +152,31 @@ describe('sendEmailResult', () => {
     const init = vi.mocked(fetch).mock.calls[0][1];
     expect(init?.headers as Record<string, string>).not.toHaveProperty('Idempotency-Key');
   });
+
+  it.each([429, 500])('keeps status %i when the error body never arrives', async (status) => {
+    vi.useFakeTimers();
+    try {
+      // The headers arrive. The body read ends only when the request aborts.
+      vi.mocked(fetch).mockImplementation(async (_url, init) => ({
+        ok: false,
+        status,
+        text: () =>
+          new Promise<string>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('body aborted')));
+          }),
+      }) as Response);
+
+      let result: unknown = 'still waiting';
+      void sendEmailResult('key', 'from@example.com', 'to@example.com', 'Hi', '<p/>').then((value) => {
+        result = value;
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      expect(result).toEqual({ ok: false, status, error: 'body aborted' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('sendPaced', () => {

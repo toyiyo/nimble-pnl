@@ -15073,8 +15073,16 @@ export type Database = {
           p_shift_id: string
         }
         Returns: {
+          employee_email: string
+          employee_name: string
+          employee_user_id: string
+          end_time: string
+          has_old_open_punch: boolean
           id: string
           mode: string
+          restaurant_name: string
+          start_time: string
+          timezone: string
         }[]
       }
       claim_revel_sync_batch: {
@@ -15274,6 +15282,13 @@ export type Database = {
       }
       count_assets_due: { Args: { p_restaurant_id: string }; Returns: number }
       count_bank_lines_with_wrong_restaurant: { Args: never; Returns: number }
+      count_deposits_in_sales_accounts: {
+        Args: { p_restaurant_id: string; p_start_date: string }
+        Returns: {
+          deposit_count: number
+          deposit_total: number
+        }[]
+      }
       create_expense_from_receipt: {
         Args: {
           p_amount: number
@@ -18363,6 +18378,7 @@ export type Database = {
       punch_reminder_due: {
         Args: {
           p_now: string
+          p_punch_cutoff?: string
           p_shift_id?: string
         }
         Returns: {
@@ -18719,6 +18735,10 @@ export type Database = {
           total_amount: number
           total_count: number
         }[]
+      }
+      reset_sales_category_accounts: {
+        Args: { p_choices: Json; p_restaurant_id: string }
+        Returns: undefined
       }
       resolve_asset_disposal: {
         Args: { p_asset_id: string; p_entry_id?: string }
@@ -19095,6 +19115,25 @@ export type Database = {
           transaction_id: string
         }[]
       }
+      search_expense_match_lines: {
+        Args: {
+          p_limit?: number
+          p_pending_outflow_id: string
+          p_search?: string
+        }
+        Returns: {
+          amount: number
+          bank_transaction_id: string
+          category_id: string
+          category_name: string
+          description: string
+          has_loan_or_asset: boolean
+          institution_name: string
+          line_date: string
+          payee: string
+          total_count: number
+        }[]
+      }
       search_pos_items: {
         Args: { p_limit?: number; p_restaurant_id: string; p_search?: string }
         Returns: {
@@ -19268,6 +19307,15 @@ export type Database = {
         }
         Returns: string
       }
+      start_sales_posting: {
+        Args: {
+          p_difference_limit?: number
+          p_restaurant_id: string
+          p_sources?: Json
+          p_start_date: string
+        }
+        Returns: undefined
+      }
       statement_move_problem: {
         Args: { p_transaction_id: string }
         Returns: string
@@ -19325,7 +19373,12 @@ export type Database = {
         Returns: {
           amount_delta: number
           bank_transaction_id: string
+          category_id: string
+          category_name: string
           date_delta: number
+          line_amount: number
+          line_date: string
+          line_description: string
           match_score: number
           payee_similarity: string
           pending_outflow_id: string
@@ -19341,6 +19394,9 @@ export type Database = {
           account_id: string
           allowed_types: string[]
           can_add: boolean
+          example_items: string[]
+          is_ready: boolean
+          is_required: boolean
           label: string
           qualifier: string
           role: string
@@ -19510,10 +19566,19 @@ export type Database = {
         Returns: boolean
       }
       toast_order_service_charge: { Args: { p_order: Json }; Returns: number }
-      toast_payment_is_settled: { Args: { p_status: string }; Returns: boolean }
+      toast_payment_is_settled:
+        | { Args: { p_status: string }; Returns: boolean }
+        | { Args: { p_status: string; p_type: string }; Returns: boolean }
       toast_refund_date: {
         Args: { p_payment: Json; p_payment_date: string }
         Returns: string
+      }
+      toast_two_day_payments: {
+        Args: { p_restaurant_id: string; p_sale_date: string }
+        Returns: {
+          amount: number
+          kind: string
+        }[]
       }
       toast_sync_financial_breakdown: {
         Args: { p_order_guid: string; p_restaurant_id: string }

@@ -48,7 +48,7 @@ function formatNoticeDate(value: string, tz: string | null | undefined): string 
 const MAX_RESTAURANT_NAME_LENGTH = 60;
 const BANKING_PATH = '/banking';
 // Keep this key equal to SELECT_RESTAURANT_PARAM in src/lib/restaurantDeepLink.ts.
-const SELECT_RESTAURANT_PARAM = 'select_restaurant';
+export const SELECT_RESTAURANT_PARAM = 'select_restaurant';
 
 // Clean a restaurant name for a subject line, a push title, and a message.
 // Change each run of whitespace or control characters to one space, trim,

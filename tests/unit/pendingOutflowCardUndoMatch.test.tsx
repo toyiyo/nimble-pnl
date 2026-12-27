@@ -157,3 +157,34 @@ describe('PendingOutflowCard — undo match on a cleared outflow (plan task 8)',
     expect(screen.queryByText('Auto-matched')).not.toBeInTheDocument();
   });
 });
+
+describe('PendingOutflowCard — Enter key', () => {
+  const pendingOutflow: PendingOutflow = {
+    ...baseClearedOutflow, status: 'pending', linked_bank_transaction_id: null, cleared_at: null,
+  };
+
+  beforeEach(() => {
+    isResolvedMock = true;
+    hasCapabilityMock.mockReturnValue(true);
+  });
+
+  it('opens the edit dialog when the card has the focus', async () => {
+    const onEdit = vi.fn();
+    renderCard(pendingOutflow, onEdit);
+
+    screen.getByRole('button', { name: 'Edit expense for Acme Produce' }).focus();
+    await userEvent.keyboard('{Enter}');
+
+    expect(onEdit).toHaveBeenCalledWith(pendingOutflow);
+  });
+
+  it('does not open the edit dialog when a button in the card has the focus', async () => {
+    const onEdit = vi.fn();
+    renderCard(pendingOutflow, onEdit);
+
+    screen.getByRole('button', { name: 'Manual match transaction' }).focus();
+    await userEvent.keyboard('{Enter}');
+
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+});

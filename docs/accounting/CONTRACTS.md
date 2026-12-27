@@ -115,7 +115,7 @@ source. The empty qualifier is the default.
 
 | Owner | Roles |
 |---|---|
-| 2 | `sales`, `discounts`, `refunds`, `sales_tax_payable`, `tips_payable`, `gift_card_liability`, `card_receivable`, `cash_receivable`, `delivery_receivable`, `card_fees`, `cash_over_short` |
+| 2 | `sales`, `discounts`, `refunds`, `sales_tax_payable`, `tips_payable`, `gift_card_liability`, `card_receivable`, `cash_receivable`, `delivery_receivable`, `customer_deposits`, `customer_receivable`, `card_fees`, `cash_over_short` |
 | 4 | `transfer_clearing` |
 | 5 | `opening_balance_equity`, `retained_earnings` |
 | 6 | `bank_interest_income`, `bank_fees` |

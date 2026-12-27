@@ -7,7 +7,7 @@ integration owner reads the diff and runs its tests and TLC again.
 |---|---|---|---|---|---|---|---|
 | 0 | Kernel and contracts | | yes | 6/6 | yes | 38/38 | yes |
 | 1 | Ledger | 0 | yes | 10/10 | yes | yes | yes |
-| 2 | Sales, tax, tips, gift cards | 1 | yes | 9/9, 14/14, 4/4 | yes | yes | yes; four reviews closed |
+| 2 | Sales, tax, tips, gift cards | 1 | yes | 13/13, 14/14, 4/4 | yes | yes | yes; four reviews closed |
 | 3 | Reports | 2 | yes | 4/4 | yes | yes | yes |
 | 4 | Bank accounts and transfers | 1 | yes | 14/14 | yes | yes | yes |
 | 5 | Journal entries and history | 1 | yes | 10/10 | yes | yes | yes |

@@ -1,14 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { supabase } from '@/integrations/supabase/client';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useToast } from '@/hooks/use-toast';
-import { WAITING_STATUSES, type PosSalesDay, type SalesDayStatus, type TenderKind } from '@/lib/salesPostingUi';
+import { isUsableStartDate, showDate } from '@/lib/salesPostingSetup';
+import { WAITING_DAYS_LIMIT, WAITING_STATUSES, type PosSalesDay, type SalesDayStatus, type TenderKind } from '@/lib/salesPostingUi';
 
 const QUERY_OPTIONS = { staleTime: 30000, refetchOnWindowFocus: true } as const;
-/** The newest days, and the oldest days that wait. Together fewer than 100 rows. */
+/**
+ * The two deposit reads can take 2 seconds for many open deposits. So a window focus reads
+ * them less often, and a new visit always reads them: the Banks page can change a deposit.
+ */
+const SLOW_QUERY_OPTIONS = { staleTime: 60000, refetchOnWindowFocus: true, refetchOnMount: 'always' } as const;
+const SLOW_PARTS: ReadonlySet<unknown> = new Set(['deposits', 'deposits-to-check']);
+/** The newest days. With the oldest days that wait, fewer than 100 rows. */
 const RECENT_DAYS_LIMIT = 60;
-export const WAITING_DAYS_LIMIT = 30;
 const IMPORT_CHECK_LIMIT = 45;
+const FIRST_DAY_INTERVAL_MS = 60000;
 
 const keyOf = (restaurantId: string | null, part: string) => ['sales-posting', restaurantId, part] as const;
 
@@ -36,7 +44,8 @@ export function useSalesPostingSettings(restaurantId: string | null) {
 
 const DAY_FIELDS = 'sale_date, pos_source, status, difference, message, journal_entry_id, register_total, our_total';
 
-export function usePosSalesDays(restaurantId: string | null, enabled: boolean) {
+/** `waitsForFirstDay`: the server posts the first days some minutes after the start, so the page reads again. */
+export function usePosSalesDays(restaurantId: string | null, enabled: boolean, waitsForFirstDay = false) {
   return useQuery({
     queryKey: keyOf(restaurantId, 'days'),
     queryFn: async (): Promise<PosSalesDay[]> => {
@@ -57,6 +66,8 @@ export function usePosSalesDays(restaurantId: string | null, enabled: boolean) {
     },
     enabled: Boolean(restaurantId) && enabled,
     ...QUERY_OPTIONS,
+    refetchInterval: ({ state }) =>
+      waitsForFirstDay && !state.data?.some((day) => day.status === 'posted') ? FIRST_DAY_INTERVAL_MS : false,
   });
 }
 
@@ -66,7 +77,12 @@ export function useSalesPostingAccounts(restaurantId: string | null, enabled = t
     queryFn: async () => {
       const { data, error } = await supabase.rpc('suggest_sales_posting_accounts', { p_restaurant_id: restaurantId! });
       if (error) throw error;
-      return data;
+      // The generated type does not know that these columns can be null.
+      return data as (Omit<(typeof data)[number], 'account_id' | 'suggested_account_id' | 'example_items'> & {
+        account_id: string | null;
+        suggested_account_id: string | null;
+        example_items: string[] | null;
+      })[];
     },
     enabled: Boolean(restaurantId) && enabled,
     ...QUERY_OPTIONS,
@@ -97,7 +113,7 @@ export function useDepositsCategorizedAsSales(restaurantId: string | null, enabl
       return data;
     },
     enabled: Boolean(restaurantId) && enabled,
-    ...QUERY_OPTIONS,
+    ...SLOW_QUERY_OPTIONS,
   });
 }
 
@@ -111,7 +127,7 @@ export function useCardDepositsToCheck(restaurantId: string | null, enabled = tr
       return data;
     },
     enabled: Boolean(restaurantId) && enabled,
-    ...QUERY_OPTIONS,
+    ...SLOW_QUERY_OPTIONS,
   });
 }
 
@@ -128,6 +144,68 @@ export function useSalesPostingSources(restaurantId: string | null, enabled = tr
     enabled: Boolean(restaurantId) && enabled,
     ...QUERY_OPTIONS,
   });
+}
+
+/** True when a Deposit Match rule is active. Without one, no deposit pays the card sales. */
+export function useHasDepositMatchRule(restaurantId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: keyOf(restaurantId, 'has-deposit-match-rule'),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('deposit_match_rules').select('id').eq('restaurant_id', restaurantId!).eq('active', true).limit(1);
+      if (error) throw error;
+      return data.length > 0;
+    },
+    enabled: Boolean(restaurantId) && enabled,
+    ...QUERY_OPTIONS,
+    refetchOnMount: 'always',
+  });
+}
+
+/** The deposits from this date that are in a sales account. They can count two times after the start. */
+export function useSalesDepositCount(restaurantId: string | null, startDate: string, enabled = true) {
+  return useQuery({
+    queryKey: [...keyOf(restaurantId, 'deposit-count'), startDate],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .rpc('count_deposits_in_sales_accounts', { p_restaurant_id: restaurantId!, p_start_date: startDate })
+        .single();
+      if (error) throw error;
+      return { count: data.deposit_count, total: data.deposit_total };
+    },
+    enabled: Boolean(restaurantId) && enabled && isUsableStartDate(startDate),
+    // The owner changes a category on the Banks page, and then returns to this page.
+    // A return always reads again. The short time stops a second read of the same date at the first render.
+    staleTime: 5000,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+  });
+}
+
+const TYPING_DELAY_MS = 400;
+
+export interface StartDateCheck {
+  isLoading: boolean;
+  /** The page reads the count again. The old count still shows. */
+  isRefreshing: boolean;
+  hasError: boolean;
+  /** null: the count of this date is not known. */
+  deposits: { count: number; total: number } | null;
+  retry: () => void;
+}
+
+/** Counts the deposits of the date in the form. It waits until the person stops typing. */
+export function useStartDateCheck(restaurantId: string | null, startDate: string, enabled = true): StartDateCheck {
+  const settledDate = useDebouncedValue(startDate, TYPING_DELAY_MS);
+  const count = useSalesDepositCount(restaurantId, settledDate, enabled);
+  const isCurrent = enabled && settledDate === startDate;
+  return {
+    isLoading: enabled && isUsableStartDate(startDate) && (!isCurrent || count.isLoading),
+    isRefreshing: isCurrent && count.isFetching && !count.isLoading,
+    hasError: isCurrent && count.isError,
+    deposits: isCurrent && !count.isError ? count.data ?? null : null,
+    retry: () => void count.refetch(),
+  };
 }
 
 /** Read-only: import errors that are still in old rows. The repair has no button. */
@@ -178,22 +256,45 @@ export function useGiftCardAccountPreview(restaurantId: string | null, enabled: 
   });
 }
 
+export interface AccountChoice {
+  role: string;
+  qualifier: string;
+  /** null deletes the choice. */
+  account_id: string | null;
+}
+
 /** Each write of the page. All reads of the page refresh after a write. */
 export function useSalesPostingActions(restaurantId: string | null) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const refresh = (areSlow: boolean) =>
+    queryClient.invalidateQueries({
+      queryKey: ['sales-posting', restaurantId],
+      predicate: ({ queryKey }) => SLOW_PARTS.has(queryKey[2]) === areSlow,
+    });
   const options = {
+    // With a new key, React Query lets go of the writes of the last restaurant. Without it, a write
+    // that waits in a `scope` gets the new restaurantId.
+    mutationKey: ['sales-posting', restaurantId],
     onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['sales-posting', restaurantId] }),
-        // A confirmed or posted deposit stops a change from the bank.
-        queryClient.invalidateQueries({ queryKey: ['bank-feed-changes'] }),
-        // This panel shows the names of the tax and tip accounts.
-        queryClient.invalidateQueries({ queryKey: ['revenue-breakdown', restaurantId] }),
-      ]);
+      // The controls come back before the slow reads end.
+      void refresh(true);
+      // This panel shows the names of the tax and tip accounts.
+      void queryClient.invalidateQueries({ queryKey: ['revenue-breakdown', restaurantId] });
+      await refresh(false);
     },
     onError: (error: Error) =>
       toast({ title: 'The change did not save', description: error.message, variant: 'destructive' }),
+  };
+
+  /** A write on a deposit waits for the deposit lists, so nobody can post the same row again. */
+  const depositOptions = {
+    ...options,
+    onSettled: async () => {
+      // A confirmed or posted deposit stops a change from the bank.
+      void queryClient.invalidateQueries({ queryKey: ['bank-feed-changes'] });
+      await Promise.all([refresh(true), refresh(false)]);
+    },
   };
 
   const saveSettings = useMutation({
@@ -208,7 +309,26 @@ export function useSalesPostingActions(restaurantId: string | null) {
     ...options,
   });
 
+  /** The first start. The confirm dialog shows an error, so no toast shows. */
+  const startPosting = useMutation({
+    mutationKey: options.mutationKey,
+    mutationFn: async (input: SalesPostingSettings & { sources: Record<string, boolean> }) => {
+      const { error } = await supabase.rpc('start_sales_posting', {
+        p_restaurant_id: restaurantId!,
+        p_start_date: input.start_date,
+        p_difference_limit: input.difference_limit,
+        p_sources: input.sources,
+      });
+      if (error) throw error;
+    },
+    // Not in the component: the setup guide goes away before a callback there can run.
+    onSuccess: (_data, input) => toast({ title: `Sales posting starts on ${showDate(input.start_date)}` }),
+    onSettled: options.onSettled,
+  });
+
   const saveSource = useMutation({
+    // The controls stay on during a save, so the focus stays. The writes run one after the other.
+    scope: { id: 'sales-posting-source' },
     mutationFn: async (input: { pos_source: string; is_on: boolean }) => {
       const { error } = await supabase.rpc('save_sales_posting_source', {
         p_restaurant_id: restaurantId!,
@@ -221,19 +341,34 @@ export function useSalesPostingActions(restaurantId: string | null) {
   });
 
   const saveAccounts = useMutation({
-    mutationFn: async (inputs: { role: string; qualifier: string; account_id: string }[]) => {
+    scope: { id: 'sales-posting-accounts' },
+    mutationFn: async (inputs: AccountChoice[]) => {
       const results = await Promise.all(
         inputs.map((input) =>
           supabase.rpc('save_sales_posting_account', {
             p_restaurant_id: restaurantId!,
             p_role: input.role,
             p_qualifier: input.qualifier,
-            p_account_id: input.account_id,
+            // The function accepts null. The generated type does not know this.
+            p_account_id: input.account_id as string,
           }),
         ),
       );
       const failed = results.find((result) => result.error);
       if (failed?.error) throw failed.error;
+    },
+    ...options,
+  });
+
+  /** Deletes the choice of each register category. The server refuses a list that is not current. */
+  const resetCategories = useMutation({
+    scope: { id: 'sales-posting-accounts' },
+    mutationFn: async (choices: Record<string, string>) => {
+      const { error } = await supabase.rpc('reset_sales_category_accounts', {
+        p_restaurant_id: restaurantId!,
+        p_choices: choices,
+      });
+      if (error) throw error;
     },
     ...options,
   });
@@ -252,6 +387,7 @@ export function useSalesPostingActions(restaurantId: string | null) {
   });
 
   const saveTenderKind = useMutation({
+    scope: { id: 'sales-posting-tender-kind' },
     mutationFn: async (input: { pos_source: string; tender_name: string; kind: TenderKind }) => {
       const { error } = await supabase.rpc('save_pos_tender_kind', {
         p_restaurant_id: restaurantId!,
@@ -325,7 +461,7 @@ export function useSalesPostingActions(restaurantId: string | null) {
       await queryClient.invalidateQueries({ queryKey: ['deposit-match'] });
       return data;
     },
-    ...options,
+    ...depositOptions,
   });
 
   const postDeposits = useMutation({
@@ -337,8 +473,13 @@ export function useSalesPostingActions(restaurantId: string | null) {
       if (error) throw error;
       return data;
     },
-    ...options,
+    ...depositOptions,
   });
 
-  return { saveSettings, saveSource, saveAccounts, addAccount, saveTenderKind, postDays, approveDay, acceptAddedSales, retireGiftCardAccount, confirmDepositMatch, postDeposits };
+  const isSavingAccounts = saveAccounts.isPending || resetCategories.isPending || addAccount.isPending;
+
+  return {
+    saveSettings, startPosting, saveSource, saveAccounts, resetCategories, addAccount, isSavingAccounts, saveTenderKind,
+    postDays, approveDay, acceptAddedSales, retireGiftCardAccount, confirmDepositMatch, postDeposits,
+  };
 }

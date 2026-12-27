@@ -41,6 +41,26 @@ export interface PendingOutflowMatch {
   amount_delta: number;
   date_delta: number;
   payee_similarity: string;
+  line_date: string;
+  line_amount: number;
+  line_description: string | null;
+  category_id: string | null;
+  category_name: string | null;
+}
+
+/** A bank line that can match an expense. */
+export interface ExpenseMatchLine {
+  bank_transaction_id: string;
+  line_date: string;
+  amount: number;
+  payee: string | null;
+  description: string | null;
+  institution_name: string | null;
+  category_id: string | null;
+  category_name: string | null;
+  /** A different category ends the loan payment or the asset purchase of the line. */
+  has_loan_or_asset: boolean;
+  total_count: number;
 }
 
 export interface CreatePendingOutflowInput {

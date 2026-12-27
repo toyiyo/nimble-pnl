@@ -3945,6 +3945,13 @@
 - **Correction:** The 9d and done-gate agents ran the same `runCli` through a REST adapter. It uses `pulls/{n}/ccr/review_threads` and the REST comments, reviews and check-runs routes.
 - **Rule:** In a cloud session, use only `gh api` REST routes for PR triage and checks. Add a REST mode to `dev-tools/pr-triage.js`, so each run does not need a new adapter.
 
+## Category: Database (claim functions with LIMIT)
+
+### [2026-12-26] `UPDATE ... WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED)` can exceed n
+- **Mistake:** `claim_focus_sync_batch` and `claim_revel_sync_batch` used this form. With a nested loop semi join, the subquery runs again for each outer row. Each run skips the changed rows and returns the next due row. `p_limit = 1` claimed 5 of 5 rows.
+- **Correction:** Select the ids in `WITH picked AS MATERIALIZED (...)`, then `UPDATE ... FROM picked`.
+- **Rule:** Never put a `LIMIT` with a row lock inside `IN (...)`. To make the bad plan in pgTAP, also set `enable_sort` to `off`, and insert the oldest row first. Add a control that runs the old statement, so the test cannot pass with a safe plan.
+
 ### [2026-12-26] A broad query key refreshes one query for each card
 - **Mistake:** A review fix added `invalidateQueries({ queryKey: ['pending-outflow-matches'] })` to the expense update. Each expense card has its own query with that key. One change of a note sent one RPC for each card on the page.
 - **Correction:** Commit 0656f280 refreshes only the query of the changed expense and the query of the full list.

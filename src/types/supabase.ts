@@ -15073,8 +15073,16 @@ export type Database = {
           p_shift_id: string
         }
         Returns: {
+          employee_email: string
+          employee_name: string
+          employee_user_id: string
+          end_time: string
+          has_old_open_punch: boolean
           id: string
           mode: string
+          restaurant_name: string
+          start_time: string
+          timezone: string
         }[]
       }
       claim_revel_sync_batch: {
@@ -18363,6 +18371,7 @@ export type Database = {
       punch_reminder_due: {
         Args: {
           p_now: string
+          p_punch_cutoff?: string
           p_shift_id?: string
         }
         Returns: {

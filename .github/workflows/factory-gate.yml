@@ -1,0 +1,52 @@
+name: Factory Gate
+
+# Decides if the software factory can merge a PR without the owner.
+# The rules are in dev-tools/factory-gate.mjs.
+#
+# WARNING: `pull_request_target` runs in the context of the base repository.
+# Do not run code from the PR head in this workflow. Do not add `ref` to the
+# checkout, and do not install packages. The gate reads the head as data, with
+# `git show`. With this event, a PR also cannot change the gate that checks it.
+
+on:
+  pull_request_target:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: factory-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # A branch rule can require this name. Do not change it.
+  factory-gate:
+    name: factory-gate
+    runs-on: ubuntu-latest
+    # The gate reads only git data. The cap stops a fetch that hangs.
+    timeout-minutes: 5
+
+    steps:
+      # The full history is necessary to find the merge base.
+      - name: Checkout the base
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Fetch the PR head as data
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "refs/pull/${PR_NUMBER}/head"
+
+      # The gate checks the commit of the event. A later push starts a new run.
+      - name: Run the gate
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node dev-tools/factory-gate.mjs --base HEAD --head "$HEAD_SHA"

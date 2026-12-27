@@ -33,7 +33,7 @@ The bank card shows your institution name, the number of linked accounts, and yo
 
 Each connected bank card has a menu (the three-dot button on the right) with three options:
 
-- **Sync transactions** — pulls in new transactions from your bank since the last sync. Use this any time you want the latest data.
+- **Sync transactions** — pulls in new transactions from your bank, and applies the changes that your bank made to earlier transactions. Use this any time you want the latest data.
 - **Refresh balance** — updates the displayed balance without importing transactions.
 - **Disconnect** — removes the bank connection. You will be asked to confirm; you can choose whether to keep or delete existing transaction data.
 
@@ -58,6 +58,21 @@ Newly imported transactions land in the **For Review** tab. The number of pendin
 3. Click the category field on any row and select the appropriate account from the list to categorize that transaction. It moves to the **Categorized** tab automatically.
 
 Once a transaction is categorized it appears on the **Categorized** tab. You can switch between **For Review**, **Categorized**, and **Excluded** tabs at any time.
+
+## Changes from the bank
+
+A bank can change a transaction after it shows as pending. The final amount can be different, or the bank can cancel it. The sync applies these changes for you:
+
+- A new amount replaces the old amount. The category stays, and your books use the new amount.
+- A canceled transaction goes to the **Excluded** tab and leaves your books. You cannot undo this exclude.
+
+Some transactions need your decision first, for example a split, a transfer, a reconciled transaction, or a transaction in a closed month. They show under **Changes from the bank** in the **For Review** tab:
+
+1. Read the change and the next step on the row.
+2. If the row tells you to undo something first, do that step.
+3. Click **Accept** to use the values of the bank, or **Keep as is** to keep the transaction. For a split, **Accept** deletes the split, and you split the new amount again.
+
+If older transactions differ from the bank, the owner sees a **Check** button in the same tab. It opens a report. Nothing changes until the owner confirms the report.
 
 ## Auto-categorize all uncategorized transactions with AI
 
@@ -199,7 +214,7 @@ Yes. Click **Connect Bank** as many times as you need. Each institution appears 
 When you disconnect, EasyShiftHQ asks whether you want to keep or delete the existing transaction data. If you choose to keep the data, the transactions remain in your records but will no longer be updated automatically.
 
 **Why do some transactions appear in the Excluded tab?**
-Transactions are moved to **Excluded** when they are flagged as transfers between your own accounts or otherwise excluded from your profit and loss. You can review excluded transactions there at any time.
+Transactions are moved to **Excluded** when they are flagged as transfers between your own accounts, canceled by your bank, or otherwise excluded from your profit and loss. You can review excluded transactions there at any time.
 
 ## Related articles
 

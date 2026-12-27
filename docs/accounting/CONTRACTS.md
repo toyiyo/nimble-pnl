@@ -198,6 +198,10 @@ It is not open to clients.
 
 - The caller sets `is_categorized`, `category_id`, `is_split` and the split rows.
 - A bank line of 0.00 returns `{"action": "none"}`. An excluded line is refused.
+- `bank_feed_apply_line` applies a change that Stripe reports: a new amount posts again,
+  and a `void` line is reversed and excluded. It changes no line that has a split, a match,
+  a transfer, a reconciled mark or a closed month. Those lines go to `bank_feed_changes`.
+- No code can undo the exclude of a line with the status `void` (`LG042`).
 - A post by a person on a transfer line reverses the transfer and frees both lines.
   A post with the source `rule` or `ai` on a transfer line is refused.
 

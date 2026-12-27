@@ -14,7 +14,7 @@ Stage explicit paths. The tasks run in this order.
 
 ## Task 2: SQL core
 
-- Files: `supabase/migrations/20261226130000_bank_feed_follow.sql`, `supabase/tests/84_bank_feed.test.sql`.
+- Files: `supabase/migrations/20261228030000_bank_feed_follow.sql`, `supabase/tests/84_bank_feed.test.sql`.
 - Test (all rows of design 3.2): facts, new amount with the same category, brand and text, change of
   sign, amount 0, void, user exclude, deleted line, `reconciled` status, stale copy, second run with
   no write, one bad line in a batch, service role only, 200 lines maximum, other restaurant.

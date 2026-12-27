@@ -171,7 +171,7 @@ The owner sees a preview, confirms it, and the repair applies the changes of 3.2
 moves to the review list with its reason. The hold also applies to a status change alone. One rule
 is clear: **no old line changes its status or its amount before the owner approves**.
 
-## 4. SQL (`20261226130000_bank_feed_follow.sql`)
+## 4. SQL (`20261228030000_bank_feed_follow.sql`)
 
 ### 4.1 Tables
 
@@ -236,7 +236,9 @@ click puts a canceled hold back in the books.
 ### 4.5 Changes to code that exists
 
 - `set_reconciliation_lines_cleared` also locks its bank lines before it adds a mark, the same as
-  `finish_bank_reconciliation` (`20261226060000_ledger_reconcile_close.sql:867-873`).
+  `finish_bank_reconciliation` (`20261226060000_ledger_reconcile_close.sql:867-873`). If a different
+  transaction reversed an entry during the wait, it refuses the mark (LG063). The race script showed
+  that the lock alone is not sufficient.
 - The trigger `bank_transactions_guard_client_update` also protects `status`, `raw_data`,
   `posted_date` and `stripe_transaction_id`. The sync trusts these fields. No client code updates
   them: `src/hooks/useAttachments.ts:234` changes only the invoice link.

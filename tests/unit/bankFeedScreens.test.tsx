@@ -69,6 +69,17 @@ describe('Changes from the bank', () => {
     await waitFor(() => expect(rpc).toHaveBeenCalledWith('accept_bank_feed_change', { ...SEEN, p_end_split: true }));
   });
 
+  it('gives the focus back when the user cancels the dialog', async () => {
+    setChanges(change({ reason: 'split' }));
+    show();
+    const accept = await screen.findByRole('button', { name: /^Accept/ });
+    accept.focus();
+    fireEvent.click(accept);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.activeElement).toBe(accept));
+    expect(rpc).not.toHaveBeenCalledWith('accept_bank_feed_change', expect.anything());
+  });
+
   it('has no Accept while a step stays, and keeps the line with an undo', async () => {
     setChanges(change({ reason: 'expense_match', can_accept: false, step: 'void' }));
     show();

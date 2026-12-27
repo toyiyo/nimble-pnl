@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
@@ -24,9 +24,22 @@ export const GHOST_BUTTON_CLASS =
 
 /** The dialog frame of the bank account and transfer screens. */
 export function BankDialogShell({ open, onClose, icon: Icon, title, description, children, footer }: BankDialogShellProps) {
+  // The dialog has no DialogTrigger, so Radix does not know where the focus was.
+  const openerRef = useRef<Element | null>(null);
+  const handleCloseAutoFocus = (event: Event) => {
+    const opener = openerRef.current;
+    if (!(opener instanceof HTMLElement) || !opener.isConnected) return;
+    event.preventDefault();
+    opener.focus();
+  };
+
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto p-0 gap-0 border-border/40">
+      <DialogContent
+        className="max-w-lg max-h-[85vh] overflow-y-auto p-0 gap-0 border-border/40"
+        onOpenAutoFocus={() => { openerRef.current = document.activeElement; }}
+        onCloseAutoFocus={handleCloseAutoFocus}
+      >
         <DialogHeader className="px-6 pt-6 pb-4 border-b border-border/40 text-left">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 shrink-0 rounded-xl bg-muted/50 flex items-center justify-center">

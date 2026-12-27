@@ -58,7 +58,7 @@ export function BankFeedRepairDialog({ restaurantId, preview, isFetching, onClos
           <Button variant="ghost" className={GHOST_BUTTON_CLASS} onClick={onClose}>Close</Button>
           {preview.total > 0 && (
             <Button className={PRIMARY_BUTTON_CLASS} disabled={!confirmed || repair.isPending || isFetching} onClick={handleConfirm}>
-              {repair.isPending ? 'Working...' : `Change ${preview.total} transactions`}
+              {repair.isPending ? 'Working...' : `Change ${preview.total} ${preview.total === 1 ? 'transaction' : 'transactions'}`}
             </Button>
           )}
         </>

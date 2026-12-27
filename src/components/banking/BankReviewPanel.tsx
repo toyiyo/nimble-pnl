@@ -59,7 +59,7 @@ export function BankReviewPanel({ restaurantId, isOwner = false, canEdit = false
       {isOwner && !!feedRepair.data?.total && (
         <div className={ROW_CLASS}>
           <p className="text-[13px] text-muted-foreground">
-            {feedRepair.data.total} older transactions differ from the bank. Nothing changes until you confirm.
+            {feedRepair.data.total} older {feedRepair.data.total === 1 ? 'transaction differs' : 'transactions differ'} from the bank. Nothing changes until you confirm.
           </p>
           <Button variant="outline" className={SMALL_BUTTON_CLASS} aria-label="Check the older transactions" onClick={openFeedRepair}>
             Check

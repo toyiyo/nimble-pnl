@@ -1,11 +1,13 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { formatCurrencyFromCents, formatAppliedRuleLabel, rebalanceAllocations, type TipShare, type ServerResult, type PoolResult } from '@/utils/tipPooling';
 import { Info, DollarSign, ChevronRight, AlertTriangle } from 'lucide-react';
+import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { syncReviewShares, type CalculatedShares } from '@/utils/tipReviewShares';
 import type { ShareMethod, PoolingModel } from '@/hooks/useTipPoolSettings';
 
 interface TipReviewScreenProps {
@@ -52,10 +54,32 @@ export function TipReviewScreen({
   const [shares, setShares] = useState<TipShare[]>(initialShares);
   const [editingEmployeeId, setEditingEmployeeId] = useState<string | null>(null);
 
-  // Keep local editable state in sync with recalculated shares (e.g., after hours input changes)
+  const { toast } = useToast();
+  // The latest shares, for the effect below: an edit must not start the effect.
+  const sharesRef = useRef(shares);
+  sharesRef.current = shares;
+  const calculatedRef = useRef<CalculatedShares>({ shares: initialShares, totalCents: totalTipsCents });
+
+  // Use the shares that the page calculated again (for example, after an hours
+  // change). A late read gives equal shares with a new reference: a hand edit
+  // stays then. When a real change replaces the edit, tell the manager.
   useEffect(() => {
-    setShares(initialShares);
-  }, [initialShares]);
+    const previous = calculatedRef.current;
+    if (previous.shares === initialShares && previous.totalCents === totalTipsCents) return;
+    const next = { shares: initialShares, totalCents: totalTipsCents };
+    calculatedRef.current = next;
+
+    const { shares: nextShares, editDropped } = syncReviewShares(sharesRef.current, previous, next);
+    setShares(nextShares);
+    if (editDropped) {
+      setEditingEmployeeId(null);
+      toast({
+        title: 'The tip shares changed',
+        description:
+          'Your edit does not fit the new data. The shares are calculated again. Review them, then save.',
+      });
+    }
+  }, [initialShares, totalTipsCents, toast]);
 
   const totalAllocated = useMemo(
     () => shares.reduce((sum, s) => sum + s.amountCents, 0),

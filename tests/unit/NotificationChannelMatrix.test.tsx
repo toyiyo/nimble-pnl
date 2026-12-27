@@ -91,6 +91,18 @@ describe('NotificationChannelMatrix', () => {
     }
   });
 
+  it('shows the Time clock group with a toggle for each punch reminder channel', () => {
+    mockHookReturn();
+    render(<NotificationChannelMatrix restaurantId="rest-1" />);
+
+    expect(screen.getByRole('columnheader', { name: /^time clock$/i })).toBeInTheDocument();
+    for (const label of ['Late clock-in', 'Missed clock-out']) {
+      const row = screen.getByRole('rowheader', { name: label }).closest('tr')!;
+      expect(within(row).getByRole('switch', { name: /email/i })).toBeInTheDocument();
+      expect(within(row).getByRole('switch', { name: /push/i })).toBeInTheDocument();
+    }
+  });
+
   it('renders a dash (no toggle) for a channel a type does not support', () => {
     mockHookReturn();
     render(<NotificationChannelMatrix restaurantId="rest-1" />);

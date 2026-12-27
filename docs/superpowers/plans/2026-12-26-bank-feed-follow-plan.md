@@ -10,14 +10,14 @@ Stage explicit paths. The tasks run in this order.
 - Test: pending to posted, pending to void, new amount, equal copy, `updated` alone, stale copy,
   `pending` after `posted`, re-keyed line with the old ID in `raw_data`, line with a review row, void
   line without an exclude, tombstone, imported line.
-- Code: the wider projection, the `update_existing` decision, `postedAt()` from `status_transitions`.
+- Code: the wider projection, the `update_existing` decision, `postedDate()` from `status_transitions`.
 
 ## Task 2: SQL core
 
 - Files: `supabase/migrations/20261228030000_bank_feed_follow.sql`, `supabase/tests/84_bank_feed.test.sql`.
 - Test (all rows of design 3.2): facts, new amount with the same category, brand and text, change of
   sign, amount 0, void, user exclude, deleted line, `reconciled` status, stale copy, second run with
-  no write, one bad line in a batch, service role only, 200 lines maximum, other restaurant.
+  no write, one bad line in a batch, service role only, 200 lines maximum, a different restaurant.
 - Test: a waiting transfer joins after a new amount. The undo of an AI posting operates after it.
 - Code: the two tables, `bank_feed_facts`, `bank_feed_blocker`, `bank_feed_apply_line`,
   `apply_bank_feed_updates`, the undo guard, the wider client guard.
@@ -34,9 +34,12 @@ Stage explicit paths. The tasks run in this order.
 ## Task 4: owner repair and pending report
 
 - File: `supabase/tests/84_bank_feed_repair.test.sql`.
-- Test: the five ways of the design review around the hold, the preview that writes nothing, a
-  wrong token, no confirm, a manager, parts with only blocked lines, a second run, the report for one
-  restaurant and for the service role.
+- Tests:
+  - an old line cannot change before the owner approves
+  - the preview writes nothing
+  - an old token, no confirm and a manager each fail
+  - parts with only blocked lines, and a second run
+  - the report for one restaurant and for the service role
 - Code: `preview_bank_feed_repair`, `apply_bank_feed_repair`, `get_old_pending_bank_lines`.
 
 ## Task 5: race test
@@ -47,7 +50,7 @@ Stage explicit paths. The tasks run in this order.
 ## Task 6: edge function
 
 - Files: `supabase/functions/stripe-sync-transactions/index.ts`, `tests/unit/stripeSyncBankFeed.test.ts`.
-- Test: the batch size, the remaining IDs, a failed batch that does not set `last_sync_at`, a new
+- Test: the batch size, the remaining IDs, a failed step that does not set `last_sync_at`, a new
   void line that is excluded, the `posted_at` source, the counts in the response.
 
 ## Task 7: hooks and screens
@@ -66,7 +69,8 @@ Stage explicit paths. The tasks run in this order.
 
 - Generate the Supabase types in one commit.
 - Docs: `docs/INTEGRATIONS.md`, `docs/ARCHITECTURE.md`, `docs/accounting/CONTRACTS.md`,
-  `docs/accounting/packages/04-bank-accounts.md`, `docs/helpdesk/README.md`.
+  `docs/accounting/packages/04-bank-accounts.md`, and the help article
+  `banking-connect-and-transactions.md`.
 
 ## Then
 

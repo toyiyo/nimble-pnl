@@ -109,11 +109,8 @@ BEGIN
   SELECT min(r.status) INTO v_mark
   FROM bank_reconciliation_lines m JOIN bank_reconciliations r ON r.id = m.reconciliation_id
   WHERE m.bank_transaction_id = p_line.id AND m.state = 'cleared' AND r.status IN ('completed', 'in_progress');
-  IF v_mark IS NOT NULL OR p_line.is_reconciled OR p_line.status = 'reconciled' THEN
-    -- No screen can clear an old status with no mark, so "Accept" is the act.
-    RETURN QUERY SELECT 'reconciled',
-      COALESCE(v_mark, CASE WHEN p_line.is_reconciled THEN 'old_mark' ELSE 'old_status' END),
-      v_mark IS NULL AND NOT p_line.is_reconciled;
+  IF v_mark IS NOT NULL OR p_line.is_reconciled THEN
+    RETURN QUERY SELECT 'reconciled', COALESCE(v_mark, 'old_mark'), false;
     RETURN;
   END IF;
 
@@ -137,17 +134,23 @@ BEGIN
     RETURN QUERY SELECT 'deposit', NULL::text, false;
   ELSIF p_line.is_split THEN
     RETURN QUERY SELECT 'split', NULL::text, true;
-  ELSIF cardinality(v_entries) = 0 AND (p_line.category_id IS NULL OR p_line.amount = 0) THEN
-    RETURN;
   ELSE
-    -- One entry with two lines: the bank line, and the category of this line.
-    IF cardinality(v_entries) = 1 AND ledger_entry_is_clean(v_entries[1]) THEN
-      v_lines := bank_entry_other_lines(v_entries[1], p_line.connected_bank_id, p_line.amount);
+    -- A line in the books has one entry with two lines: the bank line, and the category of this line.
+    IF cardinality(v_entries) > 0 OR (p_line.category_id IS NOT NULL AND p_line.amount <> 0) THEN
+      IF cardinality(v_entries) = 1 AND ledger_entry_is_clean(v_entries[1]) THEN
+        v_lines := bank_entry_other_lines(v_entries[1], p_line.connected_bank_id, p_line.amount);
+      END IF;
+      IF NOT p_line.is_categorized OR v_types <> ARRAY['bank_transaction'] OR v_lines IS NULL
+         OR jsonb_array_length(v_lines) <> 1 OR v_lines->0->>'account_id' IS DISTINCT FROM p_line.category_id::text THEN
+        -- A reversal does not need the category, so a void can go on.
+        RETURN QUERY SELECT 'entry_differs', NULL::text, p_step = 'void';
+        RETURN;
+      END IF;
     END IF;
-    IF NOT p_line.is_categorized OR v_types <> ARRAY['bank_transaction'] OR v_lines IS NULL
-       OR jsonb_array_length(v_lines) <> 1 OR v_lines->0->>'account_id' IS DISTINCT FROM p_line.category_id::text THEN
-      -- A reversal does not need the category, so a void can go on.
-      RETURN QUERY SELECT 'entry_differs', NULL::text, p_step = 'void';
+    -- No screen can clear an old status with no mark, so "Accept" is the act. This test is
+    -- the last one: "Accept" must not hide a different reason.
+    IF p_line.status = 'reconciled' THEN
+      RETURN QUERY SELECT 'reconciled', 'old_status', true;
     END IF;
   END IF;
 END $$;
@@ -174,7 +177,8 @@ $$;
 -- The caller checks the access, locks the line, and refreshes the balances.
 -- p_mode is sync, repair or accept. Returns one of:
 --   unchanged, stale, updated (facts), reposted (new amount), excluded, review,
---   held (an old difference that waits for the owner)
+--   held (an old difference that waits for the owner),
+--   returned (only for accept: the caller puts the line back)
 CREATE FUNCTION public.bank_feed_apply_line(p_line_id uuid, p_stripe jsonb, p_mode text)
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -188,6 +192,7 @@ DECLARE
   v_event    timestamptz;
   v_day      date;
   v_entry    journal_entries%ROWTYPE;
+  v_proposal uuid;   -- the automatic posting that made the entry
   v_lines    jsonb;
   v_posted   jsonb;
   v_source   text := CASE p_mode WHEN 'accept' THEN 'user' ELSE 'system' END;
@@ -268,6 +273,9 @@ BEGIN
       WHERE id = p_line_id;
     END IF;
     IF v_step = 'returned' THEN
+      IF p_mode = 'accept' THEN
+        RETURN 'returned';
+      END IF;
       PERFORM bank_feed_hold(v_line, p_stripe, v_status, v_amount, 'returned', NULL);
       RETURN 'review';
     END IF;
@@ -307,6 +315,8 @@ BEGIN
         ELSE
           v_lines := jsonb_build_array((bank_entry_other_lines(v_entry.id, v_line.connected_bank_id, v_line.amount)->0)
             || jsonb_build_object('debit', greatest(-v_amount, 0), 'credit', greatest(v_amount, 0)));
+          SELECT p.id INTO v_proposal FROM bank_transaction_proposals p
+          WHERE p.transaction_id = p_line_id AND p.status = 'posted' AND proposal_posting_is_active(p, v_line);
         END IF;
       ELSIF v_line.is_categorized AND v_line.category_id IS NOT NULL THEN
         PERFORM ledger_reverse_bank_lines(ARRAY[p_line_id], 'The bank changed the amount', v_source, true);
@@ -326,7 +336,7 @@ BEGIN
         v_posted := post_bank_transaction_entry(p_line_id, v_lines, v_entry.description, v_source, true);
         -- The undo of an automatic posting compares this entry.
         UPDATE bank_transaction_proposals SET journal_entry_id = (v_posted->>'journal_entry_id')::uuid
-        WHERE transaction_id = p_line_id AND status = 'posted' AND journal_entry_id = v_entry.id;
+        WHERE id = v_proposal;
       END IF;
     END IF;
 
@@ -357,11 +367,12 @@ END $$;
 CREATE FUNCTION public.apply_bank_feed_updates(p_restaurant_id uuid, p_connected_bank_id uuid, p_transactions jsonb)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
-  v_stop     timestamptz := clock_timestamp() + interval '5 seconds';
+  v_stop     timestamptz;
   v_ids      uuid[];
   v_item     record;
   v_result   text;
   v_counts   jsonb := '{"unchanged":0,"stale":0,"updated":0,"reposted":0,"excluded":0,"review":0,"held":0}';
+  v_start    timestamptz := clock_timestamp();
   v_left     jsonb := '[]';
   v_changed  uuid[] := '{}';
   v_accounts uuid[];
@@ -376,6 +387,8 @@ BEGIN
   PERFORM ledger_lock_bank_lines(v_ids);
   v_accounts := ledger_bank_line_accounts(v_ids);
 
+  -- After a long wait for the locks, the batch still gets one second.
+  v_stop := greatest(v_start + interval '5 seconds', clock_timestamp() + interval '1 second');
   FOR v_item IN
     SELECT DISTINCT ON (t.id) t.id, x.txn
     FROM jsonb_array_elements(p_transactions) AS x(txn)
@@ -420,7 +433,7 @@ BEGIN
     SELECT * FROM open ORDER BY transaction_date DESC, bank_transaction_id LIMIT least(greatest(p_limit, 1), 500)
   ), page AS (
     SELECT t.id AS bank_transaction_id, bank_txn_entry_day(t.transaction_date, r.timezone) AS entry_date, t.description,
-           bank_row_label(b) AS bank_name, t.amount, c.new_amount, o.step,
+           bank_row_label(b) AS bank_name, t.amount, c.new_amount, c.new_status, o.step,
            COALESCE(x.reason, CASE WHEN c.reason = 'not_posted' THEN 'not_posted' END) AS reason,
            COALESCE(x.detail, CASE WHEN x.reason IS NULL AND c.reason = 'not_posted' THEN c.detail END) AS detail,
            COALESCE(x.can_accept, true) AS can_accept
@@ -436,31 +449,37 @@ BEGIN
   RETURN v_result;
 END $$;
 
--- The restaurant of a review row, after the checks of the two actions below.
-CREATE FUNCTION public.bank_feed_assert_review(p_bank_transaction_id uuid)
+-- The checks of the two actions below. The caller sends the change that the person
+-- saw, because a sync can put a newer change in the same row. Returns the restaurant.
+CREATE FUNCTION public.bank_feed_assert_review(p_bank_transaction_id uuid, p_new_status text, p_new_amount numeric)
 RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_restaurant uuid;
-  v_reason     text;
+  v_change     bank_feed_changes%ROWTYPE;
 BEGIN
   SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_bank_transaction_id;
   PERFORM ledger_assert_access(v_restaurant);
-  SELECT reason INTO v_reason FROM bank_feed_changes WHERE bank_transaction_id = p_bank_transaction_id;
-  IF v_reason IS NULL THEN
+  SELECT * INTO v_change FROM bank_feed_changes WHERE bank_transaction_id = p_bank_transaction_id;
+  IF v_change.reason IS NULL THEN
     RAISE EXCEPTION 'This change is not in the list now. Refresh the list' USING ERRCODE = 'LG042';
   END IF;
-  IF v_reason = 'older_line' THEN
+  IF v_change.reason = 'older_line' THEN
     RAISE EXCEPTION 'The owner must approve the changes of older transactions together' USING ERRCODE = 'LG042';
+  END IF;
+  IF (v_change.new_status::text, v_change.new_amount) IS DISTINCT FROM (p_new_status, p_new_amount) THEN
+    RAISE EXCEPTION 'The bank changed this transaction again. Refresh the list' USING ERRCODE = 'LG042';
   END IF;
   RETURN v_restaurant;
 END $$;
 
 -- Apply one change now. Returns {action}: reposted, excluded, updated,
--- unchanged, or the action of undo_exclude_bank_transaction.
-CREATE FUNCTION public.accept_bank_feed_change(p_bank_transaction_id uuid)
+-- unchanged, or the action of undo_exclude_bank_transaction. p_end_split is true
+-- when the person read that the split goes away.
+CREATE FUNCTION public.accept_bank_feed_change(p_bank_transaction_id uuid, p_new_status text, p_new_amount numeric,
+  p_end_split boolean DEFAULT false)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
-  v_restaurant uuid := bank_feed_assert_review(p_bank_transaction_id);
+  v_restaurant uuid := bank_feed_assert_review(p_bank_transaction_id, p_new_status, p_new_amount);
   v_line       bank_transactions%ROWTYPE;
   v_stripe     jsonb;
   v_accounts   uuid[];
@@ -470,12 +489,17 @@ BEGIN
   PERFORM ledger_lock_transfers(v_restaurant);
   PERFORM ledger_lock_bank_lines(ARRAY[p_bank_transaction_id]);
   -- A sync can change the row before the lock.
-  PERFORM bank_feed_assert_review(p_bank_transaction_id);
+  PERFORM bank_feed_assert_review(p_bank_transaction_id, p_new_status, p_new_amount);
   SELECT stripe_data INTO v_stripe FROM bank_feed_changes WHERE bank_transaction_id = p_bank_transaction_id;
+  SELECT * INTO v_line FROM bank_transactions WHERE id = p_bank_transaction_id;
+  IF v_line.is_split AND p_end_split IS NOT TRUE
+     AND bank_feed_step(v_line, p_new_status::transaction_status_enum, p_new_amount) IN ('void', 'amount') THEN
+    RAISE EXCEPTION 'This transaction has a split now. Refresh the list' USING ERRCODE = 'LG042';
+  END IF;
   v_accounts := ledger_bank_line_accounts(ARRAY[p_bank_transaction_id]);
   v_action := bank_feed_apply_line(p_bank_transaction_id, v_stripe, 'accept');
-  IF v_action = 'review' THEN
-    -- Only 'returned' gets here. The facts are on the line now.
+  IF v_action = 'returned' THEN
+    -- The facts are on the line now.
     v_action := undo_exclude_bank_transaction(p_bank_transaction_id)->>'action';
   ELSIF v_action IN ('reposted', 'excluded') THEN
     PERFORM ledger_refresh_balances(ARRAY(
@@ -488,14 +512,18 @@ BEGIN
 END $$;
 
 -- Keep the line as it is. The row returns only for a different status or amount.
-CREATE FUNCTION public.dismiss_bank_feed_change(p_bank_transaction_id uuid, p_undo boolean DEFAULT false)
+CREATE FUNCTION public.dismiss_bank_feed_change(p_bank_transaction_id uuid, p_new_status text, p_new_amount numeric,
+  p_undo boolean DEFAULT false)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
-  v_restaurant uuid := bank_feed_assert_review(p_bank_transaction_id);
+  v_restaurant uuid := bank_feed_assert_review(p_bank_transaction_id, p_new_status, p_new_amount);
 BEGIN
+  PERFORM ledger_lock_bank_lines(ARRAY[p_bank_transaction_id]);
+  -- A sync can change the row before the lock.
+  PERFORM bank_feed_assert_review(p_bank_transaction_id, p_new_status, p_new_amount);
   UPDATE bank_feed_changes
   SET dismissed_at = CASE WHEN NOT p_undo THEN now() END, dismissed_by = CASE WHEN NOT p_undo THEN auth.uid() END, updated_at = now()
-  WHERE bank_transaction_id = p_bank_transaction_id AND reason <> 'older_line' AND (dismissed_at IS NULL) <> p_undo;
+  WHERE bank_transaction_id = p_bank_transaction_id AND (dismissed_at IS NULL) <> p_undo;
   IF FOUND THEN
     PERFORM log_ledger_event(v_restaurant, CASE WHEN p_undo THEN 'bank_feed_dismiss_undone' ELSE 'bank_feed_dismissed' END,
       'bank_transaction', p_bank_transaction_id);
@@ -507,19 +535,22 @@ END $$;
 -- ---------------------------------------------------------------------------
 
 --   result: amount, void, facts (only the status), or review with a reason
+--   row_key: all that the owner approves for this line
 CREATE FUNCTION public.bank_feed_repair_rows(p_restaurant_id uuid)
 RETURNS TABLE (bank_transaction_id uuid, entry_date date, description text, bank_name text, amount numeric,
-               new_amount numeric, old_status text, new_status text, result text, reason text)
+               new_amount numeric, old_status text, new_status text, result text, reason text, row_key text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT t.id, bank_txn_entry_day(t.transaction_date, r.timezone), t.description, bank_row_label(b), t.amount,
-         CASE WHEN c.new_status = 'void' THEN t.amount ELSE c.new_amount END, t.status::text, c.new_status::text,
-         CASE WHEN x.reason IS NOT NULL THEN 'review' ELSE s.step END, x.reason
+  SELECT v.*, concat_ws('|', v.id, v.amount, v.new_amount, v.old_status, v.new_status, v.result, v.reason)
   FROM bank_feed_changes c
   JOIN bank_transactions t ON t.id = c.bank_transaction_id
   JOIN restaurants r ON r.id = t.restaurant_id
   JOIN connected_banks b ON b.id = t.connected_bank_id
   CROSS JOIN LATERAL (SELECT bank_feed_step(t, c.new_status, c.new_amount) AS step) s
   LEFT JOIN LATERAL bank_feed_blocker(t, s.step) x ON s.step IN ('void', 'amount', 'returned')
+  CROSS JOIN LATERAL (
+    SELECT t.id, bank_txn_entry_day(t.transaction_date, r.timezone), t.description, bank_row_label(b), t.amount,
+           CASE WHEN c.new_status = 'void' THEN t.amount ELSE c.new_amount END AS new_amount, t.status::text AS old_status,
+           c.new_status::text AS new_status, CASE WHEN x.reason IS NOT NULL THEN 'review' ELSE s.step END AS result, x.reason) v
   WHERE c.restaurant_id = p_restaurant_id AND c.reason = 'older_line' AND s.step <> 'none';
 $$;
 
@@ -532,14 +563,13 @@ BEGIN
   PERFORM ledger_assert_owner(p_restaurant_id);
   WITH r AS MATERIALIZED (SELECT * FROM bank_feed_repair_rows(p_restaurant_id))
   SELECT jsonb_build_object(
-    'token', md5(COALESCE((SELECT string_agg(concat_ws('|', bank_transaction_id, amount, new_amount, old_status, new_status, result, reason),
-                                             ',' ORDER BY bank_transaction_id) FROM r), '')),
+    'token', md5(COALESCE((SELECT string_agg(row_key, ',' ORDER BY bank_transaction_id) FROM r), '')),
     'total', (SELECT count(*) FROM r),
     'amount_count', (SELECT count(*) FROM r WHERE result = 'amount'),
     'void_count', (SELECT count(*) FROM r WHERE result = 'void'),
     'status_count', (SELECT count(*) FROM r WHERE result = 'facts'),
     'review_count', (SELECT count(*) FROM r WHERE result = 'review'),
-    'rows', COALESCE((SELECT jsonb_agg(to_jsonb(n) ORDER BY n.entry_date DESC, n.bank_transaction_id)
+    'rows', COALESCE((SELECT jsonb_agg(to_jsonb(n) - 'row_key' ORDER BY n.entry_date DESC, n.bank_transaction_id)
       FROM (SELECT * FROM r ORDER BY r.entry_date DESC, r.bank_transaction_id LIMIT p_row_limit) n), '[]'))
   INTO v_result;
   RETURN v_result;
@@ -547,11 +577,15 @@ END $$;
 
 -- One part. While remaining is more than 0, call it again with next_token.
 -- A blocked line moves to the review list, and it counts as moved.
+-- next_token holds only the lines of the approved preview. When a sync adds a
+-- line during the repair, the next part fails. The owner then reads a new preview.
 CREATE FUNCTION public.apply_bank_feed_repair(p_restaurant_id uuid, p_preview_token text,
   p_confirm boolean DEFAULT false, p_limit integer DEFAULT 50)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_ids      uuid[];
+  v_all      uuid[];   -- the lines of the preview, in id order
+  v_keys     text[];
   v_item     record;
   v_result   text;
   v_review   integer := 0;
@@ -561,11 +595,17 @@ DECLARE
 BEGIN
   PERFORM ledger_assert_owner(p_restaurant_id);
   PERFORM assert_repair_confirmed(p_confirm, NULL, NULL);
-  v_ids := ARRAY(SELECT bank_transaction_id FROM bank_feed_repair_rows(p_restaurant_id)
-                 ORDER BY bank_transaction_id LIMIT least(greatest(p_limit, 1), 200));
+  -- The first lines of the preview. The blockers are not necessary here.
+  v_ids := ARRAY(SELECT c.bank_transaction_id FROM bank_feed_changes c JOIN bank_transactions t ON t.id = c.bank_transaction_id
+                 WHERE c.restaurant_id = p_restaurant_id AND c.reason = 'older_line'
+                   AND bank_feed_step(t, c.new_status, c.new_amount) <> 'none'
+                 ORDER BY 1 LIMIT least(greatest(p_limit, 1), 200));
   PERFORM ledger_lock_bank_lines(v_ids);
   -- The check comes after the locks, so these lines are the lines of the preview.
-  PERFORM assert_repair_confirmed(true, p_preview_token, preview_bank_feed_repair(p_restaurant_id, 0)->>'token');
+  SELECT COALESCE(array_agg(r.bank_transaction_id ORDER BY r.bank_transaction_id), '{}'),
+         COALESCE(array_agg(r.row_key ORDER BY r.bank_transaction_id), '{}') INTO v_all, v_keys
+  FROM bank_feed_repair_rows(p_restaurant_id) r;
+  PERFORM assert_repair_confirmed(true, p_preview_token, md5(array_to_string(v_keys, ',')));
   v_accounts := ledger_bank_line_accounts(v_ids);
   FOR v_item IN
     SELECT c.bank_transaction_id AS id, c.stripe_data FROM bank_feed_changes c
@@ -586,8 +626,8 @@ BEGIN
     PERFORM ledger_refresh_balances(ARRAY(SELECT DISTINCT unnest(v_accounts || ledger_bank_line_accounts(v_changed))));
   END IF;
   RETURN jsonb_build_object('moved', v_moved, 'applied', v_moved - v_review, 'sent_to_review', v_review)
-    || (SELECT jsonb_build_object('remaining', x->'total', 'next_token', x->'token')
-        FROM preview_bank_feed_repair(p_restaurant_id, 0) x);
+    || (SELECT jsonb_build_object('remaining', count(*), 'next_token', md5(COALESCE(string_agg(k.row_key, ',' ORDER BY k.id), '')))
+        FROM unnest(v_all, v_keys) k(id, row_key) WHERE k.id <> ALL (v_ids));
 END $$;
 
 -- ---------------------------------------------------------------------------
@@ -595,7 +635,8 @@ END $$;
 -- ---------------------------------------------------------------------------
 
 -- Read only. NULL gives all restaurants, for the service role only.
--- held_count: lines that wait for the owner repair. They are not in line_count.
+-- held_count: lines with a row in bank_feed_changes that are older lines, or that the
+-- bank posted or canceled. A dismissed row counts too. They are not in line_count.
 CREATE FUNCTION public.get_old_pending_bank_lines(p_restaurant_id uuid DEFAULT NULL, p_days integer DEFAULT 14)
 RETURNS TABLE (restaurant_id uuid, restaurant_name text, connected_bank_id uuid, bank_name text,
                line_count integer, held_count integer, total_amount numeric, oldest_date date, newest_date date)
@@ -616,7 +657,7 @@ BEGIN
   JOIN restaurants r ON r.id = t.restaurant_id
   JOIN connected_banks b ON b.id = t.connected_bank_id
   LEFT JOIN LATERAL (SELECT c.bank_transaction_id AS held FROM bank_feed_changes c
-                     WHERE c.bank_transaction_id = t.id AND c.reason = 'older_line') h ON true
+                     WHERE c.bank_transaction_id = t.id AND (c.reason = 'older_line' OR c.new_status <> 'pending')) h ON true
   WHERE t.status = 'pending' AND t.excluded_reason IS NULL
     AND t.transaction_date < now() - make_interval(days => greatest(p_days, 0))
     AND (p_restaurant_id IS NULL OR t.restaurant_id = p_restaurant_id)
@@ -628,7 +669,9 @@ END $$;
 -- 8. Changes to code that exists
 -- ---------------------------------------------------------------------------
 
--- A canceled transaction cannot return to the books.
+-- A canceled transaction cannot return to the books. An old line can keep the
+-- status 'reconciled' after the cancel, so this also reads raw_data. An imported line
+-- can have a column with the name status, so only a Stripe line counts.
 CREATE FUNCTION public.bank_transactions_keep_void_out()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
@@ -636,10 +679,11 @@ BEGIN
 END $$;
 CREATE TRIGGER bank_transactions_keep_void_out
   BEFORE UPDATE OF excluded_reason ON public.bank_transactions
-  FOR EACH ROW WHEN (OLD.excluded_reason IS NOT NULL AND NEW.excluded_reason IS NULL AND NEW.status = 'void')
+  FOR EACH ROW WHEN (OLD.excluded_reason IS NOT NULL AND NEW.excluded_reason IS NULL
+    AND (NEW.status = 'void' OR (starts_with(NEW.stripe_transaction_id, 'fctxn_') AND NEW.raw_data->>'status' = 'void')))
   EXECUTE FUNCTION public.bank_transactions_keep_void_out();
 
--- The sync trusts the last four columns, so a client cannot change them.
+-- The sync trusts the last five columns, so a client cannot change them.
 DROP TRIGGER bank_transactions_guard_client_update ON public.bank_transactions;
 CREATE TRIGGER bank_transactions_guard_client_update
   BEFORE UPDATE ON public.bank_transactions
@@ -647,12 +691,17 @@ CREATE TRIGGER bank_transactions_guard_client_update
     (NEW.id, NEW.statement_upload_id, NEW.restaurant_id, NEW.connected_bank_id, NEW.amount, NEW.currency, NEW.transaction_date,
      NEW.category_id, NEW.is_categorized, NEW.is_split, NEW.is_transfer, NEW.excluded_reason,
      NEW.transfer_pair_id, NEW.transfer_counter_bank_id, NEW.transfer_check_pending,
-     NEW.status, NEW.posted_date, NEW.stripe_transaction_id, NEW.raw_data)
+     NEW.status, NEW.posted_date, NEW.stripe_transaction_id, NEW.raw_data, NEW.created_at)
     IS DISTINCT FROM
     (OLD.id, OLD.statement_upload_id, OLD.restaurant_id, OLD.connected_bank_id, OLD.amount, OLD.currency, OLD.transaction_date,
      OLD.category_id, OLD.is_categorized, OLD.is_split, OLD.is_transfer, OLD.excluded_reason,
      OLD.transfer_pair_id, OLD.transfer_counter_bank_id, OLD.transfer_check_pending,
-     OLD.status, OLD.posted_date, OLD.stripe_transaction_id, OLD.raw_data))
+     OLD.status, OLD.posted_date, OLD.stripe_transaction_id, OLD.raw_data, OLD.created_at))
+  EXECUTE FUNCTION public.bank_transactions_guard_client_writes();
+-- A client adds only lines of a statement, never a line with a Stripe ID.
+CREATE TRIGGER bank_transactions_guard_client_stripe_id
+  BEFORE INSERT ON public.bank_transactions
+  FOR EACH ROW WHEN (NEW.stripe_transaction_id LIKE 'fctxn\_%')
   EXECUTE FUNCTION public.bank_transactions_guard_client_writes();
 
 -- The change from 20261226060000: this locks the bank rows, and it refuses a line
@@ -663,7 +712,7 @@ RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pub
 DECLARE
   v_rec bank_reconciliations%ROWTYPE;
   v_ids uuid[] := ARRAY(SELECT DISTINCT x FROM unnest(p_line_ids) x);
-  v_bank_rows uuid[];
+  v_bank_rows uuid[];  -- the source lines of the entries. The lock also takes the other side of a transfer.
   v_active    uuid[];  -- entries that are not reversed before the lock
 BEGIN
   PERFORM ledger_assert_access((SELECT restaurant_id FROM bank_reconciliations WHERE id = p_reconciliation_id));
@@ -678,10 +727,11 @@ BEGIN
     RETURN reconciliation_totals(p_reconciliation_id);
   END IF;
 
-  SELECT array_agg(DISTINCT l.bank_transaction_id) FILTER (WHERE l.bank_transaction_id IS NOT NULL),
-         array_agg(l.entry_id) FILTER (WHERE l.reversed_by IS NULL)
+  SELECT array_agg(e.reference_id) FILTER (WHERE e.reference_type IN ('bank_transaction', 'bank_transfer')),
+         array_agg(e.id) FILTER (WHERE e.reversed_by_entry_id IS NULL)
     INTO v_bank_rows, v_active
-  FROM reconciliation_ledger_lines(v_rec.account_id, v_rec.statement_date) l WHERE l.line_id = ANY (v_ids);
+  FROM journal_entry_lines l JOIN journal_entries e ON e.id = l.journal_entry_id
+  WHERE l.id = ANY (v_ids) AND e.restaurant_id = v_rec.restaurant_id;
   PERFORM ledger_lock_bank_lines(COALESCE(v_bank_rows, '{}'));
   IF EXISTS (SELECT 1 FROM journal_entries WHERE id = ANY (v_active) AND reversed_by_entry_id IS NOT NULL) THEN
     RAISE EXCEPTION 'A line changed. Load the list again' USING ERRCODE = 'LG063';

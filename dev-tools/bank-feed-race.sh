@@ -20,9 +20,10 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
 INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id)
 VALUES ('$B', '$R', 'race_$B', 'Race Bank', '1', '$CA');
 SQL
+NOW=$(date +%s) # one time for all copies, so that equal copies stay equal
 stripe() { # id status cents
   echo "jsonb_build_object('id', 'race_$1', 'status', '$2', 'amount', $3, 'description', 'Race line', 'transacted_at', 1772700000, 'updated', 2,
-    'status_transitions', jsonb_build_object('posted_at', extract(epoch FROM now())::bigint, 'void_at', extract(epoch FROM now())::bigint))"; }
+    'status_transitions', jsonb_build_object('posted_at', $NOW, 'void_at', $NOW))"; }
 sync() { echo "SELECT apply_bank_feed_updates('$R', '$B', jsonb_build_array($1))"; }
 line() { # id: one pending line of 50 dollars with a category
   q -c "INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status, raw_data)
@@ -71,4 +72,13 @@ case "$out" in *"Load the list again"*) out=refused ;; esac
 check "the mark waits, and then it is refused" "$out" refused
 check "no mark stays on an entry that is reversed" "$(q -c "SELECT count(*) FROM bank_reconciliation_lines m JOIN journal_entries e ON e.id = m.journal_entry_id
   WHERE m.bank_transaction_id = '$L' AND m.state = 'cleared' AND (e.reversed_by_entry_id IS NOT NULL OR e.reverses_entry_id IS NOT NULL)")" 0
+# 5. The bank changes the line again while a person accepts the first change.
+L=$(uuid); line "$L"
+q -c "SELECT split_bank_transaction('$L', '[{\"category_id\":\"$C1\",\"amount\":30},{\"category_id\":\"$C2\",\"amount\":20}]')" >/dev/null
+q -c "$(sync "$(stripe "$L" posted -6000)")" >/dev/null
+hold "$(sync "$(stripe "$L" posted -7000)")" & p=$!
+sleep 0.5; out=$(q -c "SELECT accept_bank_feed_change('$L', 'posted', -60, true)" 2>&1 || true); wait $p
+case "$out" in *"changed this transaction again"*) out=refused ;; esac
+check "the accept waits, and then it is refused" "$out" refused
+check "the split line keeps its amount" "$(amount "$L")" -50.00
 exit $fail

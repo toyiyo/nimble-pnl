@@ -214,7 +214,13 @@ Yes. Click **Connect Bank** as many times as you need. Each institution appears 
 When you disconnect, EasyShiftHQ asks whether you want to keep or delete the existing transaction data. If you choose to keep the data, the transactions remain in your records but will no longer be updated automatically.
 
 **Why do some transactions appear in the Excluded tab?**
-Transactions are moved to **Excluded** when they are flagged as transfers between your own accounts, canceled by your bank, or otherwise excluded from your profit and loss. You can review excluded transactions there at any time.
+A transaction is in **Excluded** for one of these reasons:
+
+- It is a transfer between your own accounts.
+- Your bank canceled it.
+- A user excluded it from your profit and loss.
+
+You can review the excluded transactions there at any time.
 
 ## Related articles
 

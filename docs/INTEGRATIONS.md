@@ -106,13 +106,17 @@ changed transaction to the database function `apply_bank_feed_updates`.
 |---|---|
 | `posted`, same amount | Gets the status, `posted_date` and `raw_data` |
 | A new amount | Gets the amount too. Its entry posts again with the same category. |
-| `void` | Its entry is reversed. The line is excluded with the reason `The bank canceled this transaction (Stripe status: void)`. |
+| `void` | The sync reverses the entry and excludes the line with the reason `The bank canceled this transaction (Stripe status: void)`. |
 
 - A line keeps the status `reconciled`. An excluded line stays excluded, and a deleted
   line stays deleted.
-- These lines keep their amount and their entry: a closed month, a reconciled line, a
-  transfer, an expense match, a payroll, loan, asset or deposit match, and a split.
-  **Changes from the bank** on the Banking page shows them, with the next step.
+- The sync does not change the amount or the entry of these lines:
+  - a line in a closed month
+  - a reconciled line
+  - a transfer
+  - a line with an expense, payroll, loan, asset or deposit match
+  - a line with a split
+- **Changes from the bank** on the Banking page shows these lines, with the next step.
 - The sync does not change a line that is older than the release (`bank_feed_start`).
   The owner reads a report (`preview_bank_feed_repair`) and confirms it
   (`apply_bank_feed_repair`).

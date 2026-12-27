@@ -7,64 +7,12 @@ import { RefreshCw } from 'lucide-react';
 
 import { useBankFeedChanges, useBankFeedMutations, type BankFeedChange } from '@/hooks/useBankFeed';
 
+import { changeText, nextStep } from '@/lib/bankFeedText';
 import { formatDateOnly } from '@/lib/dateOnly';
 import { formatCurrency } from '@/utils/pdfExport';
 
 import { BankDialogShell, GHOST_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from './BankDialogShell';
-import { REVIEW_SECTION_CLASS, ROW_CLASS, SMALL_BUTTON_CLASS, SectionTitle } from './reviewSection';
-
-const PAGE = 5;
-
-const RECONCILED_STEP: Record<string, string> = {
-  completed: 'It is in a completed reconciliation. Undo that reconciliation on the Reconciliation tab first.',
-  in_progress: 'It is cleared in a reconciliation in progress. Clear its mark there first.',
-  old_mark: 'It has an old reconciled mark. The owner can clear the old marks on the Reconciliation tab.',
-  old_status: 'It has an old reconciled status. Accept applies the change and keeps the status.',
-};
-
-/** One sentence that says what the user does next. */
-export function nextStep({ reason, detail, step }: BankFeedChange, isOwner: boolean): string {
-  switch (reason) {
-    case null:
-      return 'Nothing stops this change now. Accept it, or keep the transaction as it is.';
-    case 'closed_period': {
-      const month = formatDateOnly(`${detail}-01`, 'MMMM yyyy');
-      return isOwner ? `${month} is closed. Reopen it on the Reconciliation tab first.` : `Ask the owner to reopen ${month}.`;
-    }
-    case 'reconciled':
-      return RECONCILED_STEP[detail ?? ''] ?? RECONCILED_STEP.completed;
-    case 'transfer':
-      return 'It is one side of a transfer. Use Undo Transfer in its menu first.';
-    case 'expense_match':
-      return 'It is matched to an expense. Undo the match on the Expenses page first.';
-    case 'payroll':
-      return 'It is matched to a payroll. Undo the match on the Payroll books page first.';
-    case 'loan':
-      return 'It is a loan payment or a loan deposit. Undo it on the Assets page first.';
-    case 'asset':
-      return 'It is a purchase of an asset. Change its category first.';
-    case 'deposit':
-      return 'It is matched to a card deposit. Undo the match on the Deposit match page first.';
-    case 'split':
-      return step === 'void'
-        ? 'It has a split. Accept takes the full transaction out of your books.'
-        : 'It has a split. Accept deletes the split, and you split the new amount again.';
-    case 'entry_differs':
-      return step === 'void'
-        ? 'Its entry in your books is not the usual one. Accept reverses that entry.'
-        : 'Its entry in your books is different from its category. Choose the category again first.';
-    case 'not_posted':
-      return `The books refused this change: ${detail ?? 'unknown error'}. Fix the cause, then accept.`;
-    case 'returned':
-      return 'The bank canceled it, and then posted it. Accept puts it back in your books.';
-  }
-}
-
-function changeText({ step, amount, new_amount }: BankFeedChange): string {
-  if (step === 'void') return `${formatCurrency(amount)}, canceled by the bank`;
-  if (step === 'returned') return `${formatCurrency(new_amount)}, posted by the bank`;
-  return `${formatCurrency(amount)} → ${formatCurrency(new_amount)}`;
-}
+import { REVIEW_PAGE, REVIEW_SECTION_CLASS, ROW_CLASS, SMALL_BUTTON_CLASS, SectionTitle, ShowMore } from './reviewSection';
 
 interface BankFeedChangesSectionProps {
   restaurantId: string | null | undefined;
@@ -76,7 +24,7 @@ interface BankFeedChangesSectionProps {
 export function BankFeedChangesSection({ restaurantId, isOwner, canEdit }: BankFeedChangesSectionProps) {
   const { data, isLoading, error, refetch } = useBankFeedChanges(restaurantId);
   const { accept, dismiss } = useBankFeedMutations();
-  const [shown, setShown] = useState(PAGE);
+  const [shown, setShown] = useState(REVIEW_PAGE);
   const [splitToAccept, setSplitToAccept] = useState<BankFeedChange | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
 
@@ -96,11 +44,11 @@ export function BankFeedChangesSection({ restaurantId, isOwner, canEdit }: BankF
   const options = { onSuccess: () => sectionRef.current?.focus() };
   const handleAccept = (row: BankFeedChange) => {
     if (row.reason === 'split') setSplitToAccept(row);
-    else accept.mutate(row.bank_transaction_id, options);
+    else accept.mutate(row, options);
   };
   const handleConfirmSplit = () => {
     if (!splitToAccept) return;
-    accept.mutate(splitToAccept.bank_transaction_id, options);
+    accept.mutate(splitToAccept, options);
     setSplitToAccept(null);
   };
 
@@ -137,7 +85,7 @@ export function BankFeedChangesSection({ restaurantId, isOwner, canEdit }: BankF
                     className={SMALL_BUTTON_CLASS}
                     disabled={isPending}
                     aria-label={`Keep as is: ${subject}`}
-                    onClick={() => dismiss.mutate(row.bank_transaction_id, options)}
+                    onClick={() => dismiss.mutate(row, options)}
                   >
                     Keep as is
                   </Button>
@@ -146,11 +94,7 @@ export function BankFeedChangesSection({ restaurantId, isOwner, canEdit }: BankF
             </div>
           );
         })}
-        {data.rows.length > shown && (
-          <Button variant="ghost" className={SMALL_BUTTON_CLASS} onClick={() => setShown(shown + PAGE)}>
-            Show {Math.min(PAGE, data.rows.length - shown)} more
-          </Button>
-        )}
+        <ShowMore total={data.rows.length} shown={shown} onClick={() => setShown(shown + REVIEW_PAGE)} />
         {shown >= data.rows.length && data.total > data.rows.length && (
           <p className="text-[13px] text-muted-foreground">The first {data.rows.length} of {data.total} changes show here.</p>
         )}

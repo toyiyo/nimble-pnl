@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BANK_FEED_BATCH_SIZE,
   VOID_REASON,
-  changeMessage,
+  isNewForUser,
   newRowFacts,
   sendBankFeedUpdates,
+  storeSucceeded,
+  syncMessage,
 } from '../../supabase/functions/_shared/bankFeedUpdates';
 import type { StripeTxn } from '../../supabase/functions/_shared/bankTransactionRekey';
 
@@ -26,13 +28,13 @@ describe('sendBankFeedUpdates', () => {
 
   it('sends nothing for an empty list', async () => {
     const apply = vi.fn();
-    expect(await sendBankFeedUpdates([], apply)).toEqual({ updated: 0, needsReview: 0, failed: false });
+    expect(await sendBankFeedUpdates([], apply)).toEqual({ updated: 0, needsReview: 0, held: 0, failed: false });
     expect(apply).not.toHaveBeenCalled();
   });
 
   it('sends 200 at a time and adds the counts', async () => {
     const apply = vi.fn().mockResolvedValue(result({ updated: 3, reposted: 2, excluded: 1, review: 4, held: 9 }));
-    expect(await sendBankFeedUpdates(txns(201), apply)).toEqual({ updated: 12, needsReview: 8, failed: false });
+    expect(await sendBankFeedUpdates(txns(201), apply)).toEqual({ updated: 12, needsReview: 8, held: 18, failed: false });
     expect(apply.mock.calls.map(([batch]) => batch.length)).toEqual([BANK_FEED_BATCH_SIZE, 1]);
   });
 
@@ -40,7 +42,7 @@ describe('sendBankFeedUpdates', () => {
     const apply = vi.fn()
       .mockResolvedValueOnce(result({ updated: 1, remaining: ['t1', 't2'] }))
       .mockResolvedValueOnce(result({ updated: 2 }));
-    expect(await sendBankFeedUpdates(txns(3), apply)).toEqual({ updated: 3, needsReview: 0, failed: false });
+    expect(await sendBankFeedUpdates(txns(3), apply)).toEqual({ updated: 3, needsReview: 0, held: 0, failed: false });
     expect(apply.mock.calls[1][0].map((t: StripeTxn) => t.id)).toEqual(['t1', 't2']);
   });
 
@@ -54,7 +56,7 @@ describe('sendBankFeedUpdates', () => {
     const apply = vi.fn()
       .mockResolvedValueOnce({ data: null, error: { message: 'deadlock detected' } })
       .mockResolvedValueOnce(result({ updated: 1 }));
-    expect(await sendBankFeedUpdates(txns(201), apply)).toEqual({ updated: 1, needsReview: 0, failed: true });
+    expect(await sendBankFeedUpdates(txns(201), apply)).toEqual({ updated: 1, needsReview: 0, held: 0, failed: true });
   });
 });
 
@@ -74,20 +76,34 @@ describe('newRowFacts', () => {
   });
 });
 
-describe('changeMessage', () => {
-  it('names only the counts that are not 0', () => {
-    expect(changeMessage(3, { updated: 5, needsReview: 2, failed: false })).toBe('Transactions: 3 new, 5 updated, 2 need your review');
-    expect(changeMessage(0, { updated: 1, needsReview: 0, failed: false })).toBe('Transactions: 1 updated');
-    expect(changeMessage(0, { updated: 0, needsReview: 0, failed: false })).toBeUndefined();
+describe('isNewForUser', () => {
+  it('does not count a canceled transaction', () => {
+    expect(isNewForUser(txn('a'))).toBe(true);
+    expect(isNewForUser(txn('a', { status: 'void' }))).toBe(false);
   });
 });
 
-describe('stripe-sync-transactions source', () => {
-  const source = readFileSync(resolve(__dirname, '../../supabase/functions/stripe-sync-transactions/index.ts'), 'utf-8');
-  it('does not set last_sync_at after a failed update', () => {
-    expect(source).toContain('readOk && !rekeyFailed && !feed.failed');
+describe('syncMessage', () => {
+  const none = { synced: 0, feed: { updated: 0, needsReview: 0, held: 0, failed: false }, subscribing: false, needsReauth: false };
+  it('explains a run with no change', () => {
+    expect(syncMessage({ ...none, subscribing: true, needsReauth: true })).toContain('Transaction sync initiated');
+    expect(syncMessage({ ...none, needsReauth: true })).toContain('need to be reconnected');
+    expect(syncMessage(none)).toBeUndefined();
   });
-  it('does not read the field that Stripe does not have', () => {
-    expect(source).not.toContain('txn.posted_at');
+  it('gives no message when a transaction is new, changed or in review', () => {
+    const busy = { ...none, subscribing: true, needsReauth: true };
+    expect(syncMessage({ ...busy, synced: 1 })).toBeUndefined();
+    expect(syncMessage({ ...busy, feed: { ...none.feed, updated: 1 } })).toBeUndefined();
+    expect(syncMessage({ ...busy, feed: { ...none.feed, needsReview: 1 } })).toBeUndefined();
+  });
+});
+
+describe('storeSucceeded', () => {
+  const feed = { updated: 0, needsReview: 0, held: 0, failed: false };
+  it('is true only when each step succeeded', () => {
+    expect(storeSucceeded({ readOk: true, rekeyFailed: false, feed })).toBe(true);
+    expect(storeSucceeded({ readOk: false, rekeyFailed: false, feed })).toBe(false);
+    expect(storeSucceeded({ readOk: true, rekeyFailed: true, feed })).toBe(false);
+    expect(storeSucceeded({ readOk: true, rekeyFailed: false, feed: { ...feed, failed: true } })).toBe(false);
   });
 });

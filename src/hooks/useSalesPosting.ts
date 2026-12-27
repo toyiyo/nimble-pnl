@@ -186,6 +186,8 @@ export function useSalesPostingActions(restaurantId: string | null) {
     onSettled: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['sales-posting', restaurantId] }),
+        // A confirmed or posted deposit stops a change from the bank.
+        queryClient.invalidateQueries({ queryKey: ['bank-feed-changes'] }),
         // This panel shows the names of the tax and tip accounts.
         queryClient.invalidateQueries({ queryKey: ['revenue-breakdown', restaurantId] }),
       ]);

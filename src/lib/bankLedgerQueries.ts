@@ -1,6 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query';
 
-/** Each query that a change of a bank line or its entry can change. */
+/**
+ * Each query that a change of a bank line or its entry can change. `bank-feed-repair` is not here: it
+ * checks each held line, so it loads again only after a sync, after a repair and when its dialog opens.
+ */
 export const BANK_LEDGER_QUERY_KEYS = [
   'bank-transactions',
   'bank-transfer-suggestions',
@@ -10,7 +13,6 @@ export const BANK_LEDGER_QUERY_KEYS = [
   'bank-ledger-repair',
   'transfer-clearing-repair',
   'bank-feed-changes',
-  'bank-feed-repair',
   'old-pending-bank-lines',
   'pending-outflows',
   'pending-outflow-matches',

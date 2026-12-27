@@ -30,7 +30,9 @@ interface BankFeedRepairDialogProps {
 
 /** Only the owner sees this. Nothing changes before the confirm. */
 export function BankFeedRepairDialog({ restaurantId, preview, isFetching, onClose }: BankFeedRepairDialogProps) {
-  const [confirmed, setConfirmed] = useState(false);
+  // The confirm is for one preview. A new token needs a new confirm.
+  const [confirmedToken, setConfirmedToken] = useState<string | null>(null);
+  const confirmed = confirmedToken === preview.token;
   const repair = useBankFeedRepair(restaurantId);
   const counts = [
     [preview.amount_count, 'Get a new amount'],
@@ -40,7 +42,7 @@ export function BankFeedRepairDialog({ restaurantId, preview, isFetching, onClos
   ] as const;
 
   const handleConfirm = () => {
-    setConfirmed(false);
+    setConfirmedToken(null);
     repair.mutate(preview.token);
   };
 
@@ -90,7 +92,7 @@ export function BankFeedRepairDialog({ restaurantId, preview, isFetching, onClos
             <p className="text-[13px] text-muted-foreground">The first {preview.rows.length} of {preview.total} transactions show here.</p>
           )}
           <div className="flex items-start gap-2">
-            <Checkbox id="confirm-bank-feed" checked={confirmed} onCheckedChange={(value) => setConfirmed(value === true)} />
+            <Checkbox id="confirm-bank-feed" checked={confirmed} onCheckedChange={(value) => setConfirmedToken(value === true ? preview.token : null)} />
             <label htmlFor="confirm-bank-feed" className="text-[13px] text-foreground">
               I read this report. Change these transactions and their entries to the bank values.
             </label>

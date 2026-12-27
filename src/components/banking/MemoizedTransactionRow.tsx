@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Check, Edit, Trash2, FileText, Split, CheckCircle2, MoreVertical, Sparkles, Settings2, ArrowLeftRight, EyeOff, Undo2 } from "lucide-react";
+import { isCanceledByBank } from "@/lib/bankFeedText";
 import { LinkedInfoResult } from "@/lib/bankTransactionLinkedInfo";
 import { BankAccountInfo } from "./BankAccountInfo";
 import { TransactionBadges } from "./TransactionBadges";
@@ -377,7 +378,7 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
                   <FileText className="h-4 w-4 mr-2" />
                   View Details
                 </DropdownMenuItem>
-                {transaction.status !== 'void' && (
+                {!isCanceledByBank(transaction) && (
                   <DropdownMenuItem onClick={() => onUndoExclude(transaction.id)}>
                     <Undo2 className="h-4 w-4 mr-2" />
                     Undo Exclude

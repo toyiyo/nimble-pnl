@@ -12,6 +12,10 @@
 export const BANK_ROW_MATCH_SELECT =
   'id, stripe_transaction_id, created_at, ta:raw_data->>transacted_at, amt:raw_data->>amount, descr:raw_data->>description, acct:raw_data->>account, rid:raw_data->>id, st:raw_data->>status, upd:raw_data->>updated, pat:raw_data->status_transitions->>posted_at, vat:raw_data->status_transitions->>void_at, excluded_reason';
 
+/** Projection for the page read of `bank_feed_changes`. The row ID is the ID of the bank row. */
+export const REVIEW_ROW_SELECT =
+  'id:bank_transaction_id, reason, dismissed_at, ta:stripe_data->>transacted_at, amt:stripe_data->>amount, descr:stripe_data->>description, rid:stripe_data->>id, st:stripe_data->>status, pat:stripe_data->status_transitions->>posted_at, vat:stripe_data->status_transitions->>void_at';
+
 /** Maximum re-keys (rows and tombstones together) for one run. */
 export const MAX_REKEYS_PER_RUN = 500;
 
@@ -30,20 +34,30 @@ export interface StripeTxn {
   [key: string]: unknown;
 }
 
-export interface BankRowMatch {
-  id: string;
-  stripe_transaction_id: string;
-  created_at: string;
+/** The values of a stored Stripe copy. `bank_feed_facts` in SQL reads the same fields. */
+interface StoredFacts {
   ta: string | number | null;
   amt: string | number | null;
   descr: string | null;
-  acct: string | null;
   rid: string | null;
   st: string | null;
-  upd: string | number | null;
   pat: string | number | null;
   vat: string | number | null;
+}
+
+export interface BankRowMatch extends StoredFacts {
+  id: string;
+  stripe_transaction_id: string;
+  created_at: string;
+  acct: string | null;
+  upd: string | number | null;
   excluded_reason: string | null;
+}
+
+export interface ReviewRowMatch extends StoredFacts {
+  id: string;
+  reason: string;
+  dismissed_at: string | null;
 }
 
 export interface TombstoneMatch {
@@ -129,26 +143,57 @@ export function postedDate(txn: StripeTxn): string | null {
   return postedAt ? new Date(postedAt * 1000).toISOString() : null;
 }
 
-/**
- * True when the stored row must go to `apply_bank_feed_updates`. A new
- * `updated` alone is not a change. `bank_feed_facts` compares the same fields.
- */
-export function rowNeedsUpdate(row: BankRowMatch, txn: StripeTxn, hasReview: boolean): boolean {
-  // A row with a review must see the newest copy: the bank can return to the stored values.
-  if (hasReview) return true;
+function hasSameFacts(stored: StoredFacts, txn: StripeTxn): boolean {
+  return (
+    stored.rid === txn.id &&
+    stored.st === (txn.status ?? null) &&
+    toNumber(stored.amt) === txn.amount &&
+    toNumber(stored.pat) === (txn.status_transitions?.posted_at ?? null) &&
+    toNumber(stored.vat) === (txn.status_transitions?.void_at ?? null) &&
+    stored.descr === (txn.description ?? null) &&
+    toNumber(stored.ta) === txn.transacted_at
+  );
+}
+
+/** True when the stored row must go to `apply_bank_feed_updates`. A new `updated` alone is not a change. */
+export function rowNeedsUpdate(row: BankRowMatch, txn: StripeTxn, review?: ReviewRowMatch): boolean {
+  if (review) {
+    // The same copy cannot end the wait for the owner, or the choice of a person. All other reviews
+    // must see the newest copy: the bank can return to the stored values. When a person excludes the
+    // line after "Keep as is", the database can store the copy, because the books do not change.
+    const keptByPerson = review.dismissed_at !== null && (row.excluded_reason === null || review.reason === 'returned');
+    const waits = review.reason === 'older_line' || keptByPerson;
+    return !(waits && hasSameFacts(review, txn));
+  }
   // An older version of the sync stored canceled transactions as normal rows.
   if (txn.status === 'void' && row.excluded_reason === null) return true;
   const storedUpdated = toNumber(row.upd);
   if (row.rid === txn.id && storedUpdated !== null && (txn.updated ?? storedUpdated) < storedUpdated) return false;
-  return (
-    row.rid !== txn.id ||
-    row.st !== (txn.status ?? null) ||
-    toNumber(row.amt) !== txn.amount ||
-    toNumber(row.pat) !== (txn.status_transitions?.posted_at ?? null) ||
-    toNumber(row.vat) !== (txn.status_transitions?.void_at ?? null) ||
-    row.descr !== (txn.description ?? null) ||
-    toNumber(row.ta) !== txn.transacted_at
-  );
+  return !hasSameFacts(row, txn);
+}
+
+/**
+ * The other stored statuses that a copy can take, best first. A `pending` copy can be old, so it can
+ * take a `posted` row. A `posted` copy and a `void` copy never join, because these statuses are final.
+ */
+const REKEY_STATUSES: Record<string, readonly (string | null)[]> = {
+  pending: ['posted', null],
+  posted: ['pending', null],
+  void: ['pending', null],
+};
+
+/** Takes the oldest row with one of the statuses out of the pool. An earlier status is better. */
+function takeRow(
+  pool: BankRowMatch[] | undefined,
+  statuses: readonly (string | null)[],
+  isFree: (row: BankRowMatch) => boolean,
+): BankRowMatch | undefined {
+  if (!pool) return undefined;
+  for (const status of statuses) {
+    const index = pool.findIndex((r) => r.st === status && isFree(r));
+    if (index >= 0) return pool.splice(index, 1)[0];
+  }
+  return undefined;
 }
 
 export interface PlanInput {
@@ -156,15 +201,15 @@ export interface PlanInput {
   rows: BankRowMatch[];
   tombstones: TombstoneMatch[];
   bankId: string;
-  /** Row IDs in `bank_feed_changes`. */
-  reviewIds?: ReadonlySet<string>;
+  reviews?: ReviewRowMatch[];
 }
 
 /** Returns one decision for each Stripe transaction, in input order. */
 export function planTransactionStore(input: PlanInput): StoreDecision[] {
-  const { txns, rows, tombstones, bankId, reviewIds } = input;
+  const { txns, rows, tombstones, bankId, reviews } = input;
   const stripeIds = new Set(txns.map((t) => t.id));
   const rowsByStripeId = new Map(rows.map((r) => [r.stripe_transaction_id, r]));
+  const reviewsByRowId = new Map((reviews ?? []).map((r) => [r.id, r]));
   const tombIds = new Set(
     tombstones.map((t) => t.external_transaction_id).filter((x): x is string => !!x),
   );
@@ -201,12 +246,31 @@ export function planTransactionStore(input: PlanInput): StoreDecision[] {
     else tombPools.set(k, [t]);
   }
 
+  // An equal status goes first, for all transactions, and a canceled copy goes last. So a canceled
+  // copy cannot take the row of a posted copy that has the same date, amount and text.
+  const newTxns = txns.filter((t) => !rowsByStripeId.has(t.id) && !tombIds.has(t.id));
+  const rowsByTxnId = new Map<string, BankRowMatch>();
+  const assignRows = (copies: StripeTxn[], statusesOf: (txn: StripeTxn) => readonly (string | null)[]) => {
+    for (const txn of copies) {
+      const k = rowsByTxnId.has(txn.id) ? null : rowKey(txn.transacted_at, txn.amount, txn.description);
+      if (k === null) continue;
+      // A row of a different live account is a different transaction. A rotated fca_ is not live.
+      const r = takeRow(rowPools.get(k), statusesOf(txn),
+        (row) => !row.acct || row.acct === txn.account || !liveAccounts.has(row.acct));
+      if (r) rowsByTxnId.set(txn.id, r);
+    }
+  };
+  const otherStatuses = (txn: StripeTxn) => REKEY_STATUSES[txn.status ?? ''] ?? [null];
+  assignRows(newTxns, (txn) => [txn.status ?? null]);
+  assignRows(newTxns.filter((t) => t.status !== 'void'), otherStatuses);
+  assignRows(newTxns.filter((t) => t.status === 'void'), otherStatuses);
+
   let rekeys = 0;
   const decisions: StoreDecision[] = [];
   for (const txn of txns) {
     const existing = rowsByStripeId.get(txn.id);
     if (existing) {
-      const needsUpdate = rowNeedsUpdate(existing, txn, reviewIds?.has(existing.id) ?? false);
+      const needsUpdate = rowNeedsUpdate(existing, txn, reviewsByRowId.get(existing.id));
       decisions.push({ kind: needsUpdate ? 'update_existing' : 'skip_existing', txn });
       continue;
     }
@@ -214,13 +278,7 @@ export function planTransactionStore(input: PlanInput): StoreDecision[] {
       decisions.push({ kind: 'skip_tombstoned', txn });
       continue;
     }
-    const rk = rowKey(txn.transacted_at, txn.amount, txn.description);
-    const rowPool = rk === null ? undefined : rowPools.get(rk);
-    // A row of a different live account is a different transaction. A rotated fca_ is not live.
-    const rowIndex = rowPool
-      ? rowPool.findIndex((r) => !r.acct || r.acct === txn.account || !liveAccounts.has(r.acct))
-      : -1;
-    const r = rowIndex >= 0 ? rowPool?.splice(rowIndex, 1)[0] : undefined;
+    const r = rowsByTxnId.get(txn.id);
     const tk = txnTombstoneKey(txn);
     const t = r || tk === null ? undefined : tombPools.get(tk)?.shift();
 

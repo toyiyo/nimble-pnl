@@ -1,7 +1,7 @@
 -- A stored bank line follows its Stripe transaction.
 -- Design: docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md. Invented data only.
 BEGIN;
-SELECT plan(92);
+SELECT plan(105);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -83,6 +83,13 @@ CREATE FUNCTION pg_temp.snapshot() RETURNS text LANGUAGE sql AS $$
     (SELECT string_agg(t.id || t.xmin::text || t.ctid::text, ',' ORDER BY t.id) FROM bank_transactions t WHERE t.restaurant_id = pg_temp.id('a1')),
     (SELECT string_agg(c.bank_transaction_id || c.ctid::text, ',' ORDER BY c.bank_transaction_id) FROM bank_feed_changes c),
     (SELECT count(*) FROM journal_entries), (SELECT count(*) FROM ledger_history))) $$;
+-- The change that the person sees on the screen.
+CREATE FUNCTION pg_temp.accept(p_n text, p_end_split boolean DEFAULT true) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT accept_bank_feed_change(pg_temp.id(p_n), (SELECT new_status::text FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)),
+    (SELECT new_amount FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)), p_end_split) $$;
+CREATE FUNCTION pg_temp.dismiss(p_n text, p_undo boolean DEFAULT false) RETURNS void LANGUAGE sql AS $$
+  SELECT dismiss_bank_feed_change(pg_temp.id(p_n), (SELECT new_status::text FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)),
+    (SELECT new_amount FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)), p_undo) $$;
 CREATE FUNCTION pg_temp.err(p_query text) RETURNS text LANGUAGE plpgsql AS $$
 BEGIN
   EXECUTE p_query;
@@ -152,7 +159,7 @@ SELECT is(pg_temp.state('0104') || ' ' || pg_temp.reason('0104'), 'posted -31.00
 UPDATE snap SET s = pg_temp.snapshot();
 SELECT pg_temp.sync(pg_temp.stripe('0104', 'posted', -31, 3));
 SELECT is(pg_temp.snapshot(), (SELECT s FROM snap), 'a second run writes nothing');
-SELECT is(accept_bank_feed_change(pg_temp.id('0104')), '{"action":"restored","needs_category":false}', 'accept puts it back');
+SELECT is(pg_temp.accept('0104'), '{"action":"restored","needs_category":false}', 'accept puts it back');
 SELECT is(pg_temp.state('0104'), 'posted -31.00 entry -31.00,31.00', 'the entry has the final amount');
 SELECT is(pg_temp.reason('0104'), NULL, 'the review row goes away');
 
@@ -171,7 +178,6 @@ SELECT is(pg_temp.sync(pg_temp.stripe('0106', 'posted', -9, 2)), '{}', 'a delete
 SELECT pg_temp.line('0201', -20, NULL, '2026-02-10');
 UPDATE fiscal_periods SET is_closed = true WHERE restaurant_id = pg_temp.id('a1') AND period_start = '2026-02-01';
 SELECT pg_temp.line('0202', -21, 'ac06');
-SELECT set_config('app.x', '', true);
 SET LOCAL session_replication_role = replica;
 UPDATE bank_transactions SET is_reconciled = true WHERE id = pg_temp.id('0202');
 SET LOCAL session_replication_role = origin;
@@ -199,39 +205,45 @@ UPDATE snap SET s = pg_temp.snapshot();
 SELECT pg_temp.sync(pg_temp.stripe('0201', 'posted', -30, 2), pg_temp.stripe('0205', 'posted', -120, 2));
 SELECT is(pg_temp.snapshot(), (SELECT s FROM snap), 'a second run does not write the review rows again');
 SELECT is((get_bank_feed_changes(pg_temp.id('a1'), 2)->>'total') || ' ' || jsonb_array_length(get_bank_feed_changes(pg_temp.id('a1'), 2)->'rows'), '7 2', 'the list has a limit and the full count');
-SELECT is(pg_temp.review('0205') - 'bank_transaction_id', '{"entry_date":"2026-03-05","description":"Test line 0205","bank_name":"Test Bank ••0001","amount":-100.00,"new_amount":-120.00,"step":"amount","reason":"split","detail":null,"can_accept":true}', 'a row has all values for the screen');
+SELECT is(pg_temp.review('0205') - 'bank_transaction_id', '{"entry_date":"2026-03-05","description":"Test line 0205","bank_name":"Test Bank ••0001","amount":-100.00,"new_amount":-120.00,"new_status":"posted","step":"amount","reason":"split","detail":null,"can_accept":true}', 'a row has all values for the screen');
 SELECT is((pg_temp.review('0201')->>'detail') || ' ' || (pg_temp.review('0202')->>'detail') || ' ' || (pg_temp.review('0207')->>'detail'), '2026-02 old_mark old_status', 'the detail gives the next step');
-SELECT is(pg_temp.err($$SELECT accept_bank_feed_change(pg_temp.id('0204'))$$), 'LG042', 'accept refuses while an expense is matched');
-SELECT is(pg_temp.err($$SELECT accept_bank_feed_change(pg_temp.id('0201'))$$), 'LG042', 'accept refuses in a closed month');
+SELECT is(pg_temp.err($$SELECT pg_temp.accept('0204')$$), 'LG042', 'accept refuses while an expense is matched');
+SELECT is(pg_temp.err($$SELECT pg_temp.accept('0201')$$), 'LG042', 'accept refuses in a closed month');
 UPDATE fiscal_periods SET is_closed = false WHERE restaurant_id = pg_temp.id('a1') AND period_start = '2026-02-01';
 SELECT is(pg_temp.review('0201')->>'reason', NULL, 'the reason goes away when the month opens');
-SELECT is(accept_bank_feed_change(pg_temp.id('0201')), '{"action":"reposted","needs_category":true}', 'accept then applies the change');
+SELECT is(pg_temp.accept('0201'), '{"action":"reposted","needs_category":true}', 'accept then applies the change');
 SELECT is(pg_temp.state('0201'), 'posted -30.00', 'the line of the open month has the new amount');
 SELECT undo_bank_transfer(pg_temp.id('0203'), 'x');
 SELECT is(pg_temp.sync(pg_temp.stripe('0203', 'posted', -30, 2)), '{"reposted":1}', 'the next sync applies a change with no blocker');
-SELECT accept_bank_feed_change(pg_temp.id('0207'));
+SELECT pg_temp.accept('0207');
 SELECT is(pg_temp.state('0207'), 'reconciled -30.00 entry -30.00,30.00', 'a status of reconciled stays');
 
+-- The person acts on the change that the screen showed
+SELECT is(pg_temp.err($$SELECT accept_bank_feed_change(pg_temp.id('0205'), 'posted', -119, true)$$)
+       || pg_temp.err($$SELECT dismiss_bank_feed_change(pg_temp.id('0205'), 'void', -120)$$), 'LG042LG042', 'a change that the person did not see fails');
+SELECT is(pg_temp.err($$SELECT pg_temp.accept('0205', false)$$), 'LG042', 'a split needs a clear yes');
+SELECT is(pg_temp.err($$SELECT pg_temp.accept('0205', NULL)$$), 'LG042', 'an empty answer is not a yes');
+
 -- A split
-SELECT is(accept_bank_feed_change(pg_temp.id('0205')), '{"action":"reposted","needs_category":true}', 'accept of a split needs new shares');
+SELECT is(pg_temp.accept('0205'), '{"action":"reposted","needs_category":true}', 'accept of a split needs new shares');
 SELECT is(pg_temp.state('0205'), 'posted -120.00', 'the split has no entry now');
 SELECT is((SELECT count(*)::int FROM bank_transaction_splits WHERE transaction_id = pg_temp.id('0205')), 0, 'the old shares are deleted');
 SELECT is((SELECT jsonb_build_array(is_split, is_categorized, automation_hold) FROM bank_transactions WHERE id = pg_temp.id('0205')), '[false,false,true]', 'no rule takes the line before the person');
 SELECT split_bank_transaction(pg_temp.id('0205'), jsonb_build_array(
   jsonb_build_object('category_id', pg_temp.id('ac06'), 'amount', 60), jsonb_build_object('category_id', pg_temp.id('ac07'), 'amount', 60)));
 SELECT is(pg_temp.sync(pg_temp.stripe('0205', 'void', -120, 3)), '{"review":1}', 'a void of a split needs a person');
-SELECT is(accept_bank_feed_change(pg_temp.id('0205'))->>'action', 'excluded', 'accept excludes it');
+SELECT is(pg_temp.accept('0205')->>'action', 'excluded', 'accept excludes it');
 SELECT is(pg_temp.state('0205'), 'void -120.00 excluded', 'the entry is reversed');
 
 -- Keep as is
-SELECT is(pg_temp.err($$SELECT dismiss_bank_feed_change(pg_temp.id('0206'))$$), 'no error', 'the user keeps the line');
+SELECT is(pg_temp.err($$SELECT pg_temp.dismiss('0206')$$), 'no error', 'the user keeps the line');
 SELECT is(pg_temp.review('0206'), NULL, 'the row leaves the list');
 SELECT categorize_bank_transaction(pg_temp.id('0206'), pg_temp.id('ac06'));
 SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -30, 3)), '{"unchanged":1}', 'the sync keeps the choice, also after the blocker is gone');
 SELECT is(pg_temp.state('0206'), 'pending -25.00 entry -25.00,25.00', 'the line has the old amount');
-SELECT dismiss_bank_feed_change(pg_temp.id('0206'), true);
+SELECT pg_temp.dismiss('0206', true);
 SELECT is(pg_temp.review('0206')->>'can_accept', 'true', 'the undo puts the row back');
-SELECT dismiss_bank_feed_change(pg_temp.id('0206'));
+SELECT pg_temp.dismiss('0206');
 SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -31, 4)), '{"reposted":1}', 'a different amount ends the choice');
 
 -- Stripe returns to the first amount
@@ -265,6 +277,48 @@ INSERT INTO deposit_match_links (item_id, bank_transaction_id, restaurant_id, al
 VALUES (pg_temp.id('d3'), pg_temp.id('0302'), pg_temp.id('a1'), 97, 'confirmed', 'auto');
 SELECT pg_temp.sync(pg_temp.stripe('0302', 'posted', 98, 2));
 SELECT is(pg_temp.reason('0302'), 'deposit', 'a matched deposit waits');
+-- The app has no undo of the match. For a cancel, the person excludes the line.
+SELECT pg_temp.sync(pg_temp.stripe('0302', 'void', 97, 3));
+SELECT exclude_bank_transaction(pg_temp.id('0302'), 'The bank canceled it');
+SELECT is(pg_temp.sync(pg_temp.stripe('0302', 'void', 97, 3)), '{"updated":1}', 'the sync then follows the cancel');
+SELECT is(pg_temp.state('0302') || COALESCE(pg_temp.reason('0302'), ''), 'void 97.00 excluded', 'the deposit is out of the books and out of the list');
+
+
+-- The other links of a line. The rows are direct, because their screens need much more data.
+SELECT pg_temp.line('0311', -41, 'ac06'), pg_temp.line('0312', -42, 'ac06'), pg_temp.line('0313', -43, 'ac06'),
+       pg_temp.line('0314', -44, 'ac06'), pg_temp.line('0315', -45, 'ac06'), pg_temp.line('0316', -46, 'ac06');
+SET LOCAL session_replication_role = replica;
+INSERT INTO payroll_bank_matches (bank_transaction_id, payroll_import_id, kind, restaurant_id, amount, account_id)
+VALUES (pg_temp.id('0311'), pg_temp.id('f1'), 'net_pay', pg_temp.id('a1'), 41, pg_temp.id('ac06'));
+INSERT INTO loans (id, restaurant_id, lender, liability_account_id, interest_account_id, start_date, annual_rate_pct)
+VALUES (pg_temp.id('f2'), pg_temp.id('a1'), 'Invented Lender', pg_temp.id('ac06'), pg_temp.id('ac07'), '2026-01-01', 5);
+INSERT INTO loan_payments (loan_id, restaurant_id, bank_transaction_id, payment_date, amount, interest, principal, split_source)
+VALUES (pg_temp.id('f2'), pg_temp.id('a1'), pg_temp.id('0312'), '2026-03-05', 42, 0, 42, 'statement');
+INSERT INTO asset_purchases (restaurant_id, asset_id, account_id, amount, bank_transaction_id)
+VALUES (pg_temp.id('a1'), pg_temp.id('f3'), pg_temp.id('ac06'), 43, pg_temp.id('0313'));
+INSERT INTO card_deposit_paid_days (bank_transaction_id, restaurant_id, pos_source, sale_date, item_id, amount, fee, parts, rule)
+VALUES (pg_temp.id('0314'), pg_temp.id('a1'), 'toast', '2026-03-04', pg_temp.id('f4'), 44, 0, '[]', '{}');
+INSERT INTO card_deposit_postings (bank_transaction_id, restaurant_id, status, lines)
+VALUES (pg_temp.id('0315'), pg_temp.id('a1'), 'posted', jsonb_build_array(jsonb_build_object('account_id', pg_temp.id('ac06'))));
+-- An old status of reconciled does not hide a different reason.
+UPDATE bank_transactions SET status = 'reconciled', category_id = pg_temp.id('ac07') WHERE id = pg_temp.id('0316');
+SET LOCAL session_replication_role = origin;
+SELECT is(pg_temp.sync(pg_temp.stripe('0311', 'posted', -50, 2), pg_temp.stripe('0312', 'posted', -50, 2), pg_temp.stripe('0313', 'posted', -50, 2),
+  pg_temp.stripe('0314', 'posted', -50, 2), pg_temp.stripe('0315', 'posted', -50, 2), pg_temp.stripe('0316', 'posted', -50, 2)), '{"review":6}', 'each link stops the change');
+SELECT is((SELECT string_agg(reason, ' ' ORDER BY bank_transaction_id) FROM bank_feed_changes WHERE bank_transaction_id BETWEEN pg_temp.id('0311') AND pg_temp.id('0316')),
+  'payroll loan asset deposit deposit entry_differs', 'each link has its reason');
+SELECT is(pg_temp.err($$SELECT pg_temp.accept('0316')$$), 'LG042', 'accept does not go around the other reason');
+
+-- A canceled line with an old status of reconciled stays out of the books
+SELECT pg_temp.line('0317', -47, 'ac06', '2026-03-05', 'reconciled');
+SELECT pg_temp.sync(pg_temp.stripe('0317', 'void', -47, 2));
+SELECT pg_temp.accept('0317');
+SELECT is(pg_temp.err($$SELECT undo_exclude_bank_transaction(pg_temp.id('0317'))$$), 'LG042', 'a person cannot put it back');
+-- An imported line can have a column with this name. It is not a Stripe status.
+INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status, raw_data)
+VALUES (pg_temp.id('0318'), pg_temp.id('a1'), pg_temp.id('c1'), 'csv_84f_0318', '2026-03-05 12:00+00', 'Imported line', -48, 'posted', '{"status":"void"}');
+SELECT exclude_bank_transaction(pg_temp.id('0318'), 'Personal');
+SELECT lives_ok($$SELECT undo_exclude_bank_transaction(pg_temp.id('0318'))$$, 'a person can put an imported line back');
 
 -- One bad line does not stop the batch
 SELECT pg_temp.line('0303', -7, 'ac07');
@@ -273,7 +327,7 @@ UPDATE chart_of_accounts SET is_active = false WHERE id = pg_temp.id('ac07');
 SELECT is(pg_temp.sync(pg_temp.stripe('0303', 'posted', -9, 2), pg_temp.stripe('0304', 'posted', -9, 2)), '{"review":1,"reposted":1}', 'the other line of the batch changes');
 SELECT is(pg_temp.state('0303') || ' ' || (pg_temp.review('0303')->>'reason'), 'pending -7.00 entry -7.00,7.00 not_posted', 'the bad line keeps its amount and entry');
 UPDATE chart_of_accounts SET is_active = true WHERE id = pg_temp.id('ac07');
-SELECT is(accept_bank_feed_change(pg_temp.id('0303'))->>'action', 'reposted', 'accept posts it after the fix');
+SELECT is(pg_temp.accept('0303')->>'action', 'reposted', 'accept posts it after the fix');
 
 -- A transfer that waits for the new amount
 SELECT pg_temp.line('0305', -500, NULL, '2026-03-05', 'posted', 'c2');
@@ -292,6 +346,16 @@ SELECT pg_temp.sync(pg_temp.stripe('0307', 'posted', -16, 2));
 SELECT is(undo_bank_automation(pg_temp.id('e1'))->>'success', 'true', 'the user undoes the automatic posting');
 SELECT is(pg_temp.state('0307'), 'posted -16.00', 'the line has the new amount and no entry');
 
+-- The same undo after a new brand: the entry has a different ID, but it is still the automatic posting
+SELECT pg_temp.line('0308', -17, 'ac06');
+INSERT INTO bank_transaction_proposals (id, restaurant_id, transaction_id, source, action, account_id, confidence, fingerprint, direction, status, journal_entry_id, prior)
+SELECT pg_temp.id('e2'), pg_temp.id('a1'), pg_temp.id('0308'), 'rule', 'categorize', pg_temp.id('ac06'), 'high', 'y', 'debit', 'posted', e.entry_id,
+       '{"category_id":null,"is_categorized":false,"is_split":false}' FROM ledger_bank_line_entries(pg_temp.id('a1'), pg_temp.id('0308')) e;
+SELECT post_bank_transaction_entry(pg_temp.id('0308'), jsonb_build_array(jsonb_build_object(
+  'account_id', pg_temp.id('ac06'), 'debit', 17, 'credit', 0, 'segment_id', pg_temp.id('d1'))), 'x');
+SELECT pg_temp.sync(pg_temp.stripe('0308', 'posted', -18, 2));
+SELECT is(undo_bank_automation(pg_temp.id('e2'))->>'success', 'true', 'the undo follows the replaced entry');
+
 -- Rights
 SELECT is(has_function_privilege('authenticated', 'apply_bank_feed_updates(uuid,uuid,jsonb)', 'execute')
        OR has_function_privilege('authenticated', 'bank_feed_apply_line(uuid,jsonb,text)', 'execute')
@@ -300,14 +364,17 @@ SELECT is(has_function_privilege('authenticated', 'apply_bank_feed_updates(uuid,
 SELECT is(pg_temp.err($$SELECT apply_bank_feed_updates(pg_temp.id('a1'), pg_temp.id('c1'), (SELECT jsonb_agg('{}'::jsonb) FROM generate_series(1, 201)))$$), '22023', 'a batch has 200 transactions or fewer');
 SELECT is((SELECT apply_bank_feed_updates(pg_temp.id('b1'), pg_temp.id('c1'), jsonb_build_array(pg_temp.stripe('0304', 'void', -9, 9)))->>'excluded'), '0', 'a batch cannot change a line of a different restaurant');
 SELECT pg_temp.sign_in('3');
-SELECT is(pg_temp.err($$SELECT accept_bank_feed_change(pg_temp.id('0301'))$$) || pg_temp.err($$SELECT dismiss_bank_feed_change(pg_temp.id('0301'))$$), '4250142501', 'staff cannot accept or keep');
+SELECT is(pg_temp.err($$SELECT pg_temp.accept('0301')$$) || pg_temp.err($$SELECT pg_temp.dismiss('0301')$$), '4250142501', 'staff cannot accept or keep');
 SELECT pg_temp.sign_in('2');
-SELECT is(pg_temp.err($$SELECT get_bank_feed_changes(pg_temp.id('a1'))$$) || pg_temp.err($$SELECT accept_bank_feed_change(pg_temp.id('0301'))$$), '4250142501', 'a different restaurant sees nothing');
+SELECT is(pg_temp.err($$SELECT get_bank_feed_changes(pg_temp.id('a1'))$$) || pg_temp.err($$SELECT pg_temp.accept('0301')$$), '4250142501', 'a different restaurant sees nothing');
 SELECT pg_temp.sign_in('4');
 SELECT is(pg_temp.review('0301')->>'reason', 'reconciled', 'a manager sees the list');
 SET LOCAL role TO authenticated;
 SELECT throws_ok($$UPDATE bank_transactions SET status = 'posted' WHERE id = '84f00000-0000-0000-0000-000000000103'$$, '42501', NULL, 'a client cannot change the status');
 SELECT throws_ok($$UPDATE bank_transactions SET raw_data = '{}' WHERE id = '84f00000-0000-0000-0000-000000000103'$$, '42501', NULL, 'a client cannot change raw_data');
+SELECT throws_ok($$UPDATE bank_transactions SET created_at = '2020-01-01' WHERE id = '84f00000-0000-0000-0000-000000000103'$$, '42501', NULL, 'a client cannot change created_at');
+SELECT throws_ok($$INSERT INTO bank_transactions (restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status)
+  VALUES ('84f00000-0000-0000-0000-0000000000a1', '84f00000-0000-0000-0000-0000000000c1', 'fctxn_invented', now(), 'x', -1, 'posted')$$, '42501', NULL, 'a client cannot add a line with a Stripe ID');
 SELECT lives_ok($$UPDATE bank_transactions SET notes = 'x' WHERE id = '84f00000-0000-0000-0000-000000000103'$$, 'a client can change the notes');
 SET LOCAL role TO postgres;
 

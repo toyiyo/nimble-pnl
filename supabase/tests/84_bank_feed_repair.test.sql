@@ -1,7 +1,7 @@
 -- The owner approves the changes of older lines, and the report of old pending lines.
 -- Design: docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md. Invented data only.
 BEGIN;
-SELECT plan(31);
+SELECT plan(35);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -77,6 +77,13 @@ CREATE FUNCTION pg_temp.review(p_n text) RETURNS jsonb LANGUAGE sql AS $$
   SELECT x FROM jsonb_array_elements(get_bank_feed_changes(pg_temp.id('a1'))->'rows') x WHERE x->>'bank_transaction_id' = pg_temp.id(p_n)::text $$;
 CREATE FUNCTION pg_temp.bal(p_n text) RETURNS numeric LANGUAGE sql AS $$
   SELECT COALESCE(sum(debit_amount - credit_amount), 0) FROM journal_entry_lines WHERE account_id = pg_temp.id(p_n) $$;
+-- The change that the person sees on the screen.
+CREATE FUNCTION pg_temp.accept(p_n text, p_end_split boolean DEFAULT true) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT accept_bank_feed_change(pg_temp.id(p_n), (SELECT new_status::text FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)),
+    (SELECT new_amount FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)), p_end_split) $$;
+CREATE FUNCTION pg_temp.dismiss(p_n text, p_undo boolean DEFAULT false) RETURNS void LANGUAGE sql AS $$
+  SELECT dismiss_bank_feed_change(pg_temp.id(p_n), (SELECT new_status::text FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)),
+    (SELECT new_amount FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)), p_undo) $$;
 CREATE FUNCTION pg_temp.err(p_query text) RETURNS text LANGUAGE plpgsql AS $$
 BEGIN
   EXECUTE p_query;
@@ -116,7 +123,7 @@ SELECT is((SELECT count(DISTINCT reason) || ' ' || min(reason) FROM bank_feed_ch
 SELECT is(get_bank_feed_changes(pg_temp.id('a1')), '{"total":0,"rows":[]}', 'the daily list does not show them');
 SELECT is(pg_temp.sync(pg_temp.stripe('0107', 'posted', -18, 2)), '{"reposted":1}', 'an old line that posts after the release follows');
 SELECT is(pg_temp.sync(pg_temp.stripe('0103', 'posted', -11, 3)), '{"held":1}', 'a held line stays held');
-SELECT is(pg_temp.err($$SELECT accept_bank_feed_change(pg_temp.id('0101'))$$) || pg_temp.err($$SELECT dismiss_bank_feed_change(pg_temp.id('0101'))$$), 'LG042LG042', 'no person can accept or keep a held line alone');
+SELECT is(pg_temp.err($$SELECT pg_temp.accept('0101')$$) || pg_temp.err($$SELECT pg_temp.dismiss('0101')$$), 'LG042LG042', 'no person can accept or keep a held line alone');
 
 -- The preview
 SELECT is(preview_bank_feed_repair(pg_temp.id('a1')) - 'token' - 'rows',
@@ -141,6 +148,17 @@ CREATE TEMP TABLE part AS SELECT pg_temp.repair(4) AS r;
 SELECT is((SELECT r - 'next_token' FROM part), '{"moved":4,"applied":3,"sent_to_review":1,"remaining":2}', 'the first part has four lines');
 SELECT is((SELECT apply_bank_feed_repair(pg_temp.id('a1'), r->>'next_token', true) - 'next_token' FROM part),
   '{"moved":2,"applied":2,"sent_to_review":0,"remaining":0}', 'the next token does the remaining lines');
+-- A sync adds a line between two parts
+SELECT pg_temp.line('0111', -21);
+SELECT pg_temp.line('0112', -22);
+SELECT pg_temp.line('0113', -23);
+UPDATE bank_transactions SET created_at = now() - interval '30 days' WHERE id IN (pg_temp.id('0111'), pg_temp.id('0112'), pg_temp.id('0113'));
+SELECT pg_temp.sync(pg_temp.old(pg_temp.stripe('0111', 'posted', -31, 2)), pg_temp.old(pg_temp.stripe('0112', 'posted', -32, 2)));
+CREATE TEMP TABLE part2 AS SELECT pg_temp.repair(1) AS r;
+SELECT pg_temp.sync(pg_temp.old(pg_temp.stripe('0113', 'posted', -33, 2)));
+SELECT is(pg_temp.err($$SELECT apply_bank_feed_repair(pg_temp.id('a1'), (SELECT r->>'next_token' FROM part2), true)$$), 'LG043', 'a line that the owner did not see stops the repair');
+SELECT is(pg_temp.state('0112') || ' / ' || pg_temp.state('0113'), 'pending -22.00 / pending -23.00', 'the lines wait for a new preview');
+SELECT is(pg_temp.repair()->>'moved', '2', 'the new preview does them');
 SELECT is(pg_temp.state('0101'), 'posted -84.00 entry -84.00,84.00', 'the owner repair posts the final amount');
 SELECT is(pg_temp.state('0102') || ' / ' || pg_temp.state('0105'), 'void -30.00 excluded / void -15.00 excluded', 'both canceled lines leave the books');
 SELECT is(pg_temp.state('0103') || ' / ' || pg_temp.state('0106'), 'posted -11.00 / posted -16.00', 'the open lines have the bank values');
@@ -150,7 +168,7 @@ SELECT is((SELECT count(*)::int FROM chart_of_accounts c WHERE c.id IN (pg_temp.
            AND abs(c.current_balance) <> abs(pg_temp.bal(right(c.id::text, 4)))), 0, 'the saved balances agree');
 SELECT is(pg_temp.repair() - 'next_token', '{"moved":0,"applied":0,"sent_to_review":0,"remaining":0}', 'a new run does nothing');
 SELECT is(pg_temp.sync(pg_temp.old(pg_temp.stripe('0104', 'posted', -120, 2))), '{"review":1}', 'the next sync does not hold the approved line again');
-SELECT is(accept_bank_feed_change(pg_temp.id('0104'))->>'action', 'reposted', 'the user can accept it now');
+SELECT is(pg_temp.accept('0104')->>'action', 'reposted', 'the user can accept it now');
 
 -- The report
 SELECT pg_temp.line('0201', -5);
@@ -159,6 +177,11 @@ SELECT pg_temp.line('0203', -7, NULL, (now() - interval '2 days')::date);
 SELECT exclude_bank_transaction(pg_temp.id('0202'), 'x');
 SELECT is((SELECT jsonb_build_array(line_count, held_count, total_amount) FROM get_old_pending_bank_lines(pg_temp.id('a1'))), '[1,0,-5.00]', 'the report has no excluded or new line');
 SELECT is((SELECT line_count FROM get_old_pending_bank_lines(pg_temp.id('a1'), 1)), 2, 'the number of days can change');
+UPDATE bank_transactions SET created_at = now() WHERE id = pg_temp.id('0201');
+SELECT split_bank_transaction(pg_temp.id('0201'), jsonb_build_array(
+  jsonb_build_object('category_id', pg_temp.id('ac06'), 'amount', 3), jsonb_build_object('category_id', pg_temp.id('ac07'), 'amount', 2)));
+SELECT pg_temp.sync(pg_temp.stripe('0201', 'posted', -6, 2));
+SELECT is((SELECT jsonb_build_array(line_count, held_count) FROM get_old_pending_bank_lines(pg_temp.id('a1'))), '[0,1]', 'a posted line in the review is not an old hold');
 SELECT is(pg_temp.err($$SELECT * FROM get_old_pending_bank_lines()$$), '42501', 'a user cannot read all restaurants');
 SELECT pg_temp.sign_in('2');
 SELECT is(pg_temp.err($$SELECT * FROM get_old_pending_bank_lines(pg_temp.id('a1'))$$), '42501', 'a user cannot read a different restaurant');

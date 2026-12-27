@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { useToast } from "@/hooks/use-toast";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
+import { invalidateBankLedgerQueries } from "@/lib/bankLedgerQueries";
 import { buildBankSearchFilter } from "@/lib/bankTransactionSearch";
 import { SplitLine, invalidateSplitQueries } from "./useSplitTransactionHelpers";
 import type { BankTransactionSort, TransactionFilters } from "@/types/transactions";
@@ -40,7 +41,7 @@ export interface BankTransaction {
   supplier_id: string | null;
   expense_invoice_upload_id: string | null;
   /** The status of the bank, not the tab of the list. */
-  status: 'pending' | 'posted' | 'reconciled' | 'void';
+  status: Database['public']['Enums']['transaction_status_enum'];
   is_categorized: boolean;
   is_reconciled: boolean;
   is_split: boolean;
@@ -462,10 +463,7 @@ export function useCategorizeTransaction() {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
-      void queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
-      queryClient.invalidateQueries({ queryKey: ['pending-outflows'] });
+      void invalidateBankLedgerQueries(queryClient);
       toast({
         title: "Transaction categorized",
         description: "The transaction has been successfully categorized.",
@@ -508,7 +506,7 @@ export function useDeleteTransaction() {
       return result;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      void invalidateBankLedgerQueries(queryClient);
       toast({
         title: "Transaction deleted",
         description: "The transaction has been permanently removed.",

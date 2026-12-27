@@ -89,6 +89,7 @@ export function useSyncBankTransactions() {
       // (Banking, Accounting), 'connected-banks' backs the separate
       // useConnectedBanks hook (Dashboard, FI, reconciliation) — design §5.3.
       void invalidateBankLedgerQueries(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ['bank-feed-repair'] });
     },
     onError: (error: Error) => {
       toast({

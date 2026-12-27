@@ -15,6 +15,7 @@ import { ChartAccount } from "@/hooks/useChartOfAccounts";
 import { useBankReviewMutations } from "@/hooks/useBankReview";
 import { useBankTransactionActions } from "@/hooks/useBankTransactionActions";
 import { useBankTransferMutations } from "@/hooks/useBankTransfers";
+import { isCanceledByBank } from "@/lib/bankFeedText";
 import { computeLinkedInfo } from "@/lib/bankTransactionLinkedInfo";
 
 interface BankTransactionCardProps {
@@ -246,7 +247,7 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
                   <FileText className="h-4 w-4 mr-2" />
                   View Details
                 </Button>
-                {transaction.status !== 'void' && (
+                {!isCanceledByBank(transaction) && (
                   <Button
                     onClick={() => undoExclude.mutate(transaction.id)}
                     disabled={undoExclude.isPending}

@@ -15,12 +15,14 @@ import {
 import {
   planTransactionStore,
   BANK_ROW_MATCH_SELECT,
+  REVIEW_ROW_SELECT,
   type BankRowMatch,
+  type ReviewRowMatch,
   type TombstoneMatch,
   type StripeTxn,
   type StoreDecision,
 } from "../_shared/bankTransactionRekey.ts";
-import { changeMessage, newRowFacts, sendBankFeedUpdates, type BankFeedTotals } from "../_shared/bankFeedUpdates.ts";
+import { isNewForUser, newRowFacts, sendBankFeedUpdates, storeSucceeded, syncMessage, type BankFeedTotals } from "../_shared/bankFeedUpdates.ts";
 import { PAGE_SIZE, readAllPages } from "../_shared/pagedRead.ts";
 
 const corsHeaders = {
@@ -220,7 +222,7 @@ serve(async (req) => {
     let rekeyedCount = 0;
     let deferredCount = 0;
     let rekeyFailed = false;
-    let feed: BankFeedTotals = { updated: 0, needsReview: 0, failed: false };
+    let feed: BankFeedTotals = { updated: 0, needsReview: 0, held: 0, failed: false };
     const syncedByAccount = new Map<string, number>();
 
     // Read the rows and tombstones in pages. max_rows is 1000, so a page loop is necessary.
@@ -231,11 +233,11 @@ serve(async (req) => {
 
     let bankRows: BankRowMatch[] = [];
     let tombstoneRows: TombstoneMatch[] = [];
-    let reviewIds = new Set<string>();
+    let reviews: ReviewRowMatch[] = [];
 
     if (readOk && allTransactions.length > 0) {
       // The reads are independent, so run them together.
-      const [rows, tombs, reviews] = await Promise.all([
+      const [rows, tombs, reviewRows] = await Promise.all([
         readAllPages<BankRowMatch>("bank rows", () =>
           supabaseAdmin
             .from("bank_transactions")
@@ -249,21 +251,21 @@ serve(async (req) => {
             .select("id, external_transaction_id, transaction_date, amount, description, source, connected_bank_id")
             .eq("restaurant_id", bank.restaurant_id),
         ),
-        readAllPages<{ id: string }>("review rows", () =>
+        readAllPages<ReviewRowMatch>("review rows", () =>
           supabaseAdmin
             .from("bank_feed_changes")
-            .select("id:bank_transaction_id")
+            .select(REVIEW_ROW_SELECT)
             .eq("restaurant_id", bank.restaurant_id),
           PAGE_SIZE,
           "bank_transaction_id",
         ),
       ]);
-      if (rows === null || tombs === null || reviews === null) {
+      if (rows === null || tombs === null || reviewRows === null) {
         readOk = false;
       } else {
         bankRows = rows;
         tombstoneRows = tombs;
-        reviewIds = new Set(reviews.map((r) => r.id));
+        reviews = reviewRows;
       }
     }
 
@@ -273,7 +275,7 @@ serve(async (req) => {
         rows: bankRows,
         tombstones: tombstoneRows,
         bankId,
-        reviewIds,
+        reviews,
       });
       const updates: StripeTxn[] = [];
 
@@ -375,7 +377,7 @@ serve(async (req) => {
           } else {
             console.error("[SYNC-TRANSACTIONS] Error inserting transaction:", insertError);
           }
-        } else {
+        } else if (isNewForUser(decision.txn)) {
           syncedCount++;
           syncedByAccount.set(txn.account, (syncedByAccount.get(txn.account) ?? 0) + 1);
         }
@@ -396,7 +398,7 @@ serve(async (req) => {
     // so last_sync_at does not advance.
     for (const { accountId, refreshStatus } of pendingFetchAccounts) {
       accountResults.push(
-        readOk && !rekeyFailed && !feed.failed
+        storeSucceeded({ readOk, rekeyFailed, feed })
           ? resultForRefresh(accountId, refreshStatus, syncedByAccount.get(accountId) ?? 0)
           : resultForFetchFailed(accountId),
       );
@@ -471,7 +473,7 @@ serve(async (req) => {
       }
     }
 
-    console.log("[SYNC-TRANSACTIONS] Sync complete:", syncedCount, "new,", feed.updated, "updated,", feed.needsReview, "to review,", rekeyedCount, "rekeyed,", deferredCount, "deferred,", skippedCount, "skipped");
+    console.log("[SYNC-TRANSACTIONS] Sync complete:", syncedCount, "new,", feed.updated, "updated,", feed.needsReview, "to review,", feed.held, "held,", rekeyedCount, "rekeyed,", deferredCount, "deferred,", skippedCount, "skipped");
 
     // Auto-categorize newly synced transactions using categorization rules
     if (syncedCount > 0) {
@@ -543,12 +545,12 @@ serve(async (req) => {
       .map((r) => r.accountId);
     const stillSubscribing = accountResults.some((r) => r.status === 'subscribing');
 
-    let message = changeMessage(syncedCount, feed);
-    if (!message && stillSubscribing) {
-      message = "Transaction sync initiated for one or more accounts. This will take a few minutes as we fetch your transaction history from the bank. You'll see transactions appear automatically once the sync completes.";
-    } else if (!message && needsReauth.length > 0) {
-      message = "One or more accounts need to be reconnected before they can sync.";
-    }
+    const message = syncMessage({
+      synced: syncedCount,
+      feed,
+      subscribing: stillSubscribing,
+      needsReauth: needsReauth.length > 0,
+    });
 
     return new Response(
       JSON.stringify({

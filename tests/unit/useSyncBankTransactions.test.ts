@@ -135,6 +135,7 @@ describe('useSyncBankTransactions', () => {
       expect.objectContaining({ title: 'Sync complete', description: '0 new, 5 updated, 2 need your review.' }),
     );
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['bank-feed-changes'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['bank-feed-repair'] });
   });
 
   it('invalidates both connectedBanks and connected-banks caches on success', async () => {

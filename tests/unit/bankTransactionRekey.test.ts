@@ -8,6 +8,7 @@ import {
   postedDate,
   type StripeTxn,
   type BankRowMatch,
+  type ReviewRowMatch,
   type TombstoneMatch,
 } from '../../supabase/functions/_shared/bankTransactionRekey';
 
@@ -212,6 +213,42 @@ describe('planTransactionStore: rules', () => {
   });
 });
 
+describe('planTransactionStore: a re-key looks at the status', () => {
+  const VOID = { status: 'void', status_transitions: { posted_at: null, void_at: T0 } };
+  const PENDING = { status: 'pending', status_transitions: { posted_at: null, void_at: null } };
+  const pairs = (txns: StripeTxn[], rows: BankRowMatch[]) =>
+    plan(txns, rows).map((d) => `${d.txn.id} ${d.kind === 'rekey_row' ? d.rowId : d.kind}`);
+
+  it('gives each copy the row with its status, in both orders', () => {
+    const rows = [row('rp', 'fctxn_o1'), row('rv', 'fctxn_o2', { st: 'void' })];
+    expect(pairs([txn('v', VOID), txn('p')], rows)).toEqual(['v rv', 'p rp']);
+    expect(pairs([txn('p'), txn('v', VOID)], [...rows].reverse())).toEqual(['p rp', 'v rv']);
+  });
+  it('keeps the equal row for a later copy', () => {
+    const rows = [row('r1', 'fctxn_o1', { st: 'pending' }), row('r2', 'fctxn_o2')];
+    expect(pairs([txn('x', PENDING), txn('p')], rows)).toEqual(['x r1', 'p r2']);
+    expect(pairs([txn('v', VOID), txn('p')], rows)).toEqual(['v r1', 'p r2']);
+  });
+  it('gives a pending row to a posted copy before a canceled copy', () => {
+    const rows = [row('r1', 'fctxn_o1', { st: 'pending' })];
+    expect(pairs([txn('v', VOID), txn('p')], rows)).toEqual(['v insert', 'p r1']);
+  });
+  it('lets an old pending copy take a posted row', () => {
+    expect(pairs([txn('x', PENDING)], [row('r1', 'fctxn_o1')])).toEqual(['x r1']);
+  });
+  it('never joins a posted and a void transaction', () => {
+    expect(pairs([txn('v', VOID)], [row('r1', 'fctxn_o1')])).toEqual(['v insert']);
+    expect(pairs([txn('p')], [row('r1', 'fctxn_o1', { st: 'void' })])).toEqual(['p insert']);
+    expect(pairs([txn('x', PENDING)], [row('r1', 'fctxn_o1', { st: 'void' })])).toEqual(['x insert']);
+  });
+  it('follows a pending row, and uses a row with no status last', () => {
+    const rows = [row('r1', 'fctxn_o1', { st: null }), row('r2', 'fctxn_o2', { st: 'pending' })];
+    expect(pairs([txn('v', VOID)], rows)).toEqual(['v r2']);
+    expect(pairs([txn('p')], rows)).toEqual(['p r2']);
+    expect(pairs([txn('p')], rows.slice(0, 1))).toEqual(['p r1']);
+  });
+});
+
 describe('planTransactionStore: tombstones', () => {
   it('skips an ID hit', () => {
     const d = plan([txn('fctxn_x')], [], [tomb('t1', 'fctxn_x')]);
@@ -303,8 +340,12 @@ describe('planTransactionStore: limit', () => {
 
 describe('planTransactionStore: an existing row follows Stripe', () => {
   const pending = { st: 'pending', pat: null } as const;
-  const kind = (t: StripeTxn, r: BankRowMatch, reviewIds?: Set<string>) =>
-    planTransactionStore({ txns: [t], rows: [r], tombstones: [], bankId: 'bank1', reviewIds })[0].kind;
+  const kind = (t: StripeTxn, r: BankRowMatch, reviews?: ReviewRowMatch[]) =>
+    planTransactionStore({ txns: [t], rows: [r], tombstones: [], bankId: 'bank1', reviews })[0].kind;
+  const review = (o: Partial<ReviewRowMatch> = {}): ReviewRowMatch => ({
+    id: 'r1', reason: 'split', dismissed_at: null, ta: String(T0), amt: '-1250', descr: 'Acme Foods', rid: 'a',
+    st: 'posted', pat: String(T0), vat: null, ...o,
+  });
 
   it.each([
     ['pending to posted', txn('a'), row('r1', 'a', pending)],
@@ -326,8 +367,22 @@ describe('planTransactionStore: an existing row follows Stripe', () => {
     expect(kind(txn('a', { amount: -1400, updated: T0 - 1 }), row('r1', 'a'))).toBe('skip_existing');
   });
   it('sends an equal copy when the row has a review', () => {
-    expect(kind(txn('a'), row('r1', 'a'), new Set(['r1']))).toBe('update_existing');
-    expect(kind(txn('a'), row('r1', 'a'), new Set(['r2']))).toBe('skip_existing');
+    expect(kind(txn('a'), row('r1', 'a'), [review()])).toBe('update_existing');
+    expect(kind(txn('a'), row('r1', 'a'), [review({ id: 'r2' })])).toBe('skip_existing');
+  });
+  it.each([
+    ['waits for the owner', { reason: 'older_line' }],
+    ['a person dismissed', { dismissed_at: '2026-03-05T00:00:00Z' }],
+  ])('sends a review that %s only for a new copy', (_, o) => {
+    const stored = row('r1', 'a', pending);
+    expect(kind(txn('a'), stored, [review(o)])).toBe('skip_existing');
+    expect(kind(txn('a', { amount: -1400 }), stored, [review(o)])).toBe('update_existing');
+  });
+  it('sends a dismissed change again after a person excludes the line', () => {
+    const dismissed = { dismissed_at: '2026-03-05T00:00:00Z' };
+    const excluded = row('r1', 'a', { ...pending, excluded_reason: 'Personal' });
+    expect(kind(txn('a'), excluded, [review(dismissed)])).toBe('update_existing');
+    expect(kind(txn('a'), excluded, [review({ ...dismissed, reason: 'returned' })])).toBe('skip_existing');
   });
   it('sends a void transaction until its row is excluded', () => {
     const t = txn('a', { status: 'void', status_transitions: { posted_at: null, void_at: T0 } });

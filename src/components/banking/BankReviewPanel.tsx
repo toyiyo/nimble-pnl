@@ -15,19 +15,8 @@ import { formatCurrency } from '@/utils/pdfExport';
 import { BankFeedChangesSection } from './BankFeedChangesSection';
 import { BankFeedRepairDialog } from './BankFeedRepairDialog';
 import { ExcludeTransactionDialog } from './ExcludeTransactionDialog';
-import { REVIEW_SECTION_CLASS, ROW_CLASS, SMALL_BUTTON_CLASS, SectionTitle } from './reviewSection';
+import { REVIEW_PAGE, REVIEW_SECTION_CLASS, ROW_CLASS, SMALL_BUTTON_CLASS, SectionTitle, ShowMore } from './reviewSection';
 import { TransferClearingRepairDialog } from './TransferClearingRepairDialog';
-
-const PAGE = 5;
-
-function ShowMore({ total, shown, onClick }: { total: number; shown: number; onClick: () => void }) {
-  if (total <= shown) return null;
-  return (
-    <Button variant="ghost" className={SMALL_BUTTON_CLASS} onClick={onClick}>
-      Show {Math.min(PAGE, total - shown)} more
-    </Button>
-  );
-}
 
 interface BankReviewPanelProps {
   restaurantId: string | null | undefined;
@@ -45,7 +34,7 @@ export function BankReviewPanel({ restaurantId, isOwner = false, canEdit = false
   const oldPending = useOldPendingLines(restaurantId);
   const { accept, undo } = useBankTransferMutations();
   const { dismissDuplicates } = useBankReviewMutations();
-  const [shown, setShown] = useState({ suggestions: PAGE, open: PAGE, duplicates: PAGE });
+  const [shown, setShown] = useState({ suggestions: REVIEW_PAGE, open: REVIEW_PAGE, duplicates: REVIEW_PAGE });
   const [showClearing, setShowClearing] = useState(false);
   const [showFeedRepair, setShowFeedRepair] = useState(false);
   const [lineToExclude, setLineToExclude] = useState<DuplicateLine | null>(null);
@@ -55,9 +44,15 @@ export function BankReviewPanel({ restaurantId, isOwner = false, canEdit = false
   const openRows = openTransfers.data ?? [];
   const duplicateGroups = duplicates.data ?? [];
 
+  const openFeedRepair = () => {
+    setShowFeedRepair(true);
+    void feedRepair.refetch();
+  };
+
   const hasClearing = isOwner && !!clearing.data?.accounts.some((account) => account.is_active);
 
   // Each section shows only when it has rows. The list below has its own loading and empty states.
+  // The suggestions and reports have no loading state: a skeleton that then goes away moves the list.
   return (
     <div className="mb-6 space-y-4 empty:hidden">
       <BankFeedChangesSection restaurantId={restaurantId} isOwner={isOwner} canEdit={canEdit} />
@@ -66,7 +61,7 @@ export function BankReviewPanel({ restaurantId, isOwner = false, canEdit = false
           <p className="text-[13px] text-muted-foreground">
             {feedRepair.data.total} older transactions differ from the bank. Nothing changes until you confirm.
           </p>
-          <Button variant="outline" className={SMALL_BUTTON_CLASS} aria-label="Check the older transactions" onClick={() => setShowFeedRepair(true)}>
+          <Button variant="outline" className={SMALL_BUTTON_CLASS} aria-label="Check the older transactions" onClick={openFeedRepair}>
             Check
           </Button>
         </div>
@@ -113,7 +108,7 @@ export function BankReviewPanel({ restaurantId, isOwner = false, canEdit = false
             <ShowMore
               total={suggestionRows.length}
               shown={shown.suggestions}
-              onClick={() => setShown((value) => ({ ...value, suggestions: value.suggestions + PAGE }))}
+              onClick={() => setShown((value) => ({ ...value, suggestions: value.suggestions + REVIEW_PAGE }))}
             />
           </div>
         </section>
@@ -158,7 +153,7 @@ export function BankReviewPanel({ restaurantId, isOwner = false, canEdit = false
             <ShowMore
               total={duplicateGroups.length}
               shown={shown.duplicates}
-              onClick={() => setShown((value) => ({ ...value, duplicates: value.duplicates + PAGE }))}
+              onClick={() => setShown((value) => ({ ...value, duplicates: value.duplicates + REVIEW_PAGE }))}
             />
           </div>
         </section>
@@ -205,7 +200,7 @@ export function BankReviewPanel({ restaurantId, isOwner = false, canEdit = false
             <ShowMore
               total={openRows.length}
               shown={shown.open}
-              onClick={() => setShown((value) => ({ ...value, open: value.open + PAGE }))}
+              onClick={() => setShown((value) => ({ ...value, open: value.open + REVIEW_PAGE }))}
             />
           </div>
         </section>

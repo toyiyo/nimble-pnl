@@ -82,7 +82,9 @@ The planner and the SQL compare the Stripe ID, `status`, `amount`, `status_trans
 `description` and `transacted_at` with `raw_data`. A change of `updated` alone is not a change.
 Two more cases need work, also when the copy is equal to `raw_data`:
 
-- The line has a review row. If the newest copy equals the line, the sync deletes the row.
+- The line has a review row. If the newest copy equals the line, the sync deletes the row. The planner
+  does not send the same copy again for an `older_line` row. This is also true for a dismissed row,
+  until a person excludes the line.
 - Stripe says `void` and the line is not excluded. Defect 5 made such lines.
 
 A copy is **stale** when one of these is true:
@@ -92,6 +94,9 @@ A copy is **stale** when one of these is true:
 - It says `pending` and the line is `posted` or `void`.
 
 A stale copy changes nothing.
+
+Known limit: the sync does not store a change of `updated` alone. If the bank changes a value and then changes
+it back, a slow run can bring the middle copy. The line then has the middle value until the next sync.
 
 ### 3.2 What the sync does with a change
 
@@ -122,22 +127,28 @@ months use them. `raw_data` holds the new values.
 
 The sync changes **no amount, no entry and no exclude** on these lines. It adds one row to the review
 list. The first reason that is true is the reason in the list. The list finds the reason again each
-time it loads, so it never shows an old step. When no reason stays, the row says "Ready to accept".
+time it loads, so it never shows an old step. When no reason stays, the row says "Nothing stops this
+change now".
 
 | Reason | Test | What the person does |
 |---|---|---|
 | `closed_period` | The local date is in a closed month | Reopen the month. Only the owner can do this. |
-| `reconciled` | `is_reconciled`, the status `reconciled`, or a cleared mark in `bank_reconciliation_lines` | Undo the reconciliation or clear the old mark, on the Reconciliation tab |
-| `transfer` | The line is in a transfer, or waits for its other side | Undo the transfer. The row has this button. |
+| `reconciled` | `is_reconciled`, or a cleared mark in `bank_reconciliation_lines` | Undo the reconciliation or clear the old mark, on the Reconciliation tab |
+| `reconciled`, detail `old_status` | The status `reconciled` with no mark. This test is the last one, so it never hides a different reason. | Accept. The status stays. |
+| `transfer` | The line is in a transfer, or waits for its other side | Use Undo Transfer in the menu of the line |
 | `expense_match` | `pending_outflows.linked_bank_transaction_id` | Undo the match on the Expenses page |
 | `payroll`, `loan`, `asset` | `payroll_active_matches`; `active_loan_payments` and `active_loan_disbursements`; `active_asset_purchases` | Undo that match first |
-| `deposit` | A confirmed `deposit_match_links` row, a `card_deposit_paid_days` row, or `card_deposit_is_ours` | Undo the deposit match first |
+| `deposit` | A confirmed `deposit_match_links` row, a `card_deposit_paid_days` row, or `card_deposit_is_ours` | The app has no undo of this match. For a void, exclude the line. The sync then follows the cancel. For a new amount, use Keep as is and a journal entry. |
 | `split` | The line has splits | Accept. See below. |
-| `entry_differs` | The active entry is not one correct entry for the category and the amount | Choose the category again |
+| `entry_differs` | The active entry is not one correct entry for the category and the amount | Choose the category again. For a void, Accept reverses the entry. |
 | `not_posted` | The ledger refused the entry. `detail` has the message. | Fix the cause |
 | `returned` | The bank canceled the line, then posted it | Accept puts the line back, with the logic of `undo_exclude_bank_transaction`. Without a category it goes to "For review". |
 
 **Accept** applies the change now. It refuses with LG042 when a step stays.
+
+Accept and Keep as is send the new status and the new amount that the screen showed. The function
+compares them with the review row before the lock and again after it. If the bank changed the line
+again, the function refuses with LG042. Accept also refuses a split that the person did not confirm.
 
 **Keep as is** stops the change. The sync skips a change with the same status and amount, also after
 the blocker is gone. The row comes back only when Stripe reports a different status or amount. The
@@ -168,7 +179,9 @@ The migration stores the release time in the table `bank_feed_start`, which has 
 existing row of any other table changes.
 
 The owner sees a preview, confirms it, and the repair applies the changes of 3.2. A blocked line
-moves to the review list with its reason. The hold also applies to a status change alone. One rule
+moves to the review list with its reason. The token of the next part comes from the approved lines only.
+If a sync adds a line during the repair, the next part fails with LG043. The owner then
+reads a new preview. The hold also applies to a status change alone. One rule
 is clear: **no old line changes its status or its amount before the owner approves**.
 
 ## 4. SQL (`20261228030000_bank_feed_follow.sql`)
@@ -199,17 +212,23 @@ reads through functions.
 | Function | Caller | Purpose |
 |---|---|---|
 | `bank_feed_facts(jsonb)` | internal, immutable | The compared fields of a Stripe object |
-| `bank_feed_blocker(uuid)` | internal | The reason of 3.3, or null |
+| `bank_feed_void_reason()` | internal, immutable | The reason of an excluded `void` line |
+| `bank_feed_step(line, status, amount)` | internal | What the change does: `void`, `amount`, `returned`, `facts` or `none` |
+| `bank_feed_blocker(line, step)` | internal | The reason of 3.3 with its detail and `can_accept`, or no row |
+| `bank_feed_hold(line, stripe, status, amount, reason, detail)` | internal | Adds or changes a review row |
+| `bank_feed_assert_review(txn, new_status, new_amount)` | internal | The checks of accept and dismiss |
+| `bank_feed_repair_rows(restaurant)` | internal | The rows and the row keys of the preview |
 | `bank_feed_apply_line(uuid, jsonb, text)` | internal | One line. Modes: `sync`, `repair`, `accept`. The caller holds the row lock. |
 | `apply_bank_feed_updates(restaurant, bank, txns)` | service role only | One batch, 200 transactions maximum. Returns one count for each result. |
 | `get_bank_feed_changes(restaurant, limit)` | `view:transactions` | The review list, without `older_line`, with the current reason, `can_accept` and the full count |
-| `accept_bank_feed_change(txn)` | `edit:transactions` | Apply now, or refuse with LG042 and the next step |
-| `dismiss_bank_feed_change(txn, undo)` | `edit:transactions` | Keep the line, or undo that choice |
+| `accept_bank_feed_change(txn, new_status, new_amount, end_split)` | `edit:transactions` | Apply now, or refuse with LG042 and the next step |
+| `dismiss_bank_feed_change(txn, new_status, new_amount, undo)` | `edit:transactions` | Keep the line, or undo that choice |
 | `preview_bank_feed_repair(restaurant, row_limit)` | owner | Counts for each result, rows, and a token of line, status, amount and reason. It changes nothing. |
 | `apply_bank_feed_repair(restaurant, token, confirm, limit)` | owner | One part. Returns `moved`, `applied`, `sent_to_review`, `remaining`, `next_token`. `moved` counts applied and blocked lines, because `runRepairParts` stops at 0. |
 | `get_old_pending_bank_lines(restaurant, days)` | `view:transactions`; null restaurant = service role only | Read-only report: one row for each restaurant and bank account |
 
-Each function is `SECURITY DEFINER` with a fixed `search_path`. The migration revokes `PUBLIC`.
+Each function that reads a table is `SECURITY DEFINER`. All functions have a fixed `search_path`. The
+migration revokes `PUBLIC`.
 
 ### 4.3 Order in one batch
 
@@ -230,8 +249,9 @@ A second run with the same data finds equal facts and writes nothing.
 
 ### 4.4 Undo of an exclude
 
-A small trigger refuses the undo of an exclude while the status is `void` (LG042). Without it, one
-click puts a canceled hold back in the books.
+A small trigger refuses the undo of an exclude while the status is `void` (LG042). Without
+this trigger, one click puts a canceled hold back in the books. An old line can keep the status
+`reconciled`, so the trigger also reads `raw_data` of a Stripe line.
 
 ### 4.5 Changes to code that exists
 
@@ -240,13 +260,21 @@ click puts a canceled hold back in the books.
   transaction reversed an entry during the wait, it refuses the mark (LG063). The race script showed
   that the lock alone is not sufficient.
 - The trigger `bank_transactions_guard_client_update` also protects `status`, `raw_data`,
-  `posted_date` and `stripe_transaction_id`. The sync trusts these fields. No client code updates
+  `posted_date`, `stripe_transaction_id` and `created_at`. The sync trusts these fields. No client code updates
   them: `src/hooks/useAttachments.ts:234` changes only the invoice link.
+- A new trigger refuses a client insert with a Stripe ID (`fctxn_`). The statement import uses `csv_`
+  and `manual_`.
 
 ## 5. Edge function
 
 - New decision `update_existing` for the cases of 3.1. The function also reads the review rows of the
   bank, so that the planner can send these lines.
+- A re-key looks at the status, in this order:
+  1. Each new Stripe ID takes a row with the same status.
+  2. A `posted` copy takes a `pending` row. A `pending` copy can be old, so it takes a `posted` row.
+  3. A `void` copy takes a `pending` row last, so it cannot take the row of a `posted` copy.
+  4. A copy takes a row with no status only when no better row is there.
+  5. A `void` copy and a `posted` row never join, and a `posted` copy and a `void` row never join.
 - `rekey_row` changes only `stripe_transaction_id`. The same transaction then goes to
   `apply_bank_feed_updates`. If the run stops between the two steps, the stored `raw_data` still has
   the old ID. The next run sees the difference and completes the work.
@@ -266,21 +294,23 @@ amounts are equal.
 In `BankReviewPanel` (`src/components/banking/BankReviewPanel.tsx:47`), above the other sections:
 
 - **"Changes from the bank"**, new file `BankFeedChangesSection.tsx`. Each row shows the date, the
-  description, the bank, the old and new amount or "Canceled by the bank", and one sentence that
-  says what to do and where. Buttons: "Accept" (off while a step stays) and "Keep as is". The
+  description, the bank, the old and new amount or "canceled by the bank", and one sentence that
+  says what to do and where. Buttons: "Accept" (hidden while a step stays) and "Keep as is". The
   `aria-label` has the action, the description and the amount.
 - A user without `edit:transactions` sees no buttons. A user who is not the owner sees "Ask the owner
   to reopen March 2026".
 - The section has its own skeleton row, and its own error text with "Try again".
-- After an action, the focus moves to the section heading.
+- After an action, the focus moves to the section.
 - One confirm dialog at list level for a split.
 - **Owner repair**: one row with "Check" opens `BankFeedRepairDialog.tsx`, with the pattern of
   `TransferClearingRepairDialog.tsx`. It shows the counts for each result before the checkbox. It
   stays open and shows "12 changed. 3 need your review."
 - **Old pending lines**: "4 transactions in Checking are pending for more than 14 days. Compare them
-  with your bank statement. Exclude the ones that the bank canceled." Lines that wait for the owner
-  repair are not in this count.
-- "Undo Exclude" does not show on a line with the status `void` (`MemoizedTransactionRow.tsx`,
+  with your bank statement. Exclude the ones that the bank canceled." Lines with a change
+  from the bank are not in this count.
+- The preview of the owner repair checks each held line. It loads with the page, after a sync, after a
+  repair, and when the dialog opens. It does not load again after each category.
+- "Undo Exclude" does not show on a line that the bank canceled (`MemoizedTransactionRow.tsx`,
   `BankTransactionCard.tsx:250`).
 
 `useSyncBankTransactions.tsx` uses the new counts: "3 new, 5 updated, 2 need your review." It calls

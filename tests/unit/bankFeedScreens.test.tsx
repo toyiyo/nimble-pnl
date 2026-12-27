@@ -3,21 +3,22 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { nextStep } from '@/components/banking/BankFeedChangesSection';
+import { BankFeedRepairDialog } from '@/components/banking/BankFeedRepairDialog';
 import { BankReviewPanel } from '@/components/banking/BankReviewPanel';
-import type { BankFeedChange, BankFeedReason } from '@/hooks/useBankFeed';
+import type { BankFeedChange, BankFeedRepairPreview } from '@/hooks/useBankFeed';
+
+import { bankFeedChange as change } from '../helpers/bankFeedChange';
 
 const rpc = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc } }));
 vi.mock('sonner', () => ({ toast }));
 
+// The database compares these values with the change that it has now.
+const SEEN = { p_bank_transaction_id: 't1', p_new_status: 'posted', p_new_amount: -120 };
+
 let results: Record<string, { data: unknown; error: unknown }>;
 
-const change = (o: Partial<BankFeedChange> = {}): BankFeedChange => ({
-  bank_transaction_id: 't1', entry_date: '2026-03-05', description: 'Test line', bank_name: 'Test Bank',
-  amount: -100, new_amount: -120, step: 'amount', reason: null, detail: null, can_accept: true, ...o,
-});
 const setChanges = (...rows: BankFeedChange[]) => {
   results.get_bank_feed_changes = { data: { total: rows.length, rows }, error: null };
 };
@@ -47,20 +48,6 @@ beforeEach(() => {
   rpc.mockImplementation((name: string) => Promise.resolve(results[name]));
 });
 
-describe('nextStep', () => {
-  const reasons: BankFeedReason[] = ['reconciled', 'transfer', 'expense_match', 'payroll', 'loan', 'asset', 'deposit',
-    'split', 'entry_differs', 'not_posted', 'returned'];
-  it.each(reasons)('gives a step for %s', (reason) => {
-    expect(nextStep(change({ reason }), true)).toMatch(/\.$/);
-    expect(nextStep(change({ reason, step: 'void' }), true)).toMatch(/\.$/);
-  });
-  it('sends only the owner to the closed month', () => {
-    const row = change({ reason: 'closed_period', detail: '2026-02' });
-    expect(nextStep(row, true)).toContain('February 2026 is closed. Reopen it');
-    expect(nextStep(row, false)).toBe('Ask the owner to reopen February 2026.');
-  });
-});
-
 describe('Changes from the bank', () => {
   it('shows both amounts and accepts the change', async () => {
     setChanges(change());
@@ -68,7 +55,7 @@ describe('Changes from the bank', () => {
     const section = await screen.findByRole('region', { name: 'Changes from the bank' });
     expect(within(section).getByText(/100\.00.*→.*120\.00/)).toBeTruthy();
     fireEvent.click(within(section).getByRole('button', { name: /^Accept: Test line/ }));
-    await waitFor(() => expect(rpc).toHaveBeenCalledWith('accept_bank_feed_change', { p_bank_transaction_id: 't1' }));
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('accept_bank_feed_change', { ...SEEN, p_end_split: false }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('The transaction has the bank values'));
     expect(document.activeElement).toBe(section);
   });
@@ -79,7 +66,7 @@ describe('Changes from the bank', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Accept/ }));
     expect(rpc).not.toHaveBeenCalledWith('accept_bank_feed_change', expect.anything());
     fireEvent.click(await screen.findByRole('button', { name: 'Delete the split' }));
-    await waitFor(() => expect(rpc).toHaveBeenCalledWith('accept_bank_feed_change', { p_bank_transaction_id: 't1' }));
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('accept_bank_feed_change', { ...SEEN, p_end_split: true }));
   });
 
   it('has no Accept while a step stays, and keeps the line with an undo', async () => {
@@ -90,7 +77,7 @@ describe('Changes from the bank', () => {
     expect(screen.getByText(/canceled by the bank/)).toBeTruthy();
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     toast.success.mock.calls[0][1].action.onClick();
-    await waitFor(() => expect(rpc).toHaveBeenCalledWith('dismiss_bank_feed_change', { p_bank_transaction_id: 't1', p_undo: true }));
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('dismiss_bank_feed_change', { ...SEEN, p_undo: true }));
   });
 
   it('shows no buttons to a user who cannot edit', async () => {
@@ -125,16 +112,35 @@ describe('Older transactions', () => {
     show();
     fireEvent.click(await screen.findByRole('button', { name: 'Check the older transactions' }));
     const dialog = await screen.findByRole('dialog');
+    // The dialog reads the report again, so the token is new.
+    const reads = () => rpc.mock.calls.filter(([name]) => name === 'preview_bank_feed_repair').length;
+    await waitFor(() => expect(reads()).toBe(2));
     expect(within(dialog).getByText('Get a new amount: 2')).toBeTruthy();
     const button = within(dialog).getByRole('button', { name: 'Change 6 transactions' });
     expect(button).toHaveProperty('disabled', true);
 
     fireEvent.click(within(dialog).getByRole('checkbox'));
+    await waitFor(() => expect(button).toHaveProperty('disabled', false));
     fireEvent.click(button);
     await waitFor(() => expect(rpc).toHaveBeenCalledWith('apply_bank_feed_repair', {
       p_restaurant_id: 'r1', p_preview_token: 'p1', p_confirm: true,
     }));
     expect((await within(dialog).findByRole('status')).textContent).toBe('3 changed. 3 need your review.');
+  });
+
+  it('needs a new confirm when the report changes', async () => {
+    const props = { restaurantId: 'r1', isFetching: false, onClose: vi.fn() };
+    const client = new QueryClient();
+    const dialogOf = (token: string) => (
+      <QueryClientProvider client={client}>
+        <BankFeedRepairDialog {...props} preview={{ ...preview, token } as BankFeedRepairPreview} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialogOf('p1'));
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('button', { name: /^Change 6/ })).toHaveProperty('disabled', false);
+    rerender(dialogOf('p2'));
+    expect(screen.getByRole('button', { name: /^Change 6/ })).toHaveProperty('disabled', true);
   });
 
   it('does not load for a user who is not the owner', async () => {

@@ -14465,7 +14465,12 @@ export type Database = {
         Returns: Json
       }
       accept_bank_feed_change: {
-        Args: { p_bank_transaction_id: string }
+        Args: {
+          p_bank_transaction_id: string
+          p_end_split?: boolean
+          p_new_amount: number
+          p_new_status: string
+        }
         Returns: Json
       }
       accept_bank_proposal: { Args: { p_proposal_id: string }; Returns: Json }
@@ -14759,7 +14764,11 @@ export type Database = {
         Returns: string
       }
       bank_feed_assert_review: {
-        Args: { p_bank_transaction_id: string }
+        Args: {
+          p_bank_transaction_id: string
+          p_new_amount: number
+          p_new_status: string
+        }
         Returns: string
       }
       bank_feed_blocker: {
@@ -14798,6 +14807,7 @@ export type Database = {
           old_status: string
           reason: string
           result: string
+          row_key: string
         }[]
       }
       bank_feed_step: {
@@ -15760,7 +15770,12 @@ export type Database = {
         Returns: string
       }
       dismiss_bank_feed_change: {
-        Args: { p_bank_transaction_id: string; p_undo?: boolean }
+        Args: {
+          p_bank_transaction_id: string
+          p_new_amount: number
+          p_new_status: string
+          p_undo?: boolean
+        }
         Returns: undefined
       }
       dismiss_duplicate_bank_lines: {

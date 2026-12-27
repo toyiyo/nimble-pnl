@@ -22,6 +22,7 @@ export interface BankFeedBatchResult {
 export interface BankFeedTotals {
   updated: number;
   needsReview: number;
+  held: number;
   failed: boolean;
 }
 
@@ -33,7 +34,7 @@ export async function sendBankFeedUpdates(
   txns: StripeTxn[],
   applyBatch: (batch: StripeTxn[]) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
 ): Promise<BankFeedTotals> {
-  const totals: BankFeedTotals = { updated: 0, needsReview: 0, failed: false };
+  const totals: BankFeedTotals = { updated: 0, needsReview: 0, held: 0, failed: false };
   for (let start = 0; start < txns.length; start += BANK_FEED_BATCH_SIZE) {
     let batch = txns.slice(start, start + BANK_FEED_BATCH_SIZE);
     while (batch.length > 0) {
@@ -46,6 +47,7 @@ export async function sendBankFeedUpdates(
       const result = data as BankFeedBatchResult;
       totals.updated += result.updated + result.reposted + result.excluded;
       totals.needsReview += result.review;
+      totals.held += result.held;
 
       const remaining = new Set(result.remaining);
       const next = batch.filter((txn) => remaining.has(txn.id));
@@ -74,12 +76,26 @@ export function newRowFacts(txn: StripeTxn) {
   };
 }
 
-/** The message of the response, or undefined when there is nothing to say. */
-export function changeMessage(synced: number, { updated, needsReview }: BankFeedTotals): string | undefined {
-  const parts = [
-    synced > 0 && `${synced} new`,
-    updated > 0 && `${updated} updated`,
-    needsReview > 0 && `${needsReview} need your review`,
-  ].filter(Boolean);
-  return parts.length > 0 ? `Transactions: ${parts.join(', ')}` : undefined;
+/** A canceled transaction is excluded, so the count of new transactions does not have it. */
+export function isNewForUser(txn: StripeTxn): boolean {
+  return txn.status !== 'void';
+}
+
+/** The reason why a run has no new, changed or review transaction. The screen has its own text for other runs. */
+export function syncMessage(run: {
+  synced: number;
+  feed: BankFeedTotals;
+  subscribing: boolean;
+  needsReauth: boolean;
+}): string | undefined {
+  if (run.synced + run.feed.updated + run.feed.needsReview > 0) return undefined;
+  if (run.subscribing) {
+    return "Transaction sync initiated for one or more accounts. This will take a few minutes as we fetch your transaction history from the bank. You'll see transactions appear automatically once the sync completes.";
+  }
+  return run.needsReauth ? 'One or more accounts need to be reconnected before they can sync.' : undefined;
+}
+
+/** `last_sync_at` advances only when each step of the store succeeded. */
+export function storeSucceeded(step: { readOk: boolean; rekeyFailed: boolean; feed: BankFeedTotals }): boolean {
+  return step.readOk && !step.rekeyFailed && !step.feed.failed;
 }

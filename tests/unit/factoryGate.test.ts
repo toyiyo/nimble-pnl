@@ -15,6 +15,7 @@ const DEMO = '0a1812a5-33f8-4861-a9d1-801048712875';
 const FIRST = '22222222-2222-4222-8222-222222222222';
 const OTHER = '33333333-3333-4333-8333-333333333333';
 const MIGRATION = 'supabase/migrations/20270102000000_new.sql';
+const OLD_MIGRATION = 'supabase/migrations/20270101000000_old.sql';
 const RELEASE = 'docs/factory/releases/punch_reminders.json';
 const gatePath = (step: string) => `docs/factory/gates/punch_reminders/${step}.json`;
 
@@ -24,8 +25,17 @@ type Mode = 'off' | 'record' | 'on';
 
 const reader = (files: Files) => (file: string) => files[file] ?? null;
 
+const input = (files: Entry[], base: Files, head: Files) => ({
+  files,
+  readBase: reader(base),
+  readHead: reader(head),
+  listBase: (directory: string) => Object.keys(base).filter((file) => file.startsWith(directory)),
+  readAttributes: (): string[] => [],
+  now: NOW,
+});
+
 function run(files: Entry[], { base = {}, head = {} }: { base?: Files; head?: Files } = {}) {
-  return evaluate({ files, readBase: reader(base), readHead: reader(head), now: NOW });
+  return evaluate(input(files, base, head));
 }
 
 /** Evaluate one new migration, with more files at the base and at the head. */
@@ -185,6 +195,283 @@ describe('evaluate: migrations', () => {
     const entry = { status: 'R', from: 'docs/new.sql', path: MIGRATION };
     expect(run([entry], { head: { [MIGRATION]: 'DROP TABLE a;' } }).ok).toBe(false);
     expect(run([entry], { head: { [MIGRATION]: 'CREATE TABLE a (id int);' } }).ok).toBe(true);
+  });
+});
+
+/** The problems of one new migration. The base has one old migration. */
+function migrationProblems(sql: string, oldSql = 'CREATE FUNCTION public.old_f() RETURNS int AS $$ $$;') {
+  return runMigration(sql, { base: { [OLD_MIGRATION]: oldSql } }).problems;
+}
+
+describe('evaluate: new functions', () => {
+  const body = 'RETURNS void LANGUAGE sql AS $$ SELECT 1 $$';
+
+  it.each([
+    ['public.new_f(a int)'],
+    ['new_f()'],
+    ['PUBLIC.New_F()'],
+    ['"public"."new_f"()'],
+    // Postgres does not change the case of a quoted name.
+    ['public."Old_F"()'],
+    ['public."To_Char"(date)'],
+  ])('passes the new function %s', (name) => {
+    expect(migrationProblems(`CREATE FUNCTION ${name} ${body};`)).toEqual([]);
+  });
+
+  it.each([
+    ['a built-in function', 'public.to_char(date, text)'],
+    ['a built-in function in upper case', 'PUBLIC.TO_CHAR(date, text)'],
+    ['a built-in function in quotes', '"public"."to_char"(date, text)'],
+    ['a built-in function with no schema', 'date_trunc(text, date)'],
+    ['a built-in type', 'public.int4(text)'],
+    ['a function of an extension', 'public.similarity(date, date)'],
+    ['an old function', 'public.old_f(int)'],
+    ['an old function in upper case', 'Public.OLD_F(int)'],
+    ['an old function in quotes', 'public."old_f"(int)'],
+    ['an old function with no schema', 'old_f(int)'],
+  ])('fails a new function with the name of %s', (_name, name) => {
+    const problems = migrationProblems(`CREATE FUNCTION ${name} ${body};`);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/the function name \S+ is not new/);
+  });
+
+  it.each([
+    ['CREATE OR REPLACE FUNCTION public.f(a int) RETURNS int AS $$ $$;'],
+    ['create or replace function "public" . "f" (a int) returns int as $$ $$;'],
+    ['CREATE FUNCTION /* a */ F() RETURNS int AS $$ $$;'],
+    ['CREATE FUNCTION\n  Public.F() RETURNS int AS $$ $$;'],
+    ['ALTER FUNCTION public.g() RENAME TO f;'],
+    ['CREATE PROCEDURE public.f() LANGUAGE sql AS $$ $$;'],
+    ['CREATE AGGREGATE public.f(int) (sfunc = int4pl, stype = int);'],
+    ["DO $$ BEGIN EXECUTE 'CREATE FUNCTION public.f() RETURNS int AS ''SELECT 1'''; END $$;"],
+    // `f(value)` can be a change of the value to the type.
+    ["CREATE TYPE public.f AS ENUM ('a');"],
+    ['CREATE DOMAIN f AS text;'],
+    // The parser cannot read this text. The gate must find the name.
+    ["CREATE FUNCTION public.f() RETURNS int AS $$ $$; SELECT 'a"],
+  ])('finds the name of the old function in %s', (oldSql) => {
+    expect(migrationProblems(`CREATE FUNCTION public.f(a text) ${body};`, oldSql)).toHaveLength(1);
+  });
+
+  it('finds an old function name that Postgres makes shorter', () => {
+    const oldSql = `CREATE FUNCTION ${'a'.repeat(70)}() RETURNS int AS $$ $$;`;
+    expect(migrationProblems(`CREATE FUNCTION ${'a'.repeat(63)}(a int) ${body};`, oldSql)).toHaveLength(1);
+  });
+
+  it('reads an old migration with a different form of name', () => {
+    const base = { 'supabase/migrations/2026_old.sql': 'CREATE FUNCTION f() RETURNS int AS $$ $$;' };
+    expect(runMigration(`CREATE FUNCTION f(a int) ${body};`, { base }).problems).toHaveLength(1);
+  });
+
+  it('fails a function that an earlier migration of the same PR makes', () => {
+    const second = 'supabase/migrations/20270102000001_second.sql';
+    const files = [second, MIGRATION].map((file) => ({ status: 'A', path: file }));
+    const head = { [MIGRATION]: `CREATE FUNCTION f() ${body};`, [second]: `CREATE FUNCTION f(a int) ${body};` };
+    const { problems } = run(files, { head });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(second);
+  });
+
+  it('fails a second function with the same name in one file', () => {
+    expect(migrationProblems(`CREATE FUNCTION f() ${body}; CREATE FUNCTION "f"(a int) ${body};`)).toHaveLength(1);
+  });
+
+  it.each([
+    ['auth.f()'],
+    ['pg_catalog.f()'],
+    ['"Public".f()'],
+    ['postgres.public.f()'],
+    ['f'],
+    // Postgres removes the characters after 63 bytes, thus the name can be an old name.
+    [`${'a'.repeat(64)}()`],
+    ['U&"\\0074o_char"(date)'],
+  ])('fails a function name that is not clear: %s', (name) => {
+    expect(migrationProblems(`CREATE FUNCTION ${name} ${body};`)).toHaveLength(1);
+  });
+
+  it('fails a new function when the gate cannot read an old migration', () => {
+    const base = { [OLD_MIGRATION]: 'SELECT 1;' };
+    const head = { [MIGRATION]: `CREATE FUNCTION f() ${body};` };
+    const files = [{ status: 'A', path: MIGRATION }];
+    expect(evaluate({ ...input(files, base, head), readBase: () => null }).ok).toBe(false);
+  });
+
+  it('fails a new function when the caller gives no old names', () => {
+    expect(checkMigration(`CREATE FUNCTION f() ${body};`).problems).toHaveLength(1);
+  });
+});
+
+describe('evaluate: SECURITY DEFINER', () => {
+  const wipe = 'CREATE FUNCTION public.wipe(a int) RETURNS void LANGUAGE sql SECURITY DEFINER AS $$ DELETE FROM shifts $$;';
+
+  it.each([
+    ['REVOKE ALL ON FUNCTION public.wipe(int) FROM PUBLIC, anon, authenticated;'],
+    ['REVOKE ALL PRIVILEGES ON FUNCTION wipe(int) FROM public, anon, authenticated CASCADE;'],
+    ['REVOKE EXECUTE ON ROUTINE "wipe" FROM authenticated, PUBLIC, anon, service_role;'],
+    ['REVOKE ALL ON FUNCTION wipe(int) FROM PUBLIC; REVOKE ALL ON FUNCTION wipe(int) FROM anon, authenticated;'],
+  ])('passes with %s', (revoke) => {
+    expect(migrationProblems(`${wipe} ${revoke} GRANT EXECUTE ON FUNCTION wipe(int) TO service_role;`)).toEqual([]);
+  });
+
+  it.each([
+    [''],
+    ['REVOKE ALL ON FUNCTION public.wipe(int) FROM PUBLIC;'],
+    ['REVOKE ALL ON FUNCTION public.wipe(int) FROM PUBLIC, anon;'],
+    ['REVOKE ALL ON FUNCTION public.wipe(int) FROM anon, authenticated;'],
+    ['REVOKE ALL ON FUNCTION public.wipe(int) FROM PUBLIC, "ANON", authenticated;'],
+    ['-- REVOKE ALL ON FUNCTION public.wipe(int) FROM PUBLIC, anon, authenticated;'],
+    [`COMMENT ON FUNCTION wipe IS 'REVOKE ALL ON FUNCTION public.wipe(int) FROM PUBLIC, anon, authenticated';`],
+    ['CREATE FUNCTION g() RETURNS int AS $$ $$; REVOKE ALL ON FUNCTION g() FROM PUBLIC, anon, authenticated;'],
+    ['CREATE TABLE wipe (id int); REVOKE ALL ON wipe FROM PUBLIC, anon, authenticated;'],
+  ])('fails with %s', (revoke) => {
+    const problems = migrationProblems(`${wipe} ${revoke}`);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('SECURITY DEFINER');
+  });
+
+  it('fails when the REVOKE is before the function', () => {
+    const sql = `REVOKE ALL ON FUNCTION wipe(int) FROM PUBLIC, anon, authenticated; ${wipe}`;
+    expect(migrationProblems(sql).join()).toContain('SECURITY DEFINER');
+  });
+
+  it.each([
+    ['external security\n definer'],
+    ['SECURITY /* a */ DEFINER'],
+    ['SECURITY INVOKER SECURITY DEFINER'],
+  ])('finds %s', (words) => {
+    expect(migrationProblems(`CREATE FUNCTION f() RETURNS int LANGUAGE sql ${words} AS $$ $$;`)).toHaveLength(1);
+  });
+
+  it('does not use the words in the function body', () => {
+    const sql = `CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT 'SECURITY DEFINER' $$;`;
+    expect(migrationProblems(sql)).toEqual([]);
+  });
+});
+
+describe('evaluate: GRANT and REVOKE', () => {
+  it.each([
+    ['GRANT SELECT, INSERT ON TABLE public.shifts, employees TO service_role'],
+    ['GRANT SELECT (id) ON public.shifts TO service_role'],
+    ['GRANT EXECUTE ON FUNCTION public.old_f(int), g TO service_role'],
+    ['GRANT USAGE ON SEQUENCE public.s TO service_role'],
+    ['CREATE TABLE a (id int); REVOKE ALL ON TABLE public.a FROM anon'],
+    ['CREATE TABLE public."A b" (id int); REVOKE ALL ON "A b" FROM PUBLIC, anon RESTRICT'],
+    ['CREATE FUNCTION f() RETURNS int AS $$ $$; REVOKE ALL ON FUNCTION f() FROM anon'],
+  ])('passes %s', (sql) => {
+    expect(migrationProblems(`${sql};`)).toEqual([]);
+  });
+
+  it.each([
+    // A role membership has no ON.
+    ['GRANT postgres TO service_role'],
+    ['GRANT "ON" TO service_role'],
+    ['REVOKE authenticated FROM authenticator'],
+    ['REVOKE ADMIN OPTION FOR authenticated FROM authenticator'],
+    ['GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role'],
+    ['GRANT ALL ON SCHEMA auth TO service_role'],
+    ['GRANT ALL ON vault.secrets TO service_role'],
+    ['GRANT SET ON PARAMETER log_statement TO service_role'],
+    ['GRANT ALL ON public.shifts TO service_role GRANTED BY postgres'],
+    ['REVOKE ALL ON public.shifts FROM authenticated'],
+    ['REVOKE ALL ON FUNCTION public.old_f() FROM authenticated'],
+    ['REVOKE ALL ON ALL TABLES IN SCHEMA public FROM authenticated'],
+    ['REVOKE USAGE ON SCHEMA public FROM authenticated'],
+    ['REVOKE ALL ON a, public.shifts FROM authenticated'],
+    ['REVOKE ALL ON "A" FROM authenticated'],
+    ['REVOKE ALL ON auth.a FROM authenticated'],
+    ['REVOKE ALL ON FUNCTION a FROM authenticated'],
+    ['REVOKE GRANT OPTION FOR ALL ON a FROM authenticated'],
+    ['REVOKE ALL ON a FROM authenticated GRANTED BY postgres'],
+    ['REVOKE ALL ON a'],
+    ['REVOKE ALL ON a FROM'],
+  ])('fails %s', (sql) => {
+    expect(migrationProblems(`CREATE TABLE a (id int); ${sql};`)).toHaveLength(1);
+  });
+
+  it('fails a REVOKE on an old table that CREATE TABLE IF NOT EXISTS names', () => {
+    const sql = 'CREATE TABLE IF NOT EXISTS public.shifts (id int); REVOKE ALL ON shifts FROM authenticated;';
+    expect(migrationProblems(sql, 'CREATE TABLE "public".Shifts (id int);')).toHaveLength(1);
+    expect(migrationProblems(sql)).toEqual([]);
+  });
+
+  it('fails a REVOKE before the CREATE TABLE', () => {
+    expect(migrationProblems('REVOKE ALL ON a FROM anon; CREATE TABLE a (id int);')).toHaveLength(1);
+  });
+});
+
+describe('evaluate: migration names', () => {
+  const sql = 'CREATE TABLE a (id int);';
+  const problemsFor = (...names: string[]) => {
+    const paths = names.map((name) => `supabase/migrations/${name}`);
+    return run(paths.map((file) => ({ status: 'A', path: file })), {
+      base: { [OLD_MIGRATION]: sql, 'supabase/migrations/20261231000000_older.sql': sql },
+      head: Object.fromEntries(paths.map((file) => [file, sql])),
+    }).problems;
+  };
+
+  it('passes names that are later than each old migration', () => {
+    expect(problemsFor('20270101000002_b.sql', '20270101000001_a.sql')).toEqual([]);
+  });
+
+  it.each([
+    ['20270101000000_a.sql'],
+    ['20270101000000_old2.sql'],
+    ['20261231120000_a.sql'],
+    ['00000000000000_a.sql'],
+  ])('fails the timestamp of %s', (name) => {
+    const problems = problemsFor(name);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('must be later than');
+  });
+
+  it('fails two new migrations with the same timestamp', () => {
+    expect(problemsFor('20270102000000_a.sql', '20270102000000_b.sql')).toHaveLength(1);
+  });
+
+  it.each([
+    ['new.sql'],
+    ['2027010200000_a.sql'],
+    ['202701020000000_a.sql'],
+    ['20270102000000.sql'],
+    ['20270102000000-a.sql'],
+    ['20270102000000_a.SQL'],
+    ['20270102000000_a.sql.txt'],
+    ['20270102000000_a b.sql'],
+    ['20270102000000_a\n.sql'],
+    ['sub/20270102000000_a.sql'],
+    ['README.md'],
+  ])('fails the name %j', (name) => {
+    const problems = problemsFor(name);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('14-digit timestamp');
+  });
+
+  it.each(['R', 'C'])('fails the timestamp for the status %s', (status) => {
+    const file = 'supabase/migrations/20261231120000_a.sql';
+    const { ok } = run([{ status, path: file, from: 'docs/a.sql' }], {
+      base: { [OLD_MIGRATION]: sql },
+      head: { [file]: sql },
+    });
+    expect(ok).toBe(false);
+  });
+});
+
+describe('evaluate: data that the caller does not give', () => {
+  const files = [{ status: 'A', path: MIGRATION }];
+  const full = input(files, {}, { [MIGRATION]: 'CREATE TABLE a (id int);' });
+
+  it('passes with all the data', () => {
+    expect(evaluate(full).ok).toBe(true);
+  });
+
+  it.each(['listBase', 'readAttributes'])('fails a new migration with no %s', (name) => {
+    expect(evaluate({ ...full, [name]: undefined }).ok).toBe(false);
+  });
+
+  it('fails a new migration that has a git attribute', () => {
+    const { problems } = evaluate({ ...full, readAttributes: () => ['working-tree-encoding'] });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('working-tree-encoding');
   });
 });
 
@@ -374,7 +661,73 @@ describe('evaluate: release files', () => {
   });
 });
 
+describe('evaluate: gate files', () => {
+  const problemsFor = (file: string, text: string, status = 'A') =>
+    run([{ status, path: file }], { head: { [file]: text } }).problems;
+
+  it.each(['record', 'demo', 'first'])('passes a good %s file', (step) => {
+    expect(problemsFor(gatePath(step), JSON.stringify(gateResult(step), null, 2))).toEqual([]);
+  });
+
+  it('passes a result that does not permit a change', () => {
+    const result = gateResult('replay', { restaurant_id: null, wrong: 2 });
+    expect(problemsFor(gatePath('replay'), JSON.stringify(result))).toEqual([]);
+  });
+
+  it('passes a delete of a gate file', () => {
+    expect(run([{ status: 'D', path: gatePath('record') }]).ok).toBe(true);
+  });
+
+  const good = JSON.stringify(gateResult('record'));
+  it.each([
+    ['an unknown field', JSON.stringify(gateResult('record', { employee_email: 'x' }))],
+    ['a missing field', JSON.stringify(gateResult('record', { wrong: undefined }))],
+    ['a field with the wrong type', JSON.stringify(gateResult('record', { records: ['x'] }))],
+    ['text in restaurant_id', JSON.stringify(gateResult('record', { restaurant_id: 'x' }))],
+    ['a different feature', JSON.stringify(gateResult('record', { feature: 'other' }))],
+    ['a different step', JSON.stringify(gateResult('demo'))],
+    ['a field two times', good.replace('{', '{"wrong":"x",')],
+    ['the field __proto__', good.replace('{', '{"__proto__":{"a":"x"},')],
+    ['no JSON object', '[]'],
+    ['no JSON', `${good} x`],
+  ])('fails a file with %s', (_name, text) => {
+    const problems = problemsFor(gatePath('record'), text);
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems[0]).toContain(gatePath('record'));
+  });
+
+  it.each(['M', 'R', 'C', 'T'])('checks a file with the status %s', (status) => {
+    expect(problemsFor(gatePath('record'), '{}', status)).not.toEqual([]);
+  });
+
+  it('fails a file that the gate cannot read', () => {
+    expect(run([{ status: 'A', path: gatePath('record') }]).ok).toBe(false);
+  });
+
+  it.each([
+    ['docs/factory/gates/record.json'],
+    ['docs/factory/gates/punch_reminders/notes.md'],
+    ['docs/factory/gates/punch_reminders/a/record.json'],
+    ['docs/factory/gates/punch_reminders/a@b.json'],
+  ])('fails the path %s', (file) => {
+    expect(problemsFor(file, good)).toHaveLength(1);
+  });
+});
+
 describe('evaluate: protected paths', () => {
+  it.each([
+    ['.gitattributes'],
+    ['supabase/migrations/.gitattributes'],
+    ['docs/.gitattributes'],
+    ['supabase/config.toml'],
+    ['dev-tools/lib/postgres-function-names.mjs'],
+  ])('fails a change of %s', (file) => {
+    for (const status of ['A', 'M', 'D']) {
+      const { problems } = run([{ status, path: file }]);
+      expect(problems.join()).toContain('this path is protected');
+    }
+  });
+
   it.each([
     '.github/workflows/factory-gate.yml',
     '.github/CODEOWNERS',
@@ -498,7 +851,6 @@ describe('checkGateResult', () => {
   });
 
   it.each<[string, string, Record<string, unknown>]>([
-    ['checked_at is more than 48 hours old', 'record', { checked_at: '2026-12-31T15:59:59Z' }],
     ['checked_at is later than now', 'record', { checked_at: '2027-01-02T16:00:01Z' }],
     ['wrong is not 0', 'record', { wrong: 1 }],
     ['wrong is not 0 in the demo', 'demo', { wrong: 1 }],
@@ -512,8 +864,36 @@ describe('checkGateResult', () => {
     ['records is less than 5 for first', 'first', { records: 4 }],
     ['records is less than 3 for demo', 'demo', { records: 2 }],
     ['records is more than 3 for demo', 'demo', { records: 4 }],
+    ['window_end is later than checked_at', 'record', { window_end: '2027-01-02T15:00:01Z' }],
+    ['window_end is later than checked_at in the demo', 'demo', { window_end: '2027-01-02T15:00:01Z' }],
+    [
+      'window_end is more than 48 hours old',
+      'record',
+      { window_start: '2026-12-30T00:00:00Z', window_end: '2026-12-31T15:59:59Z' },
+    ],
+    [
+      'window_end is more than 48 hours old in the demo',
+      'demo',
+      { window_start: '2026-12-30T00:00:00Z', window_end: '2026-12-31T15:59:59Z' },
+    ],
+    ['the demo window ends before it starts', 'demo', { window_start: '2027-01-02T15:00:01Z' }],
+    ['there is an unknown field', 'record', { employee_email: 'x' }],
+    ['restaurant_id is not a UUID', 'record', { restaurant_id: 'x' }],
   ])('fails when %s', (_name, step, change) => {
     expect(check(step, change)).toHaveLength(1);
+  });
+
+  // The window cannot end after `checked_at`, thus its end is also too old.
+  it('fails when checked_at is more than 48 hours old', () => {
+    const problems = check('record', {
+      checked_at: '2026-12-31T15:59:59Z',
+      window_start: '2026-12-30T00:00:00Z',
+      window_end: '2026-12-31T15:59:59Z',
+    });
+    expect(problems).toEqual([
+      'checked_at is more than 48 hours old',
+      'window_end is more than 48 hours old',
+    ]);
   });
 
   it('does not apply the window and health limits to the demo', () => {
@@ -539,11 +919,23 @@ describe('the CLI', () => {
     git('add', '.');
     git('commit', '--no-verify', '-m', 'c');
   };
-  /** Commit the files on a new branch from `start`. Then go back to main. */
+  /** Commit the files on a new branch from `start`. No checkout and no git attribute changes the text. */
   const branch = (name: string, files: Files, start = 'main') => {
-    git('checkout', '-b', name, start);
-    commit(files);
-    git('checkout', 'main');
+    const index = path.join(repo, '.git', `index-${name}`);
+    const plumbing = (args: string[], stdin = '') =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+        cwd: repo,
+        encoding: 'utf8',
+        env: { ...process.env, GIT_INDEX_FILE: index },
+        input: stdin,
+      }).trim();
+    plumbing(['read-tree', start]);
+    for (const [file, text] of Object.entries(files)) {
+      const blob = plumbing(['hash-object', '-w', '--no-filters', '--stdin'], text);
+      plumbing(['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`]);
+    }
+    const parent = plumbing(['rev-parse', `${start}^{commit}`]);
+    git('branch', name, plumbing(['commit-tree', plumbing(['write-tree']), '-p', parent, '-m', 'c']));
   };
   const gate = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { cwd: repo, encoding: 'utf8' });
 
@@ -593,6 +985,41 @@ describe('the CLI', () => {
     const result = gate('--base', 'main', '--head', 'link');
     expect(result.status).toBe(1);
     expect(result.stdout).toContain(MIGRATION);
+  });
+
+  // The attribute changes the character U+2019 to a quote in the checkout of the deploy.
+  const HIDDEN_DELETE = `COMMENT ON TABLE public.shifts IS 'a\u2019; DELETE FROM public.shifts; --';`;
+  const ATTRIBUTE = '*.sql working-tree-encoding=ASCII//TRANSLIT\n';
+
+  it('fails a .gitattributes file that changes the SQL', () => {
+    branch('attributes', { [MIGRATION]: HIDDEN_DELETE, 'supabase/migrations/.gitattributes': ATTRIBUTE });
+    const result = gate('--base', 'main', '--head', 'attributes');
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('supabase/migrations/.gitattributes: this path is protected');
+    expect(result.stdout).toContain(`${MIGRATION}: the file has the git attribute working-tree-encoding`);
+  });
+
+  it.each(['working-tree-encoding=UTF-16', 'filter=x', 'ident', '-ident'])(
+    'fails a migration when the base has the attribute %s',
+    (attribute) => {
+      const name = attribute.replace(/\W/g, '_');
+      branch(`base-${name}`, { '.gitattributes': `*.sql ${attribute}\n` });
+      branch(`head-${name}`, { [MIGRATION]: 'CREATE TABLE a (id int);' }, `base-${name}`);
+      const result = gate('--base', `base-${name}`, '--head', `head-${name}`);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain('the file has the git attribute');
+    },
+  );
+
+  it('compares a new migration with the migrations of the base', () => {
+    const create = (name: string) => `CREATE FUNCTION public.${name}() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;`;
+    branch('with-old', { [OLD_MIGRATION]: create('old_f') });
+    branch('new-name', { [MIGRATION]: create('new_f') }, 'with-old');
+    branch('old-name', { [MIGRATION]: create('old_f') }, 'with-old');
+    branch('early', { 'supabase/migrations/20261231000000_a.sql': 'CREATE TABLE a (id int);' }, 'with-old');
+    expect(gate('--base', 'with-old', '--head', 'new-name').status).toBe(0);
+    expect(gate('--base', 'with-old', '--head', 'old-name').stdout).toContain('is not new');
+    expect(gate('--base', 'with-old', '--head', 'early').stdout).toContain('must be later than');
   });
 
   it('exits 2 for a usage error or an unknown commit', () => {

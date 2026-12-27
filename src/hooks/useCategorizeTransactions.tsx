@@ -36,7 +36,7 @@ export const useCategorizeTransactions = () => {
       toast.success(result?.message || 'AI has suggested categories for your transactions.');
       
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
+      void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
       queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
       queryClient.invalidateQueries({ queryKey: ['income-statement'] });
       queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });

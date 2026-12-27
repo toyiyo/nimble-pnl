@@ -55,6 +55,22 @@ describe('useExpenseMatchLines', () => {
     expect(rpc).toHaveBeenLastCalledWith('search_expense_match_lines', expect.objectContaining({ p_search: 'harbor', p_limit: 50 }));
   });
 
+  it('starts at the first page when the person returns to an expanded search', async () => {
+    rpc.mockImplementation(async (_name: string, args: { p_limit: number }) => ({
+      data: [{ bank_transaction_id: `limit-${args.p_limit}`, total_count: 300 }], error: null,
+    }));
+    const { result, rerender } = setup();
+    await waitFor(() => expect(result.current.lines?.[0].bank_transaction_id).toBe('limit-50'));
+    act(() => result.current.showMore());
+    await waitFor(() => expect(result.current.lines?.[0].bank_transaction_id).toBe('limit-100'));
+
+    rerender({ ...base, searchTerm: 'harbor' });
+    await waitFor(() => expect(result.current.search).toBe('harbor'));
+    rerender({ ...base, searchTerm: '' });
+    await waitFor(() => expect(result.current.search).toBe(''));
+    expect(result.current.lines?.[0].bank_transaction_id).toBe('limit-50');
+  });
+
   it('keeps the lines when a refresh fails', async () => {
     const { client, result } = setup();
     await waitFor(() => expect(result.current.lines).toHaveLength(1));

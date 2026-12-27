@@ -425,7 +425,7 @@ export function useCategorizeTransaction() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
+      void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
       queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
       void queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
       queryClient.invalidateQueries({ queryKey: ['pending-outflows'] });
@@ -472,7 +472,7 @@ export function useDeleteTransaction() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
+      void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
       toast({
         title: "Transaction deleted",
         description: "The transaction has been permanently removed.",

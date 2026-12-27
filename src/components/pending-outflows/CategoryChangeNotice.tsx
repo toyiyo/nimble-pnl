@@ -13,7 +13,7 @@ export function CategoryChangeNotice({
   expenseCategoryId,
   expenseCategoryName,
   hasLoanOrAsset = false,
-}: CategoryChangeNoticeProps): React.JSX.Element | null {
+}: Readonly<CategoryChangeNoticeProps>): React.JSX.Element | null {
   if (!lineCategoryId || !expenseCategoryId || lineCategoryId === expenseCategoryId) return null;
 
   return (

@@ -3952,6 +3952,8 @@
 - **Correction:** Select the ids in `WITH picked AS MATERIALIZED (...)`, then `UPDATE ... FROM picked`.
 - **Rule:** Never put a `LIMIT` with a row lock inside `IN (...)`. To make the bad plan in pgTAP, also set `enable_sort` to `off`, and insert the oldest row first. Add a control that runs the old statement, so the test cannot pass with a safe plan.
 
+## Category: Expense match (React Query and search SQL)
+
 ### [2026-12-26] A broad query key refreshes one query for each card
 - **Mistake:** A review fix added `invalidateQueries({ queryKey: ['pending-outflow-matches'] })` to the expense update. Each expense card has its own query with that key. One change of a note sent one RPC for each card on the page.
 - **Correction:** Commit 0656f280 refreshes only the query of the changed expense and the query of the full list.

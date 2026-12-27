@@ -75,6 +75,9 @@ The dialog is the only caller. The hook goes away with the limit.
 
 - `confirm_pending_outflow_match` does not change. A rule can give the line a category between the search and the confirm. The person then does not see that category. A new answer from the function, such as `category_differs`, would show as a success in an old browser tab. The risk is small, because the search is at most 30 seconds old and reads again on focus.
 - A custom role can have the rights of the two functions, but not the right to read the bank accounts or the chart of accounts. That member sees the bank name and the category name of a line. The person needs the category name before the match. The data stays in the restaurant.
+- A second person can add a loan payment or an asset purchase to a line after the search and before the confirm. The match then ends that record with no warning. A fix needs a new answer from `confirm_pending_outflow_match`, so it is a separate change.
+- `has_loan_or_asset` tells a member with no `view:assets` right that a line has a loan payment or an asset purchase. It gives no name and no amount. The member needs the warning, because the match ends that record.
+- The search gives a different error for an unknown expense id and for an expense of a different restaurant. The ids are random, and the error gives no data of the expense.
 - The rule for the lines is in three functions. One pgTAP test compares the search with the match function for each kind of line.
 - The search reads all outgoing lines of one restaurant. An index on the text is not necessary. With 20,000 lines on a local database, a search takes 0.1 to 0.3 seconds.
 - TLA+: not applicable (no new concurrent writers). The new code only reads.

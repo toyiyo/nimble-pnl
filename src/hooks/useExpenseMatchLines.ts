@@ -25,6 +25,7 @@ export function useExpenseMatchLines({ restaurantId, pendingOutflowId, searchTer
 
   // The larger limit belongs to one search. A new search starts at the first page.
   const [page, setPage] = useState({ search, limit: PAGE_SIZE });
+  if (page.search !== search) setPage({ search, limit: PAGE_SIZE });
   const limit = page.search === search ? page.limit : PAGE_SIZE;
 
   const { data, isLoading, isError, isPlaceholderData, refetch } = useQuery({

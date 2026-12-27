@@ -17,7 +17,7 @@
 - Each new migration has a timestamp later than `20261227120000`.
 - Feature key: `punch_reminders`. Modes: `off`, `record`, `on`.
 - SLO: 99% of checks pass in 28 days. One alert after 10 minutes of failure. Use the existing contact point.
-- Gates: 7 days, 10 records or more, health 99% or more, 0 wrong reminders, 20 rows or fewer in one run for one restaurant.
+- Gates for `record` and `first`: a window of 24 hours or more, 5 records or more, health 99% or more, 0 wrong reminders, 20 rows or fewer in one run for one restaurant. A gate counts evidence. It does not wait for a fixed number of days.
 - Production access is read-only. A mode change goes through a migration in a PR, never through direct SQL.
 - The repository is public. A gate file holds counts, times and ids only. It holds no person, email or restaurant name.
 - `dev-tools` scripts use exit codes 0 (pass), 1 (fail), 2 (usage error).
@@ -69,7 +69,7 @@ Claude stops for these items only. Claude asks one time for each item, before th
 
 **Interfaces:**
 - Consumes: `git`, `mergeBase`, `parseNameStatus`, `runCli` from `dev-tools/lint-git.mjs`.
-- Produces: `splitStatements(sql: string): string[]` (throws on text with no end quote); `checkMigration(sql: string): { problems: string[], modeChanges: ModeChange[] }`; `checkGateResult(result: unknown, change: ModeChange, now: Date): string[]`; `evaluate({ files, readHead, now }): { ok: boolean, problems: string[] }`.
+- Produces: `splitStatements(sql: string): string[]` (throws on text with no end quote); `checkMigration(sql: string): { problems: string[], modeChanges: ModeChange[] }`; `checkGateResult(result: unknown, change: ModeChange, now: Date): string[]`; `evaluate({ files, readBase, readHead, now }): { ok: boolean, problems: string[] }`.
 - `ModeChange = { feature: string, restaurantId: string | null, mode: 'off' | 'record' | 'on' }`.
 - CLI: `node dev-tools/factory-gate.mjs --base <ref> --head <ref>`.
 
@@ -116,6 +116,10 @@ DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();
 | `fails a changed, renamed or deleted old migration` | fail |
 | `passes a mode change to record or off with no gate file` | ok |
 | `fails a mode change to on with no gate file` | fail |
+| `passes the demo restaurant with no gate file` (the release file at the base commit names it) | ok |
+| `fails the demo restaurant when only the PR head names it` | fail |
+| `fails a change to the demo or first restaurant in a release file that exists at the base` | fail |
+| `fails the first restaurant when the record or the demo result is missing` (one row for each) | fail |
 | `fails a mode-change statement in a different form` (for example a subquery) | fail |
 | `fails each protected path` (one row for each pattern) | fail |
 | `fails when a protected file is renamed` (old path matches) | fail |
@@ -130,10 +134,10 @@ The file is `docs/factory/gates/<feature>/<step>.json` with these exact fields:
   "feature": "punch_reminders",
   "step": "record",
   "restaurant_id": null,
-  "checked_at": "2027-01-08T15:00:00Z",
+  "checked_at": "2027-01-02T15:00:00Z",
   "window_start": "2027-01-01T15:00:00Z",
-  "window_end": "2027-01-08T15:00:00Z",
-  "records": 14,
+  "window_end": "2027-01-02T15:00:00Z",
+  "records": 7,
   "wrong": 0,
   "not_known": 1,
   "no_channel": 0,
@@ -143,15 +147,15 @@ The file is `docs/factory/gates/<feature>/<step>.json` with these exact fields:
 }
 ```
 
-The release file gives the restaurant for the `demo` and `first` steps. The gate needs this result before a change to `on`:
+The release file `docs/factory/releases/<feature>.json` gives the restaurant for the `demo` and `first` steps. The gate reads this file from the base commit, never from the PR head. The gate needs these results before a change to `on`:
 
 | Change to `on` for | Needs the passed result of step |
 |---|---|
-| The `demo` restaurant | `record` |
-| The `first` restaurant | `demo` |
+| The `demo` restaurant | None. The demo runs at the same time as `record` |
+| The `first` restaurant | `record` and `demo` |
 | The null row | `first` |
 
-Fail when: a field is missing or has the wrong type; `feature` or `step` is different; `checked_at` is more than 48 hours old or later than now; `wrong` is not 0; `max_rows_in_run` is more than 20; `secrets_ok` is not true. For `record` and `first`, also fail when the window is less than 7 days or `health_percent` is less than 99. For `record`, also fail when `records` is less than 10. For `demo`, fail when `records` is not 3. Write one test for each condition, plus one test that passes for each step.
+Fail when: a field is missing or has the wrong type; `feature` or `step` is different; `checked_at` is more than 48 hours old or later than now; `wrong` is not 0; `max_rows_in_run` is more than 20; `secrets_ok` is not true. For `record` and `first`, also fail when the window is less than 24 hours, `health_percent` is less than 99, or `records` is less than 5. For `demo`, fail when `records` is not 3. Write one test for each condition, plus one test that passes for each step.
 
 - [ ] **Step 4: Run the tests**
 
@@ -358,13 +362,13 @@ Give a fresh agent a plan with 2 small tasks in a temporary worktree. Stop it in
 
 - [ ] **Step 1: Review and PR for Tasks 1 to 6.** Do one review of the full branch with a fresh reviewer. Fix the important findings. Open the PR.
 
-- [ ] **Step 2: Gate for `record`.** After 7 days, run Task 2 and save the result. Check that the production secrets for email and push exist. Read names only, never values.
+- [ ] **Step 2: Gate for `record`.** Run the replay on the day of the change. When the window is 24 hours or more with 5 records or more, run Task 2 and save the result. Check that the production secrets for email and push exist. Read names only, never values.
 
-- [ ] **Step 3: Demo on "Home".** Ask the owner for the test employee first. Set `on` for "Home" only. Expected: each of the 3 messages arrives one time with the correct text. Save the `demo` result with `records: 3`.
+- [ ] **Step 3: Demo on "Home", at the same time as step 2.** Ask the owner for the test employee first. Set `on` for "Home" only. Expected: each of the 3 messages arrives one time with the correct text. Save the `demo` result with `records: 3`.
 
-- [ ] **Step 4: First restaurant.** Set `on`. After 7 days, save the `first` result.
+- [ ] **Step 4: First restaurant.** Set `on` when the `record` and `demo` results pass. When the window is 24 hours or more with 5 records or more, save the `first` result.
 
-- [ ] **Step 5: All restaurants.** Set `on` for the null row. The SLO stays in budget for 28 days. Then set the release step to `done`.
+- [ ] **Step 5: All restaurants.** Set `on` for the null row. Set the release step to `done` when the mode is on and the health check is green. The daily session continues to check. A failed SLO or a wrong reminder sets the mode to `off`.
 
 - [ ] **Step 6: Write the demo page.** Show the outcome measure: clock-outs entered more than 2 hours late each week. The start value is 15 in the 24 days from 2026-12-01. Show the SLO, the 3 messages and the `not_known` count.
 
@@ -376,7 +380,7 @@ Give a fresh agent a plan with 2 small tasks in a temporary worktree. Stop it in
 
 - The gate reads the gate file, and Claude writes that file. The gate finds a missing, old or failed result. It does not find a false one. The queries are in the repository, so a person can run them again.
 - The allow list is strict. A PR that replaces a function or adds a policy waits for the owner.
-- The release takes about 6 weeks: 7 days of `record`, 7 days of the first restaurant, and 28 days for all.
+- The release takes about 2 to 4 days after the code is in production. Production gives about 7 reminders each day. This short time gives less proof of rare cases, for example a late punch from the offline queue. The daily check, the alert and the change to `off` cover these cases.
 
 ## Spec coverage
 

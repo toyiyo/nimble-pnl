@@ -3955,6 +3955,27 @@
 - **Correction:** Each failed file passed when it ran alone. Rows of a browser test also failed one test that counts all rows.
 - **Rule:** Reset the database after a browser test. Run a failed file again alone before you look for a fault.
 
+---
+
+## Category: React Query (sales posting clarity)
+
+### [2026-12-26] A queued mutation can write to the restaurant of a later selection
+- **Mistake:** A `scope` put quick saves in a queue. The `mutationFn` read `restaurantId` from its closure. After a restaurant switch, the observer gave the new options to the pending mutation, so the save went to the new restaurant. RLS does not stop this for an owner of both.
+- **Correction:** Each mutation has a `mutationKey` with the restaurant id, so the observer resets. The page also has `key={restaurantId}`. A unit test switches the restaurant while a save waits.
+- **Rule:** When a mutation can wait (`scope`, offline, retry), put the tenant id in its `mutationKey` or in its variables. Do not read it only from the closure.
+
+### [2026-12-26] A fix after the review can be the worst defect of the branch
+- **Mistake:** The first review pass did not see the queue, because it was a fix for a finding of that pass.
+- **Correction:** The second pass on only the new code found it.
+- **Rule:** Confirms Phase 7d: always review the code that you write after the review.
+
+### [2026-12-26] A callback on `mutate` does not run after the component goes away
+- **Mistake:** The start toast was in the callback of `mutate`. The setup guide unmounts after the start, so the toast did not show.
+- **Correction:** The toast moved to `onSuccess` of `useMutation`.
+- **Rule:** If a success hides the component that started the write, put the message in the `useMutation` options.
+
+---
+
 ## Category: Database (claim functions with LIMIT)
 
 ### [2026-12-26] `UPDATE ... WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED)` can exceed n

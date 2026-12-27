@@ -246,16 +246,18 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
                   <FileText className="h-4 w-4 mr-2" />
                   View Details
                 </Button>
-                <Button
-                  onClick={() => undoExclude.mutate(transaction.id)}
-                  disabled={undoExclude.isPending}
-                  size="sm"
-                  variant="outline"
-                  className="flex-1"
-                >
-                  <Undo2 className="h-4 w-4 mr-2" />
-                  Undo Exclude
-                </Button>
+                {transaction.status !== 'void' && (
+                  <Button
+                    onClick={() => undoExclude.mutate(transaction.id)}
+                    disabled={undoExclude.isPending}
+                    size="sm"
+                    variant="outline"
+                    className="flex-1"
+                  >
+                    <Undo2 className="h-4 w-4 mr-2" />
+                    Undo Exclude
+                  </Button>
+                )}
               </>
             )}
           </div>

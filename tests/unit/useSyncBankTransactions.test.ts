@@ -118,6 +118,25 @@ describe('useSyncBankTransactions', () => {
     );
   });
 
+  it('shows the changed lines and the lines to review when nothing is new', async () => {
+    mockInvoke
+      .mockResolvedValueOnce(mockSyncResponse({ synced: 0, updated: 5, needsReview: 2, needsReauth: [] }))
+      .mockResolvedValueOnce(mockBalanceResponse());
+
+    const { Wrapper, queryClient } = createWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    const { result } = renderHook(() => useSyncBankTransactions(), { wrapper: Wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({ bankId: 'bank-1', institutionName: 'Northgate Savings & Trust' });
+    });
+
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Sync complete', description: '0 new, 5 updated, 2 need your review.' }),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['bank-feed-changes'] });
+  });
+
   it('invalidates both connectedBanks and connected-banks caches on success', async () => {
     mockInvoke
       .mockResolvedValueOnce(mockSyncResponse({ synced: 2, needsReauth: [] }))

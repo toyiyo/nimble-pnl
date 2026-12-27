@@ -1,0 +1,102 @@
+import { useState } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+
+import { FileSearch } from 'lucide-react';
+
+import { useBankFeedRepair, type BankFeedRepairPreview } from '@/hooks/useBankFeed';
+
+import { formatDateOnly } from '@/lib/dateOnly';
+import { formatCurrency } from '@/utils/pdfExport';
+
+import { BankDialogShell, GHOST_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from './BankDialogShell';
+
+type RepairRow = BankFeedRepairPreview['rows'][number];
+
+const RESULT_TEXT: Record<RepairRow['result'], string> = {
+  amount: 'Gets the bank amount. Its entry changes too.',
+  void: 'The bank canceled it. It leaves your books.',
+  facts: 'Only its status changes.',
+  review: 'Needs your review. It does not change now.',
+};
+
+interface BankFeedRepairDialogProps {
+  restaurantId: string;
+  preview: BankFeedRepairPreview;
+  isFetching: boolean;
+  onClose: () => void;
+}
+
+/** Only the owner sees this. Nothing changes before the confirm. */
+export function BankFeedRepairDialog({ restaurantId, preview, isFetching, onClose }: BankFeedRepairDialogProps) {
+  const [confirmed, setConfirmed] = useState(false);
+  const repair = useBankFeedRepair(restaurantId);
+  const counts = [
+    [preview.amount_count, 'Get a new amount'],
+    [preview.void_count, 'Leave your books, because the bank canceled them'],
+    [preview.status_count, 'Get only a new status'],
+    [preview.review_count, 'Go to the list "Changes from the bank"'],
+  ] as const;
+
+  const handleConfirm = () => {
+    setConfirmed(false);
+    repair.mutate(preview.token);
+  };
+
+  return (
+    <BankDialogShell
+      open
+      onClose={onClose}
+      icon={FileSearch}
+      title="Older transactions that differ from the bank"
+      description="This report changes nothing until you confirm."
+      footer={
+        <>
+          <Button variant="ghost" className={GHOST_BUTTON_CLASS} onClick={onClose}>Close</Button>
+          {preview.total > 0 && (
+            <Button className={PRIMARY_BUTTON_CLASS} disabled={!confirmed || repair.isPending || isFetching} onClick={handleConfirm}>
+              {repair.isPending ? 'Working...' : `Change ${preview.total} transactions`}
+            </Button>
+          )}
+        </>
+      }
+    >
+      {repair.data && (
+        <p role="status" className="text-[14px] font-medium text-foreground">
+          {repair.data.changed} changed. {repair.data.sentToReview} need your review.
+        </p>
+      )}
+      {preview.total === 0 ? (
+        <p className="text-[14px] text-foreground">No older transaction differs from the bank now.</p>
+      ) : (
+        <>
+          <ul className="space-y-1 text-[14px] text-foreground">
+            {counts.filter(([count]) => count > 0).map(([count, text]) => <li key={text}>{text}: {count}</li>)}
+          </ul>
+          <ul className="max-h-60 overflow-y-auto space-y-2" aria-label="Transactions of this report">
+            {preview.rows.map((row) => (
+              <li key={row.bank_transaction_id} className="text-[13px] text-muted-foreground">
+                <span className="text-foreground">
+                  {formatDateOnly(row.entry_date)} {row.description} {formatCurrency(row.amount)}
+                  {row.new_amount !== row.amount && ` → ${formatCurrency(row.new_amount)}`}
+                </span>
+                <br />
+                {row.bank_name} · {RESULT_TEXT[row.result]}
+              </li>
+            ))}
+          </ul>
+          {preview.rows.length < preview.total && (
+            <p className="text-[13px] text-muted-foreground">The first {preview.rows.length} of {preview.total} transactions show here.</p>
+          )}
+          <div className="flex items-start gap-2">
+            <Checkbox id="confirm-bank-feed" checked={confirmed} onCheckedChange={(value) => setConfirmed(value === true)} />
+            <label htmlFor="confirm-bank-feed" className="text-[13px] text-foreground">
+              I read this report. Change these transactions and their entries to the bank values.
+            </label>
+          </div>
+        </>
+      )}
+    </BankDialogShell>
+  );
+}

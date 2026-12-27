@@ -148,6 +148,8 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
   const queryClient = useQueryClient();
   const refresh = (id?: string) => {
     KEYS.forEach((key) => queryClient.invalidateQueries({ queryKey: [key, restaurantId] }));
+    // A mark can stop a change from the bank.
+    void queryClient.invalidateQueries({ queryKey: ['bank-feed-changes', restaurantId] });
     return id ? queryClient.invalidateQueries({ queryKey: ['reconciliation', id] }) : undefined;
   };
   const onError = (error: Error) => { toast.error(error.message); };

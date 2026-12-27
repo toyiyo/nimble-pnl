@@ -39,7 +39,8 @@ export interface BankTransaction {
   suggested_payee: string | null;
   supplier_id: string | null;
   expense_invoice_upload_id: string | null;
-  status: TransactionStatus;
+  /** The status of the bank, not the tab of the list. */
+  status: 'pending' | 'posted' | 'reconciled' | 'void';
   is_categorized: boolean;
   is_reconciled: boolean;
   is_split: boolean;

@@ -377,10 +377,12 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
                   <FileText className="h-4 w-4 mr-2" />
                   View Details
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onUndoExclude(transaction.id)}>
-                  <Undo2 className="h-4 w-4 mr-2" />
-                  Undo Exclude
-                </DropdownMenuItem>
+                {transaction.status !== 'void' && (
+                  <DropdownMenuItem onClick={() => onUndoExclude(transaction.id)}>
+                    <Undo2 className="h-4 w-4 mr-2" />
+                    Undo Exclude
+                  </DropdownMenuItem>
+                )}
               </>
             )}
           </DropdownMenuContent>
@@ -398,6 +400,7 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
     prevProps.transaction.is_reconciled === nextProps.transaction.is_reconciled &&
     prevProps.transaction.is_split === nextProps.transaction.is_split &&
     prevProps.transaction.is_transfer === nextProps.transaction.is_transfer &&
+    prevProps.transaction.status === nextProps.transaction.status &&
     prevProps.transaction.excluded_reason === nextProps.transaction.excluded_reason &&
     prevProps.isSelected === nextProps.isSelected &&
     prevProps.isSelectionMode === nextProps.isSelectionMode &&

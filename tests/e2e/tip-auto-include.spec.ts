@@ -159,3 +159,106 @@ test.describe('Tip auto-include', () => {
     await expect(page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' })).toHaveText('$50.00');
   });
 });
+
+/**
+ * A late read calculates the shares again on the review screen.
+ * - Equal amounts and the same people: the hand edit stays.
+ * - A real change: the shares are calculated again, and a message shows.
+ */
+test.describe('Tip review hand edit', () => {
+  /** Hold the read of the previous split until the test calls the returned function. */
+  async function holdPreviousSplitRead(page: Page): Promise<() => void> {
+    let release: () => void = () => {};
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(
+      (url) => url.pathname.endsWith('/rest/v1/tip_splits') && (url.searchParams.get('split_date') ?? '').startsWith('lt.'),
+      async (route) => {
+        await released;
+        await route.continue();
+      },
+    );
+    return release;
+  }
+
+  /** Change the tip amount of one person by hand. The other shares balance the total. */
+  async function editAmount(page: Page, name: string, dollars: string) {
+    const amount = page.getByRole('button', { name: `Edit tip amount for ${name}` });
+    await amount.click();
+    const amountInput = page.locator('input[type="number"][max="100"]');
+    await amountInput.fill(dollars);
+    await amountInput.press('Enter');
+    await expect(amount).toHaveText(`$${dollars}.00`);
+  }
+
+  test('keeps the edit when the previous split loads after it', async ({ page }) => {
+    await signUpAndCreateRestaurant(page, generateTestUser('tiplate'));
+    await seed(page);
+    const release = await holdPreviousSplitRead(page);
+
+    await openReview(page);
+    await expect(page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' })).toHaveText('$50.00');
+    await expect(page.getByText('New - added automatically')).toHaveCount(0);
+    await editAmount(page, 'Bob Newhire', '0');
+
+    // The badge shows that the late read ended and the page used its data.
+    release();
+    await expect(page.getByText('New - added automatically')).toHaveCount(1);
+
+    await expect(page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' })).toHaveText('$0.00');
+    await expect(page.getByRole('button', { name: 'Edit tip amount for Alice Regular' })).toHaveText('$100.00');
+    await expect(page.getByText('The tip shares changed', { exact: true })).toHaveCount(0);
+  });
+
+  test('shows a message when a new total replaces the edit', async ({ page }) => {
+    await signUpAndCreateRestaurant(page, generateTestUser('tiptotal'));
+    await seed(page);
+
+    await openReview(page);
+    await expect(page.getByText('New - added automatically')).toHaveCount(1);
+    await editAmount(page, 'Bob Newhire', '0');
+
+    await page.getByLabel('Tip amount', { exact: true }).fill('200');
+
+    await expect(page.getByText('The tip shares changed', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Edit tip amount for Bob Newhire' })).toHaveText('$100.00');
+    await expect(page.getByRole('button', { name: 'Edit tip amount for Alice Regular' })).toHaveText('$100.00');
+  });
+
+  test('shows a message when "Put back" replaces the edit', async ({ page }) => {
+    await signUpAndCreateRestaurant(page, generateTestUser('tipback'));
+    const { restaurantId } = await seed(page);
+    // Two people stay in the split after Bob leaves, so an edit is possible.
+    await page.evaluate(
+      async ({ rid, start, end }) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const w = window as any; // helpers that exposeSupabaseHelpers attaches to window
+        const [cam] = await w.__insertEmployees(
+          [{ name: 'Cam Third', position: 'Server', status: 'active', compensation_type: 'hourly', hourly_rate: 1200, is_active: true, tip_eligible: true }],
+          rid,
+        );
+        await w.__insertTimePunches(
+          [
+            { employee_id: cam.id, punch_type: 'clock_in', punch_time: start },
+            { employee_id: cam.id, punch_type: 'clock_out', punch_time: end },
+          ],
+          rid,
+        );
+      },
+      { rid: restaurantId, start: todayShift('')[0].punch_time, end: todayShift('')[1].punch_time },
+    );
+
+    await openReview(page);
+    await page.getByRole('checkbox', { name: 'Include Bob Newhire in tips' }).click();
+    const reasonDialog = page.getByRole('dialog', { name: /leave bob newhire out of tips/i });
+    await reasonDialog.getByLabel('Reason').fill('Trainee shift');
+    await reasonDialog.getByRole('button', { name: 'Leave out' }).click();
+    const camAmount = page.getByRole('button', { name: 'Edit tip amount for Cam Third' });
+    await expect(camAmount).toHaveText('$50.00');
+    await editAmount(page, 'Cam Third', '20');
+
+    await page.getByRole('button', { name: 'Put Bob Newhire back in tips' }).click();
+
+    await expect(page.getByText('The tip shares changed', { exact: true })).toBeVisible();
+    await expect(camAmount).toHaveText(/^\$33\.3[34]$/);
+  });
+});

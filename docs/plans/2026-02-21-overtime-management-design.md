@@ -77,6 +77,12 @@ Add columns to `employees`:
    - OT pay = ot_hours x hourly_rate x ot_multiplier
    - Double-time pay = dt_hours x hourly_rate x dt_multiplier
    - When `exclude_tips_from_ot_rate` is true, tips not added to base rate
+   - When `exclude_tips_from_ot_rate` is false, add a tip premium to OT pay.
+     tip_rate = total_tips / total_hours. Tips are paid in full in `tipsOwed`,
+     so OT hours get only the premium on the tip part (FLSA regular-rate method):
+     - OT tip premium = ot_hours x tip_rate x (ot_multiplier - 1)
+     - Double-time tip premium = dt_hours x tip_rate x (dt_multiplier - 1)
+     - The hourly part keeps the full multiplier.
 
 ### Key Types
 
@@ -139,7 +145,7 @@ interface EmployeePayroll {
 
 **Tip Exclusion:**
 13. Tips excluded from OT rate: OT rate based on hourly_rate only
-14. Tips included in OT rate: OT rate = (hourly_rate + tip_rate) x multiplier
+14. Tips included in OT rate: OT pay per hour = hourly_rate x multiplier + tip_rate x (multiplier - 1)
 
 **Edge Cases:**
 15. Zero hours: no OT

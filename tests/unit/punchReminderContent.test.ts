@@ -10,6 +10,7 @@ function input(over: Partial<PunchReminderInput> = {}): PunchReminderInput {
   return {
     kind: 'clock_in_employee',
     shiftId: 'shift-1',
+    restaurantId: 'rest-1',
     employeeName: 'Maria Lopez',
     restaurantName: 'Blue Fig',
     // 15:00 to 22:00 in Chicago in December (CST, UTC-6).
@@ -63,10 +64,10 @@ describe('buildPunchReminder texts', () => {
 
     expect(push.title).toBe(title);
     expect(push.body).toBe(body);
-    expect(push.url).toBe(path);
+    expect(push.url).toBe(`${path}?select_restaurant=rest-1`);
     expect(email.subject).toBe(title);
     expect(email.html).toContain(body);
-    expect(email.html).toContain(`href="${APP_URL}${path}"`);
+    expect(email.html).toContain(`href="${APP_URL}${path}?select_restaurant=rest-1"`);
     expect(email.html).toContain(`<span style="color: #ffffff !important;">${button}</span>`);
   });
 
@@ -81,6 +82,12 @@ describe('buildPunchReminder texts', () => {
   it('writes "1 minute ago" for one minute', () => {
     const { push } = buildPunchReminder(input({ kind: 'clock_in_manager', minutesLate: 1 }), APP_URL);
     expect(push.body).toBe('The shift started at 3:00 PM, 1 minute ago.');
+  });
+
+  it('encodes the restaurant id in the link', () => {
+    const { push, email } = buildPunchReminder(input({ restaurantId: 'a b&c' }), APP_URL);
+    expect(push.url).toBe('/employee/clock?select_restaurant=a%20b%26c');
+    expect(email.html).toContain(`href="${APP_URL}/employee/clock?select_restaurant=a%20b%26c"`);
   });
 
   it('uses a different push tag for each kind and shift', () => {

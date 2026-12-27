@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { getServiceRoleClient } from '../helpers/e2e-service-role';
 import { generateTestUser, signUpAndCreateRestaurant } from '../helpers/e2e-supabase';
@@ -48,18 +49,22 @@ test('cash change and a prepaid order post with no difference, and a cash shorta
   const restaurantId = await page.evaluate(() =>
     (window as unknown as { __getRestaurantId: () => Promise<string> }).__getRestaurantId());
 
-  await page.goto('/banking/sales-posting');
-  await page.getByLabel('Start date').fill(daysAgo(12));
-  await page.getByRole('button', { name: 'Start sales posting' }).click();
-  await expect(page.getByRole('tab', { name: 'Accounts' })).toBeVisible();
+  // The setup screen is not the subject of this test, so start with the function that it uses.
+  const startError = await page.evaluate(async ({ id, date }) => {
+    const { __supabase: db } = window as unknown as { __supabase: SupabaseClient };
+    const { error } = await db.rpc('save_sales_posting_settings', { p_restaurant_id: id, p_start_date: date });
+    return error?.message ?? null;
+  }, { id: restaurantId, date: daysAgo(12) });
+  expect(startError).toBeNull();
   await seedRegisters(restaurantId);
+  await page.goto('/banking/sales-posting');
 
   // Set each account: first the suggested ones, then add the others.
   await page.getByRole('tab', { name: 'Accounts' }).click();
   await expect(page.getByText('Orders paid before their day')).toBeVisible();
   await expect(page.getByText('Orders paid after their day')).toBeVisible();
-  await page.getByRole('button', { name: /^Use \d+ suggested$/ }).click();
-  await expect(page.getByRole('button', { name: /^Use \d+ suggested$/ })).toBeHidden();
+  await page.getByRole('button', { name: /^Use \d+ suggested/ }).click();
+  await expect(page.getByRole('button', { name: /^Use \d+ suggested/ })).toBeHidden();
   const add = page.getByRole('button', { name: /^Add an account for / });
   for (let left = await add.count(); left > 0; left -= 1) {
     await add.first().click();

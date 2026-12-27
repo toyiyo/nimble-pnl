@@ -60,7 +60,7 @@ SELECT is((SELECT example_items FROM pg_temp.role('sales', '12')), ARRAY['Pretze
 SELECT is((SELECT example_items FROM pg_temp.role('sales', '{"guid": "00000000-0000-4000-8000-000000000001", "entityType": "SalesCategory"}')), ARRAY['Iced Tea'], 'a category with no name gives its item');
 SELECT is((SELECT example_items FROM pg_temp.role('sales')), NULL, 'a main account has no example item');
 SELECT is((SELECT is_required FROM pg_temp.role('sales', '12')), false, 'a category does not need its own account');
-SELECT is((SELECT count(*)::int FROM suggest_sales_posting_accounts('82e00000-0000-0000-0000-0000000000a1') s WHERE s.is_required), 11, 'the 11 main accounts are required');
+SELECT is((SELECT count(*)::int FROM suggest_sales_posting_accounts('82e00000-0000-0000-0000-0000000000a1') s WHERE s.is_required), 13, 'the 13 main accounts are required');
 SELECT is((SELECT is_required FROM pg_temp.role('sales', 'fee')), false, 'with no delivery fee on the register, its account is not required');
 SELECT pg_temp.sale(CURRENT_DATE - 60, 'h1', 'Driver Tip', NULL, 'toast', 'fee', 'other');
 SELECT is((SELECT is_required FROM pg_temp.role('sales', 'fee')), false, 'a driver tip is not a delivery fee');

@@ -20,7 +20,7 @@ import {
   type PostingStatusInput,
   type SetupInput,
 } from '@/lib/salesPostingSetup';
-import type { PosSalesDay } from '@/lib/salesPostingUi';
+import { ACCOUNT_HELP, type PosSalesDay } from '@/lib/salesPostingUi';
 
 const source = (pos_source: string, is_on: boolean | null, shared_days = 5) => ({ pos_source, is_on, days: 20, shared_days });
 const tender = (tender_name: string, kind: string | null, pos_source = 'toast') => ({ pos_source, tender_name, kind });
@@ -92,6 +92,14 @@ describe('readableDayMessage', () => {
       'Choose an account for Card money to collect, Sales and Delivery fees on the register. '
       + 'Choose a kind for the payment names House, Account and OTHER.',
     );
+  });
+
+  it('uses the labels of the accounts for an order that is paid on a different day', () => {
+    expect(readableDayMessage('Choose these: account: customer_deposits, account: customer_receivable')).toBe(
+      'Choose an account for Orders paid before their day and Orders paid after their day.',
+    );
+    expect(ACCOUNT_HELP.customer_deposits).toBeTruthy();
+    expect(ACCOUNT_HELP.customer_receivable).toBeTruthy();
   });
 
   it('keeps the names of accounts that are not active', () => {

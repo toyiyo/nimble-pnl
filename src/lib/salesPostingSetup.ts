@@ -125,7 +125,7 @@ export function categoryTitle(category: string, exampleItems: readonly string[] 
 // The message of a day that waits
 // ---------------------------------------------------------------------------
 
-/** The labels of sales_posting_roles() in 20261226020300_sales_day_posting.sql. */
+/** The labels of sales_posting_roles() in 20261228010000_sales_day_change_and_deposits.sql. */
 const ROLE_LABELS: Record<string, string> = {
   sales: 'Sales',
   discounts: 'Discounts',
@@ -136,6 +136,8 @@ const ROLE_LABELS: Record<string, string> = {
   card_receivable: 'Card money to collect',
   cash_receivable: 'Cash to deposit',
   delivery_receivable: 'Delivery partner money to collect',
+  customer_deposits: 'Orders paid before their day',
+  customer_receivable: 'Orders paid after their day',
   card_fees: 'Card fees',
   cash_over_short: 'Cash over and short',
 };

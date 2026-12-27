@@ -72,6 +72,8 @@ export const ACCOUNT_HELP: Record<string, string> = {
   card_receivable: 'Card sales that the card company did not pay you yet.',
   cash_receivable: 'Cash from the register that is not in the bank yet.',
   delivery_receivable: 'Orders that the delivery partner did not pay you yet.',
+  customer_deposits: 'Money that guests pay before the day of the order.',
+  customer_receivable: 'Orders that guests pay on a later day.',
   card_fees: 'What the card company keeps from each deposit.',
   cash_over_short: 'Small differences between the payments and the sales.',
 };

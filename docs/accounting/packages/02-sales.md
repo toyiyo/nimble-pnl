@@ -672,7 +672,7 @@ until a Toast sync of that day runs again.
 |---|---|
 | `82_sales_change_and_deposits`, before the migration | Fails from test 1 (for example: have `3.50`, want `0.00`) |
 | `82_sales_change_and_deposits`, after the migration | 68 of 68 |
-| All pgTAP files | 348 of 348 files pass |
+| All pgTAP files | 349 of 349 files pass |
 | `tlc.sh all specs/tla/ledger-sales-day` | 13/13 configs matched their EXPECT |
 
 With two sessions, a void waited for the commit of the payment, and then it marked the payment day.

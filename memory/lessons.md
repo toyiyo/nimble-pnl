@@ -3963,3 +3963,12 @@
 - **Mistake:** The start toast was in the callback of `mutate`. The setup guide unmounts after the start, so the toast did not show.
 - **Correction:** The toast moved to `onSuccess` of `useMutation`.
 - **Rule:** If a success hides the component that started the write, put the message in the `useMutation` options.
+
+---
+
+## Category: Database (claim functions with LIMIT)
+
+### [2026-12-26] `UPDATE ... WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED)` can exceed n
+- **Mistake:** `claim_focus_sync_batch` and `claim_revel_sync_batch` used this form. With a nested loop semi join, the subquery runs again for each outer row. Each run skips the changed rows and returns the next due row. `p_limit = 1` claimed 5 of 5 rows.
+- **Correction:** Select the ids in `WITH picked AS MATERIALIZED (...)`, then `UPDATE ... FROM picked`.
+- **Rule:** Never put a `LIMIT` with a row lock inside `IN (...)`. To make the bad plan in pgTAP, also set `enable_sort` to `off`, and insert the oldest row first. Add a control that runs the old statement, so the test cannot pass with a safe plan.

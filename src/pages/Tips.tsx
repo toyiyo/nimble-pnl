@@ -828,11 +828,13 @@ export function Tips() {
     saveSplit(status, shares, next);
   };
 
-  /** Put a person that was left out with a reason back in the split. */
+  /**
+   * Put a person that was left out with a reason back in the split. The review
+   * screen uses the new shares, and shows a message if they replace an edit.
+   */
   const handlePutBack = (id: string) => {
     noteExclusionChange(id);
     setSplitExcluded(prev => withoutIds(prev, new Set([id])));
-    setShareResetKey(k => k + 1);
   };
 
   // noteExclusionChange runs only when a change takes effect. A reason

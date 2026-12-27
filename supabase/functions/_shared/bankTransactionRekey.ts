@@ -4,10 +4,13 @@
 //
 // A new Stripe transaction re-keys an existing orphan row when the Stripe
 // values match. See docs/superpowers/specs/2026-11-05-bank-reconnect-dedupe-design.md.
+// An existing row follows its Stripe transaction. The planner only finds the
+// rows to send: `apply_bank_feed_updates` decides again under the row lock.
+// See docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md.
 
 /** Projection for the page read of bank rows. Aliases avoid the real columns. */
 export const BANK_ROW_MATCH_SELECT =
-  'id, stripe_transaction_id, status, created_at, ta:raw_data->>transacted_at, amt:raw_data->>amount, descr:raw_data->>description, acct:raw_data->>account';
+  'id, stripe_transaction_id, created_at, ta:raw_data->>transacted_at, amt:raw_data->>amount, descr:raw_data->>description, acct:raw_data->>account, rid:raw_data->>id, st:raw_data->>status, upd:raw_data->>updated, pat:raw_data->status_transitions->>posted_at, vat:raw_data->status_transitions->>void_at, excluded_reason';
 
 /** Maximum re-keys (rows and tombstones together) for one run. */
 export const MAX_REKEYS_PER_RUN = 500;
@@ -21,18 +24,26 @@ export interface StripeTxn {
   transacted_at: number;
   amount: number;
   description?: string | null;
+  status?: string;
+  updated?: number;
+  status_transitions?: { posted_at?: number | null; void_at?: number | null } | null;
   [key: string]: unknown;
 }
 
 export interface BankRowMatch {
   id: string;
   stripe_transaction_id: string;
-  status: string | null;
   created_at: string;
   ta: string | number | null;
   amt: string | number | null;
   descr: string | null;
   acct: string | null;
+  rid: string | null;
+  st: string | null;
+  upd: string | number | null;
+  pat: string | number | null;
+  vat: string | number | null;
+  excluded_reason: string | null;
 }
 
 export interface TombstoneMatch {
@@ -47,8 +58,9 @@ export interface TombstoneMatch {
 
 export type StoreDecision =
   | { kind: 'skip_existing'; txn: StripeTxn }
+  | { kind: 'update_existing'; txn: StripeTxn }
   | { kind: 'skip_tombstoned'; txn: StripeTxn }
-  | { kind: 'rekey_row'; txn: StripeTxn; rowId: string; previousStripeId: string; previousStatus: string | null }
+  | { kind: 'rekey_row'; txn: StripeTxn; rowId: string; previousStripeId: string }
   | { kind: 'rekey_tombstone'; txn: StripeTxn; tombstoneId: string; previousExternalId: string }
   | { kind: 'defer_rekey'; txn: StripeTxn }
   | { kind: 'insert'; txn: StripeTxn };
@@ -111,18 +123,48 @@ function txnTombstoneKey(txn: StripeTxn): string | null {
   return JSON.stringify([d, Math.round(amt), normalizeDescription(txn.description)]);
 }
 
+/** The time that the bank posted the transaction. Stripe has no top-level `posted_at`. */
+export function postedDate(txn: StripeTxn): string | null {
+  const postedAt = txn.status_transitions?.posted_at;
+  return postedAt ? new Date(postedAt * 1000).toISOString() : null;
+}
+
+/**
+ * True when the stored row must go to `apply_bank_feed_updates`. A new
+ * `updated` alone is not a change. `bank_feed_facts` compares the same fields.
+ */
+export function rowNeedsUpdate(row: BankRowMatch, txn: StripeTxn, hasReview: boolean): boolean {
+  // A row with a review must see the newest copy: the bank can return to the stored values.
+  if (hasReview) return true;
+  // An older version of the sync stored canceled transactions as normal rows.
+  if (txn.status === 'void' && row.excluded_reason === null) return true;
+  const storedUpdated = toNumber(row.upd);
+  if (row.rid === txn.id && storedUpdated !== null && (txn.updated ?? storedUpdated) < storedUpdated) return false;
+  return (
+    row.rid !== txn.id ||
+    row.st !== (txn.status ?? null) ||
+    toNumber(row.amt) !== txn.amount ||
+    toNumber(row.pat) !== (txn.status_transitions?.posted_at ?? null) ||
+    toNumber(row.vat) !== (txn.status_transitions?.void_at ?? null) ||
+    row.descr !== (txn.description ?? null) ||
+    toNumber(row.ta) !== txn.transacted_at
+  );
+}
+
 export interface PlanInput {
   txns: StripeTxn[];
   rows: BankRowMatch[];
   tombstones: TombstoneMatch[];
   bankId: string;
+  /** Row IDs in `bank_feed_changes`. */
+  reviewIds?: ReadonlySet<string>;
 }
 
 /** Returns one decision for each Stripe transaction, in input order. */
 export function planTransactionStore(input: PlanInput): StoreDecision[] {
-  const { txns, rows, tombstones, bankId } = input;
+  const { txns, rows, tombstones, bankId, reviewIds } = input;
   const stripeIds = new Set(txns.map((t) => t.id));
-  const rowIds = new Set(rows.map((r) => r.stripe_transaction_id));
+  const rowsByStripeId = new Map(rows.map((r) => [r.stripe_transaction_id, r]));
   const tombIds = new Set(
     tombstones.map((t) => t.external_transaction_id).filter((x): x is string => !!x),
   );
@@ -162,8 +204,10 @@ export function planTransactionStore(input: PlanInput): StoreDecision[] {
   let rekeys = 0;
   const decisions: StoreDecision[] = [];
   for (const txn of txns) {
-    if (rowIds.has(txn.id)) {
-      decisions.push({ kind: 'skip_existing', txn });
+    const existing = rowsByStripeId.get(txn.id);
+    if (existing) {
+      const needsUpdate = rowNeedsUpdate(existing, txn, reviewIds?.has(existing.id) ?? false);
+      decisions.push({ kind: needsUpdate ? 'update_existing' : 'skip_existing', txn });
       continue;
     }
     if (tombIds.has(txn.id)) {
@@ -196,7 +240,6 @@ export function planTransactionStore(input: PlanInput): StoreDecision[] {
         txn,
         rowId: r.id,
         previousStripeId: r.stripe_transaction_id,
-        previousStatus: r.status,
       });
     } else if (t) {
       decisions.push({

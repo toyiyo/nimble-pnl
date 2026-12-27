@@ -6,6 +6,9 @@ import { generateTestUser, signUpAndCreateRestaurant } from '../helpers/e2e-supa
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 
+/** signUpAndCreateRestaurant uses this time zone. The UTC date can already be the next day. */
+const todayInChicago = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
+
 /** Two registers with sales on the same day, and one deposit of today in the food sales account. */
 async function seedSales(restaurantId: string) {
   const db = getServiceRoleClient();
@@ -32,6 +35,10 @@ async function seedSales(restaurantId: string) {
     sale('shift4', 'Card sale', null),
   ]);
   if (saleError) throw saleError;
+  // An older choice with no sale in the last 90 days, and the account of the delivery fees.
+  const choice = (qualifier: string) => ({ restaurant_id: restaurantId, role: 'sales', qualifier, account_id: account.id });
+  const { error: choiceError } = await db.from('ledger_account_roles').insert([choice('Winter'), choice('fee')]);
+  if (choiceError) throw choiceError;
 }
 
 const step = (page: Page, name: RegExp) => page.getByRole('button', { name });
@@ -52,7 +59,7 @@ test('an owner sets up sales posting, and sees one status line after the start',
   const date = page.getByLabel('Start date', { exact: true });
   const suggested = await date.inputValue();
   expect(suggested).toMatch(/-01$/);
-  expect(suggested > daysAgo(0)).toBe(true);
+  expect(suggested > todayInChicago()).toBe(true);
 
   // 2. The warning for a date that counts the deposit two times
   await date.fill(daysAgo(20));
@@ -67,6 +74,16 @@ test('an owner sets up sales posting, and sees one status line after the start',
   await expect(page.getByText('Items such as Pretzel')).toBeVisible();
   await expect(page.getByText('Register code 12')).toBeVisible();
   await expect(page.getByText(/guid/)).toHaveCount(0);
+
+  // All categories go back in the main account. The other main accounts stay.
+  await page.getByRole('button', { name: /^Use \d+ suggested accounts?$/ }).first().click();
+  await page.getByRole('button', { name: 'Put all in the main sales account' }).click();
+  await expect(page.getByRole('alertdialog').getByRole('listitem')).toHaveText(['Winter']);
+  await page.getByRole('button', { name: 'Use the main account' }).click();
+  await expect(page.getByText(/^All categories go in the main sales account/)).toBeVisible();
+  const { data: saved } = await getServiceRoleClient().from('ledger_account_roles')
+    .select('qualifier').eq('restaurant_id', restaurantId).eq('role', 'sales').order('qualifier');
+  expect(saved?.map((row) => row.qualifier)).toEqual(['', 'fee', 'service_charge']);
 
   // 4. The registers show with a start date in the future
   await step(page, /4\. Registers Choose Shift4 and Toast Not done/).click();

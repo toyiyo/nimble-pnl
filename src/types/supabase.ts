@@ -18727,6 +18727,10 @@ export type Database = {
           total_count: number
         }[]
       }
+      reset_sales_category_accounts: {
+        Args: { p_choices: Json; p_restaurant_id: string }
+        Returns: undefined
+      }
       resolve_asset_disposal: {
         Args: { p_asset_id: string; p_entry_id?: string }
         Returns: undefined

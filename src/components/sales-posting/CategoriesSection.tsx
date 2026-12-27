@@ -18,8 +18,15 @@ import {
 import { Button } from '@/components/ui/button';
 import { categoryTitle, isCategoryRow, keyOfAccount, POST_NOW_DAYS } from '@/lib/salesPostingSetup';
 
+interface CategoriesSectionProps extends AccountsSectionProps {
+  /** Gets each saved choice: the category and its account. */
+  onReset: (choices: Record<string, string>) => void;
+}
+
 /** The categories of the register. A category with no choice uses the main sales account. */
-export function CategoriesSection({ accounts, canEdit, isSaving, onSave, heading }: Readonly<AccountsSectionProps>) {
+export function CategoriesSection({
+  accounts, canEdit, isSaving, onSave, onReset, heading,
+}: Readonly<CategoriesSectionProps>) {
   const baseId = useId();
   const rows = accounts
     .filter(isCategoryRow)
@@ -28,7 +35,7 @@ export function CategoriesSection({ accounts, canEdit, isSaving, onSave, heading
   const hasMainAccount = accounts.some((row) => row.role === 'sales' && row.qualifier === '' && row.is_ready);
 
   const putAllInMain = () =>
-    onSave(withChoice.map(({ row }) => ({ role: row.role, qualifier: row.qualifier, account_id: null })));
+    onReset(Object.fromEntries(withChoice.map(({ row }) => [row.qualifier, row.account_id!])));
 
   if (rows.length === 0) {
     return (

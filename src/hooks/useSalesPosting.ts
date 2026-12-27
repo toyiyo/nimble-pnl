@@ -259,7 +259,7 @@ export function useGiftCardAccountPreview(restaurantId: string | null, enabled: 
 export interface AccountChoice {
   role: string;
   qualifier: string;
-  /** null deletes the choice. A register category then uses the main sales account. */
+  /** null deletes the choice. */
   account_id: string | null;
 }
 
@@ -354,6 +354,19 @@ export function useSalesPostingActions(restaurantId: string | null) {
       );
       const failed = results.find((result) => result.error);
       if (failed?.error) throw failed.error;
+    },
+    ...options,
+  });
+
+  /** Deletes the choice of each register category. The server refuses a list that is not current. */
+  const resetCategories = useMutation({
+    scope: { id: 'sales-posting-accounts' },
+    mutationFn: async (choices: Record<string, string>) => {
+      const { error } = await supabase.rpc('reset_sales_category_accounts', {
+        p_restaurant_id: restaurantId!,
+        p_choices: choices,
+      });
+      if (error) throw error;
     },
     ...options,
   });
@@ -461,5 +474,10 @@ export function useSalesPostingActions(restaurantId: string | null) {
     ...depositOptions,
   });
 
-  return { saveSettings, startPosting, saveSource, saveAccounts, addAccount, saveTenderKind, postDays, approveDay, acceptAddedSales, retireGiftCardAccount, confirmDepositMatch, postDeposits };
+  const isSavingAccounts = saveAccounts.isPending || resetCategories.isPending || addAccount.isPending;
+
+  return {
+    saveSettings, startPosting, saveSource, saveAccounts, resetCategories, addAccount, isSavingAccounts, saveTenderKind,
+    postDays, approveDay, acceptAddedSales, retireGiftCardAccount, confirmDepositMatch, postDeposits,
+  };
 }

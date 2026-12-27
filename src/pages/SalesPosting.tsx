@@ -248,9 +248,10 @@ function RestaurantSalesPosting() {
                     tenders={tenders.data ?? []}
                     sources={sources.data ?? []}
                     canEdit={canSetUp}
-                    isSaving={actions.saveAccounts.isPending || actions.addAccount.isPending}
+                    isSaving={actions.isSavingAccounts}
                     onSaveAccounts={actions.saveAccounts.mutate}
                     onAddAccount={actions.addAccount.mutate}
+                    onResetCategories={actions.resetCategories.mutate}
                     onSaveTender={actions.saveTenderKind.mutate}
                   />
                 </LoadState>}

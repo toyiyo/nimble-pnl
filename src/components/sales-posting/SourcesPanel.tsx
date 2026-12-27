@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Panel, type PanelHeading } from '@/components/sales-posting/Panel';
 import { HELP_TEXT } from '@/components/sales-posting/styles';
@@ -21,6 +21,11 @@ interface SourcesPanelProps {
 export function SourcesPanel({ sources, canEdit, isSaving, onSave, heading }: Readonly<SourcesPanelProps>) {
   // The switch replaces the two buttons after a choice, so it takes the focus.
   const [justChosen, setJustChosen] = useState<string | null>(null);
+  // The saved value is old until the save and the next read end. A second click needs the new one.
+  const [clicked, setClicked] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    if (!isSaving) setClicked({});
+  }, [isSaving]);
   const toChoose = new Set(sourcesToChoose(sources).map((row) => row.pos_source));
 
   if (sources.length === 0) {
@@ -77,10 +82,13 @@ export function SourcesPanel({ sources, canEdit, isSaving, onSave, heading }: Re
                   <Switch
                     id={id}
                     // A register with no choice posts, unless it shares a day with a different one.
-                    checked={row.is_on ?? true}
+                    checked={clicked[row.pos_source] ?? row.is_on ?? true}
                     disabled={!canEdit}
                     autoFocus={justChosen === row.pos_source}
-                    onCheckedChange={(isOn) => onSave({ pos_source: row.pos_source, is_on: isOn })}
+                    onCheckedChange={(isOn) => {
+                      setClicked((current) => ({ ...current, [row.pos_source]: isOn }));
+                      onSave({ pos_source: row.pos_source, is_on: isOn });
+                    }}
                     className="data-[state=checked]:bg-foreground"
                   />
                 )}

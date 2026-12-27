@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -10,7 +10,11 @@ import { DepositsTab } from '@/components/sales-posting/DepositsTab';
 import { MainAccountsSection } from '@/components/sales-posting/MainAccountsSection';
 import { PaymentNamesSection } from '@/components/sales-posting/PaymentNamesSection';
 import { PostingStatusLine } from '@/components/sales-posting/PostingStatusLine';
+import { SettingsForm } from '@/components/sales-posting/SettingsForm';
 import { SourcesPanel } from '@/components/sales-posting/SourcesPanel';
+
+const { startDateCheck } = vi.hoisted(() => ({ startDateCheck: vi.fn() }));
+vi.mock('@/hooks/useSalesPosting', () => ({ useStartDateCheck: startDateCheck }));
 
 vi.mock('@/components/banking/SearchableAccountSelector', () => ({
   SearchableAccountSelector: ({ triggerId, value }: { triggerId: string; value?: string }) => (
@@ -61,9 +65,9 @@ describe('MainAccountsSection', () => {
 
 describe('CategoriesSection', () => {
   const show = (accounts: Account[], canEdit = true) => {
-    const onSave = vi.fn();
-    render(<CategoriesSection accounts={accounts} canEdit={canEdit} isSaving={false} onSave={onSave} />);
-    return onSave;
+    const onReset = vi.fn();
+    render(<CategoriesSection accounts={accounts} canEdit={canEdit} isSaving={false} onSave={vi.fn()} onReset={onReset} />);
+    return onReset;
   };
   const PUT_ALL = { name: 'Put all in the main sales account' };
 
@@ -71,7 +75,7 @@ describe('CategoriesSection', () => {
     const { container } = render(
       <CategoriesSection
         accounts={[main(), category('12', { example_items: ['Pretzel', 'Lemonade'] }), category('{"guid":"abc"}')]}
-        canEdit isSaving={false} onSave={vi.fn()}
+        canEdit isSaving={false} onSave={vi.fn()} onReset={vi.fn()}
       />,
     );
     expect(screen.getByLabelText('Items such as Pretzel and Lemonade')).toBeInTheDocument();
@@ -80,17 +84,17 @@ describe('CategoriesSection', () => {
     expect(container.innerHTML).not.toContain('guid');
   });
 
-  it('deletes each category choice after a dialog that names them', async () => {
-    const onSave = show([
+  it('sends the list that the dialog names, so the server can compare it', async () => {
+    const onReset = show([
       main(), main({ qualifier: 'service_charge', label: 'Service charges' }),
       category('Wine', { account_id: 'a2' }), category('Food'),
     ]);
     await userEvent.click(screen.getByRole('button', PUT_ALL));
     const dialog = screen.getByRole('alertdialog');
     expect(within(dialog).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Wine']);
-    expect(onSave).not.toHaveBeenCalled();
+    expect(onReset).not.toHaveBeenCalled();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Use the main account' }));
-    expect(onSave).toHaveBeenCalledWith([{ role: 'sales', qualifier: 'Wine', account_id: null }]);
+    expect(onReset).toHaveBeenCalledWith({ Wine: 'a2' });
   });
 
   it('shows a category whose own account cannot be used', () => {
@@ -137,6 +141,14 @@ describe('PaymentNamesSection', () => {
     expect(screen.getByRole('status')).toHaveTextContent('All names of the last 35 days have a kind.');
   });
 
+  it('puts a name first when it needs a choice after a later read', () => {
+    const view = render(<PaymentNamesSection {...props} sources={[]} tenders={[tender('VISA', 'card')]} />);
+    view.rerender(<PaymentNamesSection {...props} sources={[]} tenders={[tender('VISA', 'card'), tender('Zebra pay', null)]} />);
+    expect(screen.getAllByRole('combobox')[0]).toHaveAccessibleName('Zebra pay');
+    view.rerender(<PaymentNamesSection {...props} sources={[]} tenders={[tender('VISA', 'card'), tender('Zebra pay', 'cash')]} />);
+    expect(screen.getAllByRole('combobox')[0]).toHaveAccessibleName('Zebra pay');
+  });
+
   it('asks for no choice when the register is off', () => {
     render(<PaymentNamesSection {...props} sources={[{ pos_source: 'toast', is_on: false, shared_days: 3 }]} tenders={[tender('House pay', null)]} />);
     expect(screen.queryByText('Needs your choice')).not.toBeInTheDocument();
@@ -169,6 +181,50 @@ describe('SourcesPanel', () => {
     expect(onSave).toHaveBeenCalledWith({ pos_source: 'toast', is_on: false });
     view.rerender(<SourcesPanel {...props} sources={[source('shift4', true), source('toast', false)]} onSave={onSave} />);
     expect(screen.getByRole('switch', { name: /Toast/ })).toHaveFocus();
+  });
+});
+
+describe('SourcesPanel during a save', () => {
+  const sources = [{ pos_source: 'toast', is_on: true, days: 20, shared_days: 0 }];
+
+  it('a second click sends the opposite value, and keeps the focus', async () => {
+    const onSave = vi.fn();
+    const panel = (isSaving: boolean) => <SourcesPanel sources={sources} canEdit isSaving={isSaving} onSave={onSave} />;
+    const view = render(panel(false));
+    const toggle = screen.getByRole('switch', { name: /Toast/ });
+    await userEvent.click(toggle);
+    view.rerender(panel(true));
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    expect(onSave.mock.calls.map(([input]) => input.is_on)).toEqual([false, true]);
+    expect(toggle).toHaveFocus();
+  });
+
+  it('shows the saved value again after a refused save', async () => {
+    const panel = (isSaving: boolean) => <SourcesPanel sources={sources} canEdit isSaving={isSaving} onSave={vi.fn()} />;
+    const view = render(panel(false));
+    await userEvent.click(screen.getByRole('switch', { name: /Toast/ }));
+    view.rerender(panel(true));
+    view.rerender(panel(false));
+    expect(screen.getByRole('switch', { name: /Toast/ })).toBeChecked();
+  });
+});
+
+describe('SettingsForm', () => {
+  it('moves the focus to the date when the saved date comes back', async () => {
+    startDateCheck.mockReturnValue({
+      isLoading: false, isRefreshing: false, hasError: false, deposits: { count: 1, total: 10 }, retry: vi.fn(),
+    });
+    render(
+      <MemoryRouter>
+        <SettingsForm restaurantId="r1" settings={{ start_date: '2027-01-01', difference_limit: 5 }} canEdit isSaving={false} onSave={vi.fn()} />
+      </MemoryRouter>,
+    );
+    const date = screen.getByLabelText('Start date');
+    fireEvent.change(date, { target: { value: '2026-12-01' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Start on Jan 1, 2027' }));
+    expect(date).toHaveValue('2027-01-01');
+    expect(date).toHaveFocus();
   });
 });
 

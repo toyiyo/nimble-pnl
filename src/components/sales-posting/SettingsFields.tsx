@@ -1,3 +1,5 @@
+import type { Ref } from 'react';
+
 import { FIELD, HELP_TEXT } from '@/components/sales-posting/styles';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -12,14 +14,16 @@ interface SettingsFieldsProps {
   canEdit: boolean;
   onStartDate: (date: string) => void;
   onLimit: (limit: string) => void;
+  dateRef?: Ref<HTMLInputElement>;
 }
 
-export function SettingsFields({ startDate, limit, canEdit, onStartDate, onLimit }: Readonly<SettingsFieldsProps>) {
+export function SettingsFields({ startDate, limit, canEdit, onStartDate, onLimit, dateRef }: Readonly<SettingsFieldsProps>) {
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <div className="space-y-1.5">
         <Label htmlFor="sales-start-date" className={LABEL_CLASS}>Start date</Label>
         <Input
+          ref={dateRef}
           id="sales-start-date"
           type="date"
           value={startDate}

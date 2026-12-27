@@ -113,6 +113,9 @@ The Settings tab also shows the explanation and the deposit warning for a new da
   "Items such as Pretzel, Lemonade and Combo". The number stays as a second line, "Register code 12".
 - One button, "Put all in the main sales account", deletes the choice of each category row (`sort_order` 100).
   A confirm dialog names them first. It never changes service charges, fees or the delivery markup.
+- A category with a saved account shows also with no sale in the last 90 days. Its next sale uses that account.
+- A register category with the name `fee`, `service_charge` or `delivery_markup` has the key of a main account.
+  The main row then shows, and no second row.
   The categories then follow the main account, also after it changes.
 - With no choice to delete, the section says that all go there already.
 - A sale that a person or a rule put in a category keeps it. The section says so.
@@ -136,6 +139,7 @@ A list gives the meaning of each kind. Delivery partner: "A company such as Door
 | `get_deposits_categorized_as_sales` | Reads the internal function. Same result |
 | `count_deposits_in_sales_accounts(restaurant, start)` | New. `view:transactions`. Counts a split deposit one time. Returns the count and the total |
 | `start_sales_posting(restaurant, start, limit, sources jsonb)` | New. Checks access, takes the setup lock, refuses a second start, and then calls the two existing save functions |
+| `reset_sales_category_accounts(restaurant, choices jsonb)` | New. `edit:chart_of_accounts`. Deletes all category choices in one transaction. The page sends the confirmed list. A different saved list raises LG043, and nothing changes |
 
 All functions are `SECURITY DEFINER` with a fixed `search_path`. Each public function checks access first. The internal one has
 no check, so only `service_role` can call it. No table and no RLS policy changes.

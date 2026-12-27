@@ -29,7 +29,9 @@ export function PaymentNamesSection({ tenders, sources, canEdit, onSave, heading
   const verb = toChoose.size === 1 ? 'needs' : 'need';
   // The names that need a choice come first. They stay there after the choice, so the
   // focus does not move.
-  const [firstKeys] = useState(toChoose);
+  const [firstKeys, setFirstKeys] = useState(toChoose);
+  // A later read can bring a new name that needs a choice.
+  if ([...toChoose].some((key) => !firstKeys.has(key))) setFirstKeys(new Set([...firstKeys, ...toChoose]));
   const rows = [...tenders].sort((a, b) => Number(firstKeys.has(keyOfTender(b))) - Number(firstKeys.has(keyOfTender(a))));
 
   if (tenders.length === 0) {

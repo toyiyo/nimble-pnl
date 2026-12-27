@@ -183,6 +183,7 @@ describe('the writes of the sales posting page', () => {
       { p_start_date: '2026-03-01', p_difference_limit: 5 }],
     ['save_sales_posting_account', (a) => a.saveAccounts.mutateAsync([{ role: 'sales', qualifier: 'Food', account_id: null }]),
       { p_role: 'sales', p_qualifier: 'Food', p_account_id: null }],
+    ['reset_sales_category_accounts', (a) => a.resetCategories.mutateAsync({ Wine: 'a2' }), { p_choices: { Wine: 'a2' } }],
     ['save_sales_posting_source', (a) => a.saveSource.mutateAsync({ pos_source: 'toast', is_on: true }),
       { p_pos_source: 'toast', p_is_on: true }],
     ['add_sales_posting_account', (a) => a.addAccount.mutateAsync({ role: 'sales', qualifier: 'food' }),

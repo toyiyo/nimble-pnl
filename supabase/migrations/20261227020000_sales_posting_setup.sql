@@ -5,6 +5,9 @@
 --    is_required, is_ready: the poster needs this account, and it can use it now.
 --    example_items: the 3 most sold items of a category. Some registers send a category
 --    with no name.
+--    A saved category shows also with no sale in the 90 days, because its next sale uses it.
+--    A register category with the name of a main row, for example 'fee', has the same key.
+--    The main row then shows, and not a second row.
 DROP FUNCTION public.suggest_sales_posting_accounts(uuid);
 CREATE FUNCTION public.suggest_sales_posting_accounts(p_restaurant_id uuid)
 RETURNS TABLE (sort_order int, role text, qualifier text, label text, allowed_types text[],
@@ -32,13 +35,19 @@ BEGIN
     FROM (SELECT items.*, row_number() OVER (PARTITION BY items.pos_category ORDER BY items.sold DESC, items.item_name) AS place
           FROM items WHERE items.pos_category IS NOT NULL) i
     GROUP BY i.pos_category
+    UNION ALL
+    SELECT lr.qualifier, NULL
+    FROM ledger_account_roles lr
+    WHERE lr.restaurant_id = p_restaurant_id AND lr.role = 'sales'
+      AND NOT EXISTS (SELECT 1 FROM items WHERE items.pos_category = lr.qualifier)
   ),
   wanted AS (
     SELECT s.sort_order, s.role, s.qualifier, s.label, s.allowed_types, s.name_pattern, NULL::text AS subtype, true AS can_add,
       -- The delivery fees have no default account. The other qualifiers use the main one.
       s.qualifier = '' OR (s.qualifier = 'fee' AND EXISTS (
         SELECT 1 FROM items i
-        WHERE i.has_fee AND NOT is_driver_tip_item(i.item_name) AND NOT is_delivery_markup_item(i.item_name))) AS is_required,
+        WHERE (i.has_fee OR i.pos_category = 'fee')
+          AND NOT is_driver_tip_item(i.item_name) AND NOT is_delivery_markup_item(i.item_name))) AS is_required,
       sales_role_account(p_restaurant_id, s.role, s.qualifier) IS NOT NULL AS is_ready,
       NULL::text[] AS examples
     FROM sales_posting_roles() s
@@ -50,6 +59,7 @@ BEGIN
            WHEN c.pos_category ~* 'cater' THEN 'catering_income' END, false,
       false, sales_role_account(p_restaurant_id, 'sales', c.pos_category) IS NOT NULL, c.examples
     FROM categories c
+    WHERE c.pos_category NOT IN (SELECT s.qualifier FROM sales_posting_roles() s WHERE s.role = 'sales')
   )
   SELECT w.sort_order, w.role, w.qualifier, w.label, w.allowed_types, r.account_id,
     (SELECT a.id FROM chart_of_accounts a
@@ -182,12 +192,40 @@ BEGIN
   END LOOP;
 END $$;
 
--- 5. Rights
+-- 5. All register categories back in the main sales account, in one transaction.
+--    p_choices is the list that the person confirmed: {category: account id}. When a saved
+--    choice is different, the function deletes nothing. The main rows keep their account.
+CREATE FUNCTION public.reset_sales_category_accounts(p_restaurant_id uuid, p_choices jsonb)
+RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_deleted jsonb;
+BEGIN
+  PERFORM ledger_assert_access(p_restaurant_id, 'edit:chart_of_accounts');
+  IF sales_role_account(p_restaurant_id, 'sales') IS NULL THEN
+    RAISE EXCEPTION 'Choose the Sales account first';
+  END IF;
+  -- The delete returns the newest rows, so a change of a different person at the same
+  -- time also makes the comparison fail.
+  WITH deleted AS (
+    DELETE FROM ledger_account_roles lr
+    WHERE lr.restaurant_id = p_restaurant_id AND lr.role = 'sales'
+      AND lr.qualifier NOT IN (SELECT s.qualifier FROM sales_posting_roles() s WHERE s.role = 'sales')
+    RETURNING lr.qualifier, lr.account_id
+  )
+  SELECT COALESCE(jsonb_object_agg(d.qualifier, d.account_id), '{}') INTO v_deleted FROM deleted d;
+  IF v_deleted IS DISTINCT FROM p_choices THEN
+    RAISE EXCEPTION 'The accounts of the categories changed. Look at the list again' USING ERRCODE = 'LG043';
+  END IF;
+END $$;
+
+-- 6. Rights
 REVOKE ALL ON FUNCTION public.suggest_sales_posting_accounts(uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public._deposits_in_sales_accounts(uuid, date) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.count_deposits_in_sales_accounts(uuid, date) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.start_sales_posting(uuid, date, numeric, jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.reset_sales_category_accounts(uuid, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public._deposits_in_sales_accounts(uuid, date) TO service_role;
 GRANT EXECUTE ON FUNCTION public.suggest_sales_posting_accounts(uuid) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.count_deposits_in_sales_accounts(uuid, date) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.start_sales_posting(uuid, date, numeric, jsonb) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.reset_sales_category_accounts(uuid, jsonb) TO authenticated, service_role;

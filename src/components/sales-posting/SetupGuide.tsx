@@ -100,7 +100,7 @@ export function SetupGuide({ restaurantId, today, canSetUp, canPost, canSeeDepos
   const accountProps = {
     accounts: accounts.data ?? [],
     canEdit: canSetUp,
-    isSaving: actions.saveAccounts.isPending || actions.addAccount.isPending,
+    isSaving: actions.isSavingAccounts,
     onSave: actions.saveAccounts.mutate,
     heading: 'h4',
   } as const;
@@ -133,7 +133,7 @@ export function SetupGuide({ restaurantId, today, canSetUp, canPost, canSeeDepos
     accounts: (
       <>
         <MainAccountsSection {...accountProps} onAdd={actions.addAccount.mutate} />
-        <CategoriesSection {...accountProps} />
+        <CategoriesSection {...accountProps} onReset={actions.resetCategories.mutate} />
       </>
     ),
     'payment-names': (

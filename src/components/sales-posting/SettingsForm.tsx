@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 
 import { Panel } from '@/components/sales-posting/Panel';
 import { SettingsFields } from '@/components/sales-posting/SettingsFields';
@@ -20,10 +20,17 @@ interface SettingsFormProps {
 export function SettingsForm({ restaurantId, settings, canEdit, isSaving, onSave }: Readonly<SettingsFormProps>) {
   const [startDate, setStartDate] = useState(settings.start_date);
   const [limit, setLimit] = useState(String(settings.difference_limit));
+  const dateField = useRef<HTMLInputElement>(null);
   const isNewDate = startDate !== settings.start_date;
   const check = useStartDateCheck(restaurantId, startDate, isNewDate);
 
   const limitValue = limitOf(limit);
+
+  /** The notice goes away with the saved date, so the date field takes the focus. */
+  const restoreDate = (date: string) => {
+    setStartDate(date);
+    dateField.current?.focus();
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -38,8 +45,12 @@ export function SettingsForm({ restaurantId, settings, canEdit, isSaving, onSave
         <p className={HELP_TEXT}>
           Each complete day of register sales gets one entry in your books. No day before the start date changes.
         </p>
-        <SettingsFields startDate={startDate} limit={limit} canEdit={canEdit} onStartDate={setStartDate} onLimit={setLimit} />
-        {isNewDate && <StartDateNotice check={check} suggestedDate={settings.start_date} canEdit={canEdit} onUseDate={setStartDate} />}
+        <SettingsFields
+          startDate={startDate} limit={limit} canEdit={canEdit} onStartDate={setStartDate} onLimit={setLimit} dateRef={dateField}
+        />
+        {isNewDate && (
+          <StartDateNotice check={check} suggestedDate={settings.start_date} canEdit={canEdit} onUseDate={restoreDate} />
+        )}
         {canEdit ? (
           <Button
             type="submit"

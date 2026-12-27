@@ -1,7 +1,7 @@
 -- Tests for the setup of sales posting: what the owner sees before the start.
 -- Design: docs/superpowers/specs/2026-12-26-sales-posting-clarity-design.md. Invented data only.
 BEGIN;
-SELECT plan(38);
+SELECT plan(53);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES
   ('82e00000-0000-0000-0000-000000000001', 'setup-owner@example.com'),
@@ -130,5 +130,43 @@ SELECT save_sales_posting_settings('82e00000-0000-0000-0000-0000000000a1', '2026
 SELECT is((SELECT count(*)::int FROM get_deposits_categorized_as_sales('82e00000-0000-0000-0000-0000000000a1')), 4, 'the list has one row for each part of a split deposit');
 SELECT is((SELECT sum(amount) FROM get_deposits_categorized_as_sales('82e00000-0000-0000-0000-0000000000a1')),
   (SELECT deposit_total FROM count_deposits_in_sales_accounts('82e00000-0000-0000-0000-0000000000a1', '2026-04-01')), 'the count and the list use one rule');
+-- 6. All categories back in the main sales account
+CREATE FUNCTION pg_temp.saved() RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(qualifier, ',' ORDER BY qualifier COLLATE "C") FROM ledger_account_roles
+  WHERE restaurant_id = '82e00000-0000-0000-0000-0000000000a1' AND role = 'sales' $$;
+CREATE FUNCTION pg_temp.shown(q text) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(s.sort_order::text, ',' ORDER BY s.sort_order) FROM suggest_sales_posting_accounts('82e00000-0000-0000-0000-0000000000a1') s
+  WHERE s.role = 'sales' AND s.qualifier = q $$;
+-- The full list that the page confirms: each category row with its account.
+CREATE FUNCTION pg_temp.choices() RETURNS jsonb LANGUAGE sql AS $$
+  SELECT COALESCE(jsonb_object_agg(s.qualifier, s.account_id), '{}') FROM suggest_sales_posting_accounts('82e00000-0000-0000-0000-0000000000a1') s
+  WHERE s.sort_order = 100 AND s.account_id IS NOT NULL $$;
+SELECT save_sales_posting_account('82e00000-0000-0000-0000-0000000000a1', 'sales', q, '82e00000-0000-0000-0000-000000000040')
+FROM unnest(ARRAY['12', 'Winter', 'fee', 'service_charge', 'delivery_markup']) q;
+SELECT is(pg_temp.shown('Winter'), '100', 'a saved category with no sale in 90 days shows');
+SELECT pg_temp.sale(CURRENT_DATE - 60, 'k1', 'Catering drop', 'fee');
+SELECT is(pg_temp.shown('fee'), '3', 'a register category named fee does not make a second row for the delivery fees');
+UPDATE unified_sales SET item_name = 'Driver Tip' WHERE restaurant_id = '82e00000-0000-0000-0000-0000000000a1' AND external_item_id = 'h2';
+SELECT is((SELECT is_required FROM pg_temp.role('sales', 'fee')), true, 'the sales of a register category named fee also need the fee account');
+SELECT is((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(pg_temp.choices()) k), ARRAY['12', 'Winter'], 'the list has the recent and the older categories, and no main account');
+SELECT throws_ok($$SELECT reset_sales_category_accounts('82e00000-0000-0000-0000-0000000000a1', '{"12": "82e00000-0000-0000-0000-000000000040"}')$$,
+  'LG043', NULL, 'a list without a saved category is refused');
+SELECT throws_ok($$SELECT reset_sales_category_accounts('82e00000-0000-0000-0000-0000000000a1', pg_temp.choices() || '{"12": "82e00000-0000-0000-0000-000000000045"}')$$,
+  'LG043', NULL, 'a list with an old account is refused');
+SELECT throws_ok($$SELECT reset_sales_category_accounts('82e00000-0000-0000-0000-0000000000a1', NULL)$$, 'LG043', NULL, 'the reset needs the list');
+SELECT is(pg_temp.saved(), ',12,Winter,delivery_markup,fee,service_charge', 'a refused reset deletes nothing');
+SELECT pg_temp.act('4');
+SELECT throws_ok($$SELECT reset_sales_category_accounts('82e00000-0000-0000-0000-0000000000a1', '{}')$$, '42501', NULL, 'a tax preparer cannot reset the categories');
+SELECT pg_temp.act('2');
+SELECT throws_ok($$SELECT reset_sales_category_accounts('82e00000-0000-0000-0000-0000000000a1', '{}')$$, '42501', NULL, 'an outsider cannot reset the categories');
+SELECT ok(NOT has_function_privilege('anon', 'reset_sales_category_accounts(uuid, jsonb)', 'EXECUTE')
+  AND has_function_privilege('authenticated', 'reset_sales_category_accounts(uuid, jsonb)', 'EXECUTE'), 'only a signed-in user can call the reset');
+SELECT pg_temp.act('1');
+UPDATE chart_of_accounts SET is_active = false WHERE id = '82e00000-0000-0000-0000-000000000040';
+SELECT throws_ok($$SELECT reset_sales_category_accounts('82e00000-0000-0000-0000-0000000000a1', pg_temp.choices())$$, 'P0001', NULL, 'the reset needs a main sales account');
+UPDATE chart_of_accounts SET is_active = true WHERE id = '82e00000-0000-0000-0000-000000000040';
+SELECT lives_ok($$SELECT reset_sales_category_accounts('82e00000-0000-0000-0000-0000000000a1', pg_temp.choices())$$, 'the owner resets the categories');
+SELECT is(pg_temp.saved(), ',delivery_markup,fee,service_charge', 'the reset deletes each category choice, and keeps the 4 main ones');
+SELECT is(sales_role_account('82e00000-0000-0000-0000-0000000000a1', 'sales', 'Winter'), '82e00000-0000-0000-0000-000000000040'::uuid, 'a later Winter sale uses the main account');
 SELECT * FROM finish();
 ROLLBACK;

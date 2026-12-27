@@ -2,17 +2,7 @@ import { Bell } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useWebPushSubscription } from '@/hooks/useWebPushSubscription';
 
-interface EnableNotificationsBannerProps {
-  /** Title of the banner. A screen sets it when the default title does not fit. */
-  readonly title?: string;
-  /** Text below the title. A screen sets it when the default text does not fit. */
-  readonly description?: string;
-}
-
-export function EnableNotificationsBanner({
-  title = 'Get instant shift updates',
-  description = 'Enable notifications to know immediately when your shifts change',
-}: EnableNotificationsBannerProps) {
+export function EnableNotificationsBanner() {
   const { shouldShowBanner, subscribe, dismiss, isLoading } = useWebPushSubscription();
 
   if (!shouldShowBanner) return null;
@@ -24,10 +14,10 @@ export function EnableNotificationsBanner({
       </div>
       <div className="flex-1 min-w-0">
         <p className="text-[14px] font-medium text-foreground">
-          {title}
+          Get instant shift updates
         </p>
         <p className="text-[13px] text-muted-foreground mt-0.5">
-          {description}
+          Enable notifications to know immediately when your shifts change
         </p>
       </div>
       <div className="flex items-center gap-2 shrink-0">

@@ -11,13 +11,12 @@ import { render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 
 import EmployeeClock from '@/pages/EmployeeClock';
-import { EnableNotificationsBanner } from '@/components/EnableNotificationsBanner';
 
-const CLOCK_TEXT = 'Get a reminder when you forget to clock in or out.';
 const DEFAULT_TEXT = 'Enable notifications to know immediately when your shifts change';
-
-const CLOCK_TITLE = 'Turn on clock reminders';
 const DEFAULT_TITLE = 'Get instant shift updates';
+
+// The release mode of punch reminders is off. The banner must not promise them.
+const CLOCK_PROMISE = /reminder/i;
 
 vi.mock('@/hooks/useWebPushSubscription', () => ({
   useWebPushSubscription: () => ({
@@ -58,32 +57,19 @@ describe('EmployeeClock notification banner', () => {
     render(<EmployeeClock />);
 
     const header = screen.getByText('Welcome, Alice');
-    const banner = screen.getByText(CLOCK_TEXT);
+    const banner = screen.getByText(DEFAULT_TEXT);
     const statusBadge = screen.getByText('Clocked Out');
 
     expect(isBefore(header, banner)).toBe(true);
     expect(isBefore(banner, statusBadge)).toBe(true);
   });
 
-  it('shows the clock text and not the default text', () => {
+  it('tells only about shift notifications and promises no clock reminder', () => {
     render(<EmployeeClock />);
 
-    expect(screen.getByText(CLOCK_TEXT)).toBeInTheDocument();
-    expect(screen.queryByText(DEFAULT_TEXT)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Enable' })).toBeInTheDocument();
-  });
-
-  it('shows a title that agrees with the clock text', () => {
-    render(<EmployeeClock />);
-
-    expect(screen.getByText(CLOCK_TITLE)).toBeInTheDocument();
-    expect(screen.queryByText(DEFAULT_TITLE)).not.toBeInTheDocument();
-  });
-
-  it('keeps the default text when a screen gives no description', () => {
-    render(<EnableNotificationsBanner />);
-
-    expect(screen.getByText(DEFAULT_TEXT)).toBeInTheDocument();
     expect(screen.getByText(DEFAULT_TITLE)).toBeInTheDocument();
+    expect(screen.getByText(DEFAULT_TEXT)).toBeInTheDocument();
+    expect(screen.queryByText(CLOCK_PROMISE)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enable' })).toBeInTheDocument();
   });
 });

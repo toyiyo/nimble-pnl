@@ -118,7 +118,11 @@ present moment. The trade reminders stop from 22:00 to 08:00; these do not.
 **Reach.** Only 4 of 17 employees get push today. Email reaches all of them,
 but a person at work can miss it. So the clock page also shows the existing
 `EnableNotificationsBanner`. Today only `src/pages/EmployeePortal.tsx:408`
-shows it. **[Proposal]**
+shows it. **[Proposal]** The banner keeps its default text. It promises no
+clock reminder, because the release mode is off.
+
+**Links.** Each push and email link adds `select_restaurant=<restaurant_id>`.
+The app then opens the restaurant of the shift.
 
 **Settings.** Two new notification types appear in Settings → Notifications:
 `late_clock_in` and `missed_clock_out`. A manager can turn off push or email for
@@ -204,7 +208,9 @@ code and has the smallest risk.
   ignores punches with `created_at > p_now`, so it can also run on past moments.
 - `claim_punch_reminder(...)`: inserts the ledger row with
   `ON CONFLICT DO NOTHING`. In the same statement it checks section 4 and the
-  release mode again.
+  release mode again. It sees all visible punches, also a punch with
+  `created_at > p_now`, because the worker takes `p_now` before the claim. It
+  returns the data that it checked, and the worker writes the message from it.
 - `finish_punch_reminder(p_id, p_outcome)`.
 - `punch_reminder_health(p_now)`: see 6.3.
 - `dispatch_punch_reminders()` and a cron job, `*/5 * * * *`.
@@ -267,8 +273,9 @@ from 2026-12-01.
 - TLA+ model `specs/tla/punch-reminders/`, from the trade reminder model. It has
   two workers, a clock-in, a clock-out, a trade, a crash and a mode change.
   Invariants: at most one send for each key; no send in `off` or `record`; no
-  claim after the punch is visible. A second config sends before the claim and
-  must fail.
+  claim after the punch is visible. The claim is a separate step after the
+  worker takes the time. Two counterfactual configs must fail: one sends before
+  the claim, and one claims without the punches that arrive after that time.
 - pgTAP: each rule in section 4, the time zones, a shift past midnight, RLS, and
   the default `off`.
 - Vitest: the handler, the text and the notification type list.

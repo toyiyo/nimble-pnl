@@ -6,7 +6,7 @@ import { pivotSegmentRows, type SegmentExportRow } from '@/lib/accounting/segmen
 
 const state = vi.hoisted(() => ({
   setup: { step: 'check', finished_at: '2026-01-01' } as { step: string; finished_at: string | null } | null,
-  segments: [] as unknown[], statement: undefined as unknown, canEdit: true, error: null as Error | null,
+  segments: [] as unknown[], registers: [] as unknown[], statement: undefined as unknown, canEdit: true, error: null as Error | null,
 }));
 const saveSetup = vi.hoisted(() => vi.fn());
 const onOpenSetup = vi.fn();
@@ -17,6 +17,7 @@ vi.mock('@/components/ledger-segments/SegmentSettingsDialog', () => ({ SegmentSe
 vi.mock('@/hooks/useSegmentSetup', () => ({
   useSetupState: () => ({ data: state.setup, isSuccess: true }),
   useSaveSetupState: () => ({ mutate: saveSetup, isPending: false }),
+  useSegmentRegisters: () => ({ data: state.registers }),
 }));
 vi.mock('@/hooks/useLedgerSegments', async (original) => ({
   ...(await original<typeof import('@/hooks/useLedgerSegments')>()),
@@ -36,6 +37,7 @@ const props = { restaurantId: 'r1', restaurantName: 'Example Kitchen', dateFrom:
 describe('SegmentStatement', () => {
   beforeEach(() => {
     state.canEdit = true;
+    state.registers = [{ pos_system: 'toast', is_set: true }];
     state.setup = { step: 'check', finished_at: '2026-01-01' };
     onOpenSetup.mockClear();
     state.error = null;
@@ -132,6 +134,16 @@ describe('SegmentStatement', () => {
       expect(document.body).not.toHaveTextContent('2026-05');
       fireEvent.click(screen.getByRole('button', { name: 'Apply the brands to past entries' }));
       expect(onOpenSetup).toHaveBeenCalledWith('check');
+    });
+
+    it('names with no answer for a register: asks for the registers first, because nothing can change yet', () => {
+      state.registers = [{ pos_system: 'toast', is_set: false }];
+      state.statement = month(0, 900);
+      render(<SegmentStatement {...props} />);
+      expect(screen.getByRole('note')).toHaveTextContent('You added the brands on June 20, 2026');
+      expect(screen.queryByRole('button', { name: 'Apply the brands to past entries' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Choose the registers of each brand' }));
+      expect(onOpenSetup).toHaveBeenCalledWith('registers');
     });
 
     it('sales after the start of the brands: asks for the registers', () => {

@@ -84,7 +84,8 @@ export function PastEntriesPanel({ restaurantId, segments }: { restaurantId: str
   const nameDay = firstNameDay(segments, toBusinessDay);
   const longDate = (date: string) => formatDateOnly(date, 'MMMM d, yyyy');
   // Before this day the books have no register sales. Bank deposits can stand for them. undefined: not read yet.
-  const hasDepositSales = posting !== undefined && bank.to_change > 0 && (posting === null || posting.start_date > period.start);
+  const hasDepositSales = posting !== undefined
+    && data.some(({ start, bank: { to_change } }) => to_change > 0 && (posting === null || start < posting.start_date));
 
   const run = () => {
     if (apply.isPending) return;

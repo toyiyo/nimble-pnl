@@ -233,7 +233,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
     content = (
       <>
         {withoutBrand.length > 0 && (
-          <UnbrandedSalesNote segments={segments} months={withoutBrand} canEdit={canEdit} onOpenSetup={onOpenSetup} />
+          <UnbrandedSalesNote restaurantId={restaurantId} segments={segments} months={withoutBrand} canEdit={canEdit} onOpenSetup={onOpenSetup} />
         )}
         {divided && withoutSales.length > 0 && (
           <Notice>

@@ -102,7 +102,7 @@ export function useSaveSetupState(restaurantId: string) {
 
 // ---- the registers ----------------------------------------------------------
 
-export function useSegmentRegisters(restaurantId: string) {
+export function useSegmentRegisters(restaurantId: string, enabled = true) {
   return useQuery({
     queryKey: [ROOT, 'registers', restaurantId],
     queryFn: async () => {
@@ -110,6 +110,7 @@ export function useSegmentRegisters(restaurantId: string) {
       if (error) throw error;
       return data as SegmentRegister[];
     },
+    enabled,
     staleTime: STALE_TIME,
   });
 }

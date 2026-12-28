@@ -104,10 +104,10 @@ function Guide(props: GuideProps) {
   const setup = useSetupState(restaurantId);
   const banks = useSegmentBankAccounts(restaurantId);
 
-  if (setup.data === undefined || banks.isLoading) {
+  if (setup.data === undefined || !banks.isFetched) {
     return (
       <Frame title="Setup" description="The guide loads your last step" footer={<Button variant="ghost" onClick={onClose} className={GHOST}>Close</Button>}>
-        <PanelState isLoading={setup.isLoading || banks.isLoading} error={setup.error} isEmpty={false} emptyText="" onRetry={() => setup.refetch()}>{null}</PanelState>
+        <PanelState isLoading={!setup.error} error={setup.error} isEmpty={false} emptyText="" onRetry={() => setup.refetch()}>{null}</PanelState>
       </Frame>
     );
   }

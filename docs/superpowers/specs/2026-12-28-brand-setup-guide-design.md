@@ -73,11 +73,12 @@ The old text was "Not divided, because net sales are not positive". An owner rea
 
 | Cause | What the page shows |
 |---|---|
-| The month has sales, but no sale has a brand | A note with no warning color: when the names started, that the total is correct, and a button to the next action. For a month from before the names, the button opens the check of the past entries. For a later month, it opens the registers. |
+| The month has sales, but no sale has a brand | A note with no warning color: when the names started, that the total is correct, and a button to the next action. For a month from before the names, the button opens the check of the past entries. For a later month, or with no answer for a register, it opens the registers. |
 | The sales of the brands are zero or less | A warning with the plain reason |
 
 - The day comes from the first `ledger_segments.created_at`, in the time zone of the restaurant.
 - The page and the Excel file show the name of the month.
+- Known limit: a sales account can give all its shared sales to one brand (`shared_segment_id`). Then the column shows the sales, and the note still says that they have no brand.
 - The check step says from which day the names count.
 - The check step warns when bank entries get a new brand and the period starts before Sales Posting. Bank deposits can stand for sales there, and a deposit follows its bank account.
 

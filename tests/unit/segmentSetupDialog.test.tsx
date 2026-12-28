@@ -125,7 +125,7 @@ describe('the setup guide', () => {
 
   it('waits for the bank accounts, and shows their error on their own step', () => {
     state.setup = { step: 'banks', finished_at: null };
-    state.banksState = { data: undefined, isLoading: true };
+    state.banksState = { data: undefined, isLoading: true, isFetched: false };
     const { rerender } = show();
     expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
     expect(screen.queryByText(/^Step/)).not.toBeInTheDocument();
@@ -238,8 +238,13 @@ describe('the setup guide', () => {
       started.unmount();
       state.posting = { start_date: '2026-04-15' };
       const later = show();
+      // April 1 is before the start. The bank changes of May alone would give no warning.
       expect(screen.getByText(/^Before April 15, 2026, your register sales are not in the books\..*more than one brand, that split can be wrong/)).toBeInTheDocument();
       later.unmount();
+      state.posting = { start_date: '2026-04-01' };
+      const covered = show();
+      expect(screen.queryByText(/that split can be wrong/)).not.toBeInTheDocument();
+      covered.unmount();
       state.posting = null;
       show();
       expect(screen.getByText(/^Your register sales are not in the books\..*that split can be wrong/)).toBeInTheDocument();

@@ -5578,6 +5578,58 @@ export type Database = {
           },
         ]
       }
+      ledger_segment_bank_sources: {
+        Row: {
+          connected_bank_id: string | null
+          id: string
+          money_in_only: boolean
+          payee: string | null
+          restaurant_id: string
+          segment_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          connected_bank_id?: string | null
+          id?: string
+          money_in_only?: boolean
+          payee?: string | null
+          restaurant_id: string
+          segment_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          connected_bank_id?: string | null
+          id?: string
+          money_in_only?: boolean
+          payee?: string | null
+          restaurant_id?: string
+          segment_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ledger_segment_bank_sources_connected_bank_id_restaurant_i_fkey"
+            columns: ["connected_bank_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "connected_banks"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+          {
+            foreignKeyName: "ledger_segment_bank_sources_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ledger_segment_bank_sources_segment_id_restaurant_id_fkey"
+            columns: ["segment_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "ledger_segments"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+        ]
+      }
       ledger_segment_choices: {
         Row: {
           account_id: string | null
@@ -5679,6 +5731,35 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "ledger_segments"
             referencedColumns: ["id", "restaurant_id"]
+          },
+        ]
+      }
+      ledger_segment_setup: {
+        Row: {
+          finished_at: string | null
+          restaurant_id: string
+          step: string
+          updated_at: string
+        }
+        Insert: {
+          finished_at?: string | null
+          restaurant_id: string
+          step: string
+          updated_at?: string
+        }
+        Update: {
+          finished_at?: string | null
+          restaurant_id?: string
+          step?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ledger_segment_setup_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: true
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -16775,6 +16856,33 @@ export type Database = {
           tracked: boolean
         }[]
       }
+      get_segment_bank_accounts: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          connected_bank_id: string
+          is_connected: boolean
+          is_set: boolean
+          label: string
+          line_count: number
+          money_in_only: boolean
+          segment_id: string
+        }[]
+      }
+      get_segment_cost_candidates: {
+        Args: { p_limit?: number; p_restaurant_id: string; p_search?: string }
+        Returns: {
+          can_edit: boolean
+          is_set: boolean
+          label: string
+          line_count: number
+          money_in: number
+          money_out: number
+          segment_id: string
+          source: string
+          source_key: string
+          suggested_segment_id: string
+        }[]
+      }
       get_segment_export: {
         Args: {
           p_end: string
@@ -16819,6 +16927,37 @@ export type Database = {
           match_type: string
           match_value: string
           pos_category: string
+          sale_count: number
+          segment_id: string
+        }[]
+      }
+      get_segment_register_items: {
+        Args: {
+          p_limit?: number
+          p_pos_system?: string
+          p_restaurant_id: string
+          p_search?: string
+        }
+        Returns: {
+          applies_to: string
+          example_items: string[]
+          is_set: boolean
+          label: string
+          match_type: string
+          match_value: string
+          pos_category: string
+          sale_count: number
+          segment_id: string
+        }[]
+      }
+      get_segment_registers: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          category_count: number
+          exception_count: number
+          is_in_books: boolean
+          is_set: boolean
+          pos_system: string
           sale_count: number
           segment_id: string
         }[]
@@ -17585,6 +17724,15 @@ export type Database = {
         Args: { p_amount: number; p_rule: Json }
         Returns: Json
       }
+      ledger_segment_changes: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          entry_id: string
+          new_lines: Json
+          state: string
+          transaction_id: string
+        }[]
+      }
       ledger_segment_plan: {
         Args: { p_restaurant_id: string; p_transaction_id: string }
         Returns: {
@@ -18331,6 +18479,10 @@ export type Database = {
         Args: { p_restaurant_id: string; p_row_limit?: number }
         Returns: Json
       }
+      preview_ledger_segments: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: Json
+      }
       preview_transfer_clearing_repair: {
         Args: { p_restaurant_id: string; p_row_limit?: number }
         Returns: Json
@@ -18782,6 +18934,16 @@ export type Database = {
         }
         Returns: Json
       }
+      retag_sales_days: {
+        Args: {
+          p_confirm?: boolean
+          p_end: string
+          p_limit?: number
+          p_restaurant_id: string
+          p_start: string
+        }
+        Returns: Json
+      }
       retire_gift_card_redemption_account: {
         Args: {
           p_confirm?: boolean
@@ -18953,6 +19115,16 @@ export type Database = {
           p_sale_date: string
         }
         Returns: string
+      }
+      sales_day_segment_changes: {
+        Args: { p_end: string; p_restaurant_id: string; p_start: string }
+        Returns: {
+          entry_id: string
+          new_lines: Json
+          pos_source: string
+          sale_date: string
+          state: string
+        }[]
       }
       sales_posting_roles: {
         Args: never
@@ -19158,6 +19330,10 @@ export type Database = {
           sku: string
           uom_purchase: string
         }[]
+      }
+      segment_in_text: {
+        Args: { p_restaurant_id: string; p_text: string }
+        Returns: string
       }
       set_asset_depreciation_basis: {
         Args: {

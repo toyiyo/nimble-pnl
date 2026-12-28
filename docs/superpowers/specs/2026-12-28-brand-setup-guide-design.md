@@ -8,8 +8,8 @@ An owner opened **Financial Statements > By Brand** and could not say what it do
 
 | # | What exists | Where |
 |---|---|---|
-| 1 | The empty state says only "This restaurant has no brands". | `src/components/ledger-segments/SegmentStatement.tsx:174` |
-| 2 | Each restaurant gets the tab, always with the name "By Brand". | `src/pages/FinancialStatements.tsx:181` |
+| 1 | The empty state says "This restaurant has no brands" and who can add them. It does not say what the report gives. | `src/components/ledger-segments/SegmentStatement.tsx:174` |
+| 2 | Each restaurant gets the tab, always with the name "By Brand". | `src/pages/FinancialStatements.tsx:161` |
 | 3 | The settings dialog has 6 tabs with accountant words and no order. | `src/components/ledger-segments/SegmentSettingsDialog.tsx:28` |
 | 4 | The app reads and writes only rows for all registers (`pos_system = ''`). No row covers a full register. | `src/hooks/useLedgerSegments.ts:187`, `supabase/migrations/20261226090000_ledger_segment_assignment.sql:418` |
 | 5 | A Toast category without a name shows as JSON with a GUID, because the list shows the raw text. | `supabase/functions/_shared/toastOrderProcessor.ts:166`, `src/components/ledger-segments/SegmentSourcePanels.tsx:127` |
@@ -26,6 +26,7 @@ Number 7 is new. Without it, an owner finishes the setup and still sees all past
   A user without `edit:chart_of_accounts` reads the explanation, and who can do the setup.
 - A restaurant with one or more names gets the tab: `By brand`, `By location` or `By department`.
 - While the names load, the page shows neither the tab nor the line. If the read fails, the page shows a short error with a **Try again** button.
+- One setup dialog mounts in `FinancialStatements.tsx`, outside the tabs. The first saved name hides the line and adds the tab, and the dialog stays open.
 - The active tab falls back to the income statement when the restaurant changes to one with no names.
 
 ## First screen
@@ -49,6 +50,12 @@ One dialog, one question for each step, with "Step 2 of 5" and a progress bar.
 - Each answer saves at once. It applies to new entries only, so a save changes no posted entry.
 - `ledger_segment_setup` keeps the step. The owner can close the dialog and continue on a different device.
 - The tab shows "The setup is not complete" with **Continue the setup** until the owner finishes.
+  A restaurant that has names but no saved step gets a different text: "A guide helps you to check the setup." Both have a **Hide** button.
+  Only a user with `edit:chart_of_accounts` sees them.
+- Step 3 does not count when the restaurant has fewer than two bank accounts. Then the guide says "Step 2 of 4".
+- Each step change puts the focus on the title of the step. A closed dialog gives the focus back to the control that opened it, or to the active tab.
+- Each list has a loading, an error and an empty state, and says "Saved" after an answer.
+- On a phone the dialog fills the screen, and the buttons stay in view.
 - A co-brand with two registers makes 6 choices: the kind, two names, two registers and the confirm. Two bank accounts add 2.
 - A register that is not in the books: step 2 says that the sales are not in the ledger and links to Sales Posting.
 - The settings dialog stays as **All settings**. It gets plain words and the new lists. The two dialogs use the same lists.
@@ -65,14 +72,14 @@ No screen says "segment", "retag" or "account default".
 ### A full register
 
 `ledger_segment_items.match_type` gets the value `register`. The row has `pos_system` = the register and `match_value = '*'`.
-`segment_id` NULL is the answer "It sells more than one": an item with no choice is Shared by all brands.
-So "answered" and "not answered" need no extra column.
+`segment_id` NULL is the answer "It sells more than one". It gives no brand, so an item with no choice uses the setting of the ledger account, as before.
+With no such setting the item is Shared. So "answered" and "not answered" need no extra column.
 
-Exceptions from the guide have the register in `pos_system`. The base already prefers them to a row for all registers
-(`supabase/migrations/20261226090000_ledger_segment_assignment.sql:160`).
+Exceptions from the guide have the register in `pos_system`. For the same item, or for the same category, the base already prefers them to a row for all registers.
+An item row for all registers still wins over a category row for one register (`supabase/migrations/20261226090000_ledger_segment_assignment.sql:165`).
 
 A row for all registers still counts, and it wins over the answer for the full register. The list marks it "Set for all registers".
-"Same as the register" on such a row stores the brand of the register for this register only. A different register does not change.
+"Same as the register" on such a row stores the brand of the register for this register only. A different register does not change. This is a copy, so a later answer for the full register does not change it. The row then shows as an exception.
 
 ### A bank account or a payee
 
@@ -120,10 +127,18 @@ The owner wants to say "this account is for this brand", with no category.
 | `retag_sales_days(restaurant, start, end, confirm, limit)` | The same contract as `retag_ledger_segments`: a preview by default, and a write only with `p_confirm => true`. It needs `edit:transactions`. |
 | `preview_ledger_segments(restaurant, start, end)` | Reads only. For one month: the counts, and the sales and the costs of each column, now and after. It needs `view:financial_statements`. |
 
-A register day is `open` only when the brand is the only difference: the total of each P&L account is the same as in the posted entry.
-If other parts also changed, the cron job posts the day with the new brands. The function counts such a day as `blocked` and does not touch it.
-A day in a closed month is `closed`. A day that a finished bank reconciliation uses is `blocked`.
-This matters: a direct call of `_post_pos_sales_day` for such a day changes its status to `waiting_closed_month` or `waiting_reconciled`.
+A register day is `open` only when the brand is the only difference. The function compares all lines by kind and account.
+If something else also changed, the day is `blocked`. Sales Posting posts such a day from its queue, or **Post now** posts it. Both use the new brands.
+A day in a closed month is `closed`. These days are also `blocked`: a finished bank reconciliation uses the entry, a second register waits for a choice,
+a difference is above the limit, or a person must accept added sales.
+
+`_post_pos_sales_day` changes the status of a day that it cannot post, for example to `waiting_closed_month`
+(`supabase/migrations/20261226020300_sales_day_posting.sql:512`). The month can close after the list. So each day has its own block.
+If the day does not post, the block rolls back, and the day keeps its status, its entry and its queue rows.
+
+The API stops after 8 seconds. `retag_sales_days` takes a maximum of 32 days and stops after 4 seconds. The app calls it again while `remaining` is more than 0.
+With 62 register days of 500 sales and 500 item and category pairs, the preview took 8.9 seconds.
+`sales_role_account` ran for each item. `pos_sales_day_facts` now reads it one time for each category. The result is the same.
 
 The preview shows one month, because SQL makes all totals (`docs/accounting/LEDGER_RULES.md:12`). The browser adds only counts.
 
@@ -132,12 +147,13 @@ The preview shows one month, because SQL makes all totals (`docs/accounting/LEDG
 | Function | Capability |
 |---|---|
 | `get_segment_registers(restaurant)` | `edit:chart_of_accounts` |
-| `get_segment_register_items(restaurant, register, search, limit)`. It replaces `get_segment_pos_candidates` and adds example items. | `edit:chart_of_accounts` |
+| `get_segment_register_items(restaurant, register, search, limit)`. It takes over from `get_segment_pos_candidates` and adds example items. The old function stays for one release, because an open browser calls it. | `edit:chart_of_accounts` |
 | `get_segment_bank_accounts(restaurant)` | `edit:chart_of_accounts` and `view:transactions` |
 | `get_segment_cost_candidates(restaurant, search, limit)` | `edit:chart_of_accounts` and `view:transactions` |
 
 The suggestion is a brand name inside the payee name or the rule name. It counts only when exactly one brand fits.
 The app never saves a suggestion without a click.
+Only an owner or a manager can change a rule (the policy of `categorization_rules`). An accountant sees a rule with a brand, but cannot change it, and gets suggestions only for payees.
 
 `categoryTitle` (`src/lib/salesPostingSetup.ts:114`) already gives "Items such as Pretzel" for a category with no name. The lists use it.
 
@@ -152,17 +168,25 @@ Each link uses the pair `(id, restaurant_id)`, so a bank account or a brand of a
 `LedgerBrand.tla` does not change. The new settings are more inputs of `Resolve(r)`. The variable `rule` stands for each setting that a user can change at any time without a lock.
 The order of the settings is not a race. The spec has the same actors, locks and writers.
 
-`retag_sales_days` is a second caller of `_post_pos_sales_day`. It uses the protocol of `post_pos_sales_days`
-(`supabase/migrations/20261226020300_sales_day_posting.sql:699`): lock all day rows in the order of the date and the register, then post.
-`_post_pos_sales_day` reads the sales, the settings and the brands again after the lock. So an old plan can only cause an extra read.
-The spec `specs/tla/ledger-sales-day` already has two callers of this function.
+`retag_sales_days` is a new writer. It starts with no queue row, so `specs/tla/ledger-sales-day` does not cover it. The new model is `specs/tla/ledger-brand/SalesDayRetag.tla`.
+
+- `RetagNeverWaits`: a brand change never makes a posted day wait for a person.
+- `NoLostSale`: the books never miss a sale that nothing posts later.
+- `SalesDayRetag_NoRollback`: without the rollback, `RetagNeverWaits` breaks.
+- `SalesDayRetag_OldRead`: with the sales of the list, `NoLostSale` breaks.
+
+```text
+OK    SalesDayRetag: pass (expected pass; 92 distinct states found)
+OK    SalesDayRetag_NoRollback: violation (expected violation; 73 distinct states found)
+OK    SalesDayRetag_OldRead: violation (expected violation; 87 distinct states found)
+```
 
 ## Decided trade-offs
 
 - **A dialog, not a page.** The owner stays on the report. The dialog fills a phone screen.
 - **Save each answer at once, not one save at the end.** A stop then keeps all answers. A setting changes no posted entry, so this is safe. Step 5 is the only step that changes the books.
 - **Old choices for all registers stay.** A migration cannot know which register the owner meant.
-- **The word "Shared" stays in the report.** The connector, the Excel file and the franchise layouts use it.
+- **The word "Shared" stays in the report.** The report function returns this column name (`supabase/migrations/20261226091000_income_statement_by_segment.sql:106`), and the Excel file has it in a text (`src/lib/accounting/segmentWorkbook.ts:70`).
 - **Card fees do not read the register.** A posted bank entry does not store the register of each line, so a later change of past entries could not give the same brand.
 
 ## Tests

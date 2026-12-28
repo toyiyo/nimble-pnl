@@ -4,10 +4,19 @@ import { render, screen, within, fireEvent } from '@testing-library/react';
 import { SegmentStatement } from '@/components/ledger-segments/SegmentStatement';
 import { pivotSegmentRows, type SegmentExportRow } from '@/lib/accounting/segmentStatement';
 
-const state = vi.hoisted(() => ({ segments: [] as unknown[], statement: undefined as unknown, canEdit: true, error: null as Error | null }));
+const state = vi.hoisted(() => ({
+  setup: { step: 'check', finished_at: '2026-01-01' } as { step: string; finished_at: string | null } | null,
+  segments: [] as unknown[], statement: undefined as unknown, canEdit: true, error: null as Error | null,
+}));
+const saveSetup = vi.hoisted(() => vi.fn());
+const onOpenSetup = vi.fn();
 
 vi.mock('@/hooks/usePermissions', () => ({ usePermissions: () => ({ hasCapability: () => state.canEdit }) }));
 vi.mock('@/components/ledger-segments/SegmentSettingsDialog', () => ({ SegmentSettingsDialog: () => null }));
+vi.mock('@/hooks/useSegmentSetup', () => ({
+  useSetupState: () => ({ data: state.setup, isSuccess: true }),
+  useSaveSetupState: () => ({ mutate: saveSetup, isPending: false }),
+}));
 vi.mock('@/hooks/useLedgerSegments', async (original) => ({
   ...(await original<typeof import('@/hooks/useLedgerSegments')>()),
   useLedgerSegments: () => ({ data: state.segments, isLoading: false, error: null }),
@@ -21,11 +30,13 @@ const row = (order: number, type: SegmentExportRow['row_type'], label: string, c
   segment_name: ['', 'Noodle Example', 'Shared', 'Total'][column], amount, direct_amount: direct,
 });
 
-const props = { restaurantId: 'r1', restaurantName: 'Example Kitchen', dateFrom: new Date(2026, 2, 1), dateTo: new Date(2026, 4, 31) };
+const props = { restaurantId: 'r1', restaurantName: 'Example Kitchen', dateFrom: new Date(2026, 2, 1), dateTo: new Date(2026, 4, 31), onOpenSetup };
 
 describe('SegmentStatement', () => {
   beforeEach(() => {
     state.canEdit = true;
+    state.setup = { step: 'check', finished_at: '2026-01-01' };
+    onOpenSetup.mockClear();
     state.error = null;
     state.segments = [{ id: 's1', kind: 'brand', name: 'Noodle Example', sort_order: 1, is_active: true }];
     state.statement = pivotSegmentRows([
@@ -64,14 +75,42 @@ describe('SegmentStatement', () => {
     expect(cells()).toEqual(['-$3.21', '$0.00', '-$3.21']);
   });
 
-  it('offers the first brand only to a user who can add it', () => {
+  it('explains the report, and offers the setup only to a user who can do it', () => {
     state.segments = [];
     const { unmount } = render(<SegmentStatement {...props} />);
-    expect(screen.getByRole('button', { name: 'Add a brand' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Who does not need it' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Start the setup' }));
+    expect(onOpenSetup).toHaveBeenCalled();
     unmount();
     state.canEdit = false;
     render(<SegmentStatement {...props} />);
-    expect(screen.queryByRole('button', { name: 'Add a brand' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start the setup' })).not.toBeInTheDocument();
+    expect(screen.getByText('The owner or the accountant can set this up.')).toBeInTheDocument();
+  });
+
+  it('says what Shared is, with and without the division', () => {
+    render(<SegmentStatement {...props} />);
+    expect(screen.getByText(/Shared holds the amounts for all brands, such as rent/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: 'Divide Shared amounts by net sales' }));
+    expect(screen.getByText(/Turn the switch on to divide them by sales/)).toBeInTheDocument();
+  });
+
+  it('shows what is next until the owner finishes or hides the guide', () => {
+    state.setup = { step: 'costs', finished_at: null };
+    const { unmount } = render(<SegmentStatement {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue the setup' }));
+    expect(onOpenSetup).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
+    expect(saveSetup).toHaveBeenCalledWith({ step: 'check', isFinished: true });
+    unmount();
+    state.setup = null;
+    const old = render(<SegmentStatement {...props} />);
+    expect(screen.getByText('A guide helps you to check the setup')).toBeInTheDocument();
+    old.unmount();
+    state.setup = { step: 'costs', finished_at: null };
+    state.canEdit = false;
+    render(<SegmentStatement {...props} />);
+    expect(screen.queryByRole('button', { name: 'Continue the setup' })).not.toBeInTheDocument();
   });
 
   it('shows the error of the report', () => {

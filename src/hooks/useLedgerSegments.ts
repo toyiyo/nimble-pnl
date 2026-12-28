@@ -1,14 +1,14 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 
 import { useToast } from '@/hooks/use-toast';
 
 import { supabase } from '@/integrations/supabase/client';
 import type { Json } from '@/integrations/supabase/types';
 import type { ExportLayout } from '@/lib/accounting/exportLayout';
-import { monthRanges } from '@/lib/accounting/monthRanges';
+import type { SegmentKind } from '@/lib/accounting/segmentSetup';
 import { pivotSegmentRows, type SegmentExportRow, type SegmentStatementData } from '@/lib/accounting/segmentStatement';
 
-export type SegmentKind = 'brand' | 'location' | 'department';
+export { SEGMENT_KIND_LABELS, segmentKind, type SegmentKind } from '@/lib/accounting/segmentSetup';
 
 export interface LedgerSegment {
   id: string;
@@ -24,8 +24,12 @@ export interface SegmentCandidate {
   label: string;
   pos_category: string | null;
   sale_count: number;
+  /** The best sellers of a category. A category can have no name. */
+  example_items: string[] | null;
   is_set: boolean;
   segment_id: string | null;
+  /** The choice counts for this register, or for all registers. null: no choice. */
+  applies_to: 'register' | 'all' | null;
 }
 
 export interface SegmentAccount {
@@ -66,41 +70,21 @@ export interface TransactionSegment {
   is_user_choice: boolean;
 }
 
-export interface RetagResult {
-  to_change: number;
-  changed: number;
-  remaining: number;
-  closed: number;
-  blocked: number;
-}
-
-const STALE_TIME = 30_000;
-const RETAG_BATCH = 200;
-/** A stop for the retag loop of one month: 50 batches of 200 entries. */
-const MAX_RETAG_BATCHES = 50;
+export const STALE_TIME = 30_000;
 const PNL_TYPES = ['revenue', 'cogs', 'expense'] as const;
-const ROOT = 'ledger-segments';
-
-export const SEGMENT_KIND_LABELS: Record<SegmentKind, { one: string; many: string }> = {
-  brand: { one: 'Brand', many: 'Brands' },
-  location: { one: 'Location', many: 'Locations' },
-  department: { one: 'Department', many: 'Departments' },
-};
-
-/** One restaurant uses one kind. The first segment decides it. */
-export function segmentKind(segments: readonly LedgerSegment[]): SegmentKind {
-  return segments[0]?.kind ?? 'brand';
-}
+export const ROOT = 'ledger-segments';
 
 /** Row level security hides a row that the user cannot change. That gives no error, only no row. */
-function assertChanged(rows: unknown[] | null): void {
+export function assertChanged(rows: unknown[] | null): void {
   if (!rows || rows.length === 0) throw new Error('You cannot change this setting.');
 }
 
 /** The parts of the cache that a change makes old. A setting does not change a posted entry. */
-type CachePart = 'list' | 'items' | 'accounts' | 'rules' | 'transaction' | 'retag' | 'statement' | 'layouts';
+type CachePart =
+  | 'list' | 'items' | 'registers' | 'banks' | 'costs' | 'accounts' | 'rules' | 'setup'
+  | 'transaction' | 'preview' | 'statement' | 'layouts';
 
-function useSegmentMutation<TInput, TResult>(
+export function useSegmentMutation<TInput, TResult>(
   mutationFn: (input: TInput) => Promise<TResult>, failTitle: string, stale: readonly CachePart[],
 ) {
   const queryClient = useQueryClient();
@@ -150,7 +134,17 @@ export function useSaveSegment(restaurantId: string) {
     const { error } = await supabase.from('ledger_segments')
       .insert({ ...segment, restaurant_id: restaurantId });
     if (error) throw error;
-  }, 'Could not save', ['list', 'statement']);
+  }, 'Could not save', ['list', 'statement', 'costs', 'preview']);
+}
+
+export function useDeleteSegment(restaurantId: string) {
+  return useSegmentMutation(async (id: string) => {
+    const { data, error } = await supabase.from('ledger_segments')
+      .delete().eq('id', id).eq('restaurant_id', restaurantId).select('id');
+    if (error?.code === '23503') throw new Error('This name has entries or choices. Turn it off instead.');
+    if (error) throw error;
+    assertChanged(data);
+  }, 'Could not delete', ['list', 'statement', 'costs', 'preview']);
 }
 
 export function useSetSegmentKind(restaurantId: string) {
@@ -164,27 +158,30 @@ export function useSetSegmentKind(restaurantId: string) {
 
 // ---- where a brand comes from ---------------------------------------------
 
-export function useSegmentCandidates(restaurantId: string, search: string, limit: number) {
+/** The categories and items of one register. '' is all registers. */
+export function useSegmentCandidates(restaurantId: string, posSystem: string, search: string, limit: number) {
   return useQuery({
-    queryKey: [ROOT, 'items', restaurantId, search, limit],
+    queryKey: [ROOT, 'items', restaurantId, posSystem, search, limit],
     queryFn: async () => {
-      const { data, error } = await supabase.rpc('get_segment_pos_candidates', {
-        p_restaurant_id: restaurantId, p_search: search, p_limit: limit,
+      const { data, error } = await supabase.rpc('get_segment_register_items', {
+        p_restaurant_id: restaurantId, p_pos_system: posSystem, p_search: search, p_limit: limit,
       });
       if (error) throw error;
       return data as SegmentCandidate[];
     },
     staleTime: STALE_TIME,
-    // Keep the old rows while a new search loads.
-    placeholderData: keepPreviousData,
+    // Keep the old rows while a new search loads, but not the rows of a different register.
+    placeholderData: (previous, query) => (query?.queryKey[3] === posSystem ? previous : undefined),
   });
 }
 
-/** segmentId undefined deletes the row. null means Shared. */
-export function useSetItemSegment(restaurantId: string) {
+/** segmentId undefined deletes the row. null means Shared. posSystem '' is all registers. */
+export function useSetItemSegment(restaurantId: string, posSystem = '') {
   return useSegmentMutation(
-    async ({ item, segmentId }: { item: SegmentCandidate; segmentId: string | null | undefined }) => {
-      const key = { restaurant_id: restaurantId, match_type: item.match_type, match_value: item.match_value, pos_system: '' };
+    async ({ item, segmentId }: {
+      item: Pick<SegmentCandidate, 'match_type' | 'match_value'>; segmentId: string | null | undefined;
+    }) => {
+      const key = { restaurant_id: restaurantId, match_type: item.match_type, match_value: item.match_value, pos_system: posSystem };
       if (segmentId === undefined) {
         const { error } = await supabase.from('ledger_segment_items').delete().match(key);
         if (error) throw error;
@@ -195,7 +192,7 @@ export function useSetItemSegment(restaurantId: string) {
         { onConflict: 'restaurant_id,match_type,match_value,pos_system' },
       );
       if (error) throw error;
-    }, 'Could not save the register item', ['items'],
+    }, 'Could not save the register item', ['items', 'registers', 'preview'],
   );
 }
 
@@ -225,7 +222,7 @@ export function useSetAccountSegment(restaurantId: string) {
     assertChanged(data);
     // The section also moves the account on the statements of package 3.
     if ('report_section' in values) void queryClient.invalidateQueries({ queryKey: ['balance-sheet', restaurantId] });
-  }, 'Could not save the account', ['accounts', 'retag', 'statement']);
+  }, 'Could not save the account', ['accounts', 'preview', 'statement']);
 }
 
 export function useSegmentRules(restaurantId: string) {
@@ -249,7 +246,7 @@ export function useSetRuleSegment(restaurantId: string) {
       .update({ segment_id: segmentId }).eq('id', id).eq('restaurant_id', restaurantId).select('id');
     if (error) throw error;
     assertChanged(data);
-  }, 'Could not save the rule', ['rules', 'retag']);
+  }, 'Could not save the rule', ['rules', 'costs', 'preview']);
 }
 
 // ---- posted entries --------------------------------------------------------
@@ -285,46 +282,6 @@ export function useSetTransactionSegment(transactionId: string) {
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: [ROOT] }),
   });
-}
-
-async function callRetag(restaurantId: string, start: string, end: string, confirm: boolean): Promise<RetagResult> {
-  const { data, error } = await supabase.rpc('retag_ledger_segments', {
-    p_restaurant_id: restaurantId, p_start: start, p_end: end, p_confirm: confirm, p_limit: RETAG_BATCH,
-  });
-  if (error) throw error;
-  return data as unknown as RetagResult;
-}
-
-export function useRetagPreview(restaurantId: string, start: string, end: string) {
-  return useQuery({
-    queryKey: [ROOT, 'retag', restaurantId, start, end],
-    queryFn: async () => {
-      const total: RetagResult = { to_change: 0, changed: 0, remaining: 0, closed: 0, blocked: 0 };
-      // One month for each call: the plan of a full year can be too slow for one request.
-      for (const month of monthRanges(start, end)) {
-        const result = await callRetag(restaurantId, month.start, month.end, false);
-        total.to_change += result.to_change;
-        total.closed += result.closed;
-        total.blocked += result.blocked;
-      }
-      return total;
-    },
-    staleTime: STALE_TIME,
-  });
-}
-
-export function useRetag(restaurantId: string, start: string, end: string) {
-  return useSegmentMutation(async () => {
-    let changed = 0;
-    for (const month of monthRanges(start, end)) {
-      for (let batch = 0; batch < MAX_RETAG_BATCHES; batch += 1) {
-        const result = await callRetag(restaurantId, month.start, month.end, true);
-        changed += result.changed;
-        if (result.remaining === 0) break;
-      }
-    }
-    return changed;
-  }, 'Could not change the past entries', ['retag', 'transaction', 'statement']);
 }
 
 // ---- the report and the export ---------------------------------------------

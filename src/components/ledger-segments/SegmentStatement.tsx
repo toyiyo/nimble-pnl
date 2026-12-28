@@ -6,18 +6,21 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 
-import { AlertTriangle, Download, Settings2 } from 'lucide-react';
+import { AlertTriangle, Download, ListChecks, Settings2 } from 'lucide-react';
 
 import { useToast } from '@/hooks/use-toast';
 import {
   SEGMENT_KIND_LABELS, fetchFranchiseExport, segmentKind, useExportLayouts, useLedgerSegments, useSegmentStatement,
 } from '@/hooks/useLedgerSegments';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useSaveSetupState, useSetupState } from '@/hooks/useSegmentSetup';
 
+import { kindWords, sharedHelp } from '@/lib/accounting/segmentSetup';
 import { ROUNDING_NOTE, type SegmentLine, type SegmentStatementData } from '@/lib/accounting/segmentStatement';
 import { toDateOnlyString } from '@/lib/dateOnly';
 import { cn, formatCurrency } from '@/lib/utils';
 
+import { SegmentIntro } from './SegmentIntro';
 import { SegmentSettingsDialog } from './SegmentSettingsDialog';
 
 const REPORT_ROWS = 'report';
@@ -113,9 +116,38 @@ interface SegmentStatementProps {
   restaurantName: string;
   dateFrom: Date;
   dateTo: Date;
+  onOpenSetup: () => void;
 }
 
-export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateTo }: SegmentStatementProps) {
+/** What is next, until the owner finishes or hides the guide. */
+function SetupBanner({ restaurantId, one, onOpenSetup }: { restaurantId: string; one: string; onOpenSetup: () => void }) {
+  const { data: setup, isSuccess } = useSetupState(restaurantId);
+  const save = useSaveSetupState(restaurantId);
+  if (!isSuccess || setup?.finished_at) return null;
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-border/40 bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p className="text-[14px] font-medium text-foreground">{setup ? 'The setup is not complete' : 'A guide helps you to check the setup'}</p>
+        <p className="text-[13px] text-muted-foreground">
+          The guide asks what each register, bank account and supplier has to do with each {one}. It takes a few minutes, and you can stop at any time.
+        </p>
+      </div>
+      <div className="flex shrink-0 gap-2">
+        <Button onClick={onOpenSetup} className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium">
+          {setup ? 'Continue the setup' : 'Open the setup guide'}
+        </Button>
+        <Button
+          variant="ghost" disabled={save.isPending} onClick={() => save.mutate({ step: 'check', isFinished: true })}
+          className="h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground hover:text-foreground"
+        >
+          Hide
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateTo, onOpenSetup }: SegmentStatementProps) {
   const { toast } = useToast();
   const { hasCapability } = usePermissions();
   const [divided, setDivided] = useState(true);
@@ -133,6 +165,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
 
   const canEdit = hasCapability('edit:chart_of_accounts');
   const kind = SEGMENT_KIND_LABELS[segmentKind(segments)];
+  const words = kindWords(segments);
   const problem = segmentsQuery.error ?? error;
 
   const exportFile = async (source: 'page' | 'franchise') => {
@@ -171,20 +204,18 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
     );
   } else if (segments.length === 0 || !statement) {
     content = (
-      <div className="rounded-xl border border-border/40 bg-muted/30 p-8 text-center">
-        <p className="text-[14px] font-medium text-foreground">This restaurant has no brands</p>
-        <p className="mt-1 text-[13px] text-muted-foreground">
-          {canEdit
-            ? 'Add your brands, locations or departments to see one income statement for each.'
-            : 'The owner or the accountant can add brands, locations or departments.'}
-        </p>
-        {canEdit && (
+      <div className="max-w-2xl space-y-5 rounded-xl border border-border/40 bg-background p-6">
+        <h2 className="text-[17px] font-semibold text-foreground">See a profit and loss for each brand, location or department</h2>
+        <SegmentIntro />
+        {canEdit ? (
           <Button
-            onClick={() => setSettingsOpen(true)}
-            className="mt-4 h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+            onClick={onOpenSetup}
+            className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
           >
-            Add a brand
+            Start the setup
           </Button>
+        ) : (
+          <p className="text-[14px] text-foreground">The owner or the accountant can set this up.</p>
         )}
       </div>
     );
@@ -193,7 +224,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
       <>
         {divided && statement.undividedMonths.length > 0 && (
           <Notice>
-            {`Not divided, because net sales are not positive. The amounts stay in Shared: ${statement.undividedMonths.join(', ')}`}
+            {`Not divided, because no ${words.one} has sales in the month. The amounts stay in the Shared column: ${statement.undividedMonths.join(', ')}`}
           </Notice>
         )}
         {layoutsError && <Notice>{`Could not load the layouts: ${layoutsError.message}`}</Notice>}
@@ -201,6 +232,10 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
           <Notice>Some accounts are not in this layout. They show at the end of the report and of the Excel file.</Notice>
         )}
         <StatementTable statement={statement} divided={divided} />
+        <p className="text-[13px] text-muted-foreground">
+          {sharedHelp(segments)}{' '}
+          {divided ? `The report divides them between the ${words.many} by the sales of each month, so this column is zero.` : 'Turn the switch on to divide them by sales.'}
+        </p>
         {divided && <p className="text-[13px] text-muted-foreground">{ROUNDING_NOTE}</p>}
       </>
     );
@@ -227,9 +262,14 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
               </Select>
             )}
             {canEdit && (
-              <Button variant="outline" onClick={() => setSettingsOpen(true)} className="h-9 px-4 rounded-lg text-[13px] font-medium">
-                <Settings2 className="mr-2 h-4 w-4" />Settings
-              </Button>
+              <>
+                <Button variant="outline" onClick={onOpenSetup} className="h-9 px-4 rounded-lg text-[13px] font-medium">
+                  <ListChecks className="mr-2 h-4 w-4" />Setup guide
+                </Button>
+                <Button variant="outline" onClick={() => setSettingsOpen(true)} className="h-9 px-4 rounded-lg text-[13px] font-medium">
+                  <Settings2 className="mr-2 h-4 w-4" />All settings
+                </Button>
+              </>
             )}
             {layouts.some((layout) => layout.segment_id !== null) && (
               <Button
@@ -248,10 +288,11 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
           </div>
         </div>
       )}
+      {canEdit && segments.length > 0 && <SetupBanner restaurantId={restaurantId} one={words.one} onOpenSetup={onOpenSetup} />}
       {content}
       {canEdit && (
         <SegmentSettingsDialog
-          open={settingsOpen} onOpenChange={setSettingsOpen} restaurantId={restaurantId} segments={segments} start={start} end={end}
+          open={settingsOpen} onOpenChange={setSettingsOpen} restaurantId={restaurantId} segments={segments}
         />
       )}
     </section>

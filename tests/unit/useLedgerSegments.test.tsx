@@ -4,8 +4,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import {
-  fetchDefaultLayout, fetchFranchiseExport, segmentKind, useDeleteExportLayout, useExportLayouts, useLedgerSegments, useRetag, useRetagPreview,
-  useSaveExportLayout, useSaveSegment, useSegmentAccounts, useSegmentCandidates, useSegmentRules, useSegmentStatement, useSetAccountSegment,
+  fetchDefaultLayout, fetchFranchiseExport, segmentKind, useDeleteExportLayout, useExportLayouts, useLedgerSegments,
+  useDeleteSegment, useSaveExportLayout, useSaveSegment, useSegmentAccounts, useSegmentCandidates, useSegmentRules, useSegmentStatement, useSetAccountSegment,
   useSetItemSegment, useSetRuleSegment, useSetSegmentKind, useSetTransactionSegment, useTransactionSegments, type SegmentCandidate,
 } from '@/hooks/useLedgerSegments';
 import { monthRanges } from '@/lib/accounting/monthRanges';
@@ -28,7 +28,6 @@ function wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
-const batch = (changed: number, remaining: number) => ({ data: { to_change: 3, changed, remaining, closed: 1, blocked: 0 }, error: null });
 
 describe('useLedgerSegments', () => {
   beforeEach(() => {
@@ -46,25 +45,6 @@ describe('useLedgerSegments', () => {
     expect(monthRanges('2028-03-01', '2028-02-01')).toEqual([]);
   });
 
-  it('the retag calls each month again until nothing remains', async () => {
-    db.rpc.mockResolvedValueOnce(batch(200, 5)).mockResolvedValueOnce(batch(5, 0)).mockResolvedValueOnce(batch(1, 0));
-    const { result } = renderHook(() => useRetag('r1', '2026-03-01', '2026-04-30'), { wrapper });
-    let changed: number | undefined;
-    await act(async () => { changed = await result.current.mutateAsync(undefined); });
-    expect(changed).toBe(206);
-    expect(db.rpc.mock.calls.map(([, args]) => [args.p_start, args.p_confirm])).toEqual([
-      ['2026-03-01', true], ['2026-03-01', true], ['2026-04-01', true],
-    ]);
-  });
-
-  it('the preview adds the months and never confirms', async () => {
-    db.rpc.mockResolvedValue(batch(0, 3));
-    const { result } = renderHook(() => useRetagPreview('r1', '2026-03-01', '2026-04-30'), { wrapper });
-    await waitFor(() => expect(result.current.data?.to_change).toBe(6));
-    expect(result.current.data?.closed).toBe(2);
-    expect(db.rpc.mock.calls.every(([, args]) => args.p_confirm === false)).toBe(true);
-  });
-
   it('a change that reaches no row is an error', async () => {
     db.result = { data: [], error: null };
     const { result } = renderHook(() => useSetAccountSegment('r1'), { wrapper });
@@ -74,7 +54,7 @@ describe('useLedgerSegments', () => {
   });
 
   it('a register item: undefined deletes the row, null stores Shared', async () => {
-    const item: SegmentCandidate = { match_type: 'item', match_value: 'ramen', label: 'Ramen', pos_category: null, sale_count: 1, is_set: true, segment_id: null };
+    const item: Pick<SegmentCandidate, 'match_type' | 'match_value'> = { match_type: 'item', match_value: 'ramen' };
     const { result } = renderHook(() => useSetItemSegment('r1'), { wrapper });
     await act(async () => { await result.current.mutateAsync({ item, segmentId: undefined }); });
     expect(db.calls.map(([name]) => name)).toEqual(['delete', 'match']);
@@ -106,9 +86,9 @@ describe('useLedgerSegments', () => {
 
   it('the register items and the transaction segments send their arguments', async () => {
     db.rpc.mockResolvedValue({ data: [], error: null });
-    const items = renderHook(() => useSegmentCandidates('r1', 'ramen', 50), { wrapper });
+    const items = renderHook(() => useSegmentCandidates('r1', 'toast', 'ramen', 50), { wrapper });
     await waitFor(() => expect(items.result.current.isSuccess).toBe(true));
-    expect(db.rpc).toHaveBeenLastCalledWith('get_segment_pos_candidates', { p_restaurant_id: 'r1', p_search: 'ramen', p_limit: 50 });
+    expect(db.rpc).toHaveBeenLastCalledWith('get_segment_register_items', { p_restaurant_id: 'r1', p_pos_system: 'toast', p_search: 'ramen', p_limit: 50 });
     const lines = renderHook(() => useTransactionSegments('r1', 't1', true), { wrapper });
     await waitFor(() => expect(lines.result.current.isSuccess).toBe(true));
     expect(db.rpc).toHaveBeenLastCalledWith('get_transaction_segments', { p_restaurant_id: 'r1', p_transaction_ids: ['t1'] });
@@ -179,6 +159,20 @@ describe('useLedgerSegments', () => {
     db.rpc.mockResolvedValue({ data: null, error: new Error('no export') });
     await expect(fetchFranchiseExport('r1', '2026-03-01', '2026-03-31')).rejects.toThrow('no export');
     await expect(fetchDefaultLayout()).rejects.toThrow('no export');
+  });
+
+  it('a choice for one register does not change the row for all registers', async () => {
+    const { result } = renderHook(() => useSetItemSegment('r1', 'toast'), { wrapper });
+    await act(async () => { await result.current.mutateAsync({ item: { match_type: 'category', match_value: 'bowls' }, segmentId: 's1' }); });
+    expect(db.calls[0]).toEqual(['upsert', [expect.objectContaining({ pos_system: 'toast', segment_id: 's1' }), expect.anything()]]);
+  });
+
+  it('a name with amounts cannot be deleted, and the message says what to do', async () => {
+    const { result } = renderHook(() => useDeleteSegment('r1'), { wrapper });
+    await act(async () => { await result.current.mutateAsync('s1'); });
+    expect(db.calls).toContainEqual(forRestaurant);
+    db.result = { data: null, error: { code: '23503', message: 'violates foreign key' } };
+    await act(async () => { await expect(result.current.mutateAsync('s1')).rejects.toThrow('Turn it off instead.'); });
   });
 
   it('the kind is a brand before the first segment', () => {

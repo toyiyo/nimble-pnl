@@ -86,6 +86,23 @@ describe('useSegmentSetup', () => {
     expect(db.rpc.mock.calls.every(([name]) => name === 'preview_ledger_segments')).toBe(true);
   });
 
+  it('a read that started before a change does not stay in the preview', async () => {
+    const waits: ((value: unknown) => void)[] = [];
+    const answer = (to_change: number) => ({ data: { bank: count(to_change), sales: count(0), columns: [] }, error: null });
+    db.rpc.mockImplementationOnce(() => new Promise((resolve) => { waits.push(resolve); })).mockResolvedValue(answer(9));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const shared = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    // The panel closes while the first month loads, and the owner changes a register.
+    const first = renderHook(() => useSegmentPreview('r1', '2026-03-01', '2026-03-31'), { wrapper: shared });
+    await waitFor(() => expect(waits).toHaveLength(1));
+    first.unmount();
+    const register = renderHook(() => useSetRegisterSegment('r1'), { wrapper: shared });
+    await act(async () => { await register.result.current.mutateAsync({ posSystem: 'toast', segmentId: 's1' }); });
+    await act(async () => { waits[0](answer(1)); });
+    const second = renderHook(() => useSegmentPreview('r1', '2026-03-01', '2026-03-31'), { wrapper: shared });
+    await waitFor(() => expect(second.result.current.data?.[0].bank.to_change).toBe(9));
+  });
+
   it('a register has one row, and "more than one" is an empty brand', async () => {
     const { result } = renderHook(() => useSetRegisterSegment('r1'), { wrapper });
     await act(async () => { await result.current.mutateAsync({ posSystem: 'toast', segmentId: null }); });

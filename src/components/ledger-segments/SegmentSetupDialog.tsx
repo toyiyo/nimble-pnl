@@ -96,15 +96,13 @@ function IntroFrame({ canEdit, onClose, onStart }: { canEdit: boolean; onClose: 
   );
 }
 
-/** One question for each step. Each answer saves at once, so the owner can stop at any time. */
-function Guide({ restaurantId, segments, onClose, onFinish }: GuideProps) {
+/** Finds the first step one time. A later answer must not move the owner to a different step. */
+function Guide(props: GuideProps) {
+  const { restaurantId, segments, onClose } = props;
   const setup = useSetupState(restaurantId);
   const banks = useSegmentBankAccounts(restaurantId);
-  const save = useSaveSetupState(restaurantId);
-  // undefined: the owner did not move yet, so the saved step decides.
-  const [moved, setMoved] = useState<SetupStepId | null | undefined>(undefined);
 
-  if (!setup.isSuccess || banks.isLoading) {
+  if (setup.data === undefined || banks.isLoading) {
     return (
       <Frame title="Setup" description="The guide loads your last step" footer={<Button variant="ghost" onClick={onClose} className={GHOST}>Close</Button>}>
         <PanelState isLoading={setup.isLoading || banks.isLoading} error={setup.error} isEmpty={false} emptyText="" onRetry={() => setup.refetch()}>{null}</PanelState>
@@ -112,15 +110,34 @@ function Guide({ restaurantId, segments, onClose, onFinish }: GuideProps) {
     );
   }
 
-  const steps = visibleSteps(banks.data?.length);
-  const activeCount = segments.filter((segment) => segment.is_active).length;
-  const saved = moved === undefined ? firstStep(setup.data?.step ?? null, segments.length, activeCount) : moved;
+  return (
+    <Steps
+      {...props}
+      steps={visibleSteps(banks.data?.length)}
+      startAt={firstStep(setup.data?.step ?? null, segments.length, countActive(segments))}
+      wasFinished={!!setup.data?.finished_at}
+    />
+  );
+}
+
+const countActive = (segments: readonly LedgerSegment[]) => segments.filter((segment) => segment.is_active).length;
+
+interface StepsProps extends GuideProps {
+  steps: SetupStepId[];
+  /** null: the first screen */
+  startAt: SetupStepId | null;
+  wasFinished: boolean;
+}
+
+/** One question for each step. Each answer saves at once, so the owner can stop at any time. */
+function Steps({ restaurantId, segments, steps, startAt, wasFinished, onClose, onFinish }: StepsProps) {
+  const save = useSaveSetupState(restaurantId);
+  const [picked, setPicked] = useState(startAt);
   // The bank step can go away, for example after a bank account loses its last answer.
-  const step = saved === 'banks' && !steps.includes('banks') ? 'costs' : saved;
-  const wasFinished = !!setup.data?.finished_at;
+  const step = picked === 'banks' && !steps.includes('banks') ? 'costs' : picked;
 
   const go = (next: SetupStepId | null) => {
-    setMoved(next);
+    setPicked(next);
     if (next) save.mutate({ step: next, isFinished: wasFinished });
   };
 
@@ -129,7 +146,7 @@ function Guide({ restaurantId, segments, onClose, onFinish }: GuideProps) {
   const words = kindWords(segments);
   const number = steps.indexOf(step) + 1;
   const next = stepBeside(steps, step, 1);
-  const needsNames = step === 'names' && activeCount < MIN_NAMES;
+  const needsNames = step === 'names' && countActive(segments) < MIN_NAMES;
   const contents = {
     names: <SegmentListPanel restaurantId={restaurantId} segments={segments} />,
     registers: <RegistersPanel restaurantId={restaurantId} segments={segments} />,

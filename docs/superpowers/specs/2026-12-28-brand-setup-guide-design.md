@@ -42,7 +42,7 @@ One dialog, one question for each step, with "Step 2 of 5" and a progress bar.
 | Step | Question | What it saves |
 |---|---|---|
 | 1 Names | What do you want to compare? Brand, location or department, and two or more names. | `ledger_segments` |
-| 2 Registers | For each register: which brand does it sell? "All of it is X" or "It sells more than one". Then the exceptions. | `ledger_segment_items` |
+| 2 Registers | For each register: which brand uses it? "Only X" or "More than one brand". Then the exceptions. | `ledger_segment_items` |
 | 3 Bank accounts | For each bank account: is it for one brand? It shows only when the restaurant has two or more accounts. | `ledger_segment_bank_sources` |
 | 4 Costs | Which suppliers and fees belong to one brand? The app suggests names. All other costs divide by sales. | `ledger_segment_bank_sources`, `categorization_rules` |
 | 5 Check | The result for one month, before and after, and the count of past entries. | Nothing before the confirm |
@@ -72,7 +72,7 @@ No screen says "segment", "retag" or "account default".
 ### A full register
 
 `ledger_segment_items.match_type` gets the value `register`. The row has `pos_system` = the register and `match_value = '*'`.
-`segment_id` NULL is the answer "It sells more than one". It gives no brand, so an item with no choice uses the setting of the ledger account, as before.
+`segment_id` NULL is the answer "More than one brand". It gives no brand, so an item with no choice uses the setting of the ledger account, as before.
 With no such setting the item is Shared. So "answered" and "not answered" need no extra column.
 
 Exceptions from the guide have the register in `pos_system`. For the same item, or for the same category, the base already prefers them to a row for all registers.
@@ -136,7 +136,7 @@ a difference is above the limit, or a person must accept added sales.
 (`supabase/migrations/20261226020300_sales_day_posting.sql:512`). The month can close after the list. So each day has its own block.
 If the day does not post, the block rolls back, and the day keeps its status, its entry and its queue rows.
 
-The API stops after 8 seconds. `retag_sales_days` takes a maximum of 32 days and stops after 4 seconds. The app calls it again while `remaining` is more than 0.
+The API stops after 8 seconds. `retag_sales_days` takes a maximum of 32 days and stops after 4 seconds. The app calls it for one week at a time, and again while `remaining` is more than 0.
 With 62 register days of 500 sales and 500 item and category pairs, the preview took 8.9 seconds.
 `sales_role_account` ran for each item. `pos_sales_day_facts` now reads it one time for each category. The result is the same.
 
@@ -159,7 +159,8 @@ Only an owner or a manager can change a rule (the policy of `categorization_rule
 
 ### Access
 
-The two new tables have RLS like `ledger_segment_items`: a read needs `view:transactions` or `view:financial_statements`, and a write needs `edit:chart_of_accounts`.
+The two new tables have RLS. A payee comes from the bank lines, so `ledger_segment_bank_sources` needs `view:transactions` for a read, and also `edit:chart_of_accounts` for a write.
+`ledger_segment_setup` needs `view:financial_statements` for a read and `edit:chart_of_accounts` for a write.
 Both get the restrictive tax preparer policies (`supabase/migrations/20261226110500_tax_preparer_limits.sql:36`). Anonymous callers have no rights.
 Each link uses the pair `(id, restaurant_id)`, so a bank account or a brand of a different restaurant cannot enter.
 
@@ -188,6 +189,10 @@ OK    SalesDayRetag_OldRead: violation (expected violation; 87 distinct states f
 - **Old choices for all registers stay.** A migration cannot know which register the owner meant.
 - **The word "Shared" stays in the report.** The report function returns this column name (`supabase/migrations/20261226091000_income_statement_by_segment.sql:106`), and the Excel file has it in a text (`src/lib/accounting/segmentWorkbook.ts:70`).
 - **Card fees do not read the register.** A posted bank entry does not store the register of each line, so a later change of past entries could not give the same brand.
+
+- **A day with half cents can stay blocked.** The daily entry rounds each brand. Two items of $5.005 are $10.01 together, but $5.01 + $5.01 with two brands.
+  The total then differs by a cent, so the function does not change the day. A register row almost always has whole cents.
+- **The assistant button hides behind a dialog on a phone.** It covered the main button of the guide, and a modal dialog already takes its clicks. This changes `AiChatBubble.tsx` for each dialog.
 
 ## Tests
 

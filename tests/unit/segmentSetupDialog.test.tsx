@@ -22,7 +22,7 @@ vi.mock('@/hooks/useSegmentSetup', async (original) => {
   const save = (key: keyof typeof mutate) => () => ({ mutate: mutate[key], isPending: false, isSuccess: false, error: null });
   return {
     ...(await original<typeof import('@/hooks/useSegmentSetup')>()),
-    useSetupState: () => ({ data: state.setup, isSuccess: !state.setupError, isLoading: false, error: state.setupError, refetch: vi.fn() }),
+    useSetupState: () => ({ data: state.setupError ? undefined : state.setup, isLoading: false, error: state.setupError, refetch: vi.fn() }),
     useSaveSetupState: save('setup'),
     useSegmentBankAccounts: () => ({ ...list('banks')(), ...state.banksState }), useSetBankAccountSegment: save('bank'),
     useSegmentRegisters: list('registers'), useSetRegisterSegment: save('register'),
@@ -78,6 +78,14 @@ describe('the setup guide', () => {
     expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
     expect(screen.getByText('Add two names to continue.')).toBeInTheDocument();
     rerender([noodle, pretzel]);
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+  });
+
+  it('stays on the names after the second name, so the owner can add a third one', () => {
+    const { rerender } = show([noodle]);
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+    rerender([noodle, pretzel]);
+    expect(title()).toHaveTextContent('Which brands, locations or departments do you have?');
     expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
   });
 
@@ -138,9 +146,9 @@ describe('the setup guide', () => {
   it('shows the exceptions with item names and no raw code, and copies a choice for all registers', () => {
     state.registers = [{ ...toast, is_set: true, segment_id: 's1', is_in_books: false }];
     state.items = [
-      { match_type: 'category', match_value: guid, label: guid, pos_category: null, sale_count: 9, example_items: ['Ramen', 'Gyoza'], is_set: false, segment_id: null, applies_to: null },
-      { match_type: 'category', match_value: 'drinks', label: 'Drinks', pos_category: null, sale_count: 5, example_items: ['Cola'], is_set: true, segment_id: null, applies_to: 'all' },
-      { match_type: 'item', match_value: 'cola', label: 'Cola', pos_category: 'Drinks', sale_count: 5, example_items: null, is_set: true, segment_id: 's2', applies_to: 'all' },
+      { match_type: 'category', match_value: guid, label: guid, pos_category: null, sale_count: 9, example_items: ['Ramen', 'Gyoza'], is_set: false, segment_id: null, applies_to: null, has_all_choice: false },
+      { match_type: 'category', match_value: 'drinks', label: 'Drinks', pos_category: null, sale_count: 5, example_items: ['Cola'], is_set: true, segment_id: null, applies_to: 'all', has_all_choice: true },
+      { match_type: 'item', match_value: 'cola', label: 'Cola', pos_category: 'Drinks', sale_count: 5, example_items: null, is_set: true, segment_id: 's2', applies_to: 'all', has_all_choice: true },
     ];
     show();
     expect(screen.getByRole('link', { name: 'Sales Posting' })).toHaveAttribute('href', '/banking/sales-posting');
@@ -154,6 +162,17 @@ describe('the setup guide', () => {
     // An item cannot copy its category, because the row for all registers would still win.
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'Choice for Cola' }), { key: 'ArrowDown' });
     expect(screen.queryByRole('option', { name: 'Same as its category' })).not.toBeInTheDocument();
+  });
+
+  it('"Same as Toast" stores the brand of Toast when a choice for all registers is below', () => {
+    state.registers = [{ ...toast, is_set: true, segment_id: 's2' }];
+    state.items = [
+      { match_type: 'category', match_value: 'beer', label: 'Beer', pos_category: null, sale_count: 5, example_items: null, is_set: true, segment_id: null, applies_to: 'register', has_all_choice: true },
+    ];
+    show();
+    press(/^Exceptions/);
+    pick('Choice for Beer', 'Same as Toast');
+    expect(mutate.item.mock.calls[0][0]).toMatchObject({ segmentId: 's2' });
   });
 
   it('saves a suggestion only after a click, and protects a rule that the user cannot change', () => {

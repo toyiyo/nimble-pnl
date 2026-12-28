@@ -1,7 +1,7 @@
 -- Tests for a full register, a bank account and a payee as the source of a brand, and for past register days.
 -- Design: docs/superpowers/specs/2026-12-28-brand-setup-guide-design.md. Invented data only.
 BEGIN;
-SELECT plan(78);
+SELECT plan(79);
 SET LOCAL role TO postgres;
 
 SELECT has_table('public', 'ledger_segment_bank_sources', 'the table for bank accounts and payees exists');
@@ -126,6 +126,10 @@ SELECT is((SELECT array_agg(example_items ORDER BY sale_count DESC) FROM get_seg
   ARRAY[ARRAY['Ramen', 'Gyoza']], 'lists: a category with no name has example items, the best seller first');
 SELECT results_eq($$SELECT is_set, segment_id, applies_to FROM get_segment_register_items(pg_temp.rest(), 'toast', 'drinks')$$,
   $$VALUES (true, NULL::uuid, 'all'::text)$$, 'lists: a choice for all registers says so');
+INSERT INTO ledger_segment_items (restaurant_id, match_type, match_value, pos_system, segment_id) VALUES (pg_temp.rest(), 'category', 'drinks', 'toast', pg_temp.s('2'));
+SELECT results_eq($$SELECT segment_id, applies_to, has_all_choice FROM get_segment_register_items(pg_temp.rest(), 'toast', 'drinks')$$,
+  $$VALUES (pg_temp.s('2'), 'register'::text, true)$$, 'lists: a row for one register also says that a row for all registers exists');
+DELETE FROM ledger_segment_items WHERE match_value = 'drinks' AND pos_system = 'toast';
 SELECT is((SELECT count(*)::int FROM get_segment_register_items(pg_temp.rest(), 'square')), 2, 'lists: a register shows only its own items');
 SELECT is((SELECT count(*)::int FROM get_segment_register_items(pg_temp.rest(), 'toast', 'gyoza') WHERE match_type = 'category'), 1, 'lists: the search finds a category by its items');
 SELECT results_eq($$SELECT label, line_count, is_set, segment_id, money_in_only FROM get_segment_bank_accounts(pg_temp.rest())$$,

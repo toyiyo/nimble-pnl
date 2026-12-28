@@ -16941,6 +16941,7 @@ export type Database = {
         Returns: {
           applies_to: string
           example_items: string[]
+          has_all_choice: boolean
           is_set: boolean
           label: string
           match_type: string

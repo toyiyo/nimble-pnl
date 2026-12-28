@@ -55,20 +55,20 @@ function RegisterItems({ restaurantId, segments, posSystem, registerSegmentId }:
           <ul className="space-y-2">
             {data.map((item) => {
               const { title, detail } = registerItemTitle(item);
-              const forAll = posSystem !== '' && item.applies_to === 'all';
+              const hasAllChoice = posSystem !== '' && item.has_all_choice;
               let noneLabel: string | undefined = registerSegment ? `Same as ${name}` : 'No choice';
               if (item.match_type === 'item') noneLabel = 'Same as its category';
               // The row for all registers stays, so "no choice" is not possible here. A category can copy its register.
-              if (forAll && (item.match_type === 'item' || !registerSegment)) noneLabel = undefined;
+              if (hasAllChoice && (item.match_type === 'item' || !registerSegment)) noneLabel = undefined;
               return (
                 <SourceRow
                   key={`${item.match_type}:${item.match_value}`} title={title}
-                  detail={forAll ? `${detail}. This choice is for all registers` : detail}
+                  detail={hasAllChoice && item.applies_to === 'all' ? `${detail}. This choice is for all registers` : detail}
                 >
                   <SegmentSelect
                     segments={segments} noneLabel={noneLabel} ariaLabel={`Choice for ${title}`}
                     value={item.is_set ? item.segment_id : undefined}
-                    onChange={(segmentId) => setItem.mutate({ item, segmentId: segmentId === undefined && forAll ? registerSegmentId : segmentId })}
+                    onChange={(segmentId) => setItem.mutate({ item, segmentId: segmentId === undefined && hasAllChoice ? registerSegmentId : segmentId })}
                   />
                 </SourceRow>
               );

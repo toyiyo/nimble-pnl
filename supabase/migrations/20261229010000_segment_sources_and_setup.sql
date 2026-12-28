@@ -506,12 +506,13 @@ END $$;
 
 -- The categories and the items of one register in the last 90 days, with their
 -- brand. p_pos_system '' gives all registers, with the choices for all registers.
--- applies_to: 'register' or 'all', for a row that has a choice.
+-- applies_to: 'register' or 'all', for a row that has a choice. has_all_choice: a row for
+-- all registers exists, also below a row for this register.
 -- get_segment_pos_candidates stays for one release, because an open browser calls it.
 CREATE FUNCTION public.get_segment_register_items(
   p_restaurant_id uuid, p_pos_system text DEFAULT '', p_search text DEFAULT NULL, p_limit integer DEFAULT 100)
 RETURNS TABLE (match_type text, match_value text, label text, pos_category text, sale_count bigint,
-               example_items text[], is_set boolean, segment_id uuid, applies_to text)
+               example_items text[], is_set boolean, segment_id uuid, applies_to text, has_all_choice boolean)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'edit:chart_of_accounts');
@@ -536,10 +537,11 @@ BEGIN
   )
   SELECT f.kind, f.val, f.lbl, f.cat, f.n,
          (SELECT array_agg(r.item ORDER BY r.rank) FROM ranked r WHERE r.val = CASE f.kind WHEN 'category' THEN f.val ELSE lower(f.cat) END AND r.rank <= 3),
-         i.id IS NOT NULL, i.segment_id, CASE WHEN i.id IS NULL THEN NULL WHEN i.pos_system = '' THEN 'all' ELSE 'register' END
+         i.id IS NOT NULL, i.segment_id, CASE WHEN i.id IS NULL THEN NULL WHEN i.pos_system = '' THEN 'all' ELSE 'register' END,
+         COALESCE(i.has_all, false)
   FROM found f
   LEFT JOIN LATERAL (
-    SELECT x.id, x.segment_id, x.pos_system FROM ledger_segment_items x
+    SELECT x.id, x.segment_id, x.pos_system, bool_or(x.pos_system = '') OVER () AS has_all FROM ledger_segment_items x
     WHERE x.restaurant_id = p_restaurant_id AND x.match_type = f.kind AND x.match_value = f.val AND x.pos_system IN (p_pos_system, '')
     ORDER BY (x.pos_system <> '') DESC LIMIT 1) i ON true
   WHERE COALESCE(btrim(p_search), '') = '' OR strpos(f.val, lower(btrim(p_search))) > 0

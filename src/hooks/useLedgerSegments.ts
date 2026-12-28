@@ -30,6 +30,8 @@ export interface SegmentCandidate {
   segment_id: string | null;
   /** The choice counts for this register, or for all registers. null: no choice. */
   applies_to: 'register' | 'all' | null;
+  /** A choice for all registers exists. It counts again when the choice for this register goes away. */
+  has_all_choice: boolean;
 }
 
 export interface SegmentAccount {
@@ -91,7 +93,11 @@ export function useSegmentMutation<TInput, TResult>(
   const { toast } = useToast();
   return useMutation({
     mutationFn,
-    onSettled: () => Promise.all(stale.map((part) => queryClient.invalidateQueries({ queryKey: [ROOT, part] }))),
+    onSettled: () => Promise.all(stale.map(async (part) => {
+      // A read that started before the change must not store its old result.
+      await queryClient.cancelQueries({ queryKey: [ROOT, part] });
+      await queryClient.invalidateQueries({ queryKey: [ROOT, part] });
+    })),
     onError: (error: Error) => toast({ title: failTitle, description: error.message, variant: 'destructive' }),
   });
 }

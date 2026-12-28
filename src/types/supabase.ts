@@ -14467,9 +14467,9 @@ export type Database = {
       accept_bank_feed_change: {
         Args: {
           p_bank_transaction_id: string
-          p_end_split?: boolean
           p_new_amount: number
           p_new_status: string
+          p_split_key?: string
         }
         Returns: Json
       }

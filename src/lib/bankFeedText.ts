@@ -54,7 +54,7 @@ export function nextStep({ reason, detail, step }: BankFeedChange, isOwner: bool
     case 'entry_differs':
       return step === 'void'
         ? 'Its entry in your books is not the usual one. Accept reverses that entry.'
-        : 'Its entry in your books is different from its category. Choose the category again first.';
+        : 'Its entry in your books is different from its category. Choose a different category, and then the correct one.';
     case 'not_posted':
       return `The books refused this change: ${detail ?? 'unknown error'}. Fix the cause, then accept.`;
     case 'returned':

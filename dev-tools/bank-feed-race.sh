@@ -77,7 +77,7 @@ L=$(uuid); line "$L"
 q -c "SELECT split_bank_transaction('$L', '[{\"category_id\":\"$C1\",\"amount\":30},{\"category_id\":\"$C2\",\"amount\":20}]')" >/dev/null
 q -c "$(sync "$(stripe "$L" posted -6000)")" >/dev/null
 hold "$(sync "$(stripe "$L" posted -7000)")" & p=$!
-sleep 0.5; out=$(q -c "SELECT accept_bank_feed_change('$L', 'posted', -60, true)" 2>&1 || true); wait $p
+sleep 0.5; out=$(q -c "SELECT accept_bank_feed_change('$L', 'posted', -60, bank_feed_split_key('$L'))" 2>&1 || true); wait $p
 case "$out" in *"changed this transaction again"*) out=refused ;; esac
 check "the accept waits, and then it is refused" "$out" refused
 check "the split line keeps its amount" "$(amount "$L")" -50.00

@@ -22,7 +22,7 @@ describe('nextStep', () => {
     [{ reason: 'deposit', step: 'void' }, 'Exclude it from its menu'],
     [{ reason: 'split' }, 'Accept deletes the split'],
     [{ reason: 'split', step: 'void' }, 'takes the full transaction out of your books'],
-    [{ reason: 'entry_differs' }, 'Choose the category again'],
+    [{ reason: 'entry_differs' }, 'Choose a different category, and then the correct one'],
     [{ reason: 'entry_differs', step: 'void' }, 'Accept reverses that entry'],
     [{ reason: 'not_posted', detail: 'No bank account' }, 'The books refused this change: No bank account.'],
     [{ reason: 'returned', step: 'returned' }, 'Accept puts it back'],
@@ -42,6 +42,10 @@ describe('changeText', () => {
     expect(changeText(change({ step: 'void' }))).toMatch(/100\.00, canceled by the bank/);
     expect(changeText(change({ step: 'returned' }))).toMatch(/120\.00, posted by the bank/);
   });
+  it('shows an amount of zero', () => {
+    expect(changeText(change({ amount: 0 }))).toMatch(/^\$0\.00 → /);
+    expect(changeText(change({ new_amount: 0 }))).toMatch(/ → \$0\.00$/);
+  });
 });
 
 describe('isCanceledByBank', () => {
@@ -53,6 +57,12 @@ describe('isCanceledByBank', () => {
   it('is false when the bank posted the line, also after a cancel', () => {
     expect(isCanceledByBank(line)).toBe(false);
     expect(isCanceledByBank({ ...line, status: 'reconciled' })).toBe(false);
+  });
+  it.each([null, undefined, ''])('is false for a void with the Stripe ID %o', (stripe_transaction_id) => {
+    expect(isCanceledByBank({ ...line, stripe_transaction_id, stripe_status: 'void' })).toBe(false);
+  });
+  it.each([null, undefined])('is false for the Stripe status %o', (stripe_status) => {
+    expect(isCanceledByBank({ ...line, stripe_status })).toBe(false);
   });
   it('does not read the status column of an imported file', () => {
     expect(isCanceledByBank({ ...line, stripe_transaction_id: 'csv_1', stripe_status: 'void' })).toBe(false);

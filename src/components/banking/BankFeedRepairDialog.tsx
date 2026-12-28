@@ -17,7 +17,7 @@ type RepairRow = BankFeedRepairPreview['rows'][number];
 const RESULT_TEXT: Record<RepairRow['result'], string> = {
   amount: 'Gets the bank amount. Its entry changes too.',
   void: 'The bank canceled it. It leaves your books.',
-  facts: 'Only its status changes.',
+  facts: 'Gets the bank values. Your books do not change.',
   review: 'Needs your review. It does not change now.',
 };
 
@@ -37,7 +37,7 @@ export function BankFeedRepairDialog({ restaurantId, preview, isFetching, onClos
   const counts = [
     [preview.amount_count, 'Get a new amount'],
     [preview.void_count, 'Leave your books, because the bank canceled them'],
-    [preview.status_count, 'Get only a new status'],
+    [preview.status_count, 'Get the bank values with no change in your books'],
     [preview.review_count, 'Go to the list "Changes from the bank"'],
   ] as const;
 

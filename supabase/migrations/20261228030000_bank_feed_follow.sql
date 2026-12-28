@@ -437,6 +437,14 @@ END $$;
 -- ---------------------------------------------------------------------------
 
 -- The reason is the reason of now. NULL means that the change is ready.
+-- The version of a split. Each new split makes new rows. NULL when the line has no split.
+CREATE FUNCTION public.bank_feed_split_key(p_bank_transaction_id uuid)
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT md5(COALESCE((SELECT string_agg(to_jsonb(s)::text, ',' ORDER BY s.id)
+                       FROM bank_transaction_splits s WHERE s.transaction_id = t.id), ''))
+  FROM bank_transactions t WHERE t.id = p_bank_transaction_id AND t.is_split;
+$$;
+
 CREATE FUNCTION public.get_bank_feed_changes(p_restaurant_id uuid, p_limit integer DEFAULT 100)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -456,7 +464,7 @@ BEGIN
            bank_row_label(b) AS bank_name, t.amount, c.new_amount, c.new_status, o.step,
            COALESCE(x.reason, CASE WHEN c.reason = 'not_posted' THEN 'not_posted' END) AS reason,
            COALESCE(x.detail, CASE WHEN x.reason IS NULL AND c.reason = 'not_posted' THEN c.detail END) AS detail,
-           COALESCE(x.can_accept, true) AS can_accept
+           COALESCE(x.can_accept, true) AS can_accept, bank_feed_split_key(t.id) AS split_key
     FROM picked o
     JOIN bank_feed_changes c ON c.bank_transaction_id = o.bank_transaction_id
     JOIN bank_transactions t ON t.id = o.bank_transaction_id
@@ -493,10 +501,10 @@ BEGIN
 END $$;
 
 -- Apply one change now. Returns {action}: reposted, excluded, updated,
--- unchanged, or the action of undo_exclude_bank_transaction. p_end_split is true
--- when the person read that the split goes away.
+-- unchanged, or the action of undo_exclude_bank_transaction. p_split_key is the
+-- split that the person saw, and agreed to end.
 CREATE FUNCTION public.accept_bank_feed_change(p_bank_transaction_id uuid, p_new_status text, p_new_amount numeric,
-  p_end_split boolean DEFAULT false)
+  p_split_key text DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_restaurant uuid := bank_feed_assert_review(p_bank_transaction_id, p_new_status, p_new_amount);
@@ -512,9 +520,9 @@ BEGIN
   PERFORM bank_feed_assert_review(p_bank_transaction_id, p_new_status, p_new_amount);
   SELECT stripe_data INTO v_stripe FROM bank_feed_changes WHERE bank_transaction_id = p_bank_transaction_id;
   SELECT * INTO v_line FROM bank_transactions WHERE id = p_bank_transaction_id;
-  IF v_line.is_split AND p_end_split IS NOT TRUE
+  IF v_line.is_split AND p_split_key IS DISTINCT FROM bank_feed_split_key(p_bank_transaction_id)
      AND bank_feed_step(v_line, p_new_status::transaction_status_enum, p_new_amount) IN ('void', 'amount') THEN
-    RAISE EXCEPTION 'This transaction has a split now. Refresh the list' USING ERRCODE = 'LG042';
+    RAISE EXCEPTION 'The split of this transaction is new. Refresh the list' USING ERRCODE = 'LG042';
   END IF;
   v_accounts := ledger_bank_line_accounts(ARRAY[p_bank_transaction_id]);
   v_action := bank_feed_apply_line(p_bank_transaction_id, v_stripe, 'accept');
@@ -541,6 +549,11 @@ BEGIN
   PERFORM ledger_lock_bank_lines(ARRAY[p_bank_transaction_id]);
   -- A sync can change the row before the lock.
   PERFORM bank_feed_assert_review(p_bank_transaction_id, p_new_status, p_new_amount);
+  -- A late undo must not end the choice that a different person made after it.
+  IF p_undo AND EXISTS (SELECT 1 FROM bank_feed_changes WHERE bank_transaction_id = p_bank_transaction_id
+      AND dismissed_at IS NOT NULL AND dismissed_by IS DISTINCT FROM auth.uid()) THEN
+    RAISE EXCEPTION 'A different user keeps this transaction as it is' USING ERRCODE = 'LG042';
+  END IF;
   UPDATE bank_feed_changes
   SET dismissed_at = CASE WHEN NOT p_undo THEN now() END, dismissed_by = CASE WHEN NOT p_undo THEN auth.uid() END, updated_at = now()
   WHERE bank_transaction_id = p_bank_transaction_id AND (dismissed_at IS NULL) <> p_undo;
@@ -554,7 +567,7 @@ END $$;
 -- 6. The repair of older lines
 -- ---------------------------------------------------------------------------
 
---   result: amount, void, facts (only the status), or review with a reason
+--   result: amount, void, facts (the books stay the same), or review with a reason
 --   row_key: all that the owner approves for this line
 CREATE FUNCTION public.bank_feed_repair_rows(p_restaurant_id uuid)
 RETURNS TABLE (bank_transaction_id uuid, entry_date date, description text, bank_name text, amount numeric,
@@ -783,7 +796,7 @@ BEGIN
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace
              AND p.proname IN ('bank_feed_void_reason', 'bank_feed_facts', 'bank_feed_step', 'bank_feed_blocker', 'bank_feed_hold',
-               'bank_feed_apply_line', 'bank_feed_assert_review', 'bank_feed_repair_rows', 'bank_transactions_keep_void_out',
+               'bank_feed_apply_line', 'bank_feed_assert_review', 'bank_feed_split_key', 'bank_feed_repair_rows', 'bank_transactions_keep_void_out',
                'apply_bank_feed_updates')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);

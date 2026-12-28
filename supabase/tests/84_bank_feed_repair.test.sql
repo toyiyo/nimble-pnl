@@ -78,9 +78,10 @@ CREATE FUNCTION pg_temp.review(p_n text) RETURNS jsonb LANGUAGE sql AS $$
 CREATE FUNCTION pg_temp.bal(p_n text) RETURNS numeric LANGUAGE sql AS $$
   SELECT COALESCE(sum(debit_amount - credit_amount), 0) FROM journal_entry_lines WHERE account_id = pg_temp.id(p_n) $$;
 -- The change that the person sees on the screen.
-CREATE FUNCTION pg_temp.accept(p_n text, p_end_split boolean DEFAULT true) RETURNS jsonb LANGUAGE sql AS $$
+CREATE FUNCTION pg_temp.accept(p_n text, p_split_key text DEFAULT 'now') RETURNS jsonb LANGUAGE sql AS $$
   SELECT accept_bank_feed_change(pg_temp.id(p_n), (SELECT new_status::text FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)),
-    (SELECT new_amount FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)), p_end_split) $$;
+    (SELECT new_amount FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)),
+    CASE WHEN p_split_key = 'now' THEN bank_feed_split_key(pg_temp.id(p_n)) ELSE p_split_key END) $$;
 CREATE FUNCTION pg_temp.dismiss(p_n text, p_undo boolean DEFAULT false) RETURNS void LANGUAGE sql AS $$
   SELECT dismiss_bank_feed_change(pg_temp.id(p_n), (SELECT new_status::text FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)),
     (SELECT new_amount FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id(p_n)), p_undo) $$;

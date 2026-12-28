@@ -34,7 +34,8 @@ export function BankFeedChangesSection({ restaurantId, isOwner, canEdit }: Reado
   // A confirm is for the change that the user saw. When that change goes away, the dialog closes and stays closed.
   const isSplitListed = !error && !!splitToAccept && !!data?.rows?.some((row) =>
     row.bank_transaction_id === splitToAccept.bank_transaction_id
-    && row.new_status === splitToAccept.new_status && row.new_amount === splitToAccept.new_amount);
+    && row.new_status === splitToAccept.new_status && row.new_amount === splitToAccept.new_amount
+    && row.split_key === splitToAccept.split_key);
   useEffect(() => {
     if (!isSplitListed) setSplitToAccept(null);
   }, [isSplitListed]);

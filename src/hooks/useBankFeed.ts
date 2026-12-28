@@ -24,6 +24,8 @@ export interface BankFeedChange {
   /** The month, the state of the reconciliation, or an error text. */
   detail: string | null;
   can_accept: boolean;
+  /** The version of the split that the user sees. null: no split. */
+  split_key: string | null;
 }
 
 export interface BankFeedRepairPreview {
@@ -108,8 +110,8 @@ export function useBankFeedMutations() {
     mutationFn: async (change: BankFeedChange) => {
       const { data, error } = await supabase.rpc('accept_bank_feed_change', {
         ...seenChange(change),
-        // The user confirms the end of a split in a dialog.
-        p_end_split: change.reason === 'split',
+        // The user confirms the end of this split in a dialog. A later split needs a new confirm.
+        p_split_key: change.split_key ?? undefined,
       });
       if (error) throw error;
       return data as { action: string; needs_category: boolean };

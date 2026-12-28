@@ -55,22 +55,22 @@ describe('Changes from the bank', () => {
     const section = await screen.findByRole('region', { name: 'Changes from the bank' });
     expect(within(section).getByText(/100\.00.*→.*120\.00/)).toBeTruthy();
     fireEvent.click(within(section).getByRole('button', { name: /^Accept: Test line/ }));
-    await waitFor(() => expect(rpc).toHaveBeenCalledWith('accept_bank_feed_change', { ...SEEN, p_end_split: false }));
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('accept_bank_feed_change', { ...SEEN, p_split_key: undefined }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('The transaction has the bank values'));
     expect(document.activeElement).toBe(section);
   });
 
   it('asks before it deletes a split', async () => {
-    setChanges(change({ reason: 'split' }));
+    setChanges(change({ reason: 'split', split_key: 'k1' }));
     show();
     fireEvent.click(await screen.findByRole('button', { name: /^Accept/ }));
     expect(rpc).not.toHaveBeenCalledWith('accept_bank_feed_change', expect.anything());
     fireEvent.click(await screen.findByRole('button', { name: 'Delete the split' }));
-    await waitFor(() => expect(rpc).toHaveBeenCalledWith('accept_bank_feed_change', { ...SEEN, p_end_split: true }));
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('accept_bank_feed_change', { ...SEEN, p_split_key: 'k1' }));
   });
 
   it('gives the focus back when the user cancels the dialog', async () => {
-    setChanges(change({ reason: 'split' }));
+    setChanges(change({ reason: 'split', split_key: 'k1' }));
     show();
     const accept = await screen.findByRole('button', { name: /^Accept/ });
     accept.focus();
@@ -81,7 +81,7 @@ describe('Changes from the bank', () => {
   });
 
   it('closes the split dialog when its change goes away, and it stays closed', async () => {
-    setChanges(change({ reason: 'split' }));
+    setChanges(change({ reason: 'split', split_key: 'k1' }));
     const { client } = show();
     fireEvent.click(await screen.findByRole('button', { name: /^Accept/ }));
     await screen.findByRole('dialog');
@@ -92,6 +92,16 @@ describe('Changes from the bank', () => {
     await client.refetchQueries({ queryKey: ['bank-feed-changes'] });
     await screen.findByRole('region', { name: 'Changes from the bank' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('closes the split dialog when a different user changes the split', async () => {
+    setChanges(change({ reason: 'split', split_key: 'k1' }));
+    const { client } = show();
+    fireEvent.click(await screen.findByRole('button', { name: /^Accept/ }));
+    await screen.findByRole('dialog');
+    setChanges(change({ reason: 'split', split_key: 'k2' }));
+    await client.refetchQueries({ queryKey: ['bank-feed-changes'] });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it.each(['Accept', 'Keep as is'])('keeps the focus after %s on the last change', async (action) => {
@@ -208,5 +218,20 @@ describe('Older transactions', () => {
     show();
     expect(await screen.findByText(/4 transactions in Checking are pending/)).toBeTruthy();
     expect(screen.queryByText(/Savings/)).toBeNull();
+  });
+});
+
+describe('BankFeedRepairDialog', () => {
+  it('does not say that only the status changes, because an excluded line can get a new amount', () => {
+    const facts = { ...preview, total: 1, amount_count: 0, void_count: 0, status_count: 1, review_count: 0,
+      rows: [{ ...preview.rows[0], result: 'facts' }] } as BankFeedRepairPreview;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <BankFeedRepairDialog restaurantId="r1" preview={facts} isFetching={false} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(/Gets the bank values\. Your books do not change\./)).toBeTruthy();
+    expect(screen.getByText('Get the bank values with no change in your books: 1')).toBeTruthy();
+    expect(screen.queryByText(/status/i)).toBeNull();
   });
 });

@@ -140,7 +140,7 @@ change now".
 | `payroll`, `loan`, `asset` | `payroll_active_matches`; `active_loan_payments` and `active_loan_disbursements`; `active_asset_purchases` | Undo that match first |
 | `deposit` | A confirmed `deposit_match_links` row, a `card_deposit_paid_days` row, or `card_deposit_is_ours` | The app has no undo of this match. For a void, exclude the line. The sync then follows the cancel. For a new amount, use Keep as is and a journal entry. |
 | `split` | The line has splits | Accept. See below. |
-| `entry_differs` | The active entry is not one correct entry for the category and the amount | Choose the category again. For a void, Accept reverses the entry. |
+| `entry_differs` | The active entry is not one correct entry for the category and the amount | Choose a different category, and then the correct one. For a void, Accept reverses the entry. |
 | `not_posted` | The ledger refused the entry. `detail` has the message. | Fix the cause |
 | `returned` | The bank canceled the line, then posted it | Accept puts the line back, with the logic of `undo_exclude_bank_transaction`. Without a category it goes to "For review". |
 
@@ -148,7 +148,8 @@ change now".
 
 Accept and Keep as is send the new status and the new amount that the screen showed. The function
 compares them with the review row before the lock and again after it. If the bank changed the line
-again, the function refuses with LG042. Accept also refuses a split that the person did not confirm.
+again, the function refuses with LG042. Accept also refuses a split that the person did not confirm,
+or that is newer than the confirm. An undo ends only the choice of the same user.
 
 **Keep as is** stops the change. The sync skips a change with the same status and amount, also after
 the blocker is gone. The row comes back only when Stripe reports a different status or amount. The
@@ -221,7 +222,7 @@ reads through functions.
 | `bank_feed_apply_line(uuid, jsonb, text)` | internal | One line. Modes: `sync`, `repair`, `accept`. The caller holds the row lock. |
 | `apply_bank_feed_updates(restaurant, bank, txns)` | service role only | One batch, 200 transactions maximum. Returns one count for each result. |
 | `get_bank_feed_changes(restaurant, limit)` | `view:transactions` | The review list, without `older_line`, with the current reason, `can_accept` and the full count |
-| `accept_bank_feed_change(txn, new_status, new_amount, end_split)` | `edit:transactions` | Apply now, or refuse with LG042 and the next step |
+| `accept_bank_feed_change(txn, new_status, new_amount, split_key)` | `edit:transactions` | Apply now, or refuse with LG042 and the next step |
 | `dismiss_bank_feed_change(txn, new_status, new_amount, undo)` | `edit:transactions` | Keep the line, or undo that choice |
 | `preview_bank_feed_repair(restaurant, row_limit)` | owner | Counts for each result, rows, and a token of line, status, amount and reason. It changes nothing. |
 | `apply_bank_feed_repair(restaurant, token, confirm, limit)` | owner | One part. Returns `moved`, `applied`, `sent_to_review`, `remaining`, `next_token`. `moved` counts applied and blocked lines, because `runRepairParts` stops at 0. |
